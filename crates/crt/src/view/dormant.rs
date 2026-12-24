@@ -85,7 +85,7 @@ mod tests {
     fn the_list_shows_each_effect_and_says_it_does_nothing() {
         let row = |id: &str, part: &str, duration: u32, intensity: u16| json!({"eff_type": id, "bp": part, "duration": duration, "intensity": intensity});
         let mut game = game(json!({
-            "sap": {"4": row("sap", "arm_l", 40, 2)},
+            "grown_of_fuse": {"4": row("grown_of_fuse", "arm_l", 40, 2)},
             "beartrap": {"8": row("beartrap", "leg_l", 1, 1)},
             "hallu": {"12": row("hallu", "num_bp", 30, 1)},
         }));
@@ -106,7 +106,7 @@ mod tests {
                 assert!(!packed.contains("hallu"), "{frame}");
                 for (ko, en) in [
                     ("동작 없는 효과", "Dormant effects"),
-                    ("Sap-coated", "Sap-coated"),
+                    ("Fused", "Fused"),
                     ("왼팔", "L arm"),
                     ("×2", "×2"),
                     ("40s", "40s"),

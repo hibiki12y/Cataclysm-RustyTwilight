@@ -201,6 +201,7 @@ fn residents_keep_dusty_guns() {
         let files = Files::new();
         let faults: &[&str] = if dusty { &["fault_gun_clogged"] } else { &[] };
         outfit(&files, |n| {
+            n["mission"] = json!(3);
             n["weapon"] = json!({"typeid":"glock_19","faults":faults});
             n["inv"] = json!([{"typeid":"glock_19","faults":faults}]);
         });

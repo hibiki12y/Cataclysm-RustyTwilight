@@ -51,31 +51,34 @@ fn campaign() -> Session<'static> {
     Session::new(mission)
 }
 
+/// Walk to a place. A zombie can stand in the way or hold the survivor at a
+/// door, so strike what is next to the survivor first and plan each step anew.
+fn walk_to(s: &mut Session<'_>, goal: crt_core::Point) {
+    for _ in 0..500 {
+        let world = &s.mission.world;
+        let at = world.player();
+        if at == goal {
+            return;
+        }
+        let enemy = Direction::ALL.into_iter().find(|&dir| {
+            let next = at.neighbor(dir);
+            world.monsters().iter().any(|m| Some(m.position) == next)
+        });
+        let dir = enemy.unwrap_or_else(|| world.walking_route(goal).expect("a way").steps[0]);
+        s.key(crate::controls::step_key(dir)).unwrap();
+    }
+    panic!("{:?} is out of reach", goal);
+}
+
 /// Walk the survivor to the east region, mark it explored, and return west.
 fn visit_east_and_return(s: &mut Session<'_>) -> RegionCoord {
     s.safe_mode.enabled = false;
     let east_exit = s.mission.region_exit(Direction::East).expect("east exit");
     let east_coord = s.mission.region_coord().neighbor(Direction::East).unwrap();
-    let route = s
-        .mission
-        .world
-        .walking_route(east_exit)
-        .expect("route to east exit");
-    for dir in route.steps {
-        s.key(crate::controls::step_key(dir)).unwrap();
-    }
-    assert_eq!(s.mission.world.player(), east_exit);
+    walk_to(s, east_exit);
     s.cross_boundary(Direction::East).unwrap();
     let west_exit = s.mission.region_exit(Direction::West).expect("west exit");
-    let back = s
-        .mission
-        .world
-        .walking_route(west_exit)
-        .expect("route to west exit");
-    for dir in back.steps {
-        s.key(crate::controls::step_key(dir)).unwrap();
-    }
-    assert_eq!(s.mission.world.player(), west_exit);
+    walk_to(s, west_exit);
     s.cross_boundary(Direction::West).unwrap();
     // Step one tile west of the east exit so a route back to it has steps.
     s.key(crate::controls::step_key(Direction::West)).unwrap();

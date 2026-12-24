@@ -230,6 +230,13 @@ impl ResidentState {
         for item in &raw.worn {
             inventory.resident_item(item, &mut state.worn)?;
         }
+        // BN sells the whole inventory of a shopkeeper (`npc::is_shopkeeper`).
+        let shopkeeper = n["mission"] == 3
+            || n["myclass"]
+                .as_str()
+                .and_then(|class| inventory.data.npc_class_gear(class))
+                .is_some_and(|class| class.shop.is_some());
+        let keeps_gear = inventory.keep_resident_gear && !shopkeeper;
         for item in n["inv"]
             .as_array()
             .context("invalid BN resident inventory")?
@@ -244,7 +251,7 @@ impl ResidentState {
                     && def.price_postapoc.unwrap_or(def.price) > 0
                     && !def.flags.contains("NO_DROP")
                     && !def.flags.contains("TRADER_AVOID")
-                    && !(inventory.keep_resident_gear
+                    && !(keeps_gear
                         && crate::world::community::outfit::is_resident_gear(def))
             }) && [
                 "contents",

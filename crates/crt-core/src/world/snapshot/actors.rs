@@ -417,6 +417,8 @@ impl Area {
         world.restore_site(&self.id, &mut initial.map, self.paused_at)?;
         world.restore_spell_terrain(&self.id, &mut initial.map, self.paused_at)?;
         initial.map.restore_delta(&self.map)?;
+        // The snapshot holds every phantasm that is left, imported ones too.
+        initial.zombies.retain(|m| !m.is_hallucination());
         ensure!(
             initial.map.standing_cost(self.player).is_some(),
             "invalid zone starting point"

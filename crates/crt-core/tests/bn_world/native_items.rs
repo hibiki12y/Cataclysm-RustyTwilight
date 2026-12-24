@@ -250,7 +250,7 @@ fn native_items_keep_state_in_vehicles_and_on_residents() {
 }
 
 /// BN writes `magazine_converted` on nearly every gun and tool, dirt on most
-/// guns, and the variables of its type on every memory card. The neighbor
+/// guns, and the variables of its type on every memory card. A shopkeeper
 /// must still sell such goods, and none of them may carry a record. Only the
 /// engraved pistol leaves the stock.
 #[test]
@@ -264,7 +264,10 @@ fn native_items_keep_ordinary_goods_in_a_merchants_stock() {
         {"typeid":"glock_19","item_vars":{"magazine_converted":"1","item_label":"Ruth"}}
     ]);
     let files = Files::new();
-    outfit(&files, |n| n["inv"] = goods.clone());
+    outfit(&files, |n| {
+        n["mission"] = json!(3);
+        n["inv"] = goods.clone();
+    });
     edit_native(&files, "test.sav", |s| s["player"]["inv"] = goods);
     let save = files.load().unwrap();
     drop(files);

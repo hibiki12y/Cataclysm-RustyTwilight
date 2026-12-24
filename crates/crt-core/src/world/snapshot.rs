@@ -578,8 +578,13 @@ impl<'a> World<'a> {
                 .checked_add(usize::from(initial.map.width()) * usize::from(initial.map.height()))
                 .context("zone area overflow")?;
             ensure!(tiles <= MAX_TILES, "too many loaded tiles");
-            generated +=
-                initial.zombies.len() - next.retired_turrets(&area.id, &initial.zombies)?;
+            // A phantasm neither lives nor dies, so it is no part of the kill count.
+            generated += initial
+                .zombies
+                .iter()
+                .filter(|m| !m.is_hallucination())
+                .count()
+                - next.retired_turrets(&area.id, &initial.zombies)?;
             if let Some(slot) = next.rescued_slot(&area.id) {
                 ensure!(
                     initial

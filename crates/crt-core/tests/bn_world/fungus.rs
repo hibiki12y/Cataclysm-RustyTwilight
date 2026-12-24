@@ -157,8 +157,7 @@ fn fungus_keeps_only_mycus_pet_allegiance() {
     }
 }
 
-/// A hallucination has no physical slot. A master and a machine are
-/// immune. A vulnerable jabberwock is hurt and stunned only by spores.
+/// A hallucination, a master and a machine are immune. A vulnerable jabberwock is hurt and stunned only by spores.
 #[test]
 fn fungus_distinguishes_immunity_failure_and_fungicide() {
     let save = source(
@@ -172,12 +171,13 @@ fn fungus_distinguishes_immunity_failure_and_fungicide() {
         json!([]),
     );
     let mut w = game(&save, true);
-    assert_eq!(w.monsters().len(), 3);
+    assert_eq!(w.monsters().len(), 4);
+    assert!(w.monsters()[3].is_hallucination());
     let before = w.monsters().to_vec();
     assert!(w.fungalize_monster(pos(62)));
     assert!(w.fungicide_monster(pos(63)));
     assert_eq!(w.make_fungus(pos(64)), Some(false));
-    assert!(!w.fungalize_monster(pos(65)));
+    assert!(w.fungalize_monster(pos(65)));
     assert_eq!(w.monsters(), before);
     assert!(w.fungalize_monster(pos(64)));
     let m = &w.monsters()[2];
@@ -186,7 +186,7 @@ fn fungus_distinguishes_immunity_failure_and_fungicide() {
     let mut w = resume(&save, &w);
     assert!(w.fungicide_monster(pos(64)));
     assert_eq!(w.kills(), 1);
-    assert_eq!(resume(&save, &w).monsters().len(), 2);
+    assert_eq!(resume(&save, &w).monsters().len(), 3);
 }
 
 /// A zero HP result follows the normal death path. Check the fungal

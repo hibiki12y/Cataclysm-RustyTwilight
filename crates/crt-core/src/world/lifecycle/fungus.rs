@@ -216,6 +216,10 @@ impl World<'_> {
 
     pub(in crate::world) fn convert_monster(&mut self, index: usize, at: u64) -> bool {
         let actor = &self.zombies[index];
+        // BN counts a phantasm as immune.
+        if actor.is_hallucination() {
+            return true;
+        }
         let def = match reaction(self.map.catalog(), actor.kind.id()) {
             Reaction::Immune => return true,
             Reaction::Vulnerable => return false,
