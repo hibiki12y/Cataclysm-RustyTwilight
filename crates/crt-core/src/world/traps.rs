@@ -85,6 +85,9 @@ impl Area {
         let cell = map.at(p)?;
         let key = index(map, p);
         let id = cell.terrain.trap.as_deref().or_else(|| {
+            if let Some(marker) = self.markers.get(&key) {
+                return Some(marker.as_str());
+            }
             if self.removed.binary_search(&key).is_ok() {
                 return None;
             }
@@ -233,14 +236,7 @@ impl<'a> World<'a> {
             .with_context(|| format!("unknown trap {trap_id}"))?;
         let key = index(&self.map, p);
         let area = self.trap_area_mut();
-        if let Ok(i) = area.removed.binary_search(&key) {
-            area.removed.remove(i);
-        }
-        if let Ok(i) = area.replaced.binary_search_by_key(&key, |r| r.0) {
-            area.replaced.remove(i);
-        }
         area.markers.insert(key, trap.id.clone());
-        area.placed.insert(key, trap.id.clone());
         area.remember(key, trap);
         Ok(())
     }
@@ -256,6 +252,12 @@ impl<'a> World<'a> {
             .areas
             .get_mut(id)
             .expect("loaded floor")
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn remove_trap_at(&mut self, p: Point) {
+        let key = index(&self.map, p);
+        self.trap_area_mut().remove(key);
     }
 
     /// A report can install a camp on a previously explored floor. Keep
@@ -341,11 +343,13 @@ impl<'a> World<'a> {
         let cell = self.map.at(p);
         let placed = if let Some(area) = self.trap_area() {
             let key = index(&self.map, p);
-            area.removed
-                .binary_search(&key)
-                .is_err()
-                .then(|| area.placed.get(&key).map(String::as_str))
-                .flatten()
+            area.markers.get(&key).map(String::as_str).or_else(|| {
+                area.removed
+                    .binary_search(&key)
+                    .is_err()
+                    .then(|| area.placed.get(&key).map(String::as_str))
+                    .flatten()
+            })
         } else {
             self.map
                 .initial_traps()

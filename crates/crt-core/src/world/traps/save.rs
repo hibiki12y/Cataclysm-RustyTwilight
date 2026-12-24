@@ -58,22 +58,6 @@ impl Area {
         self.placed = expected.placed;
         self.restore_installations(map, world, ids)?;
         ensure!(
-            world.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_SPECIAL)
-                || self.markers.is_empty(),
-            "construction markers require items-construction-special rules"
-        );
-        let limit = u32::from(map.width()) * u32::from(map.height());
-        for (&key, id) in &self.markers {
-            ensure!(
-                key < limit
-                    && matches!(id.as_str(), "tr_firewood_source" | "tr_practice_target")
-                    && map.catalog().trap(id).is_some()
-                    && !self.placed.contains_key(&key),
-                "invalid construction marker"
-            );
-            self.placed.insert(key, id.clone());
-        }
-        ensure!(
             (wheels || self.replaced.is_empty())
                 && self.replaced.windows(2).all(|w| w[0].0 < w[1].0),
             "invalid replacement trap list"
@@ -99,6 +83,22 @@ impl Area {
                 && self.removed.iter().all(|key| self.placed.contains_key(key)),
             "invalid or repeated removed trap"
         );
+        ensure!(
+            world.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_SPECIAL)
+                || self.markers.is_empty(),
+            "construction markers require items-construction-special rules"
+        );
+        let limit = u32::from(map.width()) * u32::from(map.height());
+        for (&key, id) in &self.markers {
+            ensure!(
+                key < limit
+                    && matches!(id.as_str(), "tr_firewood_source" | "tr_practice_target")
+                    && map.catalog().trap(id).is_some()
+                    && (!self.placed.contains_key(&key)
+                        || self.removed.binary_search(&key).is_ok()),
+                "invalid construction marker"
+            );
+        }
         let size = u32::from(map.width()) * u32::from(map.height());
         ensure!(
             self.known.len() <= size as usize

@@ -92,16 +92,16 @@ impl World<'_> {
     /// the extraction square back to `t_dirt`. Returns true if reverted.
     pub fn done_extract_maybe_revert_to_dirt(&mut self, p: Point) -> Result<bool> {
         self.require_special_constructions()?;
+        let dirt = self
+            .map
+            .catalog()
+            .terrain("t_dirt")
+            .context("missing t_dirt")?;
+        let mut cell = self.map.at(p).context("site outside map")?;
         let mut rolls = self.settlement.as_ref().context("no settlement")?.rolls;
         let revert = rolls.below(10) == 0;
         self.settlement.as_mut().context("no settlement")?.rolls = rolls;
         if revert {
-            let dirt = self
-                .map
-                .catalog()
-                .terrain("t_dirt")
-                .context("missing t_dirt")?;
-            let mut cell = self.map.at(p).context("site outside map")?;
             cell.terrain = dirt;
             self.edit_site(p, cell);
             self.refresh_senses();
@@ -165,8 +165,7 @@ impl World<'_> {
                     fades: 3_600,
                     capped: false,
                 };
-                if self.training().is_some() {
-                    let _ = self.add_morale(&gain);
+                if self.training().is_some() && self.add_morale(&gain).is_ok() {
                     granted = burial_morale;
                 }
             }
@@ -310,18 +309,76 @@ mod tests {
         assert!(reverted > 0 && reverted < 20, "reverted={reverted}/50");
     }
 
-    /// `done_grave` removes corpses on the site and clears `SEALED` furniture
-    /// on a proper burial.
+    /// Placing a firewood marker on a tile whose initial map trap was
+    /// removed persists cleanly across `snapshot()` and `restore_snapshot()`.
+    #[test]
+    fn marker_on_removed_initial_trap_round_trips() {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".....", ".....", "....."],
+            "fill_ter": "t_dirt",
+        }))
+        .unwrap();
+        let site = p(2, 0);
+        let make = || {
+            let mut map = spec.build(data()).unwrap();
+            map.initial_traps.push(crate::TrapPlacement {
+                position: site,
+                id: "tr_beartrap",
+            });
+            let mut w = World::new(map, p(1, 1)).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data())).unwrap();
+            w.seed_combat(42);
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_lifecycle(42).unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.enable_ranged().unwrap();
+            w.enable_traps(42).unwrap();
+            w
+        };
+        let mut w = make();
+        w.remove_trap_at(site);
+        assert!(w.check_no_trap(site));
+        w.done_mark_firewood(site).unwrap();
+        assert!(!w.check_no_trap(site));
+
+        let snap = w.snapshot().unwrap();
+        let mut copy = make();
+        copy.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(
+            copy.known_trap(site).map(|t| t.id.as_str()),
+            Some("tr_firewood_source")
+        );
+    }
+
+    /// `done_grave` removes corpses on the site, grants `morale_funeral` to a
+    /// `SPIRITUAL` survivor burying a `HUMAN` corpse, and clears `SEALED`
+    /// furniture on a proper burial.
     #[test]
     fn grave_buries_corpse_and_clears_sealed_furniture() {
         let mut w = world(Some(Wave::CURRENT));
-        w.spawn_monster(p(2, 1), "mon_zombie").unwrap();
+        let survivor = w.survivor().unwrap();
+        let profile = crate::character::CharacterProfile::valley(survivor, 0);
+        w.enable_training(&profile).unwrap();
+        w.enable_mutations(&["SPIRITUAL"]).unwrap();
+        w.apply(crate::Action::Wait);
+        let site = p(2, 1);
+        w.spawn_monster(site, "mon_blank").unwrap();
         let mut blasts = Default::default();
         w.hit_in(0, 1000, KillCredit::Survivor, &mut blasts);
         blasts.resolve(&mut w);
+        let cell = crate::Cell {
+            terrain: data().terrain("t_dirt").unwrap(),
+            furniture: Some(data().furniture("f_coffin_c").unwrap()),
+        };
+        w.set_site_tile(site, cell);
         assert_eq!(w.corpses().count(), 1);
-        let report = w.done_grave(p(2, 1)).unwrap();
+        let report = w.done_grave(site).unwrap();
         assert_eq!(report.buried, 1);
+        assert!(report.proper_burial);
+        assert_eq!(report.morale_bonus, 50);
+        assert!(w.map.at(site).unwrap().furniture.is_none());
         assert_eq!(w.corpses().count(), 0);
     }
 }
