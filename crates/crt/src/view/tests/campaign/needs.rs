@@ -555,13 +555,7 @@ fn dirty_food_says_so_and_hidden_poison_does_not() {
             {"typeid":"mushroom","charges":1,"poison":4,"item_tags":["HIDDEN_POISON"]}]
     }});
     let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
-    let mut game = imported_campaign(
-        save,
-        Start {
-            campaign_rules: CampaignRules::FungalInfection,
-            ..Default::default()
-        },
-    );
+    let mut game = imported_campaign(save, Start::default());
     let id = |game: &Session, name: &str| {
         let world = &game.mission.world;
         let found = world.instances().find(|it| world.item_id(it.kind) == name);

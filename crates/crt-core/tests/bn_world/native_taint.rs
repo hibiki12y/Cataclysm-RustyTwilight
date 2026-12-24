@@ -24,6 +24,8 @@ fn carry(files: &Files, inventory: Value) {
     edit_native(files, "test.sav", |save| {
         save["player"]["inv"] = inventory;
         save["player"]["worn"] = json!([{"typeid":"backpack"}]);
+        save["player"]["stored_calories"] = json!(16000);
+        save["player"]["thirst"] = json!(300);
         save["active_monsters"] = json!([]);
     });
 }
@@ -66,10 +68,9 @@ fn sickness(w: &World<'_>) -> u32 {
 }
 
 fn poisoned(w: &World<'_>) -> Option<u64> {
-    let conditions = w.combat_conditions();
-    conditions
+    w.combat_conditions()
         .get(&CombatCondition::Poisoned)
-        .map(|&n| u64::from(n))
+        .copied()
 }
 
 fn bytes(w: &World<'_>) -> Vec<u8> {

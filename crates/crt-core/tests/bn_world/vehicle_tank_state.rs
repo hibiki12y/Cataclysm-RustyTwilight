@@ -295,12 +295,10 @@ fn vehicle_tank_keeps_nonfood_sewage_poison() {
     let w = game(&save, true).unwrap();
     assert_eq!(w.vehicle(1).unwrap().fuel("water_sewage"), 12);
     assert_eq!(liquid(&resume(&save, &w), 1).poison, 7);
-    for (key, value) in [("rot", 100)] {
-        let mut invalid = input.clone();
-        invalid[0]["vehicles"][0]["parts"][1]["base"]["contents"]["items"][0][key] = json!(value);
-        files.map(&invalid);
-        assert!(files.load().is_err(), "{key}");
-    }
+    let mut invalid = input.clone();
+    invalid[0]["vehicles"][0]["parts"][1]["base"]["contents"]["items"][0]["rot"] = json!(100);
+    files.map(&invalid);
+    assert!(files.load().is_err(), "rot");
 }
 
 /// A valid replacement chassis alone cannot prove that a checkpoint

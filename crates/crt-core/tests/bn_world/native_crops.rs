@@ -735,6 +735,7 @@ fn crop_rows_and_item_limit_are_checked() {
 fn a_sown_culture_keeps_its_taint() {
     let files = field(Vec::new());
     edit_json(&files, "test.sav", |save| {
+        save["player"]["worn"] = json!([{"typeid":"backpack"}]);
         save["player"]["inv"] = json!([{"typeid":"mushroom_culture","charges":1,"poison":5,
             "item_tags":["HIDDEN_POISON"]}]);
     });
