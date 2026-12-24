@@ -3,12 +3,14 @@
 mod cables;
 mod contents;
 mod links;
+pub(super) use links::bubble_corner;
 mod parts;
 mod tanks;
 use super::super::{children, count};
 use super::{offset, valid_id, Inventory, Point, StartingItem, World};
 use crate::{
     vehicles::{Vehicle, VehicleIdentity, VehiclePart},
+    world::vehicles::VehicleLinks,
     Direction,
 };
 use anyhow::{ensure, Context, Result};
@@ -32,6 +34,8 @@ pub(super) struct RawVehicle {
     labels: Vec<parts::Label>,
     #[serde(flatten)]
     motion: super::boarding::Motion,
+    #[serde(flatten)]
+    links: links::Raw,
 }
 #[derive(Deserialize)]
 struct Part {
@@ -54,6 +58,8 @@ struct Part {
     z_offset: i32,
     #[serde(flatten)]
     targets: cables::Targets,
+    #[serde(flatten)]
+    links: links::RawPart,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,6 +88,10 @@ pub(in crate::world::bn_save) struct Parked {
     tank_cooling: Vec<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) identity: Option<VehicleIdentity>,
+    #[serde(default, skip_serializing_if = "VehicleLinks::is_empty")]
+    pub(super) links: VehicleLinks,
+    #[serde(skip)]
+    tow_point: Option<super::Abs>,
 }
 
 impl RawVehicle {
@@ -140,6 +150,8 @@ impl RawVehicle {
             cargo_parts: vec![],
             cooling_parts: vec![],
             tank_cooling: vec![],
+            links: Default::default(),
+            tow_point: None,
         };
         for p in self.parts {
             let def = data
@@ -237,6 +249,9 @@ impl RawVehicle {
                 );
                 if hp > 0 {
                     result.battery_j += u64::from(level) * 1000;
+                    result
+                        .links
+                        .charged(result.parts.len(), u64::from(level) * 1000);
                 }
             } else if def.flags.contains("FLUIDTANK") {
                 if let [fuel] = contents {
@@ -264,6 +279,10 @@ impl RawVehicle {
                 ));
             }
             let index = result.parts.len();
+            p.links.read(p.flags, index, &mut result.links);
+            if def.flags.contains("TOW_CABLE") && hp > 0 {
+                result.links.cable = inventory.lasting_item(&p.base, None).ok().flatten();
+            }
             // map::unboard_vehicle clears the flag but can leave passenger_id.
             if p.flags & 1 != 0 {
                 result
@@ -291,6 +310,8 @@ impl RawVehicle {
                 .warnings
                 .insert("A vehicle label without a part was omitted.".into());
         }
+        let locked = result.motion.is_locked;
+        links::read(self.links, [px, py], locked, &mut result, inventory)?;
         inventory.warnings.insert(
             "Vehicle headings use the nearest 45 degrees. Unattended vehicles are parked.".into(),
         );
@@ -335,12 +356,15 @@ impl Parked {
         self.validate_tank_switches(world)?;
         let mut cargo_parts = Vec::new();
         let mut cooling_parts = Default::default();
-        let cargo = if world.vehicle_refrigeration_enabled() {
+        // Racked parts take their cargo with them, so keep its mounts.
+        let racks =
+            !self.links.carried.is_empty() && world.in_wave(crate::world::gates::B_VEHICLE_LINKS);
+        let cargo = if world.vehicle_refrigeration_enabled() || racks {
             ensure!(
                 self.cargo_parts.len() == self.cargo.len(),
                 "missing original cargo mounts"
             );
-            if self.battery_j > 0 {
+            if world.vehicle_refrigeration_enabled() && self.battery_j > 0 {
                 cooling_parts = self.enabled_coolers().collect();
             }
             let mut cargo = Vec::new();
