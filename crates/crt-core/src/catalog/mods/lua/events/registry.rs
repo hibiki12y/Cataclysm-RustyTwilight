@@ -62,6 +62,8 @@ pub(crate) struct Calls {
     /// Whether all mods share one order for each name.
     shared: bool,
     heard: BTreeSet<&'static str>,
+    /// Whether actions call the entries of the BN data tables.
+    tables: bool,
 }
 
 impl Calls {
@@ -75,10 +77,17 @@ impl Calls {
             })
             .map(|hook| hook.name)
             .collect();
-        Self { shared, heard }
+        Self {
+            shared,
+            heard,
+            tables: in_wave(crate::world::gates::LUA_DATA_TABLES_ACTIONS),
+        }
     }
     pub(super) fn shared(&self) -> bool {
         self.shared
+    }
+    pub(super) fn tables(&self) -> bool {
+        self.tables
     }
     pub(super) fn hears(&self, name: &str) -> bool {
         self.heard.contains(name)

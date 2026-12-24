@@ -1,7 +1,8 @@
 //! World hook dispatchers gated on `gates::LUA_WORLD_HOOKS`.
 
 use super::World;
-use crate::{world::gates, Point};
+use crate::mods::{Event, Stop};
+use crate::{overmap::Vertical, world::gates, Point};
 
 impl World<'_> {
     pub(in crate::world) fn lua_mission_start(&mut self, mission_id: &str) {
@@ -60,20 +61,42 @@ impl World<'_> {
         }
     }
 
-    #[allow(dead_code)]
-    pub(in crate::world) fn lua_elevator_try_use(&mut self, pos: Point, om_terrain: &str) -> bool {
-        if !self.in_wave(gates::LUA_WORLD_HOOKS) {
+    /// BN `on_elevator_try_use`, before an elevator moves. Stairs, and any
+    /// place without an elevator that way, are not asked. A refusal costs no
+    /// time and is told in the messages.
+    pub fn lua_elevator_try_use(&mut self, dir: Vertical) -> bool {
+        if !self.in_wave(gates::LUA_WORLD_HOOKS) || self.can_travel_vertical(dir) {
             return true;
         }
-        let z = self.elevation();
-        if let Some(session) = &mut self.lua_session {
-            match session.emit_elevator_try_use((pos.x.into(), pos.y.into(), z.into()), om_terrain)
-            {
-                Ok(allowed) => return allowed,
-                Err(e) => session.report_error(e),
+        let Some(om_terrain) = self.map.lift_name(dir).map(str::to_owned) else {
+            return true;
+        };
+        // BN passes the square of the control that was examined.
+        let control = crate::Direction::ALL
+            .into_iter()
+            .filter_map(|d| self.player.neighbor(d))
+            .find(|&p| {
+                self.map
+                    .at(p)
+                    .is_some_and(|c| c.terrain.id == "t_elevator_control")
+            })
+            .unwrap_or(self.player);
+        let pos = (control.x.into(), control.y.into(), self.elevation().into());
+        let Some(session) = &mut self.lua_session else {
+            return true;
+        };
+        match session.ask(Event::Elevator(pos, &om_terrain), Stop::Early) {
+            Ok(reply) if !reply.allowed => {
+                session
+                    .notice("승강기가 반응하지 않습니다. / The elevator does not respond.".into());
+                false
+            }
+            Ok(_) => true,
+            Err(e) => {
+                session.report_error(e);
+                true
             }
         }
-        true
     }
 }
 

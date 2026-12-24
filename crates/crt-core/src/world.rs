@@ -46,6 +46,8 @@ mod lifecycle;
 mod loot_zones;
 #[cfg(feature = "lua")]
 mod lua;
+#[cfg(feature = "lua")]
+use lua::ask_evolve as lua_creature_evolve;
 #[cfg(not(feature = "lua"))]
 #[path = "world/lua/creature.rs"]
 mod lua_creature;
@@ -1362,6 +1364,8 @@ impl<'a> World<'a> {
         // After everything that can still kill a resident in this step.
         self.settle_residents();
         self.observe();
+        #[cfg(feature = "lua")]
+        self.lua_sync_mutations();
         // A normal action also pays for the interruption. Explicit waits
         // already account for world time, and work stops at the symptom.
         let fall_delay = self.take_mount_fall_delay();

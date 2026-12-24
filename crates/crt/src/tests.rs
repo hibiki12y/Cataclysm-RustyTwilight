@@ -792,6 +792,8 @@ mod campaign;
 mod combat_routes;
 mod hand_armor;
 mod injury_routes;
+#[cfg(feature = "lua")]
+mod lua_tables;
 mod pickup;
 mod pouring;
 mod ranged_routes;

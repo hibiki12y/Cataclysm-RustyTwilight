@@ -11,6 +11,8 @@ mod lua_callbacks;
 mod lua_civilians;
 #[path = "../lua_creature_hooks.rs"]
 mod lua_creature_hooks;
+#[path = "../lua_data_tables.rs"]
+mod lua_data_tables;
 #[path = "../lua_devices.rs"]
 mod lua_devices;
 #[path = "../lua_drones.rs"]

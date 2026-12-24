@@ -38,6 +38,7 @@ impl Language {
             Descend => self.text("난간 내려가기", "Descend ledge"),
             Disarm => self.text("함정 해체", "Disarm trap"),
             Deploy => self.text("함정 설치", "Set trap"),
+            Examine => self.text("모드 조사", "Examine (mod)"),
         }
     }
 
@@ -478,6 +479,12 @@ impl View {
                 rule.clone()
             },
         ];
+        if Examine.available(game) {
+            lines.push(line(tr(
+                "; 모드 조사   1–9 방향 · 5 발밑 · . 실행",
+                "; examine (mod)   1–9 · 5 underfoot · . go",
+            )));
+        }
         if menu.input == Wire {
             let directions = [
                 tr("북", "North"),

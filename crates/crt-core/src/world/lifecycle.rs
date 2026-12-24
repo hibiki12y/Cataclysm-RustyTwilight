@@ -871,28 +871,12 @@ impl World<'_> {
             let mut allow = |mon: &str, from: &str, into: &str| {
                 #[cfg(feature = "lua")]
                 {
-                    if !lua_enabled {
-                        return true;
-                    }
-                    let Some(session) = lua_session.as_mut() else {
-                        return true;
-                    };
-                    match session.ask(
-                        crate::mods::Event::Creature(
-                            crate::mods::CreatureEvent::MonsterTryEvolve {
-                                monster: mon,
-                                from,
-                                into,
-                            },
-                        ),
-                        crate::mods::Stop::Early,
-                    ) {
-                        Ok(reply) => reply.allowed,
-                        Err(e) => {
-                            session.report_error(e);
-                            true
-                        }
-                    }
+                    crate::world::lua_creature_evolve(
+                        lua_session.as_mut().filter(|_| lua_enabled),
+                        mon,
+                        from,
+                        into,
+                    )
                 }
                 #[cfg(not(feature = "lua"))]
                 {

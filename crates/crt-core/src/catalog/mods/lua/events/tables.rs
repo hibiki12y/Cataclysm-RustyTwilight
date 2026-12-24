@@ -1,10 +1,24 @@
 //! BN Lua data tables (`src/catalua.cpp:342-381`): registers every table on
-//! `game` and executes keyed callbacks in a fresh budgeted VM so runaway
-//! scripts fail only that action.
+//! `game` and calls the entry of an action with BN's arguments, in a fresh
+//! budgeted VM, so that a runaway script fails only that callback.
 
-use super::{checked, Program, Session};
-use anyhow::{ensure, Result};
-use mlua::{Function, Lua, Table, Value};
+use super::{character, checked, storage::Tripoint, CharacterEvent, CraftResultParams, Session};
+use anyhow::{ensure, Context, Result};
+use mlua::{Function, Lua, Table, UserData, UserDataMethods, Value};
+use std::{collections::BTreeSet, sync::Arc};
+
+/// The tables that an action of the game calls.
+const CALLED: &[&str] = &[
+    "activity_functions",
+    "dialogue_functions",
+    "examine_functions",
+    "mutation_functions",
+    "recipe_functions",
+    "spell_functions",
+];
+
+/// The longest Lua activity: one day.
+const MAX_ACTIVITY_TURNS: i64 = 86_400;
 
 /// Every BN function table in `src/catalua.cpp:342-381` except
 /// `iuse_functions` and `monster_ai_functions` (installed separately).
@@ -58,131 +72,411 @@ pub(in crate::catalog::mods::lua) fn install(lua: &Lua, game: &Table) -> mlua::R
     Ok(())
 }
 
-/// Run `game[table][key](arg)` inside a fresh budgeted VM. Returns `Ok(true)`
-/// if a function ran, `Ok(false)` if no handler was registered, or `Err` if
-/// the table is unknown or the script failed / exceeded its execution budget.
-pub(super) fn call_in_program(
-    program: &Program,
-    table: &str,
-    key: &str,
-    arg: &str,
-) -> Result<bool> {
-    ensure!(
-        BN_TABLES.contains(&table),
-        "unknown Lua data table `{table}`"
-    );
-    ensure!(!key.is_empty() && key.len() <= 128, "invalid table key");
-    let lua = program.start()?;
-    let tbl: Table = checked(lua.named_registry_value(&registry_key(table)))?;
-    let func: Option<Function> = checked(tbl.raw_get(key))?;
-    let Some(func) = func else {
-        return Ok(false);
+/// The table entries that the mods of a campaign registered.
+pub(super) type Entries = Arc<BTreeSet<(&'static str, String)>>;
+
+/// What one mod registered in the tables that the game calls.
+pub(super) fn registered(lua: &Lua) -> Result<Vec<(&'static str, String)>> {
+    let mut found = vec![];
+    for &name in CALLED {
+        let table: Table = checked(lua.named_registry_value(&registry_key(name)))?;
+        for pair in table.pairs::<Value, Value>() {
+            if let (Value::String(key), _) = checked(pair)? {
+                let key = checked(key.to_str())?;
+                ensure!(
+                    !key.is_empty() && key.len() <= 128 && found.len() < 1024,
+                    "invalid Lua {name} key"
+                );
+                found.push((name, key.to_owned()));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// BN `assign_lua_activity`, as far as CRT runs it.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct LuaActivity {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) turns: u32,
+    pub(crate) on_turn: String,
+    pub(crate) on_finish: String,
+    pub(crate) interruptable: bool,
+    pos: Option<Tripoint>,
+    data: Vec<(String, Datum)>,
+}
+
+#[derive(Clone, Debug)]
+enum Datum {
+    Boolean(bool),
+    Integer(i64),
+    Number(f64),
+    Text(String),
+}
+
+struct ActivityType(String);
+impl UserData for ActivityType {
+    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
+        m.add_method("str", |_, id, ()| Ok(id.0.clone()));
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Turns(i64);
+impl UserData for Turns {}
+
+/// The globals that the options of an activity are made with.
+fn install_activity(lua: &Lua) -> mlua::Result<()> {
+    lua.set_named_registry_value("crt.activities", lua.create_table()?)?;
+    let kind = lua.create_table()?;
+    kind.raw_set(
+        "new",
+        lua.create_function(|_, id: String| Ok(ActivityType(id)))?,
+    )?;
+    lua.globals().raw_set("ActivityTypeId", kind)?;
+    let duration = lua.create_table()?;
+    for (name, turns) in [
+        ("from_turns", 1),
+        ("from_seconds", 1),
+        ("from_minutes", 60),
+        ("from_hours", 3600),
+    ] {
+        duration.raw_set(
+            name,
+            lua.create_function(move |_, n: i64| Ok(Turns(n.saturating_mul(turns))))?,
+        )?;
+    }
+    lua.globals().raw_set("TimeDuration", duration)
+}
+
+/// Keep the request of `who:assign_lua_activity`. The world runs it when the
+/// callback has returned. Only a table callback has a place to keep it.
+pub(super) fn assign_activity(lua: &Lua, options: Table) -> mlua::Result<()> {
+    let queue: Table = lua.named_registry_value("crt.activities")?;
+    if queue.raw_len() >= 4 {
+        return Err(mlua::Error::runtime("too many Lua activities"));
+    }
+    queue.raw_push(options)
+}
+
+fn read_activity(options: Table) -> Result<LuaActivity> {
+    let text = |key: &str| -> Result<String> {
+        let value: Option<String> = checked(options.raw_get(key))?;
+        let value = value.unwrap_or_default();
+        ensure!(value.len() <= 128, "invalid Lua activity {key}");
+        Ok(value)
     };
-    checked(func.call::<_, Value>(arg))?;
-    Ok(true)
+    let kind: mlua::AnyUserData = checked(options.raw_get("type")).context("activity type")?;
+    let id = checked(kind.borrow::<ActivityType>())?.0.clone();
+    let duration: mlua::AnyUserData =
+        checked(options.raw_get("duration")).context("activity duration")?;
+    let turns = checked(duration.borrow::<Turns>())?.0;
+    ensure!(
+        (0..=MAX_ACTIVITY_TURNS).contains(&turns) && id.len() <= 128,
+        "invalid Lua activity duration"
+    );
+    let pos = match checked(options.raw_get::<_, Value>("pos"))? {
+        Value::Nil => None,
+        Value::UserData(p) => Some(*checked(p.borrow::<Tripoint>())?),
+        _ => anyhow::bail!("invalid Lua activity pos"),
+    };
+    let mut data = vec![];
+    if let Some(table) = checked(options.raw_get::<_, Option<Table>>("data"))? {
+        for pair in table.pairs::<String, Value>() {
+            let (key, value) = checked(pair)?;
+            ensure!(
+                data.len() < 64 && key.len() <= 128,
+                "too much activity data"
+            );
+            let value = match value {
+                Value::Boolean(b) => Datum::Boolean(b),
+                Value::Integer(n) => Datum::Integer(n),
+                Value::Number(n) => Datum::Number(n),
+                Value::String(s) if s.as_bytes().len() <= 2048 => {
+                    Datum::Text(checked(s.to_str())?.to_owned())
+                }
+                _ => anyhow::bail!("unsupported Lua activity data at {key}"),
+            };
+            data.push((key, value));
+        }
+    }
+    data.sort_by(|a, b| a.0.cmp(&b.0));
+    let interruptable: Option<bool> = checked(options.raw_get("interruptable"))?;
+    Ok(LuaActivity {
+        name: text("name")?,
+        on_turn: text("on_turn")?,
+        on_finish: text("on_finish")?,
+        interruptable: interruptable.unwrap_or(true),
+        turns: turns as u32,
+        id,
+        pos,
+        data,
+    })
+}
+
+/// What a callback left behind.
+#[derive(Debug, Default)]
+pub(crate) struct Called {
+    /// Whether the callback returned something that is false in Lua.
+    pub(crate) falsy: bool,
+    pub(crate) text: Option<String>,
+    pub(crate) activities: Vec<LuaActivity>,
+}
+
+fn view<'lua>(lua: &'lua Lua) -> mlua::Result<mlua::AnyUserData<'lua>> {
+    let event = CharacterEvent::WakeUp;
+    let params = lua.create_table()?;
+    character::parameters(lua, event, &params)?;
+    params.raw_get("char")
 }
 
 impl Session {
-    /// Invoke `game[table][key](arg)` across active programs, returning `true`
-    /// if at least one handler ran. Rejects unknown table names; errors inside
-    /// a handler are reported on that program so later handlers still run.
-    pub(crate) fn call_table(&mut self, table: &str, key: &str, arg: &str) -> Result<bool> {
-        ensure!(
-            BN_TABLES.contains(&table),
-            "unknown Lua data table `{table}`"
-        );
-        let mut ran = false;
-        let programs = self.programs.clone();
-        for program in programs.iter() {
-            match call_in_program(program, table, key, arg) {
-                Ok(hit) => ran |= hit,
-                Err(err) => self.report_error(err),
+    pub(crate) fn has_table(&self, table: &str) -> bool {
+        self.tables.iter().any(|(t, _)| *t == table)
+    }
+
+    pub(crate) fn has_entry(&self, table: &str, key: &str) -> bool {
+        self.tables.iter().any(|(t, k)| *t == table && k == key)
+    }
+
+    /// Call `game[table][key]`, or its member `field`. BN has one Lua state,
+    /// so the mod that wrote a key last owns it. `None` when no mod has the
+    /// entry, or when it failed. An error changes nothing else.
+    fn call_entry(
+        &mut self,
+        table: &'static str,
+        key: &str,
+        field: Option<&str>,
+        build: impl Fn(&Lua, &Table<'_>) -> mlua::Result<()>,
+    ) -> Option<Called> {
+        if !self.has_entry(table, key) {
+            return None;
+        }
+        match self.run_entry(table, key, field, build) {
+            Ok(called) => called,
+            Err(e) => {
+                self.report_error(e.context(format!("{table}.{key}")));
+                None
             }
         }
-        Ok(ran)
     }
 
-    pub(crate) fn call_examine(&mut self, key: &str, arg: &str) -> Result<bool> {
-        self.call_table("examine_functions", key, arg)
+    fn run_entry(
+        &mut self,
+        table: &str,
+        key: &str,
+        field: Option<&str>,
+        build: impl Fn(&Lua, &Table<'_>) -> mlua::Result<()>,
+    ) -> Result<Option<Called>> {
+        let programs = self.programs.clone();
+        for program in programs.iter().rev() {
+            if program.rpg() || program.drone_mod() || program.trap_module() {
+                continue;
+            }
+            let lua = program.start()?;
+            let entries: Table = checked(lua.named_registry_value(&registry_key(table)))?;
+            let entry: Value = checked(entries.raw_get(key))?;
+            if matches!(entry, Value::Nil) {
+                continue;
+            }
+            let function: Option<Function> = match (field, entry) {
+                (None, Value::Function(f)) => Some(f),
+                (Some(field), Value::Table(t)) => checked(t.raw_get(field))?,
+                _ => anyhow::bail!("wrong shape of a Lua entry"),
+            };
+            let Some(function) = function else {
+                return Ok(None);
+            };
+            let mut storage = self.storage.clone();
+            storage.apply(&program.id, &lua)?;
+            let shared = storage.has_character();
+            if shared {
+                storage.apply_character(&lua)?;
+            }
+            checked(install_activity(&lua))?;
+            let log: Table = checked(lua.named_registry_value("crt.log"))?;
+            checked(log.clear())?;
+            let params = checked(lua.create_table())?;
+            checked(build(&lua, &params))?;
+            let value: Value = checked(function.call(params))?;
+            let queue: Table = checked(lua.named_registry_value("crt.activities"))?;
+            let activities = queue
+                .sequence_values::<Table>()
+                .map(|t| read_activity(checked(t)?))
+                .collect::<Result<Vec<_>>>()?;
+            let lines = checked(
+                log.sequence_values::<String>()
+                    .collect::<mlua::Result<Vec<_>>>(),
+            )?;
+            storage.capture(&program.id, &lua)?;
+            if shared {
+                storage.capture_character(&lua)?;
+            }
+            let called = Called {
+                falsy: matches!(value, Value::Nil | Value::Boolean(false)),
+                text: match value {
+                    Value::String(s) => Some(checked(s.to_str())?.to_owned()),
+                    _ => None,
+                },
+                activities,
+            };
+            self.storage = storage;
+            let id = program.id.clone();
+            for line in lines {
+                self.message(format!("{id}: {line}"));
+            }
+            return Ok(Some(called));
+        }
+        Ok(None)
     }
 
-    pub(crate) fn call_activity(&mut self, key: &str, arg: &str) -> Result<bool> {
-        self.call_table("activity_functions", key, arg)
+    pub(crate) fn call_examine(
+        &mut self,
+        key: &str,
+        pos: (i32, i32, i32),
+        terrain: &str,
+        furniture: Option<&str>,
+    ) -> Option<Called> {
+        self.call_entry("examine_functions", key, None, |lua, params| {
+            params.raw_set("user", view(lua)?)?;
+            params.raw_set("pos", Tripoint(pos.0, pos.1, pos.2))?;
+            params.raw_set("terrain", character::id_view(lua, terrain)?)?;
+            if let Some(furniture) = furniture {
+                params.raw_set("furniture", character::id_view(lua, furniture)?)?;
+            }
+            Ok(())
+        })
     }
 
-    pub(crate) fn call_dialogue(&mut self, key: &str, arg: &str) -> Result<bool> {
-        self.call_table("dialogue_functions", key, arg)
+    /// BN `run_lua_activity_callback`.
+    pub(crate) fn call_activity(
+        &mut self,
+        key: &str,
+        act: &LuaActivity,
+        turns_left: u32,
+    ) -> Option<Called> {
+        self.call_entry("activity_functions", key, None, |lua, params| {
+            params.raw_set("user", view(lua)?)?;
+            let activity = lua.create_table()?;
+            activity.raw_set("id", act.id.as_str())?;
+            activity.raw_set("moves_total", u64::from(act.turns) * 100)?;
+            activity.raw_set("moves_left", u64::from(turns_left) * 100)?;
+            params.raw_set("activity", activity)?;
+            params.raw_set("name", act.name.as_str())?;
+            let data = lua.create_table()?;
+            for (key, value) in &act.data {
+                match value {
+                    Datum::Boolean(b) => data.raw_set(key.as_str(), *b)?,
+                    Datum::Integer(n) => data.raw_set(key.as_str(), *n)?,
+                    Datum::Number(n) => data.raw_set(key.as_str(), *n)?,
+                    Datum::Text(s) => data.raw_set(key.as_str(), s.as_str())?,
+                }
+            }
+            params.raw_set("data", data)?;
+            if let Some(pos) = act.pos {
+                params.raw_set("pos", pos)?;
+            }
+            Ok(())
+        })
     }
 
-    pub(crate) fn call_recipe(&mut self, key: &str, arg: &str) -> Result<bool> {
-        self.call_table("recipe_functions", key, arg)
+    /// BN `lua_recipe_actor::call_on_craft`.
+    pub(crate) fn call_recipe(&mut self, data: CraftResultParams<'_>) -> Option<Called> {
+        self.call_entry(
+            "recipe_functions",
+            data.recipe_id,
+            Some("on_craft"),
+            |lua, params| character::parameters(lua, CharacterEvent::CraftResult(data), params),
+        )
     }
 
-    pub(crate) fn call_spell(&mut self, key: &str, arg: &str) -> Result<bool> {
-        self.call_table("spell_functions", key, arg)
+    /// BN `lua_ispell_actor`: `on_try_cast`, or `on_cast` with a target.
+    pub(crate) fn call_spell(
+        &mut self,
+        spell: &str,
+        target: Option<(i32, i32, i32)>,
+    ) -> Option<Called> {
+        let field = if target.is_some() {
+            "on_cast"
+        } else {
+            "on_try_cast"
+        };
+        self.call_entry("spell_functions", spell, Some(field), |lua, params| {
+            params.raw_set("char", view(lua)?)?;
+            let s = lua.create_table()?;
+            s.raw_set("id", spell)?;
+            params.raw_set("spell", s)?;
+            if let Some(p) = target {
+                params.raw_set("target_pos", Tripoint(p.0, p.1, p.2))?;
+            }
+            Ok(())
+        })
     }
 
-    pub(crate) fn call_mutation(&mut self, key: &str, arg: &str) -> Result<bool> {
-        self.call_table("mutation_functions", key, arg)
+    /// BN `lua_mutation_callback_actor`.
+    pub(crate) fn call_mutation(&mut self, id: &str, field: &str) -> Option<Called> {
+        self.call_entry("mutation_functions", id, Some(field), |lua, params| {
+            params.raw_set("user", view(lua)?)?;
+            params.raw_set("trait_id", character::id_view(lua, id)?)
+        })
+    }
+
+    /// BN `run_dialogue_callback`: keyed by the topic that the chosen line
+    /// leads to. A returned string names another topic.
+    pub(crate) fn call_dialogue(&mut self, topic: &str, npc: &str) -> Option<Called> {
+        self.call_entry("dialogue_functions", topic, None, |lua, params| {
+            params.raw_set("npc", character::talker(lua, npc)?)?;
+            params.raw_set("next_topic", topic)
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::{BTreeMap, BTreeSet};
+    use crate::catalog::mods::lua::events::Calls;
 
-    fn program(main_lua: &str) -> Program {
-        Program {
-            hooks: BTreeSet::new(),
-            entries: BTreeMap::new(),
-            iuse: BTreeSet::new(),
-            ai: BTreeSet::new(),
-            callbacks: BTreeSet::new(),
-            id: "tbl_test".to_owned(),
-            scripts: vec![("main.lua", main_lua.to_owned())],
-        }
+    fn session(script: &str, tables: bool) -> Session {
+        let calls = Calls::new(true, move |_| tables);
+        Session::for_test("tbl_test", script, calls).expect("a session")
     }
 
+    /// Verify that every table of BN exists on `game`, so a mod that fills
+    /// any of them loads.
     #[test]
-    fn all_bn_tables_exist_and_unknown_table_is_rejected() {
+    fn all_bn_tables_exist() {
         let mut script = String::new();
         for name in BN_TABLES {
             script.push_str(&format!("assert(type(game.{name}) == 'table', '{name}')\n"));
         }
         script.push_str("assert(game.nonexistent_table == nil)\n");
-        let prog = program(&script);
-        assert!(call_in_program(&prog, "nonexistent_table", "k", "").is_err());
-        assert!(!call_in_program(&prog, "examine_functions", "missing", "").unwrap());
+        script.push_str("game.add_hook('on_game_load', function() end)\n");
+        session(&script, true);
     }
 
+    /// What: a callback gets a table, keeps its return value and stops at the
+    /// instruction budget. How: call one good and one endless entry.
     #[test]
-    fn action_tables_invoke_callbacks_and_contain_budget_overrun() {
+    fn entries_get_parameters_and_contain_budget_overrun() {
         let script = r#"
-game.examine_functions.ex = function(a) assert(a == 'arg_ex', 'bad arg') return a end
-game.activity_functions.act = function(a) assert(a == 'arg_act', 'bad arg') return a end
-game.dialogue_functions.dlg = function(a) assert(a == 'arg_dlg', 'bad arg') return a end
-game.recipe_functions.rec = function(a) assert(a == 'arg_rec', 'bad arg') return a end
-game.spell_functions.spl = function(a) assert(a == 'arg_spl', 'bad arg') return a end
-game.mutation_functions.mut = function(a) assert(a == 'arg_mut', 'bad arg') return a end
-game.activity_functions.runaway = function()
-    while true do end
-end
+game.spell_functions.spl = {
+    on_try_cast = function(p)
+        gdebug.log_info(p.spell.id)
+        return false
+    end,
+    on_cast = function() while true do end end,
+}
 "#;
-        let prog = program(script);
-        for (tbl, key, expected) in [
-            ("examine_functions", "ex", "arg_ex"),
-            ("activity_functions", "act", "arg_act"),
-            ("dialogue_functions", "dlg", "arg_dlg"),
-            ("recipe_functions", "rec", "arg_rec"),
-            ("spell_functions", "spl", "arg_spl"),
-            ("mutation_functions", "mut", "arg_mut"),
-        ] {
-            assert!(call_in_program(&prog, tbl, key, expected).unwrap());
-        }
-        // Budget overrun returns Err without panicking or breaking later calls.
-        assert!(call_in_program(&prog, "activity_functions", "runaway", "").is_err());
-        assert!(call_in_program(&prog, "examine_functions", "ex", "arg_ex").unwrap());
+        let mut s = session(script, true);
+        assert!(s.has_table("spell_functions"));
+        assert!(s.call_spell("other", None).is_none());
+        assert!(s.call_spell("spl", None).expect("ran").falsy);
+        assert!(s.call_spell("spl", Some((1, 2, 0))).is_none());
+        assert!(s.call_spell("spl", None).is_some());
+        let said: Vec<_> = s.messages().iter().map(String::as_str).collect();
+        assert_eq!(said[0], "tbl_test: spl");
+        assert!(said[1].starts_with("Lua: spell_functions.spl"), "{said:?}");
     }
 
     #[test]

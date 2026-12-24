@@ -38,6 +38,7 @@ pub(super) use skills::prepare_ui;
 pub use skills::SkillDisplay;
 mod tables;
 pub(super) use tables::install as install_tables;
+pub(crate) use tables::{Called, LuaActivity};
 pub(super) mod traps;
 mod weather;
 mod world;
@@ -50,7 +51,7 @@ use anyhow::{ensure, Context, Result};
 pub(super) use bindings::install;
 use mlua::{Lua, Table};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
 pub(crate) use storage::Storage;
@@ -241,6 +242,8 @@ pub(crate) enum Event<'a> {
     Map(&'a [u32]),
     Character(CharacterEvent<'a>),
     Creature(CreatureEvent<'a>),
+    /// The square of the control and the mapgen id there.
+    Elevator((i32, i32, i32), &'a str),
 }
 
 impl Event<'_> {
@@ -257,6 +260,7 @@ impl Event<'_> {
             Self::Map(_) => &["on_mapgen_postprocess"],
             Self::Character(event) => event.names(),
             Self::Creature(c) => c.names(),
+            Self::Elevator(..) => &["on_elevator_try_use"],
         }
     }
 }
@@ -275,6 +279,11 @@ pub(crate) struct Session {
     menu: Option<LuaMenu>,
     appearance: Arc<[Appearance]>,
     calls: Calls,
+    /// The entries of the BN data tables that an action calls.
+    tables: tables::Entries,
+    /// The traits and the powered traits at the last look, for the callbacks
+    /// of `game.mutation_functions`. Never saved.
+    pub(crate) traits: Option<(BTreeSet<String>, BTreeSet<String>)>,
     /// What the list of mapgen functions said when the session started.
     mapgen: Arc<[String]>,
 }
@@ -285,6 +294,7 @@ impl Session {
         let mut weather = vec![];
         let mut storage = Storage::default();
         let mut menu = None;
+        let mut entries = BTreeSet::new();
         for p in &runtime.programs {
             if p.hooks.contains("on_weather_updated") {
                 weather.push(p.clone());
@@ -293,7 +303,15 @@ impl Session {
                 programs.push(p.clone());
                 continue;
             }
-            if p.ai.is_empty()
+            let found = if calls.tables() && !p.rpg() && !p.drone_mod() {
+                tables::registered(&p.start()?)?
+            } else {
+                vec![]
+            };
+            let listed = !found.is_empty();
+            entries.extend(found);
+            if !listed
+                && p.ai.is_empty()
                 && p.iuse.is_empty()
                 && !p.hooks.iter().any(|h| {
                     !matches!(
@@ -328,6 +346,7 @@ impl Session {
             programs.push(p.clone());
         }
         if !runtime.skills.is_empty()
+            || !entries.is_empty()
             || runtime.programs.iter().any(|p| {
                 p.hooks
                     .iter()
@@ -340,6 +359,8 @@ impl Session {
         let used = !programs.is_empty() || !weather.is_empty() || !mapgen.is_empty();
         Ok(used.then(|| Self {
             calls,
+            tables: Arc::new(entries),
+            traits: None,
             menu,
             appearance: runtime.appearance.clone(),
             weather: weather.into(),
@@ -358,11 +379,11 @@ impl Session {
     pub(crate) fn for_test(id: &str, script: &str, calls: Calls) -> Option<Self> {
         let mut program = Program {
             id: id.into(),
-            hooks: std::collections::BTreeSet::new(),
+            hooks: BTreeSet::new(),
             entries: BTreeMap::new(),
-            iuse: std::collections::BTreeSet::new(),
-            ai: std::collections::BTreeSet::new(),
-            callbacks: std::collections::BTreeSet::new(),
+            iuse: BTreeSet::new(),
+            ai: BTreeSet::new(),
+            callbacks: BTreeSet::new(),
             scripts: vec![("preload.lua", script.into())],
         };
         let lua = program.start().unwrap();
