@@ -1376,7 +1376,7 @@ impl World<'_> {
                 Outcome::Worn(kind)
             }
         } else if let Some(stats) = self.armor_stats(kind) {
-            if self.power_armor_blocks(id, item.equipped) {
+            if self.wear_denial(id).is_some() {
                 return Outcome::Blocked;
             }
             let worn = if item.equipped {
