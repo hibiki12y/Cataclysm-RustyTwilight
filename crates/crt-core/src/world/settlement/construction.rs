@@ -128,19 +128,7 @@ impl<'a> World<'a> {
             "wrong construction starting tile"
         );
         if start && plan.check_empty {
-            let open = cell.move_cost().is_some() || has_flag(cell, "LIQUID");
-            ensure!(
-                has_flag(cell, "FLAT") && cell.furniture.is_none() && open,
-                "construction requires a flat surface"
-            );
-            ensure!(
-                self.items_at(p).is_empty() && !self.corpses().any(|c| c.position == p),
-                "site occupied"
-            );
-            ensure!(
-                self.traps_on(p).next().is_none(),
-                "trap on the construction site"
-            );
+            self.check_empty_site(p, cell)?;
         }
         ensure!(self.crop_at(p).is_none(), "site occupied");
         if start {
@@ -170,6 +158,23 @@ impl<'a> World<'a> {
             plan.post_terrain.as_deref() != Some(cell.terrain.id.as_str())
                 && plan.post_furniture.as_deref() != Some(furniture),
             "already built"
+        );
+        Ok(())
+    }
+
+    pub(super) fn check_empty_site(&self, p: Point, cell: Cell<'_>) -> Result<()> {
+        let open = cell.move_cost().is_some() || has_flag(cell, "LIQUID");
+        ensure!(
+            has_flag(cell, "FLAT") && cell.furniture.is_none() && open,
+            "construction requires a flat surface"
+        );
+        ensure!(
+            self.items_at(p).is_empty() && !self.corpses().any(|c| c.position == p),
+            "site occupied"
+        );
+        ensure!(
+            self.traps_on(p).next().is_none(),
+            "trap on the construction site"
         );
         Ok(())
     }
