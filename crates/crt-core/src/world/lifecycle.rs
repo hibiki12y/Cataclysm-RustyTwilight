@@ -5,7 +5,7 @@ mod births;
 pub(super) use births::SlotRange;
 #[cfg(test)]
 pub(super) use births::CHAR;
-pub(in crate::world) use births::{Birth, BirthCause, Newborn};
+pub(in crate::world) use births::{Birth, BirthCause, Newborn, NECROMANCY};
 pub(super) use offspring::Side;
 mod breeding;
 pub(super) use breeding::State as Breeding;
@@ -483,7 +483,7 @@ impl World<'_> {
     }
 
     /// A sleeper sees nothing.
-    fn note_rising(&mut self, at: Point, def: &MonsterDefinition) {
+    pub(in crate::world) fn note_rising(&mut self, at: Point, def: &MonsterDefinition) {
         let asleep = self.needs.as_ref().is_some_and(|n| n.sleeping);
         if self.in_wave(2) && !asleep && self.can_see(at) {
             self.rising = Some(if def.species.contains("ROBOT") {

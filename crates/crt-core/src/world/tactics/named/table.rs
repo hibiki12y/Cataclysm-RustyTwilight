@@ -66,4 +66,9 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     &super::super::robots::MULTI_ROBOT,
     &super::super::robots::FLAMETHROWER,
     &super::super::robots::SEARCHLIGHT,
+    &super::super::support::RESURRECT,
+    &super::super::support::COMMAND_BUFF,
+    &super::super::support::GENERATOR,
+    &super::super::support::ZOMBIE_FUSE,
+    &super::super::support::EVOLVE_KILL_STRIKE,
 ];

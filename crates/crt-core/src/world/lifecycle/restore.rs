@@ -251,6 +251,7 @@ impl World<'_> {
                             || self.robot_pulses_enabled()
                             || self.death_blasts_enabled()
                             || self.faction_fights()
+                            || self.in_wave(gates::COMBAT_SUPPORT_ATTACKS)
                             || self.native_companions_enabled()
                                 && def.is_some_and(|d| self.native_companion_actions_enabled()
                                     || d.animal_mount()
