@@ -827,6 +827,40 @@ impl World<'_> {
                 }
             }
         }
+        if next.in_wave(super::gates::W_EXTRAS_WRECKS) {
+            let residents: Vec<_> = next
+                .annotated_map()
+                .into_iter()
+                .flat_map(|map| map.annotations())
+                .filter_map(|entry| match entry.note {
+                    crate::annotations::Note::Resident { template } => {
+                        Some((entry.position, template))
+                    }
+                    _ => None,
+                })
+                .collect();
+            let allowed: Vec<_> = residents
+                .into_iter()
+                .filter(|(_, template)| {
+                    next.community
+                        .as_ref()
+                        .expect("enabled")
+                        .data
+                        .templates()
+                        .contains_key(*template)
+                })
+                .collect();
+            for (index, (at, template)) in allowed.into_iter().enumerate() {
+                if next.community.as_ref().expect("enabled").state.npcs.len() >= MAX_NPCS {
+                    break;
+                }
+                if let Some(p) = next.near_free(at, 2) {
+                    let person_seed =
+                        Random(seed ^ 0x7265_7369_6465_6e74_u64.wrapping_add(index as u64)).next();
+                    ids.push(next.spawn_npc_seeded(template, p, person_seed)?);
+                }
+            }
+        }
         next.community
             .as_mut()
             .expect("enabled")

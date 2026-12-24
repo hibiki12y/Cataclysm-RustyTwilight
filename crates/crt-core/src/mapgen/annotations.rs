@@ -32,6 +32,13 @@ pub struct Writing {
 }
 
 impl Writing {
+    pub(crate) fn new(source: impl Into<String>, seed: u64) -> Self {
+        Self {
+            source: source.into(),
+            seed,
+        }
+    }
+
     /// The English text as a reader sees it, without BN's color tags.
     pub fn read(&self, city: Option<&str>) -> String {
         self.fill(&self.source, city)
@@ -153,6 +160,18 @@ pub enum VehicleSource {
     Symbol,
 }
 
+/// How a crashed hull hit the ground. Whole percents keep notes comparable.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Crash {
+    pub damage: [u8; 2],
+    /// Map squares from the vehicle origin, -4..=3.
+    pub centre: [i8; 2],
+    /// Radius of the impact, 7..=16.
+    pub radius: u8,
+    /// Mounts whose crew member left the wreck (cargo removed before smash).
+    pub emptied: Vec<[i16; 2]>,
+}
+
 /// A vehicle that mapgen wants on this square. Whether it appears, and what else is in its way,
 /// is still open.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -176,9 +195,11 @@ pub struct VehicleNote {
     /// Made inside a nested map, also by a symbol of one.
     pub nested: bool,
     /// Not among the notes of earlier rules, so it does not count against their limit.
-    extra: bool,
+    pub(super) extra: bool,
     /// For the rolls that are left, so that one vehicle cannot shift those of another.
     pub seed: u64,
+    /// Impact damage and emptied crew mounts for a crashed aircraft or helicopter.
+    pub crash: Option<Crash>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -188,6 +209,10 @@ pub enum Note {
     Console(Arc<Console>),
     Pump(Pump),
     Vehicle(VehicleNote),
+    /// A resident spawned by a map extra on the first visit.
+    Resident {
+        template: &'static str,
+    },
 }
 
 impl Note {
@@ -197,13 +222,13 @@ impl Note {
             Self::Sign(_) => cell.furniture.is_some_and(|f| f.flags.contains("SIGN")),
             Self::Console(_) => cell.terrain.id == "t_console",
             Self::Pump(pump) => cell.terrain.id == pump_terrain(pump.fuel == "diesel"),
-            Self::Graffiti(_) | Self::Vehicle(_) => true,
+            Self::Graffiti(_) | Self::Vehicle(_) | Self::Resident { .. } => true,
         }
     }
 
-    /// Two notes of one kind share a square only when both are vehicles.
+    /// Two notes of one kind share a square only when both are vehicles or residents.
     fn replaces(&self, other: &Self) -> bool {
-        !matches!(self, Self::Vehicle(_))
+        !matches!(self, Self::Vehicle(_) | Self::Resident { .. })
             && std::mem::discriminant(self) == std::mem::discriminant(other)
     }
 }
@@ -258,6 +283,13 @@ fn relocate(notes: &mut Vec<Annotation>, start: usize, to: impl Fn(Point) -> Opt
 }
 
 impl Map<'_> {
+    /// Add a single note to this map (used by map extras).
+    pub(crate) fn add_annotation(&mut self, position: Point, note: Note) {
+        let notes = Arc::make_mut(&mut self.annotations.0);
+        notes.retain(|old| old.position != position || !note.replaces(&old.note));
+        notes.push(Annotation { position, note });
+    }
+
     /// Everything that mapgen noted on the squares of this map, as far as it still applies.
     /// A game asks through [`World::annotated_map`].
     pub fn annotations(&self) -> impl Iterator<Item = &Annotation> {
@@ -775,6 +807,7 @@ impl<'a> Rolls<'a> {
                 nested,
                 extra: over,
                 seed: self.rng.next(),
+                crash: None,
             }),
             _ => return,
         };

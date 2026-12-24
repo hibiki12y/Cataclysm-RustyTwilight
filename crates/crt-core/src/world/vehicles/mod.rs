@@ -75,7 +75,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-const FACINGS: [Direction; 8] = [
+pub(crate) const FACINGS: [Direction; 8] = [
     Direction::East,
     Direction::SouthEast,
     Direction::South,
@@ -329,7 +329,7 @@ impl Vehicle {
 }
 /// Turn a mount by the facing. Each square ring advances by eighths, which unlike independent
 /// rounding of sin/cos is a bijection on integer mount points.
-fn turned([x, y]: [i32; 2], facing: Direction) -> (i32, i32) {
+pub(crate) fn turned([x, y]: [i32; 2], facing: Direction) -> (i32, i32) {
     let r = x.abs().max(y.abs());
     let (a, b) = ((x - y).clamp(-r, r), (x + y).clamp(-r, r));
     use Direction::*;
