@@ -28,6 +28,7 @@ impl World<'_> {
                 Err(e) => session.report_error(e),
             }
         }
+        self.lua_weather_changed(id);
     }
     pub fn lua_messages(&self) -> impl Iterator<Item = &str> {
         self.lua_session

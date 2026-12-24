@@ -783,8 +783,12 @@ impl World<'_> {
                 q.status = QuestStatus::Active;
                 q.deadline = deadline;
                 q.accepted_at = Some(now);
+                #[cfg(feature = "lua")]
+                let started_id = q.id.clone();
                 self.mission_event(id, Phase::Accept)?;
                 self.update_objectives()?;
+                #[cfg(feature = "lua")]
+                self.lua_mission_start(&started_id);
             }
             NpcAction::Open | NpcAction::Reply(_) | NpcAction::Leave => {
                 unreachable!("a conversation has its own transaction")
@@ -837,6 +841,8 @@ impl World<'_> {
                     self.npc_mut(id).earn(credit)?;
                 }
                 self.close_mission(id, &def, true);
+                #[cfg(feature = "lua")]
+                self.lua_mission_end(&def.id, true);
                 self.open_back_bay(&def)?;
                 self.install_camp_upgrade(&def)?;
                 self.install_worksites(&def)?;
@@ -875,10 +881,14 @@ impl World<'_> {
                 let q = self.npc_mut(id).quest.as_mut().context("no mission")?;
                 ensure!(q.status == QuestStatus::Active, "mission is not active");
                 q.status = QuestStatus::Failed;
+                #[cfg(feature = "lua")]
+                let failed_id = q.id.clone();
                 if lethal {
                     self.hurt_npc(id, u16::MAX);
                 }
                 self.earn_trust(id, -3);
+                #[cfg(feature = "lua")]
+                self.lua_mission_end(&failed_id, false);
             }
         }
         Ok(())
