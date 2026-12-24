@@ -58,7 +58,7 @@ impl BuildActivity {
         let data = map.catalog();
         let total = data
             .construction(&self.blueprint)
-            .map(|plan| plan.duration_moves)
+            .map(|plan| w.build_total(plan.duration_moves))
             .or_else(|| w.takedown_plan(&self.blueprint).map(|p| p.duration_moves))
             .context("unknown building project")?;
         ensure!(
@@ -111,7 +111,14 @@ impl World<'_> {
         100
     }
     pub fn construction_time(&self, moves: u32) -> u32 {
-        (u64::from(moves) * 100).div_ceil(u64::from(self.construction_rate())) as u32
+        self.worked_moves(self.build_total(moves))
+    }
+    /// The moves of a whole project after CONSTRUCTION_SCALING.
+    pub(super) fn build_total(&self, moves: u32) -> u32 {
+        self.world_options().construction_moves(moves)
+    }
+    fn worked_moves(&self, total: u32) -> u32 {
+        (u64::from(total) * 100).div_ceil(u64::from(self.construction_rate())) as u32
     }
     pub fn construction_remaining(&self, job: &BuildActivity) -> u32 {
         job.remaining_at(self.construction_rate())
@@ -126,7 +133,7 @@ impl World<'_> {
 
     pub(super) fn building_time(&self, p: Point, id: &str, total: u32) -> Result<u32> {
         let Some(job) = self.current_build() else {
-            return Ok(self.construction_time(total));
+            return Ok(self.worked_moves(total));
         };
         ensure!(
             job.zone == self.active_zone()
@@ -173,7 +180,8 @@ impl World<'_> {
         let needs = recipes.resolve(&plan.requirements)?;
         self.check_requirements(recipes, &needs, 1)?;
         self.check_build_light(plan, stage)?;
-        let remaining = self.building_time(p, id, plan.duration_moves)?;
+        let duration = self.build_total(plan.duration_moves);
+        let remaining = self.building_time(p, id, duration)?;
         let mut job = self.cancel_build().unwrap_or_else(|| BuildActivity {
             blueprint: id.into(),
             origin: self.player,
@@ -181,7 +189,7 @@ impl World<'_> {
             zone: self.active_zone().into(),
             worked: 0,
             bonus: 0,
-            total: plan.duration_moves,
+            total: duration,
             started: self.elapsed_moves,
         });
         self.reset_aim();

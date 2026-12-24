@@ -113,6 +113,10 @@ impl World<'_> {
     }
 
     fn craft_rate(&self) -> u32 {
+        self.world_options().crafting_speed(self.trait_craft_rate())
+    }
+
+    fn trait_craft_rate(&self) -> u32 {
         #[cfg(feature = "lua")]
         if self.rpg_traits_enabled() {
             let rate: f32 = self

@@ -1,1 +1,146 @@
-//! Planned for the package `b-world-options`.
+//! The world options of a BN world that change the rules of CRT. A setting
+//! comes from the same list as every other option, see
+//! [`crate::catalog::GameOptions`]: the data and mods outrank the file
+//! `worldoptions.json`, which only arrives as text.
+
+use crate::catalog::{world_default, GameOptions};
+use anyhow::{bail, ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+/// Settings that differ from the defaults of BN. The whole value is left out
+/// of a checkpoint while every setting has its default.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub(in crate::world) struct NativeOptions {
+    /// ROT_RATE in hundredths. Zero stops spoilage.
+    pub rot: u16,
+    /// CONSTRUCTION_SCALING in percent. Zero makes a building instant.
+    pub construction: u16,
+    /// CRAFTING_SPEED_MULT in percent. Zero makes a recipe instant.
+    pub crafting: u16,
+    /// ETERNAL_SEASON, with the initial season of the world.
+    pub eternal: Option<u8>,
+    /// RAD_MUTATION off means that radiation never mutates the survivor.
+    pub no_radiation_mutation: bool,
+}
+
+impl Default for NativeOptions {
+    fn default() -> Self {
+        Self {
+            rot: 100,
+            construction: 100,
+            crafting: 100,
+            eternal: None,
+            no_radiation_mutation: false,
+        }
+    }
+}
+
+/// BN's spelling of "instant": a multiplier of 9999 for a setting of zero.
+const INSTANT: u64 = 9999;
+
+impl NativeOptions {
+    pub(in crate::world) fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub(super) fn valid(self) -> bool {
+        self.rot <= 10_000
+            && self.construction <= 1000
+            && self.crafting <= 1000
+            && self.eternal.map_or(true, |season| season < 4)
+    }
+
+    /// Read the settings of `worldoptions.json` over the options of the data
+    /// and return the notices for settings that CRT reads and does not play.
+    /// `initial_season` is the `initial_season` of the BN save.
+    pub(super) fn read(
+        data: &GameOptions,
+        file: Option<&[u8]>,
+        initial_season: u8,
+    ) -> Result<(Self, BTreeSet<String>)> {
+        let mut options = data.clone();
+        if let Some(bytes) = file {
+            let rows: Vec<Value> =
+                serde_json::from_slice(bytes).context("invalid BN world options")?;
+            for row in &rows {
+                let Some(name) = row["name"].as_str() else {
+                    continue;
+                };
+                let Some(default) = world_default(name) else {
+                    continue;
+                };
+                let value = &row["value"];
+                let text = value
+                    .as_str()
+                    .map_or_else(|| value.to_string(), str::to_owned);
+                match default.parse(&text) {
+                    Ok(value) => {
+                        options.set_world(name, value, default);
+                    }
+                    Err(_) if Self::NAMES.contains(&name) => {
+                        bail!("invalid BN world option {name}")
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        let hundredths = |name: &str, scale: f64| {
+            options
+                .number(name)
+                .filter(|n| n.is_finite() && *n >= 0.)
+                .map(|n| (n * scale).round().min(f64::from(u16::MAX)) as u16)
+        };
+        let mut read = Self::default();
+        read.rot = hundredths("ROT_RATE", 100.).unwrap_or(read.rot);
+        read.construction = hundredths("CONSTRUCTION_SCALING", 1.).unwrap_or(read.construction);
+        read.crafting = hundredths("CRAFTING_SPEED_MULT", 1.).unwrap_or(read.crafting);
+        read.eternal = options
+            .bool("ETERNAL_SEASON")
+            .filter(|eternal| *eternal)
+            .map(|_| initial_season);
+        read.no_radiation_mutation = options.bool("RAD_MUTATION") == Some(false);
+        ensure!(read.valid(), "invalid BN world options");
+        let notices = options
+            .world_without_effect()
+            .map(|name| format!("The world option {name} is read, but it has no effect here."))
+            .collect();
+        Ok((read, notices))
+    }
+
+    /// The options that only this module reads. The season length and the
+    /// options of the monsters have their own readers.
+    const NAMES: [&'static str; 5] = [
+        "CONSTRUCTION_SCALING",
+        "CRAFTING_SPEED_MULT",
+        "ETERNAL_SEASON",
+        "RAD_MUTATION",
+        "ROT_RATE",
+    ];
+
+    /// The speed of crafting for a plain speed, both in hundredths. BN
+    /// divides by the setting, so zero is a very fast action.
+    pub(in crate::world) fn crafting_speed(self, plain: u32) -> u32 {
+        let speed = match self.crafting {
+            0 => u64::from(plain) * INSTANT,
+            percent => u64::from(plain) * 100 / u64::from(percent),
+        };
+        speed.clamp(1, u64::from(u32::MAX)) as u32
+    }
+
+    /// The moves of a building project. Zero scaling leaves one move.
+    pub(in crate::world) fn construction_moves(self, moves: u32) -> u32 {
+        if self.construction == 100 {
+            return moves;
+        }
+        let scaled = u64::from(moves) * u64::from(self.construction);
+        scaled.div_ceil(100).clamp(1, u64::from(u32::MAX)) as u32
+    }
+
+    /// Rot seconds an hour at `rate`, after ROT_RATE.
+    pub(in crate::world) fn rot_rate(self, rate: u32) -> u32 {
+        (u64::from(rate) * u64::from(self.rot) / 100).min(u64::from(u32::MAX)) as u32
+    }
+}

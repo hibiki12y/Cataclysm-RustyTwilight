@@ -63,7 +63,7 @@ impl TankLiquid {
 
     /// Resolve one possibly overdue native check, then whole 601-second
     /// intervals at the same rate. Truncate each individual BN addition.
-    fn advance(&mut self, start: u64, end: u64, rate: u16, shelf: u64) {
+    fn advance(&mut self, start: u64, end: u64, rate: u32, shelf: u64) {
         if start >= end || end.saturating_sub(self.last_rot_check) < CHECK_INTERVAL {
             return;
         }

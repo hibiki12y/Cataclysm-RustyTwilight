@@ -22,6 +22,11 @@ mod tests;
 
 pub use misfit::{OptionFault, OptionMisfit, Wanted};
 
+/// The default that BN declares for a world setting, if CRT knows the name.
+pub fn world_default(name: &str) -> Option<OptionValue> {
+    built_in::default(name)
+}
+
 /// Options that change play in CRT. Add a name together with its rule.
 /// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`],
 /// and the spawn rates of items are named in `mapgen::spawn_rates`.
@@ -44,6 +49,22 @@ const APPLIED: [&str; 18] = [
     "PLAYER_MAX_STAMINA",
     "PLAYER_THIRST_RATE",
     "RESTOCK_DELAY_MULT",
+];
+
+/// World settings that an imported BN world applies, see
+/// `world::bn_save::options`. They are not in [`APPLIED`], because a new
+/// campaign has no world file and its mods still have no effect on them.
+const WORLD_APPLIED: [&str; 10] = [
+    "ALWAYS_EVOLVE",
+    "ANIMAL_LIFE_CYCLE_SCALING",
+    "CONSTRUCTION_SCALING",
+    "CRAFTING_SPEED_MULT",
+    "ETERNAL_SEASON",
+    "EVOLVE_MAX_ITERS",
+    "MONSTER_UPGRADE_FACTOR",
+    "RAD_MUTATION",
+    "ROT_RATE",
+    "SEASON_LENGTH",
 ];
 
 /// Data and mods set these, but no BN code reads them.
@@ -219,6 +240,21 @@ impl GameOptions {
                     && !option.applied(name, scripts)
                     && !UNUSED.contains(name)
             })
+    }
+
+    /// Settings of the world that differ from their default, matter in BN and
+    /// are neither played by an imported world nor by a new campaign.
+    pub fn world_without_effect(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .filter(|(name, option)| {
+                !option.from_data
+                    && option.default.as_ref() != Some(&option.value)
+                    && !option.applied(name, &[])
+                    && !UNUSED.contains(&name.as_str())
+                    && !WORLD_APPLIED.contains(&name.as_str())
+            })
+            .map(|(name, _)| name.as_str())
     }
 
     /// Options with a row that was left out, because its value or its stype

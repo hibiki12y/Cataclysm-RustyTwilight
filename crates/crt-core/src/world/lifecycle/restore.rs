@@ -313,7 +313,12 @@ impl World<'_> {
                     && def.is_some_and(|d| initial.map.catalog().corpse_shelf_seconds(d) > 0);
                 // Actors stop at paused_at, but a parked body keeps aging
                 // with the global weather clock until the save is taken.
-                c.validate_age(self.elapsed_moves, rots, self.food_temperature_enabled())?;
+                c.validate_age(
+                    self.elapsed_moves,
+                    rots,
+                    self.food_temperature_enabled(),
+                    self.world_options(),
+                )?;
                 let nogib = def.is_some_and(|d| d.flags.contains("NOGIB"));
                 c.check_damage(s.yield_rules.is_some(), nogib)?;
                 ensure!(

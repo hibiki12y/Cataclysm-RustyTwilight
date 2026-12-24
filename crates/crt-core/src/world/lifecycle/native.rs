@@ -252,6 +252,16 @@ impl Fate {
 }
 
 impl World<'_> {
+    /// The world options of an imported BN world, or the defaults of BN.
+    pub(in crate::world) fn world_options(&self) -> crate::world::bn_save::NativeOptions {
+        self.lifecycle
+            .as_ref()
+            .and_then(|l| l.native_evolution)
+            .filter(|_| self.in_wave(crate::world::gates::B_WORLD_OPTIONS))
+            .map(|clock| clock.options)
+            .unwrap_or_default()
+    }
+
     pub(in crate::world) fn start_native_evolution(&mut self, clock: NativeEvolution) {
         if let Some(life) = &mut self.lifecycle {
             life.native_evolution = Some(clock);

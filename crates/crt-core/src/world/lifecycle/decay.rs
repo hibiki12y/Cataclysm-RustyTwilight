@@ -1,6 +1,7 @@
 //! Decay is independent of the resurrection timer. A blocked zombie can
 //! still rise even when its meat has spoiled. Pulping cancels that exception.
 use super::{Corpse, World, MOVES_PER_TURN};
+use crate::world::bn_save::NativeOptions;
 use crate::{fingerprint::Fingerprint, random::Random, MonsterDefinition, SpawnKind};
 use anyhow::{ensure, Context, Result};
 
@@ -65,7 +66,7 @@ impl Corpse {
         self.rot_remainder = (exact % second / (4 / self.grain().1)) as u32;
     }
 
-    fn age(&mut self, moves: u64, rate: u16) {
+    fn age(&mut self, moves: u64, rate: u32) {
         let (each, parts) = self.grain();
         if let Some(age) = &mut self.age_seconds {
             let scaled =
@@ -75,17 +76,33 @@ impl Corpse {
         }
     }
 
-    pub(super) fn validate_age(&self, now: u64, rots: bool, temperature: bool) -> Result<()> {
+    pub(super) fn validate_age(
+        &self,
+        now: u64,
+        rots: bool,
+        temperature: bool,
+        options: NativeOptions,
+    ) -> Result<()> {
         ensure!(self.died_at <= now, "future death");
         let exact = self.exact_age().unwrap_or(u128::from(self.rot_remainder));
-        let hottest = crate::FoodStorage::Ambient.at(41., false).rot_per_hour;
+        let hottest = options.rot_rate(crate::FoodStorage::Ambient.at(41., false).rot_per_hour);
         let most = |rate| self.most_rot(self.died_at, now, rate);
+        // A body starts to rot at the plain rate, so a world with another
+        // rate has no single exact age without temperatures.
+        let plain = if options.is_default() {
+            most(3600)
+        } else {
+            most(u128::from(options.rot_rate(3600)).max(3600))
+        };
         ensure!(
             rots == self.age_seconds.is_some()
                 && (rots || self.rot_remainder == 0)
                 && u128::from(self.rot_remainder) < self.remainder_limit()
                 && exact <= most(hottest.into())
-                && (!rots || temperature || exact == most(3600))
+                && (!rots
+                    || temperature
+                    || (options.is_default() && exact == plain)
+                    || (!options.is_default() && exact <= plain))
                 && !self.rotted_away(),
             "invalid corpse age"
         );
@@ -208,7 +225,7 @@ impl World<'_> {
                     .food_temperature_at(zone, Some(body.position), false)
                     .rot_per_hour
             } else {
-                3600
+                world.world_options().rot_rate(3600)
             };
             let from = start.max(body.died_at).max(from);
             body.age(world.elapsed_moves.saturating_sub(from), rate);

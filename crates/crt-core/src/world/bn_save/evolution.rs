@@ -2,6 +2,7 @@
 //! SQLite maps. A checkpoint must retain the selected clocks without
 //! opening that file again.
 mod growth;
+use super::options::NativeOptions;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,6 +21,9 @@ pub(in crate::world) struct NativeEvolution {
     /// Percentage, or zero to follow the configured season length.
     pub animal_scaling: u16,
     pub season_days: u8,
+    /// Other world options that differ from their default.
+    #[serde(default, skip_serializing_if = "NativeOptions::is_default")]
+    pub options: NativeOptions,
 }
 
 fn factor(value: &str) -> Result<u16> {
@@ -51,6 +55,7 @@ impl NativeEvolution {
             always_evolve: false,
             animal_scaling: 0,
             season_days: 30,
+            options: NativeOptions::default(),
         };
         if let Some(bytes) = options {
             let rows: Vec<Value> =
@@ -101,5 +106,6 @@ impl NativeEvolution {
             && self.max_iters <= 200
             && self.animal_scaling <= 1000
             && (14..=127).contains(&self.season_days)
+            && self.options.valid()
     }
 }

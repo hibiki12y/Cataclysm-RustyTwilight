@@ -199,7 +199,7 @@ impl World<'_> {
             None => FoodStorage::Ambient,
         };
         let at = v.position(mount.offset).expect("validated vehicle mount");
-        mode.at(self.ambient_temperature_at(&v.zone, at), false)
+        self.rotted(mode.at(self.ambient_temperature_at(&v.zone, at), false))
     }
 
     pub fn cargo_holds(&self, id: u32) -> Vec<CargoHold<'_>> {
