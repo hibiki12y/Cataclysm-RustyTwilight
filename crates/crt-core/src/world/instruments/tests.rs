@@ -89,20 +89,23 @@ fn alarm_persists_rings_and_rejects_earlier_wave() {
     import_items(&mut empty, json!([{"typeid": "wristwatch"}]));
     let empty_raw: Value = serde_json::to_value(empty.snapshot().unwrap()).unwrap();
     assert!(empty_raw.get("alarm_at").is_none());
+    assert!(empty_raw["needs"].get("alarm_at").is_none());
 
     let at = empty.set_alarm(1).unwrap();
     assert_eq!(at, 3_600 * u64::from(MOVES_PER_TURN));
     assert!(!empty.alarm_rings());
 
     let snap = empty.snapshot().unwrap();
+    let snap_raw: Value = serde_json::to_value(&snap).unwrap();
+    assert_eq!(snap_raw["alarm_at"], json!(at));
+    assert!(snap_raw["needs"].get("alarm_at").is_none());
     let mut resumed = world(Some(Wave::CURRENT));
     import_items(&mut resumed, json!([{"typeid": "wristwatch"}]));
     resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
     assert_eq!(resumed.alarm_at(), Some(at));
 
+    // Advancing past the alarm time fires check_alarm() inside advance_needs_part.
     resumed.advance_time(3_600 * MOVES_PER_TURN).unwrap();
-    assert!(resumed.alarm_rings());
-    assert!(resumed.check_alarm());
     assert_eq!(resumed.alarm_at(), None);
 
     // Pre-wave world rejects tampered alarm_at.
@@ -114,4 +117,20 @@ fn alarm_persists_rings_and_rejects_earlier_wave() {
     tampered["wave"] = json!(2);
     let parsed: crate::WorldSnapshot = serde_json::from_value(tampered).unwrap();
     assert!(old.restore_snapshot(&parsed, |_| unreachable!()).is_err());
+}
+
+/// A sleeping survivor wakes when a due alarm fires during `advance_time`.
+#[test]
+fn sleeping_survivor_wakes_on_alarm() {
+    let mut w = world(Some(Wave::CURRENT));
+    import_items(&mut w, json!([{"typeid": "wristwatch"}]));
+    w.set_alarm(1).unwrap();
+    if let Some(needs) = &mut w.needs {
+        needs.sleeping = true;
+    }
+    while w.elapsed_moves() < 3_600 * u64::from(MOVES_PER_TURN) {
+        w.advance_time(3_600 * MOVES_PER_TURN).unwrap();
+    }
+    assert_eq!(w.alarm_at(), None);
+    assert!(!w.needs.as_ref().unwrap().sleeping);
 }

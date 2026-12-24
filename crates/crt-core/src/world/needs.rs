@@ -72,7 +72,8 @@ pub struct Needs {
     #[serde(skip)]
     pub(super) live: super::sleep::Live,
     /// Scheduled alarm clock timestamp in absolute `elapsed_moves` (`ui-clock-alarm`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Saved exclusively at `WorldSnapshot::alarm_at`.
+    #[serde(skip)]
     pub(super) alarm_at: Option<u64>,
 }
 
@@ -567,6 +568,11 @@ impl World<'_> {
         }
         if let Some(state) = &mut self.needs {
             state.bloated_seconds = state.bloated_seconds.saturating_sub(seconds);
+        }
+        if self.check_alarm() {
+            if let Some(state) = &mut self.needs {
+                state.sleeping = false;
+            }
         }
         if symptoms && new && self.hp > 0 {
             delay = self.advance_symptoms(start, per_turn_stamina);

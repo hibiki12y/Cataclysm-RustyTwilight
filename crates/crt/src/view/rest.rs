@@ -238,11 +238,16 @@ impl View {
             } else {
                 format!(" +{days}{}", tr("일", "d"))
             };
+            let end_text = if game.world.shows_exact_time() {
+                wall_time(end)
+            } else {
+                crt_core::World::approx_time_label(end, self.language.korean()).to_owned()
+            };
             rows.push(format!(
                 "  {}   {label}{gap}{:<15}{}{}",
                 self.paint(MINT, key),
                 duration(moves),
-                wall_time(end),
+                end_text,
                 self.paint(AMBER, extra)
             ));
         }
