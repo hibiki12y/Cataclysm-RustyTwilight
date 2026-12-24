@@ -36,6 +36,7 @@ pub(in crate::world) use labels::readable;
 pub(in crate::world) use lamps::arrive;
 pub use stains::SOAKED;
 mod leaks;
+pub(crate) use leaks::{load_fuel_explosions, FuelExplosion};
 mod links;
 mod loot;
 pub use loot::LootEntry;

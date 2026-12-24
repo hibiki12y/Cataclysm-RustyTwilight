@@ -335,6 +335,7 @@ pub struct Catalog {
     perks: std::sync::OnceLock<PerkCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
     descriptions: std::sync::OnceLock<descriptions::Descriptions>,
+    fuel_explosions: std::sync::OnceLock<BTreeMap<String, crate::world::vehicles::FuelExplosion>>,
     terrain: Definitions,
     traps: BTreeMap<String, Trap>,
     furniture: Definitions,
@@ -495,6 +496,20 @@ impl Catalog {
     /// active mission, even when a save is loaded from another directory.
     pub fn source(&self) -> Option<&Path> {
         self.source.as_deref()
+    }
+
+    pub(crate) fn fuel_explosion(
+        &self,
+        id: &str,
+    ) -> Option<&crate::world::vehicles::FuelExplosion> {
+        self.fuel_explosions
+            .get_or_init(|| {
+                crate::world::vehicles::load_fuel_explosions(
+                    self.source.as_deref(),
+                    &self.mod_files,
+                )
+            })
+            .get(id)
     }
 
     /// Build an optional catalog from the files of this one. A failure can
@@ -1482,6 +1497,7 @@ impl Sources {
             perks: Default::default(),
             monster_guns: Default::default(),
             descriptions: Default::default(),
+            fuel_explosions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,
             traps: traps::resolve(self.traps)?,
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,

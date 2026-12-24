@@ -125,11 +125,21 @@ impl BlastQueue {
 
     /// A mine that a blast set off goes off after it, with nobody to blame.
     pub(in crate::world) fn push_trap(&mut self, center: Point, stats: ExplosionStats) {
+        self.push_fuel(center, stats, false);
+    }
+
+    /// A fuel tank explosion with nobody to blame and explicit `fiery` fire spawning.
+    pub(in crate::world) fn push_fuel(
+        &mut self,
+        center: Point,
+        stats: ExplosionStats,
+        fiery: bool,
+    ) {
         if self.waiting.len() < damage::DRAIN_LIMIT {
             self.waiting.push_back(Blast {
                 center,
                 stats,
-                fiery: false,
+                fiery,
                 volume: None,
                 source: Source::Nobody,
             });
