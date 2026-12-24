@@ -158,8 +158,9 @@ enum SquareWork {
     Skip(SkipReason, Option<Words>),
 }
 
-/// The marked squares near the worker and the group that each asks for.
-fn blueprint_squares(world: &World<'_>) -> BTreeMap<(u16, u16), String> {
+/// The marked squares within `range` of the survivor and the group that each
+/// asks for.
+fn blueprint_squares(world: &World<'_>, range: u32) -> BTreeMap<(u16, u16), String> {
     let mut found = BTreeMap::new();
     for zone in world.loot_zones() {
         let ZoneOptions::Blueprint { group, .. } = zone.options() else {
@@ -172,7 +173,7 @@ fn blueprint_squares(world: &World<'_>) -> BTreeMap<(u16, u16), String> {
             let ignored = world
                 .zone_square(p)
                 .is_some_and(|sq| world.has_loot_zone(IGNORE, &sq, YOUR_FOLLOWERS));
-            if !ignored && u32::from(chebyshev(world.player, p)) <= super::rules::RANGE {
+            if !ignored && u32::from(chebyshev(world.player, p)) <= range {
                 found.insert((p.y, p.x), group.clone());
             }
         }
@@ -334,7 +335,8 @@ impl World<'_> {
 
     /// Choose the next paid stretch: a step, a haul or a construction.
     fn next_building(&mut self, worker: Worker, notes: &mut Building) -> Option<u32> {
-        let squares = blueprint_squares(self);
+        // A walk for materials must not drop a square that was chosen.
+        let squares = blueprint_squares(self, u32::MAX);
         let busy: Vec<Point> = squares.keys().map(|&(y, x)| Point { x, y }).collect();
         loop {
             let from = self.place_of(worker)?;
@@ -414,7 +416,7 @@ impl World<'_> {
 
 fn fresh(world: &World<'_>) -> Building {
     Building {
-        rest: blueprint_squares(world)
+        rest: blueprint_squares(world, super::rules::RANGE)
             .keys()
             .map(|&(y, x)| Point { x, y })
             .collect(),
@@ -437,7 +439,7 @@ fn choices(world: &World<'_>, worker: Worker, target: &Target) -> Vec<Choice> {
     if !world.in_wave(gates::UI_MULTI_WORK_BUILD)
         || worker != Worker::Survivor
         || *target != Target::Here
-        || blueprint_squares(world).is_empty()
+        || blueprint_squares(world, super::rules::RANGE).is_empty()
     {
         return Vec::new();
     }
