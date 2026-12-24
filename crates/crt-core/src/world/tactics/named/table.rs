@@ -7,6 +7,8 @@ use super::NamedAttack;
 #[rustfmt::skip]
 pub(super) static NAMED: &[&NamedAttack] = &[
     // One row per line.
+    &super::super::self_destruct::SUICIDE,
+    &super::super::self_destruct::KAMIKAZE,
     #[cfg(test)] &super::tests::FUSE,
     #[cfg(test)] &super::tests::HICCUP,
     #[cfg(test)] &super::tests::CULL,

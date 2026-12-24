@@ -237,6 +237,7 @@ impl World<'_> {
         self.splatter_death(&slain, excess, consumed);
         self.discard_processors(&slain);
         self.release_burst(&slain, burst, blasts);
+        self.release_detonate_bombs(&slain);
         if !after.is_empty() {
             blasts.drop_after(slain.position, after);
         }

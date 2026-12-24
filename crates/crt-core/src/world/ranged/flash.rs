@@ -33,7 +33,7 @@ pub enum BombSource {
 
 /// How one bomb goes off.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Bomb {
+pub(in crate::world) struct Bomb {
     pub source: BombSource,
     /// Gives two bombs of one kind on one square their own rolls.
     pub salt: u64,
@@ -140,7 +140,7 @@ impl World<'_> {
     }
 
     /// Pressure that a monster's bomb deals: the monster is the attacker.
-    fn monster_pressure(
+    pub(in crate::world) fn monster_pressure(
         &mut self,
         center: Point,
         stats: crate::ExplosionStats,
@@ -168,7 +168,7 @@ impl World<'_> {
 
     /// A bomb with a flash or a cloud, in BN's order. False if the item has
     /// neither in this campaign.
-    pub(super) fn detonate_payload(
+    pub(in crate::world) fn detonate_payload(
         &mut self,
         id: &str,
         center: Point,
