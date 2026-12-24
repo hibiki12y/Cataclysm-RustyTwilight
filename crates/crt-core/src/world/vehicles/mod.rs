@@ -58,6 +58,7 @@ mod security;
 pub(in crate::world) use security::HOTWIRE;
 pub use security::{Disarm, Hit, Security};
 mod shove;
+pub use shove::{ShoveRefusal, VehicleGrab};
 mod stains;
 mod systems;
 pub use systems::{PartSystems, VehicleSystems};
@@ -178,6 +179,9 @@ pub(super) struct State {
     passenger_only: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) passengers: BTreeMap<u32, [i16; 2]>,
+    /// Currently grabbed vehicle and part index for pushing/pulling by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) grab: Option<VehicleGrab>,
     populated: BTreeSet<String>,
 }
 
