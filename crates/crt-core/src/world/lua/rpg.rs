@@ -62,7 +62,8 @@ impl World<'_> {
             .find(|i| i.kind == item && i.position.is_none())
             .map_or(next, |i| i.id);
         let mut session = self.lua_session.take().expect("RPG session");
-        if session.init_rpg(self, Some(id), next)? {
+        let variables = self.lua_import.as_ref().map(|s| s.variables().clone());
+        if session.init_rpg(self, Some(id), next, variables.as_ref())? {
             ensure!(
                 self.give_starting_item(item)? == next,
                 "invalid issued interface"
@@ -81,7 +82,7 @@ impl World<'_> {
             .as_ref()
             .context("missing issued interface")?
             .interface;
-        session.init_rpg(self, None, 0)?;
+        session.init_rpg(self, None, 0, None)?;
         ensure!(
             session
                 .rpg

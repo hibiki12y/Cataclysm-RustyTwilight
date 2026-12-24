@@ -384,6 +384,8 @@ pub struct World<'a> {
     lua_stats: Option<movement::LuaStats>,
     #[cfg(feature = "lua")]
     lua_session: Option<crate::mods::Session>,
+    /// What a BN import saved for Lua mods that has not been settled yet.
+    lua_import: Option<bn_save::LuaState>,
     player: Point,
     elapsed_moves: u64,
     survivor: Option<Survivor>,
@@ -509,6 +511,7 @@ impl<'a> World<'a> {
             lua_stats: None,
             #[cfg(feature = "lua")]
             lua_session: None,
+            lua_import: None,
             player,
             elapsed_moves: 0,
             survivor: None,
