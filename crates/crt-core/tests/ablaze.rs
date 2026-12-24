@@ -95,24 +95,34 @@ fn water_extinguishes_onfire_immediately() {
     assert!(!w.on_fire());
 }
 
-/// A hot blow scorches the garment: it gains burn and gives off fuel that
-/// sets the part alight. BN burns it up only after many such blows. Earlier
-/// waves refuse `SM_ABLAZE`.
+/// The flames on a part scorch the garment over it each turn that passes: it
+/// gains burn, and in the end it is gone. The survivor walks, so nothing
+/// beats the flames out. Earlier waves refuse `SM_ABLAZE`.
 #[test]
-fn outer_clothing_burns_and_old_wave_refuses() {
+fn flames_burn_the_clothing_until_it_is_gone() {
     let mut w = world("t_dirt", Some(Wave::CURRENT));
     import_player(&mut w, json!([{"typeid": "tshirt"}]));
-    let fuel = w.burn_outer_clothing(BodyPart::Torso, 20).unwrap();
-    assert!(fuel >= 1);
-    assert!(w.part_on_fire(BodyPart::Torso).unwrap() > fuel);
+    w.enable_mobility(0).unwrap();
+    w.ignite_part(BodyPart::Torso, 30).unwrap();
+    pace(&mut w, 1);
     assert!(burnt(&w, "tshirt").unwrap() >= 1);
-    for _ in 0..20 {
-        w.burn_outer_clothing(BodyPart::Torso, 20).unwrap();
+    for turn in 0..40 {
+        if burnt(&w, "tshirt").is_none() {
+            break;
+        }
+        w.ignite_part(BodyPart::Torso, 2).unwrap();
+        pace(&mut w, turn);
     }
     assert_eq!(burnt(&w, "tshirt"), None, "it burns up in the end");
 
     let mut old = world("t_dirt", Some(Wave::of_release("0.209.0").unwrap()));
     assert!(old.ignite_part(BodyPart::Torso, 10).is_err());
+}
+
+/// One step to and fro.
+fn pace(w: &mut World, turn: u32) {
+    let way = [Direction::East, Direction::West][turn as usize % 2];
+    assert_eq!(w.apply(Action::Step(way)), Outcome::Moved);
 }
 
 fn burnt(w: &World, id: &str) -> Option<u32> {
@@ -135,13 +145,15 @@ fn standing_douse_puts_out_a_short_fire_and_still_rolls() {
     assert_eq!(w.douse_flames_turn(false).unwrap(), 3);
 }
 
-/// When an inner garment has a higher spawn ID than an outer garment,
-/// `burn_outer_clothing` selects and burns the outermost layer covering `part`.
+/// When an inner garment has a higher spawn ID than an outer garment, the
+/// flames still burn the outermost layer over the part.
 #[test]
-fn burn_outer_clothing_picks_outermost_layer_over_spawn_id() {
+fn flames_burn_the_outermost_layer_over_spawn_id() {
     let mut w = world("t_dirt", Some(Wave::CURRENT));
     import_player(&mut w, json!([{"typeid": "hoodie"}, {"typeid": "tshirt"}]));
-    w.burn_outer_clothing(BodyPart::Torso, 20).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.ignite_part(BodyPart::Torso, 30).unwrap();
+    pace(&mut w, 0);
     assert!(burnt(&w, "hoodie").unwrap() >= 1);
     assert_eq!(burnt(&w, "tshirt"), Some(0), "the inner shirt is covered");
 }
