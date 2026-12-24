@@ -89,7 +89,7 @@ fn directed_cat_blocked_and_first_turn_release() {
     refuses(&start, &w, "/cat_trips/7/past/0/cage", json!(0));
     refuses(&start, &w, "/cat_trips/7/past/0/released_at", json!(1));
     refuses(&start, &w, "/cat_trips/7/past/0/hp", json!(8));
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert_eq!(w.elapsed_moves(), 0);
     assert!(w.quest_ready(1));
@@ -230,7 +230,7 @@ fn directed_cat_recapture_and_crossing_keep_one_original() {
         assert_eq!(w.elapsed_moves(), stamp);
         assert_eq!(w.kills(), 0);
     }
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert!(w.quest_ready(1));
     let giver = w.npc(1).unwrap().position;
@@ -255,13 +255,13 @@ fn directed_cat_preserves_legacy_cost_and_verifies_modern_rolls() {
     assert_eq!(legacy.native_cat_chance(None), None);
     assert!(legacy.interact_native_cat(Some(dir)).is_err());
     let cost = legacy.elapsed_cost(100);
-    legacy.interact_field().unwrap();
+    legacy.interact_field_at(0).unwrap();
     assert_eq!(legacy.elapsed_moves(), u64::from(cost));
     assert!(legacy.native_cat_cage(7).is_some());
     let start = modern(false, 7);
     let mut w = start.clone();
     let dir = adjacent(&mut w);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert!(w.native_cat_cage(7).is_some());
     assert_eq!(w.elapsed_moves(), 0);

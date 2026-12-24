@@ -52,7 +52,7 @@ fn contained_cat_releases_on_the_first_turn_and_pays_once() {
     assert_eq!(w.monsters().len(), 1);
     assert!(!w.quest_ready(1));
     assert!(matches!(w.native_cat_action(), Some((7, _, true))));
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert_eq!(w.caged_cat(id), None);
     assert_eq!(w.native_cat_cage(7), None);
@@ -96,11 +96,11 @@ fn contained_cat_follows_the_dropped_cage() {
     assert_eq!(w.caged_cat(id), Some((7, 9)));
     assert!(w.native_cat_action().is_none());
     let before = bytes(&w);
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert_eq!(bytes(&w), before);
     assert!(matches!(w.apply(Action::Pickup(id)), Outcome::PickedUp(_)));
     let mut w = resume(&start, &w);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let w = resume(&start, &w);
     assert_eq!(w.monsters()[named(&w)].hp, 9);
     assert!(w.quest_ready(1));
@@ -131,7 +131,7 @@ fn contained_cat_rejects_changed_or_missing_initial_contents() {
 fn contained_cat_death_after_release_counts_once() {
     let start = imported_cage();
     let mut w = start.clone();
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert!(w.kill_monster(named(&w)));
     let mut w = resume(&start, &w);
@@ -186,7 +186,7 @@ fn contained_cat_empty_manifest_allows_later_capture() {
     w.enable_imported_cat_carriers(vec![]).unwrap();
     let start = w.clone();
     approach(&mut w, cat.position);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let w = resume(&start, &w);
     assert_eq!(w.caged_cat(id), Some((7, 9)));
 }

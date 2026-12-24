@@ -47,7 +47,7 @@ fn contained_payload_matches_the_physical_inventory_and_mission() {
     assert_eq!(empty, (250_000, 2500));
     assert_eq!(full, (4_250_000 + gear, 2500));
     let before = w.load();
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert_eq!(w.dimensions(w.instance(3).unwrap()), empty);
     assert_eq!(before.weight_mg - w.load().weight_mg, 4_000_000 + gear);
@@ -164,7 +164,7 @@ fn contained_payload_checks_initial_and_restored_hands() {
     assert!(w.is_two_handed(cage));
     assert_eq!(w.weapon_instance(), None);
     assert_eq!(w.gear_change(cage), Outcome::HandsBusy);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert!(!w.is_two_handed(cage));
     assert!(matches!(
         w.apply(Action::ToggleInstance(cage)),
@@ -197,13 +197,13 @@ fn contained_payload_skips_only_the_wielded_cage_with_a_shield() {
         let before = bytes(&w);
         assert_eq!(w.native_cat_action().is_some(), spare);
         if spare {
-            w.interact_field().unwrap();
+            w.interact_field_at(0).unwrap();
             let held = w.native_cat_cage(7).unwrap();
             assert_ne!(hand, held);
             assert!(w.is_two_handed(held));
             assert_eq!(w.caged_cat(held), Some((7, 9)));
         } else {
-            assert!(w.interact_field().is_err());
+            assert!(w.interact_field_at(0).is_err());
             assert_eq!(bytes(&w), before);
         }
         let w = resume(&start, &w);

@@ -195,7 +195,7 @@ fn the_hub_gives_ground_to_the_merchants_and_the_mercenary() {
         accept(&mut w);
         approach_scene(&mut w, &route);
         for _ in 0..3 {
-            w.interact_field().unwrap();
+            w.interact_field_at(0).unwrap();
         }
         if early {
             enter(&mut w, &route, 1);

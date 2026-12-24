@@ -195,10 +195,10 @@ fn solve(w: &mut World<'_>) {
             w.apply(Action::Wait);
         }
         Objective::Terminal { .. } => {
-            assert!(w.interact_field().is_err());
+            assert!(w.interact_field_at(0).is_err());
             approach(w, site.at);
-            w.interact_field().unwrap();
-            assert!(w.interact_field().is_err());
+            w.interact_field_at(0).unwrap();
+            assert!(w.interact_field_at(0).is_err());
         }
         Objective::Rescue { .. } => {
             let at = w
@@ -209,9 +209,9 @@ fn solve(w: &mut World<'_>) {
                 .position;
             approach(w, at);
             let kills = w.kills;
-            w.interact_field().unwrap();
+            w.interact_field_at(0).unwrap();
             assert_eq!(w.kills, kills);
-            assert!(w.interact_field().is_err());
+            assert!(w.interact_field_at(0).is_err());
         }
         Objective::Eliminate { .. } => {
             let Some(&FieldProgress::Eliminate { npc, .. }) = w.field_progress(1) else {
@@ -220,7 +220,7 @@ fn solve(w: &mut World<'_>) {
             let at = w.npc(npc).unwrap().position;
             approach(w, at);
             if !w.npc(npc).unwrap().hostile {
-                w.interact_field().unwrap();
+                w.interact_field_at(0).unwrap();
                 assert!(w.npc(npc).unwrap().hostile);
             }
             for _ in 0..200 {
@@ -318,7 +318,7 @@ fn animal_care_rescue_keeps_the_original_tack_at_the_capture_site() {
     w.feed_animal(dir).unwrap();
     w.toggle_animal_tack(dir).unwrap();
     assert!(w.cargo_item(tack).is_some());
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let restored = restore(&w, &building, &initial);
     assert_eq!(restored.rescued_slot("east"), Some(slot));
     assert!(restored.cargo_item(tack).is_none());
@@ -496,7 +496,7 @@ fn a_destroyed_download_can_be_made_again() {
         w.apply(Action::Pickup(blank)),
         Outcome::PickedUp(_)
     ));
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert!(w.has_recording(blank));
     assert!(restore(&w, &b, &initial).quest_ready(1));
 }
@@ -739,7 +739,7 @@ fn a_destroyed_drive_can_be_downloaded_again() {
         Outcome::PickedUp(_)
     ));
     // The survivor still stands at the console.
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert!(w.quest_ready(1));
 }
 

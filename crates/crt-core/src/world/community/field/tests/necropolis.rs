@@ -189,8 +189,8 @@ fn necropolis_fabricates_and_delivers_one_repeater() {
         w.populate_residents(task.sections(0), 42).unwrap();
         let (_, at, _) = w.field_target().unwrap();
         approach(&mut w, at);
-        w.interact_field().unwrap();
-        assert!(w.interact_field().is_err());
+        w.interact_field_at(0).unwrap();
+        assert!(w.interact_field_at(0).is_err());
         w.enter_zone("valley", None).unwrap();
         assert_eq!(
             w.interact_npc(commo, report())

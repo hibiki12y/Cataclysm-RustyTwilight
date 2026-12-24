@@ -337,7 +337,7 @@ fn native_targets_download_requires_console_uid_and_drive() {
         .is_none());
     f.map(&console(7, "download_software"));
     let mut w = event_start(&f.load().unwrap());
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert_eq!(w.elapsed_moves(), 0);
     edit_native(&f, "test.sav", |s| {
         s["player"]["worn"] = json!([{"typeid":"jacket_leather"}]);
@@ -346,9 +346,9 @@ fn native_targets_download_requires_console_uid_and_drive() {
     let s = f.load().unwrap();
     let mut w = event_start(&s);
     assert_eq!(w.field_target().unwrap().1, Point { x: 66, y: 65 });
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert!(w.field_target().is_none());
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     let mut w = restored(&s, &w);
     assert!(w.quest_ready(1));
     assert_eq!(w.interact_npc(1, complete()).unwrap().credit, 80000);
@@ -372,7 +372,7 @@ fn native_targets_repeater_consumes_a_real_part_once() {
         .is_none());
     f.map(&console(-1, "repeater_mod"));
     let mut w = event_start(&f.load().unwrap());
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert_eq!(w.elapsed_moves(), 0);
     edit_native(&f, "test.sav", |s| {
         s["player"]["worn"] = json!([{"typeid":"backpack"}]);
@@ -381,12 +381,12 @@ fn native_targets_repeater_consumes_a_real_part_once() {
     });
     let s = f.load().unwrap();
     let mut w = event_start(&s);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert!(!w
         .instances()
         .any(|it| w.item_id(it.kind) == "radio_repeater_mod"));
     let mut w = restored(&s, &w);
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert_eq!(w.interact_npc(1, complete()).unwrap().credit, 300000);
     assert_eq!(restored(&s, &w).npc(1).unwrap().credit, 300000);
 }
@@ -446,7 +446,7 @@ fn native_targets_reject_forged_console_evidence() {
     });
     let s = f.load().unwrap();
     let mut w = event_start(&s);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     w.interact_npc(1, complete()).unwrap();
     let snapshot = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     for (path, value) in [
