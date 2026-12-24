@@ -6,19 +6,40 @@ use crate::{
         Command,
     },
     controls::Session,
-    mission::{CampaignRules, Start},
+    mission::{CampaignRules, ClockStart, Start},
     view::{Language, View},
 };
-use crt_core::Survivor;
+use crt_core::{character::CharacterOptions, Survivor};
 use unicode_width::UnicodeWidthStr;
 
 /// A new campaign with these items in the bag.
 pub(crate) fn game(rules: CampaignRules, items: &[&str]) -> (Session<'static>, Vec<u64>) {
+    game_at(rules, ClockStart::default(), items)
+}
+
+/// The same from a chosen hour, for work that needs light.
+pub(crate) fn game_at(
+    rules: CampaignRules,
+    clock: ClockStart,
+    items: &[&str],
+) -> (Session<'static>, Vec<u64>) {
+    game_as(rules, clock, None, items)
+}
+
+/// The same for a character with chosen skills.
+pub(crate) fn game_as(
+    rules: CampaignRules,
+    clock: ClockStart,
+    character: Option<&CharacterOptions>,
+    items: &[&str],
+) -> (Session<'static>, Vec<u64>) {
     let (data, maps) = checkout();
     let start = Start {
         campaign: true,
         campaign_rules: rules,
         seed: Some(42),
+        clock,
+        character,
         survivor: Some(Survivor::new(data)),
         ..Default::default()
     };

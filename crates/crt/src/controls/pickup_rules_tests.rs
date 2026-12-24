@@ -33,7 +33,7 @@ fn open_step(game: &Session) -> (char, Point) {
                 y: here.y.checked_add_signed(dy)?,
             };
             let mut probe = Session::new(game.mission.clone());
-            probe.key(key);
+            let _ = probe.key(key);
             (probe.mission.world.player() == at).then_some((key, at))
         })
         .expect("an open square beside the start")
@@ -54,10 +54,16 @@ fn rules_from_the_list_decide_what_a_step_picks_up() {
     };
     let (mut game, key) = start();
     let mut table = Table::new(&game);
-    send(&mut table, json!({"cmd": "panel", "id": "pickup-rules"}), &mut game);
+    send(
+        &mut table,
+        json!({"cmd": "panel", "id": "pickup-rules"}),
+        &mut game,
+    );
     check_frames(&game, |language| {
         vec![
-            language.text("규칙 없음, 모두 줍습니다", "no rule, takes all").into(),
+            language
+                .text("규칙 없음, 모두 줍습니다", "no rule, takes all")
+                .into(),
             language.text("추가 (*, ?)", "Add (*, ?)").into(),
         ]
     });
@@ -79,7 +85,9 @@ fn rules_from_the_list_decide_what_a_step_picks_up() {
     send(&mut table, choose(2, TOGGLE), &mut game);
     check_frames(&game, |language| {
         vec![
-            language.text("포함 규칙만 줍습니다", "only included items").into(),
+            language
+                .text("포함 규칙만 줍습니다", "only included items")
+                .into(),
             "[-]".into(),
             "[+]".into(),
         ]
@@ -97,7 +105,11 @@ fn rules_from_the_list_decide_what_a_step_picks_up() {
         let kind: Item = world.map().catalog().item_kind(id).unwrap();
         world.count(kind)
     };
-    send(&mut table, json!({"cmd": "key", "key": key.to_string()}), &mut game);
+    send(
+        &mut table,
+        json!({"cmd": "key", "key": key.to_string()}),
+        &mut game,
+    );
     assert_eq!(count(&game, "rag"), 1);
     assert_eq!(count(&game, "rock"), 0);
 

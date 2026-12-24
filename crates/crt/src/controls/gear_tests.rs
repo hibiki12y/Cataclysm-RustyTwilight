@@ -30,7 +30,9 @@ pub(super) fn row_named(game: &Session, verb: &str, other: &str) -> u64 {
         .rows
         .iter()
         .find(|row| row.cells[0] == verb && row.cells[1] == other);
-    found.unwrap_or_else(|| panic!("{verb} {other}: {:?}", list.rows)).id
+    found
+        .unwrap_or_else(|| panic!("{verb} {other}: {:?}", list.rows))
+        .id
 }
 
 /// A worn holster takes the wielded pistol, keeps it over a save and gives it
@@ -49,7 +51,6 @@ fn a_worn_holster_takes_and_draws_a_pistol() {
     let (holster, pistol) = (ids[0], ids[1]);
     let world = &game.mission.world;
     assert_eq!(world.weapon_instance(), Some(pistol));
-    let kind = world.instance(holster).unwrap().kind;
     assert!(world.instance(holster).unwrap().equipped);
     let draw_cost = world.holster_spec(holster).unwrap().draw_cost;
     let moves = world.elapsed_cost(draw_cost);
@@ -92,7 +93,12 @@ fn a_worn_holster_takes_and_draws_a_pistol() {
 /// the number, and empties into the bag without any time.
 #[test]
 fn a_quiver_is_filled_and_emptied() {
-    let start = || game(CampaignRules::default(), &["quiver", "arrow_wood", "arrow_wood"]);
+    let start = || {
+        game(
+            CampaignRules::default(),
+            &["quiver", "arrow_wood", "arrow_wood"],
+        )
+    };
     let (mut game, ids) = start();
     let quiver = ids[0];
     let capacity = game.mission.world.bandolier_spec(quiver).unwrap().capacity;
@@ -106,7 +112,11 @@ fn a_quiver_is_filled_and_emptied() {
             break;
         }
         let list = current(&game, Language::En).unwrap();
-        let load = list.rows.iter().find(|row| row.cells[0] == "Store").unwrap();
+        let load = list
+            .rows
+            .iter()
+            .find(|row| row.cells[0] == "Store")
+            .unwrap();
         let load = load.id;
         send(&mut table, choose_row(load, '.'), &mut game);
     }
@@ -124,7 +134,11 @@ fn a_quiver_is_filled_and_emptied() {
     };
     let before = game.mission.world.elapsed_moves();
     let list = current(&game, Language::En).unwrap();
-    let unload = list.rows.iter().find(|row| row.cells[0] == "Unload").unwrap();
+    let unload = list
+        .rows
+        .iter()
+        .find(|row| row.cells[0] == "Unload")
+        .unwrap();
     send(&mut table, choose_row(unload.id, '.'), &mut game);
     let world = &game.mission.world;
     assert_eq!(world.bandolier_load(quiver), None);

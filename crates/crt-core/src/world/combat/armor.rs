@@ -288,7 +288,11 @@ impl World<'_> {
             if natural {
                 incoming.amount = left as u16;
             }
-            let resistance = u32::from(profile.resistance(unit.kind, damage));
+            let resistance = u32::from(self.modded_resistance(
+                id,
+                unit.kind,
+                profile.resistance(unit.kind, damage),
+            ));
             let spent = resistance.min(u32::from(unit.penetration));
             absorb(unit, resistance, armor_percent);
             left = (left - ((resistance - spent) * u32::from(armor_percent)) as f32 / 100.).max(0.);

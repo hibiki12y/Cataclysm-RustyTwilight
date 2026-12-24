@@ -1,6 +1,6 @@
 //! Item letters, after BN `game_inventory::reassign_letter`: `=` gives the
 //! chosen carried item a letter, and `'` with a letter goes to that item.
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use crt_core::item_letter_allowed;
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +50,10 @@ impl Session<'_> {
                 '.' | ';' | ',' | '\n' => self.menu.letter = None,
                 ' ' | '\u{8}' => self.assign_letter(u32::from(' '))?,
                 key => {
-                    ensure!(item_letter_allowed(key), "that key cannot be an item letter");
+                    ensure!(
+                        item_letter_allowed(key),
+                        "that key cannot be an item letter"
+                    );
                     self.assign_letter(u32::from(key))?;
                 }
             },

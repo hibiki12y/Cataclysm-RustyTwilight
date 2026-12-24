@@ -858,11 +858,12 @@ impl<'a> World<'a> {
         self.food_figures(id, item.kind, charges, &mut add);
         self.round_figures(id, item.kind, &mut add);
         self.melee_figures(id, cargo, def, (weight_mg, volume_ml, charges), &mut add);
-        if def.storage_ml > 0 {
+        let storage_ml = self.garment_storage_ml(id, def);
+        if storage_ml > 0 {
             add(
                 FigureKind::Storage,
                 false,
-                def.storage_ml.div_ceil(10) as f64 / 100.0,
+                storage_ml.div_ceil(10) as f64 / 100.0,
             );
         }
         if let Some(stats) = self.armor_stats(item.kind).filter(|s| s.coverage > 0) {
@@ -876,7 +877,11 @@ impl<'a> World<'a> {
                 false,
                 f64::from(fitted.encumbrance),
             );
-            add(FigureKind::Warmth, false, f64::from(def.warmth));
+            add(
+                FigureKind::Warmth,
+                false,
+                f64::from(self.garment_warmth(id, def)),
+            );
             if let Some(profile) = self.armor_profile(item.kind) {
                 let damage = if cargo {
                     self.cargo_damage(id)
@@ -891,7 +896,9 @@ impl<'a> World<'a> {
                     (FigureKind::GuardAcid, DamageType::Acid),
                     (FigureKind::GuardFire, DamageType::Heat),
                 ] {
-                    add(kind, false, f64::from(profile.resistance(hit, damage)));
+                    let base = profile.resistance(hit, damage);
+                    let resist = self.modded_resistance(id, hit, base);
+                    add(kind, false, f64::from(resist));
                 }
                 add(
                     FigureKind::GuardEnvironment,

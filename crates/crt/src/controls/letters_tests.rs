@@ -30,9 +30,7 @@ fn a_letter_is_given_shown_found_swapped_and_cleared() {
     press(&mut table, '=', &mut game);
     assert!(game.editing(), "a letter is text");
     check_frames(&game, |language| {
-        vec![language
-            .text("글자를 누르세요", "Press a letter")
-            .into()]
+        vec![language.text("글자를 누르세요", "Press a letter").into()]
     });
     let mut game = {
         let copy = reload(&game);
@@ -57,7 +55,9 @@ fn a_letter_is_given_shown_found_swapped_and_cleared() {
     assert_eq!(game.mission.world.item_letter(ids[0]), Some('q'));
 
     press(&mut table, ';', &mut game);
-    check_frames(&game, |_| vec![format!("q#{:<3}", ids[0]), format!("R#{}", ids[1])]);
+    check_frames(&game, |_| {
+        vec![format!("q#{:<3}", ids[0]), format!("R#{}", ids[1])]
+    });
     press(&mut table, '\'', &mut game);
     press(&mut table, 'R', &mut game);
     assert_eq!(chosen(&game), ids[1]);
@@ -82,7 +82,7 @@ fn an_old_campaign_has_no_item_letters() {
     let mut table = Table::new(&game);
     press(&mut table, ';', &mut game);
     let before = game.menu.clone();
-    game.key('=');
-    game.key('\'');
+    let _ = game.key('=');
+    let _ = game.key('\'');
     assert_eq!(game.menu, before);
 }

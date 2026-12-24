@@ -517,7 +517,9 @@ impl View {
         } else {
             String::new()
         };
-        let detail = menu.letter.map_or(detail, |prompt| self.letter_prompt(prompt));
+        let detail = menu
+            .letter
+            .map_or(detail, |prompt| self.letter_prompt(prompt));
         lines.push(self.paint(WATER, line(&detail)));
         if let Some(it) = selected {
             let values = world.unsupported_relic_values(it.id);
@@ -1234,20 +1236,6 @@ impl View {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::compact_measurements;
-
-    /// Exact large units save room. A partial unit must retain every
-    /// milligram and millilitre, including the contents of a container.
-    #[test]
-    fn short_measurements_do_not_round_loaded_items() {
-        assert_eq!(compact_measurements(100_000_000, 65_000), "100kg 65L");
-        assert_eq!(compact_measurements(1_000_001, 1_001), "1000.001g 1001ml");
-        assert_eq!(compact_measurements(100, 0), "0.1g 0ml");
-    }
-}
-
 impl View {
     /// What the next key does while an item letter is asked for.
     fn letter_prompt(&self, prompt: LetterPrompt) -> String {
@@ -1262,5 +1250,19 @@ impl View {
             ),
         }
         .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compact_measurements;
+
+    /// Exact large units save room. A partial unit must retain every
+    /// milligram and millilitre, including the contents of a container.
+    #[test]
+    fn short_measurements_do_not_round_loaded_items() {
+        assert_eq!(compact_measurements(100_000_000, 65_000), "100kg 65L");
+        assert_eq!(compact_measurements(1_000_001, 1_001), "1000.001g 1001ml");
+        assert_eq!(compact_measurements(100, 0), "0.1g 0ml");
     }
 }

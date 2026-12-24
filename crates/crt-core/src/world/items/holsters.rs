@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, OnceLock, RwLock},
 };
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result};
 use serde_json::Value;
 
 use super::gear_denial::GearDenial;
@@ -73,10 +73,21 @@ impl BandolierSpec {
     }
 }
 
+/// Parsed BN `sew_advanced_actor` parameters.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SewSpec {
+    pub materials: BTreeSet<String>,
+    pub mods: Vec<String>,
+    pub skill: String,
+}
+
 #[derive(Default)]
-struct Specs {
+pub(super) struct Specs {
     holsters: BTreeMap<String, HolsterSpec>,
     bandoliers: BTreeMap<String, BandolierSpec>,
+    pub(super) sewing: BTreeMap<String, SewSpec>,
+    /// The restricted clothing mods that a type of armor accepts.
+    pub(super) valid_mods: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn cache() -> &'static RwLock<BTreeMap<PathBuf, Arc<Specs>>> {
@@ -189,6 +200,49 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn strings(values: &[Value]) -> BTreeSet<String> {
+    values
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+fn parse_sewing(obj: &Value) -> Option<SewSpec> {
+    let list = |key: &str| obj.get(key).and_then(Value::as_array);
+    Some(SewSpec {
+        materials: strings(list("materials")?),
+        mods: list("clothing_mods")?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        skill: obj.get("skill")?.as_str()?.to_owned(),
+    })
+}
+
+/// Resolve copy-from inheritance (up to depth 8).
+fn inherited<T: Clone>(
+    raw: &BTreeMap<String, T>,
+    parents: &BTreeMap<String, String>,
+) -> BTreeMap<String, T> {
+    let mut out = raw.clone();
+    for id in parents.keys().filter(|id| !raw.contains_key(*id)) {
+        let mut current = id;
+        for _ in 0..8 {
+            let Some(next) = parents.get(current) else {
+                break;
+            };
+            if let Some(found) = raw.get(next) {
+                out.insert(id.clone(), found.clone());
+                break;
+            }
+            current = next;
+        }
+    }
+    out
+}
+
 fn load_specs(root: &Path) -> Arc<Specs> {
     if let Ok(guard) = cache().read() {
         if let Some(specs) = guard.get(root) {
@@ -197,8 +251,7 @@ fn load_specs(root: &Path) -> Arc<Specs> {
     }
     let mut files = Vec::new();
     collect_files(&root.join("items"), &mut files);
-    let mut raw_holsters: BTreeMap<String, HolsterSpec> = BTreeMap::new();
-    let mut raw_bandoliers: BTreeMap<String, BandolierSpec> = BTreeMap::new();
+    let mut raw = Specs::default();
     let mut parents: BTreeMap<String, String> = BTreeMap::new();
     for file in files {
         let Ok(text) = std::fs::read_to_string(&file) else {
@@ -209,11 +262,18 @@ fn load_specs(root: &Path) -> Arc<Specs> {
             continue;
         };
         for row in rows {
-            let Some(id) = row.get("id").and_then(Value::as_str) else {
+            let id = row.get("id").or_else(|| row.get("abstract"));
+            let Some(id) = id.and_then(Value::as_str) else {
                 continue;
             };
             if let Some(parent) = row.get("copy-from").and_then(Value::as_str) {
-                parents.insert(id.to_owned(), parent.to_owned());
+                // A mod of the same file name copies itself.
+                if parent != id {
+                    parents.insert(id.to_owned(), parent.to_owned());
+                }
+            }
+            if let Some(mods) = row.get("valid_mods").and_then(Value::as_array) {
+                raw.valid_mods.insert(id.to_owned(), strings(mods));
             }
             let Some(ua) = row.get("use_action") else {
                 continue;
@@ -225,50 +285,27 @@ fn load_specs(root: &Path) -> Arc<Specs> {
             for action in list {
                 match action.get("type").and_then(Value::as_str) {
                     Some("holster") => {
-                        raw_holsters.insert(id.to_owned(), parse_holster(action));
+                        raw.holsters.insert(id.to_owned(), parse_holster(action));
                     }
                     Some("bandolier") => {
-                        raw_bandoliers.insert(id.to_owned(), parse_bandolier(action));
+                        raw.bandoliers
+                            .insert(id.to_owned(), parse_bandolier(action));
+                    }
+                    Some("sew_advanced") => {
+                        if let Some(spec) = parse_sewing(action) {
+                            raw.sewing.insert(id.to_owned(), spec);
+                        }
                     }
                     _ => {}
                 }
             }
         }
     }
-    // Resolve copy-from inheritance (up to depth 8).
-    let mut holsters = raw_holsters.clone();
-    let mut bandoliers = raw_bandoliers.clone();
-    for id in parents.keys() {
-        if !holsters.contains_key(id) {
-            let mut cur = id.as_str();
-            for _ in 0..8 {
-                let Some(next) = parents.get(cur) else {
-                    break;
-                };
-                if let Some(spec) = raw_holsters.get(next) {
-                    holsters.insert(id.clone(), spec.clone());
-                    break;
-                }
-                cur = next.as_str();
-            }
-        }
-        if !bandoliers.contains_key(id) {
-            let mut cur = id.as_str();
-            for _ in 0..8 {
-                let Some(next) = parents.get(cur) else {
-                    break;
-                };
-                if let Some(spec) = raw_bandoliers.get(next) {
-                    bandoliers.insert(id.clone(), spec.clone());
-                    break;
-                }
-                cur = next.as_str();
-            }
-        }
-    }
     let specs = Arc::new(Specs {
-        holsters,
-        bandoliers,
+        holsters: inherited(&raw.holsters, &parents),
+        bandoliers: inherited(&raw.bandoliers, &parents),
+        sewing: inherited(&raw.sewing, &parents),
+        valid_mods: inherited(&raw.valid_mods, &parents),
     });
     if let Ok(mut guard) = cache().write() {
         guard.insert(root.to_path_buf(), Arc::clone(&specs));
@@ -277,7 +314,7 @@ fn load_specs(root: &Path) -> Arc<Specs> {
 }
 
 impl<'a> World<'a> {
-    fn holster_specs(&self) -> Option<Arc<Specs>> {
+    pub(super) fn holster_specs(&self) -> Option<Arc<Specs>> {
         let root = self.map.catalog().source()?;
         Some(load_specs(root))
     }
@@ -539,7 +576,9 @@ impl<'a> World<'a> {
         };
         match spec.capacity.saturating_sub(stored) {
             0 => Err(GearDenial::Full),
-            room => Ok(room.min(self.item_units(ammo)).min(u32::from(u16::MAX) - stored)),
+            room => Ok(room
+                .min(self.item_units(ammo))
+                .min(u32::from(u16::MAX) - stored)),
         }
     }
 

@@ -201,11 +201,11 @@ impl World<'_> {
             }),
             storage_ml: worn
                 .ids()
-                .filter_map(|id| self.instance(id))
-                .filter_map(|it| self.item_definition(it.kind))
-                .fold(self.shell_storage(), |total, def| {
-                    total.saturating_add(def.storage_ml)
-                }),
+                .filter_map(|id| {
+                    let def = self.item_definition(self.instance(id)?.kind)?;
+                    Some(self.garment_storage_ml(id, def))
+                })
+                .fold(self.shell_storage(), u64::saturating_add),
             ..Load::default()
         };
         for (b, n) in self.installed_bionics() {

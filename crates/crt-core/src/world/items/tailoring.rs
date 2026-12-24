@@ -20,7 +20,22 @@ impl World<'_> {
 
     pub fn garment_adjustments(&self, id: u64) -> Option<Alterations> {
         let kind = self.instance(id)?.kind;
-        self.adjustments_of(kind, self.items.alterations.get(&id).copied())
+        let mut current = self.adjustments_of(kind, self.items.alterations.get(&id).copied())?;
+        // BN reads a resizing mod like the flag of a garment made that size.
+        if self.garment_sizing_enabled() && self.in_wave(crate::world::gates::ITEMS_CLOTHING_MODS) {
+            let has = |flag| {
+                self.item_state(id)
+                    .is_some_and(|s| s.clothing_mods.contains(flag))
+            };
+            if has("resized_small") {
+                if current.size != Some(GarmentSize::Undersize) {
+                    current.size = Some(GarmentSize::ResizedSmall);
+                }
+            } else if has("resized_large") && current.size.is_none() {
+                current.size = Some(GarmentSize::ResizedLarge);
+            }
+        }
+        Some(current)
     }
 
     /// The same for a garment that need not be in the inventory.

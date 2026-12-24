@@ -12,12 +12,12 @@ use crate::{
     messages::Message,
 };
 
-fn kind_name<'a>(world: &'a World, kind: Item) -> &'a str {
+pub(super) fn kind_name<'a>(world: &'a World, kind: Item) -> &'a str {
     let def = world.item_definition(kind);
     def.map_or(world.item_id(kind), |def| &def.name)
 }
 
-fn name(world: &World, id: u64) -> String {
+pub(super) fn name(world: &World, id: u64) -> String {
     let inside = || {
         let parent = world.instances().find_map(|it| {
             let child = world.nested(it.id).find(|n| n.id == id)?;
@@ -29,7 +29,7 @@ fn name(world: &World, id: u64) -> String {
     kind.map_or_else(String::new, |kind| kind_name(world, kind).to_owned())
 }
 
-fn time(language: Language, world: &World, moves: u32) -> String {
+pub(super) fn time(language: Language, world: &World, moves: u32) -> String {
     let cost = seconds(world.elapsed_cost(moves).into());
     format!("{cost}{}", language.text("초", "s"))
 }
@@ -65,6 +65,41 @@ pub(crate) fn reason(language: Language, denial: &GearDenial) -> String {
             "You have no room for what is in your hands.",
         ),
         GearDenial::Empty => ("비어 있습니다.", "It is empty."),
+        GearDenial::Mounted => (
+            "탈것을 탄 채로는 할 수 없습니다.",
+            "You cannot do that while mounted.",
+        ),
+        GearDenial::Underwater => (
+            "물속에서는 할 수 없습니다.",
+            "You cannot do that while underwater.",
+        ),
+        GearDenial::TooDark => ("어두워서 바느질할 수 없습니다.", "You can't see to sew!"),
+        GearDenial::Thread { need } => {
+            let needs = language.text("필요한 충전량:", "Charges needed:");
+            return format!("{needs} {need}");
+        }
+        GearDenial::Material { .. } => ("재료가 모자랍니다.", "Not enough material."),
+        GearDenial::Incompatible => (
+            "이 옷에는 할 수 없는 개조입니다.",
+            "It is incompatible with this garment.",
+        ),
+        GearDenial::AlreadyResized => ("이미 크기를 바꿨습니다.", "It is already resized."),
+        GearDenial::NotGarment => (
+            "이 도구로는 손댈 수 없습니다.",
+            "That tool cannot work on it.",
+        ),
+        GearDenial::NotSewingTool => (
+            "맞는 수선 도구나 재료가 없습니다.",
+            "You have no fitting tool or material.",
+        ),
+        GearDenial::NeedsWork => (
+            "먼저 수선하거나 맞춰야 합니다.",
+            "It needs repair or fitting first.",
+        ),
+        GearDenial::NothingToLearn => (
+            "더 배울 것이 없습니다.",
+            "You won't learn anything more by doing that.",
+        ),
         _ => ("지금은 할 수 없습니다.", "You cannot do that now."),
     };
     language.text(ko, en).to_owned()
@@ -101,6 +136,8 @@ pub(crate) fn done(
             format!("{host}: 비웠습니다."),
             format!("You unload your {host}."),
         ),
+        // The sewing verbs have their own words.
+        _ => (String::new(), String::new()),
     };
     Message::new(Tone::Good, &ko, &en)
 }
@@ -109,13 +146,17 @@ pub(crate) fn done(
 pub(crate) fn entries(game: &Session, language: Language) -> Vec<PanelRow> {
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
-    if !world.in_wave(gates::ITEMS_HOLSTERS) {
-        return Vec::new();
-    }
+    let holsters = world.in_wave(gates::ITEMS_HOLSTERS);
     world
         .instances()
         .filter(|it| it.position.is_none())
         .filter_map(|it| {
+            if world.sewing_spec(it.id).is_some() {
+                return super::gear_sewing::entry(world, it.id, language);
+            }
+            if !holsters {
+                return None;
+            }
             let (label, inside) = if let Some(spec) = world.holster_spec(it.id) {
                 let held = world.nested(it.id).filter(|n| n.depth == 1).count();
                 (
@@ -164,6 +205,7 @@ fn row(
             Verb::Store => trial.holster_item(choice.host, choice.other),
             Verb::Load => trial.load_bandolier(choice.host, choice.other, u16::MAX),
             Verb::Unload => trial.unload_bandolier(choice.host),
+            _ => return Some(row),
         };
         let what = format!("{} {}", row.cells[0], row.cells[1]);
         row.detail = match result {
@@ -186,8 +228,11 @@ fn row(
 pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
-    let host = entry_item(key)
-        .filter(|&id| world.instance(id).is_some_and(|it| it.position.is_none()));
+    if let Some(list) = super::gear_sewing::page(game, key, menu, language) {
+        return list;
+    }
+    let host =
+        entry_item(key).filter(|&id| world.instance(id).is_some_and(|it| it.position.is_none()));
     let Some(host) = host else {
         let title = tr("이 물품은 더 없습니다", "That item is gone");
         return ListPanel::new(PANEL.id, title);
@@ -200,6 +245,7 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
                 verb: Verb::Draw,
                 host,
                 other: held.id,
+                extra: 0,
             };
             let cells = [
                 tr("꺼내기", "Draw").to_owned(),
@@ -217,6 +263,7 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
                 verb: Verb::Store,
                 host,
                 other: it.id,
+                extra: 0,
             };
             let state = if wielded {
                 tr("손에 듦", "wielded")
@@ -236,6 +283,7 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
                 verb: Verb::Unload,
                 host,
                 other: 0,
+                extra: 0,
             };
             let cells = [
                 tr("비우기", "Unload").to_owned(),
@@ -252,6 +300,7 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
                 verb: Verb::Load,
                 host,
                 other: it.id,
+                extra: 0,
             };
             let cells = [
                 tr("채우기", "Store").to_owned(),
@@ -274,9 +323,7 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
     list.rows = choices
         .into_iter()
         .enumerate()
-        .filter_map(|(at, (choice, cells))| {
-            row(language, world, menu, choice, cells, at == 0)
-        })
+        .filter_map(|(at, (choice, cells))| row(language, world, menu, choice, cells, at == 0))
         .collect();
     list.action('.', tr("실행", "Do it"));
     list

@@ -45,8 +45,6 @@ pub enum GearDenial {
     AlreadyResized,
     NotInstalled,
     AlreadyInstalled,
-    /// Changed like this, it could not stay on.
-    WouldNotFit,
     /// The garment needs a repair or a fitting, not practice.
     NeedsWork,
     /// BN: "You won't learn anything more by doing that."

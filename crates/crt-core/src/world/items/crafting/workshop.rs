@@ -459,7 +459,7 @@ impl World<'_> {
         Ok(m.chance)
     }
 
-    fn repair_difficulty(
+    pub(in crate::world::items) fn repair_difficulty(
         &self,
         recipes: &RecipeCatalog,
         name: &str,

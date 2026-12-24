@@ -309,7 +309,7 @@ impl World<'_> {
                 continue;
             };
             if climate_gear {
-                bonus.record(&def.flags, def.warmth);
+                bonus.record(&def.flags, self.garment_warmth(id, def));
             }
             for (layer, part) in layers.iter_mut().zip(parts) {
                 let worn = match part.part {
@@ -330,7 +330,7 @@ impl World<'_> {
                 let dry = 10_000 - i32::from(part.wetness) * i32::from(def.wet_loss);
                 layer.warmth = layer
                     .warmth
-                    .saturating_add(i32::from(def.warmth) * dry / 10_000)
+                    .saturating_add(i32::from(self.garment_warmth(id, def)) * dry / 10_000)
                     .clamp(-1000, 1000);
                 layer.waterproof |= def.flags.contains("WATERPROOF");
                 let cover = part.part.cover(stats).saturating_sub(100 - def.wind_resist);
