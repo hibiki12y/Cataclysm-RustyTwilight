@@ -91,6 +91,35 @@ fn cars(extra: &[(i16, i16, &str)]) -> VehicleCatalog {
             }),
         ),
         part(
+            "reaper_tiny",
+            json!({
+                "location": "under",
+                "bonus": 7,
+                "size": "5000 ml",
+                "flags": ["REAPER", "CARGO", "EXTRA_DRAG"]
+            }),
+        ),
+        part(
+            "rockwheel",
+            json!({
+                "location": "under",
+                "transform_terrain": {
+                    "diggable": true,
+                    "post_terrain": "t_dirt"
+                },
+                "flags": ["FOLDABLE", "PROTRUSION", "EXTRA_DRAG", "ROCKWHEEL", "TRANSFORM_TERRAIN"]
+            }),
+        ),
+        part(
+            "scoop_tiny",
+            json!({
+                "location": "under",
+                "epower": -10,
+                "size": "1 L",
+                "flags": ["SCOOP", "CARGO", "ENABLED_DRAINS_EPOWER", "SHOCK_RESISTANT"]
+            }),
+        ),
+        part(
             "vehicle_scoop",
             json!({
                 "location": "under",
@@ -141,7 +170,7 @@ fn data() -> &'static Catalog {
             {"type": "furniture", "id": "f_plant_seedling", "name": "seedling", "symbol": ",", "move_cost_mod": 0, "flags": ["PLANT", "GROWTH_SEEDLING"], "plant_data": {"transform": "f_plant_mature"}},
             {"type": "furniture", "id": "f_plant_mature", "name": "mature", "symbol": "f", "move_cost_mod": 0, "flags": ["PLANT", "GROWTH_MATURE"], "plant_data": {"transform": "f_plant_harvest"}},
             {"type": "furniture", "id": "f_plant_harvest", "name": "ripe", "symbol": "F", "move_cost_mod": 0, "flags": ["PLANT", "GROWTH_HARVEST"], "plant_data": {"transform": "f_null"}},
-            {"type": "COMESTIBLE", "id": "seed_tomato", "name": "tomato seeds", "symbol": ",", "volume": "10 ml", "weight": "5 g", "charges": 5, "seed_data": {"plant_name": "tomato", "fruit": "tomato", "grow": "1 day", "spawn_seeds": true, "required_terrain_flag": "PLANTABLE"}},
+            {"type": "COMESTIBLE", "id": "seed_tomato", "name": "tomato seeds", "symbol": ",", "volume": "10 ml", "weight": "5 g", "charges": 5, "seed_data": {"plant_name": "tomato", "fruit": "tomato", "grow": "1 hour", "spawn_seeds": true, "required_terrain_flag": "PLANTABLE"}},
             {"type": "COMESTIBLE", "id": "tomato", "name": "tomato", "symbol": "o", "volume": "250 ml", "weight": "100 g"},
             {"type": "GENERIC", "id": "pebble", "name": "pebble", "symbol": ".", "volume": "50 ml", "weight": "50 g", "max_damage": 4},
             {"type": "GENERIC", "id": "boulder", "name": "boulder", "symbol": "O", "volume": "25 L", "weight": "50 kg"},
@@ -161,14 +190,15 @@ fn field(cars: &VehicleCatalog, fill_ter: &str, wave: Wave) -> World<'static> {
     }))
     .unwrap();
     let mut w = World::new(spec.build(data()).unwrap(), p(10, 9)).unwrap();
+    let calendar = Calendar::new(45, 12, 30).unwrap();
     w.enable_wave(wave).unwrap();
     w.set_survivor(Survivor::new(data())).unwrap();
     w.enable_needs().unwrap();
-    w.enable_environment(Calendar::default(), SEED).unwrap();
+    w.enable_environment(calendar, SEED).unwrap();
     w.enable_food_temperature().unwrap();
-    w.enable_senses(Calendar::default()).unwrap();
-    w.enable_settlement(Calendar::default()).unwrap();
-    w.enable_vehicles(cars, Calendar::default()).unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_settlement(calendar).unwrap();
+    w.enable_vehicles(cars, calendar).unwrap();
     w.enable_vehicle_refrigeration().unwrap();
     w
 }
@@ -382,5 +412,161 @@ fn farming_state_omitted_when_off_roundtrips_and_rejects_older_wave() {
     assert!(
         old.restore_snapshot(&parsed, |_| unreachable!()).is_err(),
         "0.209.0 must reject farming state"
+    );
+}
+
+/// What: an enabled `REAPER` harvests a ripe `f_plant_harvest` crop into its cargo compartment and overflows excess produce onto the ground.
+/// Why: acceptance criteria 1 and 2 require ripe crops to be harvested into cargo with overflow onto the ground.
+/// How: plant a `seed_tomato` crop by hand, advance time until it reaches `CropStage::Harvest`, then drive a `reaper_advanced` (large hold) and a `reaper_tiny` (small hold) over it.
+#[test]
+fn reaper_harvests_ripe_crop_into_cargo_and_overflows_to_ground() {
+    let sow_and_ripen = |c: &VehicleCatalog, part_id: &str| {
+        let mut w = field(c, "t_dirt", Wave::CURRENT);
+        // Move adjacent to p(13, 10) to till and sow by hand, then step back for the tractor.
+        let seed = w.place_single_by_id(p(11, 9), "seed_tomato").unwrap();
+        w.apply(crt_core::Action::Pickup(seed));
+        w.apply(crt_core::Action::Step(East));
+        w.apply(crt_core::Action::Step(East));
+        w.apply(crt_core::Action::Step(crt_core::Direction::South));
+        w.till(p(13, 10)).unwrap();
+        w.sow(p(13, 10), seed).unwrap();
+        w.apply(crt_core::Action::Step(crt_core::Direction::North));
+        w.apply(crt_core::Action::Step(crt_core::Direction::West));
+        w.apply(crt_core::Action::Step(crt_core::Direction::West));
+        // Advance 4 hours so the 1-hour crop reaches CropStage::Harvest without starving the survivor.
+        w.advance_time(4 * 3_600 * 100).unwrap();
+        assert_eq!(
+            w.map().at(p(13, 10)).unwrap().furniture.unwrap().id,
+            "f_plant_harvest"
+        );
+        w.spawn_vehicle("tractor", p(10, 10), East, 50).unwrap();
+        let reaper = find_part(&w, 1, part_id);
+        assert!(w.toggle_vehicle_farming(1, reaper).unwrap());
+        (w, reaper)
+    };
+
+    // Large hold absorbs the harvest into cargo.
+    let c_big = cars(&[(2, 0, "reaper_advanced")]);
+    let (mut w_big, _) = sow_and_ripen(&c_big, "reaper_advanced");
+    drive_forward(&mut w_big, 1);
+    assert!(w_big.crop_at(p(13, 10)).is_none());
+    assert!(w_big.map().at(p(13, 10)).unwrap().furniture.is_none());
+    assert!(
+        !w_big.vehicle(1).unwrap().cargo.is_empty(),
+        "expected reaper cargo to hold harvested produce"
+    );
+
+    // Pre-filled tiny hold leaves all newly harvested items on the ground.
+    let c_tiny = cars(&[(2, 0, "reaper_tiny")]);
+    let (mut w_tiny, reaper_tiny) = sow_and_ripen(&c_tiny, "reaper_tiny");
+    let filler = w_tiny.place_single_by_id(p(11, 9), "plate").unwrap();
+    for _ in 0..4 {
+        let extra = w_tiny.place_single_by_id(p(11, 8), "plate").unwrap();
+        w_tiny
+            .vehicle_action(
+                1,
+                VehicleAction::StoreAt {
+                    item: extra,
+                    part: reaper_tiny,
+                },
+            )
+            .unwrap();
+    }
+    w_tiny
+        .vehicle_action(
+            1,
+            VehicleAction::StoreAt {
+                item: filler,
+                part: reaper_tiny,
+            },
+        )
+        .unwrap();
+    drive_forward(&mut w_tiny, 1);
+    assert!(w_tiny.crop_at(p(13, 10)).is_none());
+    assert!(
+        w_tiny.instances().any(|i| i.position == Some(p(13, 10))),
+        "expected overflow produce on the ground when reaper cargo is full"
+    );
+}
+
+/// What: a `ROCKWHEEL` with `TRANSFORM_TERRAIN` is rejected by `toggle_vehicle_farming`.
+/// Why: `ROCKWHEEL` is still unruled in `lamps.rs` and must not be enabled by `veh-farm`.
+/// How: spawn a tractor with a `rockwheel` part and assert toggling farming fails.
+#[test]
+fn rockwheel_is_not_a_farming_part() {
+    let c = cars(&[(2, 0, "rockwheel")]);
+    let mut w = field(&c, "t_dirt", Wave::CURRENT);
+    w.spawn_vehicle("tractor", p(10, 10), East, 50).unwrap();
+    let rw = find_part(&w, 1, "rockwheel");
+    assert!(w.toggle_vehicle_farming(1, rw).is_err());
+    assert!(!w.part_farming_enabled(1, rw));
+}
+
+/// What: a full `SCOOP` leaves ground items undamaged instead of applying wear before rejecting them.
+/// Why: BN only damages an item that the scoop actually picks up.
+/// How: fill a 1 L `scoop_tiny` with a 1 L plate, place a pebble in front of it, drive over it, and verify the pebble stays on the ground undamaged.
+#[test]
+fn scoop_does_not_damage_items_when_full() {
+    let c = cars(&[(2, 0, "scoop_tiny")]);
+    let mut w = field(&c, "t_dirt", Wave::CURRENT);
+    w.spawn_vehicle("tractor", p(10, 10), East, 50).unwrap();
+    let scoop = find_part(&w, 1, "scoop_tiny");
+    let plate = w.place_single_by_id(p(11, 9), "plate").unwrap();
+    w.vehicle_action(
+        1,
+        VehicleAction::StoreAt {
+            item: plate,
+            part: scoop,
+        },
+    )
+    .unwrap();
+    assert!(w.toggle_vehicle_farming(1, scoop).unwrap());
+
+    let pebble = w.place_single_by_id(p(13, 10), "pebble").unwrap();
+    drive_forward(&mut w, 1);
+    assert!(!w.vehicle(1).unwrap().cargo.contains(&pebble));
+    let inst = w
+        .instances()
+        .find(|i| i.id == pebble)
+        .expect("pebble must remain on the ground");
+    assert_eq!(inst.position, Some(p(13, 10)));
+    assert_eq!(w.exact_wear(pebble).unwrap_or(0), 0);
+}
+
+/// What: a basic `seed_drill` passing over un-mounded `t_dirt` drops its seed onto the ground instead of silently deleting it.
+/// Why: BN drops seeds on `PLOWABLE` non-mounded ground rather than destroying them.
+/// How: load 1 `seed_tomato` into a non-advanced `seed_drill`, drive 1 step over `t_dirt`, and assert the seed sits on the crossed tile.
+#[test]
+fn planter_drops_seed_on_unmounded_dirt_instead_of_deleting() {
+    let c = cars(&[(2, 0, "seed_drill")]);
+    let mut w = field(&c, "t_dirt", Wave::CURRENT);
+    w.spawn_vehicle("tractor", p(10, 10), East, 50).unwrap();
+    let drill = find_part(&w, 1, "seed_drill");
+    let seed = w.place_single_by_id(p(11, 9), "seed_tomato").unwrap();
+    w.vehicle_action(
+        1,
+        VehicleAction::StoreAt {
+            item: seed,
+            part: drill,
+        },
+    )
+    .unwrap();
+    assert!(w.toggle_vehicle_farming(1, drill).unwrap());
+
+    w.vehicle_action(1, VehicleAction::Board).unwrap();
+    w.vehicle_action(1, VehicleAction::Start).unwrap();
+    w.vehicle_action(
+        1,
+        VehicleAction::Drive {
+            steer: 0,
+            throttle: 1,
+        },
+    )
+    .unwrap();
+    assert!(w.crop_at(p(13, 10)).is_none());
+    assert!(
+        w.instances()
+            .any(|i| i.position == Some(p(13, 10)) && w.item_id(i.kind) == "seed_tomato"),
+        "expected dropped seed_tomato on unmounded t_dirt"
     );
 }

@@ -26,7 +26,9 @@ use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 
 /// Flags that identify a farming or scooping attachment controlled by this system.
-const FARMING_FLAGS: [&str; 4] = ["TRANSFORM_TERRAIN", "PLANTER", "REAPER", "SCOOP"];
+/// Matches `PLOW` rather than `TRANSFORM_TERRAIN` so unruled engineering parts
+/// such as `ROCKWHEEL` stay excluded in `lamps::arrive` and `toggle_vehicle_farming`.
+const FARMING_FLAGS: [&str; 4] = ["PLOW", "PLANTER", "REAPER", "SCOOP"];
 
 pub(super) const ROW: System = System {
     name: "farming",
@@ -146,7 +148,7 @@ fn step(world: &mut World<'_>, v: &mut Vehicle, ride: &mut Ride<'_>, step: Step)
         if def.flags.contains("REAPER") {
             operate_reaper(world, v, idx, pos, def, &mut rng)?;
         }
-        if def.flags.contains("TRANSFORM_TERRAIN") {
+        if def.flags.contains("PLOW") && def.flags.contains("TRANSFORM_TERRAIN") {
             transform_terrain(world, v, ride, idx, pos, def, &mut rng)?;
         }
         if def.flags.contains("PLANTER") {
@@ -356,7 +358,8 @@ fn operate_planter(
         let dmg = (1 + rng.below(10)) as u16;
         world.strike_part(v, ride.data, idx, Blow::new(DamageType::Bash, dmg, 0));
     } else {
-        // BN drops the seed on plowable un-mounded ground without creating a plant.
+        // BN drops the seed on plowable un-mounded ground rather than deleting it.
+        world.make_product(&seed_def_id, 1, pos, None, &mut Vec::new())?;
     }
 
     if !world.consume_cargo_portion(seed_item_id) {
@@ -376,6 +379,9 @@ fn operate_scoop(
     def: &PartDefinition,
     rng: &mut Random,
 ) -> Result<()> {
+    if !def.flags.contains("CARGO") {
+        return Ok(());
+    }
     let max_pickup_vol = def.size_ml / 10;
     let mut used_ml = part_used_ml(world, v, idx);
     'outer: for dy in -1i32..=1 {
@@ -409,11 +415,11 @@ fn operate_scoop(
             let Some(&(item_id, vol)) = candidates.first() else {
                 continue;
             };
-            if rng.below(9) == 0 {
-                world.scoop_damage_item(item_id);
-            }
             if used_ml.saturating_add(vol) > def.size_ml {
                 break 'outer;
+            }
+            if rng.below(9) == 0 {
+                world.scoop_damage_item(item_id);
             }
             world.shelve(item_id);
             v.cargo.push(item_id);
