@@ -597,6 +597,8 @@ impl<'a> World<'a> {
             + weapon.to_hit as f32
             + buffs.hit
             + f32::from(skill) / 3.
+            // BN: far sight costs two points to hit up close.
+            - if self.keen_senses() && self.farsighted() { 2. } else { 0. }
             - self.combat_accuracy_penalty(now))
             * (1.0 - torso as f32 / 100.).max(0.25)
     }

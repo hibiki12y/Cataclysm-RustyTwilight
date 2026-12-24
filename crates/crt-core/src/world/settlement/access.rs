@@ -58,6 +58,7 @@ impl World<'_> {
     }
 
     fn unlock_security_doors(&mut self, at: Point, security: u8) -> Result<bool> {
+        self.ensure_focus()?;
         let mut console = self.work_square(at)?;
         let data = self.map.catalog();
         let closed = data

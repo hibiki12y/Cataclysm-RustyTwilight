@@ -415,6 +415,13 @@ impl World<'_> {
                         .map(|d| (d.flags.contains("NO_DAMAGE"), d.liquid)),
                 ))?;
             }
+            if self.in_wave(crate::world::gates::SM_SENSES) {
+                hash.record(&(
+                    data.gun_stats(kind)
+                        .map(|g| (g.loudness, g.mounts.suppressed)),
+                    data.ammo_stats(kind).map(|a| a.loudness),
+                ))?;
+            }
             if self.toolmods_enabled() {
                 if let Some(d) = definition {
                     if d.tool_mod.is_some() || !d.tool_ammo.is_empty() {

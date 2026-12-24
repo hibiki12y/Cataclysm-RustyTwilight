@@ -232,6 +232,11 @@ pub struct MonsterDefinition {
     /// PLAYER_CLOSE is BN's serialized name for the HOSTILE_CLOSE trigger.
     #[serde(skip)]
     pub(crate) fear_triggers: BTreeSet<String>,
+    /// BN scents_tracked and scents_ignored: scent types of a survivor.
+    #[serde(skip)]
+    pub(crate) scents_tracked: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) scents_ignored: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) traits: traits::MonsterTraits,
     #[serde(skip)]
@@ -306,6 +311,8 @@ impl MonsterDefinition {
             guns: Vec::new(),
             pet_training: None,
             fear_triggers: BTreeSet::new(),
+            scents_tracked: BTreeSet::new(),
+            scents_ignored: BTreeSet::new(),
             traits: Default::default(),
             tactics: super::Tactics::default(),
             path: Default::default(),
@@ -456,6 +463,8 @@ impl MonsterDefinition {
         tags(record, "flags", &mut self.flags)?;
         tags(record, "species", &mut self.species)?;
         tags(record, "fear_triggers", &mut self.fear_triggers)?;
+        tags(record, "scents_tracked", &mut self.scents_tracked)?;
+        tags(record, "scents_ignored", &mut self.scents_ignored)?;
         tags(record, "categories", &mut self.categories)?;
         if let Some(drops) = record.get("death_drops") {
             self.extra_death_drops.clear();

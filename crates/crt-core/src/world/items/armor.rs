@@ -123,6 +123,11 @@ impl World<'_> {
                 return Some(mask);
             }
         }
+        if self.keen_senses() {
+            if let Some((_, profile)) = self.map.catalog().sense_gear(item) {
+                return Some(profile);
+            }
+        }
         self.map
             .catalog()
             .armor_profile(item)

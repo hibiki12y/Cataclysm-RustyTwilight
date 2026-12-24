@@ -501,6 +501,7 @@ impl World<'_> {
 
     pub(super) fn activate_native_console(&mut self) -> Result<()> {
         let (uid, _, p) = self.native_console().context("no BN mission console")?;
+        self.ensure_focus()?;
         ensure!(
             distance(self.player, p) == 1,
             "stand beside the mission console"

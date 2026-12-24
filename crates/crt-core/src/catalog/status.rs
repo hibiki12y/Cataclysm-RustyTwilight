@@ -66,6 +66,7 @@ const PLAYED: &[(&str, u16)] = &[
     ("blind", gates::COMBAT_CONDITIONS),
     ("deaf", gates::COMBAT_CONDITIONS),
     ("corroding", gates::COMBAT_CONDITIONS),
+    ("contacts", gates::SM_SENSES),
     ("glowy_led", gates::SM_BIONIC_SURVIVAL),
 ];
 /// BN derives this effect from the painkiller of a character each turn. It is

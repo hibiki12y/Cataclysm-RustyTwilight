@@ -1150,6 +1150,13 @@ impl View {
                 let duration = menu.practice_duration(w);
                 let has_resume = matches!(lessons.last(), Some(BookLesson::Resume(_)));
                 let resumes = matches!(lessons.get(menu.index), Some(BookLesson::Resume(_)));
+                if !lessons.is_empty() && w.cannot_read_small() {
+                    let warning = tr(
+                        "돋보기가 없으면 읽을 수 없습니다.",
+                        "You need reading glasses to read.",
+                    );
+                    details.push(warning.into());
+                }
                 if !lessons.is_empty() && !w.can_read_spellbook() {
                     let warning = if resumes {
                         tr(

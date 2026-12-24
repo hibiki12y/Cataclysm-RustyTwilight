@@ -135,6 +135,7 @@ impl<'a> World<'a> {
             .as_deref()
             .and_then(|s| self.map.catalog().martial_style(s))
             .context("not a martial arts manual")?;
+        self.ensure_focus()?;
         let arts = self.arts.as_ref().context("martial arts disabled")?;
         ensure!(
             self.hp > 0 && !arts.known.contains(&style.id),

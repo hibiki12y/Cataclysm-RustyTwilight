@@ -180,6 +180,7 @@ impl World<'_> {
                 && self.can_study_spell(id),
             "cannot practice this spell"
         );
+        self.ensure_focus()?;
         let item = self
             .instance(book_id)
             .filter(|i| i.position.is_none())

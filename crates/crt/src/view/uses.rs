@@ -46,6 +46,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Plug in", "끼우기"),
     ("Open cover", "덮개 열기"),
     ("Pull pin", "안전핀 뽑기"),
+    ("Put in the lenses", "렌즈 끼기"),
     ("Raise", "올리기"),
     ("Retract", "줄이기"),
     ("Roll up", "말아 두기"),
@@ -451,6 +452,10 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
                 format!("Not supported yet: {en}."),
             )
         }
+        UseDenial::VisionFine => (
+            "시력은 이미 괜찮습니다.".to_owned(),
+            "Your vision is fine already.".to_owned(),
+        ),
         UseDenial::Conjured => (
             "마법으로 만든 물품은 바꿀 수 없습니다.".to_owned(),
             "A conjured item cannot change.".to_owned(),
@@ -481,6 +486,11 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         return remedy(care);
     }
     let (before, after) = (name(world, report.before), name(world, report.after));
+    if action.action == "CONTACTS" {
+        let korean = format!("{before}: 눈에 끼웠습니다.");
+        let english = format!("You put the {before} in your eyes.");
+        return Message::new(Tone::Good, &korean, &english);
+    }
     let english = change(&action.rule)
         .and_then(|rule| rule.message.as_ref())
         .map(|text| filled(text, before));

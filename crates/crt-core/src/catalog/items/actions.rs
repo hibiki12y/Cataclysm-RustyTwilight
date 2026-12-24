@@ -122,7 +122,16 @@ pub(super) fn hidden_effect(record: &Value) -> Option<Option<crate::ToolEffect>>
                         .is_some_and(|a| a.iter().any(|v| v == "ACTIVE"))
             })
         });
-        active.map(|e| e.get("special_vision").is_some()).max()
+        // Warmth sight has a rule, so it does not stand for a missing effect.
+        let infrared = |e: &&Value| {
+            e["special_vision"]
+                .as_array()
+                .is_some_and(|a| a.iter().all(|v| v == "INFRARED"))
+        };
+        active
+            .filter(|e| !infrared(e))
+            .map(|e| e.get("special_vision").is_some())
+            .max()
     });
     let emits = record["emits"].as_array().is_some_and(|a| !a.is_empty());
     let dropped = record.get("drop_action").is_some();

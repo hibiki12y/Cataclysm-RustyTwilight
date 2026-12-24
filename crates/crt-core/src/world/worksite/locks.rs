@@ -84,16 +84,6 @@ pub(super) fn crack_seconds(mechanics: u8, perception: u8, item: bool, hearing: 
 }
 
 impl World<'_> {
-    /// BN `hearing_ability`, without the states that CRT does not have.
-    pub(in crate::world) fn hearing_ability(&self) -> f32 {
-        let mut volume = 1.;
-        if self.bionic_active("bio_ears") && !self.bionic_active("bio_earplugs") {
-            volume *= 3.5;
-        }
-        volume *= self.mutation_modifiers().hearing_modifier;
-        (volume * self.hearing_factor()).max(0.)
-    }
-
     /// BN `is_deaf`.
     pub(in crate::world) fn cannot_hear(&self) -> bool {
         self.deafness().is_some_and(|d| d.total()) || self.deafened_by_gear()

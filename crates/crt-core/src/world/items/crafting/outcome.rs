@@ -615,16 +615,6 @@ impl World<'_> {
         }
     }
 
-    fn farsighted(&self) -> bool {
-        (self.has_mutation("HYPEROPIC")
-            || self.training().is_some_and(|t| t.has_trait("HYPEROPIC")))
-            && !self.items.worn.ids().any(|id| {
-                self.instance(id)
-                    .and_then(|it| self.item_definition(it.kind))
-                    .is_some_and(|def| def.flags.contains("FIX_FARSIGHT"))
-            })
-    }
-
     /// item::set_next_failure_point: the roll is the share of the remaining
     /// work that goes well.
     fn roll_failure(&self, recipe: &Recipe, job: &CraftActivity, held: &mut Unfinished) {

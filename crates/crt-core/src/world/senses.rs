@@ -23,12 +23,18 @@ use super::{
     Monster, Outcome, World, MOVES_PER_TURN,
 };
 use crate::{Calendar, Direction, Map, Point};
+pub use hearing::HearingProtection;
 pub(super) use save::SenseSave;
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 const ACOUSTIC_WINDOW: u64 = SECOND * 3;
 const MAX_NOISES: usize = 8;
 const SCENT: u8 = 160;
+/// How many seconds a trail of any strength can be followed.
+const KEEN_TRAIL: u8 = 255;
+/// A monster does not follow a scent that is this strong where it stands. BN
+/// doubles it for a keen nose.
+const TOO_STRONG: u16 = 200;
 const VIEW: u16 = 60;
 // flashlight_on emits LIGHT_300 and draws 10000 mW. The supplied
 // light battery holds 100 kJ. One charge powers a 10 W lamp for 100 s.
@@ -95,9 +101,12 @@ pub(super) struct Senses {
     scent: Arc<Field>,
     old_scent: Arc<Field>,
     scent_at: u64,
+    /// The survivor's own scent, taken again at every observation.
+    own_scent: traits::Scent,
+    trail_life: u8,
     /// What the last observation depended on. Sight can return, and a lamp or
     /// a glowing resident can come closer, without a move of the survivor.
-    observed: Option<(Point, bool, u8, bool, passive::Sources)>,
+    observed: Option<(Point, bool, u8, bool, Option<u16>, passive::Sources)>,
 }
 
 fn points(map: &Map<'_>) -> impl Iterator<Item = Point> {
@@ -152,6 +161,8 @@ impl Senses {
             scent: Arc::default(),
             old_scent: Arc::default(),
             scent_at: 0,
+            own_scent: traits::Scent::default(),
+            trail_life: SCENT,
             observed: None,
         }
     }
@@ -159,18 +170,19 @@ impl Senses {
     fn update_trail(&mut self, map: &Map<'_>, player: Point, now: u64) {
         let width = u32::from(map.width());
         self.scent_at = now;
-        self.here.trail.retain(|_, at| age(now, *at) < SCENT);
+        let (life, strength) = (self.trail_life, self.own_scent.strength);
+        self.here.trail.retain(|_, at| age(now, *at) < life);
         let trail = self.here.trail.iter().map(|(&i, &at)| {
             (
                 Point {
                     x: (i % width) as u16,
                     y: (i / width) as u16,
                 },
-                SCENT - age(now, at),
+                strength.saturating_sub(age(now, at)),
             )
         });
         self.old_scent = Arc::new(Signal::Scent.spread(map, trail));
-        self.scent = Arc::new(Signal::Scent.spread(map, [(player, SCENT)]));
+        self.scent = Arc::new(Signal::Scent.spread(map, [(player, strength)]));
     }
 
     fn rebuild(&mut self, map: &Map<'_>, player: Point, now: u64) {
@@ -270,7 +282,11 @@ impl Senses {
     ) -> bool {
         let player = sight.player;
         let d = distance(player, p);
-        if d > VIEW || (sight.shell && d > 2) || (sight.blinded && d > 1) || map.at(p).is_none() {
+        if d > sight.limit.unwrap_or(VIEW)
+            || (sight.shell && d > 2)
+            || (sight.blinded && d > 1)
+            || map.at(p).is_none()
+        {
             return false;
         }
         let light = self.light(map, p, sky, env, vehicles, sight);
@@ -296,6 +312,8 @@ pub(super) struct Sight {
     /// Light of the body and of what the survivor carries, without the lamp.
     pub(super) own: u16,
     shell: bool,
+    /// The farthest square that weak eyes make out.
+    limit: Option<u16>,
     /// Bonus of the eyes in the dark.
     pub(super) night: f32,
     glow: Glow,
@@ -338,8 +356,9 @@ impl World<'_> {
             night: if self.has_spell_effect("dark_sight") {
                 f32::from(VIEW)
             } else {
-                self.vision_bonus()
+                self.vision_bonus().max(self.goggle_sight())
             },
+            limit: self.sight_limit(),
             glow: self.field_glow(),
         }
     }
@@ -486,7 +505,11 @@ impl World<'_> {
         if self.bionic_active("bio_blindfold") && p != self.player {
             return false;
         }
-        if self.mutation_powered("SHELL2") && distance(self.player, p) > 2 {
+        if self.mutation_powered("SHELL2") && distance(self.player, p) > 2
+            || self
+                .sight_limit()
+                .is_some_and(|limit| distance(self.player, p) > limit)
+        {
             return false;
         }
         self.senses.as_ref().map_or_else(
@@ -539,10 +562,12 @@ impl World<'_> {
             .as_ref()
             .and_then(|s| s.heard(p, self.elapsed_moves))
             .map_or(0, |(v, _)| {
-                if p == self.player {
-                    (f32::from(v) * self.mutation_modifiers().hearing_modifier) as u8
-                } else {
+                if p != self.player {
                     v
+                } else if self.keen_senses() {
+                    self.heard_volume(v)
+                } else {
+                    (f32::from(v) * self.mutation_modifiers().hearing_modifier) as u8
                 }
             });
         // A footfall already went through the survivor's ears.
@@ -600,7 +625,13 @@ impl World<'_> {
     }
 
     pub(super) fn noise(&mut self, position: Point, volume: u8, at: u64) {
-        self.record_noise(position, volume, at, None);
+        self.noises(position, volume, at, 1);
+    }
+
+    /// Equal noises of one moment, such as the shots of a burst. The world
+    /// hears them as one. The ears take each of them.
+    fn noises(&mut self, position: Point, volume: u8, at: u64, count: u16) {
+        self.record_noise(position, volume, at, count, None);
     }
 
     /// A noise that a monster of this kind made, for the mood of those that
@@ -617,22 +648,31 @@ impl World<'_> {
             .then(|| self.monster_definition(kind))
             .flatten()
             .map(|d| d.default_faction.clone());
-        self.record_noise(position, volume, at, maker);
+        self.record_noise(position, volume, at, 1, maker);
     }
 
-    fn record_noise(&mut self, position: Point, volume: u8, at: u64, maker: Option<String>) {
+    fn record_noise(
+        &mut self,
+        position: Point,
+        volume: u8,
+        at: u64,
+        count: u16,
+        maker: Option<String>,
+    ) {
         let Some(s) = &mut self.senses else { return };
-        let volume = volume.saturating_sub(
-            self.environment
-                .as_ref()
-                .and_then(|e| e.current.as_ref())
-                .map_or(0, |w| w.sound_attenuation),
-        );
+        let attenuation = self
+            .environment
+            .as_ref()
+            .and_then(|e| e.current.as_ref())
+            .map_or(0, |w| w.sound_attenuation);
+        let volume = volume.saturating_sub(attenuation);
         if volume == 0 {
             return;
         }
         let field = Arc::new(Signal::Sound.spread(&self.map, [(position, volume)]));
-        let bedside = field.get(&self.player).copied().unwrap_or(0);
+        let earlier = s.here.sounds.iter().filter(|n| n.at == at).count();
+        let arrived = field.get(&self.player).copied();
+        let bedside = arrived.unwrap_or(0);
         s.here.record(Noise {
             position,
             volume,
@@ -648,6 +688,10 @@ impl World<'_> {
         }
         if volume >= 95 && self.advanced_tactics_enabled() {
             self.rally_packs(position, at, |p| field.get(&p).copied().unwrap_or(0));
+        }
+        if let Some(arrived) = arrived {
+            // The weather does not protect the ears.
+            self.ring_ears(arrived.saturating_add(attenuation), at, count, earlier);
         }
         self.noise_at_bed(bedside, at);
     }
@@ -672,9 +716,11 @@ impl World<'_> {
     }
 
     pub(super) fn action_stimulus(&mut self, result: Outcome) {
-        let Some(s) = &mut self.senses else { return };
         let now = self.elapsed_moves;
         let mut source = self.player;
+        let mut shots = 1;
+        let shot = (result == Outcome::Fired && self.keen_senses()).then(|| self.shot_volume());
+        let Some(s) = &mut self.senses else { return };
         let volume = match result {
             Outcome::Moved => {
                 s.update_trail(&self.map, self.player, now);
@@ -694,6 +740,11 @@ impl World<'_> {
                 .map_or(8, |p| p.strength)
                 .saturating_mul(2)
                 .saturating_add(65),
+            Outcome::Fired if shot.is_some() => {
+                let (volume, fired) = shot.unwrap_or_default();
+                shots = fired;
+                volume
+            }
             Outcome::Fired => self
                 .weapon_instance()
                 .and_then(|id| self.fitted_gun_stats(id))
@@ -726,7 +777,25 @@ impl World<'_> {
         } else {
             volume
         };
-        self.noise(source, volume, now);
+        self.noises(source, volume, now, shots);
+    }
+
+    /// The loudness of the shots just fired and their number.
+    fn shot_volume(&self) -> (u8, u16) {
+        let report = self.ranged_report();
+        let fired = report.and_then(|r| r.burst.as_ref()).map_or(1, |b| b.fired);
+        let ammo = report.and_then(|r| {
+            let data = self.map.catalog();
+            data.ammo_stats(data.item_kind(&r.projectile)?)
+        });
+        let volume = if let Some((_, gun)) = self.mech_gun() {
+            gun.volume(ammo)
+        } else {
+            self.weapon_instance()
+                .and_then(|id| self.fitted_gun_stats(id))
+                .map_or(130, |gun| gun.volume(ammo))
+        };
+        (volume, fired.max(1))
     }
 
     pub(super) fn refresh_senses(&mut self) {
@@ -791,19 +860,28 @@ impl World<'_> {
         self.update_passage_light();
         let sky = self.ambient_light();
         let sight = self.sight();
+        self.refresh_scent();
         let Some(s) = &mut self.senses else { return };
+        let life = s.trail_life;
         s.here
             .sounds
             .retain(|n| self.elapsed_moves.saturating_sub(n.at) < ACOUSTIC_WINDOW);
         s.here
             .trail
-            .retain(|_, at| age(self.elapsed_moves, *at) < SCENT);
+            .retain(|_, at| age(self.elapsed_moves, *at) < life);
         if self.needs.as_ref().is_some_and(|n| n.sleeping) {
             return;
         }
 
         let lit = sight.passive.clone();
-        let key = Some((self.player, s.light_on, sky, sight.blinded, lit));
+        let key = Some((
+            self.player,
+            s.light_on,
+            sky,
+            sight.blinded,
+            sight.limit,
+            lit,
+        ));
         if s.observed == key {
             return;
         }
@@ -831,6 +909,43 @@ impl World<'_> {
             s.here.memory.insert(i, symbol);
             s.recorded[i as usize] = true;
         }
+    }
+
+    /// Take the scent of the survivor again. BN forgets the old trail when
+    /// the type of the scent changes.
+    fn refresh_scent(&mut self) {
+        let own = self.own_scent();
+        let life = if self.keen_senses() {
+            KEEN_TRAIL
+        } else {
+            SCENT
+        };
+        let Some(s) = &mut self.senses else { return };
+        if s.own_scent == own && s.trail_life == life {
+            return;
+        }
+        if s.own_scent.kind != own.kind {
+            s.here.trail.clear();
+        }
+        s.own_scent = own;
+        s.trail_life = life;
+        s.update_trail(&self.map, self.player, self.elapsed_moves);
+    }
+
+    /// Whether a monster of this type follows a scent of the survivor's type.
+    fn smells_type(&self, def: Option<&crate::MonsterDefinition>) -> bool {
+        let Some((def, s)) = def.zip(self.senses.as_ref()) else {
+            return true;
+        };
+        let kind = &s.own_scent.kind;
+        !def.scents_ignored.contains(kind)
+            && (def.scents_tracked.contains(kind)
+                || self
+                    .map
+                    .catalog()
+                    .scent_types
+                    .get(kind)
+                    .is_some_and(|species| !species.is_disjoint(&def.species)))
     }
 
     pub(super) fn sees_survivor(&self, actor: &Monster<'_>, now: u64) -> bool {
@@ -970,10 +1085,18 @@ impl World<'_> {
                 }
             }
         }
-        if has("SMELLS") {
+        let keen = self.keen_senses();
+        if has("SMELLS") && (!keen || self.smells_type(def)) {
             let smell = |p| self.scaled_scent(s.smell(p, now));
             let here = smell(pos);
-            if here >= if has("KEENNOSE") { 1 } else { 10 } {
+            let strongest = if has("KEENNOSE") {
+                2 * TOO_STRONG
+            } else {
+                TOO_STRONG
+            };
+            if here >= if has("KEENNOSE") { 1 } else { 10 }
+                && (!keen || u16::from(here) <= strongest)
+            {
                 return Direction::ALL
                     .into_iter()
                     .filter_map(|dir| pos.neighbor(dir))

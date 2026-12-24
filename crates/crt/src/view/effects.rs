@@ -38,6 +38,7 @@ const NAMES: &[Names] = &[
     ("cig", &[("니코틴", "Nicotine")]),
     ("cocaine_high", &[("코카인 도취", "High")]),
     ("command_buff", &[("고양", "Empowered")]),
+    ("contacts", &[("콘택트렌즈", "Contact Lenses")]),
     ("corroding", &[("부식", "Corroding")]),
     ("datura", &[("다투라 중독", "Experiencing Datura")]),
     ("dazed", &[("멍함", "Dazed")]),

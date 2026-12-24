@@ -327,7 +327,8 @@ mod tests {
             "LAW_Packed",
             "wrapped_rad_badge",
             "compbow",
-            "goggles_nv_on",
+            // The goggles run now; the cooling mask still cannot start.
+            "thermal_cooling_mask_on",
             "atomic_lamp",
         ];
         let (mut game, ids) = game(CampaignRules::default(), &items);
@@ -367,8 +368,8 @@ mod tests {
             let enter = language.text("Enter 사용", "Enter Use");
             assert!(!frame.contains(enter), "{frame}");
         }
-        let goggles = row_of(&game, ids[3], "transform");
-        game.pick(PANEL.id, goggles, SELECT).unwrap();
+        let mask = row_of(&game, ids[3], "transform");
+        game.pick(PANEL.id, mask, SELECT).unwrap();
         check_frames(&game, |language| {
             vec![text(
                 "이 메뉴로는 되돌릴 수 없습니다.",

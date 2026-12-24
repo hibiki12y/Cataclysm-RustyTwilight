@@ -30,15 +30,19 @@ impl View {
             (DIM, tr("손전등 끔", "Lamp off"))
         };
         let volume = world.sound_at(world.player());
+        let (color_of_noise, noise) = if world.is_deaf() {
+            (DANGER, tr("귀먹음", "Deaf").to_owned())
+        } else {
+            (
+                if volume > 0 { AMBER } else { WATER },
+                format!("{} {volume}", tr("소음", "Noise")),
+            )
+        };
         [
             self.paint(color, format!("[^] {lamp} {left}s")),
             self.paint(
-                if volume > 0 { AMBER } else { WATER },
-                format!(
-                    "[&] {}  {} {volume}",
-                    tr("외침", "Shout"),
-                    tr("소음", "Noise")
-                ),
+                color_of_noise,
+                format!("[&] {}  {noise}", tr("외침", "Shout")),
             ),
         ]
     }
@@ -55,5 +59,106 @@ impl View {
             tr("냄새", "Scent"),
             world.scent_at(here),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        client::tests::checkout,
+        controls::Session,
+        mission::Start,
+        view::{Language, View},
+    };
+    use serde_json::json;
+    use unicode_width::UnicodeWidthStr;
+
+    /// A survivor with `traits` from a BN save of one o'clock at night.
+    fn game(traits: &[&str]) -> Session<'static> {
+        let (data, maps) = checkout();
+        let raw = json!({"turn": 3600, "player": {"name": "Ears", "str_max": 8,
+            "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000, "traits": traits}});
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        };
+        Session::new(start.build(data, Some(maps)).unwrap())
+    }
+
+    /// The frame in both languages and at both sizes, without spaces.
+    fn frames(game: &Session, check: impl Fn(Language, String)) {
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                let frame = view.frame(game, cols, rows);
+                assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+                for line in frame.lines() {
+                    assert!(line.width() <= usize::from(cols), "{line:?}\n{frame}");
+                }
+                check(language, frame.split_whitespace().collect());
+            }
+        }
+    }
+
+    /// A deaf survivor reads that in the place of the noise. Deafen one and
+    /// look for the word before and after.
+    #[test]
+    fn a_deaf_survivor_sees_no_noise_level() {
+        let mut game = game(&[]);
+        frames(&game, |language, frame| {
+            let word = language.text("귀먹음", "Deaf");
+            assert!(!frame.contains(word), "{frame}");
+        });
+        game.mission.world.deafen(600).unwrap();
+        frames(&game, |language, frame| {
+            let word = language.text("귀먹음", "Deaf");
+            assert!(frame.contains(word), "{frame}");
+        });
+    }
+
+    /// Infrared eyes mark a zombie that the night hides and name it warm. A
+    /// survivor without them gets no mark and no name for the same square.
+    #[test]
+    fn warmth_marks_only_what_infrared_eyes_show() {
+        let night = |traits: &[&str], at| {
+            let mut game = game(traits);
+            let spawned = game.mission.world.spawn_monster(at, "mon_zombie").is_ok();
+            (game, spawned)
+        };
+        // A square in the open that the night hides. Walls hide warmth too, so
+        // ask the infrared eyes which square they reach.
+        let here = game(&[]).mission.world.player();
+        let at = (0..=60)
+            .flat_map(|dy| (0..=60).map(move |dx| (dx, dy)))
+            .map(|(dx, dy)| crt_core::Point {
+                x: (here.x + dx).saturating_sub(30),
+                y: (here.y + dy).saturating_sub(30),
+            })
+            .find(|&at| {
+                let (game, spawned) = night(&["INFRARED"], at);
+                spawned && game.mission.world.warmth().contains(&at)
+            })
+            .expect("a dark square in the open");
+        for traits in [&[][..], &["INFRARED"][..]] {
+            let (game, spawned) = night(traits, at);
+            assert!(spawned && !game.mission.world.can_see(at));
+            let warm = game.mission.world.warmth().contains(&at);
+            assert_eq!(warm, !traits.is_empty());
+            for language in [Language::Ko, Language::En] {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                let text = view.inspect(&game.mission, at);
+                let word = language.text("따뜻한", "warm");
+                assert_eq!(text.contains(word), warm, "{text}");
+            }
+        }
     }
 }

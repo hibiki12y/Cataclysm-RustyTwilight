@@ -341,11 +341,10 @@ fn older_games_and_plain_rain_do_not_change() {
                 assert!(features.is_empty(), "{features:?}");
                 saved.as_object_mut().unwrap().remove("features");
             }
-            // The new rules have their own fingerprint.
-            saved["environment"]
-                .as_object_mut()
-                .unwrap()
-                .remove("rules");
+            // The new rules have their own fingerprint, the senses' too.
+            for part in ["environment", "senses"] {
+                saved[part].as_object_mut().unwrap().remove("rules");
+            }
             saved
         });
         assert_eq!(old, new);

@@ -1429,6 +1429,11 @@ impl World<'_> {
                 return Some(stats);
             }
         }
+        if self.keen_senses() {
+            if let Some((stats, _)) = self.map.catalog().sense_gear(item) {
+                return Some(stats);
+            }
+        }
         if self.combat_enabled() {
             self.map
                 .catalog()

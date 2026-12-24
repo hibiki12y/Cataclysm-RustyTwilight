@@ -1026,6 +1026,13 @@ impl View {
                 )
             }
             Manuals => {
+                if world.cannot_read_small() {
+                    let warning = tr(
+                        "돋보기가 없으면 읽을 수 없습니다.",
+                        "You need reading glasses to read.",
+                    );
+                    details.push(warning.into());
+                }
                 for it in TacticsMenu::manuals(world) {
                     let def = world.item_definition(it.kind).expect("book");
                     let id = def.martial_art.as_deref().expect("manual");

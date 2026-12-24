@@ -214,6 +214,7 @@ impl World<'_> {
             self.can_study_spell(study.spell),
             "spell no longer available"
         );
+        self.ensure_focus()?;
         let mut remaining = study.remaining;
         self.reset_aim();
         self.running = false;

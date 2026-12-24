@@ -542,6 +542,45 @@ impl ArmorStats {
 
     /// Plain single-coverage clothing can use the existing hit targets. Leave
     /// mounted plates, segmented armor and specialty equipment as ordinary loot.
+    /// Gear for the ears or the head that no other table holds, such as ear
+    /// plugs and goggles. BN gives no cover of a part that `covers` does not
+    /// name.
+    pub(super) fn sense_gear(def: &ItemDefinition, record: &Value) -> Option<Self> {
+        // Goggles cover the head or the eyes, and some cover nothing while
+        // they are switched off.
+        let on_head = record.get("covers").map_or(true, |parts| {
+            parts.as_array().is_some_and(|parts| {
+                parts
+                    .iter()
+                    .all(|p| matches!(p.as_str(), Some("head" | "eyes" | "mouth")))
+            })
+        });
+        if def.hearing.is_none() && !(def.kind == "TOOL_ARMOR" && on_head) {
+            return None;
+        }
+        if record.get("armor_portion_data").is_some()
+            || modular(def)
+            || def.flags.contains("POWERARMOR_EXO")
+            || def.flags.contains("POWERARMOR_EXTERNAL")
+        {
+            return None;
+        }
+        if record.get("covers").is_some() {
+            return Self::from_fields(record, None).ok().flatten();
+        }
+        let number = |key| record.get(key).and_then(Value::as_u64).unwrap_or(0);
+        Some(Self {
+            protection: u16::try_from(number("material_thickness")).ok()?,
+            coverage: number("coverage").min(100) as u8,
+            encumbrance: u16::try_from(number("encumbrance")).ok()?,
+            parts: [false; BodyPart::ALL.len()],
+            hand_armor: None,
+            suit_contact: [false; 3],
+            feet: None,
+            portions: None,
+        })
+    }
+
     pub(super) fn garment(def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
         if !record["material_thickness"].as_u64().is_some_and(|n| n > 0)
             || !record["coverage"]

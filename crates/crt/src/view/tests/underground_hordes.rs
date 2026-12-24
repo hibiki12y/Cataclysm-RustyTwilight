@@ -55,7 +55,9 @@ fn arrived(game: &Session) -> Vec<Point> {
 #[test]
 fn a_shot_in_the_lab_brings_a_pack_out_of_the_subway() {
     let (data, maps) = checkout();
-    let mut game = lab(CampaignRules::default());
+    // The later hearing rules make the shot louder, so the pack is another.
+    let rules = CampaignRules::Wave(Wave::of_release("0.209.0").unwrap());
+    let mut game = lab(rules);
     game.replay(SHOT).unwrap();
     game.replay("~3").unwrap();
     assert!(arrived(&game).is_empty());

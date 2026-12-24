@@ -39,6 +39,10 @@ impl Language {
 
     pub(super) fn craft_problem(self, reason: &str) -> &'static str {
         match reason {
+            "your eyes won't focus without reading glasses" => self.text(
+                "돋보기가 없으면 글자에 초점이 맞지 않습니다.",
+                "Your eyes won't focus without reading glasses.",
+            ),
             "not enough liquid storage" => self.text(
                 "액체를 담을 용기가 부족합니다.",
                 "Need more liquid storage.",

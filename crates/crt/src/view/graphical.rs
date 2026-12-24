@@ -50,6 +50,9 @@ impl View {
         let gaze = world.gaze();
         let visible = gaze.sees(pos);
         if world.senses_enabled() && !visible {
+            if world.warmth().contains(&pos) {
+                return tr("뭔가 따뜻한 것이 보입니다.", "You see something warm.").into();
+            }
             return if let Some(ch) = world.remembered(pos) {
                 format!("{}  {ch}", tr("기억 속 지형", "Remembered terrain"))
             } else {

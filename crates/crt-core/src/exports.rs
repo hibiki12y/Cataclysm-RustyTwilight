@@ -243,6 +243,7 @@ pub use crate::world::Happening;
 pub use crate::world::HaulBlock;
 pub use crate::world::HaulReport;
 pub use crate::world::Healed;
+pub use crate::world::HearingProtection;
 pub use crate::world::HitResult;
 pub use crate::world::HordeSighting;
 pub use crate::world::Infestation;

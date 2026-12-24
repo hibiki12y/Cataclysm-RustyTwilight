@@ -347,6 +347,8 @@ pub struct Catalog {
     builds: BTreeMap<String, Construction>,
     takedown: deconstruct::Takedowns,
     mutation_categories: BTreeMap<String, MutationCategory>,
+    /// The species that each BN scent type attracts.
+    pub(crate) scent_types: BTreeMap<String, BTreeSet<String>>,
     mutations: BTreeMap<String, Mutation>,
     magic: magic::MagicRules,
     implants: bionics::Implants,
@@ -977,6 +979,8 @@ struct Sources {
     emissions: emit::Emissions,
     builds: BTreeMap<String, serde_json::Value>,
     mutation_categories: BTreeMap<String, MutationCategory>,
+    /// The species that each BN scent type attracts.
+    pub(crate) scent_types: BTreeMap<String, BTreeSet<String>>,
     mutations: BTreeMap<String, serde_json::Value>,
     enchantments: BTreeMap<String, serde_json::Value>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
@@ -1088,6 +1092,18 @@ impl Sources {
                 let record: serde_json::Value = serde_json::from_str(text)?;
                 if let Some(id) = record["id"].as_str() {
                     self.enchantments.insert(id.into(), record);
+                }
+                return Ok(());
+            }
+            "scent_type" => {
+                // These records were skipped before. An odd one must not
+                // refuse data that loads today.
+                let row: serde_json::Value = serde_json::from_str(text)?;
+                if let Some(id) = row["id"].as_str() {
+                    let species = row["receptive_species"].as_array();
+                    let species = species.into_iter().flatten().filter_map(|v| v.as_str());
+                    let species = species.map(str::to_owned).collect();
+                    self.scent_types.insert(id.to_owned(), species);
                 }
                 return Ok(());
             }
@@ -1420,6 +1436,7 @@ impl Sources {
             magic: self.magic,
             implants: self.implants,
             mutation_categories: self.mutation_categories,
+            scent_types: self.scent_types,
             mutations: mutations::resolve(self.mutations, &self.enchantments)?,
             palettes: self.palettes,
             region: Region::default(),

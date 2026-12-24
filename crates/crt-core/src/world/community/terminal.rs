@@ -119,6 +119,7 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn run_analyzer(&mut self) -> Result<()> {
+        self.ensure_focus()?;
         let view = self.analyzer().context("missing analyzer")?;
         ensure!(
             self.npcs().any(|n| n
