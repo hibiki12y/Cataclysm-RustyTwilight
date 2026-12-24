@@ -128,13 +128,23 @@ fn imported_sap_keeps_running() {
     }
 }
 
-/// BN writes no other strength than 0 and 1 into sap.
+/// Negative sap poison is refused. Since `b-tainted-food`, any positive
+/// poison imports on food and drink as BN `item::io` stores it.
 #[test]
 fn stronger_sap_poison_is_refused() {
-    for poison in [2, -1] {
-        let files = grove(2 * 86_400, jar(poison));
-        assert!(files.load().is_err(), "{poison}");
-    }
+    let files = grove(2 * 86_400, jar(-1));
+    assert!(files.load().is_err(), "-1");
+    let files = grove(2 * 86_400, jar(2));
+    let save = files.load().unwrap();
+    drop(files);
+    let w = start_grove(&save);
+    let vessel = w
+        .instances()
+        .find(|i| i.position == Some(TREE) && w.item_id(i.kind) == "jar_3l_glass")
+        .unwrap();
+    assert_eq!(w.contents(vessel.id).unwrap().poison, 2);
+    let copy = reloaded(&save, &w);
+    assert_eq!(copy.contents(vessel.id).unwrap().poison, 2);
 }
 
 /// What: an imported harvested tree opens at the next season. Why: the rule of

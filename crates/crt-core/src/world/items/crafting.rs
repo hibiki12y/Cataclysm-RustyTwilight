@@ -610,6 +610,7 @@ impl World<'_> {
                     kind,
                     charges: n,
                     poison: 0,
+                    marks: Default::default(),
                 }
             }
         };

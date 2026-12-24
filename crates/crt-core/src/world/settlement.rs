@@ -685,8 +685,10 @@ impl<'a> World<'a> {
         let before = self.load();
         let mut next = self.clone();
         let poison = next.draw_water_poison(p);
+        // BN's receiving liquid keeps its own poison, see item::fill_with.
+        let keeps = self.contents(vessel).is_some() && self.in_wave(super::gates::B_TAINTED_FOOD);
         next.add_liquid(vessel, liquid, amount)?;
-        next.mix_water_poison(vessel, poison);
+        next.mix_water_poison(vessel, if keeps { 0 } else { poison });
         next.validate_liquid_load(before)?;
         next.work(self.elapsed_cost(100 * u32::from(amount)))?;
         *self = next;

@@ -741,7 +741,15 @@ impl BnSave {
                             && mask.valid())
                         && item
                             .water_poison
-                            .map_or(true, |n| native && inventory && item.valid_water_poison(n))
+                            .map_or(true, |n| native
+                                && inventory
+                                && item.valid_water_poison(
+                                    n,
+                                    save.in_wave(super::gates::B_TAINTED_FOOD)
+                                ))
+                        && (item.water_marks.is_none()
+                            && !item.native.as_ref().is_some_and(|s| s.tainted())
+                            || save.in_wave(super::gates::B_TAINTED_FOOD))
                         && item
                             .rot_seconds
                             .map_or(true, |n| inventory && (1..=i32::MAX as u32).contains(&n))
