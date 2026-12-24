@@ -41,4 +41,7 @@ pub(super) const JOBS: &[&Job] = &[
     &super::communion::TREE_COMMUNION,
     &super::devices::HAND_CRANK,
     &super::devices::SCAN_BOOK,
+    &crate::world::recreation::jobs::PLAY_GAME,
+    &crate::world::recreation::jobs::PORTABLE_GAME,
+    &crate::world::recreation::jobs::MEDITATE,
 ];

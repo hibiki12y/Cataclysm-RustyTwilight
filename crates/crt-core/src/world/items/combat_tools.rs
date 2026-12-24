@@ -130,7 +130,7 @@ impl<'a> World<'a> {
         None
     }
 
-    fn underwater(&self) -> bool {
+    pub(in crate::world) fn underwater(&self) -> bool {
         self.map
             .at(self.player)
             .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))

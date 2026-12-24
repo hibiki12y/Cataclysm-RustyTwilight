@@ -108,6 +108,15 @@ pub(in crate::world) fn cannot_run(
     refusal(def).or_else(|| (draws && unpowered).then_some(ToolEffect::Fuel))
 }
 
+impl World<'_> {
+    /// [`cannot_run`], with the effects that this game has rules for.
+    pub(in crate::world) fn refused_run(&self, def: &ItemDefinition) -> Option<ToolEffect> {
+        let music =
+            self.in_wave(gates::SM_RECREATION) && crate::world::recreation::plays_music(def);
+        cannot_run(def, self.cells_of(def)).filter(|_| !music)
+    }
+}
+
 /// Whether some switch of the catalog leaves the type `id` running.
 pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
     let mut uses = data.item_definitions().flat_map(|def| def.uses.values());
@@ -173,7 +182,7 @@ fn can_go_out(def: &ItemDefinition, cells: &BTreeSet<String>, cause: ToolStop) -
     let water = def.flags.contains("WATER_EXTINGUISH");
     let wind = def.flags.contains("WIND_EXTINGUISH");
     let fire = super::flaming::has_fireweapon_on(def);
-    cannot_run(def, cells).is_none()
+    (cannot_run(def, cells).is_none() || crate::world::recreation::plays_music(def))
         && match cause {
             ToolStop::Empty => {
                 def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0
@@ -287,7 +296,7 @@ impl World<'_> {
     }
 
     /// The running tools of this floor and of the vehicles, by id.
-    fn running_tools(&self) -> Vec<u64> {
+    pub(in crate::world) fn running_tools(&self) -> Vec<u64> {
         let ids = self.items.native.ids_running();
         ids.filter(|&id| self.place(id).is_some())
             .filter(|&id| !self.tool_externally_powered(id))

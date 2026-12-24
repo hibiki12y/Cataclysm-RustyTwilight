@@ -16,7 +16,6 @@ use anyhow::{bail, ensure, Context, Result};
 /// Actions of furniture tools that no rule does yet, with the name of each in
 /// both languages. The menu shows them with the reason.
 const CLOSED_ACTIONS: &[(&str, &str, &str)] = &[
-    ("PLAY_GAME", "게임", "Play"),
     ("ARTIFACT_ANALYZER", "유물 분석", "Analyze an artifact"),
     ("dna_editor", "유전자 편집", "Edit DNA"),
     ("GUN_REPAIR", "총기 수리", "Repair a gun"),

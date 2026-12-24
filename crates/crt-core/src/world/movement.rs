@@ -233,6 +233,7 @@ impl World<'_> {
                 .saturating_add_signed(self.current_bonuses().speed)
                 .saturating_sub(self.combat_speed_penalty())
                 .saturating_sub(u32::from(self.web_speed_penalty()))
+                .saturating_sub(self.instrument_speed_penalty())
                 .saturating_sub(pain + needs + self.exposure().map_or(0, |e| e.speed_penalty()));
             #[cfg(feature = "lua")]
             let speed = speed

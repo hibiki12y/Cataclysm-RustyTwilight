@@ -811,8 +811,7 @@ impl World<'_> {
             self.active_tools_enabled()
                 && !installed
                 && active::is_tool(def)
-                && (active::cannot_run(def, self.cells_of(def)).is_none()
-                    || self.externally_powered(kind))
+                && (self.refused_run(def).is_none() || self.externally_powered(kind))
                 && active::left_running(self.map.catalog(), self.item_id(kind))
                 && (self.map.catalog().thrown_tool(kind).is_none()
                     || self.in_wave(gates::COMBAT_INCENDIARIES)),
