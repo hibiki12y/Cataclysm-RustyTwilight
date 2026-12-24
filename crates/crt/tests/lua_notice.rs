@@ -61,7 +61,7 @@ fn waiting_hooks_are_named_on_the_command_line() {
     };
     let names = "on_make_mapgen_factory_list";
     // Only a mission without campaign rules still has a hook that waits.
-    let said = run(&["--mods", "later", "--save", "save.json"]);
+    let said = run(&["--survival", "--mods", "later", "--save", "save.json"]);
     assert_eq!(said, ["아직 부르지 않는 Lua 훅:", "later:", names]);
     let resumed = run(&["--lang", "en", "--load", "save.json"]);
     assert_eq!(resumed, ["Lua hooks not called yet:", "later:", names]);

@@ -444,16 +444,14 @@ mod tests {
         );
         assert_eq!(w.item_charges(bottle), 0);
 
-        // Import parsing clamps to 30 + 2 * str and rejects negative oxygen.
-        let ok = underwater::read(&json!({"underwater": true, "oxygen": 999}), 8)
-            .unwrap()
-            .unwrap();
-        assert_eq!(ok.oxygen, 46);
-        assert!(underwater::read(&json!({"underwater": true, "oxygen": -1}), 8).is_err());
-        assert!(
-            underwater::read(&json!({"underwater": false, "oxygen": 10}), 8)
-                .unwrap()
-                .is_none()
-        );
+        // Import clamps to 0..=30 + 2 * str. BN counts below zero in a survivor
+        // who drowns, and that save has to load.
+        let breath = |oxygen: i32, underwater: bool| {
+            let raw = json!({"underwater": underwater, "oxygen": oxygen});
+            underwater::read(&raw, 8).map(|u| u.oxygen)
+        };
+        assert_eq!(breath(999, true), Some(46));
+        assert_eq!(breath(-14, true), Some(0));
+        assert_eq!(breath(10, false), None);
     }
 }

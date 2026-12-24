@@ -23,7 +23,7 @@ fn p(x: u16, y: u16) -> Point {
 
 /// The survivor stands on (0, 1) of an open yard at noon. `R` is rock, `P` is
 /// pavement, `T` a tree, `~` deep water, `r` a rack and `t` a table.
-fn yard_of(rows: [&str; 3], wave: Wave) -> World<'static> {
+fn yard_of(rows: &[&str], wave: Wave, survival: u8) -> World<'static> {
     let spec: MapSpec = serde_json::from_value(json!({
         "rows": rows, "fill_ter": "t_dirt",
         "terrain": {"R": "t_rock", "P": "t_pavement", "T": "t_tree", "~": "t_water_dp"},
@@ -37,8 +37,9 @@ fn yard_of(rows: [&str; 3], wave: Wave) -> World<'static> {
     w.enable_settlement(noon).unwrap();
     let survivor = Survivor::new(data);
     w.set_survivor(survivor).unwrap();
-    w.enable_training(&CharacterProfile::valley(survivor, 15))
-        .unwrap();
+    let mut profile = CharacterProfile::valley(survivor, 15);
+    profile.skills.insert("survival".into(), survival);
+    w.enable_training(&profile).unwrap();
     w.enable_lifecycle(3).unwrap();
     w.enable_corpse_decay().unwrap();
     w.enable_death_effects().unwrap();
@@ -51,7 +52,7 @@ fn yard_of(rows: [&str; 3], wave: Wave) -> World<'static> {
 }
 
 fn yard(rows: [&str; 3]) -> World<'static> {
-    yard_of(rows, Wave::CURRENT)
+    yard_of(&rows, Wave::CURRENT, 0)
 }
 
 fn carry(w: &mut World<'_>, id: &str) {
@@ -280,36 +281,35 @@ fn planks_are_sawn_from_the_logs_of_a_zone() {
         .any(|(id, at)| id == "2x4" && *at == Some(p(2, 1))));
 }
 
-/// What: fishing at a zone spot catches what the single rod catches in the same
-/// time. Why: acceptance line 2. How: equal games, one with each job, the same
-/// five hours.
+/// What: fishing at a zone spot catches the same fish as the single rod in the
+/// same time. Why: acceptance line 2. How: equal games in the best water of BN
+/// with a skilled angler, one with each job, the same five hours.
 #[test]
 fn fishing_in_a_zone_equals_the_single_rod() {
-    // A water of 120 squares: BN catches nothing in fewer than 100.
-    const ROWS: [&str; 3] = [
-        " ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
-        " ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
-        " ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
-    ];
+    let mut rows = vec!["~".repeat(120); 120];
+    rows[1].replace_range(0..1, " ");
+    let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
     let setup = || {
-        let mut w = yard(ROWS);
+        let mut w = yard_of(&rows, Wave::CURRENT, 10);
         carry(&mut w, "fishing_rod_professional");
         w
     };
+    let caught =
+        |w: &World<'_>| -> Vec<String> { w.corpses().map(|body| body.monster.clone()).collect() };
     let mut single = setup();
     let order = single
-        .work_offers(Worker::Survivor, &Target::Square(p(1, 0)))
+        .work_offers(Worker::Survivor, &Target::Square(p(0, 0)))
         .into_iter()
         .find(|o| o.job.id == "fish")
         .unwrap()
         .order;
     single.start_work("fish", order, 1_800_000).unwrap();
     let mut zoned = setup();
-    zone(&mut zoned, "FISHING_SPOT", p(1, 0), p(1, 0));
+    zone(&mut zoned, "FISHING_SPOT", p(0, 0), p(0, 0));
     let report = run(&mut zoned, "multi_fish", 1_800_000);
-    assert_eq!(report.end, WorkEnd::Spent);
-    assert!(single.corpses().count() > 0);
-    assert_eq!(zoned.corpses().count(), single.corpses().count());
+    assert_eq!(report.end, WorkEnd::Spent, "{:?}", said(&report));
+    assert!(!caught(&single).is_empty());
+    assert_eq!(caught(&zoned), caught(&single));
 }
 
 /// What: a released campaign has none of the new work and its save is as
@@ -317,8 +317,9 @@ fn fishing_in_a_zone_equals_the_single_rod() {
 #[test]
 fn an_older_campaign_has_no_gathering_work() {
     let mut w = yard_of(
-        ["    ", " R  ", "    "],
+        &["    ", " R  ", "    "],
         Wave::of_release("0.209.0").unwrap(),
+        0,
     );
     carry(&mut w, "pickaxe");
     zone(&mut w, "MINING", p(1, 1), p(1, 1));

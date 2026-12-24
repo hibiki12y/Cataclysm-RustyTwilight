@@ -9,28 +9,49 @@ use anyhow::{ensure, Context, Result};
 use serde_json::Value;
 
 use crate::character::{ItemBonuses, ItemComponent, ItemLight, NativeItemState, StartingItem};
+use crate::DamageType;
 
+/// The damage types in the order of BN's `damage_type`. The first is no damage.
+const DAMAGE_TYPES: [Option<DamageType>; 14] = [
+    None,
+    Some(DamageType::True),
+    Some(DamageType::Biological),
+    Some(DamageType::Bash),
+    Some(DamageType::Cut),
+    Some(DamageType::Acid),
+    Some(DamageType::Stab),
+    Some(DamageType::Heat),
+    Some(DamageType::Cold),
+    Some(DamageType::Dark),
+    Some(DamageType::Light),
+    Some(DamageType::Psi),
+    Some(DamageType::Electric),
+    Some(DamageType::Bullet),
+];
+
+/// Read BN's `serialize_damage_instance`.
 fn damage_values(value: &Value, id: &str, field: &str) -> Result<BTreeMap<String, i32>> {
     let mut out = BTreeMap::new();
     let entries = value
-        .get("values")
-        .and_then(Value::as_array)
-        .or_else(|| value.as_array())
+        .as_array()
         .with_context(|| format!("invalid BN item {id}: {field}"))?;
     for entry in entries {
+        // An entry is `[type, amount, penetration, ..]` with BN's number of the
+        // damage type.
         let kind = entry
-            .get("type")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .with_context(|| format!("invalid BN item {id}: {field}.type"))?;
+            .get(0)
+            .and_then(Value::as_u64)
+            .and_then(|n| DAMAGE_TYPES.get(usize::try_from(n).ok()?))
+            .with_context(|| format!("invalid BN item {id}: {field} type"))?;
+        let Some(kind) = kind else { continue };
         let amount = entry
-            .get("amount")
+            .get(1)
             .and_then(Value::as_f64)
             .filter(|n| n.is_finite())
-            .with_context(|| format!("invalid BN item {id}: {field}.amount"))?;
+            .with_context(|| format!("invalid BN item {id}: {field} amount"))?;
         let rounded = amount.round() as i32;
         if rounded != 0 {
-            let slot = out.entry(kind.to_owned()).or_insert(0_i32);
+            let slot = out.entry(kind.id().to_owned()).or_insert(0_i32);
             *slot = slot.saturating_add(rounded);
         }
     }
@@ -266,8 +287,8 @@ mod tests {
             "light_dir": 90,
             "snip_id": "survnote_1",
             "frequency": 7,
-            "melee_damage_bonus": {"values": [{"type": "cut", "amount": 5.0}]},
-            "ranged_damage_bonus": {"values": [{"type": "bullet", "amount": 7.0}]},
+            "melee_damage_bonus": [[4, 5.0, 0.0, 1.0, 1.0], [0, 9.0, 0.0, 1.0, 1.0]],
+            "ranged_damage_bonus": [[13, 7.0, 2.0, 1.0, 1.0]],
             "range_bonus": 3,
             "dispersion_bonus": -50,
             "recoil_bonus": -100

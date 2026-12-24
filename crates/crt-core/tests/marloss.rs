@@ -27,10 +27,14 @@ fn data() -> &'static Catalog {
 
 /// A new survivor in the middle of a floor with `plant` to the east.
 fn setup(wave: Wave, traits: &[&str], plant: &str) -> World<'static> {
+    setup_on("t_floor", wave, traits, plant)
+}
+
+fn setup_on(fill: &str, wave: Wave, traits: &[&str], plant: &str) -> World<'static> {
     let mut rows = vec![".........".to_owned(); 9];
     rows[4] = ".....P...".into();
-    let spec: MapSpec = serde_json::from_value(json!({"rows": rows, "fill_ter": "t_floor",
-        "terrain": {"P": if plant.starts_with("t_") { plant } else { "t_floor" }},
+    let spec: MapSpec = serde_json::from_value(json!({"rows": rows, "fill_ter": fill,
+        "terrain": {"P": if plant.starts_with("t_") { plant } else { fill }},
         "furniture": {"P": if plant.starts_with("f_") { plant } else { "f_null" }}}))
     .unwrap();
     let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
@@ -72,6 +76,16 @@ fn resume(start: &World<'static>, w: &World<'_>) -> World<'static> {
     )
     .unwrap();
     assert_eq!(state(&copy), state(w));
+    copy
+}
+
+/// The same game after the last meal went down: no bloating.
+fn settled(start: &World<'static>, w: &World<'_>) -> World<'static> {
+    let mut edited = state(w);
+    edited["needs"]["bloated_seconds"] = json!(0);
+    let mut copy = start.clone();
+    copy.restore_snapshot(&serde_json::from_value(edited).unwrap(), |_| unreachable!())
+        .unwrap();
     copy
 }
 
@@ -160,16 +174,15 @@ fn a_first_meal_has_random_results() {
 fn three_colors_cross_the_marloss_threshold() {
     let (start, w) = game(&[]);
     let one = lucky(&w, "marloss_berry", |w| w.has_mutation("MARLOSS"));
-    let one = resume(&start, &one);
+    let one = settled(&start, &resume(&start, &one));
     let two = lucky(&one, "marloss_seed", |w| w.has_mutation("MARLOSS_BLUE"));
-    let two = resume(&start, &two);
+    let two = settled(&start, &resume(&start, &two));
     let three = lucky(&two, "marloss_gel", |w| w.has_mutation("THRESH_MARLOSS"));
     for (color, _) in COLORS {
         assert!(!three.has_mutation(color), "{color}");
     }
     assert_eq!(ground(&three, HERE), "t_marloss");
-    let three = resume(&start, &three);
-    let mut again = three.clone();
+    let mut again = settled(&start, &resume(&start, &three));
     ate(&mut again, "marloss_berry");
     assert!(notes(&again).contains("Communion"), "{}", notes(&again));
     let needs = again.needs().unwrap();
@@ -182,8 +195,8 @@ fn three_colors_cross_the_marloss_threshold() {
 /// eat the fruit, resume, then offer a berry and keep it.
 #[test]
 fn mycus_fruit_completes_the_change() {
-    let (start, w) = game(&["THRESH_MARLOSS"]);
-    let mut after = w.clone();
+    let start = setup_on("t_dirt", Wave::CURRENT, &["THRESH_MARLOSS"], "t_dirt");
+    let mut after = start.clone();
     ate(&mut after, "mycus_fruit");
     assert!(after.has_mutation("THRESH_MYCUS"));
     assert!(!after.has_mutation("THRESH_MARLOSS"));
@@ -194,7 +207,7 @@ fn mycus_fruit_completes_the_change() {
         .flat_map(|x| (1..8).map(move |y| Point { x, y }))
         .filter(|&p| after.map().at(p).unwrap().terrain.flags.contains("FUNGUS"))
         .count();
-    assert!(fungal > 10, "{fungal}");
+    assert!(fungal > 30, "{fungal}");
     let mut after = resume(&start, &after);
     let berry = give(&mut after, "marloss_berry");
     assert_eq!(
@@ -202,6 +215,7 @@ fn mycus_fruit_completes_the_change() {
         Outcome::MealRefused(MealRefusal::MarlossUnneeded)
     );
     assert!(after.instance(berry).is_some());
+    let mut after = settled(&start, &after);
     // A second fruit keeps the threshold and may grow the MYCUS category.
     ate(&mut after, "mycus_fruit");
     assert!(after.has_mutation("THRESH_MYCUS"));
@@ -255,6 +269,7 @@ fn datura_and_honeycomb() {
     let mut w = resume(&start, &w);
     // A long trip is needed for the visions: two seeds.
     for _ in 0..3 {
+        w = settled(&start, &w);
         ate(&mut w, "datura_seed");
     }
     let mut seen = false;
@@ -351,6 +366,7 @@ fn an_older_campaign_has_none_of_it() {
     let start = setup(Wave::of_release("0.209.0").unwrap(), &[], "t_marloss");
     let mut w = start.clone();
     for food in ["marloss_berry", "marloss_gel", "mycus_fruit", "honeycomb"] {
+        w = settled(&start, &w);
         ate(&mut w, food);
         assert!(w.dose_notes().is_empty(), "{food}");
     }
