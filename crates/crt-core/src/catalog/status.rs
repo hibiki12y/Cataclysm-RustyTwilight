@@ -98,6 +98,7 @@ const PLAYED: &[(&str, u16)] = &[
     ("potion_numbness", gates::SM_DRUGS),
     ("potion_strength", gates::SM_DRUGS),
     ("potion_speed", gates::SM_DRUGS),
+    ("stung", gates::SM_FIELD_CONTACT),
 ];
 /// BN derives this effect from the painkiller of a character each turn. It is
 /// neither taken nor saved.

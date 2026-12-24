@@ -895,5 +895,7 @@ fn resident_webs_prevent_a_follower_from_crossing() {
     assert_eq!(w.npc_at(p(1)).unwrap().webbed, 3);
 }
 
+#[path = "hazard_fields/contact.rs"]
+mod contact;
 #[path = "hazard_fields/fungus.rs"]
 mod fungus;

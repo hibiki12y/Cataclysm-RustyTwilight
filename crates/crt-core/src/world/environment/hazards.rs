@@ -548,6 +548,7 @@ impl World<'_> {
                 self.spell_pain(-i64::from(lost / 2));
             }
         }
+        self.new_field_contact(second);
         if self.hp == 0 {
             self.running = false;
         }

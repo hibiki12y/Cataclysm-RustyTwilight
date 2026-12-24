@@ -1174,6 +1174,7 @@ impl<'a> World<'a> {
                             let (from, gait) = (self.elevation(), self.move_gait());
                             self.arrive(target);
                             self.moved_to(from, gait);
+                            self.slip_on_fields();
                             cost = cost.saturating_add(self.auto_mop_on_walk(gait));
                             cost = cost.saturating_add(self.trap_delay());
                             Outcome::Moved
@@ -1356,6 +1357,8 @@ impl<'a> World<'a> {
         if self.hp > 0 && fall_delay > 0 {
             self.advance_clock(Outcome::Waited, 0, fall_delay, self.load());
         }
+        // Sludge charges moves even where no symptom collects them.
+        let symptom_delay = symptom_delay.saturating_add(std::mem::take(&mut self.suffer_delay));
         if cost != 0 && self.hp > 0 && symptom_delay > 0 {
             self.advance_clock(
                 Outcome::Waited,
