@@ -290,53 +290,6 @@ impl World<'_> {
         &self.backlog.entries
     }
 
-    /// Push an interrupted activity to the front of the backlog (BN's
-    /// `Character::assign_activity` pushes the previous activity to index 0).
-    pub fn assign_backlog(&mut self, entry: BacklogEntry) -> Result<()> {
-        ensure!(
-            self.in_wave(gates::NPC_BACKLOG),
-            "activity backlog requires the rules of npc-backlog"
-        );
-        ensure!(entry.valid(), "invalid backlog entry");
-        ensure!(
-            self.backlog.entries.len() < MAX_BACKLOG,
-            "activity backlog is full"
-        );
-        self.backlog.entries.insert(0, entry);
-        Ok(())
-    }
-
-    /// Resume the front backlog entry if it matches `(activity_id, target)`.
-    /// `no_resume` entries are discarded and return `None` so the caller
-    /// restarts from scratch.
-    pub fn resume_backlog(&mut self, activity_id: &str, target: &str) -> Option<BacklogEntry> {
-        if !self.in_wave(gates::NPC_BACKLOG) {
-            return None;
-        }
-        let front = self.backlog.entries.first()?;
-        if !front.matches(activity_id, target) {
-            return None;
-        }
-        let entry = self.backlog.entries.remove(0);
-        (!entry.no_resume && !is_no_resume(&entry.activity_id)).then_some(entry)
-    }
-
-    /// Resume the front backlog entry unconditionally (BN's
-    /// `Character::resume_backlog_activity`). Drops and returns `None` for
-    /// `no_resume` entries.
-    pub fn resume_any_backlog(&mut self) -> Option<BacklogEntry> {
-        if !self.in_wave(gates::NPC_BACKLOG) || self.backlog.entries.is_empty() {
-            return None;
-        }
-        let entry = self.backlog.entries.remove(0);
-        (!entry.no_resume && !is_no_resume(&entry.activity_id)).then_some(entry)
-    }
-
-    /// Clear the activity backlog (matching BN's `cancel_activity()`).
-    pub fn clear_backlog(&mut self) {
-        self.backlog.entries.clear();
-    }
-
     pub(super) fn restore_backlog(&mut self, saved: &Backlog) -> Result<()> {
         if saved.is_empty() {
             self.backlog = Backlog::default();
@@ -379,91 +332,6 @@ mod tests {
         }
         w.set_survivor(Survivor::new(data)).unwrap();
         w
-    }
-
-    /// Verify wave gating: older campaigns omit backlog and refuse `assign_backlog`.
-    #[test]
-    fn backlog_respects_wave_gate_and_omits_empty_state() {
-        let mut old = test_world(Some(Wave::of_release("0.209.0").unwrap()));
-        let entry = BacklogEntry {
-            activity_id: "ACT_READ".into(),
-            target: "manual_mechanics".into(),
-            total_moves: 1000,
-            remaining_moves: 600,
-            no_resume: false,
-            index: None,
-            position: None,
-            resident: None,
-        };
-        assert!(old.assign_backlog(entry).is_err());
-        let snap = old.snapshot().unwrap();
-        let json = serde_json::to_value(&snap).unwrap();
-        assert!(json.get("backlog").is_none());
-    }
-
-    /// Verify queue ordering, resuming matching front entry, dropping `no_resume`
-    /// entries so they restart from scratch, and full snapshot round-trip.
-    #[test]
-    fn backlog_orders_resumes_drops_no_resume_and_round_trips() {
-        let mut w = test_world(Some(Wave::CURRENT));
-        let read = BacklogEntry {
-            activity_id: "ACT_READ".into(),
-            target: "manual_mechanics".into(),
-            total_moves: 2000,
-            remaining_moves: 1000,
-            no_resume: false,
-            index: None,
-            position: None,
-            resident: None,
-        };
-        let train = BacklogEntry {
-            activity_id: "ACT_TRAIN".into(),
-            target: "mechanics".into(),
-            total_moves: 360000,
-            remaining_moves: 354000,
-            no_resume: false,
-            index: Some(1),
-            position: None,
-            resident: None,
-        };
-        let wait = BacklogEntry {
-            activity_id: "ACT_WAIT".into(),
-            target: String::new(),
-            total_moves: 180000,
-            remaining_moves: 175500,
-            no_resume: true,
-            index: None,
-            position: None,
-            resident: None,
-        };
-        w.assign_backlog(read.clone()).unwrap();
-        w.assign_backlog(train.clone()).unwrap();
-        w.assign_backlog(wait).unwrap();
-        assert_eq!(w.backlog().len(), 3);
-        assert_eq!(w.backlog()[0].activity_id, "ACT_WAIT");
-        assert_eq!(w.backlog()[1].activity_id, "ACT_TRAIN");
-        assert_eq!(w.backlog()[2].activity_id, "ACT_READ");
-
-        // Snapshot round-trip preserves exact order and fields.
-        let snap = w.snapshot().unwrap();
-        let mut restored = test_world(Some(Wave::CURRENT));
-        restored
-            .restore_snapshot(&snap, |_| anyhow::bail!("no zones"))
-            .unwrap();
-        assert_eq!(restored.backlog(), w.backlog());
-
-        // Non-matching target does not pop the front entry.
-        assert!(restored.resume_backlog("ACT_TRAIN", "mechanics").is_none());
-        assert_eq!(restored.backlog().len(), 3);
-
-        // `no_resume` front entry is dropped and returns None (restart from scratch).
-        assert!(restored.resume_backlog("ACT_WAIT", "").is_none());
-        assert_eq!(restored.backlog().len(), 2);
-
-        // Matching front entry resumes with its exact remaining moves.
-        let got = restored.resume_backlog("ACT_TRAIN", "mechanics").unwrap();
-        assert_eq!(got.remaining_moves, 354000);
-        assert_eq!(restored.backlog(), &[read]);
     }
 
     /// Verify BN JSON import keeps player queue order, preserves known resident
@@ -537,9 +405,15 @@ mod tests {
             position: None,
             resident: None,
         };
-        let mut w = test_world(Some(Wave::CURRENT));
-        w.assign_backlog(good.clone()).unwrap();
-        let base_json = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let w = test_world(Some(Wave::CURRENT));
+        let mut base_json = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        assert!(base_json.get("backlog").is_none());
+        base_json["backlog"] = json!({ "entries": [good.clone()] });
+        let mut kept = test_world(Some(Wave::CURRENT));
+        let snap = serde_json::from_value(base_json.clone()).unwrap();
+        kept.restore_snapshot(&snap, |_| anyhow::bail!("no zones"))
+            .unwrap();
+        assert_eq!(kept.backlog(), std::slice::from_ref(&good));
 
         // 0.209.0 rejects non-empty backlog.
         let mut old = test_world(Some(Wave::of_release("0.209.0").unwrap()));
