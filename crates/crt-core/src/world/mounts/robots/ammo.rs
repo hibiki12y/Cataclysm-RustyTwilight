@@ -174,7 +174,8 @@ impl World<'_> {
         (m.summon.is_none()
             && def.reloadable_ammo()
             && !def.flags.contains("INTERIOR_AMMO")
-            && def.revert_to_itype.is_some()
+            && (def.revert_to_itype.is_some()
+                || self.in_wave(crate::world::gates::ROBOT_AMMO_OVERFLOW))
             && (m.bn_pet_effect() || m.bn_friendly() && !card))
             .then_some(index)
     }
@@ -516,7 +517,8 @@ impl World<'_> {
         };
         let can_reload = self.native_robot_items_enabled()
             && (def.flags.contains("DROPS_AMMO") || m.deployed_robot())
-            && def.revert_to_itype.is_some();
+            && (def.revert_to_itype.is_some()
+                || self.in_wave(crate::world::gates::ROBOT_AMMO_OVERFLOW));
         if !can_reload {
             // An armed creature without a reload menu can only have spent
             // compatible ammunition (or deployer ammo under COMBAT_DEPLOYERS, or

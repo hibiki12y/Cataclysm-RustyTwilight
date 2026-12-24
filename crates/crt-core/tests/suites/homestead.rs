@@ -35,6 +35,8 @@ mod nested_moves;
 mod nested_use;
 #[path = "../npc_outfit.rs"]
 mod npc_outfit;
+#[path = "../robot_overflow.rs"]
+mod robot_overflow;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_access.rs"]
