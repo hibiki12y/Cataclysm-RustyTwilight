@@ -8,6 +8,7 @@ mod climate;
 pub(super) mod effects;
 mod evolution;
 pub(super) use evolution::NativeEvolution;
+pub(super) use options::NativeOptions;
 mod item_state;
 mod items;
 use items::{children, count, read_shield_side, Inventory};
@@ -1236,7 +1237,14 @@ impl BnSave {
         self.selected_style.as_deref()
     }
     pub fn calendar(&self) -> Calendar {
-        Calendar::from_bn_turn(self.turn)
+        let calendar = Calendar::from_bn_turn(self.turn);
+        match self
+            .native_evolution()
+            .filter(|_| self.in_wave(super::gates::B_WORLD_OPTIONS))
+        {
+            Some(clock) => calendar.with_world(clock.season_days, clock.options.eternal),
+            None => calendar,
+        }
     }
     pub fn position(&self) -> Option<[i32; 3]> {
         self.position

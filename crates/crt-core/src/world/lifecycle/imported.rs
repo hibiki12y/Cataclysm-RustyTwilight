@@ -309,12 +309,14 @@ fn check_remains(
     };
     let rots = before.age_seconds.is_some() && saved.decay_rules.is_some();
     let elapsed = world.elapsed_moves;
-    let hottest = u128::from(crate::FoodStorage::Ambient.at(41., false).rot_per_hour);
+    let options = world.world_options();
+    let hottest =
+        u128::from(options.rot_rate(crate::FoodStorage::Ambient.at(41., false).rot_per_hour));
     ensure!(
         u128::from(now.rot_remainder) < now.remainder_limit()
             && grown.is_some_and(|n| match (rots, world.food_temperature_enabled()) {
                 (false, _) => n == 0,
-                (true, false) => n == now.most_rot(0, elapsed, 3600),
+                (true, false) => n == now.most_rot(0, elapsed, options.rot_rate(3600).into()),
                 (true, true) => n <= now.most_rot(0, elapsed, hottest),
             })
             // What had rotted away in BN goes with the first moment here.

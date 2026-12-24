@@ -117,7 +117,9 @@ pub use mutations::{
     Injection, Mutagen, Mutation, MutationAction, MutationCategory, MutationCost, MutationEffects,
     MutationModifiers, MutationPower, StatModifier,
 };
-pub use options::{GameOption, GameOptions, OptionFault, OptionMisfit, OptionValue, Wanted};
+pub use options::{
+    world_default, GameOption, GameOptions, OptionFault, OptionMisfit, OptionValue, Wanted,
+};
 pub use protection::{ArmorLayer, ArmorProfile};
 pub use protection::{CoverPart, SplitArmor};
 pub(crate) use ranged::Burst;

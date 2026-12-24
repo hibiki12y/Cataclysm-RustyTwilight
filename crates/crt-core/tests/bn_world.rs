@@ -72,6 +72,8 @@ mod native_forage;
 mod native_items;
 #[path = "bn_world/native_lua.rs"]
 mod native_lua;
+#[path = "bn_world/native_options.rs"]
+mod native_options;
 #[path = "bn_world/native_packs.rs"]
 mod native_packs;
 #[path = "bn_world/native_records.rs"]

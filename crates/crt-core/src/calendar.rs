@@ -50,6 +50,9 @@ pub struct ClockReading {
 pub struct Calendar {
     start_seconds: u64,
     season_days: u8,
+    /// ETERNAL_SEASON keeps the initial season, 0 for spring to 3 for winter.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    eternal: Option<u8>,
 }
 
 impl Default for Calendar {
@@ -58,6 +61,7 @@ impl Default for Calendar {
         Self {
             start_seconds: 15 * DAY + 8 * HOUR,
             season_days: 30,
+            eternal: None,
         }
     }
 }
@@ -67,6 +71,25 @@ impl Calendar {
         Self {
             start_seconds: u64::from(turn),
             season_days: 30,
+            eternal: None,
+        }
+    }
+
+    /// The season length and the frozen season of an imported world.
+    pub(crate) fn with_world(self, season_days: u8, eternal: Option<u8>) -> Self {
+        Self {
+            season_days,
+            eternal: eternal.filter(|season| *season < 4),
+            ..self
+        }
+    }
+
+    /// Where the year stands, from zero at the start of spring. A frozen
+    /// season stays at the middle of its quarter, as in BN's weather.
+    pub fn year_fraction(self, days: f64) -> f64 {
+        match self.eternal {
+            Some(season) => 0.25 * f64::from(season) + 0.125,
+            None => (days / (4. * f64::from(self.season_days))).fract(),
         }
     }
     /// Use the zero-based start day after applying the scenario and spawn delay.
@@ -76,6 +99,7 @@ impl Calendar {
         Ok(Self {
             start_seconds: u64::from(start_day) * DAY + u64::from(start_hour) * HOUR,
             season_days,
+            eternal: None,
         })
     }
 
@@ -109,7 +133,9 @@ impl Calendar {
         let now = seconds % DAY;
         let days = seconds / DAY;
         let length = u64::from(self.season_days);
-        let index = (days / length % 4) as usize;
+        let index = self
+            .eternal
+            .map_or((days / length % 4) as usize, usize::from);
         let season = [
             Season::Spring,
             Season::Summer,

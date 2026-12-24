@@ -559,11 +559,22 @@ impl Journal {
             + 1;
         self.next_mission_id = Some(reserved);
         self.validate_kills()?;
+        let world_options = source.read("worldoptions.json")?;
         let clock = self.evolution.insert(super::super::NativeEvolution::read(
             self.turn,
             self.start,
-            source.read("worldoptions.json")?.as_deref(),
+            world_options.as_deref(),
         )?);
+        if save.in_wave(crate::world::gates::B_WORLD_OPTIONS) {
+            let season = body["initial_season"].as_u64().unwrap_or(0).min(3) as u8;
+            let (options, notices) = super::super::NativeOptions::read(
+                data.options(),
+                world_options.as_deref(),
+                season,
+            )?;
+            clock.options = options;
+            warnings.extend(notices);
+        }
         let Some(bytes) = source.read_region("master.gsav")? else {
             ensure!(
                 wanted.is_empty(),
@@ -700,7 +711,10 @@ impl Journal {
         self.validate_cities(save)?;
         if let Some(clock) = self.evolution {
             ensure!(
-                self.native_carriers && clock.valid(self.turn, self.start),
+                self.native_carriers
+                    && clock.valid(self.turn, self.start)
+                    && (save.in_wave(crate::world::gates::B_WORLD_OPTIONS)
+                        || clock.options.is_default()),
                 "invalid BN evolution rules or baseline"
             );
         }

@@ -181,7 +181,7 @@ impl<'a> World<'a> {
             .map
             .catalog()
             .construction(id)
-            .map(|plan| plan.duration_moves);
+            .map(|plan| self.build_total(plan.duration_moves));
         match total {
             Some(total)
                 if self.current_build().is_some() && self.building_time(p, id, total).is_ok() =>
@@ -290,7 +290,7 @@ impl<'a> World<'a> {
         let stage = self.build_stage(p, id);
         let (plan, _) = self.blueprint(p, id, skills, stage)?;
         let needs = recipes.resolve(&plan.requirements)?;
-        let moves = self.building_time(p, id, plan.duration_moves)?;
+        let moves = self.building_time(p, id, self.build_total(plan.duration_moves))?;
         let consumed = self.check_requirements(recipes, &needs, 1)?;
         self.check_build_light(plan, stage)?;
         Ok(BuildReport {

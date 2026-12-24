@@ -376,6 +376,7 @@ impl<'a> World<'a> {
     ) -> Result<()> {
         ensure!(self.in_wave(cause.wave), "body change without its rules");
         let (data, now) = (self.map.catalog(), self.elapsed_moves);
+        let rot_rate = self.world_options().rot_rate(3600);
         let mut life = self.lifecycle.take().context("no whole body")?;
         let rules = (life.corpse_rules(), life.decay_rules.is_some());
         let turned = life
@@ -384,7 +385,7 @@ impl<'a> World<'a> {
             .and_then(|z| z.changed.get_mut(&slot))
             .context("no whole body")
             .and_then(|fate| {
-                fate.turn(data, rules, now, cause)?;
+                fate.turn(data, rules, now, rot_rate, cause)?;
                 self.clear_rotted(life.seed, zone, &mut fate.remains);
                 Ok(())
             });
@@ -560,6 +561,7 @@ impl Fate {
         data: &Catalog,
         (rules, decays): (CorpseRules, bool),
         now: u64,
+        rot_rate: u32,
         cause: &BodyCause,
     ) -> Result<()> {
         let body = self.remains.as_ref().filter(|c| !c.pulped);
@@ -582,7 +584,7 @@ impl Fate {
             body.age_seconds = None;
             body.rot_remainder = 0;
         } else if body.age_seconds.is_none() {
-            body.start_rot(now);
+            body.start_rot(now, rot_rate);
             self.rots_from = now;
         }
         Ok(())

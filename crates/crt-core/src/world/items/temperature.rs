@@ -7,9 +7,9 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 const HOUR: i128 = 3600;
-const HOT: u16 = 21240;
+const HOT: u32 = 21240;
 /// src/rot/rot_calculation.cpp, indexed by the nearest whole °C.
-const RATES: [u16; 41] = [
+const RATES: [u32; 41] = [
     0, 372, 744, 1118, 1219, 1273, 1388, 1514, 1651, 1800, 1880, 2050, 2235, 2438, 2658, 2776,
     3027, 3301, 3600, 3926, 4100, 4471, 4875, 5317, 5798, 6054, 6602, 7200, 7852, 8562, 8941, 9751,
     10633, 11595, 12645, 13205, 14400, 15703, 17125, 18674, 19501,
@@ -30,7 +30,7 @@ pub struct FoodTemperature {
     pub storage: FoodStorage,
     pub temperature_c: i16,
     /// Seconds of room-temperature ageing per elapsed hour, zero when paused.
-    pub rot_per_hour: u16,
+    pub rot_per_hour: u32,
 }
 
 impl FoodStorage {
@@ -163,10 +163,16 @@ impl World<'_> {
             }
             _ => FoodStorage::Ambient,
         };
-        storage.at(
+        self.rotted(storage.at(
             self.ambient_temperature_at(zone, position.unwrap_or(self.player)),
             paused,
-        )
+        ))
+    }
+
+    /// ROT_RATE of an imported world speeds up or slows down every spoilage.
+    pub(in crate::world) fn rotted(&self, mut at: FoodTemperature) -> FoodTemperature {
+        at.rot_per_hour = self.world_options().rot_rate(at.rot_per_hour);
+        at
     }
 
     pub(in crate::world) fn resume_food_temperature(&mut self, ground: &mut Ground) {
@@ -265,7 +271,9 @@ impl World<'_> {
             } else {
                 FoodStorage::Ambient
             };
-            let delta = correction(mode.at(self.ambient_temperature_at(&v.zone, v.origin), false));
+            let delta = correction(
+                self.rotted(mode.at(self.ambient_temperature_at(&v.zone, v.origin), false)),
+            );
             for &id in &v.cargo {
                 if self.items.cargo[&id].ages(self) {
                     cargo.push((id, delta));

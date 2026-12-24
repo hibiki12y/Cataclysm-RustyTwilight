@@ -26,6 +26,7 @@ impl World<'_> {
             self.zone_map(zone).is_some_and(|map| map.at(at).is_some()),
             "a body outside the map"
         );
+        let rot_rate = self.world_options().rot_rate(3600);
         let life = self.lifecycle.as_ref().context("missing lifecycle")?;
         let rules = life.corpse_rules();
         let decays = life.decay_rules.is_some();
@@ -67,7 +68,7 @@ impl World<'_> {
         };
         let rots = decays && data.corpse_shelf_seconds(def) > 0;
         if rots {
-            body.start_rot(now);
+            body.start_rot(now, rot_rate);
         }
         let population = self
             .lifecycle

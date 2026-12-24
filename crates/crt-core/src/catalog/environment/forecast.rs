@@ -359,7 +359,7 @@ impl Catalog {
         let hours = clock.days * 24 + u64::from(clock.hour);
         let day = (f64::from(clock.hour) + f64::from(clock.minute) / 60.) / 24.;
         let days = clock.days as f64 + day;
-        let year = (days / (4. * f64::from(calendar.season_days()))).fract();
+        let year = calendar.year_fraction(days);
         let q = (year * 4. + 3.5) % 4.;
         let i = q.floor() as usize;
         let seasonal = b.temps[i] * (1. - q.fract()) + b.temps[(i + 1) % 4] * q.fract();
