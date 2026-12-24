@@ -250,7 +250,20 @@ impl World<'_> {
         let spec = engine_fault(fault).context("unknown engine fault")?;
         {
             let v = self.vehicle(vehicle_id).context("missing vehicle")?;
+            ensure!(
+                v.zone == self.active_zone(),
+                "vehicle is not in the active zone"
+            );
             let part = v.parts.get(part_index).context("missing vehicle part")?;
+            let at = v
+                .position(part.offset)
+                .context("vehicle part has no position")?;
+            ensure!(
+                at.x.abs_diff(self.player.x)
+                    .max(at.y.abs_diff(self.player.y))
+                    <= 1,
+                "too far from vehicle engine"
+            );
             ensure!(
                 part.systems.faults.contains(fault),
                 "vehicle part does not have fault {fault}"
@@ -288,6 +301,9 @@ impl World<'_> {
         self.apply_consumption(&plan);
         let moves = spec.time_seconds.saturating_mul(MOVES_PER_TURN);
         self.advance_time(moves)?;
+        if self.hp == 0 {
+            return Ok(());
+        }
         let v = self
             .fleet
             .as_mut()
@@ -396,11 +412,12 @@ mod tests {
             .restore_snapshot(&bad_snap, |_| unreachable!())
             .is_err());
 
-        // Pre-wave (0.209.0) save carrying faults is rejected.
+        // Pre-wave (0.209.0) save carrying faults is rejected by Case::check().
+        let old_wave = Wave::of_release("0.209.0").unwrap();
         let mut old_json = serde_json::to_value(&saved).unwrap();
-        old_json["wave"] = json!(2);
+        old_json["wave"] = serde_json::to_value(old_wave).unwrap();
         let old_snap = serde_json::from_value(old_json).unwrap();
-        let (mut old, _) = yard(Some(Wave::CURRENT));
+        let (mut old, _) = yard(Some(old_wave));
         assert!(old.restore_snapshot(&old_snap, |_| unreachable!()).is_err());
     }
 
