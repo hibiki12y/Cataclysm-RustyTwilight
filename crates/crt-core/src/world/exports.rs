@@ -205,6 +205,8 @@ pub use super::settlement::{Before, Fertilizer, Taint};
 pub use super::settlement::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 pub use super::snapshot::WorldSnapshot;
 pub use super::start_site::StartSite;
+pub use super::statistics::AchievementState;
+pub use super::statistics::AchievementView;
 pub use super::survey::bearing as look_bearing;
 pub use super::survey::condition as look_condition;
 pub use super::survey::distance as look_distance;
