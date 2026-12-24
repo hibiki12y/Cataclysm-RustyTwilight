@@ -39,6 +39,8 @@ pub(super) struct MissionState {
     /// A save from before 0.209.0 has none and reads as an empty history.
     #[serde(default, skip_serializing_if = "History::is_empty")]
     messages: History,
+    #[serde(default, skip_serializing_if = "crate::safe_mode::SafeMode::is_empty")]
+    safe_mode: crate::safe_mode::SafeMode,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
     battery: Point,
@@ -127,6 +129,7 @@ impl MissionState {
             message: session.report.clone(),
             notice: session.announced.clone(),
             messages: session.history.clone(),
+            safe_mode: session.safe_mode.clone(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
@@ -594,6 +597,7 @@ impl MissionState {
         session.announced = self.notice.clone();
         session.notice = self.notice.clone().map(Notice::Kept);
         session.history = self.messages.restore(now)?;
+        session.safe_mode = self.safe_mode.restore()?;
         session.restore_commands(&saved.actions, self.committed)
     }
 }

@@ -29,4 +29,5 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &homestead::work::PANEL,
     &throws::PANEL,
     &extraction::PANEL,
+    &crate::safe_mode::PANEL,
 ];

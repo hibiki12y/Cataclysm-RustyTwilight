@@ -332,6 +332,8 @@ pub struct Session<'a> {
     pub(crate) announced: Option<crate::messages::Message>,
     /// The latest messages for the message list.
     pub(crate) history: crate::messages::History,
+    /// Safe mode toggle, ignored monsters, and rules.
+    pub(crate) safe_mode: crate::safe_mode::SafeMode,
     /// Counts recorded actions. A client uses it to play an event once. It
     /// never goes down and is not saved.
     action: u64,
@@ -376,6 +378,7 @@ impl<'a> Session<'a> {
             ended: now,
             announced: None,
             history: Default::default(),
+            safe_mode: Default::default(),
             action: 0,
             commands: String::new(),
             committed: 0,
@@ -1220,6 +1223,7 @@ impl<'a> Session<'a> {
                 self.report = None;
                 self.announced = None;
                 self.history = Default::default();
+                self.safe_mode = Default::default();
                 return Ok(());
             }
             '.' | '5' => {
@@ -1229,7 +1233,14 @@ impl<'a> Session<'a> {
             _ => direction_for_key(key).with_context(|| format!("unknown key {key:?}"))?,
         };
         let action = match self.mode {
-            Mode::Move => Action::Step(direction),
+            Mode::Move => {
+                if let Some(message) = self.safe_mode.check_step(&self.mission.world) {
+                    self.tell(message);
+                    self.remember();
+                    return Ok(());
+                }
+                Action::Step(direction)
+            }
             Mode::Open => Action::Open(direction),
             Mode::Close => Action::Close(direction),
             Mode::Overmap
