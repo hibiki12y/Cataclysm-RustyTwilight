@@ -138,6 +138,7 @@ impl DataFiles {
             crate::crafting::salvage::RECORDS.kinds,
             crate::world::STATISTIC_RECORDS.kinds,
             super::achievements::RECORDS.kinds,
+            super::scores::RECORDS.kinds,
             super::perks::RECORDS.kinds,
         ];
         if used.iter().any(|&only| file.holds(only)) {

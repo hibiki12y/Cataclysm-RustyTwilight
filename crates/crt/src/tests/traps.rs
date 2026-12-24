@@ -24,7 +24,7 @@ pub(crate) fn imported_hazards(trap: Option<&str>, ground: u32, seed: u64) -> Se
     fixture(trap, ground, seed, "t_floor", None, &[])
 }
 
-fn with_tools(id: &str, seed: u64, ground: &str, tools: &[&str]) -> Session<'static> {
+pub(crate) fn with_tools(id: &str, seed: u64, ground: &str, tools: &[&str]) -> Session<'static> {
     fixture((!id.is_empty()).then_some(id), 0, seed, ground, None, tools)
 }
 

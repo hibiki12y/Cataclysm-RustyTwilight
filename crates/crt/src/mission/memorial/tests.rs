@@ -1,0 +1,246 @@
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+
+use crt_core::{BnSave, Survivor, Wave};
+use serde_json::json;
+
+use crate::{
+    checkpoint,
+    client::tests::checkout,
+    compat,
+    controls::{Mode, Session},
+    mission::{CampaignRules, Mission, Phase, Start},
+    view::{memorial, panels::current, Language, View},
+};
+
+/// A directory of this test alone, removed at the end.
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new() -> Self {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("crt-memorial-{}-{n}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn files(&self) -> Vec<String> {
+        let entries = fs::read_dir(&self.0).unwrap();
+        entries
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect()
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A survivor of BN with a mine in his pack, on open ground. Burying it under
+/// his feet kills him.
+fn with_mine(rules: CampaignRules) -> Session<'static> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let (data, maps) = checkout();
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("crt-mine-{}-{n}", std::process::id()));
+    fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
+    let character = json!({"turn": 123, "player": {"id": 1, "name": "Kai", "abs_pos": [-7, -7, 0],
+        "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000,
+        "worn": [{"typeid": "backpack"}], "inv": [{"typeid": "board_trap"}]}});
+    let map = json!([{"version": 30, "coordinates": [-1, -1, 0], "terrain": [["t_floor", 144]],
+        "traps": [[6, 5, "tr_landmine_buried"]], "radiation": [0, 144]}]);
+    let path = root.join("test.sav");
+    fs::write(&path, format!("# version 30\n{character}")).unwrap();
+    fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
+    let save = BnSave::load_world(&path, data).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let mut mission = Start {
+        campaign: true,
+        campaign_rules: rules,
+        seed: Some(40),
+        bn_import: Some(&save),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let setup = compat::Options::default()
+        .setup(data, None, Some(save))
+        .unwrap();
+    compat::activate(&mut mission, data, setup, &[]).unwrap();
+    Session::new(mission)
+}
+
+/// Bury the mine and set it off.
+fn die(game: &mut Session) {
+    game.replay("|6o").unwrap();
+    game.key('.').unwrap();
+    assert_eq!(game.mission.phase, Phase::Dead);
+}
+
+fn reload(game: &Session) -> Session<'static> {
+    let (data, maps) = checkout();
+    let bytes = checkpoint::encode(data, game).unwrap();
+    checkpoint::decode_with_maps(&bytes, data, maps).unwrap()
+}
+
+/// What: the file of a death. Why: the acceptance names the cause, abilities,
+/// skills, kills and belongings. How: die of a mine with an export directory
+/// and read the one file.
+#[test]
+fn a_death_leaves_a_memorial() {
+    let dir = Dir::new();
+    let mut game = with_mine(CampaignRules::default());
+    game.set_export_dir(Some(&dir.0));
+    game.set_export_language(Language::En);
+    assert!(dir.files().is_empty());
+    die(&mut game);
+    let files = dir.files();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert!(files[0].starts_with("memorial-") && files[0].ends_with(".txt"));
+    let text = fs::read_to_string(dir.0.join(&files[0])).unwrap();
+    for part in [
+        "Cause of death",
+        "Fatal wound",
+        "Final stats",
+        "Str 8",
+        "Skills",
+        "No monsters were killed.",
+        "Inventory",
+        "backpack",
+        "Scores",
+        "0 monsters killed",
+    ] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
+    let korean = memorial::text(&game, Language::Ko);
+    for part in [
+        "사망 원인",
+        "능력치",
+        "기술",
+        "처치",
+        "소지품",
+        "처치한 괴물: 0",
+    ] {
+        assert!(korean.contains(part), "{part}\n{korean}");
+    }
+}
+
+/// What: the same death again. Why: it must not be recorded twice. How: save
+/// before the last key, die, die again from the save, then load the dead game
+/// and press a key. A changed file would show that it was written again.
+#[test]
+fn the_same_death_is_recorded_once() {
+    let dir = Dir::new();
+    let mut game = with_mine(CampaignRules::default());
+    game.replay("|6o").unwrap();
+    let before = reload(&game);
+    let dead = |mut game: Session<'static>| {
+        game.set_export_dir(Some(&dir.0));
+        game.key('.').unwrap();
+        assert_eq!(game.mission.phase, Phase::Dead);
+        game
+    };
+    let first = dead(before);
+    let files = dir.files();
+    assert_eq!(files.len(), 1, "{files:?}");
+    fs::write(dir.0.join(&files[0]), "kept").unwrap();
+    dead(reload(&game));
+    let mut loaded = reload(&first);
+    loaded.set_export_dir(Some(&dir.0));
+    loaded.set_export_language(Language::En);
+    loaded.key('m').unwrap();
+    assert_eq!(dir.files(), files);
+    assert_eq!(fs::read_to_string(dir.0.join(&files[0])).unwrap(), "kept");
+}
+
+/// What: deaths that must write nothing. Why: a replay has no export
+/// directory, and a game without the wave keeps its old rules. How: die
+/// without a directory, and die on the valley route with one. The directory
+/// changes no byte of a save.
+#[test]
+fn no_directory_or_an_earlier_game_leaves_no_file() {
+    let (data, maps) = checkout();
+    let dir = Dir::new();
+    let mut plain = with_mine(CampaignRules::default());
+    die(&mut plain);
+    let mut kept = with_mine(CampaignRules::default());
+    kept.set_export_dir(Some(&dir.0));
+    die(&mut kept);
+    assert_eq!(
+        checkpoint::encode(data, &plain).unwrap(),
+        checkpoint::encode(data, &kept).unwrap()
+    );
+    let old = Dir::new();
+    let valley = Mission::valley(
+        data,
+        42,
+        Some(Survivor::new(data)),
+        None,
+        Default::default(),
+    );
+    let mut route = Session::new(valley.unwrap());
+    route.set_export_dir(Some(&old.0));
+    route.replay(&format!("ssss{}", ".".repeat(40))).unwrap();
+    assert_eq!(route.mission.phase, Phase::Dead);
+    assert!(old.files().is_empty());
+    let rules = CampaignRules::Wave(Wave::of_release("0.209.0").unwrap());
+    let start = Start {
+        campaign: true,
+        campaign_rules: rules,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    assert!(game.lists().all(|def| def.id != memorial::PANEL.id));
+    assert!(game.open_panel(memorial::PANEL.id).is_err());
+}
+
+/// What: the score list. Why: it shows the scores of `scores.json` from the
+/// counters, in both languages and on both screen sizes, also after a load.
+/// How: open it, read the rows, draw them and open it again after a load.
+#[test]
+fn the_score_list_shows_the_scores_of_the_data() {
+    let mut game = with_mine(CampaignRules::default());
+    game.open_panel(memorial::PANEL.id).unwrap();
+    assert_eq!(game.mode, Mode::Panel);
+    let rows = |game: &Session, language| {
+        let list = current(game, language).unwrap();
+        list.rows.into_iter().map(|r| r.detail).collect::<Vec<_>>()
+    };
+    let english = rows(&game, Language::En);
+    assert_eq!(english.len(), 14, "{english:?}");
+    assert_eq!(english[0], "0 monsters killed");
+    assert!(
+        english.contains(&"0 minimum z level reached".to_owned()),
+        "{english:?}"
+    );
+    assert_eq!(rows(&game, Language::Ko)[0], "처치한 괴물: 0");
+    for language in [Language::Ko, Language::En] {
+        for (cols, lines) in [(56, 21), (80, 24)] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let frame = view.frame(&game, cols, lines);
+            assert!(frame.lines().count() <= usize::from(lines), "{frame}");
+            assert!(
+                frame
+                    .lines()
+                    .all(|l| unicode_width::UnicodeWidthStr::width(l) <= usize::from(cols)),
+                "{frame}"
+            );
+            assert!(frame.contains(&rows(&game, language)[0]), "{frame}");
+        }
+    }
+    game.key('r').unwrap();
+    let mut loaded = reload(&game);
+    loaded.open_panel(memorial::PANEL.id).unwrap();
+    assert_eq!(rows(&loaded, Language::En), english);
+}

@@ -88,6 +88,8 @@ pub use crate::catalog::PulseRadii;
 pub use crate::catalog::PulseTool;
 pub use crate::catalog::Rite;
 pub use crate::catalog::RiteMutation;
+pub use crate::catalog::ScoreLine;
+pub use crate::catalog::ScoresCatalog;
 pub use crate::catalog::Seed;
 pub use crate::catalog::SetTransform;
 pub use crate::catalog::SetTransformed;

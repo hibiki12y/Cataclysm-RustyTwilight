@@ -58,6 +58,7 @@ mod protection;
 mod ranged;
 pub(crate) mod records;
 mod scores;
+pub use scores::{ScoreLine, ScoresCatalog};
 mod settlement;
 mod stamina;
 pub(crate) mod status;
@@ -332,6 +333,7 @@ pub struct Catalog {
     salvage: std::sync::OnceLock<crate::crafting::salvage::SalvageCatalog>,
     statistics: std::sync::OnceLock<crate::StatisticsCatalog>,
     achievements: std::sync::OnceLock<crate::AchievementsCatalog>,
+    scores: std::sync::OnceLock<crate::ScoresCatalog>,
     perks: std::sync::OnceLock<PerkCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
     monster_gun_payloads: std::sync::OnceLock<MonsterGuns>,
@@ -598,6 +600,15 @@ impl Catalog {
             achievements::AchievementsCatalog::load_layers,
         )?;
         Ok(self.achievements.get_or_init(|| catalog))
+    }
+
+    /// BN's score definitions (`data/json/scores.json`).
+    pub fn scores_catalog(&self) -> Result<&crate::ScoresCatalog> {
+        if let Some(catalog) = self.scores.get() {
+            return Ok(catalog);
+        }
+        let catalog = self.optional("scores", scores::ScoresCatalog::load_layers)?;
+        Ok(self.scores.get_or_init(|| catalog))
     }
 
     /// BN's perk definitions (`data/json/perks.json`).
@@ -1525,6 +1536,7 @@ impl Sources {
             salvage: Default::default(),
             statistics: Default::default(),
             achievements: Default::default(),
+            scores: Default::default(),
             perks: Default::default(),
             monster_guns: Default::default(),
             monster_gun_payloads: Default::default(),

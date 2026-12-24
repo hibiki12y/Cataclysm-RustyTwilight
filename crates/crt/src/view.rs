@@ -28,7 +28,7 @@ mod layers;
 pub(crate) mod look;
 mod maintenance;
 pub(crate) mod marks;
-mod memorial;
+pub(crate) mod memorial;
 pub(crate) mod messages;
 mod mobility;
 pub(crate) mod names;
