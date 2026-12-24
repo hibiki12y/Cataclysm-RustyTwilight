@@ -423,7 +423,7 @@ pub(super) const FINGERPICK: Job = Job {
             return Err(riding_refusal());
         }
         pickable(world, order.worker, &order.target)
-            .filter(|&at| world.work_square(at).is_ok())
+            .filter(|&at| workable(world, at))
             .ok_or_else(blocked_refusal)?;
         let cost = world.fingerpick_cost();
         if world.bionic_power_j() < cost {

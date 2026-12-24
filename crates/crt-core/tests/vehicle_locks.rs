@@ -369,3 +369,72 @@ fn the_lockpick_job_opens_a_locked_vehicle_door() {
     let opened = opened.expect("some seed opens the lock");
     assert!(opened.elapsed_moves() > locked.elapsed_moves());
 }
+
+/// What: the Fingerpick implant opens the locked door of a car. Why: the menu
+/// offered the job on a vehicle door and then refused it. How: a small catalog
+/// that makes the implant installable, a door locked through a saved game, and
+/// one run of the job.
+#[test]
+fn the_fingerpick_opens_a_locked_vehicle_door() {
+    let records = serde_json::json!([
+        {"type":"terrain","id":"t_pavement","name":"pavement","symbol":".","move_cost":2,
+         "flags":["TRANSPARENT","FLAT"]},
+        {"type":"GENERIC","id":"steel_chunk","name":"chunk","volume":"1 L","weight":"1 kg"},
+        {"type":"GENERIC","id":"storage_battery","name":"battery","volume":"1 L","weight":"1 kg"},
+        {"type":"activity_type","id":"ACT_LOCKPICK","activity_level":"NO_EXERCISE",
+         "verb":"picking lock","based_on":"speed",
+         "complex_moves":{"speed":true,"stats":[["DEX"]]}},
+        {"type":"bionic","id":"bio_lockpick","name":"Fingerpick","description":"",
+         "capacity":"200 J","act_cost":"50 J","flags":["BIONIC_TOOLS"]}
+    ]);
+    let dir = std::env::temp_dir().join(format!("crt-vehicle-locks-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("records.json"), records.to_string()).unwrap();
+    let catalog = Catalog::load(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let here = Point { x: 10, y: 12 };
+    let door_at = Point { x: 10, y: 11 };
+    let world = || {
+        let map = json!({"rows": vec![".".repeat(24); 24], "fill_ter": "t_pavement"});
+        let spec: MapSpec = serde_json::from_value(map).unwrap();
+        let mut w = World::new(spec.build(&catalog).unwrap(), here).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&catalog)).unwrap();
+        w.enable_bionics(&["bio_lockpick"], 120).unwrap();
+        let noon = Calendar::new(0, 12, 14).unwrap();
+        w.enable_settlement(noon).unwrap();
+        w.enable_vehicles(garage(), noon).unwrap();
+        w
+    };
+    let mut parked = world();
+    let id = parked
+        .spawn_vehicle("sedan", Point { x: 10, y: 10 }, East, 50)
+        .unwrap();
+    let door = parked
+        .vehicle(id)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|p| p.part == "t_door")
+        .unwrap();
+    let mut snap = serde_json::to_value(parked.snapshot().unwrap()).unwrap();
+    snap["vehicles"]["vehicles"][0]["parts"][door]["systems"]["locked"] = json!(true);
+    let mut locked = world();
+    locked
+        .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+        .unwrap();
+
+    let offer = locked
+        .work_offers(Worker::Survivor, &Target::Square(door_at))
+        .into_iter()
+        .find(|o| o.job.id == "pick_lock_bionic")
+        .expect("the job is listed on the door");
+    assert!(offer.plan.is_ok(), "{:?}", offer.plan.err());
+    let power = locked.bionic_power_j();
+    locked
+        .start_work("pick_lock_bionic", offer.order, 2_000_000)
+        .unwrap();
+    assert!(!locked.vehicle_door_locked(door_at));
+    assert_eq!(locked.bionic_power_j(), power - 50);
+}
