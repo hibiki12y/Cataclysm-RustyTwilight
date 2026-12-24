@@ -509,8 +509,11 @@ impl World<'_> {
             if !a.permanent {
                 a.seconds -= turns as u32;
             }
-            if lost > 0 {
-                self.hurt_part(id, part, u16::try_from(lost).unwrap_or(u16::MAX));
+            for _ in 0..lost {
+                // One hit per bleed event keeps a long wait and short waits
+                // identical for pain and dressings (BN `eff_fun_bleed`).
+                self.feel_resident_pain(id, 1);
+                self.hurt_part(id, part, 1);
                 if !self.npc(id).is_some_and(|n| n.alive()) {
                     self.release_dead_riders();
                     return;

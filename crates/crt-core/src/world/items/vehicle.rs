@@ -305,3 +305,42 @@ impl World<'_> {
         }
     }
 }
+
+impl World<'_> {
+    pub(in crate::world) fn ground_damage(&self, id: u64) -> u32 {
+        self.items.batch(id).map_or(0, |(_, b)| b.damage)
+    }
+
+    /// Use one charge or portion of a thing that a resident carries, without
+    /// asking for the access of the player. `food` names the portion of a
+    /// meal. Returns whether the thing still exists.
+    pub(in crate::world) fn spend_stored(
+        &mut self,
+        id: u64,
+        food: Option<super::food::FoodState>,
+    ) -> bool {
+        let zone = self.active_zone().to_owned();
+        self.drop_stored_items(&zone, self.player, std::iter::once(id));
+        match food {
+            Some(food) => self.remove_portion(id, food),
+            None if self.contents(id).is_some() => {
+                self.open_vessel(id);
+                let batch = self.items.isolate(id);
+                if let Some(mut stack) = batch.contents {
+                    stack.charges -= 1;
+                    batch.contents = (stack.charges > 0).then_some(stack);
+                    if stack.charges == 0 {
+                        batch.born_at = 0;
+                        batch.rot_delta = 0;
+                    }
+                }
+            }
+            None => self.consume_material(id, 1),
+        }
+        let kept = self.instance(id).is_some();
+        if kept {
+            self.shelve(id);
+        }
+        kept
+    }
+}

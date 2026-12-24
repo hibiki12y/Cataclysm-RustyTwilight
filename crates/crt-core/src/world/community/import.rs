@@ -501,6 +501,7 @@ impl World<'_> {
         npc.features.bile = None;
         npc.features.combat = None;
         npc.features.fetched = None;
+        npc.features.survival = None;
         let gear = npc.gear.take();
         let (zone, position) = (npc.zone.clone(), npc.position);
         let stored = gear.iter().flat_map(NpcGear::ids);

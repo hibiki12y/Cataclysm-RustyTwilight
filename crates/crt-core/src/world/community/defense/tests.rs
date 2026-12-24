@@ -308,6 +308,7 @@ fn wounds_start_bleeding() {
 fn a_long_wait_bleeds_like_many_short_ones() {
     let start = || {
         let mut w = open();
+        w.npc_mut(1).stock.remove("bandages");
         blow(
             &mut w,
             BodyPart::LegR,
@@ -402,6 +403,7 @@ fn a_ruined_garment_stays_gone() {
 #[test]
 fn bleeding_can_kill() {
     let mut w = open();
+    w.npc_mut(1).stock.remove("bandages");
     w.npc_mut(1).hp = 1;
     w.start_bleeding(1, BodyPart::Torso, 3_000, 0);
     w.advance_time(300_000).unwrap();

@@ -798,6 +798,9 @@ impl<'a> World<'a> {
         if let Some(training) = &mut self.training {
             training.gains.clear();
         }
+        if let Some(community) = &mut self.community {
+            community.deeds.clear();
+        }
         if let Some(life) = &mut self.lifecycle {
             life.clear_flames();
         }
