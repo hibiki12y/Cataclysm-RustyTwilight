@@ -32,11 +32,11 @@ def _effects(report, eff_id):
 
 def verify(stage):
     onfire = _effects(stage.report, "onfire")
-    downed = _effects(stage.report, "downed")
+    downed = stage.report["tactics"]["conditions"].get("downed", 0)
     if stage.name in ("fire_start", "pat_before", "water_before"):
         check(bool(onfire), f"{stage.name} expected onfire, got {onfire}")
     elif stage.name == "pat_standing":
-        check(bool(downed), f"{stage.name} expected downed, got {downed}")
+        check(downed > 0, f"{stage.name} expected downed, got {downed}")
     elif stage.name == "water_after":
         check(not onfire, f"{stage.name} expected water to clear onfire: {onfire}")
     elif stage.name.startswith("heat_") and stage.name.endswith("_before"):

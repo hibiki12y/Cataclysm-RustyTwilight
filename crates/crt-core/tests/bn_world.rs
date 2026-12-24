@@ -1271,6 +1271,40 @@ fn a_monster_without_birth_clock_or_time_limit_loads() {
     assert_eq!(tactical(&files.load().unwrap()).monsters().len(), 1);
 }
 
+/// BN saves the mods that are sewn into a garment as tags of the item. They
+/// must reach the new world and its save, or the garment loses protection.
+#[test]
+fn a_garment_keeps_the_mods_sewn_into_it() {
+    let files = native_column();
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["worn"] = json!([
+            {"typeid":"backpack"},
+            {"typeid":"jeans","item_tags":["leather_padded","furred","FIT"]}
+        ]);
+    });
+    let mods = |w: &World<'_>| {
+        let id = |id: &str| {
+            w.instances()
+                .find(|it| w.item_id(it.kind) == id)
+                .unwrap()
+                .id
+        };
+        assert_eq!(w.clothing_mods_of(id("backpack")).len(), 0);
+        w.clothing_mods_of(id("jeans"))
+            .iter()
+            .map(|m| m.flag.clone())
+            .collect::<Vec<_>>()
+    };
+    let save = files.load().unwrap();
+    let w = layered(&save);
+    assert_eq!(mods(&w), ["furred", "leather_padded"]);
+    let mut again = layered(&save);
+    again
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(mods(&again), ["furred", "leather_padded"]);
+}
+
 /// A stopped zombie cannot spend its movement credit. Its attack deadlines
 /// and blood loss continue while stunned, including across a real restore.
 #[test]

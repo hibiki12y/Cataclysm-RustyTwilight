@@ -177,7 +177,7 @@ pub(super) fn read(value: &Value, terminals_enabled: bool) -> Result<Vec<Console
         let mut failures = Vec::new();
         for failure in c["failures"].as_array().into_iter().flatten() {
             let kind = if failure.is_object() {
-                ComputerFailure::deserialize(&failure["type"])
+                ComputerFailure::deserialize(&failure["action"])
                     .context("unknown BN computer failure")?
             } else {
                 ComputerFailure::deserialize(failure).context("unknown BN computer failure")?
@@ -357,7 +357,7 @@ mod tests {
                 })
             })
             .collect();
-        let failures: Vec<Value> = ALL_FAILURES.iter().map(|f| json!({ "type": f })).collect();
+        let failures: Vec<Value> = ALL_FAILURES.iter().map(|f| json!({ "action": f })).collect();
         let raw = json!([
             [1, 1],
             {
@@ -379,7 +379,7 @@ mod tests {
                     { "name": "Open Release Bays", "action": "release", "security": 3 },
                     { "name": "Download Software", "action": "download_software", "security": 0 }
                 ],
-                "failures": [{ "type": "secubots" }]
+                "failures": [{ "action": "secubots" }]
             }
         ]);
 

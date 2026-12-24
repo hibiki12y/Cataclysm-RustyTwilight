@@ -311,6 +311,7 @@ mod tests {
             vehicle_contents_enabled: false,
             active_tools_enabled: false,
             emitters_enabled: false,
+            tailoring_enabled: false,
             carriers_enabled: false,
             import_state: false,
             carrier_scope: None,

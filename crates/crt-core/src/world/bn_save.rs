@@ -510,7 +510,7 @@ impl BnSave {
             intelligence: ability(Ability::Intelligence, player.int_max)?,
             perception: ability(Ability::Perception, player.per_max)?,
         };
-        let underwater = underwater::read_for(raw_underwater, raw_oxygen, stats.strength)?;
+        let underwater = underwater::read_for(raw_underwater, raw_oxygen, stats.strength);
         let mut warnings = BTreeSet::from([
             "Only the survivor is transferred. Map, NPCs, quests and world history start fresh."
                 .to_owned(),
@@ -615,6 +615,7 @@ impl BnSave {
                 && wave.reaches(super::gates::B_VEHICLE_CONTENTS),
             active_tools_enabled: native_world && wave.reaches(super::gates::B_ACTIVE_TOOLS),
             emitters_enabled: native_world && wave.reaches(super::gates::ITEMS_RUNNING_EFFECTS),
+            tailoring_enabled: native_world && wave.reaches(super::gates::ITEMS_CLOTHING_MODS),
             import_state: native_world && wave.reaches(super::gates::ITEMS_IMPORT_STATE),
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
