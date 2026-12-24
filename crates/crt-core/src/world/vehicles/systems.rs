@@ -23,6 +23,7 @@ const SYSTEMS: &[System] = &[
     super::towing::ROW,
     super::turrets::ROW,
     super::generators::ROW,
+    super::harness::ROW,
     WRECK,
     DOORS,
     super::noise::NOISE,
@@ -168,6 +169,13 @@ pub struct PartSystems {
         skip_serializing_if = "super::generators::Generator::is_empty"
     )]
     pub(super) generator: super::generators::Generator,
+    /// `spawn_index` of the tame animal hitched to this harness part.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) harness: Option<usize>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,

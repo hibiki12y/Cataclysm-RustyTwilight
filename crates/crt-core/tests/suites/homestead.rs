@@ -31,6 +31,8 @@ mod vehicle_access;
 mod vehicle_autopilot;
 #[path = "../vehicle_generators.rs"]
 mod vehicle_generators;
+#[path = "../vehicle_harness.rs"]
+mod vehicle_harness;
 #[path = "../vehicle_ignition.rs"]
 mod vehicle_ignition;
 #[path = "../vehicle_loot.rs"]

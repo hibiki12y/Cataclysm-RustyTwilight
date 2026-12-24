@@ -19,6 +19,7 @@ pub(super) enum Source {
     Battery(u64),
     Liquid(String, u32),
     Pedals,
+    Animal,
 }
 impl Vehicle {
     pub(super) fn capacity(&self, data: &VehicleCatalog, items: &Catalog) -> u64 {
@@ -72,6 +73,8 @@ impl Vehicle {
             for fuel in &engine.fuels {
                 match fuel.as_str() {
                     "muscle" => pedals = Some(Source::Pedals),
+                    "animal" if self.has_harnessed_animal(data) => return Some(Source::Animal),
+                    "animal" => {}
                     "battery" if self.battery_j >= demand => return Some(Source::Battery(demand)),
                     "battery" => {}
                     _ => {
@@ -121,6 +124,7 @@ impl Vehicle {
                     s.stamina = s.stamina.checked_sub(burn).context("too tired to pedal")?;
                 }
             }
+            Source::Animal => {}
         }
         let alternator: u64 = self
             .working(data)
