@@ -486,6 +486,17 @@ impl Items {
         }
     }
 
+    /// End a cargo item of a test without the event that normally spends it.
+    #[cfg(test)]
+    pub(in crate::world) fn discard_cargo(&mut self, id: u64) {
+        if let Some(batch) = self.cargo.remove(&id) {
+            if let Some(q) = self.quantities.get_mut(&batch.kind) {
+                q.total = q.total.saturating_sub(u32::from(batch.count));
+            }
+            self.forget(id);
+        }
+    }
+
     /// Remove every per-id record of an item that has ended.
     pub(super) fn forget(&mut self, first: u64) {
         self.portions.remove(&first);
