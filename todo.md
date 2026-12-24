@@ -2068,6 +2068,25 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - `lua-core-events-others`: 점액 구덩이 지형을 세계 생성에 연결, 목록 선택이나 대화 도중에 죽을 때의 사망 장치, 주민의 미니 로즈.
 - `lua-data-tables-mapgen`: Lua 모드의 `mapgen_functions` 실행. 지금은 세션을 시작할 때 함수 이름만 알린다.
 
+- `sm-spell-world`(일부만, 다시 열었다): 규칙은 있지만 클라이언트에 이동 장치를 등록하고 고르는 화면이 없어 `translocate` 주문을 쓸 수 없다(`cast_translocation`을 부르는 곳이 없음). 소환 차량이 사라질 때의 메시지와 한·영 문구도 없다.
+- `w-fluid-fixtures`: 용기로 탱크에 부은 액체는 예전 스프링클러 저장소(`supply_sprinkler`)로 들어가서 배관망의 설비가 쓰지 못한다. 망의 물은 펌프와 빗물받이에서만 온다.
+
+아래는 담당 에이전트의 마지막 보고에서 옮긴 것이며, 코드로 다시 확인하지 않았다.
+
+- `sm-spell-world`: 소환 차량의 포탑, 마구, 케이블, 짐칸 제한.
+- `items-gun-auxiliary-ups`: 게임 중 UPS 총기의 개조품 장착과 분리, 마모와 고장, `ammo_effects` 전력 개조품, BN에서 장전된 보조 총열과 선택한 발사 방식 가져오기, 고급 UPS의 2배 효율(`ups.rs`).
+- `sm-import-body`: 슬롯이 모자란 저장에서는 새로 지원하는 장치를 이름을 밝히고 뺀다. CRT에서 켠 비용 주기 1초 초과 장치(`bio_scent_mask` 등)는 매초 비용을 낸다.
+- `b-fluid-storage`: 탱크의 지정 액체(`fluid_grid_assigned_liquid`) 가져오기, 지도 밖으로 이어진 그리드의 용량 배분.
+- `b-vehicle-links`: 승무원 규칙(지금은 저장만 한다), 게임 중 거치대에 실을 때의 차량 구역 이동.
+- `veh-workshop`: `NEEDS_JACKING`이 아닌 부품의 `LIFT` 요구, 탑승 로봇의 잭과 힘, BN 저장에서 가져온 접은 차량의 손상 복원.
+- `items-furnaces-cooker`: BN에서 진행 중이던 조리 가져오기, 모드가 바꾼 가구 `default_vars`, 가구를 끌어 옮길 때 작업 유지.
+- `w-machines`: 복제 주사기로 표본 채취, 오염된 인공 자궁 살균, 나노 제작기의 액체를 용기에 담기, 확인 창, 암호화 드라이브.
+- `w-hacking`: Hub 01 인터컴 응답, 주유기 해킹, `foodperson_mask`의 방어 값.
+- `w-alarm`: 붕괴로 부서질 때의 경보, 들리는 거리에서만 알리기, `triggers_alarm` 통계.
+- `w-ledges`: 창문을 깨고 뛰기, 거미줄·덩굴·팔 변이, 가져온 지도 층의 시험.
+- `w-extras-nature`: 포털의 유물, 탄 땅의 차량 잔해와 가연성 물품, 반려동물 무덤의 종 구분.
+- `w-atlas`: 지도가 놓였던 위치를 중심으로 쓰기, 발견 목록 메뉴, 하수도와 지하철 같은 지하 지형.
+
 ### 게임에서 부르지 않는 규칙
 
 `crates/crt-core/src/world/`에 규칙과 시험이 있지만 화면과 턴 처리에서 부르는 곳이 없다. 이름 검색으로 찾은 148개이며, 합친 묶음이라도 이 동작은 게임에서 쓸 수 없다. 다른 경로로 같은 일을 하는 함수도 섞여 있을 수 있으므로, 연결하기 전에 하나씩 확인한다.
@@ -2421,7 +2440,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 ### 마법, 변이와 생체 장치
 
-- [x] **M01** [주문 효과](src/magic/magic_spell_effect.cpp)의 나머지 104개를 이식한다.
+- [ ] **M01** [주문 효과](src/magic/magic_spell_effect.cpp)의 나머지 104개를 이식한다.
   - 지원 범위: 기본 데이터와 Magical Nights의 288개 중 184개이다. 웨이브 1 이전의 캠페인은 180개를 유지한다.
   - 없는 효과: `charm_monster`, `timed_event`, `translocate`, `summon_vehicle`, `flashbang`, `explosion`, `mod_moves`, `morale`, `mutate`, `bash`, `vomit`, `map`. 정의는 읽고 검증하지만 실행하지 않는다.
   - 함정 주문의 `onfire`, `heavysnare`, `emp`와 AEA_BUGS의 `pet` 효과도 없다.

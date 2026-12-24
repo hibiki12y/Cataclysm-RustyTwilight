@@ -5545,7 +5545,7 @@
   },
   "sm-spell-world": {
    "title": "지형, 차량과 세계에 작용하는 주문",
-   "status": "done",
+   "status": "todo",
    "area": "life",
    "items": [
     "M01:world"
