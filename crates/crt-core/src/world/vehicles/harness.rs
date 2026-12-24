@@ -491,6 +491,7 @@ mod tests {
             charges: 0,
             liquid: None,
             systems: Default::default(),
+            contents: Vec::new(),
         });
         let part_idx = v.parts.len() - 1;
         w.spawn_monster(Point { x: 6, y: 2 }, "mon_horse").unwrap();
@@ -580,6 +581,7 @@ mod tests {
             charges: 0,
             liquid: None,
             systems: Default::default(),
+            contents: Vec::new(),
         });
         let second_part = v_mut.parts.len() - 1;
         v_mut.parts[second_part].systems.harness = Some(spawn);
@@ -613,6 +615,7 @@ mod tests {
             charges: 0,
             liquid: None,
             systems: Default::default(),
+            contents: Vec::new(),
         });
         let v2_part = v2.parts.len() - 1;
         v2.parts[v2_part].systems.harness = Some(spawn);
