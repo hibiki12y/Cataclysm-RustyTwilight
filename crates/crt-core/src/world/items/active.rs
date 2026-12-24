@@ -51,11 +51,10 @@ pub enum ToolEffect {
 /// Flags of a type that stand for an effect without a rule. The owner of each
 /// line is named; deleting the line lets the tool run.
 const FLAGS: &[(&str, ToolEffect)] = &[
-    ("WATER_DISABLE", ToolEffect::Saw),        // combat-tools
-    ("USE_UPS", ToolEffect::Ups),              // items-ups
-    ("REBREATHER", ToolEffect::Diving),        // sm-diving
-    ("DIMENSIONAL_ANCHOR", ToolEffect::Other), // nobody
-    ("LITCIG", ToolEffect::Other),             // b-active-tools
+    ("WATER_DISABLE", ToolEffect::Saw), // combat-tools
+    ("USE_UPS", ToolEffect::Ups),       // items-ups
+    ("REBREATHER", ToolEffect::Diving), // sm-diving
+    ("LITCIG", ToolEffect::Other),      // b-active-tools
 ];
 
 /// The only actions that a running type may have. All of them do nothing on a
@@ -69,6 +68,9 @@ const ACTIONS: &[&str] = &[
     "EINKTABLETPC",
     "deploy_furn",
     "MOLOTOV_LIT",
+    "FOODPERSON",
+    "BULLET_VIBE_ON",
+    "NOTE_BIONICS",
 ];
 
 /// The reasons for actions that a tick would run. Any action that is not in
@@ -77,7 +79,6 @@ const ACTIONS: &[&str] = &[
 const EFFECT_ACTIONS: &[(&str, ToolEffect)] = &[
     ("explosion", ToolEffect::Explosion), // combat-blast-breach
     ("MP3_ON", ToolEffect::Music),        // sm-recreation
-    ("FOODPERSON", ToolEffect::Other),    // nobody
 ];
 
 /// Why the effects of a type keep it from running, if they do.
@@ -484,6 +485,8 @@ impl World<'_> {
                 self.part_off(id);
             }
         }
+        self.tick_running_effects(from, to);
+        self.tick_emitters(from, to);
         self.tick_combat_tools(from, to);
     }
 
@@ -1117,6 +1120,11 @@ mod tests {
                     "goggles_nv_on",
                     "mil_scouter_nv_on",
                     "scouter_nv_on",
+                    // items-running-effects
+                    "bionic_scanner_on",
+                    "bullet_vibrator_on",
+                    "dimensional_anchor_on",
+                    "foodperson_mask_on",
                 ],
             ),
             (
@@ -1217,11 +1225,7 @@ mod tests {
             (
                 Some(ToolEffect::Other),
                 &[
-                    "bionic_scanner_on",
-                    "bullet_vibrator_on",
                     "debug_active_relic_test_on",
-                    "dimensional_anchor_on",
-                    "foodperson_mask_on",
                     "grenade_inc_act",
                     "phase_immersion_suit_on",
                     "rm13_armor_on",

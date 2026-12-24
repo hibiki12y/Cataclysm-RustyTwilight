@@ -395,7 +395,12 @@ impl World<'_> {
     }
 
     /// A round that explodes where it lands.
-    pub(super) fn fired_blast(&mut self, center: Point, stats: ExplosionStats, fiery: bool) {
+    pub(in crate::world) fn fired_blast(
+        &mut self,
+        center: Point,
+        stats: ExplosionStats,
+        fiery: bool,
+    ) {
         let frame = Frame::at(self.player);
         let source = Source::Survivor;
         self.blast_framed_fiery(center, stats, self.elapsed_moves, frame, fiery, source);

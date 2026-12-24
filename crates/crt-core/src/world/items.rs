@@ -1185,7 +1185,15 @@ impl World<'_> {
         if !self.can_drop_at(position) {
             return Outcome::Blocked;
         }
-        self.place_carried_and_leave(id, count, position)
+        let splitting = self.instance(id).is_some_and(|item| count < item.count);
+        let outcome = self.place_carried_and_leave(id, count, position);
+        if matches!(outcome, Outcome::Dropped(_)) {
+            // When splitting a stack, `place_carried` keeps `id` as the carried
+            // remainder and assigns `self.items.last_id` to the dropped copy.
+            let dropped = if splitting { self.items.last_id } else { id };
+            self.trigger_drop_action(dropped, position);
+        }
+        outcome
     }
 
     /// Callers validate reach for a drop or the flight path for a throw.

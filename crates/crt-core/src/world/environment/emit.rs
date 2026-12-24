@@ -158,6 +158,13 @@ impl World<'_> {
     /// chance over 100 percent scales its quantity. Furniture, monsters and
     /// vehicle parts share this.
     pub fn emit_field(&mut self, p: Point, id: &str, mul: f32) {
+        let second = self.elapsed_moves / SECOND;
+        self.emit_field_at(p, id, mul, second);
+    }
+
+    /// As [`World::emit_field`], seeded with an explicit elapsed `second` so
+    /// multi-second emitter ticks match 1-second steps.
+    pub(in crate::world) fn emit_field_at(&mut self, p: Point, id: &str, mul: f32, second: u64) {
         if !self.in_wave(gates::W_EMIT) || self.map.at(p).is_none() {
             return;
         }
@@ -167,7 +174,6 @@ impl World<'_> {
         let Some(e) = &self.environment else {
             return;
         };
-        let second = self.elapsed_moves / SECOND;
         let mut rng = rolls(e.seed, second, index(&self.map, p), id);
         self.puff(p, emission, mul, &mut rng);
     }
