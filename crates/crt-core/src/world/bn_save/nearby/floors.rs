@@ -114,6 +114,12 @@ impl Nearby {
             let apply = |actor: &mut Monster<'a>| {
                 if let Some(state) = state {
                     state.apply(actor, data, clocks)?;
+                    if save.in_wave(gates::COMBAT_HALLUCINATIONS) && state.hallucination {
+                        actor.hallucination = Some(crate::world::hallucinations::Hallucination {
+                            kind: actor.kind.id().to_owned(),
+                            born_at: 0,
+                        });
+                    }
                     if *hp > actor.max_hp() {
                         if let Some(maximum) = state.fragment_health(actor) {
                             actor.stats.hp = maximum;

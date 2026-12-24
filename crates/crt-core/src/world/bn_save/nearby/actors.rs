@@ -335,13 +335,14 @@ impl Nearby {
             else {
                 continue;
             };
-            if m.dead || m.hallucination {
+            if m.dead {
                 continue;
             }
             kept.take(1)?;
             let mut state =
                 m.state
                     .read(&m.typeid, pos, m.friendly, rider == Some(index), inventory)?;
+            state.hallucination = m.hallucination;
             if rider == Some(index) {
                 if let Some(gun) = inventory
                     .data
