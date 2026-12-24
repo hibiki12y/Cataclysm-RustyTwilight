@@ -594,6 +594,31 @@ impl Catalog {
     ) -> Result<Vec<(String, u32)>> {
         let mut budget = usize::from(u16::MAX);
         let mut draw = Draw::new(&self.item_groups, rng, &mut budget);
+        self.draw_death_drops(&mut draw, named, extra)?;
+        Ok(draw.items)
+    }
+
+    /// As [`Self::roll_death_drops`], retaining per-item BN modifier layers
+    /// (damage, charges, containers and contents).
+    pub(super) fn roll_death_drops_loot(
+        &self,
+        named: Option<&str>,
+        extra: &[Value],
+        rng: &mut Random,
+    ) -> Result<Vec<Loot>> {
+        let mut budget = usize::from(u16::MAX);
+        let mut draw = Draw::new(&self.item_groups, rng, &mut budget);
+        draw.states = Some(Vec::new());
+        self.draw_death_drops(&mut draw, named, extra)?;
+        Ok(draw.into_loot())
+    }
+
+    fn draw_death_drops(
+        &self,
+        draw: &mut Draw<'_>,
+        named: Option<&str>,
+        extra: &[Value],
+    ) -> Result<()> {
         if let Some(name) = named {
             draw.named(name, 0)?;
         }
@@ -609,7 +634,7 @@ impl Catalog {
             group.validate(&|id| self.has_item(id), &self.item_groups, &mut Vec::new())?;
             draw.group(&group, 0)?;
         }
-        Ok(draw.items)
+        Ok(())
     }
 }
 

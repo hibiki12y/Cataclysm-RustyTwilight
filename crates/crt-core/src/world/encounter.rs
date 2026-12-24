@@ -266,10 +266,12 @@ impl<'a> World<'a> {
         let mut rolls = self.drop_rolls;
         let seed = rolls.next();
         let data = self.map.catalog();
-        let mut actor = Monster::spawned(self.next_monster_slot(), position, def, data, seed)?;
+        let slot = self.next_monster_slot();
+        let mut actor = Monster::spawned(slot, position, def, data, seed)?;
         apply(&mut actor)?;
         let footing = self.map.perch(position);
         let index = self.insert_monster_at(actor, ridden, footing)?;
+        self.record_drop_state(slot, def, seed)?;
         self.drop_rolls = rolls;
         Ok(index)
     }
@@ -290,8 +292,10 @@ impl<'a> World<'a> {
         let mut rolls = self.drop_rolls;
         let seed = rolls.next();
         let data = self.map.catalog();
-        let actor = Monster::spawned(self.next_monster_slot(), position, def, data, seed)?;
+        let slot = self.next_monster_slot();
+        let actor = Monster::spawned(slot, position, def, data, seed)?;
         let index = self.insert_monster(actor, ridden)?;
+        self.record_drop_state(slot, def, seed)?;
         self.drop_rolls = rolls;
         Ok(index)
     }
