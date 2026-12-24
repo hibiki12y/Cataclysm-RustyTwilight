@@ -10,6 +10,7 @@ mod body;
 #[cfg(test)]
 pub(crate) mod checkout;
 mod clothing_mods;
+pub use clothing_mods::{ClothingMod, ClothingModType, ClothingMods};
 mod combat;
 mod construction;
 pub use construction::BuildRules;
@@ -327,6 +328,7 @@ pub struct Catalog {
     furniture: Definitions,
     benches: workbench::Benches,
     furniture_tools: furniture_tools::FurnitureTools,
+    clothing_mods: ClothingMods,
     items: items::ItemCatalog,
     relics: BTreeMap<Item, Vec<enchantments::Passive>>,
     monsters: monsters::MonsterCatalog,
@@ -767,6 +769,14 @@ impl Catalog {
         &self.furniture_tools
     }
 
+    pub fn clothing_mods(&self) -> &ClothingMods {
+        &self.clothing_mods
+    }
+
+    pub fn clothing_mod(&self, id: &str) -> Option<&ClothingMod> {
+        self.clothing_mods.get(id)
+    }
+
     pub(crate) fn benches(&self) -> &workbench::Benches {
         &self.benches
     }
@@ -961,6 +971,7 @@ struct Sources {
     furniture: Table,
     benches: workbench::Loader,
     furniture_tools: furniture_tools::Loader,
+    clothing_mods: clothing_mods::Loader,
     items: items::Sources,
     monsters: monsters::Sources,
     attack_definitions: BTreeMap<String, serde_json::Value>,
@@ -1271,6 +1282,10 @@ impl Sources {
                 );
                 return optional::insert_revision(&mut self.traps, id, row);
             }
+            "clothing_mod" => {
+                self.clothing_mods.add(text)?;
+                return Ok(());
+            }
             "terrain" => &mut self.terrain,
             "vehicle_part" => {
                 let bench = self.benches.add_part(text);
@@ -1349,6 +1364,7 @@ impl Sources {
         tolerated.append(&mut benches.tolerated);
         let mut furniture_tools = self.furniture_tools.finish();
         tolerated.append(&mut furniture_tools.tolerated);
+        let clothing_mods = self.clothing_mods.finish();
         let mut monsters = self.monsters.resolve(&self.factions)?;
         // A child repeats what its parent left out.
         let rows = monsters.definitions.values().chain(monsters.later.values());
@@ -1407,6 +1423,7 @@ impl Sources {
             furniture: resolve_table(&self.furniture, Layer::Furniture)?,
             benches,
             furniture_tools,
+            clothing_mods,
             tolerated,
             groups: self.groups,
             item_groups: self.item_groups,

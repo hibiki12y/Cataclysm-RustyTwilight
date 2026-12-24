@@ -96,6 +96,12 @@ impl World<'_> {
             let adjustments = self.garment_adjustments(id)?;
             stats = stats.map_encumbrance(|n| self.garment_encumbrance(n, adjustments));
         }
+        if self.in_wave(crate::world::gates::ITEMS_CLOTHING_MODS) {
+            let extra = self.clothing_mod_stats(id).encumbrance.round() as i32;
+            if extra != 0 {
+                stats = stats.map_encumbrance(|n| (i32::from(n) + extra).max(0) as u16);
+            }
+        }
         Some(stats)
     }
 
