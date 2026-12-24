@@ -55,6 +55,7 @@ impl Subsystem for Translocators {
     }
 
     fn validate(&self, world: &World<'_>, _initial: &World<'_>) -> Result<()> {
+        ensure!(!self.gates.is_empty(), "empty translocator list");
         ensure!(
             self.gates.len() <= MAX_GATES,
             "too many registered translocator gates"
@@ -245,6 +246,7 @@ impl<'a> World<'a> {
         ensure!(!self.is_riding(), "dismount first");
         ensure!(self.webbed() == 0, "escape the web first");
         ensure!(!self.grabbed(), "break the grab first");
+        ensure!(self.boarded_vehicle().is_none(), "leave the vehicle first");
         ensure!(
             self.knows_translocator(zone, position),
             "translocator gate is not registered"
@@ -265,7 +267,11 @@ impl<'a> World<'a> {
                 "vehicle blocking translocator gate"
             );
             self.player = position;
+            self.stop_haul();
+            self.enter_player_web();
+            self.running = false;
             self.reset_aim();
+            self.refresh_senses();
             Ok(())
         } else {
             let parked = self

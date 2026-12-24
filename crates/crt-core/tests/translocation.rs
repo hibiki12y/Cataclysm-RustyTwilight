@@ -5,8 +5,10 @@
 use std::{path::Path, sync::OnceLock};
 
 use crt_core::{
-    mods::ModIndex, Catalog, MapSpec, Point, Translocator, TranslocatorLocation, Wave, World,
-    ZombieStats,
+    mods::ModIndex,
+    vehicles::{VehicleAction, VehicleCatalog},
+    Action, Calendar, Catalog, Direction, MapSpec, Outcome, Point, Survivor, Translocator,
+    TranslocatorLocation, Wave, World, ZombieStats,
 };
 use serde_json::{json, Value};
 
@@ -160,6 +162,11 @@ fn translocator_register_unregister_and_snapshot_roundtrip() {
     extra["features"]["translocators"]["extra"] = json!(true);
     assert!(restore(&saved_template, &extra, "").is_err());
 
+    // Empty gates list cannot arise in play and must be rejected.
+    let mut empty = saved.clone();
+    empty["features"]["translocators"]["gates"] = json!([]);
+    assert!(restore(&saved_template, &empty, "").is_err());
+
     restored.unregister_translocator("valley", GATE_B).unwrap();
     assert!(!restored.knows_translocator("valley", GATE_B));
     assert!(restored.unregister_translocator("valley", GATE_B).is_err());
@@ -255,4 +262,45 @@ fn translocator_travels_across_visited_zones_and_refuses_blocked_or_missing() {
     assert_eq!(same_zone_blocked.active_zone(), "valley");
     assert_eq!(same_zone_blocked.player(), START);
     assert_eq!(same_zone_blocked.translocators(), mob_gates.as_slice());
+}
+
+/// Checks that same-zone translocation refuses while boarded in a vehicle and
+/// stops running / refreshes senses on a valid same-zone jump.
+#[test]
+fn translocator_same_zone_rejects_boarded_vehicle_and_refreshes_arrival() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let vehicles = VehicleCatalog::load(&root).unwrap();
+    let spec = gate_map(&["........", "....G...", "........", "........", "........"]);
+    let mut world = World::new(spec.build(data()).unwrap(), Point { x: 3, y: 1 }).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data())).unwrap();
+    world.enable_needs().unwrap();
+    let time = Calendar::new(15, 8, 30).unwrap();
+    world.enable_senses(time).unwrap();
+    world.enable_vehicles(&vehicles, time).unwrap();
+
+    let gate = Point { x: 4, y: 1 };
+    world.register_translocator(gate, "Bike Gate").unwrap();
+
+    // Board an adjacent bicycle; same-zone translocation must fail with zero state change.
+    let bike = world
+        .spawn_vehicle("bicycle", Point { x: 2, y: 2 }, Direction::North, 0)
+        .unwrap();
+    world.vehicle_action(bike, VehicleAction::Board).unwrap();
+    assert!(world.boarded_vehicle().is_some());
+    let before_pos = world.player();
+    let before_gates = world.translocators().to_vec();
+    assert!(world.translocate_to("valley", gate).is_err());
+    assert_eq!(world.player(), before_pos);
+    assert_eq!(world.boarded_vehicle().map(|v| v.id), Some(bike));
+    assert_eq!(world.translocators(), before_gates.as_slice());
+
+    // Leave the bicycle, enable running, then jump onto the gate.
+    world.vehicle_action(bike, VehicleAction::Exit).unwrap();
+    assert_eq!(world.apply(Action::ToggleRun), Outcome::Running);
+    assert!(world.is_running());
+    world.translocate_to("valley", gate).unwrap();
+    assert_eq!(world.player(), gate);
+    assert!(!world.is_running());
+    assert!(world.known_tiles() > 0);
 }
