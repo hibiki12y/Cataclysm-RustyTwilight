@@ -154,6 +154,11 @@ const RULES: &[Rule] = &[
         label: "Make noise",
     },
     Rule {
+        action: "unfold_vehicle",
+        wave: gates::VEH_WORKSHOP,
+        label: "Unfold vehicle",
+    },
+    Rule {
         action: "deploy_furn",
         wave: gates::ITEMS_DEPLOYABLES,
         label: "Deploy",
@@ -317,6 +322,8 @@ pub enum UseDenial {
     Conjured,
     /// A part of a set that only its main piece switches.
     MainPiece,
+    /// Items that must be carried and are not.
+    MissingItems(Vec<String>),
     /// A carrier for a creature.
     Carrier(CarrierDenial),
     /// A drug or remedy tool refused before anything was spent.
@@ -519,6 +526,8 @@ impl<'a> World<'a> {
                     } else if action.action == carriers::CAPTURE {
                         // A carrier needs a square, so nothing is tried here.
                         self.carrier_targets(item).err().map(UseDenial::Carrier)
+                    } else if action.action == "unfold_vehicle" {
+                        self.unfold_denial(item).err()
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
                         self.combat_tool_denial(item, action)
                     } else if matches!(

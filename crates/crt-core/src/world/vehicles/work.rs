@@ -120,6 +120,9 @@ impl World<'_> {
                 .checked_mul(MOVES_PER_TURN)
                 .context("work time overflow")?,
         };
+        if !matches!(work, Repair(_)) {
+            self.ensure_jacked(&v, name)?;
+        }
         let at = v.position(offset).context("part outside map")?;
         ensure!(self.can_access_items(at), "mount out of reach");
         let mut requirements = recipes.resolve(rule)?;

@@ -1,5 +1,6 @@
 //! The use menu: what the survivor can do with the carried items. The rules
 //! and their list are in `world::items::uses` of the core.
+use crate::{messages::Message, view::marks::Tone};
 use anyhow::{bail, Context, Result};
 use crt_core::{combat_tool_needs_square, ItemUse};
 
@@ -57,6 +58,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if combat_tool_needs_square(&action.action) {
         return combat_tool(game, item, slot, deed);
     }
+    if action.action == "unfold_vehicle" {
+        return unfold(game, item, deed);
+    }
     // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
     let part = match deed {
         Deed::Act('.') => None,
@@ -100,6 +104,27 @@ fn carrier(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<St
     let report = world.use_item_at(item, slot, at)?;
     let message = carried(world, &report);
     game.tell(message);
+    Ok(Step::Changed)
+}
+
+/// Unfold a vehicle item on an adjacent square.
+fn unfold(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let at = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => {
+            return Ok(Step::Square {
+                from: world.player(),
+            })
+        }
+        _ => bail!("no such action"),
+    };
+    world.unfold_item(item, at)?;
+    game.tell(Message::new(
+        Tone::Good,
+        "탈것을 펼쳤습니다.",
+        "You unfold the vehicle.",
+    ));
     Ok(Step::Changed)
 }
 
@@ -541,6 +566,51 @@ mod tests {
         let told = |language: Language| vec![language.text("방전", "ran out").to_owned()];
         check_frames(&game, told);
         check_frames(&reload(&game), told);
+    }
+
+    /// What: a folding item unfolds from the use menu on a chosen square, and
+    /// an inflatable boat says that it needs a hand pump, in both languages at
+    /// both sizes. Why: `veh-workshop`. How: pick the rows, name a free square
+    /// by records, then reload and replay.
+    #[test]
+    fn a_folding_vehicle_is_unfolded_from_the_menu() {
+        let start = || {
+            game(
+                CampaignRules::default(),
+                &["inflatable_boat", "folding_skateboard"],
+            )
+        };
+        let (mut game, ids) = start();
+        game.open_panel(PANEL.id).unwrap();
+        let boat = row_of(&game, ids[0], "unfold_vehicle");
+        game.pick(PANEL.id, boat, SELECT).unwrap();
+        check_frames(&game, |language| {
+            let text = language.text("가지고 있어야 합니다", "You need to carry");
+            vec![text.to_owned()]
+        });
+        let board = row_of(&game, ids[1], "unfold_vehicle");
+        let here = game.mission.world.player();
+        let at = (-1i32..=1)
+            .flat_map(|x| (-1i32..=1).map(move |y| (x, y)))
+            .map(|(x, y)| crt_core::Point {
+                x: (i32::from(here.x) + x) as u16,
+                y: (i32::from(here.y) + y) as u16,
+            })
+            .find(|&at| game.mission.world.clone().unfold_item(ids[1], at).is_ok())
+            .expect("a free square");
+        game.replay(&format!("{{use-item:{board}:.}}")).unwrap();
+        assert!(game.mission.world.instance(ids[1]).is_some());
+        game.replay(&format!("{{use-item:{board}:@{}.{}}}", at.x, at.y))
+            .unwrap();
+        assert!(game.mission.world.instance(ids[1]).is_none());
+        assert_eq!(
+            game.mission.world.vehicle_at(at).unwrap().prototype,
+            "skateboard"
+        );
+        assert_same(&game, &reload(&game), "unfolded");
+        let (mut copy, _) = start();
+        copy.replay(game.commands()).unwrap();
+        assert_same(&game, &copy, "replayed");
     }
 
     /// What: an ecig taken through the use panel and vodka drunk via `!`

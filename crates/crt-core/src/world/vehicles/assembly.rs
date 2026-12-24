@@ -154,6 +154,10 @@ impl World<'_> {
             .vehicles
             .iter()
             .find(|v| v.folded_item == Some(item))?;
+        if let Some(id) = &vehicle.converts_to {
+            let def = self.map.catalog().item_definition(id)?;
+            return Some((def.weight_for(1), def.volume_ml.max(0) as u64));
+        }
         let mut mass = 0u64;
         let mut volume = 0u64;
         for part in &vehicle.parts {
@@ -192,12 +196,15 @@ impl World<'_> {
             "park and leave the vehicle before folding"
         );
         let data = &self.fleet.as_ref().expect("fleet").data;
-        ensure!(
-            v.parts
-                .iter()
-                .all(|p| data.parts()[&p.part].flags.contains("FOLDABLE")),
-            "all parts must be foldable"
-        );
+        let foldable = v
+            .parts
+            .iter()
+            .all(|p| data.parts()[&p.part].flags.contains("FOLDABLE"));
+        // BN folds a vehicle of one item back into it, whatever its parts.
+        let converts = v.converts_to.clone().filter(|_| !foldable);
+        ensure!(foldable || converts.is_some(), "all parts must be foldable");
+        // BN puts the cargo on the ground at the survivor's feet.
+        let spills = self.in_wave(crate::world::gates::VEH_WORKSHOP);
         let systems = self.systems();
         ensure!(
             systems.load(v, data) == 0,
@@ -208,15 +215,23 @@ impl World<'_> {
             "unload racked vehicles before folding"
         );
         (0..v.parts.len()).try_for_each(|part| systems.detach(v, part))?;
-        ensure!(v.cargo.is_empty(), "unload cargo before folding");
+        ensure!(spills || v.cargo.is_empty(), "unload cargo before folding");
         let at = v
             .parts
             .iter()
             .filter_map(|p| v.position(p.offset))
             .find(|&p| self.can_drop_at(p))
             .context("no room for package")?;
+        let v_zone = v.zone.clone();
         let mut next = self.clone();
-        let item = next.place_single_by_id(at, "generic_folded_vehicle")?;
+        let kind = converts.as_deref().unwrap_or("generic_folded_vehicle");
+        let item = next.place_single_by_id(at, kind)?;
+        let packed = next.vehicle_mut(id);
+        let cargo = std::mem::take(&mut packed.cargo);
+        packed.cargo_parts.clear();
+        // A vehicle that became foldable by its parts is a plain package.
+        packed.converts_to = converts.clone();
+        next.drop_stored_items(&v_zone, next.player, cargo.into_iter());
         next.vehicle_mut(id).folded_item = Some(item);
         ensure!(
             next.folded_dimensions(item).is_some(),
@@ -237,6 +252,9 @@ impl World<'_> {
         );
         let mut v = self.vehicle(id).context("unknown vehicle")?.clone();
         let item = v.folded_item.take().context("vehicle is not folded")?;
+        if v.converts_to.is_some() {
+            return Ok(self.unfold_item(item, origin)?.1);
+        }
         v.origin = origin;
         v.zone = self.active_zone().to_owned();
         v.facing = Direction::East;
@@ -262,7 +280,7 @@ impl World<'_> {
         }
     }
 
-    fn finish_assembly(&mut self, mut next: Self, moves: u32) -> Result<VehicleReport> {
+    pub(super) fn finish_assembly(&mut self, mut next: Self, moves: u32) -> Result<VehicleReport> {
         next.refresh_vehicle_sight();
         next.work(moves)?;
         let elapsed = next.elapsed_moves - self.elapsed_moves;
