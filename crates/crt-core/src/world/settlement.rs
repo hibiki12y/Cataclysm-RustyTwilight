@@ -19,7 +19,7 @@ mod network;
 mod overhead;
 pub use network::WirePlan;
 pub(super) use network::{Circuits, Wiring};
-mod processing;
+pub(super) mod processing;
 mod save;
 mod sites;
 pub(in crate::world) mod smash;
