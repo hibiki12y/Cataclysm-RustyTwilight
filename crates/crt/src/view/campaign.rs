@@ -158,6 +158,18 @@ impl View {
             lines.push(tr("$B 하차", "$B exit").into());
             return lines;
         }
+        if let Some(route) = session.overmap_route() {
+            lines.push(self.paint(
+                AMBER,
+                format!(
+                    "{} ({},{}) [{}]",
+                    tr("경로", "Route"),
+                    route.destination.x,
+                    route.destination.y,
+                    route.legs.len()
+                ),
+            ));
+        }
         if game.native_driver() {
             lines.push(tr("BN 경계는 동서남북", "N/E/S/W at BN borders").into());
             lines.push(tr("직진 또는 후진", "Forward or reverse").into());
@@ -381,7 +393,7 @@ impl View {
 
     /// Center a small chart on the current region. A selected destination
     /// retains its visited marker even with terminal colors turned off.
-    pub(super) fn campaign_map(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+    pub(crate) fn campaign_map(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         let here = game.region_coord();
@@ -510,14 +522,16 @@ impl View {
         }
         let sightings = game.world.horde_sightings();
         let marker = |region| {
-            sightings
-                .iter()
-                .find(|s| s.region == region)
-                .map(|s| match s.large {
-                    Some(true) => 'Z',
-                    Some(false) => 'z',
-                    None => '?',
-                })
+            session.map_notes.get(region).map(|n| n.symbol).or_else(|| {
+                sightings
+                    .iter()
+                    .find(|s| s.region == region)
+                    .map(|s| match s.large {
+                        Some(true) => 'Z',
+                        Some(false) => 'z',
+                        None => '?',
+                    })
+            })
         };
         let visited: HashSet<_> = game.visited_regions().collect();
         let exits = exits(game);
@@ -687,6 +701,26 @@ impl View {
                 )
                 .into(),
             );
+        }
+        if !session.map_notes.is_empty() {
+            for note in session.map_notes.iter().take(3) {
+                let text = format!(
+                    " {} ({},{}) {}",
+                    note.symbol, note.coord.x, note.coord.y, note.text
+                );
+                lines.push(self.paint(MINT, fit_name(&text, usize::from(cols))));
+            }
+        }
+        if let Some(route) = session.overmap_route() {
+            let text = format!(
+                " {} ({},{}) · {} {}",
+                tr("자동 이동:", "Auto-travel:"),
+                route.destination.x,
+                route.destination.y,
+                route.legs.len(),
+                tr("지역 남음", "regions left")
+            );
+            lines.push(self.paint(AMBER, fit_name(&text, usize::from(cols))));
         }
         lines.push(
             tr(

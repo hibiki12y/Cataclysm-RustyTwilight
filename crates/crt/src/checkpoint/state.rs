@@ -43,6 +43,10 @@ pub(super) struct MissionState {
     diary: crate::mission::Diary,
     #[serde(default, skip_serializing_if = "crate::safe_mode::SafeMode::is_empty")]
     safe_mode: crate::safe_mode::SafeMode,
+    #[serde(default, skip_serializing_if = "crate::map_notes::MapNotes::is_empty")]
+    map_notes: crate::map_notes::MapNotes,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    overmap_route: Option<crate::controls::campaign::route::OvermapRoute>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
     battery: Point,
@@ -133,6 +137,8 @@ impl MissionState {
             messages: session.history.clone(),
             diary: game.diary.clone(),
             safe_mode: session.safe_mode.clone(),
+            map_notes: session.map_notes.clone(),
+            overmap_route: session.overmap_route.clone(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
@@ -612,6 +618,20 @@ impl MissionState {
             "safe mode requires newer rules"
         );
         session.safe_mode = self.safe_mode.restore()?;
+        ensure!(
+            (self.map_notes.is_empty() && self.overmap_route.is_none())
+                || session
+                    .mission
+                    .world
+                    .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL),
+            "overmap travel requires its rule wave"
+        );
+        self.map_notes.validate()?;
+        if let Some(route) = &self.overmap_route {
+            route.validate(&session.mission)?;
+        }
+        session.map_notes = self.map_notes.clone();
+        session.overmap_route = self.overmap_route.clone();
         session.restore_commands(&saved.actions, self.committed)
     }
 }

@@ -1,7 +1,7 @@
 //! A route uses ordinary steps, including opening doors. Stop at the
 //! boundary so a second, explicit movement key selects the destination.
 
-mod route;
+pub(crate) mod route;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{Action, Direction, Outcome};
@@ -75,7 +75,7 @@ impl Session<'_> {
         Ok(())
     }
 
-    pub(super) fn cross_boundary(&mut self, dir: Direction) -> Result<()> {
+    pub(crate) fn cross_boundary(&mut self, dir: Direction) -> Result<()> {
         ensure!(self.mission.campaign.is_some(), "no campaign");
         let before = self.mission.world.elapsed_moves();
         if let Err(error) = self.mission.cross_boundary(dir) {
