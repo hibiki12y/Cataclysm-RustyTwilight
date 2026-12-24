@@ -103,6 +103,7 @@ pub(in crate::world) struct Weapon<'a> {
     natural: NaturalDamage,
     pub(in crate::world) condition_multiplier: f32,
     relic: MeleeRelic,
+    flaming: bool,
 }
 
 fn cutting_scale(skill: u8) -> f32 {
@@ -282,11 +283,19 @@ impl Weapon<'_> {
             if self.profile.is_none()
                 && !matches!(kind, DamageType::Heat | DamageType::Electric)
                 && !self.relic.adds(kind)
+                && !(kind == DamageType::Heat && self.flaming)
             {
                 continue;
             }
             let base = self.profile.map_or(0, |p| p.amount(kind, self.level));
-            let amount = i32::from(base) + buffs.damage(kind).flat;
+            let extra_heat = if kind == DamageType::Heat && self.flaming {
+                rolls
+                    .as_deref_mut()
+                    .map_or(4, |rng| 1 + rng.below(8) as u16)
+            } else {
+                0
+            };
+            let amount = i32::from(base) + i32::from(extra_heat) + buffs.damage(kind).flat;
             let amount = self.relic.damage(kind, amount as f32) as i32;
             if amount > 0 {
                 let mult = if crit && self.profile.is_some() {
@@ -346,6 +355,7 @@ impl<'a> Weapon<'a> {
             natural: NaturalDamage::default(),
             condition_multiplier: 1.,
             relic: MeleeRelic::default(),
+            flaming: false,
         }
     }
 }
@@ -462,6 +472,7 @@ impl<'a> World<'a> {
                 },
                 condition_multiplier,
                 relic,
+                flaming: false,
                 to_hit: 0,
                 bash,
                 piercing,
@@ -546,6 +557,8 @@ impl<'a> World<'a> {
             },
             condition_multiplier,
             relic,
+            flaming: self.in_wave(crate::world::gates::COMBAT_FLAMING_WEAPONS)
+                && def.flags.contains("FLAMING"),
         }
     }
 
@@ -1617,6 +1630,7 @@ mod tests {
             natural: NaturalDamage::default(),
             condition_multiplier: 1.,
             relic: Default::default(),
+            flaming: false,
         };
         for (dexterity, perception, glancing, clean) in [
             (8, 8, 0.06125, 0.215625),
@@ -1664,6 +1678,7 @@ mod tests {
             natural: NaturalDamage::default(),
             condition_multiplier: 1.,
             relic,
+            flaming: false,
         };
         let survivor = Survivor {
             strength: 8,

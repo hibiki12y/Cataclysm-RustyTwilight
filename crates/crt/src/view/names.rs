@@ -317,6 +317,7 @@ impl View {
             ToolStop::Water => ("물에 꺼짐", "doused"),
             ToolStop::Rain => ("비에 꺼짐", "rained out"),
             ToolStop::Wind => ("바람에 꺼짐", "blown out"),
+            ToolStop::Auto => ("꺼짐", "went out"),
         };
         let cause = self.language.text(ko, en);
         Some(format!("  {}{more} {cause}", fit_name(name, 16)))
