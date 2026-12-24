@@ -253,6 +253,8 @@ pub use super::timed_events::TimedEvent;
 pub use super::timed_events::TimedEventKind;
 pub use super::timed_events::TimedEventNotice;
 pub use super::timed_events::TimedEventReport;
+pub use super::translocation::Translocator;
+pub use super::translocation::TranslocatorLocation;
 pub use super::traps::TrapBlock;
 pub use super::traps::TrapChoice;
 pub use super::traps::TrapEffect;

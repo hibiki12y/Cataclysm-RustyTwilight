@@ -31,4 +31,5 @@ subsystems! {
     diet: super::consumption::history::History,
     last_dream: super::dreams::LastDream,
     smoke: super::consumption::Smoke,
+    translocators: super::translocation::Translocators,
 }
