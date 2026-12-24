@@ -523,7 +523,7 @@ fn a_fight_of_a_follower_is_not_shown_as_the_survivors() {
             let map = sized_frame(&game, lang, cols, rows);
             assert!(
                 map.lines().any(|line| {
-                    line.contains(lang.text("공격 횟수", "Attacks")) && line.contains(&sides)
+                    line.contains(lang.text("주민 싸움", "Resident fight")) && line.contains(&sides)
                 }),
                 "{sides} missing in {map}"
             );
@@ -717,5 +717,70 @@ fn a_fight_between_monsters_has_its_own_summary() {
             !shown.contains(lang.text("몬스터끼리", "Monsters fighting")),
             "{shown}"
         );
+    }
+}
+
+/// A blow between a monster and a resident shows `주민 싸움` / `Resident fight`
+/// with both names shortened to fit 56x21 and 80x24 while preserving arrow,
+/// damage type, and number.
+#[test]
+fn resident_fight_summary_fits_both_sizes_and_languages() {
+    let beast = |id: &str, name: &str| {
+        serde_json::json!({
+            "type":"MONSTER","id":id,"name":name,"default_faction":"roaches","hp":200,"speed":100,
+            "attack_cost":100,"aggression":100,"morale":100,"vision_day":40,
+            "vision_night":40,"melee_skill":50,"melee_dice":4,"melee_dice_sides":1,
+            "volume":"62500 ml","flags":["SEES"]
+        })
+    };
+    let data = Catalog::from_json(
+        &serde_json::json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"closed","copy-from":"floor"},
+            beast("roach", "giant cockroach"),
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let comm = crt_core::community::CommunityCatalog::from_json(
+        &serde_json::json!([
+            {"type": "faction", "id": "human_fac", "name": "Humans", "likes_u": 0, "respects_u": 0},
+            {"type": "npc_class", "id": "guard_class", "name": "Security", "job_description": "g",
+                "bonus_dex": -8},
+            {"type": "npc", "id": "guard", "name_unique": "security guard", "class": "guard_class",
+                "faction": "human_fac"},
+            {"type": "npc", "id": "long_guard", "name_unique": "extraordinarily long security guard",
+                "class": "guard_class", "faction": "human_fac"},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    for (tpl, name) in [
+        ("guard", "security guard"),
+        ("long_guard", "extraordinarily"),
+    ] {
+        let mut game = faction_session(&data, &[("roach", 5)]);
+        game.mission.world.enable_community(&comm).unwrap();
+        game.mission
+            .world
+            .spawn_npc(tpl, Point { x: 6, y: 0 })
+            .unwrap();
+        game.mission.world.advance_time(100).unwrap();
+        for lang in [Language::Ko, Language::En] {
+            for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                let shown = sized_frame(&game, lang, cols, rows);
+                let head = lang.text("주민 싸움", "Resident fight");
+                let line = shown
+                    .lines()
+                    .find(|l| l.contains(head))
+                    .unwrap_or_else(|| panic!("{shown}"));
+                assert!(line.contains('→'), "{line}");
+                assert!(line.contains(lang.text("타격", "Bash")), "{line}");
+                assert!(line.contains('4'), "{line}");
+                assert!(line.width() <= usize::from(cols), "{line}");
+                assert!(cols < 80 || line.contains("giant cockroach"), "{line}");
+                assert!(cols < 80 || line.contains(name), "{line}");
+            }
+        }
     }
 }

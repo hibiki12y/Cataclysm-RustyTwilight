@@ -514,6 +514,81 @@ mod tests {
         assert!(bee.map_or(0, |m| m.hp) < hp);
     }
 
+    /// A wait of 60 s ignores a pet attacked out of sight, while an attack on
+    /// a follower in sight stops it with `Halt::Fight`.
+    #[test]
+    fn follower_attacked_stops_wait_but_unseen_pet_does_not() {
+        let rows = serde_json::json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"t_wall","name":"wall","symbol":"#","move_cost":0},
+            {"type":"MONSTER_FACTION","name":"","by_mood":""},
+            {"type":"MONSTER_FACTION","name":"hunters","by_mood":["human","player","herbivore"]},
+            {"type":"MONSTER","id":"hunter","name":"hunter","default_faction":"hunters","hp":200,
+                "speed":100,"attack_cost":100,"aggression":100,"morale":100,"vision_day":40,
+                "vision_night":40,"melee_skill":50,"melee_dice":5,"melee_dice_sides":1,
+                "flags":["SEES"]},
+            {"type":"MONSTER","id":"cow","name":"cow","default_faction":"herbivore","hp":20,
+                "speed":100,"melee_dice":0,"aggression":-5,"flags":["SEES","PET_WONT_FOLLOW"]},
+        ]);
+        let data = Box::leak(Box::new(
+            crt_core::Catalog::from_json(&rows.to_string()).unwrap(),
+        ));
+        let comm = crt_core::community::CommunityCatalog::from_json(
+            &serde_json::json!([
+                {"type": "faction", "id": "your_followers", "name": "Followers",
+                    "likes_u": 100, "respects_u": 100, "mon_faction": "player"},
+                {"type": "npc_class", "id": "cook_class", "name": "Cook",
+                    "job_description": "cook", "bonus_dex": -8},
+                {"type": "npc", "id": "ally", "name_unique": "Ally", "class": "cook_class",
+                    "faction": "your_followers"},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let make = |map_rows: &[&str]| {
+            let spec: crt_core::MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": map_rows, "fill_ter": "t_floor", "terrain": {"#": "t_wall"}
+            }))
+            .unwrap();
+            let mut mission = open(start(10_000)).mission;
+            let mut w =
+                crt_core::World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.seed_combat(42);
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_lifecycle(42).unwrap();
+            w.enable_community(&comm).unwrap();
+            mission.world = w;
+            Session::new(mission)
+        };
+
+        // Follower in sight: attacked on second 1, wait halts immediately.
+        let mut game = make(&["...................."]);
+        let w = &mut game.mission.world;
+        let id = w.spawn_npc("ally", Point { x: 1, y: 0 }).unwrap();
+        w.interact_npc(id, crt_core::community::NpcAction::Follow)
+            .unwrap();
+        w.spawn_monster(Point { x: 2, y: 0 }, "hunter").unwrap();
+        let then = w.elapsed_moves();
+        game.replay("~1").unwrap();
+        assert!(game.mission.world.elapsed_moves() - then < u64::from(60 * MOVES_PER_TURN));
+        assert!(game.mission.world.survivor_fought());
+
+        // Pet attacked behind a wall: full 60 s wait completes.
+        let mut unseen = make(&["..#.................", "..#................."]);
+        let w = &mut unseen.mission.world;
+        w.spawn_monster(Point { x: 5, y: 0 }, "hunter").unwrap();
+        w.spawn_monster(Point { x: 6, y: 0 }, "cow").unwrap();
+        let then = w.elapsed_moves();
+        unseen.replay("~1").unwrap();
+        assert_eq!(
+            unseen.mission.world.elapsed_moves() - then,
+            u64::from(60 * MOVES_PER_TURN)
+        );
+    }
+
     /// Stand in the west doorway of the shelter. A zombie six squares away
     /// that was there before is no news, so the wait goes on until it comes
     /// close, and ends before the first blow. A new zombie is news at once,

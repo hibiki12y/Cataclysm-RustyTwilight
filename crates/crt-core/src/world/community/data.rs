@@ -124,6 +124,9 @@ pub struct Faction {
     /// The factions whose back this one watches.
     #[serde(skip)]
     pub(crate) guards: BTreeSet<String>,
+    /// How monsters see the members. Not part of the released fingerprint.
+    #[serde(skip)]
+    pub(crate) monsters: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -772,6 +775,8 @@ impl CommunityCatalog {
                                 .filter(|(_, r)| r["watch your back"] == true)
                                 .map(|(id, _)| id.clone())
                                 .collect(),
+                            monsters: optional_text(&row["mon_faction"])
+                                .unwrap_or_else(|| "human".to_owned()),
                         },
                     )
                     .is_some(),
@@ -868,5 +873,36 @@ mod tests {
         let removed = load(vec![days.clone(), unknown.clone()]);
         assert_eq!(removed.missions()["job"].goal, Goal::Unsupported);
         assert!(CommunityCatalog::build_layers(vec![days, unknown], 2).is_err());
+    }
+
+    /// Over `data/json`, `mon_faction` is `player` for `your_followers`,
+    /// `robofac` for `robofac` and `robofac_auxiliaries`, and `human` for the
+    /// remaining 14 factions, without changing the released fingerprint.
+    #[test]
+    fn mon_faction_defaults_and_keeps_released_fingerprint() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = CommunityCatalog::load(&root).unwrap();
+        assert_eq!(data.factions().len(), 17);
+        for (id, fac) in data.factions() {
+            let expected = match id.as_str() {
+                "your_followers" => "player",
+                "robofac" | "robofac_auxiliaries" => "robofac",
+                _ => "human",
+            };
+            assert_eq!(fac.monsters, expected, "{id}");
+        }
+        let with_mon = json!({
+            "type": "faction", "id": "f", "name": "F",
+            "likes_u": 0, "respects_u": 0, "mon_faction": "robofac"
+        });
+        let without_mon = json!({
+            "type": "faction", "id": "f", "name": "F",
+            "likes_u": 0, "respects_u": 0
+        });
+        let a = CommunityCatalog::build(vec![with_mon]).unwrap();
+        let b = CommunityCatalog::build(vec![without_mon]).unwrap();
+        assert_eq!(a.0.legacy_hash, b.0.legacy_hash);
+        assert_eq!(a.0.standard_hash, b.0.standard_hash);
+        assert_eq!(a.0.hash, b.0.hash);
     }
 }

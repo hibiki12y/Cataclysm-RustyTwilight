@@ -213,6 +213,42 @@ fn events(session: &Session) -> Vec<Message> {
         };
         both(tone, |view| Some(view.blow(game, attack)))
     }));
+    if world.residents_hunted() {
+        let mut died = Vec::new();
+        let attacks = world
+            .combat_report()
+            .into_iter()
+            .flat_map(|log| &log.attacks);
+        for attack in attacks {
+            let Combatant::Resident(id) = attack.defender else {
+                continue;
+            };
+            if !matches!(attack.attacker, Combatant::Monster(_)) {
+                continue;
+            }
+            let lost = dealt(attack);
+            if lost > 0 {
+                news.extend(both(Tone::Warn, |view| {
+                    let who = view.actor(game, &attack.defender);
+                    let tail = if attack.unseen_attacker {
+                        String::new()
+                    } else {
+                        format!("  {}", view.attacker(game, attack))
+                    };
+                    let hit = view.language.text("피격", "was hit");
+                    Some(format!("{who} {hit}  -{lost} HP{tail}"))
+                }));
+            }
+            if world.npc(id).is_some_and(|n| !n.alive()) && !died.contains(&id) {
+                died.push(id);
+                news.extend(both(Tone::Danger, |view| {
+                    let who = view.actor(game, &attack.defender);
+                    let label = view.language.text("사망", "died");
+                    Some(format!("{who} {label}"))
+                }));
+            }
+        }
+    }
     news.extend(world.last_counter().and_then(|counter| {
         both(Tone::Good, |view| {
             let text = view.language.text("반격", "Counter");

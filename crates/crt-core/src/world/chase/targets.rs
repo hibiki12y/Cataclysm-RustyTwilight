@@ -7,6 +7,7 @@
 
 use super::{range, World, MEMORY, SCALE};
 use crate::attitude::{flees, stance, Stance};
+use crate::world::combat::Target;
 use crate::world::{gates, Monster};
 use crate::{AttackReport, Combatant, Distance, FactionRelation, MonsterAttitude, Point};
 use anyhow::{ensure, Result};
@@ -15,20 +16,20 @@ use anyhow::{ensure, Result};
 /// Only a PRIORITIZE_TARGETS monster weighs targets, so for others the power
 /// is always one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Rating {
-    distance: u16,
-    power: i8,
+pub(in crate::world) struct Rating {
+    pub(super) distance: u16,
+    pub(super) power: i8,
 }
 
 impl Rating {
-    fn better_than(self, other: Self) -> bool {
+    pub(super) fn better_than(self, other: Self) -> bool {
         i32::from(self.distance) * i32::from(other.power)
             < i32::from(other.distance) * i32::from(self.power)
     }
 
     /// Whether a monster takes this target when no survivor is in sight. A
     /// clever one starts from a rating of 8.6, another from its sight.
-    fn within_reach(self, clever: bool, sight: u16) -> bool {
+    pub(super) fn within_reach(self, clever: bool, sight: u16) -> bool {
         if clever {
             5 * i32::from(self.distance) < 43 * i32::from(self.power)
         } else {
@@ -119,11 +120,11 @@ fn squared_distance(a: Point, b: Point) -> u64 {
     dx * dx + dy * dy
 }
 
-/// The monster that another one has in its plan.
+/// The monster or resident that a wild monster has in its plan.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::world) struct Quarry {
-    /// Spawn slot of the chosen monster.
-    pub slot: usize,
+    /// Chosen monster or resident.
+    pub target: Target,
     pub square: Point,
     mood: Mind,
 }
@@ -138,9 +139,22 @@ enum Mind {
 }
 
 impl Quarry {
-    /// The slot, if the monster means to attack it.
+    /// The monster slot, if the monster means to attack another monster.
     pub(in crate::world) fn hunted(&self) -> Option<usize> {
-        (self.mood == Mind::Attacks).then_some(self.slot)
+        match self.target {
+            Target::Monster(slot) if self.mood == Mind::Attacks => Some(slot),
+            _ => None,
+        }
+    }
+
+    /// The target, if the monster means to attack it.
+    pub(in crate::world) fn hunted_target(&self) -> Option<Target> {
+        (self.mood == Mind::Attacks).then_some(self.target)
+    }
+
+    /// Whether the quarry is a resident.
+    pub(in crate::world) fn is_resident(&self) -> bool {
+        matches!(self.target, Target::Resident(_))
     }
 }
 
@@ -163,13 +177,15 @@ impl World<'_> {
     }
 
     /// Whether the last action had a fight that concerns the survivor. Blows
-    /// between monsters alone do not end a wait, as in BN. Earlier campaigns
-    /// stop for every report.
+    /// between monsters alone do not end a wait, as in BN. From
+    /// `combat-resident-targets`, blows at non-follower surviving residents
+    /// do not stop a wait either. Earlier campaigns stop for every report.
     pub fn survivor_fought(&self) -> bool {
         self.combat_report().is_some_and(|log| {
-            !self.faction_fights()
+            let splits = self.faction_fights() || self.residents_hunted();
+            !splits
                 || !log.armor_damage.is_empty()
-                || log.attacks.iter().any(|a| !Self::between_monsters(a))
+                || log.attacks.iter().any(|a| self.concerns_survivor(a))
         })
     }
 
@@ -181,8 +197,19 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn faction_rules(&self) -> Option<u64> {
-        self.faction_fights()
-            .then(|| self.map.catalog().faction_rules())
+        let monsters = self.faction_fights();
+        let residents = self.residents_hunted();
+        if !monsters && !residents {
+            return None;
+        }
+        let mut hash = self.map.catalog().faction_rules();
+        if residents {
+            let mut fp = crate::fingerprint::Fingerprint::new();
+            fp.record(&(hash, self.faction_monsters()))
+                .expect("faction rules hash");
+            hash = fp.finish();
+        }
+        Some(hash)
     }
 
     pub(in crate::world) fn check_faction_rules(&self, saved: Option<u64>) -> Result<()> {
@@ -193,14 +220,14 @@ impl World<'_> {
         Ok(())
     }
 
-    fn faction_of(&self, m: &Monster<'_>) -> &str {
+    pub(super) fn faction_of(&self, m: &Monster<'_>) -> &str {
         self.monster_definition(m.kind)
             .map_or("", |def| def.default_faction.as_str())
     }
 
     /// Morale and anger. With FACTION_MEMORY the anger against a faction is
     /// only what was saved against it.
-    fn temper(&self, m: &Monster<'_>, against: Option<&str>) -> (i32, i32) {
+    pub(super) fn temper(&self, m: &Monster<'_>, against: Option<&str>) -> (i32, i32) {
         let def = self.monster_definition(m.kind);
         let mood = m.mood();
         let morale = mood.morale.unwrap_or_else(|| def.map_or(0, |d| d.morale));
@@ -296,7 +323,8 @@ impl World<'_> {
                             .faction_relation(mine, self.faction_of(m)),
                         FactionRelation::ByMood | FactionRelation::Hate
                     )
-                    && !m.on_survivors_side()
+                    && (!self.residents_hunted() || self.may_be_hunted(m))
+                    && (!m.on_survivors_side() || self.pets_hunted())
             })
             .filter_map(|(index, m)| {
                 let gap = self.distance_to(actor.position, m.position);
@@ -309,13 +337,16 @@ impl World<'_> {
         found
     }
 
-    /// The monster that this wild one has in its plan, if another monster
-    /// beats the survivor. A clever monster gives a tie to the other
-    /// monster, a plain one to the survivor. Among equal monsters the oldest
-    /// one is taken.
+    /// The monster or resident that this wild one has in its plan, if one
+    /// beats the survivor. A clever monster gives a tie with the survivor to
+    /// the resident or other monster, a plain one to the survivor. Between a
+    /// resident and a monster, the resident keeps a tie. Among equal monsters
+    /// the oldest one is taken.
     pub(in crate::world) fn quarry(&self, index: usize, now: u64) -> Option<Quarry> {
         let actor = &self.zombies[index];
-        if !self.faction_fights()
+        let monster_fights = self.faction_fights();
+        let hunt_residents = self.residents_hunted();
+        if !(monster_fights || hunt_residents)
             || self.ridden_slot() == Some(actor.spawn_index)
             || actor.on_survivors_side()
         {
@@ -323,10 +354,6 @@ impl World<'_> {
         }
         let def = self.monster_definition(actor.kind)?;
         let sight = def.vision_day.max(def.vision_night);
-        let rivals = self.rivals(actor, sight);
-        if rivals.is_empty() {
-            return None;
-        }
         let clever = actor.has_monster_flag("PRIORITIZE_TARGETS");
         let gap = survivor_gap(self.distance, actor.position, self.player);
         let survivor =
@@ -334,34 +361,41 @@ impl World<'_> {
                 distance: gap,
                 power: if clever { self.survivor_threat() } else { 1 },
             });
-        let mut best: Option<(Rating, usize)> = None;
-        for (distance, _, other) in rivals {
-            let target = &self.zombies[other];
-            let power = if clever {
-                monster_power(
-                    self.monster_definition(target.kind)
-                        .map_or(0, |d| d.combat.size_penalty),
-                    target.has_monster_flag("ELECTRONIC"),
-                    self.attitude_to_monster(target, actor) == Stance::Hostile,
-                )
-            } else {
-                1
-            };
-            if power <= 0 {
-                continue;
-            }
-            let rating = Rating { distance, power };
-            let beats = match (best, survivor) {
-                (Some((held, _)), _) => rating.better_than(held),
-                (None, Some(held)) if clever => !held.better_than(rating),
-                (None, Some(held)) => rating.better_than(held),
-                (None, None) => rating.within_reach(clever, sight),
-            };
-            if beats && self.sees_actor_at(actor, target.position, 100, now) {
-                best = Some((rating, other));
+        let resident = hunt_residents
+            .then(|| self.resident_quarry(index, survivor, now))
+            .flatten();
+        let mut best: Option<(Rating, Target)> =
+            resident.map(|(id, rating, _)| (rating, Target::Resident(id)));
+        if monster_fights {
+            for (distance, _, other) in self.rivals(actor, sight) {
+                let target = &self.zombies[other];
+                let power = if clever {
+                    monster_power(
+                        self.monster_definition(target.kind)
+                            .map_or(0, |d| d.combat.size_penalty),
+                        target.has_monster_flag("ELECTRONIC"),
+                        self.attitude_to_monster(target, actor) == Stance::Hostile,
+                    )
+                } else {
+                    1
+                };
+                if power <= 0 {
+                    continue;
+                }
+                let rating = Rating { distance, power };
+                let beats = match (best, survivor) {
+                    (Some((held, _)), _) => rating.better_than(held),
+                    (None, Some(held)) if clever => !held.better_than(rating),
+                    (None, Some(held)) => rating.better_than(held),
+                    (None, None) => rating.within_reach(clever, sight),
+                };
+                if beats && self.sees_actor_at(actor, target.position, 100, now) {
+                    best = Some((rating, Target::Monster(target.spawn_index)));
+                }
             }
         }
-        let other = &self.zombies[best?.1];
+        let target = best?.1;
+        let square = self.target_square(target)?;
         let (morale, anger) = self.temper(actor, None);
         // monster::is_fleeing also gives way to a survivor who is close, but
         // never for a monster with 100 of anger or morale.
@@ -374,25 +408,46 @@ impl World<'_> {
                 MonsterAttitude::Follow => self.distance_to(actor.position, self.player) <= 4,
                 _ => false,
             };
-        // The end of monster::attitude. BN measures to its goal, which for a
-        // monster that hunts or flees is as far as the quarry.
-        let keeps_away = morale >= 0
-            && anger >= 10
-            && actor.has_monster_flag("KEEP_DISTANCE")
-            && self.distance_to(actor.position, other.position) < def.tracking_distance;
         // The flight after a blow of HIT_AND_RUN, from any victim.
         let runs = actor.retreat_until().is_some();
-        let mood = if runs || shies || keeps_away || flees(morale, anger, actor.hp, actor.stats.hp)
-        {
-            Mind::Flees
-        } else if self.attitude_to_monster(actor, other) == Stance::Hostile {
-            Mind::Attacks
-        } else {
-            Mind::Waits
+        let mood = match target {
+            Target::Monster(slot) => {
+                let other = &self.zombies[self.monster_index(slot).expect("live quarry")];
+                // The end of monster::attitude. BN measures to its goal, which
+                // for a monster that hunts or flees is as far as the quarry.
+                let keeps_away = morale >= 0
+                    && anger >= 10
+                    && actor.has_monster_flag("KEEP_DISTANCE")
+                    && self.distance_to(actor.position, square) < def.tracking_distance;
+                if runs || shies || keeps_away || flees(morale, anger, actor.hp, actor.stats.hp) {
+                    Mind::Flees
+                } else if self.attitude_to_monster(actor, other) == Stance::Hostile {
+                    Mind::Attacks
+                } else {
+                    Mind::Waits
+                }
+            }
+            Target::Resident(id) => {
+                let npc = self.npc(id).expect("live resident quarry");
+                let fac = self.resident_monster_faction(npc);
+                let relation = self
+                    .map
+                    .catalog()
+                    .faction_relation(self.faction_of(actor), fac);
+                let attitude = actor.attitude_to_person(square, fac, relation);
+                if runs || shies || attitude == MonsterAttitude::Flee {
+                    Mind::Flees
+                } else if attitude == MonsterAttitude::Attack {
+                    Mind::Attacks
+                } else {
+                    Mind::Waits
+                }
+            }
+            _ => unreachable!("the survivor is not a quarry"),
         };
         Some(Quarry {
-            slot: other.spawn_index,
-            square: other.position,
+            target,
+            square,
             mood,
         })
     }
@@ -404,10 +459,20 @@ impl World<'_> {
             .hunted()
     }
 
-    /// One action against another monster, or on the way to a goal that the
-    /// survivor's rules would forget. `opened` counts the doors of this act.
+    /// The resident that the monster in `slot` attacks or walks to, for
+    /// tests and replay diagnostics.
+    pub fn hunted_resident(&self, slot: usize) -> Option<u32> {
+        let quarry = self.quarry(self.monster_index(slot)?, self.elapsed_moves)?;
+        match quarry.hunted_target()? {
+            Target::Resident(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// One action against another monster or resident, or on the way to a goal
+    /// that the survivor's rules would forget. `opened` counts the doors of this act.
     pub(super) fn hunt(&mut self, index: usize, now: u64, opened: &mut u64) -> Hunt {
-        if !self.faction_fights() || self.targets_mount(index, now) {
+        if !(self.faction_fights() || self.residents_hunted()) || self.targets_mount(index, now) {
             return Hunt::Survivor;
         }
         let quarry = self.quarry(index, now);
@@ -470,8 +535,14 @@ impl World<'_> {
             Mind::Attacks => {
                 self.zombies[index].last_seen = Some((quarry.square, now.saturating_add(MEMORY)));
                 if range(self.zombies[index].position, quarry.square) == 1 {
-                    let enemy = self.monster_index(quarry.slot).expect("live quarry");
-                    self.strike_rival(index, enemy, now)
+                    match quarry.target {
+                        Target::Monster(slot) => {
+                            let enemy = self.monster_index(slot).expect("live quarry");
+                            self.strike_rival(index, enemy, now)
+                        }
+                        Target::Resident(id) => self.strike_resident_quarry(index, id, now),
+                        _ => unreachable!("the survivor is not a quarry"),
+                    }
                 } else {
                     self.walk_to(index, quarry.square, true, now, opened)
                 }
@@ -540,6 +611,28 @@ impl World<'_> {
         }
         let slot = self.zombies[index].spawn_index;
         self.ally_strike(index, enemy, now);
+        self.start_retreat(slot, now);
+        Hunt::Acted
+    }
+
+    /// A plain blow at a resident quarry. PACIFIST and zero-dice monsters
+    /// cannot strike residents.
+    fn strike_resident_quarry(&mut self, index: usize, id: u32, now: u64) -> Hunt {
+        let actor = &self.zombies[index];
+        let cost = u32::from(actor.stats.attack_cost);
+        if actor.has_monster_flag("PACIFIST") || actor.stats.melee_dice == 0 {
+            self.zombies[index].credit = 0;
+            return Hunt::Waits;
+        }
+        if !self.zombies[index].spend(cost) {
+            return Hunt::Waits;
+        }
+        let slot = self.zombies[index].spawn_index;
+        if self.residents_defend() {
+            self.strike_resident(index, id, now);
+        } else {
+            self.strike_resident_plain(index, id);
+        }
         self.start_retreat(slot, now);
         Hunt::Acted
     }

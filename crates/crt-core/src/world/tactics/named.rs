@@ -564,14 +564,16 @@ impl<'a> World<'a> {
                 .min_by_key(|other| gap(other))
                 .map(|other| Target::Monster(other.spawn_index));
         }
-        if let Some(id) = self.npc_melee_target(index) {
-            return Some(Target::Resident(id));
+        if !self.residents_hunted() {
+            if let Some(id) = self.npc_melee_target(index) {
+                return Some(Target::Resident(id));
+            }
         }
         if self.targets_mount(index, now) {
             return self.ridden_slot().map(Target::Monster);
         }
         if let Some(quarry) = self.quarry(index, now) {
-            return quarry.hunted().map(Target::Monster);
+            return quarry.hunted_target();
         }
         let hunts = attitude == MonsterAttitude::Attack && self.sees_survivor(actor, now);
         hunts.then_some(Target::Player)

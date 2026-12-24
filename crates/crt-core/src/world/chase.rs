@@ -339,19 +339,21 @@ impl World<'_> {
                     }
                 }
             }
-            if let Some(id) = self.npc_melee_target(index) {
-                let stats = self.zombies[index].melee_stats();
-                if !self.zombies[index].spend(u32::from(stats.attack_cost)) {
-                    return;
+            if !self.residents_hunted() {
+                if let Some(id) = self.npc_melee_target(index) {
+                    let stats = self.zombies[index].melee_stats();
+                    if !self.zombies[index].spend(u32::from(stats.attack_cost)) {
+                        return;
+                    }
+                    if self.residents_defend() {
+                        self.strike_resident(index, id, now);
+                    } else {
+                        let damage = self.roll_melee_dice(stats);
+                        self.hurt_npc(id, damage);
+                    }
+                    self.start_retreat(slot, now);
+                    continue;
                 }
-                if self.residents_defend() {
-                    self.strike_resident(index, id, now);
-                } else {
-                    let damage = self.roll_melee_dice(stats);
-                    self.hurt_npc(id, damage);
-                }
-                self.start_retreat(slot, now);
-                continue;
             }
             match self.hunt(index, now, &mut opened) {
                 targets::Hunt::Acted => continue,

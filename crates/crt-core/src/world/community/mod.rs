@@ -498,6 +498,26 @@ impl World<'_> {
     pub fn npc_at(&self, position: Point) -> Option<&Npc> {
         self.npc_in_zone(self.active_zone(), position)
     }
+    /// The monster faction of a resident, from its faction's `mon_faction`.
+    pub(in crate::world) fn resident_monster_faction(&self, npc: &Npc) -> &str {
+        self.community
+            .as_ref()
+            .and_then(|c| c.state.faction_rule(&c.data, &npc.faction))
+            .map_or("human", |f| f.monsters.as_str())
+    }
+    /// Sorted `(faction_id, mon_faction)` pairs for the snapshot rules hash.
+    pub(in crate::world) fn faction_monsters(&self) -> Vec<(&str, &str)> {
+        self.community
+            .as_ref()
+            .into_iter()
+            .flat_map(|c| {
+                c.data
+                    .factions()
+                    .iter()
+                    .map(|(id, f)| (id.as_str(), f.monsters.as_str()))
+            })
+            .collect()
+    }
     pub(super) fn npc_in_zone(&self, zone: &str, position: Point) -> Option<&Npc> {
         self.npcs()
             .find(|n| n.alive() && n.position == position && n.zone == zone)

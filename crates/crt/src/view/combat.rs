@@ -167,20 +167,34 @@ impl View {
     pub(super) fn combat_summary(&self, game: &Mission, cols: u16) -> Option<String> {
         let log = game.world.combat_report()?;
         let tr = |ko, en| self.language.text(ko, en);
-        // A fight between monsters does not stand in for the survivor's own.
+        // A fight between monsters or involving only residents does not stand
+        // in for the survivor's own.
         let fights = game.world.faction_fights();
+        let residents = game.world.residents_hunted();
         let own = || {
-            log.attacks
-                .iter()
-                .filter(move |a| !fights || !World::between_monsters(a))
+            log.attacks.iter().filter(move |a| {
+                !(fights && World::between_monsters(a)) && !(residents && World::resident_only(a))
+            })
         };
         let (mut attack, count, head) = match own().next_back() {
             Some(attack) => (attack, own().count(), tr("공격 횟수", "Attacks")),
-            None => (
-                log.attacks.last()?,
-                log.attacks.len(),
-                tr("몬스터끼리 싸움", "Monsters fighting"),
-            ),
+            None => {
+                let last = log.attacks.last()?;
+                if residents && World::resident_only(last) {
+                    let count = log
+                        .attacks
+                        .iter()
+                        .filter(|a| World::resident_only(a))
+                        .count();
+                    (last, count, tr("주민 싸움", "Resident fight"))
+                } else {
+                    (
+                        last,
+                        log.attacks.len(),
+                        tr("몬스터끼리 싸움", "Monsters fighting"),
+                    )
+                }
+            }
         };
         // The blow that caused a throw says more than the last body it hit.
         let alone = own().all(|a| a.attacker == Combatant::Player);
