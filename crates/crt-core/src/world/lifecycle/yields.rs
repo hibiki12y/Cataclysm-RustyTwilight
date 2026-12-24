@@ -384,35 +384,50 @@ impl World<'_> {
         let mut discovered = 0usize;
         let burnt_kind = data.item_kind("burnt_out_bionic");
         let roll = roll.max(1);
+        let mut budget = usize::from(u16::MAX);
         for entry in entries {
             if !matches!(entry.part, Part::Bionic | Part::BionicGroup) {
                 continue;
             }
-            discovered += 1;
-            let success = (rolls.below(10) as i32) < roll;
-            let def_opt = data
-                .item_definition(&entry.drop)
-                .filter(|_| data.spawn_enabled(SpawnKind::Item, &entry.drop));
-            let is_bionic = def_opt.is_some_and(|d| d.kind == "BIONIC_ITEM");
-            let faulty = def_opt.is_some_and(|d| d.flags.contains("BIONIC_FAULTY"));
-            if is_bionic {
-                if success && !faulty {
-                    if let Some(kind) = data.item_kind(&entry.drop) {
-                        let id = self.insert_items(kind, 1, Some(self.player))?;
-                        self.update_item_state(id, |s| {
-                            s.faults.insert("fault_bionic_nonsterile".into());
-                            s.faults.insert("fault_bionic_salvaged".into());
-                        })?;
-                        out.push(id);
+            let drawn = match entry.part {
+                Part::Bionic => vec![(entry.drop.clone(), 1)],
+                Part::BionicGroup => {
+                    if !data.item_groups.contains(&entry.drop) {
+                        continue;
                     }
-                } else if let Some(kind) = burnt_kind {
-                    let id = self.insert_items(kind, 1, Some(self.player))?;
-                    out.push(id);
+                    data.item_groups.roll(&entry.drop, rolls, &mut budget)?
                 }
-            } else if success {
-                if let Some(kind) = data.item_kind(&entry.drop) {
-                    let id = self.insert_items(kind, 1, Some(self.player))?;
-                    out.push(id);
+                _ => unreachable!(),
+            };
+            for (item_id, count) in drawn {
+                let def_opt = data
+                    .item_definition(&item_id)
+                    .filter(|_| data.spawn_enabled(SpawnKind::Item, &item_id));
+                let is_bionic = def_opt.is_some_and(|d| d.kind == "BIONIC_ITEM");
+                let faulty = def_opt.is_some_and(|d| d.flags.contains("BIONIC_FAULTY"));
+                for _ in 0..count {
+                    discovered += 1;
+                    let success = (rolls.below(10) as i32) < roll;
+                    if is_bionic {
+                        if success && !faulty {
+                            if let Some(kind) = data.item_kind(&item_id) {
+                                let id = self.insert_items(kind, 1, Some(self.player))?;
+                                self.update_item_state(id, |s| {
+                                    s.faults.insert("fault_bionic_nonsterile".into());
+                                    s.faults.insert("fault_bionic_salvaged".into());
+                                })?;
+                                out.push(id);
+                            }
+                        } else if let Some(kind) = burnt_kind {
+                            let id = self.insert_items(kind, 1, Some(self.player))?;
+                            out.push(id);
+                        }
+                    } else if success {
+                        if let Some(kind) = data.item_kind(&item_id) {
+                            let id = self.insert_items(kind, 1, Some(self.player))?;
+                            out.push(id);
+                        }
+                    }
                 }
             }
         }

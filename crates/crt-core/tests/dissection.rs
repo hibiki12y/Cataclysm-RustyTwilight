@@ -117,17 +117,18 @@ fn bleed_marks_bled_drops_blood_and_refuses_second_bleed() {
         .any(|o| o.job.id == "bleed"));
 }
 
-/// Dissecting a bionic-bearing corpse removes the corpse and attaches both
-/// `fault_bionic_nonsterile` and `fault_bionic_salvaged` to any intact CBM
-/// (never to `burnt_out_bionic`).
+/// Dissecting a `bionic_group` corpse (`mon_broken_cyborg`) removes the whole
+/// corpse, recovers at least one intact `BIONIC_ITEM` carrying both
+/// `fault_bionic_nonsterile` and `fault_bionic_salvaged` (refused for install)
+/// at high skill, and produces `burnt_out_bionic` (no faults) on low-skill failure.
 #[test]
 fn dissect_removes_corpse_and_marks_recovered_bionics() {
     let mut w = world(
         Wave::CURRENT,
         &["scalpel"],
-        &[("firstaid", 6), ("electronics", 6), ("survival", 2)],
+        &[("firstaid", 10), ("electronics", 10), ("survival", 2)],
     );
-    let (slot, died_at) = kill(&mut w, "mon_zombie_bio_op");
+    let (slot, died_at) = kill(&mut w, "mon_broken_cyborg");
     let offers = w.work_offers(Worker::Survivor, &Target::Corpse(slot));
     assert!(offers.iter().any(|o| o.job.id == "dissect"));
 
@@ -139,6 +140,7 @@ fn dissect_removes_corpse_and_marks_recovered_bionics() {
         w.corpses().all(|c| c.slot != slot),
         "dissected corpse is removed"
     );
+    let mut intact = 0usize;
     for it in w.instances() {
         let id = w.item_id(it.kind);
         if id == "burnt_out_bionic" {
@@ -147,12 +149,40 @@ fn dissect_removes_corpse_and_marks_recovered_bionics() {
             .item_definition(it.kind)
             .is_some_and(|d| d.kind == "BIONIC_ITEM")
         {
+            intact += 1;
             let faults = w.faults_of(it.id);
             assert!(faults.contains("fault_bionic_nonsterile"));
             assert!(faults.contains("fault_bionic_salvaged"));
             assert!(w.implant_item(it.id).is_none());
         }
     }
+    assert!(
+        intact > 0,
+        "expected at least one intact CBM from mon_broken_cyborg at high skill"
+    );
+
+    // Low-skill dissection produces `burnt_out_bionic` with no faults.
+    let mut low = world(Wave::CURRENT, &["knife_butcher"], &[]);
+    let (low_slot, low_died_at) = kill(&mut low, "mon_broken_cyborg");
+    let low_report = low
+        .start_work("dissect", order_for(low_slot, low_died_at), u32::MAX)
+        .unwrap();
+    assert_eq!(low_report.end, WorkEnd::Finished);
+    assert!(
+        low.corpses().all(|c| c.slot != low_slot),
+        "low-skill dissected corpse is removed"
+    );
+    let mut burnt = 0usize;
+    for it in low.instances() {
+        if low.item_id(it.kind) == "burnt_out_bionic" {
+            burnt += 1;
+            assert!(low.faults_of(it.id).is_empty());
+        }
+    }
+    assert!(
+        burnt > 0,
+        "expected at least one burnt_out_bionic from mon_broken_cyborg at low skill"
+    );
 }
 
 /// A recovered `BIONIC_ITEM` carrying `fault_bionic_salvaged` is refused for

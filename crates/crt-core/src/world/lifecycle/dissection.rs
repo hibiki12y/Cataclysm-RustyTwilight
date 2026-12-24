@@ -231,7 +231,7 @@ fn finish_dissect(w: &mut World<'_>, work: &mut Work) -> Result<Finish> {
         (size_mult + 1) * (time_to_cut / 150 + 1) * (count as u32 * count as u32 / 2 + 1);
     let level_cap = (size + (count as u8).saturating_mul(2).saturating_add(1)).min(10);
     w.practice("firstaid", practice_amt, level_cap);
-    w.use_up(slot)?;
+    *w.body_mut(slot)? = None;
     let said = if items.is_empty() {
         vec![words(
             "해부를 마쳤으나 쓸 만한 생체 부품이 없습니다.",
