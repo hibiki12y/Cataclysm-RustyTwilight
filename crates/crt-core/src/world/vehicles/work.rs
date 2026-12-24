@@ -130,6 +130,7 @@ impl World<'_> {
         // The mounted gun is the item of a turret part, with all it holds.
         let mut mounted = None;
         let mut released = None;
+        let mut removed_part = None;
         match work {
             Install { part, .. } => {
                 ensure!(
@@ -198,8 +199,13 @@ impl World<'_> {
             }
             Remove(i) => {
                 self.systems().detach(&v, i)?;
+                ensure!(
+                    !self.rack_part_occupied(v.id, i),
+                    "unload racked vehicle before removing bike rack"
+                );
                 v.release_mount(i)?;
                 let old = v.parts.remove(i);
+                removed_part = Some(i);
                 super::labels::keep(&mut v, &old);
                 ensure!(
                     !v.parts.is_empty() && old.charges == 0,
@@ -253,6 +259,9 @@ impl World<'_> {
         self.ensure_nobody_is_shut_in(self.vehicle(id).expect("checked"), &v)?;
         next.consume_requirements(recipes, &requirements, 1)?;
         *next.vehicle_mut(id) = v;
+        if let Some(removed) = removed_part {
+            next.shift_rack_parts(id, removed);
+        }
         if let Some((part, gun)) = mounted {
             next.mount_gun(TurretRef { vehicle: id, part }, gun)?;
         }

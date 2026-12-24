@@ -175,6 +175,7 @@ impl World<'_> {
                 );
             }
             let packed = v.folded_item.is_some();
+            let racked = v.systems.racked.is_some();
             if let Some(item) = v.folded_item {
                 // Fire leaves the record of a burnt package.
                 let burnt = item == NO_PACKAGE && self.burns_fuel();
@@ -227,6 +228,8 @@ impl World<'_> {
                         d.flags.contains("FOLDABLE") && map.at(at).is_some(),
                         "invalid packed part"
                     );
+                } else if racked {
+                    ensure!(map.at(at).is_some(), "invalid racked mount");
                 } else {
                     // A free square, or one on which a broken door has
                     // left another part to block: nobody gets in, but whoever

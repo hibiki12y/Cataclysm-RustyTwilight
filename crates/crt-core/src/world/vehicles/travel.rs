@@ -339,11 +339,14 @@ impl World<'_> {
         next.zone.clone_from(&id);
         *self.vehicle_mut(v.id) = next.clone();
         self.move_passengers(&next);
+        self.move_racked_with(v.id, &id, next.origin);
         if let Some(towed) = towed_next {
             // UNMOUNT_ON_MOVE cables stay behind with the departing map.
             report.produced.extend(self.shed_vehicle_cables(towed.id));
-            let id = towed.id;
-            *self.vehicle_mut(id) = towed;
+            let towed_id = towed.id;
+            let towed_origin = towed.origin;
+            *self.vehicle_mut(towed_id) = towed;
+            self.move_racked_with(towed_id, &id, towed_origin);
         }
         self.transition(&id, fresh, Some(arrival), Some((v.id, gate, entrance)))?;
         self.tear_web(arrival);
