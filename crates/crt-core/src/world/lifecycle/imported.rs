@@ -282,6 +282,7 @@ fn check_remains(
         age_seconds: now.age_seconds,
         rot_remainder: now.rot_remainder,
         water_left: now.water_left,
+        burnt: 0,
         ..before.clone()
     };
     // Only an implant takes water, and it takes some each time it is recorded.
@@ -388,6 +389,7 @@ impl World<'_> {
                         Carved::default()
                     },
                     water_left: water.then(|| water_of(&state, def)).flatten(),
+                    burnt: 0,
                 };
                 Body {
                     shifted: None,

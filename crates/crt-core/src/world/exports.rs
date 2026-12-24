@@ -132,6 +132,7 @@ pub use super::items::WeaponCondition;
 pub use super::items::{BrokenPart, PartFate};
 pub use super::items::{Marks, TaintTags};
 pub use super::items::{NestDenial, NestReport, NestedItem};
+pub use super::lifecycle::BurnResult;
 pub use super::lifecycle::Corpse;
 pub use super::lifecycle::DeployedRobot;
 pub use super::lifecycle::HordeSighting;

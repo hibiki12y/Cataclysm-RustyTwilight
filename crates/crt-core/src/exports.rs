@@ -183,6 +183,7 @@ pub use crate::world::BotPayment;
 pub use crate::world::BuildActivity;
 pub use crate::world::BuildReport;
 pub use crate::world::BuildSite;
+pub use crate::world::BurnResult;
 pub use crate::world::BurstReport;
 pub use crate::world::CareReport;
 pub use crate::world::CarrierDenial;
