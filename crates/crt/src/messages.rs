@@ -226,8 +226,9 @@ impl Session<'_> {
         // The map shows advice, such as how to break free, in place of the
         // result of the action. No other screen does.
         let mode = std::mem::replace(&mut self.mode, Mode::Overmap);
-        let news = news(self, passed, told != Told::Setting);
+        let mut news = news(self, passed, told != Told::Setting);
         self.mode = mode;
+        news.extend(self.world_news());
         self.history.seen = now;
         if told == (Told::Pace { again: true }) {
             self.history.entries.pop_back();

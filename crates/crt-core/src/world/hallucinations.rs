@@ -8,8 +8,21 @@
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{gates, Monster, World};
-use crate::{random::Random, Point};
+use super::{
+    gates,
+    news::{HalluNews, WorldNews},
+    suffer::{stream, Suffering},
+    Monster, World,
+};
+use crate::{random::Random, Point, MOVES_PER_TURN};
+
+/// BN `eff_fun_hallu`, once for each second that the effect runs.
+pub(in crate::world) const TRIP: Suffering = Suffering {
+    name: "hallu",
+    wave: gates::COMBAT_HALLUCINATIONS,
+    applies: |w| w.native_modifiers.is_some(),
+    act: |w, second, rolls| w.trip_second(second, rolls),
+};
 
 /// Birth record of a hallucination monster, omitted from snapshots when absent.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -23,7 +36,6 @@ pub(in crate::world) struct Hallucination {
 
 /// Exact BN `eff_fun_hallu` spawn rule: spawns with 1/50 probability per turn
 /// during the peak window `0.3 * total < remaining < 0.8 * total`.
-#[allow(dead_code)]
 pub(in crate::world) fn hallu_spawn_due(remaining_s: u64, total_s: u64, rng: &mut Random) -> bool {
     if total_s == 0 {
         return false;
@@ -122,7 +134,7 @@ impl<'a> World<'a> {
     }
 
     /// Remove a hallucination immediately without corpse, loot or kill credit.
-    pub fn vanish_hallucination(&mut self, index: usize) -> bool {
+    pub(super) fn vanish_hallucination(&mut self, index: usize) -> bool {
         if self
             .zombies
             .get(index)
@@ -134,18 +146,44 @@ impl<'a> World<'a> {
         false
     }
 
-    /// Tick BN `eff_fun_hallu` spawning for the current second.
-    #[allow(dead_code)]
-    pub(in crate::world) fn tick_hallucinations(
-        &mut self,
-        remaining_s: u64,
-        total_s: u64,
-        kind: &str,
-        rng: &mut Random,
-    ) {
-        if !self.in_wave(gates::COMBAT_HALLUCINATIONS)
-            || !hallu_spawn_due(remaining_s, total_s, rng)
-        {
+    /// One second of the trip: the lines of BN's phases, and during the peak a
+    /// new hallucination now and then.
+    fn trip_second(&mut self, second: u64, mut rolls: Random) {
+        let Some((remaining, total)) = self.effect_window("hallu", second) else {
+            return;
+        };
+        let comeup = total * 9 / 10;
+        let line = if remaining == comeup + (total - comeup) / 2 {
+            HalluNews::Strange
+        } else if remaining == comeup {
+            if rolls.below(2) == 0 {
+                HalluNews::Dreamlike
+            } else if rolls.below(3) == 0 {
+                HalluNews::Nostalgic
+            } else if rolls.below(5) == 0 {
+                HalluNews::Breathing
+            } else {
+                HalluNews::Wrong
+            }
+        } else if remaining == total * 8 / 10 {
+            HalluNews::Fractals
+        } else if remaining == total * 3 / 10 {
+            if rolls.below(42) == 0 {
+                HalluNews::Boring
+            } else {
+                HalluNews::Normal
+            }
+        } else {
+            self.tick_hallucinations(remaining, total, &mut rolls);
+            return;
+        };
+        self.tell_news(WorldNews::Hallu(line));
+    }
+
+    /// Tick BN `eff_fun_hallu` spawning for the current second: any species
+    /// without `NOT_HALLUCINATION`, within ten squares of the survivor.
+    fn tick_hallucinations(&mut self, remaining_s: u64, total_s: u64, rng: &mut Random) {
+        if !hallu_spawn_due(remaining_s, total_s, rng) {
             return;
         }
         let dx = rng.below(21) as i32 - 10;
@@ -156,8 +194,83 @@ impl<'a> World<'a> {
         ) else {
             return;
         };
-        let _ = self.spawn_hallucination(kind, Point { x, y });
+        let catalog = self.map.catalog();
+        let possible = || {
+            catalog
+                .monster_definitions()
+                .filter(|def| !def.flags.contains("NOT_HALLUCINATION"))
+        };
+        let count = possible().count() as u64;
+        if count == 0 {
+            return;
+        }
+        let Some(kind) = possible().nth(rng.below(count) as usize) else {
+            return;
+        };
+        let _ = self.spawn_hallucination(&kind.id, Point { x, y });
     }
+
+    /// The turn of a hallucination: it walks up to the survivor and strikes
+    /// without harm. As BN, it can fade away at each action, and more often
+    /// after a blow.
+    pub(super) fn phantom_act(&mut self, slot: usize, now: u64) {
+        let seed = self.environment.as_ref().map_or(0, |e| e.seed);
+        let mut rolls = stream(seed ^ slot as u64, "phantom", now);
+        while let Some(index) = self.monster_index(slot).filter(|_| self.hp > 0) {
+            let actor = &self.zombies[index];
+            let at = actor.position;
+            let near = reach(at, self.player) <= 1;
+            let cost = if near {
+                u32::from(actor.melee_stats().attack_cost).max(1)
+            } else {
+                MOVES_PER_TURN
+            };
+            if !self.zombies[index].spend(cost) {
+                return;
+            }
+            if rolls.below(25) == 0 {
+                self.vanish_hallucination(index);
+                return;
+            }
+            if near {
+                let id = self.zombies[index].kind.id().to_owned();
+                self.tell_news(WorldNews::PhantomHit(id));
+                if rolls.below(7) == 0 {
+                    self.vanish_hallucination(index);
+                    return;
+                }
+            } else if let Some(next) = self.phantom_step(at) {
+                self.zombies[index].position = next;
+            }
+        }
+    }
+
+    /// The free square beside `at` that is nearest to the survivor, if it is
+    /// nearer than `at`.
+    fn phantom_step(&self, at: Point) -> Option<Point> {
+        let around = (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy)));
+        around
+            .filter_map(|(dx, dy)| {
+                Some(Point {
+                    x: u16::try_from(i32::from(at.x) + dx).ok()?,
+                    y: u16::try_from(i32::from(at.y) + dy).ok()?,
+                })
+            })
+            .filter(|&p| {
+                reach(p, self.player) < reach(at, self.player)
+                    && p != self.player
+                    && self.map.standing_cost(p).is_some()
+                    && self.npc_at(p).is_none()
+                    && self.vehicle_at(p).is_none()
+                    && !self.zombies.iter().any(|m| m.position == p)
+            })
+            .min_by_key(|&p| reach(p, self.player))
+    }
+}
+
+/// Squares between two places, with diagonals as one.
+fn reach(a: Point, b: Point) -> u16 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
 }
 
 #[cfg(test)]

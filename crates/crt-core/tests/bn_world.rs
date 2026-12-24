@@ -2802,8 +2802,8 @@ fn native_attack_clocks_without_a_rule_are_kept() {
         actors(
             &files,
             json!([
-                {"typeid":"mon_mutant_experimental","pos_abs":[-6,-6,0],"hp":150,"special_attacks":{
-                    "PARROT":{"cooldown":eat,"enabled":true}}},
+                {"typeid":"mon_boomer_huge","pos_abs":[-6,-6,0],"hp":110,"special_attacks":{
+                    "BOOMER_GLOW":{"cooldown":eat,"enabled":true}}},
                 {"typeid":"mon_zombie","pos_abs":[-10,-10,0],"hp":41,"special_attacks":{
                     "bite":{"cooldown":bite,"enabled":true}}}
             ]),
@@ -2819,7 +2819,7 @@ fn native_attack_clocks_without_a_rule_are_kept() {
     let save = load(92, -3);
     let (raw, text) = records(&save);
     assert!(
-        text.contains(r#""named":{"PARROT":{"cooldown":80}}"#),
+        text.contains(r#""named":{"BOOMER_GLOW":{"cooldown":20}}"#),
         "{text}"
     );
     assert!(save.warnings().iter().any(|w| w == record));
@@ -2835,7 +2835,7 @@ fn native_attack_clocks_without_a_rule_are_kept() {
 
     let (_, text) = records(&load(250, 0));
     assert!(
-        text.contains(r#""named":{"PARROT":{"cooldown":80}}"#),
+        text.contains(r#""named":{"BOOMER_GLOW":{"cooldown":20}}"#),
         "{text}"
     );
 

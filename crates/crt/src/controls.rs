@@ -1,4 +1,3 @@
-mod achievements;
 pub(crate) mod alarm;
 mod bionic_powers;
 mod body;
@@ -6,6 +5,7 @@ pub(crate) mod campaign;
 mod care;
 mod combat;
 pub(crate) mod community;
+mod news;
 pub(crate) use community::deals;
 pub(crate) use community::{Accost, ATTACK, DISARM};
 pub(crate) use community::{AnimalJob, NativeMissionHint};

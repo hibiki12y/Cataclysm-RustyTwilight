@@ -1,6 +1,6 @@
 //! A terminal frame is also a complete, color-free snapshot for non-interactive use.
 
-mod achievements;
+pub(crate) mod achievements;
 pub(crate) mod actions;
 mod alarm;
 pub(crate) mod body;
@@ -37,6 +37,7 @@ mod mobility;
 pub(crate) mod names;
 mod natural;
 mod needs;
+pub(crate) mod news;
 pub(crate) mod notices;
 pub(crate) mod panels;
 mod powers;

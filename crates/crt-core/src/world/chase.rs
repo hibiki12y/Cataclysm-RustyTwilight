@@ -214,6 +214,8 @@ impl World<'_> {
                     // It has one turn in each second, and an immobile one none.
                     if !tied || new_turn && speed > 0 && self.bound_turn(index, now) {
                         self.act(index, now);
+                        // A slimespring can push this monster along.
+                        self.split_slimes();
                     } else if new_turn {
                         if let Some(i) = self.monster_index(slot) {
                             self.zombies[i].credit = 0;
@@ -252,6 +254,9 @@ impl World<'_> {
 
     pub(super) fn act(&mut self, mut index: usize, now: u64) {
         let slot = self.zombies[index].spawn_index;
+        if self.zombies[index].is_hallucination() {
+            return self.phantom_act(slot, now);
+        }
         let gait = self.in_wave(gates::COMBAT_MONSTER_GAIT);
         // Doors opened by this monster in this act.
         let mut opened = 0;

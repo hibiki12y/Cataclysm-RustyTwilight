@@ -12,6 +12,7 @@ use super::super::super::{
     death::KillCredit,
     gates,
     lifecycle::{BirthCause, Newborn, Side},
+    news::WorldNews,
     World,
 };
 use crate::{random::Random, FieldKind, Point};
@@ -59,6 +60,31 @@ impl World<'_> {
         self.in_wave(gates::SM_MUTATION_SPAWN_POWERS)
     }
 
+    /// The body weapons and helpers that the powers screen lists beside the
+    /// switched mutations, in that order.
+    pub fn split_powers(&self) -> impl Iterator<Item = &'static str> + '_ {
+        ["BARBS", "SLIMESPAWNER"]
+            .into_iter()
+            .filter(|_| self.spawn_powers())
+            .filter(|id| self.has_mutation(id))
+    }
+
+    /// BN `can_use_mutation`: not while starved, and `SLIMESPAWNER` not while
+    /// parched.
+    pub fn body_power_ready(&self, id: &str) -> bool {
+        self.needs.as_ref().map_or(true, |n| {
+            n.stored_kcal >= n.healthy_kcal / 2 && (id != "SLIMESPAWNER" || n.thirst < 480)
+        })
+    }
+
+    /// Where `BARBS` can hit: a square in range that the survivor sees.
+    pub fn barbs_reach(&self, target: Point) -> bool {
+        target != self.player
+            && self.map.at(target).is_some()
+            && distance(self.player, target) <= BARB_RANGE
+            && self.map.sees(self.player, target)
+    }
+
     /// BN `BARBS`: fire one quill at `target` within range 4 for 6 pierce
     /// damage. Spends 60 kcal, emits volume-5 noise, and advances 100 moves.
     /// Refuses out-of-range targets without spending kcal.
@@ -67,15 +93,8 @@ impl World<'_> {
             self.spawn_powers() && self.hp > 0 && self.has_mutation("BARBS"),
             "BARBS unavailable"
         );
-        ensure!(self.map.at(target).is_some(), "target out of bounds");
-        ensure!(
-            target != self.player && distance(self.player, target) <= BARB_RANGE,
-            "target out of BARBS range"
-        );
-        ensure!(
-            self.map.sees(self.player, target),
-            "target blocked from BARBS line of sight"
-        );
+        ensure!(self.barbs_reach(target), "BARBS cannot aim there");
+        ensure!(self.body_power_ready("BARBS"), "too hungry for BARBS");
         if let Some(n) = &mut self.needs {
             n.charge_needs(BARB_KCAL, 0, 0);
             if n.death.is_some() {
@@ -84,6 +103,7 @@ impl World<'_> {
             }
         }
         self.noise(self.player, BARB_NOISE, self.elapsed_moves);
+        self.tell_news(WorldNews::Barbs);
         let hit = if let Some(index) = self.zombies.iter().position(|m| m.position == target) {
             self.apply_monster_hit(index, BARB_DAMAGE, KillCredit::Survivor);
             true
@@ -156,6 +176,10 @@ impl World<'_> {
             self.spawn_powers() && self.hp > 0 && self.has_mutation("SLIMESPAWNER"),
             "SLIMESPAWNER unavailable"
         );
+        ensure!(
+            self.body_power_ready("SLIMESPAWNER"),
+            "too hungry or thirsty for SLIMESPAWNER"
+        );
         if let Some(n) = &mut self.needs {
             n.charge_needs(SLIME_KCAL, SLIME_THIRST, 0);
             if n.death.is_some() {
@@ -163,13 +187,19 @@ impl World<'_> {
                 return Ok(None);
             }
         }
-        self.birth_slime()
+        let born = self.birth_slime()?;
+        self.tell_news(if born.is_some() {
+            WorldNews::SlimeBorn
+        } else {
+            WorldNews::SlimeHemmed
+        });
+        Ok(born)
     }
 
     /// BN `src/character.cpp:10332`: when `SLIMESPAWNER` takes a single hit
     /// of `dam >= 10`, split off a friendly slime with probability
     /// `one_in((20 - dam).max(1))`.
-    pub fn slime_on_damage(&mut self, dam: u16) -> Option<usize> {
+    fn slime_on_damage(&mut self, dam: u16) -> Option<usize> {
         if !self.spawn_powers() || !self.has_mutation("SLIMESPAWNER") || dam < 10 {
             return None;
         }
@@ -184,7 +214,29 @@ impl World<'_> {
         if odds > 1 && rng.below(odds) != 0 {
             return None;
         }
-        self.birth_slime().ok().flatten()
+        let born = self.birth_slime().ok().flatten();
+        if born.is_some() {
+            self.tell_news(WorldNews::SlimeTorn);
+        }
+        born
+    }
+
+    /// Queue a hit that can tear a slimespring off. It splits after the
+    /// attacker is done, so that the birth cannot move the monsters that are
+    /// being played.
+    pub(in crate::world) fn note_slime_hit(&mut self, lost: u16) {
+        if lost >= 10 && self.spawn_powers() && self.has_mutation("SLIMESPAWNER") {
+            self.slime_hits.push(lost);
+        }
+    }
+
+    /// Roll for each queued hit.
+    pub(in crate::world) fn split_slimes(&mut self) {
+        for lost in std::mem::take(&mut self.slime_hits) {
+            if self.hp > 0 {
+                self.slime_on_damage(lost);
+            }
+        }
     }
 
     /// BN `src/consumption.cpp:1308-1324`: when `SLIMESPAWNER` overeats

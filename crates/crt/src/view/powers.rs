@@ -9,6 +9,8 @@ use crate::{
 use crt_core::{Injection, Mutagen, MutationAction, SpellEnergy, SpellShape};
 use unicode_width::UnicodeWidthStr;
 
+mod body;
+
 fn skill_practice_off(world: &crt_core::World, spell: &str) -> bool {
     world
         .map()
@@ -759,6 +761,7 @@ impl View {
                         );
                     }
                 }
+                self.body_power_rows(game, menu, &mut entries, &mut details);
                 tr(". 켜기 / 끄기 / 사용", ". toggle or use")
             }
             Purify => {

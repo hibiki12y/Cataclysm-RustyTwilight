@@ -509,6 +509,7 @@ impl World<'_> {
         self.last_hit = Some((part, blocked));
         self.blocked_damage = self.blocked_damage.saturating_add(blocked);
         let before = self.injuries().expect("combat survivor").part(part).hp;
+        self.note_slime_hit(report.damage.iter().map(|row| row.dealt).sum());
         self.receive_units(
             part,
             report.damage.iter().map(|row| (row.kind, row.dealt)),

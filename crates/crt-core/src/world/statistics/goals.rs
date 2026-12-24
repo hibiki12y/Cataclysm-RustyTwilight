@@ -5,6 +5,7 @@ use anyhow::{ensure, Result};
 
 use super::{gates, Happening, StatisticValue, Statistics, StatisticsCatalog, World};
 use crate::catalog::{Achievement, AchievementsCatalog, Comparison};
+use crate::world::news::WorldNews;
 
 /// Current evaluation status of an achievement.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,43 +32,47 @@ pub struct AchievementView {
 }
 
 impl World<'_> {
-    /// Evaluate all achievements against current statistics and elapsed time,
-    /// recording newly completed ones at `self.seconds_survived()`. Returns the
-    /// ids of achievements newly earned on this call.
-    pub fn evaluate_achievements(&mut self) -> Result<Vec<String>> {
-        ensure!(
-            self.in_wave(gates::MISC_STATISTICS_GOALS),
-            "achievements need wave {}",
-            gates::MISC_STATISTICS_GOALS
-        );
+    /// BN's `achievement_tracker`: after `event` has been counted, check the
+    /// goals that watch a number which it changed. `before` is the ledger
+    /// without it. A goal earned now is stamped with `seconds_survived` and
+    /// told to the player. A catalog without goals has nothing to check.
+    pub(super) fn evaluate_achievements(&mut self, before: &Statistics, event: &Happening) {
         let data = self.map.catalog();
-        let catalog = data.achievements_catalog()?;
-        let stats_catalog = data.statistics_catalog()?;
+        let (Ok(catalog), Ok(stats_catalog)) =
+            (data.achievements_catalog(), data.statistics_catalog())
+        else {
+            return;
+        };
+        let Some(stats) = self.features.statistics.as_deref() else {
+            return;
+        };
         let now = self.seconds_survived();
-        let empty = Statistics::default();
-        let stats = self.features.statistics.as_deref().unwrap_or(&empty);
-        let mut earned = Vec::new();
-        for ach in catalog.iter() {
-            if stats.achievements().contains_key(&ach.id) {
-                continue;
-            }
-            if self.evaluate_one(ach, stats, stats_catalog, catalog, now)
-                == AchievementState::Pending
-                && self.requirements_met(ach, stats, stats_catalog, now)
-            {
-                earned.push(ach.id.clone());
-            }
-        }
-        if !earned.is_empty() {
-            let store = self
-                .features
+        let watches = |ach: &Achievement| {
+            ach.requirements.iter().any(|req| {
+                let id = &req.event_statistic;
+                stats_catalog.value(id, before, data) != stats_catalog.value(id, stats, data)
+            }) || !ach.kill_requirements.is_empty() && matches!(event, Happening::Kill { .. })
+                || !ach.skill_requirements.is_empty()
+                    && matches!(event, Happening::SkillLevel { .. })
+        };
+        let earned: Vec<String> = catalog
+            .iter()
+            .filter(|ach| {
+                !stats.achievements().contains_key(&ach.id)
+                    && watches(ach)
+                    && self.evaluate_one(ach, stats, stats_catalog, catalog, now)
+                        == AchievementState::Pending
+                    && self.requirements_met(ach, stats, stats_catalog, now)
+            })
+            .map(|ach| ach.id.clone())
+            .collect();
+        for id in earned {
+            self.features
                 .statistics
-                .get_or_insert_with(Default::default);
-            for id in &earned {
-                store.record_achievement(id.clone(), now);
-            }
+                .get_or_insert_with(Default::default)
+                .record_achievement(id.clone(), now);
+            self.tell_news(WorldNews::Achievement(id));
         }
-        Ok(earned)
     }
 
     /// Current view of every loaded achievement in catalog order.
@@ -359,11 +364,10 @@ mod tests {
             w.achievement_state("achievement_kill_pacifist").unwrap(),
             Some(AchievementState::Failed)
         );
-        let earned = w.evaluate_achievements().unwrap();
-        assert!(earned.iter().any(|id| id == "achievement_kill_zombie"));
-        assert!(!earned
-            .iter()
-            .any(|id| id == "achievement_kill_in_first_minute"));
+        let earned = w.take_news();
+        let has = |id: &str| earned.contains(&WorldNews::Achievement(id.into()));
+        assert!(has("achievement_kill_zombie"));
+        assert!(!has("achievement_kill_in_first_minute"));
         assert_eq!(
             w.achievement_state("achievement_kill_zombie").unwrap(),
             Some(AchievementState::Achieved { at_seconds: 61 })
@@ -384,15 +388,14 @@ mod tests {
     fn achievements_persist_and_respect_wave_gate() {
         let mut w = world(Some(Wave::CURRENT));
         let start = w.clone();
+        w.elapsed_moves = 10 * u64::from(MOVES_PER_TURN);
         w.happened(Happening::Kill {
             monster: "mon_zombie".into(),
         });
-        w.elapsed_moves = 10 * u64::from(MOVES_PER_TURN);
-        let earned = w.evaluate_achievements().unwrap();
-        assert!(earned.iter().any(|id| id == "achievement_kill_zombie"));
-        assert!(earned
-            .iter()
-            .any(|id| id == "achievement_kill_in_first_minute"));
+        let earned = w.take_news();
+        let has = |id: &str| earned.contains(&WorldNews::Achievement(id.into()));
+        assert!(has("achievement_kill_zombie"));
+        assert!(has("achievement_kill_in_first_minute"));
 
         let saved = w.snapshot().unwrap();
         let mut restored = start.clone();
@@ -428,9 +431,39 @@ mod tests {
         let empty = serde_json::to_value(Statistics::default()).unwrap();
         assert!(empty.get("achievements").is_none());
 
-        // Earlier wave refuses achievement queries and evaluation.
+        // An earlier wave refuses the query and earns nothing.
         let mut old = world(Wave::of_release("0.209.0"));
+        old.happened(Happening::Kill {
+            monster: "mon_zombie".into(),
+        });
         assert!(old.achievements().is_err());
-        assert!(old.evaluate_achievements().is_err());
+        assert!(old.take_news().is_empty());
+    }
+
+    /// A completed goal is part of the save: a resumed game still shows it and
+    /// does not tell it again.
+    #[test]
+    fn a_completed_goal_survives_a_save() {
+        let mut w = world(Some(Wave::CURRENT));
+        w.happened(Happening::Kill {
+            monster: "mon_zombie".into(),
+        });
+        w.take_news();
+        let mut resumed = world(Some(Wave::CURRENT));
+        resumed
+            .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert!(matches!(
+            resumed
+                .achievement_state("achievement_kill_zombie")
+                .unwrap(),
+            Some(AchievementState::Achieved { .. })
+        ));
+        resumed.happened(Happening::Kill {
+            monster: "mon_zombie".into(),
+        });
+        assert!(!resumed
+            .take_news()
+            .contains(&WorldNews::Achievement("achievement_kill_zombie".into())));
     }
 }

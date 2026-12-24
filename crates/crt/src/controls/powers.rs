@@ -7,6 +7,8 @@ use anyhow::{ensure, Context, Result};
 use crt_core::{Action, Direction, ItemInstance, Outcome, Point, SpellPracticeDuration, World};
 use serde::{Deserialize, Serialize};
 
+mod body;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PowersPage {
@@ -36,7 +38,7 @@ impl PowersPage {
     fn available(world: &World) -> Vec<Self> {
         use PowersPage::*;
         let mut tabs = vec![Mutations];
-        if world.mutation_powers_enabled() {
+        if world.mutation_powers_enabled() || world.split_powers().next().is_some() {
             tabs.push(Abilities)
         }
         if world.smart_purification_enabled() {
@@ -252,7 +254,8 @@ impl PowersReport {
                         && self.complete
                         && self.units <= 2
                         && (self.moves == 0 || self.units == 2)
-                        && world.mutation_powers().next().is_some()
+                        && (world.mutation_powers().next().is_some()
+                            || world.split_powers().next().is_some())
                 }
                 // Unit 3 is a draw of water, which counts its charges as hits.
                 Implants => {
@@ -344,6 +347,9 @@ impl PowersMenu {
     fn ground_target(self, w: &World, p: Point) -> bool {
         if self.page == PowersPage::Implants {
             return self.bionic_square(w, p);
+        }
+        if self.page == PowersPage::Abilities {
+            return self.barbs_ground(w, p);
         }
         let origin = w.player();
         self.page == PowersPage::Spells
@@ -440,7 +446,7 @@ impl PowersMenu {
         use PowersPage::*;
         match self.page {
             Mutations => world.mutations().count(),
-            Abilities => world.mutation_powers().count(),
+            Abilities => world.mutation_powers().count() + world.split_powers().count(),
             Purify => world.purification_targets().len(),
             Implants | Remove => world.installed_bionics().count(),
             Grid => usize::from(world.implant_grid_limit() > 0),
@@ -483,6 +489,7 @@ impl PowersMenu {
             && (!self.typing || (count > 0 && self.amount.is_none() && self.target == 0))
             && (self.amount.is_none() || (self.page == PowersPage::Fuel && count > 0))
             && (self.target == 0
+                || self.barb_targets(w).is_some_and(|t| self.target < t.len())
                 || ((self.page == PowersPage::Spells
                     || self.bionic_aim(w) == Some(crt_core::BionicAim::Square))
                     && count > 0
@@ -517,6 +524,11 @@ impl PowersMenu {
                 let shot = next.smart_purifier().context("no smart shot")?;
                 next.purify_mutation(shot, target)?;
                 report.units = 1;
+            }
+            Abilities if self.body_row(&next).is_some() => {
+                let id = self.body_row(&next).expect("checked");
+                self.use_body(&mut next, id, &mut command)?;
+                report.units = 2;
             }
             Abilities => {
                 let (id, power) = next
@@ -916,7 +928,9 @@ impl Session<'_> {
             }
             'h' | 'l' | 'u' | 'n'
                 if count > 0
-                    && (menu.page == PowersPage::Spells || menu.bionic_aim(world).is_some()) =>
+                    && (menu.page == PowersPage::Spells
+                        || menu.bionic_aim(world).is_some()
+                        || menu.barb_targets(world).is_some()) =>
             {
                 let direction = match key {
                     'h' => Direction::West,
@@ -935,7 +949,7 @@ impl Session<'_> {
                     target: 0,
                     ..*menu
                 };
-                ensure!(next.ground_target(world, aim), "spell cannot aim there");
+                ensure!(next.ground_target(world, aim), "cannot aim there");
                 *menu = next;
             }
             ',' | ';' if menu.page == PowersPage::Books => {
@@ -951,10 +965,14 @@ impl Session<'_> {
             ',' | ';'
                 if count > 0
                     && (menu.page == PowersPage::Spells
-                        || menu.bionic_aim(world) == Some(crt_core::BionicAim::Square)) =>
+                        || menu.bionic_aim(world) == Some(crt_core::BionicAim::Square)
+                        || menu.barb_targets(world).is_some()) =>
             {
                 menu.aim = None;
-                let n = PowersMenu::targets(world).len();
+                let n = menu
+                    .barb_targets(world)
+                    .map_or_else(|| PowersMenu::targets(world).len(), |t| t.len());
+                ensure!(n > 0, "no target in range");
                 menu.target = (menu.target + if key == ',' { n - 1 } else { 1 }) % n;
                 menu.typing = false;
             }

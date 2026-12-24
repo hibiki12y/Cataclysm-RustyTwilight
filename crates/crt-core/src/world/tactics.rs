@@ -25,7 +25,6 @@ pub(in crate::world) use effects::GOO_GLOW;
 pub(super) use named::AttackStates;
 pub(super) use named::{import_limit, NamedTurn};
 pub use named::{AttackNotice, AttackSupport, AttackText, NamedClock};
-pub use speech::{PhotoOutcome, SpeechLine};
 
 use super::{actor_state::ActorState, gates, Action, Monster, World, MOVES_PER_TURN};
 use crate::{random::Random, MonsterAttitude, MonsterDefinition, Point, SpecialAttack};

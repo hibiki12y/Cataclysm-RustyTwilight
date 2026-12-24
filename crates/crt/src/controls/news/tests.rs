@@ -1,0 +1,135 @@
+use crt_core::{AchievementState, Survivor};
+use unicode_width::UnicodeWidthStr;
+
+use crate::{
+    client::tests::checkout,
+    controls::{panels::SELECT, Session},
+    mission::{CampaignRules, Start},
+    view::{achievements::PANEL, panels::current, Language, View},
+};
+
+const KILL: &str = "achievement_kill_zombie";
+
+fn campaign() -> Session<'static> {
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::default(),
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    Session::new(start.build(data, Some(maps)).unwrap())
+}
+
+/// Every line of the screen stays inside 56x21 and 80x24 in both languages.
+fn check_frames(game: &Session, wanted: &str) {
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(56, 21), (80, 24)] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let frame = view.frame(game, cols, rows);
+            assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+            for line in frame.lines() {
+                assert!(line.width() <= usize::from(cols), "{line:?}\n{frame}");
+            }
+            if language == Language::En {
+                assert!(frame.contains(wanted), "{wanted}\n{frame}");
+            }
+        }
+    }
+}
+
+/// Spawn `kind` `steps` squares away in a free direction and return the key
+/// that walks toward it.
+fn spawn_near(game: &mut Session, kind: &str, steps: u16) -> char {
+    use crt_core::Direction::*;
+    for (direction, key) in [(East, 'd'), (West, 'a'), (North, 'w'), (South, 's')] {
+        let mut at = Some(game.mission.world.player());
+        for _ in 0..steps {
+            at = at.and_then(|p| p.neighbor(direction));
+        }
+        if let Some(at) = at {
+            if game.mission.world.spawn_monster(at, kind).is_ok() {
+                return key;
+            }
+        }
+    }
+    panic!("no room for {kind}");
+}
+
+/// Bump the zombie beside the survivor until it dies.
+fn kill_a_zombie(game: &mut Session) {
+    let key = spawn_near(game, "mon_zombie", 1);
+    for _ in 0..60 {
+        let state = game.mission.world.achievement_state(KILL).unwrap();
+        if state != Some(AchievementState::Pending) {
+            return;
+        }
+        game.key(key).unwrap();
+    }
+    panic!("the zombie lives");
+}
+
+/// What: a zombie killed with the direction keys. Why: BN evaluates a goal when
+/// its statistic changes and tells the player. How: read the notice, the log
+/// and the achievements list.
+#[test]
+fn a_kill_earns_an_achievement_that_the_player_sees() {
+    let mut game = campaign();
+    kill_a_zombie(&mut game);
+    assert!(matches!(
+        game.mission.world.achievement_state(KILL).unwrap(),
+        Some(AchievementState::Achieved { .. })
+    ));
+    check_frames(&game, "You completed the achievement");
+    let log = game
+        .history
+        .rows()
+        .map(|(_, e)| e.message.text(Language::En));
+    let log: Vec<_> = log.collect();
+    let told = log
+        .iter()
+        .filter(|line| line.contains("One Down, Billions to Go"))
+        .count();
+    assert_eq!(told, 1, "{log:?}");
+
+    game.open_panel(PANEL.id).unwrap();
+    let list = current(&game, Language::En).unwrap();
+    assert!(list.title.starts_with("Achievements 2/"), "{}", list.title);
+    assert_eq!(list.rows[0].cells[0], "[DONE]");
+    assert!(list.rows[0].detail.contains("completed at"));
+    for row in list.rows.iter().take(3) {
+        game.pick(PANEL.id, row.id, SELECT).unwrap();
+        check_frames(&game, "[DONE]");
+    }
+    assert_eq!(
+        current(&game, Language::Ko).unwrap().rows[0].cells[0],
+        "[달성]"
+    );
+}
+
+/// What: a police eyebot near the survivor while turns are waited. Why: its
+/// camera is a real special attack of the data. How: wait until it takes the
+/// picture and read the screen.
+#[test]
+fn an_eyebot_takes_a_picture_while_the_survivor_waits() {
+    let mut game = campaign();
+    spawn_near(&mut game, "mon_eyebot", 3);
+    let mut taken = false;
+    for _ in 0..80 {
+        game.key('.').unwrap();
+        taken = game
+            .mission
+            .world
+            .attack_notices()
+            .any(|n| n.line.is_some_and(|l| l.en.contains("takes your picture")));
+        if taken {
+            break;
+        }
+    }
+    assert!(taken, "no picture");
+    check_frames(&game, "picture");
+}

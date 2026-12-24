@@ -106,6 +106,8 @@ pub(in crate::world) enum Performed {
     Yes,
     /// As before, with a line about it. Words are heard from out of sight.
     Saying(AttackText),
+    /// Nothing happened, and the attack is not asked again before this move.
+    Rest(u64),
 }
 
 /// What a monster did with its turn.
@@ -628,6 +630,7 @@ impl<'a> World<'a> {
                 state.map_or(true, |state| state.ready_at <= now) && !actor.named_off(id)
             })
             .filter_map(|id| self.named_rule(def, id))
+            .filter(|(rule, _)| super::speech::may_talk(rule, foe))
             .collect();
         while !ready.is_empty() {
             let pick = if ready.len() == 1 {
@@ -657,10 +660,11 @@ impl<'a> World<'a> {
             self.set_attack_wait(slot, &attack.id, now, u32::MAX);
             let line = match (rule.perform)(self, &turn, &plan) {
                 Performed::No => {
-                    let index = self.monster_index(slot).expect("nothing happened");
-                    let actor = &mut self.zombies[index];
-                    actor.credit += paid;
-                    actor.edit_attack(&attack.id, |state| state.ready_at = waited);
+                    self.not_performed(slot, &attack.id, paid, waited);
+                    continue;
+                }
+                Performed::Rest(until) => {
+                    self.not_performed(slot, &attack.id, paid, until);
                     continue;
                 }
                 Performed::Yes => None,
@@ -676,6 +680,15 @@ impl<'a> World<'a> {
             return NamedTurn::Acted;
         }
         NamedTurn::Idle
+    }
+
+    /// Give back the moves of an attack that did not happen, and set when it
+    /// is asked again.
+    fn not_performed(&mut self, slot: usize, id: &str, paid: u64, ready_at: u64) {
+        let index = self.monster_index(slot).expect("nothing happened");
+        let actor = &mut self.zombies[index];
+        actor.credit += paid;
+        actor.edit_attack(id, |state| state.ready_at = ready_at);
     }
 
     fn notice(&mut self, notice: SavedNotice) {
