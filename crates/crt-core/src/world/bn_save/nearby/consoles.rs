@@ -502,6 +502,7 @@ mod tests {
             boarding: None,
             fleet: vec![],
             extras: None,
+            fish_traps: Vec::new(),
         };
         assert_eq!(area.consoles(-1, Operation::RepeaterMod, 499).count(), 0);
         let open: Vec<_> = area.consoles(-1, Operation::RepeaterMod, 500).collect();

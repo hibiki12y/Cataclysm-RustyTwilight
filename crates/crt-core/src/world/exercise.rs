@@ -5,7 +5,7 @@
 
 use anyhow::{ensure, Context, Result};
 
-use super::{gates, World, MOVES_PER_TURN};
+use super::{gates, World};
 use crate::{
     catalog::{ItemDefinition, SkillPractice, UseRule},
     character::SkillRust,

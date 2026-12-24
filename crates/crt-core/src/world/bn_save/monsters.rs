@@ -1538,6 +1538,7 @@ mod named_tests {
             emitters_enabled: false,
             tailoring_enabled: false,
             import_state: false,
+            traps_enabled: false,
             cataclysm: 0,
             turn: 100_000,
             warnings: &mut warnings,
