@@ -23,11 +23,7 @@ impl World<'_> {
         {
             return false;
         }
-        let native = actor.native.as_ref();
-        let mood = crate::attitude::Mood {
-            friendly: actor.bn_friendly(),
-            ..native.map(|n| n.mood).unwrap_or_default()
-        };
+        let mood = actor.mood();
         let Some(mount) = self.ridden_animal().and_then(|m| m.definition) else {
             return false;
         };
@@ -39,10 +35,7 @@ impl World<'_> {
             return false;
         }
         let anger = if actor.has_monster_flag("FACTION_MEMORY") {
-            native
-                .and_then(|n| n.mount_anger.get(&mount.default_faction))
-                .copied()
-                .unwrap_or(0)
+            actor.anger_towards(&mount.default_faction)
         } else {
             mood.anger.unwrap_or(def.aggression)
         };
@@ -103,12 +96,15 @@ impl World<'_> {
         let damage = report.impact_damage();
         report.cap_damage(self.zombies[index].hp);
         let mut blasts = Default::default();
-        match self.hit_in(
-            index,
-            damage,
-            crate::world::death::KillCredit::Other,
-            &mut blasts,
-        ) {
+        let by = self.culprit(&report.attacker);
+        match self.land_blow(index, by, |world| {
+            world.hit_in(
+                index,
+                damage,
+                crate::world::death::KillCredit::Other,
+                &mut blasts,
+            )
+        }) {
             Outcome::Hit if impact.shot.is_some() => self.bleed_from_hit(index, &report.damage),
             Outcome::Blocked => {
                 // A full ground stack leaves both gear and health intact.
@@ -218,7 +214,10 @@ impl World<'_> {
                 let units = creature_damage(Some(def), bash, disarmed);
                 self.monster_hit_units(index, &mut report, Impact::ordinary(&units));
             }
-            self.damage_monster(index, &mut report, &mut blasts)
+            let by = self.culprit(&report.attacker);
+            self.land_blow(index, by, |world| {
+                world.damage_monster(index, &mut report, &mut blasts)
+            })
         };
         if result == Outcome::Blocked {
             self.combat = before;

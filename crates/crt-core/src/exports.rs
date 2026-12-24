@@ -237,6 +237,7 @@ pub use crate::world::HackReport;
 pub use crate::world::HackView;
 pub use crate::world::HaulBlock;
 pub use crate::world::HaulReport;
+pub use crate::world::Healed;
 pub use crate::world::HitResult;
 pub use crate::world::HordeSighting;
 pub use crate::world::Infestation;

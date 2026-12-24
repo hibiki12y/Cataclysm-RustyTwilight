@@ -84,6 +84,8 @@ macro_rules! slots {
 
 slots! {
     attacks: super::tactics::AttackStates,
+    mood: super::mood::Temperament,
+    grudges: super::mood::Grudges,
     conditions: super::conditions::Conditions,
     retreat: super::chase::gait::Retreat,
     shoved: super::chase::gait::Shoved,

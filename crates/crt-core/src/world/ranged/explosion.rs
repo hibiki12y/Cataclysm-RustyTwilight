@@ -8,7 +8,12 @@ mod fling;
 pub(in crate::world) use damage::{Contact, Frame};
 
 use super::{ActiveExplosive, RangedReport};
-use crate::{catalog::Burst, character::StartingItem, random::Random, world::death::KillCredit};
+use crate::{
+    catalog::Burst,
+    character::StartingItem,
+    random::Random,
+    world::{death::KillCredit, mood::Culprit},
+};
 use crate::{
     AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
     ExplosionStats, HitResult, Outcome, Point, World, MOVES_PER_TURN,
@@ -56,6 +61,18 @@ impl Source {
             report.unseen_attacker = *unseen;
         }
         report
+    }
+}
+
+impl World<'_> {
+    /// Whom the mood of a monster blames for a blast: BN's source of it. An
+    /// item that went off counts for who set off the chain.
+    fn blast_culprit(&self, source: &Source) -> Culprit {
+        match source {
+            Source::Survivor | Source::Item(KillCredit::Survivor) => Culprit::Character,
+            Source::Item(KillCredit::Other) => Culprit::Nobody,
+            Source::Monster { id, .. } => self.culprit(&Combatant::Monster(id.clone())),
+        }
     }
 }
 
@@ -451,15 +468,17 @@ impl World<'_> {
                 false,
             );
             if !report.damage.is_empty() {
-                let outcome = match source {
-                    Source::Survivor => self.damage_monster(index, &mut report, queue),
+                let by = self.blast_culprit(&source);
+                let health = actor.hp;
+                let outcome = self.land_harm(index, by, |world| match source {
+                    Source::Survivor => world.damage_monster(index, &mut report, queue),
                     // Only the rules that damage surroundings set off items.
                     Source::Item(_) | Source::Monster { .. } => {
                         let damage = report.impact_damage();
-                        report.cap_damage(actor.hp);
-                        self.hit_in(index, damage, KillCredit::Other, queue)
+                        report.cap_damage(health);
+                        world.hit_in(index, damage, KillCredit::Other, queue)
                     }
-                };
+                });
                 if self.combat_enabled() && outcome != Outcome::Blocked {
                     self.combat_state().record(report);
                 }

@@ -927,22 +927,24 @@ impl<'a> World<'a> {
                 bash.dealt /= 2 + rolls.below(3) as u16;
                 bash.blocked = bash.raw - bash.dealt;
             }
-            if let Some(t) = active.filter(|t| self.throws(index, t)) {
-                thrown = true;
-                self.throwing_blow(
-                    index,
-                    &mut report,
-                    super::knockback::ThrowingBlow {
-                        technique: t,
-                        now,
-                        primary,
-                    },
-                    &mut rolls,
-                    &mut blasts,
-                )
-            } else {
-                self.damage_monster(index, &mut report, &mut blasts)
-            }
+            self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
+                if let Some(t) = active.filter(|t| world.throws(index, t)) {
+                    thrown = true;
+                    world.throwing_blow(
+                        index,
+                        &mut report,
+                        super::knockback::ThrowingBlow {
+                            technique: t,
+                            now,
+                            primary,
+                        },
+                        &mut rolls,
+                        &mut blasts,
+                    )
+                } else {
+                    world.damage_monster(index, &mut report, &mut blasts)
+                }
+            })
         } else {
             if self.martial_selection_enabled() && primary && !reach {
                 technique = None;

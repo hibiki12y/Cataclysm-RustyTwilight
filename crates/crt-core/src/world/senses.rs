@@ -50,8 +50,19 @@ struct Noise {
     position: Point,
     volume: u8,
     at: u64,
+    /// The faction of the monster that made it, for the mood of those that
+    /// hear it. Only written with those rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maker: Option<String>,
     #[serde(skip)]
     field: Arc<Field>,
+}
+
+/// A noise as one square heard it.
+pub(super) struct Heard {
+    pub volume: u8,
+    pub emitted: u8,
+    pub maker: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -569,7 +580,47 @@ impl World<'_> {
         Ok(())
     }
 
+    /// The noises that began in this span of moves and reached the square.
+    pub(super) fn heard_between(&self, p: Point, from: u64, to: u64) -> Vec<Heard> {
+        let Some(s) = &self.senses else {
+            return Vec::new();
+        };
+        s.here
+            .sounds
+            .iter()
+            .filter(|n| n.at >= from && n.at < to)
+            .filter_map(|n| {
+                Some(Heard {
+                    volume: *n.field.get(&p)?,
+                    emitted: n.volume,
+                    maker: n.maker.clone(),
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn noise(&mut self, position: Point, volume: u8, at: u64) {
+        self.record_noise(position, volume, at, None);
+    }
+
+    /// A noise that a monster of this kind made, for the mood of those that
+    /// hear it.
+    pub(super) fn monster_noise(
+        &mut self,
+        kind: crate::ZombieKind<'_>,
+        position: Point,
+        volume: u8,
+        at: u64,
+    ) {
+        let maker = self
+            .mood_enabled()
+            .then(|| self.monster_definition(kind))
+            .flatten()
+            .map(|d| d.default_faction.clone());
+        self.record_noise(position, volume, at, maker);
+    }
+
+    fn record_noise(&mut self, position: Point, volume: u8, at: u64, maker: Option<String>) {
         let Some(s) = &mut self.senses else { return };
         let volume = volume.saturating_sub(
             self.environment
@@ -586,10 +637,11 @@ impl World<'_> {
             position,
             volume,
             at,
+            maker: maker.clone(),
             field: Arc::clone(&field),
         });
         if s.layered && volume > passages::STAIR_LOSS {
-            self.pass_sound(&field, at);
+            self.pass_sound(&field, at, maker.as_deref());
         }
         if volume >= 110 {
             self.signal_hordes(position, volume, at);

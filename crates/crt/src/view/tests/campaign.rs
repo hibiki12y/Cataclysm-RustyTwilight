@@ -6,6 +6,7 @@ mod community;
 mod crafting;
 mod diet;
 mod flames;
+mod healing;
 mod homestead;
 mod item_names;
 mod levels;

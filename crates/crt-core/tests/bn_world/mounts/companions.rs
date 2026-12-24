@@ -529,6 +529,29 @@ fn hostile(kind: &str, projectile: bool, aggro: bool) -> Value {
     raw
 }
 
+/// BN's `melee_attack` of a mech has the mech as its source, so a blow of the
+/// pilot through it makes no anger meant for people.
+#[test]
+fn a_mech_blow_is_not_the_pilot_s_own() {
+    let mut raw = hostile("mon_mech_lifter", false, false);
+    // Too calm for its own plan to turn on people, whatever it rolls.
+    raw["active_monsters"][1]["anger"] = json!(-80);
+    let s = native(raw).unwrap();
+    let mut base = game(&s);
+    base.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let hit = (0..24).any(|seed| {
+        let mut w = base.clone();
+        w.seed_combat(seed);
+        if w.apply(Action::Step(East)) != Outcome::Hit {
+            return false;
+        }
+        let saved = state(&w).to_string();
+        assert!(!saved.contains("\"aggro\":true"), "{saved}");
+        true
+    });
+    assert!(hit);
+}
+
 /// A direct attack targets one body only. Restore just before each roll,
 /// covering both routes and misses without changing ordinary rider attacks.
 #[test]

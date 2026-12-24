@@ -568,9 +568,11 @@ mod tests {
         });
     }
 
-    /// Catch a cat from the list and set it down on a chosen square, through
+    /// Catch a dog from the list and set it down on a chosen square, through
     /// JSON commands. The only adjacent creature is taken at once, a release
     /// asks for the square, and a replay of the record ends in the same game.
+    /// Uses a mutt rather than a feral cat, which fears proximity and flees
+    /// once monster mood rules are active.
     #[test]
     fn a_creature_is_caught_and_set_down_and_replayed() {
         let start = || {
@@ -587,7 +589,7 @@ mod tests {
             .find(|&way| {
                 player
                     .neighbor(way)
-                    .is_some_and(|p| world.spawn_monster(p, "mon_cat").is_ok())
+                    .is_some_and(|p| world.spawn_monster(p, "mon_dog").is_ok())
             })
             .expect("a free square");
             (game, ids[0], way)
@@ -609,7 +611,7 @@ mod tests {
             let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
             vec![
                 text("가두기/내려놓기", "Capture/place"),
-                "shorthair cat 1/10".into(),
+                "Labrador mutt 1/10".into(),
             ]
         });
         for _ in 0..40 {
@@ -620,16 +622,16 @@ mod tests {
             assert!(game.panel().unwrap().cursor.is_none(), "taken at once");
         }
         assert!(game.mission.world.holds_animal(carrier));
-        let cats = |game: &Session| {
+        let dogs = |game: &Session| {
             let all = game.mission.world.monsters();
-            all.iter().filter(|m| m.kind.id() == "mon_cat").count()
+            all.iter().filter(|m| m.kind.id() == "mon_dog").count()
         };
-        assert_eq!(cats(&game), 0);
+        assert_eq!(dogs(&game), 0);
         check_frames(&game, |language| {
             vec![
-                "pet carrier (shorthair cat)".into(),
+                "pet carrier (Labrador mutt)".into(),
                 language
-                    .text("놓을 방향 선택", "Choose where to place the shorthair cat")
+                    .text("놓을 방향 선택", "Choose where to place the Labrador mutt")
                     .into(),
             ]
         });
@@ -645,13 +647,13 @@ mod tests {
         send(&mut table, json!({"cmd": "key", "key": key}), &mut game);
         send(&mut table, json!({"cmd": "key", "key": "."}), &mut game);
         assert!(!game.mission.world.holds_animal(carrier));
-        assert_eq!(cats(&game), 1);
+        assert_eq!(dogs(&game), 1);
         assert_eq!(game.mission.world.elapsed_moves(), before);
         check_frames(&game, |language| {
             vec![language
                 .text(
-                    "shorthair cat을(를) 놓아주었습니다.",
-                    "You release the shorthair cat.",
+                    "Labrador mutt을(를) 놓아주었습니다.",
+                    "You release the Labrador mutt.",
                 )
                 .into()]
         });

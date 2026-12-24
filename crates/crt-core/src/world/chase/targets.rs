@@ -39,7 +39,7 @@ impl Rating {
 
 /// monster::power_rating: the size class less one, two more for a machine
 /// and two more for a monster that is hostile to the one who asks.
-fn monster_power(size_penalty: i16, electronic: bool, hostile: bool) -> i8 {
+pub(in crate::world) fn monster_power(size_penalty: i16, electronic: bool, hostile: bool) -> i8 {
     let size = match size_penalty {
         30.. => -1,
         15..=29 => 0,
@@ -52,14 +52,24 @@ fn monster_power(size_penalty: i16, electronic: bool, hostile: bool) -> i8 {
 
 /// What the survivor holds, as far as Character::power_rating asks.
 #[derive(Clone, Copy)]
-struct Held {
+pub(in crate::world) struct Held {
     volume_ml: i64,
     gun: bool,
     /// The largest of bash, cut and stab.
     damage: i32,
 }
 
-fn survivor_power(held: Option<Held>, huge: bool, powered: bool) -> i8 {
+impl Held {
+    pub(in crate::world) fn of(def: &crate::ItemDefinition) -> Self {
+        Self {
+            volume_ml: def.volume_ml,
+            gun: def.kind == "GUN",
+            damage: def.bashing.max(def.cutting),
+        }
+    }
+}
+
+pub(in crate::world) fn survivor_power(held: Option<Held>, huge: bool, powered: bool) -> i8 {
     let weapon = match held {
         Some(w) if w.volume_ml > 250 && w.gun => 4,
         Some(w) if w.volume_ml > 250 && w.damage > 12 => 3,
@@ -97,7 +107,7 @@ fn squares_toward(from: Point, to: Point) -> Vec<Point> {
 
 /// The squares to the survivor as BN's rate_target counts them: the circular
 /// distance is cut to whole squares. The one to a monster is rounded.
-fn survivor_gap(distance: Distance, from: Point, to: Point) -> u16 {
+pub(in crate::world) fn survivor_gap(distance: Distance, from: Point, to: Point) -> u16 {
     match distance {
         Distance::Square => from.x.abs_diff(to.x).max(from.y.abs_diff(to.y)),
         Distance::Circular => (squared_distance(from, to) as f64).sqrt() as u16,
@@ -192,17 +202,12 @@ impl World<'_> {
     /// only what was saved against it.
     fn temper(&self, m: &Monster<'_>, against: Option<&str>) -> (i32, i32) {
         let def = self.monster_definition(m.kind);
-        let native = m.native.as_ref();
-        let morale = native
-            .and_then(|n| n.mood.morale)
-            .unwrap_or_else(|| def.map_or(0, |d| d.morale));
+        let mood = m.mood();
+        let morale = mood.morale.unwrap_or_else(|| def.map_or(0, |d| d.morale));
         let anger = match against {
-            Some(faction) if m.has_monster_flag("FACTION_MEMORY") => native
-                .and_then(|n| n.mount_anger.get(faction))
-                .copied()
-                .unwrap_or(0),
-            _ => native
-                .and_then(|n| n.mood.anger)
+            Some(faction) if m.has_monster_flag("FACTION_MEMORY") => m.anger_towards(faction),
+            _ => mood
+                .anger
                 .unwrap_or_else(|| def.map_or(0, |d| d.aggression)),
         };
         (morale, anger)
@@ -216,7 +221,11 @@ impl World<'_> {
     }
 
     /// monster::attitude_to for two different monsters.
-    pub(super) fn attitude_to_monster(&self, actor: &Monster<'_>, other: &Monster<'_>) -> Stance {
+    pub(in crate::world) fn attitude_to_monster(
+        &self,
+        actor: &Monster<'_>,
+        other: &Monster<'_>,
+    ) -> Stance {
         let ridden = self.ridden_slot() == Some(other.spawn_index);
         if !ridden && other.has_monster_flag("RIDEABLE_MECH") {
             return Stance::Neutral;
@@ -250,15 +259,11 @@ impl World<'_> {
         stance(relation, morale, anger)
     }
 
-    fn survivor_threat(&self) -> i8 {
+    pub(in crate::world) fn survivor_threat(&self) -> i8 {
         let held = self
             .weapon()
             .and_then(|item| self.item_definition(item))
-            .map(|def| Held {
-                volume_ml: def.volume_ml,
-                gun: def.kind == "GUN",
-                damage: def.bashing.max(def.cutting),
-            });
+            .map(Held::of);
         let huge = self
             .mutations()
             .filter_map(|m| m.body_size.as_deref())

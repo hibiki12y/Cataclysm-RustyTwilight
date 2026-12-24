@@ -244,7 +244,9 @@ impl<'a> World<'a> {
         self.enter_environment(&old, id, next.paused_at);
         self.enter_traps();
         self.enter_settlement(next.paused_at);
+        let stayed = self.monster_slots();
         self.advance_lifecycle(next.paused_at, true);
+        self.settle_moods(next.paused_at, &stayed);
         self.enter_water();
         self.refresh_vehicle_sight();
         let departure = previous.player;

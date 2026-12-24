@@ -2,7 +2,7 @@
 
 pub(super) mod gait;
 mod residents;
-mod targets;
+pub(super) mod targets;
 mod vehicles;
 
 use std::cmp::Reverse;
@@ -105,10 +105,12 @@ impl World<'_> {
                 if self.combat_enabled() {
                     self.advance_monster_bleeding(now / SCALE);
                 }
+                let fire = self.fire_levels();
                 if self.death_blasts_enabled() {
                     self.advance_burning();
                 }
                 self.corrode_monsters(now / SCALE * SCALE);
+                self.heal_monsters(now / SCALE, &fire);
                 // The game checks the riding animal once per calendar
                 // turn before allowing nearby creatures to act.
                 self.check_mount_spook(now);
@@ -127,6 +129,7 @@ impl World<'_> {
                 if self.hp == 0 {
                     return;
                 }
+                self.advance_moods(now / SCALE);
                 if timed_deaths {
                     self.elapsed_moves = now;
                 }

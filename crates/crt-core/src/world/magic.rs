@@ -781,7 +781,9 @@ impl<'a> World<'a> {
                             dealt,
                         });
                     }
-                    let outcome = self.damage_monster_rows(index, total, &rows);
+                    let outcome = self.land_blow(index, super::mood::Culprit::Character, |world| {
+                        world.damage_monster_rows(index, total, &rows)
+                    });
                     ensure!(
                         outcome != Outcome::Blocked,
                         "cannot place spell victim loot"

@@ -131,7 +131,10 @@ impl World<'_> {
                 };
                 let monster = self.zombies[i].kind.id().to_owned();
                 let position = self.zombies[i].position;
-                let outcome = self.damage_monster_rows(i, u32::from(raw), &[damage]);
+                let by = crate::world::mood::Culprit::Character;
+                let outcome = self.land_harm(i, by, |world| {
+                    world.damage_monster_rows(i, u32::from(raw), &[damage])
+                });
                 ensure!(outcome != Outcome::Blocked, "cannot place collision loot");
                 result.hits.push(SpellHit {
                     position,

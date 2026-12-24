@@ -157,6 +157,7 @@ pub use super::magic::SpellStatus;
 pub use super::martial::ActiveBuff;
 pub use super::mobility::Posture;
 pub use super::monster_guns::MonsterGunStatus;
+pub use super::mood::Healed;
 pub use super::mounts::AnimalCare;
 pub use super::mounts::AnimalProduct;
 pub use super::mounts::AnimalWork;

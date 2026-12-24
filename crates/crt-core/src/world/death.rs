@@ -113,6 +113,7 @@ impl World<'_> {
         let hp = self.zombies[index].hp;
         if damage < u32::from(hp) {
             self.zombies[index].hp -= damage as u16;
+            self.wound_mood(index, damage);
             Outcome::Hit
         } else if self.remove_slain_monster(index, credit, damage - u32::from(hp), blasts) {
             Outcome::Killed
@@ -195,6 +196,7 @@ impl World<'_> {
         let player_kill = credit == KillCredit::Survivor;
         let consumed = burst.consumes_body();
         self.record_death(index, player_kill, consumed, excess);
+        let mourning = self.mourners(index);
         let slain = self.zombies.remove(index);
         if self.ridden_slot() == Some(slain.spawn_index) {
             self.release_mount();
@@ -220,6 +222,9 @@ impl World<'_> {
             blasts.drop_after(slain.position, after);
         }
         self.place_offspring(offspring);
+        if let Some(mourning) = mourning {
+            self.mourn(mourning);
+        }
         true
     }
 }

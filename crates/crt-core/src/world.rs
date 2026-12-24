@@ -780,6 +780,7 @@ impl<'a> World<'a> {
     pub fn clear_action_feedback(&mut self) {
         self.clear_sleep_feedback();
         self.clear_mount_fear_feedback();
+        self.clear_heal_notices();
         if let Some(state) = &mut self.traps {
             state.clear();
         }
@@ -1323,6 +1324,9 @@ impl<'a> World<'a> {
         if self.combat_enabled() {
             return self.combat_strike(index, cost, reach);
         }
-        self.finish_strike(index, u32::from(self.attack_damage()))
+        let damage = u32::from(self.attack_damage());
+        self.land_blow(index, mood::Culprit::Character, |world| {
+            world.finish_strike(index, damage)
+        })
     }
 }
