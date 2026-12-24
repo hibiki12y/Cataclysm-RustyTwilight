@@ -41,6 +41,8 @@ pub(super) struct MissionState {
     messages: History,
     #[serde(default, skip_serializing_if = "crate::mission::Diary::is_empty")]
     diary: crate::mission::Diary,
+    #[serde(default, skip_serializing_if = "crate::safe_mode::SafeMode::is_empty")]
+    safe_mode: crate::safe_mode::SafeMode,
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     learned: std::collections::BTreeSet<String>,
     battery: Point,
@@ -130,6 +132,7 @@ impl MissionState {
             notice: session.announced.clone(),
             messages: session.history.clone(),
             diary: game.diary.clone(),
+            safe_mode: session.safe_mode.clone(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
@@ -603,6 +606,12 @@ impl MissionState {
         );
         self.diary.validate()?;
         session.mission.diary = self.diary.clone();
+        ensure!(
+            self.safe_mode.is_empty()
+                || session.mission.world.in_wave(crt_core::gates::UI_SAFE_MODE),
+            "safe mode requires newer rules"
+        );
+        session.safe_mode = self.safe_mode.restore()?;
         session.restore_commands(&saved.actions, self.committed)
     }
 }

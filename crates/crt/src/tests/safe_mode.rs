@@ -1,1 +1,307 @@
-//! Planned for the package `ui-safe-mode`.
+//! Safe mode rules: blocking newly seen enemies without spending a turn,
+//! ignoring once, adding/deleting rules in the shared ListPanel, persistence
+//! across checkpoints, wave gating and KO/EN layout checks.
+
+use crt_core::{MonsterAttitude, Point, ZombieStats};
+use serde_json::{json, Value};
+use unicode_width::UnicodeWidthStr;
+
+use super::*;
+use crate::{
+    checkpoint,
+    client::tests::{checkout, encode},
+    controls::panels::tests::game as new_game,
+    mission::Mission,
+    safe_mode::{
+        self, RuleAttitude, RuleState, SafeMode, ADD, CLEAR_IGNORED, DELETE, TOGGLE, WHITELIST,
+    },
+    view::{Language, View},
+};
+
+fn spawn_hostile(session: &mut Session<'_>, at: Point) {
+    session
+        .mission
+        .world
+        .spawn_zombie(
+            at,
+            ZombieStats {
+                hp: 20,
+                speed: 100,
+                vision_night: 10,
+                melee_dice: 1,
+                melee_dice_sides: 2,
+                attack_cost: 100,
+            },
+        )
+        .unwrap();
+}
+
+/// Checks iterative wildcard matching, attitude/distance filtering, whitelist
+/// override ordering, and BN `is_sound_safe` semantics.
+#[test]
+fn safe_mode_rules_match_monsters_and_sounds() {
+    assert!(safe_mode::wildcard_match("Zombie Brute", "zombie*"));
+    assert!(safe_mode::wildcard_match("zombie", "*ZOM*"));
+    assert!(!safe_mode::wildcard_match("zombie", ""));
+    assert!(!safe_mode::wildcard_match("wolf", "zombie*"));
+
+    let mut mode = SafeMode::default();
+    assert_eq!(
+        mode.check_monster("zombie", MonsterAttitude::Attack, 10),
+        RuleState::Blacklisted
+    );
+    assert_eq!(
+        mode.check_monster("deer", MonsterAttitude::Flee, 3),
+        RuleState::None
+    );
+
+    mode.add_rule("zombie*", RuleAttitude::Hostile, 5, false)
+        .unwrap();
+    assert_eq!(
+        mode.check_monster("zombie brute", MonsterAttitude::Attack, 5),
+        RuleState::Blacklisted
+    );
+    assert_eq!(
+        mode.check_monster("zombie brute", MonsterAttitude::Attack, 6),
+        RuleState::None
+    );
+    assert_eq!(
+        mode.check_monster("zombie brute", MonsterAttitude::Friend, 2),
+        RuleState::None
+    );
+
+    // Whitelist overrides earlier blacklist.
+    mode.add_rule("*brute", RuleAttitude::Any, 0, true).unwrap();
+    assert_eq!(
+        mode.check_monster("zombie brute", MonsterAttitude::Attack, 3),
+        RuleState::Whitelisted
+    );
+
+    // Sound safety matches BN: whitelist marks safe, blacklist returns false.
+    let mut sounds = SafeMode::default();
+    assert!(!sounds.is_sound_safe("shriek", 10));
+    sounds
+        .add_rule("shriek", RuleAttitude::Any, 5, true)
+        .unwrap();
+    assert!(sounds.is_sound_safe("shriek", 5));
+    assert!(!sounds.is_sound_safe("shriek", 4));
+    sounds
+        .add_rule("shriek", RuleAttitude::Any, 8, false)
+        .unwrap();
+    assert!(!sounds.is_sound_safe("shriek", 10));
+}
+
+/// Checks that safe mode blocks movement on a newly seen enemy with 0 elapsed
+/// moves, reports its name, and allows moving past it once ignored.
+#[test]
+fn safe_mode_blocks_once_without_spending_time() {
+    let mut session = new_game();
+    let target = Point {
+        x: session.mission.world.player().x + 2,
+        y: session.mission.world.player().y,
+    };
+    spawn_hostile(&mut session, target);
+    session.safe_mode.enabled = true;
+
+    let before_moves = session.mission.world.elapsed_moves();
+    let before_pos = session.mission.world.player();
+    session.key('d').unwrap();
+
+    assert_eq!(session.mission.world.elapsed_moves(), before_moves);
+    assert_eq!(session.mission.world.player(), before_pos);
+    let report = session.report.as_ref().expect("safe mode warning reported");
+    assert!(report.text(Language::En).contains("Safe mode"));
+    assert!(report.text(Language::Ko).contains("안전 모드"));
+    assert_eq!(session.safe_mode.ignored.len(), 1);
+
+    // Moving again proceeds because that enemy is already ignored.
+    session.key('d').unwrap();
+    assert!(session.mission.world.elapsed_moves() > before_moves);
+    assert_ne!(session.mission.world.player(), before_pos);
+}
+
+/// Checks adding, toggling, deleting rules through the shared ListPanel,
+/// wave gating, checkpoint roundtrip/omission, and KO/EN 56x21 + 80x24 layout.
+#[test]
+fn safe_mode_panel_wave_gate_persistence_and_layout() {
+    // Pre-wave game disables safe mode panel and movement interception.
+    let (data, maps) = checkout();
+    let mut old = Session::new(Mission::new(data).unwrap());
+    assert!(old.open_panel("safe_mode").is_err());
+
+    let mut session = new_game();
+    // Empty state is omitted from checkpoint JSON.
+    let empty_json: Value = serde_json::from_slice(&encode(&session)).unwrap();
+    assert!(empty_json["game"]["state"].get("safe_mode").is_none());
+
+    // Toggle on and add a rule via the shared ListPanel + text editor.
+    session.open_panel("safe_mode").unwrap();
+    session.pick("safe_mode", 0, TOGGLE).unwrap();
+    assert!(session.safe_mode.enabled);
+    session.pick("safe_mode", 0, ADD).unwrap();
+    for ch in "zombie*|hostile|4".chars() {
+        session.key(ch).unwrap();
+    }
+    session.key('\n').unwrap();
+    assert_eq!(session.safe_mode.rules.len(), 1);
+    assert_eq!(session.safe_mode.rules[0].name, "zombie*");
+    assert_eq!(session.safe_mode.rules[0].attitude, RuleAttitude::Hostile);
+    assert_eq!(session.safe_mode.rules[0].distance, 4);
+    assert!(!session.safe_mode.rules[0].whitelist);
+
+    // Toggle blacklist -> whitelist on row 1.
+    session.pick("safe_mode", 1, WHITELIST).unwrap();
+    assert!(session.safe_mode.rules[0].whitelist);
+
+    // Check KO/EN panel rendering fits within 56x21 and 80x24.
+    let menu = session.panel().cloned().unwrap_or_default();
+    for language in [Language::Ko, Language::En] {
+        let panel = safe_mode::list(&session, &menu, language);
+        assert!(panel.title.width() <= 56, "title too wide: {}", panel.title);
+        for (width, height) in [(56u16, 21u16), (80u16, 24u16)] {
+            let rendered = View {
+                language,
+                color: false,
+            }
+            .frame(&session, width, height);
+            assert!(
+                rendered.lines().count() <= usize::from(height),
+                "too many rows in {language:?} {width}x{height}:\n{rendered}"
+            );
+            for line in rendered.lines() {
+                assert!(
+                    line.width() <= usize::from(width),
+                    "line exceeds {width} cols in {language:?}: {line}"
+                );
+            }
+        }
+    }
+
+    // Roundtrip through checkpoint and verify persisted state.
+    let bytes = encode(&session);
+    let saved_json: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(saved_json["game"]["state"].get("safe_mode").is_some());
+    let mut restored = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(restored.safe_mode, session.safe_mode);
+
+    // Reject unknown fields in safe_mode checkpoint data.
+    let mut tampered = saved_json;
+    tampered["game"]["state"]["safe_mode"]["bogus"] = json!(true);
+    assert!(checkpoint::signed(tampered)
+        .and_then(|bytes| checkpoint::decode_with_maps(&bytes, data, maps))
+        .is_err());
+
+    // Reject non-empty safe_mode tampered into an earlier-wave (Mission::new) save.
+    let mut old_json: Value = serde_json::from_slice(&encode(&old)).unwrap();
+    old_json["game"]["state"]["safe_mode"] = json!({ "enabled": true });
+    assert!(checkpoint::signed(old_json)
+        .and_then(|bytes| checkpoint::decode_with_maps(&bytes, data, maps))
+        .is_err());
+
+    // Delete the rule and clear ignored entries.
+    restored
+        .safe_mode
+        .ignored
+        .insert(safe_mode::IgnoredMonster {
+            zone: "valley".to_owned(),
+            name: "zombie".to_owned(),
+            index: 0,
+        });
+    restored.open_panel("safe_mode").unwrap();
+    restored.pick("safe_mode", 0, CLEAR_IGNORED).unwrap();
+    assert!(restored.safe_mode.ignored.is_empty());
+    restored.pick("safe_mode", 1, DELETE).unwrap();
+    assert!(restored.safe_mode.rules.is_empty());
+    // Ensure a Mission constructed directly still builds cleanly.
+    let _ = Mission::new(data).unwrap();
+}
+
+/// Checks that ignored enemies are keyed by stable `spawn_index` rather than
+/// their vector offset: killing the first of two same-named zombies must not
+/// silence safe mode for the second.
+#[test]
+fn safe_mode_ignores_by_spawn_index_not_vector_offset() {
+    let (data, _) = checkout();
+    let spec: crt_core::MapSpec = serde_json::from_value(json!({
+        "rows": [".......", ".......", "......."],
+        "fill_ter": "t_floor"
+    }))
+    .unwrap();
+    let mut world = crt_core::World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world
+        .spawn_zombie(
+            Point { x: 2, y: 1 },
+            ZombieStats {
+                hp: 1,
+                speed: 100,
+                vision_night: 10,
+                melee_dice: 1,
+                melee_dice_sides: 1,
+                attack_cost: 100,
+            },
+        )
+        .unwrap();
+    world
+        .spawn_zombie(
+            Point { x: 4, y: 1 },
+            ZombieStats {
+                hp: 20,
+                speed: 100,
+                vision_night: 10,
+                melee_dice: 1,
+                melee_dice_sides: 2,
+                attack_cost: 100,
+            },
+        )
+        .unwrap();
+    let mut session = new_game();
+    session.mission.world = world;
+    let first_spawn = session.mission.world.monsters()[0].spawn_index();
+    let second_spawn = session.mission.world.monsters()[1].spawn_index();
+    assert_ne!(first_spawn, second_spawn);
+
+    session.safe_mode.enabled = true;
+    // First move blocks on zombie 0 and records its spawn_index.
+    let before = session.mission.world.elapsed_moves();
+    session.key('d').unwrap();
+    assert_eq!(session.mission.world.elapsed_moves(), before);
+    assert_eq!(session.safe_mode.ignored.len(), 1);
+    assert_eq!(
+        session.safe_mode.ignored.iter().next().unwrap().index,
+        first_spawn
+    );
+
+    // Kill the first zombie directly so the second shifts into vector index 0
+    // before safe mode has seen it.
+    for _ in 0..8 {
+        if session
+            .mission
+            .world
+            .monsters()
+            .iter()
+            .all(|m| m.spawn_index() != first_spawn || m.hp == 0)
+        {
+            break;
+        }
+        session
+            .mission
+            .world
+            .apply(crt_core::Action::Step(crt_core::Direction::East));
+    }
+    assert_eq!(session.mission.world.monsters().len(), 1);
+    assert_eq!(
+        session.mission.world.monsters()[0].spawn_index(),
+        second_spawn
+    );
+
+    // Even at vector index 0, the second zombie still triggers safe mode.
+    let before_second = session.mission.world.elapsed_moves();
+    session.key('d').unwrap();
+    assert_eq!(session.mission.world.elapsed_moves(), before_second);
+    assert!(session
+        .safe_mode
+        .ignored
+        .iter()
+        .any(|entry| entry.index == second_spawn));
+}
