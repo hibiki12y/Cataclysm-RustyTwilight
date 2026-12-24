@@ -17,4 +17,6 @@ pub(in crate::world) const JOBS: &[&Job] = &[
     &tools::REPAIR,
     &tools::NOISE,
     &tools::CLOSED,
+    &super::processing::furnaces::LIGHT,
+    &super::processing::furnaces::COLLECT,
 ];

@@ -87,9 +87,16 @@ impl Subsystem for Processing {
         ensure!(!self.batches.is_empty(), "empty processing state");
         for batch in &self.batches {
             ensure!(!batch.zone.is_empty(), "empty processing zone");
+            let expected_end = batch.started_at.saturating_add(
+                batch
+                    .kind
+                    .duration_seconds()
+                    .saturating_mul(crate::MOVES_PER_TURN as u64),
+            );
             ensure!(
-                batch.finishes_at > batch.started_at
+                batch.finishes_at == expected_end
                     && batch.started_at <= world.elapsed_moves
+                    && (batch.zone != world.active_zone() || world.map.at(batch.at).is_some())
                     && batch.product_charges > 0
                     && batch.unfinished_charges > 0,
                 "invalid processing batch"

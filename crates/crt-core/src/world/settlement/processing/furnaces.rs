@@ -49,9 +49,14 @@ fn charges_per_liter(world: &World<'_>, id: &str) -> u64 {
         .item_kind(id)
         .and_then(|kind| world.item_definition(kind))
         .and_then(|def| {
-            let vol_ml = def.volume_for(1);
-            let stack = u64::from(def.stack_size.max(1));
-            (vol_ml > 0).then(|| stack.saturating_mul(1000) / vol_ml)
+            // Exact BN `itype::charges_per_volume` (`src/itype.cpp:149`):
+            // `count_by_charges() ? stack_size : 1`, divided by raw `volume_ml`.
+            let stack = if def.count_by_charges {
+                u64::from(def.stack_size.max(1))
+            } else {
+                1
+            };
+            (def.volume_ml > 0).then(|| stack.saturating_mul(1000) / def.volume_ml as u64)
         })
         .filter(|&n| n > 0)
         .unwrap_or(DEFAULT_CHARGES_PER_LITER)
@@ -172,6 +177,174 @@ impl World<'_> {
     }
 }
 
+/// Examine job to light an empty charcoal kiln or arc furnace.
+pub(in crate::world::settlement) const LIGHT: crate::work::Job = crate::work::Job {
+    id: "furnace_light",
+    wave: gates::ITEMS_FURNACES_KILNS,
+    name: ("가마에 불 붙이기", "Fire furnace"),
+    interruption: crate::work::Interruption::Restart,
+    choices: |world, worker, target| {
+        let (crate::work::Worker::Survivor, &crate::work::Target::Square(at)) = (worker, target)
+        else {
+            return Vec::new();
+        };
+        let furn = world
+            .map()
+            .at(at)
+            .and_then(|c| c.furniture)
+            .and_then(|f| f.site.examine.as_deref());
+        let kind = match furn {
+            Some("kiln_empty") => Some("kiln"),
+            Some("arcfurnace_empty") => Some("arc"),
+            _ => None,
+        };
+        kind.filter(|_| world.furnace_status(at).is_none())
+            .into_iter()
+            .map(|pick| crate::work::Choice {
+                pick: pick.to_owned(),
+                ..crate::work::Choice::default()
+            })
+            .collect()
+    },
+    plan: |world, order| {
+        let crate::work::Target::Square(at) = order.target else {
+            return Err(crate::work::Words::new(
+                "가마가 없습니다.",
+                "No furnace there.",
+            ));
+        };
+        if world.furnace_status(at).is_some() {
+            return Err(crate::work::Words::new(
+                "이미 작동 중입니다.",
+                "Already burning.",
+            ));
+        }
+        Ok(crate::work::Plan {
+            moves: 100,
+            note: None,
+        })
+    },
+    ready: |world, work| match work.order.target {
+        crate::work::Target::Square(at) if world.furnace_status(at).is_none() => Ok(()),
+        _ => Err(crate::work::Words::new(
+            "이미 작동 중입니다.",
+            "Already burning.",
+        )),
+    },
+    check: |_, work| {
+        ensure!(
+            matches!(work.order.pick.as_str(), "kiln" | "arc")
+                && matches!(work.order.target, crate::work::Target::Square(_))
+                && work.order.answer == crate::work::Answer::None,
+            "invalid furnace_light work"
+        );
+        Ok(())
+    },
+    finish: |world, work| {
+        let crate::work::Target::Square(at) = work.order.target else {
+            bail!("furnace stands on a square");
+        };
+        let kind = match work.order.pick.as_str() {
+            "arc" => ProcessingKind::ArcFurnace,
+            _ => ProcessingKind::Kiln,
+        };
+        let total_ml: u64 = world
+            .items
+            .batches()
+            .filter(|(_, b)| b.position == Some(at))
+            .map(|(_, b)| {
+                world
+                    .item_definition(b.kind)
+                    .map_or(0, |d| d.volume_for(b.count))
+            })
+            .sum();
+        let said = match world.start_furnace(at, kind, total_ml) {
+            Ok(_) => crate::work::Words::new("가마에 불을 붙였습니다.", "You fire the furnace."),
+            Err(_) => {
+                crate::work::Words::new("재료가 부족합니다.", "Not enough material in the furnace.")
+            }
+        };
+        Ok(crate::work::Finish {
+            said: vec![said],
+            next: None,
+        })
+    },
+    ..crate::work::Job::PLAIN
+};
+
+/// Examine job to check or collect a running charcoal kiln or arc furnace.
+pub(in crate::world::settlement) const COLLECT: crate::work::Job = crate::work::Job {
+    id: "furnace_collect",
+    wave: gates::ITEMS_FURNACES_KILNS,
+    name: ("가마 확인하기", "Check furnace"),
+    interruption: crate::work::Interruption::Restart,
+    choices: |world, worker, target| {
+        let (crate::work::Worker::Survivor, &crate::work::Target::Square(at)) = (worker, target)
+        else {
+            return Vec::new();
+        };
+        world
+            .furnace_status(at)
+            .into_iter()
+            .map(|_| crate::work::Choice {
+                pick: "check".to_owned(),
+                ..crate::work::Choice::default()
+            })
+            .collect()
+    },
+    plan: |world, order| {
+        let crate::work::Target::Square(at) = order.target else {
+            return Err(crate::work::Words::new(
+                "가마가 없습니다.",
+                "No furnace there.",
+            ));
+        };
+        if world.furnace_status(at).is_none() {
+            return Err(crate::work::Words::new(
+                "가마가 비어 있습니다.",
+                "The furnace is empty.",
+            ));
+        }
+        Ok(crate::work::Plan {
+            moves: 100,
+            note: None,
+        })
+    },
+    ready: |world, work| match work.order.target {
+        crate::work::Target::Square(at) if world.furnace_status(at).is_some() => Ok(()),
+        _ => Err(crate::work::Words::new(
+            "가마가 비어 있습니다.",
+            "The furnace is empty.",
+        )),
+    },
+    check: |_, work| {
+        ensure!(
+            work.order.pick == "check"
+                && matches!(work.order.target, crate::work::Target::Square(_))
+                && work.order.answer == crate::work::Answer::None,
+            "invalid furnace_collect work"
+        );
+        Ok(())
+    },
+    finish: |world, work| {
+        let crate::work::Target::Square(at) = work.order.target else {
+            bail!("furnace stands on a square");
+        };
+        let said = match world.collect_furnace(at)? {
+            Some((kind, charges)) => crate::work::Words::new(
+                format!("{} {charges}개를 꺼냈습니다.", kind.product_id()),
+                format!("It yielded {charges} {}.", kind.product_id()),
+            ),
+            None => crate::work::Words::new("아직 타고 있습니다.", "It is still burning."),
+        };
+        Ok(crate::work::Finish {
+            said: vec![said],
+            next: None,
+        })
+    },
+    ..crate::work::Job::PLAIN
+};
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,5 +442,51 @@ mod tests {
             .start_furnace(Point { x: 1, y: 0 }, ProcessingKind::Kiln, 5_000)
             .is_err());
         assert!(old.compact_metal(Point { x: 1, y: 0 }, 1000, 100).is_err());
+    }
+
+    #[test]
+    fn charges_per_liter_matches_bn_catalog() {
+        let (_, w) = world_with(&["."], Point { x: 0, y: 0 }, Wave::CURRENT);
+        assert_eq!(charges_per_liter(&w, "charcoal"), 40);
+        assert_eq!(charges_per_liter(&w, "unfinished_charcoal"), 4);
+        assert_eq!(charges_per_liter(&w, "unfinished_cac2"), 4);
+        assert_eq!(charges_per_liter(&w, "chem_carbide"), 3448);
+    }
+
+    #[test]
+    fn tampered_processing_snapshots_are_rejected() {
+        let (_, mut w) = world_with(&["...", "...", "..."], Point { x: 1, y: 1 }, Wave::CURRENT);
+        let fresh = w.clone();
+        w.start_furnace(Point { x: 0, y: 0 }, ProcessingKind::Kiln, 10_000)
+            .unwrap();
+        let good = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+
+        // Tampered `finishes_at`.
+        let mut bad_time = good.clone();
+        bad_time["features"]["processing"]["batches"][0]["finishes_at"] = serde_json::json!(1);
+        let decoded: crate::WorldSnapshot = serde_json::from_value(bad_time).unwrap();
+        assert!(fresh
+            .clone()
+            .restore_snapshot(&decoded, |_| anyhow::bail!("no zone"))
+            .is_err());
+
+        // Out-of-bounds `at`.
+        let mut bad_pos = good.clone();
+        bad_pos["features"]["processing"]["batches"][0]["at"] =
+            serde_json::json!({"x": 99, "y": 99});
+        let decoded: crate::WorldSnapshot = serde_json::from_value(bad_pos).unwrap();
+        assert!(fresh
+            .clone()
+            .restore_snapshot(&decoded, |_| anyhow::bail!("no zone"))
+            .is_err());
+
+        // Non-empty `processing` on earlier wave.
+        let mut bad_wave = good;
+        bad_wave["wave"] = serde_json::json!(1);
+        let decoded: crate::WorldSnapshot = serde_json::from_value(bad_wave).unwrap();
+        assert!(fresh
+            .clone()
+            .restore_snapshot(&decoded, |_| anyhow::bail!("no zone"))
+            .is_err());
     }
 }
