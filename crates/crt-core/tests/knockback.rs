@@ -34,6 +34,9 @@ fn catalog() -> &'static Catalog {
         wall["bash"] = json!({"str_min":40,"str_max":210,"ter_set":"t_floor","sound":"a","sound_fail":"b"});
         let mut pane = terrain("t_pane", 0, "|", &["TRANSPARENT"]);
         pane["bash"] = json!({"str_min":3,"str_max":6,"ter_set":"t_floor","sound":"a","sound_fail":"b"});
+        // As a house window: a part of `bash`, and the rest from its parent.
+        let window = json!({"type":"terrain","id":"t_curtained","copy-from":"t_pane","symbol":"\"",
+            "bash":{"items":[]}});
         let monster = |id: &str, extra: Value| {
             let mut row = json!({"type":"MONSTER","id":id,"copy-from":"target"});
             row.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -45,6 +48,7 @@ fn catalog() -> &'static Catalog {
             terrain("t_shards", 2, "_", &["SHARP", "TRANSPARENT"]),
             wall,
             pane,
+            window,
             json!({"type":"MONSTER","id":"target","hp":1500,"speed":0,"vision_day":10,"vision_night":10,
                 "aggression":100,"morale":100,"melee_skill":0,"weight":"81500 g","flags":["SEES"]}),
             monster("frail", json!({"hp":4})),
@@ -66,7 +70,7 @@ fn catalog() -> &'static Catalog {
 /// A new fight of a strong survivor. `wave` picks the rules of the campaign.
 fn fight(row: &str, style: &str, seed: u64, wave: Option<Wave>) -> World<'static> {
     let spec: MapSpec = serde_json::from_value(json!({"rows":[row],"fill_ter":"t_floor",
-        "terrain":{"#":"t_wall","|":"t_pane","~":"t_water","_":"t_shards"}}))
+        "terrain":{"#":"t_wall","|":"t_pane","%":"t_curtained","~":"t_water","_":"t_shards"}}))
     .unwrap();
     let data = catalog();
     let mut w = World::new(spec.build(data).unwrap(), p(2)).unwrap();
@@ -299,6 +303,18 @@ fn a_kill_in_the_way_lets_the_throw_go_on() {
 #[test]
 fn a_thrown_body_breaks_a_weak_obstacle() {
     for (_, w) in blows("....|....", KICK, 48, spawn(3, "target")) {
+        assert_eq!(w.monsters()[0].position, p(4));
+        assert!([0, 6, 12].contains(&raw(flight(&w).unwrap())));
+    }
+}
+
+/// What: a flung body also breaks a window whose data writes only a part of its
+/// `bash` block, as the house windows of BN do. Why: BN takes the strength from
+/// the parent, and a throw must see the same window as a blow. How: throw the
+/// target at such a window; it flies through as through the plain pane.
+#[test]
+fn a_thrown_body_breaks_a_window_with_inherited_strength() {
+    for (_, w) in blows("....%....", KICK, 48, spawn(3, "target")) {
         assert_eq!(w.monsters()[0].position, p(4));
         assert!([0, 6, 12].contains(&raw(flight(&w).unwrap())));
     }
