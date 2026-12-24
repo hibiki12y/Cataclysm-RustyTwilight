@@ -38,6 +38,7 @@ subsystems! {
     pickup_rules: super::items::auto_pickup::Rules,
     addictions: super::addiction::Addictions,
     processing: super::settlement::processing::Processing,
+    mill_smoker: super::settlement::processing::mill::Timers,
     source_missions: super::community::SourceMissions,
     signs: super::worksite::interior::Signs,
 }
