@@ -16,7 +16,7 @@ mod decay;
 mod deployment;
 pub(super) use deployment::RobotOrigin;
 pub use deployment::{DeployedRobot, RobotDeployment};
-mod dissection;
+pub(in crate::world) mod dissection;
 mod fungus;
 mod harvest;
 pub(super) use fungus::Conversion;

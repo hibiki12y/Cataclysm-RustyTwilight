@@ -11,6 +11,8 @@ mod breeding;
 mod butchery;
 #[path = "../control_attacks.rs"]
 mod control_attacks;
+#[path = "../dissection.rs"]
+mod dissection;
 #[path = "../encounter.rs"]
 mod encounter;
 #[path = "../encounter_items.rs"]

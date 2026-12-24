@@ -236,7 +236,7 @@ impl World<'_> {
         Condition {
             damage_level: damage_level(body.damage.into()),
             gibbed: body.gibbed,
-            bled: marked("BLED"),
+            bled: marked("BLED") || body.carved.is_bled(),
             skinned,
             quartered,
             dressed,
@@ -306,6 +306,132 @@ impl World<'_> {
             taken.practice = taken.practice.map(|p| p + 1);
         }
         Ok(taken)
+    }
+
+    /// Take blood entries from `body` via `ACT_BLEED`.
+    pub(super) fn take_blood(
+        &mut self,
+        body: &Corpse,
+        hands: &mut Hands,
+        rolls: &mut Random,
+    ) -> Result<Vec<u64>> {
+        let data = self.map.catalog();
+        let def = data
+            .monster_definition(&body.monster)
+            .context("unknown species")?;
+        let state = self.condition_of(body);
+        let species_g = u32::try_from(def.life.weight_mg / 1000).context("excessive weight")?;
+        let mass = amounts::mass(species_g, amounts::between(-0.1, 0.1, rolls), state);
+        let mut out = Vec::new();
+        let Some(entries) = data.body_yields(def) else {
+            return Ok(out);
+        };
+        for entry in entries {
+            if entry.part != Part::Blood {
+                continue;
+            }
+            let skill = hands.care(rolls);
+            let amount = amounts::raw_amount(entry, mass, skill, state, rolls);
+            let Some(item_def) = data
+                .item_definition(&entry.drop)
+                .filter(|_| data.spawn_enabled(SpawnKind::Item, &entry.drop))
+            else {
+                continue;
+            };
+            let item_g = u32::try_from(item_def.weight_mg / 1000).unwrap_or(0);
+            let count = if entry.mass_ratio != 0. && item_g > 0 {
+                amounts::to_items(entry, amount, hands.efficiency(), species_g, item_g)
+            } else {
+                amount
+            };
+            if count <= 0 {
+                continue;
+            }
+            let Some(kind) = data.item_kind(&entry.drop) else {
+                continue;
+            };
+            let age = body
+                .age_seconds
+                .map(|s| s as i128 * i128::from(MOVES_PER_TURN));
+            let dropped = self.place_loose_liquid(
+                self.player,
+                kind,
+                count.min(i32::from(u16::MAX)) as u16,
+                age,
+            )?;
+            out.extend(dropped);
+        }
+        Ok(out)
+    }
+
+    /// Extract bionic entries from `body` via `ACT_DISSECT`. Intact CBMs
+    /// receive `fault_bionic_nonsterile` and `fault_bionic_salvaged`; failed
+    /// or `BIONIC_FAULTY` implants become `burnt_out_bionic` without faults.
+    pub(super) fn take_bionics(
+        &mut self,
+        body: &Corpse,
+        roll: i32,
+        rolls: &mut Random,
+    ) -> Result<(Vec<u64>, usize)> {
+        let data = self.map.catalog();
+        let def = data
+            .monster_definition(&body.monster)
+            .context("unknown species")?;
+        let Some(entries) = data.body_yields(def) else {
+            return Ok((Vec::new(), 0));
+        };
+        let mut out = Vec::new();
+        let mut discovered = 0usize;
+        let burnt_kind = data.item_kind("burnt_out_bionic");
+        let roll = roll.max(1);
+        let mut budget = usize::from(u16::MAX);
+        for entry in entries {
+            if !matches!(entry.part, Part::Bionic | Part::BionicGroup) {
+                continue;
+            }
+            let drawn = match entry.part {
+                Part::Bionic => vec![(entry.drop.clone(), 1)],
+                Part::BionicGroup => {
+                    if !data.item_groups.contains(&entry.drop) {
+                        continue;
+                    }
+                    data.item_groups.roll(&entry.drop, rolls, &mut budget)?
+                }
+                _ => unreachable!(),
+            };
+            for (item_id, count) in drawn {
+                let def_opt = data
+                    .item_definition(&item_id)
+                    .filter(|_| data.spawn_enabled(SpawnKind::Item, &item_id));
+                let is_bionic = def_opt.is_some_and(|d| d.kind == "BIONIC_ITEM");
+                let faulty = def_opt.is_some_and(|d| d.flags.contains("BIONIC_FAULTY"));
+                for _ in 0..count {
+                    discovered += 1;
+                    let success = (rolls.below(10) as i32) < roll;
+                    if is_bionic {
+                        if success && !faulty {
+                            if let Some(kind) = data.item_kind(&item_id) {
+                                let id = self.insert_items(kind, 1, Some(self.player))?;
+                                self.update_item_state(id, |s| {
+                                    s.faults.insert("fault_bionic_nonsterile".into());
+                                    s.faults.insert("fault_bionic_salvaged".into());
+                                })?;
+                                out.push(id);
+                            }
+                        } else if let Some(kind) = burnt_kind {
+                            let id = self.insert_items(kind, 1, Some(self.player))?;
+                            out.push(id);
+                        }
+                    } else if success {
+                        if let Some(kind) = data.item_kind(&item_id) {
+                            let id = self.insert_items(kind, 1, Some(self.player))?;
+                            out.push(id);
+                        }
+                    }
+                }
+            }
+        }
+        Ok((out, discovered))
     }
 
     /// Butchery copies the rot of the body, not its share of the shelf life.

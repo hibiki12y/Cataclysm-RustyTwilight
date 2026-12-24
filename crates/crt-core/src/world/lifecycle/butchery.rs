@@ -90,7 +90,7 @@ const fn job<const M: usize>(
 /// What a job remembers.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Notes {
+pub(super) struct Notes {
     species: String,
     /// [`Tired`].
     #[serde(default, skip_serializing_if = "none_yet")]
@@ -101,16 +101,16 @@ fn none_yet(n: &u32) -> bool {
     *n == 0
 }
 
-fn words(ko: &str, en: &str) -> Words {
+pub(super) fn words(ko: &str, en: &str) -> Words {
     Words::new(ko, en)
 }
 
-fn gone() -> Words {
+pub(super) fn gone() -> Words {
     words("시체가 없습니다.", "There's no corpse to butcher!")
 }
 
 /// The body and the deliberate mark that an order names.
-fn named(order: &Order) -> Option<(usize, u64, bool)> {
+pub(super) fn named(order: &Order) -> Option<(usize, u64, bool)> {
     let Target::Corpse(slot) = order.target else {
         return None;
     };
@@ -140,12 +140,12 @@ impl World<'_> {
     }
 
     /// The body that an order or a record names.
-    fn ordered_body(&self, order: &Order) -> Option<&Corpse> {
+    pub(super) fn ordered_body(&self, order: &Order) -> Option<&Corpse> {
         let (slot, died, _) = named(order)?;
         self.reachable_body(slot).ok().filter(|c| c.died_at == died)
     }
 
-    fn species(&self, body: &Corpse) -> Option<&MonsterDefinition> {
+    pub(super) fn species(&self, body: &Corpse) -> Option<&MonsterDefinition> {
         self.map.catalog().monster_definition(&body.monster)
     }
 
@@ -176,7 +176,7 @@ impl World<'_> {
 
     /// Any level of BUTCHER or CUT_FINE that the survivor carries, has as an
     /// implant or has grown.
-    fn has_cutting_tool(&self) -> bool {
+    pub(super) fn has_cutting_tool(&self) -> bool {
         if self.mutation_modifiers().butchering_quality > 0 {
             return true;
         }
@@ -197,7 +197,7 @@ impl World<'_> {
         })
     }
 
-    fn has_butcher_level(&self) -> bool {
+    pub(super) fn has_butcher_level(&self) -> bool {
         self.map
             .catalog()
             .recipe_catalog()
@@ -222,7 +222,7 @@ impl World<'_> {
     }
 
     /// A place to hang a large body and a flat surface for its parts.
-    fn can_hang_and_lay(&self) -> Result<(), Words> {
+    pub(super) fn can_hang_and_lay(&self) -> Result<(), Words> {
         let terrain_or_furniture = |flag: &str| {
             self.workshop().any(|p| {
                 self.map
@@ -461,7 +461,7 @@ impl World<'_> {
     }
 
     /// One unit of the body is used up: a quarter, or the whole of it.
-    fn use_up(&mut self, slot: usize) -> Result<()> {
+    pub(super) fn use_up(&mut self, slot: usize) -> Result<()> {
         let body = self.body_mut(slot)?;
         if !body.as_mut().context("no body")?.carved.use_quarter() {
             *body = None;
@@ -470,7 +470,7 @@ impl World<'_> {
     }
 
     /// The one way to change what a body remembers. A cut body never rises.
-    fn carve(&mut self, slot: usize, change: impl FnOnce(&mut Corpse)) -> Result<()> {
+    pub(super) fn carve(&mut self, slot: usize, change: impl FnOnce(&mut Corpse)) -> Result<()> {
         let body = self.body_mut(slot)?.as_mut().context("no body")?;
         change(body);
         body.revive_at = None;

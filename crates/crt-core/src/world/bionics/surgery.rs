@@ -368,6 +368,7 @@ impl<'a> World<'a> {
             || it.equipped
             || def.kind != "BIONIC_ITEM"
             || self.nonsterile_cbm(id)
+            || self.in_wave(crate::world::gates::ITEMS_DISSECTION) && self.has_bionic_fault(id)
         {
             return None;
         }
@@ -632,7 +633,15 @@ impl<'a> World<'a> {
                 .catalog()
                 .item_kind(kind)
                 .context("missing recovery item")?;
-            r.recovered = Some(next.insert_items(item, 1, Some(next.player))?);
+            let recovered = next.insert_items(item, 1, Some(next.player))?;
+            if next.in_wave(crate::world::gates::ITEMS_DISSECTION)
+                && !b.flags.contains("BIONIC_FAULTY")
+            {
+                next.update_item_state(recovered, |s| {
+                    s.faults.insert("fault_bionic_salvaged".into());
+                })?;
+            }
+            r.recovered = Some(recovered);
         }
         next.bionics
             .as_mut()

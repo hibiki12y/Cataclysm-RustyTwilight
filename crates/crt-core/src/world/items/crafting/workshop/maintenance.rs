@@ -424,16 +424,26 @@ impl World<'_> {
         let dusty_mod = self.in_wave(gates::ITEMS_GUN_UPKEEP_CLOG)
             && self.mod_type(kind)
             && state.faults.iter().all(|fault| fault == DUSTY);
+        let bionic_faults = self.in_wave(gates::ITEMS_DISSECTION)
+            && type_of == Some("BIONIC_ITEM")
+            && state.faults.iter().all(|fault| {
+                matches!(
+                    fault.as_str(),
+                    "fault_bionic_nonsterile" | "fault_bionic_salvaged"
+                )
+            });
         // These are fields of the condition of a gun that can fire.
         let counted =
             self.map.catalog().gun_stats(kind).is_some() && self.gun_reliability_enabled();
-        self.gun_upkeep()
-            && (matches!(type_of, Some("GUN" | "GUNMOD")) || dusty_mod)
-            && state.faults.len() <= MOST_FAULTS
-            && state.faults.iter().all(|fault| {
-                recipes.fault(fault).is_some()
-                    && !(counted && matches!(fault.as_str(), BLACKPOWDER | UNLUBRICATED | SPENT))
-            })
+        bionic_faults
+            || self.gun_upkeep()
+                && (matches!(type_of, Some("GUN" | "GUNMOD")) || dusty_mod)
+                && state.faults.len() <= MOST_FAULTS
+                && state.faults.iter().all(|fault| {
+                    recipes.fault(fault).is_some()
+                        && !(counted
+                            && matches!(fault.as_str(), BLACKPOWDER | UNLUBRICATED | SPENT))
+                })
     }
 
     /// The gun that a tool with `GUN_CLEAN` opens: the wielded one if it has

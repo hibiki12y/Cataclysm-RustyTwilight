@@ -89,11 +89,22 @@ pub struct Carved {
         skip_serializing_if = "Option::is_none"
     )]
     quarters: Option<Quarters>,
+    /// Bled out via `ACT_BLEED`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    bled: bool,
 }
 
 impl Carved {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    pub(in crate::world::lifecycle) fn is_bled(&self) -> bool {
+        self.bled
+    }
+
+    pub(in crate::world::lifecycle) fn bleed(&mut self) {
+        self.bled = true;
     }
 
     /// Field dressed, well or badly.
@@ -154,6 +165,7 @@ impl Carved {
             quarters: state
                 .marked("QUARTERED")
                 .then_some(Quarters { left: 1, flayed: 0 }),
+            bled: state.marked("BLED"),
         }
     }
 
@@ -198,7 +210,7 @@ impl Carved {
             Some(_) => self.dressed == before.dressed,
             None => self.dressed.map_or(true, |d| d.at <= now),
         };
-        dressing && (self.skinned || !before.skinned)
+        dressing && (self.skinned || !before.skinned) && (self.bled || !before.bled)
     }
 
     /// Restore: a state that work at or before `now` can have left.
@@ -234,6 +246,7 @@ pub(super) fn possible_moves(size: u8, method: Method) -> impl Iterator<Item = u
             dressed: Some(Dressed { at: 0, clean }),
             skinned: false,
             quarters: quartered.then_some(Quarters { left: 4, flayed: 0 }),
+            bled: false,
         })
     });
     let allowed = move |carved: &Carved| match method {
