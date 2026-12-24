@@ -909,6 +909,7 @@ impl<'a> Session<'a> {
         }
         self.body_news()?;
         self.remember();
+        self.leave_memorial();
         Ok(slept)
     }
 
