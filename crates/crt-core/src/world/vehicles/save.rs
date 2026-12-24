@@ -66,15 +66,12 @@ impl World<'_> {
                 // The imported passenger stays where BN had him until time
                 // passes.
                 saved.boarded.is_some()
-                    && fleet
-                        .native_passenger
-                        .as_ref()
-                        .map_or(rides, |p| {
-                            saved.boarded == Some(p.vehicle)
-                                && p.position == self.player
-                                && self.active_zone() == "valley"
-                                || rides && self.elapsed_moves() > 0
-                        })
+                    && fleet.native_passenger.as_ref().map_or(rides, |p| {
+                        saved.boarded == Some(p.vehicle)
+                            && p.position == self.player
+                            && self.active_zone() == "valley"
+                            || rides && self.elapsed_moves() > 0
+                    })
             } else {
                 fleet.native_passenger.as_ref().map_or(true, |p| {
                     self.elapsed_moves() > 0 && (!p.locked || saved.boarded != Some(p.vehicle))

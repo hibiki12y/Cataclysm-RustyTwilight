@@ -52,7 +52,10 @@ pub use ranged::AimCursor;
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::character::{MoraleSource, Training};
-use crt_core::{vehicles::{DoorRefusal, SeatRefusal}, Action, BodyPart, Direction, Item, Outcome, World};
+use crt_core::{
+    vehicles::{DoorRefusal, SeatRefusal},
+    Action, BodyPart, Direction, Item, Outcome, World,
+};
 
 use crate::{
     client::{Question, Refused},

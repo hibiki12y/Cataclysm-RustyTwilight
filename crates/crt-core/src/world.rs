@@ -90,9 +90,9 @@ pub use exports::*;
 use anyhow::{ensure, Context, Result};
 pub(crate) use console::TERMINAL_TEXTS;
 use injuries::splints::SPLINT_OFF_MOVES;
-use vehicles::RiderStep;
 pub(crate) use loot_zones::LOOT_RECORDS;
 pub(crate) use survivor::STATS;
+use vehicles::RiderStep;
 
 use crate::{
     random::Random, BodyPart, Cell, Direction, Distance, Map, Point, Side, ZombieKind, ZombieStats,
@@ -1015,8 +1015,7 @@ impl<'a> World<'a> {
                 let walking = matches!(action, Action::Step(_));
                 // A rider walks from mount to mount, see `vehicles::seats`.
                 let aboard = (walking && self.rider()).then(|| self.rider_step(target));
-                if self.boarded_vehicle().is_some()
-                    && (!doors || walking && aboard.is_none())
+                if self.boarded_vehicle().is_some() && (!doors || walking && aboard.is_none())
                     || car && !doors
                     || aboard.is_none() && walking && self.vehicle_wall(self.player, target)
                 {

@@ -121,7 +121,12 @@ fn bytes(w: &World<'_>) -> Vec<u8> {
     serde_json::to_vec(&w.snapshot().unwrap()).unwrap()
 }
 
-fn load(saved: &Value, walls: &[Point], wave: Wave, layout: Layout) -> anyhow::Result<World<'static>> {
+fn load(
+    saved: &Value,
+    walls: &[Point],
+    wave: Wave,
+    layout: Layout,
+) -> anyhow::Result<World<'static>> {
     let mut fresh = road(walls, wave, layout);
     fresh.restore_snapshot(&serde_json::from_value(saved.clone())?, |_| unreachable!())?;
     Ok(fresh)
@@ -565,7 +570,9 @@ fn forged_coasting_is_refused() {
     forged.push(s);
     // The rider on the free mount beside the bench.
     let s = saved.clone();
-    let text = s["vehicles"]["vehicles"][0]["origin"]["x"].as_u64().unwrap();
+    let text = s["vehicles"]["vehicles"][0]["origin"]["x"]
+        .as_u64()
+        .unwrap();
     let here = json!({"x": text, "y": 11});
     let at = serde_json::to_value(w.player()).unwrap().to_string();
     let moved = s
@@ -574,7 +581,10 @@ fn forged_coasting_is_refused() {
     assert_ne!(moved, s.to_string(), "{moved}");
     forged.push(serde_json::from_str(&moved).unwrap());
     for (i, s) in forged.iter().enumerate() {
-        assert!(load(s, &[], Wave::CURRENT, Layout::Plain).is_err(), "case {i}");
+        assert!(
+            load(s, &[], Wave::CURRENT, Layout::Plain).is_err(),
+            "case {i}"
+        );
     }
     let older = Wave::of_release("0.209.0").unwrap();
     assert!(load(&saved, &[], older, Layout::Plain).is_err());

@@ -55,7 +55,10 @@ fn coast_follows_the_drag_of_bn() {
 fn a_new_driver_never_gains_speed() {
     for speed in -2..=4 {
         assert_eq!(Coast::new(speed).pedals(), speed);
-        assert_eq!(Coast::new(speed).speed(), if speed == 0 { 0 } else { speed });
+        assert_eq!(
+            Coast::new(speed).speed(),
+            if speed == 0 { 0 } else { speed }
+        );
     }
     let slower = Coast {
         velocity: 350,

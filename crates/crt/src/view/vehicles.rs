@@ -469,29 +469,27 @@ impl View {
                 lines.extend([
                     self.paint(
                         AMBER,
-                        line(
-                            if lets_go && cools {
-                                tr(
-                                    "B 하차 E 시동 L 조명 J 냉장 0 운전대 놓기",
-                                    "B exit  E engine  L lights  J coolers  0 let go",
-                                )
-                            } else if lets_go {
-                                tr(
-                                    "B 하차   E 시동 전환   L 조명   0 운전대 놓기",
-                                    "B exit   E engine   L lights   0 let go",
-                                )
-                            } else if cools {
-                                tr(
-                                    "B 승하차  E 시동  L 조명  J 냉장·냉동",
-                                    "B board/exit  E engine  L lights  J coolers",
-                                )
-                            } else {
-                                tr(
-                                    "B 승하차   E 시동 전환   L 조명",
-                                    "B board / exit   E engine   L lights",
-                                )
-                            },
-                        ),
+                        line(if lets_go && cools {
+                            tr(
+                                "B 하차 E 시동 L 조명 J 냉장 0 운전대 놓기",
+                                "B exit  E engine  L lights  J coolers  0 let go",
+                            )
+                        } else if lets_go {
+                            tr(
+                                "B 하차   E 시동 전환   L 조명   0 운전대 놓기",
+                                "B exit   E engine   L lights   0 let go",
+                            )
+                        } else if cools {
+                            tr(
+                                "B 승하차  E 시동  L 조명  J 냉장·냉동",
+                                "B board/exit  E engine  L lights  J coolers",
+                            )
+                        } else {
+                            tr(
+                                "B 승하차   E 시동 전환   L 조명",
+                                "B board / exit   E engine   L lights",
+                            )
+                        }),
                     ),
                     line(tr(
                         "W/S 가속·후진   A/D 회전   . 관성 주행",
@@ -840,7 +838,10 @@ impl View {
                     "여기서는 운전할 수 없습니다. 운전대로 가십시오.",
                     "You can't drive from here. You need controls.",
                 ),
-                _ => tr("먼저 B로 운전대를 잡으십시오.", "Take the wheel with B first."),
+                _ => tr(
+                    "먼저 B로 운전대를 잡으십시오.",
+                    "Take the wheel with B first.",
+                ),
             };
             lines.push(self.paint(DANGER, line(reason)));
         } else if menu.blocked {

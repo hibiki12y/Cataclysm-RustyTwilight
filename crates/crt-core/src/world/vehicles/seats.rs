@@ -160,9 +160,9 @@ impl Vehicle {
 
     /// Working BOARDABLE and working CONTROLS on this mount.
     pub(super) fn steers(&self, data: &VehicleCatalog, mount: [i16; 2]) -> bool {
-        ["BOARDABLE", "CONTROLS"].into_iter().all(|flag| {
-            self.flagged(data, flag).any(|p| p.offset == mount)
-        })
+        ["BOARDABLE", "CONTROLS"]
+            .into_iter()
+            .all(|flag| self.flagged(data, flag).any(|p| p.offset == mount))
     }
 
     /// Working SEAT and BOARDABLE, so that a follower can sit there.
@@ -279,10 +279,7 @@ impl World<'_> {
         if self.grabbed() {
             return Refused(None);
         }
-        let own = v
-            .occupies(target)
-            .then(|| v.mount_at(target))
-            .flatten();
+        let own = v.occupies(target).then(|| v.mount_at(target)).flatten();
         let powered = v.speed != 0 || v.engine_on;
         if own.is_none() && powered {
             return Refused(Some(if self.vehicle_at(target).is_some() {
@@ -439,7 +436,7 @@ impl World<'_> {
         if !rolling {
             v.systems.coast = None;
         }
-        let departure = next.player;
+        let departure = self.player;
         next.commit_ride(v);
         if next.player != departure {
             next.rider_scent(departure);

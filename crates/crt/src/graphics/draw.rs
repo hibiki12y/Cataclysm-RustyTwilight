@@ -845,7 +845,8 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 "Esc 돌아가기    F1 설정    F2 언어    P 저장    Q 종료",
                 "Esc back    F1 settings    F2 language    P save    Q quit",
             )
-        } else if shown.mode == Mode::Move && matches!(hud.pace, Pace::Passenger { walks: true, .. })
+        } else if shown.mode == Mode::Move
+            && matches!(hud.pace, Pace::Passenger { walks: true, .. })
         {
             tr(
                 "방향키 걷기    . 대기    O/C 문    $ 차량    P 저장    Q 종료",

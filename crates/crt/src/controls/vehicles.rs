@@ -939,6 +939,7 @@ impl Session<'_> {
         use VehicleInput::*;
         let menu = &mut self.vehicle;
         menu.blocked = false;
+        menu.refused = None;
         if menu.editing {
             match key {
                 '.' | '/' => menu.editing = false,

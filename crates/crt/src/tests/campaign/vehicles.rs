@@ -482,17 +482,56 @@ fn an_item_behind_a_slanted_wall_is_not_offered() {
     }
 }
 
-/// A pedal vehicle with a second seat south of the saddle.
+/// A pedal vehicle with a second seat south of the saddle on a 24x12 road.
 fn at_a_tandem(rules: CampaignRules) -> Session<'static> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let part = |id: &str, item: &str, dx: i32, dy: i32| json!({"id":id,"mount_dx":dx,"mount_dy":dy,"base":{"typeid":item}});
-    let car = json!([{"type":"none","posx":5,"posy":6,"faceDir":0,"parts":[
+    let car = json!([{"type":"none","posx":3,"posy":6,"faceDir":0,"parts":[
         part("xlframe_vertical_2","xlframe",0,0), part("saddle_pedal","saddle",0,0),
         part("foot_pedals","foot_crank",0,0), part("xlframe_vertical_2","xlframe",0,1),
-        part("seat","seat",0,1), part("xlframe_vertical_2","xlframe",1,0),
-        part("wheel_bicycle","wheel_bicycle",1,0), part("xlframe_vertical_2","xlframe",-1,0),
+        part("seat","seat",0,1), part("xlframe_vertical","xlframe",1,0),
+        part("wheel_mount_light_steerable","wheel_mount_light",1,0),
+        part("wheel_bicycle","wheel_bicycle",1,0), part("xlframe_vertical","xlframe",-1,0),
+        part("wheel_mount_light","wheel_mount_light",-1,0),
         part("wheel_bicycle_rear","wheel_bicycle",-1,0)
     ]}]);
-    parked_vehicles(rules, 43200, json!([]), car)
+    let (data, maps) = checkout();
+    let root = std::env::temp_dir().join(format!(
+        "crt-tandem-vehicles-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir(&root).unwrap();
+    fs::create_dir_all(root.join("maps/-1.-1.0")).unwrap();
+    fs::create_dir_all(root.join("maps/0.-1.0")).unwrap();
+    let character = json!({"turn":43200,"player":{
+        "id":1,"name":"Kai","abs_pos":[-9,-7,0],"str_max":8,"dex_max":8,"int_max":8,
+        "per_max":8,"stamina":8000,"worn":[{"typeid":"backpack"}],"inv":[]
+    }});
+    let west = json!([{"version":30,"coordinates":[-1,-1,0],
+        "terrain":[["t_pavement",144]],"vehicles":car}]);
+    let east = json!([{"version":30,"coordinates":[0,-1,0],"terrain":[["t_pavement",144]]}]);
+    let path = root.join("test.sav");
+    fs::write(&path, format!("# version 30\n{character}")).unwrap();
+    fs::write(root.join("maps/-1.-1.0/-1.-1.0.map"), west.to_string()).unwrap();
+    fs::write(root.join("maps/0.-1.0/0.-1.0.map"), east.to_string()).unwrap();
+    let save = BnSave::load_world(&path, data).unwrap();
+    fs::remove_dir_all(root).unwrap();
+    let save = imported_by(save, rules);
+    let mut game = Start {
+        campaign: true,
+        seed: Some(42),
+        campaign_rules: rules,
+        bn_import: Some(&save),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let setup = compat::Options::default()
+        .setup(data, None, Some(save))
+        .unwrap();
+    compat::activate(&mut game, data, setup, &[]).unwrap();
+    Session::new(game)
 }
 
 /// Let go of a rolling vehicle, walk to the other seat, wait and take the
@@ -510,10 +549,7 @@ fn a_rider_walks_and_takes_the_wheel_by_keys() {
     assert!(game.commands().ends_with("$0"));
     assert_eq!(game.mission.world.elapsed_moves(), before);
     assert!(game.mission.world.rider());
-    panel(
-        &game,
-        &[("계속 굴러갑니다", "The vehicle rolls on")],
-    );
+    panel(&game, &[("계속 굴러갑니다", "The vehicle rolls on")]);
     let mut game = resume(&game);
     panel(&game, &[("이동키 걷기", "Arrows walk")]);
     for key in ['~', '[', '|', '>', '_'] {
@@ -532,7 +568,10 @@ fn a_rider_walks_and_takes_the_wheel_by_keys() {
         &[("달리는 차량에서 내릴 수", "cannot leave a moving")],
     );
     game.replay("$").unwrap();
-    panel(&game, &[("B 하차", "B exit"), ("$ / Esc 닫기", "$ / Esc back")]);
+    panel(
+        &game,
+        &[("B 하차", "B exit"), ("$ / Esc 닫기", "$ / Esc back")],
+    );
     assert!(game.key('w').is_err());
     panel(&game, &[("운전대로", "You need controls")]);
     game.replay("$.8").unwrap();
@@ -540,13 +579,22 @@ fn a_rider_walks_and_takes_the_wheel_by_keys() {
     game.replay("$").unwrap();
     panel(
         &game,
-        &[("B 운전대 잡기", "B take the wheel"), ("$ / Esc 닫기", "$ / Esc back")],
+        &[
+            ("B 운전대 잡기", "B take the wheel"),
+            ("$ / Esc 닫기", "$ / Esc back"),
+        ],
     );
     game.replay("b").unwrap();
     assert!(!game.mission.world.passenger_only());
     panel(&game, &[("운전대를 잡았습니다", "take control")]);
     game.replay("$").unwrap();
-    panel(&game, &[("0 운전대 놓기", "0 let go"), ("$ / Esc 닫기", "$ / Esc back")]);
+    panel(
+        &game,
+        &[
+            ("0 운전대 놓기", "0 let go"),
+            ("$ / Esc 닫기", "$ / Esc back"),
+        ],
+    );
     game.replay("$").unwrap();
     let game = resume(&game);
     let mut again = Session::new(start);
