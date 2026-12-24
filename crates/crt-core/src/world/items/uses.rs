@@ -129,6 +129,16 @@ const RULES: &[Rule] = &[
         wave: gates::COMBAT_TOOLS,
         label: "Make noise",
     },
+    Rule {
+        action: "deploy_furn",
+        wave: gates::ITEMS_DEPLOYABLES,
+        label: "Deploy",
+    },
+    Rule {
+        action: "deploy_tent",
+        wave: gates::ITEMS_DEPLOYABLES,
+        label: "Set up tent",
+    },
 ];
 
 /// One line of the use menu.
@@ -254,7 +264,10 @@ impl<'a> World<'a> {
             UseRule::Unpack(rule) => self.unpack(id, rule),
             UseRule::AmmoBelt(rule) => self.assemble_ammobelt(id, rule),
             // [`World::use_remedy`] performs these.
-            UseRule::Heal(_) | UseRule::Cauterize(_) => None,
+            UseRule::Heal(_)
+            | UseRule::Cauterize(_)
+            | UseRule::DeployFurn { .. }
+            | UseRule::DeployTent(_) => None,
             UseRule::FireweaponOff(rule) => self.fireweapon_off(id, rule),
             UseRule::FireweaponOn(rule) => self.fireweapon_on(id, rule),
             UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,

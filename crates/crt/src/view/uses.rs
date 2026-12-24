@@ -183,6 +183,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::Unpack(_) | UseRule::AmmoBelt(_) => None,
         UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => None,
         UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => None,
+        UseRule::DeployFurn { .. } | UseRule::DeployTent(_) => None,
         UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
     }
 }

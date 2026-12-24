@@ -10,7 +10,7 @@ mod climb;
 mod construction;
 mod crops;
 pub(in crate::world) mod cutting;
-mod deployables;
+pub(super) mod deployables;
 pub(super) mod examine;
 mod fluid;
 mod fungal_terrain;

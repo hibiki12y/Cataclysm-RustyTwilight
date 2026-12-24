@@ -57,6 +57,10 @@ pub enum UseRule {
     FireweaponOn(FireweaponOn),
     ManualNoise(ManualNoiseActor),
     PassiveNoise(PassiveNoiseActor),
+    DeployFurn {
+        furn_type: String,
+    },
+    DeployTent(Box<DeployTent>),
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
@@ -64,6 +68,7 @@ pub enum UseRule {
     Invalid(String),
 }
 
+<<<<<<< HEAD
 /// `unpack_actor`: consumes the package and drops its item group contents.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Unpack {
@@ -123,6 +128,18 @@ pub struct PassiveNoiseActor {
     pub noise_message: Option<String>,
     #[serde(skip)]
     pub noise_variant: Option<String>,
+}
+
+/// `deploy_tent_actor`: deploy a square tent with walls, floor and one door.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeployTent {
+    pub radius: u16,
+    pub broken_type: Option<String>,
+    pub wall: String,
+    pub floor: String,
+    pub floor_center: Option<String>,
+    pub door_opened: String,
+    pub door_closed: String,
 }
 
 /// iuse_transform. The texts are not part of the rules.
@@ -300,6 +317,7 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         })),
         "heal" => UseRule::Heal(Box::new(crate::Heal::read(value)?)),
         "cauterize" => UseRule::Cauterize(crate::Cauterize::read(value)?),
+<<<<<<< HEAD
         "unpack" => UseRule::Unpack(Unpack {
             group: required(value, "group")?,
             items_fit: field(value, "items_fit")?.unwrap_or(false),
@@ -327,6 +345,18 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
             noise_message: text(value, "noise_message"),
             noise_variant: text(value, "noise_variant"),
         }),
+        "deploy_furn" => UseRule::DeployFurn {
+            furn_type: required(value, "furn_type")?,
+        },
+        "deploy_tent" => UseRule::DeployTent(Box::new(DeployTent {
+            radius: field::<u16>(value, "radius")?.unwrap_or(1),
+            broken_type: field(value, "broken_type")?,
+            wall: required(value, "wall")?,
+            floor: required(value, "floor")?,
+            floor_center: field(value, "floor_center")?,
+            door_opened: required(value, "door_opened")?,
+            door_closed: required(value, "door_closed")?,
+        })),
         _ => UseRule::Untyped,
     })
 }
@@ -636,6 +666,7 @@ mod tests {
                             burns += 1;
                         }
                     }
+<<<<<<< HEAD
                     UseRule::Unpack(rule) => {
                         assert!(data.has_cargo_group(&rule.group), "{id}: {}", rule.group);
                     }
@@ -655,7 +686,9 @@ mod tests {
                     UseRule::Untyped
                     | UseRule::Firestarter(_)
                     | UseRule::ManualNoise(_)
-                    | UseRule::PassiveNoise(_) => {}
+                    | UseRule::PassiveNoise(_)
+                    | UseRule::DeployFurn { .. }
+                    | UseRule::DeployTent(_) => {}
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }
             }

@@ -122,7 +122,11 @@ pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
             UseRule::Heal(_) | UseRule::Cauterize(_) => return false,
             UseRule::Unpack(_) | UseRule::AmmoBelt(_) => return false,
             UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => return false,
-            UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => return false,
+            UseRule::Firestarter(_)
+            | UseRule::DeployFurn { .. }
+            | UseRule::DeployTent(_)
+            | UseRule::Untyped
+            | UseRule::Invalid(_) => return false,
         };
         rule.active && rule.target == id
     })
@@ -1037,7 +1041,10 @@ mod tests {
                 UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => return None,
                 UseRule::Firestarter(_) => return None,
                 UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => return None,
-                UseRule::Untyped | UseRule::Invalid(_) => return None,
+                UseRule::DeployFurn { .. }
+                | UseRule::DeployTent(_)
+                | UseRule::Untyped
+                | UseRule::Invalid(_) => return None,
             };
             let to = data.item_definition(&rule.target)?;
             (rule.active && is_tool(to)).then_some(to)
