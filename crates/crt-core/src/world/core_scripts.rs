@@ -1,6 +1,6 @@
 //! Planned for the package `lua-core-events-cooking`.
 
 mod cooking;
-mod minirose;
+pub(in crate::world) mod minirose;
 mod mopping;
 mod tear;

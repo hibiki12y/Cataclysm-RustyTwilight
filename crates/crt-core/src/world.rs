@@ -869,7 +869,9 @@ impl<'a> World<'a> {
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
-        self.apply_action(action, true)
+        let outcome = self.apply_action(action, true);
+        self.minirose_dead_mans_switch();
+        outcome
     }
 
     fn apply_action(&mut self, action: Action, explicit_wait: bool) -> Outcome {

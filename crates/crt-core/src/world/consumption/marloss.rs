@@ -3,6 +3,8 @@
 //! `honeycomb`), and the hours under datura. The mutations that marloss gives
 //! and takes are steps of [`crate::world::mutations`]; this file decides them.
 
+mod evangelist;
+
 use serde::Serialize;
 
 use super::{drugs::DoseNote, MealRefusal, Serving};
