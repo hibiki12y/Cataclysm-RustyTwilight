@@ -293,6 +293,9 @@ impl Storage {
     pub(super) fn init_character(&mut self) {
         self.0.insert("@avatar".into(), Fields::new());
     }
+    pub(super) fn has_character(&self) -> bool {
+        self.0.contains_key("@avatar")
+    }
     pub(super) fn apply_character(&self, lua: &Lua) -> Result<()> {
         let values = checked(lua.create_table())?;
         checked(lua.set_named_registry_value("crt.values", values))?;

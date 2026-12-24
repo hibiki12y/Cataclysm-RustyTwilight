@@ -769,6 +769,7 @@ impl Session {
         stop: Stop,
     ) -> Result<(Reply, BTreeMap<u32, String>)> {
         let programs = self.programs.clone();
+        let has_character = self.storage.has_character();
         let mut host = Campaign {
             event,
             storage: self.storage.clone(),
@@ -776,7 +777,10 @@ impl Session {
                 Some(menu) => Some((menu.id.clone(), self.storage.choice()?.unwrap_or(-1))),
                 None => None,
             },
-            death: matches!(event, Event::Killed(..) | Event::NpcKilled) && !self.skills.is_empty(),
+            death: matches!(
+                event,
+                Event::Killed(..) | Event::NpcKilled | Event::Character(_)
+            ) && has_character,
             messages: vec![],
             vehicles: BTreeMap::new(),
         };

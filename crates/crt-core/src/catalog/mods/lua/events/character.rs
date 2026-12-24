@@ -106,6 +106,32 @@ pub(crate) struct CraftResultParams<'a> {
 }
 
 /// One character hook event in BN's `hook_names`.
+pub(super) fn is_character_hook(name: &str) -> bool {
+    matches!(
+        name,
+        "on_character_consume"
+            | "on_character_try_consume"
+            | "on_character_get_consume_values"
+            | "on_character_effect"
+            | "on_character_effect_added"
+            | "on_character_effect_removed"
+            | "on_character_try_move"
+            | "on_player_try_move"
+            | "on_npc_try_move"
+            | "on_character_try_wear"
+            | "on_character_try_takeoff"
+            | "on_character_item_wear"
+            | "on_character_item_takeoff"
+            | "on_character_wake_up"
+            | "on_character_wield"
+            | "on_character_unwield"
+            | "on_construction_complete"
+            | "on_construction_fail"
+            | "on_control_npc"
+            | "on_craft_result"
+    )
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum CharacterEvent<'a> {
     GetConsumeValues(ConsumeParams<'a>),

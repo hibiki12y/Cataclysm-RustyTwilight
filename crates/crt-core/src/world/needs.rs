@@ -546,7 +546,7 @@ impl World<'_> {
             self.retire_ailments();
         }
         #[cfg(feature = "lua")]
-        if seconds > 0 && self.hp > 0 {
+        if seconds > 0 && self.hp > 0 && self.lua_hears_effect_tick() {
             let start_sec = start / u64::from(MOVES_PER_TURN);
             let end_sec = self.elapsed_moves / u64::from(MOVES_PER_TURN);
             for sec in (start_sec + 1)..=end_sec {

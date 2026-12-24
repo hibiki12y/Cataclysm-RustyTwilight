@@ -272,7 +272,13 @@ impl Session {
             }
             programs.push(p.clone());
         }
-        if !runtime.skills.is_empty() {
+        if !runtime.skills.is_empty()
+            || runtime.programs.iter().any(|p| {
+                p.hooks
+                    .iter()
+                    .any(|h| calls.hears(h) && character::is_character_hook(h))
+            })
+        {
             storage.init_character();
         }
         Ok((!programs.is_empty() || !weather.is_empty()).then(|| Self {
@@ -288,6 +294,29 @@ impl Session {
             linked_devices: None,
             messages: VecDeque::new(),
         }))
+    }
+    #[cfg(test)]
+    pub(crate) fn for_test(id: &str, script: &str, calls: Calls) -> Option<Self> {
+        let mut program = Program {
+            id: id.into(),
+            hooks: std::collections::BTreeSet::new(),
+            entries: BTreeMap::new(),
+            iuse: std::collections::BTreeSet::new(),
+            ai: std::collections::BTreeSet::new(),
+            scripts: vec![("preload.lua", script.into())],
+        };
+        let lua = program.start().unwrap();
+        program.register(&lua).unwrap();
+        let runtime = LuaRuntime {
+            catalog: 0,
+            hash: 0,
+            programs: vec![program],
+            startup_log: vec![],
+            skills: Vec::new().into(),
+            appearance: Vec::new().into(),
+            no_practice: false,
+        };
+        Self::new(&runtime, calls).unwrap()
     }
     pub(crate) fn has_haircut(&self) -> bool {
         !self.appearance.is_empty()

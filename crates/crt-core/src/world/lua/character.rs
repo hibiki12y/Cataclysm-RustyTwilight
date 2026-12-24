@@ -12,6 +12,33 @@ impl World<'_> {
         self.lua_session.is_some() && self.in_wave(gates::LUA_CHARACTER_HOOKS)
     }
 
+    #[inline]
+    pub(in crate::world) fn lua_hears_character(&self, event: CharacterEvent<'_>) -> bool {
+        self.in_wave(gates::LUA_CHARACTER_HOOKS)
+            && self
+                .lua_session
+                .as_ref()
+                .is_some_and(|session| session.accepts(Event::Character(event)))
+    }
+
+    #[inline]
+    pub(in crate::world) fn lua_hears_effect_tick(&self) -> bool {
+        self.lua_hears_character(CharacterEvent::EffectTick {
+            id: "",
+            part: "",
+            intensity: 0,
+        })
+    }
+
+    #[inline]
+    pub(in crate::world) fn lua_hears_effect_removed(&self) -> bool {
+        self.lua_hears_character(CharacterEvent::EffectRemoved {
+            id: "",
+            part: "",
+            intensity: 0,
+        })
+    }
+
     fn item_labels(&self, kind: Item) -> (&str, &str) {
         match self.item_definition(kind) {
             Some(def) => (def.id.as_str(), def.name.as_str()),
@@ -82,10 +109,27 @@ impl World<'_> {
         fun: i32,
         fun_max: i32,
     ) -> Option<ConsumeOverrides> {
-        if !self.char_hooks_active() {
+        let probe = ConsumeParams {
+            item_id: "",
+            item_name: "",
+            nutrition,
+            thirst,
+            fun,
+            fun_max,
+        };
+        let wants_get = self.lua_hears_character(CharacterEvent::GetConsumeValues(probe));
+        let wants_try = self.lua_hears_character(CharacterEvent::TryConsume(probe));
+        if !wants_get && !wants_try {
             return Some(ConsumeOverrides::default());
         }
-        let base = self.lua_get_consume_values(kind, nutrition, thirst, fun, fun_max);
+        let base = if wants_get {
+            self.lua_get_consume_values(kind, nutrition, thirst, fun, fun_max)
+        } else {
+            ConsumeOverrides::default()
+        };
+        if !wants_try {
+            return Some(base);
+        }
         let (item_id, item_name) = self.item_labels(kind);
         let (item_id, item_name) = (item_id.to_owned(), item_name.to_owned());
         let params = base.apply_to(ConsumeParams {
@@ -345,7 +389,7 @@ impl World<'_> {
 
     /// Notify `on_character_effect` for each active timed effect once per elapsed second.
     pub(in crate::world) fn lua_tick_effects(&mut self, second: u64) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears_effect_tick() {
             return;
         }
         let active: Vec<(String, String, u16)> = match &self.native_modifiers {
@@ -435,5 +479,124 @@ impl World<'_> {
             return;
         }
         self.lua_notify(Event::Character(CharacterEvent::ControlNpc { npc_name }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mods::Session;
+    use crate::world::{Dose, Outcome, Survivor, Wave};
+    use crate::{Direction, MapSpec};
+
+    fn attach_script(world: &mut World<'_>, script: &str) {
+        let calls = world.lua_calls();
+        world.lua_session = Session::for_test("world_char_test", script, calls);
+    }
+
+    fn campaign_world() -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(
+            serde_json::json!({"rows":["...","...","..."],"fill_ter":"t_floor"}),
+        )
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w
+    }
+
+    /// Real `World` integration test:
+    /// - `on_character_get_consume_values` returning `{ nutrition = 999 }` for a raw food applies full `999` kcal (not `749`).
+    /// - `p.char:set_value`/`get_value` works and persists across hooks even with empty `runtime.skills`.
+    /// - `on_character_try_consume` returning `false` cancels consumption without removing a portion.
+    #[test]
+    fn world_consume_override_block_and_avatar_values() {
+        let mut w = campaign_world();
+        attach_script(
+            &mut w,
+            r#"
+            game.add_hook('on_character_get_consume_values', function(p)
+                p.char:set_value('seen_food', p.item:typeId():str())
+                return { nutrition = 999, thirst = -4 }
+            end)
+            game.add_hook('on_character_try_consume', function(p)
+                gdebug.log_info('try:' .. p.char:get_value('seen_food') .. ':' .. p.nutrition)
+                if p.char:get_value('block_meal') == '1' then
+                    return false
+                end
+                return true
+            end)
+            game.add_hook('on_character_consume', function(p)
+                gdebug.log_info('ate:' .. p.char:get_value('seen_food') .. ':' .. p.nutrition .. ':' .. p.thirst)
+            end)
+            "#,
+        );
+        let pos = w.player.neighbor(Direction::North).unwrap();
+        let raw_kind = w.map.catalog().item_kind("meat").unwrap();
+        let id = w.place_single_by_id(pos, "meat").unwrap();
+        assert!(w.food(id).unwrap().stats.raw, "expected raw food");
+        let before_kcal = w.needs().unwrap().stomach_kcal;
+        let ok = w.consume_food(id, true);
+        assert_eq!(ok, Ok(raw_kind));
+        let after_kcal = w.needs().unwrap().stomach_kcal;
+        assert_eq!(after_kcal - before_kcal, 999);
+        let msgs: Vec<&str> = w.lua_messages().collect();
+        assert_eq!(
+            msgs,
+            [
+                "world_char_test: try:meat:999",
+                "world_char_test: ate:meat:999:-4",
+            ]
+        );
+
+        // Now verify returning false blocks consumption without removing a portion.
+        let mut w2 = campaign_world();
+        attach_script(
+            &mut w2,
+            r#"
+            game.add_hook('on_character_try_consume', function() return false end)
+            "#,
+        );
+        let pos2 = w2.player.neighbor(crate::Direction::North).unwrap();
+        let id2 = w2.place_single_by_id(pos2, "apple").unwrap();
+        let before_portions = w2.food(id2).unwrap().portions;
+        assert_eq!(w2.consume_food(id2, true), Err(Outcome::Blocked));
+        assert_eq!(w2.food(id2).unwrap().portions, before_portions);
+    }
+
+    /// Real `World` integration test:
+    /// - Zero-listener campaigns do not trigger `lua_hears_effect_tick()`.
+    /// - Natural effect expiration in `retire_ailments()` fires `on_character_effect_removed`.
+    #[test]
+    fn world_effect_removed_on_natural_expiry_and_zero_listener_skip() {
+        let mut w = campaign_world();
+        attach_script(
+            &mut w,
+            r#"
+            game.add_hook('on_character_effect_removed', function(p)
+                gdebug.log_info('removed:' .. p.effect:get_id():str())
+            end)
+            "#,
+        );
+        assert!(!w.lua_hears_effect_tick());
+        assert!(w.lua_hears_effect_removed());
+        let id = "drunk";
+        w.take_dose(Dose {
+            id,
+            part: None,
+            seconds: 10,
+            intensity: 1,
+        })
+        .unwrap();
+        w.elapsed_moves += 20 * u64::from(crate::world::MOVES_PER_TURN);
+        w.retire_ailments();
+        let msgs: Vec<&str> = w.lua_messages().collect();
+        assert_eq!(msgs, ["world_char_test: removed:drunk"]);
     }
 }

@@ -336,9 +336,6 @@ impl World<'_> {
         let food = self.food(id).expect("checked serving");
         #[cfg_attr(not(feature = "lua"), allow(unused_mut))]
         let mut serving = self.serving_of(id, kind, &food);
-        if !consent && !self.diet_warnings(&serving).is_empty() {
-            return Err(Outcome::MealNeedsConsent);
-        }
         #[cfg(feature = "lua")]
         let applied_values = {
             let Some(overrides) = self.lua_try_consume(
@@ -352,6 +349,7 @@ impl World<'_> {
             };
             if let Some(kcal) = overrides.nutrition {
                 serving.stats.kcal = kcal;
+                serving.stats.raw = false;
             }
             if let Some(thirst) = overrides.thirst {
                 serving.stats.quench = thirst;
@@ -361,21 +359,42 @@ impl World<'_> {
                 serving.stats.quench,
                 overrides.fun.unwrap_or(0),
                 overrides.fun_max.unwrap_or(0),
+                overrides.skip_cannibalism.unwrap_or(false),
+                overrides.fun,
             )
         };
+        #[cfg(feature = "lua")]
+        let warnings_blocked = !consent
+            && self.diet_warnings(&serving).into_iter().any(|w| {
+                !(applied_values.4 && w == crate::world::consumption::MealWarning::HumanFlesh)
+            });
+        #[cfg(not(feature = "lua"))]
+        let warnings_blocked = !consent && !self.diet_warnings(&serving).is_empty();
+        if warnings_blocked {
+            return Err(Outcome::MealNeedsConsent);
+        }
         self.use_before_eating(&serving)?;
         let meal = self.meal_plan(&serving);
         self.remove_portion(id, food);
         self.swallow(&serving);
         self.finish_meal(meal);
         #[cfg(feature = "lua")]
-        self.lua_on_consume(
-            kind,
-            applied_values.0,
-            applied_values.1,
-            applied_values.2,
-            applied_values.3,
-        );
+        {
+            if let Some(fun) = applied_values.5 {
+                let capped = applied_values.3;
+                let delta = if capped > 0 { fun.min(capped) } else { fun };
+                if let Ok(points) = i16::try_from(delta) {
+                    self.adjust_morale(points);
+                }
+            }
+            self.lua_on_consume(
+                kind,
+                applied_values.0,
+                applied_values.1,
+                applied_values.2,
+                applied_values.3,
+            );
+        }
         Ok(kind)
     }
 
