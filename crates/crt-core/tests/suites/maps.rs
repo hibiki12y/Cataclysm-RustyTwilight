@@ -1,10 +1,10 @@
 //! Maps: mapgen, the overmap, sites and their levels, terrain, fields, traps, light, weather and time.
 //! One entry per file of tests/, in alphabetical order.
 
-#[path = "../atlas.rs"]
-mod atlas;
 #[path = "../alarms.rs"]
 mod alarms;
+#[path = "../atlas.rs"]
+mod atlas;
 #[path = "../calendar.rs"]
 mod calendar;
 #[path = "../checkout.rs"]

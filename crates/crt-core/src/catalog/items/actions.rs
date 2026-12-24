@@ -752,7 +752,8 @@ mod tests {
                     | UseRule::ManualNoise(_)
                     | UseRule::PassiveNoise(_)
                     | UseRule::DeployFurn { .. }
-                    | UseRule::DeployTent(_) => {}
+                    | UseRule::DeployTent(_)
+                    | UseRule::RevealMap(_) => {}
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }
             }

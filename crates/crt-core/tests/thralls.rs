@@ -216,7 +216,7 @@ fn the_cutting_and_the_mark_survive_a_save() {
 /// after them; a wild zombie beside it stays unhurt until a turn of its own.
 #[test]
 fn a_thrall_follows_and_never_fights() {
-    let (mut w, hands) = thrall(&["scalpel"]);
+    let (w, hands) = thrall(&["scalpel"]);
     assert_eq!(
         w.monsters()[0].attitude(w.player()),
         MonsterAttitude::Friend

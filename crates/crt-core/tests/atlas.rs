@@ -15,8 +15,10 @@ const HERE: Point = Point { x: 0, y: 0 };
 fn checkout() -> &'static (Catalog, MapLibrary) {
     static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
     DATA.get_or_init(|| {
-        Catalog::load_with_start_maps(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
-            .unwrap()
+        Catalog::load_with_start_maps(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap()
     })
 }
 
@@ -146,8 +148,7 @@ fn an_older_campaign_does_not_read_maps() {
 #[test]
 fn a_map_needs_light() {
     let mut w = game(Wave::CURRENT);
-    w.enable_senses(Calendar::new(0, 0, 14).unwrap())
-        .unwrap();
+    w.enable_senses(Calendar::new(0, 0, 14).unwrap()).unwrap();
     let id = w.give_starting_item(kind("roadmap")).unwrap();
     assert_eq!(offered(&w, id).unwrap().1, Some(UseDenial::TooDark));
 }
