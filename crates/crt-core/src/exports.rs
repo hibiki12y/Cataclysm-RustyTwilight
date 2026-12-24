@@ -435,6 +435,7 @@ pub use crate::world::WirePlan;
 pub use crate::world::World;
 pub use crate::world::WorldSnapshot;
 pub use crate::world::Wreckage;
+pub use crate::world::Zlave;
 pub use crate::world::Zombie;
 pub use crate::world::ZoneGroup;
 pub use crate::world::ZoneOptions;

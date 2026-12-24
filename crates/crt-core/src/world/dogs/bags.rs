@@ -178,7 +178,7 @@ impl World<'_> {
 
     /// Weight includes wearable gear. Only the loose inventory takes space.
     pub fn pet_bag(&self, m: &Monster<'_>) -> Option<PetBagState> {
-        if !self.pet_bags || !m.leash_pet() || !self.can_see(m.position) {
+        if !(self.pet_bags || m.timers.thrall) || !m.leash_pet() || !self.can_see(m.position) {
             return None;
         }
         self.bag_info(m)
@@ -238,10 +238,10 @@ impl World<'_> {
     }
 
     fn bag_target(&self, dir: Direction) -> Option<usize> {
-        if !self.pet_bags {
-            return None;
-        }
-        let i = self.adjacent_companion(dir)?;
+        let i = self
+            .adjacent_companion(dir)
+            .filter(|_| self.pet_bags)
+            .or_else(|| self.adjacent_thrall(dir))?;
         self.zombies[i].leash_pet().then_some(i)
     }
 
@@ -263,7 +263,7 @@ impl World<'_> {
             {
                 actions.push(PetBagAction::Remove);
             }
-            if self.pet_storage && pet.bag_equipped() {
+            if (self.pet_storage || pet.timers.thrall) && pet.bag_equipped() {
                 self.storage_actions(pet, &mut actions);
             }
             return actions;
@@ -375,7 +375,7 @@ impl World<'_> {
             let converted = self.fungal_monsters_enabled()
                 && m.definition.is_some_and(|d| d.species.contains("FUNGUS"));
             ensure!(
-                self.pet_bags
+                (self.pet_bags || m.timers.thrall)
                     && m.summon.is_none()
                     && (m.leash_pet() || converted || self.lapsed_pay_bot(m))
                     && change != &BagChange::default()

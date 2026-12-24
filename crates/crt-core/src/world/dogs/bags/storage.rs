@@ -189,13 +189,13 @@ impl World<'_> {
                 && change.taken.last().map_or(true, |&i| i < inv)
                 && (!change.removed || all)
                 && (change.taken.is_empty()
-                    || self.pet_storage && pet.bag_equipped()
+                    || (self.pet_storage || pet.timers.thrall) && pet.bag_equipped()
                     || all && (!original || change.removed || change.unflagged)),
             "invalid original pet bag slots"
         );
         if !change.stored.is_empty() {
             ensure!(
-                self.pet_storage && pet.bag_equipped(),
+                (self.pet_storage || pet.timers.thrall) && pet.bag_equipped(),
                 "disabled pet storage"
             );
             for &id in &change.stored {

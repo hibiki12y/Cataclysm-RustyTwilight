@@ -18,6 +18,7 @@ pub(super) const JOBS: &[&Job] = &[
     &crate::world::chores::gather::TREES,
     &crate::world::chores::gather::PLANKS,
     &crate::world::chores::gather::FISH,
+    &crate::world::lifecycle::thralls::BIND,
     &crate::world::lifecycle::butchery::QUICK,
     &crate::world::lifecycle::butchery::FULL,
     &crate::world::lifecycle::butchery::DRESS,
