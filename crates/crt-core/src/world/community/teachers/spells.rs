@@ -73,11 +73,8 @@ impl World<'_> {
             return Vec::new();
         }
         let data = self.map.catalog();
-        let active = |id: &str| {
-            self.has_mutation(id)
-                || self.training().is_some_and(|t| t.has_trait(id))
-                || self.spell_classes().is_some_and(|cs| cs.contains(id))
-        };
+        let active =
+            |id: &str| self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id));
         let mut out = Vec::new();
         if let Some(cancels) = data.spell_class_cancels(class) {
             for id in cancels {
@@ -91,23 +88,18 @@ impl World<'_> {
         out
     }
 
-    /// Check both directions of BN's opposing-trait relation. Used by book
-    /// study and imported lessons (unchanged from prior releases).
-    pub(in crate::world) fn can_study_spell_class(&self, class: &str, knows: bool) -> bool {
-        self.map.catalog().spell_class_allowed(class, knows, |id| {
-            self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
-        }) && !self.mutations().any(|m| m.cancels.contains(class))
-    }
-
-    /// Whether a teacher lesson may offer `class`: under
+    /// Check both directions of BN's opposing-trait relation. Under
     /// `gates::NPC_CLASS_LESSON`, opposing classes are offered so the UI can
     /// warn and request confirmation before abandoning the current class.
-    pub(in crate::world) fn can_offer_teacher_class(&self, class: &str, knows: bool) -> bool {
+    pub(in crate::world) fn can_study_spell_class(&self, class: &str, knows: bool) -> bool {
+        let data = self.map.catalog();
         if self.in_wave(crate::world::gates::NPC_CLASS_LESSON) {
-            return self.map.catalog().spell_class_cancels(class).is_some()
+            return data.spell_class_cancels(class).is_some()
                 && (knows || !self.mutations().any(|m| m.cancels.contains(class)));
         }
-        self.can_study_spell_class(class, knows)
+        data.spell_class_allowed(class, knows, |id| {
+            self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
+        }) && !self.mutations().any(|m| m.cancels.contains(class))
     }
 
     /// An imported lesson may belong to another map. Check the same
@@ -132,7 +124,7 @@ impl World<'_> {
         };
         let class = spell.lesson_class();
         if student.is_some_and(|level| level >= spell.level_cap || level >= teacher)
-            || class.is_some_and(|id| !self.can_offer_teacher_class(id, current.is_some()))
+            || class.is_some_and(|id| !self.can_study_spell_class(id, current.is_some()))
         {
             return None;
         }
