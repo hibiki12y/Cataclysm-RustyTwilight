@@ -615,7 +615,20 @@ impl View {
                     );
                     return Some(self.paint(WATER, line(&prompt)));
                 }
+                if let Some(hint) = self.thrown_hint(world, it.kind) {
+                    return Some(self.paint(AMBER, line(hint)));
+                }
                 if let Some(blast) = world.charge_stats(it.id).filter(|_| world.ranged_enabled()) {
+                    if matches!(
+                        self.thrown_label(world, it.kind),
+                        Some(
+                            crt_core::ThrownTool::Firecracker
+                                | crt_core::ThrownTool::FirecrackerPack
+                        )
+                    ) {
+                        let prompt = format!("{} {}s", tr("폭죽", "Firecracker"), blast.fuse);
+                        return Some(self.paint(AMBER, line(&prompt)));
+                    }
                     if let Some(name) = self.bomb_label(world, it.kind) {
                         let prompt = format!(
                             "{name}  {} {}s   {} {}",

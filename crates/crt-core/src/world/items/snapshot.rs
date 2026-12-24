@@ -290,6 +290,9 @@ impl World<'_> {
             // A dressing whose last pack is used up still binds its rules.
             self.record_treatment_rules(&mut hash)?;
         }
+        if self.incendiaries_enabled() {
+            hash.record(&("BN incendiaries", data.thrown_rules()?))?;
+        }
         for (id, kind) in kinds {
             let definition = self.item_definition(kind);
             if self.burns_fuel() {
@@ -709,6 +712,14 @@ impl World<'_> {
             ensure!(
                 self.in_wave(1)
                     && (state.fuse.is_none() || self.in_wave(2))
+                    && (state.fuse.is_none()
+                        || data.lit_preview(kind).is_none()
+                        || self.in_wave(gates::COMBAT_INCENDIARIES))
+                    && (state.rounds.is_none()
+                        || (self.in_wave(gates::COMBAT_INCENDIARIES)
+                            && data.thrown_tool(kind)
+                                == Some(crate::catalog::ThrownTool::FirecrackerPack)
+                            && state.fuse.is_some()))
                     && (!state.singed() || self.burns_fuel())
                     && batch.units() == 1
                     && !loose_liquid
@@ -753,7 +764,9 @@ impl World<'_> {
                 && !installed
                 && active::is_tool(def)
                 && active::cannot_run(def, self.cells_of(def)).is_none()
-                && active::left_running(self.map.catalog(), self.item_id(kind)),
+                && active::left_running(self.map.catalog(), self.item_id(kind))
+                && (self.map.catalog().thrown_tool(kind).is_none()
+                    || self.in_wave(gates::COMBAT_INCENDIARIES)),
             "this item cannot run"
         );
         let most = if def.turns_per_charge > 0 {

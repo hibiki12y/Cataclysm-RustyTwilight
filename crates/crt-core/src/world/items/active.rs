@@ -67,17 +67,16 @@ const ACTIONS: &[&str] = &[
     "firestarter",
     "EINKTABLETPC",
     "deploy_furn",
+    "MOLOTOV_LIT",
 ];
 
 /// The reasons for actions that a tick would run. Any action that is not in
 /// [`ACTIONS`] is refused, with or without a line here. The owner who adds such
 /// an effect deletes the line and adds the action to [`ACTIONS`].
 const EFFECT_ACTIONS: &[(&str, ToolEffect)] = &[
-    ("explosion", ToolEffect::Explosion),  // combat-blast-breach
-    ("GRENADE_INC_ACT", ToolEffect::Fire), // combat-incendiaries
-    ("MOLOTOV_LIT", ToolEffect::Fire),     // combat-incendiaries
-    ("MP3_ON", ToolEffect::Music),         // sm-recreation
-    ("FOODPERSON", ToolEffect::Other),     // nobody
+    ("explosion", ToolEffect::Explosion), // combat-blast-breach
+    ("MP3_ON", ToolEffect::Music),        // sm-recreation
+    ("FOODPERSON", ToolEffect::Other),    // nobody
 ];
 
 /// Why the effects of a type keep it from running, if they do.
@@ -1019,6 +1018,7 @@ mod tests {
                     "laptop_screen_lit",
                     "lightstrip",
                     "miner_hat_on",
+                    "molotov_lit",
                     "oil_lamp_on",
                     "oxylamp_on",
                     "plastic_jack_o_lantern_lit",
@@ -1089,7 +1089,6 @@ mod tests {
                     "unstable_grub_bomb_act",
                 ],
             ),
-            (Some(ToolEffect::Fire), &["grenade_inc_act", "molotov_lit"]),
             (
                 Some(ToolEffect::Saw),
                 &[
@@ -1157,6 +1156,7 @@ mod tests {
                     "debug_active_relic_test_on",
                     "dimensional_anchor_on",
                     "foodperson_mask_on",
+                    "grenade_inc_act",
                     "phase_immersion_suit_on",
                     "rm13_armor_on",
                     "thermal_cooling_mask_on",

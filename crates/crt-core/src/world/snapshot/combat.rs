@@ -692,6 +692,15 @@ pub(super) fn validate_ranged(
         let report_ok = match &state.report {
             None => event.fired == 0,
             Some(report) if report.path.is_empty() && report.explosion_radius > 0 => true,
+            Some(report)
+                if report.path.is_empty()
+                    && report.explosion_radius == 0
+                    && report.pellets > 0
+                    && resolve(data, &report.projectile)
+                        .is_ok_and(|item| data.thrown_tool(item).is_some()) =>
+            {
+                true
+            }
             Some(report) => {
                 report.thrown.is_none()
                     && report.burst.as_ref().map_or(

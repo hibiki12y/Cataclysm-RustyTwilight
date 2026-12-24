@@ -65,7 +65,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Loose active cables keep their charge but start disconnected.", "연결되지 않은 활성 케이블은 충전량을 유지하지만 끊긴 채 시작합니다."),
     ("Active tools and non-food item timers are not resumed.", "켜진 도구와 음식이 아닌 물품의 타이머는 이어지지 않습니다."),
     ("Lit explosives keep their remaining fuse. It waits while the explosive is in a vehicle, with someone else or on another floor.", "불붙은 폭발물의 남은 시간은 유지합니다. 폭발물이 차량 안이나 다른 층에 있거나 다른 사람이 지닌 동안에는 시간이 멈춥니다."),
-    ("The {} will not go off, because this game has no rule for its gas, fire or flash. Its remaining fuse was dropped.", "{}: 가스, 불이나 섬광을 다루는 규칙이 없어 터지지 않습니다. 남은 시간은 제외했습니다."),
+    ("The {} will not go off, because this game has no rule for its gas or flash. Its remaining fuse was dropped.", "{}: 가스나 섬광을 다루는 규칙이 없어 터지지 않습니다. 남은 시간은 제외했습니다."),
     ("A carried corpse stays an object and does not rise.", "들고 있는 시체는 물품으로 남으며 되살아나지 않습니다."),
     ("Corpses of unknown species stay without one.", "종을 알 수 없는 시체는 종이 없는 채로 남습니다."),
     ("Item variables that BN cannot read were omitted.", "BN이 읽을 수 없는 물품 변수는 제외했습니다."),

@@ -329,13 +329,20 @@ impl Catalog {
             let Some(def) = self.item_definition(id) else {
                 continue;
             };
-            let targets = def.uses.values().filter_map(|a| match &a.rule {
-                UseRule::Transform(rule) => Some(&rule.target),
-                UseRule::SetTransform(rule) if switched => Some(&rule.change.target),
-                UseRule::SetTransformed(rule) if switched => Some(&rule.change.target),
-                _ => None,
+            let targets = def.uses.values().filter_map(|a| {
+                if switched {
+                    if let Some(lit) = self.lit_by_hand(&a.action) {
+                        return Some(self.item_id(lit));
+                    }
+                }
+                match &a.rule {
+                    UseRule::Transform(rule) => Some(rule.target.as_str()),
+                    UseRule::SetTransform(rule) if switched => Some(rule.change.target.as_str()),
+                    UseRule::SetTransformed(rule) if switched => Some(rule.change.target.as_str()),
+                    _ => None,
+                }
             });
-            let reverted = def.revert_to.iter().filter(|_| switched);
+            let reverted = def.revert_to.as_deref().into_iter().filter(|_| switched);
             for target in targets.chain(reverted) {
                 if target == to {
                     return true;

@@ -11,7 +11,9 @@
 //!
 //! [`NativeItemState::fuse`]: crate::character::NativeItemState::fuse
 use super::{ActiveExplosive, RangedState};
-use crate::{Catalog, ExplosionStats, Item, Point, World, MOVES_PER_TURN};
+use crate::{
+    catalog::ThrownTool, world::gates, Catalog, ExplosionStats, Item, Point, World, MOVES_PER_TURN,
+};
 use anyhow::{ensure, Result};
 use std::mem::take;
 
@@ -23,6 +25,7 @@ impl Catalog {
         let pulse = self.pulse_tool(item).map(|tool| tool.preview());
         pulse
             .or_else(|| self.timed_blast(item)?)
+            .or_else(|| self.lit_preview(item))
             .filter(|stats| burns && stats.fuse == 0)
     }
 }
@@ -58,7 +61,7 @@ impl World<'_> {
     }
 
     /// Where the charge is now, or None when its item is gone.
-    fn explosive_place(&self, bomb: &ActiveExplosive) -> Option<Point> {
+    pub(super) fn explosive_place(&self, bomb: &ActiveExplosive) -> Option<Point> {
         match bomb.item {
             Some(id) => Some(self.instance(id)?.position.unwrap_or(self.player)),
             None => Some(bomb.position),
@@ -94,7 +97,8 @@ impl World<'_> {
         for (item, stats) in arrived {
             let name = self.item_id(item.kind).to_owned();
             let place = item.position.unwrap_or(self.player);
-            self.arm_explosive(name, place, stats, Some(item.id));
+            let rounds = self.item_state(item.id).and_then(|s| s.rounds);
+            self.arm_explosive_with_rounds(name, place, stats, Some(item.id), rounds);
         }
     }
 
@@ -155,15 +159,29 @@ impl World<'_> {
         next.ranged
     }
 
-    /// Only the import lights an item, so every fuse must be in the world as
-    /// it was imported, or be what is left of one. Each one on this floor also
-    /// needs its deadline.
+    fn lit_item_kind(&self, id: u64) -> Option<Item> {
+        self.instance(id)
+            .map(|it| it.kind)
+            .or_else(|| self.items.cargo.get(&id).map(|b| b.kind))
+            .or_else(|| {
+                self.zones
+                    .parked
+                    .values()
+                    .find_map(|z| z.ground.parked_kind(id))
+            })
+    }
+
+    /// Only the import (and, from `COMBAT_INCENDIARIES`, lighting a grenade
+    /// or firecracker in play) lights an item, so every fuse must be in the
+    /// world as it was imported, be what is left of one, or match `fresh_fuse`
+    /// of its own type. Each one on this floor also needs its deadline.
     pub(in crate::world) fn validate_fuses(&self, initial: &World<'_>) -> Result<()> {
         for (id, fuse) in self.lit_items() {
             let here = self.ranged_enabled() && self.instance(id).is_some();
             let armed = self.active_explosives().iter();
+            let kind = self.lit_item_kind(id);
             ensure!(
-                initial.had_fuse(Some(id), fuse, self)
+                initial.had_fuse(Some(id), kind, fuse, self)
                     && armed.filter(|bomb| bomb.item == Some(id)).count() == usize::from(here),
                 "changed fuse of a lit explosive"
             );
@@ -174,17 +192,21 @@ impl World<'_> {
     /// Whether this world, as it was imported, held an item with at least
     /// this fuse that became the item `id` of the world `later`, or that is gone there.
     /// What a creature carries has no id before it leaves the creature.
-    fn had_fuse(&self, id: Option<u64>, fuse: u16, later: &World<'_>) -> bool {
+    fn had_fuse(&self, id: Option<u64>, kind: Option<Item>, fuse: u16, later: &World<'_>) -> bool {
         let mut lit = self.lit_items().filter(|&(_, n)| n >= fuse);
-        match id {
+        let imported = match id {
             Some(id) if self.imported_id(id) => lit.any(|(it, _)| it == id),
             Some(_) => self.creature_fuse(fuse),
             None => lit.any(|(it, _)| later.item_state(it).is_none()) || self.creature_fuse(fuse),
-        }
+        };
+        imported
+            || (later.in_wave(gates::COMBAT_INCENDIARIES)
+                && kind.is_some_and(|item| later.map.catalog().fresh_fuse(item) == Some(fuse)))
     }
 
     /// Whether a snapshot can hold this charge. A tool that the survivor lit
-    /// has the fuse of its type, and only the import gives a lit one its own.
+    /// has the fuse of its type, and only the import (or `fresh_fuse` from
+    /// `COMBAT_INCENDIARIES`) gives a lit one its own.
     pub(in crate::world) fn valid_lit_explosive(
         &self,
         initial: &World<'_>,
@@ -200,11 +222,37 @@ impl World<'_> {
                     && self.item_state(id).and_then(|state| state.fuse) == Some(fuse)
                     && self.explosive_place(bomb) == Some(bomb.position)
             }
-            None => initial.had_fuse(None, fuse, self),
+            None => initial.had_fuse(None, Some(item), fuse, self),
+        };
+        let is_pack = self.map.catalog().thrown_tool(item) == Some(ThrownTool::FirecrackerPack);
+        let max_rounds = bomb
+            .item
+            .and_then(|id| self.item_state(id))
+            .and_then(|state| state.rounds)
+            .unwrap_or(ThrownTool::BANGS);
+        let rounds_ok = match bomb.rounds {
+            None => true,
+            Some(n) => {
+                self.in_wave(gates::COMBAT_INCENDIARIES)
+                    && is_pack
+                    && n <= max_rounds
+                    && n <= ThrownTool::BANGS
+            }
+        };
+        let max_ticks = self.item_definition(item).map_or(0, |d| {
+            d.turns_per_charge.saturating_add(1).min(u32::from(u8::MAX)) as u8
+        });
+        let ticks_ok = match bomb.ticks {
+            None => true,
+            Some(n) => {
+                self.in_wave(gates::COMBAT_INCENDIARIES) && is_pack && n >= 1 && n <= max_ticks
+            }
         };
         self.in_wave(2)
             && fuse > 0
             && known
+            && rounds_ok
+            && ticks_ok
             && self.lit_blast(item)
                 == Some(ExplosionStats {
                     fuse: 0,

@@ -33,7 +33,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Light", "불 켜기"),
     ("Light candy", "로켓 캔디에 불 붙이기"),
     ("Light fuse", "도화선에 불 붙이기"),
-    ("Light rag", "천에 불 붙이기"),
+    ("Light rag", "심지에 불 붙이기"),
     ("Light torch", "횃불 붙이기"),
     ("Light up", "불 붙이기"),
     ("Light wood", "장작에 불 붙이기"),
@@ -129,7 +129,11 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
                 (None, true) => tr("장비 중", "In use").to_owned(),
                 (None, false) => format!("×{}", it.count),
             };
-            let action = label(language, it.label);
+            let action = if it.action.action == "MOLOTOV_LIT" {
+                tr("몸에 부딪쳐 깨기", "Smash on yourself").to_owned()
+            } else {
+                label(language, it.label)
+            };
             let title = if it.item == 0 {
                 tr("내장 공구", "Integrated toolset")
             } else {
@@ -202,6 +206,28 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     let tr = |ko, en| language.text(ko, en);
     if it.action.action == "CAPTURE_MONSTER_ACT" {
         return carrier_preview(language, world, it.item);
+    }
+    if world.incendiaries_enabled() {
+        match it.action.action.as_str() {
+            "MOLOTOV_LIT" => {
+                return tr(
+                    "자신과 주변 8칸에 불이 붙습니다.",
+                    "Fire on you and the 8 squares around.",
+                )
+                .to_owned();
+            }
+            "FIRECRACKER" => return tr("3초 뒤 펑", "Bang in 3s").to_owned(),
+            "FIRECRACKER_PACK" => return tr("3초 뒤 26발", "26 bangs from 3s on").to_owned(),
+            _ => {}
+        }
+        if let Some(rule) = change(&it.action.rule) {
+            if let Some(kind) = world.map().catalog().item_kind(&rule.target) {
+                if world.map().catalog().thrown_tool(kind) == Some(crt_core::ThrownTool::Incendiary)
+                {
+                    return tr("6초 뒤 폭발", "Goes off in 6s").to_owned();
+                }
+            }
+        }
     }
     let part = world
         .remedy_choice(&it.action.rule)
@@ -484,6 +510,30 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
 pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Message {
     if let Some(care) = report.care {
         return remedy(care);
+    }
+    match action.action.as_str() {
+        "FIRECRACKER" => {
+            return Message::new(
+                Tone::Good,
+                "폭죽에 불을 붙였습니다.",
+                "You light the firecracker.",
+            );
+        }
+        "FIRECRACKER_PACK" => {
+            return Message::new(
+                Tone::Good,
+                "폭죽 묶음에 불을 붙였습니다.",
+                "You light the pack of firecrackers.",
+            );
+        }
+        "MOLOTOV_LIT" => {
+            return Message::new(
+                Tone::Good,
+                "화염병을 자신에게 깨뜨렸습니다.",
+                "You smash the Molotov cocktail on yourself.",
+            );
+        }
+        _ => {}
     }
     let (before, after) = (name(world, report.before), name(world, report.after));
     if action.action == "CONTACTS" {

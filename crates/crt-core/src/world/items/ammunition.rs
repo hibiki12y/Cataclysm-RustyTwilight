@@ -740,7 +740,7 @@ impl World<'_> {
             })
     }
 
-    fn can_land(&self, position: Point) -> bool {
+    pub(in crate::world) fn can_land(&self, position: Point) -> bool {
         self.map
             .at(position)
             .is_some_and(|c| !has_flag(c, "NOITEM") && !has_flag(c, "SEALED"))

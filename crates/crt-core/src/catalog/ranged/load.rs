@@ -112,6 +112,7 @@ pub(in crate::catalog) struct Items {
     pub(super) timed: BTreeMap<Item, Option<ExplosionStats>>,
     pub(super) pulses: super::pulses::Pulses,
     pub(super) payloads: super::payloads::Payloads,
+    pub(super) incendiaries: super::incendiaries::ThrownTools,
     pub(super) thrown: BTreeMap<Item, Vec<DamageUnit>>,
     pub(super) fiery_rounds: BTreeSet<Item>,
     /// What sets each item off, until the item loader has its materials.
@@ -491,6 +492,7 @@ impl Items {
             }
             "TOOL" => {
                 self.payloads.follow(item, data);
+                self.incendiaries.add(item, data);
                 if let Some(action) = super::payloads::explosion_action(data) {
                     let blast = ExplosionStats::read(&action["explosion"])
                         .ok()
@@ -591,6 +593,7 @@ impl Items {
                 continue;
             };
             self.pulses.link(item, active, &id, fuse);
+            self.incendiaries.link(item, active, fuse);
             // Retain the original explicit-charge behavior for old saves.
             if let (Some(fuse), Some(&blast)) = (fuse, self.explosions.get(&active)) {
                 self.explosions
