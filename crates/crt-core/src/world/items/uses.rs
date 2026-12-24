@@ -10,6 +10,7 @@
 mod contacts;
 mod delayed;
 mod heating;
+pub use heating::{HeatReport, Heater, HEAT_MOVES, THAW_MOVES};
 mod instruments;
 mod media;
 mod packages;
@@ -139,6 +140,16 @@ const RULES: &[Rule] = &[
         wave: gates::ITEMS_DEPLOYABLES,
         label: "Set up tent",
     },
+    Rule {
+        action: "HOTPLATE",
+        wave: gates::ITEMS_FOOD_HEATING,
+        label: "Toggle food heating",
+    },
+    Rule {
+        action: "HEATPACK",
+        wave: gates::ITEMS_FOOD_HEATING,
+        label: "Toggle food heating",
+    },
 ];
 
 /// One line of the use menu.
@@ -249,6 +260,9 @@ impl<'a> World<'a> {
         }
         if combat_tools::is_combat_tool(&action.action) {
             return self.use_combat_tool(id, action);
+        }
+        if matches!(action.action.as_str(), "HOTPLATE" | "HEATPACK") {
+            return self.toggle_heats_food(id);
         }
         if self
             .instance(id)

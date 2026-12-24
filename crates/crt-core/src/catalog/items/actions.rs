@@ -68,7 +68,6 @@ pub enum UseRule {
     Invalid(String),
 }
 
-<<<<<<< HEAD
 /// `unpack_actor`: consumes the package and drops its item group contents.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Unpack {
@@ -317,7 +316,6 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         })),
         "heal" => UseRule::Heal(Box::new(crate::Heal::read(value)?)),
         "cauterize" => UseRule::Cauterize(crate::Cauterize::read(value)?),
-<<<<<<< HEAD
         "unpack" => UseRule::Unpack(Unpack {
             group: required(value, "group")?,
             items_fit: field(value, "items_fit")?.unwrap_or(false),
@@ -666,7 +664,6 @@ mod tests {
                             burns += 1;
                         }
                     }
-<<<<<<< HEAD
                     UseRule::Unpack(rule) => {
                         assert!(data.has_cargo_group(&rule.group), "{id}: {}", rule.group);
                     }

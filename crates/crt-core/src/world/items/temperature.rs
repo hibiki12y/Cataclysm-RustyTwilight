@@ -128,7 +128,62 @@ impl Batch {
     }
 }
 
+/// Peak temperature in °C of food warmed by a hotplate, fire-pot, or heat pack.
+pub(in crate::world) const HEATED_TEMP_C: i16 = 60;
+/// Minimum °C at which heated food still counts as warm.
+pub(in crate::world) const WARM_THRESHOLD_C: i16 = 30;
+
+/// Seconds that a heated food item stays warm at `ambient_c`.
+/// Colder air cools food faster (300 s at <= -20 °C, 3600 s at >= 40 °C).
+pub(in crate::world) fn cooling_seconds(ambient_c: f32) -> u64 {
+    let clamped = ambient_c.clamp(-20.0, 40.0);
+    (300.0 + (clamped + 20.0) * 55.0).round().max(60.0) as u64
+}
+
 impl World<'_> {
+    pub(in crate::world) fn room_or_ambient_c(&self, position: Option<Point>) -> f32 {
+        if self.environment.is_some() {
+            self.ambient_temperature_at(self.active_zone(), position.unwrap_or(self.player))
+        } else {
+            20.0
+        }
+    }
+
+    /// Current temperature in °C if `id` is still warm, else `None`.
+    pub(in crate::world) fn heated_temperature(&self, id: u64, ambient_c: f32) -> Option<i16> {
+        if !self.in_wave(super::super::gates::ITEMS_FOOD_HEATING) {
+            return None;
+        }
+        let heated = self.item_state(id)?.heated?;
+        let now = self.elapsed_moves / u64::from(MOVES_PER_TURN);
+        if now >= heated.cools_at {
+            return None;
+        }
+        let duration = cooling_seconds(ambient_c).max(1) as f32;
+        let left = (heated.cools_at - now) as f32;
+        let frac = (left / duration).clamp(0.0, 1.0);
+        Some((ambient_c + (f32::from(heated.temp_c) - ambient_c) * frac).round() as i16)
+    }
+
+    /// Whether food item `id` is still warm after being heated.
+    pub(in crate::world) fn is_heated_warm(&self, id: u64) -> bool {
+        let Some(item) = self.instance(id) else {
+            return false;
+        };
+        let ambient = self.room_or_ambient_c(item.position);
+        self.heated_temperature(id, ambient)
+            .is_some_and(|temp| temp >= WARM_THRESHOLD_C)
+    }
+
+    pub(in crate::world) fn is_heated_thawed(&self, id: u64) -> bool {
+        let Some(item) = self.instance(id) else {
+            return false;
+        };
+        let ambient = self.room_or_ambient_c(item.position);
+        self.heated_temperature(id, ambient)
+            .is_some_and(|temp| temp > 0)
+    }
+
     pub fn enable_food_temperature(&mut self) -> Result<()> {
         ensure!(
             self.hp > 0

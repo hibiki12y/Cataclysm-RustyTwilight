@@ -714,6 +714,8 @@ impl World<'_> {
                     && (state.fuse.is_none() || self.in_wave(2))
                     && (state.cuffs.is_none() || self.combat_tools_enabled())
                     && (!state.singed() || self.burns_fuel())
+                    && ((!state.heats_food && state.heated.is_none())
+                        || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
                     && batch.units() == 1
                     && (!loose_liquid
                         || (self.in_wave(crate::world::gates::ITEMS_SPILL_RECOVERY)
