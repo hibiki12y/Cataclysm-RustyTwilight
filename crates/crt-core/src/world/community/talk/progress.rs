@@ -67,13 +67,15 @@ impl Subsystem for SourceMissions {
                 !entry.mission.trim().is_empty(),
                 "empty source mission definition id"
             );
-            if let Some(community) = world.community.as_ref() {
-                ensure!(
-                    community.data.missions().contains_key(&entry.mission),
-                    "unknown source mission {}",
-                    entry.mission
-                );
-            }
+            let community = world
+                .community
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("source missions require community rules"))?;
+            ensure!(
+                community.data.missions().contains_key(&entry.mission),
+                "unknown source mission {}",
+                entry.mission
+            );
             ensure!(
                 entry.started_at <= now,
                 "source mission starts in the future"
@@ -110,12 +112,19 @@ impl World<'_> {
         if !self.in_wave(gates::NPC_DIALOGUE_PROGRESS) {
             return;
         }
-        let topic = (!first_topic.trim().is_empty()).then(|| first_topic.to_owned());
-        if topic.is_none() && !has_vars {
+        let valid_topic = (!first_topic.trim().is_empty())
+            .then_some(first_topic)
+            .filter(|&topic| {
+                self.community.as_ref().is_some_and(|c| {
+                    topic == super::topics::DONE || super::known(&c.data.0.topics, topic)
+                })
+            })
+            .map(str::to_owned);
+        if valid_topic.is_none() && !has_vars {
             return;
         }
         let talk = self.talk_mut(id);
-        if let Some(topic) = topic {
+        if let Some(topic) = valid_topic {
             talk.first = Some(topic);
         }
         if has_vars {
@@ -256,4 +265,55 @@ pub fn dialogue_mission_gaps(data: &CommunityCatalog) -> BTreeMap<String, &'stat
         gaps.insert(id.clone(), reason);
     }
     gaps
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Point, Wave};
+    use serde_json::json;
+
+    #[test]
+    fn apply_imported_dialogue_keeps_known_topic_and_ignores_unknown() {
+        let data = crate::catalog::checkout::data();
+        let community = data.community_catalog().unwrap();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".....", ".....", "....."],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut world = World::new(spec.build(data).unwrap(), Point { x: 2, y: 1 }).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.enable_community(community).unwrap();
+        let npc = world
+            .spawn_npc("NPC_evac_shelter_survivor", Point { x: 3, y: 1 })
+            .unwrap();
+        let default_topic = community
+            .templates()
+            .get("NPC_evac_shelter_survivor")
+            .unwrap()
+            .chat
+            .clone();
+
+        // Unknown/modded topic must not poison talk.first; has_vars still marks met.
+        world.apply_imported_dialogue(npc, "TALK_UNKNOWN_MOD_TOPIC", true);
+        assert_eq!(world.npc_first_topic(npc), Some(default_topic.as_str()));
+        assert!(world
+            .npc(npc)
+            .and_then(|n| n.features.talk.as_ref())
+            .is_some_and(|t| t.met && t.first.is_none()));
+
+        // Known non-default topic overrides default and round-trips cleanly.
+        let non_default = "TALK_MARLOSS_EVAN_JOTH_1a";
+        world.apply_imported_dialogue(npc, non_default, true);
+        assert_eq!(world.npc_first_topic(npc), Some(non_default));
+        let saved = world.snapshot().unwrap();
+        let mut restored = World::new(spec.build(data).unwrap(), Point { x: 2, y: 1 }).unwrap();
+        restored.enable_wave(Wave::CURRENT).unwrap();
+        restored.enable_community(community).unwrap();
+        restored
+            .restore_snapshot(&saved, |_| anyhow::bail!("unexpected zone"))
+            .unwrap();
+        assert_eq!(restored.npc_first_topic(npc), Some(non_default));
+    }
 }

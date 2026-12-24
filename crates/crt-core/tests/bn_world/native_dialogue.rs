@@ -143,9 +143,13 @@ fn source_missions_persist_validate_and_respect_wave_gate() {
     extra["features"]["source_missions"]["extra"] = json!(true);
     assert!(restore(&template, &extra).is_err());
 
-    let mut unknown = saved;
+    let mut unknown = saved.clone();
     unknown["features"]["source_missions"]["missions"][0]["mission"] = json!("NO_SUCH");
     assert!(restore(&template, &unknown).is_err());
+
+    // Reject source missions restored onto a world without community rules.
+    let no_community = plain_world(Wave::CURRENT);
+    assert!(restore(&no_community, &saved).is_err());
 }
 
 /// Verifies the imported resident warning no longer claims other dialogue
