@@ -21,6 +21,8 @@ const SLOTS: u64 = 64;
 /// Marks a row of a gear page. It is below the largest number that JSON
 /// keeps exactly.
 const TAG: u64 = 1 << 52;
+/// Rows from here on belong to other pages of the use menu.
+const END: u64 = TAG << 1;
 const ITEM: u64 = 1 << 21;
 const EXTRA: u64 = 1 << 6;
 
@@ -59,7 +61,7 @@ impl Choice {
     }
 
     pub fn read(row: u64) -> Option<Self> {
-        let verb = match (row & TAG != 0).then_some((row >> 48) & 0xf)? {
+        let verb = match (TAG..END).contains(&row).then_some((row >> 48) & 0xf)? {
             1 => Verb::Draw,
             2 => Verb::Store,
             3 => Verb::Load,
@@ -87,12 +89,12 @@ pub(crate) fn entry_row(item: u64) -> Option<u64> {
 
 /// The item of a row that [`entry_row`] made.
 pub(crate) fn entry_item(row: u64) -> Option<u64> {
-    (row & TAG == 0 && row % SLOTS == GEAR_SLOT && row >= SLOTS).then_some(row / SLOTS)
+    (row < TAG && row % SLOTS == GEAR_SLOT && row >= SLOTS).then_some(row / SLOTS)
 }
 
 /// Whether a row of the use menu belongs here.
 pub(crate) fn owns(row: u64) -> bool {
-    row & TAG != 0 || entry_item(row).is_some()
+    (TAG..END).contains(&row) || entry_item(row).is_some()
 }
 
 pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {

@@ -164,3 +164,31 @@ fn an_old_campaign_has_no_gear_rows() {
     let gear: Vec<_> = ids.iter().filter_map(|&id| entry_row(id)).collect();
     assert!(list.rows.iter().all(|row| !gear.contains(&row.id)));
 }
+
+/// What: a row number of another page of the use menu is not taken for a gear
+/// row, though it ends like one or has the gear bit. Why: such a row holds a
+/// square or an item in its low bits, so a choice there opened a gear page.
+/// How: ask for numbers above the gear rows and for real gear rows.
+#[test]
+fn rows_of_other_pages_are_not_gear_rows() {
+    let foreign = 1 << 60 | 5 << 32;
+    for row in [
+        foreign | GEAR_SLOT,
+        foreign | 3 << 6 | GEAR_SLOT,
+        foreign | TAG,
+    ] {
+        assert!(!owns(row), "{row:#x}");
+        assert_eq!(entry_item(row), None);
+        assert_eq!(Choice::read(row), None);
+    }
+    let choice = Choice {
+        verb: Verb::Practice,
+        host: ITEM - 1,
+        other: ITEM - 1,
+        extra: EXTRA - 1,
+    };
+    let row = choice.row().unwrap();
+    assert!(owns(row));
+    assert_eq!(Choice::read(row), Some(choice));
+    assert_eq!(entry_item(entry_row(7).unwrap()), Some(7));
+}
