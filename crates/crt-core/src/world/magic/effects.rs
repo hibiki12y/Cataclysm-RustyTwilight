@@ -177,6 +177,7 @@ impl World<'_> {
         }
         s.dexterity = (i32::from(s.dexterity)
             + self.implant_stat("DEX")
+            + self.radiation_stat_mods().dexterity
             + self.native_bonus(|e| e.dexterity)
             + self.relic_stat("DEXTERITY", s.dexterity)
             - i32::from(self.fungal_infection().is_some())
@@ -203,6 +204,7 @@ impl World<'_> {
         let base = self.rpg_attribute(base, 2);
         (i32::from(base)
             + self.implant_stat("INT")
+            + self.radiation_stat_mods().intelligence
             + self.relic_stat("INTELLIGENCE", base)
             + self.native_bonus(|e| e.intelligence)
             + self.spell_bonus(|r| r.intelligence))

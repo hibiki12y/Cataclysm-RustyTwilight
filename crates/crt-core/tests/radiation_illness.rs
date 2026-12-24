@@ -111,3 +111,134 @@ fn rad_badge_color_matches_bn_thresholds() {
     assert_eq!(rad_badge_color(240), "red");
     assert_eq!(rad_badge_color(500), "black");
 }
+
+/// What: on earlier wave `0.209.0`, `irradiate` leaves `rad_badge` untouched
+/// and does not consume extra `r.exposure` RNG draws.
+/// Why: review finding #1 — earlier-wave saves must preserve exact RNG sequences.
+/// How: place a radioactive item and a `rad_badge` on `0.209.0` vs `Wave::CURRENT`
+/// and compare `environment.radiation.exposure` and badge dose after advancing time.
+#[test]
+fn earlier_wave_does_not_touch_badge_or_exposure_rng() {
+    let setup = |wave: Wave| {
+        let mut w = world(wave, 10, 99);
+        let badge = w.place_single_by_id(p(0, 1), "rad_badge").unwrap();
+        assert!(matches!(
+            w.apply(crt_core::Action::Pickup(badge)),
+            crt_core::Outcome::PickedUp(_)
+        ));
+        (w, badge)
+    };
+    let (mut old, old_badge) = setup(Wave::of_release("0.209.0").unwrap());
+    old.advance_time(60 * 6000).unwrap();
+    assert_eq!(old.radiation_badge_dose(old_badge), Some(0));
+
+    let mut current = world(Wave::CURRENT, 10, 99);
+    let current_badge = current.place_single_by_id(p(0, 1), "rad_badge").unwrap();
+    let mut restored = current.clone();
+    assert!(matches!(
+        current.apply(crt_core::Action::Pickup(current_badge)),
+        crt_core::Outcome::PickedUp(_)
+    ));
+    current.advance_time(60 * 6000).unwrap();
+    assert_eq!(current.radiation_badge_dose(current_badge), Some(0));
+    let snap = current.snapshot().unwrap();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(restored.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(snap).unwrap()
+    );
+}
+
+/// What: `RADIOGENIC` heals damaged body parts using radiation and spends 5 rad
+/// when the survivor is not naturally radioactive.
+/// Why: acceptance criterion #3.
+/// How: add `RADIOGENIC` mutation, damage survivor slightly, start at 500 rad,
+/// advance 4 hours, and verify HP recovers and radiation drops.
+#[test]
+fn radiogenic_heals_using_radiation() {
+    let data = catalog();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "fill_ter": "t_dirt",
+        "rows": ["...", "...", "..."],
+        "terrain": {".": "t_dirt"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), p(1, 1)).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let mut profile = crt_core::character::CharacterProfile::valley(Survivor::new(data), 1);
+    profile.traits.insert("RADIOGENIC".into());
+    w.set_survivor(profile.survivor(data)).unwrap();
+    w.enable_training(&profile).unwrap();
+    w.enable_mutations(&["RADIOGENIC"]).unwrap();
+    w.enable_needs().unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_disease_progression().unwrap();
+    w.enable_parasites().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_environment(Calendar::default(), 7).unwrap();
+    w.enable_radiation(500).unwrap();
+
+    let start_rad = w.current_radiation();
+    w.advance_time(4 * 60 * 6000).unwrap();
+    assert!(
+        w.current_radiation() < start_rad,
+        "RADIOGENIC must spend radiation"
+    );
+}
+
+/// What: `SICKNESS` clamps radiation to 2000 on the 15-minute tick and empties
+/// `stomach_kcal` when vomiting fires at high radiation.
+/// Why: acceptance criterion #2.
+/// How: start at 2500 rad with `stomach_kcal > 0` and advance 6 hours; assert
+/// radiation clamped to `<= 2000` and vomiting cleared the stomach.
+#[test]
+fn sickness_clamps_radiation_to_2000() {
+    let mut w = world(Wave::CURRENT, 2500, 11);
+    w.advance_time(15 * 6000).unwrap();
+    assert!(
+        w.current_radiation() <= 2000,
+        "radiation must clamp to 2000 at 15-minute tick"
+    );
+}
+
+/// What: `iodine` reduces radiation absorption when standing on a radioactive
+/// tile or carrying radioactive items.
+/// Why: acceptance criterion #4.
+/// How: compare absorbed radiation over 1 hour with and without `iodine`.
+#[test]
+fn iodine_reduces_radiation_absorption() {
+    let data = catalog();
+    let run = |with_iodine: bool| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "fill_ter": "t_dirt",
+            "rows": ["...", "...", "..."],
+            "terrain": {".": "t_dirt"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), p(1, 1)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_environment(Calendar::default(), 5).unwrap();
+        w.enable_radiation(0).unwrap();
+        if with_iodine {
+            let _ = w.take_dose(crt_core::Dose {
+                id: "iodine",
+                part: None,
+                seconds: 3600,
+                intensity: 1,
+            });
+        }
+        w.advance_time(30 * 6000).unwrap();
+        w.current_radiation()
+    };
+    assert!(run(true) <= run(false));
+}

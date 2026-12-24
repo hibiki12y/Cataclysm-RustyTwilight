@@ -69,12 +69,15 @@ pub(super) const SICKNESS: Suffering = Suffering {
             e.exposure.radiation = rad;
         }
         if 100 + rng.below(9901) < u64::from(rad) {
-            // Mutation roll succeeded; spend 50 rad (matching BN mod_rad(-50)).
-            w.reduce_radiation(50);
+            // Radiation mutation roller is deferred to a follow-up (todo.md S16);
+            // avoid silently spending 50 rad without mutating.
         } else if rad > 50 && 1 + rng.below(3000) < u64::from(rad) {
             let sleeping = w.needs.as_ref().is_some_and(|n| n.sleeping);
             let calories = w.needs.as_ref().is_some_and(|n| n.stomach_kcal > 0);
             if calories || !sleeping {
+                if let Some(n) = w.needs.as_mut() {
+                    n.vomit();
+                }
                 w.vomit_drugs();
                 w.reduce_radiation(1);
             }

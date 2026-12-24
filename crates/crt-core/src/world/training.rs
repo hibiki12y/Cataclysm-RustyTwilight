@@ -210,6 +210,7 @@ impl World<'_> {
         let base = self.rpg_attribute(base, 3);
         (i32::from(base)
             + self.implant_stat("PER")
+            + self.radiation_stat_mods().perception
             + self.relic_stat("PERCEPTION", base)
             + self.native_bonus(|e| e.perception)
             + self.spell_bonus(|r| r.perception))

@@ -366,7 +366,8 @@ impl World<'_> {
         let protection = self.radiation_protection();
         let emitted = self.emitter();
         let sleeping = self.needs.as_ref().is_some_and(|n| n.sleeping);
-        let iodine = self.in_wave(crate::gates::SM_RADIATION)
+        let new_rad = self.in_wave(crate::gates::SM_RADIATION);
+        let iodine = new_rad
             && self.whole_body_modifier_active_at(
                 "iodine",
                 self.elapsed_moves / crate::MOVES_PER_TURN as u64,
@@ -415,8 +416,12 @@ impl World<'_> {
                 .exposure
                 .radiation
                 .saturating_add(u16::try_from(dose).unwrap_or(u16::MAX));
-            badge_max = max;
-            badge_rng = Some(crate::random::Random(r.exposure.next()));
+            if new_rad && max > 0 {
+                badge_max = max;
+                badge_rng = Some(crate::random::Random(
+                    r.exposure.0 ^ self.elapsed_moves ^ 0x7261_645f_6261_6467,
+                ));
+            }
         }
         let limits = &self.map.catalog().climate.fields[&FieldKind::NuclearGas].radiation;
         for (&i, cell) in &e.here.cells {
