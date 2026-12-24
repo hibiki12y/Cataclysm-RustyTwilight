@@ -124,7 +124,7 @@ fn unfold(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
     };
     world.unfold_item(item, at)?;
     game.tell(Message::new(
-        Tone::Plain,
+        Tone::Good,
         "탈것을 펼쳤습니다.",
         "You unfold the vehicle.",
     ));
