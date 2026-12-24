@@ -76,7 +76,8 @@ pub use nesting::{NestDenial, NestReport, NestedItem};
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
-pub use uses::{ItemUse, UseDenial, UseReport};
+pub(in crate::world) use uses::SurfaceMarks;
+pub use uses::{ItemUse, TileMark, TowelOutcome, UseDenial, UseReport};
 pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
 pub(super) use zones::Ground;
@@ -241,6 +242,7 @@ pub(super) struct Items {
     craft: Option<crate::crafting::CraftActivity>,
     /// What the current craft holds, from wave 2 on.
     unfinished: Option<crafting::Unfinished>,
+    surface_marks: uses::SurfaceMarks,
     workshop: Option<crafting::Workshop>,
     provenance: BTreeMap<u64, crafting::History>,
     alterations: BTreeMap<u64, crate::crafting::Alterations>,

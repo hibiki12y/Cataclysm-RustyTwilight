@@ -664,6 +664,48 @@ impl World<'_> {
         }
     }
 
+    /// Clear all liquid/spill fields on `p` (BN `map::mop_spills`). Returns
+    /// `true` if at least one spill field was removed.
+    pub(in crate::world) fn mop_spills_at(&mut self, p: Point) -> bool {
+        const SPILLS: &[FieldKind] = &[
+            FieldKind::Water,
+            FieldKind::Acid,
+            FieldKind::AcidWater,
+            FieldKind::Bile,
+            FieldKind::Milk,
+            FieldKind::Blood,
+            FieldKind::BloodVeggy,
+            FieldKind::BloodInsect,
+            FieldKind::BloodInvertebrate,
+            FieldKind::Slime,
+            FieldKind::Sap,
+            FieldKind::Sludge,
+            FieldKind::GibsFlesh,
+            FieldKind::GibsVeggy,
+            FieldKind::GibsInsect,
+            FieldKind::GibsInvertebrate,
+        ];
+        let Some(e) = &mut self.environment else {
+            return false;
+        };
+        let at = index(&self.map, p);
+        let Some(row) = e.here.cells.get_mut(&at) else {
+            return false;
+        };
+        let before = row.len();
+        for kind in SPILLS {
+            row.remove(kind);
+        }
+        let cleared = row.len() < before;
+        if row.is_empty() {
+            e.here.cells.remove(&at);
+        }
+        if cleared {
+            self.invalidate_visibility();
+        }
+        cleared
+    }
+
     pub(in crate::world) fn mutation_bloom(&mut self) {
         let p = self.player;
         let e = self.environment.as_mut().expect("enabled");
