@@ -233,6 +233,7 @@ impl SpellTraining {
                 }
             }
         }
+        self.cancelled.remove(class);
         self.classes.insert(class.into());
         for (other, &level) in data
             .spell_class_grants(class)
@@ -392,10 +393,17 @@ impl World<'_> {
             self.in_wave(crate::world::gates::NPC_CLASS_LESSON),
             "class lessons are not active in this wave"
         );
+        ensure!(self.hp > 0, "the survivor is dead");
         if !confirmed {
             return Ok(false);
         }
         let spell = data.spell(spell_id).context("unknown spell")?;
+        if let Some(class) = spell.lesson_class() {
+            ensure!(
+                !self.mutations().any(|m| m.cancels.contains(class)),
+                "class is blocked by mutation"
+            );
+        }
         let c = self.community.as_mut().context("missing community")?;
         let events = c.state.events.as_mut().context("missing lesson rules")?;
         let book = events
@@ -458,7 +466,7 @@ impl World<'_> {
         let rules = spell.rules.as_ref()?;
         let student = self.learned_spell_level(&spell.id);
         let class = spell.lesson_class();
-        if class.is_some_and(|id| !self.can_study_spell_class(id, student.is_some())) {
+        if class.is_some_and(|id| !self.can_offer_teacher_class(id, student.is_some())) {
             return None;
         }
         let cancels = class
@@ -534,6 +542,12 @@ impl State {
             !s.cancelled.iter().any(|c| s.classes.contains(c)),
             "class is both active and cancelled"
         );
+        ensure!(
+            s.cancelled
+                .iter()
+                .all(|c| data.spell_class_cancels(c).is_some()),
+            "unknown cancelled spell class"
+        );
         let xp = experience.context("spell lessons without spell progression")?;
         s.check_new_spell_xp(now, xp)?;
         for id in &s.learned {
@@ -608,5 +622,64 @@ mod tests {
         assert!(!decoded.classes.contains("CLASS_A"));
         assert!(decoded.classes.contains("CLASS_B"));
         assert!(decoded.cancelled.contains("CLASS_A"));
+
+        // Switching back B -> A removes A from `cancelled` so active and
+        // cancelled sets stay disjoint.
+        let mut back = decoded;
+        back.classes.remove("CLASS_B");
+        back.cancelled.insert("CLASS_B".to_owned());
+        back.cancelled.remove("CLASS_A");
+        back.classes.insert("CLASS_A".to_owned());
+        assert!(!back.cancelled.iter().any(|c| back.classes.contains(c)));
+        assert!(back.classes.contains("CLASS_A"));
+        assert!(back.cancelled.contains("CLASS_B"));
+    }
+
+    /// Why: `grant_spell_class_with` with `allow_cancel = true` must remove
+    /// cancelled classes, remove the target class from `cancelled` on switch-
+    /// back (`A -> B -> A`), and keep `allow_cancel = false` refusing classes
+    /// that have cancellations.
+    #[test]
+    fn grant_spell_class_with_handles_switch_and_switch_back() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (data, _) = Catalog::load_with_maps(&root).unwrap();
+        let Some((class_a, class_b)) = data.spells().find_map(|s| {
+            let a = s.lesson_class()?;
+            let b = data.spell_class_cancels(a)?.iter().next()?;
+            Some((a.to_owned(), b.to_owned()))
+        }) else {
+            return;
+        };
+        let spell_a = data
+            .spells()
+            .find(|s| s.lesson_class() == Some(class_a.as_str()))
+            .unwrap();
+        let Some(spell_b) = data
+            .spells()
+            .find(|s| s.lesson_class() == Some(class_b.as_str()))
+        else {
+            return;
+        };
+        let mut book = SpellTraining {
+            seed: 7,
+            minimum: BTreeMap::new(),
+            learned: BTreeSet::new(),
+            classes: [class_a.clone()].into_iter().collect(),
+            cancelled: BTreeSet::new(),
+            inactive: BTreeMap::new(),
+            books: None,
+        };
+        // Unconfirmed switch is refused.
+        assert!(book.grant_spell_class_with(&data, spell_b, false).is_err());
+        // Confirmed A -> B moves A to cancelled.
+        book.grant_spell_class_with(&data, spell_b, true).unwrap();
+        assert!(book.classes.contains(&class_b));
+        assert!(book.cancelled.contains(&class_a));
+        assert!(!book.classes.contains(&class_a));
+        // Confirmed switch-back B -> A removes A from cancelled.
+        book.grant_spell_class_with(&data, spell_a, true).unwrap();
+        assert!(book.classes.contains(&class_a));
+        assert!(!book.cancelled.contains(&class_a));
+        assert!(!book.cancelled.iter().any(|c| book.classes.contains(c)));
     }
 }
