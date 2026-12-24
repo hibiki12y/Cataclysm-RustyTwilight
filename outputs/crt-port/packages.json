@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 8,
+ "merged_waves": 10,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -2303,7 +2303,7 @@
   },
   "combat-monster-mood": {
    "title": "분노·진정 트리거와 몬스터 재생",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C12"
@@ -11943,7 +11943,7 @@
   },
   "npc-survival": {
    "title": "주민의 자연 회복, 치료, 식사와 줍기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N08:survival"
