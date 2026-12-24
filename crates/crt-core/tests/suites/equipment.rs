@@ -15,6 +15,8 @@ mod carry;
 mod container_definitions;
 #[path = "../crafting.rs"]
 mod crafting;
+#[path = "../encumbrance.rs"]
+mod encumbrance;
 #[path = "../filled_weapon.rs"]
 mod filled_weapon;
 #[path = "../firestarting.rs"]

@@ -735,11 +735,7 @@ impl World<'_> {
                 65
             }
             Outcome::Hit | Outcome::Killed | Outcome::Missed => 75,
-            Outcome::Shouted => self
-                .survivor
-                .map_or(8, |p| p.strength)
-                .saturating_mul(2)
-                .saturating_add(65),
+            Outcome::Shouted => self.shout_volume(),
             Outcome::Fired if shot.is_some() => {
                 let (volume, fired) = shot.unwrap_or_default();
                 shots = fired;
