@@ -51,6 +51,8 @@ mod vehicle_loot;
 mod vehicle_noise;
 #[path = "../vehicle_rack.rs"]
 mod vehicle_rack;
+#[path = "../vehicle_propulsion.rs"]
+mod vehicle_propulsion;
 #[path = "../vehicle_refrigeration.rs"]
 mod vehicle_refrigeration;
 #[path = "../vehicle_seats.rs"]

@@ -36,6 +36,7 @@ const SYSTEMS: &[System] = &[
     super::labels::LABEL,
     super::loot::ROW,
     super::rack::ROW,
+    super::propulsion::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
