@@ -247,7 +247,8 @@ fn pet_training_restores_adjusted_health_and_grants_combat_mount() {
         let f = Files::new();
         animal["hp"] = json!(hp + 1);
         actors(&f, json!([animal]));
-        assert!(f.load().is_err());
+        // Excess health loads at the raised maximum.
+        assert_eq!(game(&f.load().unwrap()).monsters()[0].hp, hp);
     }
 }
 
