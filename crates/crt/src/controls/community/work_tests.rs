@@ -10,7 +10,7 @@ use crate::{
     mission::{CampaignRules, Start},
 };
 
-/// What: a follower beside an unsorted zone is offered sorting in both
+/// What: a follower beside unsorted planks is offered sorting in both
 /// languages, takes it up, shows it and stops it. Why: the orders must be
 /// seen at 56x21 and 80x24 and reach the rules. How: press the keys of the
 /// community screen and read the frames.
@@ -32,10 +32,20 @@ fn a_companion_takes_and_stops_work_from_the_screen() {
         .find_map(|at| mission.world.spawn_npc("refugee_UyenTran", at).ok())
         .expect("a free square");
     mission.world.interact_npc(id, NpcAction::Follow).unwrap();
-    mission
-        .world
-        .add_loot_zone("LOOT_UNSORTED", here, here)
+    // The start may stand where nothing can lie, so look for two squares.
+    let free: Vec<_> = Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d))
+        .filter(|&at| mission.world.npc(id).unwrap().position != at)
+        .filter(|&at| mission.world.clone().place_item_by_id(at, "2x4", 1).is_ok())
+        .collect();
+    let world = &mut mission.world;
+    world
+        .add_loot_zone("LOOT_UNSORTED", free[0], free[0])
         .unwrap();
+    world.add_loot_zone("LOOT_WOOD", free[1], free[1]).unwrap();
+    // More than one trip, so that the work goes on after the first turn.
+    world.place_item_by_id(free[0], "2x4", 40).unwrap();
     let mut game = Session::new(mission);
     let at = CommunityMenu::neighbors(&game.mission.world)
         .position(|n| n.id == id)
@@ -46,7 +56,7 @@ fn a_companion_takes_and_stops_work_from_the_screen() {
     }
     for frame in frames(&game) {
         assert!(
-            frame.contains("Sort items") || frame.contains("정리 맡기기"),
+            frame.contains("5 Sort items") || frame.contains("5 물품 정리"),
             "{frame}"
         );
     }
@@ -54,7 +64,7 @@ fn a_companion_takes_and_stops_work_from_the_screen() {
     assert_eq!(game.mission.world.resident_labor(id), Some(LaborKind::Sort));
     for frame in frames(&game) {
         assert!(
-            frame.contains("Stop work") || frame.contains("작업 중지"),
+            frame.contains("9 Stop work") || frame.contains("9 작업 중지"),
             "{frame}"
         );
     }
