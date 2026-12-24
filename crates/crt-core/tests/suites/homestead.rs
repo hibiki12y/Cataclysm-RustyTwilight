@@ -83,6 +83,8 @@ mod vehicle_towing;
 mod vehicle_turrets;
 #[path = "../vehicle_turrets_auto.rs"]
 mod vehicle_turrets_auto;
+#[path = "../vehicle_workshop.rs"]
+mod vehicle_workshop;
 #[path = "../vehicles.rs"]
 mod vehicles;
 #[path = "../work_helpers.rs"]

@@ -533,6 +533,20 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
                 format!("You need a tool with {}.", names(Language::En)),
             )
         }
+        UseDenial::MissingItems(missing) => {
+            let names = missing
+                .iter()
+                .map(|id| {
+                    let def = world.map().catalog().item_definition(id);
+                    def.map_or(id.as_str(), |def| language.item_name(def))
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            (
+                format!("가지고 있어야 합니다: {names}"),
+                format!("You need to carry: {names}."),
+            )
+        }
         UseDenial::Equipped => (
             "바뀐 물품은 그대로 장비할 수 없습니다. 먼저 벗거나 내려놓으세요.".to_owned(),
             "The result cannot stay equipped. Take it off or stow it first.".to_owned(),
