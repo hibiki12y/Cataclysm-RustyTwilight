@@ -6,6 +6,7 @@ mod markers;
 mod orders;
 mod trade;
 pub(crate) use markers::{AnimalJob, NativeMissionHint};
+pub(crate) use trade::{deals, Draft};
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
@@ -138,6 +139,8 @@ pub struct CommunityMenu {
     pub input: CommunityInput,
     pub index: usize,
     typing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) deal: Option<Draft>,
     #[serde(skip)]
     pub blocked: bool,
     #[cfg(feature = "lua")]
@@ -309,7 +312,12 @@ impl CommunityMenu {
         }
         world
             .instances()
-            .filter(|it| it.position.is_none() && !it.equipped)
+            .filter(|it| {
+                let in_hand = self.input == CommunityInput::Sell
+                    && deals(world)
+                    && world.weapon_instance() == Some(it.id);
+                it.position.is_none() && (!it.equipped || in_hand)
+            })
             .filter_map(|it| {
                 let (kind, price, quantity) = match self.input {
                     CommunityInput::Sell => {
@@ -587,6 +595,9 @@ impl CommunityMenu {
         {
             return false;
         }
+        if !self.valid_draft(world, npc) {
+            return false;
+        }
         let len = self.len(game, npc);
         self.quest_index < npc.quests().count().max(1)
             && self.index < len.max(1)
@@ -787,6 +798,9 @@ impl Session<'_> {
         {
             self.cancel();
             return Ok(());
+        }
+        if let Some(result) = self.draft_key(key) {
+            return result;
         }
         // P saves in both live clients. Replay files keep the old letter.
         let key = if key == '+' { Persuade.key() } else { key };
@@ -1065,6 +1079,16 @@ impl Session<'_> {
                     !input.negotiation() || world.negotiation(npc.id).is_some(),
                     "no pending supply negotiation"
                 );
+                // A fee above the credit is left to pay with goods. Read it
+                // before a Lua topic borrows the world again.
+                let lesson = (deals(world) && menu.input == PrivateLesson)
+                    .then(|| {
+                        let fee = menu.private_offer(world, npc);
+                        let fee = fee.and_then(|o| menu.lessons(world, npc).price(menu.index, o));
+                        fee.filter(|&fee| fee > npc.credit).map(|_| menu.index)
+                    })
+                    .flatten()
+                    .filter(|_| matches!(input, Buy | Sell));
                 #[cfg(feature = "lua")]
                 let mut lua = menu.lua.clone();
                 #[cfg(feature = "lua")]
@@ -1087,6 +1111,10 @@ impl Session<'_> {
                 *menu = CommunityMenu {
                     #[cfg(feature = "lua")]
                     lua,
+                    deal: lesson.map(|row| Draft {
+                        lesson: Some(row),
+                        ..Draft::default()
+                    }),
                     npc: menu.npc,
                     quest_index,
                     input,
@@ -1105,11 +1133,17 @@ impl Session<'_> {
         let menu = &self.community;
         let world = &self.mission.world;
         let mut info = json!(menu);
+        if let Some(npc) = menu.selected(world).filter(|_| menu.drafting(world)) {
+            info["deal"] = json!({"chosen": menu.draft(), "quote": menu.quote(world, npc)});
+        }
         info["nearby"] = json!(CommunityMenu::neighbors(world)
             .map(|n| n.id)
             .collect::<Vec<_>>());
         if let Some(npc) = menu.selected(world) {
             info["selected"] = json!(npc.id);
+            if let Some(moves) = world.restock_in(npc.id) {
+                info["restock_in"] = json!(moves);
+            }
             #[cfg(feature = "lua")]
             if menu.lua.as_ref().is_some_and(|s| s.question.is_some()) {
                 return info;

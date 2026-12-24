@@ -54,7 +54,7 @@ impl MonsterDefinition {
 }
 
 /// Compare one three-sided die per point. Bare skin has none and always loses.
-fn seeps_through(strength: u16, sealing: u16, rolls: &mut Random) -> bool {
+pub(in crate::world) fn seeps_through(strength: u16, sealing: u16, rolls: &mut Random) -> bool {
     let mut dice = |n: u16| (0..n).map(|_| 1 + rolls.below(3)).sum::<u64>();
     dice(strength) > dice(sealing)
 }
@@ -220,8 +220,7 @@ impl World<'_> {
             .npcs()
             .filter(|n| n.alive() && n.zone == self.active_zone() && touches(n.position, center))
             .filter(|n| {
-                !(self.is_vehicle_passenger(n.id)
-                    && self.vehicle_mount_flag(n.position, "NOFIELDS"))
+                !(self.npc_in_vehicle(n.id) && self.vehicle_mount_flag(n.position, "NOFIELDS"))
             })
             .map(|n| n.id)
             .collect();
@@ -241,7 +240,7 @@ impl World<'_> {
 
     /// Only a sealed cabin keeps fields and bile out. A roof does not.
     fn sealed_seat(&self) -> bool {
-        self.boarded_vehicle().is_some() && self.vehicle_mount_flag(self.player, "NOFIELDS")
+        self.in_vehicle() && self.vehicle_mount_flag(self.player, "NOFIELDS")
     }
 
     fn splashed_part(&self, rolls: &mut Random) -> BodyPart {
@@ -259,7 +258,7 @@ impl World<'_> {
     }
 
     /// Environmental protection of one part. Headgear also shields the eyes.
-    fn sealing(&self, part: BodyPart) -> u16 {
+    pub(in crate::world) fn sealing(&self, part: BodyPart) -> u16 {
         let eyes = part == BodyPart::Eyes;
         let implants = self.implant_sealing(part);
         if let Some(gear) = self.environmental_protection().filter(|_| eyes) {

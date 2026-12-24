@@ -2,6 +2,7 @@
 
 mod dialogue;
 mod look;
+mod refusals;
 mod safe_mode;
 
 use std::path::Path;

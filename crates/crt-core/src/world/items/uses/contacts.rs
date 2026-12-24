@@ -48,6 +48,7 @@ impl<'a> World<'a> {
             before: kind,
             after: kind,
             moves: MOVES,
+            care: None,
         };
         Some(Ok(Used {
             world: next,

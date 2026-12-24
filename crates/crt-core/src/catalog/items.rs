@@ -13,10 +13,12 @@ pub use actions::{
     DrugUse, EffectDose, Instrument, SetTransform, SetTransformed, SkillPractice, Transform,
     UseAction, UseActions, UseRule,
 };
+pub use firestarter::{after_turn, sun_power, turns, Firestarter, Fuel};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
+pub(crate) use toolmods::{FittedTool, ToolMod};
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -24,7 +26,7 @@ use serde_json::Value;
 
 use super::{
     food, injury, positive, protection::chip_resistance, ranged, string_set, weapon, ArmorProfile,
-    ArmorStats, BandageStats, Catalog, DurabilityStats, WeaponStats,
+    ArmorStats, BandageStats, Catalog, CreatureSize, DurabilityStats, WeaponStats,
 };
 use crate::Item;
 pub(super) use members::{Members, Row};
@@ -118,6 +120,45 @@ impl ContainerStats {
     }
 }
 
+/// `moves` and `noise` of BN's manualnoise_actor. Both default to zero.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct ManualNoise {
+    pub moves: u32,
+    pub volume: u8,
+}
+
+impl ManualNoise {
+    /// The actor after this record, which keeps, replaces or extends the
+    /// inherited actions like `actions::apply`.
+    fn apply(record: &Value, old: Option<Self>) -> Option<Self> {
+        let own = record.get("use_action");
+        let list = own.or_else(|| record["extend"].get("use_action"));
+        let found = list.and_then(|value| {
+            let list = value
+                .as_array()
+                .map_or_else(|| std::slice::from_ref(value), Vec::as_slice);
+            list.iter().find(|a| a["type"] == "manualnoise")
+        });
+        let new = found.map(|a| Self {
+            moves: u32::try_from(a["moves"].as_i64().unwrap_or(0)).unwrap_or(0),
+            volume: a["noise"].as_i64().unwrap_or(0).clamp(0, 255) as u8,
+        });
+        match own {
+            Some(_) => new,
+            None => old.or(new),
+        }
+    }
+}
+
+/// What a resident weighs when it values a book (npc::value).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct BookValue {
+    pub skill: String,
+    pub level: i32,
+    pub required: i32,
+    pub fun: i32,
+}
+
 /// Shared data for one concrete item type. Charged items specify mass per
 /// charge but volume per stack, independently of the initial charge count.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -137,6 +178,10 @@ pub struct ItemDefinition {
     pub price_postapoc: Option<i64>,
     pub weight_mg: i64,
     pub volume_ml: i64,
+    /// The largest creature that the item can hold. `record_uses` binds it,
+    /// so it is not part of the older item hash.
+    #[serde(skip)]
+    pub(crate) creature_capacity: Option<CreatureSize>,
     pub count_by_charges: bool,
     /// Initial charges for a charged item, zero for a discrete object.
     pub default_charges: u16,
@@ -163,8 +208,16 @@ pub struct ItemDefinition {
     /// A built-in battery reservoir is separate from a replaceable cell.
     #[serde(skip)]
     pub(crate) battery_powered: bool,
+    /// The ammo types that a tool burns or draws. Their charges are loose
+    /// things that BN can take out. Other charges belong to the tool itself.
+    #[serde(skip)]
+    pub(crate) tool_ammo: BTreeSet<String>,
     #[serde(skip)]
     pub tool_initial: u32,
+    /// BN `rand_charges`: the ends of the intervals a new tool draws from.
+    /// Fewer than two numbers is empty. Only new vehicle cargo reads it.
+    #[serde(skip)]
+    pub(crate) rand_charges: Vec<u32>,
     /// Costs for firestarters with a built-in reservoir, in BN moves and charges.
     #[serde(skip)]
     pub firestarter_moves: Option<u32>,
@@ -201,6 +254,12 @@ pub struct ItemDefinition {
     /// Every action of this item. World rules bind only what they use.
     #[serde(skip)]
     pub uses: UseActions,
+    /// Bound by the treatment rules, outside the legacy item checksum.
+    #[serde(skip)]
+    pub splint: Option<super::Splint>,
+    /// The `manualnoise` actor, for tools of furniture.
+    #[serde(skip)]
+    pub(crate) manual_noise: Option<ManualNoise>,
     /// The variables that BN copies into every new item of this type. An
     /// item with these values has no state of its own.
     #[serde(skip)]
@@ -209,10 +268,34 @@ pub struct ItemDefinition {
     pub(crate) petfood: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) tool_cells: BTreeSet<String>,
+    /// The welding tanks that a tool takes. Only from the wave of metal
+    /// cutting on do they power it.
+    #[serde(skip)]
+    pub(crate) gas_cells: BTreeSet<String>,
+    /// The type has no volume of its own. BN reads that of a fitted part
+    /// before it raises it to 1 ml.
+    #[serde(skip)]
+    pub(crate) no_volume: bool,
+    /// `tool_cells` with the magazines that are like them.
+    #[serde(skip)]
+    pub(crate) own_cells: BTreeSet<String>,
+    /// The magazine that this one can replace.
+    #[serde(skip)]
+    pub(crate) reloads_like: Option<String>,
+    /// Present for a TOOLMOD.
+    #[serde(skip)]
+    pub(crate) tool_mod: Option<Box<ToolMod>>,
     /// Number of charges represented by volume_ml, one for discrete objects.
     pub stack_size: u32,
     /// Space provided while worn, independent of the armor's own volume.
     pub storage_ml: u64,
+    /// `rigid: false` in BN: the item grows by the volume of its contents,
+    /// with or without a container slot.
+    #[serde(skip)]
+    pub(crate) flexible: bool,
+    /// The part of a magazine that sits inside this item and adds no volume.
+    #[serde(skip)]
+    pub(crate) magazine_well_ml: u64,
     #[serde(skip)]
     pub(crate) pet_armor: Option<Box<super::protection::PetArmor>>,
     /// The item's own container slot, distinct from its default packaging.
@@ -229,6 +312,9 @@ pub struct ItemDefinition {
     pub durability: Option<DurabilityStats>,
     #[serde(skip)]
     pub(crate) gun_durability: Option<DurabilityStats>,
+    /// `damage_states` of BN start at 0: nothing improves a whole item.
+    #[serde(skip)]
+    pub(crate) unimprovable: bool,
     #[serde(skip)]
     pub(crate) max_damage: u32,
     /// The item has BN faults that it can get.
@@ -292,6 +378,15 @@ pub struct ItemDefinition {
     /// BN allows reinforcement only for an eligible material and negative minimum damage.
     #[serde(skip)]
     pub(crate) reinforceable: bool,
+    /// The best chip resistance of the materials, for a broken weapon's parts.
+    #[serde(skip)]
+    pub(crate) chip_resistance: u32,
+    /// Counted by charges, but BN still wears and repairs each stack.
+    #[serde(skip)]
+    pub(crate) stackable: bool,
+    /// Bound for the price a resident pays, outside every item fingerprint.
+    #[serde(skip)]
+    pub book: Option<BookValue>,
     /// Martial manuals occur in both legacy BOOK and modern book_data records.
     #[serde(skip)]
     pub martial_art: Option<String>,
@@ -856,6 +951,7 @@ impl Sources {
         let mut next = 0_u32;
         for (id, mut loaded) in self.concrete {
             loaded.definition.opened_package = opened.contains(&id);
+            loaded.definition.flexible = loaded.rigid == Some(false);
             let item = if let Some(item) = builtin(&id) {
                 item
             } else {
@@ -893,11 +989,20 @@ impl Sources {
                         .iter()
                         .filter_map(|id| materials.get(id))
                         .any(|mat| mat.conductive));
+            def.unimprovable = loaded.min_damage == Some(0);
             def.reinforceable = loaded.min_damage.unwrap_or(-1) < 0
                 && loaded
                     .materials
                     .iter()
                     .any(|m| materials.get(m).is_some_and(|x| x.reinforces));
+            def.chip_resistance = chip_resistance(
+                &loaded
+                    .materials
+                    .iter()
+                    .filter_map(|id| materials.get(id).copied())
+                    .collect::<Vec<_>>(),
+                true,
+            );
             if loaded.slot["use_action"] == "FUNGICIDE" && def.kind == "COMESTIBLE" {
                 def.fungicide = loaded
                     .food
@@ -1092,6 +1197,7 @@ impl Sources {
             // Determine weapon eligibility first. BN finalizes volume only after
             // inheritance, so zero-volume parents still allow relative changes.
             def.materials = loaded.materials;
+            def.no_volume = def.volume_ml <= 0;
             let blast = blast_traits(
                 def,
                 &materials,
@@ -1144,6 +1250,7 @@ impl Sources {
                 .insert(item, Box::new(loaded.definition));
         }
         catalog.ranged.finish(&catalog.kinds);
+        toolmods::finish(&mut catalog.definitions);
         Ok(catalog)
     }
 }
@@ -1175,6 +1282,9 @@ impl ItemCatalog {
                 }
             }
             ("ARMOR", _) => {
+                if def.flags.contains("SPLINT") {
+                    def.splint = super::Splint::read(&loaded.slot);
+                }
                 if let Some(stats) = ArmorStats::read(item, def, &loaded.slot)? {
                     self.armor.insert(item, stats);
                 } else if let Some(stats) = ArmorStats::garment(def, &loaded.slot)? {
@@ -1249,6 +1359,10 @@ impl Loaded {
             def.fuel_j = (1000. * energy).round() as u32;
         }
         actions::apply(record.row, &mut def.uses);
+        def.manual_noise = ManualNoise::apply(record.row, def.manual_noise);
+        if let Some(capacity) = CreatureSize::capacity_property(record.row) {
+            def.creature_capacity = capacity;
+        }
         let action = &record["use_action"];
         if record.get("use_action").is_some() {
             let actions = action
@@ -1280,6 +1394,18 @@ impl Loaded {
                 .collect();
         }
         let book = &record["book_data"];
+        let read = |key: &str| book.get(key).or_else(|| record.get(key));
+        if def.kind == "BOOK" || book.is_object() {
+            let number = |key: &str| read(key).and_then(Value::as_i64);
+            let clamp = |n: i64| n.clamp(-1000, 1000) as i32;
+            let value = def.book.get_or_insert_with(BookValue::default);
+            if let Some(skill) = read("skill").and_then(Value::as_str) {
+                value.skill = skill.to_owned();
+            }
+            value.level = number("max_level").map_or(value.level, clamp);
+            value.required = number("required_level").map_or(value.required, clamp);
+            value.fun = number("fun").map_or(value.fun, clamp);
+        }
         if let Some(style) = book
             .get("martial_art")
             .or_else(|| record.get("martial_art"))
@@ -1348,6 +1474,12 @@ impl Loaded {
             ensure!(ml >= 0, "negative volume");
             def.volume_ml = ml;
             self.has_volume = true;
+        }
+        // Guns already read this field strictly. Elsewhere earlier releases
+        // ignored it, so a bad value must not stop a campaign.
+        let well = def.magazine_well_ml as i64;
+        if let Ok(Some(ml)) = assigned(&record, "magazine_well", well, weapon::volume_ml) {
+            def.magazine_well_ml = u64::try_from(ml).unwrap_or(0);
         }
         if let Some(ml) = assigned(&record, "storage", def.storage_ml as i64, weapon::volume_ml)? {
             def.storage_ml = u64::try_from(ml).context("negative storage")?;
@@ -1434,6 +1566,7 @@ impl Loaded {
                 .collect();
         }
         tags(&record, "petfood", &mut def.petfood)?;
+        toolmods::apply(&record, kind, def);
         if record.get("qualities").is_some()
             || record.edit("extend", "qualities").is_some()
             || record.edit("delete", "qualities").is_some()
@@ -1466,6 +1599,7 @@ impl Loaded {
         }
         if matches!(kind, "TOOL" | "TOOL_ARMOR") {
             if let Some(ammo) = record.get("ammo") {
+                def.tool_ammo = string_set(ammo).unwrap_or_default();
                 def.battery_powered = ammo == "battery"
                     || ammo
                         .as_array()
@@ -1475,6 +1609,16 @@ impl Loaded {
                 def.tool_cells = mags
                     .iter()
                     .filter(|m| m[0] == "battery")
+                    .filter_map(|m| m[1].as_array())
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect();
+            }
+            if let Some(mags) = record.get("magazines").and_then(Value::as_array) {
+                def.gas_cells = mags
+                    .iter()
+                    .filter(|m| m[0] == "weldgas")
                     .filter_map(|m| m[1].as_array())
                     .flatten()
                     .filter_map(Value::as_str)
@@ -1518,6 +1662,14 @@ impl Loaded {
             }
         }
         if matches!(kind, "TOOL" | "TOOL_ARMOR") {
+            if let Some(list) = record.get("rand_charges").and_then(Value::as_array) {
+                def.rand_charges = list
+                    .iter()
+                    .map(|n| n.as_u64().and_then(|n| u32::try_from(n).ok()))
+                    .collect::<Option<Vec<_>>>()
+                    .filter(|list| list.len() > 1)
+                    .unwrap_or_default();
+            }
             if let Some(id) = record.get("revert_to").and_then(Value::as_str) {
                 def.revert_to = Some(id.to_owned());
             }
@@ -1546,6 +1698,7 @@ impl Loaded {
         }
         if let Some(stackable) = record.get("stackable") {
             def.count_by_charges = stackable.as_bool().context("invalid stackable")?;
+            def.stackable = def.count_by_charges;
         }
         if matches!(kind, "AMMO" | "COMESTIBLE") {
             def.count_by_charges = true;

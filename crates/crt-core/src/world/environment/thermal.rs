@@ -315,7 +315,7 @@ impl World<'_> {
             0
         };
         let cell = self.map.at(self.player).expect("player terrain");
-        let shallow = self.boarded_vehicle().is_none() && cell.terrain.flags.contains("SWIMMABLE");
+        let shallow = !self.in_vehicle() && cell.terrain.flags.contains("SWIMMABLE");
         let deep = shallow && cell.terrain.flags.contains("DEEP_WATER");
         let (fire, offset, local_heat) = if self.hazard_fields_enabled() {
             let (fire, fahrenheit) = self.field_temperature(true);
@@ -343,6 +343,7 @@ impl World<'_> {
                 [lo + i32::from(a.min(b)) / 5, hi + i32::from(a.max(b)) / 5]
             });
         let heat = i32::from(self.implant_heat() / 10).min(80);
+        let bed = self.bed_bonus();
         let e = self.environment.as_mut().expect("climate");
         let exp = &mut e.exposure;
         let parts = exp.parts.as_mut().expect("body climate");
@@ -370,10 +371,16 @@ impl World<'_> {
             let temp = i32::from(p.centi_c);
             let warmth = clothes.warmth * (6 + (4300 - temp).clamp(0, 1200) / 200);
             let air = 3700 + (ambient - 1900) / 5 + wind_chill - i32::from(p.wetness) * 2;
-            let insulated = air + warmth - (air + warmth - 3700).max(0).min(warmth.max(0)) / 2;
+            let lift = |x| {
+                bed.map_or(x, |bonus| {
+                    crate::world::sleep::lifted(x, temp, bonus, 0.1130795633)
+                })
+            };
+            let x = lift(air + warmth);
+            let insulated = x - (x - 3700).max(0).min(warmth.max(0)) / 2;
             let mut target = if in_water {
                 // BN's 0..30 C water scale corresponds to 27..37 C skin.
-                2700 + outside.clamp(0, 4000) / 3 + warmth / 5
+                2700 + outside.clamp(0, 4000) / 3 + warmth / 5 + bed.map_or(0, |b| b.max(0) / 5)
             } else {
                 insulated
             };

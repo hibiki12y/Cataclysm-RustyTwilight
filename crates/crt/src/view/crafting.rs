@@ -1,8 +1,12 @@
 //! The recipe list and input handler share their selection. Only the
 //! selected recipe runs the full physical preview, including liquid storage.
 
-use crt_core::crafting::{
-    Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements, WorkPlace,
+use crt_core::{
+    crafting::{
+        Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements,
+        WorkPlace,
+    },
+    World,
 };
 use std::collections::BTreeMap;
 use unicode_width::UnicodeWidthStr;
@@ -15,7 +19,12 @@ use crate::mission::Mission;
 
 impl Language {
     fn product<'a>(self, mission: &'a Mission, recipe: &'a Recipe) -> &'a str {
-        let data = mission.world.map().catalog();
+        self.result_name(&mission.world, recipe)
+    }
+
+    /// The name of what a recipe makes.
+    pub(super) fn result_name<'a>(self, world: &'a World, recipe: &'a Recipe) -> &'a str {
+        let data = world.map().catalog();
         let name = data
             .item_definition(&recipe.result)
             .map_or(recipe.result.as_str(), |def| def.name.as_str());
@@ -28,7 +37,7 @@ impl Language {
         }
     }
 
-    fn craft_problem(self, reason: &str) -> &'static str {
+    pub(super) fn craft_problem(self, reason: &str) -> &'static str {
         match reason {
             "your eyes won't focus without reading glasses" => self.text(
                 "돋보기가 없으면 글자에 초점이 맞지 않습니다.",
@@ -77,7 +86,7 @@ impl Language {
         }
     }
 
-    fn amounts<'a>(self, parts: impl IntoIterator<Item = (&'a String, u32)>) -> String {
+    pub(super) fn amounts<'a>(self, parts: impl IntoIterator<Item = (&'a String, u32)>) -> String {
         let parts: Vec<_> = parts
             .into_iter()
             .map(|(id, count)| format!("{id} ×{count}"))
@@ -125,6 +134,8 @@ impl Language {
             Some(CraftStop::Morale) => self.text("사기가 낮아 중단", "Morale too low").into(),
             Some(CraftStop::Bench) => self.text("작업대 필요", "Needs a bench").into(),
             Some(CraftStop::Storage) => self.text("놓을 곳 없음", "No room for it").into(),
+            Some(CraftStop::Charges) => self.text("충전량 부족으로 중단", "Out of charges").into(),
+            Some(CraftStop::Tool) => self.text("도구가 없어 중단", "Tool is gone").into(),
             None => format!(
                 "{} −{}%",
                 self.text("실수: 진행도", "Mistake: progress"),
@@ -251,9 +262,30 @@ impl View {
                 tr("작업 중단", "Interrupted")
             } else {
                 match work.action {
-                    ItemWork::Maintain(method) => self.language.maintenance_label(method, true),
+                    ItemWork::Maintain(ref method) => {
+                        let kind = game.world.map().catalog().item_kind(&work.kind);
+                        let item = kind.map_or("", |kind| self.item(game, kind).1);
+                        return Some(fit_name(
+                            &format!(
+                                "{}  #{}  {}s",
+                                self.language
+                                    .maintenance_label(game.recipes(), method, true, item),
+                                work.item,
+                                seconds(u64::from(work.moves)),
+                            ),
+                            width,
+                        ));
+                    }
                     ItemWork::Study => tr("독서", "Read"),
                     ItemWork::Dismantle => tr("분해", "Dismantled"),
+                    ItemWork::Repair if work.gun_repair.is_some() => {
+                        use crt_core::crafting::GunRepairStep::*;
+                        match work.gun_repair.as_ref().map(|r| r.step) {
+                            Some(Accurize) => tr("정밀 조정 완료", "Gun accurized"),
+                            Some(OneStep) => tr("총 수리", "Gun repaired"),
+                            _ => tr("총 수리 완료", "Gun fully repaired"),
+                        }
+                    }
                     ItemWork::Repair => {
                         use crt_core::crafting::RepairOutcome::*;
                         match work.repair.as_ref().map(|r| r.outcome) {
@@ -267,7 +299,11 @@ impl View {
                                     .as_ref()
                                     .is_some_and(|m| m.chance.tailoring.is_some()) =>
                             {
-                                tr("의복 변화 없음", "Garment unchanged")
+                                if game.world.garment_adjustments(work.item).is_none() {
+                                    tr("보강 실패, 변화 없음", "Not reinforced")
+                                } else {
+                                    tr("의복 변화 없음", "Garment unchanged")
+                                }
                             }
                             Some(Unchanged) => tr("수리 변화 없음", "No repair progress"),
                             Some(Damaged) => tr("수리 중 손상", "Damaged during repair"),
@@ -528,7 +564,12 @@ impl View {
                     line(&format!("{} {missing}", tr("보충할 재료", "Will add"))),
                 ),
                 Ok(_) => {
-                    let mut text = tr("제작 가능", "Ready to craft").to_owned();
+                    let mut text = if world.craft_instalments(catalog, &recipe.id, batch) {
+                        tr("충전량을 5%마다 나눠 씀", "Charges paid per 5%")
+                    } else {
+                        tr("제작 가능", "Ready to craft")
+                    }
+                    .to_owned();
                     if let Some(guide) = guide(&recipe.id) {
                         let name = data
                             .item_definition(&guide.book)
@@ -654,3 +695,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "crafting/furniture_tests.rs"]
+mod furniture_tests;

@@ -5,6 +5,7 @@ use std::fs;
 
 const NOW: i64 = 302_400;
 
+/// The ground is open: in a room without light nothing can be butchered.
 /// A zombie that is due to rise, a dog that BN had pulped and one that it had
 /// field dressed, all next to a survivor with a butcher knife.
 fn morgue(test: &str) -> Session<'static> {
@@ -15,7 +16,7 @@ fn morgue(test: &str) -> Session<'static> {
         json!([{"typeid":"corpse","corpse":kind,"bday":NOW - hours * 3600,"active":true,
             "damaged":damage,"rot":rot,"item_tags":tags}])
     };
-    let ground = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]],"items":[
+    let ground = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_dirt",144]],"items":[
         6, 5, body("mon_zombie", 12, 0, 8640, &[]),
         5, 6, body("mon_dog", 13, 4000, 90_000, &["PULPED"]),
         5, 4, body("mon_dog", 13, 0, 43_200, &["FIELD_DRESS"])
@@ -85,7 +86,9 @@ fn imported_bodies_are_listed_pulped_and_butchered() {
         let pulped = lang.text("파괴됨", "Pulped");
         assert_eq!(screen.matches(pulped).count(), 2, "{screen}");
     });
-    s.replay("3b").unwrap();
+    // B opens the list at the third body; the first way is quick butchery.
+    s.replay("3b.").unwrap();
+    s.cancel();
     let mut s = reload(&s);
     s.replay("@c").unwrap();
     screens(&s, |lang, screen| {

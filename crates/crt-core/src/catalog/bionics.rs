@@ -1,6 +1,8 @@
 //! Compact bionic modules and the part-specific installation limits.
 
 mod support;
+pub use support::Extras;
+pub(crate) use support::{added, Kind};
 
 use super::Catalog;
 use anyhow::{ensure, Context, Result};
@@ -29,6 +31,9 @@ fn seals<'de, D: Deserializer<'de>>(data: D) -> Result<Vec<(String, u16)>, D::Er
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Bionic {
+    /// `FLASH_PROTECTION`. Only the rules of bombs fingerprint it.
+    #[serde(skip)]
+    pub(crate) flash: Vec<super::FlashRow>,
     pub id: String,
     pub flags: BTreeSet<String>,
     pub occupied_bodyparts: Vec<(String, u16)>,
@@ -105,6 +110,10 @@ pub struct Bionic {
     pub(crate) lie: i16,
     #[serde(skip)]
     pub(crate) food_parasite_immune: bool,
+    #[serde(skip)]
+    pub(crate) diet: super::DietTraits,
+    #[serde(skip)]
+    pub extras: Extras,
 }
 impl Bionic {
     /// Each social enchantment currently declared by BN is passive.
@@ -115,52 +124,30 @@ impl Bionic {
     /// The mouth implant charges per dose. Its switch costs no power
     /// between meals in the original data.
     pub fn taste_blocker(&self) -> bool {
-        self.id == "bio_taste_blocker"
+        self.role(support::TASTE)
             && self.flags.contains("BIONIC_TOGGLED")
             && (self.upkeep_j == 0 || self.time == 1)
     }
 
+    fn role(&self, mask: u16) -> bool {
+        support::released(&self.id) & mask != 0
+    }
+
     pub fn generator(&self) -> bool {
-        matches!(
-            self.id.as_str(),
-            "bio_batteries"
-                | "bio_ethanol"
-                | "bio_fuel_cell_gasoline"
-                | "bio_fuel_cell_hydrogen"
-                | "bio_metabolics"
-                | "bio_atomic_battery"
-                | "bn_bio_solar"
-                | "bio_torsionratchet"
-                | "bio_reactor"
-                | "bio_advreactor"
-        ) && self.flags.contains("BIONIC_POWER_SOURCE")
+        self.role(support::GENERATOR)
+            && self.flags.contains("BIONIC_POWER_SOURCE")
             && (self.time == 1 || self.id == "bio_torsionratchet")
             && self.fuel_efficiency > 0.0
             && !self.fuel_options.is_empty()
     }
     pub fn implant_weapon(&self) -> bool {
-        matches!(self.id.as_str(), "bio_claws" | "bio_blade" | "bio_monowire")
+        self.role(support::WEAPON)
             && self.flags.contains("BIONIC_WEAPON")
             && self.fake_item.is_some()
     }
     pub(crate) fn advanced_switch(&self) -> bool {
         self.flags.contains("BIONIC_TOGGLED")
-            && (self.generator()
-                || self.implant_weapon()
-                || self.id == "bio_tools"
-                || matches!(
-                    self.id.as_str(),
-                    "bio_climate"
-                        | "bio_faraday"
-                        | "bio_heatsink"
-                        | "bio_gas_remover"
-                        | "bio_gills"
-                        | "bio_evap"
-                        | "bio_painkiller"
-                        | "bio_nanobots"
-                        | "bio_cloak"
-                        | "bio_blindfold"
-                ))
+            && (self.generator() || self.implant_weapon() || self.role(support::ADVANCED))
     }
 
     pub fn switchable(&self) -> bool {
@@ -168,7 +155,7 @@ impl Bionic {
             && (self.light > 0
                 || self.night_vision > 0
                 || self.swim_bonus != 0.
-                || self.id == "bio_jointservo")
+                || self.role(support::SWITCH))
             && (self.upkeep_j == 0 || self.time == 1)
     }
     pub fn surgical_switch(&self) -> bool {
@@ -183,20 +170,12 @@ impl Bionic {
             || self.remote_j >= 1000
             || !self.stat_bonus.is_empty()
             || self.dispersion != 0.
-            || matches!(
-                self.id.as_str(),
-                "bio_ethanol"
-                    | "bio_fuel_cell_gasoline"
-                    | "bio_painkiller"
-                    | "bio_ankles"
-                    | "bio_power_weakness"
-                    | "bio_drain"
-            )
+            || self.role(support::SURGICAL)
     }
     pub fn supported(&self) -> bool {
         self.switchable()
             || self.capacity_j > 0
-            || matches!(self.id.as_str(), "bio_batteries" | "bio_geiger")
+            || self.role(support::SUPPORTED)
             || self.lift_mg > 0
             || self.storage_ml > 0
             || self.speed_bonus != 0.
@@ -242,8 +221,10 @@ impl Implants {
         b.remote_j = joules(&row["remote_fuel_draw"])?;
         let food_enchantments = &row["bio_enchantments"];
         b.food_poison_immune = super::food::food_immunity(food_enchantments, "FOOD_POISON_IMMUNE");
+        b.flash = super::flash_rows(food_enchantments);
         b.food_parasite_immune =
             super::food::food_immunity(food_enchantments, "FOOD_PARASITE_IMMUNE");
+        b.diet = super::DietTraits::read(food_enchantments);
         b.activation_j = joules(&row["act_cost"])?;
         b.upkeep_j = joules(&row["react_cost"])?;
         b.trigger_j = joules(&row["trigger_cost"])?;
@@ -296,6 +277,7 @@ impl Implants {
                 }
             }
         }
+        b.extras = Extras::read(&row);
         self.definitions.insert(b.id.clone(), b);
         Ok(())
     }
@@ -309,20 +291,7 @@ impl Catalog {
         self.implants.expanded
     }
     pub fn surgical_bionic(&self, b: &Bionic) -> bool {
-        b.surgical()
-            || self.implant_rules()
-                && (b.advanced_switch()
-                    || matches!(
-                        b.id.as_str(),
-                        "bio_syringe"
-                            | "bio_surgical_razor"
-                            | "bio_razors"
-                            | "bio_lighter"
-                            | "bio_dis_acid"
-                            | "bio_noise"
-                            | "bio_leaky"
-                            | "bio_sleepy"
-                    ))
+        b.surgical() || self.implant_rules() && (b.advanced_switch() || b.role(support::RULED))
     }
     pub(crate) fn surgical_switch(&self, b: &Bionic) -> bool {
         b.surgical_switch() || self.implant_rules() && b.advanced_switch()

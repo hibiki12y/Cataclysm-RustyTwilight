@@ -121,7 +121,7 @@ fn a_partly_used_can_survives_a_save() {
     let full = w.contents(can).unwrap().charges;
     assert!(full > 1);
     assert!(matches!(
-        w.apply(crt_core::Action::Consume(can)),
+        w.apply(crt_core::Action::ConsumeAnyway(can)),
         Outcome::Consumed(_)
     ));
     assert_eq!(

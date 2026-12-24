@@ -493,6 +493,7 @@ impl World<'_> {
                 });
                 *change = change.saturating_add(total);
             }
+            Effect::Equipment if self.barters() => self.hand_out_equipment(id, change, report)?,
             Effect::Equipment => {
                 let count = self.npc(id).map_or(0, |n| n.stock.len());
                 ensure!(count > 0, "nothing to give");

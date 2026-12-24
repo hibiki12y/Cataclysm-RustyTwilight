@@ -1721,7 +1721,7 @@ pub fn restore_authorized<'a>(
         "cannot change battery charge after the mission has ended"
     );
     ensure!(
-        (!saved.menu.deploying || !session.mission.phase.finished())
+        (!(saved.menu.deploying || saved.menu.confirm_meal) || !session.mission.phase.finished())
             && saved.menu.valid_source(&session.mission.world, saved.mode),
         "invalid saved item selection"
     );
@@ -1947,10 +1947,9 @@ mod tests {
         assert_eq!(checksum_of(&value).unwrap(), checksum(&text));
     }
 
-    /// The report of a cut has three fields of its own: ruined, failed and
-    /// mourned. Butcher a person in a new game, save the state of the mission,
-    /// load it and compare. Then write other values into the saved state: the
-    /// load takes what the rules can report and refuses the rest.
+    /// A new game butchers a person as a job, which tells its result itself.
+    /// Butcher one, save the state of the mission, load it and compare. A
+    /// saved state that claims a report of a one-command cut is refused.
     #[test]
     fn the_report_of_a_cut_survives_a_save() {
         let (data, maps) = crate::client::tests::checkout();
@@ -1989,30 +1988,35 @@ mod tests {
             }
             session.key(toward).unwrap();
         }
-        session.replay("@c").unwrap();
+        session.replay("@cb").unwrap();
+        // Indoors it is too dark for all but dismembering, the last way.
+        for _ in 0..5 {
+            session.key('j').unwrap();
+        }
         session.key('y').unwrap();
+        assert_eq!(session.mission.world.corpses().count(), 0);
         let report = session.mission.campaign.as_ref().unwrap().tactics_report;
-        assert!(report.unwrap().mourned);
+        assert!(report.is_none());
 
         let bytes = encode(data, &session).unwrap();
-        let load = |change: serde_json::Value| -> Result<_> {
+        let load = |forged: Option<serde_json::Value>| -> Result<_> {
             let saved = parse(&bytes)?;
             let mut state = serde_json::to_value(&saved.state)?;
-            for (key, value) in change.as_object().unwrap() {
-                state["tactics_report"][key] = value.clone();
+            if let Some(forged) = forged {
+                // A save holds one report, so the message of the work goes.
+                state.as_object_mut().unwrap().remove("message");
+                state["tactics_report"] = forged;
             }
             let state: state::MissionState = serde_json::from_value(state)?;
             let mut fresh = Session::new(initial.clone());
             state.restore(&mut fresh, &saved, data)?;
             Ok(fresh.mission.campaign.and_then(|c| c.tactics_report))
         };
-        assert_eq!(load(serde_json::json!({})).unwrap(), report);
-        let ruined = load(serde_json::json!({"ruined":true,"products":0})).unwrap();
-        assert!(ruined.unwrap().ruined);
-        let failed = load(serde_json::json!({"failed":2})).unwrap();
-        assert_eq!(failed.unwrap().failed, 2);
-        assert!(load(serde_json::json!({"ruined":true})).is_err());
-        assert!(load(serde_json::json!({"ruined":true,"products":0,"failed":2})).is_err());
+        assert_eq!(load(None).unwrap(), None);
+        let forged = serde_json::json!({"action":"butcher","moves":100,
+            "complete":true,"products":1,"mourned":true});
+        let why = load(Some(forged)).unwrap_err().to_string();
+        assert_eq!(why, "invalid tactics report");
     }
 
     /// Kill the prisoner, collect the loot and wait past the former 64 KiB limit.

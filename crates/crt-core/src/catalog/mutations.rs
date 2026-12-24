@@ -67,6 +67,9 @@ pub struct Mutation {
     // Mission claims fingerprint lies separately from the older supply dialogue.
     #[serde(skip)]
     pub(crate) lie: i16,
+    /// `FLASH_PROTECTION`. Only the rules of bombs fingerprint it.
+    #[serde(skip)]
+    pub(crate) flash: Vec<super::FlashRow>,
     pub id: String,
     // Labels change no rule, so they stay out of every fingerprint.
     #[serde(skip)]
@@ -121,6 +124,9 @@ pub struct Mutation {
     pub power: Option<MutationPower>,
     #[serde(skip)]
     pub(crate) limits: MutationLimits,
+    /// BN `bleed_resist`: residents with it never start to bleed.
+    #[serde(skip)]
+    pub(crate) bleed_resist: bool,
     #[serde(skip)]
     pub non_thresh: bool,
     #[serde(skip)]
@@ -129,6 +135,8 @@ pub struct Mutation {
     pub(crate) food_poison_immune: bool,
     #[serde(skip)]
     pub(crate) food_parasite_immune: bool,
+    #[serde(skip)]
+    pub(crate) diet: super::DietTraits,
     #[serde(skip)]
     pub threshold_tier: u8,
     #[serde(skip)]
@@ -281,10 +289,13 @@ pub(super) fn resolve(
             branch.lie = i16::deserialize(value)?;
         }
         let food_enchantments = &row["mut_enchantments"];
+        branch.flash = super::flash_rows(food_enchantments);
         branch.food_poison_immune =
             super::food::food_immunity(food_enchantments, "FOOD_POISON_IMMUNE");
         branch.food_parasite_immune =
             super::food::food_immunity(food_enchantments, "FOOD_PARASITE_IMMUNE");
+        branch.diet = super::DietTraits::read(food_enchantments);
+        branch.bleed_resist = row["bleed_resist"].as_u64().unwrap_or(0) > 0;
         #[cfg(feature = "lua")]
         {
             branch.perks = perks::Perks::read(&row)?;

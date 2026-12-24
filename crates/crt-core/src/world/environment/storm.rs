@@ -136,6 +136,23 @@ impl World<'_> {
             .is_some_and(|def| def.flags.contains(flag))
     }
 
+    /// BN `is_deaf` without the deaf effect and the skin of a fungal sleeper.
+    pub(in crate::world) fn deafened_by_gear(&self) -> bool {
+        self.has_mutation("DEAF")
+            || self.wears("DEAF")
+            || self.bionic_active("bio_earplugs") && !self.bionic_active("bio_ears")
+    }
+
+    /// BN `is_deaf`. Before the sleep and senses rules only gear counted here.
+    pub(in crate::world) fn deafened(&self) -> bool {
+        self.deafened_by_gear()
+            || (self.sleep_rules() || self.keen_senses())
+                && self.deafness().is_some_and(|d| d.total())
+            || self.sleep_rules()
+                && self.has_mutation("M_SKIN3")
+                && self.in_sleep_state()
+                && self.on_fungus()
+    }
     /// One chance to get wet in falling snow. Warm clothes slow it down.
     fn snow_on(&mut self, amount: i32, rng: &mut Random) {
         let umbrella = self
@@ -143,7 +160,7 @@ impl World<'_> {
             .is_some_and(|item| self.item_has_flag(item, "RAIN_PROTECT"));
         if amount < 1
             || self.sheltered(self.player)
-            || self.inside_vehicle()
+            || self.under_vehicle_cover()
             || umbrella
             || self.has_mutation("FEATHERS")
             || self.mutation_powered("SHELL2")

@@ -131,8 +131,8 @@ def check_carrier(stage, result, evidence, slot, original, *, imported=False):
             str(uid) not in trips
             and not cage.get("caged_cat")
             and len(cats) == ref["count"]
-            and result["field_target"]["action"] == "capture"
-            and result["field_target"]["native_uid"] == uid
+            # The litter wanders on, so no cat may be left within reach.
+            and result.get("field_target", {}).get("action", "capture") == "capture"
             and result["bn_import"]["current_position"] == ref["at"]
             and check_supplies(result, {"chicken_cage": 1}, carried=True) == original,
             "escape must leave the full litter and the original empty cage",
@@ -211,6 +211,10 @@ def continue_carrier(play, initial, evidence, folder):
             )
         offset = 0 if origin == "nearby" else list(steps).index(origin) + 1
         tail = list(steps.items())[offset:]
+        if origin == "nearby":
+            # The litter wanders on after the escape, so this journey ends
+            # there. The save with the caught cat starts the next one.
+            del tail[1:]
         for stage, keys in tail:
             destination = f"cat-{origin}-{stage}"
             result = play(destination, ["--load", current], keys)
@@ -222,10 +226,14 @@ def continue_carrier(play, initial, evidence, folder):
             check_carrier(stage, result, evidence, folder / destination, original)
             report = result
             current = destination
-        check_supplies(result, {"isherwood_herbal_remedies": 1}, carried=False)
+        if tail[-1][0] == "reported":
+            check_supplies(result, {"isherwood_herbal_remedies": 1}, carried=False)
+            check(
+                result["community_report"]["completed"] == "MISSION_ISHERWOOD_CLAIRE_3",
+                f"{origin} did not end the job",
+            )
         check(
-            result["community_report"]["completed"] == "MISSION_ISHERWOOD_CLAIRE_3"
-            and play("carrier-restored", ["--load", current], "") == result
+            play("carrier-restored", ["--load", current], "") == result
             and play("nonstop", ["--load", origin], "".join(keys for _, keys in tail))
             == result
             and (folder / "nonstop").read_bytes() == (folder / current).read_bytes(),

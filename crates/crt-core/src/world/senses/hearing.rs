@@ -70,17 +70,18 @@ impl World<'_> {
 
     /// Whether the survivor hears nothing at all.
     pub fn is_deaf(&self) -> bool {
-        self.has_mutation("DEAF")
-            || self.wears("DEAF")
-            || self.bionic_active("bio_earplugs") && !self.bionic_active("bio_ears")
-            || self.keen_senses() && self.deafness().is_some_and(|d| d.total())
+        self.deafened()
     }
 
     /// BN Character::hearing_ability: one is an ordinary pair of ears.
     pub fn hearing_ability(&self) -> f32 {
         let amplified = self.bionic_active("bio_ears") && !self.bionic_active("bio_earplugs");
         let ears = if amplified { 3.5 } else { 1. };
-        let worn = plugged(self.hearing_protection().passive);
+        let worn = if self.keen_senses() {
+            plugged(self.hearing_protection().passive)
+        } else {
+            1.
+        };
         (ears * self.mutation_modifiers().hearing_modifier * self.hearing_factor() * worn).max(0.)
     }
 

@@ -38,6 +38,9 @@ pub struct StartingItem {
         skip_serializing_if = "Option::is_none"
     )]
     pub water_poison: Option<u8>,
+    /// The taint flags of a liquid. Its vessel owns `native`.
+    #[serde(default, skip_serializing_if = "crate::Marks::is_none")]
+    pub water_marks: crate::Marks,
     /// Filter preparation and gas absorbed by this physical BN mask.
     #[serde(
         default,
@@ -135,13 +138,66 @@ pub struct NativeItemState {
     /// and keeps packs apart. A body counts its own in [`CorpseState`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub burnt: u32,
+    /// Faults of a gun or gunmod that `GunCondition` cannot hold.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub faults: std::collections::BTreeSet<String>,
+    /// The work inside an item of type `craft`.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub craft: Option<Box<super::UnfinishedCraft>>,
+    /// BN `item::poison` of a solid item. A liquid keeps its own.
+    #[serde(default, skip_serializing_if = "is_zero_poison")]
+    pub poison: i32,
+    /// The flags that taint food.
+    #[serde(default, skip_serializing_if = "crate::Marks::is_none")]
+    pub marks: crate::Marks,
+    /// The tool modifications inside a tool, in BN's order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub toolmods: Vec<FittedToolMod>,
+}
+
+fn is_zero_poison(n: &i32) -> bool {
+    *n == 0
+}
+
+/// A toolmod inside a tool. It has no id of its own while it is fitted.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FittedToolMod {
+    pub id: String,
+    /// BN's IRREMOVABLE tag: somebody fitted it for good.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub fixed: bool,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub damage: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub vars: BTreeMap<String, String>,
 }
 
 impl NativeItemState {
+    /// Whether the record holds nothing but poison and taint flags.
+    pub(crate) fn only_taint(&self) -> bool {
+        let taint = Self {
+            poison: self.poison,
+            marks: self.marks,
+            ..Self::default()
+        };
+        *self == taint
+    }
+
+    pub(crate) fn tainted(&self) -> bool {
+        self.poison != 0 || !self.marks.is_none()
+    }
+
     /// Photo collections and recipes are the longest variables in BN. The
     /// importer also limits the sum over all items. A rule that writes long
     /// text during play must do the same, or the game cannot be saved.
     pub const MAX_BYTES: usize = 1 << 20;
+    /// BN fits one; Lua, debug mode or an edited save can hold more.
+    pub const MAX_TOOLMODS: usize = 16;
 
     /// The state, or None when it holds nothing.
     pub fn nonempty(self) -> Option<Self> {
@@ -163,16 +219,22 @@ impl NativeItemState {
         *self != Self::default()
             && self.fuse != Some(0)
             && self.vars.keys().all(|name| !name.is_empty())
+            && self.toolmods.len() <= Self::MAX_TOOLMODS
             && self
-                .vars
+                .toolmods
                 .iter()
+                .all(|part| !part.id.is_empty() && part.vars.keys().all(|name| !name.is_empty()))
+            && std::iter::once(&self.vars)
+                .chain(self.toolmods.iter().map(|part| &part.vars))
+                .flatten()
                 .map(|(name, value)| name.len() + value.len())
                 .sum::<usize>()
+                + self.craft.as_ref().map_or(0, |c| c.text_bytes())
                 <= Self::MAX_BYTES
-            && self
-                .magazine
-                .as_ref()
-                .map_or(true, |m| m.magazine.is_none() && m.valid())
+            && self.craft.as_ref().map_or(true, |c| c.valid())
+            && self.magazine.as_ref().map_or(true, |m| {
+                m.magazine.is_none() && m.craft.is_none() && m.faults.is_empty() && m.valid()
+            })
             && self.corpse.as_ref().map_or(true, CorpseState::valid)
             && self.burnt <= i32::MAX as u32
             && (self.burnt == 0 || self.corpse.is_none())
@@ -204,6 +266,9 @@ pub struct CorpseState {
     /// The BN item tags among [`CorpseState::MARKS`].
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub marks: BTreeSet<String>,
+    /// BN's `remaining_water`, which its water extraction implant writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_left: Option<u16>,
 }
 
 impl CorpseState {

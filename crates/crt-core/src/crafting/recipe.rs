@@ -24,6 +24,10 @@ pub struct Recipe {
     pub container: Option<String>,
     pub byproducts: BTreeMap<String, u32>,
     pub flags: BTreeSet<String>,
+    /// Flags that the result does not take over from its ingredients. Left
+    /// out of the rule hashes, which released jobs keep.
+    #[serde(skip_serializing)]
+    pub delete_flags: BTreeSet<String>,
     pub skill_used: Option<String>,
     pub difficulty: u8,
     pub required_skills: Levels,
@@ -51,6 +55,7 @@ struct Raw {
     container: Option<String>,
     byproducts: Vec<Vec<Value>>,
     flags: BTreeSet<String>,
+    delete_flags: BTreeSet<String>,
     skill_used: Option<String>,
     difficulty: u8,
     skills_required: Vec<Value>,
@@ -202,6 +207,7 @@ impl Recipe {
             container: r.container,
             byproducts,
             flags: r.flags,
+            delete_flags: r.delete_flags,
             skill_used: r.skill_used,
             difficulty: r.difficulty,
             required_skills,

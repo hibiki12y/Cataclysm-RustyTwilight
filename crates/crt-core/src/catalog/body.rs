@@ -98,8 +98,51 @@ impl BodyPart {
     }
 }
 
+/// The `hit_size_relative` of one body part for a smaller, equal and larger
+/// attacker, and its `hit_difficulty`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct HitOdds {
+    pub relative: [f64; 3],
+    pub difficulty: f64,
+}
+
+/// The anatomy of a person for attacks that weigh sizes and accuracy, in
+/// [`BodyPart::ALL`] order. The old `hit_weights` hold the middle size only.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HitTable([HitOdds; BodyPart::ALL.len()]);
+
+impl HitTable {
+    pub fn odds(&self, part: BodyPart) -> HitOdds {
+        self.0[part as usize]
+    }
+}
+
+/// The values of BN `body_parts.json`, for catalogs without body parts.
+impl Default for HitTable {
+    fn default() -> Self {
+        let odds = |relative, difficulty| HitOdds {
+            relative,
+            difficulty,
+        };
+        let arm = odds([15.0, 20.0, 22.86], 0.75);
+        let leg = odds([25.0, 12.0, 5.71], 0.9);
+        Self([
+            odds([20.0, 33.33, 36.57], 1.0),
+            odds([0.0, 2.33, 5.71], 1.4),
+            odds([0.0, 0.33, 0.57], 1.2),
+            arm,
+            arm,
+            leg,
+            leg,
+        ])
+    }
+}
+
 #[derive(Default)]
-pub(super) struct HitWeights([Option<u16>; BodyPart::ALL.len()]);
+pub(super) struct HitWeights {
+    same: [Option<u16>; BodyPart::ALL.len()],
+    odds: [Option<HitOdds>; BodyPart::ALL.len()],
+}
 
 impl HitWeights {
     pub(super) fn add(&mut self, record: &Value) -> Result<()> {
@@ -107,7 +150,7 @@ impl HitWeights {
         let Some(part) = BodyPart::from_id(id) else {
             return Ok(());
         };
-        let slot = &mut self.0[part as usize];
+        let slot = &mut self.same[part as usize];
         ensure!(slot.is_none(), "duplicate body_part {id}");
         let sizes: [f64; 3] = serde_json::from_value(record["hit_size_relative"].clone())
             .with_context(|| format!("{id} requires three hit_size_relative weights"))?;
@@ -121,17 +164,30 @@ impl HitWeights {
             "invalid {id} hit_size_relative weight"
         );
         *slot = Some(weight.round() as u16);
+        self.odds[part as usize] = Some(HitOdds {
+            relative: sizes,
+            difficulty: record["hit_difficulty"].as_f64().unwrap_or(0.0),
+        });
         Ok(())
+    }
+
+    /// Read this before [`Self::resolve`].
+    pub(super) fn table(&self) -> HitTable {
+        if self.odds.iter().all(Option::is_none) {
+            return HitTable::default();
+        }
+        HitTable(self.odds.map(Option::unwrap_or_default))
     }
 
     pub(super) fn resolve(self) -> Result<[u16; BodyPart::ALL.len()]> {
         // Tile-only catalogs and small combat fixtures have no anatomy definitions.
-        if self.0.iter().all(Option::is_none) {
+        if self.same.iter().all(Option::is_none) {
             return Ok([3333, 233, 33, 2000, 2000, 1200, 1200]);
         }
         let mut weights = [0; BodyPart::ALL.len()];
         for (i, part) in BodyPart::ALL.into_iter().enumerate() {
-            weights[i] = self.0[i].with_context(|| format!("missing body_part {}", part.id()))?;
+            weights[i] =
+                self.same[i].with_context(|| format!("missing body_part {}", part.id()))?;
         }
         ensure!(
             weights.iter().any(|&n| n != 0),

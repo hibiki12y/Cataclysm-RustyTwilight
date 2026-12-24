@@ -4,6 +4,7 @@ mod orders;
 pub(crate) mod topics;
 mod trade;
 
+use super::vehicles::nested_mark;
 use super::{
     fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
 };
@@ -12,7 +13,7 @@ use crate::mission::Mission;
 use crt_core::{
     community::{
         Duty, Goal, NativeObjective, Npc, Objective, Parts, PersonGoal, QuestStatus,
-        ResidentEffect, TrainingBlock, TrainingOffer, TrainingRoute,
+        ResidentEffect, ResidentMood, TrainingBlock, TrainingOffer, TrainingRoute,
     },
     BodyPart, Point, World,
 };
@@ -27,6 +28,31 @@ impl Language {
             Promise => self.text("상인에게 부탁하겠다고 약속", "Promise to ask the merchant"),
             Decline => self.text("나중에 결정", "Decide later"),
         }
+    }
+
+    /// The wait for new goods, in the two largest units that matter.
+    fn next_delivery(self, moves: u64) -> String {
+        const MINUTE: u64 = 6_000;
+        const HOUR: u64 = 60 * MINUTE;
+        let (days, hours) = (moves / (24 * HOUR), moves / HOUR % 24);
+        let wait = if days > 0 {
+            format!(
+                "{days}{} {hours}{}",
+                self.text("일", "d"),
+                self.text("시간", "h")
+            )
+        } else if hours > 0 {
+            let minutes = moves / MINUTE % 60;
+            format!(
+                "{hours}{} {minutes}{}",
+                self.text("시간", "h"),
+                self.text("분", "m")
+            )
+        } else {
+            let minutes = moves.div_ceil(MINUTE).max(1);
+            format!("{minutes}{}", self.text("분", "m"))
+        };
+        format!("{} {wait}", self.text("다음 입고까지", "Next delivery in"))
     }
 
     fn duty(self, duty: Duty) -> &'static str {
@@ -406,6 +432,49 @@ fn wrap(title: &str, words: &[String], width: usize, limit: usize) -> Vec<String
     lines
 }
 
+impl View {
+    /// The carried items that a sale list leaves out, with the reason. A stock
+    /// is a count without room for a label or for some contents, such as a
+    /// liquid. The two reasons share `limit` lines.
+    fn unsold(
+        &self,
+        menu: &CommunityMenu,
+        world: &World,
+        npc: u32,
+        width: usize,
+        limit: usize,
+    ) -> Vec<String> {
+        if menu.input != CommunityInput::Sell {
+            return Vec::new();
+        }
+        let refused = |test: &dyn Fn(u64) -> bool| -> Vec<_> {
+            world
+                .instances()
+                .filter(|it| it.position.is_none() && !it.equipped && test(it.id))
+                .map(|it| format!("#{}", it.id))
+                .collect()
+        };
+        let tr = |ko, en| self.language.text(ko, en);
+        let mut lines = Vec::new();
+        for (title, items) in [
+            (
+                tr("내용물이 있어 못 팖:", "Not sold, has contents:"),
+                refused(&|id| world.npc_refuses_contents(npc, id)),
+            ),
+            (
+                tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:"),
+                refused(&|id| world.npc_refuses_state(npc, id)),
+            ),
+        ] {
+            if !items.is_empty() {
+                let left = limit.saturating_sub(lines.len()).max(1);
+                lines.extend(wrap(title, &items, width, left));
+            }
+        }
+        lines
+    }
+}
+
 /// The worst hurt body part of a resident and how many others are hurt.
 fn hurt_note(lang: Language, parts: &Parts) -> Option<(u8, String)> {
     let hurt: Vec<_> = parts.iter().filter(|(_, p)| p.hp < p.max).collect();
@@ -507,6 +576,14 @@ impl View {
             let note = format!("{} {}s", lang.combat_condition(kind), seconds(left));
             notes.push((AMBER, note));
         }
+        notes.extend(world.resident_mood(npc.id).map(|mood| match mood {
+            ResidentMood::Fleeing(left) => (
+                DANGER,
+                format!("{} {left}{}", tr("도주 중", "Fleeing"), tr("초", "s")),
+            ),
+            ResidentMood::AvoidingFire => (AMBER, tr("불을 피하는 중", "Avoiding fire").into()),
+            ResidentMood::Fighting => (AMBER, tr("교전 중", "Fighting").into()),
+        }));
         let parts = npc.profile().and_then(|p| p.parts.as_ref());
         notes.extend(parts.and_then(|p| hurt_note(lang, p)));
         let effects = effects_note(lang, &world.resident_effects(npc.id), width);
@@ -787,6 +864,9 @@ impl View {
                 line(tr("Y 허용   N 취소", "Y allow   N cancel")),
                 close,
             ];
+        }
+        if let Some(npc) = menu.selected(world).filter(|_| menu.drafting(world)) {
+            return self.draft_panel(session, npc, cols, rows);
         }
         if !menu.field && matches!(menu.input, Talk | Dave(_)) {
             if let Some((npc, scene)) = menu
@@ -1427,14 +1507,25 @@ impl View {
                     )),
                 ));
                 if fee.is_some_and(|n| n > npc.credit) {
-                    lines.push(self.paint(
-                        DANGER,
-                        line(tr(
+                    // With goods the same action can pay and begin.
+                    let barter = crate::controls::deals(world);
+                    let text = if barter {
+                        tr(
+                            "신용이 부족합니다. S로 물품을 내고 배우세요.",
+                            "Not enough credit. S pays with goods.",
+                        )
+                    } else {
+                        tr(
                             "신용이 부족합니다. S로 물품을 판매하세요.",
                             "Not enough credit. Press S to sell items.",
-                        )),
-                    ));
-                    tr("S 판매   Y 목록", "S sell   Y list")
+                        )
+                    };
+                    lines.push(self.paint(DANGER, line(text)));
+                    if barter {
+                        tr("S 물품   Y 목록", "S goods   Y list")
+                    } else {
+                        tr("S 판매   Y 목록", "S sell   Y list")
+                    }
                 } else {
                     let text = if list.skill(menu.index).is_some_and(|r| r.student >= 10) {
                         tr("이미 최고 레벨입니다.", "Already at the skill limit.")
@@ -1713,21 +1804,15 @@ impl View {
             )));
             reserved += 1;
         }
-        // A stock is a count without room for a label. Say why these wait.
-        let refused: Vec<_> = world
-            .instances()
-            .filter(|it| menu.input == Sell && it.position.is_none() && !it.equipped)
-            .filter(|it| world.npc_refuses_state(npc.id, it.id))
-            .map(|it| format!("#{}", it.id))
-            .collect();
-        if !refused.is_empty() {
-            let title = tr("고유 정보가 있어 못 팖:", "Not sold, own label or data:");
-            // Leave three rows for the goods themselves.
-            let limit = usize::from(rows.saturating_sub(reserved + 3)).max(1);
-            for text in wrap(title, &refused, width, limit) {
-                lines.push(self.paint(DIM, line(&text)));
-                reserved += 1;
-            }
+        // Leave three rows for the goods themselves.
+        let limit = usize::from(rows.saturating_sub(reserved + 3)).max(1);
+        for text in self.unsold(menu, world, npc.id, width, limit) {
+            lines.push(self.paint(DIM, line(&text)));
+            reserved += 1;
+        }
+        if let Some(left) = world.restock_in(npc.id).filter(|_| menu.input == Buy) {
+            lines.push(self.paint(DIM, line(&self.language.next_delivery(left))));
+            reserved += 1;
         }
         let space = usize::from(rows.saturating_sub(reserved)).max(1);
         if menu.input.trade() {
@@ -1744,10 +1829,13 @@ impl View {
                 };
                 let id = row.physical.map_or(String::new(), |n| format!("#{n} "));
                 let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));
+                // What a sale takes along with a container.
+                let inside =
+                    (row.physical).map_or(String::new(), |n| nested_mark(self.language, world, n));
                 lines.push(self.paint(
                     color,
                     line(&format!(
-                        "{marker} {}   {price}{id}×{}  {}",
+                        "{marker} {}   {price}{id}×{}  {}{inside}",
                         i + 1,
                         row.quantity,
                         match row.physical {
