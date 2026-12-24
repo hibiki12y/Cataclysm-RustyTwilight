@@ -1225,6 +1225,7 @@ impl<'a> World<'a> {
             .as_mut()?
             .migrate(&upper.zone, &lower.zone, &mut actor);
         self.follow_sampled_body((&upper.zone, prior), (&lower.zone, actor.spawn_index));
+        self.move_drop_state(&upper.zone, prior, &lower.zone, actor.spawn_index);
         actor.position = lower.at;
         actor.credit = 0;
         let down = &mut actor.timers.down_until;

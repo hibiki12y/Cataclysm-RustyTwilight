@@ -435,17 +435,20 @@ fn the_sale_list_says_which_items_still_hold_something() {
             let row = screen.lines().find(|row| row.contains(reason));
             row.unwrap_or_else(|| panic!("{screen}")).to_owned()
         };
-        let full = line(lang.text("내용물이 있어 못 팖", "Not sold, has contents"));
-        assert!(full.contains(&format!("#{sack}")), "{screen}");
-        assert!(
-            ids.iter().all(|id| !full.contains(&format!("#{id} "))),
-            "{screen}"
-        );
         let own = line(lang.text("고유 정보가 있어 못 팖", "Not sold, own label or data"));
         let named = [ids[0], ids[1], ids[2], sack].map(|id| own.contains(&format!("#{id}")));
         assert_eq!(named, [true, false, true, false], "{screen}");
         assert!(
             screen.contains(&format!("#{} ×1  hammer", ids[1])),
+            "{screen}"
+        );
+        // Under items-nested-storage-use, a filled sack is sold with its contents.
+        let sack_row = screen
+            .lines()
+            .find(|row| row.contains(&format!("#{sack} ×1")))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(
+            sack_row.contains(lang.text("내용물 4개", "4 items")),
             "{screen}"
         );
     });

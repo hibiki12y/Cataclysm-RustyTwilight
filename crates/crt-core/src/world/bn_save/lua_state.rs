@@ -103,20 +103,23 @@ impl LuaState {
     }
 
     /// The variables that a mod set on the character.
-    pub(super) fn read_variables(values: &BTreeMap<String, Value>) -> Result<Self> {
+    pub(super) fn read_variables(values: Option<&serde_json::Map<String, Value>>) -> Result<Self> {
         let mut variables = BTreeMap::new();
-        for (key, value) in values {
+        for (key, value) in values.into_iter().flatten() {
             if key.starts_with(DIALOGUE) {
                 continue;
             }
-            let text = value
-                .as_str()
-                .with_context(|| format!("invalid BN character variable {key}"))?;
+            let text = match value {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
+                _ => anyhow::bail!("invalid BN character variable {key}"),
+            };
             ensure!(
                 name(key) && text.len() <= MAX_VARIABLE_TEXT,
                 "invalid BN character variable"
             );
-            variables.insert(key.clone(), text.to_owned());
+            variables.insert(key.clone(), text);
         }
         ensure!(
             variables.len() <= MAX_VARIABLES,

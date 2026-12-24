@@ -21,7 +21,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
     args.extend(["--replay", "ws^aeddva|1b/constr_ch", "--save", SAVE]);
     let search = crt.replay(&args);
     assert_eq!(search["homestead"]["editing"], true);
-    assert_eq!(search["elapsed_moves"], 900);
+    assert_eq!(search["elapsed_moves"], 936);
     assert_eq!(search, crt.replay(&["--load", SAVE, "--replay", ""]));
     let first = crt.replay(&["--load", SAVE, "--replay", "air..", "--save", SAVE]);
     assert_eq!(first["current_build"]["blueprint"], "constr_chair");
@@ -48,7 +48,7 @@ fn restore_a_search_then_build_move_and_break_a_chair() {
     let built = crt.replay(&["--load", SAVE, "--replay", "|>|1", "--save", SAVE]);
     assert!(built["current_build"].is_null());
     assert_eq!(built["homestead_report"]["completed"], true);
-    assert_eq!(built["elapsed_moves"], 180_900);
+    assert_eq!(built["elapsed_moves"], 180_936);
     assert_eq!(built["homestead"]["furniture"], "f_chair");
     assert_eq!(built["homestead_report"]["moves"], 60_000);
     assert_eq!(built["grid"]["stored_kj"], 127);

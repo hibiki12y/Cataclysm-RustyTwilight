@@ -243,10 +243,12 @@ impl<'a> World<'a> {
                     // A second trip can start on a map visited after release.
                     // Free the visitor slot before putting the actor away.
                     let home = home.to_owned();
+                    let old_slot = m.spawn_index;
                     self.lifecycle
                         .as_mut()
                         .context("missing cat migration")?
                         .migrate(zone, &home, &mut m);
+                    self.move_drop_state(zone, old_slot, &home, m.spawn_index);
                 }
                 m.clear_pursuit();
                 let c = self.community.as_mut().expect("native cat");
@@ -298,10 +300,18 @@ impl<'a> World<'a> {
         let mut actor = if let Some(cat) = original {
             let mut actor = cat.actor(self.map.catalog(), at)?;
             if cat.zone != zone {
+                let old_slot = actor.spawn_index;
                 self.lifecycle
                     .as_mut()
                     .context("missing cat migration")?
                     .migrate(&cat.zone, zone, &mut actor);
+                crate::world::drops::move_drop_state(
+                    &mut self.drop_states,
+                    &cat.zone,
+                    old_slot,
+                    zone,
+                    actor.spawn_index,
+                );
             }
             actor
         } else {

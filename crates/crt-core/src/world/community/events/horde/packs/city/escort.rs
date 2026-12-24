@@ -102,6 +102,7 @@ impl World<'_> {
                 .as_mut()
                 .expect("creature migration enabled")
                 .migrate(old, &target, &mut dog);
+            self.move_drop_state(old, slot, &target, dog.spawn_index);
             dog.position = at;
             let index = self
                 .zombies

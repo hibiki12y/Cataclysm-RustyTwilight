@@ -58,8 +58,9 @@ CASES = {
     "spell_implant": ("0me", "00b.0me.", ["--magical-nights", "--seed", "42"]),
     "spell_lesson": ('"z', ".", ["--magical-nights", "--seed", "42"]),
     "spell_practice": ('"w', '."z.', ["--magical-nights", "--seed", "42"]),
-    # Speed falls as the student studies. The last session is shorter.
-    "spell_tuition": ('"w.', '"z.' * 28, ["--magical-nights", "--seed", "42"]),
+    # Speed falls as the student studies. With pocket warmth (sm-climate-gear)
+    # the hands stay above freezing (rate 88 instead of 84), finishing in 26 sessions.
+    "spell_tuition": ('"w.', '"z.' * 26, ["--magical-nights", "--seed", "42"]),
     "paused_lesson": ('"z', ".", ["--seed", "42"]),
     "style_lesson": ('a"yjz.' + '"z.' * 14, '"z.' * 21 + '"y', ["--seed", "42"]),
     "farm_lesson": ('a"yjz.', '"z."nc.', ["--seed", "42"]),
@@ -2011,7 +2012,7 @@ def check_spell_lesson(name, initial, continued):
         and not initial["powers"]["magic"]["known"]
         and end["new_spell"]
         and end["xp"] == 0
-        and end["finished_at"] == (845_900 if purchased else 100)
+        and end["finished_at"] == (810_100 if purchased else 100)
         and magic["known"] == spells
         and {key: progress["xp"] for key, progress in magic["progress"].items()}
         == spells

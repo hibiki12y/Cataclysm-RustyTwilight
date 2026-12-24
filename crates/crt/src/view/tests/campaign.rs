@@ -454,9 +454,10 @@ fn wait_screen_does_not_hide_an_armed_grenade() {
     assert_eq!(game.mode, Mode::Move);
     assert_eq!(game.mission.world.elapsed_moves(), detonation);
     assert!(game.mission.world.active_explosives().is_empty());
-    // When the blast collapses a wall, the collapse line takes the single
-    // status row on screen while the message log still records the detonation.
+    // When the blast collapses a wall or destroys an item in sight, that line
+    // takes the single status row while the message log still records the blast.
     let collapsed = game.mission.world.last_collapse().is_some();
+    let toll = game.mission.world.blast_toll().is_some();
     screens(&game, |lang, screen| {
         let log: Vec<_> = game
             .history
@@ -468,7 +469,12 @@ fn wait_screen_does_not_hide_an_armed_grenade() {
             log.iter().any(|line| line.contains(blast)),
             "missing detonation in log: {log:?}"
         );
-        if collapsed {
+        if toll {
+            assert!(
+                screen.contains(lang.text("폭발로 부서진 물품:", "Detonation destroyed:")),
+                "{screen}"
+            );
+        } else if collapsed {
             assert!(
                 screen.contains(lang.text("건물 일부가 무너져 내립니다!", "Something collapses!")),
                 "{screen}"

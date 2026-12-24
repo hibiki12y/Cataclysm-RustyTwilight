@@ -68,8 +68,9 @@ pub fn rewind(import: &mut Value, release: &str) {
             fields.remove(name);
         }
     }
-    // Wave 3 began to keep effects that have no behaviour.
+    // Wave 3 began to keep effects that have no behaviour and Lua state.
     if minor < 210 {
+        fields.remove("lua_state");
         if let Some(actors) = fields.get_mut("actors").and_then(Value::as_object_mut) {
             actors.remove("dormant");
         }

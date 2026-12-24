@@ -335,6 +335,8 @@ fn older_games_and_plain_rain_do_not_change() {
             let mut saved = save(&w);
             saved.as_object_mut().unwrap().remove("wave").unwrap();
             saved.as_object_mut().unwrap().remove("faction_rules");
+            // Wave 3 extends `item_rules` with `even_good()`.
+            saved.as_object_mut().unwrap().remove("item_rules");
             // Only new campaigns count statistics, and no other such state
             // is here.
             if let Some(features) = saved.get_mut("features").and_then(Value::as_object_mut) {

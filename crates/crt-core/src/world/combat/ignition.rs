@@ -15,8 +15,10 @@ const KINDLING: [&str; 5] = ["veggy", "cotton", "wool", "paper", "wood"];
 
 impl World<'_> {
     fn can_burn(&self, index: usize) -> bool {
-        self.monster_definition(self.zombies[index].kind)
-            .is_some_and(crate::MonsterDefinition::flammable)
+        self.lifecycle.is_some()
+            && self
+                .monster_definition(self.zombies[index].kind)
+                .is_some_and(crate::MonsterDefinition::flammable)
     }
 
     /// Set a creature alight for whole seconds, or feed the fire that it

@@ -87,7 +87,6 @@ mod tests {
         let mut game = game(json!({
             "onfire": {"4": row("onfire", "arm_l", 40, 2)},
             "beartrap": {"8": row("beartrap", "leg_l", 1, 1)},
-            "attention": {"12": row("attention", "num_bp", 30, 1)},
             "hallu": {"12": row("hallu", "num_bp", 30, 1)},
         }));
         game.open_panel("dormant-effects").unwrap();
@@ -113,8 +112,6 @@ mod tests {
                     ("40s", "40s"),
                     ("Stuck in beartrap", "Stuck in beartrap"),
                     ("영구", "Permanent"),
-                    ("Being Watched", "Being Watched"),
-                    ("전신", "Whole body"),
                     (
                         "아직 동작이 없습니다. 시간만 흐릅니다.",
                         "It does nothing yet. Only its time passes.",

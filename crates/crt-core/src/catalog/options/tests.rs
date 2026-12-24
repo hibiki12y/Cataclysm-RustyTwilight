@@ -439,7 +439,7 @@ fn world_settings_rank_below_the_data() {
     assert!(!set("VEHICLE_LOCKS", "true", OptionValue::Bool(true)));
     assert!(set("ETERNAL_SEASON", "true", OptionValue::Bool(false)));
     assert!(set("ROT_RATE", "100", OptionValue::Int(100)));
-    assert!(set("ROT_RATE", "50", OptionValue::Int(100)));
+    assert!(set("ROT_RATE", "50%", OptionValue::Int(100)));
     assert!(set("ITEM_SPAWNRATE", "1.00", OptionValue::Float(1.0)));
     assert!(set("WORLD_END", "keep", OptionValue::Text("reset".into())));
     assert_eq!(options.bool("VEHICLE_LOCKS"), Some(false));
@@ -451,6 +451,7 @@ fn world_settings_rank_below_the_data() {
     assert!(data.options().get("ROT_RATE").is_none());
     for (kind, text) in [
         (OptionValue::Int(1), "many"),
+        (OptionValue::Int(1), "50%%"),
         (OptionValue::Float(1.0), "NaN"),
     ] {
         assert!(kind.parse(text).is_err());

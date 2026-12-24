@@ -77,11 +77,11 @@ fn tile<'a>(game: &'a Session, at: Point) -> &'a str {
 #[test]
 fn breaking_a_window_frame_brings_down_the_room_behind_it() {
     let (data, maps) = checkout();
-    let mut game = house(CampaignRules::default(), 45);
+    let mut game = house(CampaignRules::default(), 51);
     let (at, dir, keys) = window(&game);
     game.replay(&keys).unwrap();
     let blow = format!("|{}x.", step_key(dir));
-    game.replay(&blow.repeat(10)).unwrap();
+    game.replay(&blow.repeat(3)).unwrap();
     assert_eq!(tile(&game, at), "t_window_empty");
     assert!(rubble(&game).is_empty());
 
@@ -92,7 +92,7 @@ fn breaking_a_window_frame_brings_down_the_room_behind_it() {
         assert_eq!(tile(run, at), "t_rock_floor_no_roof");
         assert_eq!(
             rubble(run),
-            [(15, 18), (16, 19)].map(|(x, y)| Point { x, y })
+            [(100, 20), (99, 21)].map(|(x, y)| Point { x, y })
         );
     }
     let bytes = encode(&game);

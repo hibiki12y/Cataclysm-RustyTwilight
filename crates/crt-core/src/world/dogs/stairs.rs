@@ -176,12 +176,14 @@ impl<'a> World<'a> {
                     continue;
                 };
                 let mut animal = z.monsters.remove(index);
+                let old_slot = animal.spawn_index;
                 let credit = animal.credit;
                 let target = self.active_zone().to_owned();
                 self.lifecycle
                     .as_mut()
                     .expect("enabled pet migration")
                     .migrate(&id, &target, &mut animal);
+                self.move_drop_state(&id, old_slot, &target, animal.spawn_index);
                 animal.position = entry;
                 animal.credit = credit;
                 let at = self

@@ -25,6 +25,11 @@ pub(super) struct Native {
     magic: Option<Spellbook>,
     learned_recipes: Vec<String>,
 }
+impl Native {
+    pub(super) fn values(&self) -> Option<&serde_json::Map<String, Value>> {
+        self.values.as_object()
+    }
+}
 #[derive(Deserialize)]
 struct Implant {
     id: String,

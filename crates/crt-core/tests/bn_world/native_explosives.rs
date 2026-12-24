@@ -411,7 +411,8 @@ fn a_thrown_charge_keeps_its_deadline() {
     let mut w = resume(&save, &w);
     w.advance_time(1).unwrap();
     assert_eq!(w.ranged_report().unwrap().impact, landed);
-    assert_eq!(health(&w), [30, 30]);
+    // 50 from the blast plus 12 from blast fling.
+    assert_eq!(health(&w), [18, 18]);
     assert!(ids(&w, STICK).is_empty() && fuses(&w).is_empty());
 }
 
@@ -526,8 +527,8 @@ fn every_charge_has_a_fuse_of_its_own() {
     let mut w = layered(&save);
     assert_eq!(fuses(&w), [(3, EAST), (9, HOME)]);
     w.advance_time(300).unwrap();
-    // 50 from the blast plus 21 from the collapsing floor debris.
-    assert_eq!(health(&w), [9]);
+    // 50 from the blast plus 21 from the collapsing floor debris plus 6 from blast fling.
+    assert_eq!(health(&w), [3]);
     let w = resume(&save, &w);
     assert_eq!(fuses(&w), [(6, HOME)]);
     assert_eq!(ids(&w, STICK).len(), 1);

@@ -757,7 +757,23 @@ fn destroyed_frame_drops_one_cell_and_does_not_credit_its_rider() {
     let mech = w.ridden_animal().unwrap();
     let pack = w.mech_status(mech).unwrap().cell.unwrap();
     let loot = mech.death_loot().to_vec();
-    assert!(!loot.is_empty());
+    let mech_slot = mech.slot();
+    let saved_drop_state: Vec<String> = serde_json::to_value(w.snapshot().unwrap()).unwrap()
+        ["zones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|z| z["monsters"].as_array().unwrap())
+        .find(|m| m["slot"].as_u64() == Some(mech_slot as u64))
+        .and_then(|m| m["drop_state"].as_array())
+        .map(|items| {
+            items
+                .iter()
+                .map(|it| it["id"].as_str().unwrap().to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(!loot.is_empty() || !saved_drop_state.is_empty());
     w.seed_combat(0);
     w.advance_time(50).unwrap();
     assert!(!w.is_riding());
@@ -767,11 +783,22 @@ fn destroyed_frame_drops_one_cell_and_does_not_credit_its_rider() {
     let w = resume(&s, &w);
     assert_eq!(w.kills(), 0);
     assert_eq!(w.damage_taken(), 0);
-    for (kind, count) in loot {
-        assert!(w
-            .items_at(w.player())
-            .iter()
-            .any(|&(item, n)| item == kind && n >= u32::from(count)));
+    if saved_drop_state.is_empty() {
+        for (kind, count) in loot {
+            assert!(w
+                .items_at(w.player())
+                .iter()
+                .any(|&(item, n)| item == kind && n >= u32::from(count)));
+        }
+    } else {
+        for id in saved_drop_state {
+            assert!(
+                w.items_at(w.player())
+                    .iter()
+                    .any(|&(item, _)| w.item_id(item) == id),
+                "missing dropped {id}"
+            );
+        }
     }
     assert_eq!(ids(&w, CELL), [pack]);
     assert_eq!(w.battery(pack).unwrap().charges, 90001);

@@ -62,6 +62,8 @@ fn past_the_resident(world: &crt_core::World) -> Point {
 #[test]
 fn field_visibility_and_wait_interruptions_share_the_same_hazards() {
     let mut game = climate();
+    // Side shelter curtains are closed at start, so use the flashlight indoors.
+    game.key('^').unwrap();
     let world = &mut game.mission.world;
     let here = world.player();
     let plume = past_the_resident(world);
@@ -89,8 +91,9 @@ fn field_visibility_and_wait_interruptions_share_the_same_hazards() {
             "{screen}"
         );
     });
+    let before = game.mission.world.elapsed_moves();
     game.replay("#~3").unwrap();
-    assert_eq!(game.mission.world.elapsed_moves(), 100);
+    assert_eq!(game.mission.world.elapsed_moves() - before, 100);
     assert!(game.mission.world.damage_taken() > 0);
 }
 
@@ -299,6 +302,8 @@ fn fungicidal_gas_has_its_own_name_and_symbol_after_reload() {
 #[test]
 fn fungicidal_gas_hides_the_field_behind_it() {
     let mut run = climate();
+    // Side shelter curtains are closed at start, so use the flashlight indoors.
+    run.key('^').unwrap();
     let world = &mut run.mission.world;
     let cloud = past_the_resident(world);
     let behind = cloud.neighbor(Direction::East).unwrap();
@@ -373,6 +378,8 @@ fn fungal_import_preserves_the_campaign_respirator_rules_on_reload() {
 #[test]
 fn new_fields_are_named_and_a_stain_hides_nothing() {
     let mut game = climate();
+    // Side shelter curtains are closed at start, so use the flashlight indoors.
+    game.key('^').unwrap();
     let world = &mut game.mission.world;
     let here = world.player();
     let bare = |world: &crt_core::World, p: Point| {

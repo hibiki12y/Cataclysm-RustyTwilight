@@ -145,11 +145,13 @@ impl<'a> World<'a> {
         next.release_mount();
         let (from, gait) = (self.elevation(), next.move_gait());
         next.place_in_zone(id, destination, arrival)?;
+        let old_slot = mount.spawn_index;
         next.lifecycle
             .as_mut()
             .context("missing migration state")?
             .migrate(&old, id, &mut mount);
         let slot = mount.spawn_index;
+        next.move_drop_state(&old, old_slot, id, slot);
         let place = next.zombies.partition_point(|m| m.spawn_index < slot);
         ensure!(
             !next
