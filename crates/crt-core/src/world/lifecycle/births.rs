@@ -147,6 +147,11 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::devices::CORRUPTED_FILE_SPAWN,
     &crate::world::tactics::swarm::SWARM_SPAWN,
     &crate::world::tactics::plants::GROW_VINE_BIRTH,
+    &crate::world::tactics::fungi::FUNGAL_SPORE,
+    &crate::world::tactics::fungi::FUNGAL_WALL,
+    &crate::world::tactics::fungi::FUNGAL_YOUNG,
+    &crate::world::tactics::fungi::FUNGAL_HEDGEROW,
+    &crate::world::tactics::fungi::FUNGAL_TENDRIL,
     #[cfg(test)]
     &tests::NEST,
 ];

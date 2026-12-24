@@ -7,7 +7,7 @@ pub(in crate::world) mod control;
 mod deployers;
 mod effects;
 mod foraging;
-mod fungi;
+pub(in crate::world) mod fungi;
 mod named;
 mod nurse;
 pub(in crate::world) mod plants;

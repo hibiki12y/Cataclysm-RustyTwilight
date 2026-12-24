@@ -15,6 +15,7 @@ impl World<'_> {
         if !self.death_effects_enabled() {
             return;
         }
+        crate::world::tactics::fungi::fungal_death(self, actor);
         let Some(def) = actor.definition else {
             return;
         };

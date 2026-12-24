@@ -5,7 +5,7 @@ mod births;
 pub(super) use births::SlotRange;
 #[cfg(test)]
 pub(super) use births::CHAR;
-pub(super) use births::{Birth, BirthCause, Newborn};
+pub(in crate::world) use births::{Birth, BirthCause, Newborn};
 pub(super) use offspring::Side;
 mod breeding;
 pub(super) use breeding::State as Breeding;
@@ -309,7 +309,7 @@ fn distance(a: Point, b: Point) -> u16 {
 }
 
 impl<'a> Monster<'a> {
-    pub(super) fn transform(&mut self, def: &'a MonsterDefinition) {
+    pub(in crate::world) fn transform(&mut self, def: &'a MonsterDefinition) {
         let old_max = self.max_hp();
         self.matured |=
             def.life.breeding.dated() && self.definition.is_some_and(|d| !d.life.breeding.dated());

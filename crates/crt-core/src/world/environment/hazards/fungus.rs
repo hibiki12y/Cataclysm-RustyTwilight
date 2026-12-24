@@ -43,6 +43,7 @@ impl FungalInfection {
 enum Cause {
     Haze(u8),
     Spores(u8),
+    Attack(u32),
     Cure,
 }
 
@@ -60,6 +61,7 @@ impl Cause {
                 u32::from(count) * 600
             }
             Self::Spores(count) => u32::from(count),
+            Self::Attack(seconds) => seconds,
             Self::Cure => return None,
         };
         infection.seconds = infection.seconds.saturating_add(added).min(i32::MAX as u32);
@@ -172,6 +174,16 @@ impl World<'_> {
 
     pub(super) fn queue_fungal_contact(&mut self, turn: u64, count: u8) {
         self.fungal_state_mut().contacts.push_back((turn, count));
+    }
+
+    /// BN `FUNGUS_INJECT` / `FUNGUS_BRISTLE` / spore hit on the survivor.
+    /// Returns false if fungal infection tracking is not enabled.
+    pub(in crate::world) fn infect_player_fungus(&mut self, seconds: u32) -> bool {
+        if !self.fungal_infections_enabled() || seconds == 0 {
+            return false;
+        }
+        self.change_infection(self.elapsed_moves / SECOND, Cause::Attack(seconds));
+        true
     }
 
     pub(super) fn remove_fungal_infection(&mut self) {
@@ -296,6 +308,14 @@ impl World<'_> {
                         "invalid spore contact"
                     );
                     spores = Some(at);
+                }
+                Cause::Attack(seconds) => {
+                    ensure!(
+                        self.in_wave(crate::world::gates::COMBAT_FUNGAL_ATTACKS)
+                            && seconds > 0
+                            && at <= now,
+                        "invalid fungal attack infection"
+                    );
                 }
                 Cause::Cure => ensure!(treated(at) && before.is_some(), "cure without infection"),
             }
