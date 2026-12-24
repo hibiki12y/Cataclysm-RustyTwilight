@@ -175,6 +175,9 @@ pub(super) struct Timers {
     /// Weapon clocks are keyed by the attack id, independent of inventory order.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) guns: BTreeMap<String, super::monster_guns::GunClock>,
+    /// Next `emit_fields` deadline (in `elapsed_moves` units), keyed by emit id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) emits: BTreeMap<String, u64>,
     /// A reload, unload or shot changed the ammo map at runtime.
     #[serde(
         default,
@@ -262,6 +265,7 @@ impl Timers {
         for clock in self.guns.values_mut() {
             clock.postpone(caught, by);
         }
+        self.emits.values_mut().for_each(shift);
         self.state.postpone(caught, by);
         self.held = self.held.saturating_add(by);
     }
@@ -295,6 +299,7 @@ impl Timers {
             && self.friendly_until.is_none()
             && self.robot_ammo.is_none()
             && self.guns.values().all(|clock| clock.idle(now))
+            && self.emits.values().all(|&due| due <= now)
             && !self.disarmed
             && !self.docile
             && self.state.settled(now)

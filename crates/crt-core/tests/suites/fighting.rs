@@ -57,6 +57,8 @@ mod melee_wear;
 mod monster_targets;
 #[path = "../monster_visibility.rs"]
 mod monster_visibility;
+#[path = "../monster_trails.rs"]
+mod monster_trails;
 #[path = "../npc_combat.rs"]
 mod npc_combat;
 #[path = "../npc_shooting.rs"]

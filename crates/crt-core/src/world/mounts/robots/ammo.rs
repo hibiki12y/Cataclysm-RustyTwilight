@@ -508,19 +508,27 @@ impl World<'_> {
             "invalid robot ammo"
         );
         let guns = self.firearms(m);
-        let consumes = |id: &str| guns.iter().any(|gun| gun.rounds.iter().any(|r| r.id == id));
+        let drips_napalm = self.in_wave(crate::world::gates::COMBAT_MONSTER_TRAILS)
+            && def.flags.contains("DRIPS_NAPALM");
+        let consumes = |id: &str| {
+            (drips_napalm && id == "pressurized_tank")
+                || guns.iter().any(|gun| gun.rounds.iter().any(|r| r.id == id))
+        };
         let can_reload = self.native_robot_items_enabled()
             && (def.flags.contains("DROPS_AMMO") || m.deployed_robot())
             && def.revert_to_itype.is_some();
         if !can_reload {
             // An armed creature without a reload menu can only have spent
-            // compatible ammunition (or deployer ammo under COMBAT_DEPLOYERS).
+            // compatible ammunition (or deployer ammo under COMBAT_DEPLOYERS, or
+            // napalm dripping under COMBAT_MONSTER_TRAILS).
             let deploys = self.in_wave(crate::world::gates::COMBAT_DEPLOYERS);
             let deployer_ammo = |id: &str| {
                 deploys && crate::catalog::tactics::deployers::is_deployable_ammo(def, id)
             };
             ensure!(
-                !guns.is_empty() || (deploys && base.keys().any(|id| deployer_ammo(id))),
+                !guns.is_empty()
+                    || drips_napalm
+                    || (deploys && base.keys().any(|id| deployer_ammo(id))),
                 "invalid robot ammo"
             );
             ensure!(

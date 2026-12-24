@@ -109,6 +109,7 @@ impl World<'_> {
                 if self.death_blasts_enabled() {
                     self.advance_burning();
                 }
+                self.advance_emissions(now / SCALE * SCALE);
                 self.corrode_monsters(now / SCALE * SCALE);
                 self.heal_monsters(now / SCALE, &fire);
                 // The game checks the riding animal once per calendar
