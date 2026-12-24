@@ -6,6 +6,7 @@ mod creatures;
 mod field;
 mod footfalls;
 mod hearing;
+mod notes;
 mod passages;
 mod passive;
 mod save;
@@ -24,6 +25,8 @@ use super::{
 };
 use crate::{Calendar, Direction, Map, Point};
 pub use hearing::HearingProtection;
+pub(super) use notes::Imported;
+pub use notes::OvermapNote;
 pub(super) use save::SenseSave;
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
@@ -94,6 +97,10 @@ pub(super) struct Senses {
     battery_moves: u32,
     here: Trace,
     parked: BTreeMap<String, Arc<Trace>>,
+    /// What the survivor wrote on the overmap, kept as BN gave it.
+    notes: Vec<OvermapNote>,
+    /// An import's memory, which waits for the first observation.
+    imported: notes::Imported,
     // Transient, recomputed after loading or changing a door.
     lights: Arc<Vec<Light>>,
     // Once seen, the glyph cannot change until the next map rebuild.
@@ -156,6 +163,8 @@ impl Senses {
             battery_moves: LAMP_CAPACITY,
             here: Trace::default(),
             parked: BTreeMap::new(),
+            notes: Vec::new(),
+            imported: notes::Imported::default(),
             lights: Arc::default(),
             recorded: Vec::new(),
             scent: Arc::default(),
@@ -393,6 +402,8 @@ impl World<'_> {
             }
             self.initialize_sky();
         }
+        self.settle_imported_memory();
+        self.settle_imported_traps();
         self.search_traps();
         Ok(())
     }

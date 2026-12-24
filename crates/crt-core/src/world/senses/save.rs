@@ -22,6 +22,9 @@ pub(in crate::world) struct SenseSave {
     zones: BTreeMap<String, Trace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     passages: Vec<super::passages::Passage>,
+    /// Written only with the rules of imported map memory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<super::OvermapNote>,
 }
 
 impl World<'_> {
@@ -146,6 +149,7 @@ impl World<'_> {
             battery_moves: s.battery_moves,
             zones,
             passages: s.passages.clone(),
+            notes: s.notes.clone(),
         }))
     }
 
@@ -160,6 +164,8 @@ impl World<'_> {
             s.trail_life = super::KEEN_TRAIL;
         }
         self.validate_passages(&saved.passages, s.layered)?;
+        self.check_notes(&saved.notes)?;
+        s.notes.clone_from(&saved.notes);
         s.passages.clone_from(&saved.passages);
         ensure!(
             saved.rules == self.sense_rules(&s)?,

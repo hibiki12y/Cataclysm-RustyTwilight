@@ -20,6 +20,7 @@ pub(in crate::world::bn_save) use limits::{check_values, Budget};
 pub use limits::{ImportLimit, LimitExceeded};
 pub(in crate::world) use limits::{MAX_AREAS, MAX_NEW_OBJECTS};
 mod memory;
+pub(super) use memory::Memory;
 mod pet_play;
 mod pet_stash;
 pub(in crate::world::bn_save) use husbandry::NativeWork;
@@ -563,7 +564,12 @@ impl BnSave {
         );
         save.warnings
             .retain(|w| !w.starts_with("Only the survivor is transferred."));
-        save.warnings.insert("Only saved areas linked by walkable borders or matching stairs and ladders are imported. World history and prior trap knowledge are omitted. Power crosses overmap tiles only through saved two-way connections.".into());
+        let history = if save.in_wave(crate::world::gates::B_MAP_MEMORY) {
+            "World history is omitted."
+        } else {
+            "World history and prior trap knowledge are omitted."
+        };
+        save.warnings.insert(format!("Only saved areas linked by walkable borders or matching stairs and ladders are imported. {history} Power crosses overmap tiles only through saved two-way connections."));
         let player = save
             .position
             .context("BN world import requires player.abs_pos")?;
@@ -609,6 +615,11 @@ impl BnSave {
         let mut warnings = std::mem::take(&mut save.warnings);
         journal.resolve(&mut source, &body, data, &save, &mut warnings)?;
         save.missions = Some(journal);
+        if save.in_wave(crate::world::gates::B_MAP_MEMORY) {
+            let areas = save.native_areas().collect::<Vec<_>>();
+            let memory = Memory::read(&mut source, &areas, &body, data, &mut warnings)?;
+            save.memory = memory;
+        }
         save.settle_crops(data)?;
         save.age_queued_spawns(data)?;
         save.warnings = warnings;
@@ -739,6 +750,9 @@ impl BnSave {
         if let Some(counts) = self.tile_vars_info() {
             info["tile_vars"] = counts;
         }
+        if let Some(counts) = self.memory.info() {
+            info["memory"] = counts;
+        }
         if let Some(count) = self.crops_info() {
             info["crops"] = json!(count);
         }
@@ -802,6 +816,7 @@ impl BnSave {
         self.validate_crops(world.map.catalog())?;
         let mut next = world.clone();
         self.populate_floors(&mut next)?;
+        self.stage_memory(&mut next)?;
         self.plant_crops(&mut next)?;
         next.tend_fuses();
         if let Some(clock) = self.native_evolution() {

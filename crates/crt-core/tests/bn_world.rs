@@ -70,6 +70,8 @@ mod native_explosives;
 mod native_forage;
 #[path = "bn_world/native_items.rs"]
 mod native_items;
+#[path = "bn_world/native_memory.rs"]
+mod native_memory;
 #[path = "bn_world/native_packs.rs"]
 mod native_packs;
 #[path = "bn_world/native_records.rs"]
