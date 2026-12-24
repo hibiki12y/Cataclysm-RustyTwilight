@@ -68,6 +68,14 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     Ok(Step::Changed)
 }
 
+fn alarm_woke() -> Message {
+    Message::new(
+        Tone::Good,
+        "알람 소리에 깼습니다.",
+        "Your alarm clock wakes you up.",
+    )
+}
+
 /// One line for what happened, the most urgent first.
 fn line(news: &BodyNews) -> Option<Message> {
     let warn = |ko, en| Some(Message::new(Tone::Warn, ko, en));
@@ -108,12 +116,28 @@ fn line(news: &BodyNews) -> Option<Message> {
                     "You see an enemy approach and wake.",
                 ),
                 Wake::Vomit => warn("속이 뒤집혀 깼습니다.", "Your stomach wakes you."),
+                Wake::Alarm if report.slept => Some(alarm_woke()),
+                Wake::Alarm => warn(
+                    "알람이 울립니다. 한숨도 자지 못했습니다.",
+                    "Your alarm goes off and you haven't slept a wink.",
+                ),
                 Wake::Refused => warn(
                     "약효 때문에 잠들 수 없습니다.",
                     "Something keeps you from sleeping.",
                 ),
             };
         }
+    }
+    match news.rang {
+        Some(true) => return Some(alarm_woke()),
+        Some(false) => return warn("알람이 울립니다.", "Your alarm is going off."),
+        None => {}
+    }
+    if news.early {
+        return warn(
+            "알람보다 먼저 깬 것 같습니다.",
+            "It looks like you woke up before your alarm.",
+        );
     }
     if let Some(stage) = news.hungry {
         return match stage {

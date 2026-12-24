@@ -350,6 +350,7 @@ impl Session<'_> {
         self.stair_push = None;
         self.mode = Mode::Move;
         self.sleeping = false;
+        self.alarm_menu = false;
         self.combat_page = 0;
         self.crafting = Default::default();
         self.homestead = Default::default();

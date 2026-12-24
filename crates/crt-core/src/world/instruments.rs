@@ -9,8 +9,10 @@
 use anyhow::{ensure, Context, Result};
 
 use super::World;
-use crate::{gates, ClockReading, MOVES_PER_TURN};
+use crate::{gates, ClockReading, Wake, MOVES_PER_TURN};
 
+/// BN plays the ring of an alarm clock at this volume.
+const ALARM_VOLUME: u8 = 70;
 const HOUR_MOVES: u64 = 3_600 * MOVES_PER_TURN as u64;
 const MAX_ALARM_HOURS: u8 = 24;
 
@@ -154,6 +156,57 @@ impl World<'_> {
         }
         self.clear_alarm();
         !self.is_deaf() || self.has_internal_alarm_clock()
+    }
+
+    /// Ring a due alarm (BN `effect_alarm_clock`). It wakes a sleeper. An
+    /// awake survivor hears it only while the clock is still carried. A ring
+    /// that is not internal also makes noise. A deaf survivor sleeps on.
+    pub(in crate::world) fn tick_alarm(&mut self) {
+        if !self.alarm_at().is_some_and(|at| self.elapsed_moves >= at) {
+            return;
+        }
+        let asleep = self.needs().is_some_and(|n| n.sleeping);
+        let in_bed = self.in_sleep_state();
+        if !self.check_alarm() || !in_bed && !self.has_alarm_clock() {
+            return;
+        }
+        if !self.has_internal_alarm_clock() {
+            self.noise(self.player, ALARM_VOLUME, self.elapsed_moves);
+        }
+        let needs = self.needs.as_mut().expect("an alarm needs needs");
+        needs.live.rang = Some(asleep);
+        if !in_bed {
+            return;
+        }
+        if self.sleep_rules() {
+            self.wake(Wake::Alarm);
+        } else {
+            let needs = self.needs.as_mut().expect("needs");
+            needs.sleeping = false;
+            needs.live.woken = true;
+        }
+    }
+
+    /// BN removes the alarm of a survivor who wakes before it.
+    pub(in crate::world) fn drop_alarm_on_waking(&mut self) {
+        if self.alarm_at().is_some() {
+            self.clear_alarm();
+            if let Some(needs) = &mut self.needs {
+                needs.live.early = true;
+            }
+        }
+    }
+
+    /// Moves until the alarm is due, so that time stops there.
+    pub fn until_alarm(&self) -> Option<u64> {
+        self.alarm_at()
+            .and_then(|at| at.checked_sub(self.elapsed_moves))
+            .filter(|&moves| moves > 0)
+    }
+
+    /// An alarm rang and the report has not been taken yet. It ends a wait.
+    pub fn alarm_rang(&self) -> bool {
+        self.needs().is_some_and(|n| n.live.rang.is_some())
     }
 
     pub(in crate::world) fn alarm_snapshot(&self) -> Option<u64> {

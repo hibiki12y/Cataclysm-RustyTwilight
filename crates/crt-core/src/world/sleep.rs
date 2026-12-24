@@ -46,6 +46,8 @@ pub enum Wake {
     Danger,
     Vomit,
     Refused,
+    /// An alarm clock or an internal alarm (BN `effect_alarm_clock`).
+    Alarm,
 }
 
 /// Why the survivor fell asleep without wanting to. A drug has no cause.
@@ -158,8 +160,12 @@ pub(crate) struct Live {
     pain: u16,
     second: u64,
     noises: u32,
-    woken: bool,
+    pub(super) woken: bool,
     pub(super) lost_moves: u32,
+    /// An alarm rang, and whether it found a sleeper.
+    pub(super) rang: Option<bool>,
+    /// A sleep ended before its alarm.
+    pub(super) early: bool,
     pub(super) yawned: bool,
     pub(super) drowsy: Option<u8>,
     pub(super) hungry: Option<u8>,
@@ -181,6 +187,10 @@ pub struct BodyNews {
     pub woke: Option<SleepReport>,
     /// The attempt has stopped to ask whether to go on.
     pub asked: bool,
+    /// An alarm rang, and whether it found a sleeper.
+    pub rang: Option<bool>,
+    /// The survivor woke before the alarm, which is gone now.
+    pub early: bool,
 }
 
 impl World<'_> {
@@ -201,6 +211,8 @@ impl World<'_> {
                 hungry: n.live.hungry.take(),
                 woke: report.filter(|_| std::mem::take(&mut n.live.untold)),
                 asked: std::mem::take(&mut n.live.asked),
+                rang: n.live.rang.take(),
+                early: std::mem::take(&mut n.live.early),
             })
     }
 
@@ -698,6 +710,9 @@ impl World<'_> {
         n.sleep.attempt = None;
         n.live.woken = true;
         n.live.untold = true;
+        if why != Wake::Alarm && n.sleep.slept {
+            self.drop_alarm_on_waking();
+        }
         #[cfg(feature = "lua")]
         self.lua_on_wake_up();
     }

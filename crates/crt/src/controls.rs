@@ -1,4 +1,5 @@
 mod achievements;
+pub(crate) mod alarm;
 mod body;
 pub(crate) mod campaign;
 mod combat;
@@ -313,6 +314,8 @@ pub struct Session<'a> {
     /// Consent applies only to the current landing and is never checkpointed.
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
     pub sleeping: bool,
+    /// The wait menu shows the hours of the alarm clock.
+    pub alarm_menu: bool,
     pub(crate) notice: Option<Notice>,
     /// The last command of a front end was refused. The inner value is what the
     /// notice row says, unless the session has answered itself. Never saved.
@@ -378,6 +381,7 @@ impl<'a> Session<'a> {
             guide_stair: None,
             stair_push: None,
             sleeping: false,
+            alarm_menu: false,
             notice: None,
             refused: None,
             question: None,
@@ -560,6 +564,7 @@ impl<'a> Session<'a> {
 
     fn act(&mut self, key: char, action: Action) {
         let mode = self.mode;
+        let alarm = self.alarm_menu;
         #[cfg(feature = "lua")]
         let answer = self
             .menu
@@ -599,7 +604,7 @@ impl<'a> Session<'a> {
                 let list = if mode == Mode::Carried { ';' } else { ',' };
                 self.commands.push_str(&format!("{list}{id}!"));
             }
-            Action::Sleep(_) => self.commands.push_str("~z"),
+            Action::Sleep(_) => self.commands.push_str(if alarm { "~za" } else { "~z" }),
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let binding = if matches!(action, Action::Charge { .. }) {
                     'c'
