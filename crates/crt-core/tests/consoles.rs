@@ -197,7 +197,7 @@ fn a_terminal_shows_what_mapgen_chose() {
     assert_eq!(denials(&world, AT), [Some(CommandDenial::Login); 2]);
     assert_eq!(world.terminals().len(), 1);
 
-    let open = record(0, &[("unlock", 0), ("maps", 2), ("lock", 2)]);
+    let open = record(0, &[("unlock", 0), ("elevator_on", 2), ("lock", 2)]);
     let data = Scene::new(AT, open).load("shows-free");
     let world = data.world(ME);
     let screen = view(&world, AT);
@@ -207,7 +207,7 @@ fn a_terminal_shows_what_mapgen_chose() {
         denials(&world, AT),
         [
             None,
-            Some(CommandDenial::Missing(MissingCommand::Maps)),
+            Some(CommandDenial::Missing(MissingCommand::Laboratory)),
             Some(CommandDenial::Password),
         ]
     );
@@ -446,55 +446,55 @@ fn a_toll_rings_at_the_survivor() {
     );
 }
 
-/// Thirteen of BN's 49 commands run. Each other one is listed with its reason, and
+/// Thirty-six of BN's 49 commands run. Each other one is listed with its reason, and
 /// trying to run it changes nothing.
 #[test]
 fn every_missing_command_says_why() {
-    use MissingCommand::{Laboratory, Maps, Mission, RefugeeCenter, Unknown};
+    use MissingCommand::{Laboratory, Mission, RefugeeCenter, Unknown};
     let commands: [(&str, Option<MissingCommand>); 50] = [
-        ("amigara_log", Some(Laboratory)),
-        ("amigara_start", Some(Laboratory)),
-        ("blood_anal", Some(Laboratory)),
+        ("amigara_log", None),
+        ("amigara_start", None),
+        ("blood_anal", None),
         ("cascade", Some(Laboratory)),
         ("complete_disable_external_power", Some(Mission)),
-        ("conveyor", Some(Laboratory)),
-        ("data_anal", Some(Laboratory)),
+        ("conveyor", None),
+        ("data_anal", None),
         ("deactivate_shock_vent", Some(Laboratory)),
         ("disconnect", None),
         ("download_software", Some(Mission)),
         ("elevator_on", Some(Laboratory)),
         ("emerg_mess", None),
         ("emerg_ref_center", Some(RefugeeCenter)),
-        ("extract_rad_source", Some(Laboratory)),
+        ("extract_rad_source", None),
         ("geiger", Some(Laboratory)),
-        ("irradiator", Some(Laboratory)),
+        ("irradiator", None),
         ("list_bionics", Some(Laboratory)),
         ("lock", None),
-        ("map_sewer", Some(Maps)),
-        ("map_subway", Some(Maps)),
-        ("maps", Some(Maps)),
+        ("map_sewer", None),
+        ("map_subway", None),
+        ("maps", None),
         ("miss_disarm", Some(Laboratory)),
         ("open", None),
         ("open_disarm", None),
         ("portal", Some(Laboratory)),
         ("radio_archive", None),
-        ("release", Some(Laboratory)),
-        ("release_bionics", Some(Laboratory)),
+        ("release", None),
+        ("release_bionics", None),
         ("release_disarm", None),
         ("repeater_mod", Some(Mission)),
         ("research", None),
-        ("sample", Some(Laboratory)),
-        ("shutters", Some(Laboratory)),
-        ("sr1_mess", Some(Laboratory)),
-        ("sr2_mess", Some(Laboratory)),
-        ("sr3_mess", Some(Laboratory)),
-        ("sr4_mess", Some(Laboratory)),
-        ("srcf_1_mess", Some(Laboratory)),
-        ("srcf_2_mess", Some(Laboratory)),
-        ("srcf_3_mess", Some(Laboratory)),
+        ("sample", None),
+        ("shutters", None),
+        ("sr1_mess", None),
+        ("sr2_mess", None),
+        ("sr3_mess", None),
+        ("sr4_mess", None),
+        ("srcf_1_mess", None),
+        ("srcf_2_mess", None),
+        ("srcf_3_mess", None),
         ("srcf_elevator", Some(Laboratory)),
-        ("srcf_seal", Some(Laboratory)),
-        ("srcf_seal_order", Some(Laboratory)),
+        ("srcf_seal", None),
+        ("srcf_seal_order", None),
         ("terminate", Some(Laboratory)),
         ("toll", None),
         ("tower_unresponsive", None),

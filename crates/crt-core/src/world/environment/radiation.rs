@@ -190,6 +190,25 @@ impl World<'_> {
         }
     }
 
+    /// Lay radiation on a square, as BN `map::adjust_radiation`.
+    pub(in crate::world) fn contaminate(&mut self, p: Point, amount: u32) {
+        let Some(cell) = self.map.at(p).map(|_| index(&self.map, p)) else {
+            return;
+        };
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        let radiation = self.environment.as_mut().and_then(|e| e.radiation.as_mut());
+        if let Some(radiation) = radiation {
+            radiation.deposit(id, cell, amount);
+        }
+    }
+
+    /// A dose that reached the survivor, past what they wear.
+    pub(in crate::world) fn expose_to_radiation(&mut self, dose: u16) {
+        if let Some(e) = self.environment.as_mut().filter(|e| e.radiation.is_some()) {
+            e.exposure.radiation = e.exposure.radiation.saturating_add(dose);
+        }
+    }
+
     pub fn radiation_enabled(&self) -> bool {
         self.environment
             .as_ref()

@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
+pub(super) use self::amigara::AMIGARA_HORROR;
 use self::commands::Effect;
 pub use self::commands::Missing;
 pub(super) use self::failures::CONSOLE_FAILURE;
@@ -29,7 +30,23 @@ use crate::{
 };
 
 /// Snippet categories that terminals read. The catalog keeps these only.
-pub(crate) const TERMINAL_TEXTS: [&str; 2] = [LAB_NOTES, RADIO_ARCHIVE];
+pub(crate) const TERMINAL_TEXTS: [&str; 15] = [
+    LAB_NOTES,
+    RADIO_ARCHIVE,
+    "amigara1",
+    "amigara2",
+    "amigara3",
+    "amigara4",
+    "sr1_mess",
+    "sr2_mess",
+    "sr3_mess",
+    "sr4_mess",
+    "scrf_1_mess",
+    "scrf_2_1_mess",
+    "scrf_2_2_mess",
+    "scrf_3_mess",
+    "scrf_seal_order",
+];
 const LAB_NOTES: &str = "lab_notes";
 const RADIO_ARCHIVE: &str = "radio_archive";
 
@@ -117,6 +134,8 @@ pub enum PageText {
         text: String,
     },
     Fixed(Fixed),
+    /// The lines of a command, in Korean and English.
+    Lines(Vec<(String, String)>),
 }
 
 /// The screens with a text of BN's own.
@@ -205,6 +224,8 @@ pub enum HackReport {
     /// What each main part lost.
     Shock(u8),
     Insulated,
+    /// The fault of a mine answers.
+    Amigara,
     Blood(SampleError),
     Data(SampleError),
 }
@@ -259,6 +280,8 @@ pub enum TerminalReport {
     },
     /// A fixed screen.
     Screen,
+    /// A command that tells on the screen what it did.
+    Ran,
 }
 
 impl Console {
@@ -470,7 +493,10 @@ impl<'a> World<'a> {
         let record = self.console_record(at)?.fingerprint();
         let mut trial = self.clone();
         let (report, text) = trial.perform(at, effect, alerts, record)?;
-        trial.work(trial.elapsed_cost(cost))?;
+        // A blast can kill, and the dead spend no time.
+        if trial.hp > 0 {
+            trial.work(trial.elapsed_cost(cost))?;
+        }
         trial.show_page(at, option, text);
         *self = trial;
         Ok(report)
@@ -479,6 +505,9 @@ impl<'a> World<'a> {
     fn missing_command(&self, effect: &Effect) -> Option<Missing> {
         match effect {
             Effect::Todo(why) => Some(*why),
+            Effect::Station(station) if !self.has_console_stations() => {
+                Some(station.older_reason())
+            }
             Effect::DisarmDoors { .. } | Effect::ReleaseDisarm
                 if !self.in_wave(gates::LUA_CONSOLE_DESPAWN) =>
             {
@@ -571,6 +600,11 @@ impl<'a> World<'a> {
             Effect::Text(fixed) => {
                 text = Some(PageText::Fixed(*fixed));
                 TerminalReport::Screen
+            }
+            &Effect::Station(station) => {
+                let (report, lines) = self.run_station(at, record, station)?;
+                text = lines;
+                report
             }
             Effect::Todo(_) => unreachable!("a missing command is denied"),
         };

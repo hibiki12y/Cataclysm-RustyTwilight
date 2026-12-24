@@ -1,8 +1,7 @@
 //! BN's failures of a terminal (`computer_session::activate_random_failure`):
 //! what happens to the survivor who did not get past its security. One row for
 //! each failure that CRT knows; a terminal that lists another one cannot be
-//! hacked. `amigara` is not here yet, and BN's two pump failures are on no
-//! console.
+//! hacked. BN's two pump failures are on no console.
 
 use anyhow::{Context, Result};
 
@@ -57,6 +56,7 @@ const fn rule(
 #[rustfmt::skip] // One line per entry, so that branches can add their own.
 static FAILURES: &[FailureRule] = &[
     rule("alarm", |world, _| { world.sound_alarm()?; Ok(HackReport::Alarm) }),
+    FailureRule { name: "amigara", wave: gates::W_CONSOLE_ACTIONS, run: |world, rng| world.fail_amigara(rng) },
     rule("damage", |world, rng| Ok(world.console_shock(rng))),
     rule("destroy_blood", |world, _| world.destroy_samples(Sample::Blood).map(HackReport::Blood)),
     rule("destroy_data", |world, _| world.destroy_data().map(HackReport::Data)),
@@ -345,7 +345,7 @@ mod tests {
     }
 
     /// Every failure on a console of BN's data has a row, so each of them can
-    /// be hacked. The Amigara console waits for the package of its command.
+    /// be hacked.
     #[test]
     fn every_failure_of_the_data_has_a_row() {
         fn collect(value: &serde_json::Value, found: &mut BTreeSet<String>) {
@@ -378,6 +378,6 @@ mod tests {
             .iter()
             .filter(|name| FAILURES.iter().all(|rule| rule.name != *name))
             .collect();
-        assert_eq!(unknown, ["amigara"]);
+        assert!(unknown.is_empty(), "{unknown:?}");
     }
 }
