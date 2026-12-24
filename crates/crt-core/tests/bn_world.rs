@@ -1254,6 +1254,21 @@ fn tactical(save: &BnSave) -> World<'static> {
     world
 }
 
+/// BN writes null for the birth clock and the time limit of a monster that has
+/// neither. Every world with monsters has such records, so they must load.
+#[test]
+fn a_monster_without_birth_clock_or_time_limit_loads() {
+    let files = Files::new();
+    actors(
+        &files,
+        json!([{
+            "typeid":"mon_zombie","pos_abs":[-6,-6,0],"hp":41,
+            "reproduces":false,"baby_timer":null,"summon_time_limit":null
+        }]),
+    );
+    assert_eq!(tactical(&files.load().unwrap()).monsters().len(), 1);
+}
+
 /// A stopped zombie cannot spend its movement credit. Its attack deadlines
 /// and blood loss continue while stunned, including across a real restore.
 #[test]

@@ -128,6 +128,16 @@ impl Inventory<'_> {
                     .into(),
             );
         } else if row.active
+            && self.emitters_enabled
+            && counter > 0
+            && def.countdown_interval > 0
+            && !def.emits.is_empty()
+        {
+            // BN counts the time that is left, CRT the time that has passed.
+            let left = (counter as u32).min(def.countdown_interval);
+            gear.native.get_or_insert_with(Default::default).running =
+                Some(def.countdown_interval - left);
+        } else if row.active
             && (def.flags.contains("BOMB")
                 || def.canister
                 || data.timed_blast(row.kind).is_some()
