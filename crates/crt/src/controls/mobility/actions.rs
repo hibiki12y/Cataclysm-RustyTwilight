@@ -80,6 +80,8 @@ pub(crate) struct Entry {
     label: String,
     detail: String,
     enabled: bool,
+    /// Only Y confirms it.
+    danger: bool,
 }
 
 impl Entry {
@@ -89,7 +91,13 @@ impl Entry {
             label: label.into(),
             detail: detail.into(),
             enabled: true,
+            danger: false,
         }
+    }
+
+    pub fn dangerous(mut self) -> Self {
+        self.danger = true;
+        self
     }
 
     /// Shown with the reason, but it cannot be chosen.
@@ -216,6 +224,7 @@ fn content(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
             let mut row = PanelRow::new(choice.row, [choice.creature, choice.entry.label]);
             row.detail = choice.entry.detail;
             row.enabled = choice.entry.enabled;
+            row.danger = choice.entry.danger;
             row
         })
         .collect();
@@ -228,9 +237,16 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         .find(|choice| choice.row == row)
         .context("the creature or the action is gone")?;
     ensure!(choice.entry.enabled, "this action is not possible now");
-    let Choice { action, target, .. } = choice;
+    let Choice {
+        action,
+        target,
+        entry,
+        ..
+    } = choice;
     match deed {
         Deed::Act('.') => (action.run)(game, target),
+        // The shared panel code refuses `.` for a dangerous row.
+        Deed::Act('y') if entry.danger => (action.run)(game, target),
         Deed::Act(_) => bail!("no such action"),
         answer => action.answer.context("this action asks for nothing")?(game, target, answer),
     }
@@ -259,7 +275,7 @@ mod tests {
     fn recorded_numbers_never_change() {
         let mut ids: Vec<_> = ACTIONS.iter().map(|action| action.id).collect();
         ids.sort_unstable();
-        let known: Vec<_> = (1..=20).chain([255]).collect();
+        let known: Vec<_> = (1..=22).chain([255]).collect();
         assert_eq!(ids, known);
         assert_eq!(row_id(0, 1, 0), FIRST);
         assert_eq!(row_id(7, 19, u64::MAX), LAST);
