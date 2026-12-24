@@ -142,9 +142,7 @@ fn mining_takes_bn_time_and_survives_a_save() {
         w.map().at(p(2, 1)).unwrap(),
         "MINEABLE"
     ));
-    assert!(said(&report)
-        .iter()
-        .any(|l| l.contains("actions: 2")));
+    assert!(said(&report).iter().any(|l| l.contains("actions: 2")));
     assert!(w.current_work().is_none());
 }
 
@@ -189,9 +187,10 @@ fn butchery_in_a_zone_equals_the_single_action() {
     };
     let mut single = setup();
     let order = single
-        .work_offers(Worker::Survivor, &Target::Corpse(
-            single.corpses().next().unwrap().slot,
-        ))
+        .work_offers(
+            Worker::Survivor,
+            &Target::Corpse(single.corpses().next().unwrap().slot),
+        )
         .into_iter()
         .find(|o| o.job.id == "butcher_full")
         .unwrap()
@@ -210,9 +209,7 @@ fn butchery_in_a_zone_equals_the_single_action() {
     let fresh = serde_json::from_value(saved).unwrap();
     let mut blank = yard(ROWS);
     blank.spawn_monster(p(1, 1), "mon_dog").unwrap();
-    blank
-        .restore_snapshot(&fresh, |_| Ok(yard(ROWS)))
-        .unwrap();
+    blank.restore_snapshot(&fresh, |_| Ok(yard(ROWS))).unwrap();
     let rest = blank.continue_work(ALL).unwrap();
     assert_eq!(rest.end, WorkEnd::Finished);
     assert_eq!(first.moves + rest.moves, report.moves);
@@ -238,9 +235,16 @@ fn trees_are_felled_and_split() {
         .plan
         .unwrap()
         .moves;
-    assert_eq!(offer(&w, "multi_chop_trees").unwrap().plan.unwrap().moves, single);
+    assert_eq!(
+        offer(&w, "multi_chop_trees").unwrap().plan.unwrap().moves,
+        single
+    );
     let report = run(&mut w, "multi_chop_trees", ALL);
-    assert!(matches!(report.end, WorkEnd::Stopped(_)), "{:?}", report.end);
+    assert!(
+        matches!(report.end, WorkEnd::Stopped(_)),
+        "{:?}",
+        report.end
+    );
     assert_eq!(terrain(&w, p(1, 1)), "t_tree");
     let mut w = load(ROWS, &save(&w));
     let mut order = offer(&w, "multi_chop_trees").unwrap().order;
@@ -271,15 +275,22 @@ fn planks_are_sawn_from_the_logs_of_a_zone() {
     assert_eq!(report.end, WorkEnd::Finished, "{:?}", said(&report));
     let all = items(&w);
     assert!(!all.iter().any(|(id, _)| id == "log"), "{all:?}");
-    assert!(all.iter().any(|(id, at)| id == "2x4" && *at == Some(p(2, 1))));
+    assert!(all
+        .iter()
+        .any(|(id, at)| id == "2x4" && *at == Some(p(2, 1))));
 }
 
 /// What: fishing at a zone spot catches what the single rod catches in the same
 /// time. Why: acceptance line 2. How: equal games, one with each job, the same
-/// budget of one hour.
+/// five hours.
 #[test]
 fn fishing_in_a_zone_equals_the_single_rod() {
-    const ROWS: [&str; 3] = [" ~~~~~~~~~~", " ~~~~~~~~~~", " ~~~~~~~~~~"];
+    // A water of 120 squares: BN catches nothing in fewer than 100.
+    const ROWS: [&str; 3] = [
+        " ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+        " ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+        " ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~",
+    ];
     let setup = || {
         let mut w = yard(ROWS);
         carry(&mut w, "fishing_rod_professional");
@@ -292,11 +303,12 @@ fn fishing_in_a_zone_equals_the_single_rod() {
         .find(|o| o.job.id == "fish")
         .unwrap()
         .order;
-    single.start_work("fish", order, 360_000).unwrap();
+    single.start_work("fish", order, 1_800_000).unwrap();
     let mut zoned = setup();
     zone(&mut zoned, "FISHING_SPOT", p(1, 0), p(1, 0));
-    let report = run(&mut zoned, "multi_fish", 360_000);
+    let report = run(&mut zoned, "multi_fish", 1_800_000);
     assert_eq!(report.end, WorkEnd::Spent);
+    assert!(single.corpses().count() > 0);
     assert_eq!(zoned.corpses().count(), single.corpses().count());
 }
 

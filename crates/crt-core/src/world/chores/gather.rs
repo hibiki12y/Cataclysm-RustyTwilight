@@ -204,9 +204,7 @@ impl Gathering {
     fn lines(&mut self) -> Vec<Words> {
         std::mem::take(&mut self.skipped)
             .into_iter()
-            .filter(|why| {
-                self.reported.len() < MOST_REASONS && self.reported.insert(why.clone())
-            })
+            .filter(|why| self.reported.len() < MOST_REASONS && self.reported.insert(why.clone()))
             .map(|(ko, en)| Words::new(ko, en))
             .collect()
     }
@@ -412,10 +410,7 @@ impl World<'_> {
             Kind::Planks => {
                 let log = self.logs_on(at).ok_or_else(gone)?;
                 let tool = self.best_quality("AXE");
-                (
-                    "chop_planks",
-                    order(Target::Item(log), String::new(), tool),
-                )
+                ("chop_planks", order(Target::Item(log), String::new(), tool))
             }
             Kind::Fish => {
                 let tool = self.carried_rod();
@@ -702,7 +697,9 @@ fn start(world: &mut World<'_>, work: &mut Work, kind: Kind) -> Result<()> {
         run: world.running,
         ..Gathering::default()
     };
-    work.total = world.zone_gather(kind, &mut notes).context("nothing to gather")?;
+    work.total = world
+        .zone_gather(kind, &mut notes)
+        .context("nothing to gather")?;
     work.notes = serde_json::to_value(notes)?;
     Ok(())
 }
