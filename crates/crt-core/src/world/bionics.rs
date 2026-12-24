@@ -54,6 +54,9 @@ pub(super) struct Bionics {
     /// The blood filter has run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     filtered: bool,
+    /// Optional `bio_ads` / `bio_time_freeze` combat implant state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    defense: Option<defense::DefenseState>,
 }
 
 impl Bionics {
@@ -100,6 +103,8 @@ impl Bionics {
             ensure!(
                 (test_module(b)
                     || senses::supported_in_wave(&b.id, wave)
+                    || weapons::supported_in_wave(&b.id, wave)
+                    || defense::supported_in_wave(&b.id, wave)
                     || if surgical {
                         // The parasite and fungal rules add capabilities
                         // without changing the old surgical catalog hash.
@@ -145,6 +150,8 @@ impl Bionics {
                 && data.bionic(id).is_some_and(|b| (test_module(b)
                     && b.flags.contains("BIONIC_TOGGLED"))
                     || senses::switch_in_wave(&b.id, wave)
+                    || weapons::switch_in_wave(&b.id, wave)
+                    || defense::switch_in_wave(&b.id, wave)
                     || if surgical {
                         data.surgical_switch(b)
                             || b.taste_blocker()
@@ -273,6 +280,7 @@ impl<'a> World<'a> {
             support: None,
             sign: None,
             filtered: false,
+            defense: None,
             installed: BTreeMap::new(),
             active: BTreeSet::new(),
             power: power_j,
@@ -368,6 +376,8 @@ impl<'a> World<'a> {
     pub fn bionic_switchable(&self, b: &Bionic) -> bool {
         self.bionics.as_ref().is_some_and(|s| s.switchable(b))
             || (self.sense_implants() && senses::is_switch(&b.id))
+            || weapons::switch_in_wave(&b.id, self.wave())
+            || defense::switch_in_wave(&b.id, self.wave())
     }
     #[cfg(feature = "lua")]
     pub(super) fn install_test_bionic(&mut self, id: &str) -> Result<()> {
