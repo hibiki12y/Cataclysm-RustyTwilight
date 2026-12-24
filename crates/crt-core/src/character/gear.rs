@@ -138,6 +138,13 @@ pub struct NativeItemState {
     /// and keeps packs apart. A body counts its own in [`CorpseState`].
     #[serde(default, skip_serializing_if = "is_zero")]
     pub burnt: u32,
+    /// Recipes of the digital files that came on this reader, with the skill
+    /// level of each. Without one the difficulty of the recipe counts.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recipes: BTreeMap<String, Option<i32>>,
+    /// The types of the digital books that came on this reader.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub books: BTreeSet<String>,
     /// Faults of a gun or gunmod that `GunCondition` cannot hold.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub faults: std::collections::BTreeSet<String>,
@@ -228,9 +235,16 @@ impl NativeItemState {
                 .chain(self.toolmods.iter().map(|part| &part.vars))
                 .flatten()
                 .map(|(name, value)| name.len() + value.len())
+                .chain(self.recipes.keys().map(|id| id.len() + 12))
+                .chain(self.books.iter().map(String::len))
                 .sum::<usize>()
                 + self.craft.as_ref().map_or(0, |c| c.text_bytes())
                 <= Self::MAX_BYTES
+            && self
+                .recipes
+                .keys()
+                .chain(&self.books)
+                .all(|id| !id.is_empty())
             && self.craft.as_ref().map_or(true, |c| c.valid())
             && self.magazine.as_ref().map_or(true, |m| {
                 m.magazine.is_none() && m.craft.is_none() && m.faults.is_empty() && m.valid()

@@ -510,7 +510,11 @@ impl World<'_> {
     }
 
     /// Whether work can use a thing that lies at `position`, or is carried.
-    pub(super) fn within_reach(&self, position: Option<Point>, underfoot: bool) -> bool {
+    pub(in crate::world::items) fn within_reach(
+        &self,
+        position: Option<Point>,
+        underfoot: bool,
+    ) -> bool {
         position.map_or(true, |p| {
             (!underfoot || p == self.player) && self.can_access_items(p)
         })

@@ -839,6 +839,7 @@ impl Outfit {
                         .or_default()
                         .push((uid, file, kind));
                 } else {
+                    world.record_digital_file(id, child)?;
                     let first = self.candidates.len();
                     self.place(world, child, depth + 1)?;
                     self.keep_inside(world, id, def, child, first)?;
