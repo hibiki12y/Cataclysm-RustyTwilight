@@ -283,7 +283,11 @@ impl ItemBonuses {
     }
 
     pub fn valid(&self) -> bool {
-        !self.is_empty() && self.melee_damage.keys().all(|k| !k.is_empty())
+        !self.is_empty()
+            && self
+                .melee_damage
+                .keys()
+                .all(|k| !k.is_empty() && !k.chars().any(char::is_control))
     }
 }
 
@@ -419,7 +423,12 @@ impl NativeItemState {
                 .chain(self.books.iter().map(String::len))
                 .chain(self.components.iter().map(|c| c.id.len() + 8))
                 .chain(self.techniques.iter().map(String::len))
-                .chain(self.snip_id.as_ref().map(|s| s.len()))
+                .chain(self.snip_id.as_ref().map(String::len))
+                .chain(
+                    self.bonuses
+                        .iter()
+                        .flat_map(|b| b.melee_damage.keys().map(|k| k.len() + 8)),
+                )
                 .sum::<usize>()
                 + self.craft.as_ref().map_or(0, |c| c.text_bytes())
                 <= Self::MAX_BYTES
@@ -431,9 +440,15 @@ impl NativeItemState {
             && self
                 .components
                 .iter()
-                .all(|c| !c.id.is_empty() && c.count > 0)
-            && self.techniques.iter().all(|t| !t.is_empty())
-            && self.snip_id.as_ref().map_or(true, |s| !s.is_empty())
+                .all(|c| !c.id.is_empty() && c.count > 0 && !c.id.chars().any(char::is_control))
+            && self
+                .techniques
+                .iter()
+                .all(|t| !t.is_empty() && !t.chars().any(char::is_control))
+            && self
+                .snip_id
+                .as_ref()
+                .map_or(true, |s| !s.is_empty() && !s.chars().any(char::is_control))
             && self.light.as_ref().map_or(true, |l| l.intensity > 0)
             && self.bonuses.as_ref().map_or(true, ItemBonuses::valid)
             && self.craft.as_ref().map_or(true, |c| c.valid())

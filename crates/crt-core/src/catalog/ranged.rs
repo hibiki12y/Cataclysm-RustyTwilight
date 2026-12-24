@@ -142,12 +142,13 @@ pub struct GunStats {
 impl GunStats {
     /// Apply imported per-item ranged bonuses (`I20`).
     pub(crate) fn apply_item_bonuses(&mut self, bonuses: &crate::character::ItemBonuses) {
-        self.projectile.range = self.projectile.range.saturating_add(bonuses.range);
+        self.projectile.range = self.projectile.range.saturating_add(bonuses.range).max(0);
         self.projectile.dispersion = self
             .projectile
             .dispersion
-            .saturating_add(bonuses.dispersion);
-        self.projectile.recoil = self.projectile.recoil.saturating_add(bonuses.recoil);
+            .saturating_add(bonuses.dispersion)
+            .max(0);
+        self.projectile.recoil = self.projectile.recoil.saturating_add(bonuses.recoil).max(0);
         if bonuses.ranged_damage != 0 {
             if let Some(first) = self.projectile.damage.first_mut() {
                 first.amount = (first.amount + bonuses.ranged_damage as f32).max(0.0);

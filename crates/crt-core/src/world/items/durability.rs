@@ -84,9 +84,12 @@ impl World<'_> {
             self.weapon_bashing(batch.kind, level)?
         };
         if self.in_wave(crate::world::gates::ITEMS_IMPORT_STATE) {
-            if let Some(bonuses) = self.item_state(id).and_then(|s| s.bonuses.as_ref()) {
-                let extra: i32 = bonuses.melee_damage.values().copied().sum();
-                bashing = (i32::from(bashing) + extra).clamp(0, i32::from(u16::MAX)) as u16;
+            if let Some(bash) = self
+                .item_state(id)
+                .and_then(|s| s.bonuses.as_ref())
+                .and_then(|b| b.melee_damage.get("bash").copied())
+            {
+                bashing = (i32::from(bashing) + bash).clamp(0, i32::from(u16::MAX)) as u16;
             }
         }
         Some(WeaponCondition {

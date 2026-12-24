@@ -514,6 +514,7 @@ impl BnSave {
             turn,
             native_world,
             carriers_enabled: native_world && wave.reaches(super::gates::ANIMAL_CARRIER_IMPORT),
+            import_state: native_world && wave.reaches(super::gates::ITEMS_IMPORT_STATE),
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut warnings,

@@ -22,6 +22,7 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
             data: catalog(),
             native_world: true,
             carriers_enabled: false,
+            import_state: false,
             cataclysm: 0,
             turn: TURN,
             warnings: &mut Default::default(),

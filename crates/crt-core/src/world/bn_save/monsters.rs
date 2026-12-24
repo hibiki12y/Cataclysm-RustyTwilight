@@ -1504,6 +1504,7 @@ mod named_tests {
             data: data(),
             native_world: true,
             carriers_enabled: false,
+            import_state: false,
             cataclysm: 0,
             turn: 100_000,
             warnings: &mut warnings,

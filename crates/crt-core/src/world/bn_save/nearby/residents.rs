@@ -299,6 +299,7 @@ mod tests {
             owner: None,
             shooting,
             carriers_enabled: false,
+            import_state: false,
             carrier_scope: None,
             carrier_path: Vec::new(),
             carried: Vec::new(),

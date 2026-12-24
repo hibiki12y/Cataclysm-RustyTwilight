@@ -155,7 +155,7 @@ impl Inventory<'_> {
         let keeps = row.unfinished()
             || row.conjured().is_some()
             || row.burnt()? > 0
-            || super::super::item_state::has_item_extras(raw)
+            || (self.import_state && super::super::item_state::has_item_extras(raw))
             // A stock count has no record for the fault "Dusty".
             || self.dusty_row(&row)
             || self.unread(&row).any(|(_, text)| text.is_some());
@@ -287,6 +287,7 @@ mod tests {
             turn: 0,
             native_world: true,
             carriers_enabled: false,
+            import_state: false,
             cataclysm: 0,
             data,
             warnings: &mut warnings,
@@ -336,6 +337,7 @@ mod tests {
                 turn: 0,
                 native_world: true,
                 carriers_enabled: false,
+                import_state: false,
                 cataclysm: 0,
                 data,
                 warnings: &mut warnings,

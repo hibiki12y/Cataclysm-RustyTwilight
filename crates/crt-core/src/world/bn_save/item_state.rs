@@ -311,4 +311,108 @@ mod tests {
         let err = read_light(&bad, "bad_rock").unwrap_err().to_string();
         assert!(err.contains("bad_rock"), "{err}");
     }
+
+    /// What: `I20` state roundtrips snapshots on `Wave::CURRENT`, applies
+    /// per-type melee bash (not cut/stab) and ranged bonuses, and is rejected
+    /// before `ITEMS_IMPORT_STATE`.
+    /// Why: covers acceptance #1, #3 and #5 end to end.
+    /// How: attach `ItemBonuses` and `components` to placed items, check stats,
+    /// roundtrip snapshot, and attempt restore on wave 2.
+    #[test]
+    fn bonuses_and_snapshot_roundtrip_respect_wave_gate() {
+        use crate::{
+            catalog::checkout::data, Cell, Map, Point, Survivor, Wave, World, WorldSnapshot,
+        };
+
+        let make = |wave: Wave| {
+            let data = data();
+            let floor = Cell {
+                terrain: data.terrain("t_floor").unwrap(),
+                furniture: None,
+            };
+            let map = Map::from_cells(data, 6, 4, vec![floor; 24]);
+            let mut w = World::new(map, Point { x: 1, y: 1 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w
+        };
+
+        let mut w = make(Wave::CURRENT);
+        let knife = w
+            .place_single_by_id(Point { x: 2, y: 1 }, "knife_combat")
+            .unwrap();
+        let gun = w
+            .place_single_by_id(Point { x: 3, y: 1 }, "glock_19")
+            .unwrap();
+        let base_bash = w.weapon_condition(knife).unwrap().bashing;
+        let base_gun = w.fitted_gun_stats(gun).unwrap().into_owned();
+        let mut melee_damage = BTreeMap::new();
+        melee_damage.insert("bash".into(), 2);
+        melee_damage.insert("cut".into(), 5);
+        melee_damage.insert("stab".into(), 4);
+        w.update_item_state(knife, |s| {
+            s.bonuses = Some(ItemBonuses {
+                melee_damage: melee_damage.clone(),
+                ..ItemBonuses::default()
+            });
+            s.components = vec![
+                ItemComponent {
+                    id: "rag".into(),
+                    count: 3,
+                },
+                ItemComponent {
+                    id: "felt_patch".into(),
+                    count: 1,
+                },
+            ];
+            s.frequency = 7;
+            s.irradiation = 45;
+            s.snip_id = Some("survnote_1".into());
+            s.techniques.insert("RAPID".into());
+            s.light = Some(ItemLight {
+                intensity: 300,
+                width: 30,
+                dir: 90,
+            });
+        })
+        .unwrap();
+        w.update_item_state(gun, |s| {
+            s.bonuses = Some(ItemBonuses {
+                ranged_damage: 7,
+                range: 3,
+                dispersion: -50,
+                recoil: -100,
+                ..ItemBonuses::default()
+            });
+        })
+        .unwrap();
+
+        // Only bash (+2) enters WeaponCondition::bashing, NOT cut (+5) or stab (+4).
+        assert_eq!(w.weapon_condition(knife).unwrap().bashing, base_bash + 2);
+        let boosted = w.fitted_gun_stats(gun).unwrap();
+        assert!(boosted.gun_dispersion(None) <= base_gun.gun_dispersion(None));
+
+        let saved = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+        let saved: WorldSnapshot = serde_json::from_slice(&saved).unwrap();
+        let mut copy = make(Wave::CURRENT);
+        copy.place_single_by_id(Point { x: 2, y: 1 }, "knife_combat")
+            .unwrap();
+        copy.place_single_by_id(Point { x: 3, y: 1 }, "glock_19")
+            .unwrap();
+        copy.restore_snapshot(&saved, |_| panic!("one map"))
+            .unwrap();
+        assert_eq!(copy.item_state(knife).unwrap().frequency, 7);
+        assert_eq!(copy.item_state(knife).unwrap().irradiation, 45);
+        assert_eq!(copy.item_state(knife).unwrap().components.len(), 2);
+
+        // Pre-gate world refuses snapshot carrying I20 state.
+        let mut old = make(Wave::try_from(2).unwrap());
+        old.place_single_by_id(Point { x: 2, y: 1 }, "knife_combat")
+            .unwrap();
+        old.place_single_by_id(Point { x: 3, y: 1 }, "glock_19")
+            .unwrap();
+        assert!(old.restore_snapshot(&saved, |_| panic!("one map")).is_err());
+    }
 }
