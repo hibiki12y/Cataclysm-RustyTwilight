@@ -2,6 +2,7 @@
 
 mod achievements;
 pub(crate) mod actions;
+pub(crate) mod body;
 pub(crate) mod butchery;
 mod campaign;
 mod character;
@@ -1767,6 +1768,8 @@ impl View {
                     });
                 if let Some((color, symbol)) = marker {
                     row.push_str(&self.paint(color, symbol));
+                } else if game.world.antennae_sense(pos) {
+                    row.push_str(&self.paint(AMBER, '?'));
                 } else if hidden {
                     row.push_str(&self.memory_tile(&game.world, pos));
                 } else if let Some(monster) = monster {

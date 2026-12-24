@@ -249,6 +249,8 @@ fn invalid_chain_rejected_atomically() {
 
 #[path = "mutations/abilities.rs"]
 mod abilities;
+#[path = "mutations/body_powers.rs"]
+mod body_powers;
 #[path = "mutations/progression.rs"]
 mod progression;
 

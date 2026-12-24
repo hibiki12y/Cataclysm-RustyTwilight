@@ -834,7 +834,7 @@ impl World<'_> {
         if narcosis {
             return None;
         }
-        if fatigue <= 25 {
+        if fatigue <= 25 && !self.is_hibernating() {
             self.needs.as_mut().expect("needs").fatigue = 0;
             return Some(if debt < DEBT_EFFECT as i32 {
                 Wake::Rested

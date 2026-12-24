@@ -19,6 +19,7 @@ pub(crate) const PANELS: &[&PanelDef] = &[
     &sleep::PANEL,
     &dormant::PANEL,
     &statistics::PANEL,
+    &body::PANEL,
     &transfer::PANEL,
     &look::PANEL,
     &crate::view::butchery::PANEL,

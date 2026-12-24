@@ -49,6 +49,9 @@ impl View {
         let world = &mission.world;
         let gaze = world.gaze();
         let visible = gaze.sees(pos);
+        if world.antennae_sense(pos) {
+            return tr("생물의 기척", "You sense a critter.").into();
+        }
         if world.senses_enabled() && !visible {
             if world.warmth().contains(&pos) {
                 return tr("뭔가 따뜻한 것이 보입니다.", "You see something warm.").into();
