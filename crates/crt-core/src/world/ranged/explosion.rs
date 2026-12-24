@@ -521,6 +521,7 @@ impl World<'_> {
             };
             self.blast_surroundings(blast, now, frame, queue);
             queue.waiting.truncate(damage::DRAIN_LIMIT);
+            self.apply_nuclear_tear(center, stats.damage, stats.radius);
             return;
         }
         if let Source::Monster { rolls, unseen, .. } = &mut source {
@@ -660,6 +661,7 @@ impl World<'_> {
                 }
             }
         }
+        self.apply_nuclear_tear(center, stats.damage, stats.radius);
     }
 
     /// A breach opens the line to the next ring before exposure is
