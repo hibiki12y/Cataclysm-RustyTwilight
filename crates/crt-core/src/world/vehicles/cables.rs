@@ -513,6 +513,39 @@ impl World<'_> {
             .expect("cables enabled")
     }
 
+    /// Take every cable and tow line off a vehicle that leaves, with its seat
+    /// and the hand that holds it.
+    pub(in crate::world) fn release_vehicle_lines(&mut self, id: u32) {
+        let tied: Vec<u32> = self
+            .vehicle_tows()
+            .iter()
+            .filter(|t| t.tower == id || t.towed == id)
+            .map(|t| if t.tower == id { t.towed } else { t.tower })
+            .collect();
+        if !tied.is_empty() {
+            self.tows_mut().retain(|t| t.tower != id && t.towed != id);
+        }
+        for other in tied {
+            self.vehicle_mut(other).unhook();
+        }
+        let Some(fleet) = self.fleet.as_mut() else {
+            return;
+        };
+        if let Some(cables) = &mut fleet.state.cables {
+            if cables.links.iter().any(|c| c.other(id).is_some()) {
+                cables.unlink(|c| c.other(id).is_some());
+            }
+        }
+        if fleet.state.boarded == Some(id) {
+            fleet.state.boarded = None;
+            fleet.state.passenger_only = false;
+            fleet.state.passengers.clear();
+        }
+        if fleet.state.grab.is_some_and(|g| g.vehicle == id) {
+            fleet.state.grab = None;
+        }
+    }
+
     pub fn vehicle_has_cables(&self, id: u32) -> bool {
         self.fleet
             .as_ref()

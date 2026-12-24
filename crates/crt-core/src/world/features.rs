@@ -40,4 +40,5 @@ subsystems! {
     processing: super::settlement::processing::Processing,
     source_missions: super::community::SourceMissions,
     signs: super::worksite::interior::Signs,
+    conjured: super::magic::Conjured,
 }

@@ -712,6 +712,9 @@ impl World<'_> {
         count: u16,
         maker: Option<String>,
     ) {
+        if self.silenced() {
+            return;
+        }
         let Some(s) = &mut self.senses else { return };
         let attenuation = self
             .environment

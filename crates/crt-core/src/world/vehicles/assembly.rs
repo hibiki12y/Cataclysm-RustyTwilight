@@ -177,6 +177,10 @@ impl World<'_> {
     }
 
     pub fn fold_vehicle(&mut self, id: u32) -> Result<VehicleReport> {
+        ensure!(
+            !self.conjured_vehicle(id),
+            "a conjured vehicle cannot be folded"
+        );
         let v = self.vehicle(id).context("unknown vehicle")?;
         ensure!(
             self.vehicle_assembly_enabled()

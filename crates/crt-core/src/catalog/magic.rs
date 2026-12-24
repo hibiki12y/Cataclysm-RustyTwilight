@@ -126,6 +126,11 @@ fn damage(name: &str) -> Option<DamageType> {
     }
 }
 impl Spell {
+    /// The record as BN wrote it.
+    pub(crate) fn row(&self) -> &Value {
+        &self.original
+    }
+
     /// Scaled BN `min_duration`/`max_duration`/`duration_increment` in moves.
     pub(crate) fn duration_moves(&self, level: u8) -> u64 {
         let min = self.original["min_duration"].as_i64().unwrap_or(0);

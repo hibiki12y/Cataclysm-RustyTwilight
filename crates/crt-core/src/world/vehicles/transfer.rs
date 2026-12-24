@@ -249,6 +249,10 @@ impl World<'_> {
         amount: u16,
     ) -> Result<VehicleReport> {
         ensure!(
+            !self.conjured_vehicle(id),
+            "a conjured vehicle keeps its liquids"
+        );
+        ensure!(
             amount > 0 && self.vehicle_tank_options(id).contains(&option),
             "invalid or stale vehicle tank selection"
         );

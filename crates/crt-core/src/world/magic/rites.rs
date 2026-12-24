@@ -15,6 +15,7 @@ use serde::Serialize;
 mod body;
 mod shapes;
 mod world;
+pub(in crate::world) use world::Conjured;
 
 /// Acid stays on a monster for at most this long.
 const CORROSION: u32 = 30;
@@ -510,13 +511,16 @@ impl<'a> World<'a> {
     /// Dispatch a spell rite to its domain module.
     pub(super) fn perform_rite(
         &mut self,
-        spell: &Spell,
+        spell: &'a Spell,
         cast: SpellPreview,
         power: i32,
         cells: &[Point],
     ) -> Result<()> {
         let rite = spell.rite.as_ref().context("missing rite")?;
         if self.perform_body_rite(rite, spell, cast, power, cells)? {
+            return Ok(());
+        }
+        if self.perform_world_rite(rite, spell, cast, power)? {
             return Ok(());
         }
         bail!("no rule plays {rite:?}")
