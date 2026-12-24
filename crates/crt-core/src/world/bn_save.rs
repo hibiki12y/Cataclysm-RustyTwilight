@@ -798,6 +798,8 @@ impl BnSave {
                             .any(|part| part.alterations.is_some_and(|a| a.reinforced))
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && (s.fuse.is_none() || save.in_wave(2))
+                            && (s.cuffs.is_none()
+                                || save.in_wave(super::gates::COMBAT_TOOLS))
                             && s.valid()
                             // The importer resumes no running tool yet.
                             && s.running.is_none()

@@ -283,8 +283,17 @@ impl<'a> World<'a> {
         let mut damaged = 0u16;
         if let Some(index) = self.zombies.iter().position(|m| m.position == at) {
             let slot = self.zombies[index].spawn_index;
-            // BN: z->moves -= 200;
-            self.zombies[index].credit = self.zombies[index].credit.saturating_sub(200 * 100);
+            // BN: z->moves -= 200; carry overflow into move_debt.
+            let penalty = 200 * 100u64;
+            let m = &mut self.zombies[index];
+            if m.credit >= penalty {
+                m.credit -= penalty;
+            } else {
+                m.timers.move_debt = m.timers.move_debt.saturating_add(penalty - m.credit);
+                m.credit = 0;
+            }
+            // BN iuse::extinguisher removes onfire from creatures at dest.
+            m.timers.burning_until = 0;
             let sees = self.zombies[index]
                 .definition
                 .is_some_and(|d| d.flags.contains("SEES"));
@@ -302,7 +311,8 @@ impl<'a> World<'a> {
             if liquid {
                 let dmg = rng_range(&mut rng, 20, 60) as u16;
                 damaged = dmg;
-                self.zombies[index].stats.speed = (self.zombies[index].stats.speed / 2).max(1);
+                self.zombies[index].timers.foam_slow =
+                    self.zombies[index].timers.foam_slow.saturating_add(1);
                 let _ = self.hurt_monster(index, dmg);
             }
         }
@@ -735,9 +745,9 @@ mod tests {
             serde_json::to_value(crate::character::NativeItemState::default()).unwrap();
         assert!(empty_json.get("cuffs").is_none());
 
-        w.activate_ehandcuffs(id, 2).unwrap();
+        w.activate_ehandcuffs(id, 10).unwrap();
         let state = w.cuffs_state(id).unwrap().clone();
-        assert_eq!((state.x, state.y, state.remaining), (2, 1, 2));
+        assert_eq!((state.x, state.y, state.remaining), (2, 1, 10));
         let active_state = crate::character::NativeItemState {
             cuffs: Some(state),
             ..Default::default()
@@ -748,6 +758,8 @@ mod tests {
         assert_eq!(decoded, active_state);
 
         w.work(200).unwrap();
+        assert_eq!(w.cuffs_state(id).unwrap().remaining, 8);
+        w.work(800).unwrap();
         assert!(w.cuffs_state(id).is_none());
     }
 
@@ -813,6 +825,7 @@ mod tests {
             .keys()
             .position(|k| k == EXTINGUISHER)
             .unwrap();
+        let mut copy = w.clone();
         let report = w.use_combat_tool_at(ext, slot, target).unwrap();
         if let CombatToolOutcome::Extinguished { damaged, .. } = report.outcome {
             assert!((20..=60).contains(&damaged));
@@ -820,7 +833,12 @@ mod tests {
             panic!("expected Extinguished outcome");
         }
         if let Some(m) = w.zombies.iter().find(|m| m.position == target) {
-            assert_eq!(m.stats.speed, (before_speed / 2).max(1));
+            let effective = (m.stats.speed >> m.timers.foam_slow.min(15)).max(1);
+            assert_eq!(m.timers.foam_slow, 1);
+            assert_eq!(effective, (before_speed / 2).max(1));
         }
+        let snap = w.snapshot().unwrap();
+        copy.restore_snapshot(&snap, |_| anyhow::bail!("no zone"))
+            .unwrap();
     }
 }
