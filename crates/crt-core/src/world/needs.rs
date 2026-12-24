@@ -71,6 +71,9 @@ pub struct Needs {
     pub(super) sleeping: bool,
     #[serde(skip)]
     pub(super) live: super::sleep::Live,
+    /// Scheduled alarm clock timestamp in absolute `elapsed_moves` (`ui-clock-alarm`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) alarm_at: Option<u64>,
 }
 
 /// What a tick of the sleep rules adds to the old ones.
@@ -117,6 +120,7 @@ impl Needs {
             sleep_data: None,
             sleeping: false,
             live: Default::default(),
+            alarm_at: None,
         }
     }
 

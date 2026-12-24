@@ -395,12 +395,14 @@ impl View {
                 symbol(kind).1,
                 self.language.field_name(kind)
             )
-        } else {
+        } else if world.shows_temperature() {
             format!(
                 "{} {:.0}°C",
                 self.language.weather_name(&weather.id),
                 world.local_temperature_c().unwrap_or(weather.temperature_c)
             )
+        } else {
+            self.language.weather_name(&weather.id).into()
         };
         let full = format!("   # {info}");
         let short = self.language.text("   # 날씨", "   # weather");
@@ -451,14 +453,24 @@ impl View {
             ),
             self.paint(
                 if now.acidic { DANGER } else { WATER },
-                line(&format!(
-                    "{}   {:.1}°C   {} {}%   {} hPa",
-                    self.language.weather_name(&now.id),
-                    world.local_temperature_c().unwrap_or(now.temperature_c),
-                    tr("습도", "RH"),
-                    now.humidity,
-                    now.pressure_hpa
-                )),
+                line(&if world.shows_temperature() {
+                    format!(
+                        "{}   {:.1}°C   {} {}%   {} hPa",
+                        self.language.weather_name(&now.id),
+                        world.local_temperature_c().unwrap_or(now.temperature_c),
+                        tr("습도", "RH"),
+                        now.humidity,
+                        now.pressure_hpa
+                    )
+                } else {
+                    format!(
+                        "{}   {} {}%   {} hPa",
+                        self.language.weather_name(&now.id),
+                        tr("습도", "RH"),
+                        now.humidity,
+                        now.pressure_hpa
+                    )
+                }),
             ),
             line(&format!(
                 "{} {} km/h  {}°   {} {}/4",
@@ -613,12 +625,20 @@ impl View {
             let hours = entry.hours;
             let time = entry.at.reading;
             let forecast = entry.weather;
+            let time_text = if world.shows_exact_time() {
+                format!("{:02}:{:02}", time.hour, time.minute)
+            } else {
+                crt_core::World::approx_time_label(time, matches!(self.language, Language::Ko))
+                    .to_owned()
+            };
+            let temp_text = if world.shows_temperature() {
+                format!("{:.1}°C", forecast.temperature_c)
+            } else {
+                "--°C".to_owned()
+            };
             lines.push(line(&format!(
-                "+{hours}h   {:02}:{:02}   {}  {:.1}°C  {} km/h",
-                time.hour,
-                time.minute,
+                "+{hours}h   {time_text}   {}  {temp_text}  {} km/h",
                 self.language.weather_name(&forecast.id),
-                forecast.temperature_c,
                 forecast.wind_kmh
             )));
         }
