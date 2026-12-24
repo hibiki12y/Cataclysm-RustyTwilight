@@ -118,8 +118,12 @@ fn strength(language: Language, level: i32) -> &'static str {
 pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
+    if let Some(page) = menu.pages.last() {
+        return super::gear::page(game, page.key, menu, language);
+    }
     let uses = world.item_uses();
-    let title = if uses.is_empty() {
+    let gear = super::gear::entries(game, language);
+    let title = if uses.is_empty() && gear.is_empty() {
         tr(
             "물품 사용: 사용할 물품이 없습니다",
             "Use item: nothing to use",
@@ -162,6 +166,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             Some(entry)
         })
         .collect();
+    list.rows.extend(gear);
     list.action('.', tr("사용", "Use"));
     // The keys of the parts that the chosen remedy can treat.
     let chosen = uses

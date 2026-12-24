@@ -23,6 +23,7 @@ mod held;
 mod homestead;
 pub(crate) use homestead::takedown_block_text;
 mod inventory;
+pub(crate) mod gear;
 mod items;
 pub(crate) mod layers;
 pub(crate) mod look;

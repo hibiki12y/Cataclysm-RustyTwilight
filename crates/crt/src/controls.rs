@@ -15,6 +15,7 @@ mod dormant;
 #[cfg(test)]
 pub(crate) mod gear_testing;
 pub(crate) mod extraction;
+pub(crate) mod gear;
 mod homestead;
 pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote};
 mod items;
