@@ -961,3 +961,28 @@ fn an_earlier_campaign_does_not_change() {
     assert_eq!(old, door_rules("0.209.0", true));
     assert_ne!(door_rules("new", false), door_rules("new", true));
 }
+
+/// The house windows copy `t_window` and write only the items of its `bash`
+/// block. BN keeps the other fields, so the survivor outside, who cannot open
+/// the latch, breaks the glass. Each window is struck until it gives way. With
+/// the older rules they cannot be broken, as before.
+#[test]
+fn a_latched_house_window_can_be_smashed_from_outside() {
+    for id in [
+        "t_window_domestic",
+        "t_curtains",
+        "t_window_no_curtains",
+        "t_window_domestic_taped",
+    ] {
+        let mut w = Yard::new(id).world();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Blocked);
+        assert!((0..100).any(|_| w.bash_at(AT).unwrap()), "{id}");
+        assert_eq!(terrain(&w, AT), "t_window_frame", "{id}");
+
+        let old = Yard {
+            release: Some("0.209.0"),
+            ..Yard::new(id)
+        };
+        assert!(old.world().bash_at(AT).is_err(), "{id}");
+    }
+}

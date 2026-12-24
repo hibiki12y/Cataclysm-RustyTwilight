@@ -711,7 +711,7 @@ impl<'a> World<'a> {
         }
         let from = actor.position;
         let tile = self.map.at(p)?;
-        let bash = tile.furniture.unwrap_or(tile.terrain).site.bash.as_ref()?;
+        let bash = self.bash_rule(&tile.furniture.unwrap_or(tile.terrain).site)?;
         if tile.move_cost().is_some() {
             return None;
         }
