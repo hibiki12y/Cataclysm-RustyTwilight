@@ -608,7 +608,7 @@ mod tests {
                         "move_cost_mod":0,"required_str":5,"crafting_pseudo_item":"fake_game",
                         "examine_action":"use_furn_fake_item"},
                     {"type":"TOOL","id":"fake_game","name":"game","flags":["USES_GRID_POWER"],
-                        "charges_per_use":1,"use_action":["PLAY_GAME"]}
+                        "charges_per_use":1,"use_action":["ARTIFACT_ANALYZER"]}
                 ])
                 .to_string(),
             )
@@ -630,7 +630,7 @@ mod tests {
             .restore_snapshot(&serde_json::from_value(state).unwrap(), |_| unreachable!())
             .unwrap();
         let mut w = fresh;
-        let found = w.furniture_tools_for(AT, "PLAY_GAME");
+        let found = w.furniture_tools_for(AT, "ARTIFACT_ANALYZER");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].charges, 10);
         // Until a rule opens the action, the menu says why it cannot.
@@ -640,7 +640,7 @@ mod tests {
             .filter(|o| o.job.id == "furniture_closed")
             .collect();
         assert_eq!(refused.len(), 1);
-        assert_eq!(refused[0].order.pick, "PLAY_GAME");
+        assert_eq!(refused[0].order.pick, "ARTIFACT_ANALYZER");
         let reason = refused[0].plan.as_ref().unwrap_err();
         assert_eq!(reason.en, "This cannot be done yet.");
         w.pay_furniture(AT, "fake_game", 3).unwrap();
@@ -650,7 +650,7 @@ mod tests {
         cell.furniture = None;
         w.edit_site(AT, cell);
         assert_eq!(w.furniture_charges(AT, "fake_game"), None);
-        assert!(w.furniture_tools_for(AT, "PLAY_GAME").is_empty());
+        assert!(w.furniture_tools_for(AT, "ARTIFACT_ANALYZER").is_empty());
     }
 
     /// A job that paid in full and one that still owes both need the tool

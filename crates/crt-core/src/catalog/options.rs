@@ -60,7 +60,7 @@ const APPLIED: [&str; 24] = [
 /// World settings that an imported BN world applies, see
 /// `world::bn_save::options`. They are not in [`APPLIED`], because a new
 /// campaign has no world file and its mods still have no effect on them.
-const WORLD_APPLIED: [&str; 10] = [
+const WORLD_APPLIED: [&str; 11] = [
     "ALWAYS_EVOLVE",
     "ANIMAL_LIFE_CYCLE_SCALING",
     "CONSTRUCTION_SCALING",
@@ -71,6 +71,7 @@ const WORLD_APPLIED: [&str; 10] = [
     "RAD_MUTATION",
     "ROT_RATE",
     "SEASON_LENGTH",
+    "SKILL_RUST",
 ];
 
 /// Data and mods set these, but no BN code reads them.
@@ -169,6 +170,10 @@ impl GameOption {
             return cfg!(feature = "lua")
                 && self.value == OptionValue::Float(0.0)
                 && self.mod_id.as_ref().is_some_and(|id| scripts.contains(id));
+        }
+        if name == "SKILL_RUST" {
+            let mode = |v| crate::character::SkillRust::from_option(v).is_some();
+            return matches!(&self.value, OptionValue::Text(value) if mode(value));
         }
         APPLIED.contains(&name) || crate::mapgen::spawn_rates::reads(name)
     }

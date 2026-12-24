@@ -30,6 +30,8 @@ pub(crate) const PANEL: PanelDef = PanelDef {
     choose,
 };
 
+mod recreation;
+
 /// Room for the actions of one item type. No item of BN has more than nine.
 const SLOTS: u64 = 64;
 
@@ -79,6 +81,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     }
     if action.action == "deploy_tent" {
         return put_up(game, item, deed);
+    }
+    if recreation::takes(&action.action) {
+        return recreation::choose(game, item, &action.action, deed);
     }
     // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
     let part = match deed {
