@@ -50,24 +50,30 @@ fn a_companion_takes_and_stops_work_from_the_screen() {
     let at = CommunityMenu::neighbors(&game.mission.world)
         .position(|n| n.id == id)
         .unwrap();
-    game.key('"').unwrap();
-    for _ in 0..at {
-        game.key(']').unwrap();
-    }
+    // The order closes the screen, so each look opens it again.
+    let open = |game: &mut Session| {
+        game.key('"').unwrap();
+        for _ in 0..at {
+            game.key(']').unwrap();
+        }
+    };
+    open(&mut game);
     for frame in frames(&game) {
         assert!(
             frame.contains("5 Sort items") || frame.contains("5 물품 정리"),
             "{frame}"
         );
     }
-    game.key('5').unwrap();
+    // The number picks the order and the period gives it.
+    game.replay("5.").unwrap();
     assert_eq!(game.mission.world.resident_labor(id), Some(LaborKind::Sort));
+    open(&mut game);
     for frame in frames(&game) {
         assert!(
             frame.contains("9 Stop work") || frame.contains("9 작업 중지"),
             "{frame}"
         );
     }
-    game.key('9').unwrap();
+    game.replay("9.").unwrap();
     assert_eq!(game.mission.world.resident_labor(id), None);
 }
