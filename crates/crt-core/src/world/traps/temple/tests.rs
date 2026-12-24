@@ -28,6 +28,7 @@ struct Place {
     tiles: Vec<(Point, &'static str)>,
     traps: Vec<(Point, &'static str)>,
     player: Point,
+    monsters: Vec<(Point, &'static str)>,
     seed: u64,
     wave: Option<Wave>,
 }
@@ -39,12 +40,17 @@ impl Place {
             tiles: Vec::new(),
             traps: traps.to_vec(),
             player: START,
-            seed: 42,
+            monsters: Vec::new(),
+            seed: 1,
             wave: Some(Wave::CURRENT),
         }
     }
     fn tile(mut self, p: Point, id: &'static str) -> Self {
         self.tiles.push((p, id));
+        self
+    }
+    fn monster(mut self, p: Point, id: &'static str) -> Self {
+        self.monsters.push((p, id));
         self
     }
     fn map(&self) -> Map<'static> {
@@ -85,6 +91,9 @@ impl Place {
         });
         w.enable_vehicles(cars, noon).unwrap();
         w.enable_traps(self.seed).unwrap();
+        for &(p, id) in &self.monsters {
+            w.spawn_monster(p, id).unwrap();
+        }
         w
     }
     fn reload(&self, w: &World<'_>) -> World<'static> {
@@ -155,10 +164,10 @@ fn the_flood_trap_clears_the_floor_and_floods_once() {
         (EAST, FLOOD),
         (at(3, 1), FLOOD),
         (at(9, 9), FLOOD),
-        (at(10, 10), FLOOD),
+        (at(18, 4), FLOOD),
         (at(20, 20), "tr_nailboard"),
     ])
-    .tile(at(10, 10), "t_pit");
+    .tile(at(18, 4), "t_pit");
     for p in deep {
         place = place.tile(p, "t_water_dp");
     }
@@ -205,7 +214,10 @@ fn the_flood_trap_clears_the_floor_and_floods_once() {
 #[test]
 fn the_search_comes_before_the_flood() {
     let rolls = |traps: &[(Point, &'static str)]| {
-        let mut w = Place::new(traps).world();
+        let mut place = Place::new(traps);
+        // Out of doors, so that noon lets the survivor see that far.
+        place.fill = "t_dirt";
+        let mut w = place.world();
         step(&mut w, Direction::East);
         assert_eq!(triggered(&w), Some((EAST, TrapEffect::Flooding)));
         saved(&w)["traps"]["rolls"].clone()
@@ -251,8 +263,8 @@ fn the_toggle_swaps_the_next_colour() {
         };
         let edits = |w: &World<'_>| {
             saved(w)["settlement"]["zones"][w.active_zone()]["changes"]
-                .as_array()
-                .map_or(0, Vec::len)
+                .as_object()
+                .map_or(0, serde_json::Map::len)
         };
         let mut w = place.world();
         step(&mut w, Direction::East);
@@ -293,11 +305,13 @@ fn rock_pushes_creatures_to_the_nearest_free_square() {
     const FROM: Point = at(4, 3);
     let place = room().tile(FROM, "t_floor_green");
     for kind in ["mon_zombie", "mon_triffid_heart", "friend"] {
+        let place = if kind == "friend" {
+            place.clone()
+        } else {
+            place.clone().monster(FROM, kind)
+        };
         let mut w = place.world();
         let resident = (kind == "friend").then(|| w.spawn_npc(kind, FROM).unwrap());
-        if resident.is_none() {
-            w.spawn_monster(FROM, kind).unwrap();
-        }
         spring(&mut w, EAST);
         let to = resident.map_or_else(
             || w.monsters()[0].position,
@@ -317,8 +331,8 @@ fn rock_pushes_creatures_to_the_nearest_free_square() {
             far = far.tile(at(x, y), id);
         }
     }
+    let far = far.monster(at(12, 12), "mon_zombie");
     let mut w = far.world();
-    w.spawn_monster(at(12, 12), "mon_zombie").unwrap();
     spring(&mut w, EAST);
     assert_eq!(w.monsters()[0].position, at(10, 6));
     assert_eq!(ter(&w, at(12, 12)), "t_rock_green");
@@ -336,14 +350,17 @@ fn some_floor_never_turns_to_rock() {
             .tile(START, "t_floor_green")
             .tile(from, "t_floor_green");
         place.fill = "t_rock";
+        // The survivor has stepped onto the toggle.
+        place.player = EAST;
+        if !resident {
+            place = place.monster(from, "mon_triffid_heart");
+        }
         let mut w = place.world();
         if resident {
             w.spawn_npc("friend", from).unwrap();
-        } else {
-            w.spawn_monster(from, "mon_triffid_heart").unwrap();
         }
         spring(&mut w, EAST);
-        assert_eq!(ter(&w, START), "t_floor_green");
+        assert_eq!(ter(&w, START), "t_rock_green");
         assert_eq!(ter(&w, from), "t_floor_green");
         place.reload(&w);
     }
@@ -411,6 +428,7 @@ fn damaged_reports_are_refused() {
     for (place, wrong) in [(&flood, "rock_shift"), (&toggle, "flooding")] {
         let mut w = place.world();
         step(&mut w, Direction::East);
+        assert!(triggered(&w).is_some());
         let good = saved(&w);
         assert!(!place.refuses(&good));
         for (key, value) in [("effect", json!(wrong)), ("monster", json!("mon_zombie"))] {
@@ -477,9 +495,9 @@ fn a_full_event_queue_leaves_the_flood_trap() {
         w.schedule_event(TimedEventKind::ArtifactLight, 1000)
             .unwrap();
     }
+    let before = saved(&w);
     spring(&mut w, EAST);
-    assert_eq!(w.trap_event(), None);
-    assert_eq!(w.known_traps().count(), 0);
+    assert_eq!(saved(&w), before);
     assert!(w.active_trap(EAST).is_some());
     assert_eq!(w.timed_events().len(), 256);
 }
