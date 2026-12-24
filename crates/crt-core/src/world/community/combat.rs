@@ -12,8 +12,8 @@ use crate::{
     catalog::{MonsterCombat, WeaponStats},
     random::Random,
     world::combat::{critical_chance, hit_roll, Target},
-    BodyPart, DamageType, DamageUnit, FieldKind, Item, Side, MonsterAttitude, Point, SpecialAttack, Survivor,
-    MOVES_PER_TURN,
+    BodyPart, DamageType, DamageUnit, FieldKind, Item, MonsterAttitude, Point, Side, SpecialAttack,
+    Survivor, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -106,9 +106,8 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         return Ok(());
     };
     let now = case.world.elapsed_moves;
-    let within = |until: Option<u64>, turns| {
-        until.map_or(true, |at| at <= now.saturating_add(turns * TURN))
-    };
+    let within =
+        |until: Option<u64>, turns| until.map_or(true, |at| at <= now.saturating_add(turns * TURN));
     let held = case.npc.gear.as_ref().and_then(|g| g.weapon);
     ensure!(
         case.npc.alive()
@@ -164,6 +163,29 @@ impl World<'_> {
     /// the walk of earlier releases must stay off then.
     pub fn resident_judges(&self) -> bool {
         self.resident_combat()
+    }
+
+    /// Carry the imported BN effects `npc_run_away` and `npc_fire_bad` into
+    /// the resident's combat state.
+    pub(super) fn import_resident_combat(&mut self, id: u32, flee_seconds: u8, fire_seconds: u8) {
+        if !self.in_wave(gates::NPC_COMBAT_THREAT)
+            || (flee_seconds == 0 && fire_seconds == 0)
+            || !self.npc(id).is_some_and(super::Npc::alive)
+        {
+            return;
+        }
+        let now = self.elapsed_moves;
+        let state = self
+            .npc_mut(id)
+            .features
+            .combat
+            .get_or_insert_with(Default::default);
+        if flee_seconds > 0 {
+            state.run_until = Some(now + u64::from(flee_seconds) * TURN);
+        }
+        if fire_seconds > 0 {
+            state.shy_until = Some(now + u64::from(fire_seconds) * TURN);
+        }
     }
 
     /// What the resident is doing, if they have judged a foe.
@@ -367,9 +389,7 @@ impl World<'_> {
             torso: worn.iter().map(|a| a.encumbrance_on(BodyPart::Torso)).sum(),
             hands: worn
                 .iter()
-                .map(|a| {
-                    a.encumbrance_hand(Side::Left) + a.encumbrance_hand(Side::Right)
-                })
+                .map(|a| a.encumbrance_hand(Side::Left) + a.encumbrance_hand(Side::Right))
                 .sum(),
             restricted: worn.iter().any(|a| a.restricts_hands()),
         }
@@ -512,7 +532,10 @@ impl World<'_> {
             now += weight * u32::from(pool.hp);
             most += weight * u32::from(pool.max);
         }
-        ((100 * now / most.max(1)) as i32, npc.part_max(BodyPart::Torso))
+        (
+            (100 * now / most.max(1)) as i32,
+            npc.part_max(BodyPart::Torso),
+        )
     }
 
     fn own_numbers(&self, id: u32, fighter: &Fighter) -> threat::Own {
@@ -645,14 +668,12 @@ impl World<'_> {
             let rule = |r| ally && rules.allows(r);
             let old = f64::from(state.danger) / 1000.0;
             let emergency = threat::emergency(old as f32, fighter.bravery, numbers.percent);
-            let defend =
-                matches!(engagement, Engagement::NoMove | Engagement::None) || emergency;
+            let defend = matches!(engagement, Engagement::NoMove | Engagement::None) || emergency;
             let passive = rule(AllyRule::ForbidEngage);
             let follow_close = rule(AllyRule::FollowClose);
             let gap = self.follow_distance(id, follows);
-            let retreat = follows
-                && (emergency || follow_close)
-                && self.distance_to(at, self.player) > gap;
+            let retreat =
+                follows && (emergency || follow_close) && self.distance_to(at, self.player) > gap;
             let range = u16::from(self.reach_of(held));
             let mut near = if follow_close { gap } else { 6 };
             if engagement == Engagement::FreeFire {
@@ -668,8 +689,7 @@ impl World<'_> {
                 .map(|f| f.1)
                 .chain(watched.then_some(player))
                 .collect();
-            let near_friend =
-                |p: Point| friendly.iter().any(|&f| self.distance_to(p, f) <= near);
+            let near_friend = |p: Point| friendly.iter().any(|&f| self.distance_to(p, f) <= near);
             let value = self.weapon_value(fighter, held, held.is_none());
             let sighted: Vec<_> = monsters
                 .iter()
@@ -880,10 +900,8 @@ impl World<'_> {
             self.can_enter(p)
                 .then(|| (f64::from(threat) / 1000.0) as f32)
         };
-        let rates = std::array::from_fn(|i| {
-            self.square_beside(at, i)
-                .and_then(|p| rate(p, map[i]))
-        });
+        let rates =
+            std::array::from_fn(|i| self.square_beside(at, i).and_then(|p| rate(p, map[i])));
         let own = include_own.then(|| rate(at, 0));
         let mut rolls = self.combat_state().rolls;
         let choice = threat::escape(rates, own, &mut rolls);
@@ -903,9 +921,9 @@ impl World<'_> {
                     .find(|&p| {
                         self.map.standing_cost(p).is_some()
                             && (!self.hazard(p)
-                                || self
-                                    .fields_at(p)
-                                    .all(|(k, n)| self.fields_at(from).any(|(h, m)| h == k && m >= n)))
+                                || self.fields_at(p).all(|(k, n)| {
+                                    self.fields_at(from).any(|(h, m)| h == k && m >= n)
+                                }))
                     })
             });
             to = around.unwrap_or(to);
@@ -985,9 +1003,9 @@ impl World<'_> {
         let Some((kind, level)) = self.held_by_resident(Some(item)) else {
             return false;
         };
-        let melee = self.item_definition(kind).is_some_and(|d| {
-            d.bashing_at_level(level) > 5 || d.cutting_at_level(level) > 5
-        });
+        let melee = self
+            .item_definition(kind)
+            .is_some_and(|d| d.bashing_at_level(level) > 5 || d.cutting_at_level(level) > 5);
         melee || self.map.catalog().gun_stats(kind).is_some()
     }
 
@@ -1000,13 +1018,14 @@ impl World<'_> {
         let held = self.held_by_resident(item);
         let accuracy = self.accuracy(&fighter, held, held.is_none());
         let mut cost = self.attack_moves(&fighter, held);
-        let stumble = item
-            .and_then(|item| self.cargo_dimensions(item))
-            .map_or(0, |(weight_mg, volume_ml)| {
+        let stumble = item.and_then(|item| self.cargo_dimensions(item)).map_or(
+            0,
+            |(weight_mg, volume_ml)| {
                 let grams = weight_mg / 1000;
                 let heft = grams / (u64::from(fighter.body.strength) * 10 + 13);
                 (volume_ml / 125 + heft).min(60) as u32
-            });
+            },
+        );
         let missed = match target {
             Target::Monster(slot) => {
                 let Some(index) = self.monster_index(slot) else {

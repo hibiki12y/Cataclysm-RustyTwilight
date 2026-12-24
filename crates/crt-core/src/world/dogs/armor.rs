@@ -247,6 +247,7 @@ impl<'a> World<'a> {
             .zombies
             .iter()
             .chain(self.zones.parked.values().flat_map(|z| &z.monsters))
+            .chain(self.contained_creatures())
         {
             let Some(change) = m.timers.pet_armor else {
                 continue;

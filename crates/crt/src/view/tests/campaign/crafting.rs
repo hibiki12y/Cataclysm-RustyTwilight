@@ -1103,3 +1103,537 @@ fn an_earlier_campaign_keeps_its_book_rules() {
     let copy = reload(&unskilled);
     assert_eq!(encode(&copy), encode(&unskilled));
 }
+
+/// The kit repair and the cleaning tool as a player sees them. An imported
+/// survivor with a worn rifle reads what M does, repairs it with one key,
+/// opens the list of the gun from the pipe cleaner and replays the same keys.
+/// Every screen is checked in Korean and English at both sizes.
+#[test]
+fn gun_kit_repair_and_cleaning_tools_show_on_screen() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":8},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","damaged":1000,
+            "contents":[{"typeid":"stanag30","contents":[{"typeid":"223","charges":11}]}]},
+        "inv":[{"typeid":"large_repairkit"},{"typeid":"pipe_cleaner"},
+            {"typeid":"medium_battery_cell","contents":[{"typeid":"battery","charges":500}]}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let initial = game.mission.clone();
+    let id = game.mission.world.weapon_instance().unwrap();
+    let kind = data.item_kind("pipe_cleaner").unwrap();
+    let cleaner = game.mission.world.instances().find(|it| it.kind == kind);
+    let cleaner = cleaner.unwrap().id;
+    game.replay(";/m4a1.").unwrap();
+    shows(
+        &game,
+        &[("M 총 수리", "M fix gun"), ("손상 1→0", "wear 1→0")],
+    );
+    game.key('m').unwrap();
+    assert_eq!(game.mission.world.gun_damage(id), Some(0));
+    shows(&game, &[("총 수리 완료", "Gun fully repaired")]);
+    game.replay(&format!(";{id}")).unwrap();
+    shows(&game, &[("분산 10→8", "dispersion 10→8")]);
+    game.key('m').unwrap();
+    assert!(game.mission.world.gun_accurized(id));
+    shows(&game, &[("정밀 조정 완료", "Gun accurized")]);
+    game.replay(&format!(";{id}")).unwrap();
+    shows(&game, &[("정밀 조정됨", "accurized")]);
+    // Nothing has a fault, so the cleaning tool only says so. The first
+    // semicolon closes the item screen, the second opens it again.
+    game.replay(&format!(";;{cleaner}")).unwrap();
+    game.key('l').unwrap();
+    shows(
+        &game,
+        &[("손볼 총이 없습니다", "There is no gun to clean or mend")],
+    );
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    assert_eq!(
+        serde_json::to_value(replay.mission.world.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
+    );
+}
+
+/// A cleaning tool opens the fault list of the wielded gun, with the words of
+/// the fault methods on the same screen as for the gun itself.
+#[test]
+fn a_cleaning_tool_opens_the_gun_fault_list() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","item_vars":{"dirt":"185"},"faults":["fault_gun_chamber_spent"]},
+        "inv":[{"typeid":"pipe_cleaner"}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let kind = data.item_kind("pipe_cleaner").unwrap();
+    let cleaner = game.mission.world.instances().find(|it| it.kind == kind);
+    let cleaner = cleaner.unwrap().id;
+    game.replay(&format!(";{cleaner}")).unwrap();
+    shows(&game, &[("L 총기 정비", "L Gun maintenance")]);
+    game.key('l').unwrap();
+    shows(
+        &game,
+        &[("탄피 배출", "Eject spent casing"), ("1.00s", "1.00s")],
+    );
+}
+
+/// A forged report must be refused when the game is loaded. `restore_work`
+/// is the check that the checkpoint loader runs on the saved report.
+fn accepts(game: &Session, report: crt_core::crafting::WorkReport) -> bool {
+    let learned = game.mission.learned_recipes().cloned().unwrap_or_default();
+    game.mission
+        .clone()
+        .restore_work(Some(report), &learned)
+        .is_ok()
+}
+
+/// A finished cleaning is forged: onto the cleaning tool, and as the method
+/// that also lubricates.
+#[test]
+fn a_forged_cleaning_report_is_refused() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":1},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","faults":["fault_gun_blackpowder"]},
+        "inv":[{"typeid":"pipe_cleaner"},{"typeid":"screwdriver"},{"typeid":"rag"},
+            {"typeid":"bottle_plastic","contents":[{"typeid":"vinegar","charges":5}]}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/pipe_cleaner.l").unwrap();
+    shows(&game, &[("흑색화약 세척", "Clean blackpowder")]);
+    game.key('.').unwrap();
+    // The long job stops now and then, and the same keys go on with it.
+    for _ in 0..40 {
+        if game.mission.work_report().unwrap().completed {
+            break;
+        }
+        game.replay(";/pipe_cleaner.l.").unwrap();
+    }
+    let report = game.mission.work_report().unwrap().clone();
+    assert!(report.completed, "{report:?}");
+    assert!(accepts(&game, report.clone()));
+    let mut forged = report.clone();
+    let kind = data.item_kind("pipe_cleaner").unwrap();
+    let cleaner = game.mission.world.instances().find(|it| it.kind == kind);
+    forged.item = cleaner.unwrap().id;
+    forged.kind = "pipe_cleaner".into();
+    assert!(!accepts(&game, forged));
+    let mut forged = report;
+    forged.action = crt_core::crafting::ItemWork::Maintain(
+        crt_core::crafting::GunMaintenance::CleanBlackpowderAndLube,
+    );
+    assert!(!accepts(&game, forged));
+}
+
+/// A kit with charges of its own, as the furniture kits of the data and the
+/// kits of some mods, pays from itself. The finished repair must pass the
+/// check that the checkpoint loader runs, and no other holder may.
+#[test]
+fn gun_repair_paid_from_the_kits_own_charges_loads() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":2},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","damaged":1000},
+        "inv":[{"typeid":"fake_gridsmallgunkit","charges":1000}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/m4a1.m").unwrap();
+    let report = game.mission.work_report().unwrap().clone();
+    let kit = report.consumption.tools[0].id;
+    assert_eq!(report.consumption.reusable, [kit].into());
+    assert!(accepts(&game, report.clone()));
+    let mut forged = report;
+    forged.consumption.tools[0].id = kit + 1000;
+    assert!(!accepts(&game, forged));
+}
+
+/// Opening the fault list of the selected gun keeps the search, so that the
+/// list behind it is the one that the player left.
+#[test]
+fn a_gun_opened_from_a_search_keeps_the_search() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","item_vars":{"dirt":"185"}},
+        "inv":[{"typeid":"pipe_cleaner"}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/m4a1.l").unwrap();
+    assert!(game.menu.maintenance.is_some());
+    assert_eq!(game.menu.filter, "m4a1");
+}
+
+/// The paid record of a kit repair names a cell that fits and one kit.
+#[test]
+fn a_forged_gun_repair_payment_is_refused() {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,
+        "int_max":8,"per_max":8,"stamina":7654,"skills":{"mechanics":2},
+        "worn":[{"typeid":"duffelbag"}],
+        "weapon":{"typeid":"m4a1","damaged":1000},
+        "inv":[{"typeid":"large_repairkit"},
+            {"typeid":"medium_battery_cell","contents":[{"typeid":"battery","charges":500}]}]}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    game.replay(";/m4a1.m").unwrap();
+    let report = game.mission.work_report().unwrap().clone();
+    assert!(accepts(&game, report.clone()));
+    let forgeries: [fn(&mut crt_core::crafting::WorkReport); 6] = [
+        |r| r.consumption.tools[0].id = 0,
+        |r| r.consumption.tools[0].kind = "rag".into(),
+        |r| r.consumption.tools[0].holder = Some(1),
+        |r| r.consumption.reusable.clear(),
+        |r| r.consumption.implant_j = 1,
+        |r| {
+            let holder = r.consumption.tools[0].id;
+            r.consumption.reusable = [holder].into();
+        },
+    ];
+    // A kit without charges of its own never pays from itself.
+    let own: fn(&mut crt_core::crafting::WorkReport) = |r| {
+        let kit = *r.consumption.reusable.first().unwrap();
+        r.consumption.tools[0].id = kit;
+        r.consumption.tools[0].kind = "large_repairkit".into();
+    };
+    for (n, forge) in forgeries.iter().chain([&own]).enumerate() {
+        let mut forged = report.clone();
+        forge(&mut forged);
+        assert!(!accepts(&game, forged), "forgery {n}");
+    }
+}
+
+/// The item menu offers to reinforce an intact bat, then tells the result of
+/// the attempt in the words for a weapon, in both languages and sizes.
+#[test]
+fn an_intact_bat_offers_reinforcement_in_the_item_menu() {
+    let mut game = shelter();
+    // Reinforcing needs better light than mending, as in BN.
+    let lamp = populated_catalog().0.item_kind("atomic_lamp").unwrap();
+    game.mission.world.give_starting_item(lamp).unwrap();
+    game.replay("aed;2").unwrap();
+    let preview = game.mission.world.repair_preview(
+        populated_catalog().0.recipe_catalog().unwrap(),
+        2,
+        &Default::default(),
+    );
+    assert!(preview.is_ok(), "{preview:?}");
+    screens(&game, |lang, screen| {
+        for hint in [lang.text("M 보강", "M reinforce"), "splinter"] {
+            assert!(screen.contains(hint), "{hint}\n{screen}");
+        }
+    });
+    game.key('m').unwrap();
+    let done = game.mission.world.reinforced(2);
+    screens(&game, |lang, screen| {
+        let result = if done {
+            lang.text("보강 완료", "Reinforced")
+        } else {
+            lang.text("보강 실패, 변화 없음", "Not reinforced")
+        };
+        assert!(screen.contains(result), "{screen}");
+        if done {
+            let status = lang.text("보강 손상 0/4", "Reinforced Wear 0/4");
+            assert!(screen.contains(status), "{screen}");
+        }
+    });
+}
+
+/// A crafted halberd that breaks in a fight reports the held stick and how
+/// many parts lie on the floor or are lost, at both minimum sizes.
+#[test]
+fn a_broken_halberd_names_its_parts() {
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        combat: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+    let world = &mut game.mission.world;
+    let at = world.player();
+    for name in ["duct_tape", "blade", "stick_long"] {
+        let kind = data.item_kind(name).unwrap();
+        world.give_starting_item(kind).unwrap();
+    }
+    let recipes = data.recipe_catalog().unwrap();
+    let id = world
+        .craft(recipes, "makeshift_halberd", 1)
+        .unwrap()
+        .produced[0];
+    if world.instance(id).unwrap().position.is_some() {
+        world.apply(crt_core::Action::Pickup(id));
+    }
+    if let Some(other) = world.weapon_instance().filter(|&other| other != id) {
+        world.apply(crt_core::Action::ToggleInstance(other));
+    }
+    if world.weapon_instance() != Some(id) {
+        world.apply(crt_core::Action::ToggleInstance(id));
+    }
+    assert_eq!(world.weapon_instance(), Some(id));
+    let zombie = crt_core::ZombieStats {
+        hp: 500,
+        speed: 1,
+        vision_night: 2,
+        melee_dice: 1,
+        melee_dice_sides: 1,
+        attack_cost: 100,
+    };
+    let toward = crt_core::Direction::ALL
+        .into_iter()
+        .find(|&d| {
+            at.neighbor(d)
+                .is_some_and(|p| world.spawn_zombie(p, zombie).is_ok())
+        })
+        .expect("free square");
+    world.set_weapon_wear(crt_core::WeaponWear::Always);
+    world.seed_combat(1);
+    for _ in 0..100 {
+        if world.instance(id).is_none() {
+            break;
+        }
+        world.apply(crt_core::Action::Step(toward));
+    }
+    let parts = world.last_weapon_parts().to_vec();
+    assert!(!parts.is_empty());
+    let count = |fate| parts.iter().filter(|p| p.fate == fate).count();
+    let floor = count(crt_core::PartFate::Dropped);
+    let lost = count(crt_core::PartFate::Destroyed);
+    let held = count(crt_core::PartFate::Held) == 1;
+    assert!(held, "the seed leaves the stick in hand: {parts:?}");
+    screens(&game, |lang, screen| {
+        let line = format!(
+            "{}  {} {floor}  {} {lost}  {}",
+            lang.text("무기가 부서져 흩어짐", "Weapon broke apart"),
+            lang.text("바닥", "floor"),
+            lang.text("소실", "lost"),
+            lang.text("쥠", "holding"),
+        );
+        assert!(screen.contains(&line), "{line}\n{screen}");
+    });
+}
+
+/// A report can name what a tool of furniture paid. The save keeps it and the
+/// reason of the stop, and a load refuses a payment that no craft writes, and
+/// any such payment in a campaign of an earlier release.
+#[test]
+fn a_report_keeps_what_furniture_paid() {
+    let (data, maps) = populated_catalog();
+    for (mut game, new) in [(shelter(), true), (earlier(), false)] {
+        game.replay("+/pointy_stick.*13.").unwrap();
+        assert!(game.mission.world.current_craft().is_some());
+        let at = serde_json::to_value(game.mission.world.player()).unwrap();
+        let before = encode(&game);
+        let load = |tool: &str, kj: u32| {
+            let mut file: serde_json::Value = serde_json::from_slice(&before).unwrap();
+            let report = &mut file["game"]["state"]["craft_report"];
+            report["consumption"]["fixtures"] =
+                serde_json::json!([{"at": at, "tool": tool, "kj": kj}]);
+            report["outcome"] = serde_json::json!({"stop": "charges"});
+            let bytes = crate::checkpoint::signed(file).unwrap();
+            crate::checkpoint::decode_with_maps(&bytes, data, maps)
+        };
+        let loaded = load("fake_gridwelder", 5);
+        assert_eq!(loaded.is_ok(), new, "{:?}", loaded.err());
+        assert!(load("fake_gridwelder", 0).is_err());
+        assert!(load("rock", 5).is_err());
+        if let Ok(copy) = load("fake_gridwelder", 5) {
+            let report = copy.mission.craft_report().unwrap();
+            assert_eq!(report.consumption.fixtures[0].kj, 5);
+            assert_eq!(
+                report.outcome.as_ref().and_then(|o| o.stop),
+                Some(crt_core::crafting::CraftStop::Charges)
+            );
+            assert_eq!(encode(&copy), encode(&reload(&copy)));
+        }
+    }
+}
+
+/// Fifteen pieces of meat need more heat than the shelter has, but not more
+/// than a twentieth of it at the start. The preview says that the charges are
+/// paid in parts, on both screen sizes and in both languages.
+#[test]
+fn the_preview_says_that_charges_are_paid_in_parts() {
+    let mut game = shelter();
+    game.replay("^,56b").unwrap();
+    let world = &mut game.mission.world;
+    let shelf = world.instance(19).unwrap().position.unwrap();
+    world.place_item_by_id(shelf, "meat", 15).unwrap();
+    game.replay("+/meat_cooked.*15").unwrap();
+    screens(&game, |lang, screen| {
+        let line = lang.text("충전량을 5%마다 나눠 씀", "Charges paid per 5%");
+        assert!(screen.contains(line), "{screen}");
+    });
+}
+
+/// An import with this weapon in the hands and these things in the bag, set up
+/// so that a checkpoint of it can be loaded.
+fn dusty_session(weapon: serde_json::Value, inv: serde_json::Value) -> Session<'static> {
+    let (data, maps) = populated_catalog();
+    let raw = serde_json::json!({"turn":90062,"player":{"name":"Ranger","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":7654,
+        "worn":[{"typeid":"duffelbag"}],"inv":inv,"weapon":weapon}});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let start = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    };
+    let mut mission = start.prepare(data, Some(maps)).unwrap();
+    let setup = crate::compat::Options::default()
+        .setup(data, None, Some(save.clone()))
+        .unwrap();
+    crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
+    mission.activate_start().unwrap();
+    Session::new(mission)
+}
+
+fn load_again(session: &Session<'_>) -> anyhow::Result<Session<'static>> {
+    let (data, maps) = populated_catalog();
+    let bytes = crate::checkpoint::encode(data, session)?;
+    crate::checkpoint::decode_with_maps(&bytes, data, maps)
+}
+
+fn carried_id(session: &Session<'_>, name: &str) -> u64 {
+    let data = &populated_catalog().0;
+    let kind = data.item_kind(name).unwrap();
+    let mut items = session.mission.world.instances();
+    items.find(|it| it.kind == kind).unwrap().id
+}
+
+fn dust_word(lang: Language) -> &'static str {
+    lang.text("  먼지", "  Dusty")
+}
+
+/// BN's "Dusty" from a save shows in the gun list, the fitted part's row and
+/// the detail of a spare, in both languages and sizes. The method to wipe it
+/// has Korean words, costs one second, replays and takes the word away.
+#[test]
+fn dusty_guns_are_named_and_wiped_clean() {
+    let dust = ["fault_gun_clogged"];
+    let mut game = dusty_session(
+        serde_json::json!({"typeid":"glock_19","contents":[{"typeid":"red_dot_sight","faults":dust}]}),
+        serde_json::json!([{"typeid":"m134","faults":dust}]),
+    );
+    let initial = game.mission.clone();
+    let id = game.mission.world.weapon_instance().unwrap();
+    let spare = carried_id(&game, "m134");
+    for keys in [format!(";{id}"), format!(";{spare}"), format!(";{id}g")] {
+        let mut list = Session::new(initial.clone());
+        list.replay(&keys).unwrap();
+        screens(&list, |lang, screen| {
+            assert!(screen.contains(dust_word(lang)), "{keys}\n{screen}")
+        });
+    }
+    // The JSON report says it of the wielded gun.
+    let report = crate::report(&game.mission);
+    assert_eq!(report["equipment"]["ranged"]["dusty"], true);
+    game.replay(&format!(";{id}l")).unwrap();
+    shows(
+        &game,
+        &[
+            ("먼지 닦기", "Wipe clean"),
+            ("먼지는 사격에 영향을", "Has no effect"),
+            ("1.00s", "1.00s"),
+        ],
+    );
+    game.key('.').unwrap();
+    shows(&game, &[("먼지 닦기 완료", "You clean you")]);
+    let report = crate::report(&game.mission);
+    assert!(report["equipment"]["ranged"]["dusty"].is_null());
+    let mut clean = Session::new(game.mission.clone());
+    clean.replay(&format!(";{id}")).unwrap();
+    screens(&clean, |lang, screen| {
+        assert!(!screen.contains(dust_word(lang)), "{screen}")
+    });
+    let mut replay = Session::new(initial);
+    replay.replay(game.commands()).unwrap();
+    for world in [&game.mission.world, &replay.mission.world] {
+        assert!(!world.dusty(id) && world.dusty(spare));
+        assert_eq!(world.elapsed_moves(), 100);
+    }
+}
+
+/// The status of a dusty pistol and the row of a loose dusty sight say so
+/// before and after a reload. The sight is wiped on its own, and the game with
+/// that report must load: the loader takes a mended gun mod only when it is
+/// dusty's. The same report beside the still dusty sight is refused.
+#[test]
+fn a_loose_dusty_sight_is_wiped_and_the_game_loads() {
+    let dust = ["fault_gun_clogged"];
+    let game = dusty_session(
+        serde_json::json!({"typeid":"glock_19","faults":dust}),
+        serde_json::json!([{"typeid":"red_dot_sight","faults":dust}]),
+    );
+    let id = game.mission.world.weapon_instance().unwrap();
+    let sight = carried_id(&game, "red_dot_sight");
+    // The row of the selected item is the one with its number.
+    let row = |session: &Session<'_>, item: u64, dusty: bool| {
+        let mut list = Session::new(session.mission.clone());
+        list.replay(&format!(";{item}")).unwrap();
+        screens(&list, |lang, screen| {
+            assert_eq!(screen.contains(dust_word(lang)), dusty, "{screen}");
+        });
+    };
+    let loaded = load_again(&game).unwrap();
+    for item in [id, sight] {
+        row(&game, item, true);
+        row(&loaded, item, true);
+    }
+
+    let mut wiped = Session::new(game.mission.clone());
+    wiped.replay(&format!(";{sight}l.")).unwrap();
+    assert!(!wiped.mission.world.dusty(sight) && wiped.mission.world.dusty(id));
+    row(&wiped, sight, false);
+    let report = wiped.mission.work_report().unwrap().clone();
+    assert!(report.completed);
+    load_again(&wiped).unwrap();
+    assert!(accepts(&wiped, report.clone()));
+    // A turn of waiting pays for the moves that the report claims.
+    let mut early = Session::new(game.mission.clone());
+    early.replay(".").unwrap();
+    assert!(!accepts(&early, report));
+}

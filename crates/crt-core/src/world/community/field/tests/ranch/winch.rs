@@ -230,3 +230,48 @@ fn ranch_winch_leaves_no_bile_on_a_crushed_resident() {
     assert!(w.resident_conditions(id).is_empty());
     panels(&w, false);
 }
+
+/// The shutters crush a resident after the time of the work is over, so no
+/// clock runs afterwards. The open talk and the accepted job end with the
+/// death, else the save does not load. The same holds when a jam leaves the
+/// panels open and when the survivor dies under the shutters too.
+#[test]
+fn ranch_winch_ends_the_talk_and_job_of_a_crushed_resident() {
+    use crate::community::{NpcAction, QuestStatus};
+    let (initial, route, mut w) = ready_with(|w| {
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+    });
+    let at = point(&w, 17, 1);
+    assert_eq!(w.operate_ranch_winch(at).unwrap(), Opened);
+    let under = point(&w, 15, 2);
+    let id = w.spawn_npc("ranch_scavenger_1", under).unwrap();
+    w.interact_npc(id, NpcAction::Accept).unwrap();
+    w.interact_npc(id, NpcAction::Open).unwrap();
+    assert!(w.conversation(id).is_some());
+    w.npc_mut(id).hp = 30;
+    let w = resume(&w, &route, &initial);
+    for (jam, dies, result) in [
+        (false, false, Closed),
+        (true, false, Blocked),
+        (false, true, Blocked),
+    ] {
+        let mut w = w.clone();
+        if jam {
+            let aisle = point(&w, 8, 2);
+            let mut cell = w.map().at(aisle).unwrap();
+            cell.furniture = Some(data().data.furniture("f_chair").unwrap());
+            w.edit_site(aisle, cell);
+        }
+        if dies {
+            w.player = point(&w, 16, 2);
+            w.hp = 30;
+        }
+        assert_eq!(w.operate_ranch_winch(at).unwrap(), result);
+        assert_eq!(w.hp() == 0, dies);
+        assert!(!w.npc(id).unwrap().alive());
+        let w = resume(&w, &route, &initial);
+        assert!(w.conversation(id).is_none());
+        let job = w.npc(id).unwrap().quest.as_ref().unwrap();
+        assert_eq!(job.status, QuestStatus::Failed);
+    }
+}

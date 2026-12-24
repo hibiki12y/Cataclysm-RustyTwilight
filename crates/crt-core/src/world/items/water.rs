@@ -11,6 +11,8 @@ pub(in crate::world) fn max_water_poison(name: &str) -> u8 {
     match name {
         "water" => 4,
         "water_sewage" => 7,
+        // BN `produce_sap`: one fill in ten.
+        "maple_sap" => 1,
         _ => 0,
     }
 }
@@ -34,13 +36,16 @@ impl World<'_> {
             .batches
             .iter()
             .chain(&self.items.cargo)
+            .map(|(&id, b)| (id, b))
+            .chain(self.items.nested.batches())
             .chain(
                 self.zones
                     .parked
                     .values()
-                    .flat_map(|zone| &zone.ground.batches),
+                    .flat_map(|zone| &zone.ground.batches)
+                    .map(|(&id, b)| (id, b)),
             )
-            .filter_map(|(&id, b)| Some((id, b.contents.filter(|s| s.poison > 0)?)))
+            .filter_map(|(id, b)| Some((id, b.contents.filter(|s| s.poison > 0)?)))
             .collect()
     }
 
@@ -171,18 +176,10 @@ impl World<'_> {
             }
             let battery = if def.count_by_charges {
                 (self.pack_charges(it.id)? >= charges).then_some(None)?
-            } else if def.tool_capacity > 0 {
+            } else if self.tool_capacity(it.id) > 0 {
                 (self.tool_charges(it.id)? >= n).then_some(None)?
             } else {
-                Some(
-                    self.instances()
-                        .find(|cell| {
-                            cell.position.is_none()
-                                && def.tool_cells.contains(self.item_id(cell.kind))
-                                && self.battery(cell.id).is_some_and(|b| b.charges >= n)
-                        })?
-                        .id,
-                )
+                Some(self.cell_for(it.id, n)?)
             };
             Some(WaterPurification {
                 tool: it.id,
@@ -205,8 +202,7 @@ impl World<'_> {
         let mut next = self.clone();
         let n = u32::from(plan.charges);
         if let Some(cell) = plan.battery {
-            next.change_battery(cell, n, false)
-                .map_err(|_| anyhow::anyhow!("empty purifier battery"))?;
+            anyhow::ensure!(next.draw_cell(cell, n), "empty purifier battery");
         } else if next.pack_charges(plan.tool).is_some() {
             next.consume_material(plan.tool, plan.charges);
         } else {

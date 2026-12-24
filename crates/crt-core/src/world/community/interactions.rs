@@ -1,6 +1,6 @@
 //! Dialogue, equipment offers, mission conditions and finite barter stock.
 use super::{distance, events::Phase, Duty, Gift, Goal, QuestStatus, Reputation, World, MAX_STOCK};
-use crate::{community::Camp, random::Random, Freshness, MOVES_PER_TURN};
+use crate::{community::Camp, random::Random, world::gates, Freshness, MOVES_PER_TURN};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -49,6 +49,11 @@ pub enum NpcAction {
     Abandon,
     Buy(String),
     Sell(u64),
+    /// Trade several goods at once. A lesson can be paid in the same deal.
+    Barter {
+        deal: super::Deal,
+        lesson: Option<Box<NpcAction>>,
+    },
     Donate(u64),
     /// Start a conversation, or go on with the open one.
     Open,
@@ -229,6 +234,9 @@ impl World<'_> {
     pub fn npc_buy_price(&self, id: u32, name: &str) -> Option<u32> {
         let n = self.npc(id)?;
         n.stock.get(name)?;
+        if self.barters() {
+            return u32::try_from(self.stock_price(id, name)?).ok();
+        }
         let likes = self.reputation(&n.faction)?.likes.clamp(-50, 50);
         let raw = u64::from(self.trade_base(name)?) * (120 - i32::from(likes) / 2) as u64;
         u32::try_from(raw.div_ceil(100)).ok()
@@ -237,6 +245,12 @@ impl World<'_> {
     /// None if the merchant does not take this item. A stock is a mere count,
     /// so an item with a label or other state of its own cannot join it.
     pub fn npc_sell_price(&self, id: u32, item: u64) -> Option<u32> {
+        if self.barters() {
+            let price = self.offer_price(id, item)?;
+            return u32::try_from(price)
+                .ok()
+                .filter(|_| self.item_state(item).is_none());
+        }
         self.plain_price(id, item)
             .filter(|_| self.item_state(item).is_none())
     }
@@ -244,17 +258,36 @@ impl World<'_> {
     /// Whether only a label, a note or other state of its own keeps this
     /// item from a sale.
     pub fn npc_refuses_state(&self, id: u32, item: u64) -> bool {
-        self.item_state(item).is_some() && self.plain_price(id, item).is_some()
+        let price = if self.barters() {
+            self.offer_price(id, item).map(drop)
+        } else {
+            self.plain_price(id, item).map(drop)
+        };
+        self.item_state(item).is_some() && price.is_some()
+    }
+
+    /// Whether the contents of this container keep it from a sale: from the
+    /// moves gate on only those that a stock cannot count.
+    pub fn npc_refuses_contents(&self, id: u32, item: u64) -> bool {
+        self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES)
+            && self.npc(id).is_some()
+            && !self.occupied_carrier(item)
+            && self.sellable_when_empty(item)
+            && self.sale_lot(item).is_none()
     }
 
     fn plain_price(&self, id: u32, item: u64) -> Option<u32> {
-        if self.occupied_carrier(item) {
+        if self.occupied_carrier(item) || self.carried_creature(item).is_some() {
             return None;
         }
-        let name = self.trader_item(item)?;
+        let lot = self.sale_lot(item)?;
         let n = self.npc(id)?;
         let likes = self.reputation(&n.faction)?.likes.clamp(-50, 50);
-        let raw = u64::from(self.trade_base(name)?) * (60 + i32::from(likes) / 2) as u64;
+        // BN item::price adds up the item and everything inside it.
+        let base = lot.iter().try_fold(0_u64, |sum, name| {
+            Some(sum + u64::from(self.trade_base(name)?))
+        })?;
+        let raw = base * (60 + i32::from(likes) / 2) as u64;
         Some((raw / 100).max(1) as u32)
     }
 
@@ -324,6 +357,10 @@ impl World<'_> {
             NpcAction::PrivateLesson { .. }
                 | NpcAction::PrivateStyle { .. }
                 | NpcAction::PrivateSpell { .. }
+                | NpcAction::Barter {
+                    lesson: Some(_),
+                    ..
+                }
         );
         ensure!(
             index == 0 || !(resumes || private || action == NpcAction::AskTraining),
@@ -413,15 +450,15 @@ impl World<'_> {
             NpcAction::AskTraining => self.request_training(id)?,
             NpcAction::PrivateLesson { skill } => {
                 let choice = self.skill_subject(id, &skill)?;
-                self.buy_lesson(id, choice)?;
+                self.buy_lesson(id, choice, None)?;
             }
             NpcAction::PrivateSpell { spell } => {
                 let choice = self.spell_subject(id, &spell)?;
-                self.buy_lesson(id, choice)?;
+                self.buy_lesson(id, choice, None)?;
             }
             NpcAction::PrivateStyle { style } => {
                 let choice = self.style_subject(id, &style)?;
-                self.buy_lesson(id, choice)?;
+                self.buy_lesson(id, choice, None)?;
             }
             NpcAction::Persuade => self.negotiate(id, super::Approach::Persuade, report)?,
             NpcAction::Intimidate => self.negotiate(id, super::Approach::Intimidate, report)?,
@@ -517,17 +554,41 @@ impl World<'_> {
                 self.remove_portion(item, food);
                 self.earn_trust(id, 1);
             }
+            NpcAction::Barter { deal, lesson } => {
+                self.barter(id, &deal, lesson.map(|v| *v), report)?;
+            }
+            NpcAction::Sell(item) if self.barters() => {
+                let deal = super::Deal {
+                    give: [item].into(),
+                    ..Default::default()
+                };
+                self.barter(id, &deal, None, report)?;
+            }
+            NpcAction::Buy(name) if self.barters() => {
+                let deal = super::Deal {
+                    take: [(name, 1)].into(),
+                    ..Default::default()
+                };
+                self.barter(id, &deal, None, report)?;
+            }
             NpcAction::Sell(item) => {
                 let price = self.npc_sell_price(id, item).context("cannot trade item")?;
-                let name = self.trader_item(item).context("invalid trade")?.to_owned();
-                self.remove_sale(item)?;
+                let lot: Vec<String> = self
+                    .sale_lot(item)
+                    .context("invalid trade")?
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                self.remove_lot(item)?;
                 let n = self.npc_mut(id);
-                ensure!(
-                    n.stock.len() < MAX_STOCK || n.stock.contains_key(&name),
-                    "shop full"
-                );
-                let count = n.stock.entry(name).or_default();
-                *count = count.checked_add(1).context("shop stack full")?;
+                for name in lot {
+                    ensure!(
+                        n.stock.len() < MAX_STOCK || n.stock.contains_key(&name),
+                        "shop full"
+                    );
+                    let count = n.stock.entry(name).or_default();
+                    *count = count.checked_add(1).context("shop stack full")?;
+                }
                 n.earn(price)?;
                 self.record_trade(id, i64::from(price));
             }

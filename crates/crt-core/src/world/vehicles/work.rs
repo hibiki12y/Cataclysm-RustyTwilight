@@ -145,7 +145,7 @@ impl World<'_> {
                                 && data.parts()[&p.part].location == def.location)),
                     "mount occupied"
                 );
-                let new = VehiclePart::new(part, offset, def.durability);
+                let mut new = VehiclePart::new(part, offset, def.durability);
                 ensure!(v.supports(data, &new, true), "missing support");
                 if let Some(kind) = def.cooler_for(self.tank_liquids_enabled()) {
                     if v.cooling_parts
@@ -155,6 +155,7 @@ impl World<'_> {
                         v.cooling_parts.insert(v.parts.len());
                     }
                 }
+                super::noise::join(&v, &mut new, data);
                 v.parts.push(new);
                 ensure!(!frame || v.connected(), "detached frame");
                 requirements.components.push(vec![Component {
@@ -217,6 +218,7 @@ impl World<'_> {
                 v.parts[i].hp = def.durability;
             }
         }
+        self.ensure_nobody_is_shut_in(self.vehicle(id).expect("checked"), &v)?;
         next.consume_requirements(recipes, &requirements, 1)?;
         *next.vehicle_mut(id) = v;
         next.refresh_vehicle_sight();
@@ -228,5 +230,29 @@ impl World<'_> {
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
         *self = next;
         Ok(report)
+    }
+
+    /// Work on a vehicle must leave whoever stands in it a way to be there.
+    fn ensure_nobody_is_shut_in(&self, before: &Vehicle, after: &Vehicle) -> Result<()> {
+        if !self.in_wave(super::super::gates::VEH_ACCESS_DOORS) {
+            return Ok(());
+        }
+        let data = &self.fleet.as_ref().expect("enabled").data;
+        // The same squares that the check of a save accepts.
+        let free = |v: &Vehicle, at| {
+            v.mount_at(at).map_or(true, |offset| {
+                v.tread(data, offset).is_some() || v.left_behind_a_door(data, offset)
+            })
+        };
+        let shut = std::iter::once(self.player)
+            .chain(
+                self.npcs()
+                    .filter(|n| n.alive() && n.zone == before.zone)
+                    .map(|n| n.position),
+            )
+            .chain(self.zombies.iter().map(|z| z.position))
+            .any(|at| before.occupies(at) && free(before, at) && !free(after, at));
+        ensure!(!shut, "someone is standing there");
+        Ok(())
     }
 }

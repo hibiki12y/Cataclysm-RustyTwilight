@@ -156,9 +156,16 @@ impl World<'_> {
     /// A detached magazine retains the same rounds when dropped or reinserted.
     pub fn magazine_load(&self, id: u64) -> Option<(Item, u16)> {
         let load = self.items.ammo.loads.get(&id)?;
-        self.map
-            .catalog()
-            .magazine_stats(self.items.batch(id)?.1.kind)?;
+        // A magazine in a cargo hold is not among the batches.
+        let kind = match self.items.cargo.get(&id) {
+            Some(batch) => batch.kind,
+            None => match self.items.batch(id) {
+                Some((_, batch)) => batch.kind,
+                // Nor is one inside another item, as in an imported torch.
+                None => self.items.nested.get(id)?.kind,
+            },
+        };
+        self.map.catalog().magazine_stats(kind)?;
         Some((load.ammo, load.rounds))
     }
 
@@ -198,17 +205,50 @@ impl World<'_> {
         if self.gun_mods_enabled()
             && (!parts.is_empty() || self.map.catalog().integral_mods(kind).next().is_some())
         {
-            (weight, volume) = self
-                .map
-                .catalog()
-                .fitted_dimensions(kind, parts, (weight, volume));
+            let exact = self.in_wave(crate::gates::ITEMS_METAL_CUTTING);
+            (weight, volume) =
+                self.map
+                    .catalog()
+                    .fitted_dimensions(kind, parts, (weight, volume), exact);
         }
         weight = weight.saturating_add(extra_weight);
         if let Some(load) = storage.loads.get(&holder) {
             let def = self.item_definition(load.ammo).expect("loaded ammunition");
             weight = weight.saturating_add(def.weight_for(load.rounds));
+            volume = volume.saturating_add(self.belt_volume(id, kind, holder, load));
         }
         (weight, volume)
+    }
+
+    /// BN `item::volume`: a disintegrating belt is as big as its rounds, and
+    /// in a gun it adds what does not go into the magazine well. CRT counts
+    /// an empty belt 1 ml, which this replaces.
+    fn belt_volume(&self, id: u64, kind: Item, holder: u64, load: &Load) -> u64 {
+        if !self.in_wave(crate::world::gates::VEH_LOOT) {
+            return 0;
+        }
+        let belt = self
+            .items
+            .ammo
+            .installed
+            .get(&id)
+            .map_or(kind, |mag| mag.batch.kind);
+        let Some(def) = self
+            .item_definition(belt)
+            .filter(|def| def.flags.contains("MAG_BELT") && def.flags.contains("MAG_DESTROY"))
+        else {
+            return 0;
+        };
+        let rounds = self
+            .item_definition(load.ammo)
+            .map_or(0, |d| d.volume_for(load.rounds));
+        if holder == id {
+            return rounds.saturating_sub(def.volume_for(1));
+        }
+        let well = self.map.catalog().gun_stats(kind);
+        let well = well.map_or(0, |gun| gun.magazine_well_ml);
+        let empty = def.volume_for(1).saturating_sub(well);
+        rounds.saturating_sub(well).saturating_sub(empty)
     }
 
     pub(super) fn accepts_round(
@@ -541,6 +581,30 @@ impl World<'_> {
             }
         }
         Ok(None)
+    }
+
+    /// BN `damage_item` spills a destroyed weapon: the magazine and the loaded
+    /// rounds fall where the weapon was. Removable gunmods are destroyed with
+    /// it, and CRT has no physical mod of another kind.
+    pub(in crate::world::items) fn spill_gun(&mut self, weapon: u64) {
+        let Some((_, batch)) = self.items.batch(weapon) else {
+            return;
+        };
+        let place = batch.position.or(Some(self.player));
+        let rounds = self.items.ammo.loads.remove(&weapon);
+        let magazine = self.items.ammo.installed.remove(&weapon);
+        if let Some(mut part) = magazine {
+            part.batch.position = place;
+            self.items.batches.insert(part.id, part.batch);
+            self.items
+                .add_ground(place.expect("a square"), part.batch.kind, 1);
+        }
+        if let Some(load) = rounds {
+            let id = self
+                .insert_items(load.ammo, 1, place)
+                .expect("spilled rounds have room on the ground");
+            self.items.portions.insert(id, load.rounds);
+        }
     }
 
     pub(in crate::world) fn unload(&mut self) -> Result<u32, Outcome> {

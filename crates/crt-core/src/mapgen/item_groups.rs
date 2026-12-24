@@ -563,6 +563,27 @@ impl ItemGroups {
 }
 
 impl Catalog {
+    /// One draw of a group outside map generation, like BN
+    /// `map::put_items_from_loc`: no spawn rate applies. Empty for a group that
+    /// this catalog does not have.
+    pub(crate) fn forage_loot(
+        &self,
+        group: &str,
+        at: crate::Point,
+        rng: &mut Random,
+    ) -> Result<Vec<super::Spawn>> {
+        if !self.item_groups.contains(group) {
+            return Ok(Vec::new());
+        }
+        let mut out = super::spawn::SpawnRolls::default();
+        let items = self.item_groups.loot(group, rng, &mut out.group_budget)?;
+        // `place` counts every item but the first.
+        out.reserve(u16::from(!items.is_empty()))?;
+        let rule = super::spawn_rates::RateRule::Loot(Some(100));
+        super::loot::place(&mut out, at, items, self, rng, 0, rule)?;
+        Ok(out.spawns)
+    }
+
     /// BN loads death drops as distributions by default. Unlike mapgen's
     /// `items`, a string can only name a group, even if an item has that id.
     pub(crate) fn roll_death_drops(
@@ -589,6 +610,56 @@ impl Catalog {
             draw.group(&group, 0)?;
         }
         Ok(draw.items)
+    }
+}
+
+impl Catalog {
+    /// BN's `Item_group::create_single`, which fills shops: one item or none,
+    /// whatever `count` says. A collection ends at its first hit. Items that a
+    /// mod has blacklisted are not in the group, as in BN.
+    pub(crate) fn draw_one(&self, group: &str, rng: &mut Random) -> Option<String> {
+        self.one(self.item_groups.0.get(group)?, rng, 0)
+    }
+
+    /// Whether BN takes this entry out of its group: a blacklisted item, or a
+    /// group written in place that has nothing else.
+    fn removed(&self, entry: &Entry) -> bool {
+        match &entry.target {
+            Target::Item(name) => !self.spawn_enabled(crate::SpawnKind::Item, name),
+            Target::Inline(inner) => {
+                !inner.entries.is_empty() && inner.entries.iter().all(|e| self.removed(e))
+            }
+            Target::Group(_) => false,
+        }
+    }
+
+    fn one(&self, group: &Group, rng: &mut Random, depth: u32) -> Option<String> {
+        if depth >= 64 {
+            return None;
+        }
+        let mut entries = group.entries.iter().filter(|entry| !self.removed(entry));
+        let entry = if group.collection {
+            entries.find(|entry| {
+                entry.probability >= 100 || rng.below(100) < u64::from(entry.probability)
+            })?
+        } else {
+            let total = entries.clone().map(|e| u64::from(e.probability)).sum();
+            if total == 0 {
+                return None;
+            }
+            let mut ticket = rng.below(total);
+            entries.find(|entry| {
+                let weight = u64::from(entry.probability);
+                let hit = ticket < weight;
+                ticket = ticket.saturating_sub(weight);
+                hit
+            })?
+        };
+        match &entry.target {
+            Target::Item(name) => (name != "null").then(|| name.clone()),
+            Target::Group(name) => self.one(self.item_groups.0.get(name)?, rng, depth + 1),
+            Target::Inline(inner) => self.one(inner, rng, depth + 1),
+        }
     }
 }
 

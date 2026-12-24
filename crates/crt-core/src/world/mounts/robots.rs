@@ -102,7 +102,7 @@ impl Monster<'_> {
                     .then(|| u64::from(n.pet_duration.unwrap_or(1))),
                 paid_until: n
                     .paid_duration
-                    .map(|s| u64::from(s) * u64::from(MOVES_PER_TURN)),
+                    .map(|s| u64::from(s) * u64::from(MOVES_PER_TURN) + self.timers.held),
             })
     }
 

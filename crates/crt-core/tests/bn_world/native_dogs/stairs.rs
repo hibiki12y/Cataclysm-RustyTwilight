@@ -214,3 +214,24 @@ fn led_pet_cannot_walk_through_a_wall_to_the_stairs() {
     assert!(w.monsters().is_empty());
     assert_eq!(parked(&w), start);
 }
+
+/// Imported stairs bring the hauled items to the other floor.
+#[test]
+fn a_haul_goes_down_imported_stairs() {
+    for dir in [Down, Up] {
+        let s = column(dir, dog()).load().unwrap();
+        let mut w = game(&s);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        let rock = held(&w, "rock");
+        let here = w.player();
+        w.apply(crt_core::Action::Drop {
+            id: rock,
+            count: 1,
+            position: here,
+        });
+        assert!(w.toggle_haul().unwrap());
+        w.travel_native(dir).unwrap();
+        assert_eq!(w.instance(rock).unwrap().position, Some(w.player()));
+        assert!(w.hauling());
+    }
+}

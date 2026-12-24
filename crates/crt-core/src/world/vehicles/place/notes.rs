@@ -3,7 +3,7 @@
 
 use super::{
     super::{data::VehicleCatalog, Vehicle, FACINGS, MAX_PARTS, MAX_VEHICLES},
-    condition::{Condition, Draft},
+    condition::{fill_reactors, Condition, Draft},
     wreck,
 };
 use crate::{
@@ -18,6 +18,7 @@ use anyhow::Result;
 
 const NOTE_STREAM: u64 = 0x7665_685f_6e6f_7465;
 const REQUEST_STREAM: u64 = 0x7665_685f_7265_7175;
+const REACTOR_STREAM: u64 = 0x7665_685f_7265_6163;
 const CART: &str = "shopping_cart";
 
 /// A `place_vehicles` entry of a section after the rolls of the section loop.
@@ -98,6 +99,9 @@ impl World<'_> {
             .into_iter()
             .map(|v| Draft::of(v, &data, items))
             .collect();
+        for draft in &mut lot {
+            self.stock_draft(draft, seed, None)?;
+        }
         for (number, (section, requests)) in sections.iter().enumerate() {
             let here = |nested: bool| {
                 notes
@@ -105,7 +109,7 @@ impl World<'_> {
                     .filter(move |(at, n)| inside(section, *at) && n.nested == nested)
             };
             for (at, note) in here(false) {
-                self.settle_note(*at, note, &mut lot)?;
+                self.settle_note(*at, note, seed, &mut lot)?;
             }
             for (index, request) in requests.iter().enumerate() {
                 let Ok(v) = self.instantiate_vehicle(
@@ -116,30 +120,41 @@ impl World<'_> {
                 ) else {
                     continue;
                 };
-                let mut v = Draft::of(v, &data, items);
+                let mut v = Draft::of(v, &data, self.map.catalog());
                 for i in 0..v.vehicle.parts.len() {
                     let part = &v.vehicle.parts[i];
                     let durability = data.parts()[&part.part].durability;
                     let health = (u32::from(part.hp) * u32::from(request.wear) / 100).max(1);
                     v.set_health(i, durability, health);
                 }
+                if self.generators_enabled() {
+                    let stream = seed ^ REACTOR_STREAM ^ ((number as u64) << 32) ^ index as u64;
+                    let fuel = i32::from(request.fuel);
+                    fill_reactors(&mut v.vehicle, fuel, &data, items, &mut Random(stream));
+                }
                 let mut rolls =
                     Random(seed ^ REQUEST_STREAM ^ ((number as u64) << 32) ^ index as u64);
-                self.settle_vehicle(v, &mut lot, &mut rolls);
+                self.stock_draft(&mut v, seed, Some(rolls.0))?;
+                self.settle_among_monsters(v, &mut lot, &mut rolls);
             }
             for (at, note) in here(true) {
-                self.settle_note(*at, note, &mut lot)?;
+                self.settle_note(*at, note, seed, &mut lot)?;
             }
         }
         for (at, note) in &notes {
             if !sections.iter().any(|(section, _)| inside(section, *at)) {
-                self.settle_note(*at, note, &mut lot)?;
+                self.settle_note(*at, note, seed, &mut lot)?;
             }
         }
         made.clear();
+        let refrigeration = self.vehicle_refrigeration_enabled();
         let fleet = self.fleet.as_mut().expect("enabled");
         for draft in lot {
+            let held = draft.held.clone();
             let mut v = draft.finish();
+            if refrigeration {
+                v.cargo_parts = held;
+            }
             v.id = fleet.state.vehicles.len() as u32 + 1;
             made.push(v.id);
             fleet.state.vehicles.push(v);
@@ -150,7 +165,13 @@ impl World<'_> {
     }
 
     /// Make the vehicle of one note, if its chance says so.
-    fn settle_note(&mut self, at: Point, note: &VehicleNote, lot: &mut Vec<Draft>) -> Result<()> {
+    fn settle_note(
+        &mut self,
+        at: Point,
+        note: &VehicleNote,
+        seed: u64,
+        lot: &mut Vec<Draft>,
+    ) -> Result<()> {
         let mut rolls = Random(note.seed ^ NOTE_STREAM);
         // BN's roll against `chance / 100` in whole percent. At 0 it never passes.
         let chance = vehicle_chance(self.map.catalog(), note.chance);
@@ -176,6 +197,11 @@ impl World<'_> {
         let items = self.map.catalog();
         let mut v = Draft::of(v, &data, items);
         condition.apply(&mut v, &data, items, &mut rolls);
+        if self.generators_enabled() {
+            // Its own stream, so that the rest of the vehicle stays as it was.
+            let mut rolls = Random(note.seed ^ REACTOR_STREAM);
+            fill_reactors(&mut v.vehicle, condition.fuel, &data, items, &mut rolls);
+        }
         if self.fleet.as_ref().expect("enabled").state.tank_liquids {
             let now = self.tank_turn();
             for part in &mut v.vehicle.parts {
@@ -186,9 +212,31 @@ impl World<'_> {
                     .and_then(|id| super::super::TankLiquid::fresh(items, id, now));
             }
         }
-        // For `veh-loot`: BN fills the cargo here, before the collision.
-        self.settle_vehicle(v, lot, &mut rolls);
+        // BN fills the cargo before the collision.
+        self.stock_draft(&mut v, seed, Some(rolls.0))?;
+        self.settle_among_monsters(v, lot, &mut rolls);
         Ok(())
+    }
+
+    /// The loot of a vehicle that is not down yet.
+    fn stock_draft(&mut self, v: &mut Draft, seed: u64, twin: Option<u64>) -> Result<()> {
+        let loot = self.load_vehicle(&v.vehicle, seed, twin)?;
+        (v.vehicle.cargo, v.held) = loot.into_iter().unzip();
+        Ok(())
+    }
+
+    /// Put what fell off a vehicle on the ground, or near it where it cannot lie.
+    fn spill_cargo(&mut self, spilled: Vec<(Point, u64)>) {
+        let zone = self.active_zone().to_owned();
+        for (at, id) in spilled {
+            let keeps = self.map.at(at).is_some_and(|c| c.move_cost().is_some());
+            self.drop_stored_items(&zone, at, std::iter::once(id));
+            self.settle_rubble(at, &[id], keeps);
+            // A pack of which only one use could be removed.
+            if !keeps && self.instance(id).is_some_and(|i| i.position == Some(at)) {
+                self.destroy_loot(id);
+            }
+        }
     }
 
     /// Put a vehicle down as BN's `add_vehicle` does, among the vehicles of this visit, which are
@@ -201,6 +249,7 @@ impl World<'_> {
     ) -> bool {
         let others = self.fleet.as_ref().map_or(0, |f| f.state.vehicles.len());
         if others + lot.len() >= MAX_VEHICLES || v.vehicle.parts.is_empty() {
+            self.discard_cargo(&v.vehicle.cargo);
             return false;
         }
         self.empty_wrong_tanks(&mut v.vehicle);
@@ -219,28 +268,46 @@ impl World<'_> {
                             })
                     })
                     .collect();
+                // BN leaves such a cart under the vehicle, with its loot. CRT
+                // has one vehicle on a square, so the loot falls out.
+                for &i in carts.iter().filter(|i| !joined.contains(i)) {
+                    let old = &lot[i];
+                    for (&id, &part) in old.vehicle.cargo.iter().zip(&old.held) {
+                        if let Some(at) = old.vehicle.position(old.vehicle.parts[part].offset) {
+                            made.spilled.push((at, id));
+                        }
+                    }
+                }
                 joined.extend(carts);
                 drop_from(lot, joined);
+                let spilled = std::mem::take(&mut made.spilled);
                 lot.push(made);
+                self.spill_cargo(spilled);
                 true
             }
             Fit::Refused => {
+                // With the loot of all that it had absorbed.
+                self.discard_cargo(&made.vehicle.cargo);
                 drop_from(lot, joined);
                 false
             }
-            Fit::Unfit => false,
+            Fit::Unfit => {
+                self.discard_cargo(&v.vehicle.cargo);
+                false
+            }
         }
     }
 
     /// A model of a mod can name a fuel that its tank does not take. The liquid rules refuse
-    /// such a tank in a save, so it stays empty.
+    /// such a tank in a save, so it stays empty. A reactor is no tank and keeps its fuel.
     fn empty_wrong_tanks(&self, v: &mut Vehicle) {
         let Some(fleet) = self.fleet.as_ref().filter(|f| f.state.tank_liquids) else {
             return;
         };
         for part in &mut v.parts {
             let def = &fleet.data.parts()[&part.part];
-            if part.fuel.as_deref().is_some_and(|f| !def.accepts_liquid(f)) {
+            let wrong = |f| !def.accepts_liquid(f) && self.reactor_room(def, f).is_none();
+            if part.fuel.as_deref().is_some_and(wrong) {
                 part.charges = 0;
                 part.liquid = None;
             }

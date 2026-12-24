@@ -93,6 +93,16 @@ def teach(path, spell):
     path.write_text(f"{head}\n{json.dumps(save)}", encoding="utf-8")
 
 
+def corroding(report):
+    """Each monster that the acid eats, with the moves left and the intensity."""
+    return [
+        (m, (state["remaining_moves"], state["level"]))
+        for m in report["monsters"]
+        for state in m.get("conditions", ())
+        if state["kind"] == "corroding"
+    ]
+
+
 def native_spell_rules(stage, report, source, cells, slot):
     """Compare what a spell did to its targets, the ground and the hands.
 
@@ -115,6 +125,17 @@ def native_spell_rules(stage, report, source, cells, slot):
         if "ethereal" in it.get("item_vars", {})
     }
     effects = {name for m in source["active_monsters"] for name in m["effects"]}
+    # A monster has no body parts: bn_effect requires BN's num_bp row.
+    acid = {
+        tuple(m["pos_abs"]): (100 * effect["duration"], effect["intensity"])
+        for m in source["active_monsters"]
+        if (effect := bn_effect(m, "corroding"))
+    }
+    kept = {
+        (ox + m["position"][0], oy + m["position"][1], z): state
+        for m, state in corroding(report)
+    }
+    check(kept == acid, f"{stage} acid on monsters {kept}, BN {acid}")
     check(
         friends == pets
         and report["inventory"] == {it["typeid"]: 1 for it in items}
@@ -125,7 +146,7 @@ def native_spell_rules(stage, report, source, cells, slot):
     # CRT does not keep these effects on a monster of a BN save. It must say so.
     check(
         omits(report, "Unsupported monster effects were omitted.")
-        == bool(effects & {"entangled", "root_impale", "corroding", "zapped"})
+        == bool(effects & {"entangled", "root_impale", "zapped"})
         and effects
         <= {"entangled", "root_impale", "corroding", "zapped", "stunned", "pet"},
         f"{stage} lost {effects} in silence",
@@ -184,10 +205,13 @@ def continue_casts(play, initial, expected, folder, say):
         elif rule in ("blast", "cone", "line"):
             ok = strengths(folder / "cast", result) == strengths(folder / after, native)
         elif rule == "mend":
-            # The dog may bite the zombie in the meantime, but nothing heals it.
+            # The dog and the zombie may bite each other in the meantime, but
+            # nothing heals the zombie.
             now, then = health(result), health(native)
+            gain = then["mon_dog"] - health(before)["mon_dog"]
             ok = (
-                now["mon_dog"] == then["mon_dog"]
+                result["powers"]["report"]["healed"] == gain
+                and now["mon_dog"] <= then["mon_dog"]
                 and now["mon_zombie"] <= then["mon_zombie"]
             )
         elif rule == "conjure":
@@ -199,9 +223,13 @@ def continue_casts(play, initial, expected, folder, say):
                 {name for name, hp in health(before).items() if now.get(name, 0) < hp}
                 for now in (health(result), health(native))
             ]
-            # The dog may also bite the zombie, so count the hits of the spell.
+            # The dog and the zombie also bite each other, so count the hits of
+            # the spell.
             struck = len(hit[1] - {"player"})
-            ok = hit[0] == hit[1] and result["powers"]["report"]["hits"] == struck
+            ok = (
+                hit[1] <= hit[0] <= hit[1] | {"mon_dog", "mon_zombie"}
+                and result["powers"]["report"]["hits"] == struck
+            )
         check(ok, f"{spell} did not do in CRT what {after} shows in BN")
         resumed = play("reopened", ["--load", "cast"], "")
         check(
@@ -210,6 +238,24 @@ def continue_casts(play, initial, expected, folder, say):
             f"{spell} changed on reload",
         )
     say(f"Verified {len(SPELLS)} spells against BN")
+
+
+def continue_acid(play, initial, say):
+    """Let the imported acid run out, as it has in BN's acid_out."""
+    (row,) = corroding(initial["acid_hit"])
+    turns = row[1][0] // 100
+    # The acid still acts in the turn in which its time runs out.
+    last = play("acid_last", ["--load", "acid_hit"], "." * turns)
+    over = play("acid_over", ["--load", "acid_last"], "..")
+    left = [state[0] for _, state in corroding(last)]
+    check(
+        last["elapsed_moves"] == 100 * turns
+        and left == [0]
+        and over["elapsed_moves"] == 100 * (turns + 2)
+        and corroding(over) == corroding(initial["acid_out"]) == [],
+        f"acid of {turns} turns left {left}, then {corroding(over)}",
+    )
+    say("Verified the end of an imported acid")
 
 
 def continue_spell_rules(play, initial, say):
@@ -246,4 +292,5 @@ def verify(stage):
 
 def resume(run):
     continue_casts(run.play, run.initial, run.expected, run.folder, run.say)
+    continue_acid(run.play, run.initial, run.say)
     continue_spell_rules(run.play, run.initial, run.say)

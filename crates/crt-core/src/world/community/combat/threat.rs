@@ -58,7 +58,8 @@ pub(super) struct Foe {
 pub(super) fn person(mine: &Own, foe: &Foe) -> f32 {
     let mut danger = foe.weapon as f32;
     danger = (f64::from(danger)
-        + f64::from(mine.percent) * f64::from(mine.torso) / 100.0 / mine.weapon) as f32;
+        + f64::from(mine.percent) * f64::from(mine.torso) / 100.0 / mine.weapon)
+        as f32;
     danger += foe.dodge;
     let danger = (f64::from(danger) * (f64::from(foe.speed) / 100.0).max(0.5)) as f32;
     danger.min(MAX)

@@ -62,11 +62,31 @@ fn written(text: &str) -> Option<String> {
     Some(line.trim().to_owned()).filter(|line| !line.is_empty())
 }
 
+/// BN's `+1` for the mods inside a tool, and `(UPS)` if one of them asks for
+/// that power.
+fn mods_tail(world: &World, id: u64) -> String {
+    let parts = world.toolmods(id);
+    if parts.is_empty() {
+        return String::new();
+    }
+    let data = world.map().catalog();
+    let ups = parts.iter().any(|part| {
+        let def = data.item_definition(&part.id);
+        def.is_some_and(|def| def.flags.contains("USE_UPS"))
+    });
+    format!("+{}{}", parts.len(), if ups { " (UPS)" } else { "" })
+}
+
 /// The label of an item or of a switched-off robot. As in BN item::tname it
 /// takes the place of the type name in every list, so a search and the order
 /// by name have to use it as well.
 pub(crate) fn label(world: &World, id: u64) -> Option<String> {
-    let item = world.item_state(id).and_then(|s| s.label());
+    let state = world.item_state(id);
+    // BN names an unfinished item before it looks for a label.
+    if state.is_some_and(|s| s.craft.is_some()) {
+        return None;
+    }
+    let item = state.and_then(|s| s.label());
     let robot = world.robot_item(id).and_then(|s| s.label.as_deref());
     [item, robot].into_iter().flatten().find_map(written)
 }
@@ -180,14 +200,43 @@ impl View {
     /// left follows, and stars around both tell of a note.
     pub(super) fn own_name(&self, world: &World, id: u64, plain: &str) -> ItemName {
         let state = world.item_state(id);
-        let mut item = ItemName {
-            name: label(world, id).unwrap_or_else(|| plain.to_owned()),
-            tail: world
-                .conjured_seconds(id)
-                .map_or_else(String::new, |n| format!(" ({n}s)")),
+        let unfinished = || {
+            let craft = state?.craft.as_deref()?;
+            Some(self.language.unfinished_name(world, craft))
         };
+        let sawn = |part: &str| {
+            let data = world.map().catalog();
+            let kind = data.item_kind(part);
+            world.gun_mods(id).any(|(_, k)| Some(k) == kind)
+        };
+        // A label replaces the name alone, so these stay before it.
+        let mut name = label(world, id)
+            .or_else(unfinished)
+            .unwrap_or_else(|| plain.to_owned());
+        // BN puts both before the name, the barrel first.
+        if sawn("stock_small") {
+            name.insert_str(0, self.language.text("개머리 자른 ", "pistol "));
+        }
+        if sawn("barrel_small") {
+            name.insert_str(0, self.language.text("총열 자른 ", "sawn-off "));
+        }
+        let mut item = ItemName {
+            name,
+            tail: mods_tail(world, id),
+        };
+        if let Some(n) = world.conjured_seconds(id) {
+            item.tail.push_str(&format!(" ({n}s)"));
+        }
         if let Some(adjective) = self.burnt(world, id) {
             item.name.insert_str(0, adjective);
+        }
+        if world.gun_accurized(id) {
+            item.tail
+                .push_str(self.language.text(" 정밀 조정됨", " accurized"));
+        }
+        if world.gun_faulty(id) {
+            item.name
+                .insert_str(0, self.language.text("고장난 ", "faulty "));
         }
         if state.is_some_and(|s| s.note().is_some()) {
             item.name.insert(0, '*');
@@ -250,6 +299,15 @@ impl View {
         };
         let cause = self.language.text(ko, en);
         Some(format!("  {}{more} {cause}", fit_name(name, 16)))
+    }
+
+    /// BN's obsolete fault "Dusty", to stand behind a name or a status.
+    pub(super) fn dust_word(&self, dusty: bool) -> &'static str {
+        if dusty {
+            self.language.text("  먼지", "  Dusty")
+        } else {
+            ""
+        }
     }
 
     /// Name the conjured items that vanished from the pack after `turn`.

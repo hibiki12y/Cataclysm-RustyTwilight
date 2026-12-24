@@ -3,8 +3,9 @@
 //! here and not in tests/.
 use super::*;
 use crate::{
-    community::{CommunityCatalog, NpcGear}, vehicles::VehicleCatalog, Action, Calendar, Catalog, MapSpec,
-    Survivor, Wave, World,
+    community::{CommunityCatalog, NpcGear},
+    vehicles::VehicleCatalog,
+    Action, Calendar, Catalog, MapSpec, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::sync::{Arc, OnceLock};
@@ -185,7 +186,10 @@ fn a_resident_runs_from_too_much_danger() {
         assert!((now + 500..=now + 1100).contains(&until), "{until}");
         let at_now = w.npc(id).unwrap().position;
         assert!(at_now != at(6) && at_now.x <= 6, "seed {seed}: {at_now:?}");
-        assert!(matches!(w.resident_mood(id), Some(ResidentMood::Fleeing(_))));
+        assert!(matches!(
+            w.resident_mood(id),
+            Some(ResidentMood::Fleeing(_))
+        ));
         let save = bytes(&w);
         let mut loaded = load(&setup, &save).unwrap();
         turn(&mut w);
@@ -273,7 +277,10 @@ fn a_blow_uses_the_weapon_and_its_moves() {
         }
     }
     assert!((10..=11).contains(&blows.len()), "{}", blows.len());
-    let dealt: Vec<u16> = blows.iter().map(|b| b.damage.iter().map(|d| d.dealt).sum()).collect();
+    let dealt: Vec<u16> = blows
+        .iter()
+        .map(|b| b.damage.iter().map(|d| d.dealt).sum())
+        .collect();
     for (blow, &dealt) in blows.iter().zip(&dealt) {
         assert_eq!(blow.attacker, Combatant::Resident(id));
         match blow.result {
@@ -450,7 +457,11 @@ fn a_damaged_combat_state_is_refused() {
 /// every blow, no flight, no weapon change and no new state in the save.
 #[test]
 fn an_earlier_release_fights_as_before() {
-    for wave in [None, Wave::of_release("0.208.0"), Wave::of_release("0.209.0")] {
+    for wave in [
+        None,
+        Wave::of_release("0.208.0"),
+        Wave::of_release("0.209.0"),
+    ] {
         let setup = Setup {
             wave,
             weapon: None,

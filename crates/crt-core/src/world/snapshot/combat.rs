@@ -321,8 +321,7 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         && attack.aimed_mount.is_none()
         && attack.source == AttackSource::Melee
         && attack.trajectory.is_none()
-        && attack.damage.is_empty()
-            == matches!(attack.result, HitResult::Miss | HitResult::Dodge)
+        && attack.damage.is_empty() == matches!(attack.result, HitResult::Miss | HitResult::Dodge)
         && match attack.result {
             HitResult::Miss => attack.attack_roll < attack.dodge_roll.min(0),
             HitResult::Dodge => (0..attack.dodge_roll).contains(&attack.attack_roll),
@@ -360,6 +359,9 @@ fn validate_path(
     trail: &crate::AttackPath,
 ) -> Result<()> {
     use crate::{AttackSource, HitResult};
+    if attack.attacker == Combatant::Player {
+        return world.validate_thrown_body(attack, trail);
+    }
     let Combatant::Monster(id) = &attack.attacker else {
         anyhow::bail!("missing trajectory source")
     };
@@ -601,10 +603,13 @@ pub(super) fn validate_ranged(
                     && w.valid_mod_damage(event.weapon, p))
                 && failure_ok
                 && report_ok
-                && (!event.cycled || rules.chamber_spent)
+                && (!event.cycled || rules.chamber_spent || w.gun_upkeep())
                 && u16::from(event.damage) <= event.fired.saturating_mul(2)
                 && u32::from(event.damage)
-                    <= w.weapon_condition(event.weapon).map_or(0, |d| d.damage),
+                    <= w.weapon_condition(event.weapon).map_or(0, |d| d.damage)
+                        + u32::from(event.accuracy_lost)
+                && (!event.accuracy_lost
+                    || w.gun_upkeep() && event.damage > 0 && !w.garment_reinforced(event.weapon)),
             "invalid firearm event"
         );
     }

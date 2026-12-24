@@ -1,16 +1,19 @@
 //! Work from wave 2 on. The job takes its ingredients at the start, moves at
 //! the speed of the place, and fails at points that BN rolls ahead of time.
+use super::Reach;
 use super::{history::Part, Delivery, World};
 use crate::{
     crafting::{
-        Component, Consumption, CraftActivity, CraftOutcome, CraftReport, CraftStop, Recipe,
-        RecipeCatalog, Requirements,
+        instalments, Component, Consumption, CraftActivity, CraftOutcome, CraftReport, CraftStop,
+        Recipe, RecipeCatalog, Requirements,
     },
+    gates,
     random::Random,
     Direction, Point, MOVES_PER_TURN,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Progress counts ten-thousandths of a normal move, so a speed in
 /// hundredths of a percent never has to be rounded.
@@ -43,6 +46,19 @@ pub(in crate::world) struct Unfinished {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failure: Option<u64>,
     rolls: Random,
+    /// Tool groups that need nothing any more: a stack counted by charges
+    /// that is paid may be used up. Only a job from an unfinished item has
+    /// them.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    spent_tools: BTreeSet<usize>,
+    /// The charges of the tools are paid with each twentieth of the work, as
+    /// the start could not pay all of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    owing: bool,
+    /// BN's cached tool selections: the alternative of each tool group that an
+    /// owing job pays. Empty if the job owes nothing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tools: Vec<String>,
 }
 
 /// One component group of the recipe: the chosen alternative and what is
@@ -59,6 +75,39 @@ fn none(n: &u8) -> bool {
 }
 
 impl Unfinished {
+    /// The job that goes on from an unfinished item. `counter` and `failure`
+    /// are ten-millionths of the work, and `groups` holds one entry for each
+    /// component group of the recipe: the alternative and its parts.
+    pub(super) fn from_item(
+        world: &World<'_>,
+        job: &mut CraftActivity,
+        groups: Vec<(usize, Vec<Part>)>,
+        counter: u32,
+        failure: Option<u32>,
+        id: u64,
+        spent_tools: BTreeSet<usize>,
+    ) -> Self {
+        let total = u64::from(job.total);
+        // Ten-millionths of `total` moves in ten-thousandths of a move.
+        let scaled = |share: u32| u64::from(share) * total / 1000;
+        let seed = world.combat.0 ^ STREAM ^ job.started.rotate_left(17) ^ id.rotate_left(41);
+        let mut held = Self {
+            groups: groups
+                .into_iter()
+                .map(|(choice, parts)| Group { choice, parts })
+                .collect(),
+            carry: 0,
+            steps: (counter / 500_000) as u8,
+            failure: failure.map(scaled),
+            rolls: Random(seed),
+            spent_tools,
+            owing: false,
+            tools: Vec::new(),
+        };
+        held.set_progress(job, scaled(counter));
+        held
+    }
+
     pub(super) fn parts(&self) -> impl DoubleEndedIterator<Item = &Part> {
         self.groups.iter().flat_map(|g| &g.parts)
     }
@@ -245,7 +294,7 @@ impl World<'_> {
                 .min(u64::from(budget - report.moves))
                 .min((total - done).div_ceil(rate)) as u32;
             let before = self.elapsed_moves;
-            let undisturbed = self.advance_guided_activity(slice, |_| true)?;
+            let undisturbed = self.advance_tending(slice, |_| true)?;
             let passed = (self.elapsed_moves - before) as u32;
             report.moves += passed;
             work.job.worked = work
@@ -259,7 +308,10 @@ impl World<'_> {
                 break;
             }
             if done >= total || self.elapsed_moves % u64::from(MOVES_PER_TURN) == 0 {
-                self.practise_craft(&mut work)?;
+                let steps = self.practise_craft(&mut work)?;
+                if !self.pay_steps(recipes, &work, steps, &mut report, &mut outcome)? {
+                    break;
+                }
                 if done < total && work.held.failure.is_some_and(|at| done >= at) {
                     self.botch(&mut work, &mut outcome);
                     if outcome.stop.is_some() {
@@ -314,9 +366,8 @@ impl World<'_> {
         Ok(work)
     }
 
-    /// The charges of the tools are paid in full here. BN takes them with
-    /// each twentieth of the work unless they are prepaid, so abandoned or
-    /// ruined work costs more in CRT, and work after a setback costs less.
+    /// Every charge of the tools is paid here if that is possible. Else the
+    /// start pays a twentieth and the work the rest, as BN does.
     fn take_ingredients(
         &mut self,
         recipes: &RecipeCatalog,
@@ -324,7 +375,7 @@ impl World<'_> {
         batch: u16,
         job: &CraftActivity,
     ) -> Result<(Unfinished, Consumption)> {
-        let spent = self.check_requirements(recipes, &recipe.requirements, batch)?;
+        let (spent, owing, tools) = self.start_payment(recipes, recipe, batch)?;
         let groups = self
             .chosen_parts(recipe, batch, &spent)?
             .into_iter()
@@ -337,9 +388,117 @@ impl World<'_> {
             steps: 0,
             failure: None,
             rolls: Random(self.combat.0 ^ STREAM ^ job.started.rotate_left(17)),
+            spent_tools: BTreeSet::new(),
+            owing,
+            tools,
         };
         self.roll_failure(recipe, job, &mut held);
         Ok((held, spent))
+    }
+
+    /// What a start takes, whether the work owes the rest and, if it does,
+    /// the tools that it selected.
+    fn start_payment(
+        &self,
+        recipes: &RecipeCatalog,
+        recipe: &Recipe,
+        batch: u16,
+    ) -> Result<(Consumption, bool, Vec<String>)> {
+        let needs = &recipe.requirements;
+        let full = self.check_requirements(recipes, needs, batch);
+        let parts =
+            self.in_wave(gates::ITEMS_FURNITURE_TOOLS) && instalments::divisible(needs, batch);
+        match full {
+            Err(_) if parts => {}
+            full => return Ok((full?, false, Vec::new())),
+        }
+        let components = needs
+            .components
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|c| {
+                        let count = c
+                            .count
+                            .checked_mul(i32::from(batch))
+                            .context("crafting count overflow")?;
+                        Ok(Component { count, ..c.clone() })
+                    })
+                    .collect::<Result<_>>()
+            })
+            .collect::<Result<_>>()?;
+        let qualities = needs.qualities.iter().map(|group| group.to_vec()).collect();
+        let start = Requirements {
+            components,
+            tools: instalments::tools(needs, batch, instalments::at_start)?,
+            qualities,
+        };
+        let (spent, tools) = self.plan_choosing(recipes, &start, 1, &Reach::Near)?;
+        Ok((spent, true, tools))
+    }
+
+    /// Whether a start of this work pays its tools in parts, or the work at
+    /// hand still does. For a preview.
+    pub fn craft_instalments(&self, recipes: &RecipeCatalog, id: &str, batch: u16) -> bool {
+        if let Some(job) = self.current_craft().filter(|job| job.recipe == id) {
+            return job.batch == batch && self.items.unfinished.as_ref().is_some_and(|h| h.owing);
+        }
+        recipes.get(id).is_some_and(|recipe| {
+            self.start_payment(recipes, recipe, batch)
+                .is_ok_and(|(_, owing, _)| owing)
+        })
+    }
+
+    /// craft_consume_tools for the twentieths that the work just passed. False
+    /// if it could not pay: they are not asked again, and the work stops.
+    fn pay_steps(
+        &mut self,
+        recipes: &RecipeCatalog,
+        work: &Work<'_>,
+        steps: u32,
+        report: &mut CraftReport,
+        outcome: &mut CraftOutcome,
+    ) -> Result<bool> {
+        if !work.held.owing || steps == 0 {
+            return Ok(true);
+        }
+        let needs = &work.recipe.requirements;
+        let only = |tools| Requirements {
+            components: Vec::new(),
+            tools,
+            qualities: Vec::new(),
+        };
+        // Only the selected tools pay. Another one is selected when the work
+        // is resumed.
+        let share = |full| instalments::per_step(full).saturating_mul(steps);
+        let selected = |groups: Vec<Vec<Component>>| {
+            groups
+                .into_iter()
+                .zip(&work.held.tools)
+                .map(|(mut group, id)| {
+                    group.retain(|tool| tool.id == *id);
+                    group
+                })
+                .collect()
+        };
+        let due = only(selected(instalments::tools(needs, work.batch, share)?));
+        match self.check_requirements(recipes, &due, 1) {
+            Ok(paid) => {
+                self.apply_consumption(&paid);
+                report.consumption.add_tools(paid);
+                Ok(true)
+            }
+            Err(_) => {
+                let there = only(selected(instalments::tools(needs, work.batch, |_| 0)?));
+                outcome.stop = Some(if self.check_requirements(recipes, &there, 1).is_ok() {
+                    CraftStop::Charges
+                } else {
+                    CraftStop::Tool
+                });
+                Ok(false)
+            }
+        }
     }
 
     /// Character::can_continue_craft: replace lost components with the same
@@ -366,7 +525,9 @@ impl World<'_> {
                 .requirements
                 .tools
                 .iter()
-                .map(|group| {
+                .enumerate()
+                .filter(|(i, _)| !held.spent_tools.contains(i))
+                .map(|(_, group)| {
                     group
                         .iter()
                         .map(|tool| Component {
@@ -379,6 +540,15 @@ impl World<'_> {
             qualities: recipe.requirements.qualities.clone(),
         };
         let spent = self.check_requirements(recipes, &needs, 1)?;
+        if held.owing {
+            // BN only looks for the charges of the next twentieth.
+            let next = Requirements {
+                components: Vec::new(),
+                tools: instalments::reselect(&recipe.requirements, batch, &held.tools)?,
+                qualities: Vec::new(),
+            };
+            held.tools = self.plan_choosing(recipes, &next, 1, &Reach::Near)?.1;
+        }
         let mut inputs = spent.components.iter();
         for (group, _, mut count) in missing {
             while count > 0 {
@@ -493,14 +663,14 @@ impl World<'_> {
     }
 
     /// Character::craft_skill_gain
-    fn practise_craft(&mut self, work: &mut Work<'_>) -> Result<()> {
+    fn practise_craft(&mut self, work: &mut Work<'_>) -> Result<u32> {
         let (recipe, held) = (work.recipe, &mut work.held);
         let total = u64::from(work.job.total) * MOVE;
         let reached = (held.progress(&work.job) * STEPS / total) as u8;
         let steps = u32::from(reached.saturating_sub(held.steps));
         held.steps = reached;
         let Some(primary) = recipe.skill_used.as_deref().filter(|_| steps > 0) else {
-            return Ok(());
+            return Ok(steps);
         };
         let time = f64::from(recipe.batch_time(work.batch)?);
         let scale = (f64::from(work.batch) + time / 30_000.) / STEPS as f64;
@@ -518,7 +688,7 @@ impl World<'_> {
                 self.practice(id, points.saturating_mul(steps) / 2, cap(needed));
             }
         }
-        Ok(())
+        Ok(steps)
     }
 
     fn finish_work(
@@ -612,10 +782,38 @@ impl World<'_> {
                 && u64::from(held.steps) <= held.progress(job) * STEPS / total
                 && held.failure.map_or(true, |at| at <= total)
                 && held.groups.len() == options.len()
-                && (options.is_empty() || held.parts().next().is_some()),
+                && (options.is_empty() || held.parts().next().is_some())
+                && (!held.owing
+                    || self.in_wave(gates::ITEMS_FURNITURE_TOOLS)
+                        && instalments::divisible(&recipe.requirements, job.batch))
+                && held.tools.len()
+                    == if held.owing {
+                        recipe.requirements.tools.len()
+                    } else {
+                        0
+                    }
+                && held
+                    .tools
+                    .iter()
+                    .zip(&recipe.requirements.tools)
+                    .all(|(id, group)| group.iter().any(|tool| tool.id == *id)),
             "invalid progress of a craft"
         );
+        let tools = &recipe.requirements.tools;
+        ensure!(
+            held.spent_tools.iter().all(|&i| {
+                job.imported.is_some()
+                    && tools
+                        .get(i)
+                        .is_some_and(|group| group.iter().any(|t| self.is_stack(&t.id)))
+            }),
+            "invalid paid tools of a craft"
+        );
         self.check_parts(recipes, recipe, job.batch, held)?;
+        ensure!(
+            held.parts().all(|part| part.sound_media(self)),
+            "invalid medium of an ingredient"
+        );
         self.items.unfinished = Some(held.clone());
         Ok(())
     }
@@ -659,5 +857,73 @@ fn report(work: &Work<'_>, moves: u32) -> CraftReport {
         completed: false,
         outcome: None,
         recall: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, Catalog, MapSpec, Point, Wave};
+    use serde_json::json;
+
+    /// A craft that owes stops with `Tool` when its selected tool is no
+    /// longer in reach as a twentieth ends. The survivor is moved by hand,
+    /// as nothing else takes a tool away within one request.
+    #[test]
+    fn a_tool_that_is_gone_stops_the_payment() {
+        let rows = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"furniture","id":"f_bench","name":"bench","symbol":"G",
+                "move_cost_mod":0,"required_str":5,"crafting_pseudo_item":"fake_heat"},
+            {"type":"TOOL","id":"fake_heat","name":"heat","flags":[],
+                "ammo":["charcoal"]},
+            {"type":"ammunition_type","id":"charcoal","name":"charcoal",
+                "default":"charcoal"},
+            {"type":"AMMO","id":"charcoal","name":"charcoal","ammo_type":"charcoal",
+                "stack_size":10,"count":30},
+            {"type":"GENERIC","id":"plank","name":"plank"},
+            {"type":"GENERIC","id":"box","name":"box"},
+            {"type":"recipe","result":"box","time":"1 m",
+                "tools":[[["fake_heat",40]]],"components":[[["plank",1]]]}
+        ]);
+        let dir = std::env::temp_dir().join(format!("crt-owing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("owing.json");
+        std::fs::write(&file, rows.to_string()).unwrap();
+        let data = Box::leak(Box::new(Catalog::load_for_mission(&dir).unwrap()));
+        data.recipe_catalog().unwrap();
+        std::fs::remove_file(file).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows":[".G......"],"fill_ter":"t_floor","furniture":{"G":"f_bench"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_senses(Calendar::new(0, 12, 14).unwrap()).unwrap();
+        w.place_item_by_id(Point { x: 1, y: 0 }, "plank", 1)
+            .unwrap();
+        w.place_single_by_id(Point { x: 1, y: 0 }, "charcoal")
+            .unwrap();
+        let recipes = data.recipe_catalog().unwrap();
+        let recipe = recipes.get("box").unwrap();
+        let work = w.open_work(recipes, &recipe.id, 1).unwrap();
+        assert!(work.held.owing);
+        w.player = Point { x: 7, y: 0 };
+        let mut report = CraftReport {
+            recipe: recipe.id.clone(),
+            byproducts: Vec::new(),
+            moves: 0,
+            produced: Vec::new(),
+            consumption: Consumption::default(),
+            completed: false,
+            outcome: None,
+            recall: None,
+        };
+        let mut outcome = CraftOutcome::default();
+        assert!(!w
+            .pay_steps(recipes, &work, 1, &mut report, &mut outcome)
+            .unwrap());
+        assert_eq!(outcome.stop, Some(CraftStop::Tool));
     }
 }

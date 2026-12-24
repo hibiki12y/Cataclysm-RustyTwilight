@@ -727,3 +727,78 @@ fn a_neighbor_in_danger_says_so_in_the_talk_menu() {
         });
     }
 }
+
+/// The list of goods of a shop says when new goods come, in both languages and
+/// sizes, and the JSON of the menu has the moves. A resident without a shop
+/// shows neither. Two shops of the game stand beside the survivor.
+#[test]
+fn the_goods_of_a_shop_show_the_time_to_the_next_delivery() {
+    let templates = ["ranch_scrapper_1", "NPC_evac_shelter_survivor"];
+    let mut game = neighbors(&[]).mission;
+    game.world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    for (template, dir) in templates
+        .into_iter()
+        .zip([Direction::East, Direction::South])
+    {
+        let at = game.world.player().neighbor(dir).unwrap();
+        game.world.spawn_npc(template, at).unwrap();
+    }
+    game.world.advance_time(400).unwrap();
+    let mut game = Session::new(game);
+    game.replay("\"b").unwrap();
+    screens(&game, |lang, screen| {
+        let line = lang.text("다음 입고까지 2일 23시간", "Next delivery in 2d 23h");
+        assert!(screen.contains(line), "{screen}");
+        assert!(screen.contains("> 1 "), "{screen}");
+    });
+    assert_eq!(game.community_info()["restock_in"], 25_919_600);
+    for (moves, ko, en) in [
+        (24_000_000, "5시간 19분", "5h 19m"),
+        (1_915_000, "1분", "1m"),
+    ] {
+        game.mission.world.advance_time(moves).unwrap();
+        screens(&game, |lang, screen| {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        });
+    }
+    game.key(']').unwrap();
+    game.key('b').unwrap();
+    screens(&game, |lang, screen| {
+        let label = lang.text("다음 입고", "Next delivery");
+        assert!(!screen.contains(label), "{screen}");
+    });
+    assert!(game.community_info().get("restock_in").is_none());
+}
+
+/// The draft of a deal shows the totals, the limits of the resident, what it
+/// refuses and the keys, in both languages and at both sizes.
+#[test]
+fn a_deal_shows_totals_limits_and_refusal() {
+    let mut game = campaign(None);
+    game.replay("ws\"s1").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            lang.text("줌 2625¢", "You give 2625¢"),
+            lang.text("외상 한도 0¢", "Trust limit 0¢"),
+            lang.text("갚을 한도 0¢", "Can owe you 0¢"),
+            lang.text("여유", "Room"),
+            "[1]  2625¢ #12 ×1",
+            lang.text(". 확정", ". confirm"),
+        ] {
+            assert!(screen.contains(label), "{label} {screen}");
+        }
+        let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lost = lang.text("나머지는 사라집니다.", "The rest is lost.");
+        assert!(words.contains(lost), "{screen}");
+        assert!(
+            !screen.contains(lang.text(".을 다시", "Press . again")),
+            "{screen}"
+        );
+    });
+    game.key('.').unwrap();
+    screens(&game, |lang, screen| {
+        let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let again = lang.text("거래하려면 .을 다시 누르세요.", "Press . again to trade.");
+        assert!(words.contains(again), "{screen}");
+    });
+}

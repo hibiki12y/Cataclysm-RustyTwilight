@@ -1,6 +1,7 @@
 //! Pet equipment gets its own screen so the leash and saddle controls
 //! remain reachable even on a 56-column terminal.
 use super::{fit_name, Language, Session, View, AMBER, DANGER, DIM, MINT, RUST, WATER};
+use crate::view::vehicles::nested_mark;
 use crt_core::PetBagAction;
 
 impl Language {
@@ -137,12 +138,14 @@ impl View {
                     .min(count.saturating_sub(4));
                 for (i, item) in state.contents.iter().enumerate().skip(start).take(4) {
                     let mark = if i == choices.content_index { '>' } else { ' ' };
-                    let id = match item.slot {
-                        crt_core::PetBagSlot::Stored(id) => format!("#{id} "),
-                        crt_core::PetBagSlot::Native(_) => String::new(),
+                    let (id, inside) = match item.slot {
+                        crt_core::PetBagSlot::Stored(id) => {
+                            (format!("#{id} "), nested_mark(self.language, world, id))
+                        }
+                        crt_core::PetBagSlot::Native(_) => Default::default(),
                     };
                     lines.push(line(&format!(
-                        "{mark} {id}{} ×{}   {} ml",
+                        "{mark} {id}{} ×{}{inside}   {} ml",
                         fit_name(&item.kind, 24),
                         item.count,
                         item.volume_ml

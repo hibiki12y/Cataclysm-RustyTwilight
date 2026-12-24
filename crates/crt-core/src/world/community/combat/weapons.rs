@@ -97,12 +97,7 @@ pub(super) fn best(distance: u16, candidates: &[(u8, f64)]) -> Option<usize> {
 /// What a resident holds after a choice: the weapon and the carried items are
 /// one pool. The result does not depend on the choices before.
 pub(super) fn regrip(gear: &mut NpcGear, held: Option<u64>) {
-    let mut pool: Vec<u64> = gear
-        .weapon
-        .iter()
-        .chain(&gear.carried)
-        .copied()
-        .collect();
+    let mut pool: Vec<u64> = gear.weapon.iter().chain(&gear.carried).copied().collect();
     pool.sort_unstable();
     let index = held.and_then(|id| pool.iter().position(|&item| item == id));
     if held.is_some() && index.is_none() {

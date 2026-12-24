@@ -6,6 +6,7 @@ mod body;
 
 use super::{BnSave, Catalog, Player, World};
 use crate::{
+    catalog::Kind,
     world::{bionics::Bionics, magic::experience_limit, rules::Wave},
     Spell,
 };
@@ -131,6 +132,10 @@ pub(super) fn resident_spells(
 }
 
 impl Progress {
+    pub(super) fn mutation_ids(&self) -> impl Iterator<Item = &str> {
+        self.mutations.iter().map(String::as_str)
+    }
+
     pub(super) fn unmodified_rider(&self) -> bool {
         self.mutations.is_empty() && self.implants.is_empty()
     }
@@ -180,10 +185,9 @@ impl Progress {
         }
         for module in input.my_bionics {
             ensure!(valid_id(&module.id), "invalid BN implant id");
-            let Some(b) = data
-                .bionic(&module.id)
-                .filter(|b| data.surgical_bionic(b) || b.food_parasite_immune || b.taste_blocker())
-            else {
+            let Some(b) = data.bionic(&module.id).filter(|b| {
+                data.bionic_support(b, Some(wave)) || b.food_parasite_immune || b.taste_blocker()
+            }) else {
                 warnings.insert("Unsupported bionic modules were omitted.".into());
                 continue;
             };
@@ -204,7 +208,12 @@ impl Progress {
                     }
                 }
             }
-            if module.powered && (data.surgical_switch(b) || b.taste_blocker()) {
+            let switch = data.added_bionic(b, Some(wave)) == Some(Kind::Switch);
+            // BN writes 0 or 1. The first second after a switch is free.
+            if switch && module.powered && module.charge > 0 {
+                result.startup.insert(module.id.clone());
+            }
+            if module.powered && (data.surgical_switch(b) || b.taste_blocker() || switch) {
                 result.active.insert(module.id.clone());
             } else if module.powered || module.ammo_count != 0 {
                 warnings.insert("Some bionic activation or ammunition states were reset.".into());
@@ -250,8 +259,13 @@ impl Progress {
             Bionics::validate_fuel(data, &result.implants, &result.fuel)?;
         }
         result.power_j = u64::from(crate::catalog::joules(&input.power_level)?);
-        let capacity =
-            Bionics::check_import(data, &result.implants, &result.active, result.power_j)?;
+        let capacity = Bionics::check_import(
+            data,
+            &result.implants,
+            &result.active,
+            result.power_j,
+            Some(wave),
+        )?;
         if !input.max_power_level.is_null() {
             let limit = u64::from(crate::catalog::joules(&input.max_power_level)?);
             ensure!(result.power_j <= limit, "BN power exceeds stated capacity");
@@ -349,7 +363,13 @@ impl Progress {
         world.enable_mutations(&traits)?;
         world.import_mutations(&self.mutations, &self.spell_classes)?;
         // Check the original power before the optional starter kit adds storage.
-        Bionics::check_import(data, &self.implants, &self.active, self.power_j)?;
+        Bionics::check_import(
+            data,
+            &self.implants,
+            &self.active,
+            self.power_j,
+            world.wave(),
+        )?;
         let mut installed: Vec<_> = self
             .implants
             .iter()

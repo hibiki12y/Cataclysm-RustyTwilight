@@ -5,6 +5,7 @@ use super::{
     births::{BodyReplay, SlotRange},
     ensure, Context, Lifecycle, Result, World, DAY, MAX_STAGES, REVIVAL,
 };
+use crate::world::{bionics::whole_water, gates};
 use std::collections::BTreeSet;
 
 /// Net changes in the population alone do not equal the survivor's kill count.
@@ -232,6 +233,7 @@ impl World<'_> {
                         && (self.monster_guns_enabled()
                             || self.robot_pulses_enabled()
                             || self.death_blasts_enabled()
+                            || self.faction_fights()
                             || self.native_companions_enabled()
                                 && def.is_some_and(|d| self.native_companion_actions_enabled()
                                     || d.animal_mount()
@@ -279,6 +281,15 @@ impl World<'_> {
                         && def.map_or(true, |d| d.can_leave_corpse(s.corpse_rules())),
                     "invalid corpse"
                 );
+                // A partial draw leaves some water, less than the whole body.
+                ensure!(
+                    c.water_left.map_or(true, |left| {
+                        self.in_wave(gates::SM_BIONIC_SURVIVAL)
+                            && left > 0
+                            && def.is_some_and(|d| left < whole_water(d.volume_ml))
+                    }),
+                    "invalid water in a corpse"
+                );
                 let rots = s.decay_rules.is_some()
                     && def.is_some_and(|d| initial.map.catalog().corpse_shelf_seconds(d) > 0);
                 // Actors stop at paused_at, but a parked body keeps aging
@@ -286,7 +297,15 @@ impl World<'_> {
                 c.validate_age(self.elapsed_moves, rots, self.food_temperature_enabled())?;
                 let nogib = def.is_some_and(|d| d.flags.contains("NOGIB"));
                 c.check_damage(s.yield_rules.is_some(), nogib)?;
-                let deadline = if revives && !c.pulped {
+                ensure!(
+                    if self.butchery_methods_enabled() {
+                        c.carved.check(c.died_at, self.elapsed_moves)
+                    } else {
+                        c.carved.is_empty()
+                    },
+                    "invalid cuts of a corpse"
+                );
+                let deadline = if revives && c.can_rise() {
                     f.waits_from(c.died_at).checked_add(REVIVAL)
                 } else {
                     None

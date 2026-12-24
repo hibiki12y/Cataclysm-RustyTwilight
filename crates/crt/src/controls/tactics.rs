@@ -1,8 +1,9 @@
 //! Free inspection and selection are separate from actions. A completed
 //! command records the final tab and row without the user's scrolling.
 
-use super::{Mode, Session};
+use super::{panels::SELECT, Mode, Session};
 use crate::mission::{Mission, Phase};
+use crate::view::butchery;
 use anyhow::{ensure, Context, Result};
 use crt_core::{Corpse, ItemInstance, Monster, World};
 use serde::{Deserialize, Serialize};
@@ -105,6 +106,8 @@ impl TacticsReport {
                 Style | Technique => self.moves == 0 && self.complete && self.products == 0,
                 Escape | Study => self.moves > 0 && self.products == 0,
                 Pulp => self.moves > 0 && self.complete && self.products == 0,
+                // A list makes the work of a new game and writes no report.
+                Butcher if world.butchery_methods_enabled() => false,
                 Butcher if yields => {
                     self.moves > 0
                         && (self.products == 0 || self.complete && !self.ruined)
@@ -296,6 +299,7 @@ impl Session<'_> {
     pub(crate) fn asks_about_remains(&self) -> bool {
         let w = &self.mission.world;
         self.tactics.page == TacticsPage::Corpses
+            && !w.butchery_methods_enabled()
             && TacticsMenu::bodies(w)
                 .get(self.tactics.index)
                 .is_some_and(|c| w.dreads_butchering(c.slot))
@@ -361,6 +365,20 @@ impl Session<'_> {
                 ensure!((1..=count).contains(&row), "invalid tactics row");
                 menu.index = row - 1;
                 menu.typing = true;
+            }
+            // The list of methods opens free and records nothing.
+            'b' if menu.page == TacticsPage::Corpses
+                && self.mission.world.butchery_methods_enabled() =>
+            {
+                let index = menu.index;
+                let slot = TacticsMenu::bodies(&self.mission.world)
+                    .get(index)
+                    .context("no reachable corpse")?
+                    .slot;
+                self.open_panel(butchery::PANEL.id)?;
+                if let Some(row) = butchery::first_row(self, slot) {
+                    self.pick(butchery::PANEL.id, row, SELECT)?;
+                }
             }
             _ => {
                 let result = menu.apply(&mut self.mission, key);

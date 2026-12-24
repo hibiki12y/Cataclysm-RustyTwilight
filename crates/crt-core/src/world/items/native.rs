@@ -19,7 +19,7 @@ mod wear;
 
 use super::{super::FADED_LIMIT, World};
 use crate::{
-    character::{NativeItemState, StartingItem},
+    character::{NativeItemState, StartingItem, UnfinishedCraft},
     Item, Point, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
@@ -35,6 +35,17 @@ pub(in crate::world) struct NativeStates(BTreeMap<u64, Arc<NativeItemState>>);
 impl NativeStates {
     pub(super) fn get(&self, id: u64) -> Option<&NativeItemState> {
         self.0.get(&id).map(Arc::as_ref)
+    }
+
+    /// The work inside every unfinished item, on any floor.
+    pub(super) fn crafts(&self) -> impl Iterator<Item = &UnfinishedCraft> {
+        self.0.values().filter_map(|state| state.craft.as_deref())
+    }
+
+    /// The type of every mod that sits in a tool.
+    pub(super) fn toolmod_ids(&self) -> impl Iterator<Item = &str> + '_ {
+        let parts = self.0.values().flat_map(|state| &state.toolmods);
+        parts.map(|part| part.id.as_str())
     }
 
     /// The ids of the running tools, in order.
@@ -260,6 +271,7 @@ impl World<'_> {
         let floors =
             std::iter::once(&self.map).chain(self.zones.parked.values().map(|zone| &zone.map));
         natives
+            .chain(self.contained_creatures())
             .filter_map(|m| m.native.as_ref())
             .flat_map(|native| &native.items)
             .chain(self.original_cat_items())
@@ -348,9 +360,13 @@ impl World<'_> {
         ensure!(
             state.as_ref().map_or(true, |s| s.valid()
                 && s.magazine.is_none()
+                && self.valid_faults(kind, s)
                 && (!s.singed() || self.burns_fuel())),
             "invalid item state"
         );
+        if let Some(state) = state.as_ref().filter(|s| s.craft.is_some()) {
+            self.check_unfinished_item(kind, state)?;
+        }
         if self.instance(id).is_some() {
             self.items.isolate(id);
         }

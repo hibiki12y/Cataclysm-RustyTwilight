@@ -2,6 +2,10 @@
 use super::*;
 
 fn start(seed: u64) -> (World<'static>, Building<'static>) {
+    start_in(seed, None)
+}
+
+fn start_in(seed: u64, wave: Option<crate::Wave>) -> (World<'static>, Building<'static>) {
     let d = data();
     let (book, owner) = d
         .data
@@ -13,8 +17,18 @@ fn start(seed: u64) -> (World<'static>, Building<'static>) {
     let mut w = base(&book, owner.as_deref().unwrap());
     let mut profile = crate::character::CharacterProfile::valley(crate::Survivor::new(d.data), 1);
     profile.skills.insert("computer".into(), 10);
+    if let Some(wave) = wave {
+        w.enable_wave(wave).unwrap();
+    }
     w.set_survivor(profile.survivor(d.data)).unwrap();
     w.enable_training(&profile).unwrap();
+    if wave.is_some() {
+        // The partly loaded ammunition of the laboratory needs these.
+        w.seed_combat(seed);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+    }
     w.enable_settlement(Default::default()).unwrap();
     w.enable_mission_events(None).unwrap();
     w.enable_mission_rewards().unwrap();
@@ -113,6 +127,36 @@ fn lab_rooms_armory_requires_its_own_console() {
     assert!(w.walking_route(inside).is_some());
     let w = reload(&w, &initial, &b);
     assert_eq!(w.map().at(door).unwrap().terrain.id, "t_door_metal_c");
+    assert!(w.walking_route(inside).is_some());
+}
+
+/// With the rules for terminals the armory console has its own screen: the key
+/// `z` no longer hacks it, and breaking the login (3 dice, 10 moves at skill
+/// 10) then "Open Armory Door" opens the racks and survives a save.
+#[test]
+fn lab_rooms_armory_is_hacked_from_its_screen() {
+    let (initial, b) = start_in(0, Some(crate::Wave::CURRENT));
+    let mut w = initial.clone();
+    enter(&mut w, &b);
+    change(&mut w, &b, Vertical::Down);
+    let at = Point { x: 13, y: 20 };
+    let inside = Point { x: 11, y: 19 };
+    approach(&mut w, at);
+    assert!(!w.armory_console(at));
+    assert!(w.unlock_armory(at).is_err());
+    let view = w.terminal(at).unwrap();
+    assert_eq!((view.name, view.security), ("Armory Access", 3));
+    let login = view.login.unwrap();
+    assert_eq!((login.cost, login.block), (10, None));
+    let option = view.commands[0].option;
+    assert_eq!(
+        w.hack_terminal(at).unwrap(),
+        crate::HackReport::Passed(None)
+    );
+    w.run_terminal(at, option).unwrap();
+    assert!(w.walking_route(inside).is_some());
+    let w = reload(&w, &initial, &b);
+    assert_eq!(w.terminal(at).unwrap().security, 0);
     assert!(w.walking_route(inside).is_some());
 }
 

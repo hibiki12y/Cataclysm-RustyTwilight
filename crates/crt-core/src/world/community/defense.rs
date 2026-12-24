@@ -59,8 +59,7 @@ impl World<'_> {
         let (Some(c), Some(npc)) = (self.community.as_ref(), self.npc(id)) else {
             return 0.0;
         };
-        if c
-            .data
+        if c.data
             .templates()
             .get(&npc.template)
             .and_then(|t| c.data.classes().get(&t.class))

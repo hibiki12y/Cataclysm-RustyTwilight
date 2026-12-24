@@ -14,19 +14,42 @@
 //!   with the part when another part is removed and all later indices shift.
 //! - Empty state stays out of the snapshot.
 use super::{BrokenPart, State, Vehicle, VehicleCatalog, VehicleReport, World};
-use crate::{Map, Point, Wave};
+use crate::{world::gates, Map, Point, Wave};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 /// In the order in which they act.
 const SYSTEMS: &[System] = &[
     super::towing::ROW,
+    super::generators::ROW,
     WRECK,
+    DOORS,
+    super::noise::NOISE,
+    super::loot::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]
     tests::DRILL,
 ];
+
+/// Doors and curtains. Their rules are in `access`.
+const DOORS: System = System {
+    name: "open",
+    wave: gates::VEH_ACCESS_DOORS,
+    check: Some(check_doors),
+    ..System::NONE
+};
+
+fn check_doors(case: &Case<'_, '_>) -> Result<()> {
+    ensure!(
+        case.vehicle
+            .parts
+            .iter()
+            .all(|p| !p.systems.open || case.data.parts()[&p.part].flags.contains("OPENABLE")),
+        "only a door or a curtain can stand open"
+    );
+    Ok(())
+}
 
 /// State of a whole vehicle. One optional field for each system, left out of
 /// the snapshot while it is empty.
@@ -36,6 +59,13 @@ pub struct VehicleSystems {
     /// Mapgen joined several vehicles into this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) wreck: bool,
+    /// The last backfire.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) noise: Option<super::noise::Backfire>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,
@@ -48,6 +78,21 @@ pub struct PartSystems {
     /// This part holds one end of a tow line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) tow_hook: bool,
+    /// A door or curtain that stands open. Closed parts are left out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    open: bool,
+    /// This loudspeaker plays.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) noise: Option<super::noise::Playing>,
+    #[serde(
+        default,
+        skip_serializing_if = "super::generators::Generator::is_empty"
+    )]
+    pub(super) generator: super::generators::Generator,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<u16>,
@@ -62,6 +107,15 @@ impl VehicleSystems {
 impl PartSystems {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Whether this door or curtain stands open.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub(super) fn set_open(&mut self, open: bool) {
+        self.open = open;
     }
 }
 
@@ -165,7 +219,6 @@ pub(super) struct Case<'a, 'd> {
 }
 
 impl System {
-    #[cfg_attr(not(test), allow(dead_code))] // Until the first system.
     pub const NONE: Self = Self {
         name: "",
         wave: 0,

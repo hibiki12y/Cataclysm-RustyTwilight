@@ -384,7 +384,8 @@ impl Session {
         let grid = Grid::connect(
             &lua,
             center,
-            w.grid_in_zone(&zone, power_at).map_or(0, |g| g.stored_kj),
+            w.grid_in_zone(&zone, power_at)
+                .map_or(0, |g| g.available_kj()),
         )?;
         checked(lua.set_named_registry_value("crt.window", window.clone()))?;
         let params = checked(lua.create_table())?;

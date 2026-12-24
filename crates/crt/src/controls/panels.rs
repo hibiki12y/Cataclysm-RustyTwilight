@@ -89,7 +89,6 @@ pub(crate) enum Step {
         text: String,
         limit: usize,
     },
-    #[cfg_attr(not(test), allow(dead_code))] // Until a list asks for one square.
     Square {
         from: Point,
     },
@@ -99,12 +98,21 @@ pub(crate) enum Step {
     /// The state changed, and the list gives way to another screen. It is
     /// recorded like `Changed`.
     Then(After),
+    /// Show another page of the same list. Free. 0 is not a page.
+    Page(u64),
+    /// Like `Changed`, but the map shows, with the cursor on this square.
+    ChangedSquare {
+        from: Point,
+    },
 }
 
 impl Step {
     /// The state of the game changed, so the choice goes into the history.
     fn changed(&self) -> bool {
-        matches!(self, Self::Changed | Self::Then(_))
+        matches!(
+            self,
+            Self::Changed | Self::Then(_) | Self::ChangedSquare { .. }
+        )
     }
 }
 
@@ -119,6 +127,23 @@ pub(crate) enum After {
         id: u32,
         quest: Option<usize>,
     },
+}
+
+/// Pages that a list can stack above its first one.
+const PAGE_LIMIT: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    /// What the page shows. The list checks it again each time.
+    pub key: u64,
+    /// The row that opened it, which Esc selects again. 0 for none.
+    #[serde(default, skip_serializing_if = "is_no_row")]
+    pub row: u64,
+}
+
+fn is_no_row(row: &u64) -> bool {
+    *row == NO_ROW
 }
 
 /// The state of the open list. It is saved like the other menus.
@@ -140,6 +165,9 @@ pub struct PanelMenu {
     /// How often `>` was pressed to read on in the text of a list.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub read: u16,
+    /// Pages opened above the first one, the last one is shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<Page>,
 }
 
 fn is_zero(read: &u16) -> bool {
@@ -182,6 +210,19 @@ impl fmt::Display for Gone {
 }
 
 impl std::error::Error for Gone {}
+
+/// The error of a choice that changed nothing and has an answer for the
+/// player. The answer takes the notice row from the news of an earlier action.
+#[derive(Debug)]
+pub(crate) struct Said(pub Message);
+
+impl fmt::Display for Said {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.0.text(Language::En))
+    }
+}
+
+impl std::error::Error for Said {}
 
 /// Letters of actions. P, Q and R save, quit and restart; J, K, W and S move
 /// the cursor. Enter sends '.'.
@@ -238,6 +279,8 @@ impl PanelMenu {
                     && (!edit.is_filter() || edit.text == self.filter)
             })
             && self.cursor.map_or(true, |c| c.area || c.anchor.is_none())
+            && self.pages.len() <= PAGE_LIMIT
+            && self.pages.iter().all(|page| page.key != 0)
     }
 
     /// The rest needs the restored game.
@@ -306,7 +349,7 @@ impl Session<'_> {
         let def = self.listed(id)?;
         let step = (def.open)(self);
         ensure!(
-            !step.changed() && step != Step::Close,
+            !step.changed() && !matches!(step, Step::Close | Step::Page(_)),
             "a list cannot act when it opens"
         );
         self.check(&step)?;
@@ -337,10 +380,11 @@ impl Session<'_> {
                     && plain_text(text, *limit),
                 "invalid text field {field}"
             ),
-            Step::Square { from } | Step::Area { from } => ensure!(
+            Step::Square { from } | Step::Area { from } | Step::ChangedSquare { from } => ensure!(
                 self.mission.world.map().at(*from).is_some(),
                 "the cursor starts outside the map"
             ),
+            Step::Page(key) => ensure!(*key != 0, "no such page"),
             Step::Changed | Step::Then(_) | Step::Free | Step::Close => {}
         }
         Ok(())
@@ -355,7 +399,7 @@ impl Session<'_> {
             anchor: None,
         };
         // The line on screen is another one now.
-        if step == Step::Changed {
+        if step.changed() || matches!(step, Step::Page(_)) {
             self.panel.read = 0;
         }
         match step {
@@ -376,6 +420,18 @@ impl Session<'_> {
             }
             Step::Square { from } => self.panel.cursor = Some(cursor(from, false)),
             Step::Area { from } => self.panel.cursor = Some(cursor(from, true)),
+            Step::Page(key) => {
+                // A page chosen on the map is the only one above the list.
+                let row = self.panel.row.take().unwrap_or(NO_ROW);
+                self.panel.pages.push(Page { key, row });
+                self.panel.filter.clear();
+            }
+            Step::ChangedSquare { from } => {
+                self.panel.pages.clear();
+                self.panel.row = None;
+                self.panel.filter.clear();
+                self.panel.cursor = Some(cursor(from, false));
+            }
         }
     }
 
@@ -438,7 +494,19 @@ impl Session<'_> {
     pub(crate) fn choose(&mut self, panel: &str, row: u64, deed: Deed) -> Result<()> {
         let (def, enabled) = self.shown(panel, row)?;
         ensure!(enabled, "this row cannot be chosen now");
+        let from_map = matches!(deed, Deed::Square(_));
         let step = self.perform(def, row, deed)?;
+        if matches!(step, Step::Page(_)) {
+            if from_map {
+                self.panel.pages.clear();
+                self.panel.row = None;
+            } else {
+                ensure!(self.panel.pages.len() < PAGE_LIMIT, "too many pages");
+                self.panel.row = Some(row).filter(|&row| row != 0);
+            }
+            self.follow(step);
+            return Ok(());
+        }
         self.settle_step(panel, row, step);
         Ok(())
     }
@@ -476,7 +544,7 @@ impl Session<'_> {
             }
             return;
         }
-        if finished || step == Step::Changed && self.listed(panel).is_err() {
+        if finished || step.changed() && self.listed(panel).is_err() {
             self.cancel();
             return;
         }
@@ -488,6 +556,10 @@ impl Session<'_> {
         );
         self.panel.row = chosen.or(self.panel.row.filter(|_| !pending));
         let changed = step == Step::Changed;
+        if matches!(step, Step::ChangedSquare { .. }) {
+            self.follow(step);
+            return;
+        }
         self.follow(step);
         let gone = |row| !data::visible(self).contains(&row);
         if changed && self.panel.row.is_some_and(gone) {
@@ -520,6 +592,9 @@ impl Session<'_> {
         });
         if !step.as_ref().is_ok_and(Step::changed) {
             (self.mission, self.report, self.notice) = before;
+            if let Some(Said(answer)) = step.as_ref().err().and_then(|e| e.downcast_ref()) {
+                self.notice = Some(Notice::Kept(answer.clone()));
+            }
             return step;
         }
         if self.report.is_none() && self.mission.last.is_none() {
@@ -565,7 +640,14 @@ impl Session<'_> {
             return self.cursor_key(cursor, key);
         }
         match key {
-            '\u{1b}' => self.cancel(),
+            '\u{1b}' => match self.panel.pages.pop() {
+                Some(page) => {
+                    self.panel.row = Some(page.row).filter(|&row| row != NO_ROW);
+                    self.panel.filter.clear();
+                    self.panel.read = 0;
+                }
+                None => self.cancel(),
+            },
             '/' => {
                 self.panel.edit = Some(Edit {
                     field: FILTER.into(),
@@ -634,7 +716,8 @@ impl Session<'_> {
                 let (id, row) = (menu.id.clone(), menu.row.unwrap_or(0));
                 // A refused text stays open, so the player can correct it.
                 let result = self.choose(&id, row, deed);
-                if result.is_err() {
+                // A choice that says why keeps its own words.
+                if result.as_ref().is_err_and(|error| !error.is::<Said>()) {
                     self.notice = Some(Notice::Kept(Message::new(
                         Tone::Warn,
                         "이 값은 받을 수 없습니다. 고쳐 쓰세요.",
