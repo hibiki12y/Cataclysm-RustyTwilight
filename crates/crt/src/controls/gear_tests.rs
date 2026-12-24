@@ -59,7 +59,10 @@ fn a_worn_holster_takes_and_draws_a_pistol() {
     open(&mut table, &mut game, holster);
     let store = row_named(&game, "Holster", "Glock 19");
     check_frames(&game, |language| {
-        vec![language.text("넣기", "Holster").into(), "Glock 19".into()]
+        vec![
+            language.text("넣기", "Holster").into(),
+            language.text("글록 19", "Glock 19").into(),
+        ]
     });
     send(&mut table, choose_row(store, '.'), &mut game);
     let world = &game.mission.world;

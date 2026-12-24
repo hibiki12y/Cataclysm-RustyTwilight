@@ -37,9 +37,9 @@ fn mod_name(language: Language, id: &str) -> &str {
     language.text(ko, en)
 }
 
-fn material_name<'a>(world: &'a World, id: &'a str) -> &'a str {
+fn material_name<'a>(language: Language, world: &'a World, id: &'a str) -> &'a str {
     let kind = world.map().catalog().item_kind(id);
-    kind.map_or(id, |kind| kind_name(world, kind))
+    kind.map_or(id, |kind| kind_name(language, world, kind))
 }
 
 /// The row of the use menu for a sewing tool.
@@ -47,7 +47,11 @@ pub(super) fn entry(world: &World, tool: u64, language: Language) -> Option<Pane
     let kind = world.instance(tool)?.kind;
     let label = language.text("옷 개조", "Modify clothing");
     let charges = format!("×{}", world.sewing_thread(tool));
-    let cells = [kind_name(world, kind).to_owned(), label.to_owned(), charges];
+    let cells = [
+        kind_name(language, world, kind).to_owned(),
+        label.to_owned(),
+        charges,
+    ];
     let mut row = PanelRow::new(entry_row(tool)?, cells);
     let ready = world.sewing_ready(tool);
     row.enabled = ready.is_ok();
@@ -104,7 +108,7 @@ fn garments(world: &World, tool: u64, language: Language) -> ListPanel {
             let worn = world.instance(garment).is_some_and(|it| it.equipped);
             let count = world.clothing_mods_of(garment).len();
             let cells = [
-                name(world, garment),
+                name(language, world, garment),
                 if worn { tr("착용", "worn") } else { "" }.to_owned(),
                 format!("{} {count}", tr("개조", "mods")),
             ];
@@ -189,7 +193,7 @@ fn mods(world: &World, choice: Choice, menu: &PanelMenu, language: Language) -> 
             extra: at,
         };
         let cost = offer.as_ref().ok().filter(|o| !o.installed).map(|o| {
-            let material = material_name(world, &o.material);
+            let material = material_name(language, world, &o.material);
             format!("{material}×{} {}{}", o.count, tr("충전 ", "chg "), o.thread)
         });
         let cells = [
@@ -212,7 +216,7 @@ fn mods(world: &World, choice: Choice, menu: &PanelMenu, language: Language) -> 
                 Err(crt_core::GearDenial::Material { item, need }) => format!(
                     "{what}: {} {}×{need}",
                     tr("재료가 모자랍니다.", "Not enough material."),
-                    material_name(world, &item)
+                    material_name(language, world, &item)
                 ),
                 Err(denial) => format!("{what}: {}", reason(language, &denial)),
             };
@@ -249,7 +253,7 @@ fn mods(world: &World, choice: Choice, menu: &PanelMenu, language: Language) -> 
             rows.push(row);
         }
     }
-    titled(name(world, garment), rows, language)
+    titled(name(language, world, garment), rows, language)
 }
 
 fn confirm(world: &World, choice: Choice, language: Language) -> ListPanel {
@@ -287,25 +291,30 @@ fn confirm(world: &World, choice: Choice, language: Language) -> ListPanel {
             );
             Some(row)
         });
-    titled(name(world, garment), offer.into_iter().collect(), language)
+    titled(
+        name(language, world, garment),
+        offer.into_iter().collect(),
+        language,
+    )
 }
 
-fn garment_name<'a>(world: &'a World, garment: Option<Item>) -> &'a str {
-    garment.map_or("", |kind| kind_name(world, kind))
+fn garment_name<'a>(language: Language, world: &'a World, garment: Option<Item>) -> &'a str {
+    garment.map_or("", |kind| kind_name(language, world, kind))
 }
 
 /// BN's words for the outcome of one attempt.
 pub(crate) fn sewn(world: &World, garment: Option<Item>, report: &ModReport) -> Message {
-    let what = garment_name(world, garment);
+    let ko_what = garment_name(Language::Ko, world, garment);
+    let what = garment_name(Language::En, world, garment);
     let (tone, ko, en) = match report.outcome {
         ModOutcome::Installed => (
             Tone::Good,
-            format!("{what}: 개조했습니다."),
+            format!("{ko_what}: 개조했습니다."),
             format!("You modify your {what}!"),
         ),
         ModOutcome::InstalledCostly => (
             Tone::Good,
-            format!("{what}: 개조했지만 실을 많이 낭비했습니다."),
+            format!("{ko_what}: 개조했지만 실을 많이 낭비했습니다."),
             format!("You modify your {what}, but waste a lot of charges."),
         ),
         ModOutcome::FailedMaterial => (
@@ -315,12 +324,12 @@ pub(crate) fn sewn(world: &World, garment: Option<Item>, report: &ModReport) -> 
         ),
         ModOutcome::FailedDamaged => (
             Tone::Danger,
-            format!("{what}: 개조하다가 망가뜨렸습니다!"),
+            format!("{ko_what}: 개조하다가 망가뜨렸습니다!"),
             format!("You damage your {what} trying to modify it!"),
         ),
         ModOutcome::Destroyed => (
             Tone::Danger,
-            format!("{what}: 망가져 없어졌습니다!"),
+            format!("{ko_what}: 망가져 없어졌습니다!"),
             format!("You destroy your {what}!"),
         ),
     };
@@ -328,11 +337,12 @@ pub(crate) fn sewn(world: &World, garment: Option<Item>, report: &ModReport) -> 
 }
 
 pub(crate) fn destroyed(world: &World, garment: Option<Item>, mod_id: &str) -> Message {
-    let what = garment_name(world, garment);
+    let ko_what = garment_name(Language::Ko, world, garment);
+    let what = garment_name(Language::En, world, garment);
     Message::new(
         Tone::Good,
         &format!(
-            "{what}: {}을(를) 없앴습니다.",
+            "{ko_what}: {}을(를) 없앴습니다.",
             mod_name(Language::Ko, mod_id)
         ),
         &format!(
@@ -343,9 +353,10 @@ pub(crate) fn destroyed(world: &World, garment: Option<Item>, mod_id: &str) -> M
 }
 
 pub(crate) fn practised(world: &World, garment: u64, moves: u32) -> Message {
-    let what = name(world, garment);
+    let ko_what = name(Language::Ko, world, garment);
+    let what = name(Language::En, world, garment);
     let ko = format!(
-        "바느질을 연습했습니다 ({}). {what}",
+        "바느질을 연습했습니다 ({}). {ko_what}",
         time(Language::Ko, world, moves)
     );
     let en = format!(

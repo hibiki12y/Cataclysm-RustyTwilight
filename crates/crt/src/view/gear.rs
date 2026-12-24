@@ -12,12 +12,12 @@ use crate::{
     messages::Message,
 };
 
-pub(super) fn kind_name<'a>(world: &'a World, kind: Item) -> &'a str {
+pub(super) fn kind_name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
     let def = world.item_definition(kind);
-    def.map_or(world.item_id(kind), |def| &def.name)
+    def.map_or_else(|| world.item_id(kind), |def| language.item_name(def))
 }
 
-pub(super) fn name(world: &World, id: u64) -> String {
+pub(super) fn name(language: Language, world: &World, id: u64) -> String {
     let inside = || {
         let parent = world.instances().find_map(|it| {
             let child = world.nested(it.id).find(|n| n.id == id)?;
@@ -26,7 +26,9 @@ pub(super) fn name(world: &World, id: u64) -> String {
         parent
     };
     let kind = world.instance(id).map(|it| it.kind).or_else(inside);
-    kind.map_or_else(String::new, |kind| kind_name(world, kind).to_owned())
+    kind.map_or_else(String::new, |kind| {
+        kind_name(language, world, kind).to_owned()
+    })
 }
 
 pub(super) fn time(language: Language, world: &World, moves: u32) -> String {
@@ -113,27 +115,38 @@ pub(crate) fn done(
     other: Option<Item>,
     moves: u32,
 ) -> Message {
-    let named = |kind: Option<Item>| kind.map_or("", |kind| kind_name(world, kind));
-    let (host, other) = (named(host), named(other));
+    let named =
+        |language, kind: Option<Item>| kind.map_or("", |kind| kind_name(language, world, kind));
+    let (ko_host, ko_other) = (named(Language::Ko, host), named(Language::Ko, other));
+    let (host, other) = (named(Language::En, host), named(Language::En, other));
     let took = |language: Language| time(language, world, moves);
     let (ko, en) = match choice.verb {
         Verb::Draw => (
-            format!("{other}: {host}에서 꺼냈습니다 ({}).", took(Language::Ko)),
+            format!(
+                "{ko_other}: {ko_host}에서 꺼냈습니다 ({}).",
+                took(Language::Ko)
+            ),
             format!("You draw your {other} ({}).", took(Language::En)),
         ),
         Verb::Store => (
-            format!("{other}: {host}에 넣었습니다 ({}).", took(Language::Ko)),
+            format!(
+                "{ko_other}: {ko_host}에 넣었습니다 ({}).",
+                took(Language::Ko)
+            ),
             format!("You holster your {other} ({}).", took(Language::En)),
         ),
         Verb::Load => (
-            format!("{other}: {host}에 채웠습니다 ({}).", took(Language::Ko)),
+            format!(
+                "{ko_other}: {ko_host}에 채웠습니다 ({}).",
+                took(Language::Ko)
+            ),
             format!(
                 "You store the {other} in your {host} ({}).",
                 took(Language::En)
             ),
         ),
         Verb::Unload => (
-            format!("{host}: 비웠습니다."),
+            format!("{ko_host}: 비웠습니다."),
             format!("You unload your {host}."),
         ),
         // The sewing verbs have their own words.
@@ -171,7 +184,7 @@ pub(crate) fn entries(game: &Session, language: Language) -> Vec<PanelRow> {
                     format!("{rounds}/{}", spec.capacity),
                 )
             };
-            let title = kind_name(world, it.kind).to_owned();
+            let title = kind_name(language, world, it.kind).to_owned();
             let cells = [title, label.to_owned(), inside];
             let mut row = PanelRow::new(entry_row(it.id)?, cells);
             row.enabled = world.weapon_instance() != Some(it.id);
@@ -249,7 +262,7 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
             };
             let cells = [
                 tr("꺼내기", "Draw").to_owned(),
-                kind_name(world, held.kind).to_owned(),
+                kind_name(language, world, held.kind).to_owned(),
                 String::new(),
             ];
             choices.push((choice, cells));
@@ -272,7 +285,7 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
             };
             let cells = [
                 tr("넣기", "Holster").to_owned(),
-                kind_name(world, it.kind).to_owned(),
+                kind_name(language, world, it.kind).to_owned(),
                 state.to_owned(),
             ];
             choices.push((choice, cells));
@@ -287,7 +300,7 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
             };
             let cells = [
                 tr("비우기", "Unload").to_owned(),
-                name(world, pack),
+                name(language, world, pack),
                 format!("×{rounds}"),
             ];
             choices.push((choice, cells));
@@ -304,7 +317,7 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
             };
             let cells = [
                 tr("채우기", "Store").to_owned(),
-                kind_name(world, it.kind).to_owned(),
+                kind_name(language, world, it.kind).to_owned(),
                 format!("×{}", world.item_units(it.id)),
             ];
             choices.push((choice, cells));
@@ -313,11 +326,11 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
     let title = if choices.is_empty() {
         format!(
             "{}: {}",
-            name(world, host),
+            name(language, world, host),
             tr("넣을 것이 없습니다", "nothing to put in")
         )
     } else {
-        name(world, host)
+        name(language, world, host)
     };
     let mut list = ListPanel::new(PANEL.id, title);
     list.rows = choices
