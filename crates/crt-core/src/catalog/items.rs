@@ -1802,6 +1802,7 @@ impl Loaded {
                 "material_thickness",
                 "coverage",
                 "encumbrance",
+                "max_encumbrance",
                 "environmental_protection",
                 "environmental_protection_with_filter",
             ]

@@ -195,7 +195,7 @@ impl World<'_> {
                 running,
                 self.injuries.as_ref(),
                 modifiers,
-                self.split_stride(),
+                self.stride_burden(),
             )
             .saturating_mul(self.posture().cost())
     }

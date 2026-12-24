@@ -112,7 +112,7 @@ impl<'a> World<'a> {
     }
 
     /// The volume of the direct solid children in ml.
-    fn filled_ml(&self, container: u64) -> u64 {
+    pub(in crate::world) fn filled_ml(&self, container: u64) -> u64 {
         let children = self.items.nested.children(container).iter();
         children
             .filter_map(|&id| self.nested_dimensions(id))

@@ -92,6 +92,7 @@ impl World<'_> {
     /// per-limb attack, stamina, encumbrance and handling penalties.
     pub fn armor_instance_stats(&self, id: u64) -> Option<ArmorStats> {
         let mut stats = self.armor_stats(self.instance(id)?.kind)?;
+        stats = self.with_burden(id, stats);
         if self.tailoring_enabled() {
             let adjustments = self.garment_adjustments(id)?;
             stats = stats.map_encumbrance(|n| self.garment_encumbrance(n, adjustments));

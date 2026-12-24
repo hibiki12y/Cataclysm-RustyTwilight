@@ -277,7 +277,8 @@ impl World<'_> {
     }
 
     fn survivor_stamina_rules(&self) -> crate::StaminaRules {
-        let rules = self.map.catalog().stamina_rules();
+        let mut rules = self.map.catalog().stamina_rules();
+        rules.regen = self.mouth_stamina_regen(rules.regen);
         #[cfg(feature = "lua")]
         if self
             .lua_rpg()

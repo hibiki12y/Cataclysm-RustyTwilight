@@ -447,7 +447,8 @@ impl<'a> World<'a> {
             .collect::<Vec<_>>();
         for (p, trap) in candidates {
             let mut score = i32::from(self.perception()) + 2 * i32::from(self.skill("traps"))
-                - i32::from(self.distance_to(self.player, p));
+                - i32::from(self.distance_to(self.player, p))
+                - self.eye_trap_penalty();
             if trap.visibility >= 0 {
                 score += self.roll_trap(0, 8) as i32 - 4;
                 if self.sleep_rules()

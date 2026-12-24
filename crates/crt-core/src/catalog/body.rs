@@ -212,6 +212,8 @@ pub struct ArmorStats {
     pub protection: u16,
     pub coverage: u8,
     pub encumbrance: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_encumbrance: Option<u16>,
     parts: [bool; BodyPart::ALL.len()],
     #[serde(skip_serializing_if = "Option::is_none")]
     hand_armor: Option<HandArmor>,
@@ -250,6 +252,7 @@ impl ArmorStats {
             protection: 0,
             coverage: 0,
             encumbrance: 0,
+            max_encumbrance: None,
             parts: [false; BodyPart::ALL.len()],
             hand_armor: None,
             feet: None,
@@ -424,6 +427,40 @@ impl ArmorStats {
         self
     }
 
+    /// Adjust encumbrance for contained volume before fit and size penalties
+    /// (BN `item::get_encumber_when_containing`).
+    pub(crate) fn with_contents(mut self, contents_ml: u64, capacity_ml: u64, rigid: bool) -> Self {
+        if contents_ml == 0 {
+            return self;
+        }
+        let add = |enc: u16, max: u16, non_rigid: bool| -> u16 {
+            if !non_rigid {
+                return enc;
+            }
+            if max == 0 {
+                return enc.saturating_add((contents_ml / 500).min(u64::from(u16::MAX)) as u16);
+            }
+            if capacity_ml == 0 {
+                return enc;
+            }
+            let diff = i64::from(max) - i64::from(enc);
+            let delta = diff * contents_ml.min(i64::MAX as u64) as i64
+                / capacity_ml.min(i64::MAX as u64) as i64;
+            (i64::from(enc) + delta).clamp(0, i64::from(u16::MAX)) as u16
+        };
+        if let Some(portions) = self.portions {
+            let non_rigid = !rigid || portions.expands();
+            let portions = portions.map_with_max(|enc, max| add(enc, max, non_rigid));
+            self.encumbrance = portions.average_encumbrance();
+            self.portions = Some(portions);
+        } else {
+            let max = self.max_encumbrance.unwrap_or(self.encumbrance);
+            let non_rigid = !rigid || max != self.encumbrance;
+            self.encumbrance = add(self.encumbrance, max, non_rigid);
+        }
+        self
+    }
+
     /// Values differ per body part.
     pub fn is_split(self) -> bool {
         self.portions.is_some()
@@ -487,6 +524,7 @@ impl ArmorStats {
             protection,
             coverage: portions.average_coverage(),
             encumbrance: portions.average_encumbrance(),
+            max_encumbrance: None,
             parts,
             hand_armor: None,
             feet: None,
@@ -569,10 +607,15 @@ impl ArmorStats {
             return Self::from_fields(record, None).ok().flatten();
         }
         let number = |key| record.get(key).and_then(Value::as_u64).unwrap_or(0);
+        let max_encumbrance = record
+            .get("max_encumbrance")
+            .and_then(Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok());
         Some(Self {
             protection: u16::try_from(number("material_thickness")).ok()?,
             coverage: number("coverage").min(100) as u8,
             encumbrance: u16::try_from(number("encumbrance")).ok()?,
+            max_encumbrance,
             parts: [false; BodyPart::ALL.len()],
             hand_armor: None,
             suit_contact: [false; 3],
@@ -664,11 +707,16 @@ impl ArmorStats {
         if !(1..=100).contains(&coverage) || protection == 0 {
             return None;
         }
+        let max_encumbrance = record
+            .get("max_encumbrance")
+            .and_then(Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok());
         Some(Self {
             protection,
             coverage,
             encumbrance: u16::try_from(record.get("encumbrance").map_or(Some(0), Value::as_u64)?)
                 .ok()?,
+            max_encumbrance,
             parts: [false; BodyPart::ALL.len()],
             hand_armor: (hands > 0).then_some(HandArmor::Gloves {
                 left: hands & 1 != 0,
@@ -704,6 +752,10 @@ impl ArmorStats {
         hits[BodyPart::Head as usize] = hood;
         let coverage = positive(record, "coverage")?;
         ensure!(coverage <= 100, "invalid respirator coverage");
+        let max_encumbrance = record
+            .get("max_encumbrance")
+            .and_then(Value::as_u64)
+            .and_then(|n| u16::try_from(n).ok());
         Ok(Some(Self {
             protection: positive(record, "material_thickness")?,
             coverage,
@@ -712,6 +764,7 @@ impl ArmorStats {
                 .map(|v| serde_json::from_value(v.clone()))
                 .transpose()?
                 .unwrap_or(0),
+            max_encumbrance,
             parts: hits,
             hand_armor: None,
             suit_contact: [false; 3],
@@ -729,6 +782,10 @@ impl ArmorStats {
                 .and_then(|n| u16::try_from(n).ok())
                 .context("encumbrance must be an integer from 0 to 65535")?,
         };
+        let max_encumbrance = match record.get("max_encumbrance") {
+            None => None,
+            Some(value) => value.as_u64().and_then(|n| u16::try_from(n).ok()),
+        };
         let (covers, coverage) = match (record.get("covers"), record.get("coverage")) {
             // Preserve legacy fixtures which supply a flat damage reduction only.
             (None, None) if hand_armor.is_none() => {
@@ -736,6 +793,7 @@ impl ArmorStats {
                     protection,
                     coverage: 100,
                     encumbrance,
+                    max_encumbrance,
                     parts: [true; BodyPart::ALL.len()],
                     hand_armor,
                     suit_contact: [false; 3],
@@ -786,6 +844,7 @@ impl ArmorStats {
             protection,
             coverage,
             encumbrance,
+            max_encumbrance,
             parts,
             hand_armor,
             suit_contact: [false; 3],

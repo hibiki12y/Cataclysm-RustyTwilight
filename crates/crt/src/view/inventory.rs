@@ -419,7 +419,17 @@ impl View {
                         tr("들기", "Wield"),
                         tr("넣기", "Stow"),
                     )
-                } else if let Some(armor) = world.armor_stats(item) {
+                } else if let Some(armor) = world
+                    .encumbrance_effects_enabled()
+                    .then(|| {
+                        world
+                            .worn_armor_ids()
+                            .find(|&id| world.instance(id).is_some_and(|it| it.kind == item))
+                            .and_then(|id| world.armor_instance_stats(id))
+                    })
+                    .flatten()
+                    .or_else(|| world.armor_stats(item))
+                {
                     let profile = world
                         .combat_enabled()
                         .then(|| world.armor_profile(item))

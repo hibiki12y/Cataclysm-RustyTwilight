@@ -210,6 +210,22 @@ impl Portions {
         }
         self
     }
+
+    /// True if any portion has a different full-storage encumbrance.
+    pub(crate) fn expands(self) -> bool {
+        self.encumbrance
+            .into_iter()
+            .zip(self.full)
+            .any(|(empty, full)| empty != full)
+    }
+
+    /// Adjust each portion's encumbrance using its own `max_encumber`.
+    pub(crate) fn map_with_max(mut self, change: impl Fn(u16, u16) -> u16) -> Self {
+        for (value, max) in self.encumbrance.iter_mut().zip(self.full) {
+            *value = change(*value, max);
+        }
+        self
+    }
 }
 
 /// Everything the world needs to wear one split item.
