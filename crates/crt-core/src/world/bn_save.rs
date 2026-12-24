@@ -56,7 +56,7 @@ pub use nearby::{ImportLimit, LimitExceeded};
 pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
 mod options;
 mod progress;
-mod underwater;
+pub(super) mod underwater;
 mod vitamins;
 use super::{loot_zones::LootZones, Ability, World};
 use crate::Side;
@@ -257,6 +257,12 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     climate: Option<climate::Parts>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    underwater: Option<underwater::Underwater>,
     warnings: BTreeSet<String>,
 }
 
@@ -403,6 +409,8 @@ impl BnSave {
             .and_then(|d| d.mech_weapon.as_deref());
         let avatar = root["player"]["id"].as_i64();
         let climate = climate::read(&root["player"])?;
+        let raw_str = root["player"]["str_max"].as_i64().unwrap_or(8).clamp(1, 20) as u8;
+        let underwater = underwater::read(&root["player"], raw_str)?;
         let mut player: Player =
             serde_json::from_value(root["player"].take()).context("invalid BN player")?;
         ensure!(
@@ -433,6 +441,7 @@ impl BnSave {
         if climate.as_ref().is_some_and(|c| c.limited) {
             warnings.insert("Body temperature was limited to the CRT range.".into());
         }
+        let underwater = underwater.filter(|_| wave.reaches(super::gates::SM_DIVING));
         let progress = Some(progress::Progress::read(
             &mut player,
             data,
@@ -638,6 +647,7 @@ impl BnSave {
                 .speed
                 .filter(|&speed| u32::from(speed) != crate::MOVES_PER_TURN),
             climate: climate.map(|c| c.parts),
+            underwater,
             nearby: None,
             wiring: None,
             floors: None,
@@ -780,6 +790,13 @@ impl BnSave {
                         .zip(super::ThermalPart::ALL)
                         .all(|(state, part)| state.valid(part))),
             "invalid BN body temperature"
+        );
+        ensure!(
+            self.underwater.map_or(true, |u| u.valid(
+                self.in_wave(super::gates::SM_DIVING),
+                self.profile.stats.strength,
+            )),
+            "invalid BN underwater state"
         );
         fn text(value: &str) -> bool {
             !value.trim().is_empty() && value.len() <= 256 && !value.chars().any(char::is_control)
@@ -1465,6 +1482,9 @@ impl World<'_> {
         }
         if let Some(parts) = save.climate {
             next.import_body_climate(parts);
+        }
+        if let Some(u) = save.underwater {
+            next.restore_underwater(u.oxygen);
         }
         if let Some(actors) = &save.actors {
             actors.dressing_counters(&mut next, save);
