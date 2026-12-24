@@ -163,16 +163,21 @@ def continue_bursts(stages, play, initial, folder, say):
             }
             for at, r in ((start, result), (stage, native))
         )
-        # A creature that dies in CRT leaves no blood. BN's mdeath::normal does.
-        expected = {at: n for at, n in expected.items() if at[2] != "fd_blood"}
         if stage in FLAMES:
             _, outcome, dead = FLAMES[stage]
+            # The blood of BN's mdeath::normal falls under the body without a
+            # draw, so it is compared square for square.
+            blood, bled = (
+                {at: n for at, n in cloud.items() if at[2] == "fd_blood"}
+                for cloud in (released, expected)
+            )
             check(
                 [f["outcome"] for f in result.get("flame_deaths", [])]
                 == ([outcome] if outcome else [])
                 and bodies == dead
                 and sorted(released.values()) == sorted(expected.values())
-                and released.get((0, 0, "fd_fire")) == expected.get((0, 0, "fd_fire")),
+                and released.get((0, 0, "fd_fire")) == expected.get((0, 0, "fd_fire"))
+                and blood == bled,
                 f"{stage} fire {released}, BN {expected}",
             )
         else:
