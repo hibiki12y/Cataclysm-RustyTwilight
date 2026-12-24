@@ -20,6 +20,14 @@ impl World<'_> {
     fn watches_item_id(&self, id: &str) -> bool {
         self.all_item_callbacks() || matches!(id, "stick_long" | "hat_hard")
     }
+
+    fn has_active_item_callbacks(&self) -> bool {
+        self.all_item_callbacks()
+            || self
+                .lua_session
+                .as_ref()
+                .is_some_and(Session::has_callbacks)
+    }
     pub(super) fn start_callback_kit(&mut self) -> Result<()> {
         if !self
             .lua_session
@@ -75,7 +83,11 @@ impl World<'_> {
         hook: &'static str,
     ) -> Result<()> {
         let all_mods = self.all_item_callbacks();
-        let Some(s) = self.lua_session.as_mut().filter(|s| s.has_callbacks()) else {
+        let Some(s) = self
+            .lua_session
+            .as_mut()
+            .filter(|s| s.has_callbacks() || all_mods)
+        else {
             return Ok(());
         };
         let name = match id {
@@ -120,11 +132,7 @@ impl World<'_> {
         })
     }
     fn item_check(&self, action: Action) -> Option<Callback<'_>> {
-        if !self
-            .lua_session
-            .as_ref()
-            .is_some_and(Session::has_callbacks)
-        {
+        if !self.has_active_item_callbacks() {
             return None;
         }
         let event = match action {
@@ -199,11 +207,7 @@ impl World<'_> {
         pass
     }
     fn item_event(&mut self, kind: Item, hook: &'static str, damage: (i32, i32)) {
-        if !self
-            .lua_session
-            .as_ref()
-            .is_some_and(Session::has_callbacks)
-        {
+        if !self.has_active_item_callbacks() {
             return;
         }
         let Some(mut c) = self.callback_item(kind, hook, self.player) else {
@@ -224,10 +228,7 @@ impl World<'_> {
                 | Action::ToggleGear(_)
                 | Action::Drop { .. }
                 | Action::Pickup(_)
-        ) || !self
-            .lua_session
-            .as_ref()
-            .is_some_and(Session::has_callbacks)
+        ) || !self.has_active_item_callbacks()
         {
             return [None, None];
         }
@@ -247,11 +248,7 @@ impl World<'_> {
         outcome: Outcome,
         previous: [Option<(u64, Item)>; 2],
     ) {
-        if !self
-            .lua_session
-            .as_ref()
-            .is_some_and(Session::has_callbacks)
-        {
+        if !self.has_active_item_callbacks() {
             return;
         }
         for (slot, entry) in previous.into_iter().enumerate() {

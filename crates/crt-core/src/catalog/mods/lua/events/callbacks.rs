@@ -308,9 +308,7 @@ impl Session {
             .any(|p| !p.callback_test() && mentions_callback_table(p, None))
     }
     pub(crate) fn has_callbacks(&self) -> bool {
-        self.programs
-            .iter()
-            .any(|p| p.callback_test() || mentions_callback_table(p, None))
+        self.programs.iter().any(Program::callback_test)
     }
     pub(crate) fn callback_start(&self) -> Result<bool> {
         let Some(p) = self.programs.iter().find(|p| p.callback_test()) else {
@@ -531,7 +529,7 @@ mod tests {
             messages: std::collections::VecDeque::new(),
         };
         assert!(session.has_general_callbacks());
-        assert!(session.has_callbacks());
+        assert!(!session.has_callbacks());
 
         // Earlier wave (`all_mods = false`) keeps non-test mods disabled.
         assert!(session
