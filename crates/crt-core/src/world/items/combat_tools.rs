@@ -833,9 +833,8 @@ mod tests {
             panic!("expected Extinguished outcome");
         }
         if let Some(m) = w.zombies.iter().find(|m| m.position == target) {
-            let effective = (m.stats.speed >> m.timers.foam_slow.min(15)).max(1);
             assert_eq!(m.timers.foam_slow, 1);
-            assert_eq!(effective, (before_speed / 2).max(1));
+            assert_eq!(m.spell_speed(&data), (before_speed / 2).max(1));
         }
         let snap = w.snapshot().unwrap();
         copy.restore_snapshot(&snap, |_| anyhow::bail!("no zone"))
