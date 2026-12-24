@@ -3,7 +3,7 @@
 
 use crt_core::WorldNews;
 
-use super::Session;
+use super::{Notice, Session};
 use crate::{messages::Message, view::news::line};
 
 impl Session<'_> {
@@ -20,9 +20,11 @@ impl Session<'_> {
             use WorldNews::*;
             matches!(news, Achievement(_) | SlimeTorn | SlimeBorn | SlimeHemmed)
         });
-        if let Some((_, message)) = loud {
-            if self.report.is_none() {
-                self.report = Some(message.clone()).filter(Message::valid);
+        // A save holds one report only, so this stands beside it as a notice.
+        if let Some(message) = loud.map(|(_, message)| message.clone()) {
+            if self.announced.is_none() && message.valid() {
+                self.announced = Some(message.clone());
+                self.notice = Some(Notice::Kept(message));
             }
         }
         lines.into_iter().map(|(_, message)| message).collect()

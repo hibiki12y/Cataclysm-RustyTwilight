@@ -36,6 +36,9 @@ impl World<'_> {
                 self.happened(Happening::SkillLevel { skill, level });
             }
         }
+        // Goals that the starting skills meet stand on the list without a
+        // notice: a save made before the first action could not hold one.
+        self.news.clear();
         Ok(())
     }
 
