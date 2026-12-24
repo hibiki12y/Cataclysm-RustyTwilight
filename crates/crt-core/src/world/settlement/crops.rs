@@ -308,6 +308,82 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Till `p` immediately after a job has already paid the move cost.
+    pub(in crate::world) fn till_now(&mut self, p: Point) -> Result<()> {
+        let mut cell = self.work_square(p)?;
+        ensure!(
+            cell.terrain.flags.contains("PLOWABLE")
+                && cell.furniture.is_none()
+                && self.items_at(p).is_empty(),
+            "soil cannot be tilled"
+        );
+        cell.terrain = self
+            .map
+            .catalog()
+            .terrain("t_dirtmound")
+            .context("missing planting mound")?;
+        if self.hp > 0 && self.work_site_clear(p) {
+            self.edit_site(p, cell);
+        }
+        Ok(())
+    }
+
+    /// Sow `id` at `p` immediately after a job has already paid the move cost.
+    pub(in crate::world) fn sow_now(&mut self, p: Point, id: u64) -> Result<()> {
+        ensure!(
+            self.weather().map_or(true, |w| w.temperature_c >= 10.),
+            "too cold to plant"
+        );
+        let mut cell = self.work_square(p)?;
+        let data = self.map.catalog();
+        let item = self
+            .instance(id)
+            .filter(|it| it.position.is_none() && !it.equipped)
+            .context("expected a carried seed")?;
+        let def = data
+            .definition_for_item(item.kind)
+            .context("unknown seed")?;
+        let seed = def.seed.as_ref().context("item is not a seed")?;
+        let kind = item.kind;
+        ensure!(
+            cell.furniture.is_none()
+                && self.items_at(p).is_empty()
+                && cell.terrain.flags.contains(&seed.required_flag),
+            "unsuitable planting area"
+        );
+        for stage in [
+            CropStage::Seed,
+            CropStage::Seedling,
+            CropStage::Mature,
+            CropStage::Harvest,
+        ] {
+            ensure!(
+                data.furniture(stage.furniture()).is_some(),
+                "missing growth stage"
+            );
+        }
+        if seed.required_flag == "PLANTABLE" {
+            cell.terrain = data.terrain("t_dirt").context("missing dirt")?;
+        }
+        cell.furniture = data.furniture(CropStage::Seed.furniture());
+        if self.hp > 0 && self.work_site_clear(p) {
+            let taint = self.seed_taint(id, kind);
+            self.spend_portion(id);
+            let i = index(&self.map, p);
+            let crop = Crop {
+                seed: def.id.clone(),
+                planted_at: self.elapsed_moves,
+                stage: CropStage::Seed,
+                before: None,
+                taint,
+                fertilizer: None,
+            };
+            self.site_mut().crops.insert(i, crop);
+            self.edit_site(p, cell);
+        }
+        Ok(())
+    }
+
     pub fn sow(&mut self, p: Point, id: u64) -> Result<()> {
         ensure!(
             self.weather().map_or(true, |w| w.temperature_c >= 10.),
