@@ -370,6 +370,13 @@ impl World<'_> {
             state.as_ref().map_or(true, |s| s.valid()
                 && s.magazine.is_none()
                 && self.valid_faults(kind, s)
+                && (s.clothing_mods.is_empty()
+                    || (self.in_wave(crate::world::gates::ITEMS_CLOTHING_MODS)
+                        && s.clothing_mods.iter().all(|flag| self
+                            .map
+                            .catalog()
+                            .clothing_mod(flag)
+                            .is_some())))
                 && (!s.singed() || self.burns_fuel())),
             "invalid item state"
         );

@@ -106,10 +106,13 @@ impl World<'_> {
         {
             return false;
         }
-        // Check carried material item.
-        self.items
-            .batches()
-            .any(|(_, b)| b.position.is_none() && self.item_id(b.kind) == cm.item && b.count > 0)
+        // Check carried, unequipped material item.
+        self.items.batches().any(|(bid, b)| {
+            b.position.is_none()
+                && self.instance(bid).is_some_and(|it| !it.equipped)
+                && self.item_id(b.kind) == cm.item
+                && b.count > 0
+        })
     }
 
     /// Install `mod_id` onto garment `id`, consuming the required material item.
@@ -138,16 +141,18 @@ impl World<'_> {
                 .context("unknown clothing mod")?;
             (cm.flag.clone(), cm.item.clone())
         };
-        // Consume one carried unit of the required material.
+        // Find one carried, unequipped unit of the required material.
         let mat_batch = self
             .items
             .batches()
-            .find(|(_, b)| {
-                b.position.is_none() && self.item_id(b.kind) == material_id && b.count > 0
+            .find(|(bid, b)| {
+                b.position.is_none()
+                    && self.instance(*bid).is_some_and(|it| !it.equipped)
+                    && self.item_id(b.kind) == material_id
+                    && b.count > 0
             })
             .map(|(bid, _)| bid)
             .context("missing clothing mod material")?;
-        self.spend_portion(mat_batch);
 
         // BN tailoring chance scales with skill: >= success installs; mild fail
         // wastes material only; severe fail also damages the garment.
@@ -155,18 +160,23 @@ impl World<'_> {
         let severe_pct = success_pct + (100 - success_pct) / 2;
         let r = u16::from(roll % 100);
         if r < success_pct {
+            // Update item state before spending material so a failure stays atomic.
             self.update_item_state(id, |state| {
                 state.clothing_mods.insert(flag);
             })?;
+            self.spend_portion(mat_batch);
             Ok(ModOutcome::Installed)
         } else if r < severe_pct {
+            self.spend_portion(mat_batch);
             Ok(ModOutcome::FailedMaterialOnly)
         } else {
-            let cur = self.armor_damage(id).unwrap_or(0);
+            self.spend_portion(mat_batch);
+            let cur = self.items.batch(id).map_or(0, |(_, b)| b.damage);
+            let next = cur.saturating_add(1).min(4);
             if self.worn_armor_ids().any(|worn| worn == id) {
-                self.set_armor_damage(id, cur.saturating_add(1));
+                self.set_armor_damage(id, next);
             } else {
-                self.items.isolate(id).damage = cur.saturating_add(1);
+                self.items.isolate(id).damage = next;
             }
             Ok(ModOutcome::FailedDamaged)
         }
@@ -190,18 +200,16 @@ impl World<'_> {
         })
     }
 
-    /// Practice sewing on a garment that needs no repair; grants tailoring XP
-    /// up to [`PRACTICE_TAILOR_CAP`] (returning the XP awarded).
-    pub fn practice_sewing(&mut self, id: u64, current_skill: u8) -> Result<u32> {
+    /// Practice sewing on an undamaged garment; grants tailoring XP via
+    /// [`World::practice`] up to [`PRACTICE_TAILOR_CAP`].
+    pub fn practice_sewing(&mut self, id: u64) -> Result<u32> {
         ensure!(
             self.in_wave(gates::ITEMS_CLOTHING_MODS),
             "sewing practice requires current wave rules"
         );
-        ensure!(self.instance(id).is_some(), "unknown garment");
-        if current_skill >= PRACTICE_TAILOR_CAP {
-            return Ok(0);
-        }
-        Ok(10)
+        let (_, batch) = self.items.batch(id).context("unknown garment")?;
+        ensure!(batch.damage == 0, "garment needs repair before practicing");
+        Ok(self.practice("tailor", 10, PRACTICE_TAILOR_CAP))
     }
 
     /// Whether a furniture tile at or adjacent to `at` supplies a `sew_advanced`
@@ -313,7 +321,7 @@ mod tests {
             ModOutcome::FailedMaterialOnly
         );
         assert_eq!(dmg(&w), dmg_before);
-        // Success (roll=0) installs the mod and persists through snapshot.
+        // Success (roll=0) installs the mod and survives snapshot round-trip.
         assert_eq!(
             w.install_clothing_mod(garment, "leather_padded", 0, 0)
                 .unwrap(),
@@ -326,18 +334,40 @@ mod tests {
             w.armor_stats(jeans),
             w.clothing_mod_stats(garment)
         );
+        let snap = w.snapshot().unwrap();
+        let mut copy = yard(Some(Wave::CURRENT));
+        copy.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(copy.clothing_mods_of(garment).len(), 1);
 
         // Removing clears the mod and leaves empty state omitted.
         w.remove_clothing_mod(garment, "leather_padded").unwrap();
         assert!(w.clothing_mods_of(garment).is_empty());
         assert!(w.item_state(garment).is_none());
 
-        // Practice awards XP below cap and 0 at/above cap.
-        assert!(w.practice_sewing(garment, 0).unwrap() > 0);
-        assert_eq!(w.practice_sewing(garment, PRACTICE_TAILOR_CAP).unwrap(), 0);
+        // Validation rejects control chars, > MAX_CLOTHING_MODS, unknown flags, and earlier waves.
+        let mut bad = crate::character::NativeItemState::default();
+        bad.clothing_mods.insert("bad\nflag".into());
+        assert!(!bad.valid());
+        let mut too_many = crate::character::NativeItemState::default();
+        for i in 0..=crate::character::NativeItemState::MAX_CLOTHING_MODS {
+            too_many.clothing_mods.insert(format!("mod_{i}"));
+        }
+        assert!(!too_many.valid());
+        let mut old = yard(Wave::of_release("0.209.0"));
+        let old_garment = old.give_starting_item(jeans).unwrap();
+        assert!(!old.can_install_clothing_mod(old_garment, "leather_padded"));
+        assert!(old
+            .update_item_state(old_garment, |s| {
+                s.clothing_mods.insert("leather_padded".into());
+            })
+            .is_err());
 
-        // Earlier wave refuses clothing mods.
-        let old = yard(Wave::of_release("0.209.0"));
-        assert!(!old.can_install_clothing_mod(garment, "leather_padded"));
+        // Damaged garment cannot be used for sewing practice; undamaged grants XP if training enabled.
+        assert!(w.practice_sewing(garment).is_err());
+        let fresh = w.give_starting_item(jeans).unwrap();
+        assert!(w.practice_sewing(fresh).is_ok());
+
+        // Without furniture supplying sew_advanced, furn_sew_advanced_available is false.
+        assert!(!w.furn_sew_advanced_available(Point { x: 0, y: 0 }));
     }
 }
