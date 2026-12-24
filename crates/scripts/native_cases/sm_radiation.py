@@ -1,5 +1,7 @@
 """Smoke case for `rusty_twilight_sm_radiation` (`tests/rusty_twilight/sm_radiation_test.cpp`)."""
 
+import json
+
 from native_shared.common import check
 
 TEST = "rusty_twilight_sm_radiation"
@@ -22,7 +24,8 @@ STAGES = (
 )
 
 
-def verify(world, stage, _context):
-    check(stage in STAGES, f"unexpected sm_radiation stage: {stage}")
-    state = world.get("state") or world
-    check(state is not None, f"missing state for {stage}")
+def verify(stage):
+    check(stage.name in STAGES, f"unexpected sm_radiation stage: {stage.name}")
+    checkpoint = json.loads(stage.slot.read_bytes())
+    world = checkpoint["game"]["state"]["world"]
+    check(world is not None, f"missing world state for {stage.name}")
