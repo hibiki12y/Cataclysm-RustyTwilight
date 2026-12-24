@@ -187,6 +187,8 @@ pub(in crate::catalog) struct Nutrition {
     deferred: Vec<(String, String, Material)>,
     /// Every vitamin, and whether its `vit_type` is "vitamin".
     vitamins: BTreeMap<String, bool>,
+    /// Each `vitamin` record.
+    pub(in crate::catalog) kinds: BTreeMap<String, crate::catalog::vitamins::VitaminKind>,
     /// The `taste_mod` of each flag that has one.
     tastes: BTreeMap<String, i32>,
     /// The option NO_VITAMINS.
@@ -236,6 +238,8 @@ impl Nutrition {
         if record["type"] == "vitamin" {
             let real = record["vit_type"] == "vitamin";
             self.vitamins.insert(id.to_owned(), real);
+            let kind = crate::catalog::vitamins::VitaminKind::read(record);
+            self.kinds.insert(id.to_owned(), kind);
         } else if let Some(n) = record["taste_mod"].as_i64() {
             let n = i32::try_from(n).unwrap_or(0);
             self.tastes.insert(id.to_owned(), n);
