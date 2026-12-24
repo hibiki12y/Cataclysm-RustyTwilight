@@ -120,6 +120,9 @@ fn side_of(actor: &Monster<'_>, player: Point) -> Side {
 }
 
 fn set_terrain(world: &mut World<'_>, p: Point, ter_id: &str) {
+    if !world.settlement_enabled() {
+        return;
+    }
     let Some(mut cell) = world.map.at(p) else {
         return;
     };
@@ -130,22 +133,17 @@ fn set_terrain(world: &mut World<'_>, p: Point, ter_id: &str) {
     world.edit_site(p, cell);
 }
 
-fn plant_hit_player(world: &mut World<'_>, attacker_id: &str, kind: DamageType, amount: u16) {
+fn plant_hit_player(world: &mut World<'_>, attacker_id: &str, units: Vec<DamageUnit>) {
     let report = AttackReport::new(
         Combatant::Monster(attacker_id.to_owned()),
         Combatant::Player,
         10,
         0,
     );
-    let unit = DamageUnit {
-        kind,
-        amount,
-        penetration: 0,
-    };
     world.resolve_incoming(
         report,
         BodyPart::Torso,
-        vec![unit],
+        units,
         false,
         None,
         crate::world::martial::Guard::default(),
@@ -212,7 +210,7 @@ fn prepare_vine(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
         return None;
     }
     (distance(actor.position, world.player) <= 1).then_some(Plan {
-        cost: 100,
+        cost: 200,
         target: None,
         square: Some(world.player),
     })
@@ -227,8 +225,23 @@ fn perform_vine(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perform
     if distance(actor_pos, world.player) > 1 {
         return Performed::No;
     }
-    let dmg = 4 + world.combat_state().rolls.below(5) as u16;
-    plant_hit_player(world, &attacker_id, DamageType::Bash, dmg);
+    // BN mattack::vine (src/monattack.cpp:1672-1678): 8 cut + 8 bash.
+    plant_hit_player(
+        world,
+        &attacker_id,
+        vec![
+            DamageUnit {
+                kind: DamageType::Cut,
+                amount: 8,
+                penetration: 0,
+            },
+            DamageUnit {
+                kind: DamageType::Bash,
+                amount: 8,
+                penetration: 0,
+            },
+        ],
+    );
     Performed::Yes
 }
 
@@ -253,7 +266,7 @@ fn perform_growplants(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> P
             continue;
         };
         let ter_id = cell.terrain.id.as_str();
-        let diggable = cell.terrain.flags.contains("DIGGABLE")
+        let diggable = cell.terrain.diggable
             || cell.terrain.flags.contains("TREE")
             || ter_id == "t_tree_young";
         if !diggable {
@@ -276,7 +289,15 @@ fn perform_growplants(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> P
         set_terrain(world, p, "t_tree_young");
         if p == world.player {
             let dmg = 10 + world.combat_state().rolls.below(21) as u16;
-            plant_hit_player(world, &attacker_id, DamageType::Stab, dmg);
+            plant_hit_player(
+                world,
+                &attacker_id,
+                vec![DamageUnit {
+                    kind: DamageType::Stab,
+                    amount: dmg,
+                    penetration: 0,
+                }],
+            );
         }
     }
     if world.combat_state().rolls.below(5) == 0 {
@@ -297,7 +318,15 @@ fn perform_growplants(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> P
                 set_terrain(world, p, "t_tree_young");
                 if p == world.player {
                     let dmg = 10 + world.combat_state().rolls.below(21) as u16;
-                    plant_hit_player(world, &attacker_id, DamageType::Stab, dmg);
+                    plant_hit_player(
+                        world,
+                        &attacker_id,
+                        vec![DamageUnit {
+                            kind: DamageType::Stab,
+                            amount: dmg,
+                            penetration: 0,
+                        }],
+                    );
                 }
             }
         }
@@ -364,4 +393,168 @@ fn perform_triffid_growth(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) 
     actor.transform(def);
     actor.restart_named_attacks(data, turn.now, wave);
     Performed::Yes
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{path::Path, sync::OnceLock};
+
+    use serde_json::{json, Value};
+
+    use super::*;
+    use crate::{Catalog, MapSpec, Survivor, Wave};
+
+    fn data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load(&root).unwrap()
+        })
+    }
+
+    fn bare(at: Point, spawns: &[(&str, Point)]) -> World<'static> {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["............"; 12],
+            "fill_ter": "t_dirt",
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), at).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        for &(id, p) in spawns {
+            w.spawn_monster(p, id).unwrap();
+        }
+        w
+    }
+
+    fn start(at: Point, spawns: &[(&str, Point)]) -> World<'static> {
+        let mut w = bare(at, spawns);
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w
+    }
+
+    /// Regression (#547): `GROW_VINE` spawns `mon_creeper_vine` via
+    /// `GROW_VINE_BIRTH` and round-trips cleanly through snapshots.
+    #[test]
+    fn grow_vine_spawns_and_round_trips_snapshot() {
+        let spawns = [("mon_creeper_hub", Point { x: 5, y: 5 })];
+        let mut w = start(Point { x: 0, y: 0 }, &spawns);
+        let slot = w.zombies[0].spawn_index;
+        let decl = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .get("GROW_VINE")
+            .unwrap()
+            .clone();
+        let turn = Turn {
+            slot,
+            now: 0,
+            foe: None,
+            attack: &decl,
+        };
+        let plan = prepare_grow_vine(&w, &turn).expect("plan");
+        assert_eq!(perform_grow_vine(&mut w, &turn, &plan), Performed::Yes);
+        let vines = w
+            .zombies
+            .iter()
+            .filter(|m| m.kind.id() == "mon_creeper_vine")
+            .count();
+        assert!(
+            (1..=8).contains(&vines),
+            "expected 1..=8 vines, got {vines}"
+        );
+        let saved: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let mut into = start(Point { x: 0, y: 0 }, &spawns);
+        into.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| {
+            Ok(bare(Point { x: 0, y: 0 }, &spawns))
+        })
+        .unwrap();
+        assert_eq!(into.zombies.len(), w.zombies.len());
+    }
+
+    /// Regression (#547): `VINE` costs 200 moves and deals 8 cut + 8 bash.
+    #[test]
+    fn vine_attack_deals_bn_cut_and_bash_damage() {
+        let spawns = [("mon_creeper_vine", Point { x: 1, y: 0 })];
+        let mut w = start(Point { x: 0, y: 0 }, &spawns);
+        let before_hp = w.hp;
+        let slot = w.zombies[0].spawn_index;
+        let decl = crate::catalog::AttackDeclaration {
+            id: "VINE".into(),
+            actor: None,
+            cooldown: 10,
+            settings: serde_json::Value::Null,
+        };
+        let turn = Turn {
+            slot,
+            now: 0,
+            foe: Some(crate::world::combat::Target::Player),
+            attack: &decl,
+        };
+        let plan = prepare_vine(&w, &turn).expect("plan");
+        assert_eq!(plan.cost, 200);
+        assert_eq!(perform_vine(&mut w, &turn, &plan), Performed::Yes);
+        assert!(w.hp < before_hp, "expected player damage");
+    }
+
+    /// Regression (#547): `GROWPLANTS` recognises `t_dirt` via
+    /// `cell.terrain.diggable` and converts nearby tiles.
+    #[test]
+    fn growplants_modifies_diggable_dirt() {
+        let spawns = [("mon_triffid_queen", Point { x: 5, y: 5 })];
+        let mut w = start(Point { x: 0, y: 0 }, &spawns);
+        w.enable_settlement(crate::Calendar::default()).unwrap();
+        let slot = w.zombies[0].spawn_index;
+        let decl = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .get("GROWPLANTS")
+            .unwrap()
+            .clone();
+        let turn = Turn {
+            slot,
+            now: 0,
+            foe: None,
+            attack: &decl,
+        };
+        let plan = prepare_growplants(&w, &turn).expect("plan");
+        assert_eq!(perform_growplants(&mut w, &turn, &plan), Performed::Yes);
+        let changed = adjacent_tiles(&w, Point { x: 5, y: 5 }, 3)
+            .into_iter()
+            .filter(|&p| w.map.at(p).is_some_and(|c| c.terrain.id != "t_dirt"))
+            .count();
+        assert!(changed > 0, "expected GROWPLANTS to alter t_dirt tiles");
+    }
+
+    /// Regression (#547): `TRIFFID_GROWTH` transforms `mon_triffid_young` into
+    /// `mon_triffid` and restarts its named attacks.
+    #[test]
+    fn triffid_growth_transforms_to_adult() {
+        let spawns = [("mon_triffid_young", Point { x: 5, y: 5 })];
+        let mut w = start(Point { x: 0, y: 0 }, &spawns);
+        let slot = w.zombies[0].spawn_index;
+        let decl = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .get("TRIFFID_GROWTH")
+            .unwrap()
+            .clone();
+        let turn = Turn {
+            slot,
+            now: 0,
+            foe: None,
+            attack: &decl,
+        };
+        let plan = prepare_triffid_growth(&w, &turn).expect("plan");
+        assert_eq!(perform_triffid_growth(&mut w, &turn, &plan), Performed::Yes);
+        assert_eq!(w.zombies[0].kind.id(), "mon_triffid");
+    }
 }

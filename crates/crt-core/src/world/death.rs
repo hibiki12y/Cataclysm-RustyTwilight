@@ -147,10 +147,10 @@ impl World<'_> {
         excess: u32,
         blasts: &mut BlastQueue,
     ) -> bool {
-        self.remove_slain_monster_inner(index, credit, excess, blasts, true)
+        self.remove_slain_monster_unlinked(index, credit, excess, blasts, true)
     }
 
-    pub(super) fn remove_slain_monster_inner(
+    pub(super) fn remove_slain_monster_unlinked(
         &mut self,
         index: usize,
         credit: KillCredit,

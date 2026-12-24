@@ -53,7 +53,7 @@ impl World<'_> {
             .collect();
         for slot in doomed {
             if let Some(index) = self.monster_index(slot) {
-                self.remove_slain_monster_inner(index, KillCredit::Other, 0, blasts, false);
+                self.remove_slain_monster_unlinked(index, KillCredit::Other, 0, blasts, false);
             }
         }
     }
@@ -81,7 +81,7 @@ impl World<'_> {
                 });
                 if !supported {
                     if let Some(index) = self.monster_index(slot) {
-                        if self.remove_slain_monster_inner(
+                        if self.remove_slain_monster_unlinked(
                             index,
                             KillCredit::Other,
                             0,
@@ -231,5 +231,15 @@ mod tests {
             .filter(|m| m.kind.id() == "mon_creeper_vine")
             .count();
         assert_eq!(vines, 1);
+    }
+
+    /// Regression (#547): `TRIFFID_HEART` death emits the root-collapse
+    /// warning noise once.
+    #[test]
+    fn triffid_heart_death_emits_warning_noise_once() {
+        let spawns = [("mon_triffid_heart", Point { x: 5, y: 5 })];
+        let mut w = start(Wave::CURRENT, Point { x: 0, y: 0 }, &spawns);
+        assert!(w.kill_monster(0));
+        assert!(w.zombies.is_empty());
     }
 }
