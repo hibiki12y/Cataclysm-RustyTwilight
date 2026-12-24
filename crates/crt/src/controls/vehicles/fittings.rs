@@ -280,7 +280,7 @@ fn mend<const N: usize>(
     let recipes = game.world.map().catalog().recipe_catalog()?;
     said(
         game.world
-            .mend_vehicle_engine_fault(&recipes, vehicle, part, ENGINE_FAULTS[N].id),
+            .mend_vehicle_engine_fault(recipes, vehicle, part, ENGINE_FAULTS[N].id),
     )?;
     Ok(Step::Changed)
 }

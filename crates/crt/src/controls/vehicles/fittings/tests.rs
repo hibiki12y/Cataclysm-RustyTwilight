@@ -373,7 +373,7 @@ fn the_carrier_holds_and_releases_an_animal() {
 /// with the fault, then the row, then a replay.
 #[test]
 fn a_worn_belt_is_mended_from_the_list() {
-    let mut mission = yard(&["wrench", "drivebelt"]);
+    let mission = yard(&["wrench", "drivebelt"]);
     let player = mission.world.player();
     let engine_in_reach = |world: &World, car: u32| {
         let vehicle = world.vehicle(car).unwrap();
