@@ -64,7 +64,7 @@ impl World<'_> {
         projectile: bool,
         now: u64,
     ) {
-        if !self.in_wave(gates::COMBAT_HIT_REACTIONS) {
+        if !self.in_wave(gates::COMBAT_HIT_REACTIONS) || !self.combat_enabled() {
             return;
         }
         let Some(index) = self.monster_index(slot) else {

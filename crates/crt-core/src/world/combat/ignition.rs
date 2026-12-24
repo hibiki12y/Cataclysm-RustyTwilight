@@ -43,7 +43,10 @@ impl World<'_> {
         index: usize,
         report: &mut AttackReport,
     ) -> bool {
-        if !self.in_wave(gates::COMBAT_BURNING_AMMO) || report.damage.is_empty() {
+        if !self.in_wave(gates::COMBAT_BURNING_AMMO)
+            || !self.combat_enabled()
+            || report.damage.is_empty()
+        {
             return false;
         }
         let volatile = self.zombies[index].has_monster_flag("VOLATILE");
@@ -95,7 +98,10 @@ impl World<'_> {
     /// kindling alight for a short time and flesh now and then. A round with
     /// IGNITE always does, for longer.
     pub(in crate::world) fn ignite_by_round(&mut self, index: usize, tags: FlightTags) {
-        if !self.in_wave(gates::COMBAT_BURNING_AMMO) || !(tags.incendiary || tags.ignite) {
+        if !self.in_wave(gates::COMBAT_BURNING_AMMO)
+            || !self.combat_enabled()
+            || !(tags.incendiary || tags.ignite)
+        {
             return;
         }
         let Some((kindling, flesh)) = self.monster_defenses(&self.zombies[index]).map(|profile| {
