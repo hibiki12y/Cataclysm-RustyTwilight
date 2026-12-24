@@ -16,6 +16,7 @@ mod powered;
 mod pulse;
 mod spread;
 mod turret;
+pub use turret::{TurretReport, TurretShot};
 
 use anyhow::{ensure, Result};
 use serde::Serialize;
@@ -80,6 +81,9 @@ pub struct RangedReport {
     /// The action hit something, and every hit was a graze.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub grazed: bool,
+    /// What each vehicle turret did, when turrets fired the action.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub turrets: Vec<TurretShot>,
 }
 
 /// The items that a blast destroyed where the survivor could see them.
@@ -200,6 +204,15 @@ impl Dispersion {
     fn maximum(self) -> u32 {
         ((self.weapon + self.linear.iter().sum::<f64>()) * self.multiplier) as u32
     }
+}
+
+/// BN `ranged::burst_penalty` for one mode of a gun.
+fn burst_penalty(stats: &ShotStats, profile: crate::Survivor, skill: u8) -> u32 {
+    let control = (f32::from(profile.strength) * 0.5 + f32::from(skill)).max(1.);
+    let kick = stats
+        .recoil
+        .saturating_sub(10 * u32::from(profile.dexterity));
+    (3. * kick as f32 / control) as u32
 }
 
 pub(super) fn angle(from: Point, to: Point) -> f64 {
@@ -469,19 +482,13 @@ impl World<'_> {
         let skill = self.skill(&gun.skill).min(10);
         // ranged::burst_penalty depends on the chosen mode, even when only
         // one shell is left. The same dispersion is rolled anew for each shot.
-        let burst = mode.filter(|_| requested > 1).map(|id| {
-            let control = (f32::from(profile.strength) * 0.5 + f32::from(skill)).max(1.);
-            let kick = stats
-                .recoil
-                .saturating_sub(10 * u32::from(profile.dexterity));
-            BurstReport {
-                weapon: weapon_id,
-                mode: id.to_owned(),
-                requested,
-                fired: 0,
-                hits: 0,
-                penalty: (3. * kick as f32 / control) as u32,
-            }
+        let burst = mode.filter(|_| requested > 1).map(|id| BurstReport {
+            weapon: weapon_id,
+            mode: id.to_owned(),
+            requested,
+            fired: 0,
+            hits: 0,
+            penalty: burst_penalty(&stats, profile, skill),
         });
         let burst_penalty = burst.as_ref().map_or(0, |b| b.penalty);
         let shots = if gun.reload_and_shoot {
@@ -504,36 +511,12 @@ impl World<'_> {
         }
         let start_recoil = self.recoil_at(target);
         let (aim_cost, aimed_recoil) = self.aim_steps(target, start_recoil, gun, current.weapon);
-        let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
-        let weapon = f64::from(stats.dispersion);
-        // The zero-skill baseline keeps the legacy dispersion. Perception
-        // affects the sight penalty and practice reduces the skill penalty.
-        // Like dexterity, it brings nothing beyond 20 (ranged_per_mod).
-        let aim = f64::from(self.skill(&gun.skill) + self.skill("gun")) / 20.0;
-        let perception = 8.0 - f64::from(self.perception().min(20));
-        // Seals prevent wet misfires. Only a gun designed for use underwater
-        // avoids the extra dispersion there, at the cost of accuracy on land.
-        let wrong_medium =
-            self.gun_reliability_enabled() && self.oxygen().is_some() != gun.reliability.underwater;
-        let dispersion = Dispersion {
-            weapon,
-            linear: [
-                f64::from(20_u8.saturating_sub(profile.dexterity) / 2),
-                f64::from(arms) / 5.0,
-                ((30.0 + 5.0 * weapon) * (1.0 - aim) + perception * 2.0).max(0.0)
-                    + self.weather().map_or(0., |w| f64::from(w.ranged_penalty)),
-                if wrong_medium { 150.0 } else { 0.0 },
-                start_recoil + f64::from(burst_penalty),
-            ],
-            multiplier: if gun.str_draw
-                && u16::from(profile.strength) * 4 < u16::from(gun.min_strength) * 3
-            {
-                4.0
-            } else {
-                2.0
-            } * self.implant_dispersion()
-                * if wrong_medium { 4.0 } else { 1.0 },
-        };
+        let dispersion = self.hand_dispersion(
+            gun,
+            &stats,
+            profile,
+            start_recoil + f64::from(burst_penalty),
+        );
         let preview = RangedPreview {
             range: stats.range,
             distance,
@@ -557,6 +540,47 @@ impl World<'_> {
             dispersion,
             skill: self.skill(&gun.skill),
         })
+    }
+
+    /// The spread of a gun that the survivor fires, with `recoil` for all
+    /// that unsteadies the muzzle.
+    fn hand_dispersion(
+        &self,
+        gun: &crate::GunStats,
+        stats: &ShotStats,
+        profile: crate::Survivor,
+        recoil: f64,
+    ) -> Dispersion {
+        let arms = self.arm_encumbrance(Side::Left) + self.arm_encumbrance(Side::Right);
+        let weapon = f64::from(stats.dispersion);
+        // The zero-skill baseline keeps the legacy dispersion. Perception
+        // affects the sight penalty and practice reduces the skill penalty.
+        // Like dexterity, it brings nothing beyond 20 (ranged_per_mod).
+        let aim = f64::from(self.skill(&gun.skill) + self.skill("gun")) / 20.0;
+        let perception = 8.0 - f64::from(self.perception().min(20));
+        // Seals prevent wet misfires. Only a gun designed for use underwater
+        // avoids the extra dispersion there, at the cost of accuracy on land.
+        let wrong_medium =
+            self.gun_reliability_enabled() && self.oxygen().is_some() != gun.reliability.underwater;
+        Dispersion {
+            weapon,
+            linear: [
+                f64::from(20_u8.saturating_sub(profile.dexterity) / 2),
+                f64::from(arms) / 5.0,
+                ((30.0 + 5.0 * weapon) * (1.0 - aim) + perception * 2.0).max(0.0)
+                    + self.weather().map_or(0., |w| f64::from(w.ranged_penalty)),
+                if wrong_medium { 150.0 } else { 0.0 },
+                recoil,
+            ],
+            multiplier: if gun.str_draw
+                && u16::from(profile.strength) * 4 < u16::from(gun.min_strength) * 3
+            {
+                4.0
+            } else {
+                2.0
+            } * self.implant_dispersion()
+                * if wrong_medium { 4.0 } else { 1.0 },
+        }
     }
 
     pub fn shot_preview(&self, target: Point) -> Result<RangedPreview, Outcome> {

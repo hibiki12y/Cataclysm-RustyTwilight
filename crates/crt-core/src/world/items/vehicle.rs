@@ -161,6 +161,44 @@ impl World<'_> {
         }
         Ok(())
     }
+    /// Run `f` with the mounted gun `id` among the carried items, so that the
+    /// rules for a carried gun serve a turret. The gun returns to its mount.
+    pub(in crate::world) fn with_mounted<T>(
+        &mut self,
+        id: u64,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T> {
+        let batch = self.items.cargo.remove(&id).context("missing turret gun")?;
+        self.items
+            .quantities
+            .get_mut(&batch.kind)
+            .context("unknown turret gun")?
+            .carried += u32::from(batch.count);
+        self.items.batches.insert(id, batch);
+        self.items.mounted = Some((id, batch.kind));
+        let out = f(self);
+        self.items.mounted = None;
+        let batch = self.items.batches.remove(&id).context("lost turret gun")?;
+        self.items
+            .quantities
+            .get_mut(&batch.kind)
+            .context("unknown turret gun")?
+            .carried -= u32::from(batch.count);
+        self.items.cargo.insert(id, batch);
+        Ok(out)
+    }
+
+    /// End a stowed item with all that it holds.
+    pub(in crate::world) fn discard_cargo_item(&mut self, id: u64) {
+        let Some(batch) = self.items.cargo.remove(&id) else {
+            return;
+        };
+        if let Some(q) = self.items.quantities.get_mut(&batch.kind) {
+            q.total -= u32::from(batch.count);
+        }
+        self.items.forget(id);
+    }
+
     pub(in crate::world) fn retrieve_cargo(&mut self, id: u64) -> Result<()> {
         let mut batch = self.items.cargo.remove(&id).context("missing cargo")?;
         batch.position = Some(self.player);

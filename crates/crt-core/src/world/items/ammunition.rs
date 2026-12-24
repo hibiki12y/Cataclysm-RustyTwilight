@@ -40,6 +40,14 @@ pub(super) struct Ammunition {
     pub(super) installed: BTreeMap<u64, Installed>,
 }
 
+/// What a turret gun holds.
+pub(in crate::world) struct MountedLoad {
+    /// The id and type of its magazine.
+    pub magazine: Option<(u64, Item)>,
+    /// The type and number of the rounds in the magazine or in the gun.
+    pub rounds: Option<(Item, u16)>,
+}
+
 impl Ammunition {
     pub(super) fn has_payload(&self, id: u64) -> bool {
         self.installed.contains_key(&id) || self.loads.contains_key(&id)
@@ -397,7 +405,11 @@ impl World<'_> {
         if !self.ranged_enabled() || self.hp == 0 {
             return Err(Outcome::Blocked);
         }
-        let weapon = self.weapon_instance().ok_or(Outcome::NoGun)?;
+        self.plan_reload_of(self.weapon_instance().ok_or(Outcome::NoGun)?)
+    }
+
+    /// The reload of one carried gun, wielded or borrowed from a turret.
+    fn plan_reload_of(&self, weapon: u64) -> Result<Reload, Outcome> {
         let current = self.ranged_weapon(weapon).ok_or(Outcome::NoGun)?;
         let catalog = self.map.catalog();
         let gun = &*self.fitted_gun_stats(weapon).ok_or(Outcome::NoGun)?;
@@ -494,7 +506,9 @@ impl World<'_> {
                 added.saturating_add(self.item_definition(mag).expect("magazine").weight_for(1));
         }
         let item = self.instance(weapon).expect("weapon");
+        // Nobody holds a turret gun while it takes rounds.
         if self.hands_restricted()
+            && !self.items.mounted.is_some_and(|m| m.0 == weapon)
             && self.needs_two_hands(item, self.dimensions(item).0.saturating_add(added))
         {
             return Err(Outcome::HandsBusy);
@@ -526,7 +540,7 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn install_magazine(&mut self, weapon: u64, id: u64) {
+    pub(in crate::world) fn install_magazine(&mut self, weapon: u64, id: u64) {
         let batch = *self.items.isolate(id);
         self.items.batches.remove(&id);
         self.items
@@ -541,13 +555,27 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn reload(&mut self) -> Result<u32, Outcome> {
+        let plan = self.plan_reload()?;
+        Ok(self.apply_reload(plan))
+    }
+
+    /// Reload a turret gun from the carried stock and report the move cost.
+    pub(in crate::world) fn reload_mounted(&mut self, weapon: u64) -> Result<u32, Outcome> {
+        self.with_mounted(weapon, |w| {
+            let plan = w.plan_reload_of(weapon)?;
+            Ok(w.apply_reload(plan))
+        })
+        .map_err(|_| Outcome::NoGun)?
+    }
+
+    fn apply_reload(&mut self, plan: Reload) -> u32 {
         let Reload {
             weapon,
             insert,
             source,
             load,
             cost,
-        } = self.plan_reload()?;
+        } = plan;
         if let Some(id) = insert {
             self.install_magazine(weapon, id);
         }
@@ -567,7 +595,7 @@ impl World<'_> {
                 .or_insert(load);
         }
         self.loosen_debris(weapon);
-        Ok(cost)
+        cost
     }
 
     pub(super) fn return_location(&self, volume: u64) -> Result<Option<Point>, Outcome> {
@@ -695,6 +723,106 @@ impl World<'_> {
             .map_err(|_| Outcome::Blocked)?;
         self.items.portions.insert(id, load.rounds);
         self.items.ammo.loads.remove(&holder);
+        Ok((cost / 2).clamp(1, 200))
+    }
+
+    pub(in crate::world) fn mounted_load(&self, weapon: u64) -> MountedLoad {
+        let magazine = self
+            .items
+            .ammo
+            .installed
+            .get(&weapon)
+            .map(|m| (m.id, m.batch.kind));
+        let holder = magazine.map_or(weapon, |m| m.0);
+        let load = self.items.ammo.loads.get(&holder);
+        MountedLoad {
+            magazine,
+            rounds: load.map(|l| (l.ammo, l.rounds)),
+        }
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // Used by `load_turret`.
+    pub(in crate::world) fn set_mounted_load(&mut self, weapon: u64, ammo: Item, rounds: u16) {
+        let holder = self.mounted_load(weapon).magazine.map_or(weapon, |m| m.0);
+        if rounds == 0 {
+            self.items.ammo.loads.remove(&holder);
+        } else {
+            self.items.ammo.loads.insert(holder, Load { ammo, rounds });
+        }
+    }
+
+    pub(in crate::world) fn take_mounted_rounds(&mut self, weapon: u64, count: u16) {
+        let holder = self.mounted_load(weapon).magazine.map_or(weapon, |m| m.0);
+        if let Some(load) = self.items.ammo.loads.get_mut(&holder) {
+            load.rounds = load.rounds.saturating_sub(count);
+            if load.rounds == 0 {
+                self.items.ammo.loads.remove(&holder);
+            }
+        }
+    }
+
+    /// Empty a turret gun into the carried stock, or onto the floor when
+    /// nothing more fits. An installed magazine comes out with its rounds.
+    /// The result is the move cost.
+    pub(in crate::world) fn unload_mounted(&mut self, weapon: u64) -> Result<u32, Outcome> {
+        let kind = self.cargo_item(weapon).ok_or(Outcome::NoGun)?.kind;
+        let gun = self.mounted_stats(weapon, kind).ok_or(Outcome::NoGun)?;
+        let strength = self.survivor.map_or(8, |s| s.strength);
+        let MountedLoad {
+            magazine,
+            rounds: load,
+        } = self.mounted_load(weapon);
+        if let Some((id, mag)) = magazine {
+            let def = self.item_definition(mag).expect("installed magazine");
+            let position = self.return_location(def.volume_for(1))?;
+            let (ammo, rounds) = load.unwrap_or((mag, 0));
+            let cost = self.insert_cost(&gun, mag, strength, rounds, ammo).1;
+            let mut installed = self
+                .items
+                .ammo
+                .installed
+                .remove(&weapon)
+                .expect("installed magazine");
+            installed.batch.position = position;
+            self.items.batches.insert(id, installed.batch);
+            if let Some(pos) = position {
+                self.items.add_ground(pos, mag, 1);
+            } else {
+                self.items
+                    .quantities
+                    .get_mut(&mag)
+                    .expect("installed magazine")
+                    .carried += 1;
+            }
+            return Ok((cost / 2).max(1));
+        }
+        let (ammo, rounds) = load.ok_or(Outcome::NoAmmo)?;
+        let def = self.item_definition(ammo).expect("round");
+        let h = self.round_handling(ammo, rounds);
+        let cost = gun.reload_cost(strength, h);
+        let existing = self.items.batches().find_map(|(id, b)| {
+            if !b.carried(ammo) || self.items.native.get(id).is_some() {
+                return None;
+            }
+            let old = self.loose_rounds(id)?;
+            let new = old.checked_add(rounds)?;
+            (new <= def.default_charges.max(1)).then_some((id, old, new))
+        });
+        let grown = existing.filter(|&(_, old, new)| {
+            let added = def.volume_for(new).saturating_sub(def.volume_for(old));
+            matches!(self.return_location(added), Ok(None))
+        });
+        if let Some((id, _, new)) = grown {
+            self.items.isolate(id);
+            self.items.portions.insert(id, new);
+        } else {
+            let position = self.return_location(def.volume_for(rounds))?;
+            let id = self
+                .insert_items(ammo, 1, position)
+                .map_err(|_| Outcome::Blocked)?;
+            self.items.portions.insert(id, rounds);
+        }
+        self.items.ammo.loads.remove(&weapon);
         Ok((cost / 2).clamp(1, 200))
     }
 

@@ -81,6 +81,7 @@ use crate::mission::{Mission, Phase};
 use crate::translate::{Locale, Text, Tongue};
 use flames::on_fire;
 use ranged::Sight;
+pub(crate) use ranged::{turret_fault, turret_name, TurretAim};
 use screen::{painted_width, plain};
 
 const RUST: u8 = 209;
@@ -2110,7 +2111,10 @@ impl View {
                 .into(),
             );
         } else {
-            let sight = session.aim.map(|cursor| Sight::new(&game.world, cursor));
+            let sight = session
+                .aim
+                .map(|cursor| Sight::new(&game.world, cursor))
+                .or_else(|| Some(Sight::turret(&game.world, session.turret_aim()?)));
             if draw_map {
                 lines.extend(self.local_map(session, cols, rows, sight.as_ref()));
             }

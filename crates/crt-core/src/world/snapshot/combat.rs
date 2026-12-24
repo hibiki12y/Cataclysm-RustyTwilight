@@ -736,6 +736,16 @@ pub(super) fn validate_ranged(
     }
     if let Some(report) = &state.report {
         let ammo = resolve(data, &report.projectile)?;
+        ensure!(
+            report.turrets.is_empty()
+                || w.turrets_enabled()
+                    && report.burst.is_none()
+                    && report.thrown.is_none()
+                    && report.turrets.iter().all(|t| t.fired <= t.requested
+                        && t.hits <= t.fired
+                        && w.vehicle(t.vehicle).is_some_and(|v| t.part < v.parts.len())),
+            "invalid turret report"
+        );
         if let Some(burst) = &report.burst {
             let gun = w.firing_gun(burst.weapon).context("missing burst weapon")?;
             let load = w.wielded_ranged().context("invalid burst load")?;

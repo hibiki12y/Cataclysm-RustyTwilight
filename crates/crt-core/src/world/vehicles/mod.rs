@@ -65,6 +65,8 @@ mod transfer;
 pub use transfer::TankOption;
 mod travel;
 mod turrets;
+pub(super) use turrets::TurretGun;
+pub use turrets::{TurretFault, TurretPost, TurretRef, TurretView};
 mod vision;
 pub(super) use vision::VehicleSight;
 mod work;
@@ -672,6 +674,14 @@ impl World<'_> {
                     && self.boarded_vehicle().map(|v| v.id) != Some(id),
                 "vehicle has a driver, cargo or motion"
             );
+            let guns: Vec<_> = v
+                .parts
+                .iter()
+                .filter_map(|p| Some(p.systems.turret.as_ref()?.gun))
+                .collect();
+            for gun in guns {
+                self.discard_cargo_item(gun);
+            }
             let v = self.vehicle_mut(id);
             v.parts.clear();
             v.cargo_parts.clear();

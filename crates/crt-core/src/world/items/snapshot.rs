@@ -968,13 +968,21 @@ impl World<'_> {
             }
             self.items.ammo.mods.insert(id, mods);
         }
-        let configured = self.assembled(batch.kind, &self.mod_kinds(id));
+        // A turret holds guns that no hand can fire, as stowed items.
+        let turret = self.items.mounted.is_some_and(|m| m.0 == id);
+        let configured = if turret {
+            data.assembled_mounted(batch.kind, &self.mod_kinds(id), self.gun_mod_rules())
+        } else {
+            self.assembled(batch.kind, &self.mod_kinds(id))
+        };
         ensure!(
             rec.gun_mods.is_empty() || configured.is_ok(),
             "incompatible gun modifications"
         );
         let gun = if self.gun_mods_enabled() {
             configured.as_deref().ok()
+        } else if turret {
+            data.mounted_gun(batch.kind).map(|(_, gun)| gun)
         } else {
             data.gun_stats(batch.kind)
         };
@@ -1146,7 +1154,11 @@ impl World<'_> {
             self.items.batches.insert(rec.object.id, batch);
         }
         for rec in &saved.cargo {
+            if self.in_wave(crate::world::gates::VEH_TURRET_MANUAL) {
+                self.items.mounted = Some((rec.object.id, Item::Bandage));
+            }
             let b = self.restore_record(rec, ids)?;
+            self.items.mounted = None;
             ensure!(
                 b.position.is_none() && b.units() == 1,
                 "invalid cargo batch"

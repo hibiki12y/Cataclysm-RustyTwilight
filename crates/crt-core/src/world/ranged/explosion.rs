@@ -322,6 +322,7 @@ impl World<'_> {
                 burst: None,
                 cover: None,
                 grazed: false,
+                turrets: Vec::new(),
             });
             if self.hp == 0 {
                 return;
