@@ -6,6 +6,7 @@ pub(super) use access::{Walker, CLOSE_MOVES, OPEN_MOVES};
 mod animals;
 mod assembly;
 mod autodrive;
+pub use autodrive::{AutodriveAction, AutodriveStop, AUTODRIVE_MAX_NODES};
 mod autopilot;
 pub use autopilot::AutopilotMode;
 mod boarding;

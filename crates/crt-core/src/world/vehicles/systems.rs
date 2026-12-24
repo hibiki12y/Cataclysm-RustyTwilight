@@ -29,6 +29,7 @@ const SYSTEMS: &[System] = &[
     super::ignition::IGNITION,
     super::seats::COAST,
     super::autopilot::ROW,
+    super::autodrive::ROW,
     STOWAWAYS,
     super::lamps::LIT,
     super::stains::BLOOD,
@@ -120,6 +121,13 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) autopilot: Option<super::autopilot::Autopilot>,
+    /// Destination-directed autodrive state.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) autodrive: Option<super::autodrive::Autodrive>,
     #[cfg(test)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     drill: Option<tests::Drill>,

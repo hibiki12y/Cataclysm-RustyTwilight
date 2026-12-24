@@ -1,1 +1,541 @@
-//! Planned for the package `veh-autodrive`.
+//! Destination-directed vehicle autodrive (`V02:autodrive`), after BN
+//! `src/vehicle/vehicle_autodrive.cpp` (`do_autodrive`, `compute_path`,
+//! `check_collision_zone`).
+//!
+//! Strictly gated on `gates::VEH_AUTODRIVE`. Uses deterministic A* over
+//! `(x, y, heading)` in 45-degree increments with whole-body clearance checks
+//! and a hard node expansion limit. The path itself is never saved: saving and
+//! restoring mid-drive recomputes the identical path from `(origin, facing)`.
+use super::{
+    systems::{Case, System},
+    Vehicle, VehicleAction, VehicleCatalog, World, FACINGS,
+};
+use crate::{
+    overmap::{Frontier, RegionCoord},
+    world::gates,
+    Direction, MapLibrary, MonsterAttitude, Outcome, Point, MOVES_PER_TURN,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BinaryHeap},
+};
+
+/// Hard cap on A* node expansions so pathfinding always terminates quickly.
+pub const AUTODRIVE_MAX_NODES: usize = 2048;
+
+/// Alert noise emitted when autodrive aborts for a hazard or obstacle.
+const ALERT_NOISE: u8 = 60;
+
+/// Why an autodrive run stopped.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutodriveStop {
+    Arrived,
+    Blocked,
+    HostileSpotted,
+    Damaged,
+    NoPath,
+    NoPower,
+    Collision,
+    Cancelled,
+}
+
+/// One elementary 45-degree maneuver returned by [`World::plan_autodrive_path`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AutodriveAction {
+    Forward,
+    TurnLeft,
+    TurnRight,
+}
+
+/// Saved autodrive destination and last stop reason on one vehicle.
+/// Omitted from snapshots while idle.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Autodrive {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) zone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) destination: Option<Point>,
+    /// Driver HP recorded when autodrive started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) start_hp: Option<u16>,
+    /// Reason the last run stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) stop_reason: Option<AutodriveStop>,
+}
+
+impl Autodrive {
+    pub(super) fn is_empty(&self) -> bool {
+        self.zone.is_none()
+            && self.destination.is_none()
+            && self.start_hp.is_none()
+            && self.stop_reason.is_none()
+    }
+
+    fn stop(&mut self, reason: AutodriveStop) {
+        self.zone = None;
+        self.destination = None;
+        self.start_hp = None;
+        self.stop_reason = Some(reason);
+    }
+}
+
+pub(super) const ROW: System = System {
+    name: "autodrive",
+    wave: gates::VEH_AUTODRIVE,
+    check: Some(check),
+    dark,
+    ..System::NONE
+};
+
+fn check(case: &Case<'_, '_>) -> Result<()> {
+    let Some(a) = &case.vehicle.systems.autodrive else {
+        return Ok(());
+    };
+    ensure!(!a.is_empty(), "empty autodrive record");
+    ensure!(
+        a.destination.is_some() == a.zone.is_some(),
+        "autodrive destination and zone must both be present or absent"
+    );
+    if let Some(zone) = &a.zone {
+        ensure!(!zone.is_empty(), "empty autodrive destination zone");
+    }
+    ensure!(
+        a.destination.is_none() || a.start_hp.is_some(),
+        "active autodrive requires start_hp"
+    );
+    Ok(())
+}
+
+fn dark(v: &mut Vehicle) {
+    let Some(a) = &mut v.systems.autodrive else {
+        return;
+    };
+    if a.destination.is_some() {
+        a.stop(AutodriveStop::NoPower);
+    }
+}
+
+fn heading_index(facing: Direction) -> usize {
+    FACINGS.iter().position(|&d| d == facing).unwrap_or(0)
+}
+
+fn chebyshev(a: Point, b: Point) -> u32 {
+    u32::from(a.x.abs_diff(b.x).max(a.y.abs_diff(b.y)))
+}
+
+/// Whether the entire vehicle body (every mounted part) fits cleanly on
+/// passable, unoccupied squares at `(origin, facing)`.
+fn footprint_clear(world: &World<'_>, v: &Vehicle, origin: Point, facing: Direction) -> bool {
+    let mut probe = v.clone();
+    probe.origin = origin;
+    probe.facing = facing;
+    if world.map.at(origin).is_none() {
+        return false;
+    }
+    for part in &probe.parts {
+        let Some(p) = probe.position(part.offset) else {
+            return false;
+        };
+        if world.rolling_cost(&probe, &world.map, p).is_none() {
+            return false;
+        }
+        if world.vehicle_at(p).is_some_and(|other| other.id != v.id) {
+            return false;
+        }
+        if world.zombies.iter().any(|m| m.hp > 0 && m.position == p) {
+            return false;
+        }
+        if world.npcs().any(|n| n.alive() && n.position == p) {
+            return false;
+        }
+    }
+    true
+}
+
+type Node = (u16, u16, usize);
+
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd)]
+struct OpenNode {
+    f: u32,
+    g: u32,
+    y: u16,
+    x: u16,
+    heading: usize,
+}
+
+/// Deterministic A* search over `(x, y, heading)` using 45-degree turns and
+/// whole-body collision checks. Expands at most `max_nodes` states.
+fn compute_path(
+    world: &World<'_>,
+    v: &Vehicle,
+    goal: Point,
+    max_nodes: usize,
+) -> Option<Vec<AutodriveAction>> {
+    if max_nodes == 0 {
+        return None;
+    }
+    let start: Node = (v.origin.x, v.origin.y, heading_index(v.facing));
+    if v.origin == goal {
+        return Some(Vec::new());
+    }
+    let mut open = BinaryHeap::new();
+    let mut best: BTreeMap<Node, u32> = BTreeMap::new();
+    let mut came_from: BTreeMap<Node, (Node, AutodriveAction)> = BTreeMap::new();
+    let h0 = chebyshev(v.origin, goal);
+    best.insert(start, 0);
+    open.push(Reverse(OpenNode {
+        f: h0,
+        g: 0,
+        y: start.1,
+        x: start.0,
+        heading: start.2,
+    }));
+
+    let mut expanded = 0_usize;
+    while let Some(Reverse(cur)) = open.pop() {
+        let node: Node = (cur.x, cur.y, cur.heading);
+        if cur.g > *best.get(&node).unwrap_or(&u32::MAX) {
+            continue;
+        }
+        let pos = Point { x: cur.x, y: cur.y };
+        if pos == goal {
+            let mut path = Vec::new();
+            let mut cursor = node;
+            while let Some(&(prev, action)) = came_from.get(&cursor) {
+                path.push(action);
+                cursor = prev;
+            }
+            path.reverse();
+            return Some(path);
+        }
+        if expanded >= max_nodes {
+            return None;
+        }
+        expanded += 1;
+
+        let facing = FACINGS[cur.heading];
+        // Forward step (cost 2 so turning is cheaper when avoiding unnecessary zigzags).
+        if let Some(next_pos) = pos.neighbor(facing) {
+            if footprint_clear(world, v, next_pos, facing) {
+                let next: Node = (next_pos.x, next_pos.y, cur.heading);
+                let g = cur.g + 2;
+                if g < *best.get(&next).unwrap_or(&u32::MAX) {
+                    best.insert(next, g);
+                    came_from.insert(next, (node, AutodriveAction::Forward));
+                    open.push(Reverse(OpenNode {
+                        f: g + chebyshev(next_pos, goal) * 2,
+                        g,
+                        y: next_pos.y,
+                        x: next_pos.x,
+                        heading: cur.heading,
+                    }));
+                }
+            }
+        }
+        // 45-degree left/right rotation (cost 1).
+        for (delta, action) in [
+            (7_usize, AutodriveAction::TurnLeft),
+            (1_usize, AutodriveAction::TurnRight),
+        ] {
+            let next_h = (cur.heading + delta) % 8;
+            let next_facing = FACINGS[next_h];
+            if footprint_clear(world, v, pos, next_facing) {
+                let next: Node = (pos.x, pos.y, next_h);
+                let g = cur.g + 1;
+                if g < *best.get(&next).unwrap_or(&u32::MAX) {
+                    best.insert(next, g);
+                    came_from.insert(next, (node, action));
+                    open.push(Reverse(OpenNode {
+                        f: g + chebyshev(pos, goal) * 2,
+                        g,
+                        y: pos.y,
+                        x: pos.x,
+                        heading: next_h,
+                    }));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn direction_toward_zone(from: RegionCoord, to: RegionCoord) -> Option<Direction> {
+    if to.y < from.y {
+        Some(Direction::North)
+    } else if to.y > from.y {
+        Some(Direction::South)
+    } else if to.x > from.x {
+        Some(Direction::East)
+    } else if to.x < from.x {
+        Some(Direction::West)
+    } else {
+        None
+    }
+}
+
+impl World<'_> {
+    pub fn autodrive_enabled(&self) -> bool {
+        self.fleet.is_some() && self.in_wave(gates::VEH_AUTODRIVE)
+    }
+
+    pub fn vehicle_autodrive_destination(&self, id: u32) -> Option<(&str, Point)> {
+        let a = self.vehicle(id)?.systems.autodrive.as_ref()?;
+        Some((a.zone.as_deref()?, a.destination?))
+    }
+
+    pub fn vehicle_autodrive_stop_reason(&self, id: u32) -> Option<AutodriveStop> {
+        self.vehicle(id)?.systems.autodrive.as_ref()?.stop_reason
+    }
+
+    /// Compute a whole-body deterministic path to `destination` without
+    /// expanding more than `max_nodes` A* states.
+    pub fn plan_autodrive_path(
+        &self,
+        id: u32,
+        destination: Point,
+        max_nodes: usize,
+    ) -> Option<Vec<AutodriveAction>> {
+        if !self.autodrive_enabled() {
+            return None;
+        }
+        let v = self.vehicle(id)?;
+        compute_path(self, v, destination, max_nodes)
+    }
+
+    /// Start autodrive to a destination inside the current zone. Refuses to
+    /// start when no whole-body path exists.
+    pub fn start_autodrive(&mut self, id: u32, destination: Point) -> Result<()> {
+        let zone = self.active_zone().to_string();
+        self.start_autodrive_to_zone(id, zone, destination)
+    }
+
+    /// Start autodrive toward `destination` in `zone`. When `zone` is the
+    /// active zone, verifies a path exists before committing.
+    pub fn start_autodrive_to_zone(
+        &mut self,
+        id: u32,
+        zone: impl Into<String>,
+        destination: Point,
+    ) -> Result<()> {
+        ensure!(self.autodrive_enabled(), "autodrive disabled");
+        let zone = zone.into();
+        ensure!(!zone.is_empty(), "empty autodrive zone");
+        let v = self.vehicle(id).context("unknown vehicle")?.clone();
+        ensure!(
+            self.boarded_vehicle().map(|b| b.id) == Some(id),
+            "board the vehicle first"
+        );
+        ensure!(v.engine_on, "start the engine first");
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
+        ensure!(v.source(&data, 2).is_some(), "no power or fuel");
+        if zone == self.active_zone() && v.origin != destination {
+            ensure!(
+                compute_path(self, &v, destination, AUTODRIVE_MAX_NODES).is_some(),
+                "no valid autodrive path"
+            );
+        }
+        let hp = self.hp;
+        self.vehicle_mut(id).systems.autodrive = Some(Autodrive {
+            zone: Some(zone),
+            destination: Some(destination),
+            start_hp: Some(hp),
+            stop_reason: None,
+        });
+        Ok(())
+    }
+
+    /// Cancel an active autodrive run and record [`AutodriveStop::Cancelled`].
+    pub fn cancel_autodrive(&mut self, id: u32) -> Result<()> {
+        ensure!(self.autodrive_enabled(), "autodrive disabled");
+        let v = self.vehicle_mut(id);
+        if let Some(a) = &mut v.systems.autodrive {
+            a.stop(AutodriveStop::Cancelled);
+        }
+        v.speed = 0;
+        Ok(())
+    }
+
+    fn stop_autodrive(&mut self, id: u32, reason: AutodriveStop) -> AutodriveStop {
+        let origin = self.vehicle(id).map(|v| v.origin);
+        if let Some(a) = &mut self.vehicle_mut(id).systems.autodrive {
+            a.stop(reason);
+        }
+        self.vehicle_mut(id).speed = 0;
+        if reason != AutodriveStop::Arrived {
+            if let Some(pos) = origin {
+                self.noise(pos, ALERT_NOISE, self.elapsed_moves);
+            }
+        }
+        reason
+    }
+
+    fn visible_hostile(&self) -> bool {
+        self.zombies.iter().any(|m| {
+            m.hp > 0
+                && m.attitude(self.player) == MonsterAttitude::Attack
+                && self.map.sees(self.player, m.position)
+        })
+    }
+
+    fn check_autodrive_safety(
+        &mut self,
+        id: u32,
+        v: &Vehicle,
+        data: &VehicleCatalog,
+    ) -> Option<AutodriveStop> {
+        let start_hp = v.systems.autodrive.as_ref()?.start_hp?;
+        if self.hp < start_hp {
+            return Some(self.stop_autodrive(id, AutodriveStop::Damaged));
+        }
+        if !v.engine_on || v.source(data, 2).is_none() {
+            return Some(self.stop_autodrive(id, AutodriveStop::NoPower));
+        }
+        if self.visible_hostile() {
+            return Some(self.stop_autodrive(id, AutodriveStop::HostileSpotted));
+        }
+        None
+    }
+
+    fn apply_autodrive_step(
+        &mut self,
+        id: u32,
+        mut v: Vehicle,
+        action: AutodriveAction,
+    ) -> Result<()> {
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
+        match action {
+            AutodriveAction::TurnLeft => {
+                let h = (heading_index(v.facing) + 7) % 8;
+                v.facing = FACINGS[h];
+            }
+            AutodriveAction::TurnRight => {
+                let h = (heading_index(v.facing) + 1) % 8;
+                v.facing = FACINGS[h];
+            }
+            AutodriveAction::Forward => {
+                v.origin = v.origin.neighbor(v.facing).context("path left map")?;
+                v.speed = 1;
+            }
+        }
+        let mut next = self.clone();
+        let seat = v.seat(&data).context("no working driver's seat")?;
+        next.player = seat;
+        let _ = next.commit_ride(v);
+        let load = next.load();
+        next.advance_clock(Outcome::Waited, MOVES_PER_TURN, MOVES_PER_TURN, load);
+        *self = next;
+        let _ = id;
+        Ok(())
+    }
+
+    /// Execute one autodrive step toward the active destination inside the
+    /// current zone. Returns `Some(reason)` when the run stops.
+    pub fn step_autodrive(&mut self, id: u32) -> Result<Option<AutodriveStop>> {
+        ensure!(self.autodrive_enabled(), "autodrive disabled");
+        let v = self.vehicle(id).context("unknown vehicle")?.clone();
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
+        let Some(auto) = v.systems.autodrive.clone() else {
+            return Ok(None);
+        };
+        let (Some(target_zone), Some(goal)) = (auto.zone.clone(), auto.destination) else {
+            return Ok(auto.stop_reason);
+        };
+        if let Some(reason) = self.check_autodrive_safety(id, &v, &data) {
+            return Ok(Some(reason));
+        }
+        if target_zone == self.active_zone() && v.origin == goal {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Arrived)));
+        }
+        if target_zone != self.active_zone() {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
+        }
+        let Some(path) = compute_path(self, &v, goal, AUTODRIVE_MAX_NODES) else {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
+        };
+        let Some(&step) = path.first() else {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Arrived)));
+        };
+        self.apply_autodrive_step(id, v, step)?;
+        if self.hp < auto.start_hp.unwrap_or(self.hp) {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Damaged)));
+        }
+        let after = self.vehicle(id).context("unknown vehicle")?;
+        if after.zone == target_zone && after.origin == goal {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Arrived)));
+        }
+        Ok(None)
+    }
+
+    /// Execute one autodrive step, crossing road boundaries via `frontier`
+    /// when the saved destination lies in another zone.
+    pub fn step_autodrive_with_frontier(
+        &mut self,
+        id: u32,
+        frontier: &Frontier,
+        maps: &MapLibrary,
+    ) -> Result<Option<AutodriveStop>> {
+        ensure!(self.autodrive_enabled(), "autodrive disabled");
+        let v = self.vehicle(id).context("unknown vehicle")?.clone();
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
+        let Some(auto) = v.systems.autodrive.clone() else {
+            return Ok(None);
+        };
+        let (Some(target_zone), Some(_goal)) = (auto.zone.clone(), auto.destination) else {
+            return Ok(auto.stop_reason);
+        };
+        if let Some(reason) = self.check_autodrive_safety(id, &v, &data) {
+            return Ok(Some(reason));
+        }
+        if target_zone == self.active_zone() {
+            return self.step_autodrive(id);
+        }
+        let from = RegionCoord::from_zone_id(self.active_zone())
+            .context("current zone is not a road region")?;
+        let to = RegionCoord::from_zone_id(&target_zone)
+            .context("destination zone is not a road region")?;
+        let Some(dir) = direction_toward_zone(from, to) else {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
+        };
+        let Some(gate) = frontier.exit(from, &self.map, dir) else {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
+        };
+        if v.occupies(gate) && v.facing == dir {
+            let report = frontier.drive_with_site(
+                self,
+                maps,
+                None,
+                VehicleAction::Drive {
+                    steer: 0,
+                    throttle: 1,
+                },
+            )?;
+            if report.collision {
+                return Ok(Some(self.stop_autodrive(id, AutodriveStop::Collision)));
+            }
+            return Ok(None);
+        }
+        if v.origin == gate && v.facing != dir {
+            let cur = heading_index(v.facing);
+            let want = heading_index(dir);
+            let cw = (want + 8 - cur) % 8;
+            let turn = if cw <= 4 {
+                AutodriveAction::TurnRight
+            } else {
+                AutodriveAction::TurnLeft
+            };
+            self.apply_autodrive_step(id, v, turn)?;
+            return Ok(None);
+        }
+        let Some(path) = compute_path(self, &v, gate, AUTODRIVE_MAX_NODES) else {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
+        };
+        if let Some(&step) = path.first() {
+            self.apply_autodrive_step(id, v, step)?;
+        }
+        Ok(None)
+    }
+}
