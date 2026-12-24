@@ -129,18 +129,33 @@ mod tests {
 
     /// What: favourite items are excluded from bulk-drop candidates and recipe inputs.
     /// Why: players mark gear favourite to protect it from accidental loss.
-    /// How: mark one rag favourite and keep one plain; check `bulk_drop_candidates`.
+    /// How: mark one rag favourite and check both `bulk_drop_candidates` and
+    /// `check_requirements` before and after adding an un-favourited rag.
     #[test]
     fn favorite_excluded_from_bulk_drop_and_craft_inputs() {
+        let recipes = crate::crafting::RecipeCatalog::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap();
+        let reqs = crate::crafting::Requirements {
+            components: vec![vec![crate::crafting::Component {
+                id: "rag".into(),
+                count: 1,
+                recoverable: false,
+            }]],
+            ..Default::default()
+        };
         let mut w = yard();
         let rag = data().item_kind("rag").unwrap();
         let kept = w.give_starting_item(rag).unwrap();
-        let loose = w.give_starting_item(rag).unwrap();
         w.set_item_favorite(kept, true).unwrap();
         assert!(w.item_favorite(kept));
+        assert!(!w.bulk_drop_candidates().contains(&kept));
+        assert!(w.check_requirements(&recipes, &reqs, 1).is_err());
+
+        let loose = w.give_starting_item(rag).unwrap();
         assert!(!w.item_favorite(loose));
-        let drop = w.bulk_drop_candidates();
-        assert!(!drop.contains(&kept));
-        assert!(drop.contains(&loose));
+        assert!(w.bulk_drop_candidates().contains(&loose));
+        assert!(w.check_requirements(&recipes, &reqs, 1).is_ok());
     }
 }

@@ -38,7 +38,9 @@ impl Rules {
         ensure!(self.rules.len() <= MAX_RULES, "too many pickup rules");
         for rule in &self.rules {
             ensure!(
-                !rule.pattern.is_empty() && rule.pattern.len() <= MAX_PATTERN_BYTES,
+                !rule.pattern.is_empty()
+                    && rule.pattern.len() <= MAX_PATTERN_BYTES
+                    && !rule.pattern.chars().any(char::is_control),
                 "invalid pickup rule pattern"
             );
         }
@@ -52,6 +54,7 @@ impl Subsystem for Rules {
     }
 
     fn validate(&self, _world: &World<'_>, _initial: &World<'_>) -> Result<()> {
+        ensure!(!self.rules.is_empty(), "empty pickup rules");
         self.validate_entries()
     }
 }
@@ -284,6 +287,18 @@ mod tests {
         let old_snap = serde_json::from_value(old_json).unwrap();
         let mut old = yard(Some(Wave::CURRENT));
         assert!(old.restore_snapshot(&old_snap, |_| unreachable!()).is_err());
+
+        // Tampered empty `rules: []` and control-char patterns must be rejected.
+        for bad in [
+            json!({"rules": []}),
+            json!({"rules": [{"pattern": "ammo\n*", "enabled": true}]}),
+        ] {
+            let mut tampered = serde_json::to_value(&saved).unwrap();
+            tampered["features"]["pickup_rules"] = bad;
+            let snap = serde_json::from_value(tampered).unwrap();
+            let mut check = yard(Some(Wave::CURRENT));
+            assert!(check.restore_snapshot(&snap, |_| unreachable!()).is_err());
+        }
 
         w.remove_pickup_rule(0).unwrap();
         assert!(w.pickup_rules().is_empty());
