@@ -993,6 +993,15 @@ impl BnSave {
             "BN fields need the rules of wave 1"
         );
         ensure!(
+            self.in_wave(crate::world::gates::B_OVERMAP_HORDES)
+                || self
+                    .nearby
+                    .iter()
+                    .chain(self.floors.iter().flatten())
+                    .all(|area| !area.has_hordes()),
+            "BN hordes need the rules of their wave"
+        );
+        ensure!(
             if self.death_blasts {
                 self.death_effects
             } else {

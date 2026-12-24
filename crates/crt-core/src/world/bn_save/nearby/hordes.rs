@@ -138,6 +138,10 @@ impl Horde {
 }
 
 impl Nearby {
+    pub(in crate::world::bn_save) fn has_hordes(&self) -> bool {
+        !self.actors.hordes.is_empty()
+    }
+
     /// Spawn every horde that waits on its submap, once. A square is
     /// never shared with a creature, a resident, the player or a vehicle.
     pub(super) fn place_hordes(

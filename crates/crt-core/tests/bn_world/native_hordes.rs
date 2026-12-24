@@ -115,3 +115,16 @@ fn a_malformed_horde_is_rejected() {
         assert!(hordes(bad).load().is_err());
     }
 }
+
+/// An earlier release save carrying `actors.hordes` is rejected on validation
+/// because overmap hordes are gated on `gates::B_OVERMAP_HORDES`.
+#[test]
+fn an_older_save_cannot_carry_hordes() {
+    let f = hordes(group(json!({}), json!([[-1, -1, 0]])));
+    let s = f.load().unwrap();
+    let mut raw = serde_json::to_value(&s).unwrap();
+    rewind(&mut raw, "0.209.0");
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    let err = old.validate().unwrap_err();
+    assert_eq!(err.to_string(), "BN hordes need the rules of their wave");
+}
