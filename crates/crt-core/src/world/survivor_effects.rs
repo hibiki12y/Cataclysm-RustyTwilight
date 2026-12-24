@@ -160,6 +160,7 @@ impl World<'_> {
                     hidden: kind.is_some() && name.is_none(),
                 })
             })
+            .chain(self.vitamin_effects())
     }
 
     /// Hand the entries of an import to the effect store. Refuse an entry that

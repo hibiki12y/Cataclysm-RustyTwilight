@@ -401,6 +401,9 @@ impl World<'_> {
                 .needs()
                 .is_some_and(|needs| self.diet_no_bloat(serving, needs));
         let bypass = self.bypasses_stomach(serving.kind);
+        if !bypass {
+            self.ingest_vitamins(serving.kind);
+        }
         let drug = self.in_wave(gates::SM_DRUGS) && self.is_drug_comestible(serving.kind);
         let rates = self.map.catalog().needs_rates();
         let stim_before = self.needs().map_or(0, |n| n.stimulant);

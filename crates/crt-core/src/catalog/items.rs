@@ -471,6 +471,9 @@ pub(super) struct ItemCatalog {
     /// Members that could not be read, for [`Catalog::tolerated_rows`].
     pub(super) tolerated: Vec<String>,
     pub(super) rotting_materials: BTreeSet<String>,
+    /// The `vitamin` records and the option NO_VITAMINS.
+    pub(super) vitamins: BTreeMap<String, super::vitamins::VitaminKind>,
+    pub(super) no_vitamins: bool,
     /// All materials, for the durability of bodies under a blast.
     pub(super) materials: BTreeMap<String, super::protection::Material>,
     pub(super) blast: BTreeMap<Item, ranged::BlastTraits>,
@@ -956,6 +959,8 @@ impl Sources {
             .map(|(id, _)| id.clone())
             .collect();
         self.nutrition.resolve();
+        catalog.vitamins = self.nutrition.kinds.clone();
+        catalog.no_vitamins = self.nutrition.no_vitamins;
         let opened = self
             .concrete
             .values()

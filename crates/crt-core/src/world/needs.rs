@@ -571,6 +571,7 @@ impl World<'_> {
         if ticks > 0 {
             self.needs_ticks(start / period, ticks, new);
         }
+        self.tick_vitamins(start);
         if let Some(state) = &mut self.needs {
             state.bloated_seconds = state.bloated_seconds.saturating_sub(seconds);
         }

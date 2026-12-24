@@ -21,6 +21,14 @@ const NAMES: &[Names] = &[
             ("균류의 분노", "Mycus Wrath"),
         ],
     ),
+    (
+        "anemia",
+        &[
+            ("철분 결핍", "Iron deficiency"),
+            ("초기 빈혈", "Early anemia"),
+            ("빈혈", "Anemia"),
+        ],
+    ),
     ("antitoxin", &[("해독제", "Antitoxin")]),
     (
         "asthma",
@@ -71,6 +79,31 @@ const NAMES: &[Names] = &[
     ),
     ("glare", &[("눈부심", "Glare")]),
     ("grabbed", &[("붙잡힘", "Grabbed")]),
+    ("hypervitaminosis", &[("비타민 과다증", "Hypervitaminosis")]),
+    (
+        "hypocalcemia",
+        &[
+            ("저칼슘혈증", "Hypocalcemia"),
+            ("약한 뼈", "Weak bones"),
+            ("부서지기 쉬운 뼈", "Brittle bones"),
+        ],
+    ),
+    (
+        "hypovitA",
+        &[
+            ("비타민 A 결핍", "VitA deficiency"),
+            ("시력 저하", "Poor vision"),
+            ("야맹증", "Night blindness"),
+        ],
+    ),
+    (
+        "hypovitB",
+        &[
+            ("비타민 B12 결핍", "B12 deficiency"),
+            ("더딘 회복", "Slow healing"),
+            ("회복 불능", "No healing"),
+        ],
+    ),
     (
         "jetinjector",
         &[
@@ -121,6 +154,14 @@ const NAMES: &[Names] = &[
     ("rat", &[("쥐 변이 징후", "Ratting")]),
     ("relax_gas", &[("이완 가스", "Relaxation gas")]),
     ("sap", &[("수액에 덮임", "Sap-coated")]),
+    (
+        "scurvy",
+        &[
+            ("초기 괴혈병", "Early scurvy"),
+            ("괴혈병", "Scurvy"),
+            ("심한 괴혈병", "Bad Scurvy"),
+        ],
+    ),
     ("shakes", &[("떨림", "Shakes")]),
     ("slimed", &[("점액 범벅", "Slimed")]),
     ("smoke", &[("연기", "Smoke")]),
@@ -142,6 +183,15 @@ const NAMES: &[Names] = &[
     ),
     ("supercharged", &[("과충전", "Supercharged")]),
     ("teargas", &[("최루 가스", "Tear gas")]),
+    (
+        "toxin_buildup",
+        &[
+            ("", ""),
+            ("이상한 느낌", "Weird feeling"),
+            ("딴 세상 같은 느낌", "Otherworldly feeling"),
+            ("연쇄 변이", "Mutagenic cascade"),
+        ],
+    ),
     ("tpollen", &[("꽃가루 흡입", "Pollen Inhalation")]),
     ("venom_dmg", &[("독에 부은 상처", "Poisoned Wound")]),
     ("venom_weaken", &[("쇠약 독", "Weakening Poison")]),
