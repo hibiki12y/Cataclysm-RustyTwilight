@@ -31,6 +31,7 @@ const SYSTEMS: &[System] = &[
     super::autopilot::ROW,
     STOWAWAYS,
     super::lamps::LIT,
+    super::comfort::COMFORT,
     super::stains::BLOOD,
     super::labels::LABEL,
     super::loot::ROW,
@@ -132,6 +133,10 @@ pub struct PartSystems {
     /// This part holds one end of a tow line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) tow_hook: bool,
+    /// A switched-on vehicle heater, cooler or camera (`veh-comfort`).
+    /// Curtains reuse `open` from `veh-access-doors`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) comfort_on: bool,
     /// The gun of a turret that was used, and its chosen liquid.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) turret: Option<super::turrets::TurretState>,

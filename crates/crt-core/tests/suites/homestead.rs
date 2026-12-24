@@ -35,6 +35,8 @@ mod settlement;
 mod vehicle_access;
 #[path = "../vehicle_autopilot.rs"]
 mod vehicle_autopilot;
+#[path = "../vehicle_comfort.rs"]
+mod vehicle_comfort;
 #[path = "../vehicle_generators.rs"]
 mod vehicle_generators;
 #[path = "../vehicle_ignition.rs"]
