@@ -120,10 +120,6 @@ impl World<'_> {
         self.in_wave(gates::COMBAT_ZOMBIFIED_CORPSES)
     }
 
-    /// Apply `burn_added` points of fire to corpse `slot` on `zone`.
-    /// Returns [`BurnResult::Turned`] when it converts to `burn_into`,
-    /// [`BurnResult::Consumed`] when burnt past `3 * legacy_volume`, or
-    /// [`BurnResult::Unchanged`] otherwise.
     /// Fire of `intensity` takes the bodies on the active square `p`, as BN
     /// burns a corpse like any other item. Returns the fuel that they give.
     pub(in crate::world) fn burn_corpses_at(
@@ -161,6 +157,10 @@ impl World<'_> {
         fuel as i64
     }
 
+    /// Apply `burn_added` points of fire to corpse `slot` on `zone`.
+    /// Returns [`BurnResult::Turned`] when it converts to `burn_into`,
+    /// [`BurnResult::Consumed`] when burnt past `3 * legacy_volume`, or
+    /// [`BurnResult::Unchanged`] otherwise.
     pub fn burn_corpse(&mut self, zone: &str, slot: usize, burn_added: u32) -> Result<BurnResult> {
         anyhow::ensure!(
             self.zombify_corpses_enabled(),
