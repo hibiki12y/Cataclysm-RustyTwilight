@@ -18,7 +18,7 @@ use crate::{
     AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
     ExplosionStats, HitResult, Outcome, Point, World, MOVES_PER_TURN,
 };
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 /// A queue belongs to one attack or hazard. Only a committed death can
 /// append a wave, and that actor is gone before the wave can hit anyone.
@@ -32,6 +32,8 @@ pub(in crate::world) struct BlastQueue {
     /// BN holds blasts back while it processes the items on the ground, so a
     /// death there drops everything before its blast.
     pub(in crate::world) drops_first: bool,
+    /// Squares whose trap this chain of blasts has already set off.
+    smashed: BTreeSet<(u16, u16)>,
 }
 
 struct Blast {
@@ -111,6 +113,24 @@ impl BlastQueue {
                 fiery: burst.fiery,
                 volume: None,
                 source: Source::Item(credit),
+            });
+        }
+    }
+
+    /// Set off the trap of a square once for the whole chain. False when this
+    /// chain already did.
+    pub(in crate::world) fn smash(&mut self, at: Point) -> bool {
+        self.smashed.insert((at.x, at.y))
+    }
+
+    /// A mine that a blast set off goes off after it, with nobody to blame.
+    pub(in crate::world) fn push_trap(&mut self, center: Point, stats: ExplosionStats) {
+        if self.waiting.len() < damage::DRAIN_LIMIT {
+            self.waiting.push_back(Blast {
+                center,
+                stats,
+                fiery: false,
+                source: Source::Nobody,
             });
         }
     }
@@ -396,7 +416,21 @@ impl World<'_> {
             rider,
             contact: None,
         };
-        self.blast_framed(center, stats, now, frame);
+        if !self.in_wave(crate::world::gates::COMBAT_STRANGE_TRAPS) {
+            self.blast_framed(center, stats, now, frame);
+            return;
+        }
+        // The trap that fired is spent: its own blast must not set it off again.
+        let mut queue = BlastQueue::default();
+        queue.smash(center);
+        let blast = Blast {
+            center,
+            stats,
+            source: Source::Nobody,
+            fiery: false,
+        };
+        self.apply_blast(blast, now, frame, &mut queue);
+        queue.resolve_at(self, frame, now);
     }
 
     /// A blast at the instant that `frame` describes.

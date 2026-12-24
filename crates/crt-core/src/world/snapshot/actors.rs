@@ -134,6 +134,20 @@ impl Actor {
             .ok()
             .context("unknown monster slot")?;
         let source = &initial.zombies[index];
+        // A creature that goo or glow changed is built from its source again.
+        let reshaped = match self.timers.goo {
+            Some(change) => {
+                ensure!(
+                    world.in_wave(super::super::gates::COMBAT_STRANGE_TRAPS),
+                    "unexpected trap change of a monster"
+                );
+                let mut actor = source.clone();
+                actor.reshape(data, change)?;
+                Some(actor)
+            }
+            None => None,
+        };
+        let source = reshaped.as_ref().unwrap_or(source);
         ensure!(
             super::super::dogs::PlayTask::can_replace(
                 source.timers.pet_play,

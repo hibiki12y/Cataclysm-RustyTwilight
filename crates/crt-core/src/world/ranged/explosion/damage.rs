@@ -338,6 +338,7 @@ impl World<'_> {
                 continue;
             }
             let force = item_power(stats.damage, stats.radius, d);
+            self.smash_trap(p, sets_off(force, EXPLODES_AT), queue);
             self.blast_items(p, force, now, &mut rng, queue);
             for creature in self.blast_creatures(p, contact) {
                 if !victims.pressed.insert(creature) {
