@@ -247,6 +247,9 @@ impl World<'_> {
         let accuracy = def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill))
             + self.condition_hit(actor, now);
         let stats = actor.melee_stats();
+        if stats.melee_dice == 0 {
+            return;
+        }
         let disarmed = actor.disarmed();
         let size = self.monster_defenses(actor).map_or(0, |s| s.size_penalty);
         let savage = def.is_some_and(|d| d.flags.contains("BLEED"));

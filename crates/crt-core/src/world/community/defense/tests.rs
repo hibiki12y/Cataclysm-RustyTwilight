@@ -571,3 +571,25 @@ fn a_shot_wounds_and_wears() {
     }
     panic!("still worn");
 }
+
+/// A monster with `melee_dice == 0` pays its `attack_cost` without rolling a
+/// hit, spending the resident's dodge or emitting a report (`monster.cpp`).
+#[test]
+fn a_monster_without_melee_dice_spends_no_dodge() {
+    let mut w = open();
+    w.spawn_monster(at(9, 10), "mon_suspended_shade").unwrap();
+    let stats = w.zombies[0].melee_stats();
+    assert_eq!(stats.melee_dice, 0);
+    let full = w.npc(1).unwrap().hp;
+    let rolls = w.combat_state().rolls.0;
+    w.zombies[0].credit = u64::from(stats.attack_cost) * u64::from(MOVES_PER_TURN);
+    assert!(w.npc_melee_target(0).is_none());
+    assert!(w.zombies[0].spend(u32::from(stats.attack_cost)));
+    assert_eq!(w.zombies[0].credit, 0);
+    w.strike_resident(0, 1, 0);
+    assert_eq!(w.combat_state().rolls.0, rolls);
+    assert!(w.combat_report().is_none());
+    let npc = w.npc(1).unwrap();
+    assert_eq!(npc.hp, full);
+    assert!(npc.features.defense.is_none());
+}
