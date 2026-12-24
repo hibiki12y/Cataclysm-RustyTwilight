@@ -19,6 +19,14 @@ pub use push::NativeStairPush;
 fn squares() -> impl Iterator<Item = Point> {
     (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| Point { x, y }))
 }
+
+/// The health of a saved monster. A blob that absorbed meat heals above its
+/// maximum in BN (`monattack::absorb_meat`). CRT keeps the maximum.
+fn saved_health(actor: &Monster<'_>, id: &str, hp: u16) -> Result<u16> {
+    ensure!(hp > 0, "invalid BN monster health: {id} has none left");
+    Ok(hp.min(actor.max_hp()))
+}
+
 impl Nearby {
     pub(super) fn world<'a>(
         &self,
@@ -115,11 +123,7 @@ impl Nearby {
             {
                 let index = world.spawn_hallucination(id, *pos)?;
                 let actor = &mut world.zombies[index];
-                ensure!(
-                    (1..=actor.max_hp()).contains(hp),
-                    "invalid BN monster health"
-                );
-                actor.hp = *hp;
+                actor.hp = saved_health(actor, id, *hp)?;
                 continue;
             }
             let apply = |actor: &mut Monster<'a>| {
@@ -141,11 +145,7 @@ impl Nearby {
                 index
             };
             let actor = &mut world.zombies[index];
-            ensure!(
-                (1..=actor.max_hp()).contains(hp),
-                "invalid BN monster health"
-            );
-            actor.hp = *hp;
+            actor.hp = saved_health(actor, id, *hp)?;
         }
         // Corrupt cargo must fail at import time, not make a creature
         // impossible to kill when the first actual drop is attempted.
