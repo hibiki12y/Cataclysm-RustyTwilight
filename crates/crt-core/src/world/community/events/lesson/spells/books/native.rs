@@ -221,7 +221,7 @@ impl World<'_> {
         while remaining > 0 {
             let units = self.speed().min(remaining);
             let light = self.can_read_spellbook();
-            if !self.advance_guided_activity(MOVES_PER_TURN, Self::can_read_spellbook)? || !light {
+            if !self.advance_tending(MOVES_PER_TURN, Self::can_read_spellbook)? || !light {
                 return Ok(false);
             }
             if let Some(period) = work.last_mut().filter(|p| p.units == units) {

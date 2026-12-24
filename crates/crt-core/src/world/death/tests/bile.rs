@@ -444,14 +444,16 @@ fn a_glowing_resident_can_be_seen_at_night() {
     assert!(!w.can_see(BESIDE));
 }
 
-/// The survivor waits in the dark while a robber beside the boomer starts to
+/// The survivor waits in the dark while a companion beside the boomer starts to
 /// glow and later walks closer. Each time the light shows new ground, and the
 /// map memory must keep it at once. A reload looks around afresh, so `resume`
 /// finds every square that the running game forgot. The world has no passive
 /// lights, because the glow must not depend on that rule.
 #[test]
 fn the_light_of_a_glowing_resident_fills_the_map_memory() {
-    let mut start = camp(5, "mon_boomer_huge", &[("thug", BESIDE)]);
+    // A companion walks over in the dark. A robber cannot see the survivor.
+    let mut start = camp(5, "mon_boomer_huge", &[("guard", BESIDE)]);
+    start.npc_mut(1).duty = crate::community::Duty::Follow;
     start.player = Point { x: 5, y: 8 };
     start
         .enable_senses(Calendar::new(0, 0, 14).unwrap())
@@ -637,7 +639,7 @@ fn a_burst_does_not_move_a_robot_out_of_the_pulse() {
         w.zombies[0].hp = 1;
         w.zombies[1].hp = 1;
         w.zombies[2].hp = 5000;
-        w.apply_pulses(center, radii, 0);
+        w.apply_pulses(center, radii, 0, true);
         let [robot] = &w.zombies[..] else {
             panic!("{seed}: {:?}", w.zombies)
         };

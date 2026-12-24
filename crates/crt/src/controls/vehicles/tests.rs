@@ -111,6 +111,13 @@ fn rows(game: &Session, lang: Language) -> Vec<(u64, Vec<String>, bool)> {
     rows.map(|row| (row.id, row.cells, row.enabled)).collect()
 }
 
+/// The rows of the two devices of the tests, in English.
+fn tested(game: &Session) -> Vec<(u64, Vec<String>, bool)> {
+    let mut all = rows(game, Language::En);
+    all.retain(|row| [200, 201].contains(&(row.0 >> 24 & 0xff)));
+    all
+}
+
 /// Every number must be unique, because the history keeps only the number.
 #[test]
 fn devices_have_unique_numbers() {
@@ -119,12 +126,14 @@ fn devices_have_unique_numbers() {
     assert!(!numbers.contains(&0));
 }
 
-/// The bicycle of the garage has no device. Neither the buttons, F1 nor the
-/// console mention the list then, and a client that asks for it is refused.
+/// The bicycle of the garage has only its bell, so a campaign of the release
+/// before has no device for it. Neither the buttons, F1 nor the console mention
+/// the list then, and a client that asks for it is refused.
 #[test]
 fn a_vehicle_without_devices_shows_no_list() {
     let mut with = parked();
-    let mut without = game();
+    let release = Wave::of_release("0.209.0").unwrap();
+    let mut without = stocked(CampaignRules::Wave(release));
     for (game, found) in [(&mut with, true), (&mut without, false)] {
         let listed = |game: &Session| game.lists().any(|def| def.id == DEVICE_LIST.id);
         assert_eq!(listed(game), found);
@@ -132,7 +141,7 @@ fn a_vehicle_without_devices_shows_no_list() {
         assert_eq!(labels.iter().any(|item| item.label == "Devices"), found);
         game.key('$').unwrap();
         for frame in frames(game) {
-            let hint = ["장치 3: 지도에서 F1", "Devices 3: map, F1"];
+            let hint = ["장치 4: 지도에서 F1", "Devices 4: map, F1"];
             assert_eq!(
                 hint.iter().any(|text| frame.contains(text)),
                 found,
@@ -160,7 +169,8 @@ fn every_device_fits_on_the_smallest_screen() {
         .zip(screens.chunks(2))
     {
         let rows = rows(&game, lang);
-        assert_eq!(rows.len(), 3);
+        // The scooter also has a horn of its own.
+        assert_eq!(rows.len(), 4);
         for screen in screens {
             for text in rows.iter().flat_map(|(_, cells, _)| cells) {
                 assert!(screen.contains(text.as_str()), "{text}\n{screen}");
@@ -178,7 +188,7 @@ fn a_device_works_the_same_live_saved_and_replayed() {
     let mut game = parked();
     let mut table = Table::new(&game);
     table.done(open(), &mut game);
-    let ids: Vec<_> = rows(&game, Language::En).iter().map(|row| row.0).collect();
+    let ids: Vec<_> = tested(&game).iter().map(|row| row.0).collect();
     let choose = |row, action| Command::Choose {
         panel: DEVICE_LIST.id.into(),
         row,
@@ -209,7 +219,7 @@ fn a_device_works_the_same_live_saved_and_replayed() {
         assert!(frames(&game).iter().all(|f| f.contains(&state)));
     }
     // The broken wheel stays in the list but cannot be used.
-    assert!(!rows(&game, Language::En)[1].2);
+    assert!(!tested(&game)[1].2);
     let saved = json!(game.mission.world.snapshot().unwrap());
     assert!(game.pick(DEVICE_LIST.id, ids[1], '.').is_err());
     let unknown = choose(ids[1] + (1 << 24), '.');
@@ -234,13 +244,15 @@ fn a_device_obeys_the_motion_and_the_rules_of_the_game() {
     });
     assert!(moved);
     game.open_panel(DEVICE_LIST.id).unwrap();
-    let enabled: Vec<_> = rows(&game, Language::En).iter().map(|row| row.2).collect();
+    let enabled: Vec<_> = tested(&game).iter().map(|row| row.2).collect();
     assert_eq!(enabled, [true, false, false]);
+    // The horn works while the scooter moves.
+    assert!(rows(&game, Language::En)[0].2);
 
     let world = &game.mission.world;
     assert_eq!(world.wave(), Some(Wave::CURRENT));
     let v = world.vehicle(id).unwrap();
-    assert_eq!(devices(&game.mission, v).count(), 3);
+    assert_eq!(devices(&game.mission, v).count(), 4);
     let older = stocked(CampaignRules::Wave(Wave::of_release("0.208.0").unwrap()));
     assert_eq!(devices(&older.mission, v).count(), 2);
 }

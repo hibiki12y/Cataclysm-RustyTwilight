@@ -543,3 +543,68 @@ fn edit_bicycle(value: &mut serde_json::Value, wreck: bool) {
         _ => {}
     }
 }
+
+/// The list of a vehicle says behind the name how many items a loaded sack
+/// holds, on every level: hammer, zipper bag, screwdriver and bottle.
+#[test]
+fn a_loaded_sack_shows_how_much_it_holds() {
+    let mut initial = garage("bicycle", 0);
+    initial.world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let sack = super::item_names::filled_sack(&mut initial.world, Point { x: 10, y: 9 });
+    let mut game = Session::new(initial);
+    game.replay("$o.").unwrap();
+    assert!(game.mission.world.cargo_item(sack).is_some());
+    game.replay("$t").unwrap();
+    screens(&game, |lang, screen| {
+        let row = screen
+            .lines()
+            .find(|row| row.contains(&format!("#{sack}  bag_canvas")));
+        let row = row.unwrap_or_else(|| panic!("{screen}"));
+        assert!(row.contains(lang.text("내용물 4개", "4 items")), "{screen}");
+    });
+}
+
+/// The cargo list of a stocked car names the liquid of a vessel before its
+/// compartment, so both fit at 56 columns. The list is longer than a page.
+#[test]
+fn stocked_cargo_shows_its_liquids() {
+    let mut game = campaign(None).mission;
+    let (data, _) = populated_catalog();
+    let items: Vec<_> = std::iter::once("cola")
+        .chain(std::iter::repeat("rag").take(30))
+        .collect();
+    let cars = crt_core::vehicles::VehicleCatalog::from_json(
+        &serde_json::json!([
+            {"type":"vehicle_part","id":"trunk","item":"frame","durability":40,
+             "flags":["CARGO"],"size":"100 L"},
+            {"type":"vehicle","id":"car","parts":[{"x":0,"y":0,"part":"trunk"}],
+             "items":[{"x":0,"y":0,"chance":100,"items":items}]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":vec![".".repeat(32);32],"fill_ter":"t_pavement"
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 9, y: 9 }).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let calendar = game.calendar().unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_needs().unwrap();
+    world.enable_environment(calendar, 42).unwrap();
+    world.enable_food_temperature().unwrap();
+    world.enable_training(game.character().unwrap()).unwrap();
+    world.enable_vehicles(&cars, calendar).unwrap();
+    world.enable_vehicle_refrigeration().unwrap();
+    world
+        .spawn_stocked_vehicle("car", Point { x: 10, y: 10 }, Direction::East, 0, 1)
+        .unwrap()
+        .unwrap();
+    game.world = world;
+    let mut session = Session::new(game);
+    session.replay("$t").unwrap();
+    screens(&session, |_, screen| {
+        assert!(screen.contains("can_drink cola ×1  #1 trunk"), "{screen}");
+    });
+}

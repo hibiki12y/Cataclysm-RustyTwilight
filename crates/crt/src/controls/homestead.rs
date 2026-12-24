@@ -2,7 +2,7 @@
 //! and the history stores an unfiltered row so it is independent of the UI.
 
 mod takedown;
-mod work;
+pub(super) mod work;
 pub use takedown::{BuildRow, TakedownNote};
 
 use anyhow::{bail, ensure, Context, Result};
@@ -451,6 +451,7 @@ impl<'a> Mission<'a> {
                 true
             }
             Bash => next.bash_at(target)?,
+            Light if next.lights_by_job() => next.light_by_job(target, u32::MAX)?,
             Light => {
                 next.ignite_at(target)?;
                 true

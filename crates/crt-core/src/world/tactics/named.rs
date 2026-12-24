@@ -327,6 +327,14 @@ struct AttackState {
 }
 
 impl Slot for AttackStates {
+    fn postpone(&mut self, caught: u64, by: u64) {
+        for state in self.0.values_mut() {
+            if state.ready_at > caught {
+                state.ready_at = state.ready_at.saturating_add(by);
+            }
+        }
+    }
+
     /// Each attack has its own wave, which `validate` asks for.
     fn wave(&self) -> u16 {
         0
@@ -561,6 +569,9 @@ impl<'a> World<'a> {
         }
         if self.targets_mount(index, now) {
             return self.ridden_slot().map(Target::Monster);
+        }
+        if let Some(quarry) = self.quarry(index, now) {
+            return quarry.hunted().map(Target::Monster);
         }
         let hunts = attitude == MonsterAttitude::Attack && self.sees_survivor(actor, now);
         hunts.then_some(Target::Player)
@@ -1240,6 +1251,18 @@ pub(super) mod tests {
         assert_eq!(w.named_foe(0, 0), None);
         let w = scene(fighting(), wave, "..#...", &[(3, "sentry")]);
         assert_eq!(w.named_foe(0, 0), None);
+    }
+
+    /// A monster that fights another one aims its attacks at that monster,
+    /// like BN's attack_target, and not at the survivor behind it. The wild
+    /// monsters here have no faction, so BN's root leaves them to their mood.
+    #[test]
+    fn the_foe_is_the_hunted_monster() {
+        let monsters = [(4, "sentry"), (5, "dummy")];
+        let mut w = scene(fighting(), Some(Wave::CURRENT), "......", &monsters);
+        assert_eq!(w.named_foe(0, 0), Some(Target::Player));
+        w.enable_lifecycle(42).unwrap();
+        assert_eq!(w.named_foe(0, 0), Some(Target::Monster(1)));
     }
 
     /// An attack can kill its user. The turn ends and the next monster acts.

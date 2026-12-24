@@ -35,7 +35,7 @@ pub(super) fn effects(
     read_effects(table, false, visit)
 }
 
-fn read_effects(
+pub(super) fn read_effects(
     table: &Value,
     survivor: bool,
     mut visit: impl FnMut(&str, &str, u32, u16, bool) -> Result<()>,
@@ -106,7 +106,9 @@ fn read_effects(
             let last_turn = id == "onfire"
                 || !survivor && matches!(id.as_str(), "paralyzepoison" | "slimed" | "corroding")
                 || survivor && id != "sap" && crate::catalog::status::IDS.contains(&id.as_str());
-            if row.duration > 0 || !row.permanent && last_turn {
+            // A broken limb has a permanent effect without a clock of its own.
+            let broken = survivor && id == "disabled";
+            if row.duration > 0 || broken && row.duration == 0 || !row.permanent && last_turn {
                 ensure!(row.intensity > 0, "invalid BN effect intensity");
                 visit(id, name, row.duration as u32, row.intensity, row.permanent)?;
             }
@@ -122,6 +124,8 @@ enum Kind {
     Bite,
     Infected,
     Bandaged,
+    Disinfected,
+    Broken,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,6 +135,13 @@ struct Wound {
     part: BodyPart,
     seconds: u32,
     intensity: u16,
+    /// HP that BN's dressing still has to heal, on the BN scale.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    damage: u32,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -174,6 +185,13 @@ pub(super) struct Actors {
     /// Effects without any behaviour, from the rules of B_SURVIVOR_EFFECTS.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     dormant: Vec<Dormant>,
+    /// The meals of the last days, from the release of the diet rules on.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    meals: Option<crate::world::consumption::history::History>,
 }
 
 impl Actors {
@@ -197,6 +215,12 @@ impl Actors {
             pet_play_morale: None,
             ledger: Ledger::default(),
             dormant: Vec::new(),
+            meals: crate::world::consumption::history::History::read(
+                &player.consumption_history,
+                turn,
+                data,
+                warnings,
+            )?,
             focus: player.focus_pool.unwrap_or(100).clamp(1, 400) as u16,
         };
         if player.focus_pool.is_some_and(|f| !(1..=400).contains(&f)) {
@@ -245,6 +269,18 @@ impl Actors {
                     ensure!(bp == "num_bp" && intensity == 1, "invalid BN riding effect");
                     return Ok(());
                 }
+                // Sleep debt follows from its value, and a BN survivor who
+                // sleeps wakes up.
+                if matches!(
+                    id,
+                    "sleep_deprived" | "recently_coughed" | "alarm_clock" | "slept_through_alarm"
+                ) {
+                    return Ok(());
+                }
+                if id == "sleep" {
+                    warnings.insert("The survivor was asleep in BN and wakes up.".into());
+                    return Ok(());
+                }
                 // The mood is only one part of most effects, so the checks
                 // below still see all but the two that do nothing else.
                 let mood = !permanent && ledger.read_effect(id, seconds, intensity, data);
@@ -271,15 +307,32 @@ impl Actors {
                     "bite" => Some(Kind::Bite),
                     "infected" => Some(Kind::Infected),
                     "bandaged" => Some(Kind::Bandaged),
+                    "disinfected" => Some(Kind::Disinfected),
+                    // BN breaks limbs only.
+                    "disabled" if !matches!(bp, "torso" | "head" | "eyes" | "mouth") => {
+                        Some(Kind::Broken)
+                    }
                     _ => None,
                 };
                 if let (Some(kind), Some(part)) = (kind, BodyPart::from_id(bp)) {
-                    if matches!(kind, Kind::Bandaged) {
-                        let max = data
-                            .injury_rules()
+                    let mut damage = 0;
+                    if matches!(kind, Kind::Bandaged | Kind::Disinfected) {
+                        let disinfect = matches!(kind, Kind::Disinfected);
+                        data.injury_rules()
                             .treatment()
-                            .context("missing BN dressing rules")?
-                            .duration_seconds;
+                            .context("missing BN dressing rules")?;
+                        let health = player
+                            .body
+                            .get(BodyPart::from_id(bp).map_or(bp, |p| p.main().id()));
+                        let raw = health.and_then(|h| {
+                            if disinfect {
+                                h.damage_disinfected
+                            } else {
+                                h.damage_bandaged
+                            }
+                        });
+                        damage = raw.unwrap_or(0).clamp(0, i64::from(u32::MAX)) as u32;
+                        let max = data.dressing_rules().max_seconds(disinfect);
                         if seconds > max {
                             seconds = max;
                             warnings.insert(
@@ -302,6 +355,7 @@ impl Actors {
                         part: part.main(),
                         seconds,
                         intensity,
+                        damage,
                     });
                 } else {
                     let condition = match id {
@@ -317,9 +371,11 @@ impl Actors {
                         _ => None,
                     };
                     if let Some(condition) = condition.filter(|_| !permanent) {
+                        let spasms = Wave::CURRENT.reaches(gates::SM_BIONIC_SURVIVAL);
                         let max = condition
                             .max_seconds(data, native_world)
-                            .max(condition.burst_seconds());
+                            .max(condition.burst_seconds())
+                            .max(if spasms { condition.spasm_seconds() } else { 0 });
                         if max > 0 {
                             if seconds > u32::from(max) {
                                 warnings.insert(
@@ -372,6 +428,10 @@ impl Actors {
     }
 
     pub(super) fn validate(&self, save: &BnSave) -> Result<()> {
+        ensure!(
+            self.meals.is_none() || save.in_wave(crate::world::gates::SM_DIET),
+            "a food record needs the diet rules"
+        );
         if let Some(start) = &self.modifiers {
             ensure!(
                 save.includes_disease_progression(),
@@ -432,22 +492,36 @@ impl Actors {
                         && *n < 100 * (1 + u32::from(level)).pow(2)
                 })
                 && self.conditions.values().all(|n| *n > 0)
-                && self.wounds.len() <= 18,
+                && self.wounds.len() <= 30,
             "invalid imported BN actor state"
         );
         let mut slots = [0_u8; 6];
         for wound in &self.wounds {
+            ensure!(
+                save.in_wave(gates::SM_TREATMENT)
+                    || wound.damage == 0 && !matches!(wound.kind, Kind::Disinfected | Kind::Broken),
+                "BN treatment state needs newer rules"
+            );
+            ensure!(
+                wound.damage == 0 || matches!(wound.kind, Kind::Bandaged | Kind::Disinfected),
+                "invalid or duplicate imported BN wound"
+            );
             let (bit, cap) = match wound.kind {
                 Kind::Bleed => (1, 255),
                 Kind::Bite => (2, 2),
                 Kind::Infected => (2, 3),
                 Kind::Bandaged => (4, 16),
+                Kind::Disinfected => (8, 16),
+                Kind::Broken => (16, 1),
             };
+            // A broken limb has no clock, and no vital part breaks.
+            let first = u32::from(!matches!(wound.kind, Kind::Broken));
             let row = &mut slots[wound.part.main_index()];
             ensure!(
                 wound.part.main() == wound.part
                     && *row & bit == 0
-                    && (1..=i32::MAX as u32).contains(&wound.seconds)
+                    && (first..=i32::MAX as u32).contains(&wound.seconds)
+                    && (!matches!(wound.kind, Kind::Broken) || !wound.part.is_vital())
                     && (1..=cap).contains(&wound.intensity),
                 "invalid or duplicate imported BN wound"
             );
@@ -480,6 +554,12 @@ impl Actors {
                 state.cough_suppress_seconds = imported.cough_suppress_seconds;
                 n.parasites = state.any();
             }
+        }
+        if world.in_wave(crate::world::gates::SM_DIET) {
+            if let Some(meals) = &self.meals {
+                meals.check_import(save.turn, world.map.catalog())?;
+            }
+            world.features.diet = self.meals.clone().map(Box::new);
         }
         world.native_pet_morale = self.pet_play_morale;
         world.enable_training(save.profile())?;
@@ -520,9 +600,35 @@ impl Actors {
                     state.bandaged = true;
                     state.bandage_seconds = wound.seconds;
                 }
+                Kind::Disinfected => state.disinfected_seconds = wound.seconds,
+                Kind::Broken => state.fractured = true,
             }
         }
         Ok(())
+    }
+}
+
+impl Actors {
+    /// The healing that imported dressings still have to do. It comes after
+    /// the mutations, which give each part its final maximum HP.
+    pub(super) fn dressing_counters(&self, world: &mut World<'_>, save: &BnSave) {
+        let Some(injuries) = world.injuries.as_mut() else {
+            return;
+        };
+        for wound in self.wounds.iter().filter(|w| w.damage > 0) {
+            let (_, bn_max) = save.health[wound.part.main_index()];
+            let state = injuries.import_part(wound.part);
+            let scaled = (u64::from(wound.damage) * u64::from(state.max_hp))
+                .div_ceil(u64::from(bn_max.max(1)))
+                .min(u64::from(state.max_hp)) as u16;
+            match wound.kind {
+                Kind::Bandaged if state.bandaged => state.damage_bandaged = scaled,
+                Kind::Disinfected if state.disinfected_seconds > 0 => {
+                    state.damage_disinfected = scaled;
+                }
+                _ => {}
+            }
+        }
     }
 }
 

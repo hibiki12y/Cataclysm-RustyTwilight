@@ -2,7 +2,7 @@
 //! vehicle's pivot. Never infer a connection from proximity or name alone.
 use super::super::{Abs, BnSave, Nearby};
 use super::{Inventory, Parked, StartingItem, Vehicle, World};
-use crate::vehicles::VehicleCable;
+use crate::vehicles::{GridCable, VehicleCable};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -36,6 +36,8 @@ impl Targets {
 
 #[derive(Debug, Clone)]
 pub(super) struct Clip {
+    /// The cable leads to the grid at `pivot`, BN's second target.
+    pub grid: bool,
     pub mount: [i16; 2],
     pub remote: Abs,
     pub pivot: Abs,
@@ -53,9 +55,20 @@ pub(super) struct Cable {
     spool: StartingItem,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GridClip {
+    mount: [i16; 2],
+    target: Abs,
+    /// Vehicle cables of this vehicle that stand before it in part order.
+    rank: u16,
+    spool: StartingItem,
+}
+
 impl Parked {
     pub(in crate::world::bn_save) fn cable_items(&self) -> impl Iterator<Item = &StartingItem> {
-        self.cables.iter().map(|c| &c.spool)
+        let grid = self.grid_cables.iter().map(|c| &c.spool);
+        self.cables.iter().map(|c| &c.spool).chain(grid)
     }
 }
 
@@ -71,7 +84,7 @@ impl Nearby {
         let mut by_location = HashMap::new();
         for (idx, car) in self.fleet.iter().enumerate() {
             let v = car.chassis(0);
-            for clip in &car.clips {
+            for clip in car.clips.iter().filter(|c| !c.grid) {
                 let Some((at, to)) = v.position(clip.mount).zip(self.local(clip.remote)) else {
                     inventory
                         .warnings
@@ -113,6 +126,25 @@ impl Nearby {
                 ));
             }
         }
+        // Ranks count the vehicle cables that found their other end.
+        for (idx, car) in self.fleet.iter_mut().enumerate() {
+            let mut rank = 0;
+            for clip in &car.clips {
+                if !clip.grid {
+                    rank += u16::from(links.iter().any(|(i, l)| {
+                        *i == idx && l.mount == clip.mount && l.spool == clip.spool
+                            || l.other == idx && l.remote == clip.mount && l.spool == clip.spool
+                    }));
+                } else {
+                    car.grid_cables.push(GridClip {
+                        mount: clip.mount,
+                        target: clip.pivot,
+                        rank,
+                        spool: clip.spool.clone(),
+                    });
+                }
+            }
+        }
         for (idx, link) in links {
             self.fleet[idx].cables.push(link);
         }
@@ -124,7 +156,24 @@ impl Nearby {
 
     pub(in crate::world::bn_save::nearby) fn validate_vehicle_cables(&self) -> Result<()> {
         let mut links = HashSet::new();
+        let spool = |s: &StartingItem| {
+            *s == StartingItem {
+                id: s.id.clone(),
+                count: 1,
+                mission_uid: s.mission_uid,
+                damage: s.damage,
+                charges: s.charges,
+                native: s.native.clone(),
+                ..Default::default()
+            }
+        };
         for (i, v) in self.fleet.iter().enumerate() {
+            ensure!(
+                v.grid_cables
+                    .iter()
+                    .all(|c| spool(&c.spool) && v.parts.iter().any(|p| p.offset == c.mount)),
+                "invalid imported grid cable"
+            );
             for link in &v.cables {
                 ensure!(
                     i < link.other
@@ -135,16 +184,7 @@ impl Nearby {
                             .fleet
                             .get(link.other)
                             .is_some_and(|b| b.parts.iter().any(|p| p.offset == link.remote))
-                        && link.spool
-                            == StartingItem {
-                                id: link.spool.id.clone(),
-                                count: 1,
-                                mission_uid: link.spool.mission_uid,
-                                damage: link.spool.damage,
-                                charges: link.spool.charges,
-                                native: link.spool.native.clone(),
-                                ..Default::default()
-                            },
+                        && spool(&link.spool),
                     "invalid imported vehicle cable"
                 );
             }
@@ -156,7 +196,7 @@ impl Nearby {
         &self,
         world: &mut World<'_>,
         fleet: &mut [Vehicle],
-    ) -> Result<()> {
+    ) -> Result<GridCoolers> {
         for (i, car) in self.fleet.iter().enumerate() {
             for link in &car.cables {
                 let b = fleet
@@ -178,23 +218,64 @@ impl Nearby {
                 })?;
             }
         }
+        for (i, car) in self.fleet.iter().enumerate() {
+            for clip in &car.grid_cables {
+                let items =
+                    world.place_bn_stack(world.player(), std::slice::from_ref(&clip.spool))?;
+                let [item] = items.as_slice() else {
+                    anyhow::bail!("invalid BN cable item")
+                };
+                world.import_grid_cable(GridCable {
+                    vehicle: fleet[i].id,
+                    mount: clip.mount,
+                    target: clip.target,
+                    item: *item,
+                    cable: clip.spool.id.clone(),
+                    rank: clip.rank,
+                    carry_j: 0,
+                })?;
+            }
+        }
+        // A grid can feed a car with an empty battery, but it exists only
+        // after the fleet. Its coolers are switched on then, and the catch-up
+        // of the grids keeps or switches them off.
+        let mut deferred = GridCoolers::new();
+        let grids = self.fleet.iter().any(|car| !car.grid_cables.is_empty());
         if world.vehicle_refrigeration_enabled() {
             for (i, car) in self.fleet.iter().enumerate() {
-                if car.enabled_coolers().next().is_some()
-                    && car.battery_j == 0
-                    && world.imported_cable_power(fleet, fleet[i].id)
-                {
+                if car.enabled_coolers().next().is_none() || car.battery_j != 0 {
+                    continue;
+                }
+                if world.imported_cable_power(fleet, fleet[i].id) {
                     fleet[i].cooling_parts.extend(car.enabled_coolers());
+                } else if grids && !(car.cables.is_empty() && car.grid_cables.is_empty()) {
+                    deferred.push((fleet[i].id, car.enabled_coolers().collect()));
                 }
             }
         }
-        Ok(())
+        Ok(deferred)
+    }
+}
+
+/// Vehicles whose coolers can only run from a grid, with their parts.
+pub(in crate::world::bn_save::nearby) type GridCoolers = Vec<(u32, Vec<usize>)>;
+
+impl Parked {
+    pub(in crate::world::bn_save) fn has_grid_cables(&self) -> bool {
+        !self.grid_cables.is_empty()
     }
 }
 
 impl BnSave {
     pub fn has_vehicle_cables(&self) -> bool {
-        self.native_areas()
-            .any(|area| area.fleet.iter().any(|v| !v.cables.is_empty()))
+        use crate::map::conditions::TileState;
+        self.native_areas().any(|area| {
+            area.fleet
+                .iter()
+                .any(|v| !v.cables.is_empty() || !v.grid_cables.is_empty())
+                || area.conditions.iter().flat_map(|c| &c.devices).any(|t| {
+                    matches!(&t.state, TileState::Connector { vehicles } if !vehicles.is_empty())
+                })
+        })
     }
 }

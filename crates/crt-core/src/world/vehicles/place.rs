@@ -137,6 +137,71 @@ impl World<'_> {
         Ok(id)
     }
 
+    /// BN puts the vehicles on the map before the monsters of their tile exist. Each monster
+    /// then takes its own square if it can, else a free one within 3 (`map.cpp`,
+    /// `spawn_monsters_submap`). Here the monsters come first, so they step aside, unless the
+    /// vehicle is not placed at all. CRT monsters never stand in a vehicle.
+    pub(super) fn settle_among_monsters(
+        &mut self,
+        v: condition::Draft,
+        lot: &mut Vec<condition::Draft>,
+        rolls: &mut Random,
+    ) -> bool {
+        if !self.in_wave(crate::world::gates::W_EXTRAS_CORE) {
+            return self.settle_vehicle(v, lot, rolls);
+        }
+        let under: Vec<Point> = v
+            .vehicle
+            .parts
+            .iter()
+            .filter_map(|part| v.vehicle.position(part.offset))
+            .collect();
+        let mut taken: Vec<Point> = vec![];
+        let mut moves: Vec<(usize, Point, Point)> = vec![];
+        for (index, monster) in self.zombies.iter().enumerate() {
+            let from = monster.position;
+            if !under.contains(&from) {
+                continue;
+            }
+            let free = |p: &Point| {
+                !under.contains(p)
+                    && !taken.contains(p)
+                    && self.map.standing_cost(*p).is_some()
+                    && self.map.at(*p).is_some_and(|cell| {
+                        monster
+                            .definition
+                            .map_or(true, |def| def.allows_water_depth(cell))
+                    })
+                    && self.unoccupied(*p)
+                    && !lot.iter().any(|old| old.vehicle.occupies(*p))
+            };
+            let to = (0..self.map.height())
+                .flat_map(|y| (0..self.map.width()).map(move |x| Point { x, y }))
+                .filter(|p| p.x.abs_diff(from.x) <= 3 && p.y.abs_diff(from.y) <= 3)
+                .filter(free)
+                .min_by_key(|p| {
+                    let (dx, dy) = (p.x.abs_diff(from.x), p.y.abs_diff(from.y));
+                    (dx.max(dy), u32::from(dx * dx + dy * dy), p.y, p.x)
+                });
+            // Without a square nobody moves, and the vehicle does not fit.
+            let Some(to) = to else {
+                return self.settle_vehicle(v, lot, rolls);
+            };
+            taken.push(to);
+            moves.push((index, from, to));
+        }
+        for &(index, _, to) in &moves {
+            self.zombies[index].position = to;
+        }
+        let placed = self.settle_vehicle(v, lot, rolls);
+        if !placed {
+            for &(index, from, _) in &moves {
+                self.zombies[index].position = from;
+            }
+        }
+        placed
+    }
+
     pub fn populate_vehicles(&mut self, map_id: &str, seed: u64) -> Result<Vec<u32>> {
         let section = SiteSection {
             map: map_id.to_owned(),
@@ -168,7 +233,6 @@ impl World<'_> {
         let data = fleet.data.clone();
         // Mapgen's vehicles collide as in BN, and can break walls.
         let collide = self.in_wave(crate::world::gates::W_MAPGEN_VEHICLES);
-        #[cfg(feature = "lua")]
         let before = collide.then(|| self.clone());
         let mut requests = vec![];
         let mut ids = vec![];
@@ -283,8 +347,13 @@ impl World<'_> {
         if collide {
             self.place_noted_vehicles(&requests, seed, &mut ids)?;
         }
-        #[cfg(feature = "lua")]
-        if let Err(error) = self.lua_mapgen(&ids) {
+        // Vehicles that collide are filled before the collisions, as in BN.
+        let furnished = if collide {
+            self.furnish_stocked_vehicles(&ids, seed)
+        } else {
+            self.furnish_vehicles(&ids, seed)
+        };
+        if let Err(error) = furnished {
             if let Some(before) = before {
                 *self = before;
                 return Err(error);

@@ -1,5 +1,8 @@
 //! The zone manager through the commands and the data of the clients.
-use crt_core::{Point, Wave};
+use crt_core::{
+    work::{Order, Target, Worker},
+    MapSpec, Point, Wave, World,
+};
 use serde_json::Value;
 
 use super::*;
@@ -15,6 +18,7 @@ use crate::{
         marks::{Mark, Shape},
         panels::{current, ListPanel},
         snapshot::Snapshot,
+        zones::SORT,
     },
 };
 
@@ -188,6 +192,8 @@ fn a_zone_is_changed_and_deleted() {
     table.refused(act(second, 'x'), &mut game, Refused::Gone);
     let loaded = reload(&game);
     assert_same(&game, &loaded, "loaded");
+    // Apart from the row that answers the refused command.
+    game.refused = None;
     assert_eq!(frames(&game), frames(&loaded));
     table.done(act(first, 'x'), &mut game);
     assert!(zones(&game).is_empty());
@@ -405,6 +411,8 @@ fn an_earlier_campaign_has_no_zone_manager() {
         choices.iter().any(|item| item.pick == open())
     };
     assert!(offered(&game()) && !offered(&old));
+    // Apart from the row that answers the refused command.
+    old.refused = None;
     assert!((encode(&old), frames(&old)) == before);
     let file: Value = serde_json::from_slice(&before.0).unwrap();
     assert!(file["game"]["state"]["world"].get("loot_zones").is_none());
@@ -430,4 +438,89 @@ fn a_text_finds_the_closest_name() {
         assert_eq!(found[0].id, first, "{text}");
     }
     assert!(matching(choices(&game, zone, KIND), "없는 이름").is_empty());
+}
+
+/// Why: sorting starts from the zone list and must replay. How: an unsorted
+/// square with a stick beside a wood zone, then 'g' in both languages.
+#[test]
+fn the_list_sorts_loot() {
+    let mut game = game();
+    let mut table = Table::new(&game);
+    let player = game.mission.world.player();
+    let west = |n| Point {
+        x: player.x - n,
+        y: player.y,
+    };
+    table.done(open(), &mut game);
+    let unsorted = template(&game, "LOOT_UNSORTED");
+    let world = &mut game.mission.world;
+    world
+        .add_loot_zone("LOOT_UNSORTED", west(1), west(1))
+        .unwrap();
+    world.add_loot_zone("LOOT_WOOD", west(2), west(2)).unwrap();
+    world.place_item_by_id(west(1), "stick", 1).unwrap();
+    for language in [Language::Ko, Language::En] {
+        let list = current(&game, language).unwrap();
+        let found = list.actions.iter().find(|a| a.key == Some(SORT)).unwrap();
+        let label = language.text("정리 시작", "Sort loot");
+        assert_eq!(found.label, label);
+    }
+    // The label shows at both sizes in both languages.
+    let shown = frames(&game);
+    for label in ["정리 시작", "Sort loot"] {
+        let label = label.replace(' ', "");
+        let with = shown
+            .iter()
+            .filter(|f| f.replace(' ', "").contains(&label))
+            .count();
+        assert_eq!(with, shown.len() / 2, "{label}");
+    }
+    table.done(act(unsorted, SORT), &mut game);
+    let world = &game.mission.world;
+    let holds = |at| {
+        let found = world.items_at(at);
+        found
+            .iter()
+            .any(|&(kind, _)| world.item_id(kind) == "stick")
+    };
+    assert!(holds(west(2)) && !holds(west(1)));
+    assert!(game.mission.world.elapsed_moves() > 0);
+}
+
+/// Why: a paused job goes on only on its own floor. How: pause sorting, then
+/// cross to another map; the list must not offer to go on there.
+#[test]
+fn another_floor_offers_no_going_on() {
+    let mut game = game();
+    Table::new(&game).done(open(), &mut game);
+    let world = &mut game.mission.world;
+    let player = world.player();
+    let west = |n| Point {
+        x: player.x - n,
+        y: player.y,
+    };
+    world
+        .add_loot_zone("LOOT_UNSORTED", west(1), west(1))
+        .unwrap();
+    world.add_loot_zone("LOOT_WOOD", west(2), west(2)).unwrap();
+    world.place_item_by_id(west(1), "stick", 1).unwrap();
+    let order = Order {
+        worker: Worker::Survivor,
+        target: Target::Here,
+        pick: String::new(),
+        tool: None,
+        answer: Default::default(),
+    };
+    world.start_work("sort_loot", order, 1).unwrap();
+    let offered = |game: &Session| list(game).actions.iter().any(|a| a.key == Some(SORT));
+    assert!(offered(&game));
+    let spec: MapSpec =
+        serde_json::from_value(serde_json::json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+    let map = spec.build(game.mission.world.map().catalog()).unwrap();
+    let other = World::new(map, Point { x: 0, y: 0 }).unwrap();
+    game.mission
+        .world
+        .enter_zone_at("small", Some(other), Point { x: 1, y: 0 })
+        .unwrap();
+    assert!(!offered(&game));
 }

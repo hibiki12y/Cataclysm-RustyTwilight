@@ -8,7 +8,7 @@ use std::{
 };
 
 mod bile;
-pub(in crate::world) use bile::BURST_DAZE;
+pub(in crate::world) use bile::{seeps_through, BURST_DAZE};
 
 impl World<'_> {
     pub(super) fn release_death_fields(&mut self, actor: &Monster<'_>) {

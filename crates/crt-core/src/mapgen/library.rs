@@ -15,7 +15,7 @@ use serde_json::Value;
 use index::Index;
 pub(super) use source::Body;
 
-use super::{nested, weights::Weighted, GeneratedMap, MapSpec};
+use super::{extras, nested, weights::Weighted, GeneratedMap, MapSpec};
 use crate::catalog::optional::Row;
 use crate::{overmap::SECTOR_SIZE, random::Random, Catalog, Map, Point};
 
@@ -57,6 +57,8 @@ pub struct MapLibrary {
     sections: BTreeMap<String, Vec<(Section, u32)>>,
     extended: Index,
     starts: Option<Index>,
+    /// The same records as `starts`, read with the new rules.
+    rules: Option<Index>,
     pub(super) mission_chunks: BTreeMap<String, Value>,
     pub(crate) mission_updates: BTreeMap<String, Value>,
     lab_methods: std::collections::BTreeSet<String>,
@@ -64,6 +66,7 @@ pub struct MapLibrary {
     pub(super) shifts: BTreeMap<String, Value>,
     levels: levels::Levels,
     collapsed: BTreeMap<i8, (Targets, Value)>,
+    pub(super) extras: extras::Extras,
 }
 
 impl MapLibrary {
@@ -115,12 +118,26 @@ impl MapLibrary {
     pub(crate) fn with_start_maps() -> Self {
         Self {
             starts: Some(Index::projection()),
+            rules: Some(Index::ruled()),
             ..Self::default()
         }
     }
 
+    /// The nested maps and palettes of the start index, which extras draw with.
+    /// The nested maps of the new rules, for an extra that draws them.
+    pub(super) fn ruled_maps(&self) -> Option<&nested::Library> {
+        self.rules.as_ref().map(|index| &index.nested)
+    }
+
+    pub(super) fn nested_maps(&self) -> Option<&nested::Library> {
+        self.starts.as_ref().map(|index| &index.nested)
+    }
+
     pub(crate) fn add_start_palette(&mut self, row: &Row) -> Result<()> {
         if let Some(index) = &mut self.starts {
+            index.nested.add_palette(Body::palette(row)?);
+        }
+        if let Some(index) = &mut self.rules {
             index.nested.add_palette(Body::palette(row)?);
         }
         Ok(())
@@ -129,7 +146,11 @@ impl MapLibrary {
     /// Only the projected index keeps the text of signs.
     pub(crate) fn add_snippets(&mut self, text: &str) -> Result<()> {
         if let Some(index) = &mut self.starts {
-            index.nested.snippets.add(&serde_json::from_str(text)?);
+            let snippets = serde_json::from_str(text)?;
+            index.nested.snippets.add(&snippets);
+            if let Some(rules) = &mut self.rules {
+                rules.nested.snippets.add(&snippets);
+            }
         }
         Ok(())
     }
@@ -137,7 +158,7 @@ impl MapLibrary {
     /// All files are read. The maps themselves are checked when they are used.
     pub(crate) fn finish(&mut self, catalog: &Catalog) {
         self.extended.finish(catalog, &self.sections);
-        if let Some(index) = &mut self.starts {
+        for index in [&mut self.starts, &mut self.rules].into_iter().flatten() {
             index.finish(catalog, &BTreeMap::<String, ()>::new());
         }
     }
@@ -156,6 +177,69 @@ impl MapLibrary {
         seed: u64,
     ) -> Result<GeneratedMap<'a>> {
         self.oriented_start(catalog, id, seed).map(|(map, _)| map)
+    }
+
+    /// Whether the maps of the new rules were loaded. They come with the start maps.
+    pub(crate) fn has_rules(&self) -> bool {
+        self.rules.is_some()
+    }
+
+    /// Whether `build_on` draws this id from a record of the new rules.
+    pub fn has_ruled(&self, catalog: &Catalog, id: &str) -> bool {
+        self.rules
+            .as_ref()
+            .is_some_and(|rules| rules.variants(catalog, id).next().is_some())
+    }
+
+    /// All ids that have a record of the new rules. This checks every record.
+    pub fn ruled_ids<'a>(&'a self, catalog: &'a Catalog) -> impl Iterator<Item = &'a str> {
+        self.rules.iter().flat_map(|rules| rules.ids(catalog))
+    }
+
+    /// Whether the new rules draw `id` from a record that `build_populated` cannot read.
+    /// Any other id keeps the map that it has there.
+    pub fn redraws(&self, catalog: &Catalog, id: &str) -> bool {
+        let older = self
+            .sections
+            .get(id)
+            .map_or_else(|| self.extended.variants(catalog, id).count(), Vec::len);
+        self.rules
+            .as_ref()
+            .is_some_and(|rules| rules.variants(catalog, id).count() > older)
+    }
+
+    /// Generate a map by the new rules of `W_MAPGEN_RULES`: conditions on nested maps ask
+    /// `around`, `predecessor_mapgen` draws its ground first, and the map lies `turns`
+    /// quarter turns from the way it was written. An id without a record that needs these
+    /// rules is built as `build_populated` builds it, unless it has to turn. The games
+    /// without the rules must keep to `build_populated` and `build_start`.
+    pub fn build_on<'a>(
+        &self,
+        catalog: &'a Catalog,
+        id: &str,
+        seed: u64,
+        around: &super::Neighbors,
+        turns: u16,
+    ) -> Result<GeneratedMap<'a>> {
+        let index = self.rules.as_ref().context("start map index not loaded")?;
+        if turns % 4 == 0 && !self.redraws(catalog, id) {
+            return self.build_populated(catalog, id, seed);
+        }
+        let variants: Vec<_> = index.variants(catalog, id).collect();
+        ensure!(!variants.is_empty(), "no record of {id:?} can turn");
+        let choices = Weighted::from_counts(variants).map_err(anyhow::Error::msg)?;
+        let section = choices.pick(&mut Random(!seed));
+        let (mut generated, turns) =
+            index.generate_ruled(section.record, catalog, seed, around, turns)?;
+        Self::crop(&mut generated, section.origin)?;
+        nested::rotate_section(&mut generated, turns)?;
+        generated.map.section_seed = Some(seed);
+        generated.map.section = Some(super::SiteSection {
+            map: id.into(),
+            origin: Point { x: 0, y: 0 },
+            turns: turns % 4,
+        });
+        Ok(generated)
     }
 
     pub(super) fn oriented_start<'a>(
@@ -403,6 +487,11 @@ impl MapLibrary {
                 self.shifts.insert(id.to_owned(), body.value());
             }
         }
+        if let Some(id) = entry["update_mapgen_id"].as_str() {
+            if entry["om_terrain"].is_null() && !entry["nested_mapgen_id"].is_string() {
+                self.add_update(id, body.share());
+            }
+        }
         if entry["om_terrain"].is_null() && !entry["nested_mapgen_id"].is_string() {
             return Ok(());
         }
@@ -465,6 +554,9 @@ impl MapLibrary {
                         projected = Body::Value(value);
                     }
                     index.nested.add_wing(id, projected.share(), weight);
+                    if let Some(rules) = &mut self.rules {
+                        rules.nested.add(id, projected.share(), weight);
+                    }
                     index.nested.add(id, projected, weight);
                 }
                 self.extended.nested.add(id, body, weight);
@@ -513,6 +605,9 @@ impl MapLibrary {
             if let Some(size) = targets.size().ok().filter(|&s| targets.check(s).is_ok()) {
                 let source = (file, index);
                 starts.add(body.share(), targets.clone(), size, weight, source);
+                if let Some(rules) = &mut self.rules {
+                    rules.add(body.share(), targets.clone(), size, weight, source);
+                }
             }
         }
         // Keep this list frozen: previously indexed row maps use the

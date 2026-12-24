@@ -7,7 +7,7 @@ use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
-use super::{rooms, Template, MAX_DEPTH};
+use super::{rooms, Mode, Template, MAX_DEPTH};
 use crate::mapgen::known::Known;
 use crate::mapgen::library::Body;
 use crate::mapgen::weights::Weighted;
@@ -38,6 +38,8 @@ pub(in crate::mapgen) struct Library {
     /// Only the scenario projection has its own palettes.
     palettes: Option<Palettes>,
     pub(in crate::mapgen) snippets: annotations::Snippets,
+    /// The projection that reads the records of the new rules.
+    ruled: bool,
     /// The token of the catalog that belongs to these maps.
     owner: Option<Arc<()>>,
 }
@@ -80,6 +82,21 @@ impl Library {
         }
     }
 
+    pub(in crate::mapgen) fn ruled() -> Self {
+        Self {
+            ruled: true,
+            ..Self::projection()
+        }
+    }
+
+    pub(in crate::mapgen) fn mode(&self) -> Mode {
+        match (&self.palettes, self.ruled) {
+            (None, _) => Mode::Plain,
+            (Some(_), false) => Mode::Start,
+            (Some(_), true) => Mode::Ruled,
+        }
+    }
+
     pub(in crate::mapgen) fn bind(&mut self, catalog: &Catalog) {
         self.owner = Some(Arc::clone(&catalog.token));
     }
@@ -119,7 +136,9 @@ impl Library {
     pub(super) fn palettes<'a>(&'a self, catalog: &'a Catalog) -> &'a BTreeMap<String, Palette> {
         self.check_catalog(catalog);
         match &self.palettes {
-            Some(palettes) => palettes.ready.get_or_init(|| palettes.read(catalog)),
+            Some(palettes) => palettes
+                .ready
+                .get_or_init(|| palettes.read(catalog, self.ruled)),
             None => &catalog.palettes,
         }
     }
@@ -167,7 +186,7 @@ impl Library {
         cut: &Cell<bool>,
     ) -> Option<Ready> {
         let variants = read_all(&chunk.variants, |body| {
-            Template::read(body, None, self.projected())
+            Template::read_as(body, None, self.mode())
         })?;
         let level = Cell::new(0);
         let lookup = |id: &str| {
@@ -224,17 +243,19 @@ impl Library {
 
 impl Palettes {
     /// Skip a palette without a projection. An earlier one of that id remains.
-    fn read(&self, catalog: &Catalog) -> BTreeMap<String, Palette> {
+    fn read(&self, catalog: &Catalog, ruled: bool) -> BTreeMap<String, Palette> {
         let mut result = BTreeMap::new();
         for body in &self.records {
             let mut value = body.value();
-            let Some(fixtures) = start::project(&mut value).filter(|f| f.coordinates.is_empty())
+            let Some(fixtures) =
+                start::project(&mut value, ruled).filter(|f| f.coordinates.is_empty())
             else {
                 continue;
             };
             if let Ok(palette) = serde_json::from_value::<NamedPalette>(value) {
                 let (id, mut palette) = palette.into_parts();
                 palette.fixtures = fixtures.symbols;
+                palette.removals = fixtures.removals;
                 palette.placed = fixtures.placed.symbols;
                 result.insert(id, palette);
             }

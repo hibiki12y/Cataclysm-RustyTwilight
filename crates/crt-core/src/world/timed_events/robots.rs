@@ -23,6 +23,7 @@ const POLICE: [&str; 2] = ["mon_copbot", "mon_riotbot"];
 pub(in crate::world) static ROBOT_RESPONSE: BirthCause = BirthCause {
     name: "robot_response",
     wave: super::WAVE,
+    body_only: false,
     allows: |_, birth| {
         birth.maker.is_none()
             && birth.side == Side::Wild
@@ -158,7 +159,7 @@ impl World<'_> {
             .filter(move |&p| robot.is_some_and(|def| self.has_room_for(def, p)))
     }
 
-    fn has_room_for(&self, def: &MonsterDefinition, p: Point) -> bool {
+    pub(in crate::world) fn has_room_for(&self, def: &MonsterDefinition, p: Point) -> bool {
         self.map.standing_cost(p).is_some()
             && self.map.at(p).is_some_and(|c| def.allows_water_depth(c))
             && self.player != p

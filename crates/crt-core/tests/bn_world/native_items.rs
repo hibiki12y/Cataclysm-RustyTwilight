@@ -3,6 +3,9 @@
 use super::*;
 use crt_core::{overmap::Vertical, Action, Outcome};
 
+#[path = "native_items/nested.rs"]
+mod nested;
+
 /// The square east of the survivor, where `map()` keeps its item stack.
 const EAST: Point = Point { x: 66, y: 65 };
 
@@ -291,6 +294,10 @@ fn native_items_with_a_label_are_not_sold() {
             {"typeid":"hammer"}
         ]);
     });
+    // As in BN, a neighbor without clothes has no room to take anything.
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["worn"] = json!([{"typeid":"backpack"}]);
+    });
     let save = files.load().unwrap();
     drop(files);
     let mut w = start(&save);
@@ -303,7 +310,14 @@ fn native_items_with_a_label_are_not_sold() {
     assert!(w.interact_npc(1, NpcAction::Sell(labeled[0])).is_err());
     assert_eq!(state(&w), before);
     let stock = w.npc(1).unwrap().stock.get("hammer").copied().unwrap_or(0);
-    w.interact_npc(1, NpcAction::Sell(plain[0])).unwrap();
+    // A stranger owes nothing, so the player gives the value away.
+    let deal = crt_core::community::Deal {
+        give: [plain[0]].into(),
+        forgive: true,
+        ..Default::default()
+    };
+    w.interact_npc(1, NpcAction::Barter { deal, lesson: None })
+        .unwrap();
     assert_eq!(w.npc(1).unwrap().stock["hammer"], stock + 1);
     assert_eq!(vars(&w, labeled[0]), json!({"item_label":"Ada"}));
 }
@@ -451,7 +465,7 @@ fn native_items_conjured_for_others_are_left_out() {
 }
 
 /// BN lets one put a conjured blade into an ordinary sheath, and rounds or a
-/// magazine into a gun. CRT takes such contents out of their container, so
+/// magazine into a gun. Such contents stay inside their container in CRT, so
 /// only the container may reach a vehicle or a resident. Hide a conjured item
 /// at different depths and check that the rest of each stack arrives.
 #[test]
@@ -465,7 +479,7 @@ fn native_items_conjured_inside_others_are_left_out() {
         holding("backpack", json!([sheath, conjured("ax"), {"typeid":"rock"}])),
         holding("glock_19", json!([conjured("glockmag")]))
     ]);
-    let arrived = ["backpack", "glock_19", "rock", "sheath", "sheath", "sheath"];
+    let arrived = ["backpack", "glock_19", "sheath", "sheath"];
     let omitted = "Conjured items in vehicles and with residents were omitted.";
     for resident in [false, true] {
         let files = Files::new();
@@ -490,6 +504,15 @@ fn native_items_conjured_inside_others_are_left_out() {
         }
         let w = start(&save);
         let names = |ids: Vec<u64>| {
+            let inside: Vec<_> = ids
+                .iter()
+                .flat_map(|&id| w.nested(id))
+                .map(|it| w.item_id(it.kind))
+                .collect();
+            assert!(
+                inside.is_empty() || inside == ["sheath", "rock"],
+                "{inside:?}"
+            );
             let mut names: Vec<_> = ids
                 .into_iter()
                 .map(|id| w.item_id(w.cargo_item(id).unwrap().kind).to_owned())
@@ -627,4 +650,85 @@ fn native_items_allow_a_labeled_vehicle_cable() {
     save.populate_nearby(&mut w).unwrap();
     let spool = w.vehicle_cables()[0].item;
     assert_eq!(vars(&w, spool), json!({"item_label":"Long one"}));
+}
+
+/// BN saves the altruism of a person and marks a shopkeeper with the mission
+/// 3. Import one of each and find both in the import, since altruism gives
+/// the credit of a trade and a shopkeeper has the room of a shop.
+#[test]
+fn native_items_import_altruism_and_the_shopkeeper() {
+    let files = Files::new();
+    edit_native(&files, "o.-1.-1", |o| {
+        o["npcs"][0]["personality"] =
+            json!({"aggression":0,"bravery":0,"collector":0,"altruism":7});
+        o["npcs"][0]["mission"] = json!(3);
+    });
+    let save = files.load().unwrap();
+    drop(files);
+    let text = json!(save).to_string();
+    let w = start(&save);
+    assert!(text.contains("\"altruism\":7"), "{text}");
+    assert!(text.contains("\"shopkeeper\":true"), "{text}");
+    let quote = w
+        .trade_quote(1, &crt_core::community::Deal::default(), 0)
+        .unwrap();
+    assert!(quote.shopkeeper);
+    assert_eq!((quote.room_ml, quote.room_mg), (5_000_000, 5_000_000_000));
+    let mut loaded = start(&save);
+    loaded
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(state(&loaded), state(&w));
+}
+
+/// BN writes a fitted toolmod into the contents of its tool. It must stay
+/// there, with or without the IRREMOVABLE tag, and not become a second item. A
+/// charge beside an adaptor is reported, and an earlier rule set refuses it.
+#[test]
+fn native_items_keep_tool_mods_inside_their_tools() {
+    let fitted = |tool: &str, part: &str, tags: Value| json!({"typeid":tool,"contents":{"items":[{"typeid":part,"item_tags":tags}]}});
+    let mut shears = fitted(
+        "elec_shears",
+        "magazine_battery_medium_mod",
+        json!(["IRREMOVABLE"]),
+    );
+    shears["charges"] = json!(5);
+    let save = source(
+        json!([shears, fitted("two_way_radio", "battery_ups", json!([]))]),
+        json!([fitted(
+            "flashlight",
+            "magazine_battery_heavy_mod",
+            json!(["IRREMOVABLE"])
+        )]),
+    );
+    assert_eq!(
+        save.warnings()
+            .iter()
+            .filter(|w| w.contains("built-in charge"))
+            .collect::<Vec<_>>(),
+        ["The elec_shears takes cells now. Its built-in charge was omitted."]
+    );
+    let w = layered(&save);
+    for (tool, part, fixed) in [
+        ("elec_shears", "magazine_battery_medium_mod", true),
+        ("two_way_radio", "battery_ups", false),
+        ("flashlight", "magazine_battery_heavy_mod", true),
+    ] {
+        let parts = w.toolmods(one(&w, tool));
+        assert_eq!(
+            parts
+                .iter()
+                .map(|p| (p.id.as_str(), p.fixed))
+                .collect::<Vec<_>>(),
+            [(part, fixed)],
+            "{tool}"
+        );
+        assert!(all(&w, part).is_empty(), "{part} is loose");
+    }
+    resume(&save, &w);
+
+    let mut raw = json!(save);
+    rewind(&mut raw, "0.209.0");
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    assert!(old.validate().is_err());
 }

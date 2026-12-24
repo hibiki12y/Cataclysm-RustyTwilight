@@ -4,7 +4,8 @@ mod gear;
 mod select;
 mod training;
 mod unfinished;
-pub use training::{equilibrium, fatigue_cap, Training};
+pub(crate) use training::Predator;
+pub use training::{equilibrium, fatigue_cap, SkillGain, Training};
 pub(crate) use training::{FungicideMorale, Ledger, MoodRules, PetPlayMorale};
 pub use training::{MoraleGain, MoraleSource, MoraleSubject};
 
@@ -20,8 +21,9 @@ use crate::{
     mapgen::ItemGroups,
     Calendar, Catalog, MapLibrary, Survivor,
 };
-pub use gear::{CorpseState, NativeItemState, RobotItemState, StartingItem};
+pub use gear::{CorpseState, FittedToolMod, NativeItemState, RobotItemState, StartingItem};
 pub use select::{Attributes, CharacterOptions, Points};
+pub use unfinished::{CachedTool, UnfinishedCraft};
 
 pub(crate) const RECORDS: Selection = optional::all(KINDS);
 

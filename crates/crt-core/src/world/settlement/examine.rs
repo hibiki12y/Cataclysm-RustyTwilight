@@ -12,4 +12,9 @@ use crate::work::Job;
 #[rustfmt::skip]
 pub(in crate::world) const JOBS: &[&Job] = &[
     // One row per line.
+    &fuel::REFUEL,
+    &fuel::UNLOAD,
+    &tools::REPAIR,
+    &tools::NOISE,
+    &tools::CLOSED,
 ];

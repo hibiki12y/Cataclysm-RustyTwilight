@@ -116,7 +116,11 @@ pub(super) fn interaction(world: &World, pos: Point, items: bool) -> Option<Act>
                 .find(|d| world.player().neighbor(*d) == Some(pos))?;
             return Some(Act::Inspect('|', u64::from(step_key(dir))));
         }
-        if let Some(it) = world.instances().find(|it| it.position == Some(pos)) {
+        let reached = world.can_pick_up_at(pos);
+        if let Some(it) = world
+            .instances()
+            .find(|it| reached && it.position == Some(pos))
+        {
             return Some(Act::Inspect(',', it.id));
         }
     }
@@ -370,10 +374,11 @@ mod click_tests {
 
     /// Click a bicycle to open its own console, then board it and steer with
     /// clicks beside it. Keys give the same bytes at every stage.
+    /// Pinned because residents fighting at the doorway delay this route.
     #[test]
     fn vehicle_clicks_equal_the_console_and_driving_keys() {
         let route = "aeddvawssssssssssssss1aaa";
-        let mut game = campaign(CampaignRules::default(), None);
+        let mut game = campaign(CampaignRules::pinned(), None);
         let mut table = Table::new(&game);
         table.type_keys(route, &mut game);
         let mut typed = Session::new(game.initial.clone());

@@ -2,7 +2,10 @@
 //! decides between two zones on one square, and one row for each kind that a
 //! new zone can have. A change counts at once and takes no time.
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{BlueprintLayout, LootZone, ZoneOptions, ZONE_FILTER_LIMIT, ZONE_NAME_LIMIT};
+use crt_core::{
+    work::{Order, Target, Words, WorkEnd, Worker},
+    BlueprintLayout, LootZone, ZoneOptions, ZONE_FILTER_LIMIT, ZONE_NAME_LIMIT,
+};
 
 use super::{
     panels::{Deed, Step},
@@ -12,7 +15,7 @@ use crate::{
     messages::Message,
     view::{
         marks::Tone,
-        zones::{choices, content, data, kinds, matching, CATEGORY, ID, KIND, PLAN, SEED},
+        zones::{choices, content, data, kinds, matching, CATEGORY, ID, KIND, PLAN, SEED, SORT},
         Language,
     },
 };
@@ -46,6 +49,10 @@ fn ask(field: &'static str, ko: &'static str, en: &'static str) -> Step {
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    // Sorting works on every unsorted zone, so no row stands for it.
+    if *deed == Deed::Act(SORT) {
+        return sort(game);
+    }
     let zone = game.mission.world.loot_zone(row);
     let Some(zone) = zone.filter(|zone| zone.yours()).cloned() else {
         return create(game, row, deed);
@@ -59,6 +66,32 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         Deed::Text { field, text } => answer(game, &zone, field, text),
         Deed::Square(_) => bail!("a zone needs two corners"),
     }
+}
+
+/// Sort until it is done or something stops it. A paused job goes on.
+fn sort(game: &mut Session) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let order = Order {
+        worker: Worker::Survivor,
+        target: Target::Here,
+        pick: String::new(),
+        tool: None,
+        answer: Default::default(),
+    };
+    let report = world.start_work("sort_loot", order, u32::MAX)?;
+    let mut said = report.said;
+    match report.end {
+        WorkEnd::Disturbed => said.push(Words::new(
+            "방해를 받아 정리를 멈췄습니다.",
+            "Something interrupts your sorting.",
+        )),
+        WorkEnd::Stopped(why) => said.push(why),
+        WorkEnd::Finished | WorkEnd::Spent => {}
+    }
+    let join = |text: fn(&Words) -> &str| said.iter().map(text).collect::<Vec<_>>().join(" ");
+    let (ko, en) = (join(|w| &w.ko), join(|w| &w.en));
+    game.tell(Message::new(Tone::Good, &ko, &en));
+    Ok(Step::Changed)
 }
 
 /// The row of a kind has the id that its zone will get.

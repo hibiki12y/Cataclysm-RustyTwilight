@@ -7,6 +7,8 @@ mod advanced_tactics;
 mod bile_release;
 #[path = "../breeding.rs"]
 mod breeding;
+#[path = "../butchery.rs"]
+mod butchery;
 #[path = "../encounter.rs"]
 mod encounter;
 #[path = "../encounter_items.rs"]
@@ -17,6 +19,10 @@ mod encounter_maps;
 mod encounter_water;
 #[path = "../lifecycle.rs"]
 mod lifecycle;
+#[path = "../monster_gait.rs"]
+mod monster_gait;
+#[path = "../monster_mood.rs"]
+mod monster_mood;
 #[path = "../monster_traits.rs"]
 mod monster_traits;
 #[path = "../monsters.rs"]

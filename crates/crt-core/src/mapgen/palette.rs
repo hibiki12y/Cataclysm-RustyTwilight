@@ -233,6 +233,9 @@ pub(crate) struct Palette {
     /// Vehicles of the projected index. They never count against a map.
     #[serde(skip)]
     pub(super) placed: BTreeMap<String, Vec<Placed>>,
+    /// Keys that clear their square first; only the maps of the new rules have them.
+    #[serde(skip)]
+    pub(super) removals: BTreeSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -446,6 +449,7 @@ struct Layers<'a> {
     nests: Vec<&'a Nest>,
     fixtures: Vec<&'a Fixture>,
     placed: Vec<&'a Placed>,
+    removes: bool,
 }
 
 #[derive(Default)]
@@ -508,6 +512,10 @@ impl Palette {
                     reserve(fixtures.len())?;
                     out.keys.entry(key).or_default().fixtures.extend(fixtures);
                 }
+                for key in &palette.removals {
+                    reserve(1)?;
+                    out.keys.entry(key).or_default().removes = true;
+                }
                 for (key, placed) in &palette.placed {
                     out.keys.entry(key).or_default().placed.extend(placed);
                 }
@@ -540,6 +548,16 @@ impl Placements<'_> {
         self.keys
             .get(key)
             .map_or(&[], |layers| layers.fixtures.as_slice())
+    }
+
+    pub(super) fn removes(&self, key: &str) -> bool {
+        self.keys.get(key).is_some_and(|layers| layers.removes)
+    }
+
+    pub(super) fn paints_terrain(&self, key: &str) -> bool {
+        self.keys
+            .get(key)
+            .is_some_and(|layers| !layers.terrain.is_empty())
     }
 
     pub(super) fn placed(&self, key: &str) -> &[&Placed] {

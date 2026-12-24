@@ -126,6 +126,9 @@ pub(crate) struct Part {
     pub id: Id,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub broken: bool,
+    /// A door or curtain that stands open.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

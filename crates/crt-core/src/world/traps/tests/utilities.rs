@@ -516,3 +516,18 @@ fn lethal_trap_does_not_spend_the_web() {
     assert_eq!(w.corpses().next().unwrap().position, EAST);
     assert_eq!(w.field_at(EAST, Web), 1);
 }
+
+/// BN asks only whether a square has a trap: a funnel adds no comfort and
+/// takes away the price of the bare ground. The test sleeps a naked survivor
+/// on dirt before and after the funnel is there.
+#[test]
+fn a_trap_without_comfort_still_covers_the_ground() {
+    let mut w = world(catalog(), "t_dirt", &[], 7);
+    assert_eq!(w.sleep_comfort(), crate::Comfort::Uncomfortable);
+    deploy(&mut w, EAST, "funnel");
+    assert_eq!(
+        w.apply(Action::Step(crate::Direction::East)),
+        Outcome::Moved
+    );
+    assert_eq!(w.sleep_comfort(), crate::Comfort::Neutral);
+}

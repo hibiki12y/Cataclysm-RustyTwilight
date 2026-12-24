@@ -345,7 +345,8 @@ mod tests {
                 hits += 1;
                 assert!(report.part.is_some() && report.dodge_roll >= 200);
                 let dealt: u16 = report.damage.iter().map(|row| row.dealt).sum();
-                assert_eq!(full - w.npc(1).unwrap().hp, dealt);
+                let part = report.part.unwrap();
+                assert_eq!(full - w.npc(1).unwrap().part_hp(part), dealt);
                 let saved = save(&w);
                 let start = || range(Some(Wave::CURRENT), seed);
                 let again = load(start(), &saved).unwrap();
@@ -432,8 +433,12 @@ mod tests {
                     .iter()
                     .any(|a| matches!(a.result, HitResult::Hit | HitResult::Critical));
                 hits += u32::from(struck);
-                // A graze can round down to nothing.
-                let lost = w.npc(1).unwrap().hp < full;
+                // A graze can round down to nothing, and a limb hit leaves
+                // the vital health bar alone.
+                let lost = on_resident(&w)
+                    .iter()
+                    .any(|a| a.part.is_some_and(|p| w.npc(1).unwrap().part_hp(p) < full))
+                    || w.npc(1).unwrap().hp < full;
                 assert!(!lost || struck && harmful);
                 wounded += u32::from(lost);
                 assert!(!w.npc(1).unwrap().hostile);
@@ -475,28 +480,32 @@ mod tests {
         let fire = |wave, seed| {
             let mut w = range(wave, seed);
             w.spawn_monster(at(4, 10), TURRET).unwrap();
+            let mut before = w.npc(1).unwrap().position;
             for _ in 0..6 {
+                before = w.npc(1).unwrap().position;
                 w.advance_time(100).unwrap();
                 if !on_resident(&w).is_empty() {
                     break;
                 }
             }
-            w
+            (w, before)
         };
         for wave in earlier() {
-            let w = fire(wave, 3);
+            let (w, _) = fire(wave, 3);
             assert_eq!(w.npc(1).unwrap().hp, w.npc(1).unwrap().max_hp());
             assert!(attacks(&w).is_empty(), "{wave:?}");
         }
         let mut hurt = 0;
         for seed in 0..30 {
-            let w = fire(Some(Wave::CURRENT), seed);
+            // A resident of this release moves against the turret.
+            let (w, before) = fire(Some(Wave::CURRENT), seed);
             let lost = w.npc(1).unwrap().max_hp() - w.npc(1).unwrap().hp;
             hurt += u32::from(lost > 0);
             for report in on_resident(&w) {
                 if report.result == HitResult::Hit || report.result == HitResult::Critical {
                     assert!(report.part.is_some() && report.dodge_roll >= 200);
-                    assert_eq!(report.trajectory.unwrap().landing, at(10, 10));
+                    let landing = report.trajectory.unwrap().landing;
+                    assert!([before, w.npc(1).unwrap().position].contains(&landing));
                 }
             }
             let saved = save(&w);
@@ -625,6 +634,17 @@ mod tests {
         };
         let mut covered = 0;
         for _ in 0..40 {
+            // Reset wear between trials so the vest keeps its full resistance.
+            let worn = w
+                .npc(1)
+                .unwrap()
+                .gear
+                .as_ref()
+                .and_then(|g| g.worn.first().copied());
+            match worn {
+                Some(id) => w.set_cargo_damage(id, 0),
+                None => dress(&mut w, "kevlar"),
+            }
             let row = w.resident_armor(1, BodyPart::Torso, &impact)[0];
             assert_eq!(row.raw, 31);
             assert!(row.dealt == dealt || row.dealt == 31);
@@ -925,9 +945,12 @@ mod tests {
                     w = armed(w);
                     assert_eq!(w.apply(Action::Shoot(at(10, 10))), Outcome::Fired);
                 }
-                let lost = w.npc(1).unwrap().max_hp() - w.npc(1).unwrap().hp;
                 let Some(report) = on_resident(&w).pop() else {
                     continue;
+                };
+                let lost = match report.part {
+                    Some(part) => w.npc(1).unwrap().max_hp() - w.npc(1).unwrap().part_hp(part),
+                    None => w.npc(1).unwrap().max_hp() - w.npc(1).unwrap().hp,
                 };
                 assert_eq!(report.damage.iter().map(|r| r.dealt).sum::<u16>(), lost);
                 let stopped = report.damage.iter().any(|r| r.blocked > 0);
@@ -946,20 +969,25 @@ mod tests {
     /// A giver who dies from a stray shot fails the job by the usual rule.
     #[test]
     fn a_dead_giver_fails_the_job() {
-        let mut w = range(Some(Wave::CURRENT), 1);
-        w.npc_mut(1).quest.as_mut().unwrap().status = QuestStatus::Active;
-        w.npc_mut(1).hp = 1;
-        let mut w = armed(w);
-        for _ in 0..4 {
-            if w.npc(1).unwrap().alive() {
-                w.apply(Action::Shoot(at(8, 10)));
+        for seed in 0..20 {
+            let mut w = range(Some(Wave::CURRENT), seed);
+            w.npc_mut(1).quest.as_mut().unwrap().status = QuestStatus::Active;
+            w.npc_mut(1).hp = 1;
+            let mut w = armed(w);
+            for _ in 0..4 {
+                if w.npc(1).unwrap().alive() {
+                    w.apply(Action::Shoot(at(8, 10)));
+                }
+            }
+            if !w.npc(1).unwrap().alive() {
+                assert_eq!(
+                    w.npc(1).unwrap().quest.as_ref().unwrap().status,
+                    QuestStatus::Failed
+                );
+                return;
             }
         }
-        assert!(!w.npc(1).unwrap().alive());
-        assert_eq!(
-            w.npc(1).unwrap().quest.as_ref().unwrap().status,
-            QuestStatus::Failed
-        );
+        panic!("no stray shot killed the giver");
     }
 
     fn car_field(wave: Option<Wave>, facing: Direction, home: Point) -> World<'static> {

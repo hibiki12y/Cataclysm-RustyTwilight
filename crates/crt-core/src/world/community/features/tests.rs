@@ -21,6 +21,9 @@ pub(in crate::world::community) struct Drill {
     turns_left: u8,
     dropped: Vec<u64>,
     angry: bool,
+    /// The resident dies in the pass of the drill.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    doomed: bool,
 }
 
 pub(in crate::world::community) const DRILL: Feature = Feature {
@@ -50,6 +53,9 @@ pub(in crate::world::community) const DRILL: Feature = Feature {
         let elapsed = w.elapsed_moves - start;
         if let Some(drill) = &mut w.npc_mut(id).features.drill {
             drill.lasted += elapsed;
+            if drill.doomed {
+                w.hurt_npc(id, u16::MAX);
+            }
         }
     },
     busy: |_, npc| {
@@ -75,6 +81,7 @@ fn begin_drill(w: &mut World<'_>, id: u32) {
         turns_left: 4,
         dropped: Vec::new(),
         angry: false,
+        doomed: false,
     });
 }
 
@@ -514,4 +521,27 @@ fn an_earlier_game_has_no_state_of_a_later_wave() {
     begin_drill(&mut w, 1);
     let error = load(start(), &bytes(&w)).unwrap_err().to_string();
     assert_eq!(error, "resident state drill needs the rules of wave 1");
+}
+
+/// The job pass runs before the features that come after it in the list. One
+/// of them can still kill, as the drill does here, so the clock must end the
+/// talk and the jobs of the dead at its end. Without that the save is refused.
+/// How: a resident with an accepted job dies in the drill, then save and load.
+#[test]
+fn a_death_after_the_job_pass_fails_the_job() {
+    let mut w = floor();
+    w.enable_wave(crate::Wave::CURRENT).unwrap();
+    w.enable_community(&data().1).unwrap();
+    let id = w.spawn_npc("clerk", at(1, 1)).unwrap();
+    let initial = w.clone();
+    w.interact_npc(id, NpcAction::Accept).unwrap();
+    begin_drill(&mut w, id);
+    w.npc_mut(id).features.drill.as_mut().unwrap().doomed = true;
+    w.advance_time(100).unwrap();
+    assert!(!w.npc(id).unwrap().alive());
+    let job = w.npc(id).unwrap().quest.as_ref().unwrap();
+    assert_eq!(job.status, QuestStatus::Failed);
+    let mut next = initial;
+    next.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
 }

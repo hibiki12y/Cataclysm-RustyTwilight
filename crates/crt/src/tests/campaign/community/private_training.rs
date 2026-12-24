@@ -2,6 +2,7 @@
 use super::style_training::{imported_teacher, panel};
 use super::*;
 use crate::{controls::CommunityInput, mission::CampaignRules};
+use crt_core::{Action, Direction, Outcome};
 use serde_json::json;
 
 fn named(seed: u64, id: &str, rules: CampaignRules) -> Session<'static> {
@@ -360,4 +361,56 @@ fn private_training_checks_the_last_report_on_reload() {
     reject(&run, CommunityInput::Train, Some(study));
     run.replay("\"z.").unwrap();
     reject(&run, CommunityInput::PrivateLesson, None);
+}
+
+/// Uyen with a combat knife in the pack. It is picked up outside the record,
+/// so a replay needs the same start.
+fn with_knife() -> Session<'static> {
+    let mut run = named(42, "refugee_UyenTran", CampaignRules::default());
+    let world = &mut run.mission.world;
+    let home = world.player();
+    assert_eq!(world.apply(Action::Step(Direction::South)), Outcome::Moved);
+    world.place_single_by_id(home, "knife_combat").unwrap();
+    assert_eq!(world.apply(Action::Step(Direction::North)), Outcome::Moved);
+    run
+}
+
+/// A fee above the credit is paid with goods. The test chooses the knife on
+/// the sell side, saves the draft with its lesson, confirms, and replays the
+/// record, which must buy the same lesson with the same goods.
+#[test]
+fn a_lesson_is_paid_with_goods_from_the_tuition_screen() {
+    let mut run = with_knife();
+    run.replay("\"wsl").unwrap();
+    let mut run = resume(&run);
+    let draft = run.community.draft();
+    assert_eq!((draft.lesson, draft.give.len()), (Some(0), 1));
+    run.key('.').unwrap();
+    // The knife is worth more than the fee, and a stranger keeps no credit.
+    if run.community.draft().warned {
+        run.key('.').unwrap();
+    }
+    let run = resume(&run);
+    assert!(run.mission.world.pending_lesson(1).is_some());
+    assert_eq!(
+        run.mission.world.training_accounts().unwrap()[&1].spent,
+        1000
+    );
+    let mut replayed = with_knife();
+    replayed.replay(run.commands()).unwrap();
+    assert_eq!(
+        crate::report(&replayed.mission),
+        crate::report(&run.mission)
+    );
+}
+
+/// BN opens the trade for a fee and takes a confirmation without goods, so
+/// the answer to an empty draft is the one of the credit limit, not a demand
+/// to choose something.
+#[test]
+fn an_empty_draft_with_a_lesson_is_judged_by_the_credit_limit() {
+    let mut run = named(42, "refugee_UyenTran", CampaignRules::default());
+    run.replay("\"ws").unwrap();
+    let error = run.key('.').unwrap_err().to_string();
+    assert!(error.contains("offer more"), "{error}");
 }

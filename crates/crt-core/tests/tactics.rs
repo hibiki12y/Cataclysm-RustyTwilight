@@ -229,3 +229,27 @@ fn an_opaque_vehicle_breaks_pack_sight() {
         assert_eq!(w.monsters()[1].position, p(if opaque { 6 } else { 5 }));
     }
 }
+
+/// BN's mattack::grab ends a haul, so the pile stays where it lies.
+#[test]
+fn a_grab_ends_a_haul() {
+    let mut w = setup(".....", &[]);
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let wood = w.map().catalog().item_kind("wood").unwrap();
+    let id = w.give_starting_item(wood).unwrap();
+    w.apply(Action::Drop {
+        id,
+        count: 1,
+        position: p(1),
+    });
+    assert!(w.toggle_haul().unwrap(), "{:?}", w.haul_check());
+    w.spawn_monster(p(2), "grabber").unwrap();
+    for _ in 0..40 {
+        if w.grabbed() {
+            break;
+        }
+        w.apply(Action::Wait);
+    }
+    assert!(w.grabbed());
+    assert!(!w.hauling());
+}
