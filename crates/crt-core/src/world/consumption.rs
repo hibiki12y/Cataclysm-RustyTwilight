@@ -392,11 +392,11 @@ impl World<'_> {
         let drug = self.in_wave(gates::SM_DRUGS) && self.is_drug_comestible(serving.kind);
         let rates = self.map.catalog().needs_rates();
         let stim_before = self.needs().map_or(0, |n| n.stimulant);
-        let addiction = self
+        let (addiction, addiction_potential) = self
             .map
             .catalog()
             .food_details(serving.kind)
-            .and_then(|d| d.addiction.as_deref());
+            .map_or((None, 0), |d| (d.addiction.clone(), d.addiction_potential));
         let fun = self
             .map
             .catalog()
@@ -419,7 +419,10 @@ impl World<'_> {
                 needs.ingest(oral, no_bloat, rates);
                 Self::apply_med_health_target(needs, health);
             }
-            self.check_stimboost(stim_before, serving.stats.stimulant, addiction);
+            self.check_stimboost(stim_before, serving.stats.stimulant, addiction.as_deref());
+            if let Some(kind) = addiction.as_deref().filter(|_| addiction_potential > 0) {
+                self.add_addiction(kind, addiction_potential);
+            }
             if bypass {
                 self.apply_no_ingest_morale(&item_id, fun);
             }
@@ -430,6 +433,9 @@ impl World<'_> {
             Self::med_effects(needs, serving.stats);
         } else {
             needs.ingest(serving.stats, no_bloat, rates);
+        }
+        if let Some(kind) = addiction.as_deref().filter(|_| addiction_potential > 0) {
+            self.add_addiction(kind, addiction_potential);
         }
     }
 }

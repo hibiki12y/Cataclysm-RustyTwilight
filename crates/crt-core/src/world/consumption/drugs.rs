@@ -551,6 +551,7 @@ impl<'a> World<'a> {
         };
         let stats = details.serving;
         let addiction = details.addiction.clone();
+        let addiction_potential = details.addiction_potential;
         let fun = details.fun;
         let item_id = self.item_id(kind).to_owned();
         let stim_before = self.needs().map_or(0, |n| n.stimulant);
@@ -560,6 +561,9 @@ impl<'a> World<'a> {
             needs.medication(0, stats.stimulant);
         }
         self.check_stimboost(stim_before, stats.stimulant, addiction.as_deref());
+        if let Some(kind) = addiction.as_deref().filter(|_| addiction_potential > 0) {
+            self.add_addiction(kind, addiction_potential);
+        }
         self.apply_no_ingest_morale(&item_id, fun);
     }
 

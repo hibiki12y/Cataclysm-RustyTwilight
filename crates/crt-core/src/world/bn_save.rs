@@ -257,6 +257,8 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     climate: Option<climate::Parts>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    addictions: Vec<super::addiction::AddictionEntry>,
     warnings: BTreeSet<String>,
 }
 
@@ -403,6 +405,7 @@ impl BnSave {
             .and_then(|d| d.mech_weapon.as_deref());
         let avatar = root["player"]["id"].as_i64();
         let climate = climate::read(&root["player"])?;
+        let addictions = addictions::read(&root["player"]["addictions"])?;
         let mut player: Player =
             serde_json::from_value(root["player"].take()).context("invalid BN player")?;
         ensure!(
@@ -430,6 +433,11 @@ impl BnSave {
             .reaches(super::gates::MISC_STATISTICS_EVENTS)
             .then(|| super::statistics::read_bn(&root, turn, avatar, &mut warnings));
         let climate = climate.filter(|_| wave.reaches(super::gates::B_BODY_CLIMATE));
+        let addictions = if wave.reaches(super::gates::SM_ADDICTION) {
+            addictions
+        } else {
+            Vec::new()
+        };
         if climate.as_ref().is_some_and(|c| c.limited) {
             warnings.insert("Body temperature was limited to the CRT range.".into());
         }
@@ -638,6 +646,7 @@ impl BnSave {
                 .speed
                 .filter(|&speed| u32::from(speed) != crate::MOVES_PER_TURN),
             climate: climate.map(|c| c.parts),
+            addictions,
             nearby: None,
             wiring: None,
             floors: None,
@@ -1465,6 +1474,9 @@ impl World<'_> {
         }
         if let Some(parts) = save.climate {
             next.import_body_climate(parts);
+        }
+        if !save.addictions.is_empty() {
+            next.set_addictions(save.addictions.clone());
         }
         if let Some(actors) = &save.actors {
             actors.dressing_counters(&mut next, save);

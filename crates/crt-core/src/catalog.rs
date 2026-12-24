@@ -337,6 +337,7 @@ pub struct Catalog {
     status: BTreeMap<String, ModifierRule>,
     effect_kinds: BTreeMap<String, EffectKind>,
     moods: morale::Moods,
+    addictions: addiction::AddictionTypes,
     effect_types: BTreeMap<String, effect_types::EffectType>,
     tolerated: Vec<String>,
     #[cfg(feature = "lua")]
@@ -972,6 +973,7 @@ struct Sources {
     status: BTreeMap<String, ModifierRule>,
     effect_kinds: BTreeMap<String, EffectKind>,
     moods: morale::Moods,
+    addictions: addiction::AddictionTypes,
     effect_types: BTreeMap<String, effect_types::EffectType>,
     tolerated: Vec<String>,
     options: options::Loader,
@@ -1186,6 +1188,12 @@ impl Sources {
             }
             "morale_type" => {
                 let kind = self.moods.add_type(text);
+                self.tolerate(kind, file, index);
+                return Ok(());
+            }
+            "addiction_type" => {
+                let row: serde_json::Value = serde_json::from_str(text)?;
+                let kind = self.addictions.add_type(&row);
                 self.tolerate(kind, file, index);
                 return Ok(());
             }
@@ -1417,6 +1425,7 @@ impl Sources {
             status: self.status,
             effect_kinds: self.effect_kinds,
             moods: self.moods,
+            addictions: self.addictions,
             effect_types: self.effect_types,
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
