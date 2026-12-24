@@ -5,7 +5,7 @@ use super::World;
 use crate::world::items::Batch;
 use crate::{
     crafting::{Component, Consumption, RecipeCatalog, Requirements, Usage},
-    Freshness, Item, Point,
+    gates, Freshness, Item, Point,
 };
 use anyhow::{ensure, Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -443,6 +443,75 @@ impl World<'_> {
                 vessel: None,
                 available: 1,
                 fuel,
+                component: false,
+                tool: false,
+                cells: None,
+                inside: Some(id),
+            });
+        }
+        if let Some(liquid) = placed.contents {
+            stock.push(Source {
+                id: liquid.id,
+                name: self.item_id(liquid.kind),
+                vessel: Some(id),
+                available: u32::from(liquid.charges),
+                fuel: 0,
+                component: !spoiled,
+                tool: false,
+                cells: None,
+                inside: None,
+            });
+        }
+        if self.in_wave(gates::ITEMS_NESTED_STORAGE_USE)
+            && super::super::nesting::visits_contents(self, placed.kind)
+        {
+            for (child_id, child) in self.crafting_nested(id) {
+                self.push_nested_source(child_id, child, stock);
+            }
+        }
+    }
+
+    fn push_nested_source<'s>(&'s self, id: u64, placed: Batch, stock: &mut Vec<Source<'s>>) {
+        let name = self.item_id(placed.kind);
+        let spoiled = self.nested_item_rotten(placed);
+        let loaded = self.items.ammo.loads.contains_key(&id)
+            || self.items.ammo.has_attachments(id)
+            || self.tool_running(id);
+        let component = !self.holds_animal(id)
+            && self.conjured_seconds(id).is_none()
+            && !loaded
+            && placed.contents.is_none()
+            && !self.holds_items(id)
+            && self.toolmods(id).is_empty()
+            && !spoiled
+            && !self.needs_container(placed.kind);
+        let fuel = self
+            .nested_tool_charges(id)
+            .or_else(|| self.battery(id).map(|b| b.charges))
+            .or(placed.stored_charges)
+            .unwrap_or(0);
+        let charges = self.pack_charges_for(placed.instance(id, false));
+        stock.push(Source {
+            id,
+            name,
+            vessel: None,
+            available: charges.map_or(1, u32::from),
+            fuel,
+            component,
+            tool: true,
+            cells: self.battery_cells(id).filter(|_| self.toolmods_enabled()),
+            inside: None,
+        });
+        for (cell_id, cell_fuel) in self.inner_cells(id) {
+            let Some(batch) = self.items.nested.get(cell_id) else {
+                continue;
+            };
+            stock.push(Source {
+                id: cell_id,
+                name: self.item_id(batch.kind),
+                vessel: None,
+                available: 1,
+                fuel: cell_fuel,
                 component: false,
                 tool: false,
                 cells: None,

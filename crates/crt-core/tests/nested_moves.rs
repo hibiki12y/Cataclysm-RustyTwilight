@@ -262,8 +262,9 @@ fn broker(w: &mut World) -> u32 {
 
 /// BN sells a container with everything in it for the sum of their prices
 /// (item::price). A sack of 10 cents with a hammer of 100 is worth 110 to a
-/// trader of equal skill. The trader's stock gains one of each, after a reload
-/// too. A stranger owes nothing, so the player gives the value away.
+/// trader of equal skill. Under items-nested-storage-use the shop keeps the
+/// physical container in `stocked_items` beside `stock`, after a reload too.
+/// A stranger owes nothing, so the player gives the value away.
 #[test]
 fn a_filled_sack_is_sold_with_its_contents() {
     let mut w = game();
@@ -281,15 +282,20 @@ fn a_filled_sack_is_sold_with_its_contents() {
     w.interact_npc(npc, NpcAction::Barter { deal, lesson: None })
         .unwrap();
     let stock = &w.npc(npc).unwrap().stock;
-    assert_eq!((stock["bag_canvas"], stock["hammer"]), (1, 1));
-    assert!(w.instance(sack).is_none() && w.nested(sack).next().is_none());
+    assert!(!stock.contains_key("bag_canvas") && !stock.contains_key("hammer"));
+    assert_eq!(w.npc_stocked_items(npc), &[sack]);
+    assert!(w.instance(sack).is_none());
+    assert_eq!(
+        w.nested(sack).map(|item| item.id).collect::<Vec<_>>(),
+        vec![hammer]
+    );
     reload(&w, fresh(Wave::CURRENT));
 }
 
-/// A stock is a count per type. A sack with something a count cannot hold (a
-/// liquid, a label) is not sold, the reason is its contents and a sale changes
-/// nothing. A label on the sack is named as such. A trader takes a bag that no
-/// shop would stock, but the sack with only that is worth too little.
+/// Under items-nested-storage-use a container holding a liquid or a labeled
+/// item is stored as a physical record beside `stock` instead of being
+/// refused for its contents. A label on the outer sack itself is still
+/// refused with `npc_refuses_state`.
 #[test]
 fn contents_that_a_stock_cannot_count_keep_a_sack_from_a_sale() {
     let mut w = game();
@@ -314,12 +320,9 @@ fn contents_that_a_stock_cannot_count_keep_a_sack_from_a_sale() {
             })
             .unwrap();
         }
-        assert_eq!(w.npc_sell_price(npc, sack), None);
-        assert!(w.npc_refuses_contents(npc, sack));
+        assert!(w.npc_sell_price(npc, sack).is_some());
+        assert!(!w.npc_refuses_contents(npc, sack));
         assert!(!w.npc_refuses_state(npc, sack));
-        let before = save(&w);
-        assert!(w.interact_npc(npc, NpcAction::Sell(sack)).is_err());
-        assert_eq!(save(&w), before);
     }
     w.put_in(hammer, sack).unwrap();
     w.update_item_state(sack, |s| {
@@ -330,9 +333,9 @@ fn contents_that_a_stock_cannot_count_keep_a_sack_from_a_sale() {
     assert!(!w.npc_refuses_contents(npc, sack));
 }
 
-/// A vessel is judged without its liquid. A thermos bottle with fresh milk,
-/// rotten milk or water is refused with its contents as the reason, and the
-/// empty bottle is bought.
+/// Under items-nested-storage-use a vessel with fresh milk, rotten milk or
+/// water can be sold with its liquid intact. Per BN `item::price(true)`,
+/// rotten liquid adds nothing so the thermos is still worth 100.
 #[test]
 fn a_bottle_is_refused_for_its_liquid_whatever_the_liquid_is() {
     for (liquid, days) in [("milk", 0), ("milk", 3), ("water_clean", 0)] {
@@ -343,8 +346,12 @@ fn a_bottle_is_refused_for_its_liquid_whatever_the_liquid_is() {
         w.place_liquid(bottle, kind, 1).unwrap();
         w.apply(Action::Pickup(bottle));
         w.advance_time(days * 8_640_000).unwrap();
-        assert_eq!(w.npc_sell_price(npc, bottle), None, "{liquid} {days}");
-        assert!(w.npc_refuses_contents(npc, bottle), "{liquid} {days}");
+        let price = w.npc_sell_price(npc, bottle);
+        assert!(price.is_some(), "{liquid} {days}");
+        if liquid == "milk" && days == 3 {
+            assert_eq!(price, Some(100));
+        }
+        assert!(!w.npc_refuses_contents(npc, bottle), "{liquid} {days}");
         let empty = carry(&mut w, "thermos");
         assert_eq!(w.npc_sell_price(npc, empty), Some(100));
     }

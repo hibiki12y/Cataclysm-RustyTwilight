@@ -19,16 +19,17 @@ pub(super) struct Lights {
 
 impl Lights {
     pub(super) fn sources(&self, world: &World<'_>) -> Sources {
-        let carried = self
+        let mut carried = self
             .kinds
             .iter()
             .filter_map(|(&kind, &power)| (world.count(kind) > 0).then_some(power))
             .max()
             .unwrap_or(0);
-        Sources {
-            carried,
-            ground: world.items.ground_lights(&self.kinds),
-        }
+        let mut ground = world.items.ground_lights(&self.kinds);
+        let (nested_carried, nested_ground) = world.nested_lights(&self.kinds);
+        carried = carried.max(nested_carried);
+        ground.extend(nested_ground);
+        Sources { carried, ground }
     }
 }
 

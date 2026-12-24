@@ -198,6 +198,41 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Whether this item is a container with contents that a shop stores as a
+    /// physical record beside the per-kind counts in `stock`.
+    pub(in crate::world) fn stocked_container(&self, id: u64) -> bool {
+        self.in_wave(gates::ITEMS_NESTED_STORAGE_USE)
+            && self.holds_items(id)
+            && self.instance(id).is_some_and(|it| it.position.is_none())
+            && self.fit_for_transfer(id, self.sale())
+            && self.container_tree_price(id).is_some()
+    }
+
+    /// Move a sold container and all of its contents into cargo without
+    /// altering any per-kind count in `stock`.
+    pub(in crate::world) fn store_stocked_container(&mut self, id: u64) -> Result<()> {
+        ensure!(self.stocked_container(id), "not a sellable container");
+        if self.weapon_instance() == Some(id) {
+            self.items.equip_weapon(None);
+            self.reset_aim();
+            self.invalidate_visibility();
+        }
+        self.shelve(id);
+        Ok(())
+    }
+
+    /// Return a previously stocked container and its exact contents from cargo
+    /// to the player's inventory (or feet when full).
+    pub(in crate::world) fn release_stocked_container(&mut self, id: u64) -> Result<()> {
+        let batch = self
+            .items
+            .cargo
+            .remove(&id)
+            .context("missing stocked item")?;
+        self.hand_back(id, batch);
+        Ok(())
+    }
+
     /// Whether the item would be bought if it held nothing.
     pub(in crate::world) fn sellable_when_empty(&self, id: u64) -> bool {
         self.holds_items(id)

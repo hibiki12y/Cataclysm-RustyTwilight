@@ -403,7 +403,7 @@ impl World<'_> {
     }
 
     /// The credit limit and what the resident is willing to owe.
-    fn trade_limits(&self, npc: &Npc) -> (i64, i64) {
+    pub(super) fn trade_limits(&self, npc: &Npc) -> (i64, i64) {
         let [mut trust, mut fear, mut value, mut anger] = [0_i64; 4];
         let mut add = |t: i32, f: i32, v: i32, a: i32| {
             trust += i64::from(t);
@@ -460,11 +460,42 @@ impl World<'_> {
         Some(line_price(value, units, adjust, amount).max(0))
     }
 
+    /// The price to buy back a stocked container with its contents in barter mode.
+    pub(super) fn buy_stocked_item_price(&self, npc: &Npc, id: u64) -> Option<i64> {
+        let item = self.cargo_item(id)?;
+        let name = self.item_id(item.kind);
+        let market = self.container_tree_price(id)?;
+        let value = self.value_at(npc, name, market);
+        if !self.offers_up(npc, name, 1, value) && value < 80 {
+            return None;
+        }
+        let adjust = if self.is_currency(npc, name) {
+            1.0
+        } else {
+            net_adjustment(self.resident_trader(npc), self.player_trader())
+        };
+        Some(line_price(value, 1, adjust, 1).max(0))
+    }
+
     /// The price of `packs` of the stack that holds a carried item. None if
     /// the resident does not buy it.
     fn given_price(&self, npc: &Npc, id: u64, packs: u16) -> Option<i64> {
         if self.occupied_carrier(id) {
             return None;
+        }
+        if self.stocked_container(id) {
+            let item = self.instance(id)?;
+            let name = self.item_id(item.kind);
+            let value = self.value_at(npc, name, self.container_tree_price(id)?);
+            if value < 80 && !self.is_ally(npc) {
+                return None;
+            }
+            let adjust = if self.is_currency(npc, name) {
+                1.0
+            } else {
+                net_adjustment(self.player_trader(), self.resident_trader(npc))
+            };
+            return Some(line_price(value, 1, adjust, u32::from(packs)));
         }
         let lot = self.sale_lot(id)?;
         let (name, inside) = lot.split_first()?;
@@ -537,6 +568,11 @@ impl World<'_> {
                 ml = ml.saturating_sub(v);
                 mg = mg.saturating_sub(w);
             }
+            for &id in &npc.stocked_items {
+                let (v, w) = size(id);
+                ml = ml.saturating_sub(v);
+                mg = mg.saturating_sub(w);
+            }
             (ml, mg)
         };
         for &id in &deal.give {
@@ -570,6 +606,13 @@ impl World<'_> {
         // A filled container is a line of its own.
         let mut lines: BTreeMap<(&str, bool, Option<u64>), (u64, u16)> = BTreeMap::new();
         for &item in &deal.give {
+            if self.stocked_container(item) && self.item_state(item).is_none() {
+                let name = self.item_id(self.instance(item).context("missing item")?.kind);
+                let hand = self.weapon_instance() == Some(item);
+                let line = lines.entry((name, hand, Some(item))).or_insert((item, 0));
+                line.1 = line.1.checked_add(1).context("too many items")?;
+                continue;
+            }
             // A stock is a count without room for a label.
             let lot = self
                 .sale_lot(item)
@@ -668,6 +711,13 @@ impl World<'_> {
             None => {}
         }
         for &item in &deal.give {
+            if self.stocked_container(item) {
+                self.store_stocked_container(item)?;
+                let stocked = &mut self.npc_mut(id).stocked_items;
+                ensure!(stocked.len() < MAX_STOCK, "shop full");
+                stocked.push(item);
+                continue;
+            }
             let lot = self.sale_lot(item).context("cannot trade item")?;
             let lot: Vec<_> = lot.into_iter().map(str::to_owned).collect();
             self.remove_lot(item)?;
