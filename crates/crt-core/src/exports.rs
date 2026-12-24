@@ -191,6 +191,7 @@ pub use crate::world::BacklogEntry;
 pub use crate::world::BatteryState;
 pub use crate::world::Beside;
 pub use crate::world::Binding;
+pub use crate::world::BionicAim;
 pub use crate::world::BlastToll;
 pub use crate::world::Blueprint;
 pub use crate::world::BlueprintLayout;

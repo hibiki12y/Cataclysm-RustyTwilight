@@ -269,7 +269,7 @@ impl World<'_> {
         if self.injuries.is_some() {
             self.receive_units(part, [(harm.kind(), n)], false);
         } else {
-            self.receive_damage(part, n, super::super::InjuryKind::Bash);
+            self.receive_unshielded(part, n, super::super::InjuryKind::Bash);
             self.reset_aim();
         }
         let lost = self.damage_taken.saturating_sub(before);

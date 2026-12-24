@@ -110,7 +110,7 @@ pub struct PowersMenu {
     /// Omit the default so other pages and older campaigns keep their shape.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) duration: Option<SpellPracticeDuration>,
-    typing: bool,
+    pub(super) typing: bool,
     #[serde(skip)]
     pub blocked: bool,
 }
@@ -259,7 +259,7 @@ impl PowersReport {
                     self.healed == 0
                         && (self.hits > 0) == (self.units == 3)
                         && self.complete
-                        && self.units <= 3
+                        && self.units <= 4
                         && (self.moves == 0 || self.units >= 2)
                 }
                 Install | Remove if world.surgery_enabled() => {
@@ -342,6 +342,9 @@ impl PowersMenu {
     }
 
     fn ground_target(self, w: &World, p: Point) -> bool {
+        if self.page == PowersPage::Implants {
+            return self.bionic_square(w, p);
+        }
         let origin = w.player();
         self.page == PowersPage::Spells
             && w.spell_progression()
@@ -480,7 +483,8 @@ impl PowersMenu {
             && (!self.typing || (count > 0 && self.amount.is_none() && self.target == 0))
             && (self.amount.is_none() || (self.page == PowersPage::Fuel && count > 0))
             && (self.target == 0
-                || (self.page == PowersPage::Spells
+                || ((self.page == PowersPage::Spells
+                    || self.bionic_aim(w) == Some(crt_core::BionicAim::Square))
                     && count > 0
                     && self.target < Self::targets(w).len()))
     }
@@ -576,6 +580,19 @@ impl PowersMenu {
                     .nth(self.index)
                     .context("no implant")?;
                 report.complete = next.uninstall_bionic(&implant.id)?.is_some();
+            }
+            Implants
+                if next
+                    .installed_bionics()
+                    .nth(self.index)
+                    .is_some_and(|(b, _)| next.bionic_use(&b.id).is_some()) =>
+            {
+                let (implant, _) = next
+                    .installed_bionics()
+                    .nth(self.index)
+                    .context("no implant")?;
+                self.run_bionic(&mut next, &implant.id, &mut command)?;
+                report.units = 4;
             }
             Implants => {
                 let (implant, _) = next
@@ -897,7 +914,10 @@ impl Session<'_> {
                     ..Default::default()
                 };
             }
-            'h' | 'l' | 'u' | 'n' if menu.page == PowersPage::Spells && count > 0 => {
+            'h' | 'l' | 'u' | 'n'
+                if count > 0
+                    && (menu.page == PowersPage::Spells || menu.bionic_aim(world).is_some()) =>
+            {
                 let direction = match key {
                     'h' => Direction::West,
                     'l' => Direction::East,
@@ -928,7 +948,11 @@ impl Session<'_> {
                 menu.duration = (next != 0).then_some(choices[next]);
                 menu.typing = false;
             }
-            ',' | ';' if menu.page == PowersPage::Spells && count > 0 => {
+            ',' | ';'
+                if count > 0
+                    && (menu.page == PowersPage::Spells
+                        || menu.bionic_aim(world) == Some(crt_core::BionicAim::Square)) =>
+            {
                 menu.aim = None;
                 let n = PowersMenu::targets(world).len();
                 menu.target = (menu.target + if key == ',' { n - 1 } else { 1 }) % n;

@@ -287,7 +287,7 @@ fn perform_growplants(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> P
             continue;
         }
         set_terrain(world, p, "t_tree_young");
-        if p == world.player {
+        if p == world.player && !world.uncanny_evade(world.elapsed_moves) {
             let dmg = 10 + world.combat_state().rolls.below(21) as u16;
             plant_hit_player(
                 world,
@@ -316,7 +316,7 @@ fn perform_growplants(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> P
                 set_terrain(world, p, "t_tree");
             } else {
                 set_terrain(world, p, "t_tree_young");
-                if p == world.player {
+                if p == world.player && !world.uncanny_evade(world.elapsed_moves) {
                     let dmg = 10 + world.combat_state().rolls.below(21) as u16;
                     plant_hit_player(
                         world,

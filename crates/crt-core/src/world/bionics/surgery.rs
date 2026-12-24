@@ -695,7 +695,7 @@ impl<'a> World<'a> {
                 self.surgery_infection(part);
                 n = hp * 4 / 5;
             }
-            self.receive_damage(part, n, InjuryKind::Cut);
+            self.receive_unshielded(part, n, InjuryKind::Cut);
         }
     }
 }

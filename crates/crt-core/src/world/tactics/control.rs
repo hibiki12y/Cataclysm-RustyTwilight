@@ -346,7 +346,7 @@ impl World<'_> {
         i32::from(self.skill("melee"))
     }
 
-    fn apply_timed(&mut self, id: &str, seconds: u32, intensity: u16) {
+    pub(in crate::world) fn apply_timed(&mut self, id: &str, seconds: u32, intensity: u16) {
         if self.ailments_enabled() && self.hp > 0 {
             let _ = self.take_dose(Dose {
                 id,
@@ -403,6 +403,7 @@ impl World<'_> {
         let (lo, hi) = if irradiate { (6, 10) } else { (6, 8) };
         let damage = roll_between(&mut self.combat_state().rolls, lo, hi) as u16;
         match target {
+            Target::Player if self.uncanny_evade(self.elapsed_moves) => Performed::Yes,
             Target::Player => {
                 self.receive_damage(BodyPart::Torso, damage, InjuryKind::Cut);
                 if self.hp > 0 {

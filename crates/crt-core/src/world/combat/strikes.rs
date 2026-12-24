@@ -462,10 +462,18 @@ impl<'a> World<'a> {
             return Weapon {
                 profile: None,
                 level: 0,
-                attack_skill: unarmed,
-                bash_skill: unarmed,
-                cut_skill: if current { self.skill("cutting") } else { 0 },
-                stab_skill: if current { self.skill("stabbing") } else { 0 },
+                attack_skill: self.bio_cqb_skill("unarmed", unarmed),
+                bash_skill: self.bio_cqb_skill("unarmed", unarmed),
+                cut_skill: if current {
+                    self.cqb_skill("cutting")
+                } else {
+                    0
+                },
+                stab_skill: if current {
+                    self.cqb_skill("stabbing")
+                } else {
+                    0
+                },
                 natural: if current {
                     self.natural_damage(false)
                 } else {
@@ -534,13 +542,14 @@ impl<'a> World<'a> {
                 })
             })
             .unwrap_or(0);
+        let cqb = |n| self.bio_cqb_skill("melee", n);
         Weapon {
             profile,
             level,
-            attack_skill,
-            bash_skill,
-            cut_skill,
-            stab_skill,
+            attack_skill: cqb(attack_skill),
+            bash_skill: cqb(bash_skill),
+            cut_skill: cqb(cut_skill),
+            stab_skill: cqb(stab_skill),
             to_hit: profile.map_or(def.to_hit, |a| a.to_hit),
             bash: profile.map_or_else(
                 || condition.map_or_else(|| def.bashing_at_level(0), |state| state.bashing),
@@ -1299,7 +1308,7 @@ impl<'a> World<'a> {
         // rider penalty before low stamina and repeated dodge reductions.
         let agility = (f32::from(survivor.dexterity) / 4.0
             + buffs.dodge
-            + f32::from(self.skill("dodge"))
+            + f32::from(self.cqb_skill("dodge"))
             + self.mutation_effects().dodge_modifier
             - self.mounted_dodge_penalty() as f32
             - self.combat_accuracy_penalty(now)
