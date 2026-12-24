@@ -110,6 +110,10 @@ fn valid_mission_claim(game: &Mission, report: &CommunityReport) -> bool {
 }
 
 impl MissionState {
+    pub(super) fn world_wave(&self) -> Option<crt_core::Wave> {
+        self.world.wave()
+    }
+
     pub(super) fn capture(session: &Session, committed: usize) -> Result<Self> {
         let game = &session.mission;
         let last = game

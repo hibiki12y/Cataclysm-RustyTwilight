@@ -55,7 +55,8 @@ fn yard(wave: Option<Wave>, garments: &[&str]) -> World<'static> {
     w.enable_animal_mounts(175).unwrap();
     w.enable_vehicles(cars, day).unwrap();
     w.enable_community(people).unwrap();
-    w.spawn_npc("survivor_camper", at(10, 10)).unwrap();
+    let id = w.spawn_npc("survivor_camper", at(10, 10)).unwrap();
+    w.clear_npc_gear(id);
     for garment in garments {
         dress(&mut w, garment);
     }

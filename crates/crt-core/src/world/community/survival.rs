@@ -804,7 +804,7 @@ impl<'a> World<'a> {
             .map
             .at(at)
             .is_some_and(|cell| super::super::items::has_flag(cell, "SEALED"));
-        !owned && !sealed
+        !owned && !sealed && at != self.player
     }
 
     /// Things on a square that a resident may take, the oldest first.

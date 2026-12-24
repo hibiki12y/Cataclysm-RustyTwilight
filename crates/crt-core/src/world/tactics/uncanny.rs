@@ -54,7 +54,12 @@ pub(in crate::world) const DISAPPEAR: NamedAttack = NamedAttack {
     switches_off: false,
     memory: None,
     prepare: |world, turn| {
-        world.monster_index(turn.slot)?;
+        world.lifecycle.as_ref()?;
+        let idx = world.monster_index(turn.slot)?;
+        // Summoned creatures (`mon_mirror_image`) expire via `Summon::until`.
+        if world.zombies[idx].summon.is_some() {
+            return None;
+        }
         Some(Plan {
             cost: 0,
             target: None,

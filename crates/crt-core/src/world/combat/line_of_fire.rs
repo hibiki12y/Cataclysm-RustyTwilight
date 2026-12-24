@@ -270,7 +270,8 @@ mod tests {
     /// The broker stands at (10,10), three squares west of the survivor.
     fn range(wave: Option<Wave>, seed: u64) -> World<'static> {
         let mut w = field(wave, HOME, seed);
-        w.spawn_npc(BROKER, at(10, 10)).unwrap();
+        let id = w.spawn_npc(BROKER, at(10, 10)).unwrap();
+        w.clear_npc_gear(id);
         w
     }
 

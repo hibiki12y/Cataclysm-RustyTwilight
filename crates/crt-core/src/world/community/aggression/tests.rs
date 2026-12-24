@@ -93,6 +93,7 @@ fn provoke_neutral_requires_confirm_angers_and_restores() {
 fn disarm_resident_drops_weapon_and_restores() {
     let mut w = world(Some(Wave::CURRENT));
     let id = spawn_neutral(&mut w);
+    w.clear_npc_gear(id);
     let pos = w.npc(id).unwrap().position;
     let bat_kind = w.map.catalog().item_kind("bat").unwrap();
     w.place_ground_stack(w.player, bat_kind, 1).unwrap();

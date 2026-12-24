@@ -132,13 +132,11 @@ fn resolved(rows: &[Value]) -> BTreeSet<(String, String)> {
 }
 
 /// The ids without a rule, as the port plan lists them.
-const MISSING: &str = "ABSORB_MEAT ANTQUEEN ASSIST BOOMER_GLOW CALLBLOBS CHECK_UP CHICKENBOT \
-    COMMAND_BUFF COPBOT DERMATIK DISAPPEAR DOGTHING EVOLVE_KILL_STRIKE FLAMETHROWER FLESH_GOLEM \
-    FLESH_TENDRIL FORMBLOB FUNGAL_TRAIL FUNGUS FUNGUS_BIG_BLOSSOM FUNGUS_BRISTLE FUNGUS_FORTIFY \
-    FUNGUS_GROWTH FUNGUS_HAZE FUNGUS_INJECT FUNGUS_SPROUT GENERATOR GROWPLANTS GROW_VINE KAMIKAZE \
-    LEECH_SPAWNER MON_LEECH_EVOLUTION MULTI_ROBOT OPERATE PARROT PARROT_AT_DANGER PHOTOGRAPH PLANT \
-    RATKING RESURRECT RIOTBOT SCIENCE SEARCHLIGHT SHOCKSTORM SLIMESPRING STRETCH_BITE SUICIDE \
-    TINDALOS_TELEPORT TRIFFID_GROWTH TRIFFID_HEARTBEAT VINE ZOMBIE_FUSE ghost_static_bolt spell";
+const MISSING: &str = "ASSIST BOOMER_GLOW CHECK_UP CHICKENBOT \
+    COMMAND_BUFF COPBOT EVOLVE_KILL_STRIKE FLAMETHROWER \
+    GENERATOR MULTI_ROBOT OPERATE PARROT PARROT_AT_DANGER PHOTOGRAPH \
+    RESURRECT RIOTBOT SCIENCE SEARCHLIGHT \
+    ZOMBIE_FUSE ghost_static_bolt spell";
 
 /// Every pair of species and attack in the base game is known to CRT, and
 /// the pairs are those that the JSON declares. The test resolves `copy-from`
@@ -166,9 +164,9 @@ fn every_attack_of_the_base_game_is_known_or_missing() {
     // The gun rules cannot shoot every weapon.
     assert_eq!(ids(|s| s == AttackSupport::Gun { fired: true }).0, 27);
     assert_eq!(ids(|s| s == AttackSupport::PaidBot).0, 2);
-    assert_eq!(ids(|s| s == AttackSupport::Named).0, 89);
+    assert_eq!(ids(|s| s == AttackSupport::Named).0, 169);
     let missing = ids(|s| s == AttackSupport::Missing);
-    assert_eq!(missing.0, 214);
+    assert_eq!(missing.0, 134);
     assert_eq!(
         missing.1,
         MISSING.split_whitespace().collect::<BTreeSet<_>>()

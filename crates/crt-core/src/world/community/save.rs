@@ -118,6 +118,14 @@ impl World<'_> {
                 npc: n,
                 start,
             };
+            let gear_ok = if start.is_none() && self.in_wave(super::super::gates::NPC_STARTING_GEAR)
+            {
+                n.gear.as_ref().map_or(true, |g| {
+                    n.alive() && g.ids().all(|id| self.cargo_item(id).is_some())
+                })
+            } else {
+                n.gear == case.gear(start.and_then(|n| saved.expected_gear(n, &community.medicine)))
+            };
             ensure!(
                 n.id as usize == i + 1
                     && template.name == n.name
@@ -136,9 +144,7 @@ impl World<'_> {
                                     == Some(true)
                                 || saved.challenged(n.id)
                         )
-                    && n.gear
-                        == case
-                            .gear(start.and_then(|n| saved.expected_gear(n, &community.medicine)))
+                    && gear_ok
                     && (low..=high).contains(&n.strength)
                     && n.hp <= n.max_hp()
                     && n.moves <= 5_000_000

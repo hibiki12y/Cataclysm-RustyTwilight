@@ -81,8 +81,9 @@ impl World<'_> {
             dead: true,
             non_player_deaths: 1,
             remains: Some(body),
-            // The age counts the time until now already.
-            rots_from: now,
+            // `body.start_rot(now, rot_rate)` already accounts for `[died_at..now]`,
+            // and `advance_corpse_decay` runs before `Traps::pass` on this tick.
+            rots_from: 0,
             ..Fate::default()
         };
         population.changed.insert(slot, fate);

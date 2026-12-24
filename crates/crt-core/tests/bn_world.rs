@@ -2584,7 +2584,16 @@ fn mission_rewards_remove_the_patients_medicine_once() {
     w.interact_npc_quest(1, 1, NpcAction::Accept).unwrap();
     assert!(w.cargo_item(medicine).is_none());
     assert!(!w.npc(1).unwrap().stock.contains_key("antibiotics"));
-    assert_eq!(w.npc(1).unwrap().stock["hammer"], 1);
+    assert!(!w.npc(1).unwrap().stock.contains_key("hammer"));
+    assert!(w
+        .npc(1)
+        .unwrap()
+        .gear
+        .as_ref()
+        .unwrap()
+        .carried
+        .iter()
+        .any(|&id| w.item_id(w.cargo_item(id).unwrap().kind) == "hammer"));
     let mut resumed = build();
     resumed
         .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
@@ -2703,8 +2712,8 @@ fn native_attack_clocks_without_a_rule_are_kept() {
         actors(
             &files,
             json!([
-                {"typeid":"mon_shadow","pos_abs":[-6,-6,0],"hp":20,"special_attacks":{
-                    "DISAPPEAR":{"cooldown":eat,"enabled":true}}},
+                {"typeid":"mon_zombie_necro","pos_abs":[-6,-6,0],"hp":100,"special_attacks":{
+                    "RESURRECT":{"cooldown":eat,"enabled":true}}},
                 {"typeid":"mon_zombie","pos_abs":[-10,-10,0],"hp":41,"special_attacks":{
                     "bite":{"cooldown":bite,"enabled":true}}}
             ]),
@@ -2720,7 +2729,7 @@ fn native_attack_clocks_without_a_rule_are_kept() {
     let save = load(92, -3);
     let (raw, text) = records(&save);
     assert!(
-        text.contains(r#""named":{"DISAPPEAR":{"cooldown":92}}"#),
+        text.contains(r#""named":{"RESURRECT":{"cooldown":1}}"#),
         "{text}"
     );
     assert!(save.warnings().iter().any(|w| w == record));
@@ -2736,7 +2745,7 @@ fn native_attack_clocks_without_a_rule_are_kept() {
 
     let (_, text) = records(&load(250, 0));
     assert!(
-        text.contains(r#""named":{"DISAPPEAR":{"cooldown":200}}"#),
+        text.contains(r#""named":{"RESURRECT":{"cooldown":1}}"#),
         "{text}"
     );
 

@@ -140,7 +140,15 @@ impl<'a> World<'a> {
     ) -> Result<()> {
         ensure!(self.free_square(position), "occupied spore site");
         let slot = FIRST + direction;
-        let actor = self.spore_template(self.active_zone(), self.elapsed_moves, position, slot)?;
+        let mut actor =
+            self.spore_template(self.active_zone(), self.elapsed_moves, position, slot)?;
+        if self.in_wave(crate::world::gates::COMBAT_FUNGAL_ATTACKS) {
+            actor.import_named_attack(
+                "PLANT",
+                self.elapsed_moves
+                    .saturating_add(100 * u64::from(crate::MOVES_PER_TURN)),
+            );
+        }
         ensure!(
             self.map
                 .at(position)
@@ -176,7 +184,11 @@ impl<'a> World<'a> {
             side: Side::Wild,
             position,
         };
-        self.give_birth(&AGAIN, young).map(drop)
+        let slot = self.give_birth(&AGAIN, young)?;
+        if self.in_wave(crate::world::gates::COMBAT_FUNGAL_ATTACKS) {
+            self.set_attack_wait(slot, "PLANT", self.elapsed_moves, 100);
+        }
+        Ok(())
     }
 
     /// Rebuild all births, including dead or absent spores, before routing

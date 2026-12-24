@@ -24,15 +24,12 @@ fn unapplied_mod_options_are_named_once_in_each_process() {
     ];
     let start = crt.run(&args);
     assert!(start.status.success(), "{start:?}");
-    // CRAZY has no effect in BN either, and spell scaling works in CRT.
-    let names = "BALANCED_MUTATIONS, CBM_SLOTS_ENABLED";
-    assert_eq!(notice(&start), ["아직 효과가 없는 모드 옵션:", names]);
+    // CRAZY has no effect in BN either, spell scaling works in CRT, and
+    // `lua-option-effects` applies `BALANCED_MUTATIONS` and `CBM_SLOTS_ENABLED`.
+    assert!(notice(&start).is_empty(), "{:?}", notice(&start));
     let resumed = crt.run(&["--lang", "en", "--load", SAVE, "--replay", "."]);
     assert!(resumed.status.success(), "{resumed:?}");
-    assert_eq!(
-        notice(&resumed),
-        ["Mod options without an effect yet:", names]
-    );
+    assert!(notice(&resumed).is_empty(), "{:?}", notice(&resumed));
     let straight = crt.replay(&["--campaign", "--mods", mods, "--replay", "..."]);
     let resumed: Value = serde_json::from_slice(&resumed.stdout).unwrap();
     assert_eq!(resumed, straight);

@@ -411,7 +411,7 @@ fn a_one_minute_wait_updates_the_hud_and_next_sunset() {
             .find(|line| line.contains(lang.text("다음 일몰", "Next sunset")))
             .unwrap();
         assert!(
-            sunset.contains("11:59:00") && sunset.contains("20:00:00"),
+            sunset.contains("11:59:00") && sunset.contains(lang.text("해질녘", "Dusk")),
             "{sunset}"
         );
     });
@@ -433,7 +433,7 @@ fn a_partial_turn_is_included_in_the_midnight_preview() {
             .find(|line| line.contains(lang.text("다음 자정", "Midnight")))
             .unwrap();
         assert!(
-            row.contains("15:59:58.59") && row.contains("00:00:00"),
+            row.contains("15:59:58.59") && row.contains(lang.text("밤", "Night")),
             "{row}"
         );
     });
