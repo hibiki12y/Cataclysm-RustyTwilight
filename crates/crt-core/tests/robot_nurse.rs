@@ -63,7 +63,8 @@ fn nurse_and_science_monsters_spawn_and_round_trip() {
     assert_eq!(fresh.monsters().len(), 3);
 }
 
-/// Earlier rule wave loads cleanly without nurse/science state.
+/// Earlier rule wave loads cleanly without nurse/science state and rejects
+/// tampered `NurseState` memory carrying `countdown_until` or `couch`.
 #[test]
 fn earlier_wave_keeps_nurse_state_empty() {
     let mut old = world(Wave::of_release("0.209.0"));
@@ -72,4 +73,22 @@ fn earlier_wave_keeps_nurse_state_empty() {
     let saved = serde_json::to_value(old.snapshot().unwrap()).unwrap();
     assert!(!saved.to_string().contains("countdown_until"));
     assert!(!saved.to_string().contains("couch"));
+
+    // Inject CHECK_UP memory into a 0.209.0 snapshot and confirm restore rejects it.
+    let mut tampered = saved.clone();
+    tampered["zones"][0]["monsters"][0]["timers"] = json!({
+        "ready": {},
+        "holding_until": 0,
+        "state": {
+            "attacks": {
+                "CHECK_UP": { "memory": { "countdown_until": 100 } }
+            }
+        }
+    });
+    let parsed = serde_json::from_value(tampered).unwrap();
+    let mut fresh = world(Wave::of_release("0.209.0"));
+    fresh
+        .spawn_monster(Point { x: 1, y: 0 }, "mon_nursebot")
+        .unwrap();
+    assert!(fresh.restore_snapshot(&parsed, |_| unreachable!()).is_err());
 }
