@@ -1977,7 +1977,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 
 v0.210.0에서 멈춘 일을 먼저 끝내고 [남은 미구현 요소](#남은-미구현-요소)로 넘어간다. 절차는 [이어서 작업하는 에이전트에게](#이어서-작업하는-에이전트에게)에 있다.
 
-1. Train 3까지 계획된 묶음과 수리(`r-14`)를 모두 합쳤다. 이어서 Train 4 이상 승인 묶음을 병합한다. (합침: `r-14`, `b-tainted-food`, `npc-defense`, `npc-combat-threat`, `animal-fishing`, `w-mapgen-rules`, `combat-monster-mood`, `npc-survival`, Train 1 5종(`combat-cover-damage`, `misc-statistics-events`, `sm-natural-body`, `veh-access-seats`, `sm-senses`), Train 2 21종(`b-item-labels`, `sm-mutation-body-powers`, `sm-drugs`, `b-craft-in-progress-import`, `b-sealed-cans`, `w-extras-wrecks`, `veh-ignition`, `veh-cruise`, `combat-resident-targets`, `b-monster-clocks`, `b-activity-work`, `combat-incendiaries`, `animal-carrier-import`, `npc-orders`, `b-exact-wear`, `combat-strange-traps`, `combat-monster-vehicles`, `veh-turret-manual`, `combat-contact-attacks`, `b-body-climate`, `b-vehicle-parts`), Train 3 38종(`b-lua-state`, `b-world-options`, `combat-burning-ammo`, `b-overmap-hordes`, `b-monster-pursuit`, `b-map-memory`, `combat-brittle-weapons`, `items-packages`, `combat-stealth-and-glow`, `items-spill-recovery`, `npc-combat-shooting`, `combat-flaming-weapons`, `combat-tools`, `combat-foraging`, `misc-diary`, `combat-deployers`, `items-deployables`, `items-food-heating`, `w-payment`, `combat-control-attacks`, `misc-instruments-survey`, `combat-emp-machines`, `combat-monster-trails`, `sm-climate-gear`, `items-dissection`, `sm-dreams`, `sm-bionic-senses`, `misc-instruments-meters`, `combat-blast-fling`, `items-radio-control`, `items-encumbrance-effects`, `items-nested-storage-use`, `items-death-loot`, `combat-boss-powers`, `misc-surface-tools`, `combat-shot-paths`, `combat-hit-reactions`, `combat-monster-spells`, 수정 커밋 `2d41d696b1`).)
+1. Train 4까지 계획된 묶음과 수리(`r-14`)를 모두 합쳤다. 이어서 Train 5 이상 승인 묶음을 병합한다. (합침: `r-14`, `b-tainted-food`, `npc-defense`, `npc-combat-threat`, `animal-fishing`, `w-mapgen-rules`, `combat-monster-mood`, `npc-survival`, Train 1 5종(`combat-cover-damage`, `misc-statistics-events`, `sm-natural-body`, `veh-access-seats`, `sm-senses`), Train 2 21종(`b-item-labels`, `sm-mutation-body-powers`, `sm-drugs`, `b-craft-in-progress-import`, `b-sealed-cans`, `w-extras-wrecks`, `veh-ignition`, `veh-cruise`, `combat-resident-targets`, `b-monster-clocks`, `b-activity-work`, `combat-incendiaries`, `animal-carrier-import`, `npc-orders`, `b-exact-wear`, `combat-strange-traps`, `combat-monster-vehicles`, `veh-turret-manual`, `combat-contact-attacks`, `b-body-climate`, `b-vehicle-parts`), Train 3 38종(`b-lua-state`, `b-world-options`, `combat-burning-ammo`, `b-overmap-hordes`, `b-monster-pursuit`, `b-map-memory`, `combat-brittle-weapons`, `items-packages`, `combat-stealth-and-glow`, `items-spill-recovery`, `npc-combat-shooting`, `combat-flaming-weapons`, `combat-tools`, `combat-foraging`, `misc-diary`, `combat-deployers`, `items-deployables`, `items-food-heating`, `w-payment`, `combat-control-attacks`, `misc-instruments-survey`, `combat-emp-machines`, `combat-monster-trails`, `sm-climate-gear`, `items-dissection`, `sm-dreams`, `sm-bionic-senses`, `misc-instruments-meters`, `combat-blast-fling`, `items-radio-control`, `items-encumbrance-effects`, `items-nested-storage-use`, `items-death-loot`, `combat-boss-powers`, `misc-surface-tools`, `combat-shot-paths`, `combat-hit-reactions`, `combat-monster-spells`, 수정 커밋 `2d41d696b1`), Train 4 23종(`items-construction-levels-stairs`, `items-construction-levels-support`, `items-relic-passive-grants`, `misc-instruments-wiring`, `combat-uncanny-attacks`, `misc-instruments-camera`, `items-work-helpers`, `sm-translocator`, `lua-console-despawn`, `sm-mutation-spawn-powers`, `sm-exercise`, `misc-statistics-goals`, `sm-parked-fields`, `sm-hygiene`, `items-gun-auxiliary-aux`, `sm-spell-body`, `lua-character-hooks`, `sm-recreation`, `lua-core-devices`, `sm-trait-symptoms`, `items-running-effects`, `misc-activities`, `items-construction-special`, 수정 커밋 `24b91bb327`).)
 2. `남은 미구현 요소`의 다음 묶음을 Train 단위로 병합한다.
 3. 위에 적은 확인하지 않은 묶음을 플레이한다.
 4. README를 v0.210.0에 맞추고 로컬에서 출시한다.
@@ -2122,20 +2122,20 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - CRT: 관련 코드가 없다.
 - [x] **S02** [약물 복용](src/iuse_actor.cpp)을 이식한다 (`sm-drugs`, `9f3877f54e`).
 - [x] **S03** [술과 취기](src/iuse.cpp)를 이식한다 (`sm-drugs`, `9f3877f54e`).
-- [ ] **S06** [사기 항목](data/json/morale_types.json)을 만드는 섭취 기록과 오락 활동을 이식한다.
+- [x] **S06** [사기 항목](data/json/morale_types.json)을 만드는 섭취 기록과 오락 활동을 이식한다.
   - 오락 활동: PLAY_GAME 16, PORTABLE_GAME 11, musical_instrument 15, MP3_ON 7, MEDITATE 5.
   - CRT: 사기 항목의 종류를 모두 읽고 가져와 장부로 계산한다. `consumption_history`와 오락 활동은 없다.
   - v0.210.0까지 합친 부분: 일반 사기 장부와 사기 항목 가져오기, 음식의 맛, 식성, 알레르기와 섭취 기록. 남은 묶음: `sm-recreation`.
-- [ ] **S07** [운동 기구](src/iuse_actor.cpp)(`train_skill` 17개)와 [기술 감퇴](src/character.cpp)를 이식한다.
+- [x] **S07** [운동 기구](src/iuse_actor.cpp)(`train_skill` 17개)와 [기술 감퇴](src/character.cpp)를 이식한다.
 - [ ] **S08** [비타민](data/json/vitamin.json) 17종의 결핍과 과다를 이식하고, 가져온 저장의 `vitamin_levels`를 읽는다.
 - [ ] **S09** 새로 더한 [필드](data/json/field_type.json) 71종이 생물에게 주는 효과와 필드에서 생겨나는 몬스터를 이식한다.
   - CRT: `fd_null`을 뺀 85종을 읽고 번짐, 반감기와 강도를 계산하며 BN 저장에서 가져온다. 접촉 효과는 기존 14종에만 있다.
   - 장애물이 되는 `fd_foamcrete`, `fd_shadow`의 어둠, 바람, 소금물을 지나는 전기와 아래층으로 내려가는 가스도 없다.
 - [x] **S10** [꿈](data/json/dreams.json) 94개를 이식한다.
 - [ ] **S12** [처치 경험치로 능력치를 올리는 규칙](src/avatar.cpp)을 이식한다. CRT는 `*_max`만 읽는다.
-- [ ] **S13** [몸 씻기와 옷 빨기](src/activity_handlers.cpp), 면도를 이식한다. CRT는 FILTHY를 가져올 때만 읽는다.
+- [x] **S13** [몸 씻기와 옷 빨기](src/activity_handlers.cpp), 면도를 이식한다. CRT는 FILTHY를 가져올 때만 읽는다.
 - [ ] **S14** 잠수 장비(DIVE_TANK, OXYGEN_BOTTLE)를 이식하고, 가져온 저장의 수중 상태와 산소를 읽는다.
-- [ ] **S15** [특성](data/json/mutations/mutations.json) 765종의 개별 효과를 마저 이식한다.
+- [x] **S15** [특성](data/json/mutations/mutations.json) 765종의 개별 효과를 마저 이식한다.
   - CRT: 속도, 행동 비용, 대사, 능력치, 청력, 체력, 회복과 적재량 보정은 처리한다.
   - [주기 증상](src/suffer.cpp)이 없다. ALBINO, SUNBURN, ASTHMA, CHEMIMBALANCE, JITTERY, MOODSWINGS, SCHIZOPHRENIC, NARCOLEPTIC, SHOUT1~3이 대상이다.
   - 근시와 원시(MYOPIC, HYPEROPIC), 적외선 시야, 체취(`scent_type`, `scent_intensity`, `scent_mask`)가 없다.
@@ -2146,7 +2146,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - BN: 피폭량에 따라 구토와 돌연변이가 생기고 능력치 4종이 낮아진다. RADIOGENIC은 피폭으로 회복한다. 아이오딘은 흡수를 줄이고, 방사능 배지는 피폭을 기록한다.
   - CRT: 누적, 보호복, 시간에 따른 감소, 속도와 건강 저하는 처리한다. 위의 증상과 치료는 없다.
   - 피해 기준도 다르다. CRT는 100 이상이면 1분마다 1을 준다. BN은 200을 넘으면 10분마다 확률로 모든 부위에 1을 준다.
-- [ ] **S17** 정지한 구역에서도 [필드](crates/crt-core/src/world/environment/fields.rs)가 번지고 빗물이 모이게 한다.
+- [x] **S17** 정지한 구역에서도 [필드](crates/crt-core/src/world/environment/fields.rs)가 번지고 빗물이 모이게 한다.
   - CRT: 층을 함께 계산하는 캠페인은 정지한 구역의 필드도 1분마다 약하게 하고, 비로 불을 줄인다.
   - 확산, 발화, 새 연기와 빗물 수집은 현재 구역에서만 처리한다.
 - [x] **S20** [큰 소리에 따른 청력 손상](src/sounds.cpp)과 귀 보호를 이식한다 (`sm-senses`, `6685319370`).
@@ -2161,7 +2161,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 ### 아이템과 제작
 
-- [ ] **I01** [도구 켜기·끄기](src/iuse_actor.cpp)를 이식한다.
+- [x] **I01** [도구 켜기·끄기](src/iuse_actor.cpp)를 이식한다.
   - BN: `transform`은 263개, `set_transform`은 12개이다. 배터리 조명 도구도 포함한다.
   - CRT: 전원을 쓰지 않는 전환은 사용 목록에서 한다. 켜진 동안의 전력 소모, 자동 꺼짐과 조명이 남았고, 켜진 도구는 기본 손전등만 있다. 숯가마 점화처럼 `delayed_transform`이 필요한 동작과 용기의 개봉도 남았다.
   - v0.210.0까지 합친 부분: 물품 사용 동작 등록부, 개별 상태, 사용 메뉴와 무전원 도구 전환, 켜 둔 도구의 전력 소모, 자동 꺼짐과 조명. 남은 묶음: `items-running-effects`.
@@ -2335,7 +2335,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - CRT: 지원하는 장치의 켜짐, 발전기의 시동·자동 시작 값과 연료는 읽는다.
   - 지원하지 않는 모듈은 버리고, 장치 탄약과 나머지 작동 상태는 초기화한다. 변이는 이름만 남기고 켜짐과 타이머를 초기화한다.
 - [ ] **M03** [균류·마를로스 섭취](src/iuse.cpp)를 이식한다. MYCUS, MARLOSS*, DATURA, HONEYCOMB이 대상이다.
-- [ ] **M04** 차원 이동, 포켓 차원, 포털과 translocator를 이식한다. CRT는 다른 차원의 저장을 거부한다.
+- [x] **M04** 차원 이동, 포켓 차원, 포털과 translocator를 이식한다. CRT는 다른 차원의 저장을 거부한다.
 - [ ] **M05** [생체 장치](src/bionics.cpp)의 나머지 효과를 이식한다.
   - 전투: 사격 장치(bio_laser, bio_railgun, bio_chain_lightning), bio_shockwave, bio_ads, bio_uncanny_dodge, bio_time_freeze.
   - 생존: bio_recycler, bio_water_extractor, bio_purifier, bio_blood_filter, bio_leukocyte, bio_radscrubber.
@@ -2346,7 +2346,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - [x] **M06** 변이의 [자연 방어구](src/character.cpp)와 [자연 공격](src/melee.cpp)을 이식한다 (`sm-natural-body`, `50787fec49`).
   - BN: 비늘, 키틴, 나무껍질, 털 같은 `armor`는 38개이다. 송곳니, 뿔, 꼬리, 촉수의 추가 타격인 `attacks`는 27개이다. `encumbrance_always`는 19개이다.
   - v0.210.0에서 `SHELL2`는 켜진 동안 BN처럼 몸통만 막는다. 산성 방울(`ACIDSPLASH`)과 차량 충돌의 `LIGHT_BONES`/`HOLLOW_BONES`는 범위 밖이다.
-- [ ] **M07** [변이 능력](src/mutation.cpp)의 나머지를 이식한다.
+- [x] **M07** [변이 능력](src/mutation.cpp)의 나머지를 이식한다.
   - BN: `active` 변이는 28개이다. 그중 2개는 `obsoletion`에 있다.
   - CRT: 발광, 거미줄과 밧줄·덩굴 생성, M_BLOOM, 구토, WINGS_INSECT와 SHELL2만 켤 수 있다.
   - BARBS의 가시 발사, SLIMESPAWNER, M_FERTILE, M_PROVENANCE, HIBERNATE, RUMINANT와 GRAZER의 풀 먹기, ANTENNAE의 감지와 나머지 날개가 남았다. `transform`으로 SUBDERMALARMOR와 CHIMERAARMOR를 오가는 능력도 없다.

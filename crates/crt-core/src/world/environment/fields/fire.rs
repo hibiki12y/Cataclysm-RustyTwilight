@@ -694,7 +694,9 @@ impl<'a> World<'a> {
     /// The fields of a floor without the player, aged up to this second, so
     /// that a fire written there waits for the next one.
     fn floor_fields(&mut self, clock: &Clock, zone: &str, aged: &mut u64) -> Option<&mut Fields> {
-        if *aged < clock.to {
+        if self.in_wave(crate::gates::SM_PARKED_FIELDS) {
+            self.parked_tick(zone, clock.to * u64::from(crate::MOVES_PER_TURN));
+        } else if *aged < clock.to {
             self.settle_parked(Clock {
                 from: *aged,
                 ..*clock

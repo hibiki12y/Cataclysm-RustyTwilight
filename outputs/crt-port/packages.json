@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 74,
+ "merged_waves": 75,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -2095,7 +2095,7 @@
   },
   "combat-uncanny-attacks": {
    "title": "순간이동, 전격 폭풍과 살덩이 공격",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C10:uncanny"
@@ -4547,7 +4547,7 @@
   },
   "sm-recreation": {
    "title": "게임, 악기, 음악과 명상",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S06:recreation"
@@ -4607,7 +4607,7 @@
   },
   "sm-exercise": {
    "title": "운동 기구와 선택형 기술 감퇴",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S07"
@@ -4774,7 +4774,7 @@
   },
   "sm-parked-fields": {
    "title": "정지한 구역의 필드 확산과 빗물",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S17"
@@ -4929,7 +4929,7 @@
   },
   "sm-hygiene": {
    "title": "샤워, 목욕, 면도와 이발",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S13"
@@ -5029,7 +5029,7 @@
   },
   "sm-trait-symptoms": {
    "title": "특성의 주기 증상",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S15:symptoms"
@@ -5498,7 +5498,7 @@
   },
   "sm-spell-body": {
    "title": "몸과 정신에 작용하는 주문",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M01:body"
@@ -6001,7 +6001,7 @@
   },
   "sm-mutation-spawn-powers": {
    "title": "개체와 가시를 내는 변이 능력",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M07:spawn"
@@ -6207,7 +6207,7 @@
   },
   "sm-translocator": {
    "title": "같은 차원의 이동 장치",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M04:translocator"
@@ -7233,7 +7233,7 @@
   },
   "items-construction-special": {
    "title": "무덤, 차량 뼈대, 판자, 커튼과 표시 건설",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I13:special"
@@ -8068,7 +8068,7 @@
   },
   "misc-activities": {
    "title": "굴 파기, 나무 교감, 손 발전기, 교유기와 책 스캔",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X03:work"
@@ -13522,7 +13522,7 @@
   },
   "lua-character-hooks": {
    "title": "캐릭터 훅: 섭취, 착용, 효과, 이동과 제작",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L01:character"
@@ -13771,7 +13771,7 @@
   },
   "lua-console-despawn": {
    "title": "단말기 조작으로 사라지는 포탑",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L03:console"
@@ -13866,7 +13866,7 @@
   },
   "lua-core-devices": {
    "title": "유물 분석기, 손상된 파일, CVD 장치, 제련로와 스프레이 캔",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L04:devices"
@@ -16772,7 +16772,7 @@
   },
   "items-gun-auxiliary-aux": {
    "title": "Auxiliary barrel: choose, load and fire it",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I16:aux"
@@ -17511,7 +17511,7 @@
   },
   "items-construction-levels-support": {
    "title": "Roof support rules",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I13:levels.support"
@@ -17551,7 +17551,7 @@
   },
   "items-construction-levels-stairs": {
    "title": "Wooden, metal and mine stairs",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I13:levels.stairs"
@@ -17697,7 +17697,7 @@
   },
   "items-relic-passive-grants": {
    "title": "Mutations and effects granted by relics",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I14:passive.grants"
@@ -18230,7 +18230,7 @@
   },
   "misc-statistics-goals": {
    "title": "Achievements and their screen",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X01:stats.goals"
@@ -18322,7 +18322,7 @@
   },
   "misc-instruments-wiring": {
    "title": "Voltmeter: connect the power grid",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X02:instruments.wiring"
@@ -18404,7 +18404,7 @@
   },
   "misc-instruments-camera": {
    "title": "Camera",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X02:instruments.camera"
@@ -20370,7 +20370,7 @@
   },
   "items-running-effects": {
    "title": "켜 둔 도구의 드문 효과, 연막탄, 가스탄과 투하 폭탄",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I01:effects"
@@ -20633,7 +20633,7 @@
   },
   "items-work-helpers": {
    "title": "건설 경험과 일을 돕는 사람",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I13:helpers"

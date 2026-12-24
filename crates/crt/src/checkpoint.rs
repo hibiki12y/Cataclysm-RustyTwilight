@@ -1698,6 +1698,12 @@ pub fn restore_authorized<'a>(
         .is_some_and(|c| c.starts_away())
         .then(|| mission.clone());
     mission.activate_start()?;
+    if let Some(state) = &saved.state {
+        ensure!(
+            mission.world.wave() == state.world_wave(),
+            "changed wave rules"
+        );
+    }
     ensure!(
         rules(data, &mission, revision)? == saved.rules,
         "save data mismatch. Use the original BN data directory"
