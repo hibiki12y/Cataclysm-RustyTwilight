@@ -807,7 +807,9 @@ impl BnSave {
                             && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
                             && (s.magazine.is_none() || item.magazine.is_some())
                             && (s.faults.is_empty()
-                                || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR)))
+                                || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR))
+                            && (s.radio_channel.is_none()
+                                || save.in_wave(super::gates::ITEMS_RADIO_CONTROL)))
                         && (item.shield_side.is_none()
                             || (native
                                 && depth == 0

@@ -230,16 +230,20 @@ impl World<'_> {
             let count = u32::from(batch.count);
             let pos = batch.position;
             batch.kind = target;
+            if let Some(q) = self.items.quantities.get_mut(&old) {
+                q.total = q.total.saturating_sub(count);
+                if pos.is_none() {
+                    q.carried = q.carried.saturating_sub(count);
+                }
+            }
+            let q = self.items.quantities.entry(target).or_default();
+            q.total = q.total.saturating_add(count);
+            if pos.is_none() {
+                q.carried = q.carried.saturating_add(count);
+            }
             if let Some(at) = pos {
                 self.items.remove_ground(at, old, count);
                 self.items.add_ground(at, target, count);
-            } else {
-                if let Some(q) = self.items.quantities.get_mut(&old) {
-                    q.carried = q.carried.saturating_sub(count);
-                }
-                let q = self.items.quantities.entry(target).or_default();
-                q.total = q.total.saturating_add(count);
-                q.carried = q.carried.saturating_add(count);
             }
             self.invalidate_visibility();
             return true;
@@ -472,11 +476,53 @@ mod tests {
         assert_eq!(restored.radio_channel(bomb), Some(RadioChannel::Blue));
         assert_eq!(restored.rc_car_payload(car), vec![bomb]);
 
+        // Snapshot round-trip after turning on a carried RC car, a ground RC car,
+        // and radio-transforming a non-explosive item (guards `quantities.total`).
+        let mut rt = world(Some(Wave::CURRENT));
+        let rt_start = rt.clone();
+        let ctrl = give(&mut rt, "radiocontrol");
+        let cell = give(&mut rt, "light_minus_battery_cell");
+        rt.set_initial_charge(cell, 10).unwrap();
+        let car_carried = give(&mut rt, "radio_car");
+        let car_ground = give(&mut rt, "radio_car");
+        let lantern_mod = give(&mut rt, "radio_mod");
+        let lantern = give(&mut rt, "electric_lantern");
+        rt.install_radio_mod(lantern_mod, lantern, RadioChannel::Green)
+            .unwrap();
+        rt.turn_on_rc_car(car_carried).unwrap();
+        assert!(matches!(
+            rt.drop_item(car_ground, 1, EAST),
+            Outcome::Dropped(_)
+        ));
+        rt.turn_on_rc_car(car_ground).unwrap();
+        rt.emit_radio_signal(ctrl, RadioChannel::Green).unwrap();
+        assert_eq!(
+            rt.item_id(rt.instance(lantern).unwrap().kind),
+            "electric_lantern_on"
+        );
+        let rt_saved = rt.snapshot().unwrap();
+        let mut rt_restored = rt_start;
+        rt_restored
+            .restore_snapshot(&rt_saved, |_| unreachable!())
+            .unwrap();
+        assert_eq!(
+            rt_restored.item_id(rt_restored.instance(car_carried).unwrap().kind),
+            "radio_car_on"
+        );
+        assert_eq!(
+            rt_restored.item_id(rt_restored.instance(car_ground).unwrap().kind),
+            "radio_car_on"
+        );
+        assert_eq!(
+            rt_restored.item_id(rt_restored.instance(lantern).unwrap().kind),
+            "electric_lantern_on"
+        );
+
         // Unmodded item state omits `radio_channel`.
         let empty = serde_json::to_value(crate::character::NativeItemState::default()).unwrap();
         assert!(empty.get("radio_channel").is_none());
 
-        // Older wave rejects operations and snapshots with radio_channel.
+        // Older wave rejects operations, update_item_state, and snapshots with radio_channel.
         let mut old = world(Wave::of_release("0.209.0"));
         let old_car = give(&mut old, "radio_car");
         let old_mod = give(&mut old, "radio_mod");
@@ -484,6 +530,9 @@ mod tests {
         let old_ctrl = give(&mut old, "radiocontrol");
         assert!(old
             .install_radio_mod(old_mod, old_bomb, RadioChannel::Red)
+            .is_err());
+        assert!(old
+            .update_item_state(old_bomb, |s| s.radio_channel = Some(RadioChannel::Red))
             .is_err());
         assert!(old.emit_radio_signal(old_ctrl, RadioChannel::Red).is_err());
         assert!(old.load_rc_car(old_car, old_bomb).is_err());

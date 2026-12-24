@@ -364,7 +364,9 @@ impl World<'_> {
             state.as_ref().map_or(true, |s| s.valid()
                 && s.magazine.is_none()
                 && self.valid_faults(kind, s)
-                && (!s.singed() || self.burns_fuel())),
+                && (!s.singed() || self.burns_fuel())
+                && (s.radio_channel.is_none()
+                    || self.in_wave(super::super::gates::ITEMS_RADIO_CONTROL))),
             "invalid item state"
         );
         if let Some(state) = state.as_ref().filter(|s| s.craft.is_some()) {

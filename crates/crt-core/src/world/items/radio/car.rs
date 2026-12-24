@@ -45,6 +45,10 @@ impl World<'_> {
                 || self.has_use_action(car.kind, "RADIOCARON"),
             "item is not an RC car"
         );
+        ensure!(
+            self.rc_car_payload(car_id).is_empty(),
+            "RC car already holds a payload"
+        );
         let payload = self.instance(item_id).context("payload item not found")?;
         ensure!(!payload.equipped, "cannot load an equipped item");
         let def = self
