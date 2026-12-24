@@ -21,6 +21,8 @@ mod exercise;
 mod fishing;
 #[path = "../hearing.rs"]
 mod hearing;
+#[path = "../hygiene.rs"]
+mod hygiene;
 #[path = "../implants.rs"]
 mod implants;
 #[path = "../magic.rs"]
