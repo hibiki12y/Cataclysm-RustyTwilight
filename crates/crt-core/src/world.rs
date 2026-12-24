@@ -1044,6 +1044,9 @@ impl<'a> World<'a> {
                 let doors = self.in_wave(gates::VEH_ACCESS_DOORS);
                 let car = self.vehicle_at(target).is_some();
                 let walking = matches!(action, Action::Step(_));
+                if walking && self.nyctophobia_blocks_move(target, self.running) {
+                    return Outcome::Blocked;
+                }
                 // A rider walks from mount to mount, see `vehicles::seats`.
                 let aboard = (walking && self.rider()).then(|| self.rider_step(target));
                 if self.boarded_vehicle().is_some() && (!doors || walking && aboard.is_none())

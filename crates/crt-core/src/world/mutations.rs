@@ -499,6 +499,14 @@ impl<'a> World<'a> {
                 && (saved.body_powers.is_empty() || self.in_wave(gates::SM_MUTATION_BODY_POWERS)),
             "invalid body powers"
         );
+        ensure!(
+            saved.phobias.is_empty() || self.in_wave(gates::LUA_CORE_TRAITS),
+            "unexpected phobia state"
+        );
+        ensure!(
+            saved.phobias.last_tick_second <= self.elapsed_moves / u64::from(crate::MOVES_PER_TURN),
+            "invalid phobia tick timestamp"
+        );
         next.validate_powers(self.map.catalog(), initial, self.elapsed_moves)?;
         ensure!(
             self.environment.is_some()

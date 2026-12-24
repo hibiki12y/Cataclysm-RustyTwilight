@@ -60,9 +60,7 @@ impl World<'_> {
     }
 
     fn is_outside_tile(&self, p: Point) -> bool {
-        self.map
-            .at(p)
-            .is_some_and(|c| c.terrain.roof.is_none() && !c.terrain.flags.contains("INDOORS"))
+        self.map.outdoors(p)
     }
 
     fn is_floor_clutter_tile(&self, p: Point) -> bool {
@@ -135,12 +133,19 @@ impl World<'_> {
         if !self.phobia_traits_enabled() || self.hp == 0 {
             return;
         }
-        let pos = self.player;
-        let is_outside = self.is_outside_tile(pos);
         let has_claustro = self.has_mutation("CLAUSTROPHOBIA");
         let has_agora = self.has_mutation("AGORAPHOBIA");
         let has_clutter = self.has_mutation("CLUTTER_INTOLERANT");
         let has_nycto = self.has_mutation("NYCTOPHOBIA");
+        let had_state = self
+            .mutations
+            .as_ref()
+            .is_some_and(|m| !m.phobias.is_empty());
+        if !(has_claustro || has_agora || has_clutter || has_nycto || had_state) {
+            return;
+        }
+        let pos = self.player;
+        let is_outside = self.is_outside_tile(pos);
         let dark_here = has_nycto && self.nyctophobia_dark(pos);
 
         if has_claustro && !is_outside {
@@ -186,7 +191,8 @@ mod tests {
 
     fn catalog() -> Catalog {
         let rows = json!([
-            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT","INDOORS"]},
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"roof":"t_flat_roof","flags":["TRANSPARENT","INDOORS"]},
+            {"type":"terrain","id":"t_flat_roof","name":"roof","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
             {"type":"terrain","id":"t_grass","name":"grass","symbol":",","move_cost":2,"flags":["TRANSPARENT"]},
             {"type":"furniture","id":"f_crate","name":"crate","symbol":"#","move_cost_mod":0,"flags":["CONTAINER","TRANSPARENT"]},
             {"type":"morale_type","id":"morale_indoor_misery","text":"Hates indoors"},
@@ -303,7 +309,7 @@ mod tests {
 
         let mut w2 = world(&data, Wave::CURRENT, &["CLAUSTROPHOBIA"]);
         w2.apply(Action::Wait);
-        w2.tick_phobias(5);
+        w2.tick_phobias(1);
         let saved = w2.snapshot().unwrap();
         let mut restored = world(&data, Wave::CURRENT, &["CLAUSTROPHOBIA"]);
         restored
@@ -316,8 +322,68 @@ mod tests {
                 .unwrap()
                 .phobias
                 .last_tick_second,
-            5
+            1
         );
+
+        // Tampered future last_tick_second is rejected on restore.
+        let mut tampered_val = serde_json::to_value(&saved).unwrap();
+        tampered_val["mutations"]["phobias"]["last_tick_second"] = json!(u64::MAX);
+        let tampered: crate::WorldSnapshot = serde_json::from_value(tampered_val).unwrap();
+        let mut bad = world(&data, Wave::CURRENT, &["CLAUSTROPHOBIA"]);
+        assert!(bad
+            .restore_snapshot(&tampered, |_| Err(anyhow::anyhow!("no other zone")))
+            .is_err());
+
+        // Pre-wave snapshot rejects non-empty phobias.
+        let earlier = Wave::of_release("0.209.0").unwrap();
+        let mut old_val = serde_json::to_value(&saved).unwrap();
+        old_val["wave"] = serde_json::to_value(earlier).unwrap();
+        let old_snap: crate::WorldSnapshot = serde_json::from_value(old_val).unwrap();
+        let mut old_world = world(&data, earlier, &["CLAUSTROPHOBIA"]);
+        assert!(old_world
+            .restore_snapshot(&old_snap, |_| Err(anyhow::anyhow!("no other zone")))
+            .is_err());
+    }
+
+    /// Checks that `Action::Wait` triggers `tick_phobias` automatically through
+    /// `advance_needs`.
+    #[test]
+    fn advance_time_ticks_phobias_automatically() {
+        let data = catalog();
+        let mut w = world(&data, Wave::CURRENT, &["CLAUSTROPHOBIA"]);
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.apply(Action::Wait);
+        assert!(w
+            .training()
+            .unwrap()
+            .morale_sources()
+            .iter()
+            .any(|s| s.kind == MORALE_INDOOR_MISERY && s.points == -15));
+        assert_eq!(w.mutations.as_ref().unwrap().phobias.last_tick_second, 1);
+    }
+
+    /// Checks that `NYCTOPHOBIA` blocks walking (`Action::Step`) into a dark
+    /// tile and allows moving there when running.
+    #[test]
+    fn nyctophobia_blocks_walk_and_allows_run() {
+        let data = catalog();
+        let mut w = world(&data, Wave::CURRENT, &["NYCTOPHOBIA"]);
+        w.enable_senses(crate::Calendar::new(0, 0, 14).unwrap())
+            .unwrap();
+        // Midnight (hour 0) has light level < NYCTOPHOBIA_DARK_LEVEL.
+        assert!(w.nyctophobia_dark(at(2, 1)));
+        assert_eq!(
+            w.apply(Action::Step(crate::Direction::East)),
+            crate::Outcome::Blocked
+        );
+        assert_eq!(w.player, at(1, 1));
+        w.running = true;
+        assert_eq!(
+            w.apply(Action::Step(crate::Direction::East)),
+            crate::Outcome::Moved
+        );
+        assert_eq!(w.player, at(2, 1));
     }
 
     /// Checks that phobias are disabled on waves before `gates::LUA_CORE_TRAITS`.

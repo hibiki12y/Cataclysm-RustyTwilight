@@ -504,7 +504,9 @@ impl World<'_> {
             return 0;
         }
         if !self.sleep_rules() {
-            return self.advance_needs_part(start, per_turn_stamina);
+            let delay = self.advance_needs_part(start, per_turn_stamina);
+            self.tick_phobias(self.elapsed_moves / u64::from(MOVES_PER_TURN));
+            return delay;
         }
         let trying = self.attempting();
         let n = self.needs.as_mut().expect("needs enabled");
@@ -532,6 +534,9 @@ impl World<'_> {
             self.elapsed_moves = next;
             delay += self.advance_needs_part(at, per_turn_stamina);
             at = next;
+        }
+        if self.hp > 0 {
+            self.tick_phobias(self.elapsed_moves / u64::from(MOVES_PER_TURN));
         }
         self.elapsed_moves = end;
         delay + self.needs.as_ref().map_or(0, |n| n.live.lost_moves)
