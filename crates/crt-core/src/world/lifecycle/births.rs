@@ -130,6 +130,7 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::timed_events::robots::ROBOT_RESPONSE,
     &crate::world::timed_events::temple::TEMPLE_SPAWN_CAUSE,
     &crate::world::console::CONSOLE_FAILURE,
+    &crate::world::console::AMIGARA_HORROR,
     &imported::RISEN[0],
     &imported::RISEN[1],
     &imported::RISEN[2],

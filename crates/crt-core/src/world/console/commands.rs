@@ -1,7 +1,7 @@
 //! BN's terminal commands (`src/computer.h`) and what each does in CRT. Nothing
 //! here needs the world.
 
-use super::{Fixed, TerminalDenial};
+use super::{laboratory::Station, Fixed, TerminalDenial};
 use crate::{overmap::Overmap, Point};
 
 /// What a command does.
@@ -27,6 +27,7 @@ pub(super) enum Effect {
     Research,
     Archive,
     Text(Fixed),
+    Station(Station),
     Todo(Missing),
 }
 
@@ -54,56 +55,60 @@ const fn doors(from: &'static str, to: &'static str, radius: u32) -> Effect {
 const LOCKED: &str = "t_door_metal_locked";
 const CLOSED: &str = "t_door_metal_c";
 
+const fn station(station: Station) -> Effect {
+    Effect::Station(station)
+}
+
 const fn todo(why: Missing) -> Effect {
     Effect::Todo(why)
 }
 
 #[rustfmt::skip] // One line per entry, so that branches can change their own.
 const COMMANDS: &[(&str, Effect)] = &[
-    ("amigara_log", todo(Missing::Laboratory)),
-    ("amigara_start", todo(Missing::Laboratory)),
-    ("blood_anal", todo(Missing::Laboratory)),
+    ("amigara_log", station(Station::AmigaraLog)),
+    ("amigara_start", station(Station::AmigaraStart)),
+    ("blood_anal", station(Station::BloodAnal)),
     ("cascade", todo(Missing::Laboratory)),
     ("complete_disable_external_power", todo(Missing::Mission)),
-    ("conveyor", todo(Missing::Laboratory)),
-    ("data_anal", todo(Missing::Laboratory)),
+    ("conveyor", station(Station::Conveyor)),
+    ("data_anal", station(Station::DataAnal)),
     ("deactivate_shock_vent", todo(Missing::Laboratory)),
     ("disconnect", Effect::Text(Fixed::Disconnect)),
     ("download_software", todo(Missing::Mission)),
     ("elevator_on", todo(Missing::Laboratory)),
     ("emerg_mess", Effect::Text(Fixed::Emergency)),
     ("emerg_ref_center", todo(Missing::RefugeeCenter)),
-    ("extract_rad_source", todo(Missing::Laboratory)),
+    ("extract_rad_source", station(Station::ExtractRadSource)),
     ("geiger", todo(Missing::Laboratory)),
-    ("irradiator", todo(Missing::Laboratory)),
+    ("irradiator", station(Station::Irradiator)),
     ("list_bionics", todo(Missing::Laboratory)),
     ("lock", doors(CLOSED, LOCKED, 8)),
-    ("map_sewer", todo(Missing::Maps)),
-    ("map_subway", todo(Missing::Maps)),
-    ("maps", todo(Missing::Maps)),
+    ("map_sewer", station(Station::MapSewer)),
+    ("map_subway", station(Station::MapSubway)),
+    ("maps", station(Station::Maps)),
     ("miss_disarm", todo(Missing::Laboratory)),
     // BN leaves floor, not an open door.
     ("open", doors(LOCKED, "t_floor", 25)),
     ("open_disarm", Effect::DisarmDoors { from: LOCKED, to: "t_floor", radius: 25, labpass: false }),
     ("portal", todo(Missing::Laboratory)),
     ("radio_archive", Effect::Archive),
-    ("release", todo(Missing::Laboratory)),
-    ("release_bionics", todo(Missing::Laboratory)),
+    ("release", station(Station::Release(25))),
+    ("release_bionics", station(Station::Release(3))),
     ("release_disarm", Effect::ReleaseDisarm),
     ("repeater_mod", todo(Missing::Mission)),
     ("research", Effect::Research),
-    ("sample", todo(Missing::Laboratory)),
-    ("shutters", todo(Missing::Laboratory)),
-    ("sr1_mess", todo(Missing::Laboratory)),
-    ("sr2_mess", todo(Missing::Laboratory)),
-    ("sr3_mess", todo(Missing::Laboratory)),
-    ("sr4_mess", todo(Missing::Laboratory)),
-    ("srcf_1_mess", todo(Missing::Laboratory)),
-    ("srcf_2_mess", todo(Missing::Laboratory)),
-    ("srcf_3_mess", todo(Missing::Laboratory)),
+    ("sample", station(Station::Sample)),
+    ("shutters", station(Station::Shutters)),
+    ("sr1_mess", station(Station::Messages(&["sr1_mess"]))),
+    ("sr2_mess", station(Station::Messages(&["sr2_mess"]))),
+    ("sr3_mess", station(Station::Messages(&["sr3_mess"]))),
+    ("sr4_mess", station(Station::Messages(&["sr4_mess"]))),
+    ("srcf_1_mess", station(Station::Messages(&["scrf_1_mess"]))),
+    ("srcf_2_mess", station(Station::Messages(&["scrf_2_1_mess", "scrf_2_2_mess"]))),
+    ("srcf_3_mess", station(Station::Messages(&["scrf_3_mess"]))),
     ("srcf_elevator", todo(Missing::Laboratory)),
-    ("srcf_seal", todo(Missing::Laboratory)),
-    ("srcf_seal_order", todo(Missing::Laboratory)),
+    ("srcf_seal", station(Station::SrcfSeal)),
+    ("srcf_seal_order", station(Station::Messages(&["scrf_seal_order"]))),
     ("terminate", todo(Missing::Laboratory)),
     ("toll", Effect::Toll),
     ("tower_unresponsive", Effect::Text(Fixed::Tower)),
@@ -125,6 +130,7 @@ pub(super) fn cost(effect: &Effect, texts: bool) -> u32 {
         Effect::Research if texts => 100,
         Effect::Archive => 330,
         Effect::Todo(_) => 0,
+        Effect::Station(station) => station.cost(),
         _ => 30,
     }
 }
