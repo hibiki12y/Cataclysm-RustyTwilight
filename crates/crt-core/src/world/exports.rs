@@ -246,3 +246,4 @@ pub use super::traps::TrapOutcome;
 pub use super::traps::WheelHit;
 pub use super::wear::WeaponWear;
 pub use super::wear::WeaponWearEvent;
+pub use super::worksite::{AtmAction, AtmStatus, GasPumpStatus, VendingOffer};

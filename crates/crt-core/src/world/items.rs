@@ -7,7 +7,8 @@ mod auto_pickup;
 mod batteries;
 #[cfg(test)]
 mod blast_tests;
-mod cash;
+pub(in crate::world) mod cash;
+pub(in crate::world) use cash::Payment;
 mod clothing_mods;
 mod combat_tools;
 mod commerce;
@@ -241,6 +242,7 @@ pub(super) struct Items {
     craft: Option<crate::crafting::CraftActivity>,
     /// What the current craft holds, from wave 2 on.
     unfinished: Option<crafting::Unfinished>,
+    payment: cash::Payment,
     workshop: Option<crafting::Workshop>,
     provenance: BTreeMap<u64, crafting::History>,
     alterations: BTreeMap<u64, crate::crafting::Alterations>,
@@ -292,7 +294,7 @@ impl Items {
 
     /// All equipped ids start a batch of their own. This keeps consumption of
     /// a spare independent of which member the player originally selected.
-    fn isolate(&mut self, id: u64) -> &mut Batch {
+    pub(in crate::world) fn isolate(&mut self, id: u64) -> &mut Batch {
         let (first, batch) = self.batch(id).expect("live item");
         if batch.units() > 1 {
             let before = (id - first) as u16;
