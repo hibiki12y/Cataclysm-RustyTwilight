@@ -571,6 +571,12 @@ impl<'a> Mission<'a> {
         let mut completed = false;
         let mut leftovers = 0;
         let mut reclaimed = None;
+        let plan = self.world.build_site(target).and_then(|site| site.plan);
+        let special = self
+            .world
+            .special_builds()
+            .find(|p| Some(p.id.as_str()) == plan)
+            .and_then(|p| p.rules.special);
         if take_down {
             reclaimed = Some(next.cancel_site(target)?);
         } else {
@@ -582,6 +588,9 @@ impl<'a> Mission<'a> {
         if completed && self.levels_enabled() {
             self.check_passages(&next, target)?;
         }
+        let news = special
+            .filter(|_| completed)
+            .and_then(|special| BuildNews::of(special, &next.map().at(target)?.terrain.id));
         let moves = next.elapsed_moves() - self.world.elapsed_moves();
         self.finish_homestead(
             next,
@@ -596,7 +605,7 @@ impl<'a> Mission<'a> {
                 winch: None,
                 reclaimed,
                 takedown: None,
-                news: None,
+                news,
             },
         )
     }

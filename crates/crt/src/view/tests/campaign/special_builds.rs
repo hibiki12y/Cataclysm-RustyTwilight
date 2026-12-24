@@ -90,7 +90,7 @@ fn imported(
         "inv":[{"typeid":"ax"},{"typeid":"saw"}]
     }});
     let map = serde_json::json!([{"version":30,"coordinates":[-1,-1,0],
-        "terrain":[["t_floor",64],terrain,["t_floor",79]],
+        "terrain":[["t_dirt",64],terrain,["t_dirt",79]],
         "furniture": furniture.map(|f| serde_json::json!([[4,5,f]])).unwrap_or_else(|| serde_json::json!([])),
         "items": if ground.is_empty() { serde_json::json!([]) } else { serde_json::json!([4, 5, ground]) },
     }]);
@@ -336,4 +336,31 @@ fn the_nearby_work_list_presses_metal_in_a_compactor() {
     };
     assert!(at("steel_lump") > 0);
     assert!(at("scrap") < 400);
+}
+
+/// What: a job that is finished with the resume key still tells what its
+/// handler did. How: board a curtained window, which takes two presses.
+#[test]
+fn a_resumed_job_tells_its_news() {
+    let mut game = imported("t_window_domestic", None, &[]);
+    let (data, _) = populated_catalog();
+    for name in ["hammer", "nail"] {
+        let kind = data.item_kind(name).unwrap();
+        game.mission.world.give_starting_item(kind).unwrap();
+    }
+    for _ in 0..4 {
+        let kind = data.item_kind("2x4").unwrap();
+        game.mission.world.give_starting_item(kind).unwrap();
+    }
+    game.replay("|4b/constr_window_boarded_curtains..").unwrap();
+    assert!(!game.mission.homestead_report().unwrap().completed);
+    game.replay("|4>").unwrap();
+    assert!(game.mission.homestead_report().unwrap().completed);
+    shows(
+        &game,
+        &[(
+            "창을 막고 커튼과 봉을 거두었습니다.",
+            "Window boarded. The curtains are yours.",
+        )],
+    );
 }
