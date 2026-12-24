@@ -185,6 +185,19 @@ fn act<const N: u8>(
     Ok(Step::Changed)
 }
 
+/// The words for a catch that failed: the turn passed and the carrier stayed
+/// as it was.
+pub(super) fn missed(device: u8, deed: &Deed, unchanged: bool) -> Option<Message> {
+    let failed = device == CARRIER.number && matches!(deed, Deed::Square(_)) && unchanged;
+    failed.then(|| {
+        Message::new(
+            Tone::Warn,
+            "동물이 운반장을 피했습니다.",
+            "The creature avoids the carrier.",
+        )
+    })
+}
+
 const fn fitting<const N: u8>(moving: bool) -> Device {
     Device {
         number: N,
@@ -291,3 +304,6 @@ pub(super) const FUEL_FILTER: Device = fault::<5>();
 pub(super) const FUEL_PUMP: Device = fault::<6>();
 pub(super) const WATER_PUMP: Device = fault::<7>();
 pub(super) const STARTER: Device = fault::<8>();
+
+#[cfg(test)]
+mod tests;
