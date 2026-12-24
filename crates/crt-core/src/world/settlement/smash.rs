@@ -23,8 +23,8 @@ use crate::{
     random::Random,
     world::ranged::BlastQueue,
     world::{death::KillCredit, items::has_flag, senses::square, Monster},
-    Bash, BodyPart, Cell, DamageType, DamageUnit, Definition, InjuryKind, ItemSource, Point,
-    MOVES_PER_TURN,
+    Bash, BodyPart, Cell, DamageType, DamageUnit, Definition, ExplosionStats, InjuryKind,
+    ItemSource, Point, MOVES_PER_TURN,
 };
 
 /// The rule wave that lets a broken support bring down what it carried.
@@ -93,6 +93,8 @@ enum Victim {
     Resident(u32),
     Monster(usize),
     Vehicle(Point),
+    /// A broken tile with `bash.explosive`; the damage is its strength.
+    Charge(Point),
 }
 
 /// Drawn while tiles fall and dealt when they have come to rest, because a
@@ -141,6 +143,12 @@ fn debris<'b>(bash: &'b Bash, rolls: &mut Random) -> Vec<(&'b str, u16)> {
             (count > 0).then_some((d.item.as_str(), count))
         })
         .collect()
+}
+
+/// BN `explosion( p, nullptr, bash.explosive, 0.8 )`: pressure alone, with
+/// nobody to blame.
+fn bash_blast(strength: u16) -> ExplosionStats {
+    ExplosionStats::from_power(f64::from(strength), 0.8, false)
 }
 
 fn supports(terrain: &Definition) -> bool {
@@ -237,6 +245,7 @@ impl<'a> World<'a> {
     pub(in crate::world) fn deal_in(&mut self, hurts: Vec<Hurt>, blasts: &mut BlastQueue) {
         for hurt in hurts {
             match hurt.victim {
+                Victim::Charge(at) => blasts.push_trap(at, bash_blast(hurt.damage)),
                 Victim::Monster(slot) if hurt.zone == self.active_zone() && hurt.damage > 0 => {
                     if let Some(i) = self.monster_index(slot) {
                         self.hit_in(i, u32::from(hurt.damage), KillCredit::Other, blasts);
@@ -458,7 +467,22 @@ impl<'a> World<'a> {
             self.collapse(Spot { zone, at: p }, rolls, &mut hurts);
             self.refresh_senses();
         }
+        // BN bursts an explosive tile after what it carried has come down.
+        self.bash_charge(self.active_zone(), p, bash, &mut hurts);
         Ok(Wreck { broken, hurts })
+    }
+
+    /// Queue the blast of a tile with `bash.explosive` that has just broken.
+    /// A tile of another floor keeps quiet: blasts play on the active one.
+    fn bash_charge(&self, zone: &str, at: Point, bash: &Bash, hurts: &mut Vec<Hurt>) {
+        if bash.explosive > 0 && zone == self.active_zone() && self.in_wave(super::gates::W_COOKOFF)
+        {
+            hurts.push(Hurt {
+                zone: zone.to_owned(),
+                victim: Victim::Charge(at),
+                damage: bash.explosive,
+            });
+        }
     }
 
     /// The items that a broken tile leaves, drawn from its item group.
@@ -880,7 +904,7 @@ impl<'a> World<'a> {
         let Some(before) = self.cell_at(&spot).map(|c| c.terrain) else {
             return;
         };
-        let Razed { lost, below } = self.raze(&spot, rolls);
+        let Razed { lost, below } = self.raze(&spot, rolls, hurts);
         self.collapsed();
         self.crush(&spot, rolls, hurts);
         self.cover_with_rubble(&spot);
@@ -897,7 +921,7 @@ impl<'a> World<'a> {
     }
 
     /// BN `map::destroy`.
-    fn raze(&mut self, spot: &Spot, rolls: &mut Random) -> Razed {
+    fn raze(&mut self, spot: &Spot, rolls: &mut Random, hurts: &mut Vec<Hurt>) -> Razed {
         let solid = self.cell_at(spot).is_some_and(|c| c.move_cost().is_none());
         let mut razed = Razed::default();
         for _ in 0..LAYERS {
@@ -912,7 +936,7 @@ impl<'a> World<'a> {
                 break;
             }
             if bash.below && matches!(bash.terrain.as_deref(), None | Some("t_null")) {
-                razed.below = self.break_through(spot, rolls);
+                razed.below = self.break_through(spot, rolls, hurts);
                 if razed.below.is_some() {
                     // The tile shows what is left below until it opens.
                     next.terrain = self.floor_over(&spot.zone, spot.at).unwrap_or(next.terrain);
@@ -920,6 +944,7 @@ impl<'a> World<'a> {
             }
             razed.lost += usize::from(supports(cell.terrain) && !supports(next.terrain));
             self.replace(spot, next, debris(bash, rolls));
+            self.bash_charge(&spot.zone, spot.at, bash, hurts);
             if razed.below.is_some() || solid && next.move_cost().is_some() {
                 break;
             }
@@ -940,7 +965,12 @@ impl<'a> World<'a> {
     /// had a roof below it breaks too, until nothing holds the floor up. A
     /// storey nobody has visited counts as solid ground, stairs hold, and the
     /// surface never falls into a cellar.
-    fn break_through(&mut self, spot: &Spot, rolls: &mut Random) -> Option<Gap> {
+    fn break_through(
+        &mut self,
+        spot: &Spot,
+        rolls: &mut Random,
+        hurts: &mut Vec<Hurt>,
+    ) -> Option<Gap> {
         if self.level_of(&spot.zone) == 0 {
             return None;
         }
@@ -976,6 +1006,7 @@ impl<'a> World<'a> {
                 ..next
             };
             self.replace(&lower, next, debris(bash, rolls));
+            self.bash_charge(&lower.zone, lower.at, bash, hurts);
         }
         if !rounds.is_empty() {
             return Some(self.gap(lower, rounds));
@@ -1256,6 +1287,7 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn deal(&mut self, hurts: Vec<Hurt>) {
+        let mut charges = BlastQueue::default();
         for Hurt {
             zone,
             victim,
@@ -1266,6 +1298,7 @@ impl<'a> World<'a> {
                 continue;
             }
             match victim {
+                Victim::Charge(at) => charges.push_trap(at, bash_blast(damage)),
                 Victim::Survivor => self.bury_survivor(damage),
                 Victim::Resident(id) => {
                     if self.npcs().any(|n| n.id == id && n.alive()) {
@@ -1291,6 +1324,7 @@ impl<'a> World<'a> {
                 }
             }
         }
+        charges.resolve(self);
     }
 
     /// Head and torso take most of a falling roof.

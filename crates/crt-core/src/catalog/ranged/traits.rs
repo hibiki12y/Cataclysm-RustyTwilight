@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use serde::Serialize;
 
+use super::effects::Fields;
 use crate::ExplosionStats;
 use crate::{catalog::protection::chip_resistance, fingerprint::Fingerprint, Catalog, Item};
 
@@ -26,6 +27,18 @@ pub(crate) struct Cookoff {
     pub(crate) slot: Option<Burst>,
     /// Every explosion of the effects of a special round.
     pub(crate) bursts: Vec<Burst>,
+    /// What BN `apply_ammo_effects` does apart from the explosions.
+    #[serde(skip)]
+    pub(crate) special: Special,
+}
+
+/// The effects of a special round that are no explosion: the fields that it
+/// lays where it goes off, a flash and an electronic pulse.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Special {
+    pub(crate) fields: Fields,
+    pub(crate) flash: bool,
+    pub(crate) emp: bool,
 }
 
 impl Cookoff {

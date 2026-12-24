@@ -169,6 +169,9 @@ pub struct Bash {
     /// BN `sound_fail_vol` in decibels, for a blow that breaks nothing.
     #[serde(skip)]
     pub(crate) fail_volume: Option<u8>,
+    /// BN `bash.explosive`, the strength of the blast that follows a break.
+    #[serde(skip)]
+    pub(crate) explosive: u16,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -228,6 +231,7 @@ impl Bash {
             fail_volume: v["sound_fail_vol"]
                 .as_str()
                 .and_then(|text| text.split_whitespace().next()?.parse().ok()),
+            explosive: force("explosive").unwrap_or(0),
         })
     }
 }

@@ -720,6 +720,9 @@ impl Items {
             rounds,
             slot,
             bursts,
+            special: special
+                .then(|| rules.ammo.special(effects))
+                .unwrap_or_default(),
         };
         if cookoff.triggers() || cookoff.slot.is_some() {
             self.cookoffs.insert(item, cookoff);
