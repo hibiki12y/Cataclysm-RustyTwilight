@@ -862,3 +862,34 @@ fn parts_belong_to_the_fingerprint_of_the_items() {
     };
     assert_ne!(rules(vec![]), rules(vec![part("saw", 1)]));
 }
+
+/// What: the start of an imported craft takes the charges that are still owed
+/// and no time, and a refusal or a later game changes nothing. Why: BN takes a
+/// twentieth of the tool charges with each step. How: a half done box without
+/// prepayment needs (20 - 10) * 40 / 20 = 20 of the lamp.
+#[test]
+fn an_imported_craft_starts_once_and_pays_its_charges() {
+    let mut state = craft("box_power", 5_000_000);
+    state.tools = vec![tool("lamp", 40)];
+    for (charges, expected) in [(50, Ok(true)), (19, Err(ResumeDenial::Charges))] {
+        let mut w = room();
+        let id = item(&mut w, state.clone());
+        let lamp = charged(&mut w, "lamp", charges);
+        let before = bytes(&w);
+        assert_eq!(w.start_imported_craft(recipes(), &state), expected);
+        if expected.is_ok() {
+            assert_eq!(w.tool_charges(lamp), Some(30));
+            assert!(w.instance(id).is_none());
+            assert_eq!(w.elapsed_moves(), 0);
+        } else {
+            assert!(bytes(&w) == before);
+        }
+    }
+    let mut w = room();
+    item(&mut w, state.clone());
+    charged(&mut w, "lamp", 50);
+    w.advance_time(100).unwrap();
+    let before = bytes(&w);
+    assert_eq!(w.start_imported_craft(recipes(), &state), Ok(false));
+    assert!(bytes(&w) == before);
+}

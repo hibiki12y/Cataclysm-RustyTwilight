@@ -1477,6 +1477,7 @@ mod named_tests {
             items: Budget::of(ImportLimit::WorldItems, 16),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: usize::MAX,
+            parts: Inventory::part_room(),
             owner: None,
         };
         let state = raw

@@ -40,6 +40,7 @@ pub struct CachedTool {
 }
 
 const MAX_TEXT: usize = 256;
+const MAX_NEEDED: usize = 512;
 const MAX_TOOLS: usize = 128;
 const MAX_COPIES: u64 = u16::MAX as u64;
 /// Charges of all rows together, far above what a recipe of BN needs. It
@@ -62,7 +63,11 @@ impl UnfinishedCraft {
             && self.batch > 0
             && self.counter <= Self::FULL
             && self.failure.map_or(true, |at| at < Self::FULL)
-            && self.needed.values().all(|&n| n > 0)
+            && self.needed.len() <= MAX_NEEDED
+            && self
+                .needed
+                .iter()
+                .all(|(id, &n)| !id.is_empty() && id.len() <= MAX_TEXT && n > 0)
             && self.tools.len() <= MAX_TOOLS
             && self.tools.iter().all(|tool| tool.id.len() <= MAX_TEXT)
             && self

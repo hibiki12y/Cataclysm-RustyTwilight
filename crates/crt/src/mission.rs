@@ -1009,6 +1009,9 @@ impl Start<'_> {
                 game.world.enable_robot_pulses(seed)?;
             }
             game.tell_known_recipes();
+            if let Some(save) = nearby {
+                game.start_imported_craft(save);
+            }
             return Ok(game);
         }
         ensure!(

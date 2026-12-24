@@ -27,6 +27,7 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
             items: Budget::of(ImportLimit::WorldItems, remaining),
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: usize::MAX,
+            parts: Inventory::part_room(),
             owner: None,
         },
     )

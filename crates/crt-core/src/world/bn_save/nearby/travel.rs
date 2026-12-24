@@ -86,6 +86,7 @@ impl Candidate {
             items: Budget::new(ImportLimit::WorldItems),
             read: inv.read,
             state_bytes: inv.state_bytes,
+            parts: inv.parts,
             owner: inv.owner,
         };
         let area = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)?;
@@ -96,6 +97,7 @@ impl Candidate {
         };
         let items = probe.items.used();
         inv.state_bytes = probe.state_bytes;
+        inv.parts = probe.parts;
         let connections = area
             .map(inv.data, true)?
             .native
