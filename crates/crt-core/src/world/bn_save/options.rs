@@ -4,6 +4,7 @@
 //! `worldoptions.json`, which only arrives as text.
 
 use crate::catalog::{world_default, GameOptions};
+use crate::character::SkillRust;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,6 +21,9 @@ pub(in crate::world) struct NativeOptions {
     pub construction: u16,
     /// CRAFTING_SPEED_MULT in percent. Zero makes a recipe instant.
     pub crafting: u16,
+    /// SKILL_RUST, unless it is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rust: Option<SkillRust>,
     /// ETERNAL_SEASON, with the initial season of the world.
     pub eternal: Option<u8>,
     /// RAD_MUTATION off means that radiation never mutates the survivor.
@@ -33,6 +37,7 @@ impl Default for NativeOptions {
             construction: 100,
             crafting: 100,
             eternal: None,
+            rust: None,
             no_radiation_mutation: false,
         }
     }
@@ -111,6 +116,22 @@ impl NativeOptions {
             .map(|name| format!("The world option {name} is read, but it has no effect here."))
             .collect();
         Ok((read, notices))
+    }
+
+    /// SKILL_RUST of the world file, else of the data.
+    pub(super) fn skill_rust(data: &GameOptions, file: Option<&[u8]>) -> Result<Option<SkillRust>> {
+        let rows: Vec<Value> = match file {
+            Some(bytes) => serde_json::from_slice(bytes).context("invalid BN world options")?,
+            None => Vec::new(),
+        };
+        let world = rows
+            .iter()
+            .find(|row| row["name"] == "SKILL_RUST")
+            .and_then(|row| row["value"].as_str());
+        Ok(world
+            .or_else(|| data.text("SKILL_RUST"))
+            .and_then(SkillRust::from_option)
+            .filter(|mode| *mode != SkillRust::Off))
     }
 
     /// The options that only this module reads. The season length and the

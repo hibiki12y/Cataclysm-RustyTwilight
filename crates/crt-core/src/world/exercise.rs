@@ -16,7 +16,6 @@ use crate::{
 pub(in crate::world) mod jobs;
 
 /// Moves in one hour of BN exercise (`hours * 360000`).
-pub(in crate::world) const MOVES_PER_HOUR: u64 = 3600 * MOVES_PER_TURN as u64;
 
 impl World<'_> {
     /// Current `SKILL_RUST` option for this campaign (defaults to `Off`).
@@ -32,26 +31,6 @@ impl World<'_> {
         );
         let training = self.training.as_mut().context("training disabled")?;
         training.set_rust_mode(mode);
-        Ok(())
-    }
-
-    /// Apply `hours` of BN skill rust directly (no-op when `SKILL_RUST` is off).
-    pub fn apply_skill_rust_hours(&mut self, hours: u32) -> Result<()> {
-        ensure!(
-            self.in_wave(gates::SM_EXERCISE),
-            "skill rust requires newer rules"
-        );
-        let intel = self.training().map_or(8, |t| t.stats.intelligence);
-        let Some(training) = self.training.as_mut() else {
-            return Ok(());
-        };
-        for _ in 0..hours {
-            training.rust_hour(intel);
-        }
-        let melee = training.level("melee");
-        if let Some(survivor) = self.survivor.as_mut() {
-            survivor.melee = melee;
-        }
         Ok(())
     }
 

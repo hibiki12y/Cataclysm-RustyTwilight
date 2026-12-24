@@ -1,7 +1,7 @@
 //! Connect paid actions and the world clock to character progression.
 use super::{ailments::SavedAilments, Happening, Outcome, World, MOVES_PER_TURN};
 use crate::character::{
-    CharacterProfile, Ledger, MoodRules, MoraleGain, Predator, SkillGain, Training,
+    CharacterProfile, Ledger, MoodRules, MoraleGain, Predator, Rust, SkillGain, SkillRust, Training,
 };
 use anyhow::{ensure, Context, Result};
 
@@ -30,6 +30,13 @@ impl World<'_> {
             .map(|skill| (skill.clone(), training.level(skill)))
             .collect();
         self.training = Some(training);
+        // A mod can set the world option of BN.
+        let option = self.map.catalog().options().text("SKILL_RUST");
+        if let Some(mode) = option.and_then(SkillRust::from_option) {
+            if self.in_wave(super::gates::SM_EXERCISE) {
+                self.set_skill_rust(mode)?;
+            }
+        }
         // BN records each starting skill once, with its level.
         for (skill, level) in skills {
             if level > 0 {
@@ -66,6 +73,7 @@ impl World<'_> {
         }
         let before = training.level(skill);
         let earned = training.gain_as(skill, amount, cap, predator);
+        training.practiced_at(skill, self.elapsed_moves / u64::from(MOVES_PER_TURN));
         let level = training.level(skill);
         if new_rule && level > before {
             training.gains.push(SkillGain {
@@ -226,6 +234,37 @@ impl World<'_> {
         .clamp(1, self.stat_limit(20).into()) as u8
     }
 
+    /// BN `do_skill_rust` for the turns since `from`.
+    fn rust_skills(&mut self, from: u64) {
+        /// The trigger cost of the Memory Coprocessor, in joules.
+        const TRIGGER: u64 = 25;
+        let has = |flag| self.mutations().any(|m| m.traits.flags.contains(flag));
+        let predator = has("PRED2") || has("PRED3") || has("PRED4");
+        let factor: f32 = self
+            .mutations()
+            .map(|m| m.traits.values.skill_rust_multiplier)
+            .product();
+        let coprocessor = self.bionic_active("bio_memory") && self.bionic_power_j() > TRIGGER;
+        let to = self.elapsed_moves / u64::from(MOVES_PER_TURN);
+        let Some(training) = self.training.as_mut() else {
+            return;
+        };
+        let base = crate::character::rust_rate(training.rust_mode(), training.stats.intelligence);
+        let rust = Rust {
+            rate: (base as f32 * factor).max(0.) as u32,
+            coprocessor,
+            predator,
+        };
+        let saves = training.rust(from, to, &rust);
+        let melee = training.level("melee");
+        if let Some(survivor) = self.survivor.as_mut() {
+            survivor.melee = melee;
+        }
+        for _ in 0..saves {
+            self.drain_bionic_power_j(TRIGGER);
+        }
+    }
+
     /// Native saves may start part way through a calendar minute.
     pub(super) fn taste_minutes(&self, elapsed: u64) -> u64 {
         let phase = self.imported_effects.map_or(0, |e| e.phase() % 60);
@@ -264,19 +303,11 @@ impl World<'_> {
                 .training
                 .as_ref()
                 .is_some_and(|t| t.rust_mode() != crate::character::SkillRust::Off);
-        let intel = self.training.as_ref().map_or(8, |t| t.stats.intelligence);
         let training = self.training.as_mut().expect("training enabled");
         training.advance_taste(now - last_taste);
         training.advance_ledger(now - last_taste, turn - last_turn);
         if rust_active {
-            const HOUR: u64 = super::exercise::MOVES_PER_HOUR;
-            for _ in start / HOUR..self.elapsed_moves / HOUR {
-                training.rust_hour(intel);
-            }
-            let melee = training.level("melee");
-            if let Some(survivor) = self.survivor.as_mut() {
-                survivor.melee = melee;
-            }
+            self.rust_skills(start / TURN);
         }
         match result {
             Outcome::Missed | Outcome::Hit | Outcome::Killed => {

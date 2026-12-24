@@ -964,6 +964,9 @@ impl BnSave {
         }
         next.items.imported_targets = Default::default();
         if let Some(clock) = self.native_evolution() {
+            if let Some(mode) = clock.options.rust {
+                next.set_skill_rust(mode)?;
+            }
             next.start_native_evolution(clock);
         }
         *world = next;

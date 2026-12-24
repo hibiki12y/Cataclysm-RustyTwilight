@@ -576,6 +576,12 @@ impl Journal {
             )?;
             clock.options = options;
             warnings.extend(notices);
+            if save.in_wave(crate::world::gates::SM_EXERCISE) {
+                clock.options.rust = super::super::NativeOptions::skill_rust(
+                    data.options(),
+                    world_options.as_deref(),
+                )?;
+            }
         }
         let Some(bytes) = source.read_region("master.gsav")? else {
             ensure!(

@@ -4,7 +4,7 @@
 use crt_core::{
     character::{rust_rate, CharacterProfile, SkillRust},
     work::{Answer, Order, Target, WorkEnd, Worker},
-    Catalog, MapSpec, Point, Survivor, Wave, World,
+    Action, Catalog, MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -150,12 +150,18 @@ fn practice_refuses_before_it_changes_anything() {
     assert!(w.skill("melee") == 3 || w.needs().unwrap().fatigue >= 383);
 }
 
-/// Acceptance 2 & 3: `SKILL_RUST` defaults to `Off` (omitted from snapshots,
-/// rejected on 0.209.0). When enabled (`Vanilla`), skills drop levels and
-/// record their peak in `recovery`; recovery earns 2x XP and passes save
-/// validation. `Capped` stops at 0 XP without dropping levels.
+fn wait(w: &mut World<'_>, turns: u32) {
+    for _ in 0..turns {
+        w.apply(Action::Wait);
+    }
+}
+
+/// `SKILL_RUST` is off by default and then costs nothing. Vanilla rust takes a
+/// level once the interval of the skill (2048 s at level 7) has passed without
+/// practice, keeps the peak for double recovery and survives a save. Capped
+/// rust keeps the level.
 #[test]
-fn skill_rust_defaults_off_and_recovers_with_peak_bonus() {
+fn skill_rust_acts_as_time_passes() {
     // BN rust_rate scaling.
     assert_eq!(rust_rate(SkillRust::Off, 8), 0);
     assert_eq!(rust_rate(SkillRust::Vanilla, 12), 100);
@@ -165,33 +171,66 @@ fn skill_rust_defaults_off_and_recovers_with_peak_bonus() {
 
     // Earlier campaign omits `rust_mode` and rejects it.
     let old = Wave::of_release("0.209.0").unwrap();
-    let mut ow = start(old, 2);
+    let mut ow = start(old, 7);
     assert_eq!(ow.skill_rust_mode(), SkillRust::Off);
     assert!(ow.set_skill_rust(SkillRust::Vanilla).is_err());
-    let saved = save(&ow);
-    assert!(!saved.to_string().contains("rust_mode"));
+    assert!(!save(&ow).to_string().contains("rust_mode"));
 
-    // Current wave defaults off and omits `rust_mode`.
-    let mut w = start(Wave::CURRENT, 2);
-    assert_eq!(w.skill_rust_mode(), SkillRust::Off);
+    let mut w = start(Wave::CURRENT, 7);
+    wait(&mut w, 2100);
+    assert_eq!(w.skill("melee"), 7);
     assert!(!save(&w).to_string().contains("rust_mode"));
-    w.apply_skill_rust_hours(5).unwrap();
-    assert_eq!(w.skill("melee"), 2);
+    assert!(!save(&w).to_string().contains("practiced"));
 
-    // Vanilla rust drops level 2 -> 1 and records peak 2 for 2x recovery.
+    let mut w = start(Wave::CURRENT, 7);
     w.set_skill_rust(SkillRust::Vanilla).unwrap();
-    w.apply_skill_rust_hours(1).unwrap();
-    assert_eq!(w.skill("melee"), 1);
-    assert_eq!(w.training().unwrap().recovery.get("melee"), Some(&2));
-    reload(&w, start(Wave::CURRENT, 2));
+    wait(&mut w, 1000);
+    let mut w = reload(&w, start(Wave::CURRENT, 7));
+    wait(&mut w, 1047);
+    assert_eq!(w.skill("melee"), 7);
+    wait(&mut w, 1);
+    assert_eq!(w.skill("melee"), 6);
+    assert_eq!(w.training().unwrap().recovery.get("melee"), Some(&7));
+    reload(&w, start(Wave::CURRENT, 7));
 
-    // Capped rust never drops below its integer level.
-    let mut cw = start(Wave::CURRENT, 2);
-    cw.set_skill_rust(SkillRust::Capped).unwrap();
-    cw.apply_skill_rust_hours(5).unwrap();
-    assert_eq!(cw.skill("melee"), 2);
-    assert!(cw.training().unwrap().recovery.is_empty());
-    reload(&cw, start(Wave::CURRENT, 2));
+    let mut capped = start(Wave::CURRENT, 7);
+    capped.set_skill_rust(SkillRust::Capped).unwrap();
+    wait(&mut capped, 4100);
+    assert_eq!(capped.skill("melee"), 7);
+    assert!(capped.training().unwrap().recovery.is_empty());
+
+    // Practice puts the rust off.
+    let mut kept = start(Wave::CURRENT, 7);
+    kept.set_skill_rust(SkillRust::Vanilla).unwrap();
+    wait(&mut kept, 1500);
+    kept.practice("melee", 1, 10);
+    wait(&mut kept, 1500);
+    assert_eq!(kept.skill("melee"), 7);
+}
+
+/// A mod that sets the BN world option turns rust on for a new campaign.
+#[test]
+fn the_world_option_turns_skill_rust_on() {
+    let catalog: &'static Catalog = Box::leak(Box::new(
+        Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"EXTERNAL_OPTION","name":"SKILL_RUST","stype":"string","value":"vanilla"}
+            ])
+            .to_string(),
+        )
+        .unwrap(),
+    ));
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": ["..."], "fill_ter": "t_floor"})).unwrap();
+    let mut w = World::new(spec.build(catalog).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let survivor = Survivor::new(catalog);
+    w.set_survivor(survivor).unwrap();
+    w.enable_needs().unwrap();
+    w.enable_training(&CharacterProfile::valley(survivor, 0))
+        .unwrap();
+    assert_eq!(w.skill_rust_mode(), SkillRust::Vanilla);
 }
 
 /// Regression (#349): tampered snapshots carrying `"rust_mode": "off"` or

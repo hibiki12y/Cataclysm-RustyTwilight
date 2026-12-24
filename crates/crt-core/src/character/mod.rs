@@ -5,6 +5,7 @@ mod select;
 mod training;
 mod unfinished;
 pub(crate) use training::Predator;
+pub(crate) use training::Rust;
 pub use training::{
     equilibrium, fatigue_cap, rust_rate, GrowableStat, SkillGain, SkillRust, StatGrowth, Training,
     DEFAULT_XP_COEFF,
