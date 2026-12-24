@@ -216,6 +216,8 @@ pub use super::settlement::Collapse;
 pub use super::settlement::Crop;
 pub use super::settlement::CropStage;
 pub use super::settlement::GraveReport;
+pub use super::settlement::FluidOmt;
+pub use super::settlement::FluidStats;
 pub use super::settlement::GridPower;
 pub use super::settlement::Reclaimed;
 pub use super::settlement::SiteReport;

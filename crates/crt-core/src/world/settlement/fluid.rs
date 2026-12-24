@@ -3,6 +3,8 @@
 
 mod fixtures;
 mod network;
+pub(super) use network::FluidNetworks;
+pub use network::{FluidOmt, FluidStats};
 
 use super::{ensure, index, point, Deserialize, Map, Point, Result, Serialize, Site, World};
 

@@ -71,8 +71,11 @@ impl<'a> World<'a> {
                 self.elapsed_moves,
                 self.in_wave(crate::world::gates::MISC_INSTRUMENTS_WIRING),
             )?;
+            let fluid_networks =
+                super::fluid::FluidNetworks::restore(saved.fluid_networks.as_ref(), self)?;
             let mut restored = Settlement {
                 networks,
+                fluid_networks,
                 calendar: current.calendar,
                 ..saved.clone()
             };

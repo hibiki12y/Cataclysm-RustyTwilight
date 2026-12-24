@@ -237,6 +237,8 @@ pub use crate::world::Figure;
 pub use crate::world::FigureKind;
 pub use crate::world::FlameDeath;
 pub use crate::world::FlameOutcome;
+pub use crate::world::FluidOmt;
+pub use crate::world::FluidStats;
 pub use crate::world::FoodState;
 pub use crate::world::FoodStorage;
 pub use crate::world::FoodTemperature;
