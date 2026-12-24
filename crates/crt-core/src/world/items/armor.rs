@@ -650,7 +650,7 @@ impl World<'_> {
             .is_some_and(|it| self.needs_two_hands(it, self.dimensions(it).0))
     }
 
-    pub(super) fn incompatible_gear(&self, it: ItemInstance) -> bool {
+    pub(in crate::world) fn incompatible_gear(&self, it: ItemInstance) -> bool {
         if self.weapon_stats(it.kind).is_some() {
             self.hands_restricted() && self.is_two_handed(it.id)
         } else {

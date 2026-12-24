@@ -1,5 +1,6 @@
 //! Show the exact physical trade row and faction balance before an action.
 
+mod accost;
 pub(crate) mod orders;
 pub(crate) mod topics;
 mod trade;
@@ -925,6 +926,18 @@ impl View {
                 close,
             ];
         }
+        if let Some(npc) = menu.selected(world) {
+            if let Some([what, ask, keys]) = self.accost_question(menu, &npc.name) {
+                return vec![
+                    title,
+                    self.paint(MINT, line(&what)),
+                    rule,
+                    self.paint(DANGER, line(&ask)),
+                    line(&keys),
+                    close,
+                ];
+            }
+        }
         if let Some(npc) = menu.selected(world).filter(|_| menu.confirm) {
             if let Some((class, locked)) = menu.lockout(world, npc) {
                 let mut lines = vec![title, self.paint(MINT, line(&npc.name)), rule];
@@ -1765,6 +1778,9 @@ impl View {
         let work = self.labor_orders(world, npc);
         if !work.is_empty() {
             state.extend(wrap("", &work, width, 2).iter().map(|s| line(s.trim())));
+        }
+        if let Some(hint) = self.accost_hint(menu, world, npc, width) {
+            state.push(self.paint(DIM, hint));
         }
         if state.is_empty() {
             state.push(rule.clone());

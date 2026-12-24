@@ -1,7 +1,8 @@
-//! Tests for attacking neutral residents (confirmation, anger, faction
-//! standing drop), disarming residents, and checkpoint restore validation.
+//! Attacking and disarming a neutral resident: anger, faction standing, the
+//! weapon on the ground and the restore of a save.
 
 use super::*;
+use crate::community::Duty;
 use crate::{Catalog, MapSpec, Point, Survivor, Wave};
 use serde_json::json;
 use std::sync::OnceLock;
@@ -20,6 +21,8 @@ fn world(wave: Option<Wave>) -> World<'static> {
         serde_json::from_value(json!({"rows": ["....", "...."], "fill_ter": "t_floor"})).unwrap();
     let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
     w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
     if let Some(wave) = wave {
         w.enable_wave(wave).unwrap();
     }
@@ -42,33 +45,34 @@ fn spawn_neutral(w: &mut World<'_>) -> u32 {
     w.spawn_npc(&template, Point { x: 1, y: 0 }).unwrap()
 }
 
-/// Earlier rule wave refuses `provoke_npc` and `disarm_resident`.
+/// Earlier rule waves refuse both, and nothing changes. How: a 0.209.0 world.
 #[test]
-fn earlier_wave_refuses_provoke_and_disarm() {
+fn earlier_wave_refuses_attack_and_disarm() {
     let mut w = world(Wave::of_release("0.209.0"));
     let id = spawn_neutral(&mut w);
-    assert!(w.provoke_npc(id, true).is_err());
+    assert!(!w.can_accost(id));
+    assert!(w.attack_resident(id).is_err());
     assert!(w.disarm_resident(id).is_err());
     assert!(!w.npc(id).unwrap().hostile);
 }
 
-/// Attacking a neutral resident requires confirmation; once confirmed they
-/// turn hostile, record a grudge, lower faction reputation, and pass
-/// checkpoint restore validation.
+/// An attack lands through the melee path, turns the resident hostile with a
+/// grudge and costs standing with its faction. The save restores it. Why: BN
+/// `npc::on_attacked`.
 #[test]
-fn provoke_neutral_requires_confirm_angers_and_restores() {
+fn an_attack_angers_the_resident_and_the_save_keeps_it() {
     let mut w = world(Some(Wave::CURRENT));
     let id = spawn_neutral(&mut w);
     let faction = w.npc(id).unwrap().faction.clone();
     let before = w.reputation(&faction).unwrap();
+    let time = w.elapsed_moves();
 
-    assert_eq!(w.provoke_npc(id, false).unwrap(), Provoke::NeedsConfirm);
-    assert!(!w.npc(id).unwrap().hostile);
-    assert!(w.npc(id).unwrap().features.grudge.is_none());
-    assert_eq!(w.reputation(&faction).unwrap(), before);
-
-    assert_eq!(w.provoke_npc(id, true).unwrap(), Provoke::Angered);
-    assert_eq!(w.provoke_npc(id, false).unwrap(), Provoke::AlreadyHostile);
+    let outcome = w.attack_resident(id).unwrap();
+    assert!(matches!(
+        outcome,
+        Outcome::Hit | Outcome::Missed | Outcome::Killed
+    ));
+    assert!(w.elapsed_moves() > time);
     let npc = w.npc(id).unwrap();
     assert!(npc.hostile);
     assert_eq!(npc.duty, Duty::Guard);
@@ -82,56 +86,70 @@ fn provoke_neutral_requires_confirm_angers_and_restores() {
     let mut fresh = world(Some(Wave::CURRENT));
     let _ = spawn_neutral(&mut fresh);
     fresh.restore_snapshot(&saved, |_| unreachable!()).unwrap();
-    let restored = fresh.npc(id).unwrap();
-    assert!(restored.hostile);
-    assert!(restored.features.grudge.is_some());
+    assert!(fresh.npc(id).unwrap().hostile);
+    assert!(fresh.npc(id).unwrap().features.grudge.is_some());
 }
 
-/// Disarming a resident with a wielded weapon drops it onto their square,
-/// clears `gear.weapon`, and passes checkpoint restore validation.
+/// A neutral resident whom the game itself gave a weapon.
+fn spawn_armed(w: &mut World<'_>) -> (u32, u64) {
+    let catalog = w.map().catalog().community_catalog().unwrap();
+    let templates = catalog.templates().iter();
+    let neutral =
+        templates.filter(|(_, t)| !t.hostile && t.faction != "no_faction" && t.faction != "amf");
+    for (name, _) in neutral {
+        let mut trial = w.clone();
+        let Ok(id) = trial.spawn_npc(name, Point { x: 1, y: 0 }) else {
+            continue;
+        };
+        let held = trial.npc(id).unwrap().gear.as_ref().and_then(|g| g.weapon);
+        if let Some(weapon) = held {
+            *w = trial;
+            return (id, weapon);
+        }
+    }
+    panic!("no neutral resident starts armed");
+}
+
+/// Empty hands can take, drop or miss the weapon, and every end angers the
+/// resident and takes time. Why: BN `try_disarm_npc`. How: a fresh world for
+/// each number of turns waited, so that the rolls differ.
 #[test]
-fn disarm_resident_drops_weapon_and_restores() {
-    let mut w = world(Some(Wave::CURRENT));
-    let id = spawn_neutral(&mut w);
-    w.clear_npc_gear(id);
-    let pos = w.npc(id).unwrap().position;
-    let bat_kind = w.map.catalog().item_kind("bat").unwrap();
-    w.place_ground_stack(w.player, bat_kind, 1).unwrap();
-    let bat = w.items.last_id;
-    w.store_cargo(bat).unwrap();
-    let npc = w.npc_mut(id);
-    npc.gear
-        .get_or_insert_with(crate::world::community::NpcGear::default)
-        .weapon = Some(bat);
-    npc.features
-        .kit
-        .get_or_insert_with(crate::world::community::kit::Kit::default)
-        .got
-        .insert(bat);
+fn a_disarm_moves_the_weapon_and_always_angers() {
+    let mut seen = std::collections::BTreeSet::new();
+    for wait in 0..60 {
+        let mut w = world(Some(Wave::CURRENT));
+        let (id, bat) = spawn_armed(&mut w);
+        for _ in 0..wait {
+            w.combat_state().rolls.uniform();
+        }
+        assert!(w.can_disarm(id));
+        let time = w.elapsed_moves();
+        let result = w.disarm_resident(id).unwrap();
+        assert!(w.elapsed_moves() > time);
+        assert!(w.npc(id).unwrap().hostile);
+        let held = w.npc(id).unwrap().gear.as_ref().and_then(|g| g.weapon);
+        match result {
+            Disarm::Missed | Disarm::Held => assert_eq!(held, Some(bat)),
+            Disarm::Taken => {
+                assert_eq!(held, None);
+                assert_eq!(w.weapon_instance(), Some(bat));
+            }
+            Disarm::Dropped => {
+                assert_eq!(held, None);
+                assert!(w.instance(bat).unwrap().position.is_some());
+                assert!(w.disarm_resident(id).is_err(), "nothing left to take");
+            }
+        }
+        seen.insert(format!("{result:?}"));
 
-    assert_eq!(w.disarm_resident(id).unwrap(), Some(bat));
-    assert!(w
-        .npc(id)
-        .unwrap()
-        .gear
-        .as_ref()
-        .and_then(|g| g.weapon)
-        .is_none());
-    assert_eq!(w.instance(bat).and_then(|i| i.position), Some(pos));
-    assert_eq!(w.disarm_resident(id).unwrap(), None);
-
-    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-    let saved = serde_json::from_value(saved).unwrap();
-    let mut fresh = world(Some(Wave::CURRENT));
-    let id = spawn_neutral(&mut fresh);
-    fresh.clear_npc_gear(id);
-    fresh.restore_snapshot(&saved, |_| unreachable!()).unwrap();
-    assert!(fresh
-        .npc(id)
-        .unwrap()
-        .gear
-        .as_ref()
-        .and_then(|g| g.weapon)
-        .is_none());
-    assert_eq!(fresh.instance(bat).and_then(|i| i.position), Some(pos));
+        let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let saved = serde_json::from_value(saved).unwrap();
+        let mut fresh = world(Some(Wave::CURRENT));
+        let (id, _) = spawn_armed(&mut fresh);
+        fresh
+            .restore_snapshot(&saved, |_| unreachable!())
+            .unwrap_or_else(|e| panic!("{e:#} wait {wait} {result:?}"));
+        assert!(fresh.npc(id).unwrap().hostile);
+    }
+    assert!(seen.len() >= 3, "{seen:?}");
 }

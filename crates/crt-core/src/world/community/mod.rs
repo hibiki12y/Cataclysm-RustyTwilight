@@ -1,8 +1,9 @@
 //! Persistent survivors, jobs, faction trust and settlements. Definitions
 //! are shared by navigation copies and validated when restoring a campaign.
 
+mod accost;
 mod aggression;
-pub use aggression::Provoke;
+pub use accost::Disarm;
 mod back_bay;
 mod bile;
 mod body;
