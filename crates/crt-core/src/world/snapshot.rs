@@ -756,6 +756,10 @@ impl<'a> World<'a> {
                     "invalid skill rust mode"
                 );
                 learned.validate(initial)?;
+                ensure!(
+                    self.in_wave(super::gates::SM_STAT_GROWTH) || learned.stat_growth.is_none(),
+                    "stat growth requires a newer wave"
+                );
                 let filtered = s.bionics.as_ref().is_some_and(|b| b.filtered());
                 self.check_mood(
                     learned,

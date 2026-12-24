@@ -1416,4 +1416,91 @@ impl<'a> World<'a> {
         }
         outcome
     }
+
+    /// Enable BN `STATS_THROUGH_KILLS` stat growth on this world.
+    pub fn enable_stat_growth(&mut self, xp_coeff: Option<u64>) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::SM_STAT_GROWTH),
+            "stat growth requires a newer wave"
+        );
+        let training = self.training.as_mut().context("training is not enabled")?;
+        training.stat_growth = Some(crate::character::StatGrowth {
+            enabled: true,
+            xp_coeff: xp_coeff.unwrap_or(0),
+            ..Default::default()
+        });
+        Ok(())
+    }
+
+    /// Current `STATS_THROUGH_KILLS` state, if enabled.
+    pub fn stat_growth(&self) -> Option<&crate::character::StatGrowth> {
+        if !self.in_wave(gates::SM_STAT_GROWTH) {
+            return None;
+        }
+        self.training.as_ref()?.stat_growth.as_ref()
+    }
+
+    /// Free stat upgrade points earned from kill XP.
+    pub fn free_stat_points(&self) -> i32 {
+        self.stat_growth()
+            .filter(|g| g.enabled)
+            .map_or(0, crate::character::StatGrowth::free_points)
+    }
+
+    /// Remaining kill XP needed for the next upgrade point.
+    pub fn xp_for_next_stat_point(&self) -> Option<u64> {
+        Some(self.stat_growth()?.xp_for_next_point())
+    }
+
+    /// Add kill XP from a monster kill when `STATS_THROUGH_KILLS` is enabled.
+    pub(in crate::world) fn record_kill_xp(&mut self, difficulty: i32, difficulty_base: i32) {
+        if !self.in_wave(gates::SM_STAT_GROWTH) {
+            return;
+        }
+        if let Some(growth) = self.training.as_mut().and_then(|t| t.stat_growth.as_mut()) {
+            growth.add_monster_kill(difficulty, difficulty_base);
+        }
+    }
+
+    /// Add raw kill XP directly when `STATS_THROUGH_KILLS` is enabled.
+    pub fn add_stat_growth_xp(&mut self, xp: u64) {
+        if !self.in_wave(gates::SM_STAT_GROWTH) {
+            return;
+        }
+        if let Some(growth) = self
+            .training
+            .as_mut()
+            .and_then(|t| t.stat_growth.as_mut())
+            .filter(|g| g.enabled)
+        {
+            growth.kill_xp = growth.kill_xp.saturating_add(xp);
+        }
+    }
+
+    /// Spend one free kill-XP upgrade point on `stat`.
+    pub fn upgrade_stat(&mut self, stat: crate::character::GrowableStat) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::SM_STAT_GROWTH),
+            "stat growth requires a newer wave"
+        );
+        let training = self.training.as_mut().context("training is not enabled")?;
+        let growth = training
+            .stat_growth
+            .as_mut()
+            .context("stats through kills is disabled")?;
+        growth.upgrade(stat)
+    }
+
+    /// Upgrade bonus points spent on `stat` via `STATS_THROUGH_KILLS`.
+    pub fn stat_growth_bonus(&self, stat: crate::character::GrowableStat) -> u16 {
+        let Some(growth) = self.stat_growth() else {
+            return 0;
+        };
+        match stat {
+            crate::character::GrowableStat::Strength => growth.str_upgrade,
+            crate::character::GrowableStat::Dexterity => growth.dex_upgrade,
+            crate::character::GrowableStat::Intelligence => growth.int_upgrade,
+            crate::character::GrowableStat::Perception => growth.per_upgrade,
+        }
+    }
 }

@@ -5,7 +5,10 @@ mod select;
 mod training;
 mod unfinished;
 pub(crate) use training::Predator;
-pub use training::{equilibrium, fatigue_cap, rust_rate, SkillGain, SkillRust, Training};
+pub use training::{
+    equilibrium, fatigue_cap, rust_rate, GrowableStat, SkillGain, SkillRust, StatGrowth, Training,
+    DEFAULT_XP_COEFF,
+};
 pub(crate) use training::{FungicideMorale, Ledger, MoodRules, PetPlayMorale};
 pub use training::{MoraleGain, MoraleSource, MoraleSubject};
 

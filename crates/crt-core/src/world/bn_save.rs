@@ -267,6 +267,12 @@ pub struct BnSave {
     climate: Option<climate::Parts>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     addictions: Vec<super::addiction::AddictionEntry>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    stat_growth: Option<crate::character::StatGrowth>,
     warnings: BTreeSet<String>,
 }
 
@@ -414,6 +420,61 @@ impl BnSave {
         let avatar = root["player"]["id"].as_i64();
         let climate = climate::read(&root["player"])?;
         let addictions = addictions::read(&root["player"]["addictions"])?;
+        let raw_stat_growth = {
+            let p = &root["player"];
+            let u = |k: &str| -> Result<u16> {
+                match p.get(k).and_then(Value::as_i64) {
+                    Some(n) => {
+                        u16::try_from(n.abs()).with_context(|| format!("invalid BN {k} {n}"))
+                    }
+                    None => Ok(0),
+                }
+            };
+            let str_upgrade = u("str_upgrade")?;
+            let dex_upgrade = u("dex_upgrade")?;
+            let int_upgrade = u("int_upgrade")?;
+            let per_upgrade = u("per_upgrade")?;
+            let spent = u32::from(str_upgrade)
+                + u32::from(dex_upgrade)
+                + u32::from(int_upgrade)
+                + u32::from(per_upgrade);
+            let mut kill_xp = 0_u64;
+            if let Some(kt) = root.get("kill_tracker") {
+                if let Some(kills) = kt.get("kills").and_then(Value::as_object) {
+                    for (id, count) in kills {
+                        let count = count.as_i64().unwrap_or(0).max(0) as u64;
+                        let gain = data.monster_definition(id).map_or(0_i64, |m| {
+                            (i64::from(m.difficulty) + i64::from(m.difficulty_base)).max(0)
+                        });
+                        kill_xp = kill_xp.saturating_add((gain as u64).saturating_mul(count));
+                    }
+                }
+                if let Some(npcs) = kt.get("npc_kills").and_then(Value::as_array) {
+                    kill_xp = kill_xp.saturating_add((npcs.len() as u64).saturating_mul(10));
+                }
+            }
+            let has_stk = root
+                .get("mods")
+                .and_then(Value::as_array)
+                .is_some_and(|mods| {
+                    mods.iter()
+                        .any(|v| v.as_str() == Some("stats_through_kills"))
+                })
+                || root
+                    .get("options")
+                    .and_then(|o| o.get("STATS_THROUGH_KILLS"))
+                    .and_then(Value::as_bool)
+                    == Some(true);
+            (spent > 0 || (has_stk && kill_xp > 0)).then_some(crate::character::StatGrowth {
+                enabled: true,
+                kill_xp,
+                xp_coeff: 0,
+                str_upgrade,
+                dex_upgrade,
+                int_upgrade,
+                per_upgrade,
+            })
+        };
         let mut player: Player =
             serde_json::from_value(root["player"].take()).context("invalid BN player")?;
         ensure!(
@@ -451,6 +512,7 @@ impl BnSave {
         } else {
             Vec::new()
         };
+        let stat_growth = raw_stat_growth.filter(|_| wave.reaches(super::gates::SM_STAT_GROWTH));
         if climate.as_ref().is_some_and(|c| c.limited) {
             warnings.insert("Body temperature was limited to the CRT range.".into());
         }
@@ -666,6 +728,7 @@ impl BnSave {
             lua_state,
             climate: climate.map(|c| c.parts),
             addictions,
+            stat_growth,
             nearby: None,
             wiring: None,
             floors: None,
@@ -1527,6 +1590,11 @@ impl World<'_> {
         }
         if !save.addictions.is_empty() {
             next.set_addictions(save.addictions.clone());
+        }
+        if let Some(growth) = &save.stat_growth {
+            if let Some(training) = next.training.as_mut() {
+                training.stat_growth = Some(growth.clone());
+            }
         }
         if let Some(actors) = &save.actors {
             actors.dressing_counters(&mut next, save);

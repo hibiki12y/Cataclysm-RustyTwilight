@@ -5,6 +5,7 @@ mod ledger;
 mod play;
 mod rust;
 mod taste;
+pub use growth::{GrowableStat, StatGrowth, DEFAULT_XP_COEFF};
 pub(crate) use ledger::{Ledger, MoodRules};
 pub use ledger::{MoraleGain, MoraleSource, MoraleSubject};
 pub(crate) use play::PetPlayMorale;
@@ -72,6 +73,12 @@ pub struct Training {
     #[serde(skip)]
     pub(crate) damaged_soul: bool,
     pub(crate) stats: Attributes,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) stat_growth: Option<StatGrowth>,
     traits: BTreeSet<String>,
     rolls: Random,
     next_decay: u8,
@@ -187,6 +194,7 @@ impl Training {
             rust_mode: None,
             disabled_training: BTreeSet::new(),
             stats: profile.stats,
+            stat_growth: None,
             traits: profile.traits.clone(),
             experience: 0,
             focus: 100,
@@ -434,6 +442,9 @@ impl Training {
             "invalid skill recovery target"
         );
         ensure!(self.valid_ledger(initial), "invalid morale ledger");
+        if let Some(growth) = &self.stat_growth {
+            growth.validate()?;
+        }
         ensure!(
             self.disabled_training == initial.disabled_training
                 && self.stats == initial.stats

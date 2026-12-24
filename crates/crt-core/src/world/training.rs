@@ -220,6 +220,7 @@ impl World<'_> {
             + self.relic_stat("PERCEPTION", base)
             + self.native_bonus(|e| e.perception)
             + self.addiction_stat_penalties()[2]
+            + i32::from(self.stat_growth_bonus(crate::character::GrowableStat::Perception))
             + self.spell_bonus(|r| r.perception))
         .clamp(1, self.stat_limit(20).into()) as u8
     }
