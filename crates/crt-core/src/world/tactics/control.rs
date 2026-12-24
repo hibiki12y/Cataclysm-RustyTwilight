@@ -27,7 +27,10 @@ pub(in crate::world) const FEAR_PARALYZE: NamedAttack = NamedAttack {
     memory: None,
     prepare: |world, turn| {
         let actor = &world.zombies[world.monster_index(turn.slot)?];
-        if actor.mood().friendly || distance(actor.position, world.player) > 10 {
+        if actor.mood().friendly
+            || distance(actor.position, world.player) > 10
+            || !world.sees(actor.position, world.player)
+        {
             return None;
         }
         Some(Plan {
@@ -285,6 +288,29 @@ impl World<'_> {
         false
     }
 
+    /// Same as [`Self::has_psy_protection`] using the caller's RNG stream so
+    /// background suffering rules never perturb combat rolls.
+    fn has_psy_protection_with(&self, partial_chance: u64, rolls: &mut Random) -> bool {
+        if player_armor_flag(self, "PSYSHIELD") {
+            return true;
+        }
+        if player_armor_flag(self, "PSYSHIELD_PARTIAL") && partial_chance > 0 {
+            return rolls.below(partial_chance) == 0;
+        }
+        false
+    }
+
+    fn damage_monster_control(&mut self, slot: usize, damage: u16) -> bool {
+        let Some(idx) = self.monster_index(slot) else {
+            return false;
+        };
+        let mut blasts = crate::world::ranged::BlastQueue::default();
+        let credit = crate::world::death::KillCredit::Other;
+        self.strike_as(idx, u32::from(damage), credit, &mut blasts);
+        blasts.resolve(self);
+        true
+    }
+
     fn is_pullable_metal(&self, id: u64) -> bool {
         let Some(def) = self
             .instance(id)
@@ -394,12 +420,12 @@ impl World<'_> {
                 Performed::Yes
             }
             Target::Monster(slot) => {
-                let Some(idx) = self.monster_index(slot) else {
-                    return Performed::No;
-                };
-                self.zombies[idx].hp = self.zombies[idx].hp.saturating_sub(damage);
                 let _ = turn;
-                Performed::Yes
+                if self.damage_monster_control(slot, damage) {
+                    Performed::Yes
+                } else {
+                    Performed::No
+                }
             }
             Target::Vehicle { .. } => Performed::No,
         }
@@ -470,12 +496,13 @@ impl World<'_> {
                 Performed::Yes
             }
             Target::Monster(slot) => {
-                let Some(idx) = self.monster_index(slot) else {
-                    return Performed::No;
-                };
                 let dam = roll_between(&mut self.combat_state().rolls, 6, 18) as u16;
-                self.zombies[idx].hp = self.zombies[idx].hp.saturating_sub(dam.saturating_mul(2));
-                self.zombies[idx].timers.down_until = turn.now.saturating_add(3 * SECOND);
+                if !self.damage_monster_control(slot, dam.saturating_mul(2)) {
+                    return Performed::No;
+                }
+                if let Some(alive) = self.monster_index(slot) {
+                    self.zombies[alive].timers.down_until = turn.now.saturating_add(3 * SECOND);
+                }
                 Performed::Yes
             }
             Target::Resident(id) => {
@@ -502,17 +529,17 @@ impl World<'_> {
             Target::Player => {
                 self.receive_damage(BodyPart::Torso, dam, InjuryKind::Cut);
                 if crit && self.hp > 0 {
-                    let secs = roll_between(&mut self.combat_state().rolls, 75, 125) as u32;
-                    self.apply_timed("bleed", secs, 1);
+                    let secs = roll_between(&mut self.combat_state().rolls, 75, 125) as u16;
+                    self.contact_bleed(BodyPart::Torso, secs);
                 }
                 Performed::Yes
             }
             Target::Monster(slot) => {
-                let Some(idx) = self.monster_index(slot) else {
-                    return Performed::No;
-                };
-                self.zombies[idx].hp = self.zombies[idx].hp.saturating_sub(dam);
-                Performed::Yes
+                if self.damage_monster_control(slot, dam) {
+                    Performed::Yes
+                } else {
+                    Performed::No
+                }
             }
             Target::Resident(id) => {
                 self.hurt_npc(id, dam);
@@ -602,7 +629,7 @@ impl World<'_> {
         if intense > 6 {
             let odds = (7200u64).saturating_sub(u64::from(intense) * 450).max(1);
             if rolls.below(odds) == 0 {
-                let half = self.has_psy_protection(10);
+                let half = self.has_psy_protection_with(10, &mut rolls);
                 let (glow_secs, glow_int) = if half {
                     (dur_secs / 2, (intense / 2).max(1))
                 } else {
@@ -625,7 +652,7 @@ impl World<'_> {
         if intense > 4 {
             let odds = (6000u64).saturating_sub(u64::from(intense) * 375).max(1);
             if rolls.below(odds) == 0 {
-                if !self.has_psy_protection(4) {
+                if !self.has_psy_protection_with(4, &mut rolls) {
                     self.apply_timed("fearparalyze", 5, 1);
                 }
                 self.shorten_effect("attention", 10 * 60 * intense_u32, second);
@@ -634,7 +661,7 @@ impl World<'_> {
                 .saturating_sub(u64::from(intense) * 90 * 60)
                 .max(1);
             if rolls.below(daze_odds) == 0 {
-                if !self.has_psy_protection(4) {
+                if !self.has_psy_protection_with(4, &mut rolls) {
                     let secs = roll_between(&mut rolls, 60, 120) as u32;
                     self.apply_timed("dazed", secs, 1);
                 }
@@ -972,5 +999,50 @@ mod tests {
         assert!((BRANDISH.prepare)(&s, &sturn).is_some());
         s.zombies[0].timers.disarmed = true;
         assert!((BRANDISH.prepare)(&s, &sturn).is_none());
+
+        // FEAR_PARALYZE prepare fails behind a wall.
+        let mut hidden = arena(&["..#..."], Point { x: 0, y: 0 });
+        hidden
+            .spawn_monster(Point { x: 4, y: 0 }, "mon_amigara_horror")
+            .unwrap();
+        let hslot = hidden.zombies[0].spawn_index;
+        let hattack = &hidden.zombies[0].definition.unwrap().tactics.declared["FEAR_PARALYZE"];
+        let hturn = Turn {
+            slot: hslot,
+            now: 0,
+            foe: Some(Target::Player),
+            attack: hattack,
+        };
+        assert!((FEAR_PARALYZE.prepare)(&hidden, &hturn).is_none());
+    }
+
+    /// What: a lethal control attack on a monster removes it cleanly via `strike_as`.
+    /// Why: direct HP subtraction would leave a 0-HP living monster and break snapshots.
+    /// How: reduce a target monster to 1 HP, hit it with `BIO_OP_TAKEDOWN`, and reload.
+    #[test]
+    fn lethal_control_attack_removes_monster_and_reloads() {
+        let mut w = arena(&["....."], Point { x: 0, y: 0 });
+        w.spawn_monster(Point { x: 1, y: 0 }, "mon_zombie_bio_op")
+            .unwrap();
+        w.spawn_monster(Point { x: 2, y: 0 }, "mon_zombie").unwrap();
+        let attacker_slot = w.zombies[0].spawn_index;
+        let victim_slot = w.zombies[1].spawn_index;
+        let mut reloaded = w.clone();
+        w.zombies[1].hp = 1;
+        let attack = &w.zombies[0].definition.unwrap().tactics.declared["BIO_OP_TAKEDOWN"];
+        let turn = Turn {
+            slot: attacker_slot,
+            now: 100,
+            foe: Some(Target::Monster(victim_slot)),
+            attack,
+        };
+        let plan = prepare_adjacent(&w, &turn).expect("adjacent monster");
+        assert_eq!(w.perform_bio_op_takedown(&turn, &plan), Performed::Yes);
+        assert!(w.monster_index(victim_slot).is_none());
+        let saved = w.snapshot().unwrap();
+        reloaded
+            .restore_snapshot(&saved, |_| unreachable!())
+            .unwrap();
+        assert!(reloaded.monster_index(victim_slot).is_none());
     }
 }
