@@ -369,6 +369,7 @@ impl GunAttack {
         let aim = Aim {
             player: spec.require_targeting_player,
             monster: spec.require_targeting_monster,
+            npc: spec.require_targeting_npc,
             cost: spec.targeting_cost,
             duration: spec.targeting_timeout,
             extend: spec.targeting_timeout_extend,
@@ -389,6 +390,7 @@ impl GunAttack {
             dexterity: spec.fake_dex,
             perception: spec.fake_per,
             skill: skill("gun", 4) + skill(&gun.skill, 8),
+            target_moving_vehicles: spec.target_moving_vehicles,
             modes,
             rounds,
         }))
