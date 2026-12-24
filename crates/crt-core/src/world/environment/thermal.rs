@@ -254,6 +254,8 @@ impl World<'_> {
     pub fn thermal_clothing(&self) -> Option<[ThermalClothing; 11]> {
         let parts = self.exposure()?.parts.as_ref()?;
         let mut layers = [ThermalClothing::default(); 11];
+        let climate_gear = self.in_wave(crate::world::gates::SM_CLIMATE_GEAR);
+        let mut bonus = garments::BonusWarmth::default();
         for id in self.worn_armor_ids() {
             let item = self.instance(id)?.kind;
             let Some(def) = self.item_definition(item) else {
@@ -262,6 +264,9 @@ impl World<'_> {
             let Some(stats) = self.armor_stats(item) else {
                 continue;
             };
+            if climate_gear {
+                bonus.record(&def.flags, def.warmth);
+            }
             for (layer, part) in layers.iter_mut().zip(parts) {
                 let worn = match part.part {
                     region
@@ -288,6 +293,18 @@ impl World<'_> {
                 layer.wind_resist =
                     100 - (u16::from(100 - layer.wind_resist) * u16::from(100 - cover) / 100) as u8;
             }
+        }
+        if climate_gear {
+            let weapon_volume_ml = self
+                .weapon()
+                .and_then(|item| self.item_definition(item))
+                .map_or(0, |def| def.volume_ml);
+            bonus.apply(
+                &mut layers,
+                weapon_volume_ml,
+                self.site_encumbrance(crate::BodySite::Head),
+                self.site_encumbrance(crate::BodySite::Mouth),
+            );
         }
         Some(layers)
     }
@@ -350,18 +367,36 @@ impl World<'_> {
         };
         let ambient = ambient + offset;
         let regulated = self.bionic_active("bio_climate");
+        let climate_gear = self.in_wave(crate::world::gates::SM_CLIMATE_GEAR);
         // A legacy body-temperature unit is 2 mC. The lower adjustment
         // always applies. Only use the rest to approach normal temperature.
+        let base_offsets = if climate_gear {
+            traits::bodytemp_offsets(self.mutations())
+        } else {
+            [0, 0]
+        };
         #[cfg(feature = "lua")]
-        let offsets = self
-            .selected_rpg_mutations()
-            .map(|m| m.selection.bodytemp_modifiers)
-            .fold([0, 0], |[lo, hi], [a, b]| {
-                [lo + i32::from(a.min(b)) / 5, hi + i32::from(a.max(b)) / 5]
-            });
+        let offsets = {
+            let rpg = self
+                .selected_rpg_mutations()
+                .map(|m| m.selection.bodytemp_modifiers)
+                .fold([0, 0], |[lo, hi], [a, b]| {
+                    [lo + i32::from(a.min(b)) / 5, hi + i32::from(a.max(b)) / 5]
+                });
+            [base_offsets[0] + rpg[0], base_offsets[1] + rpg[1]]
+        };
+        #[cfg(not(feature = "lua"))]
+        let offsets = base_offsets;
         let heat = i32::from(self.implant_heat() / 10).min(80);
         let bed = self.bed_bonus();
+        let rainproof = climate_gear && self.wears("RAINPROOF");
         let e = self.environment.as_mut().expect("climate");
+        let rain_blocked = rain > 0
+            && garments::rain_blocked(
+                rainproof,
+                &mut Random(e.seed ^ 0x7261_696e_7072_0000 ^ second),
+            );
+        let rain = if rain_blocked { 0 } else { rain };
         let exp = &mut e.exposure;
         let parts = exp.parts.as_mut().expect("body climate");
         for (p, clothes) in parts.iter_mut().zip(layers) {
@@ -402,8 +437,7 @@ impl World<'_> {
                 insulated
             };
             target += 20 * (local_heat + heat);
-            #[cfg(feature = "lua")]
-            {
+            if climate_gear || cfg!(feature = "lua") {
                 target = 3700_i32.clamp(target + offsets[0], target + offsets[1]);
             }
             if regulated {

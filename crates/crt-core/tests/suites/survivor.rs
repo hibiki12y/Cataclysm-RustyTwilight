@@ -45,5 +45,7 @@ mod spell_progression;
 mod spell_rules;
 #[path = "../thermal.rs"]
 mod thermal;
+#[path = "../thermal_garments.rs"]
+mod thermal_garments;
 #[path = "../treatment.rs"]
 mod treatment;
