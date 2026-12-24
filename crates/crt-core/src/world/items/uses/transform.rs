@@ -322,19 +322,6 @@ impl<'a> World<'a> {
         self.tend_fuses();
     }
 
-    /// Turn an item into its lit type and burn its fuse from now on.
-    #[allow(dead_code)]
-    pub(in crate::world) fn light_item(&mut self, id: u64, lit: Item) -> Option<()> {
-        let fuse = self.map.catalog().fresh_fuse(lit)?;
-        self.convert_type(id, lit, None, None)?;
-        if self.weapon_instance() == Some(id) && self.weapon_stats(lit).is_none() {
-            self.items.weapon = None;
-            self.items.attack = None;
-        }
-        self.arm_item_fuse(id, fuse);
-        Some(())
-    }
-
     pub(super) fn light_firecracker(
         &self,
         id: u64,
