@@ -324,7 +324,7 @@ fn cruise_device_cycles_and_shows_on_vehicle_screen() {
 #[test]
 fn a_wheel_removal_names_its_jack() {
     let mut game = parked();
-    game.replay("]x").unwrap();
+    game.replay("$x").unwrap();
     let id = VehicleMenu::nearby(&game.mission.world)[game.vehicle.vehicle].id;
     let world = &game.mission.world;
     let wheel = (0..world.vehicle(id).unwrap().parts.len())

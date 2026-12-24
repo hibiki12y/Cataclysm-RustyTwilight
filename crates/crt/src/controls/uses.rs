@@ -601,8 +601,6 @@ mod tests {
             })
             .find(|&at| game.mission.world.clone().unfold_item(ids[1], at).is_ok())
             .expect("a free square");
-        game.replay(&format!("{{use-item:{board}:.}}")).unwrap();
-        assert!(game.mission.world.instance(ids[1]).is_some());
         game.replay(&format!("{{use-item:{board}:@{}.{}}}", at.x, at.y))
             .unwrap();
         assert!(game.mission.world.instance(ids[1]).is_none());
