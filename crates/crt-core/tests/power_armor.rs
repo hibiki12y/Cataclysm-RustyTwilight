@@ -97,10 +97,8 @@ fn save(w: &World) -> Value {
 }
 
 fn resume(source: &World) -> World<'static> {
-    let mut w = blank();
-    if let Some(wave) = source.wave() {
-        w.enable_wave(wave).unwrap();
-    }
+    // A restore wants a fresh world with the same simulation rules.
+    let mut w = start(source.wave().unwrap(), &[], 0);
     w.restore_snapshot(&source.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
     assert_eq!(save(&w), save(source));
