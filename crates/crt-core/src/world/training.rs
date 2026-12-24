@@ -144,6 +144,13 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Character::rem_morale: remove all ledger entries of `kind`.
+    pub fn remove_morale(&mut self, kind: &str) {
+        if let Some(training) = &mut self.training {
+            training.remove_morale(kind);
+        }
+    }
+
     /// Whether the mood of a saved game can follow from the start of this one.
     pub(super) fn check_mood(
         &self,

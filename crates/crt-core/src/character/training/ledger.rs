@@ -723,6 +723,12 @@ impl Training {
         }
     }
 
+    pub(crate) fn remove_morale(&mut self, kind: &str) {
+        if let Some(ledger) = &mut self.ledger {
+            ledger.entries.retain(|e| e.kind != kind);
+        }
+    }
+
     pub(crate) fn advance_ledger(&mut self, minutes: u64, turns: u64) {
         if let Some(ledger) = &mut self.ledger {
             ledger.advance(minutes, turns);

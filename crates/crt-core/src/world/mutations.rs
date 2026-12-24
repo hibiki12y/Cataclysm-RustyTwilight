@@ -50,6 +50,8 @@ pub(super) struct Mutations {
     smart: bool,
     #[serde(default, skip_serializing_if = "BodyState::is_empty")]
     body_powers: BodyState,
+    #[serde(default, skip_serializing_if = "phobias::PhobiaState::is_empty")]
+    phobias: phobias::PhobiaState,
     #[serde(skip)]
     modifiers: crate::MutationModifiers,
     #[serde(skip)]
@@ -297,6 +299,7 @@ impl<'a> World<'a> {
             powered: None,
             smart: false,
             body_powers: Default::default(),
+            phobias: Default::default(),
             modifiers: Default::default(),
             #[cfg(feature = "lua")]
             appearance: Default::default(),

@@ -1266,7 +1266,11 @@ impl World<'_> {
             return Outcome::Blocked;
         };
         let kind = item.kind;
-        if !item.equipped && (self.mutation_blocks_gear(kind) || self.filter_limit_reached(kind)) {
+        if !item.equipped
+            && (self.mutation_blocks_gear(kind)
+                || self.filter_limit_reached(kind)
+                || (self.armor_stats(kind).is_some() && self.wool_allergy_blocks(kind)))
+        {
             return Outcome::Blocked;
         }
         if !item.equipped && self.incompatible_gear(item) {
