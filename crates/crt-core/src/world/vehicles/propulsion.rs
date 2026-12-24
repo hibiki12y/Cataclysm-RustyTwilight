@@ -3,13 +3,14 @@
 //! `vehicle::coeff_water_drag`, `vehicle::can_use_rails`, and
 //! `map::vehicle_wheel_traction`.
 //!
-//! Pure functions derived from the mounted parts and the current map; keeps no
-//! extra saved state in [`super::VehicleSystems`].
+//! Pure functions derived from the mounted parts, total mass (parts, fuel,
+//! cargo, and boarded people), and the current map; keeps no extra saved state
+//! in [`super::VehicleSystems`].
 use super::{
     systems::{Ground, System},
     Vehicle, VehicleCatalog, World,
 };
-use crate::{world::gates, Catalog, Map, Point};
+use crate::{world::gates, Map, Point};
 use std::collections::BTreeSet;
 
 /// BN `water_density` in kg/m^3.
@@ -90,9 +91,9 @@ fn water_cost(drag: f64) -> u16 {
 
 fn ground_cost(world: &World<'_>, v: &Vehicle, map: &Map<'_>, at: Point) -> Option<Ground> {
     let data = &world.fleet.as_ref()?.data;
-    let catalog = map.catalog();
+    let mass_kg = world.propulsion_mass_kg(v, data);
     if is_deep_water(map, at) {
-        let metrics = v.water_metrics(data, catalog);
+        let metrics = v.water_metrics(data, mass_kg);
         if metrics.can_float {
             return Some(Ground::Open(water_cost(metrics.water_drag)));
         }
@@ -107,7 +108,7 @@ fn ground_cost(world: &World<'_>, v: &Vehicle, map: &Map<'_>, at: Point) -> Opti
     }
     if v.is_boat_only(data) {
         if is_swimmable(map, at) {
-            let metrics = v.water_metrics(data, catalog);
+            let metrics = v.water_metrics(data, mass_kg);
             if metrics.can_float {
                 return Some(Ground::Open(water_cost(metrics.water_drag)));
             }
@@ -115,7 +116,7 @@ fn ground_cost(world: &World<'_>, v: &Vehicle, map: &Map<'_>, at: Point) -> Opti
         return Some(Ground::Barred);
     }
     if is_swimmable(map, at) && v.is_amphibious(data) {
-        let metrics = v.water_metrics(data, catalog);
+        let metrics = v.water_metrics(data, mass_kg);
         if metrics.can_float {
             return Some(Ground::Open(water_cost(metrics.water_drag)));
         }
@@ -131,27 +132,10 @@ pub(super) fn rail_turn_allowed(map: &Map<'_>, v: &Vehicle, data: &VehicleCatalo
 }
 
 impl Vehicle {
-    /// Working vehicle mass in kilograms using item definitions from `catalog`.
-    pub fn total_mass_kg(&self, data: &VehicleCatalog, catalog: &Catalog) -> f64 {
-        let mg: u128 = self
-            .parts
-            .iter()
-            .filter_map(|p| {
-                let def = data.parts().get(&p.part)?;
-                let item = catalog.item_definition(&def.item)?;
-                Some(item.weight_mg.max(0) as u128)
-            })
-            .sum();
-        mg as f64 / 1_000_000.0
-    }
-
-    /// BN `vehicle::coeff_water_drag` and `vehicle::max_buoyancy`.
-    pub fn water_metrics(&self, data: &VehicleCatalog, catalog: &Catalog) -> WaterMetrics {
-        let mass_kg = self.total_mass_kg(data, catalog);
-        let floating_count = self
-            .working(data)
-            .filter(|(_, d)| d.flags.contains("FLOATS"))
-            .count();
+    /// BN `vehicle::coeff_water_drag` and `vehicle::max_buoyancy` using total
+    /// vehicle mass (parts, fuel, cargo, and boarded people when aboard).
+    pub fn water_metrics(&self, data: &VehicleCatalog, mass_kg: f64) -> WaterMetrics {
+        let has_any_floats = self.working(data).any(|(_, d)| d.flags.contains("FLOATS"));
 
         let mut hull: Vec<(i16, bool)> = self
             .parts
@@ -162,7 +146,7 @@ impl Vehicle {
                     .then_some((p.offset[1], def.flags.contains("FLOATS")))
             })
             .collect();
-        if hull.is_empty() && floating_count > 0 {
+        if hull.is_empty() && has_any_floats {
             hull = self
                 .parts
                 .iter()
@@ -174,10 +158,11 @@ impl Vehicle {
                 .collect();
         }
 
+        let hull_floats = hull.iter().filter(|&&(_, floats)| floats).count();
         let hull_coverage = if hull.is_empty() {
             0.0
         } else {
-            (floating_count as f64 / hull.len() as f64).clamp(0.0, 1.0)
+            (hull_floats as f64 / hull.len() as f64).clamp(0.0, 1.0)
         };
         let width_y: BTreeSet<i16> = hull.iter().map(|&(y, _)| y).collect();
         let width_m = width_y.len().max(1) as f64;
@@ -215,8 +200,8 @@ impl Vehicle {
     }
 
     /// BN `vehicle::can_float`.
-    pub fn can_float(&self, data: &VehicleCatalog, catalog: &Catalog) -> bool {
-        self.water_metrics(data, catalog).can_float
+    pub fn can_float(&self, data: &VehicleCatalog, mass_kg: f64) -> bool {
+        self.water_metrics(data, mass_kg).can_float
     }
 
     /// BN `vehicle::can_use_rails`: at least one working `RAIL` wheel, and no
@@ -279,11 +264,6 @@ impl Vehicle {
         self.is_in_deep_water(map) || (self.is_in_water(map) && self.is_boat_only(data))
     }
 
-    /// True when a boat or floating vehicle can actively propel on water.
-    pub(super) fn is_watercraft_ready(&self, data: &VehicleCatalog, map: &Map<'_>) -> bool {
-        (self.is_in_deep_water(map) || self.is_in_water(map)) && self.can_float(data, map.catalog())
-    }
-
     /// Propulsion classification for UI and physics queries.
     pub fn propulsion_mode(&self, data: &VehicleCatalog) -> PropulsionMode {
         if self.can_use_rails(data) {
@@ -299,9 +279,9 @@ impl Vehicle {
 
     /// Surface-aware drag: water drag in water, land rolling resistance on dry
     /// ground.
-    pub fn effective_drag(&self, data: &VehicleCatalog, map: &Map<'_>) -> f64 {
+    pub fn effective_drag(&self, data: &VehicleCatalog, map: &Map<'_>, mass_kg: f64) -> f64 {
         if self.is_watercraft(data, map) || (self.is_in_water(map) && self.is_amphibious(data)) {
-            self.water_metrics(data, map.catalog()).water_drag
+            self.water_metrics(data, mass_kg).water_drag
         } else {
             f64::from(LAND_MOVE_COST)
         }
@@ -309,6 +289,25 @@ impl Vehicle {
 }
 
 impl World<'_> {
+    /// Total mass in kg reusing `vehicle_mass_mg` and `aboard_mass_mg` (parts,
+    /// fuel, cargo, and boarded people when aboard).
+    pub(super) fn propulsion_mass_kg(&self, v: &Vehicle, data: &VehicleCatalog) -> f64 {
+        let mut mg = self.vehicle_mass_mg(v, data);
+        if self
+            .boarded_vehicle()
+            .is_some_and(|aboard| aboard.id == v.id)
+        {
+            mg = mg.saturating_add(self.aboard_mass_mg());
+        }
+        mg as f64 / 1_000_000.0
+    }
+
+    /// True when a boat or floating vehicle can actively propel on water.
+    pub(super) fn is_watercraft_ready(&self, v: &Vehicle, data: &VehicleCatalog) -> bool {
+        (v.is_in_deep_water(&self.map) || v.is_in_water(&self.map))
+            && v.can_float(data, self.propulsion_mass_kg(v, data))
+    }
+
     /// Whether `vehicle` can float in deep water under BN buoyancy rules.
     pub fn vehicle_can_float(&self, id: u32) -> Option<bool> {
         if !self.in_wave(gates::VEH_WATERCRAFT) {
@@ -316,7 +315,7 @@ impl World<'_> {
         }
         let v = self.vehicle(id)?;
         let data = &self.fleet.as_ref()?.data;
-        Some(v.can_float(data, self.map.catalog()))
+        Some(v.can_float(data, self.propulsion_mass_kg(v, data)))
     }
 
     /// Full BN water/buoyancy metrics for `vehicle`.
@@ -326,7 +325,7 @@ impl World<'_> {
         }
         let v = self.vehicle(id)?;
         let data = &self.fleet.as_ref()?.data;
-        Some(v.water_metrics(data, self.map.catalog()))
+        Some(v.water_metrics(data, self.propulsion_mass_kg(v, data)))
     }
 
     /// Whether `vehicle` is a rail-only vehicle (`RAIL` wheels, no mixed wheels).
@@ -356,7 +355,7 @@ impl World<'_> {
         }
         let v = self.vehicle(id)?;
         let data = &self.fleet.as_ref()?.data;
-        Some(v.effective_drag(data, &self.map))
+        Some(v.effective_drag(data, &self.map, self.propulsion_mass_kg(v, data)))
     }
 
     /// Warning message when exiting a vehicle over water onto a tile that

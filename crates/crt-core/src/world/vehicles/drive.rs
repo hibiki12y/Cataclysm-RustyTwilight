@@ -473,8 +473,8 @@ impl World<'_> {
             "invalid driver input"
         );
         let hazards = self.vehicle_hazards_enabled();
-        let watercraft = self.in_wave(crate::world::gates::VEH_WATERCRAFT)
-            && v.is_watercraft_ready(data, &self.map);
+        let watercraft =
+            self.in_wave(crate::world::gates::VEH_WATERCRAFT) && self.is_watercraft_ready(v, data);
         let limit = if watercraft || !hazards {
             4
         } else {

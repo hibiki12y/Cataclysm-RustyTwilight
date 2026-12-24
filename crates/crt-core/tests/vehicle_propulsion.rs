@@ -2,7 +2,7 @@
 //! warning tests for `gates::VEH_WATERCRAFT` (V07:water, V07:rail).
 use crt_core::{
     vehicles::{PropulsionMode, VehicleAction::*, VehicleCatalog},
-    Calendar, Catalog,
+    Action, Calendar, Catalog,
     Direction::East,
     MapSpec, Point, Wave, World,
 };
@@ -26,14 +26,16 @@ fn vehicles_json() -> Value {
             "flags":["WHEEL","STEERABLE"]},
         {"type":"vehicle_part","id":"rail_wheel","item":"tire","symbol":"0","durability":60,
             "flags":["WHEEL","RAIL","STEERABLE"]},
+        {"type":"vehicle_part","id":"cargo_box","item":"light_plate","symbol":"=","durability":60,
+            "size":200,"flags":["CARGO"]},
         {"type":"vehicle","id":"boat","name":"boat","parts":[
-            {"x":0,"y":0,"parts":["frame","hull","seat","motor",{"part":"tank","fuel":"oil"}]},
+            {"x":0,"y":0,"parts":["frame","hull","seat","motor","cargo_box"]},
             {"x":1,"y":0,"parts":["frame","hull"]}]},
         {"type":"vehicle","id":"heavy_boat","name":"heavy_boat","parts":[
             {"x":0,"y":0,"parts":["heavy_frame","hull","seat","motor",{"part":"tank","fuel":"oil"}]},
             {"x":1,"y":0,"parts":["heavy_frame","hull"]}]},
         {"type":"vehicle","id":"amphib","name":"amphib","parts":[
-            {"x":0,"y":0,"parts":["frame","hull","seat","motor",{"part":"tank","fuel":"oil"},"wheel"]},
+            {"x":0,"y":0,"parts":["frame","hull","seat","motor","cargo_box","wheel"]},
             {"x":1,"y":0,"parts":["frame","hull","wheel"]}]},
         {"type":"vehicle","id":"car","name":"car","parts":[
             {"x":0,"y":0,"parts":["frame","seat","motor",{"part":"tank","fuel":"oil"},"wheel"]},
@@ -67,6 +69,7 @@ fn catalog() -> &'static Catalog {
             {"type":"terrain","id":"t_wall","name":"wall","symbol":"#","move_cost":0,"flags":["WALL"]},
             {"type":"GENERIC","id":"light_plate","name":"light plate","volume":"1 L","weight":"10 kg"},
             {"type":"GENERIC","id":"heavy_plate","name":"heavy plate","volume":"1 L","weight":"1000 kg"},
+            {"type":"GENERIC","id":"lead_block","name":"lead block","volume":"1 L","weight":"2000 kg"},
             {"type":"GENERIC","id":"light_hull","name":"light hull","volume":"1 L","weight":"10 kg"},
             {"type":"GENERIC","id":"tire","name":"tire","volume":"1 L","weight":"5 kg"},
             {"type":"AMMO","id":"oil","name":"oil","phase":"liquid","volume":"250 ml","weight":"200 g",
@@ -233,6 +236,44 @@ fn exit_over_water_warns_on_non_swimmable_tile() {
     w.vehicle_action(boat, Board).unwrap();
     let exit = w.vehicle_action(boat, Exit).unwrap();
     assert_eq!(exit.warning.as_deref(), Some("You cannot swim there!"));
+
+    let mut shore_rows = vec![".".repeat(10); 8];
+    shore_rows[2].replace_range(2..4, "~~");
+    let mut w_shore = world_with(shore_rows, p(2, 1), Wave::CURRENT);
+    let shore_boat = w_shore.spawn_vehicle("boat", p(2, 2), East, 100).unwrap();
+    w_shore.vehicle_action(shore_boat, Board).unwrap();
+    let shore_exit = w_shore.vehicle_action(shore_boat, Exit).unwrap();
+    assert_eq!(shore_exit.warning, None);
+}
+
+/// Checks that heavy cargo pushes a buoyant boat over its displacement limit so
+/// `vehicle_can_float` turns false and deep-water entry is blocked.
+#[test]
+fn heavy_cargo_sinks_boat_and_blocks_deep_water() {
+    let mut rows = vec![".".repeat(12); 8];
+    rows[2].replace_range(6..12, "~~~~~~");
+    let mut w = world_with(rows, p(4, 1), Wave::CURRENT);
+    let boat = w.spawn_vehicle("amphib", p(4, 2), East, 100).unwrap();
+    assert_eq!(w.vehicle_can_float(boat), Some(true));
+    let lead = w.place_single_by_id(p(3, 1), "lead_block").unwrap();
+    let _ = w.apply(Action::Pickup(lead));
+    w.vehicle_action(boat, Store(lead)).unwrap();
+    assert_eq!(w.vehicle_can_float(boat), Some(false));
+    let metrics = w.vehicle_water_metrics(boat).unwrap();
+    assert!(metrics.mass_kg >= 2000.0);
+    // Deep-water entry is blocked once cargo pushes mass past buoyancy.
+    w.vehicle_action(boat, Board).unwrap();
+    w.vehicle_action(boat, Start).unwrap();
+    let blocked = w
+        .vehicle_action(
+            boat,
+            Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .unwrap();
+    assert!(blocked.collision);
 }
 
 /// Checks that games before `gates::VEH_WATERCRAFT` leave propulsion queries
