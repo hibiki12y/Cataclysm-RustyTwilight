@@ -7,6 +7,7 @@ mod levels;
 pub use levels::{StairKind, StairReport};
 mod ramps;
 mod special;
+pub use special::{GraveReport, TrunkPlankReport};
 mod support;
 
 use std::collections::BTreeMap;

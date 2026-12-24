@@ -74,6 +74,9 @@ struct Area {
     installed: Vec<deployment::Installation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     defenders: Vec<(usize, Point, u64)>,
+    /// Firewood and practice-target markers placed by special constructions.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    markers: BTreeMap<u32, String>,
     #[serde(skip)]
     placed: BTreeMap<u32, String>,
 }
@@ -83,6 +86,9 @@ impl Area {
         let cell = map.at(p)?;
         let key = index(map, p);
         let id = cell.terrain.trap.as_deref().or_else(|| {
+            if let Some(marker) = self.markers.get(&key) {
+                return Some(marker.as_str());
+            }
             if self.removed.binary_search(&key).is_ok() {
                 return None;
             }
@@ -237,6 +243,34 @@ impl<'a> World<'a> {
         Some(self.trap_area()?.active(&self.map, at)?.comfort)
     }
 
+    /// Place a firewood or practice-target marker on an empty trap tile.
+    pub(in crate::world) fn mark_trap(&mut self, p: Point, trap_id: &str) -> Result<()> {
+        ensure!(
+            self.in_wave(super::gates::ITEMS_CONSTRUCTION_SPECIAL),
+            "construction markers require items-construction-special rules"
+        );
+        ensure!(
+            matches!(trap_id, "tr_firewood_source" | "tr_practice_target"),
+            "unsupported construction marker {trap_id}"
+        );
+        ensure!(self.traps_enabled(), "traps disabled");
+        ensure!(self.map.at(p).is_some(), "marker outside map");
+        ensure!(
+            self.traps_on(p).next().is_none(),
+            "trap already on this tile"
+        );
+        let trap = self
+            .map
+            .catalog()
+            .trap(trap_id)
+            .with_context(|| format!("unknown trap {trap_id}"))?;
+        let key = index(&self.map, p);
+        let area = self.trap_area_mut();
+        area.markers.insert(key, trap.id.clone());
+        area.remember(key, trap);
+        Ok(())
+    }
+
     fn trap_area(&self) -> Option<&Area> {
         self.traps.as_ref()?.areas.get(self.active_zone())
     }
@@ -248,6 +282,12 @@ impl<'a> World<'a> {
             .areas
             .get_mut(id)
             .expect("loaded floor")
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn remove_trap_at(&mut self, p: Point) {
+        let key = index(&self.map, p);
+        self.trap_area_mut().remove(key);
     }
 
     /// A report can install a camp on a previously explored floor. Keep
@@ -333,11 +373,13 @@ impl<'a> World<'a> {
         let cell = self.map.at(p);
         let placed = if let Some(area) = self.trap_area() {
             let key = index(&self.map, p);
-            area.removed
-                .binary_search(&key)
-                .is_err()
-                .then(|| area.placed.get(&key).map(String::as_str))
-                .flatten()
+            area.markers.get(&key).map(String::as_str).or_else(|| {
+                area.removed
+                    .binary_search(&key)
+                    .is_err()
+                    .then(|| area.placed.get(&key).map(String::as_str))
+                    .flatten()
+            })
         } else {
             self.map
                 .initial_traps()
