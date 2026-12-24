@@ -658,8 +658,13 @@ fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {
 }
 
 impl World<'_> {
-    /// Try to stow ground items `ids` into a working cargo hold covering `at`
-    /// under `gates::ROBOT_AMMO_OVERFLOW`, respecting hold volume limits.
+    /// Try to stow overflowing ground items `ids` into a working cargo hold
+    /// covering `at` under `gates::ROBOT_AMMO_OVERFLOW`.
+    ///
+    /// Loose liquids, conjured items, burning fuses, and equipped items are
+    /// refused so `refrigeration::validate_compartments` invariants hold.
+    /// CRT's `PartDefinition` models cargo volume (`size_ml`) without a
+    /// separate weight cap, so hold capacity is enforced on `used_ml + total_ml`.
     pub(in crate::world) fn try_overflow_into_cargo(&mut self, at: Point, ids: &[u64]) -> bool {
         if !self.in_wave(crate::world::gates::ROBOT_AMMO_OVERFLOW)
             || !self.vehicle_refrigeration_enabled()
@@ -667,18 +672,36 @@ impl World<'_> {
         {
             return false;
         }
-        let total_ml: u64 = ids
-            .iter()
-            .filter_map(|&id| self.instance(id))
-            .fold(0, |sum, it| sum.saturating_add(self.dimensions(it).1));
+        let mut total_ml: u64 = 0;
+        for &id in ids {
+            let Some(it) = self.instance(id) else {
+                return false;
+            };
+            if it.equipped
+                || self.conjured_seconds(id).is_some()
+                || self.fuse_burning(id)
+                || self.item_definition(it.kind).is_some_and(|d| d.liquid)
+            {
+                return false;
+            }
+            let Some(next) = total_ml.checked_add(self.dimensions(it).1) else {
+                return false;
+            };
+            total_ml = next;
+        }
         let Some((vid, part)) = self
             .vehicles()
             .filter(|v| v.zone == self.active_zone() && v.folded_item.is_none())
             .find_map(|v| {
                 self.cargo_holds(v.id).into_iter().find_map(|h| {
                     let pos = v.position(v.parts.get(h.part)?.offset)?;
-                    (pos == at && h.working && h.used_ml.saturating_add(total_ml) <= h.capacity_ml)
-                        .then_some((v.id, h.part))
+                    (pos == at
+                        && h.working
+                        && h.capacity_ml > 0
+                        && h.used_ml
+                            .checked_add(total_ml)
+                            .is_some_and(|u| u <= h.capacity_ml))
+                    .then_some((v.id, h.part))
                 })
             })
         else {
@@ -686,12 +709,7 @@ impl World<'_> {
         };
         for &id in ids {
             self.shelve(id);
-        }
-        let v = self.vehicle_mut(vid);
-        for &id in ids {
-            let pos = v.cargo.partition_point(|&existing| existing < id);
-            v.cargo.insert(pos, id);
-            v.cargo_parts.insert(pos, part);
+            self.list_in_hold(id, vid, part);
         }
         true
     }

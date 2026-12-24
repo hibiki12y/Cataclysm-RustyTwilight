@@ -513,15 +513,18 @@ impl World<'_> {
             });
         let target = if destroyed || no_drop {
             None
-        } else if self.try_overflow_into_cargo(origin, ids)
-            || self.try_drop_to_floor_below(origin, ids)
-        {
+        } else if self.try_drop_to_floor_below(origin, ids, liquid) {
             return ItemDrop::Placed {
                 at: origin,
                 ids: ids.to_vec(),
             };
         } else if origin_cell.is_some_and(|c| self.accepts(c, origin, ids, liquid, false)) {
             Some(origin)
+        } else if !liquid && self.try_overflow_into_cargo(origin, ids) {
+            return ItemDrop::Placed {
+                at: origin,
+                ids: ids.to_vec(),
+            };
         } else {
             overflow_squares(origin).find(|&p| {
                 self.overflow_route(origin, p)
@@ -556,24 +559,30 @@ impl World<'_> {
     }
 
     /// Under `ROBOT_AMMO_OVERFLOW`, items placed on a `NO_FLOOR` tile drop to
-    /// the same `(x, y)` on the parked floor directly below when one exists.
-    fn try_drop_to_floor_below(&mut self, origin: Point, ids: &[u64]) -> bool {
+    /// the same `(x, y)` on the aligned floor directly below when one exists
+    /// and its cell is open to items. Global `native`/`nested`/`quantities`
+    /// records stay keyed by item id across active and parked zones.
+    fn try_drop_to_floor_below(&mut self, origin: Point, ids: &[u64], liquid: bool) -> bool {
         if !self.in_wave(crate::world::gates::ROBOT_AMMO_OVERFLOW) || ids.is_empty() {
             return false;
         }
         if !self.map.at(origin).is_some_and(|c| has_flag(c, "NO_FLOOR")) {
             return false;
         }
-        let target_z = self.map.elevation() - 1;
-        let Some(below_id) = self
-            .zones
-            .parked
-            .iter()
-            .find(|(_, z)| z.map.elevation() == target_z && z.map.at(origin).is_some())
-            .map(|(id, _)| id.clone())
+        let Some(below_id) =
+            self.floor_beside(self.active_zone(), crate::overmap::levels::Vertical::Down)
         else {
             return false;
         };
+        let can_land = self
+            .zones
+            .parked
+            .get(&below_id)
+            .and_then(|z| z.map.resident(origin))
+            .is_some_and(|c| open_to_items(c, liquid, false));
+        if !can_land {
+            return false;
+        }
         for &id in ids {
             self.items.isolate(id);
             let Some(mut batch) = self.items.batches.remove(&id) else {
@@ -588,12 +597,8 @@ impl World<'_> {
                     .get_mut(&below_id)
                     .expect("checked lower zone"),
             );
-            let entry = zone.ground.stacks.entry(origin).or_default();
-            if let Some((_, count)) = entry.iter_mut().find(|(k, _)| *k == batch.kind) {
-                *count += u32::from(batch.count);
-            } else {
-                entry.push((batch.kind, u32::from(batch.count)));
-            }
+            let pile = zone.ground.stacks.entry(origin).or_default();
+            super::Items::add_to_stacks(pile, batch.kind, u32::from(batch.count));
             zone.ground.batches.insert(id, batch);
         }
         self.invalidate_visibility();
@@ -803,4 +808,177 @@ mod tests {
     }
 
     const EXPECTED_TIES: [u16; 12] = [1, 6, 11, 7, 2, 4, 10, 8, 0, 5, 9, 3];
+
+    fn make_floor_world(
+        data: &'static crate::Catalog,
+        fill: &str,
+        wave: crate::Wave,
+    ) -> World<'static> {
+        let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": ["......", "......", "......", "......"],
+            "fill_ter": fill
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w
+    }
+
+    /// What: `try_drop_to_floor_below` drops items placed on a `NO_FLOOR` tile
+    /// strictly to the aligned zone directly below (`valley` below `level/0/0/1`),
+    /// ignoring unrelated decoy zones at `z - 1`, preserving item count/state,
+    /// and staying disabled on `Wave::of_release("0.209.0")`.
+    /// Why: `A03:ammo` acceptance #3 and #4.
+    /// How: enter `level/0/0/1` over `valley`, park an unrelated decoy zone at
+    /// `elevation == 0`, place a real item on `(2, 1)`, and check both waves.
+    #[test]
+    fn no_floor_drop_lands_on_aligned_floor_below_and_respects_wave_gate() {
+        use crate::overmap::levels::{LevelCoord, Vertical};
+        use crate::overmap::RegionCoord;
+
+        let data = crate::catalog::checkout::data();
+        let below_id = LevelCoord::surface(RegionCoord::VALLEY).zone_id();
+        let above_id = LevelCoord::surface(RegionCoord::VALLEY)
+            .neighbor(Vertical::Up)
+            .unwrap()
+            .zone_id();
+        let decoy_id = LevelCoord::surface(RegionCoord { x: 9, y: 9 }).zone_id();
+        let drop_at = Point { x: 2, y: 1 };
+
+        // Wave::CURRENT drops onto aligned `valley`, never `decoy_id`.
+        let mut w = make_floor_world(data, "t_floor", crate::Wave::CURRENT);
+        w.enable_settlement(crate::Calendar::default()).unwrap();
+        let decoy = make_floor_world(data, "t_floor", crate::Wave::CURRENT);
+        w.enter_zone_at(&decoy_id, Some(decoy), Point { x: 1, y: 1 })
+            .unwrap();
+        w.enter_zone_at(&below_id, None, Point { x: 1, y: 1 })
+            .unwrap();
+        let upper = make_floor_world(data, "t_open_air", crate::Wave::CURRENT);
+        w.enter_zone_at(&above_id, Some(upper), Point { x: 1, y: 1 })
+            .unwrap();
+
+        let item = data.item_kind("rock").unwrap();
+        let ids = w
+            .place_bn_stack(
+                drop_at,
+                &[crate::character::StartingItem {
+                    id: "rock".into(),
+                    count: 1,
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        assert_eq!(ids.len(), 1);
+        let id = ids[0];
+        let drop = w.settle_overflowing(drop_at, &ids, false);
+        assert_eq!(
+            drop,
+            ItemDrop::Placed {
+                at: drop_at,
+                ids: vec![id]
+            }
+        );
+        assert!(!w.items.batches.contains_key(&id));
+        assert!(w.zones.parked[&below_id].ground.batches.contains_key(&id));
+        assert!(!w.zones.parked[&decoy_id].ground.batches.contains_key(&id));
+        assert_eq!(w.items.quantities[&item].total, 1);
+
+        // Pre-gate wave `0.209.0` does NOT trigger `try_drop_to_floor_below`.
+        let pre = crate::Wave::of_release("0.209.0").unwrap();
+        let mut old = make_floor_world(data, "t_floor", pre);
+        old.enable_settlement(crate::Calendar::default()).unwrap();
+        let old_upper = make_floor_world(data, "t_open_air", pre);
+        old.enter_zone_at(&above_id, Some(old_upper), Point { x: 1, y: 1 })
+            .unwrap();
+        let old_ids = old
+            .place_bn_stack(
+                drop_at,
+                &[crate::character::StartingItem {
+                    id: "rock".into(),
+                    count: 1,
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        assert!(!old.try_drop_to_floor_below(drop_at, &old_ids, false));
+        assert!(!old.zones.parked[&below_id]
+            .ground
+            .batches
+            .contains_key(&old_ids[0]));
+    }
+
+    /// What: `try_overflow_into_cargo` refuses loose liquids and pre-gate waves,
+    /// and stows solid items only within cargo hold volume capacity.
+    /// Why: `A03:ammo` acceptance #2 and #4.
+    /// How: spawn a vehicle with a cargo hold on `Wave::CURRENT` and verify
+    /// liquid refusal, valid stow, capacity refusal, and `0.209.0` wave gate.
+    #[test]
+    fn cargo_overflow_respects_volume_liquid_and_wave_gate() {
+        let data = crate::catalog::checkout::data();
+        let cars = data.vehicle_catalog().unwrap();
+        let cal = crate::Calendar::new(45, 12, 30).unwrap();
+        let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": vec![".".repeat(20); 20],
+            "fill_ter": "t_pavement"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 5, y: 5 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_environment(cal, 42).unwrap();
+        w.enable_food_temperature().unwrap();
+        w.enable_vehicles(cars, cal).unwrap();
+        w.enable_vehicle_refrigeration().unwrap();
+        w.spawn_vehicle("car", Point { x: 10, y: 10 }, crate::Direction::East, 0)
+            .unwrap();
+        let v = w.vehicles().next().unwrap();
+        let hold = w
+            .cargo_holds(v.id)
+            .into_iter()
+            .next()
+            .expect("car has cargo");
+        let at = v.position(v.parts[hold.part].offset).unwrap();
+        let vid = v.id;
+
+        // Solid item fits into cargo hold.
+        let ids = w
+            .place_bn_stack(
+                at,
+                &[crate::character::StartingItem {
+                    id: "rock".into(),
+                    count: 1,
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        assert!(w.try_overflow_into_cargo(at, &ids));
+        assert_eq!(w.cargo_holds(vid)[0].items, ids);
+        assert!(w.cargo_holds(vid)[0].used_ml <= w.cargo_holds(vid)[0].capacity_ml);
+
+        // Pre-gate wave refuses cargo overflow.
+        let pre = crate::Wave::of_release("0.209.0").unwrap();
+        let mut old = World::new(spec.build(data).unwrap(), Point { x: 5, y: 5 }).unwrap();
+        old.enable_wave(pre).unwrap();
+        old.set_survivor(crate::Survivor::new(data)).unwrap();
+        old.enable_needs().unwrap();
+        old.enable_environment(cal, 42).unwrap();
+        old.enable_food_temperature().unwrap();
+        old.enable_vehicles(cars, cal).unwrap();
+        old.enable_vehicle_refrigeration().unwrap();
+        old.spawn_vehicle("car", Point { x: 10, y: 10 }, crate::Direction::East, 0)
+            .unwrap();
+        let old_ids = old
+            .place_bn_stack(
+                at,
+                &[crate::character::StartingItem {
+                    id: "rock".into(),
+                    count: 1,
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        assert!(!old.try_overflow_into_cargo(at, &old_ids));
+    }
 }

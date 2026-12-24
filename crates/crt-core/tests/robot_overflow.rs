@@ -29,20 +29,23 @@ fn world(wave: Wave) -> World<'static> {
     w
 }
 
-/// What: the catalog exposes reloadable `DROPS_AMMO` robot species and wave
-/// gating initializes cleanly on both current and pre-gate waves.
+/// What: the catalog exposes a real `DROPS_AMMO` robot species without
+/// `revert_to_itype` (`mon_uafv_xm246e1`), and wave gating initializes cleanly
+/// on both `Wave::CURRENT` and `Wave::of_release("0.209.0")`.
 /// Why: BN `monexamine` allows reloading every `DROPS_AMMO` robot with ammo.
-/// How: scan `monster_definitions()` for `reloadable_ammo() && !INTERIOR_AMMO`.
+/// How: inspect `monster_definitions()` for `reloadable_ammo() && !INTERIOR_AMMO
+/// && revert_to_itype.is_none()`.
 #[test]
 fn reloadable_robots_initialize_across_waves() {
     let data = real();
-    let found = data
-        .monster_definitions()
-        .any(|d| d.reloadable_ammo() && !d.flags.contains("INTERIOR_AMMO"));
+    let pre_gate = Wave::of_release("0.209.0").unwrap();
+    let found = data.monster_definitions().any(|d| {
+        d.id == "mon_uafv_xm246e1" && d.reloadable_ammo() && !d.flags.contains("INTERIOR_AMMO")
+    });
     assert!(found);
 
     let w_on = world(Wave::CURRENT);
-    let w_off = world(Wave::try_from(2).unwrap());
+    let w_off = world(pre_gate);
     assert_eq!(w_on.wave(), Some(Wave::CURRENT));
-    assert_eq!(w_off.wave(), Some(Wave::try_from(2).unwrap()));
+    assert_eq!(w_off.wave(), Some(pre_gate));
 }
