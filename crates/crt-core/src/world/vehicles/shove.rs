@@ -85,12 +85,12 @@ impl World<'_> {
             self.in_wave(gates::VEH_SHOVE),
             "vehicle grabbing requires the rules of veh-shove"
         );
+        ensure!(
+            self.hp > 0 && !self.is_riding() && !self.grabbed() && self.boarded_vehicle().is_none(),
+            "cannot grab a vehicle right now"
+        );
         let active = self.active_zone().to_owned();
         let fleet = self.fleet.as_ref().context("vehicles are disabled")?;
-        ensure!(
-            fleet.state.boarded != Some(vehicle_id),
-            "cannot grab a vehicle you are aboard"
-        );
         let vehicle = fleet
             .state
             .vehicles
@@ -121,6 +121,9 @@ impl World<'_> {
     /// On failure, position, time, and stamina remain unchanged.
     pub fn shove_grabbed_vehicle(&mut self, dir: Direction) -> Result<(), ShoveRefusal> {
         if !self.in_wave(gates::VEH_SHOVE) {
+            return Err(ShoveRefusal::Disabled);
+        }
+        if self.hp == 0 || self.is_riding() || self.grabbed() || self.boarded_vehicle().is_some() {
             return Err(ShoveRefusal::Disabled);
         }
         let grab = self.vehicle_grab().ok_or(ShoveRefusal::NotGrabbing)?;
@@ -161,21 +164,37 @@ impl World<'_> {
         let Some(player_next) = self.player.neighbor(dir) else {
             return Err(ShoveRefusal::Blocked);
         };
+        let player_tile_open = self
+            .map
+            .at(player_next)
+            .is_some_and(|c| c.move_cost().is_some())
+            && self.npc_at(player_next).is_none()
+            && !self.zombies.iter().any(|z| z.position == player_next)
+            && self
+                .vehicle_at(player_next)
+                .map_or(true, |v| v.id == grab.vehicle);
+        if !player_tile_open {
+            return Err(ShoveRefusal::Blocked);
+        }
+        // Move the survivor onto the destination tile before nudging so pulling
+        // the vehicle into the vacated square succeeds atomically.
         let mut next = self.clone();
+        next.player = player_next;
         if !next.nudge_vehicle(grab.vehicle, (dx, dy)) {
             return Err(ShoveRefusal::Blocked);
         }
-        // Only step if the destination tile is passable and unoccupied after the nudge.
-        let occupied = next.vehicle_at(player_next).is_some()
-            || next.npc_at(player_next).is_some()
-            || next.zombies.iter().any(|z| z.position == player_next);
-        if !occupied
-            && next
-                .map
-                .at(player_next)
-                .is_some_and(|c| c.move_cost().is_some())
-        {
-            next.player = player_next;
+        let new_part_pos = next
+            .vehicle(grab.vehicle)
+            .and_then(|v| v.parts.get(grab.part).and_then(|p| v.position(p.offset)))
+            .ok_or(ShoveRefusal::Blocked)?;
+        if next.vehicle_at(next.player).is_some() || !adjacent(next.player, new_part_pos) {
+            return Err(ShoveRefusal::Blocked);
+        }
+        let moves = (400 * required_str) / strength.max(1);
+        let stamina_burn = (200 * required_str) / strength.max(1);
+        next.elapsed_moves = next.elapsed_moves.saturating_add(u64::from(moves));
+        if let Some(s) = next.survivor.as_mut() {
+            s.stamina = s.stamina.saturating_sub(stamina_burn);
         }
         *self = next;
         Ok(())
@@ -187,7 +206,7 @@ impl World<'_> {
         if !self.in_wave(gates::VEH_SHOVE) {
             return Err(ShoveRefusal::Disabled);
         }
-        if !self.is_riding() || !self.mount_powered() {
+        if self.hp == 0 || !self.is_riding() || !self.mount_powered() {
             return Err(ShoveRefusal::Disabled);
         }
         let target = self.player.neighbor(dir).ok_or(ShoveRefusal::Blocked)?;
@@ -198,6 +217,8 @@ impl World<'_> {
             return Err(ShoveRefusal::Blocked);
         }
         if next.vehicle_at(target).is_some()
+            || next.npc_at(target).is_some()
+            || next.zombies.iter().any(|z| z.position == target)
             || next
                 .map
                 .at(target)
@@ -211,7 +232,6 @@ impl World<'_> {
     }
 
     /// Validate persisted `vehicles::State::grab` on snapshot restore.
-    #[allow(dead_code)]
     pub(super) fn validate_vehicle_grab(&self, state: &State) -> Result<()> {
         let Some(grab) = state.grab else {
             return Ok(());
@@ -330,11 +350,63 @@ mod tests {
             .unwrap();
         assert_eq!(restored.vehicle_grab(), w.vehicle_grab());
 
-        // Shove east moves bicycle from x=4 to x=5.
+        // Shove east moves bicycle from x=4 to x=5 and charges BN moves/stamina.
         let before_moves = w.elapsed_moves;
+        let before_stamina = w.survivor.unwrap().stamina;
         w.shove_grabbed_vehicle(Direction::East).unwrap();
         assert_eq!(w.vehicle(vid).unwrap().origin, Point { x: 5, y: 3 });
-        assert_eq!(w.elapsed_moves, before_moves);
+        assert!(w.elapsed_moves > before_moves);
+        assert!(w.survivor.unwrap().stamina < before_stamina);
+
+        // Pulling moves the bicycle north into the vacated tile and stays adjacent on restore.
+        let before_pull_origin = w.vehicle(vid).unwrap().origin;
+        let pull_stand = {
+            let v = w.vehicle(vid).unwrap();
+            let pos = v.position(v.parts[part_idx].offset).unwrap();
+            pos.neighbor(Direction::North).unwrap()
+        };
+        w.player = pull_stand;
+        w.grab_vehicle(vid, part_idx).unwrap();
+        w.shove_grabbed_vehicle(Direction::North).unwrap();
+        assert_eq!(w.vehicle(vid).unwrap().origin.y, before_pull_origin.y - 1);
+        let pull_snap = w.snapshot().unwrap();
+        let (mut pull_restored, _, _) = test_world(Wave::CURRENT, "bicycle", 8);
+        pull_restored
+            .restore_snapshot(&pull_snap, |_| anyhow::bail!("no zones"))
+            .unwrap();
+        assert_eq!(pull_restored.vehicle_grab(), w.vehicle_grab());
+
+        // Tampered 0.209.0 snapshot carrying `grab` is rejected.
+        let (mut legacy, _, _) = test_world(Wave::of_release("0.209.0").unwrap(), "bicycle", 8);
+        assert!(legacy
+            .restore_snapshot(&pull_snap, |_| anyhow::bail!("no zones"))
+            .is_err());
+
+        // Blocked by a creature leaves position, time, and stamina unchanged.
+        let mut blocked_w = w.clone();
+        let block_pos = {
+            let v = blocked_w.vehicle(vid).unwrap();
+            v.parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .max_by_key(|p| p.x)
+                .unwrap()
+                .neighbor(Direction::East)
+                .unwrap()
+        };
+        blocked_w.spawn_monster(block_pos, "mon_zombie").unwrap();
+        let b_moves = blocked_w.elapsed_moves;
+        let b_stam = blocked_w.survivor.unwrap().stamina;
+        let b_pos = blocked_w.vehicle(vid).unwrap().origin;
+        let b_player = blocked_w.player;
+        assert!(matches!(
+            blocked_w.shove_grabbed_vehicle(Direction::East),
+            Err(ShoveRefusal::Blocked)
+        ));
+        assert_eq!(blocked_w.vehicle(vid).unwrap().origin, b_pos);
+        assert_eq!(blocked_w.player, b_player);
+        assert_eq!(blocked_w.elapsed_moves, b_moves);
+        assert_eq!(blocked_w.survivor.unwrap().stamina, b_stam);
 
         // Strength check: a heavy vehicle refuses with TooHeavy and leaves everything unchanged.
         let (mut heavy, hvid, hpart) = test_world(Wave::CURRENT, "car", 1);
