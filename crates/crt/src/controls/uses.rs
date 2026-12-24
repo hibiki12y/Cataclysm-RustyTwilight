@@ -5,6 +5,7 @@ use anyhow::{bail, Context, Result};
 use crt_core::{combat_tool_needs_square, ItemUse};
 
 use super::{
+    gadget_uses,
     panels::{Deed, PanelDef, Step},
     treatment_choices, Session,
 };
@@ -52,6 +53,9 @@ fn unpacked(row: u64) -> Result<(u64, usize)> {
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let (item, slot) = unpacked(row)?;
+    if gadget_uses::owns(&game.mission.world, row, item, slot) {
+        return gadget_uses::choose(game, row, item, slot, deed);
+    }
     let world = &mut game.mission.world;
     let (_, action) = world.use_action(item, slot).context("no such item")?;
     // The capture action of BN is the one that asks for a square.

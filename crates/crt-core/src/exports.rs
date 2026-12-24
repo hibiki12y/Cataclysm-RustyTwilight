@@ -460,7 +460,7 @@ pub use crate::world::{BrokenPart, PartFate};
 pub use crate::world::{BuildReport, RampKind, RampReport, StairKind, StairReport};
 pub use crate::world::{ButcheryReport, Carved};
 pub use crate::world::{DamageReport, Flared};
-pub use crate::world::{HeatReport, Heater, UseReport, HEAT_MOVES, THAW_MOVES};
+pub use crate::world::{HeatReport, Heater, Inscription, UseReport, HEAT_MOVES, THAW_MOVES};
 pub use crate::world::{ImplantSign, SignKind};
 pub use crate::world::{ImportLimit, LimitExceeded};
 pub use crate::world::{Meeting, ShotLine, ShotStop};

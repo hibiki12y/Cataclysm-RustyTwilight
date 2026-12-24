@@ -41,7 +41,7 @@ mod injuries;
 pub use injuries::CareReport;
 mod instruments;
 mod items;
-pub use items::{HeatReport, Heater, HEAT_MOVES, THAW_MOVES};
+pub use items::{HeatReport, Heater, Inscription, HEAT_MOVES, THAW_MOVES};
 mod lifecycle;
 mod loot_zones;
 #[cfg(feature = "lua")]
@@ -913,6 +913,12 @@ impl<'a> World<'a> {
         let result = match action {
             Action::Step(_) | Action::Hurl { .. } if self.knocked_down() => {
                 self.try_stand();
+                Outcome::Waited
+            }
+            // BN's movement keys drive the car under remote control.
+            Action::Step(direction) if self.rc_controller().is_some() => {
+                cost = self.drive_controlled_car(direction);
+                silent = true;
                 Outcome::Waited
             }
             _ if struggle => {

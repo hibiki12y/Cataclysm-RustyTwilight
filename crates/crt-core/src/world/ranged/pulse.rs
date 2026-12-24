@@ -242,6 +242,7 @@ impl World<'_> {
             self.emp_machines(center, radius);
             if self.exposed(center, self.player, radius).is_some() {
                 self.emp_power();
+                self.pulse_cuffs();
             }
             self.drain_ground_tools(center, radius);
         }

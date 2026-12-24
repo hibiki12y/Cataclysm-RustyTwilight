@@ -104,12 +104,22 @@ pub(in crate::world) fn cannot_run(
     cells: &BTreeSet<String>,
 ) -> Option<ToolEffect> {
     let draws = def.power_draw > 0 || def.turns_per_charge > 0;
+    // The radio tools are left running by their own uses.
+    let effects = (!super::radio::radio_runs(def)).then(|| refusal(def));
     let unpowered = def.tool_capacity == 0 && cells.is_empty();
-    refusal(def).or_else(|| (draws && unpowered).then_some(ToolEffect::Fuel))
+    effects
+        .flatten()
+        .or_else(|| (draws && unpowered).then_some(ToolEffect::Fuel))
 }
 
 /// Whether some switch of the catalog leaves the type `id` running.
 pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
+    if data
+        .item_definition(id)
+        .is_some_and(super::radio::radio_runs)
+    {
+        return true;
+    }
     let mut uses = data.item_definitions().flat_map(|def| def.uses.values());
     uses.any(|a| {
         let rule = match &a.rule {
@@ -493,6 +503,7 @@ impl World<'_> {
                 self.part_off(id);
             }
         }
+        self.tick_radio_cars();
         self.tick_powered_armor(from, to);
         self.tick_running_effects(from, to);
         self.tick_emitters(from, to);
@@ -626,13 +637,18 @@ impl World<'_> {
                 _ => None,
             });
         }
+        // A car that runs dry is off; a remote control only goes dark.
+        let radio = super::radio::radio_runs(def);
+        if radio && next.is_none() && def.uses.values().any(|a| a.action == "RADIOCARON") {
+            next = data.item_kind("radio_car");
+        }
         let carried = matches!(self.place(id), Some(Place::Carried));
         let name = self.item_id(kind).to_owned();
         self.set_running(id, None);
         self.eject_tool_cell(id);
         match next {
             Some(to) => self.retype(id, to),
-            None if cause == ToolStop::Empty => self.destroy_tool(id),
+            None if cause == ToolStop::Empty && !radio => self.destroy_tool(id),
             None => {}
         }
         if carried {
@@ -778,7 +794,7 @@ impl World<'_> {
     }
 
     /// A tool without a type to revert to is gone, like a burned candle.
-    fn destroy_tool(&mut self, id: u64) {
+    pub(in crate::world) fn destroy_tool(&mut self, id: u64) {
         let Some(batch) = self.items.cargo.remove(&id) else {
             self.dismiss_item(id);
             return;

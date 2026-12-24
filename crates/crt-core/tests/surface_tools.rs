@@ -5,8 +5,8 @@
 use std::{path::Path, sync::OnceLock};
 
 use crt_core::{
-    BnSave, BodyPart, Calendar, Catalog, FieldKind, MapSpec, Point, TowelOutcome, Wave, World,
-    MOVES_PER_TURN,
+    BnSave, BodyPart, Calendar, Catalog, FieldKind, Inscription, MapSpec, Point, TowelOutcome,
+    Wave, World, MOVES_PER_TURN,
 };
 use serde_json::{json, Value};
 
@@ -84,7 +84,7 @@ fn mop_clears_spill_fields_and_spends_150_moves_per_tile() {
     assert_eq!(w.field_at(HOME, FieldKind::Smoke), 1);
 }
 
-/// Inscriptions on items persist in `NativeItemState::vars["description"]`,
+/// Inscriptions on items persist in the item's `item_label` variable,
 /// graffiti and paint colours on squares persist in `WorldSnapshot::surface_marks`,
 /// empty marks are omitted, and earlier-wave saves reject tampered marks.
 #[test]
@@ -93,8 +93,8 @@ fn inscribe_and_paint_persist_across_snapshot_and_reject_older_wave() {
     import_items(
         &mut w,
         json!([
-            {"typeid": "permanent_marker"},
-            {"typeid": "spray_can"},
+            {"typeid": "permanent_marker", "charges": 100},
+            {"typeid": "spray_can", "charges": 20},
             {"typeid": "crowbar"}
         ]),
     );
@@ -107,12 +107,15 @@ fn inscribe_and_paint_persist_across_snapshot_and_reject_older_wave() {
     assert!(empty_raw.get("surface_marks").is_none());
 
     // Self-inscription, non-tool items, and control chars are refused.
-    assert!(w.inscribe_item(marker, marker, "nope").is_err());
+    assert!(w
+        .inscribe_item(marker, marker, Inscription::Label, "nope")
+        .is_err());
     assert!(w.inscribe_tile(crowbar, EAST, "BAD").is_err());
     assert!(w.paint_tile(crowbar, EAST, "red").is_err());
     assert!(w.paint_tile(spray, EAST, "red\nblue").is_err());
 
-    w.inscribe_item(marker, crowbar, "Mine").unwrap();
+    w.inscribe_item(marker, crowbar, Inscription::Label, "Mine")
+        .unwrap();
     assert_eq!(w.item_inscription(crowbar), Some("Mine"));
     w.inscribe_tile(marker, EAST, "SAFE").unwrap();
     w.paint_tile(spray, EAST, "red").unwrap();
@@ -122,8 +125,8 @@ fn inscribe_and_paint_persist_across_snapshot_and_reject_older_wave() {
     import_items(
         &mut resumed,
         json!([
-            {"typeid": "permanent_marker"},
-            {"typeid": "spray_can"},
+            {"typeid": "permanent_marker", "charges": 100},
+            {"typeid": "spray_can", "charges": 20},
             {"typeid": "crowbar"}
         ]),
     );
