@@ -229,6 +229,44 @@ impl World<'_> {
         self.racked_holding(carrier_id, rack_part).is_some()
     }
 
+    /// Shift saved `RackMount.parts` indices down after removing part `removed`
+    /// from `carrier_id`.
+    pub(super) fn shift_rack_parts(&mut self, carrier_id: u32, removed: usize) {
+        let Some(fleet) = self.fleet.as_mut() else {
+            return;
+        };
+        for other in &mut fleet.state.vehicles {
+            if let Some(mount) = other.systems.racked.as_mut() {
+                if mount.carrier == carrier_id {
+                    for idx in &mut mount.parts {
+                        if *idx > removed {
+                            *idx -= 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Move every vehicle racked on `carrier_id` into the new zone and origin
+    /// when the carrier crosses a map boundary.
+    pub(super) fn move_racked_with(&mut self, carrier_id: u32, zone: &str, origin: Point) {
+        let Some(fleet) = self.fleet.as_mut() else {
+            return;
+        };
+        for other in &mut fleet.state.vehicles {
+            if other
+                .systems
+                .racked
+                .as_ref()
+                .is_some_and(|m| m.carrier == carrier_id)
+            {
+                other.zone = zone.to_owned();
+                other.origin = origin;
+            }
+        }
+    }
+
     fn candidate_rackable(&self, carrier: &Vehicle, cand: &Vehicle) -> bool {
         if cand.id == carrier.id
             || cand.zone != carrier.zone
@@ -427,5 +465,115 @@ impl World<'_> {
         } else {
             self.rack_vehicle(carrier_id, rack_part)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::data, Calendar, MapSpec, Wave};
+    use serde_json::json;
+
+    fn mini_catalog() -> VehicleCatalog {
+        let raw = json!([
+            {"type":"vehicle_part","id":"frame","item":"plate","location":"structure","symbol":"+",
+                "durability":100,"flags":["MOUNTABLE","INITIAL_PART"]},
+            {"type":"vehicle_part","id":"wheel","item":"tire","symbol":"0","durability":60,
+                "flags":["WHEEL","STEERABLE"]},
+            {"type":"vehicle_part","id":"seat","item":"plate","symbol":"#","durability":50,
+                "flags":["SEAT","BOARDABLE","CONTROLS"]},
+            {"type":"vehicle_part","id":"bike_rack","item":"plate","location":"on_roof","symbol":"=",
+                "durability":150,"flags":["BIKE_RACK_VEH","MULTISQUARE"]},
+            {"type":"vehicle","id":"carrier","name":"carrier","parts":[
+                {"x":0,"y":0,"parts":["frame","seat","wheel"]},
+                {"x":0,"y":1,"parts":["frame","bike_rack"]},
+                {"x":0,"y":2,"parts":["frame","bike_rack"]}]},
+            {"type":"vehicle","id":"mini","name":"mini","parts":[
+                {"x":0,"y":0,"parts":["frame","bike_rack","wheel"]}]},
+            {"type":"vehicle","id":"cart","name":"cart","parts":[
+                {"x":0,"y":0,"parts":["frame","wheel"]}]}
+        ]);
+        VehicleCatalog::from_json(&raw.to_string()).unwrap()
+    }
+
+    fn yard() -> World<'static> {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec![".........."; 10],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_vehicles(&mini_catalog(), Calendar::default())
+            .unwrap();
+        w
+    }
+
+    /// Checks that `shoved_mass(carrier)` increases by the racked vehicle's
+    /// mass when loaded and returns to baseline when unloaded, that removing
+    /// an earlier unoccupied part shifts `RackMount.parts` cleanly across
+    /// `snapshot()`/`restore_snapshot()`, and that a vehicle carrying another
+    /// racked vehicle cannot itself be racked.
+    #[test]
+    fn racked_mass_part_shift_and_no_nesting() {
+        let mut w = yard();
+        let carrier = w
+            .spawn_vehicle("carrier", Point { x: 2, y: 2 }, Direction::East, 0)
+            .unwrap();
+        let rack_idx = w
+            .vehicle(carrier)
+            .unwrap()
+            .parts
+            .iter()
+            .position(|p| p.part == "bike_rack")
+            .unwrap();
+        let mini = w
+            .spawn_vehicle("mini", Point { x: 3, y: 3 }, Direction::East, 0)
+            .unwrap();
+        let mini_rack = w
+            .vehicle(mini)
+            .unwrap()
+            .parts
+            .iter()
+            .position(|p| p.part == "bike_rack")
+            .unwrap();
+        let cart = w
+            .spawn_vehicle("cart", Point { x: 4, y: 3 }, Direction::East, 0)
+            .unwrap();
+
+        // Rack `cart` onto `mini`, then verify `carrier` cannot rack `mini`.
+        assert_eq!(w.rack_vehicle(mini, mini_rack).unwrap(), cart);
+        assert!(w.rack_vehicle(carrier, rack_idx).is_err());
+
+        // Unrack `cart`, measure baseline masses, then rack `mini` onto `carrier`.
+        assert_eq!(w.unrack_vehicle(mini, mini_rack).unwrap(), cart);
+        let base_carrier = w.shoved_mass(carrier).unwrap();
+        let mini_mass = w.shoved_mass(mini).unwrap();
+        assert_eq!(w.rack_vehicle(carrier, rack_idx).unwrap(), mini);
+        assert_eq!(w.shoved_mass(carrier).unwrap(), base_carrier + mini_mass);
+
+        // Removing an earlier unoccupied part (index 0) shifts `RackMount.parts`.
+        w.vehicle_mut(carrier).parts.remove(0);
+        w.shift_rack_parts(carrier, 0);
+        let snap = w.snapshot().unwrap();
+        let mut restored = yard();
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        assert_eq!(
+            restored.racked_vehicles(carrier),
+            vec![(rack_idx - 1, mini)]
+        );
+
+        // Unloading returns `shoved_mass(carrier)` to baseline (minus removed part).
+        let loaded_mass = restored.shoved_mass(carrier).unwrap();
+        assert_eq!(
+            restored.unrack_vehicle(carrier, rack_idx - 1).unwrap(),
+            mini
+        );
+        assert_eq!(
+            restored.shoved_mass(carrier).unwrap(),
+            loaded_mass - mini_mass
+        );
     }
 }
