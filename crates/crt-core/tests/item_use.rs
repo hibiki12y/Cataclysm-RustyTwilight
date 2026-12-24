@@ -104,11 +104,12 @@ fn unsupported_drugs_are_still_no_food() {
 
 /// Actions without a rule are not offered by the menu and a direct use says
 /// which rule is missing and changes nothing. `ecig` (`consume_drug`) is now
-/// handled by `sm-drugs`, and `banjo` (`musical_instrument`) by `sm-recreation`.
+/// handled by `sm-drugs`, and `banjo` (`musical_instrument`) and the practice of
+/// a `laptop` (`train_skill`) by `sm-recreation`.
 #[test]
 fn actions_without_a_rule_are_not_offered() {
     let mut w = game(real(), Wave::CURRENT);
-    let (id, action) = ("laptop", "train_skill");
+    let (id, action) = ("laptop", "EINKTABLETPC");
     let item = give(&mut w, real(), id);
     let uses = &real().item_definition(id).unwrap().uses;
     let slot = uses.values().position(|u| u.action == action).unwrap();
