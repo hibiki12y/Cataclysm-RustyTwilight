@@ -317,8 +317,6 @@ fn cruise_device_cycles_and_shows_on_vehicle_screen() {
         assert!(screen.contains(want), "{screen}");
     }
 }
-<<<<<<< ours
-=======
 
 /// What: the removal of a wheel names the jack and the strength it needs, in
 /// both languages at both sizes. Why: `veh-workshop` acceptance 1. How: open
@@ -338,4 +336,3 @@ fn a_wheel_removal_names_its_jack() {
     assert!(ko.iter().all(|f| f.contains("필요: 잭")), "{}", ko[0]);
     assert!(en.iter().all(|f| f.contains("Needs jack")), "{}", en[0]);
 }
->>>>>>> theirs

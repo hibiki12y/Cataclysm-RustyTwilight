@@ -357,7 +357,10 @@ mod tests {
                 })
             })
             .collect();
-        let failures: Vec<Value> = ALL_FAILURES.iter().map(|f| json!({ "action": f })).collect();
+        let failures: Vec<Value> = ALL_FAILURES
+            .iter()
+            .map(|f| json!({ "action": f }))
+            .collect();
         let raw = json!([
             [1, 1],
             {

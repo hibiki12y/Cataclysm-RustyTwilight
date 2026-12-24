@@ -512,7 +512,11 @@ fn temple_traps_tell_only_what_is_heard_and_felt() {
                 told.history
                     .rows()
                     .any(|(_, e)| e.message.text(language) == wanted),
-                "{id}"
+                "{id} {keys}: {:?}",
+                told.history
+                    .rows()
+                    .map(|(_, e)| e.message.text(language))
+                    .collect::<Vec<_>>()
             );
         }
     }

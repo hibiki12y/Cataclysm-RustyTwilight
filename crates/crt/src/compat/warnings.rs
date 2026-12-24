@@ -110,6 +110,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Power connections outside the imported submaps were cut.", "가져온 서브맵 밖으로 나가는 전력 연결은 끊었습니다."),
     ("Zones of the unknown BN type {} were omitted.", "알 수 없는 BN 종류 {}의 구역은 제외했습니다."),
     ("BN zones in another dimension were omitted.", "다른 차원에 있는 BN 구역은 제외했습니다."),
+    ("A tow cable without its other vehicle came off and lies beside it.", "상대 차량이 없는 견인줄은 풀려서 차량 옆에 놓입니다."),
     ("A BN vehicle zone outside its vehicle was omitted.", "차량 밖에 저장된 BN 차량 구역은 제외했습니다."),
     ("The name of a BN zone was shortened.", "BN 구역의 이름을 줄였습니다."),
     ("Unknown or repeated categories of a BN zone were omitted.", "BN 구역의 알 수 없거나 겹치는 분류는 제외했습니다."),
