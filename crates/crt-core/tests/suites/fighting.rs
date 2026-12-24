@@ -21,6 +21,8 @@ mod combat_rules;
 mod conditions;
 #[path = "../cover_damage.rs"]
 mod cover_damage;
+#[path = "../deployers.rs"]
+mod deployers;
 #[path = "../flash_and_gas.rs"]
 mod flash_and_gas;
 #[path = "../guard_order.rs"]

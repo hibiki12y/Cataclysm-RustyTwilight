@@ -55,7 +55,7 @@ mod stamina;
 pub(crate) mod status;
 pub use status::ModifierRule;
 mod effect_types;
-mod tactics;
+pub(crate) mod tactics;
 mod traps;
 mod vitamins;
 mod weapon;
