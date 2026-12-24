@@ -15,6 +15,9 @@ pub enum NpcAction {
     Guard,
     Settle,
     Forage,
+    /// Set a companion to work alone.
+    Work(super::LaborKind),
+    StopWork,
     Accept,
     ClaimVictory,
     Complete {
@@ -515,6 +518,13 @@ impl World<'_> {
         } else {
             None
         };
+        // Another duty ends the work of a companion.
+        if matches!(
+            action,
+            NpcAction::Follow | NpcAction::Guard | NpcAction::Settle | NpcAction::Forage
+        ) {
+            self.end_labor(id);
+        }
         let npc = self.npc(id).expect("registered");
         let zone = npc.zone.clone();
         let faction = npc.faction.clone();
@@ -608,6 +618,8 @@ impl World<'_> {
                 self.change_company(id, Phase::StopEscort);
                 self.clear_orders_on_leave(id);
             }
+            NpcAction::Work(kind) => self.assign_labor(id, kind)?,
+            NpcAction::StopWork => self.stop_labor(id)?,
             NpcAction::Forage => {
                 ensure!(npc.duty == Duty::Settled, "assign a resident to forage");
                 self.npc_mut(id).duty = Duty::Forage;

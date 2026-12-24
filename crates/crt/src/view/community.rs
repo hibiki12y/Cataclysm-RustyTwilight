@@ -12,7 +12,7 @@ use crate::controls::{AnimalJob, CommunityInput, CommunityMenu, NativeMissionHin
 use crate::mission::Mission;
 use crt_core::{
     community::{
-        Duty, Goal, NativeObjective, Npc, Objective, Parts, PersonGoal, QuestStatus,
+        Duty, Goal, LaborKind, NativeObjective, Npc, Objective, Parts, PersonGoal, QuestStatus,
         ResidentEffect, ResidentMood, TrainingBlock, TrainingOffer, TrainingRoute,
     },
     BodyPart, Point, World,
@@ -64,6 +64,15 @@ impl Language {
         }
     }
 
+    pub(super) fn labor(self, kind: LaborKind) -> &'static str {
+        match kind {
+            LaborKind::Sort => self.text("물품 정리", "Sort items"),
+            LaborKind::Till => self.text("밭 갈기", "Till plots"),
+            LaborKind::ChopTrees => self.text("벌목", "Chop trees"),
+            LaborKind::Fish => self.text("낚시", "Fish"),
+        }
+    }
+
     fn topic(self, input: CommunityInput) -> &'static str {
         use CommunityInput::*;
         match input {
@@ -80,6 +89,8 @@ impl Language {
             Guard => self.text("경계 요청", "Guard"),
             Settle => self.text("정착 요청", "Settle"),
             Forage => self.text("채집 요청", "Forage"),
+            Work(kind) => self.labor(kind),
+            StopWork => self.text("작업 중지", "Stop work"),
             Accept => self.text("의뢰 수락", "Accept mission"),
             Complete => self.text("의뢰 완료", "Complete mission"),
             ClaimVictory => self.text("허위 보고", "False report"),
@@ -1709,7 +1720,9 @@ impl View {
                     "[ ] {}/{}   {}   HP {}/{}   {}",
                     menu.npc + 1,
                     count,
-                    lang.duty(npc.duty),
+                    world
+                        .resident_labor(npc.id)
+                        .map_or_else(|| lang.duty(npc.duty), |kind| lang.labor(kind)),
                     npc.hp,
                     npc.max_hp(),
                     npc.name

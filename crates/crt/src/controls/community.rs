@@ -5,13 +5,15 @@ mod dialogue;
 mod markers;
 pub(crate) mod orders;
 mod trade;
+#[cfg(test)]
+mod work_tests;
 pub(crate) use markers::{AnimalJob, NativeMissionHint};
 pub(crate) use trade::{deals, Draft};
 
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     community::{
-        ClaimResult, DaveReply, Npc, NpcAction, QuestStatus, TeacherSkill, TeacherSpell,
+        ClaimResult, DaveReply, LaborKind, Npc, NpcAction, QuestStatus, TeacherSkill, TeacherSpell,
         TeacherStyle, TrainingOffer,
     },
     Direction, Freshness, World,
@@ -37,6 +39,8 @@ pub enum CommunityInput {
     Guard,
     Settle,
     Forage,
+    Work(LaborKind),
+    StopWork,
     Accept,
     Complete,
     ClaimVictory,
@@ -67,6 +71,11 @@ impl CommunityInput {
             Guard => 'g',
             Settle => 't',
             Forage => 'v',
+            Work(LaborKind::Sort) => '5',
+            Work(LaborKind::Till) => '6',
+            Work(LaborKind::ChopTrees) => '7',
+            Work(LaborKind::Fish) => '8',
+            StopWork => '9',
             Accept => 'a',
             Complete => 'c',
             ClaimVictory => '!',
@@ -616,6 +625,8 @@ impl CommunityMenu {
             Guard => NpcAction::Guard,
             Settle => NpcAction::Settle,
             Forage => NpcAction::Forage,
+            Work(kind) => NpcAction::Work(kind),
+            StopWork => NpcAction::StopWork,
             Accept => NpcAction::Accept,
             ClaimVictory => {
                 self.claim_chance(game, npc)
@@ -1007,6 +1018,11 @@ impl Session<'_> {
                     Guard,
                     Settle,
                     Forage,
+                    Work(LaborKind::Sort),
+                    Work(LaborKind::Till),
+                    Work(LaborKind::ChopTrees),
+                    Work(LaborKind::Fish),
+                    StopWork,
                     Accept,
                     Complete,
                     ClaimVictory,
