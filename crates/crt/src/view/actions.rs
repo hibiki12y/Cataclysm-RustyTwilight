@@ -56,6 +56,10 @@ impl Language {
             return panels::current(game, self).map_or(Vec::new(), |list| list.actions);
         }
         let (current, keys) = self.actions(game);
+        // A seated survivor has the driving actions in place of the main list.
+        // Only that list of an open screen offers the vehicle (`$`), and the
+        // lists, which include the devices of the vehicle, stay in reach.
+        let seated = current && keys.iter().any(|&(key, _)| key == '$');
         let keys = keys.into_iter().map(|(key, label)| {
             let pick = if current {
                 Command::Key { key }
@@ -64,7 +68,7 @@ impl Language {
             };
             item(Some(key), label, pick)
         });
-        let lists = game.lists().filter(|_| !current).map(|def| {
+        let lists = game.lists().filter(|_| !current || seated).map(|def| {
             let (ko, en) = def.label;
             let id = def.id.into();
             item(def.key, self.text(ko, en), Command::Panel { id })
