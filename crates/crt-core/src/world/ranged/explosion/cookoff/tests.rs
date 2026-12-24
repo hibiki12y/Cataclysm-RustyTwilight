@@ -3,8 +3,9 @@
 //! `map::bash_ter_success`.
 use super::super::BlastQueue;
 use crate::{
-    catalog::checkout::data as checkout, character::StartingItem, random::Random, world::death::KillCredit, Action,
-    Calendar, Catalog, Cell, FieldKind, Map, Point, Survivor, Wave, World,
+    catalog::checkout::data as checkout, character::StartingItem, random::Random,
+    world::death::KillCredit, Action, Calendar, Catalog, Cell, FieldKind, Map, Point, Survivor,
+    Wave, World,
 };
 use serde_json::{json, Value};
 
@@ -24,7 +25,11 @@ fn yard(wave: Wave, tiles: &[(Point, &str, Option<&str>)]) -> World<'static> {
     ground(checkout(), wave, tiles)
 }
 
-fn ground(data: &'static Catalog, wave: Wave, tiles: &[(Point, &str, Option<&str>)]) -> World<'static> {
+fn ground(
+    data: &'static Catalog,
+    wave: Wave,
+    tiles: &[(Point, &str, Option<&str>)],
+) -> World<'static> {
     let cells = (0..SIZE.1)
         .flat_map(|y| (0..SIZE.0).map(move |x| Point { x, y }))
         .map(|p| {
@@ -124,7 +129,10 @@ fn a_smoke_round_lays_its_cloud() {
     let mut w = start();
     let rounds = lying(&w, "84x246mm_smoke");
     hit(&mut w, CENTER, 29, 3);
-    assert_eq!((lying(&w, "84x246mm_smoke"), smoke(&w, at(6, 0))), (rounds, 0));
+    assert_eq!(
+        (lying(&w, "84x246mm_smoke"), smoke(&w, at(6, 0))),
+        (rounds, 0)
+    );
     hit(&mut w, CENTER, 30, 3);
     assert!(lying(&w, "84x246mm_smoke") < rounds);
     assert_eq!(smoke(&w, at(6, 0)), 3);
@@ -143,7 +151,8 @@ fn a_napalm_round_burns_and_bursts() {
     let mut w = yard(Wave::CURRENT, &[(at(0, 2), "t_door_c", None)]);
     w.spawn_monster(at(2, 0), "mon_zombie").unwrap();
     let hp = w.zombies[0].hp;
-    w.place_item_by_id(CENTER, "incendiary_hm_rocket", 1).unwrap();
+    w.place_item_by_id(CENTER, "incendiary_hm_rocket", 1)
+        .unwrap();
     hit(&mut w, CENTER, 30, 3);
     assert_eq!(lying(&w, "incendiary_hm_rocket"), 0);
     assert!(w.field_at(at(1, 1), FieldKind::Fire) > 0);
@@ -167,9 +176,10 @@ fn an_explosive_round_bursts_only_with_the_rule() {
     assert!(lying(&w, "bolt_explosive") < 3);
     let old = Wave::of_release("0.209.0").unwrap();
     let mut w = scene(old);
-    let grenade = w.map.catalog().explosion_stats(
-        w.map.catalog().item_kind("grenade_act").unwrap(),
-    );
+    let grenade = w
+        .map
+        .catalog()
+        .explosion_stats(w.map.catalog().item_kind("grenade_act").unwrap());
     w.blast_at(CENTER, grenade.unwrap(), w.elapsed_moves);
     assert_eq!(lying(&w, "bolt_explosive"), 3);
     reload(&w, scene(old));
