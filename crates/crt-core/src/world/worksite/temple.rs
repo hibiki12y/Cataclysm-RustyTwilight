@@ -134,7 +134,8 @@ impl World<'_> {
     /// Flip a temple switch at `at` (BN `iexamine::fswitch`). Toggles matching
     /// colored rock/floor tiles across `y in at.y..=at.y + 5` and schedules
     /// `TimedEventKind::TempleSpawn` in 3 seconds when lifecycle is enabled.
-    /// Returns the number of tiles changed.
+    /// Returns the number of tiles changed. Rock never closes over a creature,
+    /// see `set_temple_tiles`.
     pub fn flip_temple_switch(&mut self, at: Point) -> Result<usize> {
         ensure!(
             self.in_wave(gates::W_TEMPLE),
@@ -167,17 +168,12 @@ impl World<'_> {
                 };
                 if let Some(next_id) = toggled_terrain(&switch_id, &cell.terrain.id) {
                     if let Some(terrain) = self.map.catalog().terrain(next_id) {
-                        updates.push((p, terrain));
+                        updates.push((p, Cell { terrain, ..cell }));
                     }
                 }
             }
         }
-        let changed = updates.len();
-        for (p, terrain) in updates {
-            if let Some(cell) = self.map.at(p) {
-                self.edit_site(p, Cell { terrain, ..cell });
-            }
-        }
+        let changed = self.set_temple_tiles(updates);
         if self.lifecycle.is_some() {
             self.schedule_event(TimedEventKind::TempleSpawn, 3)?;
         }

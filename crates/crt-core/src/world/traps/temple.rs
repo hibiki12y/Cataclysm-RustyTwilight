@@ -27,7 +27,7 @@ fn swapped_by(underfoot: &str) -> Option<[&'static str; 2]> {
     }
 }
 
-impl World<'_> {
+impl<'a> World<'a> {
     pub(super) fn temple_traps_enabled(&self) -> bool {
         // A changed tile and the flood need a site that is saved.
         self.in_wave(gates::COMBAT_TEMPLE_TRAPS) && self.settlement_enabled()
@@ -109,46 +109,51 @@ impl World<'_> {
         let (Some(floor), Some(rock)) = (data.terrain(floor), data.terrain(rock)) else {
             return TrapEffect::RockShift;
         };
+        // Each square is decided once, from the map before the change.
+        let changes = square(&self.map, p, u16::MAX)
+            .filter_map(|at| {
+                let cell = self.map.at(at)?;
+                let terrain = match &cell.terrain.id {
+                    id if *id == rock.id => floor,
+                    id if *id == floor.id => rock,
+                    _ => return None,
+                };
+                Some((at, Cell { terrain, ..cell }))
+            })
+            .collect();
+        self.set_temple_tiles(changes);
+        TrapEffect::RockShift
+    }
+
+    /// Change floor and rock of the temple at once and return the number of
+    /// changed squares. Rock pushes a creature off its square. It leaves the
+    /// floor under the survivor, a vehicle, a camp and a creature that has no
+    /// place to go: a creature inside rock could not be saved.
+    pub(in crate::world) fn set_temple_tiles(&mut self, tiles: Vec<(Point, Cell<'a>)>) -> usize {
         let camp = self.camp().map(|c| c.position);
         let mut changes = Vec::new();
         let mut occupied = Vec::new();
-        // Each square is decided once, from the map before the change.
-        for at in square(&self.map, p, u16::MAX) {
-            let Some(cell) = self.map.at(at) else {
-                continue;
-            };
-            let terrain = if cell.terrain.id == rock.id {
-                floor
-            } else if cell.terrain.id != floor.id
-                || at == self.player
-                || camp == Some(at)
-                || self.vehicle_at(at).is_some()
-            {
+        for (at, cell) in tiles {
+            if !cell.terrain.id.starts_with("t_rock_") {
+                changes.push((at, cell));
+            } else if at == self.player || camp == Some(at) || self.vehicle_at(at).is_some() {
                 continue;
             } else if self.npc_at(at).is_some() || self.zombies.iter().any(|m| m.position == at) {
-                occupied.push(at);
-                continue;
+                occupied.push((at, cell));
             } else {
-                rock
-            };
-            changes.push((at, Cell { terrain, ..cell }));
-        }
-        self.edit_sites(changes);
-        // The map changes at once, so that the next one cannot land here.
-        for at in occupied {
-            if let Some(cell) = self.map.at(at) {
-                if self.push_from_rock(at) {
-                    self.edit_site(
-                        at,
-                        Cell {
-                            terrain: rock,
-                            ..cell
-                        },
-                    );
-                }
+                changes.push((at, cell));
             }
         }
-        TrapEffect::RockShift
+        let mut changed = changes.len();
+        self.edit_sites(changes);
+        // The map changes at once, so that the next one cannot land here.
+        for (at, cell) in occupied {
+            if self.push_from_rock(at) {
+                self.edit_site(at, cell);
+                changed += 1;
+            }
+        }
+        changed
     }
 
     /// Move the creature at `from` to the nearest free square of the floor.
