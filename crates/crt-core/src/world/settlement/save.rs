@@ -70,8 +70,11 @@ impl<'a> World<'a> {
                 saved.networks.as_ref(),
                 self.elapsed_moves,
             )?;
+            let fluid_networks =
+                super::fluid::FluidNetworks::restore(saved.fluid_networks.as_ref(), self)?;
             let mut restored = Settlement {
                 networks,
+                fluid_networks,
                 calendar: current.calendar,
                 ..saved.clone()
             };

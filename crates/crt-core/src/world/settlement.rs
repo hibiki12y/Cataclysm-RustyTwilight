@@ -13,6 +13,7 @@ pub(in crate::world) mod cutting;
 mod deployables;
 pub(super) mod examine;
 mod fluid;
+pub use fluid::{FluidOmt, FluidStats};
 mod fungal_terrain;
 mod grid;
 mod network;
@@ -62,6 +63,8 @@ pub(super) struct Settlement {
     zones: BTreeMap<String, Site>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     networks: Option<network::Networks>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fluid_networks: Option<fluid::FluidNetworks>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -361,6 +364,7 @@ impl<'a> World<'a> {
             water_rolls: None,
             zones: BTreeMap::new(),
             networks: None,
+            fluid_networks: None,
         });
         self.enter_settlement(0);
         Ok(())
