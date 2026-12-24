@@ -32,6 +32,7 @@ pub use super::combat::MutationStrike;
 pub use super::combat::WeaponAttackUse;
 pub use super::combat::{CoverEffect, CoverHit, CoverKind};
 pub use super::combat::{Meeting, ShotLine, ShotStop};
+pub use super::community::Provoke;
 pub use super::conditions::Binding;
 pub use super::conditions::ConditionView;
 pub use super::conditions::Deafness;
