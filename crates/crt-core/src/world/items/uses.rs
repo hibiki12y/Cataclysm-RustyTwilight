@@ -67,6 +67,21 @@ const RULES: &[Rule] = &[
         wave: gates::ANIMAL_CARRIER,
         label: "Capture/place",
     },
+    Rule {
+        action: "consume_drug",
+        wave: gates::SM_DRUGS,
+        label: "Consume",
+    },
+    Rule {
+        action: "INHALER",
+        wave: gates::SM_DRUGS,
+        label: "Inhale",
+    },
+    Rule {
+        action: "STIMPACK",
+        wave: gates::SM_DRUGS,
+        label: "Inject",
+    },
 ];
 
 /// One line of the use menu.
@@ -113,6 +128,8 @@ pub enum UseDenial {
     MainPiece,
     /// A carrier for a creature.
     Carrier(CarrierDenial),
+    /// A drug or remedy tool refused before anything was spent.
+    Dose(crate::world::consumption::DoseDenial),
     /// The running tool would do something that CRT cannot do yet.
     Unsupported(ToolEffect),
     Mounted,
@@ -177,11 +194,17 @@ impl<'a> World<'a> {
         }
         match &action.rule {
             UseRule::Transform(rule) => self.transform(id, rule),
-            UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
+            UseRule::Drug(_) => self
+                .attempt_drug_use(id, action)
+                .map(|res| res.map(|(world, report)| Used { world, report })),
+            UseRule::Practice(_) | UseRule::Instrument(_) => None,
             UseRule::SetTransform(rule) => self.set_transform(id, rule),
             UseRule::SetTransformed(rule) => self.set_transformed(id, rule),
             // [`World::use_remedy`] performs these.
             UseRule::Heal(_) | UseRule::Cauterize(_) => None,
+            UseRule::Untyped if self.in_wave(gates::SM_DRUGS) => self
+                .attempt_drug_use(id, action)
+                .map(|res| res.map(|(world, report)| Used { world, report })),
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }
@@ -322,11 +345,17 @@ impl<'a> World<'a> {
             None => bail!("no rule for {}", action.action),
         };
         if moves > 0 {
-            next.work(moves)?;
+            if next.dose_notes.is_empty() {
+                next.work(moves)?;
+            } else {
+                next.work_on(moves)?;
+            }
         } else {
             next.reset_aim();
             // The last fight names worn and held items by their old types.
+            let notes = std::mem::take(&mut next.dose_notes);
             next.clear_action_feedback();
+            next.dose_notes = notes;
             next.invalidate_visibility();
             next.observe();
         }
@@ -356,6 +385,9 @@ impl<'a> World<'a> {
                 let sunny = self.map.catalog().sunny_weathers();
                 hash.record(&("BN lens weather", sunny))?;
             }
+        }
+        if self.in_wave(gates::SM_DRUGS) {
+            self.record_remedy_uses(kind, hash)?;
         }
         Ok(())
     }

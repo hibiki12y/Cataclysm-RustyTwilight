@@ -528,9 +528,11 @@ fn sleeper_after(awake: u32, painkiller: bool, wait: u32) -> World<'static> {
         w.advance_time(awake).unwrap();
     }
     if painkiller {
+        // Keep painkiller below the 240 overdose threshold of sm-drugs while
+        // still masking the poppy root damage.
         let dose = Dose {
             id: "pkill2",
-            seconds: 7200,
+            seconds: 1800,
             ..Default::default()
         };
         w.take_dose(dose).unwrap();

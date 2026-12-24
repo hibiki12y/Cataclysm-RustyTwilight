@@ -202,7 +202,10 @@ impl<'a> World<'a> {
                 MutationAction::Shell { .. } => next.running = false,
                 MutationAction::Web => next.add_field(next.player, FieldKind::Web, 1)?,
                 MutationAction::Bloom => next.mutation_bloom(),
-                MutationAction::Vomit => next.needs.as_mut().expect("enabled").vomit(),
+                MutationAction::Vomit => {
+                    next.needs.as_mut().expect("enabled").vomit();
+                    next.vomit_drugs();
+                }
                 MutationAction::Produce(item) => {
                     let mut ids = Vec::new();
                     next.make_product(item, 1, next.player, None, &mut ids)?;

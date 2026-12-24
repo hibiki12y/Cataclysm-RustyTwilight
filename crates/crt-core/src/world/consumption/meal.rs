@@ -115,8 +115,7 @@ impl World<'_> {
             food_fun: (diet.fun_add as f32, diet.fun_mul as f32),
             bionic_digestion: self.has_bionic("bio_digestion"),
             under_water: self.oxygen().is_some(),
-            // BN's effect lactaid belongs to the drugs.
-            lactaid: false,
+            lactaid: self.in_wave(gates::SM_DRUGS) && self.native_modifier_active("lactaid"),
             bear: self.mutation_scores().get("URSINE").copied().unwrap_or(0),
             threshold: self.mutations().any(|m| m.threshold),
         })

@@ -26,4 +26,5 @@ subsystems! {
     broken_weapon: super::items::Breakage,
     haul: super::items::Haul,
     diet: super::consumption::history::History,
+    smoke: super::consumption::Smoke,
 }

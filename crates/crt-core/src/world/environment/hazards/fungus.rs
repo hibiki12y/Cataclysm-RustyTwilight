@@ -379,6 +379,9 @@ impl World<'_> {
                 .as_mut()
                 .expect("survival")
                 .vomit_symptom(patient, turn, false);
+            if patient.last_vomit_turn == turn {
+                self.vomit_drugs();
+            }
             self.change_infection(at, Cause::Cure);
             return 0;
         }

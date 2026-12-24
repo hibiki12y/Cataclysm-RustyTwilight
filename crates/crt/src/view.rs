@@ -1275,7 +1275,7 @@ impl View {
             .and_then(direction_for_key)
             .and_then(|d| game.world.player().neighbor(d))
             .and_then(|at| game.world.locked_door(at));
-        let description;
+        let mut description;
         let text = match outcome {
             Outcome::Aimed => tr("조준했습니다.", "Aimed."),
             Outcome::Fired | Outcome::Misfire | Outcome::Thrown => {
@@ -1455,8 +1455,16 @@ impl View {
                     tr("먹음", "Ate")
                 };
                 description = format!("{verb}  {name}");
+                for &note in game.world.dose_notes() {
+                    description.push(' ');
+                    description.push_str(&needs::dose_note_words(self.language, &game.world, note));
+                }
                 &description
             }
+            Outcome::DoseRefused => tr(
+                "복용에 필요한 도구나 불이 없습니다.",
+                "Cannot consume right now.",
+            ),
             Outcome::NotFood => tr("먹을 수 없는 물건입니다.", "You cannot consume that."),
             Outcome::TooFull => tr("배가 너무 부릅니다.", "Too full to eat or drink."),
             Outcome::Spoiled => tr("상해서 먹을 수 없습니다.", "Too spoiled to consume."),

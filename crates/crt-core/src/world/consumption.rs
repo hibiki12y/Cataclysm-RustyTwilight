@@ -12,7 +12,10 @@ mod smoking;
 mod stimulant;
 
 pub use diet::{MealRefusal, MealWarning, Taste};
+pub use drugs::{DoseDenial, DoseNote, DosePreview};
 pub use meal::MealPreview;
+pub(in crate::world) use smoking::Smoke;
+pub(in crate::world) use stimulant::{stamina_gain, BLACKOUT, FATIGUE, NAUSEA, SHAKES, SPASM};
 
 use super::{gates, Item, Outcome, World};
 use crate::{FoodStats, Freshness, Medicine, Needs};
@@ -94,6 +97,11 @@ const SOURCES: &[Source] = &[
         gate: Some(gates::SM_DIET),
         stats: |world, kind, survivor| survivor.then(|| world.wild_food(kind)).flatten(),
     },
+    // MED drugs and remedies, and NO_INGEST DRINK potions.
+    Source {
+        gate: Some(gates::SM_DRUGS),
+        stats: |world, kind, survivor| survivor.then(|| world.drug_source_stats(kind)).flatten(),
+    },
 ];
 
 /// BN `can_eat`.
@@ -126,6 +134,22 @@ const CAN_EAT: &[Check] = &[
     Check {
         gate: Some(gates::SM_DIET),
         ask: |world, serving| world.diet_refusal(serving).map(Outcome::MealRefused),
+    },
+    Check {
+        gate: Some(gates::SM_DRUGS),
+        ask: |world, serving| {
+            world
+                .drug_submerged_refusal(serving)
+                .then_some(Outcome::Blocked)
+        },
+    },
+    Check {
+        gate: Some(gates::SM_DRUGS),
+        ask: |world, serving| {
+            world
+                .dose_serving_refusal(serving)
+                .map(|_| Outcome::DoseRefused)
+        },
     },
 ];
 
@@ -182,6 +206,13 @@ const BEFORE: &[Effect] = &[
         apply: |world, serving| world.apply_rot(serving),
         preview: Some(|world, serving, needs| world.preview_rot(serving, needs)),
         moves: Some(|world, kind, moves| world.diet_moves(kind, moves)),
+    },
+    Effect {
+        gate: Some(gates::SM_DRUGS),
+        attempt: None,
+        apply: |world, serving| world.apply_dose_action(serving),
+        preview: None,
+        moves: Some(|world, kind, moves| world.drug_moves(kind, moves)),
     },
 ];
 
@@ -326,11 +357,29 @@ impl World<'_> {
 
     pub(in crate::world) fn preview_digestion(&self, serving: &Serving, needs: &mut Needs) {
         if self.bypasses_stomach(serving.kind) {
-            Self::med_effects(needs, serving.stats);
+            if self.in_wave(gates::SM_DRUGS) && self.is_drug_comestible(serving.kind) {
+                needs.fatigue = needs
+                    .fatigue
+                    .saturating_sub(serving.stats.fatigue_mod)
+                    .max(0);
+                Self::apply_med_health_target(needs, serving.stats.healthy);
+                needs.medication(0, serving.stats.stimulant);
+            } else {
+                Self::med_effects(needs, serving.stats);
+            }
         } else {
             let no_bloat =
                 self.has_item_flag(serving.kind, "NO_BLOAT") || self.diet_no_bloat(serving, needs);
             needs.absorb(serving.stats, no_bloat);
+            if self.in_wave(gates::SM_DRUGS) && self.is_drug_comestible(serving.kind) {
+                // Undo direct health change and apply to health_target instead.
+                if let Some(before) = self.needs() {
+                    if needs.effect_symptoms.is_some() && serving.stats.healthy != 0 {
+                        needs.health = before.health;
+                        Self::apply_med_health_target(needs, serving.stats.healthy);
+                    }
+                }
+            }
         }
     }
 
@@ -340,7 +389,42 @@ impl World<'_> {
                 .needs()
                 .is_some_and(|needs| self.diet_no_bloat(serving, needs));
         let bypass = self.bypasses_stomach(serving.kind);
+        let drug = self.in_wave(gates::SM_DRUGS) && self.is_drug_comestible(serving.kind);
         let rates = self.map.catalog().needs_rates();
+        let stim_before = self.needs().map_or(0, |n| n.stimulant);
+        let addiction = self
+            .map
+            .catalog()
+            .food_details(serving.kind)
+            .and_then(|d| d.addiction.as_deref());
+        let fun = self
+            .map
+            .catalog()
+            .food_details(serving.kind)
+            .map_or(0, |d| d.fun);
+        let item_id = self.item_id(serving.kind).to_owned();
+        if drug {
+            let needs = self.needs.as_mut().expect("needs enabled");
+            if bypass {
+                needs.fatigue = needs
+                    .fatigue
+                    .saturating_sub(serving.stats.fatigue_mod)
+                    .max(0);
+                Self::apply_med_health_target(needs, serving.stats.healthy);
+                needs.medication(0, serving.stats.stimulant);
+            } else {
+                let mut oral = serving.stats;
+                let health = oral.healthy;
+                oral.healthy = 0;
+                needs.ingest(oral, no_bloat, rates);
+                Self::apply_med_health_target(needs, health);
+            }
+            self.check_stimboost(stim_before, serving.stats.stimulant, addiction);
+            if bypass {
+                self.apply_no_ingest_morale(&item_id, fun);
+            }
+            return;
+        }
         let needs = self.needs.as_mut().expect("needs enabled");
         if bypass {
             Self::med_effects(needs, serving.stats);

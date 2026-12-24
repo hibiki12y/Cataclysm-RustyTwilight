@@ -23,6 +23,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Cauterize", "지지기"),
     ("Close cover", "덮개 닫기"),
     ("Collapse", "접기"),
+    ("Consume", "복용"),
     ("Cover head", "머리 덮기"),
     ("Cover mouth", "입 가리기"),
     ("Disarm bomb", "폭탄 해체"),
@@ -30,6 +31,8 @@ const LABELS: &[(&str, &str)] = &[
     ("Extend", "늘이기"),
     ("Extinguish", "불 끄기"),
     ("Heal", "치료"),
+    ("Inhale", "흡입"),
+    ("Inject", "투여"),
     ("Light", "불 켜기"),
     ("Light candy", "로켓 캔디에 불 붙이기"),
     ("Light fuse", "도화선에 불 붙이기"),
@@ -232,6 +235,31 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
                 part.unwrap_or_default(),
                 tr("상처를 지집니다. 아픕니다.", "Burns the wound. It hurts.")
             );
+        }
+        UseRule::Drug(_) => {
+            if let Some(dose) = world.dose_preview(it.item) {
+                let (mut parts, warnings) = super::needs::dose_preview_parts(language, &dose);
+                if dose.moves > 0 {
+                    parts.push(format!(
+                        "{} {}{}",
+                        tr("시간", "time"),
+                        seconds(world.elapsed_cost(dose.moves).into()),
+                        tr("초", "s")
+                    ));
+                }
+                parts.extend(warnings);
+                return parts.join(" · ");
+            }
+            return String::new();
+        }
+        UseRule::Untyped if matches!(it.action.action.as_str(), "INHALER" | "STIMPACK") => {
+            if let Some(dose) = world.dose_preview(it.item) {
+                let (parts, warnings) = super::needs::dose_preview_parts(language, &dose);
+                let mut all = parts;
+                all.extend(warnings);
+                return all.join(" · ");
+            }
+            return String::new();
         }
         rule => match change(rule) {
             Some(rule) => rule,
@@ -471,6 +499,9 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             "이 몸에는 맞지 않는 치료품입니다.".to_owned(),
             "It does not work on your body.".to_owned(),
         ),
+        UseDenial::Dose(denial) => {
+            return super::needs::dose_denial_words(language, world, it.kind, *denial);
+        }
     };
     language.text(&ko, &en).to_owned()
 }
@@ -479,6 +510,47 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
 pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Message {
     if let Some(care) = report.care {
         return remedy(care);
+    }
+    if matches!(action.rule, UseRule::Drug(_))
+        || matches!(action.action.as_str(), "INHALER" | "STIMPACK")
+    {
+        let item = name(world, report.before);
+        let mut ko = Vec::new();
+        let mut en = Vec::new();
+        if !world.dose_notes().is_empty() {
+            for &note in world.dose_notes() {
+                ko.push(super::needs::dose_note_words(Language::Ko, world, note));
+                en.push(super::needs::dose_note_words(Language::En, world, note));
+            }
+        } else {
+            let eng = match &action.rule {
+                UseRule::Drug(drug) => drug
+                    .message
+                    .as_deref()
+                    .map(|t| filled(t, item))
+                    .unwrap_or_else(|| format!("You use your {item}.")),
+                _ if action.action == "STIMPACK" => {
+                    "You inject yourself with the stimulants.".to_owned()
+                }
+                _ => format!("You use your {item}."),
+            };
+            ko.push(format!("{item}: 복용했습니다."));
+            en.push(eng);
+        }
+        let tone = if world.dose_notes().iter().any(|n| {
+            matches!(
+                n,
+                crt_core::DoseNote::TooMuch
+                    | crt_core::DoseNote::Hollow
+                    | crt_core::DoseNote::Shakes
+                    | crt_core::DoseNote::Dread
+            )
+        }) {
+            Tone::Warn
+        } else {
+            Tone::Good
+        };
+        return Message::new(tone, &ko.join(" "), &en.join(" "));
     }
     let (before, after) = (name(world, report.before), name(world, report.after));
     let english = change(&action.rule)

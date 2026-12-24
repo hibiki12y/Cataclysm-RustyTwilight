@@ -509,6 +509,61 @@ mod tests {
         check_frames(&reload(&game), told);
     }
 
+    /// What: an ecig taken through the use panel and vodka drunk via `!`
+    /// render previews, messages and active drug timers cleanly in KO and EN
+    /// at both 56x21 and 80x24, and survive save/reload and replay.
+    #[test]
+    fn drugs_are_shown_used_saved_and_replayed() {
+        let start = || game(CampaignRules::default(), &["ecig", "vodka"]);
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let ecig = row_of(&game, ids[0], "consume_drug");
+        let choose = |row: u64, action: char| {
+            json!({"cmd": "choose", "panel": "use-item", "row": row,
+                "action": action.to_string()})
+        };
+        send(&mut table, choose(ecig, SELECT), &mut game);
+        check_frames(&game, |language| {
+            let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
+            vec![text("니코틴", "Nicotine"), text("각성", "Stim")]
+        });
+        send(&mut table, choose(ecig, '.'), &mut game);
+        assert_eq!(game.mission.world.needs().unwrap().stimulant, 1);
+        check_frames(&game, |language| {
+            vec![language.text("복용했습니다", "disposable vape").to_owned()]
+        });
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        let mut copy = reload(&game);
+        assert_same(&game, &copy, "after ecig");
+
+        // Drink vodka through the world action and inspect the needs screen.
+        let vodka = ids[1];
+        let vodka_kind = copy.mission.world.instance(vodka).unwrap().kind;
+        assert!(matches!(
+            copy.mission
+                .world
+                .apply(crt_core::Action::ConsumeAnyway(vodka)),
+            crt_core::Outcome::Consumed(_)
+        ));
+        assert!(copy
+            .mission
+            .world
+            .native_modifiers()
+            .any(|m| m.id == "drunk"));
+        copy.mission.last = Some((crt_core::Outcome::Consumed(vodka_kind), 250));
+        check_frames(&copy, |language| {
+            vec![language.text("취함", "Drunk").to_owned()]
+        });
+        let (mut replayed, _) = start();
+        replayed.replay(game.commands()).unwrap();
+        assert_same(&game, &replayed, "ecig replayed");
+    }
+
     /// What: a part key on a remedy row treats that part, and the list, the
     /// news and the wound screen fit both sizes in both languages. Why: BN
     /// lets the player choose the body part. How: disinfect a hurt left arm

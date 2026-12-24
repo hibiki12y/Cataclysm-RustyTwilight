@@ -223,6 +223,7 @@ pub enum Outcome<I = Item> {
     Dirty,
     MealRefused(MealRefusal),
     MealNeedsConsent,
+    DoseRefused,
     NotFood,
     Slept,
     Dropped(I),
@@ -298,6 +299,7 @@ impl<I> Outcome<I> {
             Self::Dirty => Outcome::Dirty,
             Self::MealRefused(value) => Outcome::MealRefused(value),
             Self::MealNeedsConsent => Outcome::MealNeedsConsent,
+            Self::DoseRefused => Outcome::DoseRefused,
             Self::NotFood => Outcome::NotFood,
             Self::Slept => Outcome::Slept,
             Self::Dropped(value) => Outcome::Dropped(map(value)?),
@@ -451,6 +453,7 @@ pub struct World<'a> {
     /// Moves that a rule of `suffer` costs the running action. Always 0
     /// between actions, so no save holds it.
     suffer_delay: u32,
+    dose_notes: Vec<consumption::DoseNote>,
     injuries: Option<Injuries>,
     last_treated: Option<BodyPart>,
     kills: u32,
@@ -575,6 +578,7 @@ impl<'a> World<'a> {
             last_hit: None,
             damage_dealt: 0,
             suffer_delay: 0,
+            dose_notes: Vec::new(),
             last_target: None,
             manual_pickup: false,
             dangerous_pickups: false,
@@ -823,6 +827,7 @@ impl<'a> World<'a> {
         self.last_treated = None;
         self.stopped_running = false;
         self.features.broken_weapon = None;
+        self.dose_notes.clear();
         self.peeked = None;
     }
 
