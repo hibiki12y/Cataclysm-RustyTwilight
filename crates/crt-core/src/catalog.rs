@@ -356,6 +356,8 @@ pub struct Catalog {
     mutation_categories: BTreeMap<String, MutationCategory>,
     /// The species that each BN scent type attracts.
     pub(crate) scent_types: BTreeMap<String, BTreeSet<String>>,
+    /// BN `speech` lines keyed by speaker monster id: `(text, volume)`.
+    speech: BTreeMap<String, Vec<(String, u8)>>,
     dreams: Vec<dreams::Dream>,
     mutations: BTreeMap<String, Mutation>,
     magic: magic::MagicRules,
@@ -390,6 +392,10 @@ impl Definitions {
 }
 
 impl Catalog {
+    /// BN `speech` lines for a speaker monster id (`(text, volume)`).
+    pub(crate) fn speech_for(&self, speaker: &str) -> &[(String, u8)] {
+        self.speech.get(speaker).map_or(&[], Vec::as_slice)
+    }
     /// Also used by the client to keep checkpoint files out of the catalog.
     pub fn is_data_file(path: &Path) -> bool {
         path.extension()
@@ -989,6 +995,8 @@ struct Sources {
     mutation_categories: BTreeMap<String, MutationCategory>,
     /// The species that each BN scent type attracts.
     pub(crate) scent_types: BTreeMap<String, BTreeSet<String>>,
+    /// BN `speech` lines keyed by speaker monster id: `(text, volume)`.
+    speech: BTreeMap<String, Vec<(String, u8)>>,
     dreams: Vec<dreams::Dream>,
     mutations: BTreeMap<String, serde_json::Value>,
     enchantments: BTreeMap<String, serde_json::Value>,
@@ -1113,6 +1121,28 @@ impl Sources {
                     let species = species.into_iter().flatten().filter_map(|v| v.as_str());
                     let species = species.map(str::to_owned).collect();
                     self.scent_types.insert(id.to_owned(), species);
+                }
+                return Ok(());
+            }
+            "speech" => {
+                let row: serde_json::Value = serde_json::from_str(text)?;
+                if let (Some(sound), Some(volume)) = (
+                    row["sound"].as_str(),
+                    row["volume"].as_u64().map(|v| v.min(255) as u8),
+                ) {
+                    let speakers: Vec<&str> = match &row["speaker"] {
+                        serde_json::Value::String(s) => vec![s.as_str()],
+                        serde_json::Value::Array(arr) => {
+                            arr.iter().filter_map(|v| v.as_str()).collect()
+                        }
+                        _ => Vec::new(),
+                    };
+                    for speaker in speakers {
+                        self.speech
+                            .entry(speaker.to_owned())
+                            .or_default()
+                            .push((sound.to_owned(), volume));
+                    }
                 }
                 return Ok(());
             }
@@ -1457,6 +1487,7 @@ impl Sources {
             implants: self.implants,
             mutation_categories: self.mutation_categories,
             scent_types: self.scent_types,
+            speech: self.speech,
             dreams: self.dreams,
             mutations: mutations::resolve(self.mutations, &self.enchantments)?,
             palettes: self.palettes,
