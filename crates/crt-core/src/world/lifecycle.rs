@@ -86,6 +86,10 @@ pub struct Corpse {
         skip_serializing_if = "Carved::is_empty"
     )]
     carved: Carved,
+    /// Charges of water that an implant left in the body. `None` means that
+    /// none was taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_left: Option<u16>,
 }
 
 fn cut_body<'de, D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Carved, D::Error> {
@@ -702,6 +706,7 @@ impl World<'_> {
                 && def.is_some_and(|d| self.map.catalog().corpse_shelf_seconds(d) > 0))
             .then_some(0),
             rot_remainder: 0,
+            water_left: None,
         });
     }
 

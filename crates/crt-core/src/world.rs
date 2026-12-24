@@ -444,6 +444,9 @@ pub struct World<'a> {
     drop_rolls: Random,
     unplaced_monsters: u64,
     hp: u16,
+    /// Moves that a rule of `suffer` costs the running action. Always 0
+    /// between actions, so no save holds it.
+    suffer_delay: u32,
     injuries: Option<Injuries>,
     last_treated: Option<BodyPart>,
     kills: u32,
@@ -566,6 +569,7 @@ impl<'a> World<'a> {
             blocked_damage: 0,
             last_hit: None,
             damage_dealt: 0,
+            suffer_delay: 0,
             last_target: None,
             manual_pickup: false,
             dangerous_pickups: false,

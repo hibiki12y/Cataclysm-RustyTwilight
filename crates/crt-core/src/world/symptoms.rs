@@ -93,13 +93,22 @@ impl EffectSymptoms {
 
     // BN uses floats for health. Retain changes below one point across
     // updates instead of losing the entire 0.29% adjustment each time.
-    fn recover(&mut self, needs: &mut Needs, when: u64, radiation: i32) {
+    /// `leukocyte` is BN's `bio_leukocyte`: health heads for 100 while the
+    /// target itself sinks by 50, down to -200.
+    fn recover(&mut self, needs: &mut Needs, when: u64, radiation: i32, leukocyte: bool) {
         if when % 300 == 0 {
             self.painkiller = self.painkiller.saturating_sub(1);
         }
         if when % 1800 == 0 {
-            let target = i32::from(self.health_target) * SCALE + self.target_fraction;
-            let diff = i64::from(target - needs.health * SCALE - self.health_fraction)
+            let mut target = i32::from(self.health_target) * SCALE + self.target_fraction;
+            let mut aim = target;
+            if leukocyte {
+                if target > -200 * SCALE {
+                    target = (target - 50 * SCALE).max(-200 * SCALE);
+                }
+                aim = 100 * SCALE;
+            }
+            let diff = i64::from(aim - needs.health * SCALE - self.health_fraction)
                 - i64::from(radiation) * i64::from(SCALE);
             let change = (diff * 29 / i64::from(SCALE)) as i32 + self.health_fraction;
             needs.health = (needs.health + change / SCALE).clamp(-200, 200);
@@ -253,7 +262,9 @@ impl World<'_> {
         } else {
             self.exposure().map_or(0, |e| i32::from(e.radiation))
         };
-        state.recover(self.needs.as_mut().expect("needs"), when, radiation);
+        let leukocyte = self.breeds_leukocytes();
+        let needs = self.needs.as_mut().expect("needs");
+        state.recover(needs, when, radiation, leukocyte);
     }
 
     pub(super) fn timed_symptom_turn(

@@ -4,7 +4,7 @@
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{World, MOVES_PER_TURN};
+use super::{bionics::recycled, World, MOVES_PER_TURN};
 use crate::{random::Random, FoodStats, NeedsRates};
 
 const DAY_KCAL: i32 = 2500;
@@ -297,7 +297,7 @@ impl Needs {
             *water -= drink;
             self.thirst -= drink as i32;
         }
-        self.tick(rates, 0, false, 2., Slumber::default());
+        self.tick(rates, 0, 2., Slumber::default());
         self.sleeping = false;
     }
 
@@ -305,17 +305,16 @@ impl Needs {
         &mut self,
         rates: NeedsRates,
         pain: u16,
-        slow_thirst: bool,
         recovery: f32,
         slumber: Slumber,
     ) {
-        if self.digest(rates, slow_thirst, slumber) {
+        if self.digest(rates, slumber) {
             self.rest_tick(rates, pain, recovery, slumber);
         }
     }
 
     /// The stomach and the burned energy. False after a death.
-    fn digest(&mut self, rates: NeedsRates, slow_thirst: bool, slumber: Slumber) -> bool {
+    fn digest(&mut self, rates: NeedsRates, slumber: Slumber) -> bool {
         // stomach_contents::get_digest_rates uses 100 kcal or half the meal,
         // whichever is larger, capped by what remains in the stomach.
         let digest = (self.stomach_kcal / 2 + self.stomach_kcal % 2)
@@ -325,8 +324,9 @@ impl Needs {
         let burn = rounded(&mut self.rolls, rates.hunger * DAY_KCAL as f32 / 288.0);
         self.stored_kcal = ((self.stored_kcal + digest).min(self.healthy_kcal) - burn).max(0);
         self.hunger = self.deficit();
-        let thirst = rates.thirst * if slow_thirst { 0.7 } else { 1.0 };
-        self.thirst = self.thirst.saturating_add(rounded(&mut self.rolls, thirst));
+        self.thirst = self
+            .thirst
+            .saturating_add(rounded(&mut self.rolls, rates.thirst));
         self.death = self.fatal();
         if slumber.new && slumber.second % (6 * 3600) < 300 {
             let ratio = self.stored_kcal as f32 / self.healthy_kcal as f32;
@@ -440,11 +440,12 @@ impl World<'_> {
         }
         self.needs.as_ref().is_some_and(|n| {
             n.sleeping
-                && (self.too_cold_to_sleep()
-                    || self.damage_taken > 0
-                    || self.blocked_damage > 0
-                    || self.survivor_fought()
-                    || self.ranged_report().is_some()
+                && (self.too_cold_to_sleep() && !self.sleeps_through_cold()
+                    || !self.sleeps_through_damage()
+                        && (self.damage_taken > 0
+                            || self.blocked_damage > 0
+                            || self.survivor_fought()
+                            || self.ranged_report().is_some())
                     || n.thirst >= 600
                     || n.stored_kcal <= DAY_KCAL
                     || (n.fatigue == 0 && self.elapsed_moves % u64::from(TICK) == 0))
@@ -502,6 +503,7 @@ impl World<'_> {
         if symptoms && !new {
             delay = self.advance_symptoms(start, per_turn_stamina);
             self.suffer(start);
+            delay = delay.saturating_add(std::mem::take(&mut self.suffer_delay));
             self.retire_ailments();
             if self.hp == 0 {
                 return 0;
@@ -520,6 +522,7 @@ impl World<'_> {
         if symptoms && new && self.hp > 0 {
             delay = self.advance_symptoms(start, per_turn_stamina);
             self.suffer(start);
+            delay = delay.saturating_add(std::mem::take(&mut self.suffer_delay));
             self.retire_ailments();
         }
         delay
@@ -544,6 +547,13 @@ impl World<'_> {
         rates.hunger *= (1. + e.metabolism_modifier).max(0.);
         rates.thirst *= (1. + e.thirst_modifier).max(0.);
         rates.fatigue *= (1. + e.fatigue_modifier).max(0.);
+        if slow_thirst {
+            rates.thirst *= 0.7;
+        }
+        if self.recycles() {
+            rates.hunger = recycled(rates.hunger);
+            rates.thirst = recycled(rates.thirst);
+        }
         let recovery = 2.;
         #[cfg(feature = "lua")]
         let recovery = recovery
@@ -582,7 +592,7 @@ impl World<'_> {
                 elapsed,
             };
             let state = self.needs.as_mut().expect("needs enabled");
-            if state.digest(rates, slow_thirst, slumber) {
+            if state.digest(rates, slumber) {
                 if new {
                     self.exhaustion_tick(slumber.second);
                 }

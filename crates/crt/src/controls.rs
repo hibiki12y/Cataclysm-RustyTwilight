@@ -11,7 +11,7 @@ mod crafting;
 pub use crafting::CraftMenu;
 mod diary;
 mod dormant;
-mod extraction;
+pub(crate) mod extraction;
 mod homestead;
 pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote};
 mod items;

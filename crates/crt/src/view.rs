@@ -768,6 +768,9 @@ impl View {
         if let Some(feedback) = self.craft_feedback(game, usize::from(cols).saturating_sub(2)) {
             return Some(self.paint(WATER, format!("  {feedback}")));
         }
+        if let Some(sign) = crate::controls::extraction::news(session, self.language) {
+            return Some(self.paint(PINK, format!("  {sign}")));
+        }
         if let Some(&id) = game.world.last_rust().first() {
             if let Some(item) = game.world.instance(id) {
                 let action = self.language.text("바닷물 부식", "Salt water corrosion");

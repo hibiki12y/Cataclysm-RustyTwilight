@@ -73,7 +73,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub(crate) use bionics::joules;
-pub use bionics::Bionic;
+pub(crate) use bionics::{added as added_kind, Kind};
+pub use bionics::{Bionic, Extras};
 pub use body::{ArmorStats, BodyPart, Side};
 pub use combat::{DamageType, DamageUnit, MonsterCombat};
 pub use emit::Emission;

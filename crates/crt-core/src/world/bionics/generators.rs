@@ -1,6 +1,7 @@
 //! Internal tanks store BN fuel charges. Loading a tank and subsequently
 //! burning a charge are separate actions. A full bank never wastes a charge.
 use super::{Bionic, Bionics, Catalog, Outcome, World, MOVES_PER_TURN};
+use crate::catalog::{added_kind, Kind};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +17,12 @@ pub(super) struct Devices {
 }
 impl Devices {
     pub(super) fn validate(&self, data: &Catalog, state: &Bionics) -> Result<()> {
+        let switch = |id: &String| {
+            state.installed.contains_key(id)
+                && data
+                    .bionic(id)
+                    .is_some_and(|b| data.added_bionic(b, state.wave) == Some(Kind::Switch))
+        };
         let generator = |id: &String| {
             state.installed.contains_key(id)
                 && data
@@ -25,7 +32,7 @@ impl Devices {
         ensure!(
             self.startup
                 .iter()
-                .all(|id| generator(id) && state.active.contains(id))
+                .all(|id| (generator(id) || switch(id)) && state.active.contains(id))
                 && self
                     .auto_start
                     .iter()
@@ -41,11 +48,25 @@ impl Devices {
             && self.auto_start == initial.auto_start
     }
     pub(super) fn switch(&mut self, b: &Bionic, on: bool) {
-        if on && b.generator() && b.time == 1 {
+        if on && (b.generator() || added_kind(&b.id) == Some(Kind::Switch)) && b.time == 1 {
             self.startup.insert(b.id.clone());
         } else {
             self.startup.remove(&b.id);
         }
+    }
+    /// Take the switches of the survival rules out of the free first second.
+    /// Generators take themselves out when they generate.
+    pub(super) fn take_free_switches(&mut self, data: &Catalog) -> Vec<String> {
+        let free: Vec<_> = self
+            .startup
+            .iter()
+            .filter(|id| data.bionic(id).is_some_and(|b| !b.generator()))
+            .cloned()
+            .collect();
+        for id in &free {
+            self.startup.remove(id);
+        }
+        free
     }
     pub(super) fn remove(&mut self, b: &Bionic) {
         self.startup.remove(&b.id);

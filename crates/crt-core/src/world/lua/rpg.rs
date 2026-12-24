@@ -181,7 +181,7 @@ impl World<'_> {
                 self.change_implant_power(i64::from(changes.power_j));
             }
             if changes.radiation > 0 {
-                self.rpg_reduce_radiation(changes.radiation);
+                self.reduce_radiation(changes.radiation);
             }
         }
         self.lua_session = Some(session);

@@ -239,6 +239,9 @@ pub struct CorpseState {
     /// The BN item tags among [`CorpseState::MARKS`].
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub marks: BTreeSet<String>,
+    /// BN's `remaining_water`, which its water extraction implant writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub water_left: Option<u16>,
 }
 
 impl CorpseState {
