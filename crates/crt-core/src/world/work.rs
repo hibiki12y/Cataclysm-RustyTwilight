@@ -539,7 +539,8 @@ impl World<'_> {
     /// Work for at most `budget` world moves. An order that the current work
     /// [`Work::continues`] resumes it, another one replaces it. Paused work
     /// that is not [`Interruption::Restart`] comes back when the other one is
-    /// finished in the same command. A refusal changes nothing.
+    /// finished in the same command. Work that is done but waits, as for an
+    /// answer, keeps it until it is finished. A refusal changes nothing.
     pub fn start_work(&mut self, job: &str, order: Order, budget: u32) -> Result<WorkReport> {
         self.start_job(job, order, budget)
     }

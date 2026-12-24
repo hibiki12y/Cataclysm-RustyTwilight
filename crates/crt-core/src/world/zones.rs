@@ -218,6 +218,7 @@ impl<'a> World<'a> {
         let layered = self.layered_floors_enabled();
         for actor in &mut next.monsters {
             actor.expire_friendship(self.elapsed_moves);
+            actor.expire_retreat(self.elapsed_moves);
             if let Some((_, deadline)) = &mut actor.last_seen {
                 if !layered {
                     *deadline = deadline.saturating_add(away);
@@ -243,7 +244,9 @@ impl<'a> World<'a> {
         self.enter_environment(&old, id, next.paused_at);
         self.enter_traps();
         self.enter_settlement(next.paused_at);
+        let stayed = self.monster_slots();
         self.advance_lifecycle(next.paused_at, true);
+        self.settle_moods(next.paused_at, &stayed);
         self.enter_water();
         self.refresh_vehicle_sight();
         let departure = previous.player;

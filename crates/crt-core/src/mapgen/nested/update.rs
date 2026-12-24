@@ -92,6 +92,7 @@ impl Library {
         }
         let chunks = |id: &str| self.chunk(catalog, id);
         let mut run = Run {
+            place: Default::default(),
             chunks: &chunks,
             palettes: self.palettes(catalog),
             rng: Random(seed),

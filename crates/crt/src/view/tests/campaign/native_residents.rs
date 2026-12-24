@@ -63,3 +63,45 @@ fn native_residents_show_their_wounds_and_effects() {
     assert_eq!(bytes, crate::checkpoint::encode(data, &resumed).unwrap());
     check(&resumed);
 }
+
+/// What: a bandaged resident with no imported profile (only a torso bandage
+/// stored in survival state) still shows `Bandaged [4]` on the talk screen in
+/// both languages at 56x21 and 80x24. Why: `resident_effects` merges survival
+/// dressings even when `npc.profile()` is `None`. How: import a resident with
+/// no body parts and an 86399 s torso bandage, open talk, and inspect screens.
+#[test]
+fn a_bandaged_resident_without_a_profile_shows_its_effect() {
+    let (data, _) = populated_catalog();
+    let dir = std::env::temp_dir().join(format!("crt-residents-unprof-{}", std::process::id()));
+    fs::create_dir_all(dir.join("maps/-1.-1.0")).unwrap();
+    let source = json!({"turn":43200,"player":{"id":1,"name":"Explorer","abs_pos":[-7,-7,0],
+        "str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,"active_missions":[]}});
+    let region = json!({"layers":vec![json!([["field",32400]]);21],
+        "npcs":[{"name":"Bandaged","id":2,"abs_pos":[-8,-7,0],"my_fac":"no_faction",
+        "myclass":"NC_SCAVENGER","attitude":1,"str_max":8,"last_updated":43200,
+        "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],
+        "body":{"torso":{"hp_cur":50,"hp_max":84}},
+        "effects":{"bandaged":{"0":{"eff_type":"","bp":"torso","duration":86399,"intensity":4}}}}]});
+    for (file, value) in [("patient.sav", source), ("o.-1.-1", region)] {
+        fs::write(dir.join(file), format!("# version 30\n{value}")).unwrap();
+    }
+    fs::write(
+        dir.join("master.gsav"),
+        format!(
+            "# version 30\n{}",
+            json!({"next_mission_id":1,"active_missions":[]})
+        ),
+    )
+    .unwrap();
+    let map = json!([{"coordinates":[-1,-1,0],"version":30,"terrain":[["t_floor",144]]}]);
+    fs::write(dir.join("maps/-1.-1.0/-1.-1.0.map"), map.to_string()).unwrap();
+    let save = crt_core::BnSave::load_world(&dir.join("patient.sav"), data);
+    fs::remove_dir_all(dir).unwrap();
+    let mut s = imported_campaign(save.unwrap(), Start::default());
+    assert!(s.mission.world.npcs().next().unwrap().profile().is_none());
+    s.replay("\"").unwrap();
+    screens(&s, |lang, screen| {
+        let label = lang.text("효과 Bandaged [4]", "Effects Bandaged [4]");
+        assert!(screen.contains(label), "{label}\n{screen}");
+    });
+}

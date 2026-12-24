@@ -55,6 +55,7 @@ fn data() -> &'static Catalog {
             beast("clever", "hunters", json!({"flags":["SEES","PRIORITIZE_TARGETS"]})),
             beast("brute", "hunters", json!({"flags":["SEES","ATTACKMON"]})),
             beast("bully", "hunters", json!({"flags":["SEES","ATTACKMON","PUSH_MON"]})),
+            beast("raider", "hunters", json!({"flags":["SEES","HIT_AND_RUN"]})),
             beast("rooted", "hunters", json!({"flags":["SEES","STATIONARY"]})),
             beast("frozen", "hunters",
                 json!({"morale":-7,"aggression":-99,"flags":["SEES","STATIONARY"]})),
@@ -247,6 +248,20 @@ fn a_frightened_monster_runs_from_its_quarry() {
         second(&mut w);
         assert_eq!((x_of(&w, 0), w.monster_quarry(0)), (x, None));
     }
+}
+
+/// HIT_AND_RUN holds for a blow at a monster too: the raider hits its quarry
+/// once, runs from it for five more turns and then comes back.
+#[test]
+fn a_raider_runs_from_its_quarry_after_each_blow() {
+    let mut w = corridor(&[("raider", 14), ("foe", 15)]);
+    second(&mut w);
+    assert_eq!(hp_of(&w, 1), 195);
+    assert_eq!(w.monsters()[0].retreat_until(), Some(600));
+    w.advance_time(500).unwrap();
+    assert_eq!((x_of(&w, 0), hp_of(&w, 1)), (9, 195));
+    w.advance_time(600).unwrap();
+    assert_eq!(hp_of(&w, 1), 190);
 }
 
 /// A STATIONARY monster stores no moves while its enemy is away. The walker

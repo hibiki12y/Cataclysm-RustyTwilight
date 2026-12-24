@@ -622,9 +622,13 @@ fn folded_vehicles_of_a_bn_world_import_and_reload() {
         let w = start().unwrap();
         let total = pack.as_array().unwrap().len() + floor.as_array().unwrap().len();
         let count = |w: &World| {
+            // One in a backpack stays there.
+            let inside = w.instances().flat_map(|it| w.nested(it.id));
             w.instances()
-                .filter(|it| w.item_id(it.kind) == "generic_folded_vehicle")
-                .map(|it| usize::from(it.count))
+                .map(|it| (it.kind, it.count))
+                .chain(inside.map(|it| (it.kind, it.count)))
+                .filter(|&(kind, _)| w.item_id(kind) == "generic_folded_vehicle")
+                .map(|(_, count)| usize::from(count))
                 .sum::<usize>()
         };
         assert_eq!(count(&w), total);

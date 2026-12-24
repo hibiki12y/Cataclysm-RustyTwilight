@@ -39,7 +39,7 @@ impl Rating {
 
 /// monster::power_rating: the size class less one, two more for a machine
 /// and two more for a monster that is hostile to the one who asks.
-fn monster_power(size_penalty: i16, electronic: bool, hostile: bool) -> i8 {
+pub(in crate::world) fn monster_power(size_penalty: i16, electronic: bool, hostile: bool) -> i8 {
     let size = match size_penalty {
         30.. => -1,
         15..=29 => 0,
@@ -52,14 +52,24 @@ fn monster_power(size_penalty: i16, electronic: bool, hostile: bool) -> i8 {
 
 /// What the survivor holds, as far as Character::power_rating asks.
 #[derive(Clone, Copy)]
-struct Held {
+pub(in crate::world) struct Held {
     volume_ml: i64,
     gun: bool,
     /// The largest of bash, cut and stab.
     damage: i32,
 }
 
-fn survivor_power(held: Option<Held>, huge: bool, powered: bool) -> i8 {
+impl Held {
+    pub(in crate::world) fn of(def: &crate::ItemDefinition) -> Self {
+        Self {
+            volume_ml: def.volume_ml,
+            gun: def.kind == "GUN",
+            damage: def.bashing.max(def.cutting),
+        }
+    }
+}
+
+pub(in crate::world) fn survivor_power(held: Option<Held>, huge: bool, powered: bool) -> i8 {
     let weapon = match held {
         Some(w) if w.volume_ml > 250 && w.gun => 4,
         Some(w) if w.volume_ml > 250 && w.damage > 12 => 3,
@@ -97,7 +107,7 @@ fn squares_toward(from: Point, to: Point) -> Vec<Point> {
 
 /// The squares to the survivor as BN's rate_target counts them: the circular
 /// distance is cut to whole squares. The one to a monster is rounded.
-fn survivor_gap(distance: Distance, from: Point, to: Point) -> u16 {
+pub(in crate::world) fn survivor_gap(distance: Distance, from: Point, to: Point) -> u16 {
     match distance {
         Distance::Square => from.x.abs_diff(to.x).max(from.y.abs_diff(to.y)),
         Distance::Circular => (squared_distance(from, to) as f64).sqrt() as u16,
@@ -192,17 +202,12 @@ impl World<'_> {
     /// only what was saved against it.
     fn temper(&self, m: &Monster<'_>, against: Option<&str>) -> (i32, i32) {
         let def = self.monster_definition(m.kind);
-        let native = m.native.as_ref();
-        let morale = native
-            .and_then(|n| n.mood.morale)
-            .unwrap_or_else(|| def.map_or(0, |d| d.morale));
+        let mood = m.mood();
+        let morale = mood.morale.unwrap_or_else(|| def.map_or(0, |d| d.morale));
         let anger = match against {
-            Some(faction) if m.has_monster_flag("FACTION_MEMORY") => native
-                .and_then(|n| n.mount_anger.get(faction))
-                .copied()
-                .unwrap_or(0),
-            _ => native
-                .and_then(|n| n.mood.anger)
+            Some(faction) if m.has_monster_flag("FACTION_MEMORY") => m.anger_towards(faction),
+            _ => mood
+                .anger
                 .unwrap_or_else(|| def.map_or(0, |d| d.aggression)),
         };
         (morale, anger)
@@ -216,7 +221,11 @@ impl World<'_> {
     }
 
     /// monster::attitude_to for two different monsters.
-    fn attitude_to_monster(&self, actor: &Monster<'_>, other: &Monster<'_>) -> Stance {
+    pub(in crate::world) fn attitude_to_monster(
+        &self,
+        actor: &Monster<'_>,
+        other: &Monster<'_>,
+    ) -> Stance {
         let ridden = self.ridden_slot() == Some(other.spawn_index);
         if !ridden && other.has_monster_flag("RIDEABLE_MECH") {
             return Stance::Neutral;
@@ -250,15 +259,11 @@ impl World<'_> {
         stance(relation, morale, anger)
     }
 
-    fn survivor_threat(&self) -> i8 {
+    pub(in crate::world) fn survivor_threat(&self) -> i8 {
         let held = self
             .weapon()
             .and_then(|item| self.item_definition(item))
-            .map(|def| Held {
-                volume_ml: def.volume_ml,
-                gun: def.kind == "GUN",
-                damage: def.bashing.max(def.cutting),
-            });
+            .map(Held::of);
         let huge = self
             .mutations()
             .filter_map(|m| m.body_size.as_deref())
@@ -375,7 +380,10 @@ impl World<'_> {
             && anger >= 10
             && actor.has_monster_flag("KEEP_DISTANCE")
             && self.distance_to(actor.position, other.position) < def.tracking_distance;
-        let mood = if shies || keeps_away || flees(morale, anger, actor.hp, actor.stats.hp) {
+        // The flight after a blow of HIT_AND_RUN, from any victim.
+        let runs = actor.retreat_until().is_some();
+        let mood = if runs || shies || keeps_away || flees(morale, anger, actor.hp, actor.stats.hp)
+        {
             Mind::Flees
         } else if self.attitude_to_monster(actor, other) == Stance::Hostile {
             Mind::Attacks
@@ -397,8 +405,8 @@ impl World<'_> {
     }
 
     /// One action against another monster, or on the way to a goal that the
-    /// survivor's rules would forget.
-    pub(super) fn hunt(&mut self, index: usize, now: u64) -> Hunt {
+    /// survivor's rules would forget. `opened` counts the doors of this act.
+    pub(super) fn hunt(&mut self, index: usize, now: u64, opened: &mut u64) -> Hunt {
         if !self.faction_fights() || self.targets_mount(index, now) {
             return Hunt::Survivor;
         }
@@ -415,7 +423,7 @@ impl World<'_> {
             let calm = !actor.on_survivors_side()
                 && actor.attitude(self.player) == MonsterAttitude::Ignore;
             return match goal {
-                Some(goal) if calm && !fixed => self.walk_to(index, goal, now),
+                Some(goal) if calm && !fixed => self.walk_to(index, goal, false, now, opened),
                 _ => Hunt::Survivor,
             };
         };
@@ -423,7 +431,15 @@ impl World<'_> {
             self.zombies[index].credit = 0;
             return Hunt::Waits;
         }
+        let gait = self.in_wave(gates::COMBAT_MONSTER_GAIT);
         match quarry.mood {
+            Mind::Flees if gait => {
+                if self.gait_act(index, quarry.square, false, true, now, opened) {
+                    Hunt::Acted
+                } else {
+                    Hunt::Waits
+                }
+            }
             Mind::Flees => {
                 if self.zombies[index].has_monster_flag("STATIONARY") {
                     self.zombies[index].credit = 0;
@@ -441,7 +457,11 @@ impl World<'_> {
                 Hunt::Acted
             }
             Mind::Waits => match goal {
-                Some(goal) => self.walk_to(index, goal, now),
+                Some(goal) => self.walk_to(index, goal, false, now, opened),
+                None if gait => {
+                    self.idle_step(index, now);
+                    Hunt::Waits
+                }
                 None => {
                     self.zombies[index].credit = 0;
                     Hunt::Waits
@@ -453,13 +473,29 @@ impl World<'_> {
                     let enemy = self.monster_index(quarry.slot).expect("live quarry");
                     self.strike_rival(index, enemy, now)
                 } else {
-                    self.walk_to(index, quarry.square, now)
+                    self.walk_to(index, quarry.square, true, now, opened)
                 }
             }
         }
     }
 
-    fn walk_to(&mut self, index: usize, goal: Point, now: u64) -> Hunt {
+    /// One action on the way to `goal`. `seen` says that it is a creature in
+    /// sight.
+    fn walk_to(
+        &mut self,
+        index: usize,
+        goal: Point,
+        seen: bool,
+        now: u64,
+        opened: &mut u64,
+    ) -> Hunt {
+        if self.in_wave(gates::COMBAT_MONSTER_GAIT) {
+            return if self.gait_act(index, goal, seen, false, now, opened) {
+                Hunt::Acted
+            } else {
+                Hunt::Waits
+            };
+        }
         let actor = &self.zombies[index];
         if actor.credit < 50 * SCALE {
             return Hunt::Waits;
@@ -492,7 +528,7 @@ impl World<'_> {
 
     /// A plain blow at another monster. PACIFIST never attacks, and BN's
     /// attack_at fails against a monster without melee dice.
-    fn strike_rival(&mut self, index: usize, enemy: usize, now: u64) -> Hunt {
+    pub(super) fn strike_rival(&mut self, index: usize, enemy: usize, now: u64) -> Hunt {
         let actor = &self.zombies[index];
         let cost = u32::from(actor.stats.attack_cost);
         if actor.has_monster_flag("PACIFIST") || actor.stats.melee_dice == 0 {
@@ -502,7 +538,9 @@ impl World<'_> {
         if !self.zombies[index].spend(cost) {
             return Hunt::Waits;
         }
+        let slot = self.zombies[index].spawn_index;
         self.ally_strike(index, enemy, now);
+        self.start_retreat(slot, now);
         Hunt::Acted
     }
 

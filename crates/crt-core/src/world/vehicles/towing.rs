@@ -257,7 +257,8 @@ impl World<'_> {
             mass = mass.saturating_add(own.saturating_mul(percent(def, "weight_modifier")) / 100);
             if let Some(fuel) = part.fuel.as_deref().and_then(|f| items.item_definition(f)) {
                 let each = fuel.weight_mg.max(0) as u64;
-                mass = mass.saturating_add(each.saturating_mul(u64::from(part.charges)));
+                let per = super::generators::charges_per_item(&fuel.id);
+                mass = mass.saturating_add(each.saturating_mul(u64::from(part.charges)) / per);
             }
         }
         for (row, &id) in v.cargo.iter().enumerate() {

@@ -11,6 +11,8 @@ enum Transfer {
     Sale,
     Report,
     Scenario,
+    /// A trade of the barter rules, which can also take the weapon in hand.
+    Barter,
 }
 
 impl World<'_> {
@@ -46,9 +48,9 @@ impl World<'_> {
         self.instance(id).is_some_and(|it| {
             // BN includes the primary weapon in a quest's crafting inventory.
             // With no pockets, picking up a trade writ puts it in the hand.
-            let in_hand = purpose == Transfer::Report
+            let in_hand = (purpose == Transfer::Barter
+                || purpose == Transfer::Report && self.mission_chains_enabled())
                 && self.weapon_instance() == Some(id)
-                && self.mission_chains_enabled()
                 && !self
                     .item_definition(it.kind)
                     .is_some_and(|d| d.flags.contains("NO_UNWIELD"));
@@ -58,7 +60,8 @@ impl World<'_> {
                     || self.item_id(it.kind) != "generic_folded_vehicle")
                 && !self.needs_container(it.kind)
                 && it.position.map_or(true, |p| self.can_access_items(p))
-        }) && self.caged_cat(id).is_none()
+        }) && self.toolmods(id).is_empty()
+            && !self.holds_animal(id)
             && !self.items.ammo.loads.contains_key(&id)
             && !self.items.ammo.has_attachments(id)
             && !self.tool_running(id)
@@ -92,7 +95,8 @@ impl World<'_> {
             && (!self.vehicle_assembly_enabled()
                 || self.item_id(batch.kind) != "generic_folded_vehicle")
             && !self.needs_container(batch.kind)
-            && self.caged_cat(id).is_none()
+            && self.toolmods(id).is_empty()
+            && !self.holds_animal(id)
             && !self.items.ammo.loads.contains_key(&id)
             && !self.items.ammo.has_attachments(id)
             && !self.tool_running(id)
@@ -127,26 +131,33 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn trader_item(&self, id: u64) -> Option<&str> {
-        self.ware(id).filter(|_| !self.holds_items(id))
+        self.ware(id, Transfer::Sale)
+            .filter(|_| !self.holds_items(id))
+    }
+
+    /// The rule for a sale to a resident in this game.
+    fn sale(&self) -> Transfer {
+        if self.in_wave(gates::NPC_TRADE_BARTER) {
+            Transfer::Barter
+        } else {
+            Transfer::Sale
+        }
     }
 
     /// The types that a sale of this item adds to a stock. From the moves
     /// gate on a container goes with its solids, as in BN. None if a stock,
-    /// a count of each type, cannot hold one of the items.
+    /// a count of whole packs of each type, cannot hold one of the items.
     pub(in crate::world) fn sale_lot(&self, id: u64) -> Option<Vec<&str>> {
-        if !self.holds_items(id) {
-            return Some(vec![self.ware(id)?]);
+        let mut lot = vec![self.ware(id, self.sale())?];
+        if self.holds_items(id) {
+            if !self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES) || self.contents(id).is_some() {
+                return None;
+            }
+            for child in self.items.nested.descendants(id) {
+                lot.push(self.nested_ware(child)?);
+            }
         }
-        if !self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES) || self.contents(id).is_some() {
-            return None;
-        }
-        let mut lot = vec![self.ware(id)?];
-        for child in self.items.nested.descendants(id) {
-            lot.push(self.nested_ware(child)?);
-        }
-        lot.iter()
-            .all(|name| self.trade_base(name).is_some())
-            .then_some(lot)
+        lot.iter().all(|name| self.stocks(name)).then_some(lot)
     }
 
     /// The type of a nested item if a count can stand for it.
@@ -175,6 +186,11 @@ impl World<'_> {
     /// Take a sold item with everything inside it.
     pub(in crate::world) fn remove_lot(&mut self, id: u64) -> Result<()> {
         ensure!(self.sale_lot(id).is_some(), "not an unworn whole item");
+        if self.weapon_instance() == Some(id) {
+            self.items.equip_weapon(None);
+            self.reset_aim();
+            self.invalidate_visibility();
+        }
         let count = self.items.isolate(id).count;
         for _ in 0..count {
             self.items.consume_one(id);
@@ -186,18 +202,18 @@ impl World<'_> {
     pub(in crate::world) fn sellable_when_empty(&self, id: u64) -> bool {
         self.holds_items(id)
             && self
-                .ware(id)
-                .is_some_and(|name| self.trade_base(name).is_some())
+                .ware(id, self.sale())
+                .is_some_and(|name| self.stocks(name))
     }
 
     /// The type that a sale of this item would add to a stock, whatever is
-    /// inside it.
-    fn ware(&self, id: u64) -> Option<&str> {
+    /// inside it. A stock counts whole packs only.
+    fn ware(&self, id: u64, purpose: Transfer) -> Option<&str> {
         let item = self.instance(id)?;
         let batch = self.items.batch(id)?.1;
         let def = self.item_definition(item.kind)?;
         if item.position.is_some()
-            || !self.fit_for_transfer(id, Transfer::Sale)
+            || !self.fit_for_transfer(id, purpose)
             || batch.damage != 0
             || (batch.contents.is_none()
                 && self

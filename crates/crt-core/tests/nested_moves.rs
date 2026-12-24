@@ -2,7 +2,7 @@
 //! another region or offered to a trader, and records still find items in it.
 
 use crt_core::{
-    community::NpcAction,
+    community::{Deal, NpcAction},
     crafting::ItemWork,
     vehicles::VehicleAction::{Retrieve, Store},
     Action, Calendar, Catalog,
@@ -261,18 +261,25 @@ fn broker(w: &mut World) -> u32 {
 }
 
 /// BN sells a container with everything in it for the sum of their prices
-/// (item::price). A sack of 10 cents with a hammer of 100 goes for 66 at 60
-/// percent, and the trader's stock gains one of each, after a reload too.
+/// (item::price). A sack of 10 cents with a hammer of 100 is worth 110 to a
+/// trader of equal skill. The trader's stock gains one of each, after a reload
+/// too. A stranger owes nothing, so the player gives the value away.
 #[test]
 fn a_filled_sack_is_sold_with_its_contents() {
     let mut w = game();
     let npc = broker(&mut w);
     let [sack, hammer] = ["bag_canvas", "hammer"].map(|id| carry(&mut w, id));
     w.put_in(hammer, sack).unwrap();
-    assert_eq!(w.npc_sell_price(npc, sack), Some(66));
+    assert_eq!(w.npc_sell_price(npc, sack), Some(110));
     assert!(!w.npc_refuses_contents(npc, sack));
     let mut w = reload(&w, fresh(Wave::CURRENT));
-    w.interact_npc(npc, NpcAction::Sell(sack)).unwrap();
+    let deal = Deal {
+        give: [sack].into(),
+        forgive: true,
+        ..Deal::default()
+    };
+    w.interact_npc(npc, NpcAction::Barter { deal, lesson: None })
+        .unwrap();
     let stock = &w.npc(npc).unwrap().stock;
     assert_eq!((stock["bag_canvas"], stock["hammer"]), (1, 1));
     assert!(w.instance(sack).is_none() && w.nested(sack).next().is_none());
@@ -280,8 +287,9 @@ fn a_filled_sack_is_sold_with_its_contents() {
 }
 
 /// A stock is a count per type. A sack with something a count cannot hold (a
-/// liquid, a label, a bag that no trader takes) is not sold, the reason is its
-/// contents and a sale changes nothing. A label on the sack is named as such.
+/// liquid, a label) is not sold, the reason is its contents and a sale changes
+/// nothing. A label on the sack is named as such. A trader takes a bag that no
+/// shop would stock, but the sack with only that is worth too little.
 #[test]
 fn contents_that_a_stock_cannot_count_keep_a_sack_from_a_sale() {
     let mut w = game();
@@ -291,7 +299,13 @@ fn contents_that_a_stock_cannot_count_keep_a_sack_from_a_sale() {
     let water = data().item_kind("water_clean").unwrap();
     w.place_liquid(bottle, water, 2).unwrap();
     w.apply(Action::Pickup(bottle));
-    for child in [bottle, zipper, hammer] {
+    let mut light = w.clone();
+    light.put_in(zipper, sack).unwrap();
+    assert_eq!(light.npc_sell_price(npc, sack), None);
+    assert!(!light.npc_refuses_contents(npc, sack));
+    light.put_in(hammer, sack).unwrap();
+    assert!(light.npc_sell_price(npc, sack) >= Some(110));
+    for child in [bottle, hammer] {
         let mut w = w.clone();
         w.put_in(child, sack).unwrap();
         if child == hammer {
@@ -316,23 +330,23 @@ fn contents_that_a_stock_cannot_count_keep_a_sack_from_a_sale() {
     assert!(!w.npc_refuses_contents(npc, sack));
 }
 
-/// A vessel is judged without its liquid. A bottle with fresh milk, rotten
-/// milk or water is refused with its contents as the reason, and the empty
-/// bottle is bought.
+/// A vessel is judged without its liquid. A thermos bottle with fresh milk,
+/// rotten milk or water is refused with its contents as the reason, and the
+/// empty bottle is bought.
 #[test]
 fn a_bottle_is_refused_for_its_liquid_whatever_the_liquid_is() {
     for (liquid, days) in [("milk", 0), ("milk", 3), ("water_clean", 0)] {
         let mut w = game();
         let npc = broker(&mut w);
-        let bottle = put(&mut w, "bottle_plastic");
+        let bottle = put(&mut w, "thermos");
         let kind = data().item_kind(liquid).unwrap();
         w.place_liquid(bottle, kind, 1).unwrap();
         w.apply(Action::Pickup(bottle));
         w.advance_time(days * 8_640_000).unwrap();
         assert_eq!(w.npc_sell_price(npc, bottle), None, "{liquid} {days}");
         assert!(w.npc_refuses_contents(npc, bottle), "{liquid} {days}");
-        let empty = carry(&mut w, "bottle_plastic");
-        assert_eq!(w.npc_sell_price(npc, empty), Some(6));
+        let empty = carry(&mut w, "thermos");
+        assert_eq!(w.npc_sell_price(npc, empty), Some(100));
     }
 }
 

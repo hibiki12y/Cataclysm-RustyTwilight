@@ -86,6 +86,7 @@ const HELP: &str =
                    Screen text is in Korean or English, and files translate item names
                    In the terminal press F1 for actions. Browse with arrows,
                    choose with Enter and close with Esc.
+                   Esc on the map opens the main menu to save or quit.
   --seed N|random  Choose a valley, map preview or encounter seed (u64)
   --survival       Start the valley with gear and three zombie types (default seed 42).
   --wandering-hordes   Enable wandering zombie hordes in a new --campaign.
@@ -1620,6 +1621,9 @@ fn run() -> Result<()> {
                 if let Some(pulse) = data.pulse_tool(item) {
                     fields["pulse"] = serde_json::to_value(pulse)?;
                 }
+                if let Some(payload) = data.payload_tool(item) {
+                    fields["payload"] = serde_json::to_value(payload)?;
+                }
                 fields["throw_damage"] = serde_json::to_value(data.throw_damage(item, 8))?;
                 fields["throw_range"] =
                     serde_json::to_value(data.definition_for_item(item).map(|d| d.throw_range(8)))?;
@@ -2342,6 +2346,9 @@ fn gun_report(
                     (world.weapon_instance() == Some(id) && world.gun_support_available()).into();
             }
         }
+        if world.dusty(id) {
+            value["dusty"] = true.into();
+        }
         if let Some(stats) = world.fitted_gun_stats(id) {
             if let Some(state) = world.gun_condition(id) {
                 value["condition"] = serde_json::json!(state);
@@ -2759,6 +2766,13 @@ fn report(game: &Mission) -> serde_json::Value {
                 state.insert("perceived_pain".into(), game.world.perceived_pain().into());
             }
             visible["speed_penalty"] = needs.speed_penalty().into();
+            if let Some(debt) = game.world.deprivation() {
+                visible["sleep_deprived"] = json!({
+                    "level": debt.intensity, "strength": debt.strength,
+                    "dexterity": debt.dexterity, "perception": debt.perception,
+                    "intelligence": debt.intelligence, "speed": debt.speed,
+                });
+            }
             result["needs"] = visible;
         }
         if let Some(calendar) = game.calendar() {
@@ -2956,6 +2970,9 @@ fn report(game: &Mission) -> serde_json::Value {
             if let Some(fuels) = w.implant_fuel() {
                 result["powers"]["implant_fuel"] = json!(fuels);
                 result["powers"]["implant_heat"] = json!(w.implant_heat());
+            }
+            if let Some(sign) = w.implant_sign() {
+                result["powers"]["implant_sign"] = json!(sign);
             }
             if w.surgery_enabled() {
                 result["powers"]["surgery"] = json!({
@@ -3475,6 +3492,10 @@ fn report(game: &Mission) -> serde_json::Value {
                                 "down_moves":m.down_until().saturating_sub(now),
                                 "rally":m.rally_destination(now)
                             });
+                            if let Some(until) = m.retreat_until() {
+                                actor["combat_status"]["retreat_moves"] =
+                                    until.saturating_sub(now).into();
+                            }
                         }
                     }
                 }
@@ -3500,6 +3521,9 @@ fn report(game: &Mission) -> serde_json::Value {
                 });
                 if let Some(radii) = game.world.pulse_radii(it.kind) {
                     instance["pulse_radii"] = json!(radii);
+                }
+                if let Some(payload) = game.world.payload(it.kind) {
+                    instance["payload"] = json!(payload);
                 }
                 if let Some(damage) = game.world.wreck_damage(it.id) {
                     instance["wreck_damage"] = damage.into();
@@ -3628,6 +3652,10 @@ fn report(game: &Mission) -> serde_json::Value {
                 }
                 if let Some((uid, hp)) = game.world.caged_cat(it.id) {
                     instance["caged_cat"] = json!({"id":"mon_cat", "native_uid":uid, "hp":hp});
+                }
+                if let Some(m) = game.world.carried_creature(it.id) {
+                    instance["contains"] = json!({"id": m.kind.id(),
+                        "name": game.world.creature_name(m), "hp": m.hp, "max_hp": m.max_hp()});
                 }
                 if let Some(recipe) = game.world.crafted_from(it.id) {
                     instance["crafted_from"] = json!(recipe);

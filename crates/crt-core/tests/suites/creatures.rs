@@ -19,6 +19,10 @@ mod encounter_maps;
 mod encounter_water;
 #[path = "../lifecycle.rs"]
 mod lifecycle;
+#[path = "../monster_gait.rs"]
+mod monster_gait;
+#[path = "../monster_mood.rs"]
+mod monster_mood;
 #[path = "../monster_traits.rs"]
 mod monster_traits;
 #[path = "../monsters.rs"]

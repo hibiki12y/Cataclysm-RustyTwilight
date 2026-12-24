@@ -284,11 +284,14 @@ impl World<'_> {
                     } else {
                         recipes.gun_service(method)
                     };
-                    // From this wave only a firearm is mended.
+                    // From this wave only a firearm or a dusty mod is mended.
                     let firearm =
                         def.kind == "GUN" && !def.flags.contains("PRIMITIVE_RANGED_WEAPON");
+                    let loose = catalog
+                        .item_kind(&j.kind)
+                        .is_some_and(|k| self.wipes_mod_type(k, method.fault()));
                     w.maintenance.is_some()
-                        && (firearm || !self.gun_upkeep())
+                        && (firearm || loose || !self.gun_upkeep())
                         && j.tool.is_none()
                         && service.is_some_and(|m| m.moves == j.total)
                 }
@@ -401,6 +404,7 @@ impl World<'_> {
     // destination exists, leave the charged object and its contents intact.
     fn unloaded_for_work(&self, id: u64) -> bool {
         !self.holds_items(id)
+            && self.carried_creature(id).is_none()
             && !self.items.ammo.loads.contains_key(&id)
             && !self.items.ammo.has_attachments(id)
             && !self.tool_running(id)
@@ -739,6 +743,7 @@ impl World<'_> {
                 let skill = report.skill.as_ref().map_or(0, |s| self.skill(s));
                 let int = self
                     .effective_intelligence(self.training().map_or(8, |t| t.stats.intelligence));
+                self.release_toolmods(id, false, location)?;
                 self.apply_consumption(&confirmed.use_items);
                 let mut recovery = Recovery {
                     from_craft,
@@ -870,6 +875,7 @@ impl World<'_> {
             if self.gun_upkeep() {
                 self.spill_gun(id);
             }
+            self.release_toolmods(id, true, self.player)?;
             self.items.consume_one(id);
         }
         let skill = report.skill.as_deref().expect("repair skill");

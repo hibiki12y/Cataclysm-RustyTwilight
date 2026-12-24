@@ -61,6 +61,8 @@ mod native_dogs;
 mod native_effects;
 #[path = "bn_world/native_explosives.rs"]
 mod native_explosives;
+#[path = "bn_world/native_forage.rs"]
+mod native_forage;
 #[path = "bn_world/native_items.rs"]
 mod native_items;
 #[path = "bn_world/native_packs.rs"]
@@ -71,6 +73,8 @@ mod native_records;
 mod native_residents;
 #[path = "bn_world/native_spawns.rs"]
 mod native_spawns;
+#[path = "bn_world/native_taint.rs"]
+mod native_taint;
 #[path = "bn_world/native_tiles.rs"]
 mod native_tiles;
 #[path = "bn_world/native_tracker.rs"]
@@ -417,13 +421,16 @@ fn native_fields_and_storage_are_live_after_reload() {
         .unwrap();
     assert_eq!(resumed.grid(), w.grid());
     for world in [&mut w, &mut resumed] {
-        world.advance_time(6000).unwrap();
+        // The zombie of the save would kill the survivor within a minute,
+        // and time ends with that blow.
+        world.advance_time(3000).unwrap();
+        assert!(world.hp() > 0);
         let age = world
             .signed_field_age_at(Point { x: 66, y: 66 }, Fire)
             .unwrap();
         // As in BN, the wooden floor under the fire gives 2 s of fuel one
         // second in three, and in the others the fire ages by 10 per level.
-        assert_eq!(age, 771);
+        assert_eq!(age, 441);
     }
     assert_eq!(
         serde_json::to_value(w.snapshot().unwrap()).unwrap(),
@@ -1472,7 +1479,19 @@ fn native_resident_equipment_drops_on_the_correct_floor() {
             w.advance_time(30000).unwrap();
             assert!(gear.ids().all(|id| w.instance(id).is_none()));
         } else {
-            assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Killed);
+            // Under npc-defense, a single strike can be dodged or hit a limb.
+            let mut killed = false;
+            for _ in 0..32 {
+                match w.apply(Action::Step(Direction::West)) {
+                    Outcome::Killed => {
+                        killed = true;
+                        break;
+                    }
+                    Outcome::Hit | Outcome::Missed => {}
+                    other => panic!("unexpected combat outcome: {other:?}"),
+                }
+            }
+            assert!(killed, "resident should fall");
         }
         assert!(w.npc(1).unwrap().gear.is_none());
         let mut copy = make();

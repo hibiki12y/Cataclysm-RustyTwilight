@@ -1655,7 +1655,7 @@ impl<'d> World<'d> {
         c.state.talk.get_or_insert_with(Memory::default)
     }
 
-    fn talk_rolls(&mut self) -> &mut Random {
+    pub(super) fn talk_rolls(&mut self) -> &mut Random {
         let c = self.community.as_ref().expect("enabled");
         let seed = c.teacher_seed.unwrap_or(self.combat.0) ^ 0x7461_6c6b_5f72_6e67;
         let rng = &mut self.talk_memory_mut().rng;

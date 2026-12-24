@@ -182,7 +182,7 @@ impl World<'_> {
         s.spill_at = Some((minute, sky));
     }
 
-    pub(super) fn pass_sound(&mut self, field: &Field, at: u64) {
+    pub(super) fn pass_sound(&mut self, field: &Field, at: u64, maker: Option<&str>) {
         let Some(s) = &self.senses else { return };
         let echoes: Vec<_> = s
             .passages
@@ -198,6 +198,7 @@ impl World<'_> {
                 continue;
             };
             Arc::make_mut(trace).record(Noise {
+                maker: maker.map(str::to_owned),
                 position: there,
                 volume,
                 at,

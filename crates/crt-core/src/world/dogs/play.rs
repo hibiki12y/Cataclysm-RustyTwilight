@@ -54,6 +54,11 @@ pub(in crate::world) struct PlayTask {
 }
 
 impl PlayTask {
+    /// Work is left, which a later action can take up again.
+    pub(in crate::world) fn unfinished(&self) -> bool {
+        self.remaining != 0
+    }
+
     /// The API returns only paused or finished work. A live unpaused
     /// activity must be the exact one loaded from the BN save.
     pub(in crate::world) fn can_replace(
@@ -96,7 +101,10 @@ impl Monster<'_> {
         self.leash_pet() && self.has_monster_flag("CANPLAY")
     }
     pub(in crate::world) fn original_wait(&self) -> u64 {
-        u64::from(self.native.as_ref().and_then(|m| m.ai_waiting).unwrap_or(0)) * SECOND
+        // The imported wait stood still inside a carrier.
+        let wait = self.native.as_ref().and_then(|m| m.ai_waiting);
+        wait.filter(|&s| s > 0)
+            .map_or(0, |s| u64::from(s) * SECOND + self.timers.held)
     }
     pub(in crate::world) fn wait_until(&self) -> u64 {
         if let Some(until) = self.timers.stash_wait {

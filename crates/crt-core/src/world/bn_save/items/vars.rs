@@ -155,6 +155,8 @@ impl Inventory<'_> {
         let keeps = row.unfinished()
             || row.conjured().is_some()
             || row.burnt()? > 0
+            // A stock count has no record for the fault "Dusty".
+            || self.dusty_row(&row)
             || self.unread(&row).any(|(_, text)| text.is_some());
         Ok(keeps)
     }

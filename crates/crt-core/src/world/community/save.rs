@@ -178,7 +178,7 @@ impl World<'_> {
                 n.stock.len() <= MAX_STOCK
                     && n.stock
                         .iter()
-                        .all(|(name, count)| *count > 0 && self.trade_base(name).is_some()),
+                        .all(|(name, count)| *count > 0 && self.stocks(name)),
                 "invalid shop inventory"
             );
             if let Some(source) =
@@ -279,6 +279,10 @@ impl World<'_> {
                 "invalid camp"
             );
         }
+        ensure!(
+            self.barters() || !saved.paid_with_goods(),
+            "goods for tuition need newer rules"
+        );
         saved.validate_events(
             community,
             self.elapsed_moves,

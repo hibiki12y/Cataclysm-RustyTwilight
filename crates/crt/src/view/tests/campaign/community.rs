@@ -27,6 +27,9 @@ fn neighbors_on(rows: usize, catalog: &CommunityCatalog, templates: &[&str]) -> 
     let mut world = World::new(map.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
     let mut profile = game.character().unwrap().clone();
     profile.skills.insert("survival".into(), 1);
+    // Strong enough to beat the hide of a huge boomer bare-handed. A resident
+    // who rolls their blows cannot be counted on to finish it off.
+    profile.stats.strength = 20;
     world.set_survivor(profile.survivor(data)).unwrap();
     world.enable_training(&profile).unwrap();
     world.enable_needs().unwrap();
@@ -288,6 +291,8 @@ fn burst_boomer_after(
     w.restore_snapshot(&serde_json::from_value(weak).unwrap(), |_| unreachable!())
         .unwrap();
     prepare(w);
+    // Take a seed with which the swings kill soon. After a miss a resident
+    // who rolls their blows may miss too, and the boomer walks away.
     while w.kills() == 0 {
         w.apply(crt_core::Action::Step(Direction::NorthEast));
     }
@@ -689,6 +694,97 @@ fn office_tower_panel_names_the_accounts_and_the_real_building() {
     assert_eq!(s.mission.world.elapsed_moves(), 0);
 }
 
+/// A neighbor who judges a danger says so in the talk menu: a zombie or a fire
+/// beside them in a game of this release, one second passes and the note is
+/// read in both languages on both terminal sizes.
+#[test]
+fn a_neighbor_in_danger_says_so_in_the_talk_menu() {
+    for (fire, ko, en) in [
+        (false, "교전 중", "Fighting"),
+        (true, "불을 피하는 중", "Avoiding fire"),
+    ] {
+        let mut game = neighbors(&["survivor_camper"]);
+        let w = &mut game.mission.world;
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_environment(crt_core::Calendar::default(), 42)
+            .unwrap();
+        let at = w.npc(1).unwrap().position;
+        let beside = Point {
+            x: at.x + 1,
+            y: at.y,
+        };
+        if fire {
+            w.add_field(beside, crt_core::FieldKind::Fire, 1).unwrap();
+        } else {
+            w.spawn_monster(beside, "mon_zombie").unwrap();
+        }
+        w.advance_time(100).unwrap();
+        game.key('"').unwrap();
+        screens(&game, |lang, screen| {
+            assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        });
+    }
+}
+
+/// A fleeing resident shows the remaining flee seconds in the talk menu and
+/// "Fleeing" instead of "Hostile" in the threat list, in both languages and on
+/// both terminal sizes. Ten hulks make even an unarmed resident run.
+#[test]
+fn a_fleeing_resident_shows_fleeing_in_talk_and_threats() {
+    use crt_core::community::ResidentMood;
+    for template in ["survivor_camper", "bandit"] {
+        let (data, _) = populated_catalog();
+        let map: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": vec!["......"; 17], "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut world = World::new(map.build(data).unwrap(), Point { x: 1, y: 8 }).unwrap();
+        world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world
+            .enable_environment(crt_core::Calendar::default(), 42)
+            .unwrap();
+        world.enable_community(community()).unwrap();
+        world.spawn_npc(template, Point { x: 2, y: 8 }).unwrap();
+        for x in [4, 5] {
+            for y in 6..11 {
+                world
+                    .spawn_monster(Point { x, y }, "mon_zombie_hulk")
+                    .unwrap();
+            }
+        }
+        world.advance_time(100).unwrap();
+        let Some(ResidentMood::Fleeing(left)) = world.resident_mood(1) else {
+            panic!("{template} did not flee: {:?}", world.resident_mood(1));
+        };
+        let hp = world.npc(1).unwrap().hp;
+        let mut mission = campaign(None).mission;
+        mission.world = world;
+        let mut game = Session::new(mission);
+        if template == "survivor_camper" {
+            game.key('"').unwrap();
+            screens(&game, |lang, screen| {
+                let note = format!(
+                    "{} {left}{}",
+                    lang.text("도주 중", "Fleeing"),
+                    lang.text("초", "s")
+                );
+                assert!(screen.contains(&note), "{note} missing in {screen}");
+            });
+        } else {
+            screens(&game, |lang, screen| {
+                let state = format!("{}   HP {hp}", lang.text("도주", "Fleeing"));
+                assert!(screen.contains(&state), "{state} missing in {screen}");
+                assert!(!screen.contains(lang.text("적대", "Hostile")), "{screen}");
+            });
+        }
+    }
+}
+
 /// The list of goods of a shop says when new goods come, in both languages and
 /// sizes, and the JSON of the menu has the moves. A resident without a shop
 /// shows neither. Two shops of the game stand beside the survivor.
@@ -729,4 +825,37 @@ fn the_goods_of_a_shop_show_the_time_to_the_next_delivery() {
         assert!(!screen.contains(label), "{screen}");
     });
     assert!(game.community_info().get("restock_in").is_none());
+}
+
+/// The draft of a deal shows the totals, the limits of the resident, what it
+/// refuses and the keys, in both languages and at both sizes.
+#[test]
+fn a_deal_shows_totals_limits_and_refusal() {
+    let mut game = campaign(None);
+    game.replay("ws\"s1").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            lang.text("줌 2625¢", "You give 2625¢"),
+            lang.text("외상 한도 0¢", "Trust limit 0¢"),
+            lang.text("갚을 한도 0¢", "Can owe you 0¢"),
+            lang.text("여유", "Room"),
+            "[1]  2625¢ #12 ×1",
+            lang.text(". 확정", ". confirm"),
+        ] {
+            assert!(screen.contains(label), "{label} {screen}");
+        }
+        let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lost = lang.text("나머지는 사라집니다.", "The rest is lost.");
+        assert!(words.contains(lost), "{screen}");
+        assert!(
+            !screen.contains(lang.text(".을 다시", "Press . again")),
+            "{screen}"
+        );
+    });
+    game.key('.').unwrap();
+    screens(&game, |lang, screen| {
+        let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let again = lang.text("거래하려면 .을 다시 누르세요.", "Press . again to trade.");
+        assert!(words.contains(again), "{screen}");
+    });
 }

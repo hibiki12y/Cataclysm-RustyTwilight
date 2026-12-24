@@ -141,6 +141,7 @@ impl World<'_> {
                 .get(&row.class)
                 .context("unknown BN NPC class")?
                 .clone();
+            let shop_class = class.shop.is_some();
             // Earlier imports sold only the goods of the save.
             if !save.in_wave(super::super::gates::NPC_TRADE_RESTOCK) {
                 class.shop = None;
@@ -178,6 +179,8 @@ impl World<'_> {
             if let Some(value) = saved.filter(|_| save.in_wave(crate::gates::COMBAT_LINE_OF_FIRE)) {
                 class.dexterity = super::defense::Dexterity::Saved(value);
             }
+            let saved = state.and_then(|s| s.bravery);
+            class.bravery = saved.filter(|_| save.in_wave(crate::gates::NPC_COMBAT_THREAT));
             ensure!(
                 rules.classes.insert(key.clone(), class).is_none()
                     && rules.factions.contains_key(&row.faction),
@@ -214,6 +217,12 @@ impl World<'_> {
                 faction: row.faction.clone(),
                 hostile: row.hostile,
                 mission: row.job.as_ref().map(|(id, _)| id.clone()),
+                shopkeeper: row
+                    .state
+                    .as_ref()
+                    .and_then(|s| s.instructor.as_ref())
+                    .is_some_and(|r| r.shopkeeper),
+                shop_class,
             };
             ensure!(
                 rules.templates.insert(key, template).is_none(),
@@ -297,6 +306,9 @@ pub(in crate::world) struct ResidentState {
     /// BN `dex_max`. Earlier imports have none and roll it from the class.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dexterity: Option<u8>,
+    /// BN `personality.bravery`, a signed char.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bravery: Option<i8>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skills: BTreeMap<String, u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -334,6 +346,12 @@ pub(in crate::world) struct InstructorRecord {
     pub spells: BTreeMap<String, u32>,
     #[serde(skip_serializing_if = "super::is_zero")]
     pub asked_until: u64,
+    /// The personality of BN, which only the credit of a trade reads.
+    #[serde(skip_serializing_if = "super::is_zero")]
+    pub altruism: i8,
+    /// The BN mission number is SHOPKEEP.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shopkeeper: bool,
 }
 
 impl ResidentState {
@@ -421,10 +439,11 @@ impl World<'_> {
             self.in_wave(gates::NPC_IMPORTED_BODY_IMPORT),
             "resident state needs a new game with its rules"
         );
-        match &state.profile {
-            Some(profile) => self.install_profile(id, profile.as_ref().clone()),
-            None => Ok(()),
+        if let Some(profile) = &state.profile {
+            self.install_profile(id, profile.as_ref().clone())?;
         }
+        self.import_resident_combat(id, state.flee_seconds, state.fire_seconds);
+        Ok(())
     }
 
     fn install_resident(&mut self, id: u32, state: &ResidentState) -> Result<()> {
@@ -480,7 +499,9 @@ impl World<'_> {
         let npc = self.npc_mut(id);
         npc.webbed = 0;
         npc.features.bile = None;
+        npc.features.combat = None;
         npc.features.fetched = None;
+        npc.features.survival = None;
         let gear = npc.gear.take();
         let (zone, position) = (npc.zone.clone(), npc.position);
         let stored = gear.iter().flat_map(NpcGear::ids);

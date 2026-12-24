@@ -35,8 +35,29 @@ struct Opinion {
 #[serde(default)]
 struct Personality {
     // BN stores this field as a signed char. Older imports omit personality.
-    aggression: i8,
+    aggression: Option<i8>,
+    // Larger numbers of an edited save wrap, as in BN.
+    bravery: Option<i64>,
+    collector: Option<i64>,
+    altruism: Option<i64>,
 }
+impl Personality {
+    /// BN reads all four members or none of them.
+    fn bravery(&self) -> i8 {
+        let complete =
+            self.aggression.is_some() && self.collector.is_some() && self.altruism.is_some();
+        self.bravery.filter(|_| complete).map_or(0, |v| v as i8)
+    }
+
+    fn altruism(&self) -> Result<i8> {
+        self.altruism
+            .map(i8::try_from)
+            .transpose()
+            .context("invalid BN resident altruism")
+            .map(|v| v.unwrap_or(0))
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Stomach {
@@ -150,7 +171,9 @@ impl ResidentState {
         let mut instructor = InstructorRecord {
             intelligence: stat("int_cur", "int_max"),
             perception: stat("per_cur", "per_max"),
-            aggression: i16::from(raw.personality.aggression),
+            aggression: i16::from(raw.personality.aggression.unwrap_or(0)),
+            altruism: raw.personality.altruism()?,
+            shopkeeper: n["mission"] == 3,
             spells: super::super::progress::resident_spells(n, inventory.data, inventory.warnings)?,
             ..Default::default()
         };
@@ -168,6 +191,7 @@ impl ResidentState {
             web_walker,
             // A plain int in BN. Temporary changes are kept apart.
             dexterity: Some(n["dex_max"].as_f64().unwrap_or(8.0).clamp(0.0, 255.0) as u8),
+            bravery: Some(raw.personality.bravery()),
             stored_kcal: kcal.min(17500),
             stomach_kcal: raw.stomach.calories,
             thirst: raw.thirst.max(-100),

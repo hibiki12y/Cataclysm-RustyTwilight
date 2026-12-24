@@ -119,9 +119,12 @@ fn entry(
         name(world, id)
     );
     let room = world.container_room(id);
-    let size = room.map_or(format!("×{count}"), |(used, cap)| {
-        format!("{used}/{cap} ml")
-    });
+    let inside = world.nested(id).filter(|n| n.depth == 1).count();
+    let size = match room {
+        Some((used, cap)) => format!("{used}/{cap} ml"),
+        None if inside > 0 => super::held::count_text(language, inside),
+        None => format!("×{count}"),
+    };
     let mut row = PanelRow::new(id, [label, size, place.to_owned()]);
     let holds = world.nested(id).next().is_some();
     let mut detail = Vec::new();

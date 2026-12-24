@@ -1,5 +1,7 @@
 """Boomers that burst beside a survivor with and without goggles."""
 
+from collections import Counter
+
 from native_shared.blasts import native_burst, omits, saved_fields
 from native_shared.common import bn_effect, check
 from native_shared.items import crt_ground
@@ -26,13 +28,15 @@ def native_bile(stage, report, source, cells, slot):
     check(
         report["tactics"]["conditions"] == expected
         and all(report["inventory"].get(kind) == 1 for kind in worn)
-        # CRT has no goo on monsters and drops the time that a wild one owes.
-        # It must say so.
+        # CRT has no goo on monsters. It must say so.
         and omits(report, "Unsupported monster effects were omitted.")
         == any("glowing" in m["effects"] for m in monsters)
-        and omits(report, "Negative moves of non-friendly monsters were omitted.")
-        == any(m["moves"] < 0 for m in monsters)
-        == (not stage.endswith("_alive")),
+        # A dazed monster still owes the time that the burst took from it.
+        and not omits(report, "Negative moves of non-friendly monsters were omitted.")
+        # The report tells it of the monsters in sight.
+        and Counter(m.get("move_debt_hundredths", 0) for m in report["monsters"])[25000]
+        <= [m["moves"] for m in monsters].count(-250)
+        and any(m["moves"] < 0 for m in monsters) == (not stage.endswith("_alive")),
         f"{stage} conditions {report['tactics']['conditions']}, BN {expected}",
     )
 

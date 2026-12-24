@@ -585,7 +585,8 @@ impl<'a> Mission<'a> {
         Ok(())
     }
 
-    /// Only a firearm is mended, and the method leaves its effects on it.
+    /// Only a firearm or a dusty loose mod is mended, and the method leaves its
+    /// effects on it.
     fn valid_mending(&self, r: &WorkReport, fault: &str, data: &FaultMethod) -> bool {
         let world = &self.world;
         let Some(def) = world.map().catalog().item_definition(&r.kind) else {
@@ -597,8 +598,8 @@ impl<'a> Mission<'a> {
         let now = world.faults_of(r.item);
         let added = left.filter(|&next| Some(next) != also);
         let fouling = matches!(fault, "fault_gun_dirt" | "fault_gun_blackpowder");
-        def.kind == "GUN"
-            && !def.flags.contains("PRIMITIVE_RANGED_WEAPON")
+        let gun = def.kind == "GUN" && !def.flags.contains("PRIMITIVE_RANGED_WEAPON");
+        (gun || world.wipes_loose_mod(r.item, fault))
             && added.map_or(true, |next| now.contains(next))
             && also.map_or(true, |other| !now.contains(other))
             && (added == Some(fault) || !now.contains(fault))

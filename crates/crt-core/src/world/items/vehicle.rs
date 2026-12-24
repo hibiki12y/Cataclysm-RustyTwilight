@@ -14,8 +14,25 @@ impl World<'_> {
         self.map.catalog().magazine_stats(kind)?;
         Some(self.items.ammo.loads.get(&id)?.ammo)
     }
+    /// The liquid in a stored vessel. [`World::contents`] looks only at items
+    /// on the map and carried ones.
+    pub fn cargo_contents(&self, id: u64) -> Option<super::LiquidStack> {
+        self.items.cargo.get(&id)?.contents
+    }
     pub(in crate::world) fn cargo_damage(&self, id: u64) -> Option<u32> {
         Some(self.items.cargo.get(&id)?.damage)
+    }
+    pub(in crate::world) fn set_cargo_damage(&mut self, id: u64, damage: u32) {
+        self.items.cargo.get_mut(&id).expect("stored item").damage = damage;
+    }
+    /// A stored thing is gone for good. What it held falls on `at`.
+    pub(in crate::world) fn destroy_cargo_item(&mut self, id: u64, at: crate::Point) {
+        self.spill(id, at);
+        let batch = self.items.cargo.remove(&id).expect("stored item");
+        let quantities = self.items.quantities.get_mut(&batch.kind);
+        quantities.expect("live item").total -= u32::from(batch.count);
+        self.items.end_nested(id);
+        self.items.forget(id);
     }
     pub(in crate::world) fn cargo_charge(&self, id: u64) -> Option<u32> {
         self.items.cargo.get(&id)?.stored_charges
@@ -286,5 +303,44 @@ impl World<'_> {
             );
             batches.insert(id, batch);
         }
+    }
+}
+
+impl World<'_> {
+    pub(in crate::world) fn ground_damage(&self, id: u64) -> u32 {
+        self.items.batch(id).map_or(0, |(_, b)| b.damage)
+    }
+
+    /// Use one charge or portion of a thing that a resident carries, without
+    /// asking for the access of the player. `food` names the portion of a
+    /// meal. Returns whether the thing still exists.
+    pub(in crate::world) fn spend_stored(
+        &mut self,
+        id: u64,
+        food: Option<super::food::FoodState>,
+    ) -> bool {
+        let zone = self.active_zone().to_owned();
+        self.drop_stored_items(&zone, self.player, std::iter::once(id));
+        match food {
+            Some(food) => self.remove_portion(id, food),
+            None if self.contents(id).is_some() => {
+                self.open_vessel(id);
+                let batch = self.items.isolate(id);
+                if let Some(mut stack) = batch.contents {
+                    stack.charges -= 1;
+                    batch.contents = (stack.charges > 0).then_some(stack);
+                    if stack.charges == 0 {
+                        batch.born_at = 0;
+                        batch.rot_delta = 0;
+                    }
+                }
+            }
+            None => self.consume_material(id, 1),
+        }
+        let kept = self.instance(id).is_some();
+        if kept {
+            self.shelve(id);
+        }
+        kept
     }
 }
