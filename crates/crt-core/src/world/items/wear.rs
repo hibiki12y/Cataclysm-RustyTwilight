@@ -69,7 +69,7 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn additional_damage_limit(&self, kind: Item) -> u32 {
+    pub(in crate::world) fn additional_damage_limit(&self, kind: Item) -> u32 {
         if let Some(limit) = self.wreck_limit(kind) {
             return limit;
         }

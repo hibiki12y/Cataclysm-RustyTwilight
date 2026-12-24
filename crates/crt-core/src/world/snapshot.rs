@@ -491,6 +491,7 @@ impl<'a> World<'a> {
         let mut next = self.clone();
         // The zones bring the creatures in carriers back.
         next.carriers = Default::default();
+        next.drop_states = Default::default();
         next.features = s.features.clone();
         next.check_feature_waves()?;
         next.pet_feeding = s.pet_feeding;

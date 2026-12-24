@@ -27,6 +27,36 @@ impl Catalog {
         Ok(pieces)
     }
 
+    /// Everything that one roll of a monster's death drops makes, with BN's
+    /// modifier state (damage, charges, contents) and global × category spawn
+    /// rate filter (preserving `MISSION_ITEM` flags unconditionally).
+    pub(crate) fn death_drop_pieces(
+        &self,
+        monster: &crate::MonsterDefinition,
+        rng: &mut Random,
+    ) -> Result<Vec<FoundPiece>> {
+        let mut pieces = Vec::new();
+        for row in self.roll_death_drops_loot(
+            monster.death_drops.as_deref(),
+            &monster.extra_death_drops,
+            rng,
+        )? {
+            for _ in 0..row.count {
+                if !self.spawn_enabled(crate::SpawnKind::Item, &row.id) {
+                    continue;
+                }
+                let piece = self.cargo_draw(&row.id, &row.layers, rng)?;
+                let mission = self
+                    .item_definition(&piece.id)
+                    .is_some_and(|d| d.flags.contains("MISSION_ITEM"));
+                if mission || self.keeps_cargo(&piece, rng) {
+                    pieces.push(piece);
+                }
+            }
+        }
+        Ok(pieces)
+    }
+
     /// Whether BN knows the group of a vehicle's `item_groups`.
     pub(crate) fn has_cargo_group(&self, id: &str) -> bool {
         self.item_groups.contains(id)

@@ -2,6 +2,7 @@
 //! The caller keeps the draw with the monster until it dies on a playable tile.
 
 mod state;
+pub(super) use state::DropStates;
 
 use std::collections::BTreeMap;
 
@@ -78,7 +79,7 @@ impl World<'_> {
     /// Place all of a slain monster's loot on its final square. A rejected
     /// stack must leave both existing items and the next physical id intact.
     pub fn drop_monster_loot(&mut self, position: Point, loot: &[(Item, u16)]) -> Result<()> {
-        self.drop_monster_items(position, loot, &[], &[])
+        self.drop_monster_items(position, loot, &[], &[], &[])
     }
 
     /// A failed placement must roll back the entire death, including
@@ -87,10 +88,11 @@ impl World<'_> {
         &mut self,
         position: Point,
         loot: &[(Item, u16)],
+        state: &[StartingItem],
         gear: &[StartingItem],
         salvage: &[StartingItem],
     ) -> Result<()> {
-        if loot.is_empty() && gear.is_empty() && salvage.is_empty() {
+        if loot.is_empty() && state.is_empty() && gear.is_empty() && salvage.is_empty() {
             return Ok(());
         }
         let place = if self.native_companions_enabled()
@@ -104,6 +106,9 @@ impl World<'_> {
         let result = (|| -> Result<()> {
             for &(item, count) in loot {
                 place(self, position, item, count)?;
+            }
+            if !state.is_empty() {
+                self.place_bn_stack(position, state)?;
             }
             if !gear.is_empty() {
                 self.place_bn_stack(position, gear)?;

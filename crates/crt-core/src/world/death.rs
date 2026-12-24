@@ -180,7 +180,21 @@ impl World<'_> {
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        let mut loot = actor.loot.clone();
+        let zone_id = self.active_zone().to_owned();
+        let slot = actor.spawn_index;
+        let (state, has_state) = if self.in_wave(super::gates::ITEMS_DEATH_LOOT) {
+            match self.drop_state_for(&zone_id, slot) {
+                Some(items) => (items.to_vec(), true),
+                None => (Vec::new(), false),
+            }
+        } else {
+            (Vec::new(), false)
+        };
+        let mut loot = if has_state {
+            Vec::new()
+        } else {
+            actor.loot.clone()
+        };
         loot.extend(offspring.scrap);
         if armed {
             loot.extend_from_slice(&actor.held);
@@ -191,7 +205,7 @@ impl World<'_> {
             // A death that cannot place them must not happen at all.
             let previous = self.items.clone();
             let fits = self
-                .drop_monster_items(position, &[], &[], &salvage)
+                .drop_monster_items(position, &[], &[], &[], &salvage)
                 .is_ok();
             self.items = previous;
             if !fits {
@@ -200,11 +214,12 @@ impl World<'_> {
             after = std::mem::take(&mut salvage);
         }
         if self
-            .drop_monster_items(position, &loot, &cargo, &salvage)
+            .drop_monster_items(position, &loot, &state, &cargo, &salvage)
             .is_err()
         {
             return false;
         }
+        self.remove_drop_state(&zone_id, slot);
         if !stored.is_empty() {
             let zone = self.active_zone().to_owned();
             self.drop_stored_items(&zone, self.zombies[index].position, stored.into_iter());

@@ -151,7 +151,7 @@ impl BlastQueue {
     fn place_after(&mut self, world: &mut World<'_>, mark: usize) {
         for (at, items) in self.after.split_off(mark) {
             // The death made sure that they can be placed.
-            let _ = world.drop_monster_items(at, &[], &[], &items);
+            let _ = world.drop_monster_items(at, &[], &[], &[], &items);
         }
     }
 }
