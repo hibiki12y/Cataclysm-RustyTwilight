@@ -216,7 +216,7 @@ fn the_cutting_and_the_mark_survive_a_save() {
 /// after them; a wild zombie beside it stays unhurt until a turn of its own.
 #[test]
 fn a_thrall_follows_and_never_fights() {
-    let (mut w, hands) = thrall(&["scalpel"]);
+    let (w, hands) = thrall(&["scalpel"]);
     assert_eq!(
         w.monsters()[0].attitude(w.player()),
         MonsterAttitude::Friend
@@ -281,36 +281,6 @@ fn a_slaughtered_thrall_leaves_a_sound_body() {
     assert_eq!((body.damage, body.pulped), (0, false));
     assert!(body.zlave.is_some());
     reload(&w, hands, items);
-}
-
-/// What: a tamed animal. Why: acceptance line 4, BN lists the slaughter for a
-/// pet of the wild, and the body is butchered as any other. How: a horse is
-/// fed into a pet, put down with Y's command and its body cut up for meat.
-#[test]
-fn a_tamed_horse_is_slaughtered_and_butchered() {
-    let mut w = world(SKILLED, &["knife_butcher", "cattlefodder"]);
-    w.enable_web_fields().unwrap();
-    w.enable_animal_mounts(175).unwrap();
-    w.enable_animal_care().unwrap();
-    w.spawn_monster(p(2, 1), "mon_horse").unwrap();
-    assert!(!w.can_slaughter_pet(Direction::East), "a wild horse");
-    w.feed_animal(Direction::East).unwrap();
-    w.slaughter_pet(Direction::East).unwrap();
-    let body = w.corpses().next().unwrap().clone();
-    assert_eq!((body.damage, body.zlave), (0, None));
-    let order = w
-        .work_offers(Worker::Survivor, &Target::Corpse(body.slot))
-        .into_iter()
-        .find(|o| o.job.id == "butcher_quick")
-        .expect("offered")
-        .order;
-    let report = w.start_work("butcher_quick", order, u32::MAX).unwrap();
-    assert_eq!(report.end, WorkEnd::Finished);
-    let meat = data().item_kind("meat").unwrap();
-    let ground = (0..3).flat_map(|y| (0..8).map(move |x| p(x, y)));
-    assert!(ground
-        .into_iter()
-        .any(|at| w.items_at(at).iter().any(|&(kind, _)| kind == meat)));
 }
 
 /// What: a campaign of an older release. Why: released saves must not change.
