@@ -137,7 +137,7 @@ pub use protection::{CoverPart, SplitArmor};
 pub(crate) use ranged::Burst;
 pub(crate) use ranged::GunModRules;
 pub(crate) use ranged::{flash_rows, FlashRow, FLASH_RANGE};
-pub(crate) use ranged::{AmmoFields, Energy, FlightTags, Spread, Tire};
+pub(crate) use ranged::{AmmoFields, Disabling, Energy, FlightTags, Spread, Tire};
 pub use ranged::{
     AmmoStats, AuxiliaryGun, ConeShape, ExplosionStats, GunModError, GunModStats, GunModWear,
     GunReliability, GunStats, MagazineStats, PulseRadii, PulseTool, ShotStats, ThrownTool,

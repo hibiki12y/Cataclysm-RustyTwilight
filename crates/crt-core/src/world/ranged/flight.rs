@@ -3,7 +3,7 @@
 
 use super::{angle, Dispersion, RangedReport, MAX_RECOIL};
 use crate::{
-    catalog::{Energy, FlightTags},
+    catalog::{Disabling, Energy, FlightTags},
     random::Random,
     world::{
         combat::{
@@ -152,7 +152,7 @@ impl Flying<'_> {
     }
 }
 
-struct Contact {
+pub(super) struct Contact {
     actor: Target,
     result: HitResult,
     size: i32,
@@ -161,7 +161,7 @@ struct Contact {
     /// location and severity have borders that thousandths would move.
     total: f64,
     /// Only a hit under the graded rules has one.
-    grade: Option<Grade>,
+    pub(super) grade: Option<Grade>,
     /// The miss distance after the dodge in parts of the size.
     goodhit: f64,
     /// A monster used its uncanny dodge, which costs it moves.
@@ -204,6 +204,9 @@ pub(super) struct Load {
     no_damage: bool,
     /// HARDTOSHOOT does not make a target smaller for a wide projectile.
     wide: bool,
+    /// The disabling flags of a thrown item, and the item itself.
+    thrown: Disabling,
+    thrown_item: Option<crate::Item>,
 }
 
 /// What the hits of one shot were.
@@ -1117,8 +1120,18 @@ impl World<'_> {
                 for row in &mut report.damage {
                     row.dealt = 0;
                 }
-            } else if let (Some(stats), Some(index)) = (stats, self.monster_index(slot)) {
-                self.ignite_by_round(index, stats.flight);
+            } else {
+                if let (Some(stats), Some(index)) = (stats, self.monster_index(slot)) {
+                    self.ignite_by_round(index, stats.flight);
+                }
+                let tags = stats.map_or(load.thrown, |s| s.flight.disabling);
+                if tags.any() {
+                    let drop = match stats {
+                        Some(stats) => stats.drop.clone(),
+                        None => load.thrown_item.map(|item| self.item_id(item).to_owned()),
+                    };
+                    self.disable_by_projectile(slot, tags, drop.as_deref(), contact, &report);
+                }
             }
         }
         self.combat_state().record(report);
@@ -1522,6 +1535,7 @@ impl World<'_> {
             }
         }
         let mut hit = false;
+        let held = self.bound_monsters();
         let catalog = self.map.catalog();
         let Volley { muzzle, by, load } = *volley;
         let graded = by.is_some();
@@ -1594,6 +1608,7 @@ impl World<'_> {
                 }
             }
             self.lay_ammo_fields(&flight.path, flight.landing, &shot.stats.fields);
+            let flight_end = flight.landing;
             if first && pellet == 0 {
                 self.ranged_state().report = Some(RangedReport {
                     target,
@@ -1609,17 +1624,23 @@ impl World<'_> {
                     turrets: Vec::new(),
                 });
             }
+            // A monster that the round tangled keeps what it leaves.
+            let taken = self.bound_monsters() > held;
+            if shot.stats.flight.disabling.net {
+                self.apply_net_tangle_aoe(flight_end, None);
+            }
             if let Some(stats) = shot.stats.explosion {
                 let fiery = self.map.catalog().shot_is_fiery(shot.ammo);
-                self.fired_blast(flight.landing, stats, fiery);
+                self.fired_blast(flight_end, stats, fiery);
             } else if pellets == 1
+                && !taken
                 && (recovered
                     || !cover
                         && chance > 1
                         && self.ranged_state().rolls.below(u64::from(chance)) != 0)
             {
                 // A recoverable projectile is lost if the tile cannot hold another item.
-                self.recover_projectile(flight.landing, shot.ammo);
+                self.recover_projectile(flight_end, shot.ammo);
             }
         }
         // At most one for each shell.
@@ -1683,7 +1704,19 @@ impl World<'_> {
             } >= self.stamina_max();
             self.marksman(self.skill("throw"), rested, false)
         });
-        let load = if graded {
+        let thrown = self
+            .item_definition(item.kind)
+            .map_or_else(Disabling::default, |d| {
+                let has = |flag: &str| d.flags.contains(flag);
+                Disabling {
+                    tangle: has("TANGLE"),
+                    net: has("NET_TANGLE"),
+                    blinds: has("BLINDS_EYES_ON_HIT"),
+                    ..Disabling::default()
+                }
+            });
+        let held = self.bound_monsters();
+        let mut load = if graded {
             let definition = self.item_definition(item.kind);
             Load {
                 intact: false,
@@ -1692,10 +1725,13 @@ impl World<'_> {
                     .thrown_dimensions(self.instance(id).expect("throwable item"))
                     .1
                     > 500,
+                ..Load::default()
             }
         } else {
             Load::default()
         };
+        load.thrown = thrown;
+        load.thrown_item = Some(item.kind);
         let mut rolls = self.ranged_state().rolls;
         let speed = if shot_paths {
             super::spread::throw_speed(throw_skill, strength)
@@ -1762,10 +1798,13 @@ impl World<'_> {
         };
         let explosive = self.charge_stats(id);
         let burning = self.fuse_burning(id);
+        // A monster that the throw tangled keeps the item.
+        let taken = self.bound_monsters() > held;
+        let lands = explosive.is_none() && !taken;
         let released = if burning {
             self.release_lit(id, flight.landing)
         } else {
-            self.release_thrown(id, explosive.is_none().then_some(flight.landing))
+            self.release_thrown(id, lands.then_some(flight.landing))
         };
         if !released {
             return Err(Outcome::CannotThrow);
@@ -1802,6 +1841,7 @@ impl World<'_> {
             self.projectile_hit(contact, units, None, load);
         }
         self.set_down_angry(aimed);
+        let flight_end = flight.landing;
         let projectile = self.item_id(item.kind).to_owned();
         self.lua_on_throw(target, muzzle.from, &projectile);
         self.ranged_state().report = Some(RangedReport {
@@ -1818,6 +1858,9 @@ impl World<'_> {
             turrets: Vec::new(),
         });
         self.mark_grazed(strikes);
+        if thrown.net {
+            self.apply_net_tangle_aoe(flight_end, None);
+        }
         if let Some(stats) = explosive.filter(|_| !burning) {
             self.arm_explosive(projectile, flight.landing, stats, None);
         } else if !burning && self.in_wave(gates::ROBOT_DEPLOY) {

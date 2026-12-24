@@ -27,6 +27,7 @@ mod powers;
 mod relics;
 mod senses;
 mod tactics;
+mod tangle;
 mod vehicles;
 mod weather;
 mod whistle;

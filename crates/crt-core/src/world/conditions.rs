@@ -638,7 +638,7 @@ impl World<'_> {
         let rules = rules_hash(self.map.catalog())?;
         let index = self.monster_index(slot).context("no such monster")?;
         let m = &self.zombies[index];
-        if self.ridden_slot() == Some(slot) || m.bn_friendly() {
+        if self.ridden_slot() == Some(slot) {
             return Ok(DoseOutcome::Immune);
         }
         let m = &mut self.zombies[index];
