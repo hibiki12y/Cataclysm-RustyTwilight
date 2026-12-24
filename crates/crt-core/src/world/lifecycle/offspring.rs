@@ -261,6 +261,7 @@ impl Population {
 pub(in crate::world) struct Pending<'a> {
     pub(in crate::world) scrap: Option<(Item, u16)>,
     group: Option<(Birth, Vec<Monster<'a>>)>,
+    brainblob: bool,
 }
 
 impl<'a> World<'a> {
@@ -300,7 +301,10 @@ impl<'a> World<'a> {
 
     /// The dying parent still occupies the center until all drops succeed.
     pub(in crate::world) fn prepare_offspring(&self, actor: &Monster<'_>) -> Result<Pending<'a>> {
-        let mut pending = Pending::default();
+        let mut pending = Pending {
+            brainblob: actor.definition.is_some_and(|d| d.is_brainblob_death()),
+            ..Pending::default()
+        };
         let Some(life) = self
             .lifecycle
             .as_ref()
@@ -361,6 +365,9 @@ impl<'a> World<'a> {
     }
 
     pub(in crate::world) fn place_offspring(&mut self, pending: Pending<'a>) {
+        if pending.brainblob && self.in_wave(crate::gates::COMBAT_SWARM_ATTACKS) {
+            self.release_brainblob_minions();
+        }
         let Some((birth, actors)) = pending.group else {
             return;
         };

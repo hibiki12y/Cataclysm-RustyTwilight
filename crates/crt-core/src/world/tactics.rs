@@ -16,7 +16,7 @@ mod self_destruct;
 mod speech;
 mod spellcasting;
 mod support;
-mod swarm;
+pub(in crate::world) mod swarm;
 mod trails;
 mod uncanny;
 pub use effects::CombatCondition;

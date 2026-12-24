@@ -92,6 +92,7 @@ slots! {
     pushed: super::chase::gait::Pushed,
     buried: super::chase::gait::Buried,
     route: super::chase::gait::Route,
+    swarm: super::tactics::swarm::SwarmState,
     #[cfg(test)] mark: tests::Mark,
     #[cfg(test)] goal: tests::Goal,
 }
