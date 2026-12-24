@@ -324,11 +324,7 @@ impl<'a> World<'a> {
         all
     }
 
-    /// Put one nested item on the square `at`, whatever lies there already.
-    /// [`World::settle_unwrapped`] then finds its place.
-    pub(in crate::world) fn unwrap_item(&mut self, child: u64, at: Point) {
-        let frozen = self.in_preserving_container(child);
-        let mut batch = self.items.nested.remove(child);
+    fn thaw_batch(&self, frozen: bool, batch: &mut super::Batch) {
         if frozen && !batch.preserved(self) {
             let edible = batch.contents.map_or(batch.kind, |l| l.kind);
             if self
@@ -340,6 +336,14 @@ impl<'a> World<'a> {
                 batch.born_at += i128::from(self.elapsed_moves);
             }
         }
+    }
+
+    /// Put one nested item on the square `at`, whatever lies there already.
+    /// [`World::settle_unwrapped`] then finds its place.
+    pub(in crate::world) fn unwrap_item(&mut self, child: u64, at: Point) {
+        let frozen = self.in_preserving_container(child);
+        let mut batch = self.items.nested.remove(child);
+        self.thaw_batch(frozen, &mut batch);
         batch.position = Some(at);
         self.items
             .add_ground(at, batch.kind, u32::from(batch.count));
@@ -387,17 +391,7 @@ impl<'a> World<'a> {
         }
         let frozen = self.in_preserving_container(item);
         let mut batch = self.items.nested.remove(item);
-        if frozen && !batch.preserved(self) {
-            let edible = batch.contents.map_or(batch.kind, |l| l.kind);
-            if self
-                .map
-                .catalog()
-                .food_stats(edible)
-                .is_some_and(|s| s.spoils_seconds > 0)
-            {
-                batch.born_at += i128::from(self.elapsed_moves);
-            }
-        }
+        self.thaw_batch(frozen, &mut batch);
         let (weight, volume) =
             self.physical_dimensions(item, batch.kind, child.count, batch.contents);
         let pack = !self.limited_inventory()

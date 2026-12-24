@@ -214,7 +214,7 @@ impl World<'_> {
     /// preserving container (`B_SEALED_CANS`). Stops at nested preserving
     /// containers so their own contents stay frozen until opened.
     pub(in crate::world) fn release_preserved_children(&mut self, id: u64) {
-        if !self.in_wave(crate::world::gates::B_SEALED_CANS) {
+        if !self.in_wave(crate::world::gates::B_SEALED_CANS) || self.in_preserving_container(id) {
             return;
         }
         let now = i128::from(self.elapsed_moves);
@@ -438,6 +438,16 @@ mod tests {
         };
         let (old_can, old_beans) = setup(&mut old);
         let (cur_can, cur_beans) = setup(&mut cur);
+        let (outer, inner, pea) = (
+            cur.give_starting_item(cur.map.catalog().item_kind("can_medium").unwrap())
+                .unwrap(),
+            cur.give_starting_item(cur.map.catalog().item_kind("can_medium").unwrap())
+                .unwrap(),
+            cur.give_starting_item(cur.map.catalog().item_kind("can_beans").unwrap())
+                .unwrap(),
+        );
+        cur.nest(pea, inner);
+        cur.nest(inner, outer);
         let day = 86_400 * MOVES_PER_TURN;
         old.advance_time(2 * day).unwrap();
         cur.advance_time(2 * day).unwrap();
@@ -451,5 +461,13 @@ mod tests {
         cur.shatter(cur_can, HERE);
         let now = i128::from(cur.elapsed_moves);
         assert_eq!(cur.items.batches.get(&cur_beans).unwrap().born_at, now);
+        // Opening an inner preserving can while inside an outer preserving can
+        // must not advance born_at early (would double-add when the outer opens).
+        cur.release_preserved_children(inner);
+        assert_eq!(cur.items.nested.get(pea).unwrap().born_at, 0);
+        cur.release_preserved_children(outer);
+        assert_eq!(cur.items.nested.get(pea).unwrap().born_at, 0);
+        cur.open_vessel(outer);
+        assert_eq!(cur.items.nested.get(pea).unwrap().born_at, 0);
     }
 }

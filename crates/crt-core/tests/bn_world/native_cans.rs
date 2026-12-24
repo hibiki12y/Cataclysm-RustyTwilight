@@ -194,21 +194,34 @@ fn sealed_can_preserves_existing_rot_without_advancing() {
 #[test]
 fn nested_sealed_can_keeps_its_boundary() {
     let nested = json!({"typeid":"bag_canvas","contents":{"items":[can("can_beans", 2, 0)]}});
+    let double = json!({"typeid":"can_medium","contents":{"items":[can("can_beans", 2, 0)]}});
     let files = native_column();
     edit_native(&files, "test.sav", |save| {
         save["turn"] = json!(45 * 86_400 + 43_200);
         save["player"]["worn"] = json!([{"typeid":"backpack"}]);
-        save["player"]["inv"] = json!([nested]);
+        save["player"]["inv"] = json!([nested, double]);
         save["active_monsters"] = json!([]);
     });
     let save = files.load().unwrap();
     let mut w = game(&save);
     let bag = carried_of(&w, "bag_canvas")[0];
+    let outer = carried_of(&w, "can_medium")[0];
     w.advance_time(10 * DAY).unwrap();
     let rec = record(&w, bag);
     let beans = &rec["contents"][0]["contents"][0]["object"];
     assert!(is_zero(beans, "born_at"), "{rec}");
     assert!(is_zero(beans, "rot_delta"), "{rec}");
+    let outer_rec = record(&w, outer);
+    let inner_beans = &outer_rec["contents"][0]["contents"][0]["object"];
+    assert!(is_zero(inner_beans, "born_at"), "{outer_rec}");
+    assert!(is_zero(inner_beans, "rot_delta"), "{outer_rec}");
+    // Unloading the outer can leaves the inner sealed can frozen.
+    let report = w.empty_container(outer).unwrap();
+    let inner_id = report.items[0].0;
+    let inner_rec = record(&w, inner_id);
+    let inner_beans = &inner_rec["contents"][0]["object"];
+    assert!(is_zero(inner_beans, "born_at"), "{inner_rec}");
+    assert!(is_zero(inner_beans, "rot_delta"), "{inner_rec}");
     let _ = resume(&save, &w);
 }
 
