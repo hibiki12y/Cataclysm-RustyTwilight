@@ -66,6 +66,8 @@ pub struct VehicleReport {
     /// What breaks in the turns that then pass is not part of it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub broken: Vec<BrokenPart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignition: Option<super::ignition::IgnitionReport>,
 }
 
 /// What moves the vehicle in a drive.
@@ -222,6 +224,9 @@ impl World<'_> {
                 turns = 0;
             }
             Start => {
+                if self.ignition_enabled() {
+                    return self.ignite(id);
+                }
                 ensure!(
                     aboard == Some(id)
                         && !v.engine_on
@@ -248,6 +253,10 @@ impl World<'_> {
             }
             ToggleCooling(kind) => {
                 ensure!(
+                    !self.ignition_enabled() || !v.locked(),
+                    "no key: hotwire the vehicle first"
+                );
+                ensure!(
                     next.vehicle_refrigeration_enabled(),
                     "refrigeration disabled"
                 );
@@ -259,6 +268,10 @@ impl World<'_> {
                 )?;
             }
             ToggleCoolingAt(part) => {
+                ensure!(
+                    !self.ignition_enabled() || !v.locked(),
+                    "no key: hotwire the vehicle first"
+                );
                 ensure!(
                     next.compartment_cooling_enabled(),
                     "individual cooling switches disabled"
@@ -319,6 +332,10 @@ impl World<'_> {
                 v.battery_j = next.vehicle(id).expect("active vehicle").battery_j;
             }
             ToggleLights => {
+                ensure!(
+                    !self.ignition_enabled() || !v.locked(),
+                    "no key: hotwire the vehicle first"
+                );
                 ensure!(
                     v.lights_on
                         || v.lamp_watts(&data) > 0
@@ -593,7 +610,7 @@ impl World<'_> {
 
     /// Nobody can walk into a vehicle whose engine runs. Whoever stands in
     /// it must leave before it starts, else it would collide with him.
-    fn ensure_nobody_stands_in(&self, v: &Vehicle) -> Result<()> {
+    pub(super) fn ensure_nobody_stands_in(&self, v: &Vehicle) -> Result<()> {
         let inside = |p: Point| v.occupies(p);
         ensure!(
             !self.in_wave(crate::world::gates::VEH_ACCESS_DOORS)

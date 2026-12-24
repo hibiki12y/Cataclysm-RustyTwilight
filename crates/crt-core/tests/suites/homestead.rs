@@ -27,6 +27,8 @@ mod settlement;
 mod vehicle_access;
 #[path = "../vehicle_generators.rs"]
 mod vehicle_generators;
+#[path = "../vehicle_ignition.rs"]
+mod vehicle_ignition;
 #[path = "../vehicle_loot.rs"]
 mod vehicle_loot;
 #[path = "../vehicle_noise.rs"]

@@ -48,4 +48,5 @@ pub(super) const JOBS: &[&Job] = &[
     &logging::CHOP_TREE,
     &logging::CHOP_LOGS,
     &logging::CHOP_PLANKS,
+    &super::vehicles::HOTWIRE,
 ];

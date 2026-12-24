@@ -180,6 +180,7 @@ impl World<'_> {
                 && self.boarded_vehicle().is_none()
                 && self.nearby(v)
                 && !self.vehicle_has_cables(id)
+                && !v.locked()
                 && !v.engine_on
                 && v.speed == 0
                 && !v.lights_on

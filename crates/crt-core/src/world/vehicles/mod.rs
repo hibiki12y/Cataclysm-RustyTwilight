@@ -27,6 +27,7 @@ pub use generators::{PowerSources, Reactor};
 mod harness;
 mod hazards;
 mod ignition;
+pub use ignition::{Ignition, IgnitionReport, Start};
 mod jacks;
 mod labels;
 mod lamps;
@@ -50,6 +51,8 @@ mod seats;
 pub(super) use seats::RiderStep;
 pub use seats::{Rolled, SeatRefusal};
 mod security;
+pub(in crate::world) use security::HOTWIRE;
+pub use security::{Disarm, Hit, Security};
 mod shove;
 mod stains;
 mod systems;
@@ -670,7 +673,9 @@ impl World<'_> {
         }
         for (&id, model) in edits {
             let v = self.vehicle(id).expect("checked");
-            self.spawn_vehicle(model, v.origin, v.facing, 0)?;
+            let prev_ignition = v.systems.ignition.clone();
+            let (origin, facing) = (v.origin, v.facing);
+            self.spawn_vehicle(model, origin, facing, 0)?;
             let mut replacement = self
                 .fleet
                 .as_mut()
@@ -680,6 +685,12 @@ impl World<'_> {
                 .pop()
                 .expect("just spawned");
             replacement.id = id;
+            if let Some(ig) = prev_ignition {
+                let data = &self.fleet.as_ref().expect("enabled").data;
+                if ig.locked && ignition::lockable(&replacement, data) {
+                    replacement.set_ignition(|cur| cur.locked = true);
+                }
+            }
             *self.vehicle_mut(id) = replacement;
         }
         Ok(())

@@ -68,6 +68,16 @@ impl State {
 }
 
 impl World<'_> {
+    /// Draw starter energy: own batteries first, then cabled vehicles in
+    /// order. Returns the amount that could not be supplied.
+    pub(super) fn draw_vehicle_power(&mut self, id: u32, joules: u64) -> u64 {
+        let Some(fleet) = self.fleet.as_mut() else {
+            return joules;
+        };
+        let order = fleet.state.power_order(id);
+        Flow::Draw.apply(&mut fleet.state.vehicles, &order, joules)
+    }
+
     /// Total energy reachable from this vehicle, including fractional kJ.
     pub fn vehicle_network_charge_j(&self, id: u32) -> Option<u64> {
         let v = self.vehicle(id).filter(|v| v.folded_item.is_none())?;

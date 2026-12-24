@@ -193,6 +193,8 @@ impl Arrival {
         }
         if !ids.is_empty() {
             w.furnish_vehicles(&ids, self.seed)?;
+            let locks: Vec<(u32, i64)> = ids.iter().map(|&id| (id, -1)).collect();
+            w.lock_vehicles(&locks, self.seed);
         }
         Ok(())
     }

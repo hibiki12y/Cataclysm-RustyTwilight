@@ -28,6 +28,7 @@ pub(super) struct Request {
     pub facing: Direction,
     pub fuel: u8,
     pub wear: u16,
+    pub status: i64,
 }
 
 /// How an attempt to put a vehicle down ended.
@@ -121,6 +122,7 @@ impl World<'_> {
                     continue;
                 };
                 let mut v = Draft::of(v, &data, self.map.catalog());
+                v.status = Some(request.status);
                 for i in 0..v.vehicle.parts.len() {
                     let part = &v.vehicle.parts[i];
                     let durability = data.parts()[&part.part].durability;
@@ -147,18 +149,31 @@ impl World<'_> {
             }
         }
         made.clear();
+        let mut cond_locks = Vec::new();
+        let mut req_locks = Vec::new();
         let refrigeration = self.vehicle_refrigeration_enabled();
         let fleet = self.fleet.as_mut().expect("enabled");
         for draft in lot {
             let held = draft.held.clone();
+            let locked = draft.locked;
+            let status = draft.status;
             let mut v = draft.finish();
             if refrigeration {
                 v.cargo_parts = held;
             }
             v.id = fleet.state.vehicles.len() as u32 + 1;
             made.push(v.id);
+            if locked == Some(true) {
+                cond_locks.push(v.id);
+            } else if let Some(status) = status {
+                req_locks.push((v.id, status));
+            }
             fleet.state.vehicles.push(v);
         }
+        for id in cond_locks {
+            self.apply_condition_lock(id, true);
+        }
+        self.lock_vehicles(&req_locks, seed);
         self.refresh_vehicle_sight();
         self.refresh_senses();
         Ok(())
@@ -197,6 +212,7 @@ impl World<'_> {
         let items = self.map.catalog();
         let mut v = Draft::of(v, &data, items);
         condition.apply(&mut v, &data, items, &mut rolls);
+        v.locked = Some(condition.locked);
         if self.generators_enabled() {
             // Its own stream, so that the rest of the vehicle stays as it was.
             let mut rolls = Random(note.seed ^ REACTOR_STREAM);

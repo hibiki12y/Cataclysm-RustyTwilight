@@ -25,6 +25,7 @@ const SYSTEMS: &[System] = &[
     WRECK,
     DOORS,
     super::noise::NOISE,
+    super::ignition::IGNITION,
     super::seats::COAST,
     super::loot::ROW,
     #[cfg(test)]
@@ -67,6 +68,13 @@ pub struct VehicleSystems {
         deserialize_with = "crate::present"
     )]
     pub(super) noise: Option<super::noise::Backfire>,
+    /// Lock, car alarm and start/disarm roll counter.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::present"
+    )]
+    pub(super) ignition: Option<super::ignition::Ignition>,
     /// The vehicle rolls and nobody drives it.
     #[serde(
         default,
