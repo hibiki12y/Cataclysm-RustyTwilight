@@ -336,16 +336,10 @@ fn fields(w: &World, kind: FieldKind) -> BTreeSet<(i32, i32, u8)> {
     .collect()
 }
 
-/// The twelve effects that CRT does not play yet are read with their
-/// subject, and the spells that need one stay off the list in every wave.
+/// The twelve effects of later waves are read with their subject. The
+/// definition of the older waves stays unplayable.
 #[test]
-fn twelve_effects_are_known_and_wait() {
-    let trial = Trial {
-        data: data(),
-        ..Trial::default()
-    };
-    let w = trial.game(&[]);
-    let playable: BTreeSet<_> = w.playable_spells().map(|s| s.id.as_str()).collect();
+fn twelve_effects_are_read_with_their_subject() {
     let flash = |spares_caster| Rite::Flashbang { spares_caster };
     for (id, rite) in [
         ("translocate_self", Rite::Translocate),
@@ -362,11 +356,9 @@ fn twelve_effects_are_known_and_wait() {
         ),
     ] {
         assert_eq!(data().spell_rite(id), Some(&rite), "{id}");
-        assert_eq!(rite.since(), None);
+        assert_eq!(rite.since(), Some(crt_core::gates::SM_SPELL_WORLD), "{id}");
         assert_eq!(data().spell_fault(id), None);
         assert!(!data().spell(id).unwrap().supported(), "{id}");
-        assert!(!playable.contains(id), "{id}");
-        refused(&trial, id);
     }
     for (id, rite) in [
         ("AEA_VOMIT", Rite::Vomit),
