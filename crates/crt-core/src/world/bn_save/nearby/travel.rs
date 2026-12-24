@@ -75,7 +75,12 @@ struct Candidate {
     warnings: BTreeSet<String>,
 }
 impl Candidate {
-    fn read(source: &mut Source, [x, y, z]: Abs, inv: &mut Inventory) -> Result<Option<Self>> {
+    fn read(
+        source: &mut Source,
+        [x, y, z]: Abs,
+        inv: &mut Inventory,
+        terminals_enabled: bool,
+    ) -> Result<Option<Self>> {
         let mut warnings = BTreeSet::new();
         let mut probe = Inventory {
             turn: inv.turn,
@@ -98,7 +103,13 @@ impl Candidate {
             carrier_path: Vec::new(),
             carried: Vec::new(),
         };
-        let area = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)?;
+        let area = Nearby::read(
+            source,
+            [x + 48, y + 48, z],
+            &mut probe,
+            false,
+            terminals_enabled,
+        )?;
         // What was read stays in memory until the search ends.
         inv.read = probe.read;
         let Some(area) = area else {
@@ -141,6 +152,7 @@ impl Nearby {
         &self,
         source: &mut Source,
         inv: &mut Inventory,
+        terminals_enabled: bool,
     ) -> Result<Vec<Self>> {
         let links = self
             .map(inv.data, true)?
@@ -168,7 +180,7 @@ impl Nearby {
                 break;
             }
             if let std::collections::btree_map::Entry::Vacant(slot) = candidates.entry(to) {
-                slot.insert(Candidate::read(source, to, inv)?);
+                slot.insert(Candidate::read(source, to, inv, terminals_enabled)?);
             }
             let Some(candidate) = &candidates[&to] else {
                 if side < 2 {

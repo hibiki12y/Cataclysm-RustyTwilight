@@ -227,7 +227,12 @@ impl BnSave {
         let mut residents = HashSet::new();
         let (mut vehicles, mut monsters) = (0, 0);
         for (i, area) in self.native_areas().enumerate() {
-            area.validate(self.position.context("missing BN world location")?, i == 0)?;
+            area.validate(
+                self.position.context("missing BN world location")?,
+                i == 0,
+                self.wave
+                    .is_some_and(|w| w.reaches(crate::world::gates::B_TERMINALS)),
+            )?;
             ensure!(
                 !self.includes_floors() || area.conditions.is_some(),
                 "missing BN floor conditions"
