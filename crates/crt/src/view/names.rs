@@ -301,6 +301,15 @@ impl View {
         Some(format!("  {}{more} {cause}", fit_name(name, 16)))
     }
 
+    /// BN's obsolete fault "Dusty", to stand behind a name or a status.
+    pub(super) fn dust_word(&self, dusty: bool) -> &'static str {
+        if dusty {
+            self.language.text("  먼지", "  Dusty")
+        } else {
+            ""
+        }
+    }
+
     /// Name the conjured items that vanished from the pack after `turn`.
     fn faded(&self, game: &Mission, turn: u64) -> Option<String> {
         let gone = game.world.faded_items().iter().filter(|it| it.0 > turn);

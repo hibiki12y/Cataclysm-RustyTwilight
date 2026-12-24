@@ -284,11 +284,14 @@ impl World<'_> {
                     } else {
                         recipes.gun_service(method)
                     };
-                    // From this wave only a firearm is mended.
+                    // From this wave only a firearm or a dusty mod is mended.
                     let firearm =
                         def.kind == "GUN" && !def.flags.contains("PRIMITIVE_RANGED_WEAPON");
+                    let loose = catalog
+                        .item_kind(&j.kind)
+                        .is_some_and(|k| self.wipes_mod_type(k, method.fault()));
                     w.maintenance.is_some()
-                        && (firearm || !self.gun_upkeep())
+                        && (firearm || loose || !self.gun_upkeep())
                         && j.tool.is_none()
                         && service.is_some_and(|m| m.moves == j.total)
                 }
