@@ -91,6 +91,7 @@ pub(crate) use cover::Cover;
 pub use emit::Emission;
 pub use environment::{FieldKind, Weather};
 pub(crate) use environment::{FieldRules, Threat};
+pub(crate) use fluid::{FluidRule, FluidTransform};
 pub(crate) use food::duration;
 pub(crate) use food::DietTraits;
 pub use food::{FoodDetails, FoodStats, Medicine, NeedsRates};

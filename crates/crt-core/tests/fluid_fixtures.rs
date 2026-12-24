@@ -1,0 +1,273 @@
+//! `W15:fixtures`: plumbed fixtures, the water purifier, the electric well
+//! pump and the rain collector on a fluid network.
+
+use crt_core::{
+    work::{Target, Worker},
+    Calendar, Catalog, MapSpec, Point, Survivor, Wave, World,
+};
+use serde_json::json;
+use std::path::Path;
+use std::sync::OnceLock;
+
+/// Moves of ten minutes.
+const PERIOD: u32 = 60_000;
+
+fn data() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        Catalog::load_with_start_maps(&root).unwrap().0
+    })
+}
+
+fn p(x: u16) -> Point {
+    Point { x, y: 0 }
+}
+
+/// A row of furniture under the open sky. The survivor stands below `row[1]`.
+fn world(wave: Wave, row: &str, hour: u8) -> World<'static> {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": [row, ".".repeat(row.len())],
+        "fill_ter": "t_dirt",
+        "furniture": {
+            "K": "f_sink", "H": "f_shower", "A": "f_bathtub",
+            "T": "f_standing_tank_plumbed", "P": "f_electric_well_pump_on",
+            "U": "f_water_purifier_on", "R": "f_rain_collector_plumbed",
+            "B": "f_battery", "S": "f_solar_unit",
+        },
+    }))
+    .unwrap();
+    let start = Point { x: 1, y: 1 };
+    let mut w = World::new(spec.build(data()).unwrap(), start).unwrap();
+    w.enable_wave(wave).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_needs().unwrap();
+    w.enable_settlement(Calendar::new(0, hour, 14).unwrap())
+        .unwrap();
+    w
+}
+
+fn water(w: &World<'_>, id: &str) -> u64 {
+    let omt = w.fluid_omt_of(p(0));
+    w.fluid_storage_stats_at(omt)
+        .stored_by_type
+        .get(id)
+        .copied()
+        .unwrap_or(0)
+}
+
+fn give(w: &mut World<'_>, id: &str) -> u64 {
+    w.give_starting_item(data().item_kind(id).unwrap()).unwrap()
+}
+
+/// Start the named job at a square and run it to its end.
+fn run(w: &mut World<'_>, job: &str, at: Point) {
+    let offer = w
+        .work_offers(Worker::Survivor, &Target::Square(at))
+        .into_iter()
+        .find(|o| o.job.id == job)
+        .unwrap_or_else(|| panic!("no offer of {job}"));
+    w.start_work(job, offer.order, PERIOD).unwrap();
+}
+
+fn offered(w: &World<'_>, at: Point) -> Vec<&'static str> {
+    w.work_offers(Worker::Survivor, &Target::Square(at))
+        .into_iter()
+        .map(|o| o.job.id)
+        .filter(|id| id.starts_with("fixture_"))
+        .collect()
+}
+
+fn resumed(w: &World<'_>, row: &str, hour: u8) -> World<'static> {
+    let snap = w.snapshot().unwrap();
+    let mut copy = world(Wave::CURRENT, row, hour);
+    let bytes = serde_json::to_vec(&snap).unwrap();
+    copy.restore_snapshot(&serde_json::from_slice(&bytes).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        serde_json::to_vec(&copy.snapshot().unwrap()).unwrap(),
+        bytes
+    );
+    copy
+}
+
+/// A sink, a shower and a bathtub give out the liquid of their network once
+/// a hose plumbs them to it: assign with the menu jobs, drink, fill a bottle,
+/// and unassign. A save in between keeps the assignment.
+#[test]
+fn fixtures_give_and_serve_the_liquid_of_the_network() {
+    for row in ["KT.", "HT.", "AT."] {
+        let mut w = world(Wave::CURRENT, row, 12);
+        let omt = w.fluid_omt_of(p(0));
+        w.fluid_add_liquid_charges(omt, "water", 40).unwrap();
+        let full = water(&w, "water");
+        // Without a plumbing kit and a hose nothing is plumbed.
+        assert!(w.assign_fixture_liquid(p(0), "water").is_err());
+        give(&mut w, "plumber_toolkit");
+        give(&mut w, "hose");
+        let bottle = give(&mut w, "bottle_plastic");
+        assert_eq!(offered(&w, p(0)), ["fixture_assign"]);
+        run(&mut w, "fixture_assign", p(0));
+        assert_eq!(w.fixture_assigned_liquid(p(0)), Some("water"));
+        assert_eq!(w.count(data().item_kind("hose").unwrap()), 0);
+
+        let mut w = resumed(&w, row, 12);
+        assert_eq!(w.fixture_assigned_liquid(p(0)), Some("water"));
+        run(&mut w, "fixture_drink", p(0));
+        assert_eq!(full - water(&w, "water"), 250);
+        run(&mut w, "fixture_fill", p(0));
+        assert_eq!(w.contents(bottle).unwrap().charges, 2);
+        assert_eq!(full - water(&w, "water"), 750);
+        assert_eq!(
+            w.draw_from_fixture(p(0), 3).unwrap(),
+            ("water".to_owned(), 3)
+        );
+
+        run(&mut w, "fixture_unassign", p(0));
+        assert_eq!(w.fixture_assigned_liquid(p(0)), None);
+        assert_eq!(w.items_at(Point { x: 1, y: 1 }).len(), 1);
+        let raw = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+        assert!(!raw.contains("fluid_fixtures"));
+    }
+}
+
+/// The electric well pump adds five litres each ten minutes that the grid
+/// pays for, up to the room of the tanks, and in one long wait as much as in
+/// short ones. Without energy it switches off and pumps nothing.
+#[test]
+fn well_pump_fills_the_tanks_while_the_grid_pays() {
+    let row = "PTBS";
+    let mut w = world(Wave::CURRENT, row, 12);
+    w.advance_time(PERIOD - 1).unwrap();
+    assert_eq!(water(&w, "water"), 0);
+    w.advance_time(1).unwrap();
+    assert_eq!(water(&w, "water"), 5_000);
+    let mut copy = resumed(&w, row, 12);
+    copy.advance_time(3 * PERIOD).unwrap();
+    for _ in 0..30 {
+        w.advance_time(PERIOD / 10).unwrap();
+    }
+    assert_eq!(water(&w, "water"), 20_000);
+    assert_eq!(water(&copy, "water"), 20_000);
+
+    // 75 periods would give 375 L, but the tank holds 300 L.
+    let mut full = world(Wave::CURRENT, "PTBSSSS", 8);
+    for _ in 0..75 {
+        full.advance_time(PERIOD).unwrap();
+    }
+    assert_eq!(water(&full, "water"), 300_000);
+
+    let mut dark = world(Wave::CURRENT, "PTB.", 0);
+    dark.advance_time(6 * PERIOD).unwrap();
+    assert_eq!(water(&dark, "water"), 0);
+    assert_eq!(
+        dark.map().at(p(0)).unwrap().furniture.unwrap().id,
+        "f_electric_well_pump"
+    );
+}
+
+/// The purifier turns one litre of water into clean water in each period
+/// with power, and nothing without it.
+#[test]
+fn purifier_cleans_one_litre_each_powered_period() {
+    let mut w = world(Wave::CURRENT, "UTBS", 12);
+    let omt = w.fluid_omt_of(p(0));
+    w.fluid_add_liquid_charges(omt, "water", 10).unwrap();
+    let before = water(&w, "water");
+    w.advance_time(2 * PERIOD).unwrap();
+    assert_eq!(water(&w, "water_clean"), 2_000);
+    assert_eq!(water(&w, "water"), before - 2_000);
+    w.advance_time(2 * PERIOD).unwrap();
+    assert_eq!(water(&w, "water_clean"), before);
+    assert_eq!(water(&w, "water"), 0);
+
+    let mut dark = world(Wave::CURRENT, "UTB.", 0);
+    dark.fluid_add_liquid_charges(omt, "water", 10).unwrap();
+    dark.advance_time(2 * PERIOD).unwrap();
+    assert_eq!(water(&dark, "water_clean"), 0);
+}
+
+/// The charges that BN gives a collector of one square metre for the ten
+/// minutes from the start, before the random rounding.
+fn expected_rain(seed: u64) -> u64 {
+    let calendar = Calendar::new(0, 12, 14).unwrap();
+    let depth: u64 = (0..10)
+        .map(|minute| {
+            let weather = data().weather_at(calendar, seed, minute * 6_000);
+            if weather.rain && !weather.acidic {
+                [0, 1, 4, 6, 8][usize::from(weather.precipitation)] * 60
+            } else {
+                0
+            }
+        })
+        .sum();
+    depth / 900
+}
+
+fn under_weather(wave: Wave, seed: u64) -> World<'static> {
+    let mut w = world(wave, "RT.", 12);
+    w.enable_environment(Calendar::new(0, 12, 14).unwrap(), seed)
+        .unwrap();
+    w
+}
+
+/// The rain collector feeds the tank according to the rain of the period: the
+/// stronger the rain the more, and nothing in dry weather. A save in the
+/// middle of a period does not change the catch.
+#[test]
+fn rain_collector_follows_the_intensity_of_the_rain() {
+    let dry = (0..4_000).find(|&s| expected_rain(s) == 0).unwrap();
+    let wet = (0..4_000).find(|&s| expected_rain(s) >= 2).unwrap();
+    let mut w = under_weather(Wave::CURRENT, dry);
+    w.advance_time(PERIOD).unwrap();
+    assert_eq!(water(&w, "water"), 0);
+
+    let mut w = under_weather(Wave::CURRENT, wet);
+    w.advance_time(PERIOD / 2).unwrap();
+    assert_eq!(water(&w, "water"), 0);
+    let snap = w.snapshot().unwrap();
+    let mut copy = under_weather(Wave::CURRENT, wet);
+    copy.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    w.advance_time(PERIOD / 2).unwrap();
+    copy.advance_time(PERIOD / 2).unwrap();
+    let caught = water(&w, "water") / 250;
+    assert!((expected_rain(wet)..=expected_rain(wet) + 1).contains(&caught));
+    assert_eq!(water(&copy, "water"), water(&w, "water"));
+}
+
+/// Time on another floor counts once: the pump of the floor that was left
+/// runs in step with the clock, and coming back adds nothing.
+#[test]
+fn time_away_counts_once() {
+    let mut w = world(Wave::CURRENT, "PTBS", 10);
+    w.enable_environment(Calendar::new(0, 10, 14).unwrap(), 42)
+        .unwrap();
+    // The grid of a floor that was left runs only with this rule.
+    w.enable_food_temperature().unwrap();
+    let omt = w.fluid_omt_of(p(0));
+    w.enter_zone("forest", Some(world(Wave::CURRENT, "....", 10)))
+        .unwrap();
+    let left = w.elapsed_moves() / u64::from(PERIOD);
+    w.advance_time(6 * PERIOD).unwrap();
+    let periods = w.elapsed_moves() / u64::from(PERIOD) - left;
+    let away = w.fluid_storage_stats_at(omt).stored_ml;
+    assert_eq!(away, periods * 5_000);
+    let now = w.elapsed_moves();
+    w.enter_zone("valley", None).unwrap();
+    assert_eq!(w.elapsed_moves(), now);
+    assert_eq!(w.fluid_storage_stats_at(omt).stored_ml, away);
+}
+
+/// A game of an earlier wave has no fixture jobs, its machines move no
+/// liquid and its save has no new field.
+#[test]
+fn an_older_campaign_does_not_change() {
+    let old = Wave::of_release("0.209.0").unwrap();
+    let mut w = world(old, "KTPBS", 12);
+    w.advance_time(3 * PERIOD).unwrap();
+    assert_eq!(offered(&w, p(0)), Vec::<&str>::new());
+    assert!(w.fixture_liquids(p(0)).is_empty());
+    assert_eq!(water(&w, "water"), 0);
+    let raw = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+    assert!(!raw.contains("fluid"));
+}
