@@ -686,11 +686,20 @@ impl View {
             rows.push(self.paint(PALE, name.fit(width)));
             let mut ammo = self.ammo_text(world, &gun, false);
             if let Some(id) = world.weapon_instance() {
-                if let Some(mode) = world.fire_mode(id) {
+                if let Some(aux) = world.selected_auxiliary(id) {
+                    let aux_name = self.name_of(game, Some(aux.mod_id), aux.kind);
+                    ammo = format!(
+                        "{} {}/{}",
+                        aux_name.fit(width.saturating_sub(8)),
+                        aux.rounds,
+                        aux.capacity
+                    );
+                } else if let Some(mode) = world.fire_mode(id) {
                     if let Some(stats) = world.fitted_gun_stats(id) {
-                        let count = stats.modes[mode];
-                        if count > 1 || stats.modes.len() > 1 {
-                            ammo.push_str(&format!("  {mode} ×{count}"));
+                        if let Some(&count) = stats.modes.get(mode) {
+                            if count > 1 || stats.modes.len() > 1 {
+                                ammo.push_str(&format!("  {mode} ×{count}"));
+                            }
                         }
                     }
                 }

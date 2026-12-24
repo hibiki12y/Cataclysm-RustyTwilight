@@ -22,7 +22,9 @@ struct Change {
 impl<'a> World<'a> {
     pub(in crate::world) fn gun_mod_rules(&self) -> crate::catalog::GunModRules {
         use crate::catalog::GunModRules;
-        if self.gun_wear_enabled() {
+        if self.gun_wear_enabled() && self.auxiliary_guns_enabled() {
+            GunModRules::Auxiliary
+        } else if self.gun_wear_enabled() {
             GunModRules::Wear
         } else if self.gun_reliability_enabled() {
             GunModRules::Reliability
@@ -48,7 +50,13 @@ impl<'a> World<'a> {
         } else {
             parts
         };
-        data.gun_with_parts(weapon, parts, self.gun_mod_rules(), by_hand)
+        data.gun_with_parts_aux(
+            weapon,
+            parts,
+            self.gun_mod_rules(),
+            by_hand,
+            self.auxiliary_guns_enabled(),
+        )
     }
 
     /// Select the equipment rules before importing a profession or BN save.
