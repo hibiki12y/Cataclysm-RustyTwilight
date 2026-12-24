@@ -349,6 +349,7 @@ impl World<'_> {
                 error,
                 size,
                 defender,
+                retaliation: false,
             };
             let mut rolls = self.combat_state().rolls;
             let (steps, end) = flight_shot.squares(self, &mut rolls);

@@ -9,10 +9,10 @@ mod ammunition;
 mod armor;
 #[path = "../attack_targets.rs"]
 mod attack_targets;
-#[path = "../brittle_weapons.rs"]
-mod brittle_weapons;
 #[path = "../blast_fling.rs"]
 mod blast_fling;
+#[path = "../brittle_weapons.rs"]
+mod brittle_weapons;
 #[path = "../combat.rs"]
 mod combat;
 #[path = "../combat_catalog.rs"]
@@ -59,10 +59,10 @@ mod melee_wear;
 mod monster_spells;
 #[path = "../monster_targets.rs"]
 mod monster_targets;
-#[path = "../monster_visibility.rs"]
-mod monster_visibility;
 #[path = "../monster_trails.rs"]
 mod monster_trails;
+#[path = "../monster_visibility.rs"]
+mod monster_visibility;
 #[path = "../npc_combat.rs"]
 mod npc_combat;
 #[path = "../npc_shooting.rs"]
