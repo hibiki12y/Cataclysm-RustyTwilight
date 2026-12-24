@@ -1528,6 +1528,8 @@ pub(in crate::world) struct Load {
     /// Birth and temperature change of food in a vessel. A liquid that
     /// spills stays as old as it was.
     pub(in crate::world) age: Option<(i128, i128)>,
+    /// Poison and taint flags of a spilled liquid.
+    pub(in crate::world) taint: (u8, Marks),
 }
 
 /// What a blast finds inside an item. Rounds that a gun or tool holds itself
@@ -1588,6 +1590,7 @@ impl World<'_> {
                 kind: l.ammo,
                 count: l.rounds,
                 age: None,
+                taint: (0, Marks::default()),
             })
         };
         let magazine = storage
@@ -1618,6 +1621,7 @@ impl World<'_> {
                 kind: c.kind,
                 count: c.charges,
                 age: ages.then_some((batch.born_at + paused, batch.rot_delta)),
+                taint: (c.poison, c.marks),
             }
         });
         Held {
@@ -1643,10 +1647,11 @@ impl World<'_> {
                 return;
             };
             if let Some((born, delta)) = load.age {
-                for (_, batch) in self.items.batches.range_mut(ids) {
+                for (_, batch) in self.items.batches.range_mut(ids.clone()) {
                     (batch.born_at, batch.rot_delta) = (born, delta);
                 }
             }
+            self.spill_taint(ids, load.taint.0, load.taint.1);
             return;
         }
         let packs = load.count.div_ceil(size);

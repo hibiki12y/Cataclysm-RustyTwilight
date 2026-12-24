@@ -419,7 +419,7 @@ impl<'a> World<'a> {
     }
 
     /// BN `bash_items` on an item on `at` that shatters: its liquid and its
-    /// contents stay on the square. Poison in the liquid is lost.
+    /// contents stay on the square. Taint stays when spill recovery is on.
     pub(in crate::world) fn shatter(&mut self, id: u64, at: Point) {
         self.open_vessel(id);
         let liquid = self
@@ -434,13 +434,17 @@ impl<'a> World<'a> {
         self.dismiss_item(id);
         if let Some((liquid, born_at, rot_delta)) = liquid.filter(|_| !gone) {
             // A liquid that cannot lie loose is gone with its vessel.
-            let packs = self.place_loose_liquid(at, liquid.kind, liquid.charges, Some(born_at));
-            // BN moves the content itself, so it keeps what warmth and cold
-            // did to its age.
-            for id in packs.into_iter().flatten() {
-                if let Some(batch) = self.items.batches.get_mut(&id) {
-                    batch.rot_delta = rot_delta;
+            if let Ok(packs) =
+                self.place_loose_liquid(at, liquid.kind, liquid.charges, Some(born_at))
+            {
+                // BN moves the content itself, so it keeps what warmth and cold
+                // did to its age.
+                for id in packs.clone() {
+                    if let Some(batch) = self.items.batches.get_mut(&id) {
+                        batch.rot_delta = rot_delta;
+                    }
                 }
+                self.spill_taint(packs, liquid.poison, liquid.marks);
             }
         }
     }

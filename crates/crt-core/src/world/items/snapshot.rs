@@ -711,7 +711,9 @@ impl World<'_> {
                     && (state.fuse.is_none() || self.in_wave(2))
                     && (!state.singed() || self.burns_fuel())
                     && batch.units() == 1
-                    && !loose_liquid
+                    && (!loose_liquid
+                        || (self.in_wave(crate::world::gates::ITEMS_SPILL_RECOVERY)
+                            && state.only_taint()))
                     && state.valid()
                     && self.valid_faults(kind, state)
                     && state.magazine.is_none(),
