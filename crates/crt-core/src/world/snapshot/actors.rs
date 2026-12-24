@@ -142,9 +142,30 @@ impl Actor {
             ),
             "changed initial pet activity"
         );
+        let transformed = match self.timers.boss_form.as_deref() {
+            Some(target) => {
+                ensure!(
+                    world.in_wave(crate::world::gates::COMBAT_BOSS_POWERS)
+                        && matches!(target, "mon_zombie_dancer" | "mon_zombie_hulk")
+                        && source.definition.is_some_and(|def| {
+                            def.species.contains("ZOMBIE") && def.id != "mon_zombie_jackson"
+                        }),
+                    "invalid boss transformation"
+                );
+                let def = data
+                    .monster_definition(target)
+                    .context("unknown boss transformation")?;
+                let mut next = source.clone();
+                next.transform(def);
+                next.timers.boss_form = Some(target.to_owned());
+                Some(next)
+            }
+            None => None,
+        };
+        let active = transformed.as_ref().unwrap_or(source);
         ensure!(
-            self.kind.resolve(data)? == source.kind
-                && fingerprint(source, data, combat, advanced)? == self.rules,
+            self.kind.resolve(data)? == active.kind
+                && fingerprint(active, data, combat, advanced)? == self.rules,
             "monster rules changed"
         );
         ensure!(
@@ -152,7 +173,7 @@ impl Actor {
             "invalid disarmed monster"
         );
         self.timers.validate(
-            data.monster_definition(source.kind.id()),
+            data.monster_definition(active.kind.id()),
             now,
             tactics,
             advanced,
@@ -169,14 +190,14 @@ impl Actor {
                     initial.map.perch(self.position)
                 } else {
                     initial.map.standing_cost(self.position).is_some()
-                        && source
+                        && active
                             .definition
                             .map_or(true, |def| def.allows_water_depth(cell))
                 },
             "invalid monster position"
         );
         ensure!(
-            self.hp > 0 && self.hp <= source.max_hp_after_training(self.timers.pet_training),
+            self.hp > 0 && self.hp <= active.max_hp_after_training(self.timers.pet_training),
             "invalid monster health"
         );
         let rule = data.injury_rules();
@@ -208,7 +229,7 @@ impl Actor {
             bleed_seconds: self.bleed_seconds,
             credit: self.credit,
             last_seen: self.last_seen,
-            ..source.clone()
+            ..active.clone()
         })
     }
 }

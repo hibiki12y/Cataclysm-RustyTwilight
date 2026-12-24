@@ -140,6 +140,14 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) udder: Option<super::mounts::Udder>,
+    /// Boss transformation target (`mon_zombie_dancer` / `mon_zombie_hulk`)
+    /// so snapshots validate and restore transformed zombies.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) boss_form: Option<String>,
     #[serde(
         default,
         deserialize_with = "crate::present",

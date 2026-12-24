@@ -75,7 +75,8 @@ fn world(wave: Option<Wave>) -> World<'static> {
     w
 }
 
-/// Checks that `JACKSON` converts nearby zombies into `mon_zombie_dancer`.
+/// Checks that `JACKSON` converts nearby zombies into `mon_zombie_dancer`
+/// and that the transformation round-trips through a snapshot.
 #[test]
 fn jackson_converts_zombies_to_dancers() {
     let mut w = world(Some(Wave::CURRENT));
@@ -87,6 +88,24 @@ fn jackson_converts_zombies_to_dancers() {
         .iter()
         .any(|m| m.kind.id() == "mon_zombie_dancer"));
     assert!(!w.monsters().iter().any(|m| m.kind.id() == "mon_zombie"));
+
+    let saved = w.snapshot().unwrap();
+    let mut restored = world(Some(Wave::CURRENT));
+    restored
+        .spawn_monster(at(5, 5), "mon_zombie_jackson")
+        .unwrap();
+    restored.spawn_monster(at(6, 5), "mon_zombie").unwrap();
+    restored
+        .restore_snapshot(&saved, |_| Err(anyhow::anyhow!("no other zone")))
+        .unwrap();
+    assert!(restored
+        .monsters()
+        .iter()
+        .any(|m| m.kind.id() == "mon_zombie_dancer"));
+    assert!(!restored
+        .monsters()
+        .iter()
+        .any(|m| m.kind.id() == "mon_zombie"));
 }
 
 /// Checks that `BREATHE` spawns a `mon_breather` with a valid birth record

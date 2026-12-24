@@ -154,7 +154,9 @@ fn prepare_jackson(world: &World<'_>, _: &Turn<'_>) -> Option<Plan> {
 }
 
 fn perform_jackson(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Performed {
-    let Some(dancer_def) = world.map.catalog().monster_definition("mon_zombie_dancer") else {
+    let wave = world.wave();
+    let data = world.map.catalog();
+    let Some(dancer_def) = data.monster_definition("mon_zombie_dancer") else {
         return Performed::No;
     };
     let mut converted = false;
@@ -163,6 +165,8 @@ fn perform_jackson(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Performe
             continue;
         }
         world.zombies[i].transform(dancer_def);
+        world.zombies[i].timers.boss_form = Some("mon_zombie_dancer".to_owned());
+        world.zombies[i].restart_named_attacks(data, turn.now, wave);
         converted = true;
     }
     if !converted {

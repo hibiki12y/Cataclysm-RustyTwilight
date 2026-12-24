@@ -8,7 +8,12 @@ use crate::MOVES_PER_TURN;
 impl<'a> World<'a> {
     /// Run boss/breather death callbacks after `slain` has already been
     /// removed from `self.zombies`, dropped its loot once, and updated kills.
-    pub(super) fn run_boss_death(&mut self, slain: &Monster<'a>, _credit: KillCredit) {
+    pub(super) fn run_boss_death(
+        &mut self,
+        slain: &Monster<'a>,
+        _credit: KillCredit,
+        run_breathers: bool,
+    ) {
         if !self.in_wave(gates::COMBAT_BOSS_POWERS) {
             return;
         }
@@ -26,7 +31,7 @@ impl<'a> World<'a> {
             let second = self.elapsed_moves / u64::from(MOVES_PER_TURN);
             self.shorten_effect("darkness", u32::MAX, second);
         }
-        if deaths.contains("KILL_BREATHERS") {
+        if run_breathers && deaths.contains("KILL_BREATHERS") {
             self.death_kill_breathers();
         }
         if deaths.contains("AMIGARA") {
@@ -43,19 +48,24 @@ impl<'a> World<'a> {
     /// BN `mdeath::jackson`: turns every remaining `mon_zombie_dancer` into a
     /// `mon_zombie_hulk` in one pass.
     fn death_jackson(&mut self) {
-        let Some(hulk_def) = self.map.catalog().monster_definition("mon_zombie_hulk") else {
+        let wave = self.wave();
+        let now = self.elapsed_moves;
+        let data = self.map.catalog();
+        let Some(hulk_def) = data.monster_definition("mon_zombie_hulk") else {
             return;
         };
         for m in &mut self.zombies {
             if m.kind.id() == "mon_zombie_dancer" {
                 m.transform(hulk_def);
+                m.timers.boss_form = Some("mon_zombie_hulk".to_owned());
+                m.restart_named_attacks(data, now, wave);
             }
         }
     }
 
     /// BN `mdeath::kill_breathers`: kills every other `mon_breather_hub` and
-    /// `mon_breather` in the active zone. Re-resolves each slot after every
-    /// hit so index shifts cannot skip or duplicate a target.
+    /// `mon_breather` in the active zone iteratively without re-entering
+    /// `death_kill_breathers`.
     fn death_kill_breathers(&mut self) {
         let slots: Vec<usize> = self
             .zombies
@@ -63,14 +73,13 @@ impl<'a> World<'a> {
             .filter(|m| matches!(m.kind.id(), "mon_breather_hub" | "mon_breather"))
             .map(|m| m.spawn_index)
             .collect();
+        let mut blasts = crate::world::ranged::BlastQueue::default();
         for slot in slots {
             if let Some(index) = self.monster_index(slot) {
-                let hp = u32::from(self.zombies[index].hp);
-                if hp > 0 {
-                    self.apply_monster_hit(index, hp, KillCredit::Other);
-                }
+                self.remove_slain_monster_inner(index, KillCredit::Other, 0, &mut blasts, false);
             }
         }
+        blasts.resolve(self);
     }
 
     /// BN `mdeath::amigara`: removes `amigara` from the survivor when the last
@@ -197,6 +206,25 @@ mod tests {
                 .count(),
             2
         );
+        // Snapshot round-trip preserves the transformed hulks.
+        let saved = w.snapshot().unwrap();
+        let mut restored = setup(&data);
+        restored
+            .spawn_monster(at(5, 5), "mon_zombie_jackson")
+            .unwrap();
+        restored.spawn_monster(at(6, 5), "mon_zombie").unwrap();
+        restored.spawn_monster(at(7, 5), "mon_zombie").unwrap();
+        restored
+            .restore_snapshot(&saved, |_| Err(anyhow::anyhow!("no other zone")))
+            .unwrap();
+        assert_eq!(
+            restored
+                .zombies
+                .iter()
+                .filter(|m| m.kind.id() == "mon_zombie_hulk")
+                .count(),
+            2
+        );
     }
 
     /// Checks that `KILL_BREATHERS` kills every remaining breather and hub in
@@ -234,8 +262,16 @@ mod tests {
         w.kill_monster(0);
         assert_eq!(w.kills(), 1);
         assert!(w.zombies.iter().any(|m| m.kind.id() == "mon_amigara"));
+        assert!(
+            w.shorten_effect("amigara", 0, 0),
+            "amigara must remain active until the last monster dies"
+        );
         w.kill_monster(0);
         assert_eq!(w.kills(), 2);
+        assert!(
+            !w.shorten_effect("amigara", 0, 0),
+            "amigara must clear when the last monster dies"
+        );
 
         w.spawn_monster(at(4, 2), "mon_jabberwock").unwrap();
         w.kill_monster(0);
