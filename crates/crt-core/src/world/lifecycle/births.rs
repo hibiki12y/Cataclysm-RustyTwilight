@@ -140,6 +140,8 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::tactics::fungi::FUNGAL_SPORE,
     &crate::world::tactics::fungi::FUNGAL_WALL,
     &crate::world::tactics::fungi::FUNGAL_YOUNG,
+    &crate::world::tactics::fungi::FUNGAL_HEDGEROW,
+    &crate::world::tactics::fungi::FUNGAL_TENDRIL,
     #[cfg(test)]
     &tests::NEST,
 ];

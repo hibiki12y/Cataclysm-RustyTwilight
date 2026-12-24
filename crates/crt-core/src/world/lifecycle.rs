@@ -305,7 +305,7 @@ fn distance(a: Point, b: Point) -> u16 {
 }
 
 impl<'a> Monster<'a> {
-    pub(super) fn transform(&mut self, def: &'a MonsterDefinition) {
+    pub(in crate::world) fn transform(&mut self, def: &'a MonsterDefinition) {
         let old_max = self.max_hp();
         self.matured |=
             def.life.breeding.dated() && self.definition.is_some_and(|d| !d.life.breeding.dated());

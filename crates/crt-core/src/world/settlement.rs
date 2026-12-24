@@ -14,7 +14,6 @@ mod deployables;
 pub(super) mod examine;
 mod fluid;
 mod fungal_terrain;
-pub(in crate::world) use fungal_terrain::DEFAULT_GROWTH;
 mod grid;
 mod network;
 mod overhead;
