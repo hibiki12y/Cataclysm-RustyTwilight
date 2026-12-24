@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{features::subsystem::Subsystem, gates, World, MOVES_PER_TURN};
+use super::{features::subsystem::Subsystem, gates, Outcome, World, MOVES_PER_TURN};
 use crate::{
     character::{MoraleGain, MoraleSubject},
     Point, UseRule,
@@ -51,6 +51,16 @@ pub enum RecreationKind {
     PlayGame,
     PortableGame,
     Meditate,
+}
+
+impl RecreationKind {
+    const fn total_moves(self) -> u32 {
+        match self {
+            Self::PlayGame => PLAY_GAME_MOVES,
+            Self::PortableGame => PORTABLE_GAME_MOVES,
+            Self::Meditate => MEDITATE_MOVES,
+        }
+    }
 }
 
 /// An ongoing game or meditation session.
@@ -93,24 +103,41 @@ impl Subsystem for Recreation {
         if !world.in_wave(gates::SM_RECREATION) || world.features.recreation.is_none() {
             return;
         }
-        let elapsed = world.elapsed_moves.saturating_sub(start);
+        let end = world.elapsed_moves;
+        let elapsed = end.saturating_sub(start);
         if elapsed == 0 {
             return;
         }
         let whole_second = u64::from(MOVES_PER_TURN);
-        let crossed_minute =
-            (start / u64::from(MINUTE_MOVES)) < (world.elapsed_moves / u64::from(MINUTE_MOVES));
-        let crossed_second = (start / whole_second) < (world.elapsed_moves / whole_second);
+        let minute = u64::from(MINUTE_MOVES);
+        let crossed_minutes = (end / minute).saturating_sub(start / minute);
+        let crossed_second = (start / whole_second) < (end / whole_second);
 
-        if crossed_second {
-            world.tick_music_sources(crossed_minute);
-        }
-        if world.hp == 0 {
+        if crossed_minutes == 0 {
+            if crossed_second {
+                world.tick_music_sources(false);
+            }
+            if world.hp != 0 {
+                world.tick_recreation_tail(elapsed.min(u64::from(u32::MAX)) as u32);
+            }
             world.clear_recreation_if_empty();
             return;
         }
-        if crossed_minute {
-            world.tick_recreation_activity(elapsed.min(u64::from(u32::MAX)) as u32);
+        let mut cursor = start;
+        for step in 0..crossed_minutes {
+            let boundary = ((start / minute) + step + 1) * minute;
+            let slice = boundary.saturating_sub(cursor).min(u64::from(u32::MAX)) as u32;
+            cursor = boundary;
+            world.tick_music_sources(true);
+            if world.hp == 0 {
+                world.clear_recreation_if_empty();
+                return;
+            }
+            world.tick_recreation_minute(slice);
+        }
+        let tail = end.saturating_sub(cursor).min(u64::from(u32::MAX)) as u32;
+        if tail > 0 && world.hp != 0 {
+            world.tick_recreation_tail(tail);
         }
         world.clear_recreation_if_empty();
     }
@@ -118,20 +145,30 @@ impl Subsystem for Recreation {
     fn validate(&self, world: &World<'_>, _initial: &World<'_>) -> Result<()> {
         ensure!(!self.is_empty(), "empty recreation state");
         if let Some(act) = &self.activity {
+            let total = act.kind.total_moves();
             ensure!(
-                act.remaining_moves > 0 && act.remaining_moves <= PLAY_GAME_MOVES,
+                act.remaining_moves > 0
+                    && act.remaining_moves.checked_add(act.spent_moves) == Some(total),
                 "invalid recreation remaining moves"
             );
-            ensure!(
-                act.spent_moves <= PLAY_GAME_MOVES,
-                "invalid recreation spent moves"
-            );
+            if matches!(
+                act.kind,
+                RecreationKind::PortableGame | RecreationKind::Meditate
+            ) {
+                ensure!(act.item.is_some(), "recreation activity requires an item");
+            }
             if let Some(id) = act.item {
-                ensure!(world.instance(id).is_some(), "missing recreation item");
+                ensure!(
+                    world.instance(id).is_some_and(|i| i.position.is_none()),
+                    "recreation item must be carried"
+                );
             }
         }
         for &id in self.instruments.iter().chain(&self.players) {
-            ensure!(world.instance(id).is_some(), "missing music item");
+            ensure!(
+                world.instance(id).is_some_and(|i| i.position.is_none()),
+                "music item must be carried"
+            );
         }
         Ok(())
     }
@@ -242,12 +279,14 @@ impl World<'_> {
         if !self.in_wave(gates::SM_RECREATION)
             || self.is_deaf()
             || self.needs.as_ref().is_some_and(|n| n.sleeping)
-            || self.elapsed_moves == 0
         {
             return;
         }
         if volume > 0 {
             self.noise(self.player, volume, self.elapsed_moves);
+        }
+        if self.elapsed_moves == 0 {
+            return;
         }
         let bonus = if max_morale >= 0 { 1 } else { -1 };
         let _ = self.add_morale(&MoraleGain {
@@ -477,9 +516,6 @@ impl World<'_> {
             .get_or_insert_with(Default::default)
             .instruments
             .insert(item);
-        if self.elapsed_moves == 0 {
-            self.elapsed_moves = u64::from(MOVES_PER_TURN);
-        }
         self.hear_music(volume, morale_cap);
         Ok(RecreationReport::Toggled {
             active: true,
@@ -528,9 +564,6 @@ impl World<'_> {
             .get_or_insert_with(Default::default)
             .players
             .insert(item);
-        if self.elapsed_moves == 0 {
-            self.elapsed_moves = u64::from(MOVES_PER_TURN);
-        }
         self.hear_music(MP3_VOLUME, MP3_MORALE_CAP);
         Ok(RecreationReport::Toggled {
             active: true,
@@ -547,7 +580,7 @@ impl World<'_> {
             self.in_wave(gates::SM_RECREATION),
             "recreation requires current rules"
         );
-        let Some(act) = self
+        let Some(start_act) = self
             .features
             .recreation
             .as_ref()
@@ -561,68 +594,64 @@ impl World<'_> {
                 reason: RecreationStop::Danger,
             });
         }
-        let step = moves.min(act.remaining_moves);
-        let prev_minutes = act.spent_moves / MINUTE_MOVES;
-        let next_spent = act.spent_moves + step;
-        let next_minutes = next_spent / MINUTE_MOVES;
+        let mut remaining_budget = moves.min(start_act.remaining_moves);
         let mut minutes_done = 0_u32;
         let mut morale_gain = 0_i32;
-        let remaining = act.remaining_moves - step;
-        let mut stopped = None;
 
-        for _ in prev_minutes..next_minutes {
+        while remaining_budget > 0 {
+            let Some(act) = self
+                .features
+                .recreation
+                .as_ref()
+                .and_then(|r| r.activity.clone())
+            else {
+                let reason = if self.enemy_within(DANGER_RANGE) {
+                    RecreationStop::Danger
+                } else {
+                    RecreationStop::OutOfBattery
+                };
+                return Ok(RecreationReport::Stopped { reason });
+            };
             if self.enemy_within(DANGER_RANGE) {
-                stopped = Some(RecreationStop::Danger);
-                break;
+                self.stop_recreation();
+                return Ok(RecreationReport::Stopped {
+                    reason: RecreationStop::Danger,
+                });
             }
-            if act.kind == RecreationKind::PortableGame {
-                if let Some(id) = act.item {
-                    let ok = self.spend_battery_charge(id, 1);
-                    if !ok {
-                        stopped = Some(RecreationStop::OutOfBattery);
-                        break;
-                    }
+            let minute = u64::from(MINUTE_MOVES);
+            let to_boundary = (minute - (self.elapsed_moves % minute)) as u32;
+            let slice = remaining_budget.min(act.remaining_moves).min(to_boundary);
+            let before_min = self.elapsed_moves / minute;
+            let load = self.load();
+            self.advance_clock(Outcome::Waited, slice, slice, load);
+            remaining_budget = remaining_budget.saturating_sub(slice);
+            let crossed = (self.elapsed_moves / minute).saturating_sub(before_min) as u32;
+            if crossed > 0 {
+                let still_active = self.active_recreation().is_some();
+                let just_finished = act.remaining_moves <= slice;
+                if !still_active && !just_finished {
+                    let reason = if self.enemy_within(DANGER_RANGE) {
+                        RecreationStop::Danger
+                    } else {
+                        RecreationStop::OutOfBattery
+                    };
+                    return Ok(RecreationReport::Stopped { reason });
+                }
+                minutes_done += crossed;
+                if matches!(
+                    act.kind,
+                    RecreationKind::PlayGame | RecreationKind::PortableGame
+                ) {
+                    morale_gain += 2 * i32::from(crossed as u16);
                 }
             }
-            self.elapsed_moves += u64::from(MINUTE_MOVES);
-            minutes_done += 1;
-            if matches!(
-                act.kind,
-                RecreationKind::PlayGame | RecreationKind::PortableGame
-            ) {
-                let _ = self.add_morale(&MoraleGain {
-                    kind: "morale_game",
-                    subject: MoraleSubject::None,
-                    bonus: 2,
-                    max: GAME_MORALE_MAX,
-                    lasts: GAME_MORALE_LASTS,
-                    fades: GAME_MORALE_FADES,
-                    capped: true,
-                });
-                morale_gain += 2;
+            if act.remaining_moves <= slice {
+                break;
             }
         }
-        let tail = step.saturating_sub(minutes_done * MINUTE_MOVES);
-        if stopped.is_none() && tail > 0 {
-            self.elapsed_moves += u64::from(tail);
-        }
-        if let Some(reason) = stopped {
-            self.stop_recreation();
-            return Ok(RecreationReport::Stopped { reason });
-        }
-        let finished = remaining == 0;
-        if finished {
-            self.stop_recreation();
-        } else if let Some(rec) = self.features.recreation.as_mut() {
-            rec.activity = Some(Activity {
-                kind: act.kind,
-                item: act.item,
-                remaining_moves: remaining,
-                spent_moves: next_spent,
-            });
-        }
+        let finished = self.active_recreation().is_none();
         Ok(RecreationReport::Advanced {
-            kind: act.kind,
+            kind: start_act.kind,
             minutes: minutes_done,
             morale_gain,
             finished,
@@ -642,6 +671,12 @@ impl World<'_> {
     fn tick_music_sources(&mut self, crossed_minute: bool) {
         let instruments = self.active_instruments();
         for id in instruments {
+            if !self.instance(id).is_some_and(|i| i.position.is_none()) {
+                if let Some(r) = self.features.recreation.as_mut() {
+                    r.instruments.remove(&id);
+                }
+                continue;
+            }
             let Some(rule) = self.instrument_rule(id) else {
                 if let Some(r) = self.features.recreation.as_mut() {
                     r.instruments.remove(&id);
@@ -655,6 +690,12 @@ impl World<'_> {
         }
         let players = self.active_music_players();
         for id in players {
+            if !self.instance(id).is_some_and(|i| i.position.is_none()) {
+                if let Some(r) = self.features.recreation.as_mut() {
+                    r.players.remove(&id);
+                }
+                continue;
+            }
             if crossed_minute && self.battery(id).is_some() && !self.spend_battery_charge(id, 1) {
                 if let Some(r) = self.features.recreation.as_mut() {
                     r.players.remove(&id);
@@ -665,7 +706,7 @@ impl World<'_> {
         }
     }
 
-    fn tick_recreation_activity(&mut self, elapsed: u32) {
+    fn tick_recreation_tail(&mut self, slice: u32) {
         let Some(act) = self
             .features
             .recreation
@@ -678,7 +719,34 @@ impl World<'_> {
             self.stop_recreation();
             return;
         }
-        let step = elapsed.min(act.remaining_moves);
+        let step = slice.min(act.remaining_moves);
+        let remaining = act.remaining_moves - step;
+        if remaining == 0 {
+            self.stop_recreation();
+        } else if let Some(rec) = self.features.recreation.as_mut() {
+            rec.activity = Some(Activity {
+                kind: act.kind,
+                item: act.item,
+                remaining_moves: remaining,
+                spent_moves: act.spent_moves + step,
+            });
+        }
+    }
+
+    fn tick_recreation_minute(&mut self, slice: u32) {
+        let Some(act) = self
+            .features
+            .recreation
+            .as_ref()
+            .and_then(|r| r.activity.clone())
+        else {
+            return;
+        };
+        if self.enemy_within(DANGER_RANGE) {
+            self.stop_recreation();
+            return;
+        }
+        let step = slice.min(act.remaining_moves);
         if act.kind == RecreationKind::PortableGame {
             if let Some(id) = act.item {
                 if !self.spend_battery_charge(id, 1) {
@@ -712,5 +780,169 @@ impl World<'_> {
                 spent_moves: act.spent_moves + step,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::data, Action, Calendar, Cell, Map, Wave};
+
+    fn room() -> World<'static> {
+        let data = data();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let map = Map::from_cells(data, 5, 5, vec![floor; 25]);
+        let mut w = World::new(map, Point { x: 2, y: 2 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(42);
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+            .unwrap();
+        w.enable_training(&crate::character::CharacterProfile::valley(
+            crate::Survivor::new(data),
+            0,
+        ))
+        .unwrap();
+        w.enable_mutations(&[]).unwrap();
+        w
+    }
+
+    fn find(action: &str) -> crate::Item {
+        let data = data();
+        data.item_ids()
+            .find_map(|id| {
+                let def = data.item_definition(id)?;
+                def.uses
+                    .values()
+                    .any(|u| u.action == action)
+                    .then(|| data.item_kind(id))
+                    .flatten()
+            })
+            .unwrap()
+    }
+
+    fn game_morale(w: &World<'_>) -> i32 {
+        w.training.as_ref().map_or(0, |t| {
+            t.morale_sources()
+                .into_iter()
+                .filter(|s| s.kind == "morale_game")
+                .map(|s| s.points)
+                .sum()
+        })
+    }
+
+    fn music_morale(w: &World<'_>) -> i32 {
+        w.training.as_ref().map_or(0, |t| {
+            t.morale_sources()
+                .into_iter()
+                .filter(|s| s.kind == "morale_music")
+                .map(|s| s.points)
+                .sum()
+        })
+    }
+
+    /// Chunked `advance_clock` must match repeated 1-minute steps identically,
+    /// and a dropped `MP3_ON` player must stop playing on the next tick.
+    #[test]
+    fn chunked_advance_matches_one_minute_steps_and_dropped_player_stops() {
+        let mut chunked = room();
+        let mut stepped = room();
+        let kind = find("PLAY_GAME");
+        let a = chunked.give_starting_item(kind).unwrap();
+        let b = stepped.give_starting_item(kind).unwrap();
+        chunked.start_play_game(Some(a)).unwrap();
+        stepped.start_play_game(Some(b)).unwrap();
+
+        let load = chunked.load();
+        chunked.advance_clock(Outcome::Waited, 5 * MINUTE_MOVES, 5 * MINUTE_MOVES, load);
+        for _ in 0..5 {
+            let load = stepped.load();
+            stepped.advance_clock(Outcome::Waited, MINUTE_MOVES, MINUTE_MOVES, load);
+        }
+        assert_eq!(chunked.active_recreation(), stepped.active_recreation());
+        assert_eq!(game_morale(&chunked), game_morale(&stepped));
+        assert_eq!(game_morale(&chunked), 10);
+
+        // Toggle an MP3 player on, verify elapsed_moves stays at 0 on toggle,
+        // drop it, and verify tick_music_sources removes it.
+        let mut w = room();
+        let mp3 = w.give_starting_item(find("MP3_ON")).unwrap();
+        assert_eq!(w.elapsed_moves(), 0);
+        assert_eq!(
+            w.toggle_music_player(mp3).unwrap(),
+            RecreationReport::Toggled {
+                active: true,
+                volume: MP3_VOLUME,
+                morale_cap: MP3_MORALE_CAP,
+            }
+        );
+        assert_eq!(w.elapsed_moves(), 0);
+        assert_eq!(w.active_music_players(), vec![mp3]);
+        let at = w.player();
+        w.apply(Action::Drop {
+            id: mp3,
+            count: 1,
+            position: at,
+        });
+        let load = w.load();
+        w.advance_clock(Outcome::Waited, MINUTE_MOVES, MINUTE_MOVES, load);
+        assert!(w.active_music_players().is_empty());
+    }
+
+    /// Vehicle stereos call the shared `hear_music(0, STEREO_MORALE_CAP)` and
+    /// cap `morale_music` at 30.
+    #[test]
+    fn stereo_hear_music_caps_morale_at_30() {
+        let mut w = room();
+        let load = w.load();
+        w.advance_clock(Outcome::Waited, MOVES_PER_TURN, MOVES_PER_TURN, load);
+        for _ in 0..40 {
+            w.hear_music(0, STEREO_MORALE_CAP);
+        }
+        assert_eq!(music_morale(&w), STEREO_MORALE_CAP);
+    }
+
+    /// `PORTABLE_GAME` refuses illiterate survivors and low-battery devices.
+    #[test]
+    fn portable_game_refuses_illiterate_and_low_battery() {
+        let mut low = room();
+        let kind = find("PORTABLE_GAME");
+        let id = low.give_starting_item(kind).unwrap();
+        assert_eq!(
+            low.start_portable_game(id).unwrap(),
+            RecreationReport::Stopped {
+                reason: RecreationStop::OutOfBattery,
+            }
+        );
+
+        let data = data();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let mut ill = World::new(
+            Map::from_cells(data, 5, 5, vec![floor; 25]),
+            Point { x: 2, y: 2 },
+        )
+        .unwrap();
+        ill.enable_wave(Wave::CURRENT).unwrap();
+        ill.set_survivor(crate::Survivor::new(data)).unwrap();
+        ill.enable_injuries().unwrap();
+        ill.enable_needs().unwrap();
+        ill.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+            .unwrap();
+        ill.enable_mutations(&["ILLITERATE"]).unwrap();
+        let id = ill.give_starting_item(kind).unwrap();
+        assert_eq!(
+            ill.start_portable_game(id).unwrap(),
+            RecreationReport::Stopped {
+                reason: RecreationStop::Illiterate,
+            }
+        );
     }
 }

@@ -264,3 +264,39 @@ fn meditate_requires_spiritual() {
         }
     );
 }
+
+/// Tampered snapshots with empty `recreation: {}`, mismatched
+/// `remaining_moves + spent_moves`, or missing required `item` are rejected.
+#[test]
+fn tampered_recreation_snapshots_are_rejected() {
+    let base = json!({"rows": ["...", "...", "..."], "fill_ter": "t_floor"});
+    let mut w = world(Wave::CURRENT, base.clone());
+    let id = w.give_starting_item(find_item("PLAY_GAME")).unwrap();
+    w.start_play_game(Some(id)).unwrap();
+    let valid: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+
+    // Empty recreation object is rejected.
+    let mut bad = valid.clone();
+    bad["features"]["recreation"] = json!({});
+    let snap = serde_json::from_value(bad).unwrap();
+    let mut r = world(Wave::CURRENT, base.clone());
+    assert!(r.restore_snapshot(&snap, |_| unreachable!()).is_err());
+
+    // Mismatched remaining_moves + spent_moves is rejected.
+    let mut bad = valid.clone();
+    bad["features"]["recreation"]["activity"]["remaining_moves"] = json!(100);
+    let snap = serde_json::from_value(bad).unwrap();
+    let mut r = world(Wave::CURRENT, base.clone());
+    assert!(r.restore_snapshot(&snap, |_| unreachable!()).is_err());
+
+    // PortableGame without an item is rejected.
+    let mut bad = valid;
+    bad["features"]["recreation"]["activity"] = json!({
+        "kind": "portable_game",
+        "remaining_moves": 15 * MINUTE_MOVES,
+        "spent_moves": 0
+    });
+    let snap = serde_json::from_value(bad).unwrap();
+    let mut r = world(Wave::CURRENT, base);
+    assert!(r.restore_snapshot(&snap, |_| unreachable!()).is_err());
+}
