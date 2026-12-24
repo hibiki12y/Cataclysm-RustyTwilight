@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 75,
+ "merged_waves": 77,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -1707,7 +1707,7 @@
   },
   "combat-plant-attacks": {
    "title": "덩굴과 트리피드의 공격과 연결된 죽음",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C08:plants",
@@ -1760,7 +1760,7 @@
   },
   "combat-fungal-attacks": {
    "title": "균류 공격, 포자와 지형 확산",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C08:fungi",
@@ -1819,7 +1819,7 @@
   },
   "combat-self-destruct": {
    "title": "자폭 몬스터와 내장 폭탄",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C09:bombs",
@@ -1987,7 +1987,7 @@
   },
   "combat-swarm-attacks": {
    "title": "개체를 불리고 합치는 공격",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C10:swarm",
@@ -2042,7 +2042,7 @@
   },
   "combat-support-attacks": {
    "title": "강화, 부활과 진화 공격",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C10:support"
@@ -2449,7 +2449,7 @@
   },
   "combat-hallucinations": {
    "title": "환각 몬스터",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C14"
@@ -3309,7 +3309,7 @@
   },
   "combat-disabling-ammo": {
    "title": "독, 얽힘과 기절 탄약",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C21:status"
@@ -3626,7 +3626,7 @@
   },
   "combat-gun-payloads": {
    "title": "몬스터 총기의 산탄, 폭발탄, 빔과 화살",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C01:payloads"
@@ -3676,7 +3676,7 @@
   },
   "combat-gun-targets": {
    "title": "주민과 차량을 겨누는 몬스터 총기",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C01:targets"
@@ -3884,7 +3884,7 @@
   },
   "combat-zombified-corpses": {
    "title": "썩거나 불탄 시체의 변화",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C28"
@@ -4250,7 +4250,7 @@
   },
   "sm-addiction": {
    "title": "중독과 금단",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S01"
@@ -4877,7 +4877,7 @@
   },
   "sm-stat-growth": {
    "title": "처치 경험치로 능력치 올리기",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S12"
@@ -4979,7 +4979,7 @@
   },
   "sm-diving": {
    "title": "잠수 장비와 수중 상태 가져오기",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S14"
@@ -5234,7 +5234,7 @@
   },
   "sm-radiation": {
    "title": "방사선 증상, 치료와 배지",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S16"
@@ -5388,7 +5388,7 @@
   },
   "sm-ablaze": {
    "title": "생존자에게 옮겨붙는 불",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S21"
@@ -5740,7 +5740,7 @@
   },
   "sm-bionic-combat": {
    "title": "전투용 생체 장치",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M05:combat"
@@ -6513,7 +6513,7 @@
   },
   "items-ups": {
    "title": "UPS 전력 공급, 충전 전환과 태양광 배낭",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I29",
@@ -6569,7 +6569,7 @@
   },
   "items-holsters": {
    "title": "권총집, 칼집과 탄띠에 넣고 빼기",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I02"
@@ -7020,7 +7020,7 @@
   },
   "items-clothing-mods": {
    "title": "의류 개조, 보강 단계와 재봉 연습",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I11"
@@ -7475,7 +7475,7 @@
   },
   "items-import-state": {
    "title": "가져온 물품의 재료 이력과 부가 상태",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I20"
@@ -7530,7 +7530,7 @@
   },
   "items-engine-faults": {
    "title": "차량 엔진 결함 9종과 수리",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I21:engine"
@@ -8498,7 +8498,7 @@
   },
   "w-interior": {
    "title": "커튼, 엿보기 구멍, 전등, 표지판과 슬롯머신",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W02:interior"
@@ -8603,7 +8603,7 @@
   },
   "w-temple": {
    "title": "사원 장치와 사원 사건",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W02:temple",
@@ -9469,7 +9469,7 @@
   },
   "w-fluid-network": {
    "title": "배관 연결망과 여러 액체",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W15:network"
@@ -9898,7 +9898,7 @@
   },
   "veh-shove": {
    "title": "손과 탑승형 로봇으로 차량 밀기",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V08:grab",
@@ -10142,7 +10142,7 @@
   },
   "veh-fuel-leak": {
    "title": "연료 탱크 누출과 폭발",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V17"
@@ -10295,7 +10295,7 @@
   },
   "veh-autodrive": {
    "title": "목적지까지 자율 주행",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V02:autodrive"
@@ -10487,7 +10487,7 @@
   },
   "veh-turret-auto": {
    "title": "차량 포탑 자동 사격",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V03:auto"
@@ -10587,7 +10587,7 @@
   },
   "veh-watercraft": {
    "title": "수상 차량과 레일 차량",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V07:water",
@@ -10781,7 +10781,7 @@
   },
   "veh-harness": {
    "title": "동물 마구로 차량 끌기",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V12"
@@ -10834,7 +10834,7 @@
   },
   "veh-farm": {
    "title": "차량 농업 부품",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V10:farm"
@@ -10883,7 +10883,7 @@
   },
   "veh-comfort": {
    "title": "차량 생활 설비",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V10:living"
@@ -10946,7 +10946,7 @@
   },
   "veh-rack": {
    "title": "자전거 거치대",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V10:rack"
@@ -10998,7 +10998,7 @@
   },
   "robot-law": {
    "title": "경찰과 진압 로봇의 전용 공격",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A01:law"
@@ -11045,7 +11045,7 @@
   },
   "robot-nurse": {
    "title": "간호 로봇과 SCIENCE 공격",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A01:nurse"
@@ -11092,7 +11092,7 @@
   },
   "robot-social": {
    "title": "사진 신고와 반응 대사",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A01:social"
@@ -11238,7 +11238,7 @@
   },
   "robot-menu-hooks": {
    "title": "몬스터 조사 메뉴의 Lua 훅",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A03:hooks"
@@ -11292,7 +11292,7 @@
   },
   "robot-deploy": {
    "title": "남은 로봇 배치 방법",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A03:deploy"
@@ -11339,7 +11339,7 @@
   },
   "robot-ammo-overflow": {
    "title": "되돌릴 수 없는 로봇의 장전과 넘친 물품",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A03:ammo"
@@ -11386,7 +11386,7 @@
   },
   "robot-contained-items": {
    "title": "용기 안 로봇 물품의 상태 유지",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A04"
@@ -11603,7 +11603,7 @@
   },
   "animal-carrier-vehicle": {
    "title": "차량용 동물 운반 부품",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A05:vehicle"
@@ -11790,7 +11790,7 @@
   },
   "pet-habits": {
    "title": "반려동물 배회와 사람·환각에게 먹이 주기",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A08"
@@ -12200,7 +12200,7 @@
   },
   "npc-aggression": {
    "title": "중립 주민 공격과 무기 빼앗기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N10"
@@ -12420,7 +12420,7 @@
   },
   "npc-dialogue-progress": {
    "title": "가져온 대화 진행과 대화에서 빠진 의뢰",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N01:progress"
@@ -12475,7 +12475,7 @@
   },
   "npc-hub-transport": {
    "title": "본부 승강기의 차량 운반과 외곽 철도 연결부",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N03:lift"
@@ -12526,7 +12526,7 @@
   },
   "npc-mission-collapse": {
    "title": "무너진 의뢰 빌딩의 연쇄 붕괴와 잔해 전리품",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N03:collapse"
@@ -12617,7 +12617,7 @@
   },
   "npc-backlog": {
    "title": "중단한 활동의 대기열 복원과 이어 하기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N05:queue"
@@ -13096,7 +13096,7 @@
   },
   "ui-pickup-rules": {
    "title": "자동 줍기 규칙, 인벤토리 문자와 즐겨찾기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U02:pickup"
@@ -13169,7 +13169,7 @@
   },
   "ui-safe-mode": {
    "title": "안전 모드와 규칙",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U02:safe"
@@ -13215,7 +13215,7 @@
   },
   "ui-overmap-travel": {
    "title": "지도 메모와 여러 지역 자동 이동",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U02:travel"
@@ -13408,7 +13408,7 @@
   },
   "ui-clock-alarm": {
    "title": "시계와 온도계가 있어야 보이는 정보, 알람",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U06"
@@ -13464,7 +13464,7 @@
   },
   "ui-soundpack": {
    "title": "전투와 환경 효과음, 외부 사운드팩",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U07"
@@ -13576,7 +13576,7 @@
   },
   "lua-creature-hooks": {
    "title": "생물 훅: 공격, 회피, 사격, 투척, 주문과 몬스터 턴",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L01:creature"
@@ -13629,7 +13629,7 @@
   },
   "lua-world-hooks": {
    "title": "월드 훅: 의뢰, 날씨 변화, 승강기와 폭발",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L01:world"
@@ -13682,7 +13682,7 @@
   },
   "lua-perks": {
    "title": "BN 퍽과 my_perks",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L02"
@@ -13729,7 +13729,7 @@
   },
   "lua-mech-vision": {
    "title": "정찰 메카의 야간 시야",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L03:vision"
@@ -13819,7 +13819,7 @@
   },
   "lua-core-traits": {
    "title": "공포증, 어수선함 혐오와 양모 알레르기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L04:traits"
@@ -14014,7 +14014,7 @@
   },
   "lua-option-effects": {
    "title": "생체 장치 슬롯, 주민 식량, 균형 변이와 길 찾기 옵션",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L05:effects"
@@ -14477,7 +14477,7 @@
   },
   "b-active-tools": {
    "title": "작동 중인 도구와 비식품 타이머",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B04:tools"
@@ -14805,7 +14805,7 @@
   },
   "b-monster-ecology": {
    "title": "개체 세력·수중·물고기·새끼 시한",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B07:ecology"
@@ -15059,7 +15059,7 @@
   },
   "b-vehicle-contents": {
    "title": "포탑 탄약과 원자로 연료",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B09:contents"
@@ -15333,7 +15333,7 @@
   },
   "b-map-records": {
    "title": "낙서·냄새·라디오·추적 차량",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B10:marks",
@@ -15990,7 +15990,7 @@
   },
   "b-terminals": {
    "title": "단말기 명령과 보안 단말기",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B18"
@@ -16168,7 +16168,7 @@
   },
   "b-faction-records": {
    "title": "세력의 식량과 관계",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B24:factions"
@@ -17121,7 +17121,7 @@
   },
   "items-furnaces-kilns": {
    "title": "Charcoal kiln, arc furnace and compactor",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I06:furnaces.kilns"
@@ -17227,7 +17227,7 @@
   },
   "items-furnaces-delayed": {
    "title": "Items that change after a time",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I06:furnaces.delayed"
@@ -19498,7 +19498,7 @@
   },
   "ui-multi-work-farm": {
    "title": "Farm a plot",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U01:multi.farm"
@@ -19687,7 +19687,7 @@
   },
   "lua-hook-bus-items": {
    "title": "Item table callbacks for every mod",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L01:bus.items"
@@ -19724,7 +19724,7 @@
   },
   "lua-data-tables-actions": {
    "title": "Tables called by actions",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L01:tables.actions"
@@ -19821,7 +19821,7 @@
   },
   "lua-core-events-cooking": {
    "title": "Taste bonus of cooked food",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L04:events.cooking"
@@ -19872,7 +19872,7 @@
   },
   "lua-core-events-mopping": {
    "title": "Mop while walking",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L04:events.mopping"
@@ -19915,7 +19915,7 @@
   },
   "lua-core-events-tear": {
    "title": "Nuclear tear after a large blast",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L04:events.tear"
@@ -20497,7 +20497,7 @@
   },
   "npc-starting-gear": {
    "title": "주민의 처음 장비와 가져온 소지품",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N08:gear",
@@ -20561,7 +20561,7 @@
   },
   "veh-door-fittings": {
    "title": "차량 문의 잠금, 원격 조작과 장착 조건",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V01:fittings"
