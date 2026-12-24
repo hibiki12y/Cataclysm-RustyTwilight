@@ -862,7 +862,9 @@ impl World<'_> {
             Engagement::All
         };
         let reach = u16::from(self.reach_of(held));
-        if reach > 1 && reach >= distance && self.clear_reach(at, to, true) || distance <= 1 {
+        if reach > 1 && reach >= distance && self.clear_reach(at, to, true)
+            || (distance <= 1 && !self.vehicle_wall(at, to))
+        {
             return self.resident_blow(id, target);
         }
         if matches!(
@@ -871,13 +873,17 @@ impl World<'_> {
         ) {
             return Step::Idle;
         }
+        let doors = self.in_wave(gates::VEH_ACCESS_DOORS);
+        let decks = self.vehicle_decks(crate::world::vehicles::Walker::Npc);
         let route = self.map.route_with(
             at,
             to,
             self.distance,
             MOVES_PER_TURN,
-            self.occupied_mounts(),
+            self.occupied_mounts().filter(|_| !doors),
+            self.in_wave(gates::W_LOCKS),
             |cost, _| cost,
+            (&decks, &|a, b| self.vehicle_wall(a, b)),
         );
         let step = route
             .and_then(|r| r.steps.first().copied())
@@ -1127,22 +1133,39 @@ impl World<'_> {
         accuracy: f32,
     ) -> bool {
         let now = self.elapsed_moves;
+        let teaches = self.combat_practice_enabled();
+        let contact = crate::world::combat::Contact::Contest;
+        let melee = f32::from(fighter.body.melee);
         let buffs = self.martial_bonuses(self.weapon(), now);
-        let dodge = (self.survivor_avoidance(now, &buffs) * 5.0) as i32;
+        let avoidance = self.survivor_avoidance(now, &buffs) * 5.0;
+        let dodge = avoidance as i32;
         let mut rolls = self.combat_state().rolls;
         let attack = hit_roll(&mut rolls, accuracy) as i32;
         let mut report =
             AttackReport::new(Combatant::Resident(id), Combatant::Player, attack, dodge);
         report.unseen_attacker = self.attacker_unseen(at);
-        if attack <= dodge {
+        // BN on_dodge: match strikes.rs so a tie both dodges and hits.
+        let evaded = if teaches {
+            (attack as f32 - avoidance) < 1.0
+        } else {
+            attack <= dodge
+        };
+        if evaded {
             let state = self.combat_state();
             state.dodges = state.dodges.saturating_add(1);
         }
+        let dodged = if teaches {
+            evaded
+        } else {
+            report.result == HitResult::Dodge && !(self.sleep_rules() && self.in_sleep_state())
+        };
         if report.result != HitResult::Hit {
-            let dodged = report.result == HitResult::Dodge;
             self.combat_state().rolls = rolls;
             self.record_blow(report);
             if dodged {
+                if teaches {
+                    self.practice_dodge(contact.dodged(0, melee));
+                }
                 self.trigger_buffs(crate::catalog::BuffEvent::Dodge, now, now);
             }
             return true;
@@ -1175,10 +1198,17 @@ impl World<'_> {
             })
             .collect();
         self.combat_state().rolls = rolls;
+        if teaches && dodged {
+            self.practice_dodge(contact.dodged(0, melee));
+            self.trigger_buffs(crate::catalog::BuffEvent::Dodge, now, now);
+        }
         let part = self.roll_hit_part();
         let guard = self.incoming_guard(now, part, &units, &buffs, false);
         let part = guard.target(part);
         self.resolve_incoming(report, part, units, false, None, guard);
+        if teaches {
+            self.practice_failed_dodge(contact.struck(melee));
+        }
         false
     }
 }

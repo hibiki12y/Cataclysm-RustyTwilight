@@ -1207,6 +1207,7 @@ pub(crate) mod tests {
     /// Ride a real bicycle from its console. The arrows have to write the
     /// same checkpoint as WASD, also after a save in the middle of the ride.
     /// Before boarding and before the engine runs they take no time.
+    /// Pinned because residents fighting at the doorway delay this route.
     #[test]
     fn drive_screen_arrows_equal_wasd() {
         const PARKED: &str = "aeddvawssssssssssssss1aaa$";
@@ -1216,7 +1217,7 @@ pub(crate) mod tests {
             (Input::Down, 's'),
             (Input::Right, 'd'),
         ];
-        let mut game = campaign(CampaignRules::default(), None);
+        let mut game = campaign(CampaignRules::pinned(), None);
         let mut table = Table::new(&game);
         table.type_keys(PARKED, &mut game);
         let parked = encode(&game);

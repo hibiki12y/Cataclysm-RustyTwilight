@@ -748,6 +748,8 @@ fn residents_teach_and_are_taught() {
         serde_json::from_value(json!({"rows":[".....",".....","....."],"fill_ter":"t_floor"}))
             .unwrap();
     let mut levels = std::collections::BTreeSet::new();
+    let mut saw_hit = false;
+    let mut saw_dodge_xp = false;
     for seed in 0..16 {
         let mut w = World::new(spec.build(catalog).unwrap(), AT).unwrap();
         w.enable_wave(Wave::CURRENT).unwrap();
@@ -779,9 +781,37 @@ fn residents_teach_and_are_taught() {
         assert!((3..=5).contains(&learned(&struck, "melee")));
         assert!(learned(&struck, "unarmed") >= 4);
         w.advance_npc_turn();
-        assert!(w.damage_taken() > 0);
-        assert_eq!(learned(&w, "dodge"), u32::from(level));
+        let blow = w
+            .combat_report()
+            .and_then(|r| {
+                r.attacks
+                    .iter()
+                    .find(|a| a.attacker == crate::Combatant::Resident(id))
+            })
+            .expect("resident swings");
+        let gained = learned(&w, "dodge");
+        let unit = u32::from(level);
+        match blow.result {
+            crate::HitResult::Hit | crate::HitResult::Critical => {
+                assert!(w.damage_taken() > 0);
+                // A tie in BN's dodge test gives both on_dodge (2*level) and
+                // on_hit (level).
+                assert!(gained == unit || gained == 3 * unit, "{gained} vs {unit}");
+                saw_hit = true;
+            }
+            crate::HitResult::Dodge => {
+                assert_eq!(w.damage_taken(), 0);
+                assert_eq!(gained, 2 * unit);
+            }
+            crate::HitResult::Miss => {
+                assert_eq!(w.damage_taken(), 0);
+                assert!(gained == 0 || gained == 2 * unit, "{gained} vs {unit}");
+            }
+        }
+        saw_dodge_xp |= gained > 0;
         levels.insert(level);
     }
+    assert!(saw_hit, "expected at least one landed resident blow");
+    assert!(saw_dodge_xp, "expected dodge XP from a resident blow");
     assert!(levels.iter().any(|&l| l > 0), "{levels:?}");
 }
