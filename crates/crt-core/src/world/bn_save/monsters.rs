@@ -4,7 +4,7 @@
 mod clocks;
 mod ecology;
 mod flags;
-mod pursuit;
+pub(in crate::world) mod pursuit;
 use super::super::conditions::ImportedConditions;
 use super::{actors::effects, effects::Shared, Inventory, StartingItem};
 use crate::world::death::{burn_moves, MAX_FIRE};
@@ -84,6 +84,10 @@ pub(super) struct RawMonster {
     battery_item: Option<Value>,
     ammo: Value,
     udder_timer: i64,
+    wander_pos_abs: Option<[i32; 3]>,
+    wandf: i32,
+    summon_time_limit: Option<i64>,
+    dragged_foe_id: Option<i32>,
 }
 
 /// The saved deadline is a day on BN's evolution or growth clock.
@@ -322,6 +326,9 @@ pub(in crate::world) struct NativeMonster {
         skip_serializing_if = "Option::is_none"
     )]
     unweighed_attachments: Option<u8>,
+    /// Where it walks without quarry, whom it drags and when a summon ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::world) pursuit: Option<pursuit::Pursuit>,
 }
 
 fn untrained(level: &u16) -> bool {
@@ -439,6 +446,7 @@ impl RawMonster {
             bonded_character_id: self.bonded_character_id.filter(|&id| id != -1),
             pet_bonding: None,
             unweighed_attachments: (attachments != 0).then_some(attachments),
+            pursuit: None,
             tied_index: slot(&self.tied_item),
             mech_mode: None,
             battery_index: if def.rideable_mech() {
@@ -1277,6 +1285,7 @@ impl NativeMonster {
             && (self.bleeding == 0) == (self.bleed_seconds == 0)
             && self.bleeding <= u16::from(u8::MAX)
             && self.bleed_seconds <= i32::MAX as u32
+            && self.pursuit.as_ref().map_or(true, pursuit::Pursuit::valid)
             && self.cooldowns.values().all(|&v| v > 0)
     }
 
@@ -1410,6 +1419,9 @@ impl NativeMonster {
         if let Some(movement) = self.gait {
             let can_dig = actor.has_monster_flag("CAN_DIG");
             movement.apply(actor, can_dig);
+        }
+        if let Some(pursuit) = &self.pursuit {
+            pursuit.apply(actor);
         }
         Ok(())
     }

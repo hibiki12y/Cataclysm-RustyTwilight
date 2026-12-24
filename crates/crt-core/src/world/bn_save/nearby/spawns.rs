@@ -1,6 +1,6 @@
 //! Before visiting a map, BN keeps concrete monster placements in each
 //! submap. Once actors exist, only the ordinary native actor list is saved.
-use super::super::monsters::RawMonster;
+use super::super::monsters::{NativeMonster, RawMonster};
 use super::limits::MAX_MONSTERS;
 use super::{offset, valid_id, Abs, Budget, ImportLimit, Inventory, Nearby, Point, SIDE, SUB};
 use crate::{random::Random, SpawnKind};
@@ -20,6 +20,30 @@ pub(super) struct Marker {
     mission: i32,
     friendly: bool,
     name: String,
+}
+
+/// A creature of BN's `stair_monsters`. It stands where the survivor
+/// arrived and takes the nearest free square when the map is known.
+#[derive(Debug, Clone)]
+pub(super) struct Arrival {
+    pub(super) kind: String,
+    pub(super) hp: i32,
+    pub(super) state: NativeMonster,
+}
+
+/// BN's `place_critter_around` for a creature of the stair queue.
+const STAIR_REACH: u16 = 10;
+
+/// The nearest square to `center` that is open, ring after ring and in
+/// reading order, so that a save always loads the same way.
+fn nearest(center: Point, open: impl Fn(Point) -> bool) -> Option<Point> {
+    (0..=STAIR_REACH).find_map(|r| {
+        let (x0, y0) = (center.x.saturating_sub(r), center.y.saturating_sub(r));
+        (y0..=(center.y + r).min(SIDE - 1))
+            .flat_map(|y| (x0..=(center.x + r).min(SIDE - 1)).map(move |x| Point { x, y }))
+            .filter(|p| p.x.abs_diff(center.x).max(p.y.abs_diff(center.y)) == r)
+            .find(|p| open(*p))
+    })
 }
 
 impl Nearby {
@@ -79,7 +103,7 @@ impl Nearby {
     ) -> Result<()> {
         let mut rows = std::mem::take(&mut self.actors.pending);
         monsters.take(self.actors.monsters.len())?;
-        if rows.is_empty() {
+        if rows.is_empty() && self.actors.stairs.is_empty() {
             return Ok(());
         }
         // BN traverses submaps west to east, then north to south. Within
@@ -139,6 +163,34 @@ impl Nearby {
                 self.actors.monsters.push((at, row.kind.clone(), def.hp));
                 self.actors.states.push(state);
             }
+        }
+        for arrival in std::mem::take(&mut self.actors.stairs) {
+            let def = data
+                .monster_definition(&arrival.kind)
+                .context("unknown BN stair monster")?;
+            let center = arrival.state.position;
+            let open = |p: Point| {
+                !occupied.contains(&p)
+                    && map.standing_cost(p).is_some()
+                    && map.at(p).is_some_and(|c| def.allows_water_depth(c))
+                    && self
+                        .saved_actor_position([ox + i32::from(p.x), oy + i32::from(p.y), z])
+                        .is_some()
+            };
+            let Some(at) = nearest(center, open) else {
+                inventory
+                    .warnings
+                    .insert("A monster on the stairs had no free tile within ten squares.".into());
+                continue;
+            };
+            monsters.take(1)?;
+            let mut state = arrival.state;
+            state.position = at;
+            occupied.insert(at);
+            self.actors
+                .monsters
+                .push((at, arrival.kind, arrival.hp.try_into()?));
+            self.actors.states.push(state);
         }
         Ok(())
     }

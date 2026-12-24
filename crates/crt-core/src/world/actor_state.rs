@@ -92,6 +92,9 @@ slots! {
     pushed: super::chase::gait::Pushed,
     buried: super::chase::gait::Buried,
     route: super::chase::gait::Route,
+    wander: super::bn_save::monsters::pursuit::Wander,
+    summon_limit: super::bn_save::monsters::pursuit::SummonLimit,
+    drag: super::bn_save::monsters::pursuit::Drag,
     #[cfg(test)] mark: tests::Mark,
     #[cfg(test)] goal: tests::Goal,
 }
