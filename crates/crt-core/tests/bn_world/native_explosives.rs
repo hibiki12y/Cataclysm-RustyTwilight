@@ -188,23 +188,15 @@ fn a_slow_fuse_takes_several_turns_for_a_charge() {
     CATALOG.with(|c| c.set(None));
 }
 
-/// CRT has no gas, fire or flash for these grenades. They must not stop the
-/// import, but the survivor has to learn that each one is now a dud. The two
-/// last ones count with item_counter instead of charges.
+/// CRT has no gas or flash for these grenades, and `b-active-tools` has not
+/// resumed an imported burning Molotov yet. They must not stop the import,
+/// but the survivor has to learn that each one is now a dud. The four last
+/// ones count with item_counter instead of charges.
 #[test]
 fn a_lit_grenade_without_a_blast_is_reported() {
-    let duds = [
-        "grenade_inc_act",
-        "molotov_lit",
-        "firecracker_act",
-        "firecracker_pack_act",
-    ];
+    let duds = ["molotov_lit"];
     let timers = ["gasbomb", "smokebomb", "gasbomb_act", "smokebomb_act"];
-    // A lit molotov holds one charge. The others hold at least two.
-    let charged = duds.map(|id| {
-        let charges = if id == "molotov_lit" { 1 } else { 2 };
-        json!({"typeid":id,"active":true,"charges":charges})
-    });
+    let charged = duds.map(|id| json!({"typeid":id,"active":true,"charges":1}));
     let counted = timers.map(|id| json!({"typeid":id,"active":true,"item_counter":4}));
     let pack: Vec<_> = charged.into_iter().chain(counted).collect();
     let save = source(json!(pack), json!([]), &[]);
@@ -220,6 +212,104 @@ fn a_lit_grenade_without_a_blast_is_reported() {
     }
     let mut warnings = save.warnings().iter();
     assert!(!warnings.any(|s| s.contains("not resumed") || s.contains("Lit explosives")));
+}
+
+/// An imported active incendiary grenade or single firecracker keeps its
+/// remaining fuse and goes off on schedule, while a pack of firecrackers
+/// computes its fuse from `bday` (clamped age 0..=2) and its bangs from
+/// `charges` (clamped 0..=26; 0 vanishes silently after 1s).
+#[test]
+fn imported_incendiaries_and_firecrackers_follow_their_timers() {
+    let mut inc = lit(3, 1);
+    inc["typeid"] = json!("grenade_inc_act");
+    let save = source(json!([inc]), json!([]), &[]);
+    let mut w = resume(&save, &layered(&save));
+    assert_eq!(fuses(&w), [(3, HOME)]);
+    w.advance_time(299).unwrap();
+    assert_eq!(ids(&w, "grenade_inc_act").len(), 1);
+    w.advance_time(1).unwrap();
+    assert!(ids(&w, "grenade_inc_act").is_empty());
+    assert_eq!(ids(&w, "canister_empty").len(), 1);
+
+    let mut single = lit(2, 1);
+    single["typeid"] = json!("firecracker_act");
+    let save = source(json!([single]), json!([]), &[]);
+    let mut w = resume(&save, &layered(&save));
+    assert_eq!(fuses(&w), [(2, HOME)]);
+    let heard = |w: &World<'_>, volume: u8| {
+        let att = w.weather().map_or(0, |wt| wt.sound_attenuation);
+        volume.saturating_sub(att)
+    };
+    w.advance_time(100).unwrap();
+    assert_eq!(w.sound_at(HOME), heard(&w, 40));
+    w.advance_time(100).unwrap();
+    assert_eq!(w.sound_at(HOME), heard(&w, 80));
+    assert!(ids(&w, "firecracker_act").is_empty());
+
+    let turn: i64 = 123;
+    for (age, expected_fuse) in [(0i64, 3u64), (1, 2), (2, 1), (50, 1), (-10, 3)] {
+        let pack = json!({
+            "typeid": "firecracker_pack_act",
+            "active": true,
+            "charges": 9,
+            "bday": turn - age,
+        });
+        let save = source(json!([pack]), json!([]), &[]);
+        let mut w = resume(&save, &layered(&save));
+        assert_eq!(fuses(&w), [(expected_fuse, HOME)], "age={age}");
+        let mut bangs = 0u16;
+        for _ in 1..=10 {
+            w.advance_time(100).unwrap();
+            if let Some(r) = w.ranged_report() {
+                if r.projectile == "firecracker_pack_act" && r.explosion_radius == 0 {
+                    bangs += r.pellets;
+                }
+            }
+            if ids(&w, "firecracker_pack_act").is_empty() {
+                break;
+            }
+        }
+        assert_eq!(bangs, 9, "age={age}");
+    }
+
+    // 0 charges: fuse 1, disappears silently without a bang.
+    let spent = json!({
+        "typeid": "firecracker_pack_act",
+        "active": true,
+        "charges": 0,
+        "bday": turn,
+    });
+    let save = source(json!([spent]), json!([]), &[]);
+    let mut w = resume(&save, &layered(&save));
+    assert_eq!(fuses(&w), [(1, HOME)]);
+    w.advance_time(100).unwrap();
+    assert!(ids(&w, "firecracker_pack_act").is_empty());
+    assert_eq!(w.sound_at(HOME), 0);
+
+    // 99 charges: clamped to 26 (and BN's T=7 rule yields 25 or 26 bangs).
+    let huge = json!({
+        "typeid": "firecracker_pack_act",
+        "active": true,
+        "charges": 99,
+        "bday": turn,
+    });
+    let save = source(json!([huge]), json!([]), &[]);
+    let mut w = resume(&save, &layered(&save));
+    let id = ids(&w, "firecracker_pack_act")[0];
+    assert_eq!(w.item_state(id).and_then(|s| s.rounds), Some(26));
+    let mut bangs = 0u16;
+    for _ in 0..12 {
+        w.advance_time(100).unwrap();
+        if let Some(r) = w.ranged_report() {
+            if r.projectile == "firecracker_pack_act" && r.explosion_radius == 0 {
+                bangs += r.pellets;
+            }
+        }
+        if ids(&w, "firecracker_pack_act").is_empty() {
+            break;
+        }
+    }
+    assert!(matches!(bangs, 25 | 26), "bangs={bangs}");
 }
 
 /// Not everything that looks lit has a fuse. BN saves some sticks unlit, Both must come in without stopping the

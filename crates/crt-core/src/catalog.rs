@@ -125,7 +125,7 @@ pub(crate) use ranged::GunModRules;
 pub(crate) use ranged::{flash_rows, FlashRow, FLASH_RANGE};
 pub use ranged::{
     AmmoStats, ExplosionStats, GunModError, GunModStats, GunModWear, GunReliability, GunStats,
-    MagazineStats, PulseRadii, PulseTool, ShotStats,
+    MagazineStats, PulseRadii, PulseTool, ShotStats, ThrownTool,
 };
 pub(crate) use ranged::{Energy, FlightTags, Tire};
 pub use ranged::{Flash, GasCloud, Payload, PayloadTool};

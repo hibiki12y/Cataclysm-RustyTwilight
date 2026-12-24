@@ -68,6 +68,38 @@ impl Sight {
 }
 
 impl View {
+    pub(super) fn thrown_label(
+        &self,
+        world: &World,
+        kind: crt_core::Item,
+    ) -> Option<crt_core::ThrownTool> {
+        world
+            .incendiaries_enabled()
+            .then(|| world.map().catalog().thrown_tool(kind))
+            .flatten()
+    }
+
+    pub(super) fn thrown_hint(&self, world: &World, kind: crt_core::Item) -> Option<&'static str> {
+        if !world.incendiaries_enabled() {
+            return None;
+        }
+        let tr = |ko, en| self.language.text(ko, en);
+        match self.thrown_label(world, kind) {
+            Some(crt_core::ThrownTool::Molotov) => {
+                return Some(tr("부딪히면 3×3칸에 불", "Fire on 3x3 at impact"));
+            }
+            Some(crt_core::ThrownTool::Acid) => {
+                return Some(tr("부딪히면 3×3칸에 산", "Acid on 3x3 at impact"));
+            }
+            _ => {}
+        }
+        match world.item_id(kind) {
+            "molotov" => Some(tr("불을 붙인 뒤 던지세요.", "Light it, then throw it.")),
+            "grenade_inc" => Some(tr("신관 5s  불길 5칸", "Fuse 5s  Flames 5")),
+            _ => None,
+        }
+    }
+
     pub(super) fn pulse_label(&self, world: &World, kind: crt_core::Item) -> Option<&'static str> {
         let pulse = world.pulse_radii(kind)?;
         Some(match (pulse.emp, pulse.scrambler) {
@@ -130,24 +162,43 @@ impl View {
         } else {
             format!("({},{})", next.position.x, next.position.y)
         };
-        let label = world
-            .map()
-            .catalog()
-            .item_kind(&next.item_id)
-            .and_then(|kind| self.bomb_label(world, kind))
-            .unwrap_or_else(|| tr("폭발까지", "Blast in").to_owned());
-        let mut warning = format!(
-            " ^ {label} {left}s   {location}   {} {}",
-            tr("반경", "Radius"),
-            next.stats.radius
-        );
-        if next.stats.fragment_range > 0 {
-            warning.push_str(&format!(
-                "  {} {}",
-                tr("파편", "Fragments"),
-                next.stats.fragment_range
-            ));
-        }
+        let kind = world.map().catalog().item_kind(&next.item_id);
+        let thrown = kind.and_then(|k| self.thrown_label(world, k));
+        let mut warning = if let Some(tool) = thrown {
+            use crt_core::ThrownTool;
+            let name = match tool {
+                ThrownTool::Incendiary => tr("소이탄", "Incendiary"),
+                ThrownTool::Firecracker | ThrownTool::FirecrackerPack => tr("폭죽", "Firecracker"),
+                ThrownTool::Molotov => tr("화염병", "Molotov"),
+                ThrownTool::Acid => tr("산성 폭탄", "Acid bomb"),
+            };
+            let rounds = match (tool, next.rounds) {
+                (ThrownTool::FirecrackerPack, Some(n)) => {
+                    let ko = format!(" 남은 발수 {n}");
+                    let en = format!(" {n} left");
+                    self.language.text(&ko, &en).to_owned()
+                }
+                _ => String::new(),
+            };
+            format!(" ^ {name} {left}s{rounds}   {location}")
+        } else {
+            let label = kind
+                .and_then(|kind| self.bomb_label(world, kind))
+                .unwrap_or_else(|| tr("폭발까지", "Blast in").to_owned());
+            let mut text = format!(
+                " ^ {label} {left}s   {location}   {} {}",
+                tr("반경", "Radius"),
+                next.stats.radius
+            );
+            if next.stats.fragment_range > 0 {
+                text.push_str(&format!(
+                    "  {} {}",
+                    tr("파편", "Fragments"),
+                    next.stats.fragment_range
+                ));
+            }
+            text
+        };
         if explosives.len() > 1 {
             warning.push_str(&format!("   ^ ×{}", explosives.len()));
         }
@@ -194,6 +245,35 @@ impl View {
     pub(super) fn impact_line(&self, game: &Mission, cols: u16) -> Option<String> {
         let shot = game.world.ranged_report()?;
         let tr = |ko, en| self.language.text(ko, en);
+        let thrown = game
+            .world
+            .map()
+            .catalog()
+            .item_kind(&shot.projectile)
+            .and_then(|kind| self.thrown_label(&game.world, kind));
+        let is_salvo = shot.path.is_empty()
+            && shot.explosion_radius == 0
+            && shot.pellets > 0
+            && matches!(
+                thrown,
+                Some(crt_core::ThrownTool::Firecracker | crt_core::ThrownTool::FirecrackerPack)
+            );
+        if is_salvo {
+            if game.world.senses_enabled() && !game.world.can_see(shot.impact) {
+                return Some(self.paint(
+                    AMBER,
+                    tr("  시야 밖에서 폭죽 소리", "  Firecrackers out of sight"),
+                ));
+            }
+            let line = format!(
+                "  {} ×{} ({},{})",
+                tr("펑!", "Bang!"),
+                shot.pellets,
+                shot.impact.x,
+                shot.impact.y
+            );
+            return Some(self.paint(AMBER, fit_name(&line, usize::from(cols))));
+        }
         if game.world.senses_enabled() && !game.world.can_see(shot.impact) {
             return Some(if shot.pellets == 0 && shot.explosion_radius > 0 {
                 self.paint(
@@ -208,13 +288,19 @@ impl View {
             });
         }
         if shot.pellets == 0 && shot.explosion_radius > 0 {
-            let label = game
-                .world
-                .map()
-                .catalog()
-                .item_kind(&shot.projectile)
-                .and_then(|kind| self.bomb_label(&game.world, kind))
-                .unwrap_or_else(|| tr("폭발", "Detonation").to_owned());
+            let label = match thrown {
+                Some(crt_core::ThrownTool::Incendiary) => tr("소이탄", "Incendiary").to_owned(),
+                Some(crt_core::ThrownTool::Firecracker | crt_core::ThrownTool::FirecrackerPack) => {
+                    tr("폭죽", "Firecracker").to_owned()
+                }
+                _ => game
+                    .world
+                    .map()
+                    .catalog()
+                    .item_kind(&shot.projectile)
+                    .and_then(|kind| self.bomb_label(&game.world, kind))
+                    .unwrap_or_else(|| tr("폭발", "Detonation").to_owned()),
+            };
             let detonation = format!(
                 "  {label} ({},{})   {} {}   {}",
                 shot.impact.x,
@@ -249,11 +335,12 @@ impl View {
             ));
         }
         if shot.explosion_radius > 0 {
-            result.push_str(&format!(
-                "   {} {}",
-                tr("폭발 반경", "Blast radius"),
-                shot.explosion_radius
-            ));
+            let radius_label = match thrown {
+                Some(crt_core::ThrownTool::Molotov) => tr("불길 반경", "Fire radius"),
+                Some(crt_core::ThrownTool::Acid) => tr("산 반경", "Acid radius"),
+                _ => tr("폭발 반경", "Blast radius"),
+            };
+            result.push_str(&format!("   {radius_label} {}", shot.explosion_radius));
         } else if let Some(id) = shot.thrown {
             result.push_str(&format!("   #{id}"));
         } else {
@@ -647,17 +734,32 @@ impl View {
             if let Some(it) = world.instance(id) {
                 let name = self.instance_name(game, it);
                 rows.push(self.paint(PALE, label(&format!("#{id} {name}"))));
-                if let Some(blast) = world.charge_stats(it.id) {
-                    rows.push(self.paint(
-                        DANGER,
-                        label(&format!(
-                            "{} {}s  {} {}",
-                            tr("신관", "Fuse"),
-                            blast.fuse,
-                            tr("반경", "Radius"),
-                            blast.radius
-                        )),
-                    ));
+                if let Some(hint) = self.thrown_hint(world, it.kind) {
+                    rows.push(self.paint(AMBER, label(hint)));
+                } else if let Some(blast) = world.charge_stats(it.id) {
+                    if matches!(
+                        self.thrown_label(world, it.kind),
+                        Some(
+                            crt_core::ThrownTool::Firecracker
+                                | crt_core::ThrownTool::FirecrackerPack
+                        )
+                    ) {
+                        rows.push(self.paint(
+                            DANGER,
+                            label(&format!("{} {}s", tr("폭죽", "Firecracker"), blast.fuse)),
+                        ));
+                    } else {
+                        rows.push(self.paint(
+                            DANGER,
+                            label(&format!(
+                                "{} {}s  {} {}",
+                                tr("신관", "Fuse"),
+                                blast.fuse,
+                                tr("반경", "Radius"),
+                                blast.radius
+                            )),
+                        ));
+                    }
                     if let Some(pulse) = world.pulse_radii(it.kind) {
                         let hint = if pulse.emp.is_some() {
                             tr("로봇 피해 · 전력 손실", "Robot damage · drain")

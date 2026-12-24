@@ -821,6 +821,8 @@ impl BnSave {
                         && item.native.as_ref().map_or(true, |s| save.in_wave(1)
                             && (s.craft.is_none() || valid_craft_item(item, save))
                             && (s.fuse.is_none() || save.in_wave(2))
+                            && (s.rounds.is_none()
+                                || save.in_wave(super::gates::COMBAT_INCENDIARIES))
                             && s.valid()
                             // The importer resumes no running tool yet.
                             && s.running.is_none()

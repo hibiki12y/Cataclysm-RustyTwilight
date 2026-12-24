@@ -29,6 +29,8 @@ mod guard_order;
 mod hand_armor;
 #[path = "../hand_armor_definitions.rs"]
 mod hand_armor_definitions;
+#[path = "../incendiaries.rs"]
+mod incendiaries;
 #[path = "../injuries.rs"]
 mod injuries;
 #[path = "../injury_data.rs"]

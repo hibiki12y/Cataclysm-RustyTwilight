@@ -2,6 +2,7 @@
 //! Import burning and explosive creatures, then fight them with ordinary
 //! keys. Compare the map, the messages and the report with the world.
 mod explosives;
+mod incendiaries;
 use super::mobility::leash::{pen_with, reload};
 use super::*;
 use crate::mission::CampaignRules;

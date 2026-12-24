@@ -107,6 +107,21 @@ pub struct ActiveExplosive {
         skip_serializing_if = "Option::is_none"
     )]
     pub item: Option<u64>,
+    /// Bangs that a burning pack of firecrackers still has. None: a full pack.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rounds: Option<u8>,
+    /// Turns elapsed toward `turns_per_charge` on a burning pack of
+    /// firecrackers (None before the first salvo).
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ticks: Option<u8>,
 }
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
@@ -222,6 +237,11 @@ impl World<'_> {
 
     /// Only throw-activated tools use a fuse. Explosive cartridges detonate on firing.
     pub fn explosion_stats(&self, item: Item) -> Option<ExplosionStats> {
+        if self.incendiaries_enabled() {
+            if let Some(stats) = self.map.catalog().thrown_preview(item) {
+                return Some(stats);
+            }
+        }
         if let Some(tool) = self.payload_tool(item) {
             return Some(tool.preview());
         }

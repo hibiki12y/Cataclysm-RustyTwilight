@@ -83,11 +83,7 @@ impl World<'_> {
             if self.hp == 0 {
                 return;
             }
-            if self
-                .active_explosives()
-                .first()
-                .is_some_and(|bomb| bomb.detonate_at <= now)
-            {
+            if self.explosive_due(now) {
                 self.advance_explosives(now);
                 expiry = self.next_friendship_expiry();
                 if self.hp == 0 {

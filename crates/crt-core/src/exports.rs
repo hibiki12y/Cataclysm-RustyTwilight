@@ -100,6 +100,7 @@ pub use crate::catalog::Technique;
 pub use crate::catalog::TechniqueEffects;
 pub use crate::catalog::TechniqueRequirements;
 pub use crate::catalog::TechniqueSelection;
+pub use crate::catalog::ThrownTool;
 pub use crate::catalog::TraitValues;
 pub use crate::catalog::Transform;
 pub use crate::catalog::Trap;

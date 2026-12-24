@@ -111,6 +111,13 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub fuse: Option<u16>,
+    /// Bangs that a burning pack of firecrackers still has. None: a full pack.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rounds: Option<u8>,
     /// The magazine in an imported gun has no row of its own, so the gun
     /// brings its state along. In play, each has a record for its own id.
     #[serde(
@@ -225,6 +232,7 @@ impl NativeItemState {
     pub fn valid(&self) -> bool {
         *self != Self::default()
             && self.fuse != Some(0)
+            && self.rounds.map_or(true, |n| self.fuse.is_some() && n <= 26)
             && self.vars.keys().all(|name| !name.is_empty())
             && self.toolmods.len() <= Self::MAX_TOOLMODS
             && self

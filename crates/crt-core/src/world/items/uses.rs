@@ -69,6 +69,21 @@ const RULES: &[Rule] = &[
         label: "Cauterize",
     },
     Rule {
+        action: "FIRECRACKER",
+        wave: gates::COMBAT_INCENDIARIES,
+        label: "Light up",
+    },
+    Rule {
+        action: "FIRECRACKER_PACK",
+        wave: gates::COMBAT_INCENDIARIES,
+        label: "Light up",
+    },
+    Rule {
+        action: "MOLOTOV_LIT",
+        wave: gates::COMBAT_INCENDIARIES,
+        label: "Detonate",
+    },
+    Rule {
         action: carriers::CAPTURE,
         wave: gates::ANIMAL_CARRIER,
         label: "Capture/place",
@@ -197,6 +212,38 @@ impl<'a> World<'a> {
         // Lenses are medical supplies that are not swallowed.
         if action.action == "CONTACTS" {
             return self.wear_contacts(id);
+        }
+        match action.action.as_str() {
+            "FIRECRACKER" | "FIRECRACKER_PACK" => {
+                let lit = self.map.catalog().lit_by_hand(&action.action)?;
+                let spend_fire = action.action == "FIRECRACKER";
+                let from = self.items.batch(id)?.1.kind;
+                return Some(
+                    self.light_firecracker(id, lit, spend_fire)
+                        .map(|world| Used {
+                            world,
+                            report: UseReport {
+                                before: from,
+                                after: lit,
+                                moves: 0,
+                                care: None,
+                            },
+                        }),
+                );
+            }
+            "MOLOTOV_LIT" => {
+                let from = self.items.batch(id)?.1.kind;
+                return Some(Ok(Used {
+                    world: self.smash_molotov(id),
+                    report: UseReport {
+                        before: from,
+                        after: from,
+                        moves: 0,
+                        care: None,
+                    },
+                }));
+            }
+            _ => {}
         }
         if self
             .instance(id)

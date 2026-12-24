@@ -11,6 +11,7 @@ mod modifications;
 mod payloads;
 mod pulses;
 mod traits;
+pub use incendiaries::ThrownTool;
 pub(crate) use modifications::GunModRules;
 pub use modifications::{GunModError, GunModStats, GunModWear};
 pub(crate) use payloads::{flash_rows, FlashRow, FLASH_RANGE};

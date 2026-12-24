@@ -271,6 +271,7 @@ impl World<'_> {
             stats,
             source,
             fiery,
+            volume: _,
         } = blast;
         let contact = frame.contact;
         let fragments: Vec<_> = if stats.fragment_damage == 0 || stats.fragment_range == 0 {
