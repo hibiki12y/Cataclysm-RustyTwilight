@@ -122,6 +122,40 @@ impl ImportedBody {
     }
 }
 
+/// The body slots that modules take. BN has no limit unless an option is on,
+/// and CRT always has one. A module that only these rules keep must not make
+/// an import fail that worked before.
+#[derive(Default)]
+pub(super) struct Slots(BTreeMap<String, u32>);
+
+impl Slots {
+    pub(super) fn add(&mut self, data: &Catalog, id: &str) {
+        let Some(b) = data.bionic(id) else { return };
+        for (part, n) in &b.occupied_bodyparts {
+            *self.0.entry(part.clone()).or_default() += u32::from(*n);
+        }
+    }
+
+    /// Take the slots of the module if all of them are free.
+    pub(super) fn take(&mut self, data: &Catalog, id: &str) -> bool {
+        let fits = data.bionic(id).is_some_and(|b| {
+            b.occupied_bodyparts.iter().all(|(part, n)| {
+                let used = self.0.get(part).copied().unwrap_or(0);
+                used + u32::from(*n) <= u32::from(data.bionic_slots(part))
+            })
+        });
+        if fits {
+            self.add(data, id);
+        }
+        fits
+    }
+}
+
+/// The warning for a kept kind of module that finds no free slot.
+pub(super) fn crowded(id: &str) -> String {
+    format!("The bionic module {id} does not fit into the body slots and was omitted.")
+}
+
 /// The warning for a module that the import leaves out.
 pub(super) fn omitted(id: &str) -> String {
     format!("The bionic module {id} is not supported and was omitted.")

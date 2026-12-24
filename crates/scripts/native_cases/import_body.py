@@ -11,6 +11,27 @@ LONG_TIMERS = ("bio_scent_mask",)
 TOGGLES = ("BIOLUM1", "WEB_WEAVER")
 
 
+# BN installed these without a slot limit. CRT always has one, so the copy that
+# it reads keeps the storage and these devices.
+KEPT = (
+    "bio_power_storage_mkII",
+    "bio_scent_mask",
+    "bio_night_vision",
+    "bio_ground_sonar",
+    "bio_uncanny_dodge",
+    "bio_ads",
+    "bio_shotgun",
+)
+
+
+def prepare(stage, avatar):
+    header, body = avatar.read_text("utf-8").split("\n", 1)
+    save = json.loads(body)
+    player = save["player"]
+    player["my_bionics"] = [m for m in player["my_bionics"] if m["id"] in KEPT]
+    avatar.write_text(f"{header}\n{json.dumps(save)}", "utf-8")
+
+
 def world_of(path):
     return json.loads(path.read_bytes())["game"]["state"]["world"]
 
