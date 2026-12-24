@@ -57,6 +57,7 @@ mod tactics;
 mod tests;
 pub(crate) mod toolmods;
 pub(crate) mod transfer;
+pub(crate) mod translocator;
 mod traps;
 mod treatment;
 pub(crate) mod unfinished;

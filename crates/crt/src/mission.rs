@@ -1679,7 +1679,7 @@ impl<'a> Mission<'a> {
         self.update_valley();
     }
 
-    fn update_valley(&mut self) {
+    pub(crate) fn update_valley(&mut self) {
         let now = self.world.elapsed_moves();
         let player = self.world.player();
         // A transmission that finishes on the last move still counts.
