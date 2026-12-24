@@ -310,34 +310,42 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
         }
         Some(FarmAct::Held) | None => {}
         Some(FarmAct::Harvest(at)) => {
-            if world
+            let done = world
                 .place_of(worker)
                 .is_some_and(|here| chebyshev(here, at) <= 1)
-            {
-                let survival = world.skill("survival");
-                if world.harvest(at, survival).is_ok() {
-                    notes.harvested = notes.harvested.saturating_add(1);
+                && world.harvest(at, world.skill("survival")).is_ok();
+            if done {
+                notes.harvested = notes.harvested.saturating_add(1);
+            } else {
+                notes.skipped.insert(SkipReason::Blocked);
+                if notes.rest.first() == Some(&at) {
+                    notes.rest.remove(0);
                 }
             }
-            // Leave `at` at the head of `rest` so it can be tilled or planted next.
         }
         Some(FarmAct::Till(at)) => {
-            if world
+            let done = world
                 .place_of(worker)
                 .is_some_and(|here| chebyshev(here, at) <= 1)
-                && world.till_now(at).is_ok()
-            {
+                && matches!(world.till_now(at), Ok(true));
+            if done {
                 notes.tilled = notes.tilled.saturating_add(1);
+            } else {
+                notes.skipped.insert(SkipReason::Blocked);
+                if notes.rest.first() == Some(&at) {
+                    notes.rest.remove(0);
+                }
             }
-            // Leave `at` at the head of `rest` so a seed can be sown right after tilling.
         }
         Some(FarmAct::Sow { at, seed }) => {
-            if world
+            let done = world
                 .place_of(worker)
                 .is_some_and(|here| chebyshev(here, at) <= 1)
-                && world.sow_now(at, seed).is_ok()
-            {
+                && matches!(world.sow_now(at, seed), Ok(true));
+            if done {
                 notes.sown = notes.sown.saturating_add(1);
+            } else {
+                notes.skipped.insert(SkipReason::Blocked);
             }
             if notes.rest.first() == Some(&at) {
                 notes.rest.remove(0);
@@ -385,6 +393,24 @@ fn check(world: &World<'_>, work: &Work) -> Result<()> {
             && notes.rest.iter().all(|&p| inside(p)),
         "invalid farm squares"
     );
+    match notes.act {
+        None | Some(FarmAct::Held) => {}
+        Some(FarmAct::Step(p) | FarmAct::Open(p)) => {
+            ensure!(inside(p), "invalid farm step square");
+        }
+        Some(FarmAct::Till(at) | FarmAct::Harvest(at)) => {
+            ensure!(
+                inside(at) && !notes.rest.is_empty(),
+                "invalid farm action square"
+            );
+        }
+        Some(FarmAct::Sow { at, seed }) => {
+            ensure!(
+                inside(at) && !notes.rest.is_empty() && (1..=world.items.last_id).contains(&seed),
+                "invalid farm sow action"
+            );
+        }
+    }
     Ok(())
 }
 
@@ -479,5 +505,62 @@ mod tests {
             w.map().at(Point { x: 1, y: 0 }).map(|c| &c.terrain.id)
         );
         assert!(w.crop_at(Point { x: 2, y: 0 }).is_some());
+    }
+
+    /// What: a failed `Till`, `Sow`, or `Harvest` marks the tile `Blocked` and
+    /// pops it instead of looping forever, and `check()` validates `notes.act`
+    /// bounds and seed ids. Why: review findings #1 and #2 on
+    /// `ui-multi-work-farm`. How: drive `finish()` on a stale/invalid act, then
+    /// run `check()` against tampered `notes.act` snapshots.
+    #[test]
+    fn failed_action_skips_instead_of_looping_and_check_validates_act() {
+        let data = data();
+        let mut w = yard(Some(Wave::CURRENT));
+        let hoe = data.item_kind("hoe").unwrap();
+        let seed = data.item_kind("seed_wheat").unwrap();
+        w.give_starting_item(hoe).unwrap();
+        w.give_starting_item(seed).unwrap();
+
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Here,
+            tool: None,
+            pick: String::new(),
+            answer: Default::default(),
+        };
+        let mut work = Work::new(&w, &FARM, order.clone(), &Default::default());
+        start(&mut w, &mut work).unwrap();
+        // Valid midpoint passes `check()` and round-trips through JSON.
+        check(&w, &work).unwrap();
+        let saved = serde_json::to_value(&work.notes).unwrap();
+        let mut restored: Farming = serde_json::from_value(saved).unwrap();
+        restored.act = Some(FarmAct::Till(Point { x: 99, y: 0 }));
+        let mut bad = Work::new(&w, &FARM, order.clone(), &Default::default());
+        bad.notes = serde_json::to_value(&restored).unwrap();
+        assert!(check(&w, &bad).is_err());
+
+        restored.act = Some(FarmAct::Sow {
+            at: Point { x: 1, y: 0 },
+            seed: 0,
+        });
+        bad.notes = serde_json::to_value(&restored).unwrap();
+        assert!(check(&w, &bad).is_err());
+
+        // A stale Harvest on a tile with no crop must skip `Blocked` and pop the square.
+        let mut stale = Farming {
+            rest: vec![Point { x: 1, y: 0 }],
+            act: Some(FarmAct::Harvest(Point { x: 1, y: 0 })),
+            ..Farming::default()
+        };
+        let mut w_stale = yard(Some(Wave::CURRENT));
+        let mut work_stale = Work::new(&w_stale, &FARM, order, &Default::default());
+        work_stale.notes = serde_json::to_value(&stale).unwrap();
+        let outcome = finish(&mut w_stale, &mut work_stale).unwrap();
+        assert!(outcome.next.is_none());
+        assert!(outcome
+            .said
+            .iter()
+            .any(|msg| msg.en.contains("blocked farm tiles")));
+        stale.skipped.clear();
     }
 }

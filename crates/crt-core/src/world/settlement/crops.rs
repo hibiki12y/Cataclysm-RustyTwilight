@@ -309,7 +309,8 @@ impl World<'_> {
     }
 
     /// Till `p` immediately after a job has already paid the move cost.
-    pub(in crate::world) fn till_now(&mut self, p: Point) -> Result<()> {
+    /// Returns `Ok(true)` only when the tile actually changed.
+    pub(in crate::world) fn till_now(&mut self, p: Point) -> Result<bool> {
         let mut cell = self.work_square(p)?;
         ensure!(
             cell.terrain.flags.contains("PLOWABLE")
@@ -324,12 +325,14 @@ impl World<'_> {
             .context("missing planting mound")?;
         if self.hp > 0 && self.work_site_clear(p) {
             self.edit_site(p, cell);
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Sow `id` at `p` immediately after a job has already paid the move cost.
-    pub(in crate::world) fn sow_now(&mut self, p: Point, id: u64) -> Result<()> {
+    /// Returns `Ok(true)` only when the seed was actually planted.
+    pub(in crate::world) fn sow_now(&mut self, p: Point, id: u64) -> Result<bool> {
         ensure!(
             self.weather().map_or(true, |w| w.temperature_c >= 10.),
             "too cold to plant"
@@ -380,8 +383,9 @@ impl World<'_> {
             };
             self.site_mut().crops.insert(i, crop);
             self.edit_site(p, cell);
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     pub fn sow(&mut self, p: Point, id: u64) -> Result<()> {
