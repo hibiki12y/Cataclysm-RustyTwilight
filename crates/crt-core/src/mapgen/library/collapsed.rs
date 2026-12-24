@@ -2,7 +2,7 @@
 //! the ordinary start index and roll the whole floor before its mission update.
 use super::{nested, Catalog, MapLibrary, Point, Random};
 use crate::{
-    mapgen::{spawn::Range, SiteFloor, SiteSection, SpawnKind},
+    mapgen::{spawn::Range, SiteFloor, SiteSection, Spawn, SpawnKind},
     overmap::Vertical,
     Map,
 };
@@ -19,7 +19,7 @@ struct Impact {
     repeat: Range,
 }
 
-fn damage(map: &mut Map<'_>, at: Point) {
+fn damage(map: &mut Map<'_>, at: Point, debris_rng: Option<&mut Random>, spawns: &mut Vec<Spawn>) {
     // The last BN rectangle extends three columns beyond the actual grid.
     let Some(mut cell) = map.at(at) else { return };
     if Vertical::Down.available(cell) || Vertical::Up.available(cell) {
@@ -27,6 +27,23 @@ fn damage(map: &mut Map<'_>, at: Point) {
     }
     let Some(bash) = cell.furniture.unwrap_or(cell.terrain).site.bash.as_ref() else {
         return;
+    };
+    let dropped: Vec<(String, u32)> = match debris_rng {
+        Some(rng) => bash
+            .debris
+            .iter()
+            .filter_map(|d| {
+                if rng.below(100) >= u64::from(d.probability) {
+                    return None;
+                }
+                let count = d.min + rng.below(1 + u64::from(d.max - d.min)) as u16;
+                (count > 0
+                    && map.catalog().item_kind(&d.item).is_some()
+                    && map.catalog().spawn_enabled(SpawnKind::Item, &d.item))
+                .then(|| (d.item.clone(), u32::from(count)))
+            })
+            .collect(),
+        None => Vec::new(),
     };
     if cell.furniture.is_some() {
         cell.furniture = bash
@@ -44,6 +61,9 @@ fn damage(map: &mut Map<'_>, at: Point) {
     // A collapse must not turn a usable doorway or floor into a dead end.
     if !map.can_walk_or_open(at) || cell.move_cost().is_some() && map.supported(cell) {
         map.rebuild_tile(at, cell);
+        for (id, count) in dropped {
+            spawns.push(Spawn::new(SpawnKind::Item, id, at, count));
+        }
     }
 }
 
@@ -54,6 +74,7 @@ impl MapLibrary {
         z: i8,
         updates: &[Value],
         seed: u64,
+        with_debris: bool,
     ) -> Result<SiteFloor<'a>> {
         let (grid, mut body) = self
             .collapsed
@@ -107,6 +128,8 @@ impl MapLibrary {
         map.floor_sections = sections.clone().into();
         map.set_elevation(z);
         let mut rng = Random(seed ^ 0x746f_7765_725f_7631 ^ z as u64);
+        let mut debris_rng = with_debris.then_some(Random(seed ^ 0x6465_6272_6973_7631 ^ z as u64));
+        let mut debris = Vec::new();
         for impact in impacts {
             ensure!(
                 impact.point == "bash" && impact.repeat.bounds().1 <= 576,
@@ -117,7 +140,7 @@ impl MapLibrary {
                     x: impact.x.pick(&mut rng),
                     y: impact.y.pick(&mut rng),
                 };
-                damage(map, at);
+                damage(map, at, debris_rng.as_mut(), &mut debris);
             }
         }
         if z == -1 {
@@ -144,13 +167,16 @@ impl MapLibrary {
                     if map.standing_cost(gap).is_some() {
                         break;
                     }
-                    damage(map, gap);
+                    damage(map, gap, debris_rng.as_mut(), &mut debris);
                 }
             }
             ensure!(
                 map.connected_to(stairs)(at),
                 "unreachable photonics template"
             );
+        }
+        if with_debris {
+            generated.spawns.extend(debris);
         }
         Ok(SiteFloor {
             sections,
