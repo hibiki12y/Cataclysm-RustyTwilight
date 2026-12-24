@@ -49,6 +49,11 @@ const RULES: &[Rule] = &[
         label: "Transform",
     },
     Rule {
+        action: "delayed_transform",
+        wave: gates::ITEMS_FURNACES_DELAYED,
+        label: "Transform",
+    },
+    Rule {
         action: "set_transform",
         wave: gates::ITEMS_ACTIVE_TOOLS,
         label: "Activate",
@@ -295,6 +300,8 @@ pub enum UseDenial {
     NoWound,
     NoPartHelped,
     Incompatible,
+    /// Waiting until a `delayed_transform` item reaches its age (seconds left).
+    NotReady(u32),
 }
 
 /// What a use did to the item.
@@ -401,6 +408,7 @@ impl<'a> World<'a> {
         }
         match &action.rule {
             UseRule::Transform(rule) => self.transform(id, rule),
+            UseRule::DelayedTransform(rule) => self.delayed_transform(id, rule),
             UseRule::Drug(_) => self
                 .attempt_drug_use(id, action)
                 .map(|res| res.map(|(world, report)| Used { world, report })),

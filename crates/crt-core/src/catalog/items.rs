@@ -10,8 +10,9 @@ mod firestarter;
 mod members;
 mod toolmods;
 pub use actions::{
-    AmmoBelt, DeployTent, DrugUse, EffectDose, FireweaponOff, FireweaponOn, Instrument,
-    SetTransform, SetTransformed, SkillPractice, Transform, Unpack, UseAction, UseActions, UseRule,
+    AmmoBelt, DelayedTransform, DeployTent, DrugUse, EffectDose, FireweaponOff, FireweaponOn,
+    Instrument, SetTransform, SetTransformed, SkillPractice, Transform, Unpack, UseAction,
+    UseActions, UseRule,
 };
 pub use firestarter::{after_turn, sun_power, turns, Firestarter, Fuel};
 use std::collections::{BTreeMap, BTreeSet};

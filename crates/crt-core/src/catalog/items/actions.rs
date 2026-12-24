@@ -38,6 +38,7 @@ pub struct UseAction {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub enum UseRule {
     Transform(Box<Transform>),
+    DelayedTransform(Box<DelayedTransform>),
     /// `consume_drug`. No rule yet.
     Drug(Box<DrugUse>),
     /// `train_skill`. No rule yet.
@@ -139,6 +140,16 @@ pub struct DeployTent {
     pub floor_center: Option<String>,
     pub door_opened: String,
     pub door_closed: String,
+}
+
+/// `delayed_transform_iuse`: a transform that waits until the item reaches
+/// `transform_age` turns of age. Texts are not part of the rules.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DelayedTransform {
+    pub change: Transform,
+    pub transform_age: i32,
+    #[serde(skip)]
+    pub not_ready_msg: Option<String>,
 }
 
 /// iuse_transform. The texts are not part of the rules.
@@ -298,6 +309,11 @@ fn read(value: &Value) -> Option<(String, UseAction)> {
 fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
     Ok(match kind {
         "transform" => UseRule::Transform(Box::new(Transform::read(value)?)),
+        "delayed_transform" => UseRule::DelayedTransform(Box::new(DelayedTransform {
+            change: Transform::read(value)?,
+            transform_age: field(value, "transform_age")?.unwrap_or(0),
+            not_ready_msg: text(value, "not_ready_msg"),
+        })),
         "consume_drug" => UseRule::Drug(Box::new(DrugUse::read(value)?)),
         "train_skill" => UseRule::Practice(Box::new(SkillPractice::read(value)?)),
         "musical_instrument" => UseRule::Instrument(Box::new(Instrument::read(value)?)),
@@ -493,6 +509,7 @@ impl Catalog {
                 }
                 match &a.rule {
                     UseRule::Transform(rule) => Some(rule.target.as_str()),
+                    UseRule::DelayedTransform(rule) => Some(rule.change.target.as_str()),
                     UseRule::SetTransform(rule) if switched => Some(rule.change.target.as_str()),
                     UseRule::SetTransformed(rule) if switched => Some(rule.change.target.as_str()),
                     UseRule::FireweaponOff(rule) if switched => Some(rule.target_id.as_str()),
@@ -643,6 +660,12 @@ mod tests {
                     UseRule::Transform(rule) => {
                         assert!(data.item_kind(&rule.target).is_some(), "{id}: {rule:?}");
                         transforms += 1;
+                    }
+                    UseRule::DelayedTransform(rule) => {
+                        assert!(
+                            data.item_kind(&rule.change.target).is_some(),
+                            "{id}: {rule:?}"
+                        );
                     }
                     UseRule::Drug(_) => drugs += 1,
                     UseRule::Practice(_) => practices += 1,
