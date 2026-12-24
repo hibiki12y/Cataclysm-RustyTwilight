@@ -637,7 +637,7 @@ impl World<'_> {
         self.require_monster_states()?;
         let rules = rules_hash(self.map.catalog())?;
         let index = self.monster_index(slot).context("no such monster")?;
-        let m = &self.zombies[index];
+        // BN ties a friendly creature too, and it keeps still.
         if self.ridden_slot() == Some(slot) {
             return Ok(DoseOutcome::Immune);
         }

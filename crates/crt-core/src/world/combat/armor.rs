@@ -76,6 +76,8 @@ pub(in crate::world) struct Absorbed {
     pub added: u16,
     /// The damage left without rounding, as BN keeps it.
     pub left: f32,
+    /// The turns of fuel that the outermost garment gave off to a hot blow.
+    pub fuel: u32,
 }
 
 /// One garment takes its resistance, less the penetration, off a damage unit.
@@ -241,6 +243,7 @@ impl World<'_> {
             )
         });
         self.combat_state().armor = rolls;
+        self.catch_fire(part, added.fuel);
         added
     }
 
@@ -255,7 +258,11 @@ impl World<'_> {
     ) -> Absorbed {
         if self.spell_immune(unit.kind) || self.implant_immunity(unit.kind) {
             unit.amount = 0;
-            return Absorbed { added: 0, left: 0. };
+            return Absorbed {
+                added: 0,
+                left: 0.,
+                fuel: 0,
+            };
         }
         let mut added = self.relic_protect(unit);
         // A game with the natural body keeps the fraction of each layer. Its
@@ -272,6 +279,18 @@ impl World<'_> {
             })
             .collect();
         self.sort_by_worn_order(&mut layers, |&(id, _, _, profile)| (id, profile.layer));
+        // BN: heat burns the outermost garment over the part before it
+        // absorbs anything. One that burns away absorbs nothing.
+        let mut fuel = 0;
+        if unit.kind == DamageType::Heat && unit.amount >= 1 {
+            if let Some(&(id, item, ..)) = layers.last() {
+                let burnt = self.burn_garment(id, item, rolls);
+                fuel = burnt.fuel;
+                if burnt.destroyed {
+                    layers.pop();
+                }
+            }
+        }
         for (id, item, coverage, profile) in layers.into_iter().rev() {
             let before = unit.amount;
             added = added.saturating_add(self.relic_item_armor(id, unit));
@@ -299,7 +318,7 @@ impl World<'_> {
             }
             self.wear_armor(id, item, profile, increment);
         }
-        Absorbed { added, left }
+        Absorbed { added, left, fuel }
     }
 
     /// Blocking with a shield and absorbing a hit both wear the same copy.
@@ -487,6 +506,13 @@ impl World<'_> {
             bleed_flag,
         );
         let struck = Struck::of(&report.damage);
+        let heat = report
+            .damage
+            .iter()
+            .filter(|row| row.kind == DamageType::Heat)
+            .map(|row| row.dealt)
+            .fold(0, u16::saturating_add);
+        self.heat_landed(part, heat, None);
         report.cap_damage(before);
         self.combat_state().record(report);
         struck

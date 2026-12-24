@@ -4,7 +4,7 @@ use super::{
     ensure, Deserialize, Environment, EnvironmentalHarm, FieldKind, Random, Result, Serialize,
     ThermalPart, World,
 };
-use crate::{BodyPart, DamageType, DamageUnit, Posture};
+use crate::{BodyPart, BodySite, DamageType, DamageUnit, Posture};
 use FieldKind::{Acid, ColdAir, Electricity, Fire, FungalHaze};
 use ThermalPart::*;
 
@@ -322,21 +322,35 @@ impl World<'_> {
         let worn = self.protect_layers(&mut unit, 100, rng, |stats, shield| {
             region.contact(stats, shield).then(|| region.cover(stats))
         });
-        if self.natural_body() {
-            let left = self.passive_protect(region.site(), part, &unit, worn.left, 100);
-            unit.amount = left as u16;
-        } else {
-            self.implant_protect(part, &mut unit, 100);
-            self.shell_protect(part, &mut unit, 100);
-            unit.mitigate(u32::from(self.mutation_armor(kind)));
-        }
+        self.catch_fire(part, worn.fuel);
+        self.body_protect(region.site(), part, &mut unit, worn.left);
         let lost = unit
             .amount
             .min(self.injuries().expect("combat").part(part).hp);
         if lost > 0 {
             self.take_harm(part, harm, unit.amount);
         }
+        if harm == EnvironmentalHarm::Heat {
+            self.heat_landed(part, lost, Some(rng));
+        }
         lost
+    }
+
+    /// What the body itself takes off a contact that the armor let through.
+    pub(in crate::world) fn body_protect(
+        &mut self,
+        site: BodySite,
+        part: BodyPart,
+        unit: &mut DamageUnit,
+        left: f32,
+    ) {
+        if self.natural_body() {
+            unit.amount = self.passive_protect(site, part, unit, left, 100) as u16;
+        } else {
+            self.implant_protect(part, unit, 100);
+            self.shell_protect(part, unit, 100);
+            unit.mitigate(u32::from(self.mutation_armor(unit.kind)));
+        }
     }
 
     fn acid_contact(&mut self, level: u8, second: u64, mut rng: Random) {

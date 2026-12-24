@@ -325,6 +325,8 @@ impl View {
 
     fn active_drug_summary(&self, world: &World) -> Vec<String> {
         let mut pkill_s = 0u32;
+        // Every burning part has a row of its own, and one line names them.
+        let mut fire_s = 0u32;
         let mut entries = Vec::new();
         for m in world.native_modifiers() {
             let secs = (m.remaining_moves / 100) as u32;
@@ -333,6 +335,10 @@ impl View {
             }
             if matches!(m.id, "pkill1" | "pkill2" | "pkill3" | "pkill_l") {
                 pkill_s = pkill_s.max(secs);
+                continue;
+            }
+            if m.id == "onfire" {
+                fire_s = fire_s.max(secs);
                 continue;
             }
             let Some(name) = effect_name(self.language, m.id) else {
@@ -362,6 +368,10 @@ impl View {
                     format_duration(self.language, pkill_s)
                 ),
             );
+        }
+        if let Some(name) = effect_name(self.language, "onfire").filter(|_| fire_s > 0) {
+            let time = format_duration(self.language, fire_s);
+            entries.insert(0, format!("{name} {time}"));
         }
         entries
     }
@@ -756,6 +766,7 @@ pub(super) fn effect_name(language: Language, id: &str) -> Option<&'static str> 
         "visuals" => ("시각 왜곡", "Visuals"),
         "nausea" => ("메스꺼움", "Nausea"),
         "sleep" => ("수면", "Sleep"),
+        "onfire" => ("불붙음", "On fire"),
         _ => return None,
     };
     Some(language.text(ko, en))
