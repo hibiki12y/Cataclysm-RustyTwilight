@@ -287,7 +287,7 @@ impl World<'_> {
             - self.combat_accuracy_penalty(now)
             - self.dodge_burden()
             - self.timed_fight(now).dodge)
-        .max(0.);
+            .max(0.);
         dodge *= (s.stamina_ratio(self.stamina_max()) * 2.).min(1.);
         if self.grabbed() {
             dodge *= 0.75;

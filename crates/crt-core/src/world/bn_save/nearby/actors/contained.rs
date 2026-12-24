@@ -211,7 +211,7 @@ impl ContainedAnimal {
             None => Actor::from_definition(slot, at, def),
         };
         actor.hp = self.hp;
-        self.state.apply(&mut actor, data)?;
+        self.state.apply(&mut actor, data, false)?;
         Ok(actor)
     }
 

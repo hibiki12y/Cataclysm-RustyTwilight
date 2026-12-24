@@ -499,7 +499,7 @@ impl World<'_> {
     }
 
     /// Shorten an active whole-body effect by `seconds`. Never starts one.
-    pub(in crate::world) fn shorten_effect(&mut self, id: &str, seconds: u32) {
+    pub(in crate::world) fn trim_whole_effect(&mut self, id: &str, seconds: u32) {
         if seconds == 0 || !self.ailments_enabled() {
             return;
         }

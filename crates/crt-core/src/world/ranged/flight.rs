@@ -110,6 +110,7 @@ impl Flight {
 
 /// One projectile under way.
 struct Flying<'a> {
+    muzzle: Muzzle,
     speed: u16,
     /// HARDTOSHOOT does not make a target smaller for a wide projectile.
     wide: bool,
@@ -839,7 +840,6 @@ impl World<'_> {
     /// own hits, because each one changes what flies on.
     fn fly(
         &mut self,
-        muzzle: Muzzle,
         target: Point,
         line: &Line,
         mut shell: Flying<'_>,
@@ -847,6 +847,7 @@ impl World<'_> {
         mut load: Load,
         rolls: &mut Random,
     ) -> Flight {
+        let muzzle = shell.muzzle;
         let from = muzzle.from;
         let tags = shell.energy.tags;
         load.no_damage |= tags.no_damage;
@@ -1433,8 +1434,8 @@ impl World<'_> {
             && self.ranged_state().rolls.below(u64::from(chance)) != 0;
         // The shell is aimed once, and each pellet flies without error at a
         // point of its own, as BN fires them.
-        let shell =
-            ((graded || cover) && pellets > 1).then(|| self.aim_line(muzzle.from, target, deviation));
+        let shell = ((graded || cover) && pellets > 1)
+            .then(|| self.aim_line(muzzle.from, target, deviation));
         let mut in_head = false;
         for pellet in 0..pellets {
             let spread = if pellets > 1 && shell.is_none() {
@@ -1453,6 +1454,7 @@ impl World<'_> {
             let wide = if graded { load.wide } else { pellets > 1 };
             let flight = if cover {
                 let flying = Flying {
+                    muzzle,
                     wide,
                     speed: shot.stats.speed,
                     range: Some(shot.stats.range),
@@ -1461,7 +1463,7 @@ impl World<'_> {
                     energy: Energy::of_shot(&shot.stats),
                     base: Some(&shot.stats),
                 };
-                self.fly(muzzle, target, &line, flying, by.as_ref(), load, &mut rolls)
+                self.fly(target, &line, flying, by.as_ref(), load, &mut rolls)
             } else {
                 self.flight(
                     muzzle,
@@ -1586,6 +1588,7 @@ impl World<'_> {
                 ..Default::default()
             };
             let flying = Flying {
+                muzzle,
                 wide: if graded {
                     load.wide
                 } else {
@@ -1600,7 +1603,7 @@ impl World<'_> {
             };
             // What the throw meets is hit on the way.
             self.anger_aimed(aimed);
-            self.fly(muzzle, target, &line, flying, by.as_ref(), load, &mut rolls)
+            self.fly(target, &line, flying, by.as_ref(), load, &mut rolls)
         } else {
             self.flight(
                 muzzle,

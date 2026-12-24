@@ -742,7 +742,7 @@ impl<'a> World<'a> {
                 if secs > 0 {
                     self.dose_effect("drunk", secs as u32, None);
                 } else if secs < 0 && self.ailments_enabled() {
-                    self.shorten_effect("drunk", secs.unsigned_abs());
+                    self.trim_whole_effect("drunk", secs.unsigned_abs());
                 }
             }
         }

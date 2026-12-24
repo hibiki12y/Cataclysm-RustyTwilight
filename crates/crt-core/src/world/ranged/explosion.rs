@@ -130,6 +130,7 @@ impl BlastQueue {
                 center,
                 stats,
                 fiery: false,
+                volume: None,
                 source: Source::Nobody,
             });
         }
@@ -430,6 +431,7 @@ impl World<'_> {
             stats,
             source: Source::Nobody,
             fiery: false,
+            volume: None,
         };
         self.apply_blast(blast, now, frame, &mut queue);
         queue.resolve_at(self, frame, now);

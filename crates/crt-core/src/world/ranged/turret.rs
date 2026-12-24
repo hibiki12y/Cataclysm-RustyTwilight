@@ -188,6 +188,7 @@ impl<'a> World<'a> {
             blocked_at: self
                 .turret_muzzle(at)
                 .and_then(|m| self.muzzle_blocked_at(m, target)),
+            cover_at: None,
             dispersion: dispersion.maximum(),
         };
         let skill_level = if computer {

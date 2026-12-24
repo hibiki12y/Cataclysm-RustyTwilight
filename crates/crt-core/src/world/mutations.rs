@@ -49,7 +49,7 @@ pub(super) struct Mutations {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     smart: bool,
     #[serde(default, skip_serializing_if = "BodyState::is_empty")]
-    body: BodyState,
+    body_powers: BodyState,
     #[serde(skip)]
     modifiers: crate::MutationModifiers,
     #[serde(skip)]
@@ -116,7 +116,7 @@ impl Mutations {
             });
         }
         self.active.extend(self.imported.iter().cloned());
-        self.body.replaying(&mut self.active);
+        self.body_powers.replaying(&mut self.active);
         for id in std::mem::take(&mut self.acquired) {
             let m = data.mutation(&id).context("unknown acquired trait")?;
             ensure!(
@@ -124,7 +124,7 @@ impl Mutations {
                 "invalid mutation chain at {id}"
             );
             self.acquire(data, m);
-            self.body.replaying(&mut self.active);
+            self.body_powers.replaying(&mut self.active);
         }
         #[cfg(feature = "lua")]
         for (kind, id) in &self.appearance {
@@ -147,7 +147,7 @@ impl Mutations {
     }
 
     fn update(&mut self, data: &Catalog) {
-        self.body.settle(&mut self.active, |id| {
+        self.body_powers.settle(&mut self.active, |id| {
             self.base.contains(id)
                 || self.imported.contains(id)
                 || self.acquired.iter().any(|held| held == id)
@@ -296,7 +296,7 @@ impl<'a> World<'a> {
             progression: None,
             powered: None,
             smart: false,
-            body: Default::default(),
+            body_powers: Default::default(),
             modifiers: Default::default(),
             #[cfg(feature = "lua")]
             appearance: Default::default(),
@@ -490,10 +490,10 @@ impl<'a> World<'a> {
             "lost imported mutation prerequisites"
         );
         ensure!(next.powered == saved.powered, "missing powered trait");
-        saved.body.check(self.elapsed_moves)?;
+        saved.body_powers.check(self.elapsed_moves)?;
         ensure!(
-            next.body == saved.body
-                && (saved.body.is_empty() || self.in_wave(gates::SM_MUTATION_BODY_POWERS)),
+            next.body_powers == saved.body_powers
+                && (saved.body_powers.is_empty() || self.in_wave(gates::SM_MUTATION_BODY_POWERS)),
             "invalid body powers"
         );
         next.validate_powers(self.map.catalog(), initial, self.elapsed_moves)?;

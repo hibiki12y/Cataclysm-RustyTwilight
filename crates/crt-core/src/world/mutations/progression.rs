@@ -285,7 +285,7 @@ impl Mutations {
         };
         let mut check = self.clone();
         let mut previous = None;
-        let mut changes = saved.body.changes().iter().copied().peekable();
+        let mut changes = saved.body_powers.changes().iter().copied().peekable();
         for event in events {
             ensure!(
                 event.at < elapsed && previous.map_or(true, |at| event.at > at),
@@ -313,7 +313,7 @@ impl Mutations {
             check.change_shell(data, at)?;
         }
         ensure!(
-            check.body.same_shell(&saved.body)
+            check.body_powers.same_shell(&saved.body_powers)
                 && check.rolls == saved.rolls
                 && check.acquired == saved.acquired
                 && check.imported == saved.imported,

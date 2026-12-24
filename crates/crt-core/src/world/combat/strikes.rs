@@ -1242,7 +1242,7 @@ impl<'a> World<'a> {
             - self.combat_accuracy_penalty(now)
             - self.dodge_burden()
             - self.timed_fight(now).dodge)
-        .max(0.)
+            .max(0.)
             * (survivor.stamina_ratio(self.stamina_max()) * 2.0).min(1.0)
             * self.held_dodge(now);
         let state = self.combat_state();

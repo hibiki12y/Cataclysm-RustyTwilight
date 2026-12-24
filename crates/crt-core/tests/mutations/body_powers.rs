@@ -335,10 +335,10 @@ fn shell_changes_and_stays() {
     assert_eq!(fresh.shell_form(), Some(ShellForm::Chimera));
     fresh.morph_shell().unwrap();
     assert_eq!(fresh.shell_form(), Some(ShellForm::Subdermal));
-    let body = save(&fresh)["mutations"]["body"].clone();
+    let body = save(&fresh)["mutations"]["body_powers"].clone();
     assert!(body.get("morphed").is_none() && body["changes"] == json!([0, 100]));
     let mut bad = save(&w);
-    bad["mutations"]["body"]["morphed"] = json!(["GILLS"]);
+    bad["mutations"]["body_powers"]["morphed"] = json!(["GILLS"]);
     assert!(restore(&mut fresh, bad).is_err());
 }
 
@@ -352,10 +352,10 @@ fn earlier_campaigns_do_not_change() {
     assert_eq!(w.shell_form(), None);
     assert!(w.toggle_body_power(BodyPower::Grazer).is_err());
     assert!(w.morph_shell().is_err());
-    assert!(save(&w)["mutations"].get("body").is_none());
+    assert!(save(&w)["mutations"].get("body_powers").is_none());
     assert!(!w.antennae_sense(at(1, 1)));
     w.apply(Wait);
-    assert!(save(&w)["mutations"].get("body").is_none());
+    assert!(save(&w)["mutations"].get("body_powers").is_none());
 }
 
 /// `land` with the mutation history of a campaign: a load replays every dose.

@@ -165,7 +165,15 @@ fn a_headshot_follows_bn_miss_after_the_dodge() {
         };
         let by = Marksman::survivor(16, 0, true, true);
         let target = Point { x: target, y: 0 };
-        w.flight(target, &line, true, 1000, Some(&by), &mut Random(3))
+        w.flight(
+            w.hand_muzzle(),
+            target,
+            &line,
+            true,
+            1000,
+            Some(&by),
+            &mut Random(3),
+        )
     };
     let empty = flight(&w, 3, 3, 0.0);
     assert!(empty.shot_to_head() && !empty.throw_to_head());

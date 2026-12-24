@@ -176,6 +176,7 @@ impl World<'_> {
                 burst: None,
                 cover: None,
                 grazed: false,
+                turrets: Vec::new(),
             });
         }
         let remaining = left - count;

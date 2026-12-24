@@ -215,17 +215,17 @@ impl Mutations {
             .find(|&id| self.active.contains(id))
             .context("no changing armor")?;
         let held = partner(shown).expect("a form");
-        if !self.body.morphed.remove(held) {
-            self.body.morphed.insert(shown.into());
+        if !self.body_powers.morphed.remove(held) {
+            self.body_powers.morphed.insert(shown.into());
         }
-        self.body.changes.push(at);
+        self.body_powers.changes.push(at);
         self.update(data);
         Ok(())
     }
 
     fn body_draw(&mut self, sides: u64) -> u64 {
         let seed = Random(self.rolls.0 ^ 0x626f_6479);
-        self.body.rolls.get_or_insert(seed).below(sides)
+        self.body_powers.rolls.get_or_insert(seed).below(sides)
     }
 }
 
@@ -251,7 +251,7 @@ impl<'a> World<'a> {
             && self
                 .mutations
                 .as_ref()
-                .is_some_and(|s| s.body.on.contains(power.id()))
+                .is_some_and(|s| s.body_powers.on.contains(power.id()))
     }
 
     fn stamina_allows(&self, power: BodyPower) -> bool {
@@ -273,7 +273,7 @@ impl<'a> World<'a> {
         if !on {
             self.spend_stamina(power.stamina());
         }
-        let state = &mut self.mutations.as_mut().expect("enabled").body;
+        let state = &mut self.mutations.as_mut().expect("enabled").body_powers;
         if on {
             state.on.remove(power.id());
         } else {

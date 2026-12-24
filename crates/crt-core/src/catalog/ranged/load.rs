@@ -367,6 +367,7 @@ fn gun_stats(
         attack_time: rules.attack_times.get(skill).copied().unwrap_or_default(),
         modes: super::modes::base(data)?,
         handling,
+        loudness: number(data, "loudness", 0).unwrap_or(0),
         legacy_durability: number(data, "durability", 0)?,
         reliability: super::GunReliability {
             durability: u8::try_from(slot.firing_durability)?,

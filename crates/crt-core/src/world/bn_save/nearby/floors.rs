@@ -74,13 +74,12 @@ impl Nearby {
                 for (place, gear) in items.iter().enumerate() {
                     let item_targets = targets
                         .iter()
-                        .filter_map(|(path, &idx)| {
-                            (path.first() == Some(&place)).then(|| {
-                                let mut sub = Vec::with_capacity(path.len());
-                                sub.push(0);
-                                sub.extend_from_slice(&path[1..]);
-                                (sub, idx)
-                            })
+                        .filter(|(path, _)| path.first() == Some(&place))
+                        .map(|(path, &idx)| {
+                            let mut sub = Vec::with_capacity(path.len());
+                            sub.push(0);
+                            sub.extend_from_slice(&path[1..]);
+                            (sub, idx)
                         })
                         .collect();
                     let placed = world.place_bn_ground_indexed(

@@ -217,7 +217,7 @@ impl World<'_> {
             return;
         };
         if self.ailments_enabled() {
-            self.shorten_effect("drunk", drop_s);
+            self.trim_whole_effect("drunk", drop_s);
             for id in ["pkill1", "pkill2", "pkill3"] {
                 let _ = self.end_effect(id, None);
             }
