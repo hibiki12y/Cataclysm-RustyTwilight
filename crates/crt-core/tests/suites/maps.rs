@@ -3,6 +3,8 @@
 
 #[path = "../atlas.rs"]
 mod atlas;
+#[path = "../alarms.rs"]
+mod alarms;
 #[path = "../calendar.rs"]
 mod calendar;
 #[path = "../checkout.rs"]

@@ -208,3 +208,35 @@ fn an_earlier_campaign_knows_no_search() {
     assert_eq!(encode(&resume(&bytes)), bytes);
     assert_eq!(eyebots(&old), 0);
 }
+
+/// What: the line under the map tells of an alarm that the last action set
+/// off. Why: without it the police robots come out of nowhere. How: bash an
+/// alarmed door next to the survivor and read both screen sizes and the line
+/// for a client without a terminal.
+#[test]
+fn an_alarm_is_told_in_both_languages() {
+    use crt_core::{Calendar, MapSpec, Point};
+    let (data, _) = checkout();
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": [".#..."], "fill_ter": "t_floor",
+        "terrain": {"#": "t_door_locked_alarm"}
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    let noon = Calendar::new(0, 12, 14).unwrap();
+    world.enable_settlement(noon).unwrap();
+    world.enable_senses(noon).unwrap();
+    let mut game = start(CampaignRules::default());
+    game.mission.world = world;
+    game.mission.world.bash_at(Point { x: 1, y: 0 }).unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let text = lang.text("경보가 울립니다!", "An alarm goes off!");
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            assert!(sized_frame(&game, lang, cols, rows).contains(text));
+        }
+        let shown = serde_json::to_value(Snapshot::new(&game, Status::default(), lang)).unwrap();
+        assert_eq!(shown["hud"]["event"].as_str().unwrap().trim(), text);
+    }
+}

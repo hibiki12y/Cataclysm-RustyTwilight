@@ -317,8 +317,9 @@ impl<'a> World<'a> {
     }
 
     /// The one place where a shot touches a square with an alarm, BN's
-    /// ALARMED flag. Filled by the alarm package.
+    /// ALARMED flag.
     pub(in crate::world) fn alarm_struck(&mut self, _p: Point) {
+        self.alarm_shot(_p);
         #[cfg(test)]
         tests::ALARMS.with(|a| a.borrow_mut().push(_p));
     }
