@@ -17,7 +17,7 @@ const SECOND: u64 = MOVES_PER_TURN as u64;
 pub(super) struct GunClock {
     ready_at: u64,
     aimed_until: u64,
-    disabled: bool,
+    pub(in crate::world) disabled: bool,
 }
 
 impl GunClock {
@@ -100,7 +100,7 @@ impl Monster<'_> {
         });
     }
 
-    fn gun_clock(&self, id: &str) -> GunClock {
+    pub(in crate::world) fn gun_clock(&self, id: &str) -> GunClock {
         self.timers.guns.get(id).copied().unwrap_or_default()
     }
 }

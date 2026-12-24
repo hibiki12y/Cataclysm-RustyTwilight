@@ -65,6 +65,7 @@ struct Shot<'a> {
     error: f64,
     size: f64,
     defender: Option<Target>,
+    retaliation: bool,
 }
 
 impl Shot<'_> {
@@ -259,6 +260,7 @@ impl World<'_> {
             error,
             size,
             defender: Some(defender),
+            retaliation: false,
         }
     }
 
@@ -415,6 +417,35 @@ impl World<'_> {
         ordinal: u16,
         now: u64,
     ) {
+        self.fire_at_inner(index, defender, gun, round, ordinal, now, false, 0);
+    }
+
+    /// Fire a `RETURN_FIRE` blind shot marked as `retaliation` so it cannot
+    /// recursively trigger another monster's `RETURN_FIRE`.
+    pub(in crate::world) fn fire_retaliation(
+        &mut self,
+        index: usize,
+        defender: Target,
+        gun: &Firearm,
+        round: &Round,
+        now: u64,
+        extra_dispersion: u16,
+    ) {
+        self.fire_at_inner(index, defender, gun, round, 0, now, true, extra_dispersion);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fire_at_inner(
+        &mut self,
+        index: usize,
+        defender: Target,
+        gun: &Firearm,
+        round: &Round,
+        ordinal: u16,
+        now: u64,
+        retaliation: bool,
+        extra_dispersion: u16,
+    ) {
         let Some(aim) = self.target_square(defender) else {
             return;
         };
@@ -423,9 +454,11 @@ impl World<'_> {
         let friendly = actor.attitude(self.player) == crate::MonsterAttitude::Friend;
         let size = self.defender_size(defender);
         let weather = self.weather().map_or(0., |w| f64::from(w.ranged_penalty));
+        let mut shot_stats = round.shot.clone();
+        shot_stats.dispersion = shot_stats.dispersion.saturating_add(extra_dispersion);
         let delta = crate::world::ranged::flight::gun_deviation(
             gun,
-            &round.shot,
+            &shot_stats,
             ordinal,
             weather,
             &mut self.combat_state().rolls,
@@ -447,6 +480,7 @@ impl World<'_> {
                 error,
                 size,
                 defender: Some(defender),
+                retaliation,
             },
             now,
         );
@@ -484,6 +518,7 @@ impl World<'_> {
         );
         report.source = AttackSource::Projectile;
         report.result = HitResult::Miss;
+        report.retaliation = shot.retaliation;
         report.unseen_attacker = self.attacker_unseen(shot.origin);
         let defender = shot.defender.expect("monster shot target");
         report.defender = self.combatant(defender);
@@ -885,20 +920,32 @@ impl World<'_> {
                 return Some(passed);
             }
             let hp = self.zombies[i].hp;
+            let origin = (!report.retaliation)
+                .then(|| {
+                    super::reactions::HitOrigin::from_attacker(
+                        self,
+                        &report.attacker,
+                        report.trajectory.as_ref().map(|t| t.origin),
+                    )
+                })
+                .flatten();
             let passed = self.resolve_creature_damage(i, report, impact);
-            if kind == Some(SpitSap) {
-                if let Some(m) = self
-                    .zombies
-                    .get_mut(i)
-                    .filter(|m| m.spawn_index == slot && m.hp < hp)
-                {
-                    let duration = u64::from(hp - m.hp) * u64::from(MOVES_PER_TURN);
+            let dealt = if let Some(m) = self.zombies.get_mut(i).filter(|m| m.spawn_index == slot) {
+                let dealt = u32::from(hp.saturating_sub(m.hp));
+                if kind == Some(SpitSap) && dealt > 0 {
+                    let duration = u64::from(dealt) * u64::from(MOVES_PER_TURN);
                     m.timers.sap_until = m
                         .sap_until()
                         .max(now)
                         .saturating_add(duration)
                         .min(now.saturating_add(1800 * u64::from(MOVES_PER_TURN)));
                 }
+                dealt
+            } else {
+                0
+            };
+            if let Some(origin) = origin {
+                self.monster_hit_reaction(slot, origin, dealt, true, now);
             }
             return Some(passed);
         }
@@ -1032,6 +1079,7 @@ mod tests {
                 error: 10.0,
                 size: 1.0,
                 defender: Some(Target::Player),
+                retaliation: false,
             };
             let path = AttackPath {
                 gun: None,

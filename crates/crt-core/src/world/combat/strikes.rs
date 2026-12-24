@@ -1150,10 +1150,19 @@ impl<'a> World<'a> {
         blasts: &mut crate::world::ranged::BlastQueue,
     ) -> Outcome {
         let damage = report.impact_damage();
+        let slot = self.zombies[index].spawn_index;
         report.cap_damage(self.zombies[index].hp);
         let result = self.strike_as(index, damage, credit, blasts);
         if result == Outcome::Hit {
             self.bleed_from_hit(index, &report.damage);
+            if matches!(credit, crate::world::death::KillCredit::Survivor) {
+                let origin = super::reactions::HitOrigin {
+                    at: self.player,
+                    is_player: true,
+                    target: Some(super::Target::Player),
+                };
+                self.monster_hit_reaction(slot, origin, damage, false, self.elapsed_moves);
+            }
         }
         result
     }

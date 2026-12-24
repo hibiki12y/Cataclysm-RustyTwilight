@@ -255,6 +255,21 @@ impl Monster<'_> {
         self.keep_temperament(def, temp);
     }
 
+    /// BN `mdefense::revenge_aggro`: raise anger and morale to at least 100.
+    pub(in crate::world) fn raise_revenge_mood(&mut self, def: &MonsterDefinition) {
+        let mut now = self.temperament(def);
+        now.anger = now.anger.max(100);
+        now.morale = now.morale.max(100);
+        self.keep_temperament(def, now);
+    }
+
+    /// Current bounded `(anger, morale)` of this monster.
+    #[cfg(test)]
+    pub(in crate::world) fn anger_and_morale(&self, def: &MonsterDefinition) -> (i32, i32) {
+        let now = self.temperament(def);
+        (now.anger, now.morale)
+    }
+
     /// `monster::add_faction_anger`. A monster bears no grudge against its own.
     fn resent(&mut self, def: &MonsterDefinition, faction: &str, amount: i32) {
         if amount == 0 || faction.is_empty() || faction == def.default_faction {

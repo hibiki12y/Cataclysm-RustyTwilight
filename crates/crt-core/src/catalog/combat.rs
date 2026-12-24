@@ -120,6 +120,8 @@ pub struct MonsterCombat {
     /// monster::on_hit rolls in the inclusive range 0..=100.
     pub zapback: Option<u8>,
     pub acid_splash: Option<u8>,
+    pub return_fire: Option<u8>,
+    pub revenge_aggro: Option<u8>,
     pub can_bleed: bool,
     /// The hazard rules have their own fingerprint. Earlier combat hashes
     /// deliberately omit the monster's inherited materials.
@@ -250,6 +252,8 @@ impl MonsterSource {
             ensure!(chance <= 100, "special_when_hit chance exceeds 100");
             self.combat.zapback = (action == "ZAPBACK").then_some(chance);
             self.combat.acid_splash = (action == "ACIDSPLASH").then_some(chance);
+            self.combat.return_fire = (action == "RETURN_FIRE").then_some(chance);
+            self.combat.revenge_aggro = (action == "REVENGE_AGGRO").then_some(chance);
         }
         let damage = &mut self.combat.melee_damage;
         if let Some(value) = record.get("melee_damage") {
