@@ -11,7 +11,7 @@
 //! moments that a long wait may not skip in `until_timed_event`.
 
 pub(super) mod robots;
-mod temple;
+pub(super) mod temple;
 
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,14 @@ pub enum TimedEventKind {
     Dim,
     /// The sky is as bright as day. BN takes 3 minutes.
     ArtifactLight,
+    /// Converts `t_grate` squares on the active map to `t_stairs_down` (BN 10s).
+    TempleOpen,
+    /// Expands temple water across `t_rock_floor` / `t_water_sh` (BN 2–3s loop).
+    TempleFlood,
+    /// Spawns a temple monster near the survivor (BN 3s).
+    TempleSpawn,
+    /// Spawns dark wyrms near every `t_orifice` below ground (BN 30–60s).
+    SpawnWyrms,
 }
 
 /// One event that has not ended yet. Times are seconds of play.
@@ -126,7 +134,10 @@ impl World<'_> {
     /// effect after `seconds`. A world that could not play it refuses it now,
     /// so that nothing goes missing later.
     pub fn schedule_event(&mut self, kind: TimedEventKind, seconds: u32) -> Result<()> {
-        use TimedEventKind::{ArtifactLight, Dim, RobotAttack, RootsDie, Wanted};
+        use TimedEventKind::{
+            ArtifactLight, Dim, RobotAttack, RootsDie, SpawnWyrms, TempleFlood, TempleOpen,
+            TempleSpawn, Wanted,
+        };
         ensure!(self.in_wave(WAVE), "timed events need the rules of a wave");
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(
@@ -145,6 +156,16 @@ impl World<'_> {
             RootsDie => ensure!(
                 self.settlement_enabled(),
                 "withered roots need a site that is saved"
+            ),
+            TempleOpen | TempleFlood => ensure!(
+                self.in_wave(super::gates::W_TEMPLE) && self.settlement_enabled(),
+                "temple terrain events need wave {} and a site",
+                super::gates::W_TEMPLE
+            ),
+            TempleSpawn | SpawnWyrms => ensure!(
+                self.in_wave(super::gates::W_TEMPLE) && self.lifecycle.is_some(),
+                "temple spawns need wave {} and a population",
+                super::gates::W_TEMPLE
             ),
             Dim | ArtifactLight => {}
         }
@@ -208,7 +229,11 @@ impl World<'_> {
                     .find(|&second| second == event.until || self.eyebot_searches(event, second)),
                 TimedEventKind::RobotAttack
                 | TimedEventKind::RootsDie
-                | TimedEventKind::ArtifactLight => Some(event.until),
+                | TimedEventKind::ArtifactLight
+                | TimedEventKind::TempleOpen
+                | TimedEventKind::TempleFlood
+                | TimedEventKind::TempleSpawn
+                | TimedEventKind::SpawnWyrms => Some(event.until),
             })
             .filter(|second| seconds.contains(second))
             .min()
@@ -250,6 +275,10 @@ impl World<'_> {
         match event.kind {
             TimedEventKind::RobotAttack => self.send_police_robot(event),
             TimedEventKind::RootsDie => self.wither_roots(event),
+            TimedEventKind::TempleOpen => self.open_temple(),
+            TimedEventKind::TempleFlood => self.flood_temple(event),
+            TimedEventKind::TempleSpawn => self.spawn_temple_monster(event),
+            TimedEventKind::SpawnWyrms => self.spawn_dark_wyrms(event),
             TimedEventKind::Wanted | TimedEventKind::Dim | TimedEventKind::ArtifactLight => {}
         }
     }
@@ -309,6 +338,12 @@ impl World<'_> {
             let playable = match event.kind {
                 TimedEventKind::Wanted | TimedEventKind::RobotAttack => self.lifecycle.is_some(),
                 TimedEventKind::RootsDie => self.settlement_enabled(),
+                TimedEventKind::TempleOpen | TimedEventKind::TempleFlood => {
+                    self.in_wave(super::gates::W_TEMPLE) && self.settlement_enabled()
+                }
+                TimedEventKind::TempleSpawn | TimedEventKind::SpawnWyrms => {
+                    self.in_wave(super::gates::W_TEMPLE) && self.lifecycle.is_some()
+                }
                 TimedEventKind::Dim | TimedEventKind::ArtifactLight => true,
             };
             ensure!(playable, "an event that this world cannot play");

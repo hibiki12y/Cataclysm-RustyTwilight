@@ -49,4 +49,7 @@ pub(super) const JOBS: &[&Job] = &[
     &logging::CHOP_LOGS,
     &logging::CHOP_PLANKS,
     &super::vehicles::HOTWIRE,
+    &temple::FSWITCH,
+    &temple::PEDESTAL_TEMPLE,
+    &temple::PEDESTAL_WYRM,
 ];
