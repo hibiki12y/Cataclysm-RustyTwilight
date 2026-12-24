@@ -61,6 +61,8 @@ mod vehicle_autodrive;
 mod vehicle_autopilot;
 #[path = "../vehicle_comfort.rs"]
 mod vehicle_comfort;
+#[path = "../vehicle_engine_faults.rs"]
+mod vehicle_engine_faults;
 #[path = "../vehicle_farming.rs"]
 mod vehicle_farming;
 #[path = "../vehicle_generators.rs"]

@@ -225,7 +225,7 @@ impl World<'_> {
             .is_some_and(|p| p.locked && p.vehicle == v.id)
     }
 
-    fn controls(&self, v: &Vehicle, data: &VehicleCatalog, flags: &[&str]) -> Ready {
+    pub(super) fn controls(&self, v: &Vehicle, data: &VehicleCatalog, flags: &[&str]) -> Ready {
         if !self.controls_reached(v, data, flags) {
             Ready::Unreachable
         } else if self.controls_locked(v) {

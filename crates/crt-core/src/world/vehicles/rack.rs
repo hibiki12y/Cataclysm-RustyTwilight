@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, VecDeque};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use super::fittings::permit;
 use super::{
     systems::{Case, System},
     Vehicle, VehicleCatalog, World,
@@ -312,9 +313,10 @@ impl World<'_> {
             "carrier vehicle is not on the active floor"
         );
         let line = rack_line(&fleet.state.vehicles, carrier, data, rack_part);
-        ensure!(
+        permit!(
             !line.is_empty(),
-            "bike rack part is unavailable or occupied"
+            "거치대를 쓸 수 없습니다.",
+            "The rack is unavailable or occupied."
         );
 
         let mut chosen: Option<(u32, Vec<usize>)> = None;
@@ -327,8 +329,12 @@ impl World<'_> {
                 break;
             }
         }
-        let (target_id, matched_parts) =
-            chosen.context("no compatible vehicle adjacent to the bike rack")?;
+        let (target_id, matched_parts) = chosen.ok_or_else(|| {
+            super::fittings::refusal(
+                "거치대 옆에 실을 수 있는 탈것이 없습니다.",
+                "No vehicle beside the rack fits on it.",
+            )
+        })?;
 
         let mut next = self.clone();
         next.vehicle_mut(target_id).systems.racked = Some(RackMount {
@@ -462,6 +468,21 @@ impl World<'_> {
     /// BN `vehicle::use_bike_rack`: unload if `rack_part` holds a vehicle,
     /// otherwise try to rack a compatible adjacent vehicle.
     pub fn use_bike_rack(&mut self, carrier_id: u32, rack_part: usize) -> Result<u32> {
+        ensure!(
+            self.in_wave(gates::VEH_RACK),
+            "bike racks are disabled in this campaign"
+        );
+        let carrier = self.vehicle(carrier_id).context("unknown vehicle")?;
+        permit!(
+            self.hp > 0 && self.nearby(carrier),
+            "거치대에 손이 닿지 않습니다.",
+            "The rack is out of reach."
+        );
+        permit!(
+            carrier.speed == 0,
+            "먼저 차량을 세우세요.",
+            "Stop the vehicle first."
+        );
         if self.racked_holding(carrier_id, rack_part).is_some() {
             self.unrack_vehicle(carrier_id, rack_part)
         } else {

@@ -89,7 +89,9 @@ fn power(part: &VehiclePart, def: &PartDefinition) -> i64 {
         return i64::from(def.power);
     }
     let floor = number(def, "damaged_power_factor").unwrap_or(0.0);
-    (f64::from(def.power) * (floor + (1.0 - floor) * health(part, def))) as i64
+    (f64::from(def.power)
+        * (floor + (1.0 - floor) * health(part, def))
+        * crate::world::vehicles::faults::power_factor(part)) as i64
 }
 
 /// The alternators that an engine on their own square turns.
@@ -99,7 +101,9 @@ pub(super) fn alternators<'a>(
 ) -> impl Iterator<Item = (&'a VehiclePart, &'a PartDefinition)> {
     active(v, data)
         .filter(|(_, d)| d.flags.contains("ALTERNATOR"))
-        .filter(move |(a, _)| engines(v, data).any(|(e, _)| e.offset == a.offset))
+        .filter(move |(a, _)| {
+            engines(v, data).any(|(e, _)| e.offset == a.offset) && !v.belt_broken_at(data, a.offset)
+        })
 }
 
 /// Whether an engine burns a fuel of a tank while it turns an alternator, so
@@ -167,10 +171,13 @@ pub(in crate::world::vehicles) fn appetite(
     data: &VehicleCatalog,
 ) -> BTreeMap<String, u64> {
     let mut burnt = BTreeMap::new();
-    for (_, def) in engines(v, data) {
+    for (part, def) in engines(v, data) {
         match fuel_of(v, def, data) {
             None | Some("battery" | "muscle") => {}
-            Some(fuel) => *burnt.entry(fuel.to_owned()).or_insert(0) += u64::from(def.consumption),
+            Some(fuel) => {
+                *burnt.entry(fuel.to_owned()).or_insert(0) += u64::from(def.consumption)
+                    * u64::from(crate::world::vehicles::faults::fuel_factor(part))
+            }
         }
     }
     burnt
@@ -240,9 +247,15 @@ pub(super) fn run(
         let mut part_noise = stress * factor * if electric { 0.1 } else { 1.0 };
         if def.flags.contains("E_COMBUSTION") {
             combustion = true;
-            let health = health(part, def);
+            // BN: a fouled fuel filter backfires like a wreck, and a dirty
+            // air filter smokes far more.
+            let fouled = part.systems.faults.contains("fault_engine_filter_fuel");
+            let health = if fouled { 0.0 } else { health(part, def) };
             let threshold = f64::from(number(def, "backfire_threshold").unwrap_or(0.0) as f32);
-            let joules = stress * muffle * 1000.0;
+            let mut joules = stress * muffle * 1000.0;
+            if part.systems.faults.contains("fault_engine_filter_air") {
+                joules *= joules;
+            }
             if let Some(rolls) = rolls.as_deref_mut() {
                 if health < threshold && one_in(rolls, (50.0 + 150.0 * health) as u64) {
                     let volume = 100 + rolls.below(21) + rolls.below(21);

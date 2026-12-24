@@ -1,6 +1,6 @@
 //! BN's `vehicle::init_state` for a vehicle that mapgen makes: the fuel in its stores and the
 //! damage of its parts. A part's health lives in the damage of its base item, so losses go
-//! through that damage. Engine faults and locks are not kept.
+//! through that damage. Locks are not kept.
 
 use super::super::{data::VehicleCatalog, PartDefinition, Vehicle};
 use crate::{random::Random, Catalog, Point};
@@ -133,6 +133,45 @@ impl Draft {
     }
 }
 
+impl Draft {
+    /// BN `init_state`: an engine of a used vehicle gets faults of its item,
+    /// always when the roll destroyed the engine and otherwise in one of three.
+    /// The dice are separate, so that the rest of the vehicle stays as it was.
+    pub(super) fn add_engine_faults(
+        &mut self,
+        destroyed: bool,
+        data: &VehicleCatalog,
+        items: &Catalog,
+        rolls: &mut Random,
+    ) {
+        for part in &mut self.vehicle.parts {
+            let def = &data.parts()[&part.part];
+            if !def.flags.contains("ENGINE") {
+                continue;
+            }
+            let Some(item) = items.item_definition(&def.item) else {
+                continue;
+            };
+            let possible: Vec<&str> = item
+                .faults
+                .iter()
+                .map(String::as_str)
+                .filter(|&id| super::super::faults::engine_fault(id).is_some())
+                .collect();
+            if possible.is_empty() || !(destroyed || one_in(rolls, 3)) {
+                continue;
+            }
+            loop {
+                let fault = possible[rolls.below(possible.len() as u64) as usize];
+                part.systems.faults.insert(fault.to_owned());
+                if !one_in(rolls, 3) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 /// What BN decides once for a new vehicle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::world) struct Condition {
@@ -202,6 +241,11 @@ impl Condition {
         }
         c.alarm = !one_in(rolls, 3);
         c
+    }
+
+    /// Whether the vehicle is used and BN marked its engine as destroyed.
+    pub(super) fn engine_wear(&self) -> Option<bool> {
+        (self.status != 0).then_some(self.engine)
     }
 
     /// Fill the stores and damage the parts, in the order of the parts.

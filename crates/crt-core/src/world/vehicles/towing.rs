@@ -202,6 +202,7 @@ impl World<'_> {
             // BN `is_alternator_on`: only beside an engine that can run.
             if def.flags.contains("ALTERNATOR")
                 && def.power < 0
+                && !v.belt_broken_at(data, part.offset)
                 && v.working(data).any(|(engine, d)| {
                     engine.offset == part.offset && d.flags.contains("ENGINE") && fueled(d)
                 })
@@ -232,7 +233,9 @@ impl World<'_> {
                 .flatten()
                 .unwrap_or(0.0);
             let health = f64::from(part.hp) / f64::from(def.durability);
-            power += (watts as f64 * (floor + (1.0 - floor) * health)) as i64;
+            power += (watts as f64
+                * (floor + (1.0 - floor) * health)
+                * super::faults::power_factor(part)) as i64;
             decaying += i64::from(!def.flags.contains("E_NO_POWER_DECAY"));
         }
         power = power.max(0);

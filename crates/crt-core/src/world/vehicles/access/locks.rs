@@ -3,7 +3,7 @@
 //! (`veh-door-fittings`, BN `vehicle.cpp:812-838,909-926,1839-1852,1928-1938`,
 //! `vehicle_use.cpp:181-254`, `map.cpp:4834-4850`).
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use std::collections::BTreeSet;
 
 use super::super::{
@@ -12,7 +12,7 @@ use super::super::{
 };
 use crate::{
     random::Random,
-    world::{gates, worksite::locks as lock_rules, YOUR_FOLLOWERS},
+    world::{gates, YOUR_FOLLOWERS},
     Point,
 };
 
@@ -21,8 +21,6 @@ pub const DOOR_MOTOR_COST_J: u64 = 100;
 
 /// Salt for the dedicated door-fitting dice stream during vehicle generation.
 pub(in crate::world) const DOOR_STREAM: u64 = 0x7665_685f_646f_6f72;
-
-const PICK_SALT: u64 = 0x7665_685f_7069_636b;
 
 pub(in crate::world) const LOCKS: System = System {
     name: "locked",
@@ -82,15 +80,6 @@ pub struct MotorReport {
     pub changed: Vec<usize>,
     pub blocked: Vec<(usize, Point)>,
     pub drained_j: u64,
-}
-
-/// Result of attempting to pick a locked vehicle door.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DoorPickReport {
-    pub unlocked: bool,
-    pub damaged: bool,
-    pub broken: bool,
-    pub moves: u32,
 }
 
 /// Whether the vehicle prototype forbids automatically locking doors.
@@ -450,80 +439,30 @@ impl World<'_> {
         Ok(report)
     }
 
-    /// Pick the locked vehicle door at `at` using `w-locks`'s time and odds.
-    pub fn pick_vehicle_door(
-        &mut self,
-        at: Point,
-        tool: Option<u64>,
-        seed: u64,
-    ) -> Result<DoorPickReport> {
-        ensure!(self.door_fittings_enabled(), "door locks disabled");
-        ensure!(
-            self.player.x.abs_diff(at.x) <= 1 && self.player.y.abs_diff(at.y) <= 1,
-            "door out of reach"
-        );
-        let id = self.vehicle_at(at).context("no vehicle here")?.id;
-        let v = self.vehicle(id).expect("checked").clone();
-        let data = self.parts_data().clone();
-        let offset = v.mount_at(at).context("no vehicle part here")?;
-        let locked_parts: Vec<usize> = v
-            .stack(&data, offset)
+    /// The vehicle and its locked doors on the square `at`, for a lock pick.
+    pub(in crate::world) fn locked_vehicle_doors(&self, at: Point) -> Option<(u32, Vec<usize>)> {
+        if !self.door_fittings_enabled() {
+            return None;
+        }
+        let v = self.vehicle_at(at)?;
+        let data = self.fleet.as_ref()?.data.clone();
+        let parts: Vec<usize> = v
+            .stack(&data, v.mount_at(at)?)
             .into_iter()
             .filter_map(|(i, d)| {
                 (d.flags.contains("OPENABLE") && v.parts[i].systems.is_locked()).then_some(i)
             })
             .collect();
-        ensure!(!locked_parts.is_empty(), "door is not locked");
+        (!parts.is_empty()).then_some((v.id, parts))
+    }
 
-        let tool_id = tool.context("lockpick required")?;
-        let item = self.instance(tool_id).context("lockpick missing")?;
-        let def = self.item_definition(item.kind).context("invalid item")?;
-        let recipes = self.map.catalog().recipe_catalog()?;
-        let quality = recipes
-            .quality(self.item_id(item.kind), "LOCKPICK")
-            .context("item is not a lockpick")?;
-        let perfect = def.flags.contains("PERFECT_LOCKPICK");
-        let durable = def.flags.contains("DURABLE_LOCKPICK");
-        let damage = self.pick_damage(tool_id);
-        let max_damage = def.max_damage;
-        let wears = self.map.catalog().pick_wears(self.item_id(item.kind));
-        let dex = self.spell_survivor().map_or(8, |s| s.dexterity);
-        let mech = self.skill("mechanics");
-        let moves = if perfect {
-            500
-        } else {
-            lock_rules::pick_moves(quality, dex, mech)
-        };
-        let roll = lock_rules::pick_roll(quality, dex, mech, damage);
-        let mut rolls = Random(
-            seed ^ PICK_SALT
-                ^ ((u64::from(id)) << 32)
-                ^ ((self.elapsed_moves).wrapping_mul(0x9e37_79b9_7f4a_7c15)),
-        );
-        let picked = lock_rules::pick(&mut rolls, roll, mech, perfect, durable);
-        let mut broken = false;
-        if picked.damaged && wears {
-            if damage >= max_damage {
-                broken = true;
-                self.dismiss_item(tool_id);
-            } else {
-                self.wear_pick(tool_id);
+    /// Release the door locks on the square `at`.
+    pub(in crate::world) fn unlock_vehicle_doors(&mut self, at: Point) {
+        if let Some((id, parts)) = self.locked_vehicle_doors(at) {
+            for i in parts {
+                self.vehicle_mut(id).parts[i].systems.set_locked(false);
             }
         }
-        if picked.open {
-            let mut next = v;
-            for i in locked_parts {
-                next.parts[i].systems.set_locked(false);
-            }
-            *self.vehicle_mut(id) = next;
-        }
-        self.advance_time(moves.max(1))?;
-        Ok(DoorPickReport {
-            unlocked: picked.open,
-            damaged: picked.damaged && wears,
-            broken,
-            moves,
-        })
     }
 }
 

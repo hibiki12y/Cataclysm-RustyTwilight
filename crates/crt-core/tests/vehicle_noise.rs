@@ -870,3 +870,32 @@ fn an_hour_of_idling_is_timed() {
     w.advance_time(360_000).unwrap();
     println!("one hour of idling: {:?}", start.elapsed());
 }
+
+/// What: a saved engine fault changes what a waiting truck does. A worn drive
+/// belt stops the alternator, and a clogged air filter doubles the fuel. Why:
+/// the faults must be felt in play, not only mended. How: idle the same truck
+/// for ten seconds with each fault.
+#[test]
+fn engine_faults_are_felt_while_the_truck_idles() {
+    let cars = cars("v6", &[(0, 1, "dynamo")]);
+    let ran = |fault: &str| {
+        let w = started(&cars);
+        let mut w = edit(&cars, &w, |v| {
+            let parts = v["parts"].as_array_mut().unwrap();
+            let motor = parts.iter_mut().find(|p| p["part"] == "v6").unwrap();
+            motor["systems"]["faults"] = json!([fault]);
+        });
+        let (battery, fuel) = (w.vehicle(1).unwrap().battery_j, gas(&w));
+        w.advance_time(1000).unwrap();
+        let charged = w.vehicle(1).unwrap().battery_j - battery;
+        (charged, fuel - gas(&w))
+    };
+    let (charged, burnt) = ran("fault_engine_starter");
+    assert_eq!(charged, 13_200);
+    assert_eq!(ran("fault_engine_belt_drive").0, 0);
+    let doubled = ran("fault_engine_filter_air").1;
+    assert!(
+        doubled > burnt * 3 / 2,
+        "{burnt} J became {doubled} J of fuel"
+    );
+}

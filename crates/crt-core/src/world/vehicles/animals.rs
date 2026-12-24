@@ -8,6 +8,7 @@
 
 use anyhow::{bail, ensure, Context, Result};
 
+use super::fittings::permit;
 use super::{
     systems::{Case, System},
     Vehicle, VehicleCatalog, World,
@@ -191,13 +192,16 @@ impl<'a> World<'a> {
             "vehicle animal carriers are disabled"
         );
         ensure!(self.hp > 0, "only the living use vehicle carriers");
-        ensure!(
-            !self.boarded_vehicle().is_some_and(|v| v.speed != 0),
-            "stop the vehicle first"
+        permit!(
+            !self.vehicle(id).is_some_and(|v| v.speed != 0)
+                && !self.boarded_vehicle().is_some_and(|v| v.speed != 0),
+            "먼저 차량을 세우세요.",
+            "Stop the vehicle first."
         );
-        ensure!(
+        permit!(
             self.ridden_animal().is_none(),
-            "you cannot do that while mounted"
+            "탈것에 탄 채로는 할 수 없습니다.",
+            "You cannot do that while mounted."
         );
         let (part_id, part_pos, base_item, occupied) = {
             let v = self.vehicle(id).context("unknown vehicle")?;
@@ -221,7 +225,11 @@ impl<'a> World<'a> {
                 slot.systems.animal,
             )
         };
-        ensure!(self.can_access_items(part_pos), "part out of reach");
+        permit!(
+            self.can_access_items(part_pos),
+            "운반장에 손이 닿지 않습니다.",
+            "The carrier is out of reach."
+        );
         let targets = self.vehicle_carrier_targets(id, part);
         if !targets.as_ref().is_ok_and(|t| t.iter().any(|t| t.at == at)) {
             bail!("the vehicle carrier cannot be used there: {part_id}");

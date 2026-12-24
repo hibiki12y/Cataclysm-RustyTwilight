@@ -3,6 +3,7 @@
 //! mending requirements (`src/activity_handlers.cpp: mend_item_finish`).
 
 use super::{
+    fittings::permit,
     ignition::starter::Faults as IgnitionFaults,
     systems::{Case, System},
     VehiclePart, World,
@@ -132,6 +133,13 @@ pub const ENGINE_FAULTS: &[EngineFault] = &[
     },
 ];
 
+fn skill_ko(id: &str) -> &'static str {
+    match id {
+        "electronics" => "전자공학",
+        _ => "기계공학",
+    }
+}
+
 pub(super) const ROW: System = System {
     name: "faults",
     wave: gates::ITEMS_ENGINE_FAULTS,
@@ -159,7 +167,6 @@ pub(super) fn ignition_faults(part: &VehiclePart) -> IgnitionFaults {
 }
 
 /// BN `m2c *= 0.6` when `fault_engine_filter_fuel` is present.
-#[allow(dead_code)]
 pub(super) fn power_factor(part: &VehiclePart) -> f64 {
     if part.systems.faults.contains("fault_engine_filter_fuel") {
         0.6
@@ -169,7 +176,6 @@ pub(super) fn power_factor(part: &VehiclePart) -> f64 {
 }
 
 /// BN `fcon *= 2` when `fault_engine_filter_air` is present.
-#[allow(dead_code)]
 pub(super) fn fuel_factor(part: &VehiclePart) -> u32 {
     if part.systems.faults.contains("fault_engine_filter_air") {
         2
@@ -179,7 +185,6 @@ pub(super) fn fuel_factor(part: &VehiclePart) -> u32 {
 }
 
 /// BN disables alternator coupling when `fault_engine_belt_drive` is present.
-#[allow(dead_code)]
 pub(super) fn belt_broken(part: &VehiclePart) -> bool {
     part.systems.faults.contains("fault_engine_belt_drive")
 }
@@ -207,33 +212,6 @@ impl World<'_> {
         Some(&v.parts.get(part_index)?.systems.faults)
     }
 
-    /// Attach a known engine fault to `part_index` on `vehicle_id`.
-    pub fn set_vehicle_part_fault(
-        &mut self,
-        vehicle_id: u32,
-        part_index: usize,
-        fault: &str,
-    ) -> Result<bool> {
-        ensure!(
-            self.in_wave(gates::ITEMS_ENGINE_FAULTS),
-            "engine faults require the rules of the current wave"
-        );
-        ensure!(
-            engine_fault(fault).is_some(),
-            "unknown engine fault {fault}"
-        );
-        let v = self
-            .fleet
-            .as_mut()
-            .and_then(|f| f.state.vehicles.iter_mut().find(|v| v.id == vehicle_id))
-            .context("missing vehicle for engine fault")?;
-        let part = v
-            .parts
-            .get_mut(part_index)
-            .context("missing vehicle part for engine fault")?;
-        Ok(part.systems.faults.insert(fault.to_owned()))
-    }
-
     /// Check skills, tool quality and components via [`World::check_requirements`],
     /// consume one component, advance the mending time, and remove `fault`.
     pub fn mend_vehicle_engine_fault(
@@ -255,14 +233,20 @@ impl World<'_> {
                 "vehicle is not in the active zone"
             );
             let part = v.parts.get(part_index).context("missing vehicle part")?;
+            permit!(
+                v.speed == 0,
+                "움직이는 차량은 수리할 수 없습니다.",
+                "You can't mend stuff while driving."
+            );
             let at = v
                 .position(part.offset)
                 .context("vehicle part has no position")?;
-            ensure!(
+            permit!(
                 at.x.abs_diff(self.player.x)
                     .max(at.y.abs_diff(self.player.y))
                     <= 1,
-                "too far from vehicle engine"
+                "엔진에 손이 닿지 않습니다.",
+                "The engine is out of reach."
             );
             ensure!(
                 part.systems.faults.contains(fault),
@@ -270,9 +254,10 @@ impl World<'_> {
             );
         }
         for &(skill, level) in spec.skills {
-            ensure!(
+            permit!(
                 self.skill(skill) >= level,
-                "insufficient {skill} skill (need {level})"
+                format!("기술이 모자랍니다: {} {level}", skill_ko(skill)),
+                format!("You need {skill} {level}.")
             );
         }
         let components = if spec.components.is_empty() {
@@ -297,7 +282,12 @@ impl World<'_> {
                 amount: 1,
             }]],
         };
-        let plan = self.check_requirements(recipes, &reqs, 1)?;
+        let plan = self.check_requirements(recipes, &reqs, 1).map_err(|_| {
+            super::fittings::refusal(
+                "필요한 도구나 부품이 없습니다.",
+                "You lack the tool or the part.",
+            )
+        })?;
         self.apply_consumption(&plan);
         let moves = spec.time_seconds.saturating_mul(MOVES_PER_TURN);
         self.advance_time(moves)?;
@@ -355,6 +345,13 @@ mod tests {
         (w, id)
     }
 
+    fn set_fault(w: &mut World<'_>, id: u32, fault: &str) {
+        w.vehicle_mut(id).parts[1]
+            .systems
+            .faults
+            .insert(fault.into());
+    }
+
     /// What: all 9 BN engine faults attach, map to ignition/power flags, omit when
     /// empty, and reject unknown fault ids.
     /// Why: `veh-ignition` and vehicle power rely on these exact fault ids.
@@ -387,12 +384,7 @@ mod tests {
         let (mut w, id) = yard(Some(Wave::CURRENT));
         let empty = serde_json::to_value(w.snapshot().unwrap()).unwrap();
         assert!(!empty.to_string().contains("fault_engine_"));
-        assert!(w
-            .set_vehicle_part_fault(id, 1, "fault_engine_starter")
-            .unwrap());
-        assert!(w
-            .set_vehicle_part_fault(id, 1, "fault_engine_not_real")
-            .is_err());
+        set_fault(&mut w, id, "fault_engine_starter");
         let saved = w.snapshot().unwrap();
         let (mut loaded, _) = yard(Some(Wave::CURRENT));
         loaded.restore_snapshot(&saved, |_| unreachable!()).unwrap();
@@ -433,10 +425,8 @@ mod tests {
         )
         .unwrap();
         let (mut w, id) = yard(Some(Wave::CURRENT));
-        w.set_vehicle_part_fault(id, 1, "fault_engine_belt_drive")
-            .unwrap();
-        w.set_vehicle_part_fault(id, 1, "fault_engine_filter_air")
-            .unwrap();
+        set_fault(&mut w, id, "fault_engine_belt_drive");
+        set_fault(&mut w, id, "fault_engine_filter_air");
         // Missing skill/tool/component refuses without altering faults.
         assert!(w
             .mend_vehicle_engine_fault(&recipes, id, 1, "fault_engine_belt_drive")

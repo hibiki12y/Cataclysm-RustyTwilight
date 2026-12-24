@@ -3,6 +3,7 @@
 
 mod device_list;
 mod doors;
+mod fittings;
 mod generators;
 mod noise;
 mod security;
@@ -138,6 +139,7 @@ fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let before = describe(game, v);
     ensure!(before[0].enabled, "this device does not work now");
     let id = v.id;
+    let was = before[0].state.clone();
     let step = (device.act)(game, id, part, deed)?;
     if step == Step::Changed {
         // The change can also destroy the part or the vehicle.
@@ -146,8 +148,9 @@ fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             .vehicle(id)
             .filter(|v| part.is_none() || (device.mounts)(game, v).contains(&part))
             .map_or(before, |v| describe(game, v));
+        let missed = fittings::missed(device.number, deed, after[0].state == was);
         let [ko, en] = after.map(|row| format!("{}: {}", row.name, row.state));
-        session.tell(Message::new(Tone::Good, &ko, &en));
+        session.tell(missed.unwrap_or_else(|| Message::new(Tone::Good, &ko, &en)));
     }
     Ok(step)
 }
