@@ -93,6 +93,7 @@ pub use trade::{Deal, Quote, Refusal};
 mod turns;
 mod webs;
 mod work;
+pub use work::LaborKind;
 mod worksites;
 pub(crate) use data::RECORDS;
 pub use data::{
@@ -129,6 +130,7 @@ const FEATURES: &[features::Feature] = &[
     combat::COMBAT,
     turns::BRAWL,
     survival::SURVIVAL,
+    work::LABOR,
     turns::FORAGE,
     orders::MARCH,
     turns::WALK,
@@ -247,6 +249,8 @@ struct Features {
     fetched: Option<fetched::Fetched>,
     #[serde(skip_serializing_if = "Option::is_none")]
     survival: Option<Box<survival::Survival>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    labor: Option<work::Labor>,
     #[cfg(test)]
     #[serde(skip_serializing_if = "Option::is_none")]
     drill: Option<features::tests::Drill>,

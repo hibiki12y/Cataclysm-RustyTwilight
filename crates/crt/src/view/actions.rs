@@ -775,6 +775,20 @@ impl Language {
                     options.insert(2, ('h', tr("위협", "Intimidate")));
                 }
                 if let Some(npc) = game.community.selected(world) {
+                    use crt_core::community::LaborKind;
+                    for (key, kind, ko, en) in [
+                        ('5', LaborKind::Sort, "정리 맡기기", "Sort items"),
+                        ('6', LaborKind::Till, "밭 갈기", "Till plots"),
+                        ('7', LaborKind::ChopTrees, "벌목 맡기기", "Chop trees"),
+                        ('8', LaborKind::Fish, "낚시 맡기기", "Go fishing"),
+                    ] {
+                        if world.labor_ready(npc.id, kind) {
+                            options.push((key, tr(ko, en)));
+                        }
+                    }
+                    if world.resident_labor(npc.id).is_some() {
+                        options.push(('9', tr("작업 중지", "Stop work")));
+                    }
                     if game.community.read_only_mission(world, npc) {
                         options.retain(|(key, _)| !matches!(key, 'a' | 'c' | 'u' | 'x'));
                     }
