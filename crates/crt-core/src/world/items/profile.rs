@@ -166,10 +166,11 @@ impl World<'_> {
     pub fn tool_charges(&self, id: u64) -> Option<u32> {
         let (_, batch) = self.items.batch(id)?;
         let def = self.item_definition(batch.kind)?;
-        (def.tool_capacity > 0).then(|| {
+        let capacity = self.tool_capacity(id);
+        (capacity > 0).then(|| {
             batch
                 .stored_charges
-                .unwrap_or(def.tool_initial.min(def.tool_capacity))
+                .unwrap_or(def.tool_initial.min(capacity))
         })
     }
 
@@ -303,6 +304,8 @@ impl Outfit {
             && gear.container.is_none()
             && gear.contents.is_empty()
             && gear.water_poison.is_none()
+            && gear.water_marks.is_none()
+            && !gear.native.as_ref().is_some_and(|s| s.tainted())
             && gear.mission_uid.is_none()
             && gear.damage.is_none()
             && gear.ammo.is_none()
@@ -380,7 +383,7 @@ impl Outfit {
         }
         if let Some(poison) = gear.water_poison {
             ensure!(
-                gear.valid_water_poison(poison),
+                gear.valid_water_poison(poison, world.in_wave(crate::world::gates::B_TAINTED_FOOD)),
                 "invalid starting water contamination"
             );
         }
@@ -570,7 +573,8 @@ impl Outfit {
                     u16::try_from(uses)?,
                     opened,
                 )?);
-                world.mix_water_poison(host, gear.water_poison.unwrap_or_default());
+                let (poison, marks) = gear.liquid_taint();
+                world.taint_liquid(host, poison, marks);
                 world.items.isolate(host).born_at =
                     -i128::from(gear.rot_seconds.unwrap_or_default())
                         * i128::from(crate::MOVES_PER_TURN);
@@ -586,7 +590,8 @@ impl Outfit {
                         loop {
                             let n = u16::try_from(remaining).map_or(capacity, |n| n.min(capacity));
                             self.issued.liquids.push(world.place_liquid(host, kind, n)?);
-                            world.mix_water_poison(host, gear.water_poison.unwrap_or_default());
+                            let (poison, marks) = gear.liquid_taint();
+                            world.taint_liquid(host, poison, marks);
                             if let Some(seconds) = gear.rot_seconds {
                                 world.items.isolate(host).born_at =
                                     -i128::from(seconds) * i128::from(crate::MOVES_PER_TURN);
@@ -692,6 +697,7 @@ impl Outfit {
                         && part.gas_mask.is_none()
                         && part.rot_seconds.is_none()
                         && part.water_poison.is_none()
+                        && part.water_marks.is_none()
                         && !part.alterations.is_some_and(|a| a.reinforced),
                     "invalid nested gun modification"
                 );
@@ -751,8 +757,9 @@ impl Outfit {
                     world.items.isolate(id).stored_charges = Some(level.min(cell.capacity));
                 }
             } else if def.tool_capacity > 0 {
-                if let Some(level) = gear.charges {
-                    world.items.isolate(id).stored_charges = Some(level.min(def.tool_capacity));
+                let capacity = world.tool_capacity(id);
+                if let Some(level) = gear.charges.filter(|_| capacity > 0) {
+                    world.items.isolate(id).stored_charges = Some(level.min(capacity));
                 }
             } else if kind != Item::Bandage && def.count_by_charges {
                 let mut left = uses;
@@ -798,6 +805,9 @@ impl Outfit {
             // The inventory models liquid and magazines as nested items. A
             // sleeve, belt, attachment or other solid remains usable separately.
             for child in &gear.contents {
+                if world.fit_starting_toolmod(id, kind, child)? {
+                    continue;
+                }
                 // BN stores a mission file inside its digital medium. Keep
                 // the medium's physical ID when the drive is moved or dropped.
                 if let Some(files) = world.items.analysis_files.as_mut().filter(|_| {
@@ -829,7 +839,38 @@ impl Outfit {
                         .or_default()
                         .push((uid, file, kind));
                 } else {
+                    let first = self.candidates.len();
                     self.place(world, child, depth + 1)?;
+                    self.keep_inside(world, id, def, child, first)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Keep the objects of a BN row, from `first` on, inside their holder.
+    fn keep_inside(
+        &mut self,
+        world: &mut World<'_>,
+        holder: u64,
+        def: &crate::ItemDefinition,
+        row: &StartingItem,
+        first: usize,
+    ) -> Result<()> {
+        let data = world.map.catalog();
+        let inner = data
+            .item_definition(&row.id)
+            .context("missing nested item")?;
+        if world.items.native_inventory
+            && world.in_wave(gates::ITEMS_NESTED_STORAGE_IMPORT)
+            && super::nesting::stays_inside(def, inner, row)
+        {
+            // These include what already left a holder further down.
+            for own in self.candidates.split_off(first) {
+                if world.bound_outside(own.item.id) {
+                    self.candidates.push(own);
+                } else {
+                    world.nest_starting_item(holder, own.item.id)?;
                 }
             }
         }

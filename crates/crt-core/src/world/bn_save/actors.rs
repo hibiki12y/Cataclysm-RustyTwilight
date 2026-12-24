@@ -35,7 +35,7 @@ pub(super) fn effects(
     read_effects(table, false, visit)
 }
 
-fn read_effects(
+pub(super) fn read_effects(
     table: &Value,
     survivor: bool,
     mut visit: impl FnMut(&str, &str, u32, u16, bool) -> Result<()>,
@@ -269,6 +269,18 @@ impl Actors {
                     ensure!(bp == "num_bp" && intensity == 1, "invalid BN riding effect");
                     return Ok(());
                 }
+                // Sleep debt follows from its value, and a BN survivor who
+                // sleeps wakes up.
+                if matches!(
+                    id,
+                    "sleep_deprived" | "recently_coughed" | "alarm_clock" | "slept_through_alarm"
+                ) {
+                    return Ok(());
+                }
+                if id == "sleep" {
+                    warnings.insert("The survivor was asleep in BN and wakes up.".into());
+                    return Ok(());
+                }
                 // The mood is only one part of most effects, so the checks
                 // below still see all but the two that do nothing else.
                 let mood = !permanent && ledger.read_effect(id, seconds, intensity, data);
@@ -359,9 +371,11 @@ impl Actors {
                         _ => None,
                     };
                     if let Some(condition) = condition.filter(|_| !permanent) {
+                        let spasms = Wave::CURRENT.reaches(gates::SM_BIONIC_SURVIVAL);
                         let max = condition
                             .max_seconds(data, native_world)
-                            .max(condition.burst_seconds());
+                            .max(condition.burst_seconds())
+                            .max(if spasms { condition.spasm_seconds() } else { 0 });
                         if max > 0 {
                             if seconds > u32::from(max) {
                                 warnings.insert(

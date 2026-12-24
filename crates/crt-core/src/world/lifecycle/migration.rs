@@ -8,7 +8,7 @@ pub(super) use hordes::Hordes;
 use super::{
     ensure, Context, Deserialize, Lifecycle, Monster, Population, Result, Serialize, World,
 };
-use crate::Point;
+use crate::{world::gates, Point};
 pub(super) use pursuit::Pursuit;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -231,6 +231,9 @@ impl<'a> World<'a> {
                         && (home.slot < VISITOR
                             || spawned
                             || stair_pet
+                            // A small reward animal can travel in a carrier.
+                            || self.in_wave(gates::ANIMAL_CARRIER)
+                                && home.slot >= super::super::community::events::PET_SLOT
                             || (self.mounted_travel_enabled()
                                 && home.slot >= super::super::community::events::PET_SLOT
                                 && crate::overmap::RegionCoord::from_zone_id(&home.zone)
@@ -265,7 +268,9 @@ impl<'a> World<'a> {
                                 .mission_pet
                                 .as_ref()
                                 .is_some_and(|p| p.at >= home.born
-                                    && (stair_pet || original.is_animal_mount()))),
+                                    && (stair_pet
+                                        || original.is_animal_mount()
+                                        || self.in_wave(gates::ANIMAL_CARRIER)))),
                     "changed native spawn order"
                 );
                 let mut actor = original.clone();

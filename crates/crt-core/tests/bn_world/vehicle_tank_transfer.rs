@@ -422,18 +422,12 @@ fn native_bottled_poison_round_trips_through_a_tank_and_two_jugs() {
     assert_eq!(resume(&save, &w).contents(first).unwrap().poison, 1);
 }
 
-/// Only water and sewage with representable strength may pass through
-/// the inventory reader. A hidden hazard is still rejected in a vessel.
+/// A negative strength, which BN never writes, and water that is marked as
+/// inedible stay refused. Tainted drinks are covered by native_taint.rs.
 #[test]
 fn native_bottled_poison_rejects_unrepresentable_or_disguised_hazards() {
     for (kind, strength, tag) in [
         ("water", -1, ""),
-        ("water", 5, ""),
-        ("water_sewage", 8, ""),
-        ("water_clean", 1, ""),
-        ("milk", 1, ""),
-        ("water", 1, "HIDDEN_POISON"),
-        ("water", 4, "FILTHY"),
         ("water_sewage", 1, "INEDIBLE"),
         ("water", 1, "NO_INGEST"),
     ] {

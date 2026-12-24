@@ -30,6 +30,7 @@ pub(in crate::world) struct Serving {
     #[allow(dead_code)] // For the rows of later packages.
     pub age_seconds: u64,
     pub poison: u8,
+    pub marks: super::items::Marks,
 }
 
 impl Serving {
@@ -41,6 +42,7 @@ impl Serving {
             freshness: Freshness::Fresh,
             age_seconds: 0,
             poison,
+            marks: Default::default(),
         }
     }
 }
@@ -96,6 +98,10 @@ const SOURCES: &[Source] = &[
 
 /// BN `can_eat`.
 const CAN_EAT: &[Check] = &[
+    Check {
+        gate: Some(gates::B_TAINTED_FOOD),
+        ask: |_, serving| serving.marks.dirty.then_some(Outcome::Dirty),
+    },
     Check {
         gate: None,
         ask: |world, serving| {
@@ -187,6 +193,17 @@ const AFTER: &[Effect] = &[
         apply: |world, serving| {
             if serving.poison > 0 {
                 world.consume_water_poison(serving.poison);
+            }
+        },
+        preview: None,
+        moves: None,
+    },
+    Effect {
+        gate: Some(gates::B_TAINTED_FOOD),
+        attempt: None,
+        apply: |world, serving| {
+            if serving.marks.hidden_hallu {
+                world.savor_hallucinogen();
             }
         },
         preview: None,

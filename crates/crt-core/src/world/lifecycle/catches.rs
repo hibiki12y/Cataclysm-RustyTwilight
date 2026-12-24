@@ -63,6 +63,7 @@ impl World<'_> {
             age_seconds: None,
             rot_remainder: 0,
             carved: Default::default(),
+            water_left: None,
         };
         let rots = decays && data.corpse_shelf_seconds(def) > 0;
         if rots {

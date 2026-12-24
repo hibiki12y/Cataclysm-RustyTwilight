@@ -74,7 +74,11 @@ def terrain(stage):
     bn = tiles(
         (
             (
-                (c["coordinates"][0] * 12, c["coordinates"][1] * 12, c["coordinates"][2]),
+                (
+                    c["coordinates"][0] * 12,
+                    c["coordinates"][1] * 12,
+                    c["coordinates"][2],
+                ),
                 c["terrain"],
                 c["furniture"],
             )
@@ -153,8 +157,17 @@ def verify(stage):
     if stage.name.startswith("resident"):
         (resident,) = report["npcs"]
         (person,) = stage.people
-        torso = person["body"]["torso"]["hp_cur"]
-        check(resident["hp"] == torso, f"{stage.name} resident {resident['hp']}")
+        # A resident is as well as the worse of head and torso.
+        body = person["body"]
+        parts = [
+            body[part]["hp_cur"]
+            for part in ("torso", "head", "arm_l", "arm_r", "leg_l", "leg_r")
+        ]
+        found = [part["hp"] for part in resident["features"]["profile"]["parts"]]
+        check(
+            found == parts and resident["hp"] == min(parts[:2]),
+            f"{stage.name} resident {resident['hp']} {found}, BN {parts}",
+        )
         return resident["hp"]
     if stage.name.startswith("vehicle"):
         return car(stage)

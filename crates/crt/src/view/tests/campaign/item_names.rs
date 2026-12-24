@@ -113,13 +113,14 @@ fn the_map_shows_the_label_of_the_gun_in_the_hands() {
 fn a_long_list_of_refused_items_is_complete() {
     let mut s = hammers_and("refused", |save| {
         let more = (0..14)
-            .map(|n| json!({"typeid":"knife_butcher","item_vars":{"item_label":n.to_string()}}));
+            .map(|n| json!({"typeid":"knife_combat","item_vars":{"item_label":n.to_string()}}));
         save["player"]["inv"].as_array_mut().unwrap().extend(more);
     });
     let w = &mut s.mission.world;
     let east = w.player().neighbor(crt_core::Direction::East).unwrap();
     w.spawn_npc("NPC_homeless_broker", east).unwrap();
-    let knives: Vec<_> = (0..14).map(|nth| id_of(&s, "knife_butcher", nth)).collect();
+    // The first combat knife of the save has no label.
+    let knives: Vec<_> = (1..15).map(|nth| id_of(&s, "knife_combat", nth)).collect();
     let plain = id_of(&s, "hammer", 1);
     s.replay("\"s").unwrap();
     screens(&s, |_, screen| {

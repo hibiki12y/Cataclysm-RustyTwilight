@@ -153,6 +153,8 @@ impl Inventory<'_> {
         let row = Row::read(raw, self.data, self.native_world, 0)?;
         let keeps = row.conjured().is_some()
             || row.burnt()? > 0
+            // A stock count has no record for the fault "Dusty".
+            || self.dusty_row(&row)
             || self.unread(&row).any(|(_, text)| text.is_some());
         Ok(keeps)
     }

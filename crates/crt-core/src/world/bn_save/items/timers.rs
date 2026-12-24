@@ -88,7 +88,7 @@ impl Inventory<'_> {
             "a BN explosive has a timer but is not lit: {}",
             row.id
         );
-        if row.active && data.lit_explosive(row.kind).is_some() {
+        if row.active && (data.lit_explosive(row.kind).is_some() || data.lit_payload(row.kind)) {
             // The record holds the time now. A count left on the item would
             // never burn down.
             let fuse = row.fuse(def.turns_per_charge)?;

@@ -75,6 +75,7 @@ Walking pauses at hazards, nearby enemies and the edge of sight. Only steps and 
 Click an adjacent resident or vehicle to interact. Right-click a nearby stack to choose an item.
 Use **F4** to page through available actions. While driving, click above or below the driver to change speed, left or right to steer and the driver to brake.
 In the terminal, press **F1** to choose an action with the arrow keys and **Enter**. **Esc** cancels.
+On the map, **Esc** opens the main menu, where you can save, or save and quit. No game time passes. Press **Esc** again to close it.
 **R**, or **Restart** at the end of the action list, asks before it restarts, because progress since the last save is lost. **Y** restarts. Any other key, or a click outside the two buttons, only cancels.
 
 - **F1** in the tile window opens settings for four movement keys, eight action keys, tile sets, animation, sound effects, music and volume.
