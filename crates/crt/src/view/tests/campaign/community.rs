@@ -728,6 +728,63 @@ fn a_neighbor_in_danger_says_so_in_the_talk_menu() {
     }
 }
 
+/// A fleeing resident shows the remaining flee seconds in the talk menu and
+/// "Fleeing" instead of "Hostile" in the threat list, in both languages and on
+/// both terminal sizes. Ten hulks make even an unarmed resident run.
+#[test]
+fn a_fleeing_resident_shows_fleeing_in_talk_and_threats() {
+    use crt_core::community::ResidentMood;
+    for template in ["survivor_camper", "bandit"] {
+        let (data, _) = populated_catalog();
+        let map: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": vec!["......"; 17], "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut world = World::new(map.build(data).unwrap(), Point { x: 1, y: 8 }).unwrap();
+        world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world
+            .enable_environment(crt_core::Calendar::default(), 42)
+            .unwrap();
+        world.enable_community(community()).unwrap();
+        world.spawn_npc(template, Point { x: 2, y: 8 }).unwrap();
+        for x in [4, 5] {
+            for y in 6..11 {
+                world
+                    .spawn_monster(Point { x, y }, "mon_zombie_hulk")
+                    .unwrap();
+            }
+        }
+        world.advance_time(100).unwrap();
+        let Some(ResidentMood::Fleeing(left)) = world.resident_mood(1) else {
+            panic!("{template} did not flee: {:?}", world.resident_mood(1));
+        };
+        let hp = world.npc(1).unwrap().hp;
+        let mut mission = campaign(None).mission;
+        mission.world = world;
+        let mut game = Session::new(mission);
+        if template == "survivor_camper" {
+            game.key('"').unwrap();
+            screens(&game, |lang, screen| {
+                let note = format!(
+                    "{} {left}{}",
+                    lang.text("도주 중", "Fleeing"),
+                    lang.text("초", "s")
+                );
+                assert!(screen.contains(&note), "{note} missing in {screen}");
+            });
+        } else {
+            screens(&game, |lang, screen| {
+                let state = format!("{}   HP {hp}", lang.text("도주", "Fleeing"));
+                assert!(screen.contains(&state), "{state} missing in {screen}");
+                assert!(!screen.contains(lang.text("적대", "Hostile")), "{screen}");
+            });
+        }
+    }
+}
+
 /// The list of goods of a shop says when new goods come, in both languages and
 /// sizes, and the JSON of the menu has the moves. A resident without a shop
 /// shows neither. Two shops of the game stand beside the survivor.

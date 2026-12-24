@@ -288,17 +288,32 @@ impl World<'_> {
             .collect()
     }
 
-    /// clear_shot_reach: nothing stands between, and for a reach attack also
+    /// clear_shot_reach: nothing stands between, no turned-vehicle wall crosses
+    /// any step (including the final step to `to`), and for a reach attack also
     /// nobody.
     fn clear_reach(&self, from: Point, to: Point, nobody: bool) -> bool {
-        from.line_to(to).filter(|&p| p != to && p != from).all(|p| {
-            !(nobody && self.target_at(p).is_some())
-                && (self.map.standing_cost(p).is_some()
-                    || self.map.at(p).is_some_and(|c| {
-                        c.terrain.flags.contains("MOUNTABLE")
-                            || c.furniture.is_some_and(|f| f.flags.contains("MOUNTABLE"))
-                    }))
-        })
+        let mut last = from;
+        for p in from.line_to(to) {
+            if p == from {
+                continue;
+            }
+            if self.vehicle_wall(last, p) {
+                return false;
+            }
+            if p != to {
+                let blocked = (nobody && self.target_at(p).is_some())
+                    || (self.map.standing_cost(p).is_none()
+                        && !self.map.at(p).is_some_and(|c| {
+                            c.terrain.flags.contains("MOUNTABLE")
+                                || c.furniture.is_some_and(|f| f.flags.contains("MOUNTABLE"))
+                        }));
+                if blocked {
+                    return false;
+                }
+            }
+            last = p;
+        }
+        true
     }
 
     /// Whether the resident can step onto this square, actors aside.

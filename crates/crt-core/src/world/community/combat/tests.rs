@@ -517,7 +517,8 @@ fn an_imported_resident_keeps_the_saved_bravery() {
         "o.-1.-1",
         json!({"layers":vec![json!([["field",32399],["house_01",1]]);21],
             "npcs":[person(2, all(15)), person(3, all(-11)), person(4, all(200)),
-                person(5, json!({"aggression":0,"bravery":9}))]}),
+                person(5, json!({"aggression":0,"bravery":9})),
+                person(6, json!({"bravery":9,"collector":0,"altruism":0}))]}),
     );
     std::fs::write(
         dir.join("maps/-1.-1.0/-1.-1.0.map"),
@@ -540,12 +541,53 @@ fn an_imported_resident_keeps_the_saved_bravery() {
         .npcs()
         .map(|n| (n.name.clone(), w.bravery_of(n.id)))
         .collect();
-    let expected = [15, -11, -56, 0];
-    assert_eq!(bravery.len(), 4, "{bravery:?}");
+    let expected = [15, -11, -56, 0, 0];
+    assert_eq!(bravery.len(), 5, "{bravery:?}");
     for (name, value) in bravery {
         let id: usize = name.strip_prefix("Neighbor ").unwrap().parse().unwrap();
         assert_eq!(value, expected[id - 2], "{name}");
     }
+}
+
+/// A reach weapon cannot strike through a slanted vehicle wall, neither at
+/// distance 1 nor across two squares (npcmove.cpp `clear_shot_reach`).
+#[test]
+fn a_reach_weapon_cannot_strike_through_a_vehicle_wall() {
+    let (catalog, people) = data();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": vec!["......"; 6], "fill_ter": "t_floor"})).unwrap();
+    let mut w = World::new(spec.build(catalog).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(catalog)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_community(people).unwrap();
+    let part = |id: &str, flags: &[&str]| {
+        json!({"type":"vehicle_part","id":id,"item":"steel_chunk","location":"center",
+            "symbol":"+","durability":100,"flags":flags})
+    };
+    let vehicles = VehicleCatalog::from_json(
+        &json!([
+            part("f", &["MOUNTABLE", "INITIAL_PART"]),
+            part("board", &["OBSTACLE"]),
+            {"type":"vehicle","id":"wall","name":"wall","parts":[
+                {"x":0,"y":0,"parts":["f","board"]},
+                {"x":1,"y":0,"parts":["f","board"]},
+                {"x":1,"y":1,"parts":["f"]}
+            ]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    w.enable_vehicles(&vehicles, Calendar::default()).unwrap();
+    w.spawn_vehicle("wall", Point { x: 2, y: 2 }, crate::Direction::East, 0)
+        .unwrap();
+    w.vehicle_mut(1).facing = crate::Direction::SouthEast;
+    let (near, far) = (Point { x: 2, y: 3 }, Point { x: 3, y: 2 });
+    assert!(w.vehicle_wall(near, far));
+    assert!(!w.clear_reach(near, far, true));
+    assert!(!w.clear_reach(Point { x: 1, y: 4 }, far, true));
+    assert!(w.clear_reach(Point { x: 0, y: 0 }, Point { x: 2, y: 0 }, true));
 }
 
 /// A companion counts the survivor beside them as help: BN takes half of the

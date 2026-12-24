@@ -35,7 +35,7 @@ struct Opinion {
 #[serde(default)]
 struct Personality {
     // BN stores this field as a signed char. Older imports omit personality.
-    aggression: i8,
+    aggression: Option<i8>,
     // Larger numbers of an edited save wrap, as in BN.
     bravery: Option<i64>,
     collector: Option<i64>,
@@ -44,7 +44,8 @@ struct Personality {
 impl Personality {
     /// BN reads all four members or none of them.
     fn bravery(&self) -> i8 {
-        let complete = self.collector.is_some() && self.altruism.is_some();
+        let complete =
+            self.aggression.is_some() && self.collector.is_some() && self.altruism.is_some();
         self.bravery.filter(|_| complete).map_or(0, |v| v as i8)
     }
 
@@ -170,7 +171,7 @@ impl ResidentState {
         let mut instructor = InstructorRecord {
             intelligence: stat("int_cur", "int_max"),
             perception: stat("per_cur", "per_max"),
-            aggression: i16::from(raw.personality.aggression),
+            aggression: i16::from(raw.personality.aggression.unwrap_or(0)),
             altruism: raw.personality.altruism()?,
             shopkeeper: n["mission"] == 3,
             spells: super::super::progress::resident_spells(n, inventory.data, inventory.warnings)?,
