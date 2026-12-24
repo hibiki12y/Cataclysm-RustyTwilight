@@ -77,7 +77,11 @@ impl World<'_> {
                 .unwrap_or(0);
             if tank >= 50 {
                 let mut ammo = self.zombies[index].ammunition().into_owned();
-                ammo.insert("pressurized_tank".to_owned(), tank - 50);
+                if tank == 50 {
+                    ammo.remove("pressurized_tank");
+                } else {
+                    ammo.insert("pressurized_tank".to_owned(), tank - 50);
+                }
                 self.zombies[index].set_ammunition(ammo);
                 if let Some(napalm) = self.map.catalog().item_kind("napalm") {
                     let _ = self.place_loose_liquid(pos, napalm, 50, None);

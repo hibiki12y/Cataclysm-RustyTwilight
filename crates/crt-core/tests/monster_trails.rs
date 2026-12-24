@@ -116,3 +116,134 @@ fn emit_fields_matches_single_vs_split_waits_and_reloads() {
     let snap = serde_json::to_value(old.snapshot().unwrap()).unwrap();
     assert!(!snap.to_string().contains("\"emits\""));
 }
+
+/// What: `DRIPS_NAPALM` drops `napalm`, decrements `pressurized_tank`, removes
+/// the key when drained to 0, and round-trips through snapshot restore both
+/// mid-tank and when empty. `DRIPS_GASOLINE` and `SHORTACIDTRAIL` leave their
+/// respective drops/fields when rolling 0, and all three stay off in `0.209.0`.
+/// Why: verifies `validate_robot_ammo` permits napalm dripping without leaving
+/// zero-valued keys in `timers.robot_ammo`.
+/// How: step real BN creatures (`mon_zombie_flamer`, `mon_gas_zombie`,
+/// `mon_ant_acid_soldier`) across multiple turns.
+#[test]
+fn dripping_and_short_acid_trails_round_trip_snapshots() {
+    let start = Point { x: 18, y: 10 };
+
+    // DRIPS_NAPALM mid-tank: mon_zombie_flamer (1000 pressurized_tank) drips
+    // napalm and saves/restores cleanly.
+    let mut napalm_base = world(Wave::CURRENT, 1);
+    napalm_base
+        .spawn_monster(start, "mon_zombie_flamer")
+        .unwrap();
+    let mut saw_napalm_drip = false;
+    for seed in 1..40u64 {
+        let mut base = world(Wave::CURRENT, seed);
+        base.spawn_monster(start, "mon_zombie_flamer").unwrap();
+        let mut w = base.clone();
+        w.advance_time(1_200).unwrap();
+        let snap = w.snapshot().unwrap();
+        let mut reloaded = base.clone();
+        reloaded
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        let has_napalm = w
+            .instances()
+            .any(|it| w.item_id(it.kind) == "napalm" && it.position.is_some());
+        if has_napalm {
+            saw_napalm_drip = true;
+            let text = serde_json::to_string(&snap).unwrap();
+            assert!(text.contains("pressurized_tank"), "{text}");
+            break;
+        }
+    }
+    assert!(saw_napalm_drip, "mon_zombie_flamer never dripped napalm");
+
+    // DRIPS_NAPALM draining the last 50: key is removed (never 0) and restores.
+    let mut drain_base = world(Wave::CURRENT, 3);
+    drain_base
+        .spawn_monster(start, "mon_zombie_flamer")
+        .unwrap();
+    let mut found_empty = false;
+    for seed in 1..40u64 {
+        let mut base = world(Wave::CURRENT, seed);
+        base.spawn_monster(start, "mon_zombie_flamer").unwrap();
+        // Prime tank to 50 via snapshot edit so the very first drip empties it.
+        let mut raw = serde_json::to_value(base.snapshot().unwrap()).unwrap();
+        raw["zones"][0]["monsters"][0]["timers"] = json!({
+            "ready": {},
+            "holding_until": 0,
+            "robot_ammo": { "pressurized_tank": 50 },
+        });
+        let primed = serde_json::from_value(raw).unwrap();
+        let mut w = base.clone();
+        w.restore_snapshot(&primed, |_| unreachable!()).unwrap();
+        w.advance_time(1_200).unwrap();
+        let snap = w.snapshot().unwrap();
+        let mut reloaded = base.clone();
+        reloaded
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        if w.instances()
+            .any(|it| w.item_id(it.kind) == "napalm" && it.position.is_some())
+        {
+            let raw_after = serde_json::to_value(&snap).unwrap();
+            let ammo = &raw_after["zones"][0]["monsters"][0]["timers"]["robot_ammo"];
+            assert!(
+                ammo.get("pressurized_tank").is_none(),
+                "zero key leaked into robot_ammo: {ammo}"
+            );
+            found_empty = true;
+            break;
+        }
+    }
+    assert!(
+        found_empty,
+        "mon_zombie_flamer never drained last 50 napalm"
+    );
+
+    // DRIPS_GASOLINE: mon_gas_zombie drops gasoline on some step.
+    let mut saw_gas = false;
+    for seed in 1..40u64 {
+        let mut w = world(Wave::CURRENT, seed);
+        w.spawn_monster(Point { x: 14, y: 10 }, "mon_gas_zombie")
+            .unwrap();
+        w.advance_time(1_600).unwrap();
+        if w.instances()
+            .any(|it| w.item_id(it.kind) == "gasoline" && it.position.is_some())
+        {
+            saw_gas = true;
+            break;
+        }
+    }
+    assert!(saw_gas, "mon_gas_zombie never dripped gasoline");
+
+    // SHORTACIDTRAIL: mon_ant_acid_soldier drops acid on some step.
+    let mut saw_acid = false;
+    for seed in 1..40u64 {
+        let mut w = world(Wave::CURRENT, seed);
+        w.spawn_monster(Point { x: 16, y: 10 }, "mon_ant_acid_soldier")
+            .unwrap();
+        w.advance_time(800).unwrap();
+        let any_acid = (0..21u16)
+            .any(|y| (0..21u16).any(|x| w.field_at(Point { x, y }, FieldKind::Acid) == 3));
+        if any_acid {
+            saw_acid = true;
+            break;
+        }
+    }
+    assert!(saw_acid, "mon_ant_acid_soldier never dropped acid");
+
+    // Older wave (0.209.0): no napalm, gasoline, or short acid trails.
+    let mut old = world(Wave::of_release("0.209.0").unwrap(), 1);
+    old.spawn_monster(start, "mon_zombie_flamer").unwrap();
+    old.spawn_monster(Point { x: 14, y: 10 }, "mon_gas_zombie")
+        .unwrap();
+    old.spawn_monster(Point { x: 16, y: 10 }, "mon_ant_acid_soldier")
+        .unwrap();
+    old.advance_time(1_000).unwrap();
+    assert!(!old
+        .instances()
+        .any(|it| matches!(old.item_id(it.kind), "napalm" | "gasoline")));
+    assert!(!(0..21u16)
+        .any(|y| { (0..21u16).any(|x| old.field_at(Point { x, y }, FieldKind::Acid) > 0) }));
+}

@@ -508,14 +508,19 @@ impl World<'_> {
             "invalid robot ammo"
         );
         let guns = self.firearms(m);
-        let consumes = |id: &str| guns.iter().any(|gun| gun.rounds.iter().any(|r| r.id == id));
+        let drips_napalm = self.in_wave(crate::world::gates::COMBAT_MONSTER_TRAILS)
+            && def.flags.contains("DRIPS_NAPALM");
+        let consumes = |id: &str| {
+            (drips_napalm && id == "pressurized_tank")
+                || guns.iter().any(|gun| gun.rounds.iter().any(|r| r.id == id))
+        };
         let can_reload = self.native_robot_items_enabled()
             && (def.flags.contains("DROPS_AMMO") || m.deployed_robot())
             && def.revert_to_itype.is_some();
         if !can_reload {
             // An armed creature without a reload menu can only have spent
             // compatible ammunition. Keep unrelated cargo exactly as saved.
-            ensure!(!guns.is_empty(), "invalid robot ammo");
+            ensure!(!guns.is_empty() || drips_napalm, "invalid robot ammo");
             ensure!(
                 ammo.iter()
                     .all(|(id, &n)| base.get(id).is_some_and(|&before| n <= before))
