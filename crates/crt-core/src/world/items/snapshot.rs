@@ -751,6 +751,7 @@ impl World<'_> {
                         || self.in_wave(crate::world::gates::B_ITEM_LABELS))
                     && batch.units() == 1
                     && (!loose_liquid
+                        || self.genome_dna(kind)
                         || (self.in_wave(crate::world::gates::ITEMS_SPILL_RECOVERY)
                             && state.only_taint()))
                     && state.valid()

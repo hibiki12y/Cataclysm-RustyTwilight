@@ -45,4 +45,5 @@ subsystems! {
     cookers: super::settlement::processing::multicooker::Cookers,
     fluid_fixtures: super::settlement::fluid::fixtures::Fixtures,
     conjured: super::magic::Conjured,
+    cloning_vats: super::worksite::machines::Vats,
 }

@@ -271,6 +271,22 @@ impl MonsterGroups {
             .collect())
     }
 
+    /// The monsters that the group names itself, with their weights, as BN's
+    /// cloning rules draw them.
+    pub(crate) fn weighted(&self, id: &str) -> Vec<(&str, u32)> {
+        self.0.get(id).map_or_else(Vec::new, |group| {
+            group
+                .entries
+                .iter()
+                .filter_map(|member| match &member.target {
+                    Target::Monster(id) => Some((id.as_str(), member.frequency)),
+                    Target::Group(_) => None,
+                })
+                .filter(|&(_, frequency)| frequency > 0)
+                .collect()
+        })
+    }
+
     pub(crate) fn contains(&self, id: &str) -> bool {
         self.0.contains_key(id)
     }

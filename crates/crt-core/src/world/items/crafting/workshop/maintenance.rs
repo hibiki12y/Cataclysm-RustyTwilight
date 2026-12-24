@@ -432,10 +432,14 @@ impl World<'_> {
                     "fault_bionic_nonsterile" | "fault_bionic_salvaged"
                 )
             });
+        let dirty_womb = self.in_wave(gates::W_MACHINES)
+            && self.item_id(kind) == "embryo_empty"
+            && state.faults.iter().all(|f| f == "fault_bionic_nonsterile");
         // These are fields of the condition of a gun that can fire.
         let counted =
             self.map.catalog().gun_stats(kind).is_some() && self.gun_reliability_enabled();
         bionic_faults
+            || dirty_womb
             || self.gun_upkeep()
                 && (matches!(type_of, Some("GUN" | "GUNMOD")) || dusty_mod)
                 && state.faults.len() <= MOST_FAULTS
