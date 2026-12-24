@@ -63,6 +63,50 @@ fn barbs_fires_within_range_four_for_six_damage() {
     assert!(w.needs().unwrap().hunger > hunger_before);
 }
 
+/// `BARBS` refuses a target behind a solid wall without spending kcal.
+#[test]
+fn barbs_refuses_target_behind_wall() {
+    let mut rows = vec!["........................."; 15];
+    rows[7] = "..........#..............";
+    let mut w = arena(&rows, Point { x: 8, y: 7 }, &["BARBS"], Wave::CURRENT);
+    w.spawn_monster(Point { x: 12, y: 7 }, "mon_player_blob")
+        .unwrap();
+    let hp_before = w.monsters()[0].hp;
+    let hunger_before = w.needs().unwrap().hunger;
+
+    assert!(w.fire_barbs(Point { x: 12, y: 7 }).is_err());
+    assert_eq!(w.monsters()[0].hp, hp_before);
+    assert_eq!(w.needs().unwrap().hunger, hunger_before);
+}
+
+/// `slime_on_overeat` does not panic when `enable_injuries()` has not been
+/// called, and spawns a friendly slime while charging kcal and thirst.
+#[test]
+fn slimespawner_overeat_without_injuries_does_not_panic() {
+    let rows = vec!["........................."; 15];
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows,
+        "fill_ter": "t_dirt",
+        "terrain": { "#": "t_wall", ".": "t_dirt" }
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(catalog()).unwrap(), Point { x: 8, y: 7 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(catalog())).unwrap();
+    w.enable_needs().unwrap();
+    w.enable_lifecycle(3).unwrap();
+    w.enable_mutations(&["SLIMESPAWNER"]).unwrap();
+
+    let slot = w.slime_on_overeat(10_000, 9_000, -10);
+    assert!(slot.is_some());
+    assert_eq!(w.monsters().len(), 1);
+    assert_eq!(w.monsters()[0].kind.id(), "mon_player_blob");
+    assert_eq!(
+        w.monsters()[0].attitude(w.player()),
+        MonsterAttitude::Friend
+    );
+}
+
 /// `SLIMESPAWNER` creates a friendly `mon_player_blob` with a permanent birth
 /// record that survives snapshot restore.
 #[test]

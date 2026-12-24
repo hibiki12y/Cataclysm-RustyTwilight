@@ -72,6 +72,10 @@ impl World<'_> {
             target != self.player && distance(self.player, target) <= BARB_RANGE,
             "target out of BARBS range"
         );
+        ensure!(
+            self.map.sees(self.player, target),
+            "target blocked from BARBS line of sight"
+        );
         if let Some(n) = &mut self.needs {
             n.charge_needs(BARB_KCAL, 0, 0);
             if n.death.is_some() {
@@ -170,7 +174,13 @@ impl World<'_> {
             return None;
         }
         let odds = u64::from(20_u16.saturating_sub(dam).max(1));
-        let mut rng = Random(self.elapsed_moves ^ (u64::from(dam) << 16) ^ 0x736c_696d_655f_6869);
+        let mut rng = Random(
+            self.elapsed_moves
+                ^ (u64::from(dam) << 16)
+                ^ (self.zombies.len() as u64).rotate_left(24)
+                ^ (u64::from(self.hp) << 40)
+                ^ 0x736c_696d_655f_6869,
+        );
         if odds > 1 && rng.below(odds) != 0 {
             return None;
         }
@@ -180,7 +190,7 @@ impl World<'_> {
     /// BN `src/consumption.cpp:1308-1324`: when `SLIMESPAWNER` overeats
     /// (`max_kcal < stored_kcal + 4000 && thirst < 0`), split off a friendly
     /// slime, charge 400 kcal and 40 thirst, and add 5 pain.
-    pub(in crate::world) fn slime_on_overeat(
+    pub fn slime_on_overeat(
         &mut self,
         max_kcal: i32,
         stored_kcal: i32,
@@ -196,8 +206,14 @@ impl World<'_> {
         let slot = self.birth_slime().ok().flatten();
         if let Some(n) = &mut self.needs {
             n.charge_needs(SLIME_OVEREAT_KCAL, SLIME_THIRST, 0);
+            if n.death.is_some() {
+                self.die_from_needs();
+                return slot;
+            }
         }
-        self.spell_pain(-SLIME_OVEREAT_PAIN);
+        if self.injuries.is_some() {
+            self.spell_pain(-SLIME_OVEREAT_PAIN);
+        }
         slot
     }
 
@@ -228,7 +244,10 @@ impl World<'_> {
                     continue;
                 }
                 let hit_monster = self.fungal_monsters_enabled() && self.fungalize_monster(tile);
-                if !hit_monster && self.environment.is_some() {
+                if !hit_monster
+                    && self.environment.is_some()
+                    && self.map.standing_cost(tile).is_some()
+                {
                     let _ = self.lay_field(tile, FieldKind::FungalHaze, 1);
                 }
             }

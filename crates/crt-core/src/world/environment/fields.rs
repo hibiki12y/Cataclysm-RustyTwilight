@@ -550,7 +550,12 @@ impl World<'_> {
         self.invalidate_visibility();
     }
 
-    pub(in crate::world) fn lay_field(&mut self, p: Point, kind: FieldKind, intensity: u8) -> Result<()> {
+    pub(in crate::world) fn lay_field(
+        &mut self,
+        p: Point,
+        kind: FieldKind,
+        intensity: u8,
+    ) -> Result<()> {
         ensure!(
             self.hp > 0 && self.map.at(p).is_some(),
             "invalid place for a field"
