@@ -250,7 +250,10 @@ fn nearby_uses_real_cells_mounts_and_mission_ownership() {
     assert_eq!(w.item_id(w.cargo_item(v.cargo[0]).unwrap().kind), "rock");
     let n = w.npc(1).unwrap();
     assert_eq!(n.name, "Neighbor");
-    assert_eq!(n.stock.get("hammer"), Some(&1));
+    // A resident without a shop keeps its tools as equipment.
+    assert_eq!(n.stock.get("hammer"), None);
+    let tool = n.gear.as_ref().unwrap().carried[0];
+    assert_eq!(w.item_id(w.cargo_item(tool).unwrap().kind), "hammer");
     assert_eq!(n.hp, 43);
     assert_eq!(n.quest.as_ref().unwrap().deadline, Some(80000));
     let receipt = w
@@ -1436,8 +1439,8 @@ fn outfit(files: &Files, change: impl FnOnce(&mut Value)) {
     files.write("o.-1.-1", raw);
 }
 
-/// A merchant's signed balance offsets the hand-in exactly once. Keep
-/// equipped and part-used items separate from the stock available for sale.
+/// A resident's signed balance offsets the hand-in exactly once. Without a
+/// shop its tool stays with the equipment and the part-used battery.
 #[test]
 fn native_resident_debt_and_equipment_survive_turns_and_hand_in() {
     for balance in [-2300, 4830] {
@@ -1452,10 +1455,13 @@ fn native_resident_debt_and_equipment_survive_turns_and_hand_in() {
             (n.needs.thirst, n.needs.fatigue, n.needs.sleep_deprivation),
             (48, 250, 86)
         );
-        assert_eq!(n.stock.len(), 1);
-        assert_eq!(n.stock["hammer"], 1);
+        assert!(n.stock.is_empty());
         let gear = n.gear.clone().unwrap();
-        assert_eq!(gear.ids().count(), 3);
+        assert_eq!(gear.ids().count(), 4);
+        assert_eq!(
+            w.item_id(w.cargo_item(gear.carried[0]).unwrap().kind),
+            "hammer"
+        );
         assert_eq!(
             w.item_id(w.cargo_item(gear.weapon.unwrap()).unwrap().kind),
             "bat"
@@ -1551,7 +1557,7 @@ fn native_resident_equipment_drops_on_the_correct_floor() {
             assert_eq!(copy.instance(id).unwrap().position, Some(at));
             assert!(copy.cargo_item(id).is_none());
         }
-        assert_eq!(copy.battery(gear.carried[0]).unwrap().charges, 42);
+        assert_eq!(copy.battery(gear.carried[1]).unwrap().charges, 42);
         assert_eq!(
             copy.weapon_condition(gear.weapon.unwrap()).unwrap().damage,
             2

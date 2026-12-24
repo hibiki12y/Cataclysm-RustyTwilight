@@ -385,9 +385,9 @@ fn a_native_monster_can_stand_in_its_original_vehicle_aisle() {
 }
 
 /// BN leaves boats on lakes. Import a canoe whose four squares are deep
-/// water, unload its rock from the shore and reload. CRT has no boating, so
-/// the paddler's seat refuses the survivor without spending time. A canoe
-/// that a save moved, or one that BN put on rock, stays invalid.
+/// water, unload its rock from the shore and reload. Rules without
+/// boating refuse the paddler's seat without spending time, and a canoe that
+/// a save moved. A canoe that BN put on rock is always invalid.
 #[test]
 fn an_imported_boat_stays_moored_on_deep_water() {
     let f = Files::new();
@@ -421,16 +421,26 @@ fn an_imported_boat_stays_moored_on_deep_water() {
         let square = w.map().at(canoe.position([x, 0]).unwrap()).unwrap();
         assert_eq!(square.terrain.id, "t_water_dp");
     }
-    let before = snapshot(&w);
-    if w.in_wave(crt_core::gates::VEH_WATERCRAFT) {
-        assert!(w.vehicle_action(1, Board).is_ok());
-        return;
-    }
+    // Earlier releases refuse the paddles. Now the canoe takes its driver,
+    // who still sits there after a reload.
+    let mut raw = serde_json::to_value(&save).unwrap();
+    rewind(&mut raw, "0.209.0");
+    let old_save: BnSave = serde_json::from_value(raw).unwrap();
+    let mut old = start(&old_save);
+    let before = snapshot(&old);
     assert_eq!(
-        w.vehicle_action(1, Board).unwrap_err().to_string(),
+        old.vehicle_action(1, Board).unwrap_err().to_string(),
         "cannot operate a boat on deep water"
     );
-    assert_eq!(snapshot(&w), before);
+    assert_eq!(snapshot(&old), before);
+    let mut crew = start(&save);
+    crew.vehicle_action(1, Board).unwrap();
+    let mut seated = start(&save);
+    seated
+        .restore_snapshot(&crew.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(snapshot(&seated), snapshot(&crew));
+    assert_eq!(seated.vehicle(1), crew.vehicle(1));
     let rock = canoe.cargo[0];
     w.vehicle_action(1, crt_core::vehicles::VehicleAction::Retrieve(rock))
         .unwrap();
@@ -441,12 +451,13 @@ fn an_imported_boat_stays_moored_on_deep_water() {
     let after = snapshot(&w);
     assert_eq!(snapshot(&resumed), after);
     assert_eq!(resumed.vehicle(1).unwrap().origin, canoe.origin);
-    let mut drifted = after.clone();
+    // Without boating a canoe that moved is a changed save.
+    let mut drifted = before;
     let row = drifted
         .pointer_mut("/vehicles/vehicles/0/origin/y")
         .unwrap();
     *row = json!(row.as_u64().unwrap() + 1);
-    let error = start(&save)
+    let error = start(&old_save)
         .restore_snapshot(
             &serde_json::from_value(drifted).unwrap(),
             |_| unreachable!(),

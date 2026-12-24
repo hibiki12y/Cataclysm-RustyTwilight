@@ -12,6 +12,8 @@ pub struct NpcClassGear {
     pub worn_override: Option<String>,
     pub carry_override: Option<String>,
     pub weapon_override: Option<String>,
+    /// The goods of a class that runs a shop (`shopkeeper_item_group`).
+    pub shop: Option<String>,
 }
 
 impl NpcClassGear {
@@ -36,6 +38,7 @@ pub(super) fn read(row: &Value) -> Option<(String, NpcClassGear)> {
         worn_override: opt("worn_override"),
         carry_override: opt("carry_override"),
         weapon_override: opt("weapon_override"),
+        shop: opt("shopkeeper_item_group").filter(|group| group != "EMPTY_GROUP"),
     };
     Some((id, gear))
 }

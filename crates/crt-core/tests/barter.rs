@@ -298,25 +298,29 @@ fn a_companion_trades_without_a_balance() {
     setup.resume(&w);
 }
 
-/// Acceptance: a resident that is no shopkeeper cannot carry more than its
-/// room (15 L for one born here, less its stock), so 9 bats of 1.75 L are
-/// refused and nothing moves. A shopkeeper has 5000 L and takes them.
+/// Acceptance: a resident that is no shopkeeper cannot carry more than the
+/// room in its clothes, less what it carries and its stock. The rolled jacket
+/// and bag hold 7 L, so with a lighter and some goods 4 bats of 1.75 L are
+/// refused and nothing moves, and 3 fit. A shopkeeper has 5000 L and takes them.
 #[test]
 fn a_load_that_does_not_fit_is_refused() {
-    let bats = |npc, wave| {
-        let mut w = Setup {
-            wave,
-            ..Setup::new(npc)
-        }
-        .start();
-        let ids = carry(&mut w, "bat", 9);
+    let bats = |npc| {
+        let mut w = Setup::new(npc).start();
+        let ids = carry(&mut w, "bat", 4);
         let offer = Deal {
             forgive: true,
             ..deal(&ids, &[])
         };
         (w, offer)
     };
-    let (mut w, offer) = bats("guide", Wave::of_release("0.209.0").unwrap());
+    let (mut w, offer) = bats("guide");
+    let worn = &w.npc(ID).unwrap().gear.as_ref().unwrap().worn;
+    let room: u64 = worn
+        .iter()
+        .map(|&id| w.cargo_item(id).unwrap().kind)
+        .map(|kind| w.item_definition(kind).unwrap().storage_ml)
+        .sum();
+    assert_eq!(room, 7_000);
     let before = state(&w);
     let quote = w.trade_quote(ID, &offer, 0).unwrap();
     assert_eq!(quote.refusal, Some(Refusal::Load));
@@ -326,10 +330,10 @@ fn a_load_that_does_not_fit_is_refused() {
     fewer.give.pop_last();
     barter(&mut w, fewer).unwrap();
 
-    let (mut w, offer) = bats("keeper", Wave::CURRENT);
+    let (mut w, offer) = bats("keeper");
     let quote = w.trade_quote(ID, &offer, 0).unwrap();
     assert!(quote.shopkeeper);
-    assert_eq!(quote.given, 9 * 1050);
+    assert_eq!(quote.given, 4 * 1050);
     barter(&mut w, offer).unwrap();
 }
 

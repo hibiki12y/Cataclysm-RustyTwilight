@@ -492,6 +492,7 @@ fn a_merchant_carries_what_the_stock_cannot_hold() {
     for goods in [65_535, 65_536] {
         let files = ground(json!([]));
         edit_native(&files, "o.-1.-1", |o| {
+            o["npcs"][0]["mission"] = json!(3);
             o["npcs"][0]["inv"] = json!(vec![json!({"typeid":"hammer"}); goods]);
         });
         let save = files.load().unwrap();
