@@ -1195,6 +1195,15 @@ impl World<'_> {
         }
         state.weighed = None;
         self.spend_moves(id, base_cost.saturating_add(put_away));
+        let npc = self.npc_mut(id);
+        if npc
+            .features
+            .combat
+            .as_ref()
+            .is_some_and(|s| *s == Combat::default())
+        {
+            npc.features.combat = None;
+        }
         true
     }
 
@@ -1246,15 +1255,24 @@ impl World<'_> {
                         .find(|s| s.id == supply_id)
                         .map_or(25, |s| s.cost);
                     let loaded = self.fill_cargo_magazine(mid, supply_id, qty);
-                    let npc = self.npc_mut(id);
-                    let state = npc.features.combat.get_or_insert_with(Default::default);
-                    if let Some(gear) = &mut npc.gear {
-                        if loaded.used_up {
+                    if loaded.used_up {
+                        let npc = self.npc_mut(id);
+                        if let Some(gear) = &mut npc.gear {
+                            let state = npc.features.combat.get_or_insert_with(Default::default);
                             let gunner = state.gunner.get_or_insert_with(Default::default);
                             gunner.put_in(gear, supply_id);
                         }
                     }
                     self.spend_moves(id, cost);
+                    let npc = self.npc_mut(id);
+                    if npc
+                        .features
+                        .combat
+                        .as_ref()
+                        .is_some_and(|s| *s == Combat::default())
+                    {
+                        npc.features.combat = None;
+                    }
                     reloaded = true;
                     break;
                 }

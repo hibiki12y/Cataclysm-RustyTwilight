@@ -536,7 +536,9 @@ impl World<'_> {
                 strength: strength.saturating_add(might),
             };
             if low {
-                let _ = (super::combat::COMBAT.act)(self, &actor);
+                if (super::combat::COMBAT.act)(self, &actor) == Some(Turn::Murder) {
+                    return;
+                }
                 continue;
             }
             match FEATURES.iter().find_map(|f| (f.act)(self, &actor)) {

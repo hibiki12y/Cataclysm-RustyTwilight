@@ -503,3 +503,133 @@ fn jolt_raises_recoil_by_part_and_volume() {
     w.jolt(id, BodyPart::ArmR);
     assert!((w.resident_recoil(id) - 3000.0).abs() < 0.01);
 }
+
+/// Checks that reloading an integral gun or topping up a detached spare
+/// magazine from a partial loose pack without debt never leaves an empty
+/// `Some(Combat::default())` behind, so the saved game restores cleanly.
+#[test]
+fn partial_loose_pack_reload_and_spare_mag_topup_save_cleanly() {
+    // 1. Integral gun reloaded from a partial loose pack with plenty of moves.
+    let make_gun = || {
+        let mut w = world(12, 5, Point { x: 0, y: 0 }, Some(Wave::CURRENT));
+        let id = w.spawn_npc("ally", Point { x: 2, y: 2 }).unwrap();
+        let (wid, _) = give_cargo_gun(&mut w, id, "remington_870", None, "shot_00", 0);
+        give_cargo_ammo(&mut w, id, "shot_00", 10);
+        (w, id, wid)
+    };
+    let (mut w, id, wid) = make_gun();
+    w.npc_mut(id).moves = 1000;
+    assert!(w.try_reload_resident_gun(id, wid, false));
+    assert_eq!(w.cargo_gun(wid).unwrap().0.rounds, 5);
+    assert!(w.npc(id).unwrap().features.combat.is_none());
+    let snap = bytes(&w);
+    let (mut fresh, ..) = make_gun();
+    fresh
+        .restore_snapshot(&serde_json::from_str(&snap).unwrap(), |_| unreachable!())
+        .unwrap();
+
+    // 2. Idle top-up of a detached spare magazine from a partial loose pack.
+    let make_mag = || {
+        let mut w = world(12, 5, Point { x: 0, y: 0 }, Some(Wave::CURRENT));
+        let id = w.spawn_npc("ally", Point { x: 2, y: 2 }).unwrap();
+        give_cargo_gun(&mut w, id, "glock_19", Some("glockmag"), "9mm", 15);
+        let spare = give_cargo_mag(&mut w, id, "glockmag", "9mm", 10);
+        give_cargo_ammo(&mut w, id, "9mm", 20);
+        (w, id, spare)
+    };
+    let (mut w, id, spare) = make_mag();
+    w.npc_mut(id).moves = 2000;
+    w.idle_gun_work(id);
+    assert_eq!(w.cargo_magazine_load(spare).unwrap().1, 15);
+    assert!(w.npc(id).unwrap().features.combat.is_none());
+    let snap = bytes(&w);
+    let (mut fresh, ..) = make_mag();
+    fresh
+        .restore_snapshot(&serde_json::from_str(&snap).unwrap(), |_| unreachable!())
+        .unwrap();
+}
+
+/// Checks that a hostile resident killing the player with a shot — including
+/// when starting with `< 100` moves — returns `Turn::Murder` immediately so
+/// later residents do not act, and the dead save loads (#24).
+#[test]
+fn hostile_shot_kills_player_and_stops_turn() {
+    let make = || {
+        let mut w = world(16, 5, Point { x: 2, y: 2 }, Some(Wave::CURRENT));
+        let first = w.spawn_npc("thug", Point { x: 6, y: 2 }).unwrap();
+        give_cargo_gun(&mut w, first, "glock_19", Some("glockmag"), "9mm", 15);
+        w.set_resident_recoil(first, 44.0);
+        let second = w.spawn_npc("thug", Point { x: 10, y: 2 }).unwrap();
+        give_cargo_gun(&mut w, second, "glock_19", Some("glockmag"), "9mm", 15);
+        (w, first, second)
+    };
+    let (mut w, first, second) = make();
+    for part in [BodyPart::Torso, BodyPart::Head] {
+        w.receive_damage(part, 70, crate::InjuryKind::Bash);
+    }
+    assert!(w.hp > 0, "player must start alive");
+    // Pay 40 debt so `first` starts `advance_npc_turn` with 60 moves (< 100),
+    // exercising the `low` branch and verifying `Turn::Murder` stops `second`.
+    w.assess_resident(first);
+    w.npc_mut(first).moves = 0;
+    w.npc_mut(first)
+        .features
+        .combat
+        .get_or_insert_with(Default::default)
+        .debt = 40;
+    w.npc_mut(second).moves = 0;
+    w.advance_npc_turn();
+    assert_eq!(w.hp, 0, "first hostile resident should kill the player");
+    assert_eq!(
+        w.resident_recoil(second),
+        3000.0,
+        "later resident must not act after Turn::Murder"
+    );
+    let snap = bytes(&w);
+    let (mut fresh, ..) = make();
+    fresh
+        .restore_snapshot(&serde_json::from_str(&snap).unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(fresh.hp, 0);
+}
+
+/// Checks that a monster killed by a resident's shot increments both
+/// `world.kills` and `npc.kills`, keeping the sum `<= world.kills` (#25).
+#[test]
+fn shot_kill_increments_world_and_resident_kills() {
+    let mut w = world(16, 5, Point { x: 0, y: 0 }, Some(Wave::CURRENT));
+    let id = w.spawn_npc("ally", Point { x: 4, y: 2 }).unwrap();
+    give_cargo_gun(&mut w, id, "glock_19", Some("glockmag"), "9mm", 15);
+    w.set_resident_recoil(id, 44.0);
+    w.spawn_monster(Point { x: 8, y: 2 }, "log").unwrap();
+    w.zombies[0].hp = 1;
+    w.apply(Action::Wait);
+    assert!(w.zombies.is_empty(), "log should be dead");
+    assert_eq!(w.kills(), 1);
+    assert_eq!(w.npc(id).unwrap().kills, 1);
+}
+
+/// Checks the client query predicates used by talk-screen notes and the map
+/// gun warning: loaded rounds, out-of-ammo, aiming at player, and the map
+/// warning naming a hostile resident aiming within confident range (#27).
+#[test]
+fn resident_ui_queries_reflect_ammo_and_aim() {
+    let mut w = world(16, 5, Point { x: 2, y: 2 }, Some(Wave::CURRENT));
+    let id = w.spawn_npc("thug", Point { x: 6, y: 2 }).unwrap();
+    let (wid, _) = give_cargo_gun(&mut w, id, "glock_19", Some("glockmag"), "9mm", 2);
+    assert_eq!(w.resident_loaded_rounds(id), Some((2, 15)));
+    assert!(!w.resident_out_of_ammo(id));
+    assert!(!w.resident_aiming_at_player(id));
+    assert!(w.resident_aiming_at_survivor().is_none());
+
+    w.set_resident_recoil(id, 44.0);
+    assert!(w.resident_aiming_at_player(id));
+    assert_eq!(w.resident_aiming_at_survivor().map(|n| n.id), Some(id));
+
+    // Empty the loaded magazine with no spares.
+    w.spend_cargo_round(wid);
+    w.spend_cargo_round(wid);
+    assert_eq!(w.resident_loaded_rounds(id), Some((0, 15)));
+    assert!(w.resident_out_of_ammo(id));
+    assert!(w.resident_aiming_at_survivor().is_none());
+}
