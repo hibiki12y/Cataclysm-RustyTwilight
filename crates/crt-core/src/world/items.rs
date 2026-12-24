@@ -291,7 +291,7 @@ impl Items {
         !self.robot_items.is_empty()
     }
 
-    fn equip_weapon(&mut self, id: Option<u64>) {
+    pub(in crate::world) fn equip_weapon(&mut self, id: Option<u64>) {
         if self.weapon != id {
             self.attack = None;
         }
