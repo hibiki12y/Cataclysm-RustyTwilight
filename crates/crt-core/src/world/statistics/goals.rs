@@ -146,6 +146,23 @@ impl World<'_> {
                 return AchievementState::Failed;
             }
         }
+        let data = self.map.catalog();
+        for kill in &ach.kill_requirements {
+            if kill.op == Comparison::Le {
+                let count = count_kills(stats, data, kill.species.as_deref());
+                if !kill.op.matches(count, kill.count) {
+                    return AchievementState::Failed;
+                }
+            }
+        }
+        for skill in &ach.skill_requirements {
+            if skill.op == Comparison::Le {
+                let level = max_skill_level(stats, &skill.skill);
+                if !skill.op.matches(level, skill.level) {
+                    return AchievementState::Failed;
+                }
+            }
+        }
         AchievementState::Pending
     }
 
@@ -333,10 +350,15 @@ mod tests {
             Some(AchievementState::Failed)
         );
 
-        // Kill one zombie -> `kill_zombie` earned, `kill_zombie_50` revealed.
+        // Kill one zombie -> `kill_zombie` earned, `kill_zombie_50` revealed,
+        // and `kill_pacifist` fails immediately before day 7.
         w.happened(Happening::Kill {
             monster: "mon_zombie".into(),
         });
+        assert_eq!(
+            w.achievement_state("achievement_kill_pacifist").unwrap(),
+            Some(AchievementState::Failed)
+        );
         let earned = w.evaluate_achievements().unwrap();
         assert!(earned.iter().any(|id| id == "achievement_kill_zombie"));
         assert!(!earned
@@ -373,7 +395,7 @@ mod tests {
             .any(|id| id == "achievement_kill_in_first_minute"));
 
         let saved = w.snapshot().unwrap();
-        let mut restored = start;
+        let mut restored = start.clone();
         restored
             .restore_snapshot(&saved, |_| unreachable!())
             .unwrap();
@@ -383,6 +405,24 @@ mod tests {
                 .unwrap(),
             Some(AchievementState::Achieved { at_seconds: 10 })
         );
+
+        // Tampered snapshot with an unknown id or future timestamp is rejected.
+        let mut bad_id = serde_json::to_value(&saved).unwrap();
+        bad_id["features"]["statistics"]["achievements"]["fake_goal"] = json!(1);
+        let bad_id = serde_json::from_value(bad_id).unwrap();
+        assert!(start
+            .clone()
+            .restore_snapshot(&bad_id, |_| unreachable!())
+            .is_err());
+
+        let mut future_ts = serde_json::to_value(&saved).unwrap();
+        future_ts["features"]["statistics"]["achievements"]["achievement_kill_zombie"] =
+            json!(999_999_999);
+        let future_ts = serde_json::from_value(future_ts).unwrap();
+        assert!(start
+            .clone()
+            .restore_snapshot(&future_ts, |_| unreachable!())
+            .is_err());
 
         // Empty achievements omit the field in serialized JSON.
         let empty = serde_json::to_value(Statistics::default()).unwrap();

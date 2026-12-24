@@ -130,6 +130,14 @@ impl Subsystem for Statistics {
             "achievements need wave {}",
             gates::MISC_STATISTICS_GOALS
         );
+        if !self.achievements.is_empty() {
+            let now = world.seconds_survived();
+            let catalog = world.map.catalog().achievements_catalog()?;
+            for (id, &at_seconds) in &self.achievements {
+                ensure!(at_seconds <= now, "achievement timestamp in the future");
+                ensure!(catalog.get(id).is_some(), "unknown achievement {id}");
+            }
+        }
         let start = initial.features.statistics.as_deref();
         let none = Statistics::default();
         let start = start.unwrap_or(&none);
