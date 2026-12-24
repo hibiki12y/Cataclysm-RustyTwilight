@@ -119,7 +119,7 @@ fn fswitch_toggles_colored_rocks_and_floors_and_spawns_monster() {
         "..........",
         "R.........",
     ];
-    let mut w = build_world(&data, &rows, Point { x: 5, y: 0 }, Some(Wave::CURRENT));
+    let mut w = build_world(&data, &rows, Point { x: 0, y: 0 }, Some(Wave::CURRENT));
     let changed = w.flip_temple_switch(Point { x: 0, y: 0 }).unwrap();
     assert_eq!(changed, 8);
     assert_eq!(
@@ -152,7 +152,7 @@ fn fswitch_toggles_colored_rocks_and_floors_and_spawns_monster() {
     assert!(!w.event_queued(TimedEventKind::TempleSpawn));
 
     // `t_switch_even` toggles only odd row offsets from its y coordinate.
-    let mut w2 = build_world(&data, &rows, Point { x: 5, y: 0 }, Some(Wave::CURRENT));
+    let mut w2 = build_world(&data, &rows, Point { x: 0, y: 0 }, Some(Wave::CURRENT));
     let c2 = w2.flip_temple_switch(Point { x: 0, y: 1 }).unwrap();
     assert_eq!(c2, 4);
     assert_eq!(
@@ -230,7 +230,8 @@ fn temple_flood_expands_water_in_stages_and_persists() {
     );
 }
 
-/// Earlier waves (`0.209.0`) reject temple actions and flood triggers.
+/// Earlier waves (`0.209.0`) reject temple actions and flood triggers, and
+/// current-wave games refuse out-of-reach switches and pedestals.
 #[test]
 fn temple_actions_respect_wave_gate() {
     let data = temple_data();
@@ -244,4 +245,9 @@ fn temple_actions_respect_wave_gate() {
     assert!(old.use_temple_pedestal(Point { x: 1, y: 0 }).is_err());
     assert!(old.use_wyrm_pedestal(Point { x: 2, y: 0 }).is_err());
     assert!(old.start_temple_flood(2).is_err());
+
+    let mut far = build_world(&data, &["1PW.."], Point { x: 4, y: 0 }, Some(Wave::CURRENT));
+    assert!(far.flip_temple_switch(Point { x: 0, y: 0 }).is_err());
+    assert!(far.use_temple_pedestal(Point { x: 1, y: 0 }).is_err());
+    assert!(far.use_wyrm_pedestal(Point { x: 2, y: 0 }).is_err());
 }

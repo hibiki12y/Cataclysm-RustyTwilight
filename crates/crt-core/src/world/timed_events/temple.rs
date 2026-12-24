@@ -288,6 +288,9 @@ mod tests {
         let eye_kind = data.item_kind("petrified_eye").unwrap();
         w.insert_items(eye_kind, 1, Some(Point { x: 1, y: 0 }))
             .unwrap();
+        let before = w.clone();
+        // Exercise mid-game use (elapsed_moves > 0) so `give_starting_item` would fail.
+        w.advance_time(100).unwrap();
 
         assert!(w.use_wyrm_pedestal(Point { x: 1, y: 0 }).unwrap());
         assert_eq!(
@@ -298,15 +301,23 @@ mod tests {
         assert_eq!(w.monsters().len(), 1);
         assert!(w.event_queued(TimedEventKind::SpawnWyrms));
 
+        let saved = w.snapshot().unwrap();
+        let mut restored = before;
+        restored
+            .restore_snapshot(&saved, |_| unreachable!())
+            .unwrap();
+        assert!(restored.carrying_item_id("petrified_eye").is_some());
+        assert!(restored.event_queued(TimedEventKind::SpawnWyrms));
+
         let mut heard = 0;
         for _ in 0..60 {
-            w.advance_time(100).unwrap();
-            heard = heard.max(w.sound_at(Point { x: 0, y: 0 }));
-            if !w.event_queued(TimedEventKind::SpawnWyrms) {
+            restored.advance_time(100).unwrap();
+            heard = heard.max(restored.sound_at(Point { x: 0, y: 0 }));
+            if !restored.event_queued(TimedEventKind::SpawnWyrms) {
                 break;
             }
         }
-        assert_eq!(w.monsters().len(), 2);
+        assert_eq!(restored.monsters().len(), 2);
         assert!(heard >= 90, "heard={heard}");
     }
 }

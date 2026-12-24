@@ -110,6 +110,10 @@ pub(super) const PEDESTAL_WYRM: Job = Job {
 };
 
 impl World<'_> {
+    fn in_reach(&self, at: Point) -> bool {
+        self.player.x.abs_diff(at.x) <= 1 && self.player.y.abs_diff(at.y) <= 1
+    }
+
     fn temple_switch_at(&self, at: Point) -> bool {
         self.map
             .at(at)
@@ -137,6 +141,7 @@ impl World<'_> {
             "temple switch needs wave {}",
             gates::W_TEMPLE
         );
+        ensure!(self.in_reach(at), "temple switch is out of reach");
         let switch_id = self
             .map
             .at(at)
@@ -174,7 +179,7 @@ impl World<'_> {
             }
         }
         if self.lifecycle.is_some() {
-            let _ = self.schedule_event(TimedEventKind::TempleSpawn, 3);
+            self.schedule_event(TimedEventKind::TempleSpawn, 3)?;
         }
         Ok(changed)
     }
@@ -189,6 +194,7 @@ impl World<'_> {
             "temple pedestal needs wave {}",
             gates::W_TEMPLE
         );
+        ensure!(self.in_reach(at), "temple pedestal is out of reach");
         let cell = self.map.at(at).context("pedestal square out of bounds")?;
         ensure!(
             cell.terrain.id == "t_pedestal_temple",
@@ -224,6 +230,7 @@ impl World<'_> {
             "wyrm pedestal needs wave {}",
             gates::W_TEMPLE
         );
+        ensure!(self.in_reach(at), "wyrm pedestal is out of reach");
         let cell = self.map.at(at).context("pedestal square out of bounds")?;
         ensure!(
             cell.terrain.id == "t_pedestal_wyrm",
@@ -237,13 +244,13 @@ impl World<'_> {
             .catalog()
             .terrain("t_rock_floor")
             .context("catalog missing t_rock_floor")?;
-        self.dismiss_item(eye);
         let eye_kind = self
             .map
             .catalog()
             .item_kind(PETRIFIED_EYE)
             .context("catalog missing petrified_eye")?;
-        let _ = self.give_starting_item(eye_kind);
+        self.insert_items(eye_kind, 1, None)?;
+        self.dismiss_item(eye);
         let mut rng = Random(self.combat.0 ^ self.elapsed_moves ^ 0x7779_726d);
         if self.lifecycle.is_some() {
             self.spawn_wyrms_at_orifices(&mut rng);
