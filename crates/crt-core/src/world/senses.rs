@@ -558,6 +558,29 @@ impl World<'_> {
             .copied()
     }
 
+    /// Record a surveyed tile's terrain glyph in map memory (for GPS,
+    /// prospecting picks, and sonar scans). Returns `true` if newly added.
+    pub(in crate::world) fn reveal_tile(&mut self, p: Point) -> bool {
+        let Some(cell) = self.map.at(p) else {
+            return false;
+        };
+        let Some(s) = &mut self.senses else {
+            return false;
+        };
+        let i = index(&self.map, p);
+        let symbol = cell
+            .furniture
+            .map(|f| f.symbol)
+            .or_else(|| self.map.terrain_symbol(p))
+            .unwrap_or(cell.terrain.symbol);
+        let added = !s.here.memory.contains_key(&i);
+        s.here.memory.insert(i, symbol);
+        if (i as usize) < s.recorded.len() {
+            s.recorded[i as usize] = true;
+        }
+        added
+    }
+
     pub fn visibility(&self, p: Point) -> Visibility {
         if self.can_see(p) {
             Visibility::Visible
