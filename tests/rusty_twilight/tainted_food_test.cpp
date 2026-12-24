@@ -119,7 +119,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_tainted_food", "[.][crt_native_ta
     who.set_skill_level(skill_id("survival"), 0);
 
     auto water = item::spawn("water_clean", calendar::turn);
-    water->charges = 8;
+    water->charges = 2;
     water->poison = 5;
     water->set_flag(flag_id("DIRTY"));
     auto bottle = item::spawn("bottle_plastic", calendar::turn);
