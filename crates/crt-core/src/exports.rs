@@ -420,6 +420,7 @@ pub use crate::world::TrapChoice;
 pub use crate::world::TrapEffect;
 pub use crate::world::TrapEvent;
 pub use crate::world::TrapOutcome;
+pub use crate::world::TravelBlock;
 pub use crate::world::TrunkPlankReport;
 pub use crate::world::UnfinishedItem;
 pub use crate::world::UseDenial;

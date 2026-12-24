@@ -40,6 +40,7 @@ pub(crate) mod riding;
 mod throws;
 pub(crate) mod toolmods;
 pub(crate) mod transfer;
+pub(crate) mod translocator;
 mod turrets;
 pub(crate) mod unfinished;
 pub(crate) mod uses;

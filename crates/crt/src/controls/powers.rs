@@ -973,6 +973,8 @@ impl Session<'_> {
             {
                 self.open_panel(super::minirose::ID)?;
             }
+            // A translocation spell asks for its gate first.
+            '.' if menu.travels(world) => self.open_panel(super::translocator::ID)?,
             '.' => {
                 let result = menu.apply(&mut self.mission);
                 menu.blocked = result.is_err();
@@ -990,6 +992,14 @@ impl Session<'_> {
 }
 
 impl PowersMenu {
+    fn travels(self, world: &World) -> bool {
+        self.page == PowersPage::Spells
+            && world.in_wave(crt_core::gates::SM_TRANSLOCATOR)
+            && Self::spells(world)
+                .nth(self.index)
+                .is_some_and(|(spell, _)| world.translocation_spells().any(|it| it.id == spell.id))
+    }
+
     /// Report only what the visible menu can select. In particular, do not
     /// reveal a hidden creature by including it in the target list.
     pub(crate) fn info(self, world: &World) -> serde_json::Value {

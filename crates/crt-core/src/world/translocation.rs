@@ -5,7 +5,7 @@
 //! difference: [`World::translocate_to`] leaves the registered list untouched
 //! when a destination gate is missing or obstructed, instead of removing it.
 
-use anyhow::{ensure, Result};
+use anyhow::{bail, ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -90,6 +90,38 @@ fn is_translocator_cell(cell: Cell<'_>) -> bool {
     cell.furniture.is_some_and(|furn| {
         furn.site.examine.as_deref() == Some("translocator") || furn.flags.contains("TRANSLOCATOR")
     })
+}
+
+/// What keeps the survivor from a registered gate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TravelBlock {
+    Unregistered,
+    Dead,
+    Shell,
+    Riding,
+    Webbed,
+    Grabbed,
+    Aboard,
+    /// The gate is gone or cannot be stood on.
+    Missing,
+    /// A creature or a vehicle stands on the gate.
+    Occupied,
+}
+
+impl TravelBlock {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Unregistered => "translocator gate is not registered",
+            Self::Dead => "the survivor is dead",
+            Self::Shell => "leave the shell first",
+            Self::Riding => "dismount first",
+            Self::Webbed => "escape the web first",
+            Self::Grabbed => "break the grab first",
+            Self::Aboard => "leave the vehicle first",
+            Self::Missing => "translocator gate is missing",
+            Self::Occupied => "translocator gate is occupied",
+        }
+    }
 }
 
 fn validate_name(name: &str) -> Result<()> {
@@ -231,41 +263,57 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// Why a trip to the gate cannot be made now, if it cannot.
+    pub fn translocation_block(&self, zone: &str, position: Point) -> Option<TravelBlock> {
+        use TravelBlock::*;
+        if !self.in_wave(gates::SM_TRANSLOCATOR) || !self.knows_translocator(zone, position) {
+            return Some(Unregistered);
+        }
+        let held = [
+            (self.hp == 0, Dead),
+            (self.mutation_powered("SHELL2"), Shell),
+            (self.is_riding(), Riding),
+            (self.webbed() != 0, Webbed),
+            (self.grabbed(), Grabbed),
+            (self.boarded_vehicle().is_some(), Aboard),
+        ];
+        if let Some(&(_, block)) = held.iter().find(|(is, _)| *is) {
+            return Some(block);
+        }
+        let (map, monster) = if zone == self.active_zone() {
+            let monster = self.zombies.iter().any(|a| a.position == position);
+            (self.map(), monster)
+        } else {
+            match self.zones.parked.get(zone) {
+                Some(parked) => {
+                    let monster = parked.monsters.iter().any(|a| a.position == position);
+                    (&parked.map, monster)
+                }
+                None => return Some(Missing),
+            }
+        };
+        if check_gate_tile(map, position).is_err() {
+            Some(Missing)
+        } else if monster
+            || self.npc_in_zone(zone, position).is_some()
+            || self.vehicle_in_zone(zone, position).is_some()
+        {
+            Some(Occupied)
+        } else {
+            None
+        }
+    }
+
     /// Travel to a registered translocator gate in the active zone or a visited
     /// parked zone. Cross-zone travel delegates to [`World::enter_zone_at`].
     ///
     /// Unlike BN's `teleporter_list::translocate`, a missing or obstructed gate
     /// returns an error without deactivating the gate or altering any state.
     pub fn translocate_to(&mut self, zone: &str, position: Point) -> Result<()> {
-        ensure!(
-            self.in_wave(gates::SM_TRANSLOCATOR),
-            "translocator gates require newer rules"
-        );
-        ensure!(self.hp > 0, "the survivor is dead");
-        ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
-        ensure!(!self.is_riding(), "dismount first");
-        ensure!(self.webbed() == 0, "escape the web first");
-        ensure!(!self.grabbed(), "break the grab first");
-        ensure!(self.boarded_vehicle().is_none(), "leave the vehicle first");
-        ensure!(
-            self.knows_translocator(zone, position),
-            "translocator gate is not registered"
-        );
-
+        if let Some(block) = self.translocation_block(zone, position) {
+            bail!("{}", block.message());
+        }
         if zone == self.active_zone() {
-            check_gate_tile(self.map(), position)?;
-            ensure!(
-                !self.zombies.iter().any(|actor| actor.position == position),
-                "monster blocking translocator gate"
-            );
-            ensure!(
-                self.npc_in_zone(zone, position).is_none(),
-                "NPC blocking translocator gate"
-            );
-            ensure!(
-                self.vehicle_in_zone(zone, position).is_none(),
-                "vehicle blocking translocator gate"
-            );
             self.player = position;
             self.stop_haul();
             self.enter_player_web();
@@ -274,27 +322,6 @@ impl<'a> World<'a> {
             self.refresh_senses();
             Ok(())
         } else {
-            let parked = self
-                .zones
-                .parked
-                .get(zone)
-                .ok_or_else(|| anyhow::anyhow!("zone {zone} has not been visited"))?;
-            check_gate_tile(&parked.map, position)?;
-            ensure!(
-                !parked
-                    .monsters
-                    .iter()
-                    .any(|actor| actor.position == position),
-                "monster blocking translocator gate"
-            );
-            ensure!(
-                self.npc_in_zone(zone, position).is_none(),
-                "NPC blocking translocator gate"
-            );
-            ensure!(
-                self.vehicle_in_zone(zone, position).is_none(),
-                "vehicle blocking translocator gate"
-            );
             self.enter_zone_at(zone, None, position)
         }
     }
