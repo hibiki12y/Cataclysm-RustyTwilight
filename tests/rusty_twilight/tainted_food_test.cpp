@@ -66,6 +66,7 @@ TEST_CASE_METHOD(native_saves, "rusty_twilight_tainted_food", "[.][crt_native_ta
     auto& who = get_avatar();
     auto& here = get_map();
     who.set_skill_level(skill_id("survival"), 0);
+    REQUIRE_FALSE(who.wear_item(item::spawn("backpack"), false));
 
     struct meal {
         std::string key;
