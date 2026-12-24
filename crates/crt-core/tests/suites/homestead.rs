@@ -13,6 +13,8 @@ mod deconstruct;
 mod deployables;
 #[path = "../dialogue_topics.rs"]
 mod dialogue_topics;
+#[path = "../dig.rs"]
+mod dig;
 #[path = "../fluid_network.rs"]
 mod fluid_network;
 #[path = "../forage.rs"]

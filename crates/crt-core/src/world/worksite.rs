@@ -56,4 +56,12 @@ pub(super) const JOBS: &[&Job] = &[
     &interior::PEEPHOLE,
     &interior::CURTAIN_PEEK,
     &interior::CURTAIN_TEAR,
+    &dig::DIG_PIT,
+    &dig::DIG_CHANNEL,
+    &dig::FILL_PIT,
+    &dig::COVER_PIT,
+    &dig::UNCOVER_PIT,
+    &dig::CLEAR_RUBBLE,
+    &dig::PICKAXE,
+    &dig::JACKHAMMER,
 ];
