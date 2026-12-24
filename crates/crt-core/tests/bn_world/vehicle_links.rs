@@ -248,3 +248,30 @@ fn an_older_campaign_does_not_change() {
     assert!(!text.contains("summoned") && !text.contains("racked"));
     resume(&save, &w);
 }
+
+/// A follower on a seat of a parked car, with the survivor elsewhere, stays on
+/// it as in BN. The seat has the car around it, so there is no other place.
+#[test]
+fn a_passenger_keeps_the_seat_of_a_parked_car() {
+    let mut parts = Vec::new();
+    for x in -1..=1 {
+        parts.extend((-1..=1).map(|y| frame(x, y)));
+    }
+    let mut seat = part("seat", "seat", 0, 0);
+    seat["flags"] = json!(1);
+    seat["passenger_id"] = json!(2);
+    parts.push(seat);
+    let files = source(vec![vehicle(8, 4, parts)]);
+    files.write(
+        "o.-1.-1",
+        json!({"layers":vec![json!([["field",32399],["house_01",1]]);21],
+        "npcs":[{"name":"Neighbor","id":2,"abs_pos":[-4,-8,0],"my_fac":"your_followers",
+            "myclass":"NC_SCAVENGER","attitude":3,"in_vehicle":true,"str_max":9,
+            "chatbin":{"first_topic":"TALK_FRIEND"},"inv":[],
+            "body":{"torso":{"hp_cur":43,"hp_max":87}}}]}),
+    );
+    let save = files.load().unwrap();
+    let w = resume(&save, &game(&save));
+    let rider = w.npcs().find(|n| n.template == "bn_resident_2").unwrap();
+    assert_eq!(rider.position, Point { x: 68, y: 64 });
+}
