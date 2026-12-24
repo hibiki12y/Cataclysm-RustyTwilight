@@ -9,6 +9,8 @@ mod bile_release;
 mod breeding;
 #[path = "../butchery.rs"]
 mod butchery;
+#[path = "../control_attacks.rs"]
+mod control_attacks;
 #[path = "../encounter.rs"]
 mod encounter;
 #[path = "../encounter_items.rs"]

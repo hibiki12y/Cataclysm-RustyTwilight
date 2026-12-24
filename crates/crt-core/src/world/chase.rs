@@ -412,13 +412,14 @@ impl World<'_> {
                 && ["IMMOBILE", "RIDEABLE_MECH"]
                     .iter()
                     .any(|flag| self.gait_flag(&self.zombies[index], flag));
+            let attention = self.has_attention();
             let zombie = &mut self.zombies[index];
             let pos = zombie.position;
             let distance = range(pos, self.player);
             let attitude = if aim_mount {
                 MonsterAttitude::Attack
             } else {
-                zombie.attitude(self.player)
+                zombie.attitude_with_attention(self.player, attention)
             };
             // A rattlesnake can warn a nearby survivor without becoming hostile.
             if let Some((kind @ crate::SpecialAttack::Rattle, cost)) = special {

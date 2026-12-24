@@ -3,7 +3,7 @@
 
 mod advanced;
 mod bosses;
-mod control;
+pub(in crate::world) mod control;
 mod deployers;
 mod effects;
 mod foraging;

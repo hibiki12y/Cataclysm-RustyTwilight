@@ -108,6 +108,14 @@ impl Monster<'_> {
 
     /// The survivor's actual position matters for monsters that keep their distance.
     pub fn attitude(&self, player: Point) -> MonsterAttitude {
+        self.attitude_with_attention(player, false)
+    }
+
+    pub(in crate::world) fn attitude_with_attention(
+        &self,
+        player: Point,
+        attention: bool,
+    ) -> MonsterAttitude {
         if self.timers.friendly_until.is_some() {
             return MonsterAttitude::Friend;
         }
@@ -148,7 +156,7 @@ impl Monster<'_> {
                 .x
                 .abs_diff(self.position.x)
                 .max(player.y.abs_diff(self.position.y));
-            if super::mood::nether_attack(def, false) {
+            if super::mood::nether_attack(def, attention) {
                 return MonsterAttitude::Attack;
             }
             // A card swipe or payment changes only the friendly flag.
