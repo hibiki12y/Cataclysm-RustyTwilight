@@ -1657,7 +1657,11 @@ impl World<'_> {
         };
         let survivor = self.survivor.expect("ranged survivor");
         let assist = self.throw_assist();
-        let strength = assist.unwrap_or(survivor.strength);
+        let strength = assist.unwrap_or(if self.railgun_throws(item.kind) {
+            survivor.strength.saturating_mul(2)
+        } else {
+            survivor.strength
+        });
         let mut damage = self
             .map
             .catalog()

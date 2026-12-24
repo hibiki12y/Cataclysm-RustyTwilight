@@ -489,7 +489,7 @@ impl World<'_> {
             std::array::from_fn(|i| enabled[i] && rolls.below([9000, 3000, 360, 3000][i]) == 0);
         if acid {
             for part in crate::BodyPart::MAIN {
-                self.receive_damage(part, 1, crate::InjuryKind::Bash);
+                self.receive_unshielded(part, 1, crate::InjuryKind::Bash);
             }
         }
         if noise {

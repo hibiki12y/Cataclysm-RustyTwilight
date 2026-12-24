@@ -1267,6 +1267,7 @@ impl<'a> World<'a> {
         load: Load,
         reach: bool,
     ) {
+        let elapsed = self.thaw(elapsed);
         let start = self.elapsed_moves;
         self.ledger_clock = Some(start);
         self.tend_fuses();

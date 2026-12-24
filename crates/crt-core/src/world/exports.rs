@@ -7,6 +7,7 @@ pub use super::ailments::NativeModifier;
 pub use super::backlog::Backlog;
 pub use super::backlog::BacklogEntry;
 pub use super::bionics::SurgeryPreview;
+pub use super::bionics::BionicAim;
 pub use super::bionics::SurgeryReport;
 pub use super::bionics::{ImplantSign, SignKind};
 pub use super::bn_save::BnSave;

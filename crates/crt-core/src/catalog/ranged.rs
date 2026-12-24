@@ -140,6 +140,17 @@ pub struct GunStats {
 }
 
 impl GunStats {
+    /// Range and damage of a gun that shoots no cartridge, as the built-in
+    /// guns of implants do.
+    pub(crate) fn own_shot(&self) -> (u16, Vec<DamageUnit>) {
+        let units = self.projectile.damage.iter().map(|d| DamageUnit {
+            kind: d.kind,
+            amount: d.amount.max(0.) as u16,
+            penetration: d.penetration.max(0.) as u16,
+        });
+        (self.projectile.range.clamp(0, i32::from(u16::MAX)) as u16, units.collect())
+    }
+
     /// Apply imported per-item ranged bonuses (`I20`).
     pub(crate) fn apply_item_bonuses(&mut self, bonuses: &crate::character::ItemBonuses) {
         self.projectile.range = self.projectile.range.saturating_add(bonuses.range).max(0);

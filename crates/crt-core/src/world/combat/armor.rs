@@ -474,6 +474,10 @@ impl World<'_> {
                 unit.amount = kept;
                 damage = DamageReport::mitigated(unit.kind, full, kept, impact.scale);
             }
+            let through = self.shield_absorb(unit.kind, damage.dealt);
+            if through != damage.dealt {
+                damage = DamageReport::mitigated(unit.kind, damage.raw, through, impact.scale);
+            }
             blocked = blocked.saturating_add(damage.blocked);
             report.damage.push(damage);
         }

@@ -1,4 +1,5 @@
 mod achievements;
+mod bionic_powers;
 mod body;
 pub(crate) mod campaign;
 mod combat;

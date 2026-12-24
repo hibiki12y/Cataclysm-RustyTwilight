@@ -12,6 +12,8 @@ mod timers;
 pub(in crate::world) use survival::{marked_volume, recycled, whole_water, FILTERED};
 pub use survival::{ImplantSign, SignKind};
 mod travel;
+mod uses;
+pub use uses::BionicAim;
 mod weapons;
 use super::core_scripts::minirose;
 use super::{gates, rules::Wave, Outcome, World, MOVES_PER_TURN};
@@ -476,6 +478,10 @@ impl<'a> World<'a> {
                 "generator needs a compatible fuel source"
             );
         }
+        ensure!(
+            !(on && id == defense::SHIELD && self.shield_shorted()),
+            "the shield is shorted out"
+        );
         let state = self.bionics.as_mut().expect("installed");
         if on {
             ensure!(
@@ -501,6 +507,9 @@ impl<'a> World<'a> {
             if let Some(d) = &mut state.devices {
                 d.switch(b, false);
             }
+        }
+        if !on && id == defense::SHIELD {
+            self.discharge_shield();
         }
         if b.implant_weapon() {
             self.clear_weapon_attack();

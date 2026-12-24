@@ -276,8 +276,7 @@ impl World<'_> {
         };
         let buffs = self.martial_bonuses(self.weapon(), now);
         let skill = self
-            .skill("dodge")
-            .max(if self.bionic_active("bio_cqb") { 5 } else { 0 });
+            .cqb_skill("dodge");
         let mut dodge = (f32::from(s.dexterity) / 4.
             + f32::from(skill)
             + buffs.dodge

@@ -25,7 +25,7 @@ use serde::Serialize;
 
 use super::{Action, Item, ItemInstance, Outcome, World};
 use crate::{
-    random::Random, BodyPart, Distance, ExplosionStats, ItemDefinition, Point, ShotStats, Side,
+    random::Random, BodyPart, Distance, ExplosionStats, Point, ShotStats, Side,
 };
 
 const MAX_RECOIL: f64 = 3000.0;
@@ -681,8 +681,10 @@ impl World<'_> {
         if !self.can_throw(id) {
             return None;
         }
-        let (weight, volume) = self.thrown_dimensions(self.instance(id)?);
-        Some(ItemDefinition::throw_range_for(
+        let item = self.instance(id)?;
+        let (weight, volume) = self.thrown_dimensions(item);
+        Some(self.throw_reach(
+            item.kind,
             self.throw_assist().unwrap_or(self.survivor?.strength),
             weight,
             volume,
@@ -699,7 +701,8 @@ impl World<'_> {
         let item = self.instance(id).ok_or(Outcome::CannotThrow)?;
         let profile = self.spell_survivor().expect("ranged survivor");
         let (weight, volume) = self.thrown_dimensions(item);
-        let range = ItemDefinition::throw_range_for(
+        let range = self.throw_reach(
+            item.kind,
             self.throw_assist().unwrap_or(profile.strength),
             weight,
             volume,

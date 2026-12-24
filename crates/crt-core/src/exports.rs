@@ -388,6 +388,7 @@ pub use crate::world::StatisticsCatalog;
 pub use crate::world::StoppedTool;
 pub use crate::world::Subject;
 pub use crate::world::SurgeryPreview;
+pub use crate::world::BionicAim;
 pub use crate::world::SurgeryReport;
 pub use crate::world::Survivor;
 pub use crate::world::TaintTags;

@@ -824,6 +824,11 @@ impl World<'_> {
         now_left: Option<(Option<crate::ShotStats>, Vec<DamageUnit>)>,
     ) -> Option<Passed> {
         let kind = shot.special();
+        if defender == Target::Player && self.uncanny_evade(now) {
+            report.result = HitResult::Dodge;
+            self.combat_state().record(report);
+            return None;
+        }
         if kind == Some(Boomer) {
             if defender == Target::Player && self.combat_effects_enabled() {
                 self.inflict(CombatCondition::Blinded, now, 12);
