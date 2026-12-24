@@ -148,6 +148,7 @@ impl MapLibrary {
         if let Some(index) = &mut self.starts {
             let snippets = serde_json::from_str(text)?;
             index.nested.snippets.add(&snippets);
+            self.extras.add_snippet(&snippets);
             if let Some(rules) = &mut self.rules {
                 rules.nested.snippets.add(&snippets);
             }

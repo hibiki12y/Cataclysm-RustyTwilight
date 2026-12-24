@@ -41,6 +41,8 @@ mod library;
 mod look;
 #[path = "../map_annotations.rs"]
 mod map_annotations;
+#[path = "../map_extra_nature.rs"]
+mod map_extra_nature;
 #[path = "../map_extra_wrecks.rs"]
 mod map_extra_wrecks;
 #[path = "../map_extras.rs"]
