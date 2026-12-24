@@ -1,147 +1,260 @@
 //! Social robot attacks (`gates::ROBOT_SOCIAL`, BN `src/monattack.cpp`:
-//! `parrot`, `parrot_at_danger`, and `photograph`).
+//! `parrot`, `parrot_at_danger` and `photograph`).
 //!
-//! - `PARROT` / `PARROT_AT_DANGER`: emit a line from `speech` data as sound
-//!   (alerting nearby monsters); `PARROT_AT_DANGER` speaks only when an enemy
-//!   is visible.
-//! - `PHOTOGRAPH`: verifies police identity badges (`PROF_POLICE` +
-//!   `badge_deputy`, `PROF_PD_DET` + `badge_detective`, `PROF_SWAT` +
-//!   `badge_swat`, `PROF_CYBERCO` + `badge_cybercop`) and otherwise schedules
-//!   a W21 `TimedEventKind::RobotAttack` dispatch at most once.
+//! - `PARROT` / `PARROT_AT_DANGER`: one chance in twenty at each action to say
+//!   a line of the `speech` data, as loud as the data says;
+//!   `PARROT_AT_DANGER` only while the monster sees its enemy.
+//! - `PHOTOGRAPH`: a police eyebot checks the badge of an officer and
+//!   otherwise photographs the survivor, calls a police robot and is done for
+//!   good.
 
-use super::super::{gates, timed_events::TimedEventKind, World};
-use crate::{random::Random, Point};
-use anyhow::{ensure, Context, Result};
+use super::{
+    distance,
+    named::{always, declared, AttackText, Handles, NamedAttack, Performed, Plan, Turn},
+    World,
+};
+use crate::world::{gates, timed_events::TimedEventKind};
+use std::borrow::Cow;
 
-/// Visual range in which an eyebot can photograph the survivor
-/// (BN `src/monattack.cpp:3436`).
+/// Visual range of an eyebot (BN `within_visual_range( z, 6 )`).
 const EYEBOT_RANGE: u16 = 6;
-/// Alert sound volume emitted when an eyebot snaps a photograph
-/// (BN `src/monattack.cpp:3566`).
+/// Volume of the robotic voice of an eyebot.
 const PHOTO_VOLUME: u8 = 80;
-/// Delay in seconds before police backup arrives after a photograph.
-const PHOTO_DISPATCH_SECONDS: u32 = 30;
+/// Moves that the photograph takes.
+const PHOTO_COST: u32 = 150;
 
-/// BN police badge verification pairs `(trait_id, worn_badge_item_id)`
-/// (BN `src/monattack.cpp:3448-3515`).
-const OFFICER_BADGES: [(&str, &str); 4] = [
-    ("PROF_POLICE", "badge_deputy"),
-    ("PROF_PD_DET", "badge_detective"),
-    ("PROF_SWAT", "badge_swat"),
-    ("PROF_CYBERCO", "badge_cybercop"),
+/// An officer: the trait, the badge, how often the eyebot leaves (one in this
+/// many) and what it says when it leaves or stays.
+struct Officer {
+    profession: &'static str,
+    badge: &'static str,
+    leave: u64,
+    gone: (&'static str, &'static str),
+    stays: (&'static str, &'static str),
+}
+
+const AS_OFFICER: (&str, &str) = (
+    "드론이 당신을 대응 중인 경찰로 인정하고 지켜봅니다.",
+    "It acknowledges you as an officer responding, but hangs around to watch.",
+);
+const OFFICER_GONE: (&str, &str) = (
+    "드론이 LED를 깜빡이고 떠납니다. 현장에 경찰이 있습니다.",
+    "It flashes a LED and departs.  Human officer on scene.",
+);
+
+/// BN `src/monattack.cpp`, in the order of `photograph`.
+const OFFICERS: [Officer; 5] = [
+    Officer {
+        profession: "PROF_POLICE",
+        badge: "badge_deputy",
+        leave: 3,
+        gone: OFFICER_GONE,
+        stays: AS_OFFICER,
+    },
+    Officer {
+        profession: "PROF_PD_DET",
+        badge: "badge_detective",
+        leave: 4,
+        gone: OFFICER_GONE,
+        stays: AS_OFFICER,
+    },
+    Officer {
+        profession: "PROF_SWAT",
+        badge: "badge_swat",
+        leave: 3,
+        gone: (
+            "드론이 LED를 깜빡이고 떠납니다. SWAT이 맡았습니다.",
+            "It flashes a LED and departs.  SWAT's working the area.",
+        ),
+        stays: (
+            "드론이 당신을 현장의 SWAT으로 인정하고 지켜봅니다.",
+            "It acknowledges you as SWAT onsite, but hangs around to watch.",
+        ),
+    },
+    Officer {
+        profession: "PROF_CYBERCO",
+        badge: "badge_cybercop",
+        leave: 3,
+        gone: (
+            "드론이 LED를 깜빡이고 떠납니다. 기계끼리의 인사일까요?",
+            "It winks a LED and departs.  One machine to another?",
+        ),
+        stays: AS_OFFICER,
+    },
+    Officer {
+        profession: "PROF_FED",
+        badge: "badge_marshal",
+        leave: 1,
+        gone: (
+            "드론이 LED를 깜빡이고 떠납니다. 연방요원이 맡았습니다.",
+            "It flashes a LED and departs.  The Feds got this.",
+        ),
+        stays: AS_OFFICER,
+    },
 ];
 
-/// A spoken line emitted by `PARROT` or `PARROT_AT_DANGER`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SpeechLine {
-    pub text: String,
-    pub volume: u8,
-}
+pub(in crate::world) const PARROT: NamedAttack = NamedAttack {
+    handles: Handles::Id("PARROT"),
+    wave: gates::ROBOT_SOCIAL,
+    name: AttackText::new("흉내 내기", "Parrot"),
+    accepts: always,
+    cooldown: declared,
+    switches_off: false,
+    memory: None,
+    prepare: |world, turn| world.monster_index(turn.slot).map(|_| Plan::default()),
+    perform: |world, turn, _| world.parrot(turn),
+};
 
-/// Outcome of an eyebot `PHOTOGRAPH` attack.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PhotoOutcome {
-    Ignored,
-    OfficerAcknowledged,
-    Dispatched,
-}
+pub(in crate::world) const PARROT_AT_DANGER: NamedAttack = NamedAttack {
+    handles: Handles::Id("PARROT_AT_DANGER"),
+    wave: gates::ROBOT_SOCIAL,
+    name: AttackText::new("흉내 내기", "Parrot"),
+    accepts: always,
+    cooldown: declared,
+    switches_off: false,
+    memory: None,
+    prepare: |world, turn| {
+        turn.foe?;
+        world.monster_index(turn.slot).map(|_| Plan::default())
+    },
+    perform: |world, turn, _| world.parrot(turn),
+};
 
-fn distance(a: Point, b: Point) -> u16 {
-    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+pub(in crate::world) const PHOTOGRAPH: NamedAttack = NamedAttack {
+    handles: Handles::Id("PHOTOGRAPH"),
+    wave: gates::ROBOT_SOCIAL,
+    name: AttackText::new("사진 촬영", "Photograph"),
+    accepts: always,
+    cooldown: declared,
+    switches_off: true,
+    memory: None,
+    prepare: |world, turn| world.photo_plan(turn),
+    perform: |world, turn, _| world.photograph(turn),
+};
+
+fn both((ko, en): (&'static str, &'static str)) -> AttackText {
+    AttackText::new(ko, en)
 }
 
 impl World<'_> {
-    /// Whether the social robot attack rules apply in this campaign.
-    pub(in crate::world) fn robot_social_enabled(&self) -> bool {
-        self.in_wave(gates::ROBOT_SOCIAL)
-    }
-
-    /// Whether the survivor carries a matching police trait and worn badge
-    /// (BN `src/monattack.cpp:3448-3515`).
-    fn verified_officer(&self) -> bool {
-        OFFICER_BADGES.iter().any(|&(trait_id, badge_id)| {
-            self.has_mutation(trait_id)
-                && self
-                    .worn_armor_ids()
-                    .filter_map(|id| self.instance(id))
-                    .any(|it| self.item_id(it.kind) == badge_id)
+    /// BN `parrot_common`: one line of the species, as loud as the data says.
+    fn parrot(&mut self, turn: &Turn<'_>) -> Performed {
+        let Some(index) = self.monster_index(turn.slot) else {
+            return Performed::No;
+        };
+        if self.combat_state().rolls.below(20) != 0 {
+            return Performed::No;
+        }
+        let (at, kind) = {
+            let actor = &self.zombies[index];
+            (actor.position, actor.kind.id().to_owned())
+        };
+        let lines = self.map.catalog().speech_for(&kind);
+        if lines.is_empty() {
+            return Performed::No;
+        }
+        let count = lines.len() as u64;
+        let pick = self.combat_state().rolls.below(count) as usize;
+        let (text, volume) = self.map.catalog().speech_for(&kind)[pick].clone();
+        if volume > 0 {
+            self.noise(at, volume, turn.now);
+        }
+        if distance(at, self.player) > u16::from(volume) {
+            return Performed::Yes;
+        }
+        Performed::Saying(AttackText {
+            ko: Cow::Owned(text.clone()),
+            en: Cow::Owned(text),
         })
     }
 
-    /// Trigger `PARROT` (when `at_danger_only == false`) or `PARROT_AT_DANGER`
-    /// (when `at_danger_only == true`) for monster `index`.
-    ///
-    /// Emits the spoken line's volume as sound at the monster's position so
-    /// nearby hearing monsters can react. Returns `Ok(None)` when silenced,
-    /// when no speech line exists for the species, or when `at_danger_only`
-    /// is true and no enemy is visible.
-    pub fn monster_parrot(
-        &mut self,
-        index: usize,
-        at_danger_only: bool,
-    ) -> Result<Option<SpeechLine>> {
-        ensure!(self.robot_social_enabled(), "robot social rules disabled");
-        let (pos, kind, slot, visible) = {
-            let actor = self.zombies.get(index).context("unknown monster")?;
-            let seen = distance(actor.position, self.player) <= 20
-                && self.map.sees(actor.position, self.player);
-            (
-                actor.position,
-                actor.kind.id().to_owned(),
-                actor.spawn_index,
-                seen,
-            )
-        };
-        if at_danger_only && !visible {
-            return Ok(None);
-        }
-        let lines = self.map.catalog().speech_for(&kind);
-        if lines.is_empty() {
-            return Ok(None);
-        }
-        let mut rng = Random(self.elapsed_moves ^ (slot as u64).rotate_left(16) ^ 0x7061_7272_6f74);
-        let (text, volume) = lines[rng.below(lines.len() as u64) as usize].clone();
-        if volume > 0 {
-            self.noise(pos, volume, self.elapsed_moves);
-        }
-        Ok(Some(SpeechLine { text, volume }))
+    /// The officer profile that the survivor wears the badge of.
+    fn verified_officer(&self) -> Option<&'static Officer> {
+        OFFICERS.iter().find(|officer| {
+            self.has_mutation(officer.profession)
+                && self
+                    .worn_armor_ids()
+                    .filter_map(|id| self.instance(id))
+                    .any(|it| self.item_id(it.kind) == officer.badge)
+        })
     }
 
-    /// Trigger `PHOTOGRAPH` for monster `index`.
-    ///
-    /// Checks `POLICE_EYEBOT` flag, visual range `6`, and matching police
-    /// identity badges. If not an authorized officer and no `RobotAttack`
-    /// event is already queued, emits volume-80 alert noise and schedules
-    /// `TimedEventKind::RobotAttack` **once**.
-    pub fn monster_photograph(&mut self, index: usize) -> Result<PhotoOutcome> {
-        ensure!(self.robot_social_enabled(), "robot social rules disabled");
-        let (pos, is_eyebot, in_range, friendly) = {
-            let actor = self.zombies.get(index).context("unknown monster")?;
-            let is_eyebot = actor
-                .definition
-                .is_some_and(|d| d.flags.contains("POLICE_EYEBOT"));
-            let in_range = distance(actor.position, self.player) <= EYEBOT_RANGE
-                && self.map.sees(actor.position, self.player);
-            (
-                actor.position,
-                is_eyebot,
-                in_range,
-                actor.on_survivors_side(),
-            )
+    fn weapon_id(&self) -> Option<&str> {
+        let item = self.instance(self.weapon_instance()?)?;
+        Some(self.item_id(item.kind))
+    }
+
+    /// A police eyebot that sees the survivor nearby. A friendly one only
+    /// marks targets in BN, which CRT does not have.
+    fn photo_plan(&self, turn: &Turn<'_>) -> Option<Plan> {
+        let actor = &self.zombies[self.monster_index(turn.slot)?];
+        let police = actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind))
+            .is_some_and(|d| d.flags.contains("POLICE_EYEBOT"));
+        let sees = distance(actor.position, self.player) <= EYEBOT_RANGE
+            && self.map.sees(actor.position, self.player);
+        if !police || !sees || actor.on_survivors_side() {
+            return None;
+        }
+        let officer = self.verified_officer().is_some();
+        // A suspect in police handcuffs is left alone.
+        if !officer && self.weapon_id() == Some("e_handcuffs") {
+            return None;
+        }
+        Some(Plan {
+            cost: if officer { 0 } else { PHOTO_COST },
+            ..Plan::default()
+        })
+    }
+
+    fn photograph(&mut self, turn: &Turn<'_>) -> Performed {
+        let Some(index) = self.monster_index(turn.slot) else {
+            return Performed::No;
         };
-        if friendly || !is_eyebot || !in_range {
-            return Ok(PhotoOutcome::Ignored);
+        if let Some(officer) = self.verified_officer() {
+            if officer.leave > 1 && self.combat_state().rolls.below(officer.leave) != 0 {
+                return Performed::Saying(both(officer.stays));
+            }
+            // It leaves without a wreck and without loot.
+            let mut actor = self.zombies.remove(index);
+            actor.clear_pursuit();
+            return Performed::Saying(both(officer.gone));
         }
-        if self.verified_officer() {
-            return Ok(PhotoOutcome::OfficerAcknowledged);
+        let at = self.zombies[index].position;
+        let kind = self.zombies[index].kind.id().to_owned();
+        self.noise(at, PHOTO_VOLUME, turn.now);
+        let weapon = self.weapon_instance().and_then(|id| self.instance(id));
+        let order = match weapon {
+            Some(item) if self.map.catalog().gun_stats(item.kind).is_some() => {
+                Some(("\"총 버려! 당장!\"", "\"Drop your gun! Now!\""))
+            }
+            Some(_) => Some(("\"무기 버려! 당장!\"", "\"Drop your weapon! Now!\"")),
+            None => None,
+        };
+        let mut ko = "사진을 찍습니다! \"…데이터베이스 연결 끊김!\"".to_owned();
+        let mut en = "It takes your picture! \"…database connection lost!\"".to_owned();
+        if let Some((k, e)) = order {
+            ko = format!("{ko} {k}");
+            en = format!("{en} {e}");
         }
-        if self.event_queued(TimedEventKind::RobotAttack) {
-            return Ok(PhotoOutcome::Ignored);
+        let lines = self.map.catalog().speech_for(&kind);
+        if let Some((text, volume)) = lines.first().cloned() {
+            if volume > 0 {
+                self.noise(at, volume, turn.now);
+            }
+            ko = format!("{ko} {text}");
+            en = format!("{en} {text}");
         }
-        self.noise(pos, PHOTO_VOLUME, self.elapsed_moves);
         if self.lifecycle.is_some() {
-            self.schedule_event(TimedEventKind::RobotAttack, PHOTO_DISPATCH_SECONDS)?;
+            let wait = 15 + self.combat_state().rolls.below(16) as u32;
+            // A world with too many events gets no robot, as nothing else can.
+            let _ = self.schedule_event(TimedEventKind::RobotAttack, wait);
         }
-        Ok(PhotoOutcome::Dispatched)
+        self.switch_off_attack(turn.slot, "PHOTOGRAPH");
+        Performed::Saying(AttackText {
+            ko: Cow::Owned(ko),
+            en: Cow::Owned(en),
+        })
     }
 }
