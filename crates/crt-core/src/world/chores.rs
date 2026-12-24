@@ -5,7 +5,7 @@
 mod build;
 pub(in crate::world) mod farm;
 pub(in crate::world) mod fetch;
-mod gather;
+pub(in crate::world) mod gather;
 mod multiple;
 mod rules;
 pub(in crate::world) mod sorting;
