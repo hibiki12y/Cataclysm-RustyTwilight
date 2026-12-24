@@ -8,6 +8,7 @@ mod taste;
 pub(crate) use ledger::{Ledger, MoodRules};
 pub use ledger::{MoraleGain, MoraleSource, MoraleSubject};
 pub(crate) use play::PetPlayMorale;
+pub use rust::{rust_rate, SkillRust};
 pub(crate) use taste::FungicideMorale;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +27,13 @@ pub struct Training {
     /// Original BN peak for skills that still earn the rust recovery bonus.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub recovery: BTreeMap<String, u8>,
+    /// Optional BN `SKILL_RUST` mode. Omitted when off (the default).
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) rust_mode: Option<SkillRust>,
     /// BN's per-skill switch applies to practice, including spell study.
     /// A teacher can still grant exercise directly via SkillLevel::train.
     #[serde(
@@ -176,6 +184,7 @@ impl Training {
             skills: profile.skills.clone(),
             practice: BTreeMap::new(),
             recovery: BTreeMap::new(),
+            rust_mode: None,
             disabled_training: BTreeSet::new(),
             stats: profile.stats,
             traits: profile.traits.clone(),
@@ -405,16 +414,17 @@ impl Training {
     }
 
     pub(crate) fn validate(&self, initial: &Self) -> Result<()> {
-        // Promotions are irreversible. A checkpoint cannot add a new bonus,
-        // change its target, or discard one before the original peak.
+        let rusts = self.rust_mode.is_some();
+        // Promotions are irreversible unless optional skill rust is enabled.
+        // A rusted skill records its peak in `recovery` for 2x recovery XP.
         ensure!(
             self.recovery.iter().all(|(id, &peak)| {
-                initial.recovery.get(id) == Some(&peak)
+                (rusts || initial.recovery.get(id) == Some(&peak))
                     && self.skills.contains_key(id)
                     && self.level(id) < peak
                     && peak <= 10
             }) && initial.recovery.iter().all(|(id, &peak)| {
-                self.level(id) >= peak || self.recovery.get(id) == Some(&peak)
+                self.level(id) >= peak || self.recovery.get(id).is_some_and(|&p| p >= peak)
             }),
             "invalid skill recovery target"
         );
@@ -428,14 +438,15 @@ impl Training {
                 && (1..=10).contains(&self.next_decay)
                 && self.skills.len() <= 4096
                 && self.experience >= initial.experience
-                && initial.practice.iter().all(|(id, xp)| {
-                    self.level(id) > initial.level(id)
-                        || self.practice.get(id).is_some_and(|n| n >= xp)
-                })
-                && initial
-                    .skills
-                    .iter()
-                    .all(|(id, &level)| self.level(id) >= level && self.skills.contains_key(id))
+                && (rusts
+                    || initial.practice.iter().all(|(id, xp)| {
+                        self.level(id) > initial.level(id)
+                            || self.practice.get(id).is_some_and(|n| n >= xp)
+                    }))
+                && (rusts
+                    || initial.skills.iter().all(|(id, &level)| {
+                        self.level(id) >= level && self.skills.contains_key(id)
+                    }))
                 && self
                     .skills
                     .iter()
@@ -446,14 +457,16 @@ impl Training {
                     .all(|(id, &xp)| self.skills.contains_key(id) && xp < self.required(id)),
             "invalid saved skill or focus"
         );
-        let mut minimum = 0u64;
-        for (id, &level) in &self.skills {
-            for earned in initial.level(id)..level {
-                minimum += 100 * (1 + u64::from(earned)).pow(2);
+        if !rusts {
+            let mut minimum = 0u64;
+            for (id, &level) in &self.skills {
+                for earned in initial.level(id)..level {
+                    minimum += 100 * (1 + u64::from(earned)).pow(2);
+                }
+                minimum += u64::from(self.practice.get(id).copied().unwrap_or(0));
             }
-            minimum += u64::from(self.practice.get(id).copied().unwrap_or(0));
+            ensure!(minimum <= self.experience, "unearned skill levels");
         }
-        ensure!(minimum <= self.experience, "unearned skill levels");
         Ok(())
     }
 }

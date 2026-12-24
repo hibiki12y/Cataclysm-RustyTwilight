@@ -249,9 +249,25 @@ impl World<'_> {
         }
         let now = self.taste_minutes(self.elapsed_moves);
         let turn = self.elapsed_moves / TURN;
+        let rust_active = self.in_wave(super::gates::SM_EXERCISE)
+            && self
+                .training
+                .as_ref()
+                .is_some_and(|t| t.rust_mode() != crate::character::SkillRust::Off);
+        let intel = self.training.as_ref().map_or(8, |t| t.stats.intelligence);
         let training = self.training.as_mut().expect("training enabled");
         training.advance_taste(now - last_taste);
         training.advance_ledger(now - last_taste, turn - last_turn);
+        if rust_active {
+            const HOUR: u64 = super::exercise::MOVES_PER_HOUR;
+            for _ in start / HOUR..self.elapsed_moves / HOUR {
+                training.rust_hour(intel);
+            }
+            let melee = training.level("melee");
+            if let Some(survivor) = self.survivor.as_mut() {
+                survivor.melee = melee;
+            }
+        }
         match result {
             Outcome::Missed | Outcome::Hit | Outcome::Killed => {
                 // Combat practice has its lessons in the blow itself.

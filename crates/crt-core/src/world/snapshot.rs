@@ -711,6 +711,10 @@ impl<'a> World<'a> {
             let mut original = self.survivor.context("missing original survivor")?;
             if let Some(learned) = &s.training {
                 let initial = self.training.as_ref().context("training disabled")?;
+                ensure!(
+                    learned.rust_mode.is_none() || self.in_wave(super::gates::SM_EXERCISE),
+                    "skill rust requires newer rules"
+                );
                 learned.validate(initial)?;
                 let filtered = s.bionics.as_ref().is_some_and(|b| b.filtered());
                 self.check_mood(
