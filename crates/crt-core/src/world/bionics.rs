@@ -8,6 +8,7 @@ use generators::Devices;
 mod senses;
 mod surgery;
 mod survival;
+mod timers;
 pub(in crate::world) use survival::{marked_volume, recycled, whole_water, FILTERED};
 pub use survival::{ImplantSign, SignKind};
 mod travel;
@@ -203,7 +204,8 @@ impl Bionics {
     }
     /// Pay large idle intervals in batches. On a shortfall resolve devices
     /// in stable id order, then bulk-pay the ones that remain.
-    fn advance(&mut self, data: &Catalog, mut seconds: u64) {
+    fn advance(&mut self, data: &Catalog, seconds: u64) {
+        let mut seconds = self.pay_timed(data, seconds);
         if seconds > 0 && self.pay_first_second(data) {
             seconds -= 1;
         }

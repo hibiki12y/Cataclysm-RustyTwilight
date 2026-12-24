@@ -49,6 +49,9 @@ pub(super) struct Mutations {
     progression: Option<Vec<DoseEvent>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     powered: Option<std::collections::BTreeMap<String, u64>>,
+    /// Powers that a BN save left on, with the turn of their next payment.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    resumed: std::collections::BTreeMap<String, u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     smart: bool,
     #[serde(default, skip_serializing_if = "BodyState::is_empty")]
@@ -162,6 +165,7 @@ impl Mutations {
         if let Some(on) = &mut self.powered {
             on.retain(|id, _| self.active.contains(id));
         }
+        self.resumed.retain(|id, _| self.active.contains(id));
         if self.progression.is_some() {
             self.update_modifiers(data);
         }
@@ -303,6 +307,7 @@ impl<'a> World<'a> {
             marloss: Vec::new(),
             progression: None,
             powered: None,
+            resumed: Default::default(),
             smart: false,
             body_powers: Default::default(),
             phobias: Default::default(),
@@ -514,6 +519,14 @@ impl<'a> World<'a> {
             "lost imported mutation prerequisites"
         );
         ensure!(next.powered == saved.powered, "missing powered trait");
+        ensure!(
+            next.resumed == saved.resumed
+                && saved
+                    .resumed
+                    .iter()
+                    .all(|(id, due)| initial.resumed.get(id) == Some(due)),
+            "invalid resumed mutation"
+        );
         saved.body_powers.check(self.elapsed_moves)?;
         ensure!(
             next.body_powers == saved.body_powers

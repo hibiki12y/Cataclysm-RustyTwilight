@@ -1334,6 +1334,9 @@ fn wooden_shields_import_their_side_and_hand_restrictions() {
     }
 }
 
+#[path = "bn_save/body_state.rs"]
+mod body_state;
+
 #[path = "bn_save/disease.rs"]
 mod disease;
 
