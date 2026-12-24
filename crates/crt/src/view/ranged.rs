@@ -537,14 +537,27 @@ impl View {
             return None;
         }
         let gun = game.world.wielded_ranged()?;
-        let ammo = self.ammo_text(&game.world, &gun, true);
+        let weapon = game.world.weapon_instance();
+        let selected = weapon.and_then(|id| game.world.selected_auxiliary(id));
+        // A selected underbarrel gun takes the place of the gun in this line.
+        let (part, kind, ammo, dry) = match selected {
+            Some(aux) => (
+                Some(aux.mod_id),
+                aux.kind,
+                format!("{}/{}", aux.rounds, aux.capacity),
+                aux.rounds == 0,
+            ),
+            None => (
+                weapon,
+                gun.weapon,
+                self.ammo_text(&game.world, &gun, true),
+                gun.ammo.is_none(),
+            ),
+        };
         let name = self
-            .name_of(game, game.world.weapon_instance(), gun.weapon)
+            .name_of(game, part, kind)
             .fit(usize::from(SIDEBAR_COLS).saturating_sub(1 + ammo.width()));
-        Some(self.paint(
-            if gun.ammo.is_none() { AMBER } else { WATER },
-            format!("{name} {ammo}"),
-        ))
+        Some(self.paint(if dry { AMBER } else { WATER }, format!("{name} {ammo}")))
     }
 
     /// What the shot broke or went through, if the survivor sees it.
@@ -812,6 +825,16 @@ impl View {
         let gun = world.ranged_weapon(id)?;
         let tr = |ko, en| self.language.text(ko, en);
         let mut text = format!("  #{id}  {}", self.ammo_text(world, &gun, false));
+        // BN shows the rounds of each underbarrel gun after those of the gun.
+        let selected = world.selected_auxiliary(id).map(|aux| aux.mod_id);
+        for aux in world.auxiliary_guns(id) {
+            let mark = if selected == Some(aux.mod_id) {
+                "▸"
+            } else {
+                "+"
+            };
+            text.push_str(&format!("  {mark}{}/{}", aux.rounds, aux.capacity));
+        }
         if let Some(state) = world.gun_condition(id) {
             if state.spent {
                 text.push_str(tr("  탄피 걸림", "  Spent casing"));

@@ -763,13 +763,31 @@ impl World<'_> {
         })
     }
 
+    /// BN reload: the selected underbarrel gun, else the gun, else another of
+    /// its barrels that still takes rounds.
+    fn reload_barrels(&mut self) -> Result<u32, Outcome> {
+        if let Some(selected) = self.reload_auxiliary_first() {
+            return selected;
+        }
+        self.reload()
+            .or_else(|refusal| self.reload_any_auxiliary().ok_or(refusal))
+    }
+
+    fn unload_barrels(&mut self) -> Result<u32, Outcome> {
+        if let Some(moves) = self.unload_barrel(true) {
+            return Ok(moves);
+        }
+        self.unload()
+            .or_else(|refusal| self.unload_barrel(false).ok_or(refusal))
+    }
+
     pub(super) fn ranged_action(&mut self, action: Action) -> Result<(Outcome, u32), Outcome> {
         if !self.ranged_enabled() {
             return Err(Outcome::Blocked);
         }
         match action {
-            Action::Reload => Ok((Outcome::Reloaded, self.reload()?)),
-            Action::Unload => Ok((Outcome::Unloaded, self.unload()?)),
+            Action::Reload => Ok((Outcome::Reloaded, self.reload_barrels()?)),
+            Action::Unload => Ok((Outcome::Unloaded, self.unload_barrels()?)),
             Action::InstallGunMod(id) => self.change_gun_mod(id, false, None),
             Action::InstallWithKit(id, kit) => self.change_gun_mod(id, false, Some(kit)),
             Action::RemoveGunMod(id) => self.change_gun_mod(id, true, None),

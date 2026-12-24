@@ -2385,7 +2385,21 @@ fn gun_report(
                     }).collect();
                 }
             }
-            if let Some(mode) = world.fire_mode(id) {
+            let barrels = world.auxiliary_guns(id);
+            if !barrels.is_empty() {
+                let selected = world.selected_auxiliary(id).map(|aux| aux.mod_id);
+                value["auxiliary"] = barrels
+                    .into_iter()
+                    .map(|aux| {
+                        serde_json::json!({
+                            "item": world.item_id(aux.kind), "instance": aux.mod_id,
+                            "ammo": aux.ammo.map(|i| world.item_id(i)), "rounds": aux.rounds,
+                            "capacity": aux.capacity, "selected": selected == Some(aux.mod_id),
+                        })
+                    })
+                    .collect();
+            }
+            if let Some(mode) = world.fire_mode(id).filter(|m| stats.modes.contains_key(*m)) {
                 value["mode"] = mode.into();
                 value["modes"] = serde_json::json!(stats.modes);
                 let count = stats.modes[mode];
