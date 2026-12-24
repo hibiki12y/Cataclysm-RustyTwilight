@@ -451,7 +451,7 @@ pub use crate::world::{AtmAction, AtmStatus, GasPumpStatus, VendingOffer};
 pub use crate::world::{Before, Fertilizer, Taint};
 pub use crate::world::{BodyNews, Comfort, DreamText, Drowse, Outlook, SleepReport, Wake};
 pub use crate::world::{BrokenPart, PartFate};
-pub use crate::world::{BuildReport, StairKind, StairReport};
+pub use crate::world::{BuildReport, RampKind, RampReport, StairKind, StairReport};
 pub use crate::world::{ButcheryReport, Carved};
 pub use crate::world::{DamageReport, Flared};
 pub use crate::world::{HeatReport, Heater, UseReport, HEAT_MOVES, THAW_MOVES};
