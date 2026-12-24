@@ -51,10 +51,6 @@ pub(in crate::world::community::events) struct SpellTraining {
     minimum: BTreeMap<String, u32>,
     learned: BTreeSet<String>,
     classes: BTreeSet<String>,
-    /// Opposing spell classes abandoned when switching classes under
-    /// `gates::NPC_CLASS_LESSON`. Omitted from snapshots when empty.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    cancelled: BTreeSet<String>,
     /// Preserve class rewards whose spell effects cannot be cast in CRT.
     inactive: BTreeMap<String, u8>,
     #[serde(
@@ -203,36 +199,17 @@ impl SpellTraining {
     /// Only the first acquisition of a class invokes its grants. BN
     /// force-learns them without recursively acquiring another class.
     fn grant_spell_class(&mut self, data: &Catalog, spell: &crate::Spell) -> Result<()> {
-        self.grant_spell_class_with(data, spell, false)
-    }
-
-    /// Variant supporting confirmed opposing-class cancellation under
-    /// `gates::NPC_CLASS_LESSON`: removes any cancelled class from
-    /// `self.classes` and records it in `self.cancelled`.
-    fn grant_spell_class_with(
-        &mut self,
-        data: &Catalog,
-        spell: &crate::Spell,
-        allow_cancel: bool,
-    ) -> Result<()> {
         let Some(class) = spell.lesson_class() else {
             return Ok(());
         };
         if self.classes.contains(class) {
             return Ok(());
         }
-        let cancels = data
-            .spell_class_cancels(class)
-            .context("unknown spell class")?;
-        if !allow_cancel {
-            ensure!(cancels.is_empty(), "class requires confirmation");
-        } else {
-            for old in cancels {
-                if self.classes.remove(old) {
-                    self.cancelled.insert(old.clone());
-                }
-            }
-        }
+        ensure!(
+            data.spell_class_cancels(class)
+                .is_some_and(BTreeSet::is_empty),
+            "class requires confirmation"
+        );
         self.classes.insert(class.into());
         for (other, &level) in data
             .spell_class_grants(class)
@@ -338,7 +315,6 @@ impl World<'_> {
             seed: c.teacher_seed.context("missing teacher seed")?,
             minimum,
             classes,
-            cancelled: BTreeSet::new(),
             learned: BTreeSet::new(),
             inactive: BTreeMap::new(),
             books: None,
@@ -368,42 +344,6 @@ impl World<'_> {
         self.spell_lessons()
             .map(|s| &s.classes)
             .filter(|ids| !ids.is_empty())
-    }
-
-    /// Opposing spell classes abandoned through confirmed class lessons
-    /// (`gates::NPC_CLASS_LESSON`). `None` when empty.
-    pub fn cancelled_spell_classes(&self) -> Option<&BTreeSet<String>> {
-        self.spell_lessons()
-            .map(|s| &s.cancelled)
-            .filter(|ids| !ids.is_empty())
-    }
-
-    /// Confirm (or cancel) a spell lesson that abandons an opposing spell
-    /// class. When `confirmed == false`, returns `Ok(false)` with zero cost or
-    /// state change. When `confirmed == true`, switches the recorded class
-    /// under `gates::NPC_CLASS_LESSON`.
-    pub fn confirm_class_lesson(
-        &mut self,
-        data: &Catalog,
-        spell_id: &str,
-        confirmed: bool,
-    ) -> Result<bool> {
-        ensure!(
-            self.in_wave(crate::world::gates::NPC_CLASS_LESSON),
-            "class lessons are not active in this wave"
-        );
-        if !confirmed {
-            return Ok(false);
-        }
-        let spell = data.spell(spell_id).context("unknown spell")?;
-        let c = self.community.as_mut().context("missing community")?;
-        let events = c.state.events.as_mut().context("missing lesson rules")?;
-        let book = events
-            .spell_training
-            .as_mut()
-            .context("spell training disabled")?;
-        book.grant_spell_class_with(data, spell, true)?;
-        Ok(true)
     }
 
     pub fn inactive_class_spells(&self) -> Option<&BTreeMap<String, u8>> {
@@ -461,10 +401,6 @@ impl World<'_> {
         if class.is_some_and(|id| !self.can_study_spell_class(id, student.is_some())) {
             return None;
         }
-        let cancels = class
-            .filter(|_| student.is_none())
-            .map(|id| self.spell_class_conflicts(id))
-            .unwrap_or_default();
         Some(TeacherSpell {
             id: &spell.id,
             name: spell.lesson_name(),
@@ -473,7 +409,6 @@ impl World<'_> {
             difficulty: rules.difficulty,
             skill: &rules.skill,
             class,
-            cancels,
             required: lesson.required,
             expert: course.expert()?,
         })
@@ -530,10 +465,6 @@ impl State {
             return Ok(());
         };
         ensure!(data.spell_teachers_enabled(), "missing spell teacher rules");
-        ensure!(
-            !s.cancelled.iter().any(|c| s.classes.contains(c)),
-            "class is both active and cancelled"
-        );
         let xp = experience.context("spell lessons without spell progression")?;
         s.check_new_spell_xp(now, xp)?;
         for id in &s.learned {
@@ -575,38 +506,5 @@ impl State {
             );
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Why: `SpellTraining::cancelled` must be omitted from JSON when empty
-    /// (leaving released saves unchanged) and round-trip cleanly once a class
-    /// is abandoned via confirmed opposing-class switch.
-    #[test]
-    fn cancelled_classes_omit_when_empty_and_roundtrip() {
-        let mut book = SpellTraining {
-            seed: 42,
-            minimum: BTreeMap::new(),
-            learned: BTreeSet::new(),
-            classes: ["CLASS_A".to_owned()].into_iter().collect(),
-            cancelled: BTreeSet::new(),
-            inactive: BTreeMap::new(),
-            books: None,
-        };
-        let empty_json = serde_json::to_value(&book).unwrap();
-        assert!(empty_json.get("cancelled").is_none());
-
-        book.classes.remove("CLASS_A");
-        book.cancelled.insert("CLASS_A".to_owned());
-        book.classes.insert("CLASS_B".to_owned());
-
-        let encoded = serde_json::to_vec(&book).unwrap();
-        let decoded: SpellTraining = serde_json::from_slice(&encoded).unwrap();
-        assert!(!decoded.classes.contains("CLASS_A"));
-        assert!(decoded.classes.contains("CLASS_B"));
-        assert!(decoded.cancelled.contains("CLASS_A"));
     }
 }

@@ -17,10 +17,6 @@ pub struct TeacherSpell<'a> {
     pub difficulty: u8,
     pub skill: &'a str,
     pub class: Option<&'a str>,
-    /// Opposing spell classes the survivor would lose upon learning this spell
-    /// (empty when none or before `gates::NPC_CLASS_LESSON`).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub cancels: Vec<&'a str>,
     pub required: u32,
     pub expert: u8,
 }
@@ -66,38 +62,10 @@ impl Community {
 }
 
 impl World<'_> {
-    /// Opposing spell classes the survivor currently holds that would be lost
-    /// when learning `class` (empty before `gates::NPC_CLASS_LESSON`).
-    pub(in crate::world) fn spell_class_conflicts(&self, class: &str) -> Vec<&str> {
-        if !self.in_wave(crate::world::gates::NPC_CLASS_LESSON) {
-            return Vec::new();
-        }
-        let data = self.map.catalog();
-        let active =
-            |id: &str| self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id));
-        let mut out = Vec::new();
-        if let Some(cancels) = data.spell_class_cancels(class) {
-            for id in cancels {
-                if active(id) {
-                    out.push(id.as_str());
-                }
-            }
-        }
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-
-    /// Check both directions of BN's opposing-trait relation. Under
-    /// `gates::NPC_CLASS_LESSON`, opposing classes are offered so the UI can
-    /// warn and request confirmation before abandoning the current class.
+    /// Check both directions of BN's opposing-trait relation. Acquiring
+    /// a class with cancellations requires a separate confirmation in BN.
     pub(in crate::world) fn can_study_spell_class(&self, class: &str, knows: bool) -> bool {
-        let data = self.map.catalog();
-        if self.in_wave(crate::world::gates::NPC_CLASS_LESSON) {
-            return data.spell_class_cancels(class).is_some()
-                && (knows || !self.mutations().any(|m| m.cancels.contains(class)));
-        }
-        data.spell_class_allowed(class, knows, |id| {
+        self.map.catalog().spell_class_allowed(class, knows, |id| {
             self.has_mutation(id) || self.training().is_some_and(|t| t.has_trait(id))
         }) && !self.mutations().any(|m| m.cancels.contains(class))
     }
@@ -128,10 +96,6 @@ impl World<'_> {
         {
             return None;
         }
-        let cancels = class
-            .filter(|_| current.is_none())
-            .map(|id| self.spell_class_conflicts(id))
-            .unwrap_or_default();
         Some(TeacherSpell {
             id: &spell.id,
             name: spell.lesson_name(),
@@ -140,7 +104,6 @@ impl World<'_> {
             difficulty: rules.difficulty,
             skill: &rules.skill,
             class,
-            cancels,
             required: TeacherSpell::duration(
                 rules.difficulty,
                 self.spell_intelligence(),
