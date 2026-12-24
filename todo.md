@@ -1977,7 +1977,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 
 v0.210.0에서 멈춘 일을 먼저 끝내고 [남은 미구현 요소](#남은-미구현-요소)로 넘어간다. 절차는 [이어서 작업하는 에이전트에게](#이어서-작업하는-에이전트에게)에 있다.
 
-1. 아래 표의 나머지 묶음을 순서대로 끝낸다. 플레이에 꼭 필요한 순서로 놓았다. (수리 `r-14`와 `b-tainted-food`, `npc-defense`는 합쳤다.)
+1. 아래 표의 나머지 묶음을 순서대로 끝낸다. 플레이에 꼭 필요한 순서로 놓았다. (수리 `r-14`, `b-tainted-food`, `npc-defense`, `npc-combat-threat`, `animal-fishing`, `w-mapgen-rules`, `combat-monster-mood`, `npc-survival`, Train 1 5종(`combat-cover-damage`, `misc-statistics-events`, `sm-natural-body`, `veh-access-seats`, `sm-senses`)은 합쳤다.)
 2. 약물, 술과 중독(`S01`~`S03`)을 시작한다. 진통제와 술은 아직 먹을 수 없다.
 3. 위에 적은 확인하지 않은 묶음을 플레이한다.
 4. README를 v0.210.0에 맞추고 로컬에서 출시한다.
@@ -1989,11 +1989,6 @@ v0.210.0에서 멈춘 일을 먼저 끝내고 [남은 미구현 요소](#남은-
 |---|---|---|
 | `combat-contact-attacks` 몬스터의 물기·할퀴기와 독 (C05) | 6 | BN 측정을 마치고 구현하던 중이다. Rust 시험이 없다. |
 | `combat-monster-vehicles` 차량을 부수고 올라타는 몬스터 (C24) | 4 | 구현하고 시험을 쓰던 중이다. 점검 기록이 없다. |
-| `veh-access-seats` 차 안에서 걷기와 동승석 (V01, V15) | 2 | 규칙과 시험을 썼고 화면을 고치던 중이다. 점검 기록이 없다. |
-| `combat-cover-damage` 엄폐물을 부수고 뚫는 총알 (C26) | 6 | 이전 커밋은 점검을 통과했다. 사격 코드의 규칙이 트렁크와 겹쳐서 손으로 합쳐야 한다. |
-| `sm-natural-body` 변이의 방어구, 자연 공격과 부담 (M06) | 3 | 이전 커밋은 점검을 통과했다. 검토가 남았다. |
-| `misc-statistics-events` 행동 통계 (X01) | 11 | 헤드샷, 사람을 죽인 수와 탑승 로봇의 처치를 BN처럼 세는 일이 남았다. |
-| `sm-senses` 시력, 적외선, 체취와 청력 | 6 | 구현과 시험을 커밋했다. 점검은 서식에서 실패했고 그 뒤에 서식을 고쳤다. |
 | `veh-turret-manual` 차량 포탑의 장전과 직접 조준 (V03) | 6 | 구현과 시험을 커밋했다. 전체 점검과 검토가 남았다. |
 | `sm-mutation-body-powers` 몸을 바꾸는 변이 능력 | 2 | 저장이 다시 열리지 않는 지적 두 건이 남았다. |
 | `b-body-climate` 부위별 체온·젖음·동상 가져오기 (B21) | 1 | 구현을 커밋했다. 전체 점검과 검토가 남았다. |
@@ -2127,9 +2122,9 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - [ ] **C24** [몬스터가 차량을 부수고 올라타게](src/monmove.cpp) 한다.
   - BN: 길을 막은 차량 부품을 때려 부순다. 탈 수 있는 칸으로는 들어온다.
   - CRT: 몬스터는 차량이 있는 칸을 모두 피하고, 지형과 가구만 부순다. 바로 옆 칸의 탑승자는 때리지만 차량 부품은 상하지 않는다.
-- [ ] **C26** [총알이 엄폐물을 부수고 뚫는 규칙](src/map/map.cpp)을 이식한다.
+- [x] **C26** [총알이 엄폐물을 부수고 뚫는 규칙](src/map/map.cpp)을 이식한다 (`combat-cover-damage`, `3a42182b53`).
   - BN: `map::shoot`이 창문, 문, 가구와 차량 부품에 피해를 준다. 힘이 남은 탄은 뚫고 나가 뒤의 표적을 맞힌다. 경보가 달린 칸을 쏘면 경보가 울린다.
-  - CRT: 탄은 첫 장애물이나 처음 맞은 몬스터에서 멈춘다. 장애물은 부서지지 않는다.
+  - v0.210.0에서 `tile_drops`가 지형/가구 파괴 시 `bash.items`를 뽑는다. 후속: `view/ranged.rs:56-61`(`Sight::marker`)의 `cover_at` `can_see` 재확인, `smash.rs::shot_bash`의 `shatter_under` 연결.
 - [ ] **C28** [썩은 시체가 좀비로 바뀌는 규칙](src/item.cpp)을 이식한다.
   - BN: 몬스터 30종이 `zombify_into`를 가진다. 대부분 야생화 인간이다. 으깨지 않은 시체가 썩으면 좀비 시체가 되고, 그 뒤 되살아날 수 있다. 불에 탄 시체는 `burn_into`(70종)로 바뀐다.
   - CRT: 두 값을 읽지 않는다.
@@ -2167,6 +2162,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - 근시와 원시(MYOPIC, HYPEROPIC), 적외선 시야, 체취(`scent_type`, `scent_intensity`, `scent_mask`)가 없다.
   - 외모(`ugliness` 162개), 젖음 보호(`wet_protection` 42개)와 체온 보정(`bodytemp_modifiers` 28개)도 반영한다. 체온 보정은 Lua RPG 특성에서만 쓴다.
   - 방어구, 공격, 부담, 젖음 보호, 체온, 체취, 외모, 비타민, 식성과 특수 시야 필드는 `Mutation::traits`로 읽는다. 아직 규칙에는 쓰지 않는다.
+  - v0.210.0까지 합친 부분: 시력·적외선·체취·외모(`sm-senses`, `6685319370`). 남은 묶음: `sm-trait-symptoms`, `sm-climate-gear`.
 - [ ] **S16** [방사선](src/suffer.cpp)의 남은 증상과 치료를 이식한다.
   - BN: 피폭량에 따라 구토와 돌연변이가 생기고 능력치 4종이 낮아진다. RADIOGENIC은 피폭으로 회복한다. 아이오딘은 흡수를 줄이고, 방사능 배지는 피폭을 기록한다.
   - CRT: 누적, 보호복, 시간에 따른 감소, 속도와 건강 저하는 처리한다. 위의 증상과 치료는 없다.
@@ -2174,9 +2170,9 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - [ ] **S17** 정지한 구역에서도 [필드](crates/crt-core/src/world/environment/fields.rs)가 번지고 빗물이 모이게 한다.
   - CRT: 층을 함께 계산하는 캠페인은 정지한 구역의 필드도 1분마다 약하게 하고, 비로 불을 줄인다.
   - 확산, 발화, 새 연기와 빗물 수집은 현재 구역에서만 처리한다.
-- [ ] **S20** [큰 소리에 따른 청력 손상](src/sounds.cpp)과 귀 보호를 이식한다.
+- [x] **S20** [큰 소리에 따른 청력 손상](src/sounds.cpp)과 귀 보호를 이식한다 (`sm-senses`, `6685319370`).
   - BN: 총성처럼 큰 소리가 귀 보호량을 넘으면 `deaf`가 생긴다. 이미 들리지 않아도 더 나빠질 수 있다.
-  - CRT: 소리는 몬스터를 부르기만 하고 생존자의 청력을 낮추지 않는다. 섬광탄의 청력 저하는 위 섬광탄 항목에서 다룬다.
+  - v0.210.0에서 `hearing.rs::ring_ears`는 `seconds <= 0`일 때 BN처럼 `shorten_effect`를 따르며 건강한 귀에 1초짜리 `deaf`를 넣지 않는다. `bio_ears` 시험은 `sm-bionic-senses`가 `catalog/bionics/`에 등록할 때까지 기다린다. 섬광탄 시험의 `powered_earmuffs_on`은 `adv_hearing_protection: 40`을 덮는다.
 - [ ] **S21** 생존자에게 [불이 옮겨붙는 상태](src/creature.cpp)를 이식한다.
   - BN: 열 피해를 받으면 피해량에 따른 확률로 `onfire`가 생겨 불을 벗어나도 계속 탄다. 턴마다 불을 털어 끄고, 넘어져 구르면 더 빨리 끈다.
   - CRT: 불이 있는 칸에 있는 동안에만 열 피해를 준다. 가져온 `onfire`도 버린다.
@@ -2280,7 +2276,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 ### 차량
 
 - [ ] **V01** [차량 문 열고 닫기](src/vehicle/vehicle_use.cpp)를 이식한다. OPENABLE 부품은 17개이다. CRT는 차량 장치를 등록하는 목록과 공용 부품 파손만 갖췄다. OBSTACLE 부품은 늘 길을 막는다.
-  - v0.210.0까지 합친 부분: 차량 확장 지점과 공용 부품 파손, 차량 문과 통행 규칙. 남은 묶음: `veh-access-seats`, `veh-door-fittings`.
+  - v0.210.0까지 합친 부분: 차량 확장 지점과 공용 부품 파손, 차량 문과 통행 규칙, 차 안 보행과 동승석(`veh-access-seats`, `c87ffb3285`). 남은 묶음: `veh-door-fittings`.
 - [ ] **V02** [순항 제어, 자동 조종의 따라오기와 순찰, 원격 조작](src/vehicle/vehicle_use.cpp)과 [자율 주행](src/vehicle/vehicle_autodrive.cpp)을 이식한다.
 - [ ] **V03** [차량 포탑](src/vehicle/turret.cpp)의 조준, 자동 사격과 탄약 공급을 이식한다.
 - [ ] **V05** [엔진 시동 시간, 냉간 시동과 시동 실패](src/vehicle/vehicle_use.cpp)를 이식한다. CRT는 엔진을 바로 켠다.
@@ -2295,10 +2291,9 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - [ ] **V11** BN의 접이식 탈것 아이템(`unfold_vehicle` 7개)을 펼친다. CRT는 자기가 접은 차량만 펼친다.
 - [ ] **V12** [동물 마구](src/monexamine.cpp)를 장착하고 해제한다.
 - [ ] **V13** [탑승형 로봇으로 앞을 막은 차량을 민다](src/game.cpp). CRT는 탄 채로 차량 칸으로 가는 걸음을 막는다.
-- [ ] **V15** 차량 칸을 걸어서 드나들고 [운전석이 아닌 좌석에 앉는다](src/map/map.cpp).
+- [x] **V15** 차량 칸을 걸어서 드나들고 [운전석이 아닌 좌석에 앉는다](src/map/map.cpp) (`veh-access-seats`, `c87ffb3285`).
   - BN: 막히지 않은 차량 칸을 걸어서 지난다. 좌석에 서면 탑승한다.
-  - CRT: 차량이 있는 칸은 모두 막힌다. 탑승하면 바로 운전석으로 옮기고, 탄 동안에는 걸을 수 없다.
-  - v0.210.0까지 합친 부분: 차량 문과 통행 규칙. 남은 묶음: `veh-access-seats`.
+  - 후속: `view/campaign.rs:158,467`의 BN 테두리 사이드바는 아직 동승자에게 `"$B 하차"` / `"$B exit"`만 보여 준다(지도 바/메뉴는 `"$B 운전대·하차"` / `"B 운전대 잡기"` 표시).
 - [ ] **V17** 부서진 [차량 연료 탱크의 누출과 폭발](src/vehicle/vehicle.cpp)을 이식한다.
   - BN: 부서진 탱크의 액체 연료는 주변 칸으로 샌다. 탱크가 피해를 받으면 연료의 양에 따라 폭발할 수 있다.
   - CRT: 연료 탱크가 부서지면 연료만 없앤다.
@@ -2369,9 +2364,9 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - 결함: bio_itchy, bio_shakes, bio_spasm, bio_trip.
   - CRT: 이 장치는 수술 대상이 아니고, 가져올 때 버린다.
   - v0.210.0까지 합친 부분: 생체 장치 지원표, 생존 장치와 결함, 생체 장치 지원표, 생존 장치와 결함. 남은 묶음: `sm-bionic-combat`, `sm-bionic-senses`.
-- [ ] **M06** 변이의 [자연 방어구](src/character.cpp)와 [자연 공격](src/melee.cpp)을 이식한다.
+- [x] **M06** 변이의 [자연 방어구](src/character.cpp)와 [자연 공격](src/melee.cpp)을 이식한다 (`sm-natural-body`, `50787fec49`).
   - BN: 비늘, 키틴, 나무껍질, 털 같은 `armor`는 38개이다. 송곳니, 뿔, 꼬리, 촉수의 추가 타격인 `attacks`는 27개이다. `encumbrance_always`는 19개이다.
-  - CRT: 방어구는 SHELL2에만 있고, 나머지는 Lua RPG 규칙을 켠 캠페인에서만 읽는다. SHELL2는 평소에 몸통을, 켜면 온몸을 막는다. 맨손 피해 보너스는 반영하지만 추가 타격과 변이의 부담은 없다.
+  - v0.210.0에서 `SHELL2`는 켜진 동안 BN처럼 몸통만 막는다. 산성 방울(`ACIDSPLASH`)과 차량 충돌의 `LIGHT_BONES`/`HOLLOW_BONES`는 범위 밖이다.
 - [ ] **M07** [변이 능력](src/mutation.cpp)의 나머지를 이식한다.
   - BN: `active` 변이는 28개이다. 그중 2개는 `obsoletion`에 있다.
   - CRT: 발광, 거미줄과 밧줄·덩굴 생성, M_BLOOM, 구토, WINGS_INSECT와 SHELL2만 켤 수 있다.
@@ -2446,6 +2441,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 ### 기타
 
 - [ ] **X01** [업적](data/json/achievements.json) 95개, 통계, 점수와 추모 기록을 이식한다.
+  - v0.210.0까지 합친 부분: 행동 통계(`misc-statistics-events`, `297aca2bcd`; 헤드샷, 사람 처치, 탑승 로봇/동료/소환수 처치 분리). 남은 묶음: `misc-scores-memorial`, `misc-statistics-goals`.
 - [ ] **X02** 소수 도구를 이식한다. WEATHER_TOOL, TOGGLE_UPS_CHARGING, CAMERA, gps_device, RADGLOVE, TOWEL, VOLTMETER, MOP, inscribe, paint_stuff, prospect_pick, dna_editor, BLOOD_DRAW, RADIO, sonar_scan, weigh_self, SOLARPACK, LADDER, HAIRKIT, reveal_contents 등이 대상이다.
   - CRT: VOLTMETER로 전력망을 잇고 끊는 기능은 가져온 저장에서만 작동한다.
 - [ ] **X03** [기타 활동](src/activity_handlers.cpp)을 이식한다. BURROW, TREE_COMMUNION, HAND_CRANK, CHURN, ARMOR_LAYERS, SCAN_BOOK, ENCHANT가 대상이다.
@@ -2514,7 +2510,12 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - 낚시(`animal-fishing`)의 작업 누적값 `notes.part`는 10억 분의 1초가 아닌 이동점 단위로 저장한다. 속도가 일정할 때는 정확하지만 작업 도중 속도가 크게 바뀌면 남은 부분만 새 속도에 맞춰 비례한다. 물고기를 잡아도 `rod_turn`은 BN처럼 `Flow::Go`를 돌려주고 `rod_finish`가 잡은 종을 나열한다.
 - `w-mapgen-rules`에서는 경사로가 없어 높은 다리 상판을 걸을 수 없으므로 `bridge_under`의 사방을 막고 도로는 각 `bridgehead_ground`에서 멈춘다(계곡 자체 도로는 자르지 않는다). mutable specials가 없어 `joins`는 맞지 않고, `lake_surface`의 드문 잔해와 배는 생략한다. 미지원 mapgen 대상 ID 167개는 `LEFT_OUT`(이유 8종)으로 고정했다.
 - 몬스터의 분노·진정(`combat-monster-mood`)은 행동마다가 아니라 1초마다 갱신한다. `PRIORITIZE_TARGETS`가 없는 몬스터의 `PLAYER_CLOSE`/`HOSTILE_CLOSE`는 BN `rate_target`과 같게 `rating < best`만 비교한다. `targets.rs::attitude_to_monster`는 다른 반려동물에도 `self.faction_of(other)`를 넘긴다(`rivals`가 아군 반려동물을 이미 제외한다).
-- 주민 생존(`npc-survival`)에는 침대 안락도, `collector`, `NO_NPC_PICKUP` 구역이 아직 없고, `arms_worth`는 `npc-combat-threat`에 맡겼으며, 동맹이 아닌 주민도 수면 틱에 회복한다. `eff_fun_bleed` 통증 틱은 켜져 있다.
+- 주민 생존(`npc-survival`)에는 침대 안락도, `collector`, `NO_NPC_PICKUP` 구역이 아직 없고, `arms_worth`는 `npc-combat-threat`에 맡겼으며, 동맹이 아닌 주민도 수면 틱에 회복한다. `eff_fun_bleed` 통증 틱은 켜져 있다. 부위 체력을 가진 주민의 `bandaged`/`disinfected`는 `features.survival.dressings`에 저장한다(`235c9c40c0`).
+- 엄폐물 관통(`combat-cover-damage`)은 BN `map::shoot`을 따라 `NO_PENETRATE_OBSTACLES`도 차량에 적용하며(`wide/decisions.md` #1), 지형 파괴 시 `wall_bash_results` 등 `bash.items`를 CRT 난수열로 뽑는다.
+- 행동 통계(`misc-statistics-events`)의 `character_heals_damage`는 BN `Character::heal`이 보내는 음수 양(`i64`)을 받는다. 레거시 비정착지 폭발(`world/ranged/explosion.rs:468`)은 `Source::Item(_) => KillCredit::Other`를 유지하고, 사이드바의 `World::kills()`는 호환성을 위해 `KillCredit::Shared`를 계속 센다(통계만 제외).
+- 변이 자연 신체(`sm-natural-body`)의 `SHELL2` 방어구는 활성 시 몸통만 막는다. 자연 공격 순서는 변이 ID 정렬 순서이고, 자연 공격과 주 타격은 `Outcome::Blocked` 시 깔끔하게 롤백하도록 한 번의 체력 감소로 반영한다(`damage_with_combo`).
+- 차량 접근·동승석(`veh-access-seats`)은 달리는 차량에서 뛰어내리기, 시동 켠 채 내리기, 미끄러짐·무작위 회전, 공기 저항, 지도 경계 관통, 촬영·제작 탑승을 생략한다(Brief §1.6). `speed != 0`이면 이동 중으로 보며 충돌 피해는 기존 CRT 규칙을 따른다.
+- 감각·청력(`sm-senses`)은 `seconds <= 0`일 때 BN의 `shorten_effect`를 따르며 건강한 귀에 1초짜리 `deaf`를 넣지 않는다. 주민 청력 손상과 `PER_SLIME` 시간당 청력 상실은 없으며, `SMELLY`/`SMELLY2` 체취는 1바이트 상한을 두고 적외선 칸의 `can_see`는 `false`로 유지한다.
 - 대피소 충전기의 충전 비용은 CRT의 간소화된 규칙이다.
 - 새 규칙은 새로 시작한 캠페인과 새로 가져온 월드에만 적용한다. 진행 중인 게임은 새 버전에서 이어 해도 시작할 때의 규칙을 유지한다.
 - BN의 [방어 모드](src/gamemode_defense.cpp)는 버려진 기능이므로 이식하지 않는다.

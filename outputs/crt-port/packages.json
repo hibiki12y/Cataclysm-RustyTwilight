@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 10,
+ "merged_waves": 15,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -3090,7 +3090,7 @@
   },
   "combat-cover-damage": {
    "title": "엄폐물을 부수고 뚫는 총알",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C26"
@@ -5085,7 +5085,7 @@
   },
   "sm-senses": {
    "title": "시력, 적외선, 체취, 외모와 청력 손상",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S15:senses",
@@ -5851,7 +5851,7 @@
   },
   "sm-natural-body": {
    "title": "변이의 자연 방어구, 자연 공격과 부담",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M06"
@@ -18148,7 +18148,7 @@
   },
   "misc-statistics-events": {
    "title": "Event statistics",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X01:stats.events"
@@ -18834,7 +18834,7 @@
   },
   "veh-access-seats": {
    "title": "Walk inside a vehicle, passenger seats",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V01:doors.seats",
