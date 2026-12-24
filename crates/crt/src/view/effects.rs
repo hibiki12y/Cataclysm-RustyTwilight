@@ -69,6 +69,7 @@ const NAMES: &[Names] = &[
         ],
     ),
     ("glare", &[("눈부심", "Glare")]),
+    ("grabbed", &[("붙잡힘", "Grabbed")]),
     (
         "jetinjector",
         &[
@@ -141,6 +142,8 @@ const NAMES: &[Names] = &[
     ("supercharged", &[("과충전", "Supercharged")]),
     ("teargas", &[("최루 가스", "Tear gas")]),
     ("tpollen", &[("꽃가루 흡입", "Pollen Inhalation")]),
+    ("venom_dmg", &[("독에 부은 상처", "Poisoned Wound")]),
+    ("venom_weaken", &[("쇠약 독", "Weakening Poison")]),
     ("visuals", &[("환각", "Hallucinating")]),
     ("weed_high", &[("대마 도취", "High")]),
     ("zapped", &[("감전", "Zapped")]),

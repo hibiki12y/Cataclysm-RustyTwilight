@@ -127,6 +127,7 @@ impl World<'_> {
         initial: &Training,
         elapsed: u64,
         ailments: Option<&SavedAilments>,
+        filtered: bool,
     ) -> Result<()> {
         let rules = MoodRules {
             data: self.map.catalog(),
@@ -136,6 +137,11 @@ impl World<'_> {
             fungicide: self.fungal_infections_enabled(),
             pet_play: self.native_pet_play_enabled(),
             doses: ailments.map(|saved| saved.doses().collect()),
+            purged: if filtered {
+                &super::bionics::FILTERED
+            } else {
+                &[]
+            },
         };
         if let Some(valid) = saved.mood_follows(initial, &rules) {
             ensure!(valid, "invalid mood entries");

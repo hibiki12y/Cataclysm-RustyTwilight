@@ -146,6 +146,11 @@ impl Fields {
         }
     }
 
+    /// BN `mod_field_intensity`: more of a field that keeps its age.
+    pub(super) fn pour(&mut self, map: &Map<'_>, p: Point, kind: FieldKind, intensity: u8) {
+        self.stack(map, p, kind, Cloud { intensity, age: 0 });
+    }
+
     fn add(&mut self, i: u32, kind: FieldKind, intensity: u8) {
         let cloud = self
             .cells
@@ -642,6 +647,20 @@ impl World<'_> {
             e.here
                 .add(index(&self.map, self.player), FieldKind::Web, intensity);
             self.invalidate_visibility();
+        }
+    }
+
+    /// Take the web of the survivor's square away.
+    pub(in crate::world) fn clear_web(&mut self) {
+        let at = index(&self.map, self.player);
+        if let Some(e) = &mut self.environment {
+            if let Some(row) = e.here.cells.get_mut(&at) {
+                row.remove(&FieldKind::Web);
+                if row.is_empty() {
+                    e.here.cells.remove(&at);
+                }
+                self.invalidate_visibility();
+            }
         }
     }
 

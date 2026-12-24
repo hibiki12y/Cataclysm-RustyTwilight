@@ -55,6 +55,9 @@ pub(crate) struct ContactAttack {
     pub(crate) no_infection: Option<u16>,
 }
 
+// `read` bounds every float to a finite range, so equality is reflexive.
+impl Eq for ContactAttack {}
+
 /// BN folds feet, hands and the mouth into the parts that CRT has.
 pub(crate) fn body_part(name: &str) -> Option<BodyPart> {
     match name {
@@ -217,7 +220,10 @@ mod tests {
         );
         assert_eq!(bite.scale, [0.5, 1.]);
         assert_eq!(bite.no_infection, Some(14));
-        assert_eq!((bite.accuracy, bite.force, bite.requires_grab), (None, 0, false));
+        assert_eq!(
+            (bite.accuracy, bite.force, bite.requires_grab),
+            (None, 0, false)
+        );
         assert!(bite.parts.is_empty() && bite.effects.is_empty());
         let melee = ContactAttack::read(&declared("melee", json!({"accuracy": -5}))).unwrap();
         assert_eq!((melee.no_infection, melee.accuracy), (None, None));

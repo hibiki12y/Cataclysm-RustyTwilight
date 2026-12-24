@@ -2,7 +2,7 @@
 //! available to a later implementation without disabling the base monster.
 
 mod contact;
-pub(crate) use contact::{body_part, ContactAttack, ContactEffect, ContactUnit, EffectPart};
+pub(crate) use contact::{body_part, ContactAttack, ContactEffect, EffectPart};
 mod deployers;
 mod effects;
 mod named;

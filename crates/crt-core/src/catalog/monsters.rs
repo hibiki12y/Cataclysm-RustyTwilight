@@ -144,6 +144,41 @@ impl PetTraining {
     }
 }
 
+/// The `path_settings` of a species, which BN's planners read. A species without them, or
+/// with `max_dist` 0, never plans a way round.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PathSettings {
+    pub(crate) max_dist: u16,
+    pub(crate) max_length: Option<u16>,
+    pub(crate) bash_strength: Option<u16>,
+    pub(crate) allow_open_doors: bool,
+    pub(crate) avoid_traps: bool,
+    pub(crate) avoid_sharp: bool,
+    pub(crate) avoid_rough: bool,
+}
+
+impl PathSettings {
+    /// A child keeps the settings that it does not name.
+    fn apply(&mut self, row: &Value) {
+        let number = |key| row[key].as_i64().map(|n| n.clamp(0, 65535) as u16);
+        if let Some(n) = number("max_dist") {
+            self.max_dist = n;
+        }
+        self.max_length = number("max_length").or(self.max_length);
+        self.bash_strength = number("bash_strength").or(self.bash_strength);
+        for (key, value) in [
+            ("allow_open_doors", &mut self.allow_open_doors),
+            ("avoid_traps", &mut self.avoid_traps),
+            ("avoid_sharp", &mut self.avoid_sharp),
+            ("avoid_rough", &mut self.avoid_rough),
+        ] {
+            if let Some(b) = row[key].as_bool() {
+                *value = b;
+            }
+        }
+    }
+}
+
 /// Resolved spawn-time fields. Noncombatants can be immobile or lack a melee attack.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct MonsterDefinition {
@@ -203,6 +238,9 @@ pub struct MonsterDefinition {
     pub tactics: super::Tactics,
     #[serde(skip)]
     pub(crate) blows: contact::BlowTraits,
+    /// Only the new monster movement reads these.
+    #[serde(skip)]
+    pub(crate) path: PathSettings,
     #[cfg(feature = "lua")]
     #[serde(skip)]
     pub(crate) lua_ai: super::mods::AiDefinition,
@@ -273,6 +311,7 @@ impl MonsterDefinition {
             traits: Default::default(),
             blows: Default::default(),
             tactics: super::Tactics::default(),
+            path: Default::default(),
             #[cfg(feature = "lua")]
             lua_ai: Default::default(),
             life: super::LifeCycle::default(),
@@ -386,6 +425,7 @@ impl MonsterDefinition {
             self.pet_training = Some(PetTraining::read(profile)?);
         }
         guns::gun_attacks(record, &mut self.guns)?;
+        self.path.apply(&record["path_settings"]);
         self.tactics.apply(record)?;
         self.tactics.declare(record);
         self.traits.apply(record)?;

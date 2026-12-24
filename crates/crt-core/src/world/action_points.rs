@@ -79,10 +79,16 @@ impl World<'_> {
         } else {
             0
         };
+        let gait = self.gait_debt_limit(m);
         // Each uncanny dodge of a shot or of a contact costs moves.
         let can_owe = push
             || self.owes_for_uncanny(self.monster_definition(m.kind))
-            || debt <= initial.max(gun_cost).max(special_cost).saturating_add(daze);
+            || debt
+                <= initial
+                    .max(gun_cost)
+                    .max(special_cost)
+                    .saturating_add(daze)
+                    .max(gait);
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
                 && debt

@@ -3,8 +3,10 @@
 
 use super::{AttackReport, Combatant, Contact, HitResult};
 use crate::catalog::{BuffEvent, ContactAttack};
-use crate::world::{gates, SECOND};
-use crate::{BodyPart, DamageUnit, SpecialAttack, World};
+use crate::world::gates;
+use crate::{BodyPart, DamageUnit, SpecialAttack, World, MOVES_PER_TURN};
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
 
 /// BN divides the difference of the roll and the dodge towards zero, so a tie
 /// within one point both hits and spends a dodge.
@@ -56,8 +58,8 @@ impl World<'_> {
         let player = self.player;
         for m in &mut self.zombies {
             if m.timers.holding_until() > now {
-                let near = m.position.x.abs_diff(player.x) <= 1
-                    && m.position.y.abs_diff(player.y) <= 1;
+                let near =
+                    m.position.x.abs_diff(player.x) <= 1 && m.position.y.abs_diff(player.y) <= 1;
                 m.timers
                     .set_holding_until(if near { now + 2 * SECOND } else { 0 });
             }
@@ -80,8 +82,8 @@ impl World<'_> {
         let def = self.monster_definition(species);
         let plain = def.map_or(0, |d| d.combat.melee_skill);
         let trained = actor.trained_melee(plain);
-        let adjacent = position.x.abs_diff(self.player.x) <= 1
-            && position.y.abs_diff(self.player.y) <= 1;
+        let adjacent =
+            position.x.abs_diff(self.player.x) <= 1 && position.y.abs_diff(self.player.y) <= 1;
         let accuracy = attack.accuracy.unwrap_or(trained as u16);
         let buffs = self.martial_bonuses(self.weapon(), now);
         let avoidance = self.survivor_avoidance(now, &buffs) * 5.0;
@@ -104,9 +106,10 @@ impl World<'_> {
             HitResult::Dodge
         };
         report.unseen_attacker = self.attacker_unseen(position);
+        let mut report = Some(report);
         let teaches = self.combat_practice_enabled();
         if !hit {
-            self.combat_state().record(report);
+            self.combat_state().record(report.take().expect("report"));
         }
         let mut index = index;
         if dodged {
@@ -152,7 +155,7 @@ impl World<'_> {
             .iter()
             .map(|u| f64::from(u.amount) * u.factor * multiplier * 100.)
             .sum();
-        let struck = self.resolve_contact(report, part, &units, &shares);
+        let struck = self.resolve_contact(report.take().expect("report"), part, &units, &shares);
         let recorded = self.last_attack_index();
         let irradiated = self.in_wave(gates::ITEMS_BUTCHERY_YIELDS)
             && def.is_some_and(|d| {
@@ -254,7 +257,10 @@ impl World<'_> {
     }
 
     /// Whether a saved monster may owe moves for uncanny dodges.
-    pub(in crate::world) fn owes_for_uncanny(&self, def: Option<&crate::MonsterDefinition>) -> bool {
+    pub(in crate::world) fn owes_for_uncanny(
+        &self,
+        def: Option<&crate::MonsterDefinition>,
+    ) -> bool {
         self.contacts_enabled() && def.is_some_and(|d| d.flags.contains("UNCANNY_DODGE"))
     }
 }
@@ -281,9 +287,7 @@ mod tests {
     fn the_hit_roll_is_a_sum_of_dice() {
         let mut rolls = Random(5);
         let n = 100_000;
-        let misses = (0..n)
-            .filter(|_| sum_of_dice(4, &mut rolls) <= 9)
-            .count() as f64;
+        let misses = (0..n).filter(|_| sum_of_dice(4, &mut rolls) <= 9).count() as f64;
         let expected = f64::from(n) * 0.0126;
         assert!((misses - expected).abs() < 4. * expected.sqrt(), "{misses}");
         assert_eq!(sum_of_dice(0, &mut rolls), 0);

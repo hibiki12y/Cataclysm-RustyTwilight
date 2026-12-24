@@ -113,13 +113,18 @@ impl World<'_> {
         if self.item_id(kind) == "chicken_cage" {
             base.0 = base.0.saturating_add(self.carried_cat_weight(id, count));
         }
+        base.0 = base.0.saturating_add(self.occupant_weight(id, count));
         self.add_contents(id, kind, &mut base);
+        self.add_toolmods(id, kind, &mut base);
         self.ammunition_dimensions(id, kind, base)
     }
 
     /// The weight of everything inside, and its volume if the item is a
     /// flexible container. A rigid one keeps its own volume.
     fn add_contents(&self, id: u64, kind: Item, size: &mut (u64, u64)) {
+        if self.add_bn_contents(id, kind, size) {
+            return;
+        }
         let flexible = self
             .item_definition(kind)
             .and_then(|def| def.container)

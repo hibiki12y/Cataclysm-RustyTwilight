@@ -8,7 +8,7 @@ use crt_core::{
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language, Place, View};
 use crate::{
-    controls::{messages::ERASE, Notice, PanelMenu, Session},
+    controls::{extraction, messages::ERASE, Notice, PanelMenu, Session},
     messages::Message,
     mission::Mission,
 };
@@ -263,6 +263,9 @@ fn events(session: &Session) -> Vec<Message> {
         let [line, _] = view.storm_news(session)?;
         Some(line)
     }));
+    news.extend(both(Tone::Warn, |view| {
+        extraction::news(session, view.language).map(str::to_owned)
+    }));
     news
 }
 
@@ -365,6 +368,9 @@ impl View {
         let lost = dealt(attack);
         if lost > 0 {
             text.push_str(&format!("  -{lost} HP"));
+        }
+        for id in &attack.effects {
+            text.push_str(&format!("  {}", super::effects::name(self.language, id, 1)));
         }
         if let Some(block) = &attack.block {
             text.push_str(&format!("  {} {}", tr("막음", "Block"), block.prevented));

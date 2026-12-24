@@ -99,6 +99,17 @@ impl World<'_> {
         })
     }
 
+    /// Hit and dodge modifiers of an active timed effect on the survivor.
+    pub fn modifier_fight(&self, effect: NativeModifier<'_>) -> [i32; 2] {
+        if !self.contacts_enabled() {
+            return [0, 0];
+        }
+        self.map
+            .catalog()
+            .effect_rule(effect.id)
+            .map_or([0, 0], |rule| rule.fight_values(effect.intensity))
+    }
+
     /// What the timed effects take from the hit and the dodge of the
     /// survivor. Each effect is cut to a whole number on its own, as BN's
     /// effect::get_mod. An effect that the old conditions hold as well counts
@@ -173,6 +184,7 @@ impl World<'_> {
                     .map(|(_, e)| e),
             )
             .chain(self.relief_modifier())
+            .chain(self.deprivation())
             .map(attribute)
             .map(i64::from)
             .sum::<i64>()

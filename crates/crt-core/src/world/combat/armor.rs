@@ -5,7 +5,7 @@ use super::{
 };
 /// What a blow brought through the defenses, before the hit points capped it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct Struck {
+pub(in crate::world) struct Struck {
     pub(super) total: u32,
     /// The part that cut or stabbed.
     pub(super) sharp: u32,
@@ -236,7 +236,13 @@ impl World<'_> {
     ) {
         let damage = self.armor_damage(id).expect("worn armor");
         let damage = damage.saturating_add(self.absorb_reinforcement(id, increment));
-        let destroyed = damage > profile.max_damage;
+        // An animal inside must get out before the garment can go.
+        let destroyed = damage > profile.max_damage && self.release_before_breaking(id);
+        let damage = if destroyed {
+            damage
+        } else {
+            damage.min(profile.max_damage)
+        };
         let item_id = self.item_definition(item).expect("worn armor").id.clone();
         if destroyed {
             self.destroy_armor(id);
@@ -313,7 +319,15 @@ impl World<'_> {
         shares: &[ContactShare],
     ) -> Struck {
         let impact = Impact::ordinary(units);
-        self.resolve_units(report, part, impact, false, None, Default::default(), shares)
+        self.resolve_units(
+            report,
+            part,
+            impact,
+            false,
+            None,
+            Default::default(),
+            shares,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -253,7 +253,7 @@ impl World<'_> {
                 }
                 let amount = u16::try_from(amount).unwrap_or(0);
                 if let Some(index) = self.monster_index(slot).filter(|_| amount > 0) {
-                    self.apply_monster_hit(index, amount, KillCredit::Other);
+                    self.apply_monster_hit(index, amount.into(), KillCredit::Other);
                 }
             }
         }

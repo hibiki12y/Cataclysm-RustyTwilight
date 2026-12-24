@@ -730,3 +730,36 @@ fn the_goods_of_a_shop_show_the_time_to_the_next_delivery() {
     });
     assert!(game.community_info().get("restock_in").is_none());
 }
+
+/// The draft of a deal shows the totals, the limits of the resident, what it
+/// refuses and the keys, in both languages and at both sizes.
+#[test]
+fn a_deal_shows_totals_limits_and_refusal() {
+    let mut game = campaign(None);
+    game.replay("ws\"s1").unwrap();
+    screens(&game, |lang, screen| {
+        for label in [
+            lang.text("줌 2625¢", "You give 2625¢"),
+            lang.text("외상 한도 0¢", "Trust limit 0¢"),
+            lang.text("갚을 한도 0¢", "Can owe you 0¢"),
+            lang.text("여유", "Room"),
+            "[1]  2625¢ #12 ×1",
+            lang.text(". 확정", ". confirm"),
+        ] {
+            assert!(screen.contains(label), "{label} {screen}");
+        }
+        let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let lost = lang.text("나머지는 사라집니다.", "The rest is lost.");
+        assert!(words.contains(lost), "{screen}");
+        assert!(
+            !screen.contains(lang.text(".을 다시", "Press . again")),
+            "{screen}"
+        );
+    });
+    game.key('.').unwrap();
+    screens(&game, |lang, screen| {
+        let words = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        let again = lang.text("거래하려면 .을 다시 누르세요.", "Press . again to trade.");
+        assert!(words.contains(again), "{screen}");
+    });
+}

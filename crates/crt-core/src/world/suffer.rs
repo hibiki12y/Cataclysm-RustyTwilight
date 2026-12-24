@@ -29,10 +29,21 @@ pub(super) struct Suffering {
 }
 
 /// Every rule, in the order in which BN checks them.
-const RULES: &[Suffering] = &[];
+const RULES: &[Suffering] = &[
+    // The implants, in the order of BN.
+    bionics::SCRUBBER,
+    bionics::SCRATCH,
+    bionics::DISCHARGE,
+    bionics::TRIP,
+    bionics::SPASM,
+    bionics::SHAKES,
+    bionics::ITCHY,
+    bionics::GLOWY,
+    exhaustion::SYMPTOMS,
+];
 
 /// Hash the name, so that the place of a row in the list does not matter.
-fn stream(seed: u64, name: &str, second: u64) -> Random {
+pub(super) fn stream(seed: u64, name: &str, second: u64) -> Random {
     let tag = name.bytes().fold(0x7375_6666_6572, |tag, byte| {
         Random(tag ^ u64::from(byte)).next()
     });

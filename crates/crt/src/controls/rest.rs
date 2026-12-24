@@ -302,6 +302,10 @@ impl Session<'_> {
             }
             let noticed = world.timed_event_report();
             world.advance_wait(step)?;
+            // A nap ends the wait, and `settle` plays it.
+            if world.sleep_rules() && world.passed_out() {
+                break;
+            }
             halt = if world.active_explosives().len() != explosives {
                 Some(Halt::Blast)
             } else if world.survivor_fought() {
@@ -424,7 +428,7 @@ mod tests {
     fn a_weather_wait_stops_at_the_change() {
         let (data, _) = checkout();
         for keys in ["", "y"] {
-            let mut game = campaign(CampaignRules::default(), None);
+            let mut game = campaign(CampaignRules::pinned(), None);
             game.replay(keys).unwrap();
             let calendar = game.mission.calendar().unwrap();
             let now = game.mission.world.elapsed_moves();

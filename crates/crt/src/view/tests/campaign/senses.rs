@@ -72,7 +72,7 @@ fn the_lamp_and_shout_update_the_hud_and_rest_panel() {
 /// must explain the required replacement instead of showing a lit lamp.
 #[test]
 fn an_empty_lamp_prompts_for_a_light_cell() {
-    let mut game = campaign(None);
+    let mut game = pinned_campaign(None);
     game.replay("^~8").unwrap();
     screens(&game, |lang, screen| {
         assert!(

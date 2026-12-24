@@ -420,12 +420,15 @@ impl View {
                         };
                         let part = part.unwrap_or_else(|| tr("전신", "Whole body"));
                         details.push(format!("{part}  {resistance}"));
+                        let [hit, dodge] = world.modifier_fight(effect);
                         for (label, value) in [
                             (tr("힘", "STR"), effect.strength),
                             (tr("민첩", "DEX"), effect.dexterity),
                             (tr("지각", "PER"), effect.perception),
                             (tr("지능", "INT"), effect.intelligence),
                             (tr("속도", "Speed"), effect.speed),
+                            (tr("명중", "Hit"), hit),
+                            (tr("회피", "Dodge"), dodge),
                         ] {
                             if value != 0 {
                                 details.push(format!("{label}{value:+}"));
@@ -520,6 +523,28 @@ impl View {
                             if let Some(p) = m.rally_destination(world.elapsed_moves()) {
                                 details.push(format!("{} ({},{})", tr("집결", "Rally"), p.x, p.y));
                             }
+                        }
+                        if let Some(until) = m.retreat_until() {
+                            if until > world.elapsed_moves() {
+                                details.push(format!(
+                                    "{} {}s",
+                                    tr("물러남", "Falling back"),
+                                    seconds(until - world.elapsed_moves())
+                                ));
+                            }
+                        }
+                        if let Some(furniture) = world.climbing(m) {
+                            details.push(
+                                if furniture {
+                                    tr("장애물 넘는 중", "Climbing over")
+                                } else {
+                                    tr("울타리 넘는 중", "Climbing over")
+                                }
+                                .into(),
+                            );
+                        }
+                        if world.burrowed(m) {
+                            details.push(tr("땅속", "Burrowed").into());
                         }
                         for clock in world.named_attack_clocks(m) {
                             let name = self.language.text(&clock.name.ko, &clock.name.en);
@@ -857,6 +882,28 @@ impl View {
                                 }
                             }
                         }
+                        if world.throws_by_impact() && t.knockback > 0 {
+                            let mut parts = Vec::new();
+                            if t.push.powerful {
+                                parts.push(tr("강한 밀치기", "Hard throw").to_owned());
+                            }
+                            if t.push.controlled {
+                                parts.push(tr("3초 이상 넘어짐", "Falls 3 s or more").to_owned());
+                            }
+                            if t.push.spread > 0 {
+                                parts.push(format!(
+                                    "{} ±{}",
+                                    tr("방향", "Direction"),
+                                    t.push.spread
+                                ));
+                            }
+                            if t.push.follow {
+                                parts.push(tr("따라 들어감", "You follow").to_owned());
+                            }
+                            if !parts.is_empty() {
+                                details.push(parts.join("  "));
+                            }
+                        }
                         if critical_counter {
                             continue;
                         }
@@ -866,7 +913,11 @@ impl View {
                                 tr("시간", "Cost"),
                                 t.cost_percent,
                                 tr("밀치기", "Knockback"),
-                                t.knockback
+                                if world.throws_by_impact() {
+                                    t.throw_range()
+                                } else {
+                                    t.knockback
+                                }
                             )
                         } else {
                             tr("조건이 맞으면 자동 발동", "Automatic when eligible").into()

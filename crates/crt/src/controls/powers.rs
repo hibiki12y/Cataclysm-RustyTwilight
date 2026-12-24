@@ -254,7 +254,14 @@ impl PowersReport {
                         && (self.moves == 0 || self.units == 2)
                         && world.mutation_powers().next().is_some()
                 }
-                Implants => plain && self.complete && self.moves == 0 && self.units <= 1,
+                // Unit 3 is a draw of water, which counts its charges as hits.
+                Implants => {
+                    self.healed == 0
+                        && (self.hits > 0) == (self.units == 3)
+                        && self.complete
+                        && self.units <= 3
+                        && (self.moves == 0 || self.units >= 2)
+                }
                 Install | Remove if world.surgery_enabled() => {
                     plain
                         && self.units == 0
@@ -575,10 +582,25 @@ impl PowersMenu {
                     .installed_bionics()
                     .nth(self.index)
                     .context("no implant")?;
-                ensure!(next.bionic_switchable(implant), "passive implant");
-                let on = !next.bionic_active(&implant.id);
-                next.set_bionic(&implant.id, on)?;
-                report.units = u32::from(on);
+                if !next.bionic_runs(implant) {
+                    ensure!(next.bionic_switchable(implant), "passive implant");
+                    let on = !next.bionic_active(&implant.id);
+                    next.set_bionic(&implant.id, on)?;
+                    report.units = u32::from(on);
+                } else if implant.id == "bio_water_extractor" {
+                    // The first body; the list of its own chooses among more.
+                    let player = next.player();
+                    let slot = next
+                        .corpses()
+                        .find(|c| c.position == player && next.water_in(c) > 0)
+                        .context("no body on this square")?
+                        .slot;
+                    report.hits = next.extract_water(slot)?.into();
+                    report.units = 3;
+                } else {
+                    next.filter_blood()?;
+                    report.units = 2;
+                }
             }
             Books => {
                 let (book, name) = match Self::lessons(&next)

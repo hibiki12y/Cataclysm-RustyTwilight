@@ -701,9 +701,15 @@ fn ran_out() -> crt_core::work::Words {
     }
 }
 
-/// BN keeps the tank inside the torch or the lamp. CRT imports the torch and
-/// the tank as two items with the same gas, so the cut can use it. A lit lamp
-/// of a BN save must not stop the import.
+/// The tank inside the only imported tool of this type.
+fn tank_of(w: &World<'_>, tool: &str) -> u64 {
+    let tank = w.nested(item(w, tool)).next().expect("a tank inside");
+    assert_eq!(w.item_id(tank.kind), "tinyweldtank");
+    tank.id
+}
+
+/// BN keeps the tank inside the torch or the lamp, and so does the import,
+/// with the same gas. A lit lamp of a BN save must not stop the import.
 #[test]
 fn a_bn_save_keeps_the_gas_of_a_tool() {
     let tank = json!({"typeid":"tinyweldtank",
@@ -722,7 +728,7 @@ fn a_bn_save_keeps_the_gas_of_a_tool() {
         w.enable_wave(Wave::CURRENT).unwrap();
         w.prepare_gun_mods().unwrap();
         w.import_bn_save(&save).unwrap();
-        let bottle = item(&w, "tinyweldtank");
+        let bottle = tank_of(&w, tool);
         assert_eq!(gas(&w, bottle), 60, "{tool}");
         let id = item(&w, tool);
         match tool {
@@ -737,14 +743,14 @@ fn a_bn_save_keeps_the_gas_of_a_tool() {
                 }
                 assert_eq!(w.running_charges(id), Some(58));
             }
-            // CRT imports a lit lamp dark, with the tank beside it.
+            // CRT imports a lit lamp dark, with the tank inside it.
             "oxylamp_on" => assert!(!w.tool_running(id)),
             _ => {}
         }
     }
 }
 
-/// The torch of a BN save and the tank that was in it cut a fence together.
+/// The torch of a BN save cuts a fence with the tank inside it.
 #[test]
 fn an_imported_torch_cuts_with_its_tank() {
     let tank = json!({"typeid":"tinyweldtank",
@@ -762,7 +768,7 @@ fn an_imported_torch_cuts_with_its_tank() {
     w.enable_settlement(Calendar::default()).unwrap();
     let at = w.player().neighbor(Direction::East).unwrap();
     assert_eq!(at, AT);
-    let bottle = item(&w, "tinyweldtank");
+    let bottle = tank_of(&w, "oxy_torch");
     assert_eq!(start(&mut w, "cutting_torch", 10_000).1, WorkEnd::Finished);
     assert_eq!(gas(&w, bottle), 42);
 }
