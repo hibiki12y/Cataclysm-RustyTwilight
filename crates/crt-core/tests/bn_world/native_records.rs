@@ -191,3 +191,34 @@ fn native_records_keep_fire_mode_and_load_on_a_different_floor() {
         assert_eq!(world.item_id(gun.magazine.unwrap()), "stanag30");
     }
 }
+
+/// A resident's dusty pistol is placed and reloaded with its fault. A
+/// merchant's spare pistol whose only state is this fault stays a physical
+/// item, while a clean one becomes a stock count.
+#[test]
+fn residents_keep_dusty_guns() {
+    for dusty in [false, true] {
+        let files = Files::new();
+        let faults: &[&str] = if dusty { &["fault_gun_clogged"] } else { &[] };
+        outfit(&files, |n| {
+            n["weapon"] = json!({"typeid":"glock_19","faults":faults});
+            n["inv"] = json!([{"typeid":"glock_19","faults":faults}]);
+        });
+        let save = files.load().unwrap();
+        drop(files);
+        let w = start(&save);
+        let npc = w.npc(1).unwrap();
+        let id = npc.gear.as_ref().unwrap().weapon.unwrap();
+        assert_eq!(npc.stock.contains_key("glock_19"), !dusty);
+        assert_eq!(w.dusty(id), dusty);
+        let mut copy = start(&save);
+        copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(copy.dusty(id), dusty);
+        assert_eq!(state(&copy), state(&w));
+        assert_eq!(
+            state(&w).to_string().matches("fault_gun_clogged").count(),
+            2 * usize::from(dusty)
+        );
+    }
+}

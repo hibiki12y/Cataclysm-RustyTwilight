@@ -102,6 +102,7 @@ impl<'a> Map<'a> {
             distance,
             MOVES_PER_TURN,
             None,
+            false,
             |base, _| base,
             (&HashMap::new(), &|_, _| false),
         )
@@ -117,6 +118,7 @@ impl<'a> Map<'a> {
         distance: Distance,
         open_cost: u32,
         avoid: impl IntoIterator<Item = Point>,
+        latches: bool,
         adjust: impl Fn(u32, bool) -> u32,
         (decks, wall): (&HashMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
     ) -> Option<Route> {
@@ -227,6 +229,9 @@ impl<'a> Map<'a> {
                     continue;
                 };
                 let Some(end) = passable[index] else { continue };
+                if latches && end.opens && !self.latch_yields(next, pos) {
+                    continue;
+                }
                 let diagonal = next.x != pos.x && next.y != pos.y;
                 if diagonal && wall(pos, next) {
                     continue;

@@ -1,6 +1,6 @@
 //! Six main health pools share one set of keys with replay. Eyes use head HP.
 
-use crt_core::{BodyPart, Item, MOVES_PER_TURN};
+use crt_core::{BodyPart, Item, UseRule, World, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
@@ -107,7 +107,15 @@ impl View {
         let rule = self.paint(DIM, line(&"─".repeat(width.min(67))));
         let count = world.count(Item::Bandage);
         let here = world.player();
-        let recommended = injuries.treatment_target();
+        // The bandages of the use menu, in games that play BN's remedies.
+        let bandages = world
+            .treats_wounds()
+            .then(|| world.bandage_action())
+            .flatten();
+        let recommended = match bandages {
+            Some(action) => world.remedy_choice(&action.rule),
+            None => injuries.treatment_target(),
+        };
         let step = |running| {
             let moves = world.movement_cost(MOVES_PER_TURN, false, running);
             seconds(u64::from(world.elapsed_cost(moves)))
@@ -172,16 +180,25 @@ impl View {
                     &format!("{}/{}", state.hp, state.max_hp),
                     &state.bleeding.to_string(),
                     flag(state.bitten),
-                    flag(state.fractured),
+                    if world.splinted(part) && state.fractured {
+                        tr("부목", "Splint")
+                    } else {
+                        flag(state.fractured)
+                    },
                     flag(state.infected),
-                    flag(state.bandaged),
+                    match (state.bandaged, state.disinfected_seconds > 0) {
+                        (true, true) => "BD",
+                        (true, false) if world.treats_wounds() => "B",
+                        (false, true) => "D",
+                        (dressed, _) => flag(dressed),
+                    },
                 ],
             );
             let color = if state.bleeding > 0 || state.infected || state.fractured {
                 DANGER
             } else if state.needs_treatment() {
                 AMBER
-            } else if state.bandaged {
+            } else if state.bandaged || state.disinfected_seconds > 0 {
                 MINT
             } else {
                 PALE
@@ -189,7 +206,28 @@ impl View {
             lines.push(self.paint(color, row));
         }
         lines.push(rule);
-        if let (Some(treatment), Some(cost)) = (world.bandage_treatment(), world.treatment_cost()) {
+        if let Some(UseRule::Heal(heal)) = bandages.map(|action| &action.rule) {
+            let cost = world.treatment_cost().unwrap_or_default();
+            lines.push(self.paint(
+                WATER,
+                line(&format!(
+                    "{} {}s   {} {}%   {} {}",
+                    tr("치료 시간", "Time"),
+                    seconds(u64::from(cost)),
+                    tr("지혈", "Stop bleed"),
+                    heal.bleed.ppm / 10_000,
+                    tr("붕대 강도", "Level"),
+                    heal.bandage.at(world.skill("firstaid"))
+                )),
+            ));
+            lines.push(self.paint(MINT, line(&self.dressing_line(world, recommended))));
+            lines.push(line(tr(
+                "다른 치료품: 물품 사용 목록",
+                "Other remedies: use item list",
+            )));
+        } else if let (Some(treatment), Some(cost)) =
+            (world.bandage_treatment(), world.treatment_cost())
+        {
             let duration = seconds(u64::from(cost));
             lines.push(self.paint(
                 WATER,
@@ -285,5 +323,44 @@ impl View {
             "P save   R restart   Q quit",
         )));
         lines
+    }
+
+    /// Time and rate of the dressings on the marked part, else on the first
+    /// part that has one.
+    fn dressing_line(&self, world: &World, marked: Option<BodyPart>) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let injuries = world.injuries().expect("injuries");
+        let dressed = |part: BodyPart| {
+            let state = injuries.part(part);
+            state.bandaged || state.disinfected_seconds > 0
+        };
+        let Some(part) = marked
+            .filter(|&part| dressed(part))
+            .or_else(|| BodyPart::MAIN.into_iter().find(|&part| dressed(part)))
+        else {
+            return tr("붕대와 소독 없음", "No dressing yet").to_owned();
+        };
+        let state = injuries.part(part);
+        let bandage = state.bandaged.then_some(state.bandage_seconds);
+        let disinfect = (state.disinfected_seconds > 0).then_some(state.disinfected_seconds);
+        let rate = world.medicine_per_day_x100(part).unwrap_or_default();
+        let clock =
+            |left: u32| format!("{:02}:{:02}:{:02}", left / 3600, left / 60 % 60, left % 60);
+        let mut text = self.language.body_part(part).to_owned();
+        for (label, left) in [
+            (tr("붕대", "Wrap"), bandage),
+            (tr("소독", "Disinf."), disinfect),
+        ] {
+            if let Some(left) = left {
+                text.push_str(&format!("  {label} {}", clock(left)));
+            }
+        }
+        text.push_str(&format!(
+            "  +{}.{:02} {}",
+            rate / 100,
+            rate % 100,
+            tr("HP/일", "HP/day")
+        ));
+        text
     }
 }

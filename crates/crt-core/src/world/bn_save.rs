@@ -14,6 +14,40 @@ use items::{children, count, read_shield_side, Inventory};
 mod lua_state;
 pub(super) mod modifiers;
 pub(super) use actors::BODY;
+
+/// The calorie limit of the inborn and gained mutations of an import.
+fn trait_limit(
+    data: &Catalog,
+    traits: &std::collections::BTreeSet<String>,
+    progress: Option<&progress::Progress>,
+) -> i32 {
+    super::sleep::capacity(
+        traits
+            .iter()
+            .map(String::as_str)
+            .chain(progress.into_iter().flat_map(|p| p.mutation_ids()))
+            .filter_map(|id| data.mutation(id))
+            .map(|m| m.traits.values.kcal_scale),
+    )
+}
+
+/// Seconds left of the cough that halves the recovery in sleep.
+fn coughing(effects: &Value) -> Result<Option<u64>> {
+    let mut left = None;
+    actors::read_effects(effects, true, |id, _, seconds, _, _| {
+        if id == "recently_coughed" && seconds > 0 {
+            left = Some(u64::from(seconds).min(super::sleep::COUGH_LONGEST));
+        }
+        Ok(())
+    })?;
+    Ok(left)
+}
+
+/// BN rolls again 30 minutes after the last try. Elapsed seconds start at 0.
+fn next_try(turn: u32, last: Option<i64>) -> Option<u64> {
+    let since = i64::from(turn).saturating_sub(last.unwrap_or(0));
+    (0..1800).contains(&since).then_some((1800 - since) as u64)
+}
 pub(super) mod monsters;
 mod nearby;
 use nearby::{check_values, Budget};
@@ -25,6 +59,7 @@ mod progress;
 mod underwater;
 mod vitamins;
 use super::{loot_zones::LootZones, Ability, World};
+use crate::Side;
 use crate::{
     character::{Attributes, CharacterProfile, Points, StartingEquipment, StartingItem},
     BodyPart, Calendar, Catalog,
@@ -76,6 +111,13 @@ pub struct BnSave {
     fatigue: i32,
     sleep_deprivation: i32,
     stimulant: i32,
+    /// The calorie limit of the traits, where it is not 17,500.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kcal_limit: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    next_try: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cough_until: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     nearby: Option<nearby::Nearby>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -224,6 +266,8 @@ struct Player {
     sleep_deprivation: i32,
     stored_calories: Option<i32>,
     #[serde(default)]
+    last_sleep_check: Option<i64>,
+    #[serde(default)]
     traits: BTreeSet<String>,
     #[serde(default)]
     skills: BTreeMap<String, Value>,
@@ -246,6 +290,8 @@ struct Player {
     effects: Value,
     #[serde(default)]
     morale: Value,
+    #[serde(default)]
+    consumption_history: Value,
     focus_pool: Option<i32>,
     #[serde(default)]
     martial_arts_data: MartialArts,
@@ -264,6 +310,8 @@ struct MartialArts {
 struct Health {
     hp_cur: u16,
     hp_max: u16,
+    damage_bandaged: Option<i64>,
+    damage_disinfected: Option<i64>,
 }
 
 impl BnSave {
@@ -444,6 +492,7 @@ impl BnSave {
                 &mut cages,
             )?);
         }
+        place_splints(&mut items, data, &health, &player.effects);
         if items::any_corpse(&items) {
             warnings.insert("A carried corpse stays an object and does not rise.".into());
         }
@@ -491,7 +540,9 @@ impl BnSave {
             (0..=1_000_000).contains(&stomach),
             "invalid stomach calories"
         );
-        if stored > 17500
+        let limit = trait_limit(data, &profile.traits, progress.as_ref());
+        let cough_until = coughing(&player.effects)?;
+        if stored > limit
             || player.fatigue < 0
             || player.thirst < -100
             || !(0..=8640).contains(&player.sleep_deprivation)
@@ -551,7 +602,10 @@ impl BnSave {
             pain: player.pain,
             radiation: Some(player.radiation),
             stamina,
-            stored_kcal: stored.min(17500),
+            stored_kcal: stored.min(limit),
+            kcal_limit: (limit != super::needs::CAPACITY).then_some(limit),
+            next_try: next_try(turn, player.last_sleep_check),
+            cough_until,
             stomach_kcal: stomach,
             thirst: player.thirst.max(-100),
             fatigue: player.fatigue.max(0),
@@ -723,6 +777,8 @@ impl BnSave {
                             && s.valid()
                             // The importer resumes no running tool yet.
                             && s.running.is_none()
+                            && (s.toolmods.is_empty()
+                                || save.in_wave(crate::world::gates::ITEMS_TOOLMODS))
                             && (s.corpse.is_none() || save.in_wave(2))
                             && (!s.singed() || save.in_wave(super::gates::W_FIRE_FUEL))
                             && (s.magazine.is_none() || item.magazine.is_some())
@@ -797,7 +853,10 @@ impl BnSave {
             );
         }
         ensure!(
-            (1..=17500).contains(&self.stored_kcal)
+            (1..=self.kcal_limit.unwrap_or(super::needs::CAPACITY)).contains(&self.stored_kcal)
+                && self.kcal_limit.map_or(true, |n| (1..=100_000).contains(&n))
+                && self.next_try.map_or(true, |at| at <= 1800)
+                && self.cough_until.map_or(true, |at| at <= 10_000_000)
                 && (0..=1_000_000).contains(&self.stomach_kcal)
                 && (-100..1200).contains(&self.thirst)
                 && (0..=1_000_000).contains(&self.fatigue)
@@ -934,8 +993,9 @@ impl BnSave {
             if self.monster_guns {
                 self.native_robot_items
             } else {
-                self.native_monster_records()
-                    .all(|m| m.guns.is_empty() && (m.move_debt == 0 || m.mood.friendly))
+                self.native_monster_records().all(|m| {
+                    m.guns.is_empty() && (m.move_debt == 0 || m.mood.friendly || m.gait.is_some())
+                })
             },
             "invalid BN monster gun revision"
         );
@@ -1208,14 +1268,35 @@ impl World<'_> {
         if let Some(actors) = &save.actors {
             actors.apply(&mut next, save)?;
         }
+        let care = next.dressing_care();
         let survivor = next.survivor.as_mut().expect("equipped");
         survivor.stamina = save.stamina;
         survivor.validate_with_max(next.map.catalog().stamina_rules().maximum)?;
+        let rules = *next.map.catalog().injury_rules();
         let injuries = next.injuries.as_mut().expect("equipped");
         injuries.import_health(save.health, save.pain);
-        next.hp = injuries.restore_health(survivor.strength, next.map.catalog().injury_rules())?;
+        next.hp = injuries.restore_health(survivor.strength, &rules, care.as_ref())?;
+        // A normalized import may have been edited: never repair it silently.
+        if next.in_wave(crate::world::gates::SM_SLEEP) {
+            let limit = trait_limit(
+                next.map.catalog(),
+                &save.profile.traits,
+                save.progress.as_ref(),
+            );
+            ensure!(
+                save.kcal_limit.unwrap_or(super::needs::CAPACITY) == limit,
+                "invalid imported BN calorie limit"
+            );
+        } else {
+            ensure!(
+                save.kcal_limit.is_none() && save.next_try.is_none() && save.cough_until.is_none(),
+                "BN sleep state from a newer rule"
+            );
+        }
         let needs = next.needs.as_mut().expect("enabled");
-        needs.stored_kcal = save.stored_kcal;
+        // The limit of the traits follows once they are there.
+        needs.healthy_kcal = save.kcal_limit.unwrap_or(super::needs::CAPACITY);
+        needs.stored_kcal = save.stored_kcal.min(needs.healthy_kcal);
         needs.stomach_kcal = save.stomach_kcal;
         needs.hunger = (needs.healthy_kcal - needs.stored_kcal - needs.stomach_kcal).max(0);
         needs.thirst = save.thirst;
@@ -1231,10 +1312,60 @@ impl World<'_> {
         if let Some(abilities) = &save.progress {
             abilities.apply(save, &mut next, extras)?;
         }
+        if let Some(actors) = &save.actors {
+            actors.dressing_counters(&mut next, save);
+        }
+        next.settle_imported_sleep(save.stored_kcal, save.next_try, save.cough_until);
         if !save.has_world() {
             next.tend_fuses();
         }
         *self = next;
         Ok(equipment)
+    }
+}
+
+/// BN stores the side of a worn splint in `lateral`. One without it goes to
+/// the left limb, or to the right one if that is broken and still free.
+fn place_splints(
+    worn: &mut [StartingItem],
+    data: &Catalog,
+    health: &[(u16, u16); 6],
+    effects: &Value,
+) {
+    let disabled = |part: BodyPart| {
+        let index = actors::BODY.iter().position(|&id| id == part.id());
+        health[part.main_index()].0 == 0
+            || index.is_some_and(|i| effects["disabled"].get(i.to_string()).is_some())
+    };
+    let splint = |gear: &StartingItem| {
+        data.item_kind(&gear.id)
+            .and_then(|kind| data.splint(kind))
+            // Only a worn row has a side: not the pack, not the wielded one.
+            .filter(|_| gear.flags.is_empty())
+    };
+    let mut taken = Vec::new();
+    for gear in worn.iter() {
+        if let (Some(s), Some(side)) = (splint(gear), gear.shield_side) {
+            taken.push((s.arm, side));
+        }
+    }
+    for gear in worn.iter_mut() {
+        let Some(s) = splint(gear).filter(|_| gear.shield_side.is_none()) else {
+            continue;
+        };
+        let right = if s.arm {
+            BodyPart::ArmR
+        } else {
+            BodyPart::LegR
+        };
+        let free = |side| !taken.contains(&(s.arm, side));
+        // item::on_wear: left, but right for a broken right limb.
+        let side = if free(Side::Right) && (disabled(right) || !free(Side::Left)) {
+            Side::Right
+        } else {
+            Side::Left
+        };
+        gear.shield_side = Some(side);
+        taken.push((s.arm, side));
     }
 }

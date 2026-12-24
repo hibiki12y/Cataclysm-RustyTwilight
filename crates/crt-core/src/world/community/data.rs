@@ -77,6 +77,12 @@ pub struct NpcTemplate {
     pub faction: String,
     pub mission: Option<String>,
     pub hostile: bool,
+    /// The BN mission number of the template is SHOPKEEP.
+    #[serde(skip)]
+    pub(super) shopkeeper: bool,
+    /// An imported class lost its stock group, which also gives BN room.
+    #[serde(skip)]
+    pub(super) shop_class: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -101,6 +107,12 @@ pub struct Faction {
     // Included only in the mission standing fingerprint.
     #[serde(skip)]
     pub(crate) power: i32,
+    // What the shops of the faction spend and hand out. Outside the rules
+    // hash, so that earlier campaigns still load.
+    #[serde(skip)]
+    pub(super) wealth: i32,
+    #[serde(skip)]
+    pub(super) currency: Option<String>,
     pub hostile: bool,
 }
 
@@ -694,6 +706,8 @@ impl CommunityCatalog {
                                 faction: text(&row["faction"]).into(),
                                 mission: optional_text(&row["mission_offered"]),
                                 hostile: row["attitude"] == 10,
+                                shopkeeper: row["mission"] == 3,
+                                shop_class: false,
                             },
                         )
                         .is_some()
@@ -733,6 +747,12 @@ impl CommunityCatalog {
                                 .map(|p| serde_json::from_value(p.clone()))
                                 .transpose()?
                                 .unwrap_or_default(),
+                            wealth: row["wealth"]
+                                .as_i64()
+                                .unwrap_or_default()
+                                .clamp(i32::MIN.into(), i32::MAX.into())
+                                as i32,
+                            currency: optional_text(&row["currency"]),
                             hostile: row["relations"]["your_followers"]["kill on sight"] == true,
                         },
                     )

@@ -64,7 +64,7 @@ pub(crate) enum Command {
     Stride {},
     /// Forget the route.
     Stop {},
-    /// Esc: leave a prompt, a screen or, on the map, the game.
+    /// Esc: leave a prompt or a screen. On the map it asks for the main menu.
     Back {},
     /// Ask whether to restart. Sent again, it cancels like any other command.
     Restart {},
@@ -78,6 +78,8 @@ pub(crate) enum Command {
     },
     /// Write the selected slot, or the active one when none is selected.
     Save {},
+    /// Write the active slot and end the game. After an error it goes on.
+    SaveQuit {},
     /// Read the selected slot.
     Load {},
     Quit {},
@@ -143,6 +145,8 @@ pub(crate) enum Reply {
     // The terminal reads the frame alone, so only SDL and the tests open it.
     #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
     Refused(Refusal),
+    /// The front end opens its main menu. The game has not changed.
+    Menu,
     Quit,
 }
 
@@ -243,6 +247,7 @@ fn answering(cmd: Command) -> Command {
         Command::Answer { .. }
         | Command::Slot { .. }
         | Command::Save {}
+        | Command::SaveQuit {}
         | Command::Load {}
         | Command::Quit {} => cmd,
         Command::Press { key } => keys::answer(Some(key)),
@@ -447,7 +452,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         Command::Back {} if slots.selected.is_some() => slots.select(None),
         Command::Back {} => match keys::prompt_exit(game) {
             Some(key) => saved = press_key(key, game, storage)?,
-            None if game.mode == Mode::Move => return Ok(Reply::Quit),
+            None if game.mode == Mode::Move => return Ok(Reply::Menu),
             None => game.cancel(),
         },
         Command::Restart {} => {
@@ -494,6 +499,18 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
                 return Err(Refused::Slot.with(error));
             }
         },
+        Command::SaveQuit {} => {
+            slots.select(None);
+            let written = slots.apply(Action::Write, game, storage);
+            debug_assert!(!matches!(written, Ok(false)), "the active slot is free");
+            return match written {
+                Ok(_) => Ok(Reply::Quit),
+                Err(error) => {
+                    game.notice = Some(Notice::SaveFailed);
+                    Err(Refused::Slot.with(error))
+                }
+            };
+        }
         Command::Quit {} => return Ok(Reply::Quit),
     }
     Ok(if saved { Reply::Done } else { Reply::Unsaved })
@@ -755,7 +772,7 @@ pub(crate) mod tests {
             ));
             assert!(matches!(
                 table.send(Command::Back {}, &mut game),
-                Reply::Quit
+                Reply::Menu
             ));
             assert!(encode(&game) == fresh);
         }
@@ -859,6 +876,35 @@ pub(crate) mod tests {
         assert!(encode(&game) == later);
         table.done(Command::Back {}, &mut game);
         assert_eq!(table.slots.selected, None);
+    }
+
+    /// Esc on the map asks for the main menu, as in BN, and never ends the
+    /// game. Save and quit writes the active slot first, also from the slot
+    /// screen. When the file cannot be written, here because a folder has
+    /// its name, the game goes on.
+    #[test]
+    fn esc_asks_for_the_menu_and_save_and_quit_needs_a_save() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        table.type_keys("a5", &mut game);
+        let played = encode(&game);
+        let esc = Command::Press { key: Input::Esc };
+        for _ in 0..3 {
+            assert!(matches!(table.send(esc.clone(), &mut game), Reply::Menu));
+        }
+        assert!(encode(&game) == played);
+
+        std::fs::create_dir(&table.slots.paths[0]).unwrap();
+        table.refused(Command::SaveQuit {}, &mut game, Refused::Slot);
+        assert_eq!(game.notice, Some(Notice::SaveFailed));
+        std::fs::remove_dir(&table.slots.paths[0]).unwrap();
+        table.done(Command::Slot { index: Some(2) }, &mut game);
+        assert!(matches!(
+            table.send(Command::SaveQuit {}, &mut game),
+            Reply::Quit
+        ));
+        assert_eq!(table.file(0), encode(&game));
+        assert!(!table.slots.paths[2].exists());
     }
 
     /// The slot screen covers the game. Its keys choose and confirm slots,
@@ -1293,6 +1339,7 @@ pub(crate) mod tests {
             Command::Slot { index: Some(3) },
             Command::Slot { index: None },
             Command::Save {},
+            Command::SaveQuit {},
             Command::Load {},
             Command::Quit {},
             Command::Panel { id: "diary".into() },
@@ -1330,6 +1377,7 @@ pub(crate) mod tests {
             Command::Panel { .. } => 15,
             Command::Choose { .. } => 16,
             Command::Answer { .. } => 17,
+            Command::SaveQuit {} => 18,
         };
         let mut seen = std::collections::BTreeSet::new();
         for cmd in samples() {
@@ -1350,7 +1398,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..18).collect::<Vec<_>>()
+            (0..19).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),

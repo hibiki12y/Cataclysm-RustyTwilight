@@ -4,6 +4,7 @@
 
 mod creatures;
 mod field;
+mod footfalls;
 mod hearing;
 mod passages;
 mod passive;
@@ -59,6 +60,9 @@ struct Trace {
     memory: BTreeMap<u32, char>,
     trail: BTreeMap<u32, u64>,
     sounds: Vec<Noise>,
+    /// Steps and doors of monsters that the survivor heard.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<footfalls::Footfall>,
 }
 
 #[derive(Clone, Debug)]
@@ -438,11 +442,16 @@ impl World<'_> {
     }
 
     fn daylight(&self) -> u8 {
-        self.senses.as_ref().map_or(100, |s| {
+        self.sky_light().max(1.) as u8
+    }
+
+    /// BN `natural_light_level` above ground, before it is cut for sight.
+    pub(in crate::world) fn sky_light(&self) -> f32 {
+        self.senses.as_ref().map_or(100., |s| {
             let sky = s.calendar.at(self.elapsed_moves).light;
             let sky = self.lightning_glow().map_or(sky, |glow| sky.max(glow));
             let light = sky + self.weather().map_or(0., |w| f32::from(w.light_modifier));
-            self.event_light(light).max(1.) as u8
+            self.event_light(light)
         })
     }
 
@@ -514,7 +523,8 @@ impl World<'_> {
     }
 
     pub fn sound_at(&self, p: Point) -> u8 {
-        self.senses
+        let sound = self
+            .senses
             .as_ref()
             .and_then(|s| s.heard(p, self.elapsed_moves))
             .map_or(0, |(v, _)| {
@@ -523,7 +533,13 @@ impl World<'_> {
                 } else {
                     v
                 }
-            })
+            });
+        // A footfall already went through the survivor's ears.
+        if p == self.player {
+            sound.max(self.loudest_footfall())
+        } else {
+            sound
+        }
     }
 
     fn scaled_scent(&self, raw: u8) -> u8 {
@@ -565,6 +581,7 @@ impl World<'_> {
             return;
         }
         let field = Arc::new(Signal::Sound.spread(&self.map, [(position, volume)]));
+        let bedside = field.get(&self.player).copied().unwrap_or(0);
         s.here.record(Noise {
             position,
             volume,
@@ -580,6 +597,7 @@ impl World<'_> {
         if volume >= 95 && self.advanced_tactics_enabled() {
             self.rally_packs(position, at, |p| field.get(&p).copied().unwrap_or(0));
         }
+        self.noise_at_bed(bedside, at);
     }
 
     pub(super) fn leave_scent(&mut self) {

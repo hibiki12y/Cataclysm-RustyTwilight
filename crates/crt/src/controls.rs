@@ -2,6 +2,7 @@ mod achievements;
 mod campaign;
 mod combat;
 mod community;
+pub(crate) use community::deals;
 pub(crate) use community::{AnimalJob, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
 pub(crate) mod console;
@@ -10,7 +11,7 @@ mod crafting;
 pub use crafting::CraftMenu;
 mod diary;
 mod dormant;
-mod extraction;
+pub(crate) mod extraction;
 mod homestead;
 pub use homestead::{BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote};
 mod items;
@@ -35,7 +36,7 @@ mod ranged;
 mod rest;
 pub(crate) mod riding;
 mod throws;
-mod toolmods;
+pub(crate) mod toolmods;
 pub(crate) mod transfer;
 mod turrets;
 pub(crate) mod unfinished;
@@ -240,7 +241,7 @@ pub(crate) fn step_key(direction: Direction) -> char {
     }
 }
 
-fn direction_for_key(key: char) -> Option<Direction> {
+pub(crate) fn direction_for_key(key: char) -> Option<Direction> {
     use Direction::*;
     Some(match key {
         'w' | 'k' | '8' => North,
@@ -340,7 +341,7 @@ pub struct Session<'a> {
 impl<'a> Session<'a> {
     pub fn new(mission: Mission<'a>) -> Self {
         let now = mission.world.elapsed_moves();
-        Self {
+        let mut session = Self {
             initial: mission.clone(),
             mission,
             mode: Mode::Move,
@@ -375,7 +376,13 @@ impl<'a> Session<'a> {
             commands: String::new(),
             committed: 0,
             legacy_pickup: None,
+        };
+        // A save can hold an attempt to sleep that still waits for an answer.
+        if session.mission.world.sleep_question() {
+            let opened = session.open_panel("sleep-question");
+            debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         }
+        session
     }
 
     pub fn commands(&self) -> &str {
@@ -549,6 +556,11 @@ impl<'a> Session<'a> {
                 let list = if mode == Mode::Carried { ';' } else { ',' };
                 self.commands.push_str(&format!("{list}{id}"));
             }
+            // `!` opens the question and the key that follows answers it.
+            Action::ConsumeAnyway(id) => {
+                let list = if mode == Mode::Carried { ';' } else { ',' };
+                self.commands.push_str(&format!("{list}{id}!"));
+            }
             Action::Sleep(_) => self.commands.push_str("~z"),
             Action::Charge { id, amount } | Action::Discharge { id, amount } => {
                 let binding = if matches!(action, Action::Charge { .. }) {
@@ -688,9 +700,11 @@ impl<'a> Session<'a> {
                 }
                 Action::Sleep(_)
                 | Action::Consume(_)
+                | Action::ConsumeAnyway(_)
                 | Action::Shoot(_)
                 | Action::Aim(_)
                 | Action::Throw { .. }
+                | Action::Hurl { .. }
                 | Action::Pour { .. }
                 | Action::InstallGunMod(_)
                 | Action::InstallWithKit(..)
@@ -853,6 +867,7 @@ impl<'a> Session<'a> {
             }
             self.cancel();
         }
+        self.body_news()?;
         self.remember();
         Ok(slept)
     }
@@ -1230,6 +1245,9 @@ impl<'a> Session<'a> {
     pub fn replay(&mut self, keys: &str) -> Result<()> {
         let mut characters = keys.chars().enumerate();
         while let Some((i, key)) = characters.next() {
+            // The list that asks about sleep opens by itself. A recorded
+            // command after it was chosen without it.
+            self.leave_sleep_question();
             if key == 'z'
                 && self.mode == Mode::Mobility
                 && !self.mobility.submenu()

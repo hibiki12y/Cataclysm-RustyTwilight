@@ -24,7 +24,7 @@ GENERATOR = Path(__file__).resolve().with_name("demo-worlds.py")
 
 # The giver stands immediately west. Try that occupied square once,
 # release to the east, then report the rescue.
-CAT_RETURN = "w" * 10 + "a" * 273 + '"eh."el."c.'
+CAT_RELEASE = '"eh."el."c.'
 
 # Loaded characters and unfinished menus from the player guide. Replay the
 # second part in a fresh process with no access to the original BN world.
@@ -72,16 +72,17 @@ CASES = {
     "city_center": ('"m', '""a."m', ["--seed", "42"]),
     "wolves_road": ('"m', '""a."m', ["--seed", "42"]),
     "cats_road": (
-        '"a.' + "d" * 273 + "s" * 10 + '"e."en.',
-        CAT_RETURN,
+        # The litter wanders. The cat stands to the south and escapes four times.
+        '"a.' + "d" * 273 + "s" * 7 + '"ej.' * 5,
+        "w" * 7 + "a" * 273 + CAT_RELEASE,
         ["--seed", "42"],
     ),
     "cats_assigned": (
-        "d" * 273 + "s" * 10 + '"en.',
-        CAT_RETURN,
+        "d" * 273 + "s" + "a" * 4 + '"eh.',
+        "w" + "a" * 269 + CAT_RELEASE,
         ["--seed", "42"],
     ),
-    "cats_caged": ("", CAT_RETURN, ["--seed", "42"]),
+    "cats_caged": ("", "w" * 10 + "a" * 273 + CAT_RELEASE, ["--seed", "42"]),
     "wolves": ('"m', '"d"mc."n', ["--seed", "317"]),
     "cats": ('"m', "c.", ["--seed", "317"]),
     "dog": ('"m', "u.", ["--seed", "317"]),
@@ -152,7 +153,8 @@ CASES = {
     "symptoms": (".@e", "@..", ["--seed", "36"]),
     "mask": (";1a......#", "#.#", ["--seed", "42"]),
     "fungus": (".;2", "!;3!", ["--seed", "42"]),
-    "parasites": (".;2", "!;3!", ["--seed", "42"]),
+    # A full survivor confirms the apple.
+    "parasites": (".;2", "!;3!.", ["--seed", "42"]),
     "food_truck": ("$k$o1>>", ".~2$t", ["--seed", "42"]),
     "coolers": ("$j3", ".$j1.~2$j", ["--seed", "42"]),
     "shield": (".", ";4e.", ["--seed", "42", "--weapon-wear", "always"]),
@@ -780,7 +782,11 @@ def check_grocery(name, initial, continued):
             initial["elapsed_moves"] == continued["elapsed_moves"] == 0
             and before == {"friendly": True, "pet_seconds": 300, "paid_seconds": 300}
             and after
-            == {"friendly": True, "pet_seconds": 300 + 168 * 60, "paid_seconds": 300 + 168 * 60}
+            == {
+                "friendly": True,
+                "pet_seconds": 300 + 168 * 60,
+                "paid_seconds": 300 + 168 * 60,
+            }
             and continued["inventory"].get("cash_card") == 2
         ):
             raise RuntimeError("grocery bot payment changed time or the wrong amount")
@@ -915,8 +921,9 @@ def check_wave_rules(name, initial, continued):
         ok = (
             sticky[0].keys() == sticky[1].keys() == {"blinded", "glowing"}
             and all(left == sticky[0][k] - 100 for k, left in sticky[1].items())
+            # The dazed zombie, speed 70, works off its delay during the blow.
             and [m.get("move_debt_hundredths") for m in initial["monsters"]]
-            == [25000, None]
+            == [25000 - 70 * initial["elapsed_moves"], None]
             and [m["hp"] for m in continued["monsters"]] == [80, 80]
             and initial["fields"] == {"fd_bile": 2}
         )
@@ -1030,7 +1037,8 @@ def check_death(name, initial, continued):
             and corpses[0]["position"] == {"x": x + 1, "y": y}
             and not initial["fields"]
             and continued["fields"] == {"fd_acid": 3}
-            and {part["part"] for part in continued["corrosion"]} == {"foot_l", "foot_r"}
+            and {part["part"] for part in continued["corrosion"]}
+            == {"foot_l", "foot_r"}
         ):
             raise RuntimeError("the acid pool, corpse and foot exposure disagree")
     elif name == "smoke_burst":
@@ -1051,9 +1059,7 @@ def check_death(name, initial, continued):
             and wreck["wreck_damage"] == 125
             and sorted((it["ammo"], it["rounds"]) for it in loads)
             == [("556", 1), ("556", 30), ("556", 30)]
-            and all(
-                carried[it["instance"]] == dict(it, position=None) for it in ground
-            )
+            and all(carried[it["instance"]] == dict(it, position=None) for it in ground)
         ):
             raise RuntimeError("pickup changed the wreck, magazine ids or round counts")
 
@@ -1200,7 +1206,8 @@ def check_robot_deployment(name, initial, continued):
     else:
         stacks = [
             (i["position"], i["pack_charges"])
-            for i in continued["item_instances"] if i["id"] == "9mmfmj"
+            for i in continued["item_instances"]
+            if i["id"] == "9mmfmj"
         ]
         if not (
             bot["robot"] == {"damage": 2001}
@@ -2315,9 +2322,13 @@ def check_world(binary, data, directory, source, log=print):
         ):
             raise RuntimeError("the forest hunt should only begin on acceptance")
     if name in {"cats_road", "cats_assigned", "cats_caged"}:
-        # The new offer takes a turn to accept and another on the first
-        # failed attempt. Capture, a blocked square and release are free.
-        elapsed = {"cats_road": 28500, "cats_assigned": 28300, "cats_caged": 0}[name]
+        # The new offer takes a turn to accept and another on each failed
+        # attempt. Capture, a blocked square and release are free.
+        elapsed, (east, south), caught = {
+            "cats_road": (28500, (273, 7), (0, 1)),
+            "cats_assigned": (27800, (269, 1), (-1, 0)),
+            "cats_caged": (0, (273, 10), None),
+        }[name]
         (cat,) = continued["monsters"]
 
         def cage(state):
@@ -2328,7 +2339,7 @@ def check_world(binary, data, directory, source, log=print):
 
         full, empty = cage(initial), cage(continued)
         if not (
-            initial["bn_import"]["current_position"] == [2683, 2421, 0]
+            initial["bn_import"]["current_position"] == [2410 + east, 2411 + south, 0]
             and initial["elapsed_moves"] == elapsed
             and initial.get("cat_report")
             == (
@@ -2338,8 +2349,8 @@ def check_world(binary, data, directory, source, log=print):
                     "uid": 7,
                     "cage": 2,
                     "at": {
-                        "x": initial["player"][0] + 1,
-                        "y": initial["player"][1] + 1,
+                        "x": initial["player"][0] + caught[0],
+                        "y": initial["player"][1] + caught[1],
                     },
                     "one_in": 10,
                     "moves": 0,
@@ -2354,9 +2365,14 @@ def check_world(binary, data, directory, source, log=print):
             and "caged_cat" not in empty
             and empty["weight_mg"] == 250000
             and continued["bn_import"]["current_position"] == [2410, 2411, 0]
-            and continued["elapsed_moves"] == elapsed + 28400
+            and continued["elapsed_moves"] == elapsed + 100 * (east + south + 1)
             and "cat_report" not in continued
-            and cat["position"] == [continued["player"][0] + 1, continued["player"][1]]
+            # Set down to the east, and at most one step away since then.
+            and max(
+                abs(cat["position"][0] - continued["player"][0] - 1),
+                abs(cat["position"][1] - continued["player"][1]),
+            )
+            <= 1
             and cat["id"] == "mon_cat"
             and cat["hp"] == 12
             and continued["npcs"][0]["quest"]["native_uid"] == 7

@@ -494,6 +494,7 @@ impl World<'_> {
                 self.distance,
                 MOVES_PER_TURN,
                 self.occupied_mounts().filter(|_| !doors),
+                self.in_wave(crate::world::gates::W_LOCKS),
                 |cost, _| cost,
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
             )
@@ -550,6 +551,8 @@ impl World<'_> {
             } else {
                 self.npc_mut(id).moves = 0;
             }
+        } else if !self.may_open(step, from) {
+            self.npc_mut(id).moves = 0;
         } else if self.map.change_door(step, true) {
             self.refresh_senses();
             self.npc_mut(id).moves -= MOVES_PER_TURN;
@@ -596,6 +599,8 @@ impl World<'_> {
                         self.foothold(q).is_none() && !self.npc_can_open(q)
                     } else {
                         !self.map.can_walk_or_open(q)
+                            || !self.may_open(q, p)
+                                && self.map.at(q).and_then(crate::Cell::move_cost).is_none()
                     }
                     || self
                         .map

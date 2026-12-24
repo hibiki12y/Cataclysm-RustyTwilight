@@ -1,7 +1,10 @@
 //! Food and metabolism appear only in worlds with survival needs enabled.
 //! Keep effects and quantities tied to the selected physical item.
 
-use crt_core::{FoodState, Freshness, Medicine, NeedDeath, Needs, Outcome, World};
+use crt_core::{
+    Comfort, FoodState, Freshness, MealRefusal, MealWarning, Medicine, NeedDeath, Needs, Outcome,
+    Outlook, World,
+};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, Language, View, AMBER, DANGER, DIM, MINT, SIDEBAR_COLS, WATER};
@@ -98,9 +101,14 @@ impl View {
 
     pub(super) fn needs_summary(&self, n: &Needs) -> String {
         let tr = |ko, en| self.language.text(ko, en);
+        // A trait that moves the calorie limit shows the reserve against it.
+        let kcal = if n.healthy_kcal == 17_500 {
+            n.stored_kcal.to_string()
+        } else {
+            format!("{}/{}", n.stored_kcal, n.healthy_kcal)
+        };
         format!(
-            "{} kcal   {} {}   {} {}",
-            n.stored_kcal,
+            "{kcal} kcal   {} {}   {} {}",
             tr("갈증", "Thirst"),
             n.thirst,
             tr("피로", "Fatigue"),
@@ -108,7 +116,45 @@ impl View {
         )
     }
 
-    pub(super) fn needs_inventory(&self, n: &Needs, width: usize) -> Vec<String> {
+    /// The bed and the chance to fall asleep, for the list of sleeps.
+    pub(super) fn bed_line(&self, world: &World) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let comfort = match world.sleep_comfort() {
+            Comfort::Uncomfortable => tr("불편함", "uncomfortable"),
+            Comfort::Neutral => tr("보통", "neutral"),
+            Comfort::Slight => tr("조금 편함", "fair"),
+            Comfort::Comfortable => tr("편함", "comfortable"),
+            Comfort::Very => tr("아주 편함", "very comfortable"),
+        };
+        let outlook = match world.sleep_outlook() {
+            Outlook::Never => tr("지금은 잠들 수 없습니다", "you cannot sleep now"),
+            Outlook::Later => tr(
+                "조금 뒤에 다시 시도할 수 있습니다",
+                "you must wait to try again",
+            ),
+            Outlook::Maybe => tr("뒤척일 수 있습니다", "you may toss and turn"),
+            Outlook::Certain => tr("곧 잠듭니다", "you will fall asleep"),
+        };
+        format!("{} {comfort} · {outlook}", tr("잠자리", "Bed:"))
+    }
+
+    /// The stage of the sleep debt and what it does to the speed.
+    fn debt_stage(&self, n: &Needs, world: &World) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let Some(effect) = world.deprivation() else {
+            return String::new();
+        };
+        let stage = match n.sleep_deprivation {
+            ..=4319 => tr("졸림", "drowsy"),
+            4320..=5759 => tr("멍함", "foggy"),
+            5760..=7199 => tr("지침", "weary"),
+            7200..=8639 => tr("한계", "failing"),
+            _ => tr("탈진", "collapsing"),
+        };
+        format!(" {stage} {} {}", tr("속도", "speed"), effect.speed)
+    }
+
+    pub(super) fn needs_inventory(&self, n: &Needs, world: &World, width: usize) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let mut condition = self.language.illness(n).to_owned();
@@ -119,15 +165,23 @@ impl View {
             condition.push_str(&format!("   {} {}s", tr("포만", "Full"), n.bloated_seconds));
         }
         let color = if n.ill() { DANGER } else { MINT };
-        let mut rows = vec![
-            self.paint(WATER, line(&self.needs_summary(n))),
-            line(&format!(
-                "{} {} kcal   {} {}m",
+        let stage = self.debt_stage(n, world);
+        let digesting = |debt: &str| {
+            format!(
+                "{} {} kcal   {debt} {}m{stage}",
                 tr("소화 중", "Digesting"),
                 n.stomach_kcal,
-                tr("수면 부족", "Sleep debt"),
-                n.sleep_deprivation
-            )),
+                n.sleep_deprivation,
+            )
+        };
+        let mut digest = digesting(tr("수면 부족", "Sleep debt"));
+        // The cost of the debt must not be cut off the narrow screen.
+        if digest.width() > width {
+            digest = digesting(tr("수면 부족", "Debt")).replacen("   ", "  ", 1);
+        }
+        let mut rows = vec![
+            self.paint(WATER, line(&self.needs_summary(n))),
+            line(&digest),
             line(&format!(
                 "{} {:+}   {} {:+}   {} {}",
                 tr("건강", "Health"),
@@ -226,6 +280,7 @@ impl View {
         let stats = food.stats;
         let cost = world.consume_cost(id);
         let medicine = world.medicine(food.kind);
+        let meal = world.meal_preview(id);
         let action = if let Some(moves) = cost {
             let verb = if stats.drink {
                 tr("마시기", "Drink")
@@ -238,6 +293,10 @@ impl View {
         } else {
             match world.consume_preview(id) {
                 Outcome::Spoiled => tr("섭취 불가", "Spoiled").into(),
+                Outcome::MealRefused(refusal) => {
+                    let (ko, en) = refusal_words(refusal);
+                    tr(ko, en).into()
+                }
                 Outcome::TooFull => format!("{} {}s", tr("포만", "Too full"), n.bloated_seconds),
                 _ => tr("섭취 불가", "Cannot consume").into(),
             }
@@ -317,6 +376,32 @@ impl View {
                 }
                 effects.push(format!("{} → {:+}", tr("사기", "Morale"), taste.morale));
             }
+            if let Some(meal) = &meal {
+                if let Some((after, before)) = meal
+                    .morale
+                    .zip(world.training().map(|t| t.effective_morale()))
+                {
+                    if after != before || meal.eaten > 0 {
+                        effects.push(format!("{} {before:+}→{after:+}", tr("사기", "Morale")));
+                    }
+                }
+                if meal.power_spent_j > 0 {
+                    effects.push(format!(
+                        "{} -{} J",
+                        tr("미각 장치", "Taste CBM"),
+                        meal.power_spent_j
+                    ));
+                } else if meal.boring {
+                    effects.push(tr("질려서 맛 없음", "Too boring to enjoy").into());
+                } else if meal.eaten > 0 {
+                    let times = meal.eaten;
+                    effects.push(format!(
+                        "{}{times}{}",
+                        tr("2일간 ", "eaten "),
+                        tr("번 먹음", "x in 2 days")
+                    ));
+                }
+            }
             for (label, before, after) in [
                 (tr("갈증", "Thirst"), n.thirst, next.thirst),
                 (tr("피로", "Fatigue"), n.fatigue, next.fatigue),
@@ -343,6 +428,29 @@ impl View {
             ));
         }
         let mut warnings = Vec::new();
+        if let Some(meal) = &meal {
+            // Nearly every meal of a full survivor wastes something. Only
+            // the question says so, and the effects keep their room.
+            for (ko, en) in meal.warnings.iter().filter_map(|&w| warning_label(w)) {
+                warnings.push(tr(ko, en).into());
+            }
+            if meal.health < 0 {
+                warnings.push(format!(
+                    "{} {}",
+                    tr("건강 추세", "Health trend"),
+                    meal.health
+                ));
+            }
+            if let Some([short, long]) = meal.poison_seconds {
+                warnings.push(format!(
+                    "{} {}~{}{}",
+                    tr("식중독", "Poisoning"),
+                    short / 60,
+                    long / 60,
+                    tr("분", " min")
+                ));
+            }
+        }
         if stats.effective_kcal() > 0 && n.infestation.is_some_and(|i| i.nausea_seconds > 0) {
             warnings.push(tr("메스꺼움 · 구토 위험", "Nausea · vomiting risk").into());
         }
@@ -396,5 +504,74 @@ impl View {
             }
         }
         rows
+    }
+}
+
+/// The question before a meal says each warning in full.
+pub(super) fn warning_words(warning: MealWarning) -> (&'static str, &'static str) {
+    match warning {
+        MealWarning::Rotten => ("썩어서 악취가 납니다.", "It is rotten and smells awful."),
+        MealWarning::HumanFlesh => (
+            "인육을 먹는다고 생각하면 속이 메스껍습니다.",
+            "The thought of eating human flesh makes you sick.",
+        ),
+        MealWarning::Allergy => (
+            "몸에 맞지 않는 음식입니다 (알레르기).",
+            "Your stomach won't be happy (allergy).",
+        ),
+        MealWarning::NotRotten => (
+            "속이 반기지 않습니다 (덜 썩음).",
+            "Your stomach won't be happy (not rotten enough).",
+        ),
+        MealWarning::Full => (
+            "이미 배가 불러서 남는 양은 버려집니다.",
+            "You are full. The excess will be wasted.",
+        ),
+    }
+}
+
+/// The same warnings in the narrow detail rows of a list.
+fn warning_label(warning: MealWarning) -> Option<(&'static str, &'static str)> {
+    match warning {
+        MealWarning::Rotten => Some(("썩음", "Rotten")),
+        MealWarning::HumanFlesh => Some(("인육", "Human flesh")),
+        MealWarning::Allergy => Some(("알레르기", "Allergy")),
+        MealWarning::NotRotten => Some(("덜 썩음", "Not rotten enough")),
+        MealWarning::Full => None,
+    }
+}
+
+/// Why the survivor cannot eat this at all.
+pub(super) fn refusal_words(refusal: MealRefusal) -> (&'static str, &'static str) {
+    match refusal {
+        MealRefusal::NotFood => (
+            "먹을 수 있는 음식이 아닙니다.",
+            "That does not look edible to you.",
+        ),
+        MealRefusal::UnderWater => (
+            "물속에서는 먹을 수 없습니다.",
+            "You cannot eat under water.",
+        ),
+        MealRefusal::WrongForm => (
+            "그대로는 먹을 수 없습니다.",
+            "Not edible in its current form.",
+        ),
+        MealRefusal::Mycus => (
+            "우리에게 맞지 않는 음식입니다.",
+            "We cannot eat that. It is not right for us.",
+        ),
+        MealRefusal::Proboscis => (
+            "대롱 입으로는 마실 것만 먹을 수 있습니다.",
+            "You can only drink with a proboscis.",
+        ),
+        MealRefusal::Carnivore => ("식물성 음식은 먹을 수 없습니다.", "You cannot eat plants."),
+        MealRefusal::Herbivore => (
+            "고기와 알은 먹을 수 없습니다.",
+            "You cannot eat meat or eggs.",
+        ),
+        MealRefusal::OnlySome => (
+            "몸이 받아들이지 않는 음식입니다.",
+            "Your body cannot take this food.",
+        ),
     }
 }

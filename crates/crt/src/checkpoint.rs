@@ -1721,7 +1721,7 @@ pub fn restore_authorized<'a>(
         "cannot change battery charge after the mission has ended"
     );
     ensure!(
-        (!saved.menu.deploying || !session.mission.phase.finished())
+        (!(saved.menu.deploying || saved.menu.confirm_meal) || !session.mission.phase.finished())
             && saved.menu.valid_source(&session.mission.world, saved.mode),
         "invalid saved item selection"
     );

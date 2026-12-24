@@ -3,7 +3,7 @@
 //! through that damage. Engine faults and locks are not kept.
 
 use super::super::{data::VehicleCatalog, PartDefinition, Vehicle};
-use crate::{random::Random, Catalog};
+use crate::{random::Random, Catalog, Point};
 
 /// A vehicle while it is being made. Every part keeps its own damage and charge until it
 /// stands, so that a part that is removed takes its charge with it.
@@ -12,6 +12,11 @@ pub(in crate::world) struct Draft {
     pub vehicle: Vehicle,
     /// One for each part.
     pub(super) wear: Vec<Wear>,
+    /// The part that holds each item of `vehicle.cargo`, also in a game that
+    /// does not keep compartments.
+    pub(super) held: Vec<usize>,
+    /// Cargo of removed parts, with the square where BN throws it.
+    pub(super) spilled: Vec<(Point, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +74,12 @@ impl Draft {
         if let Some(first) = wear.iter_mut().find(|w| w.battery_j > 0) {
             first.battery_j += rest;
         }
-        Self { vehicle, wear }
+        Self {
+            vehicle,
+            wear,
+            held: vec![],
+            spilled: vec![],
+        }
     }
 
     /// The vehicle with `battery_j` as the sum over its batteries.
@@ -285,6 +295,32 @@ fn break_wheel(v: &mut Draft, data: &VehicleCatalog, wheels: &[usize], rolls: &m
     let i = wheels[rolls.below(wheels.len() as u64) as usize];
     let durability = data.parts()[&v.vehicle.parts[i].part].durability;
     v.set_health(i, durability, 0);
+}
+
+/// The reactors of BN `init_state`: one in four starts switched on, and the
+/// fuel follows the rolls of a battery. A broken one holds nothing.
+pub(super) fn fill_reactors(
+    v: &mut Vehicle,
+    fuel_pct: i32,
+    data: &VehicleCatalog,
+    items: &Catalog,
+    rolls: &mut Random,
+) {
+    for part in &mut v.parts {
+        let def = &data.parts()[&part.part];
+        let room = super::super::generators::capacity(items, def);
+        let Some(fuel) = def.fuels.first().filter(|_| room > 0) else {
+            continue;
+        };
+        part.systems.generator.on = one_in(rolls, 4);
+        let charges = if part.hp == 0 {
+            0
+        } else {
+            battery_charge(room, fuel_pct, rolls)
+        };
+        part.fuel = (charges > 0).then(|| fuel.clone());
+        part.charges = charges;
+    }
 }
 
 /// Whole kJ in one battery. BN reads a negative amount as a full one.

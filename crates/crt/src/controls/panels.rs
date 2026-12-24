@@ -211,6 +211,19 @@ impl fmt::Display for Gone {
 
 impl std::error::Error for Gone {}
 
+/// The error of a choice that changed nothing and has an answer for the
+/// player. The answer takes the notice row from the news of an earlier action.
+#[derive(Debug)]
+pub(crate) struct Said(pub Message);
+
+impl fmt::Display for Said {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(self.0.text(Language::En))
+    }
+}
+
+impl std::error::Error for Said {}
+
 /// Letters of actions. P, Q and R save, quit and restart; J, K, W and S move
 /// the cursor. Enter sends '.'.
 pub(crate) fn action_letter(key: char) -> bool {
@@ -579,6 +592,9 @@ impl Session<'_> {
         });
         if !step.as_ref().is_ok_and(Step::changed) {
             (self.mission, self.report, self.notice) = before;
+            if let Some(Said(answer)) = step.as_ref().err().and_then(|e| e.downcast_ref()) {
+                self.notice = Some(Notice::Kept(answer.clone()));
+            }
             return step;
         }
         if self.report.is_none() && self.mission.last.is_none() {
@@ -700,7 +716,8 @@ impl Session<'_> {
                 let (id, row) = (menu.id.clone(), menu.row.unwrap_or(0));
                 // A refused text stays open, so the player can correct it.
                 let result = self.choose(&id, row, deed);
-                if result.is_err() {
+                // A choice that says why keeps its own words.
+                if result.as_ref().is_err_and(|error| !error.is::<Said>()) {
                     self.notice = Some(Notice::Kept(Message::new(
                         Tone::Warn,
                         "이 값은 받을 수 없습니다. 고쳐 쓰세요.",
