@@ -1471,6 +1471,7 @@ mod named_tests {
         let mut inventory = Inventory {
             data: data(),
             native_world: true,
+            carriers_enabled: false,
             cataclysm: 0,
             turn: 100_000,
             warnings: &mut warnings,
@@ -1478,6 +1479,9 @@ mod named_tests {
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: usize::MAX,
             owner: None,
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         };
         let state = raw
             .read("bomber", Point { x: 1, y: 0 }, 0, false, &mut inventory)

@@ -26,6 +26,8 @@ impl Nearby {
         at: Point,
         save: &BnSave,
         seed: u64,
+        zone_index: usize,
+        zone_name: &str,
     ) -> Result<World<'a>> {
         let data = map.catalog();
         let mut world = World::new(map, at)?;
@@ -50,8 +52,9 @@ impl Nearby {
         // Since v0.199.0 every LIQUIDCONT square, such as a bathtub, a toilet
         // or a gas pump, keeps its loose liquid as in BN.
         let basins = save.includes_native_companion_actions();
-        for (pos, items) in &self.ground {
-            world.place_bn_ground(*pos, items, basins)?;
+        for (stack_index, (pos, items)) in self.ground.iter().enumerate() {
+            let targets = save.ground_carrier_targets(zone_index, stack_index);
+            world.place_bn_ground_indexed(*pos, items, basins, zone_name, targets)?;
         }
         for (i, (pos, id, hp)) in self.actors.monsters.iter().enumerate() {
             let ridden = self
@@ -108,6 +111,8 @@ impl Nearby {
         data: &'a Catalog,
         vehicles: &[Vehicle],
         save: &BnSave,
+        zone_index: usize,
+        zone_name: &str,
     ) -> Result<World<'a>> {
         let map = self.map(data, true)?;
         // Parked maps keep a last-player tile for the normal snapshot
@@ -129,7 +134,7 @@ impl Nearby {
             .context("no unoccupied tile on BN floor")?;
         // Only the global workshop survives zone registration. No repair
         // attempt runs while a parked map's initial items are materialized.
-        self.world(map, at, save, 0)
+        self.world(map, at, save, 0, zone_index, zone_name)
     }
 }
 impl BnSave {
@@ -306,7 +311,7 @@ impl BnSave {
             }
             coolers.extend(area.materialize_cables(w, &mut fleet[begin..])?);
             if idx > 0 {
-                let other = area.parked(w.map.catalog(), &fleet[begin..], self)?;
+                let other = area.parked(w.map.catalog(), &fleet[begin..], self, idx, &id)?;
                 // No arrival square is specified. Importing the zone neither
                 // discovers a staircase nor creates a monster pursuit.
                 w.change_zone(&id, Some(other), None)?;

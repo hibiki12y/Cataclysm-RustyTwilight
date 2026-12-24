@@ -283,6 +283,7 @@ mod tests {
         let inventory = Inventory {
             turn: 0,
             native_world: true,
+            carriers_enabled: false,
             cataclysm: 0,
             data,
             warnings: &mut warnings,
@@ -290,6 +291,9 @@ mod tests {
             read: Budget::new(ImportLimit::ReadRecords),
             state_bytes: 0,
             owner: None,
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         };
         let (mut guns, mut typed) = (0, 0);
         for id in data.item_ids() {
@@ -326,6 +330,7 @@ mod tests {
             let mut inventory = Inventory {
                 turn: 0,
                 native_world: true,
+                carriers_enabled: false,
                 cataclysm: 0,
                 data,
                 warnings: &mut warnings,
@@ -333,6 +338,9 @@ mod tests {
                 read: Budget::new(ImportLimit::ReadRecords),
                 state_bytes: usize::MAX,
                 owner,
+                carrier_scope: None,
+                carrier_path: Vec::new(),
+                carried: Vec::new(),
             };
             let raw = json!({"typeid":"hammer","item_vars":{"activity_var":name}});
             let row = Row::read(&raw, data, true, 0).unwrap();

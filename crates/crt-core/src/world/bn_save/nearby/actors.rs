@@ -6,7 +6,7 @@ use super::limits::MAX_MONSTERS;
 use super::{valid_id, Abs, Budget, ImportLimit, Inventory, Nearby, Point, Source, StartingItem};
 use crate::world::community::{Resident, ResidentState};
 use anyhow::{ensure, Context, Result};
-pub(in crate::world::bn_save) use contained::ContainedCat;
+pub(in crate::world::bn_save) use contained::{ContainedAnimal, ContainedCat, UNPLACED};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};

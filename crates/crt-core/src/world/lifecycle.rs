@@ -654,6 +654,41 @@ impl World<'_> {
             .map_or(live, |(&slot, _)| live.max(slot + 1))
     }
 
+    /// Next free monster slot in `zone`, covering both the active map and
+    /// parked floors during carrier import.
+    pub(super) fn next_monster_slot_in(&self, zone: &str) -> usize {
+        if zone == self.active_zone() {
+            return self.next_monster_slot();
+        }
+        let parked = self
+            .zones
+            .parked
+            .get(zone)
+            .and_then(|z| {
+                z.monsters
+                    .iter()
+                    .rev()
+                    .find(|m| m.spawn_index < SlotRange::Births.start())
+                    .map(|m| m.spawn_index + 1)
+            })
+            .unwrap_or(0);
+        let carried = self
+            .carriers
+            .values()
+            .filter(|o| o.zone == zone && o.actor.spawn_index < SlotRange::Births.start())
+            .map(|o| o.actor.spawn_index + 1)
+            .max()
+            .unwrap_or(0);
+        let live = parked
+            .max(carried)
+            .max(self.rescued_slot(zone).map_or(0, |i| i + 1));
+        self.lifecycle
+            .as_ref()
+            .and_then(|s| s.zones.get(zone))
+            .and_then(|z| z.changed.range(..SlotRange::Births.start()).next_back())
+            .map_or(live, |(&slot, _)| live.max(slot + 1))
+    }
+
     pub(super) fn record_death(
         &mut self,
         index: usize,

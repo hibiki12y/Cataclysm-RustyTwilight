@@ -212,6 +212,9 @@ pub(super) struct Items {
     /// Construction only. A profile slot can allocate several objects,
     /// so the original cage ID cannot be inferred from inventory order.
     pub(super) profile_cages: BTreeMap<usize, super::bn_save::PendingCage>,
+    /// Construction only. Physical IDs of imported general animal carriers
+    /// before `enable_native_caged_animals` moves them into `World::carriers`.
+    pub(super) pending_carriers: Vec<super::bn_save::PendingCarrier>,
     /// A stable initial object ID is never reused after sale or consumption.
     pub(super) native_tags: BTreeMap<u64, Vec<(i32, Item, Item)>>,
     /// Ordinary BN analysis files have no mission_id. Preserve the media
