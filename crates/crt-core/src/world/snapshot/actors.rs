@@ -377,6 +377,10 @@ impl Area {
                         == (active && world.ridden_slot() == Some(actor.slot)),
                 "duplicate or unsorted monster"
             );
+            ensure!(
+                !(actor.summon.is_some() && actor.hallucination.is_some()),
+                "summon cannot be a hallucination"
+            );
             if let Some(summon) = &actor.summon {
                 let restored =
                     world.restore_summon(summon, actor.position, actor.slot, self.paused_at)?;

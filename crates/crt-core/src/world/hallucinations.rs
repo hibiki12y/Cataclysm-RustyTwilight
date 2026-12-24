@@ -40,14 +40,16 @@ impl Monster<'_> {
     }
 }
 
+/// Dedicated non-overlapping slot range above `Summons` (`128` slots) and below `Bodies`.
+const FIRST: usize = super::lifecycle::SlotRange::Summons.start() + 0x10_0000;
+const MAX: usize = 4096;
+
 impl<'a> World<'a> {
-    /// Next free monster slot strictly greater than every existing slot.
-    fn next_hallucination_slot(&self) -> usize {
-        self.zombies
-            .iter()
-            .map(|m| m.spawn_index)
-            .max()
-            .map_or(0, |s| s + 1)
+    /// Next free hallucination slot in `[FIRST, FIRST + MAX)`.
+    fn next_hallucination_slot(&self) -> Result<usize> {
+        (FIRST..FIRST + MAX)
+            .find(|&slot| !self.zombies.iter().any(|m| m.spawn_index == slot))
+            .context("too many hallucinations")
     }
 
     /// Spawn a hallucination monster at `at` (no loot, no corpse, no kill
@@ -58,7 +60,11 @@ impl<'a> World<'a> {
             "hallucinations require a newer rule wave"
         );
         ensure!(
-            self.map.at(at).is_some() && at != self.player,
+            self.map.at(at).is_some()
+                && self.map.standing_cost(at).is_some()
+                && at != self.player
+                && self.npc_at(at).is_none()
+                && self.vehicle_at(at).is_none(),
             "invalid hallucination position"
         );
         ensure!(
@@ -70,7 +76,7 @@ impl<'a> World<'a> {
             .catalog()
             .monster_definition(kind)
             .with_context(|| format!("unknown hallucination monster {kind}"))?;
-        let slot = self.next_hallucination_slot();
+        let slot = self.next_hallucination_slot()?;
         let mut actor = Monster::from_definition(slot, at, def);
         actor.hallucination = Some(Hallucination {
             kind: def.id.clone(),
@@ -92,6 +98,10 @@ impl<'a> World<'a> {
         ensure!(
             self.in_wave(gates::COMBAT_HALLUCINATIONS),
             "hallucinations require a newer rule wave"
+        );
+        ensure!(
+            (FIRST..FIRST + MAX).contains(&slot),
+            "invalid hallucination slot"
         );
         ensure!(hallu.born_at <= paused_at, "invalid hallucination birth");
         let def = self
@@ -168,5 +178,53 @@ mod tests {
         assert_eq!(hits(total * 8 / 10, &mut rng), 0);
         assert_eq!(hits(total * 3 / 10, &mut rng), 0);
         assert!(hits(total / 2, &mut rng) > 0);
+    }
+
+    /// Killing a hallucination through `kill_monster` (`remove_slain_monster`)
+    /// leaves zero corpse, zero loot, and zero kill count, and a hallucination
+    /// spawned after killing the highest-slot initial monster gets a slot in
+    /// `[FIRST, FIRST + MAX)` without colliding.
+    #[test]
+    fn killing_hallucination_via_death_path_leaves_no_trace_or_slot_collision() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = crate::Catalog::load(&root).unwrap();
+        let spec: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows": ["....."], "fill_ter": "t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.set_survivor(crate::Survivor::new(&data)).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.enable_settlement(crate::Calendar::default()).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+
+        w.spawn_monster(Point { x: 1, y: 0 }, "mon_zombie").unwrap();
+        w.spawn_monster(Point { x: 2, y: 0 }, "mon_zombie").unwrap();
+        let highest = w.zombies[1].spawn_index;
+        w.kill_monster(1);
+        assert_eq!(w.zombies.len(), 1);
+
+        let idx = w
+            .spawn_hallucination("mon_zombie", Point { x: 3, y: 0 })
+            .unwrap();
+        let slot = w.zombies[idx].spawn_index;
+        assert!((FIRST..FIRST + MAX).contains(&slot));
+        assert_ne!(slot, highest);
+
+        let items_before = w.instances().count();
+        let kills_before = w.kills();
+        let mut blasts = crate::world::ranged::BlastQueue::default();
+        assert_eq!(
+            w.hit_in(
+                idx,
+                u32::from(w.zombies[idx].hp),
+                crate::world::death::KillCredit::Survivor,
+                &mut blasts
+            ),
+            crate::Outcome::Killed
+        );
+        assert_eq!(w.zombies.len(), 1);
+        assert_eq!(w.instances().count(), items_before);
+        assert_eq!(w.kills(), kills_before);
     }
 }
