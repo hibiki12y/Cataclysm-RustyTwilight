@@ -10,7 +10,7 @@ mod foraging;
 mod fungi;
 mod named;
 mod nurse;
-mod plants;
+pub(in crate::world) mod plants;
 mod robots;
 mod self_destruct;
 mod speech;
