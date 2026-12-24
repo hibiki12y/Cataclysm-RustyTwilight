@@ -138,8 +138,7 @@ impl<'a> World<'a> {
                 self.drain(holder, charges);
             }
             Heater::Consumed { item } => {
-                self.items.isolate(item);
-                self.items.consume_one(item);
+                self.dismiss_item(item);
             }
         }
     }
@@ -179,14 +178,16 @@ impl<'a> World<'a> {
         let finish_secs = (self.elapsed_moves + u64::from(cost)) / u64::from(MOVES_PER_TURN);
         let cools_at = finish_secs + cooling_seconds(ambient);
 
-        self.consume_food_heater(heater);
-        self.update_item_state(food_id, |state| {
+        let mut next = self.clone();
+        next.consume_food_heater(heater);
+        next.update_item_state(food_id, |state| {
             state.heated = Some(HeatedFood {
                 temp_c: HEATED_TEMP_C,
                 cools_at,
             });
         })?;
-        self.work(cost)?;
+        next.work(cost)?;
+        *self = next;
         Ok(HeatReport {
             item: food_id,
             heater,
@@ -221,9 +222,10 @@ mod tests {
                 {"type":"furniture","id":"f_freezer","name":"freezer","symbol":"z","move_cost_mod":0,"flags":["TRANSPARENT","FRIDGE","FREEZER"]},
                 {"type":"AMMO","id":"battery","name":"battery","symbol":"=","color":"yellow","ammo_type":"battery","weight":"1 g","volume":"1 ml","stack_size":100,"count":10},
                 {"type":"TOOL","id":"hotplate","name":"hotplate","symbol":";","color":"green","weight":"500 g","volume":"500 ml","ammo":["battery"],"initial_charges":10,"max_charges":10,"charges_per_use":2,"use_action":"HOTPLATE"},
-                {"type":"GENERIC","id":"heatpack","name":"heat pack","symbol":";","color":"light_gray","weight":"200 g","volume":"100 ml","use_action":"HEATPACK"},
+                {"type":"GENERIC","id":"heatpack","name":"heat pack","symbol":";","color":"light_gray","weight":"200 g","volume":"100 ml","bashing":1,"cutting":1,"to_hit":1,"use_action":"HEATPACK"},
                 {"type":"GENERIC","id":"clay_pot","name":"clay pot","symbol":")","color":"brown","weight":"500 g","volume":"1 L","use_action":"HEAT_FOOD"},
                 {"type":"COMESTIBLE","id":"soup","name":"soup","comestible_type":"FOOD","calories":300,"weight":"200 g","volume":"250 ml","spoils_in":"10 days","flags":["EATEN_HOT"]},
+                {"type":"COMESTIBLE","id":"broth","name":"broth","comestible_type":"DRINK","phase":"liquid","calories":100,"quench":10,"charges":1,"weight":"250 g","volume":"250 ml","spoils_in":"10 days","flags":["EATEN_HOT"]},
                 {"type":"COMESTIBLE","id":"apple","name":"apple","comestible_type":"FOOD","calories":100,"weight":"150 g","volume":"250 ml","spoils_in":"10 days"},
                 {"type":"morale_type","id":"morale_food_hot","text":"Ate a hot meal"},
                 {"type":"base_weather","id":"default","spring_temp":20,"summer_temp":20,"autumn_temp":20,"winter_temp":20,
@@ -439,6 +441,80 @@ mod tests {
                     ..Default::default()
                 };
             })
+            .is_err());
+    }
+
+    /// Consuming a wielded `HEATPACK` clears `weapon_instance()` so no dangling
+    /// equipment reference remains, and the resulting world restores cleanly.
+    #[test]
+    fn wielded_heatpack_unequips_and_restores_cleanly() {
+        let mut w = world(Wave::CURRENT);
+        let soup = carry(&mut w, "soup");
+        let pack = carry(&mut w, "heatpack");
+        let out = w.apply(Action::ToggleInstance(pack));
+        assert_eq!(w.weapon_instance(), Some(pack), "{out:?}");
+
+        let report = w.heat_food(soup).unwrap();
+        assert_eq!(report.heater, Heater::Consumed { item: pack });
+        assert!(w.instance(pack).is_none());
+        assert!(w.weapon_instance().is_none());
+
+        let snap = w.snapshot().unwrap();
+        let mut restored = world(Wave::CURRENT);
+        restored
+            .restore_snapshot(&snap, |_| anyhow::bail!("no other zone"))
+            .unwrap();
+        assert!(restored.weapon_instance().is_none());
+        assert!(restored.item_state(soup).and_then(|s| s.heated).is_some());
+    }
+
+    /// When `update_item_state` rejects a loose liquid, `heat_food` leaves
+    /// heater charges, heatpacks, and `elapsed_moves` completely untouched.
+    #[test]
+    fn heat_food_failure_on_loose_liquid_spends_nothing() {
+        let mut w = world(Wave::CURRENT);
+        let plate = carry(&mut w, "hotplate");
+        let pack = carry(&mut w, "heatpack");
+        let broth_kind = w.map.catalog().item_kind("broth").unwrap();
+        let broth = *w
+            .place_loose_liquid(NEXT, broth_kind, 1, None)
+            .unwrap()
+            .start();
+        let before_moves = w.elapsed_moves();
+
+        assert!(w.heat_food(broth).is_err());
+        assert_eq!(w.tool_charges(plate), Some(10));
+        assert!(w.instance(pack).is_some());
+        assert_eq!(w.elapsed_moves(), before_moves);
+    }
+
+    /// A toggled `heats_food: true` tool and a `HeatedFood` item round-trip
+    /// through `WorldSnapshot`, while an earlier-wave world rejects both.
+    #[test]
+    fn heated_state_round_trips_and_earlier_wave_rejects_snapshot() {
+        let mut w = world(Wave::CURRENT);
+        let plate = carry(&mut w, "hotplate");
+        let soup = carry(&mut w, "soup");
+        toggle_use(&mut w, plate);
+        let report = w.heat_food(soup).unwrap();
+
+        let snap = w.snapshot().unwrap();
+        let mut restored = world(Wave::CURRENT);
+        restored
+            .restore_snapshot(&snap, |_| anyhow::bail!("no other zone"))
+            .unwrap();
+        assert!(restored.item_state(plate).unwrap().heats_food);
+        assert_eq!(
+            restored.item_state(soup).unwrap().heated,
+            Some(HeatedFood {
+                temp_c: HEATED_TEMP_C,
+                cools_at: report.cools_at,
+            })
+        );
+
+        let mut old = world(Wave::of_release("0.209.0").unwrap());
+        assert!(old
+            .restore_snapshot(&snap, |_| anyhow::bail!("no other zone"))
             .is_err());
     }
 }
