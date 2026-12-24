@@ -92,6 +92,8 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Unsupported field types were omitted.", "지원하지 않는 필드는 제외했습니다."),
     ("Other active furniture restarts from its current tile definition.", "그 밖의 작동 중인 가구는 현재 타일의 정의대로 다시 시작합니다."),
     ("Some BN spawn points had no free tile within three squares.", "일부 BN 출현 지점은 세 칸 안에 빈 자리가 없습니다."),
+    ("Hordes of an unknown monster group were omitted.", "알 수 없는 몬스터 그룹의 무리는 제외했습니다."),
+    ("Some BN horde members found no free square.", "일부 BN 무리 구성원은 놓일 빈 칸이 없습니다."),
     ("Power connections outside the imported submaps were cut.", "가져온 서브맵 밖으로 나가는 전력 연결은 끊었습니다."),
     ("Zones of the unknown BN type {} were omitted.", "알 수 없는 BN 종류 {}의 구역은 제외했습니다."),
     ("BN zones in another dimension were omitted.", "다른 차원에 있는 BN 구역은 제외했습니다."),

@@ -581,6 +581,9 @@ impl BnSave {
                 .is_some_and(|wave| wave.reaches(crate::world::gates::UI_LOOT_SORTING))
                 .then_some(save.name.as_str()),
         };
+        let hordes = save
+            .wave
+            .is_some_and(|wave| wave.reaches(crate::world::gates::B_OVERMAP_HORDES));
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
             .context("missing BN starting floor")?;
         let mut floors = area.connected_floors(&mut source, &mut inventory)?;
@@ -591,12 +594,14 @@ impl BnSave {
             &body,
             save.missions.as_mut().expect("new import"),
             &mut inventory,
+            hordes,
         )?);
         let position =
             area.resolve_boarding(&mut floors, &body["player"], player, &mut inventory)?;
         let mut monsters = Budget::new(ImportLimit::Monsters);
         for current in std::iter::once(&mut area).chain(&mut floors) {
             current.place_queued_spawns(position, &mut inventory, &mut monsters)?;
+            current.place_hordes(position, &mut inventory, &mut monsters)?;
         }
         save.position = Some(position);
         save.nearby = Some(area);

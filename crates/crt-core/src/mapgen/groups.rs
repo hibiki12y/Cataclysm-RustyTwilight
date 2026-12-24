@@ -271,7 +271,7 @@ impl MonsterGroups {
             .collect())
     }
 
-    pub(super) fn contains(&self, id: &str) -> bool {
+    pub(crate) fn contains(&self, id: &str) -> bool {
         self.0.contains_key(id)
     }
 
@@ -338,15 +338,22 @@ impl MonsterGroups {
 
     /// The BN submap loop increments its draw index while each draw also
     /// reduces the remaining population by the pack's full cost.
-    pub(crate) fn horde_population(
+    pub(crate) fn horde_population(&self, remaining: u64, rng: &mut Random) -> Result<Vec<Spawn>> {
+        self.population("GROUP_ZOMBIE", remaining, rng)
+    }
+
+    /// Draw packs of one group until its population is spent. An absent
+    /// group draws nothing.
+    pub(crate) fn population(
         &self,
+        id: &str,
         mut remaining: u64,
         rng: &mut Random,
     ) -> Result<Vec<Spawn>> {
         let mut rolls = SpawnRolls::default();
-        if self.contains("GROUP_ZOMBIE") {
+        if self.contains(id) {
             while remaining > 0 {
-                let cost = self.draw_pack("GROUP_ZOMBIE", Point { x: 0, y: 0 }, rng, &mut rolls)?;
+                let cost = self.draw_pack(id, Point { x: 0, y: 0 }, rng, &mut rolls)?;
                 remaining = remaining.saturating_sub(cost.saturating_add(1));
             }
         }

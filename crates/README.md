@@ -884,6 +884,8 @@ cargo run --quiet --locked -- --load noise-v063.json --replay '~3'
 
 웨이브 1의 [지하 무리](crt-core/src/world/lifecycle/migration/hordes/underground.rs)는 하수도(z -1)와 지하철(z -2)의 무리를 따로 저장하고 별도 난수열을 씁니다. 지상 무리의 난수 순서는 그대로입니다. 뚫린 지역만 지나며 암반은 돌아갑니다.
 
+BN 월드를 가져올 때는 오버맵에 저장된 [무리](crt-core/src/world/bn_save/nearby/hordes.rs)도 읽습니다. 저장된 구획에 있는 `horde` 그룹만 가져오고, 구획 밖 그룹과 일반 그룹은 건너뜁니다. 그룹 이름, 구획 위치, 규모, 목표와 관심도를 `hordes`에 남깁니다. 규모는 개체를 직접 저장한 그룹이면 그 수이고, 아니면 BN의 `population`입니다. `population`은 무리가 쓰는 예산이므로 나타나는 수와 다를 수 있습니다. [BN 캡처](../tests/rusty_twilight/horde_test.cpp)에서 `GROUP_ZOMBIE` 12는 5마리, `GROUP_BEE` 10은 5마리였습니다. 개체를 저장한 그룹은 그 개체만 만들고 `population`은 무시하므로 같은 개체가 두 번 나타나지 않습니다. 이미 나타나 그룹이 비워진 저장은 몬스터를 더하지 않습니다. 몬스터는 그 구획의 빈 칸에 무작위로 놓이고, 칸이 없으면 놓지 않습니다. 원본의 목표 지점으로 걸어가는 동작은 아직 옮기지 않았습니다. 이 규칙은 `gates::B_OVERMAP_HORDES` 이후의 가져오기에만 적용되고, 무리가 없는 저장은 달라지지 않습니다. [가져오기 시험](crt-core/tests/bn_world/native_hordes.rs)과 [원본 대조](scripts/native_cases/overmap_horde.py)가 이를 확인합니다.
+
 ## 주민의 여러 의뢰 중 하나를 완료하기
 
 이 예에서는 부관 배지를 들고 있으며 같은 주민에게 진행 중인 의뢰 둘과 새 제안 하나가 있습니다.
