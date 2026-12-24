@@ -91,3 +91,5 @@ mod stamina;
 mod weapon_attacks;
 #[path = "../weapon_durability.rs"]
 mod weapon_durability;
+#[path = "../zombified_corpses.rs"]
+mod zombified_corpses;

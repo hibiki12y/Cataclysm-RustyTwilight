@@ -282,6 +282,7 @@ fn check_remains(
         age_seconds: now.age_seconds,
         rot_remainder: now.rot_remainder,
         water_left: now.water_left,
+        burnt: now.burnt,
         ..before.clone()
     };
     // Only an implant takes water, and it takes some each time it is recorded.
@@ -347,6 +348,7 @@ impl World<'_> {
             .collect();
         found.sort_unstable_by_key(|&(id, ..)| id);
         let water = self.in_wave(gates::SM_BIONIC_SURVIVAL);
+        let zombify = self.zombify_corpses_enabled();
         let body_target = self.items.imported_targets.body;
         let zone = self.active_zone().to_owned();
         let mut target_slot = None;
@@ -390,6 +392,7 @@ impl World<'_> {
                         Carved::default()
                     },
                     water_left: water.then(|| water_of(&state, def)).flatten(),
+                    burnt: if zombify { state.burnt } else { 0 },
                 };
                 Body {
                     shifted: None,

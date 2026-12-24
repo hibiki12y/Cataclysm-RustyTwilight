@@ -469,6 +469,8 @@ pub(super) static REANIMATION: BodyCause = BodyCause {
 /// Every cause that changes or raises a body.
 static BODIES: &[&BodyCause] = &[
     &REANIMATION,
+    &super::zombify::ZOMBIFY,
+    &super::zombify::SCORCHED,
     #[cfg(test)]
     &tests::ROT,
     #[cfg(test)]
@@ -564,8 +566,7 @@ impl Fate {
     /// whether bodies decay. Rot goes on from the old body, and a species
     /// that starts to rot only now gets the age that it would have had since
     /// its death.
-    #[cfg_attr(not(test), allow(dead_code))] // Until a feature registers a cause.
-    fn turn(
+    pub(super) fn turn(
         &mut self,
         data: &Catalog,
         (rules, decays): (CorpseRules, bool),
@@ -573,7 +574,8 @@ impl Fate {
         rot_rate: u32,
         cause: &BodyCause,
     ) -> Result<()> {
-        let body = self.remains.as_ref().filter(|c| !c.pulped);
+        let allow_pulped = cause.name == super::zombify::SCORCHED.name;
+        let body = self.remains.as_ref().filter(|c| allow_pulped || !c.pulped);
         let died_at = body.context("no whole body")?.died_at;
         let def = body
             .and_then(|c| data.monster_definition(&c.monster))

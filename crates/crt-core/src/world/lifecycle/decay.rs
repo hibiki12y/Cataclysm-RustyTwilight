@@ -82,11 +82,13 @@ impl Corpse {
         rots: bool,
         temperature: bool,
         options: NativeOptions,
+        rots_from: u64,
     ) -> Result<()> {
         ensure!(self.died_at <= now, "future death");
         let exact = self.exact_age().unwrap_or(u128::from(self.rot_remainder));
         let hottest = options.rot_rate(crate::FoodStorage::Ambient.at(41., false).rot_per_hour);
-        let most = |rate| self.most_rot(self.died_at, now, rate);
+        let from = self.died_at.max(rots_from);
+        let most = |rate| self.most_rot(from, now, rate);
         // Every corpse in a world without food temperatures rots at the
         // world's plain rate, so default rot matches 3600 and zero rot is 0.
         let plain = most(u128::from(options.rot_rate(3600)));
@@ -224,10 +226,25 @@ impl World<'_> {
             body.age(world.elapsed_moves.saturating_sub(from), rate);
         };
         let mut state = self.lifecycle.take().expect("enabled");
+        let rules = (state.corpse_rules(), state.decay_rules.is_some());
+        let data = self.map.catalog();
+        let zombify = self.zombify_corpses_enabled();
         for (zone, pop) in &mut state.zones {
             for fate in pop.changed.values_mut() {
                 if let Some(body) = fate.remains.as_mut().filter(|c| c.age_seconds.is_some()) {
                     rot(self, zone, body, fate.rots_from);
+                    if zombify {
+                        if let Some(shelf) = super::zombify::should_zombify(data, body) {
+                            if fate
+                                .turn(data, rules, self.elapsed_moves, &super::zombify::ZOMBIFY)
+                                .is_ok()
+                            {
+                                if let Some(b) = fate.remains.as_mut() {
+                                    b.age_seconds = b.age_seconds.map(|a| a.saturating_sub(shelf));
+                                }
+                            }
+                        }
+                    }
                     self.clear_rotted(state.seed, zone, &mut fate.remains);
                 }
             }

@@ -31,6 +31,7 @@ mod spores;
 mod thralls;
 mod yields;
 mod zombify;
+pub use zombify::BurnResult;
 
 use super::rules;
 use super::{Monster, World, MOVES_PER_TURN};
@@ -90,6 +91,9 @@ pub struct Corpse {
     /// none was taken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water_left: Option<u16>,
+    /// Cumulative burn damage accumulated on this corpse. Omitted when zero.
+    #[serde(default, skip_serializing_if = "zombify::no_burn")]
+    pub burnt: u32,
 }
 
 fn cut_body<'de, D: serde::Deserializer<'de>>(from: D) -> std::result::Result<Carved, D::Error> {
@@ -777,6 +781,7 @@ impl World<'_> {
             .then_some(0),
             rot_remainder: 0,
             water_left: None,
+            burnt: 0,
         });
     }
 
