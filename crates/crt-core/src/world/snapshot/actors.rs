@@ -169,29 +169,45 @@ impl Actor {
             ),
             "changed initial pet activity"
         );
-        let transformed = match self.timers.boss_form.as_deref() {
-            Some(target) => {
-                ensure!(
-                    world.in_wave(crate::world::gates::COMBAT_BOSS_POWERS)
-                        && matches!(target, "mon_zombie_dancer" | "mon_zombie_hulk")
-                        && source.definition.is_some_and(|def| {
-                            def.species.contains("ZOMBIE") && def.id != "mon_zombie_jackson"
-                        }),
-                    "invalid boss transformation"
-                );
-                let def = data
-                    .monster_definition(target)
-                    .context("unknown boss transformation")?;
-                let mut next = source.clone();
-                next.transform(def);
-                next.timers.boss_form = Some(target.to_owned());
-                Some(next)
-            }
-            None => None,
+        let kind = self.kind.resolve(data)?;
+        let dogthing_morph = self.timers.dogthing
+            && world.in_wave(super::super::gates::COMBAT_UNCANNY_ATTACKS)
+            && source.kind.id() == "mon_dog_thing"
+            && kind.id() == "mon_headless_dog_thing";
+        ensure!(
+            !(self.timers.boss_form.is_some() && self.timers.dogthing),
+            "invalid monster transformation"
+        );
+        let transformed = if let Some(target) = self.timers.boss_form.as_deref() {
+            ensure!(
+                world.in_wave(crate::world::gates::COMBAT_BOSS_POWERS)
+                    && matches!(target, "mon_zombie_dancer" | "mon_zombie_hulk")
+                    && source.definition.is_some_and(|def| {
+                        def.species.contains("ZOMBIE") && def.id != "mon_zombie_jackson"
+                    }),
+                "invalid boss transformation"
+            );
+            let def = data
+                .monster_definition(target)
+                .context("unknown boss transformation")?;
+            let mut next = source.clone();
+            next.transform(def);
+            next.timers.boss_form = Some(target.to_owned());
+            Some(next)
+        } else if dogthing_morph {
+            let def = data
+                .monster_definition("mon_headless_dog_thing")
+                .context("missing mon_headless_dog_thing")?;
+            let mut next = source.clone();
+            next.transform(def);
+            Some(next)
+        } else {
+            None
         };
         let active = transformed.as_ref().unwrap_or(source);
         ensure!(
-            self.kind.resolve(data)? == active.kind
+            (!self.timers.dogthing || dogthing_morph)
+                && kind == active.kind
                 && fingerprint(active, data, combat, advanced)? == self.rules,
             "monster rules changed"
         );

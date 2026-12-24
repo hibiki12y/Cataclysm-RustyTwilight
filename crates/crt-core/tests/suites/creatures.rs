@@ -37,5 +37,7 @@ mod monster_traits;
 mod monsters;
 #[path = "../tactics.rs"]
 mod tactics;
+#[path = "../uncanny_attacks.rs"]
+mod uncanny_attacks;
 #[path = "../yields.rs"]
 mod yields;

@@ -165,6 +165,35 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn knock_player_back(&mut self, from: Point, strength: u16) {
+        if self.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS) {
+            if self.current_bonuses().throw_immune {
+                return;
+            }
+            if strength > 0 {
+                self.stop_haul();
+            }
+            let by = self
+                .zombies
+                .iter()
+                .find(|m| m.position == from)
+                .map_or_else(
+                    || crate::world::combat::Combatant::Monster(String::new()),
+                    |m| crate::world::combat::Combatant::Monster(m.kind.id().to_owned()),
+                );
+            let dx = i32::from(self.player.x) - i32::from(from.x);
+            let dy = i32::from(self.player.y) - i32::from(from.y);
+            let throw = crate::world::combat::Throw {
+                course: crate::world::combat::Course::toward(dx, dy),
+                twice_velocity: u32::from(strength) * 2,
+                now: self.elapsed_moves,
+                by,
+                credit: crate::world::death::KillCredit::Other,
+            };
+            let mut blasts = crate::world::ranged::BlastQueue::default();
+            self.hurl(crate::world::combat::Target::Player, throw, &mut blasts);
+            blasts.resolve(self);
+            return;
+        }
         if self.current_bonuses().throw_immune {
             return;
         }

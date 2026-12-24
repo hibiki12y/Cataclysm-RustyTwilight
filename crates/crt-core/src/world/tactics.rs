@@ -18,7 +18,7 @@ mod spellcasting;
 mod support;
 mod swarm;
 mod trails;
-mod uncanny;
+pub(in crate::world) mod uncanny;
 pub(super) use deployers::DEPLOY_BIRTH;
 pub use effects::CombatCondition;
 pub(in crate::world) use effects::GOO_GLOW;
@@ -75,6 +75,8 @@ pub(super) struct Timers {
     pub(super) down_until: u64,
     #[serde(default, skip_serializing_if = "unset")]
     pub(super) disarmed: bool,
+    #[serde(default, skip_serializing_if = "unset")]
+    pub(super) dogthing: bool,
     #[serde(default, skip_serializing_if = "unset")]
     pub(super) docile: bool,
     #[serde(default, skip_serializing_if = "no_web")]
