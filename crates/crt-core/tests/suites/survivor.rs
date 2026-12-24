@@ -31,6 +31,8 @@ mod hygiene;
 mod implants;
 #[path = "../magic.rs"]
 mod magic;
+#[path = "../marloss.rs"]
+mod marloss;
 #[path = "../mobility.rs"]
 mod mobility;
 #[path = "../mod_options.rs"]
