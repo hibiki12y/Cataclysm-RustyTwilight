@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 77,
+ "merged_waves": 79,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -2741,7 +2741,7 @@
   },
   "combat-temple-traps": {
    "title": "사원의 침수와 바닥 전환 함정",
-   "status": "todo",
+   "status": "done",
    "area": "combat",
    "items": [
     "C16:temple"
@@ -4392,7 +4392,7 @@
   },
   "sm-vitamins": {
    "title": "비타민 결핍과 과다",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S08"
@@ -4723,7 +4723,7 @@
   },
   "sm-field-contact": {
    "title": "새 필드의 접촉 효과",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "S09:contact"
@@ -5545,7 +5545,7 @@
   },
   "sm-spell-world": {
    "title": "지형, 차량과 세계에 작용하는 주문",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M01:world"
@@ -6091,7 +6091,7 @@
   },
   "sm-marloss": {
    "title": "균류·마를로스, 다투라와 벌집 섭취",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M03"
@@ -6157,7 +6157,7 @@
   },
   "sm-import-body": {
    "title": "빠지는 생체 모듈과 변이 상태 가져오기",
-   "status": "todo",
+   "status": "done",
    "area": "life",
    "items": [
     "M02"
@@ -7169,7 +7169,7 @@
   },
   "items-power-armor": {
    "title": "파워 아머, 장갑판과 옷 겹침 순서",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I12:power",
@@ -7931,7 +7931,7 @@
   },
   "misc-scores-memorial": {
    "title": "점수와 추모 기록",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "X01:scores"
@@ -8443,7 +8443,7 @@
   },
   "w-hacking": {
    "title": "카드 판독기와 전자 잠금 해킹",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W14",
@@ -8551,7 +8551,7 @@
   },
   "w-machines": {
    "title": "나노 제작기, 복제 탱크와 알주머니",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W02:machines"
@@ -8731,7 +8731,7 @@
   },
   "w-dig": {
    "title": "땅 파기와 잔해 치우기",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W04"
@@ -8832,7 +8832,7 @@
   },
   "w-atlas": {
    "title": "지도를 읽어 지역 공개",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W08"
@@ -9216,7 +9216,7 @@
   },
   "w-extras-nature": {
    "title": "구덩이, 포털과 둥지 특수 요소",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W11:nature"
@@ -9340,7 +9340,7 @@
   },
   "w-cookoff": {
    "title": "폭발에 휘말린 탄약의 특수 효과",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W12:cookoff"
@@ -9527,7 +9527,7 @@
   },
   "w-fluid-fixtures": {
    "title": "싱크대, 정수기, 우물 펌프와 빗물받이",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W15:fixtures"
@@ -9627,7 +9627,7 @@
   },
   "w-ledges": {
    "title": "난간 뛰어넘기, 밧줄과 갈고리",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W17"
@@ -9691,7 +9691,7 @@
   },
   "w-alarm": {
    "title": "경보가 달린 문과 유리",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W18"
@@ -10639,7 +10639,7 @@
   },
   "veh-workshop": {
    "title": "정비용 잭과 접이식 탈것 물품",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "V09",
@@ -11652,7 +11652,7 @@
   },
   "zombie-thralls": {
    "title": "좀비 노예와 반려동물 도축",
-   "status": "todo",
+   "status": "done",
    "area": "vehicle",
    "items": [
     "A06"
@@ -12143,7 +12143,7 @@
   },
   "npc-work": {
    "title": "동료에게 정리, 농사, 건설, 채광, 벌목과 도축 맡기기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N09:work"
@@ -12682,7 +12682,7 @@
   },
   "npc-class-lesson": {
    "title": "반대 클래스를 포기하는 주문 수업",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N05:class"
@@ -13920,7 +13920,7 @@
   },
   "lua-core-plumbing": {
    "title": "샤워기와 욕조",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L04:plumbing"
@@ -15107,7 +15107,7 @@
   },
   "b-vehicle-links": {
    "title": "차량 적재·견인·경보·승무원·구역",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B09:links"
@@ -15539,7 +15539,7 @@
   },
   "b-fluid-storage": {
    "title": "유체 그리드 저장량과 연결",
-   "status": "todo",
+   "status": "done",
    "area": "import",
    "items": [
     "B11:fluid"
@@ -16834,7 +16834,7 @@
   },
   "items-gun-auxiliary-ups": {
    "title": "UPS firearms use power, also from a BN save",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I16:ups"
@@ -17179,7 +17179,7 @@
   },
   "items-furnaces-cooker": {
    "title": "Multicooker",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I06:furnaces.cooker"
@@ -17267,7 +17267,7 @@
   },
   "items-fermenters-vats": {
    "title": "Fermenting vats and kegs",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I06:food.vats"
@@ -17317,7 +17317,7 @@
   },
   "items-fermenters-mill": {
    "title": "Millstone and smoking rack",
-   "status": "todo",
+   "status": "done",
    "area": "items",
    "items": [
     "I06:food.mill"
@@ -19544,7 +19544,7 @@
   },
   "ui-multi-work-build": {
    "title": "Finish the blueprint zone",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U01:multi.build"
@@ -19588,7 +19588,7 @@
   },
   "ui-multi-work-gather": {
    "title": "Butcher, mine, cut wood and fish in zones",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "U01:multi.gather"
@@ -19777,7 +19777,7 @@
   },
   "lua-data-tables-mapgen": {
    "title": "Table of map functions",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L01:tables.mapgen"
@@ -19959,7 +19959,7 @@
   },
   "lua-core-events-others": {
    "title": "bio_minirose, evangelists and slime pit",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "L04:events.others"

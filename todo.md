@@ -1977,7 +1977,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 
 v0.210.0에서 멈춘 일을 먼저 끝내고 [남은 미구현 요소](#남은-미구현-요소)로 넘어간다. 절차는 [이어서 작업하는 에이전트에게](#이어서-작업하는-에이전트에게)에 있다.
 
-1. Train 6까지 계획된 묶음과 수리(`r-14`)를 모두 합쳤다. 남은 순서는 `outputs/crt-port/plan.py startable`로 확인한다. (합침: `r-14`, `b-tainted-food`, `npc-defense`, `npc-combat-threat`, `animal-fishing`, `w-mapgen-rules`, `combat-monster-mood`, `npc-survival`, Train 1 5종(`combat-cover-damage`, `misc-statistics-events`, `sm-natural-body`, `veh-access-seats`, `sm-senses`), Train 2 21종(`b-item-labels`, `sm-mutation-body-powers`, `sm-drugs`, `b-craft-in-progress-import`, `b-sealed-cans`, `w-extras-wrecks`, `veh-ignition`, `veh-cruise`, `combat-resident-targets`, `b-monster-clocks`, `b-activity-work`, `combat-incendiaries`, `animal-carrier-import`, `npc-orders`, `b-exact-wear`, `combat-strange-traps`, `combat-monster-vehicles`, `veh-turret-manual`, `combat-contact-attacks`, `b-body-climate`, `b-vehicle-parts`), Train 3 38종(`b-lua-state`, `b-world-options`, `combat-burning-ammo`, `b-overmap-hordes`, `b-monster-pursuit`, `b-map-memory`, `combat-brittle-weapons`, `items-packages`, `combat-stealth-and-glow`, `items-spill-recovery`, `npc-combat-shooting`, `combat-flaming-weapons`, `combat-tools`, `combat-foraging`, `misc-diary`, `combat-deployers`, `items-deployables`, `items-food-heating`, `w-payment`, `combat-control-attacks`, `misc-instruments-survey`, `combat-emp-machines`, `combat-monster-trails`, `sm-climate-gear`, `items-dissection`, `sm-dreams`, `sm-bionic-senses`, `misc-instruments-meters`, `combat-blast-fling`, `items-radio-control`, `items-encumbrance-effects`, `items-nested-storage-use`, `items-death-loot`, `combat-boss-powers`, `misc-surface-tools`, `combat-shot-paths`, `combat-hit-reactions`, `combat-monster-spells`, 수정 커밋 `2d41d696b1`), Train 4 23종(`items-construction-levels-stairs`, `items-construction-levels-support`, `items-relic-passive-grants`, `misc-instruments-wiring`, `combat-uncanny-attacks`, `misc-instruments-camera`, `items-work-helpers`, `sm-translocator`, `lua-console-despawn`, `sm-mutation-spawn-powers`, `sm-exercise`, `misc-statistics-goals`, `sm-parked-fields`, `sm-hygiene`, `items-gun-auxiliary-aux`, `sm-spell-body`, `lua-character-hooks`, `sm-recreation`, `lua-core-devices`, `sm-trait-symptoms`, `items-running-effects`, `misc-activities`, `items-construction-special`, 수정 커밋 `24b91bb327`), Train 5 52종(`animal-carrier-vehicle`, `b-active-tools`, `b-faction-records`, `b-monster-ecology`, `b-vehicle-contents`, `combat-disabling-ammo`, `combat-fungal-attacks`, `combat-gun-targets`, `combat-hallucinations`, `combat-plant-attacks`, `combat-self-destruct`, `combat-swarm-attacks`, `combat-zombified-corpses`, `items-clothing-mods`, `items-engine-faults`, `items-furnaces-delayed`, `items-furnaces-kilns`, `items-ups`, `lua-core-events-cooking`, `lua-core-events-tear`, `lua-core-traits`, `lua-creature-hooks`, `lua-data-tables-actions`, `lua-hook-bus-items`, `lua-mech-vision`, `lua-option-effects`, `lua-perks`, `lua-world-hooks`, `npc-aggression`, `npc-backlog`, `npc-dialogue-progress`, `npc-hub-transport`, `npc-mission-collapse`, `npc-starting-gear`, `pet-habits`, `sm-ablaze`, `sm-addiction`, `sm-bionic-combat`, `sm-diving`, `sm-radiation`, `sm-stat-growth`, `ui-clock-alarm`, `ui-multi-work-farm`, `ui-overmap-travel`, `ui-pickup-rules`, `ui-safe-mode`, `ui-soundpack`, `veh-fuel-leak`, `veh-rack`, `veh-watercraft`, `w-fluid-network`, `w-temple`, 수정 커밋 `0d77bae346`), Train 6 0종(), Train 6 22종(`b-map-records`, `b-terminals`, `combat-gun-payloads`, `combat-support-attacks`, `items-holsters`, `items-import-state`, `lua-core-events-mopping`, `robot-ammo-overflow`, `robot-contained-items`, `robot-deploy`, `robot-law`, `robot-menu-hooks`, `robot-nurse`, `robot-social`, `veh-autodrive`, `veh-comfort`, `veh-door-fittings`, `veh-farm`, `veh-harness`, `veh-shove`, `veh-turret-auto`, `w-interior`).)
+1. Train 8까지 계획된 묶음과 수리(`r-14`)를 모두 합쳤다. 남은 순서는 `outputs/crt-port/plan.py startable`로 확인한다. (합침: `r-14`, `b-tainted-food`, `npc-defense`, `npc-combat-threat`, `animal-fishing`, `w-mapgen-rules`, `combat-monster-mood`, `npc-survival`, Train 1 5종(`combat-cover-damage`, `misc-statistics-events`, `sm-natural-body`, `veh-access-seats`, `sm-senses`), Train 2 21종(`b-item-labels`, `sm-mutation-body-powers`, `sm-drugs`, `b-craft-in-progress-import`, `b-sealed-cans`, `w-extras-wrecks`, `veh-ignition`, `veh-cruise`, `combat-resident-targets`, `b-monster-clocks`, `b-activity-work`, `combat-incendiaries`, `animal-carrier-import`, `npc-orders`, `b-exact-wear`, `combat-strange-traps`, `combat-monster-vehicles`, `veh-turret-manual`, `combat-contact-attacks`, `b-body-climate`, `b-vehicle-parts`), Train 3 38종(`b-lua-state`, `b-world-options`, `combat-burning-ammo`, `b-overmap-hordes`, `b-monster-pursuit`, `b-map-memory`, `combat-brittle-weapons`, `items-packages`, `combat-stealth-and-glow`, `items-spill-recovery`, `npc-combat-shooting`, `combat-flaming-weapons`, `combat-tools`, `combat-foraging`, `misc-diary`, `combat-deployers`, `items-deployables`, `items-food-heating`, `w-payment`, `combat-control-attacks`, `misc-instruments-survey`, `combat-emp-machines`, `combat-monster-trails`, `sm-climate-gear`, `items-dissection`, `sm-dreams`, `sm-bionic-senses`, `misc-instruments-meters`, `combat-blast-fling`, `items-radio-control`, `items-encumbrance-effects`, `items-nested-storage-use`, `items-death-loot`, `combat-boss-powers`, `misc-surface-tools`, `combat-shot-paths`, `combat-hit-reactions`, `combat-monster-spells`, 수정 커밋 `2d41d696b1`), Train 4 23종(`items-construction-levels-stairs`, `items-construction-levels-support`, `items-relic-passive-grants`, `misc-instruments-wiring`, `combat-uncanny-attacks`, `misc-instruments-camera`, `items-work-helpers`, `sm-translocator`, `lua-console-despawn`, `sm-mutation-spawn-powers`, `sm-exercise`, `misc-statistics-goals`, `sm-parked-fields`, `sm-hygiene`, `items-gun-auxiliary-aux`, `sm-spell-body`, `lua-character-hooks`, `sm-recreation`, `lua-core-devices`, `sm-trait-symptoms`, `items-running-effects`, `misc-activities`, `items-construction-special`, 수정 커밋 `24b91bb327`), Train 5 52종(`animal-carrier-vehicle`, `b-active-tools`, `b-faction-records`, `b-monster-ecology`, `b-vehicle-contents`, `combat-disabling-ammo`, `combat-fungal-attacks`, `combat-gun-targets`, `combat-hallucinations`, `combat-plant-attacks`, `combat-self-destruct`, `combat-swarm-attacks`, `combat-zombified-corpses`, `items-clothing-mods`, `items-engine-faults`, `items-furnaces-delayed`, `items-furnaces-kilns`, `items-ups`, `lua-core-events-cooking`, `lua-core-events-tear`, `lua-core-traits`, `lua-creature-hooks`, `lua-data-tables-actions`, `lua-hook-bus-items`, `lua-mech-vision`, `lua-option-effects`, `lua-perks`, `lua-world-hooks`, `npc-aggression`, `npc-backlog`, `npc-dialogue-progress`, `npc-hub-transport`, `npc-mission-collapse`, `npc-starting-gear`, `pet-habits`, `sm-ablaze`, `sm-addiction`, `sm-bionic-combat`, `sm-diving`, `sm-radiation`, `sm-stat-growth`, `ui-clock-alarm`, `ui-multi-work-farm`, `ui-overmap-travel`, `ui-pickup-rules`, `ui-safe-mode`, `ui-soundpack`, `veh-fuel-leak`, `veh-rack`, `veh-watercraft`, `w-fluid-network`, `w-temple`, 수정 커밋 `0d77bae346`), Train 6 0종(), Train 6 22종(`b-map-records`, `b-terminals`, `combat-gun-payloads`, `combat-support-attacks`, `items-holsters`, `items-import-state`, `lua-core-events-mopping`, `robot-ammo-overflow`, `robot-contained-items`, `robot-deploy`, `robot-law`, `robot-menu-hooks`, `robot-nurse`, `robot-social`, `veh-autodrive`, `veh-comfort`, `veh-door-fittings`, `veh-farm`, `veh-harness`, `veh-shove`, `veh-turret-auto`, `w-interior`), Train 7 22종(`b-fluid-storage`, `b-vehicle-links`, `combat-temple-traps`, `items-fermenters-vats`, `items-furnaces-cooker`, `items-power-armor`, `lua-data-tables-mapgen`, `misc-scores-memorial`, `sm-field-contact`, `sm-marloss`, `sm-vitamins`, `ui-multi-work-build`, `ui-multi-work-gather`, `veh-workshop`, `w-alarm`, `w-atlas`, `w-cookoff`, `w-dig`, `w-extras-nature`, `w-fluid-fixtures`, `w-ledges`, `zombie-thralls`), Train 8 10종(`items-fermenters-mill`, `items-gun-auxiliary-ups`, `lua-core-events-others`, `lua-core-plumbing`, `npc-class-lesson`, `npc-work`, `sm-import-body`, `sm-spell-world`, `w-hacking`, `w-machines`).)
 2. `남은 미구현 요소`의 다음 묶음을 Train 단위로 병합한다.
 3. 위에 적은 확인하지 않은 묶음을 플레이한다.
 4. README를 v0.210.0에 맞추고 로컬에서 출시한다.
@@ -2048,6 +2048,100 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - 개수: 따로 밝히지 않은 수는 `data/json`의 JSON 객체 수이다. `.json`과 `.jsonc`를 모두 센다. 몬스터 수는 `copy-from`을 풀지 않은 레코드 기준이며, `extend`로 덧붙인 값은 따로 밝힐 때만 센다.
 - 확인 방법: 모든 항목이 같다. BN에서 동작 직후 저장하고 [원본 저장 대조](crates/scripts/native-save-smoke.py)로 비교한다. C++ `[crt]` 기준값을 추가하고, Rust 통합 테스트와 저장·재개 테스트를 만든다.
 
+### Train 7·8에서 남긴 부분
+
+합친 묶음에서 아직 하지 않은 것이다. 56×21과 80×24 화면은 이 묶음들에서 확인하지 않았다.
+
+- `items-construction-levels-ramps`(일부만): 건설 메뉴에 경사로와 계단이 없다. 지도나 가져오기로 놓인 경사로만 걸어서 오르내린다. 탑승, 몬스터, 차량의 경사로 이동도 없다.
+- `w-console-actions`(일부만): 피난민 센터 의뢰(`emerg_ref_center`), SRCF 승강기, 공명 폭포와 미사일 해체, 방사선원 추출의 확인 창, 표본·조사기 명령의 시험.
+- `sm-vitamins`: 구토 때 위의 비타민 비우기, 효과 메시지, 출혈로 잃는 철분, 뿌리 변이의 비타민, 재료 합산, 대화·Lua 조회.
+- `items-fermenters-vats`, `items-fermenters-mill`: 모드가 추가한 양조와 케그, 케그 배관, 발효통에서 바로 마시기, BN에서 돌던 맷돌과 훈연대 가져오기.
+- `ui-multi-work-gather`, `ui-multi-work-build`: 물자 구역에서 도구 가져오기, 구역 해부, 주민 명령, 짓다 만 구조물, 해체 청사진, BN의 진행 중 `ACT_MULTIPLE_*` 가져오기.
+- `sm-field-contact`: 주민 영향, 몬스터 효과 일부, 접촉 메시지, 모드가 바꾼 필드 효과.
+- `items-power-armor`: 외골격(`exosuit_*`), 켜진 채 가져온 갑옷, 신발 규칙, 주민·Lua 착용.
+- `zombie-thralls`: 반려동물 도축의 시험, BN에서 가져온 시체로 만든 노예.
+- `w-dig`: 무덤 발굴, 잔해의 살펴보기 경로, BN의 진행 중 작업 가져오기, 주민 작업.
+- `sm-marloss`: 통계 이벤트, 추모 기록, 주민의 섭취.
+- `combat-temple-traps`: 바위 안에 몬스터가 있는 BN 저장 가져오기.
+- `npc-work`: 파종과 수확, 건설, 채광, 도축, 동료 기술에 따른 속도, 낚시의 시험.
+- `npc-class-lesson`: 물품으로 내는 수업의 확인 화면 시험.
+- `lua-core-events-others`: 점액 구덩이 지형을 세계 생성에 연결, 목록 선택이나 대화 도중에 죽을 때의 사망 장치, 주민의 미니 로즈.
+- `lua-data-tables-mapgen`: Lua 모드의 `mapgen_functions` 실행. 지금은 세션을 시작할 때 함수 이름만 알린다.
+
+### 게임에서 부르지 않는 규칙
+
+`crates/crt-core/src/world/`에 규칙과 시험이 있지만 화면과 턴 처리에서 부르는 곳이 없다. 이름 검색으로 찾은 148개이며, 합친 묶음이라도 이 동작은 게임에서 쓸 수 없다. 다른 경로로 같은 일을 하는 함수도 섞여 있을 수 있으므로, 연결하기 전에 하나씩 확인한다.
+
+- `ablaze.rs`: `maybe_ignite_from_heat`, `douse_flames_turn`, `extinguish_in_water`, `burn_outer_clothing`
+- `backlog.rs`: `assign_backlog`, `resume_backlog`, `resume_any_backlog`, `clear_backlog`
+- `bionics/defense.rs`: `activate_time_freeze`, `ads_absorb`, `try_uncanny_dodge`
+- `bionics/travel.rs`: `bionic_teleport`, `probability_travel`, `magnet_pull`
+- `bionics/weapons.rs`: `fire_bionic_weapon`, `bionic_flashbang`, `bionic_shockwave`, `tick_bio_cqb`
+- `community/aggression.rs`: `provoke_npc`, `disarm_resident`
+- `community/collapse.rs`: `collapse_mission_support`
+- `community/field.rs`: `interact_field`
+- `community/interactions.rs`: `npc_buy_item`
+- `community/lift.rs`: `move_lift_vehicles`
+- `community/outfit.rs`: `clear_npc_gear`
+- `community/talk/progress.rs`: `start_source_mission`, `complete_source_mission`
+- `conditions.rs`: `release_monster`, `entangle_survivor`
+- `dogs/feeding.rs`: `offer_resident_pet_food`
+- `exercise.rs`: `set_skill_rust`, `apply_skill_rust_hours`, `exercise_with_item`, `exercise_with_furniture`
+- `fishing/traps.rs`: `resume_fish_trap`
+- `hallucinations.rs`: `vanish_hallucination`, `tick_hallucinations`
+- `instruments.rs`: `set_alarm`
+- `items/active/emitters.rs`: `start_emitter`
+- `items/auto_pickup.rs`: `add_pickup_rule`, `remove_pickup_rule`
+- `items/clothing_mods.rs`: `install_clothing_mod`, `remove_clothing_mod`, `practice_sewing`
+- `items/combat_tools.rs`: `activate_ehandcuffs`
+- `items/firing/auxiliary.rs`: `select_auxiliary`, `load_auxiliary`, `unload_auxiliary`
+- `items/holsters.rs`: `holster_item`, `draw_holstered`, `load_bandolier`, `unload_bandolier`
+- `items/marks.rs`: `set_item_letter`
+- `items/radio/car.rs`: `load_rc_car`, `unload_rc_car`, `turn_on_rc_car`, `turn_off_rc_car`, `drive_rc_car`
+- `items/radio.rs`: `install_radio_mod`, `emit_radio_signal`
+- `items/ups.rs`: `toggle_ups_charging`, `charge_ups_device`, `advance_solarpack`
+- `items/uses/heating.rs`: `heat_food`
+- `items/uses/media.rs`: `wipe_camera_photos`
+- `items/uses/personal.rs`: `use_towel`, `draw_blood`
+- `items/uses/surface.rs`: `use_mop`, `inscribe_item`, `inscribe_tile`, `paint_tile`, `place_ladder`
+- `items/uses/transform.rs`: `light_item`
+- `lifecycle/deployment.rs`: `trigger_radio_robot`
+- `lifecycle/zombify.rs`: `burn_corpse`
+- `lua/character.rs`: `lua_on_control_npc`
+- `lua/creature.rs`: `lua_allow_monster_evolve`
+- `lua/tables.rs`: `lua_examine`, `lua_activity`, `lua_dialogue_fn`, `lua_recipe`, `lua_spell`, `lua_mutation`
+- `lua/world.rs`: `lua_elevator_try_use`
+- `magic/rites/world.rs`: `cast_translocation`
+- `mobility/diving.rs`: `use_dive_tank`, `use_oxygen_bottle`
+- `mutations/powers/spawn.rs`: `fire_barbs`, `spawn_slime`, `slime_on_damage`
+- `ranged/disabling_ammo.rs`: `apply_disabling_ammo_effects`, `apply_net_tangle_aoe`
+- `recreation.rs`: `start_play_game`, `start_portable_game`, `start_meditate`, `toggle_instrument`, `toggle_music_player`, `recreation_step`
+- `settlement/construction/levels.rs`: `build_stairs`
+- `settlement/construction/ramps.rs`: `build_ramp`
+- `settlement/construction/special.rs`: `done_mark_firewood`, `done_mark_practice_target`, `done_window_curtains`, `done_extract_maybe_revert_to_dirt`, `done_trunk_plank`, `done_grave`
+- `settlement/deployables.rs`: `deploy_furniture`
+- `settlement/fluid/network.rs`: `fluid_add_connection`, `fluid_remove_connection`, `fluid_assign_tank_liquid`, `fluid_unassign_tank_liquid`
+- `settlement/processing/furnaces.rs`: `compact_metal`
+- `statistics/goals.rs`: `evaluate_achievements`
+- `suffer/traits.rs`: `record_fire_started`
+- `tactics/speech.rs`: `monster_parrot`, `monster_photograph`
+- `translocation.rs`: `register_translocator`, `unregister_translocator`
+- `vehicles/access/locks.rs`: `pick_vehicle_door`
+- `vehicles/animals.rs`: `use_vehicle_carrier`
+- `vehicles/autodrive.rs`: `start_autodrive`, `cancel_autodrive`, `step_autodrive_with_frontier`
+- `vehicles/autopilot.rs`: `import_autopilot`
+- `vehicles/comfort.rs`: `toggle_vehicle_comfort`
+- `vehicles/farming.rs`: `toggle_vehicle_farming`
+- `vehicles/faults.rs`: `set_vehicle_part_fault`, `mend_vehicle_engine_fault`
+- `vehicles/harness.rs`: `harness_animal`, `unharness_animal`
+- `vehicles/rack.rs`: `use_bike_rack`
+- `vehicles/security.rs`: `set_off_alarm`
+- `vehicles/shove.rs`: `release_vehicle_grab`, `grab_vehicle`, `shove_grabbed_vehicle`, `mech_shove_vehicle`
+- `vehicles/turrets/auto.rs`: `set_turret_auto_fire`
+- `vehicles/turrets.rs`: `load_turret`
+- `worksite/interior.rs`: `toggle_curtains`, `toggle_lights`, `write_sign`, `play_slot_machine`
+- `worksite/payment.rs`: `use_atm`, `buy_vending`, `set_pump_fuel`, `pay_gas_pump`, `dispense_gas`, `refund_gas_pump`
+
 ### 전투와 몬스터
 
 - [x] **C01** [몬스터 총기 공격](src/mattack_actors.cpp)의 남은 특수 탄종과 표적을 처리한다.
@@ -2084,7 +2178,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - 투척 폭발물: MOLOTOV_LIT, FIRECRACKER*, ACIDBOMB_ACT, GRENADE_INC_ACT.
   - 무기 켜기와 소음: fireweapon_on/off, passivenoise, manualnoise.
   - 그 밖: TAZER, EHANDCUFFS, EXTINGUISHER, PHEROMONE.
-- [ ] **C16** [함정 동작](src/trapfunc.cpp) 9종을 이식한다.
+- [x] **C16** [함정 동작](src/trapfunc.cpp) 9종을 이식한다.
   - 대상: goo, portal, temple_flood, temple_toggle, glow, hum, shadow, drain, snake와 연쇄 폭발.
   - CRT: 지금은 아무 일도 하지 않는다.
 - [ ] **C19** 비활성 층과 플레이어가 없는 지역에서도 몬스터 이동과 전투를 계산한다.
@@ -2127,8 +2221,8 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - CRT: 사기 항목의 종류를 모두 읽고 가져와 장부로 계산한다. `consumption_history`와 오락 활동은 없다.
   - v0.210.0까지 합친 부분: 일반 사기 장부와 사기 항목 가져오기, 음식의 맛, 식성, 알레르기와 섭취 기록. 남은 묶음: `sm-recreation`.
 - [x] **S07** [운동 기구](src/iuse_actor.cpp)(`train_skill` 17개)와 [기술 감퇴](src/character.cpp)를 이식한다.
-- [ ] **S08** [비타민](data/json/vitamin.json) 17종의 결핍과 과다를 이식하고, 가져온 저장의 `vitamin_levels`를 읽는다.
-- [ ] **S09** 새로 더한 [필드](data/json/field_type.json) 71종이 생물에게 주는 효과와 필드에서 생겨나는 몬스터를 이식한다.
+- [x] **S08** [비타민](data/json/vitamin.json) 17종의 결핍과 과다를 이식하고, 가져온 저장의 `vitamin_levels`를 읽는다.
+- [x] **S09** 새로 더한 [필드](data/json/field_type.json) 71종이 생물에게 주는 효과와 필드에서 생겨나는 몬스터를 이식한다.
   - CRT: `fd_null`을 뺀 85종을 읽고 번짐, 반감기와 강도를 계산하며 BN 저장에서 가져온다. 접촉 효과는 기존 14종에만 있다.
   - 장애물이 되는 `fd_foamcrete`, `fd_shadow`의 어둠, 바람, 소금물을 지나는 전기와 아래층으로 내려가는 가스도 없다.
 - [x] **S10** [꿈](data/json/dreams.json) 94개를 이식한다.
@@ -2166,7 +2260,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - CRT: 전원을 쓰지 않는 전환은 사용 목록에서 한다. 켜진 동안의 전력 소모, 자동 꺼짐과 조명이 남았고, 켜진 도구는 기본 손전등만 있다. 숯가마 점화처럼 `delayed_transform`이 필요한 동작과 용기의 개봉도 남았다.
   - v0.210.0까지 합친 부분: 물품 사용 동작 등록부, 개별 상태, 사용 메뉴와 무전원 도구 전환, 켜 둔 도구의 전력 소모, 자동 꺼짐과 조명. 남은 묶음: `items-running-effects`.
 - [x] **I02** [권총집·칼집](src/iuse_actor.cpp)(`holster` 56개)과 탄띠(`bandolier` 17개)에 넣고 빼기를 이식한다.
-- [ ] **I06** [가공 가구](src/iexamine.cpp)와 `delayed_transform` 25개를 이식한다. 숯가마, 아크로, 발효통, 케그, 맷돌, 훈연대, 멀티쿠커와 압축기가 대상이다.
+- [x] **I06** [가공 가구](src/iexamine.cpp)와 `delayed_transform` 25개를 이식한다. 숯가마, 아크로, 발효통, 케그, 맷돌, 훈연대, 멀티쿠커와 압축기가 대상이다.
 - [x] **I07** [음식 데우기와 해동](src/iuse.cpp)을 이식한다.
   - BN: HEAT_FOOD는 13개, HOTPLATE는 15개이다. HEATPACK과 ACT_HEATING도 있다.
   - CRT: 물품별 온도가 없다.
@@ -2175,8 +2269,8 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - [x] **I10** [가구·텐트 펼치기](src/iuse_actor.cpp)를 이식한다. `deploy_furn`은 22개, `deploy_tent`는 3개, 펼친 가구 조사는 15개이다.
 - [x] **I11** [의류 개조](data/json/clothing_mods.json) 14종, `sew_advanced` 9개와 연습만 하는 재봉 단계를 이식한다.
   - CRT 가져오기는 음수 손상을 버리고 보강을 지운다.
-- [ ] **I12** [분할 방어구, 파워 아머와 장갑판](src/item_factory.cpp)을 착용할 수 있게 한다. CRT는 이런 물품을 일반 전리품으로 둔다.
-  - v0.210.0까지 합친 부분: 부위별 값이 다른 분할 방어구와 부담 효과(`items-encumbrance-effects`). 남은 묶음: `items-power-armor`.
+- [x] **I12** [분할 방어구, 파워 아머와 장갑판](src/item_factory.cpp)을 착용할 수 있게 한다. CRT는 이런 물품을 일반 전리품으로 둔다.
+  - v0.210.0까지 합친 부분: 부위별 값이 다른 분할 방어구와 부담 효과(`items-encumbrance-effects`), Train 7(`items-power-armor`).
 - [ ] **I13** [건설](src/construction.cpp)의 남은 부분을 이식한다.
   - 대상: 가구·지형 537개의 해체, 다층 건설, 지붕 지지, 계단과 경사로, `done_*`·`pre_special` 특수 처리, `post_flags` 49개와 `deny_flags` 3개.
   - 함께 할 것: 건설 부산물(`byproducts` 94개), 팔 수 있는 땅 조건(`needs_diggable` 16개), 어두운 곳에서의 건설 제한(`dark_craftable` 96개).
@@ -2184,7 +2278,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - v0.210.0까지 합친 부분: 가구와 지형 해체, 건설 부산물과 조건 플래그. 남은 묶음: `items-construction-special`, `items-construction-levels-support`, `items-construction-levels-stairs`, `items-construction-levels-ramps`, `items-work-helpers`.
 - [ ] **I14** [유물](src/relic.cpp) 효과(`relic_data` 47개)와 legacy artifact를 이식한다. CRT는 재충전 방식만 읽는다.
   - v0.210.0까지 합친 부분: 유물의 지속 수치. 남은 묶음: `items-relic-active`, `items-relic-passive-grants`.
-- [ ] **I16** 보조 총열 사격과 전력을 쓰는 총기를 이식한다. CRT는 하부 총열의 장착만 판정하고, UPS 총기는 제외하거나 가져오기에서 거부한다.
+- [x] **I16** 보조 총열 사격과 전력을 쓰는 총기를 이식한다. CRT는 하부 총열의 장착만 판정하고, UPS 총기는 제외하거나 가져오기에서 거부한다.
 - [x] **I17** [공구 개조 장착](src/activity_handlers.cpp), [꾸러미 풀기와 탄띠 만들기](src/iuse_actor.cpp)를 이식한다. `unpack`과 `ammobelt`는 각각 8개이다.
   - v0.210.0까지 합친 부분: 공구 개조 장착과 분리, 꾸러미와 탄띠(`items-packages`).
 - [x] **I18** [해체](src/activity_handlers.cpp)의 세부를 이식한다.
@@ -2214,38 +2308,38 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 ### 지도와 월드
 
-- [ ] **W02** [커튼](src/iexamine.cpp)과 그 밖의 조사 동작을 이식한다.
+- [x] **W02** [커튼](src/iexamine.cpp)과 그 밖의 조사 동작을 이식한다.
   - 대상: 커튼 43개, 엿보기 구멍 8개, 전등 스위치, fswitch, 표지판, 슬롯머신, 나노 제작기, 복제 탱크, 알주머니, 받침대, 포털.
-- [ ] **W04** [땅 파기](src/iuse.cpp)를 이식한다. 구덩이 메우기, 수로, 곡괭이, 착암기와 잔해 치우기가 대상이다.
-- [ ] **W06** [금고 따기와 전자 총기 금고](src/iexamine.cpp)를 이식한다. CRT는 잠긴 금고를 SEALED로 막는다.
-  - v0.210.0까지 합친 부분: 쇠지렛대, 자물쇠와 금고 따기. 남은 묶음: `w-hacking`.
+- [x] **W04** [땅 파기](src/iuse.cpp)를 이식한다. 구덩이 메우기, 수로, 곡괭이, 착암기와 잔해 치우기가 대상이다.
+- [x] **W06** [금고 따기와 전자 총기 금고](src/iexamine.cpp)를 이식한다. CRT는 잠긴 금고를 SEALED로 막는다.
+  - v0.210.0까지 합친 부분: 쇠지렛대, 자물쇠와 금고 따기, Train 8(`w-hacking`).
 - [x] **W07** [자판기, 현금인출기와 주유기 결제](src/iexamine.cpp)를 이식한다. CRT는 이 가구를 배치만 한다.
-- [ ] **W08** [지도를 읽어 지역을 공개](src/iuse_actor.cpp)한다. `reveal_map`은 16개이다.
+- [x] **W08** [지도를 읽어 지역을 공개](src/iuse_actor.cpp)한다. `reveal_map`은 16개이다.
 - [ ] **W09** mapgen의 남은 부분을 이식한다.
   - 대상: 이웃 조건, 지원하지 않는 팔레트, 절차적 다층 배치, `predecessor_mapgen` 레코드 47개.
   - 차량 배치: 기호로 차량을 놓는 `vehicles`(mapgen 73개, 팔레트 8개)와 중첩 mapgen의 `place_vehicles` 레코드 55개.
   - CRT: `om_terrain`이 있는 레코드의 `place_vehicles`만 배치한다. 기호와 중첩 mapgen의 차량 요청, 낙서와 표지판의 글, 단말기와 주유량은 칸마다 보존하지만 쓰는 화면이 없다. 위아래로 이어 만든 일부 층은 이 기록이 없다.
   - v0.210.0까지 합친 부분: mapgen의 글, 단말기와 주유량 보존, 기호와 중첩 mapgen의 차량 배치, 이웃 조건(`neighbors`/`connections`/`else_chunks`), `predecessor_mapgen` 47개와 다리/지뢰밭(`w-mapgen-rules`, `366105bb24`). 남은 묶음: `w-mapgen-levels`(보류).
 - [ ] **W10** 다른 층을 직접 보는 시야를 이식한다. 연쇄 붕괴는 있다. CRT는 지나온 계단으로만 소리와 빛을 이웃 층에 전달한다.
-- [ ] **W11** [지도 특수 요소](src/mapgen/map_extras.cpp)를 이식한다. `map_extra`는 68개이다.
+- [x] **W11** [지도 특수 요소](src/mapgen/map_extras.cpp)를 이식한다. `map_extra`는 68개이다.
   - 대상: 추락한 헬기와 항공기, 지뢰밭, 보급 투하, 도로 봉쇄, 군인과 과학자 시신, 포털, 구덩이, 말벌과 거미가 차지한 집.
   - CRT: 지역을 만들 때 `map_extra`를 읽지 않는다.
-  - v0.210.0까지 합친 부분: 지도 특수 요소의 뼈대와 update_mapgen, 난파선(`w-extras-wrecks`, `6a98711927`). 남은 묶음: `w-extras-nature`.
-- [ ] **W12** [불이 물건과 지형을 태우게](src/map/map_field.cpp) 한다.
+  - v0.210.0까지 합친 부분: 지도 특수 요소의 뼈대와 update_mapgen, 난파선(`w-extras-wrecks`, `6a98711927`), Train 7(`w-extras-nature`).
+- [x] **W12** [불이 물건과 지형을 태우게](src/map/map_field.cpp) 한다.
   - BN: 불은 칸의 물품을 연료로 태운다. 탈 수 있는 가구와 벽을 없애고, 연료가 있으면 오래 타며 커진다. 위층으로도 번진다.
   - CRT: 불은 가연성 칸으로 번지지만 물품, 가구와 벽은 그대로 남는다. 수명은 연료와 관계없이 줄어든다.
   - 불에 닿은 탄약도 터진다. `COOKOFF` 탄약은 76개이다.
-  - v0.210.0까지 합친 부분: 물품과 지형을 태우는 불. 남은 묶음: `w-cookoff`.
+  - v0.210.0까지 합친 부분: 물품과 지형을 태우는 불, Train 7(`w-cookoff`).
 - [ ] **W13** 새로 생성한 지역의 [컴퓨터 단말기](src/computer_session.cpp)를 쓰게 한다.
   - BN: mapgen 레코드 96개가 명령과 보안을 가진 단말기를 놓는다.
   - CRT: `t_console`만 놓고 명령과 보안을 버린다. 연구소 방화벽과 무기고, 의뢰, 가져온 저장의 단말기만 작동한다.
   - v0.210.0까지 합친 부분: 단말기 화면과 기본 명령, 단말기 해킹과 실패의 대가. 남은 묶음: `w-console-actions`.
-- [ ] **W14** 과학자 카드 외의 [카드 판독기](src/iexamine.cpp)와 판독기 해킹을 이식한다. 군용, 산업용, Hub 01, 푸드플레이스와 `cardreader_plutgen` 판독기가 대상이다. CRT는 `t_card_science`만 연다.
-- [ ] **W15** [유체 그리드](src/fluid_grid.cpp)의 배관과 설비를 이식한다.
+- [x] **W14** 과학자 카드 외의 [카드 판독기](src/iexamine.cpp)와 판독기 해킹을 이식한다. 군용, 산업용, Hub 01, 푸드플레이스와 `cardreader_plutgen` 판독기가 대상이다. CRT는 `t_card_science`만 연다.
+- [x] **W15** [유체 그리드](src/fluid_grid.cpp)의 배관과 설비를 이식한다.
   - 대상: 싱크대, 욕조와 샤워기, 정수기, 전기 우물 펌프, 빗물받이, 배관 연결.
   - CRT: 배관된 저장 탱크만 24×24칸 안에서 연결한다.
-- [ ] **W17** [난간에서 뛰어넘기와 내려가기](src/iexamine.cpp), 밧줄과 갈고리를 이식한다. CRT는 정해진 건물의 가장자리에서만 오르내린다.
-- [ ] **W18** [경보가 달린 문과 유리](src/map/map.cpp)를 이식한다. ALARMED 지형과 가구는 9개이다.
+- [x] **W17** [난간에서 뛰어넘기와 내려가기](src/iexamine.cpp), 밧줄과 갈고리를 이식한다. CRT는 정해진 건물의 가장자리에서만 오르내린다.
+- [x] **W18** [경보가 달린 문과 유리](src/map/map.cpp)를 이식한다. ALARMED 지형과 가구는 9개이다.
   - BN: 부수거나 쏘면 경보음이 나고, 뒤에 감시 로봇이 올 수 있다.
   - CRT: 경보 없이 부서진다.
 - [ ] **W21** [예약된 사건](src/timed_event.cpp)을 이식한다.
@@ -2263,11 +2357,11 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - [x] **V07** [수상·회전익·레일 차량](src/vehicle/vehicle.cpp)과 미끄러짐을 이식한다. FLOATS 부품은 11개, ROTOR 부품은 3개이다. CRT는 이런 차량의 속도를 0으로 둔다.
 - [x] **V08** [경적과 음향 장치](src/vehicle/vehicle_use.cpp), [손으로 차량 밀고 끌기](src/vehicle/vehicle_grab.cpp)를 이식한다.
   - v0.210.0까지 합친 부분: 엔진 소음, 배기 연기와 경적, Train 6(`veh-shove`).
-- [ ] **V09** 정비용 잭이 필요한 부품(NEEDS_JACKING 18개)의 작업 조건을 반영한다.
+- [x] **V09** 정비용 잭이 필요한 부품(NEEDS_JACKING 18개)의 작업 조건을 반영한다.
 - [x] **V10** 차량 생활 설비와 농업 부품을 이식한다.
   - 생활 설비: CRAFTER 15, WORKBENCH 5, FAUCET 5, BED 3, CURTAIN, CAMERA, SHOWER, SPACE_HEATER, COOLER, 자전거 거치대.
   - 농업 부품: PLANTER, REAPER, PLOW, SCOOP.
-- [ ] **V11** BN의 접이식 탈것 아이템(`unfold_vehicle` 7개)을 펼친다. CRT는 자기가 접은 차량만 펼친다.
+- [x] **V11** BN의 접이식 탈것 아이템(`unfold_vehicle` 7개)을 펼친다. CRT는 자기가 접은 차량만 펼친다.
 - [x] **V12** [동물 마구](src/monexamine.cpp)를 장착하고 해제한다.
 - [x] **V13** [탑승형 로봇으로 앞을 막은 차량을 민다](src/game.cpp). CRT는 탄 채로 차량 칸으로 가는 걸음을 막는다.
 - [x] **V15** 차량 칸을 걸어서 드나들고 [운전석이 아닌 좌석에 앉는다](src/map/map.cpp) (`veh-access-seats`, `c87ffb3285`).
@@ -2292,7 +2386,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - BN: `pet_carrier`, `petpack`, `livestock_carrier`, CAPTURE_MONSTER_ACT/VEH가 있다.
   - CRT: 클레어 의뢰의 닭장 속 고양이만 다룬다. 다른 운반함 속 동물은 가져오기에서 거부한다.
   - v0.210.0까지 합친 부분: 운반함과 일반 포획, 운반함 가져오기(`animal-carrier-import`, `f2a60bffef`), Train 5(`animal-carrier-vehicle`).
-- [ ] **A06** [좀비 노예](src/activity_handlers.cpp) 만들기와 처치, 애완동물 도축을 이식한다. 밀기는 반려동물용으로 이미 구현했다.
+- [x] **A06** [좀비 노예](src/activity_handlers.cpp) 만들기와 처치, 애완동물 도축을 이식한다. 밀기는 반려동물용으로 이미 구현했다.
 - [x] **A07** [낚시, 통발과 물고기 개체수](src/iuse.cpp)를 이식한다(`6a55b24302`). 5시간 활동 낚시(초당 투척·시간당 생존 훈련·시각 장애 체크), 통발 배치·수거(3시간 후 0~4마리)와 남은 시간 표시를 넣었다. (`b-active-tools` 메모: `age > 0`인 `resume_fish_trap`에서 `died_at = set_at + second < z.arrived`가 될 수 있으므로 `restore.rs:290` 검증 시 유의한다.)
 - [x] **A08** 반려동물의 [무작위 배회](src/monmove.cpp)와, 주민·환각에게 [먹이 주기](src/iuse.cpp)를 이식한다. CRT의 우호 개체는 쫓을 적이나 따라갈 생존자가 없으면 제자리에 머문다.
 
@@ -2307,7 +2401,7 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
   - 대상: 몸통 외 부위의 체력, 나머지 효과, 생체 장치, 변이, 동료 규칙(`rules`), 경비 위치, 재입고 시각(`restock`)과 동료 임무.
   - CRT: 몸통 체력, 허기·갈증·피로, 기술, 무술, 주문, 장비와 빚을 읽는다. 효과는 `webbed`와 `asked_to_train`, 변이는 WEB_WALKER만 읽는다.
   - v0.210.0까지 합친 부분: 주민의 부위별 체력, 효과와 규칙, BN 저장에서 주민의 몸 상태 읽기, Train 5(`npc-starting-gear`).
-- [ ] **N05** 활동 대기열(`backlog`)을 복원한다.
+- [x] **N05** 활동 대기열(`backlog`)을 복원한다.
   - BN: 중단한 활동을 [대기열](src/character.cpp)에 쌓고 같은 활동을 다시 시작하면 이어 간다. `no_resume` 활동은 이어 가지 않는다.
   - CRT: 맨 앞의 ACT_TRAIN, ACT_PLAY_WITH_PET과 ACT_TRAIN_PET만 읽는다. ACT_READ 등 나머지는 버린다.
   - 반대 클래스를 이미 가진 생존자에게는 그 주문 수업을 제안하지 않는다. BN도 같다. 클래스가 없는 생존자의 수업은 `npc-class-lesson`이 다룬다.
@@ -2327,14 +2421,14 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 ### 마법, 변이와 생체 장치
 
-- [ ] **M01** [주문 효과](src/magic/magic_spell_effect.cpp)의 나머지 104개를 이식한다.
+- [x] **M01** [주문 효과](src/magic/magic_spell_effect.cpp)의 나머지 104개를 이식한다.
   - 지원 범위: 기본 데이터와 Magical Nights의 288개 중 184개이다. 웨이브 1 이전의 캠페인은 180개를 유지한다.
   - 없는 효과: `charm_monster`, `timed_event`, `translocate`, `summon_vehicle`, `flashbang`, `explosion`, `mod_moves`, `morale`, `mutate`, `bash`, `vomit`, `map`. 정의는 읽고 검증하지만 실행하지 않는다.
   - 함정 주문의 `onfire`, `heavysnare`, `emp`와 AEA_BUGS의 `pet` 효과도 없다.
-- [ ] **M02** 가져오기에서 빠지는 [생체 모듈과 변이 상태](crates/crt-core/src/world/bn_save/progress.rs)를 읽는다.
+- [x] **M02** 가져오기에서 빠지는 [생체 모듈과 변이 상태](crates/crt-core/src/world/bn_save/progress.rs)를 읽는다.
   - CRT: 지원하는 장치의 켜짐, 발전기의 시동·자동 시작 값과 연료는 읽는다.
   - 지원하지 않는 모듈은 버리고, 장치 탄약과 나머지 작동 상태는 초기화한다. 변이는 이름만 남기고 켜짐과 타이머를 초기화한다.
-- [ ] **M03** [균류·마를로스 섭취](src/iuse.cpp)를 이식한다. MYCUS, MARLOSS*, DATURA, HONEYCOMB이 대상이다.
+- [x] **M03** [균류·마를로스 섭취](src/iuse.cpp)를 이식한다. MYCUS, MARLOSS*, DATURA, HONEYCOMB이 대상이다.
 - [x] **M04** 차원 이동, 포켓 차원, 포털과 translocator를 이식한다. CRT는 다른 차원의 저장을 거부한다.
 - [x] **M05** [생체 장치](src/bionics.cpp)의 나머지 효과를 이식한다.
   - 전투: 사격 장치(bio_laser, bio_railgun, bio_chain_lightning), bio_shockwave, bio_ads, bio_uncanny_dodge, bio_time_freeze.
@@ -2361,15 +2455,15 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 - [x] **B07** 몬스터의 남은 상태를 [가져온다](src/savegame_json.cpp).
   - 대상: 지원하지 않는 효과, 지원하지 않는 특수 공격의 타이머, 소환 시한(`summon_time_limit`), `dragged_foe_id`, `stair_monsters`, `wander_pos_abs`, 총이 없는 적대 몬스터의 밀린 행동점, 개체의 세력(`faction`), 수중 여부(`underwater`), `fish_population`과 `baby_timer`.
   - CRT: 일시 우호 시간과 지원하는 특수 공격·총기의 타이머는 [읽는다](crates/crt-core/src/world/bn_save/monsters.rs). 지원하지 않는 효과와 타이머는 알림을 남기고, 소환 시한, 끌고 가던 대상, 계단 추격과 배회 목표는 알림 없이 버린다.
-- [ ] **B09** 차량의 남은 상태를 [가져온다](src/savegame_json.cpp).
+- [x] **B09** 차량의 남은 상태를 [가져온다](src/savegame_json.cpp).
   - 대상: 비연료 부품 내용물(포탑 탄약, 원자로 연료 포함), 열린 문, 거치대에 실은 차량(`carry`), 견인 상태, 경보, 차량 안 구역, 혈흔, 승무원, 라벨, 소환 차량 시한, 다층 차량 피벗, 켜 둔 조명과 장치.
   - 지금: 다층 피벗과 깊은 물 위의 배에 탄 생존자는 거부하고, 조명은 끈 상태로 가져온다. 켜 둔 부품은 냉장·냉동 부품만 이어 간다. 문, 거치 차량, 견인, 경보, 구역과 라벨은 알림 없이 버린다.
 - [x] **B10** 서브맵 상태를 가져온다. 건설 중인 구조물, 낙서, 냄새, 지도 기억(`.mm1`), 개관도 메모와 함정 지식이 대상이다.
   - v0.210.0까지 합친 부분: 건설 중인 구조물과 지도 기억(`b-map-memory`), Train 6(`b-map-records`).
-- [ ] **B11** [활성 타일](src/active_tile_data.cpp)과 [유체 그리드](src/fluid_grid.cpp)의 저장 상태를 가져온다.
+- [x] **B11** [활성 타일](src/active_tile_data.cpp)과 [유체 그리드](src/fluid_grid.cpp)의 저장 상태를 가져온다.
   - 대상: 마지막 갱신 시각(`last_updated`) 이후의 발전과 충전, 연결된 차량, 그리드 링크와 포털의 대상, 카운트다운, 유체 그리드의 저장량과 연결.
   - CRT: 배터리 저장량과 오버맵 사이의 전력망 연결은 읽는다. 다른 활성 타일은 알림을 남기고 정의의 초기값으로 [다시 시작한다](crates/crt-core/src/world/bn_save/nearby/fixtures.rs).
-  - v0.210.0까지 합친 부분: 활성 타일의 저장 상태. 남은 묶음: `b-fluid-storage`.
+  - v0.210.0까지 합친 부분: 활성 타일의 저장 상태, Train 7(`b-fluid-storage`).
 - [x] **B12** 오버맵 무리, 라디오, 추적 차량과 냄새 흔적을 가져온다.
 - [ ] **B13** 저장되지 않은 구역을 생성하고 64구역 한도를 없앤다. 지금은 저장되지 않은 구역을 바위로 막는다.
   - v0.210.0까지 합친 부분: 물품·차량·주민·구역 한도 해제. 남은 묶음: `b-unsaved-areas`.
@@ -2384,8 +2478,8 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 ### 화면과 조작
 
-- [ ] **U01** [구역](src/clzones.cpp)에서 하는 자동 작업을 이식한다. MOVE_LOOT, TIDY_UP, MULTIPLE_*, FETCH_REQUIRED가 대상이다. CRT는 구역을 만들고 고치고 가져오기만 한다.
-  - v0.210.0까지 합친 부분: 구역 관리자, 물품 자동 정리와 재료 가져오기, Train 5(`ui-multi-work-farm`). 남은 묶음: `ui-multi-work-build`, `ui-multi-work-gather`.
+- [x] **U01** [구역](src/clzones.cpp)에서 하는 자동 작업을 이식한다. MOVE_LOOT, TIDY_UP, MULTIPLE_*, FETCH_REQUIRED가 대상이다. CRT는 구역을 만들고 고치고 가져오기만 한다.
+  - v0.210.0까지 합친 부분: 구역 관리자, 물품 자동 정리와 재료 가져오기, Train 5(`ui-multi-work-farm`), Train 7(`ui-multi-work-build`, `ui-multi-work-gather`).
 - [x] **U02** [자동 줍기](src/auto_pickup.cpp) 규칙, 안전 모드, 인벤토리 문자, 즐겨찾기와 지도 메모를 이식한다. CRT의 `--manual-pickup`은 다른 기능이다.
   - 자동 이동: 그래픽 화면에서는 본 칸을 눌러 걸어간다. 개관도에서 목적지를 골라 여러 지역을 지나는 이동은 남았다.
 - [ ] **U03** 물품, 몬스터, 특성과 대화의 [번역](src/translations.cpp)을 불러온다.
@@ -2397,15 +2491,15 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 ### 모드와 Lua
 
-- [ ] **L01** 지원하지 않는 [Lua 훅](src/catalua_hooks.cpp)과 API를 이식한다.
+- [x] **L01** 지원하지 않는 [Lua 훅](src/catalua_hooks.cpp)과 API를 이식한다.
   - BN: 훅은 68종, `game.*_functions` 표는 24종이다.
   - CRT: 훅 21종과 표 9종을 받는다. 일부 표는 정해진 모드에서만 동작한다. 모르는 훅을 등록하면 모드를 거부한다.
   - 남은 훅: 섭취, 착용·탈의, 효과, 이동, 공격·회피, 투척·사격, 주문, 제작·건설, 의뢰 시작과 종료 등 47종.
   - 남은 표: `examine`, `activity`, `mapgen`, `dialogue`, `recipe`, `spell`, `mutation`, `npc_ai` 등 15종.
-  - v0.210.0까지 합친 부분: Lua 훅 68종의 이름, 순서와 호출, Train 5(`lua-creature-hooks`, `lua-data-tables-actions`, `lua-hook-bus-items`, `lua-world-hooks`). 남은 묶음: `lua-data-tables-mapgen`.
+  - v0.210.0까지 합친 부분: Lua 훅 68종의 이름, 순서와 호출, Train 5(`lua-creature-hooks`, `lua-data-tables-actions`, `lua-hook-bus-items`, `lua-world-hooks`), Train 7(`lua-data-tables-mapgen`).
 - [x] **L02** [BN 퍽](data/json/perks.json)과 저장의 `my_perks`를 이식한다.
 - [x] **L03** [CONSOLE_DESPAWN](src/computer_session.cpp)과 MECH_RECON_VISION의 동작을 이식한다.
-- [ ] **L04** BN 본체의 [Lua 기능](data/json/preload.lua)을 이식한다. CRT는 본체 스크립트 중 `traps.lua`만 실행한다.
+- [x] **L04** BN 본체의 [Lua 기능](data/json/preload.lua)을 이식한다. CRT는 본체 스크립트 중 `traps.lua`만 실행한다.
   - 특성: 어둠 공포, 폐소 공포, 광장 공포, 어수선함 혐오, 양모 알레르기.
   - 도구와 가구: 유물 분석기, 손상된 파일, CVD 장치, 제련로, 스프레이 캔의 색 선택, 샤워기와 욕조.
   - 그 밖: 요리 기술에 따른 음식 맛 보정, 대걸레를 들고 걸을 때의 자동 청소, 큰 폭발로 생기는 핵 균열, `bio_minirose`, 마를로스 전도사, `slimepit` 지형.
@@ -2415,8 +2509,8 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 ### 기타
 
-- [ ] **X01** [업적](data/json/achievements.json) 95개, 통계, 점수와 추모 기록을 이식한다.
-  - v0.210.0까지 합친 부분: 행동 통계(`misc-statistics-events`, `297aca2bcd`; 헤드샷, 사람 처치, 탑승 로봇/동료/소환수 처치 분리). 남은 묶음: `misc-scores-memorial`, `misc-statistics-goals`.
+- [x] **X01** [업적](data/json/achievements.json) 95개, 통계, 점수와 추모 기록을 이식한다.
+  - v0.210.0까지 합친 부분: 행동 통계(`misc-statistics-events`, `297aca2bcd`; 헤드샷, 사람 처치, 탑승 로봇/동료/소환수 처치 분리), Train 7(`misc-scores-memorial`).
 - [x] **X02** 소수 도구를 이식한다. WEATHER_TOOL, TOGGLE_UPS_CHARGING, CAMERA, gps_device, RADGLOVE, TOWEL, VOLTMETER, MOP, inscribe, paint_stuff, prospect_pick, dna_editor, BLOOD_DRAW, RADIO, sonar_scan, weigh_self, SOLARPACK, LADDER, HAIRKIT, reveal_contents 등이 대상이다.
   - CRT: VOLTMETER로 전력망을 잇고 끊는 기능은 가져온 저장에서만 작동한다.
 - [ ] **X03** [기타 활동](src/activity_handlers.cpp)을 이식한다. BURROW, TREE_COMMUNION, HAND_CRANK, CHURN, ARMOR_LAYERS, SCAN_BOOK, ENCHANT가 대상이다.
@@ -2427,6 +2521,19 @@ BN에는 있지만 CRT가 아직 처리하지 않거나, 가져올 때 버리거
 
 아래 차이는 미구현이 아니다. 근거는 [이식 현황](crates/README.md)에 있다.
 
+- 발효통의 효모는 발효가 끝날 때 발밑에 놓인다. 술은 소지한 용기에만 담고, 액체는 칸이 아니라 통에 저장한다.
+- 구역 작업은 지닌 도구만 쓰고 사람의 시체는 건너뛴다. 청사진 건설의 재료는 건설이 끝날 때 쓴다.
+- 균열의 순간이동은 벽이나 생물 위에 떨어뜨리지 않는다.
+- 파워 아머의 한쪽 부착물은 왼쪽에 단다. 몸통 부착물의 상한 3은 다른 부위로 번지지 않는다.
+- 다투라는 집중력을 줄이지 않고 중간 메시지가 없다. 마를로스 씨앗은 확인 질문 없이 먹는다.
+- 탄약이 터질 때의 섬광과 EMP는 바로 적용한다. 다른 층의 폭발성 타일은 터지지 않는다.
+- 추모 기록에는 이름, 유언, 사망 장소가 없다. 파일 이름은 죽음의 해시이다.
+- 이상한 사원의 함정은 바위 안에 생물을 가두지 않는다. 가까운 빈칸으로 밀거나 바닥을 그대로 둔다. 생존자, 야영지, 탈것이 있는 바닥도 바꾸지 않는다.
+- 작업하는 동료는 지닌 도구만 쓰고, 그동안 경계 임무를 맡는다. 밭 갈기는 정해진 시간이 걸린다.
+- 맷돌과 훈연대의 재료와 숯은 소지품에서만 꺼내고, 즐겨찾기와 장비는 건너뛴다. 완성품은 원래 데이터의 영양을 쓴다.
+- 클래스 수업은 시작 전에 잃는 특성을 보여 주고 확인을 받는다. 거절하면 비용이 없다. BN은 끝날 때 특성을 없앤다.
+- 아미가라 기록은 한 번에 보인다(150 moves).
+- 유체 그리드에 물탱크가 없으면 샤워와 목욕은 가까운 물통과 배터리를 쓴다. BN은 거절한다.
 - 가져온 주민이 지닌 도구와 무기는 그 주민의 장비로 두고 거래로 팔지 않는다. BN은 팔 수 있게 내놓는다.
 - 최대 체력을 넘어 회복한 점액 몬스터는 가져올 때 최대 체력으로 맞춘다. BN은 넘친 체력을 유지한다.
 - CRT는 용도별 난수열을 쓴다. BN과 같은 시드여도 값이 달라질 수 있다.
