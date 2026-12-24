@@ -816,7 +816,7 @@ pub(in crate::world::settlement) const DRINK: Job = Job {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Calendar, Catalog, MapSpec, Wave};
+    use crate::{Calendar, Catalog, Cell, Map, Wave};
     use std::path::{Path, PathBuf};
 
     const AT: Point = Point { x: 2, y: 1 };
@@ -827,18 +827,21 @@ mod tests {
 
     fn world(furniture: &str, wave: Wave) -> World<'static> {
         let data = Box::leak(Box::new(Catalog::load(&data_root()).unwrap()));
-        let spec: MapSpec = serde_json::from_value(
-            serde_json::json!({"rows": ["...", "...", "..."], "fill_ter": "t_floor"}),
-        )
-        .unwrap();
-        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let mut cells = vec![floor; 9];
+        // `AT`: the furniture must be there before the settlement starts.
+        cells[5].furniture = data.furniture(furniture);
+        let map = Map::from_cells(data, 3, 3, cells);
+        let mut w = World::new(map, Point { x: 1, y: 1 }).unwrap();
         w.enable_wave(wave).unwrap();
         w.set_survivor(crate::Survivor::new(data)).unwrap();
         w.enable_needs().unwrap();
         let calendar = Calendar::new(0, 8, 91).unwrap();
         w.enable_environment(calendar, 7).unwrap();
         w.enable_settlement(calendar).unwrap();
-        w.set_vessel_furniture(AT, furniture);
         w
     }
 
@@ -1073,6 +1076,7 @@ mod tests {
         let mut w = world("f_wood_keg", Wave::CURRENT);
         let water = kind(&w, "water_clean");
         w.place_loose_liquid(AT, water, 10, None).unwrap();
+        w.clone().drink_from_keg(AT).unwrap();
         run(&mut w, &DRINK, "");
         assert_eq!(held(&w), Some(("water_clean", 9)));
         assert_eq!(w.instances().filter(|i| i.position == Some(AT)).count(), 0);
