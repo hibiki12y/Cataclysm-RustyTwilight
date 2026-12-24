@@ -1,8 +1,9 @@
 //! Only the original test kit can be requested at startup. Later callbacks
 //! receive read-only projections and can ask one question or write messages.
 use super::{checked, dispatch, skills::line, storage::Tripoint, Program, Session};
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use mlua::{AnyUserData, Error, Function, Lua, Table, UserData, UserDataMethods, Value};
+use std::collections::BTreeSet;
 
 pub(super) const ID: &str = "callback_lua_test";
 const GENERATOR: &str = "bio_perpetual_test";
@@ -31,6 +32,59 @@ const GROUPS: [(&str, &[&str], &[&str]); 5] = [
         &["on_activate", "on_deactivate", "on_installed", "on_removed"],
     ),
 ];
+
+/// Map a BN item/bionic callback hook name to its `game.*_functions` table.
+pub(in crate::catalog::mods::lua) fn group_for_hook(hook: &str) -> Option<&'static str> {
+    GROUPS
+        .iter()
+        .find(|(_, _, hooks)| hooks.contains(&hook))
+        .map(|(group, _, _)| *group)
+}
+
+/// Install the five empty callback tables on `game` and in the Lua registry
+/// for any mod (without restricting `ItypeId`/`BionicDataId`), preserving any
+/// table already placed on `game`.
+#[allow(dead_code)]
+pub(in crate::catalog::mods::lua) fn install_tables(lua: &Lua) -> mlua::Result<()> {
+    let game: Table = lua.globals().raw_get("game")?;
+    for (name, _, _) in GROUPS {
+        let t = match game.raw_get::<_, Value>(name)? {
+            Value::Table(existing) => existing,
+            _ => {
+                let created = lua.create_table()?;
+                game.raw_set(name, created.clone())?;
+                created
+            }
+        };
+        lua.set_named_registry_value(name, t)?;
+    }
+    Ok(())
+}
+
+/// Collect deterministic `<group>.<id>.<hook>` names for every callback entry
+/// registered by a mod, suitable for including in a mod fingerprint.
+#[allow(dead_code)]
+pub(in crate::catalog::mods::lua) fn registered_hooks(lua: &Lua) -> mlua::Result<BTreeSet<String>> {
+    let mut out = BTreeSet::new();
+    for (group, _, hooks) in GROUPS {
+        let Ok(targets) = lua.named_registry_value::<Table>(group) else {
+            continue;
+        };
+        for pair in targets.pairs::<String, Value>() {
+            let (id, val) = pair?;
+            let Value::Table(handlers) = val else {
+                continue;
+            };
+            for entry in handlers.pairs::<String, Value>() {
+                let (hook, f) = entry?;
+                if matches!(f, Value::Function(_)) && hooks.contains(&hook.as_str()) {
+                    out.insert(format!("{group}.{id}.{hook}"));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
 impl Program {
     pub(in crate::catalog::mods::lua) fn callback_test(&self) -> bool {
         self.id == ID
@@ -153,15 +207,53 @@ pub(crate) struct Callback<'a> {
     pub damage: (i32, i32),
 }
 impl Callback<'_> {
-    fn run(&self, lua: &Lua, answer: bool) -> mlua::Result<(Option<String>, bool, Vec<String>)> {
-        let group = GROUPS
-            .iter()
-            .find(|(_, ids, hooks)| ids.contains(&self.id) && hooks.contains(&self.hook))
-            .ok_or_else(|| Error::runtime("unknown event target"))?
-            .0;
-        let targets: Table = lua.named_registry_value(group)?;
-        let entry: Table = targets.raw_get(self.id)?;
-        let f: Function = entry.raw_get(self.hook)?;
+    fn run_with(
+        &self,
+        lua: &Lua,
+        answer: bool,
+        strict: bool,
+    ) -> mlua::Result<(Option<String>, bool, Vec<String>)> {
+        let group = if strict {
+            GROUPS
+                .iter()
+                .find(|(_, ids, hooks)| ids.contains(&self.id) && hooks.contains(&self.hook))
+                .ok_or_else(|| Error::runtime("unknown event target"))?
+                .0
+        } else {
+            let Some(group) = group_for_hook(self.hook) else {
+                return Ok((None, true, Vec::new()));
+            };
+            group
+        };
+        let targets: Table = if strict {
+            lua.named_registry_value(group)?
+        } else {
+            match lua.named_registry_value::<Value>(group)? {
+                Value::Table(t) => t,
+                _ => {
+                    let game: Value = lua.globals().raw_get("game")?;
+                    let Value::Table(g) = game else {
+                        return Ok((None, true, Vec::new()));
+                    };
+                    match g.raw_get::<_, Value>(group)? {
+                        Value::Table(t) => t,
+                        _ => return Ok((None, true, Vec::new())),
+                    }
+                }
+            }
+        };
+        let f: Function = if strict {
+            let entry: Table = targets.raw_get(self.id)?;
+            entry.raw_get(self.hook)?
+        } else {
+            let Value::Table(entry) = targets.raw_get::<_, Value>(self.id)? else {
+                return Ok((None, true, Vec::new()));
+            };
+            match entry.raw_get::<_, Value>(self.hook)? {
+                Value::Function(f) => f,
+                _ => return Ok((None, true, Vec::new())),
+            }
+        };
         let log: Table = lua.named_registry_value("crt.log")?;
         log.clear()?;
         let api: Table = lua.globals().raw_get("gapi")?;
@@ -202,7 +294,19 @@ impl Callback<'_> {
         Ok((question, can, messages))
     }
 }
+fn mentions_callback_table(p: &Program, group: Option<&str>) -> bool {
+    p.scripts.iter().any(|(_, src)| match group {
+        Some(name) => src.contains(name),
+        None => GROUPS.iter().any(|(name, _, _)| src.contains(name)),
+    })
+}
+
 impl Session {
+    pub(crate) fn has_general_callbacks(&self) -> bool {
+        self.programs
+            .iter()
+            .any(|p| !p.callback_test() && mentions_callback_table(p, None))
+    }
     pub(crate) fn has_callbacks(&self) -> bool {
         self.programs.iter().any(Program::callback_test)
     }
@@ -233,20 +337,44 @@ impl Session {
         );
         Ok(true)
     }
-    pub(crate) fn callback(
+    pub(crate) fn callback_in_wave(
         &mut self,
         c: Callback<'_>,
         answer: bool,
+        all_mods: bool,
     ) -> Result<(Option<String>, bool)> {
-        let p = self
-            .programs
-            .iter()
-            .find(|p| p.callback_test())
-            .context("item callbacks disabled")?;
-        let lua = p.start()?;
-        let (question, ok, lines) = checked(c.run(&lua, answer))?;
-        for s in lines {
-            self.message(format!("{ID}: {s}"));
+        let mut question = None;
+        let mut ok = true;
+        let mut ran_any = false;
+        let mut notes = Vec::new();
+        let group = group_for_hook(c.hook);
+        let key = group.map(|g| format!("{g}.{}.{}", c.id, c.hook));
+        for p in self.programs.iter() {
+            let strict = p.callback_test();
+            if !strict && (!all_mods || !mentions_callback_table(p, group)) {
+                continue;
+            }
+            let lua = p.start()?;
+            if !strict {
+                checked(install_tables(&lua))?;
+                let hooks = checked(registered_hooks(&lua))?;
+                if !key.as_ref().is_some_and(|k| hooks.contains(k)) {
+                    continue;
+                }
+            }
+            let (q, allow, lines) = checked(c.run_with(&lua, answer, strict))?;
+            ran_any = true;
+            if question.is_none() {
+                question = q;
+            }
+            ok &= allow;
+            for s in lines {
+                notes.push(format!("{}: {s}", p.id));
+            }
+        }
+        ensure!(ran_any || all_mods, "item callbacks disabled");
+        for note in notes {
+            self.message(note);
         }
         Ok((question, ok))
     }
@@ -263,5 +391,199 @@ impl Session {
                 self.message(text.clone())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::mods::lua::events::registry::Calls;
+
+    fn make_lua_with_tables(script: &str) -> Lua {
+        let lua = crate::catalog::mods::lua::sandbox("custom_item_mod").unwrap();
+        install_tables(&lua).unwrap();
+        lua.load(script).exec().unwrap();
+        lua
+    }
+
+    /// Why: `lua-hook-bus-items` opens the five item/bionic callback tables
+    /// (`iwearable_functions`, `iwieldable_functions`, `iequippable_functions`,
+    /// `istate_functions`, `bionic_functions`) for mods other than
+    /// `callback_lua_test`, preserving `on_drop` veto semantics and collecting
+    /// deterministic `<group>.<id>.<hook>` names for fingerprinting.
+    #[test]
+    fn non_test_mod_runs_item_and_bionic_table_callbacks() {
+        let lua = make_lua_with_tables(
+            r#"
+            game.iwearable_functions["hat_test"] = {
+                can_wear = function(params)
+                    gapi.add_msg("check " .. params.item:name())
+                    return false
+                end,
+                on_wear = function(params)
+                    gapi.add_msg("wore " .. params.item:name())
+                end,
+            }
+            game.istate_functions["rock"] = {
+                on_drop = function(params)
+                    gapi.add_msg("veto drop " .. params.item:name())
+                    return true
+                end,
+            }
+            "#,
+        );
+        let names = registered_hooks(&lua).unwrap();
+        assert!(names.contains("iwearable_functions.hat_test.can_wear"));
+        assert!(names.contains("iwearable_functions.hat_test.on_wear"));
+        assert!(names.contains("istate_functions.rock.on_drop"));
+
+        let wear_deny = Callback {
+            id: "hat_test",
+            name: "test hat",
+            hook: "can_wear",
+            pos: (1, 2, 0),
+            damage: (0, 0),
+        };
+        let (_, allowed, msgs) = wear_deny.run_with(&lua, true, false).unwrap();
+        assert!(!allowed);
+        assert_eq!(msgs, vec!["[info] check test hat"]);
+
+        let wear_ok = Callback {
+            id: "hat_test",
+            name: "test hat",
+            hook: "on_wear",
+            pos: (1, 2, 0),
+            damage: (0, 0),
+        };
+        let (_, allowed, msgs) = wear_ok.run_with(&lua, false, false).unwrap();
+        assert!(allowed);
+        assert_eq!(msgs, vec!["[info] wore test hat"]);
+
+        let drop_veto = Callback {
+            id: "rock",
+            name: "rock",
+            hook: "on_drop",
+            pos: (1, 2, 0),
+            damage: (0, 0),
+        };
+        let (_, allowed, msgs) = drop_veto.run_with(&lua, false, false).unwrap();
+        assert!(!allowed);
+        assert_eq!(msgs, vec!["[info] veto drop rock"]);
+
+        // Missing handler in non-strict mode is a clean no-op (allows action).
+        let absent = Callback {
+            id: "other_item",
+            name: "other",
+            hook: "on_wear",
+            pos: (0, 0, 0),
+            damage: (0, 0),
+        };
+        let (q, allowed, msgs) = absent.run_with(&lua, false, false).unwrap();
+        assert!(q.is_none() && allowed && msgs.is_empty());
+
+        // Exercise the full Program -> Session::callback_in_wave path.
+        let prog = Program {
+            id: "custom_item_mod".into(),
+            hooks: BTreeSet::new(),
+            entries: std::collections::BTreeMap::new(),
+            iuse: BTreeSet::new(),
+            ai: BTreeSet::new(),
+            scripts: vec![(
+                "main.lua",
+                r#"
+                game.iwearable_functions = game.iwearable_functions or {}
+                game.iwearable_functions["hat_test"] = {
+                    can_wear = function(params)
+                        gapi.add_msg("check " .. params.item:name())
+                        return false
+                    end,
+                }
+                game.istate_functions = game.istate_functions or {}
+                game.istate_functions["rock"] = {
+                    on_drop = function(params)
+                        gapi.add_msg("veto drop " .. params.item:name())
+                        return true
+                    end,
+                }
+                "#
+                .into(),
+            )],
+        };
+        let started = prog.start().unwrap();
+        install_tables(&started).unwrap();
+        let hooks = registered_hooks(&started).unwrap();
+        assert!(hooks.contains("iwearable_functions.hat_test.can_wear"));
+        assert!(hooks.contains("istate_functions.rock.on_drop"));
+
+        let mut session = Session {
+            calls: Calls::default(),
+            menu: None,
+            appearance: std::sync::Arc::from([]),
+            weather: std::sync::Arc::from([]),
+            skills: std::sync::Arc::from([]),
+            no_practice: false,
+            programs: std::sync::Arc::from([prog]),
+            storage: crate::catalog::mods::lua::events::Storage::default(),
+            rpg: None,
+            linked_devices: None,
+            messages: std::collections::VecDeque::new(),
+        };
+        assert!(session.has_general_callbacks());
+        assert!(!session.has_callbacks());
+
+        // Earlier wave (`all_mods = false`) keeps non-test mods disabled.
+        assert!(session
+            .callback_in_wave(
+                Callback {
+                    id: "hat_test",
+                    name: "test hat",
+                    hook: "can_wear",
+                    pos: (0, 0, 0),
+                    damage: (0, 0),
+                },
+                true,
+                false,
+            )
+            .is_err());
+
+        // Current wave (`all_mods = true`) fires `can_wear` and `on_drop` and
+        // tags messages with the actual mod id.
+        let (_, allowed_new) = session
+            .callback_in_wave(
+                Callback {
+                    id: "hat_test",
+                    name: "test hat",
+                    hook: "can_wear",
+                    pos: (0, 0, 0),
+                    damage: (0, 0),
+                },
+                true,
+                true,
+            )
+            .unwrap();
+        assert!(!allowed_new);
+        assert!(session
+            .messages
+            .iter()
+            .any(|m| m == "custom_item_mod: [info] check test hat"));
+
+        let (_, drop_allowed) = session
+            .callback_in_wave(
+                Callback {
+                    id: "rock",
+                    name: "rock",
+                    hook: "on_drop",
+                    pos: (0, 0, 0),
+                    damage: (0, 0),
+                },
+                false,
+                true,
+            )
+            .unwrap();
+        assert!(!drop_allowed);
+        assert!(session
+            .messages
+            .iter()
+            .any(|m| m == "custom_item_mod: [info] veto drop rock"));
     }
 }

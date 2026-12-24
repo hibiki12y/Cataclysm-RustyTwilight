@@ -3,11 +3,31 @@
 use super::World;
 use crate::{
     mods::{Callback, Session},
+    world::gates,
     Action, Direction, Item, Outcome, Point,
 };
 use anyhow::{ensure, Context, Result};
 
 impl World<'_> {
+    fn all_item_callbacks(&self) -> bool {
+        self.in_wave(gates::LUA_HOOK_BUS_ITEMS)
+            && self
+                .lua_session
+                .as_ref()
+                .is_some_and(Session::has_general_callbacks)
+    }
+
+    fn watches_item_id(&self, id: &str) -> bool {
+        self.all_item_callbacks() || matches!(id, "stick_long" | "hat_hard")
+    }
+
+    fn has_active_item_callbacks(&self) -> bool {
+        self.all_item_callbacks()
+            || self
+                .lua_session
+                .as_ref()
+                .is_some_and(Session::has_callbacks)
+    }
     pub(super) fn start_callback_kit(&mut self) -> Result<()> {
         if !self
             .lua_session
@@ -62,15 +82,21 @@ impl World<'_> {
         id: &str,
         hook: &'static str,
     ) -> Result<()> {
-        let Some(s) = self.lua_session.as_mut().filter(|s| s.has_callbacks()) else {
+        let all_mods = self.all_item_callbacks();
+        let Some(s) = self
+            .lua_session
+            .as_mut()
+            .filter(|s| s.has_callbacks() || all_mods)
+        else {
             return Ok(());
         };
         let name = match id {
             "bio_perpetual_test" => "Perpetual Generator",
             "bio_taste_blocker" => "Taste Modifier",
+            _ if all_mods => id,
             _ => return Ok(()),
         };
-        s.callback(
+        s.callback_in_wave(
             Callback {
                 id,
                 name,
@@ -79,6 +105,7 @@ impl World<'_> {
                 damage: (0, 0),
             },
             false,
+            all_mods,
         )?;
         Ok(())
     }
@@ -89,7 +116,7 @@ impl World<'_> {
         position: Point,
     ) -> Option<Callback<'a>> {
         let def = self.item_definition(kind)?;
-        if !matches!(def.id.as_str(), "stick_long" | "hat_hard") {
+        if !self.watches_item_id(&def.id) {
             return None;
         }
         Some(Callback {
@@ -105,11 +132,7 @@ impl World<'_> {
         })
     }
     fn item_check(&self, action: Action) -> Option<Callback<'_>> {
-        if !self
-            .lua_session
-            .as_ref()
-            .is_some_and(Session::has_callbacks)
-        {
+        if !self.has_active_item_callbacks() {
             return None;
         }
         let event = match action {
@@ -122,25 +145,32 @@ impl World<'_> {
                 position,
             } if self.drop_cost(id, count).is_ok() && self.can_drop_at(position) => {
                 let it = self.instance(id)?;
-                return match self.item_id(it.kind) {
-                    "stick_long" => self.callback_item(it.kind, "on_drop", position),
-                    "hat_hard" if it.equipped => {
-                        self.callback_item(it.kind, "can_takeoff", position)
-                    }
-                    _ => None,
+                let item_id = self.item_id(it.kind);
+                let wielded = self.weapon_instance() == Some(id);
+                return if item_id == "stick_long"
+                    || (self.all_item_callbacks() && (!it.equipped || wielded))
+                {
+                    self.callback_item(it.kind, "on_drop", position)
+                } else if it.equipped
+                    && !wielded
+                    && (item_id == "hat_hard" || self.all_item_callbacks())
+                {
+                    self.callback_item(it.kind, "can_takeoff", position)
+                } else {
+                    None
                 };
             }
             _ => return None,
         };
         let (kind, hook) = match event {
-            Outcome::Worn(k) if self.item_id(k) == "hat_hard" => (k, "can_wear"),
-            Outcome::Removed(k) if self.item_id(k) == "hat_hard" => (k, "can_takeoff"),
-            Outcome::Wielded(k) if self.item_id(k) == "stick_long" => (k, "can_wield"),
-            Outcome::Stowed(k) if self.item_id(k) == "stick_long" => (k, "can_unwield"),
+            Outcome::Worn(k) if self.watches_item_id(self.item_id(k)) => (k, "can_wear"),
+            Outcome::Removed(k) if self.watches_item_id(self.item_id(k)) => (k, "can_takeoff"),
+            Outcome::Wielded(k) if self.watches_item_id(self.item_id(k)) => (k, "can_wield"),
+            Outcome::Stowed(k) if self.watches_item_id(self.item_id(k)) => (k, "can_unwield"),
             Outcome::Wielded(_)
                 if self
                     .weapon()
-                    .is_some_and(|k| self.item_id(k) == "stick_long") =>
+                    .is_some_and(|k| self.watches_item_id(self.item_id(k))) =>
             {
                 (self.weapon()?, "can_unwield")
             }
@@ -154,8 +184,9 @@ impl World<'_> {
         let Some(c) = self.item_check(action) else {
             return Ok(None);
         };
+        let all_mods = self.all_item_callbacks();
         let mut s = self.lua_session.clone().expect("approved callback");
-        let (q, yes) = s.callback(c, true)?;
+        let (q, yes) = s.callback_in_wave(c, true, all_mods)?;
         Ok(q.map(|text| (text, yes)))
     }
     pub(in crate::world) fn allow_lua_item(&mut self, action: Action) -> bool {
@@ -163,8 +194,9 @@ impl World<'_> {
             return true;
         };
         let answer = c.hook != "on_drop";
+        let all_mods = self.all_item_callbacks();
         let mut session = self.lua_session.clone().expect("approved callback");
-        let pass = match session.callback(c, answer) {
+        let pass = match session.callback_in_wave(c, answer, all_mods) {
             Ok((_, ok)) => ok,
             Err(e) => {
                 session.report_error(e);
@@ -175,19 +207,16 @@ impl World<'_> {
         pass
     }
     fn item_event(&mut self, kind: Item, hook: &'static str, damage: (i32, i32)) {
-        if !self
-            .lua_session
-            .as_ref()
-            .is_some_and(Session::has_callbacks)
-        {
+        if !self.has_active_item_callbacks() {
             return;
         }
         let Some(mut c) = self.callback_item(kind, hook, self.player) else {
             return;
         };
         c.damage = damage;
+        let all_mods = self.all_item_callbacks();
         let mut session = self.lua_session.clone().expect("approved callback");
-        if let Err(e) = session.callback(c, false) {
+        if let Err(e) = session.callback_in_wave(c, false, all_mods) {
             session.report_error(e)
         }
         self.lua_session = Some(session);
@@ -199,16 +228,14 @@ impl World<'_> {
                 | Action::ToggleGear(_)
                 | Action::Drop { .. }
                 | Action::Pickup(_)
-        ) || !self
-            .lua_session
-            .as_ref()
-            .is_some_and(Session::has_callbacks)
+        ) || !self.has_active_item_callbacks()
         {
             return [None, None];
         }
         let previous = |id| {
             let kind = self.instance(id)?.kind;
-            matches!(self.item_id(kind), "hat_hard" | "stick_long").then_some((id, kind))
+            self.watches_item_id(self.item_id(kind))
+                .then_some((id, kind))
         };
         [
             self.weapon_instance().and_then(previous),
@@ -221,18 +248,19 @@ impl World<'_> {
         outcome: Outcome,
         previous: [Option<(u64, Item)>; 2],
     ) {
-        if !self
-            .lua_session
-            .as_ref()
-            .is_some_and(Session::has_callbacks)
-        {
+        if !self.has_active_item_callbacks() {
             return;
         }
-        for (id, kind) in previous.into_iter().flatten() {
+        for (slot, entry) in previous.into_iter().enumerate() {
+            let Some((id, kind)) = entry else {
+                continue;
+            };
             if !self.instance(id).is_some_and(|it| it.equipped) {
                 self.item_event(
                     kind,
-                    if self.item_id(kind) == "stick_long" {
+                    if self.item_id(kind) == "stick_long"
+                        || (self.all_item_callbacks() && slot == 0)
+                    {
                         "on_unwield"
                     } else {
                         "on_takeoff"
@@ -242,20 +270,20 @@ impl World<'_> {
             }
         }
         let (kind, hook) = match outcome {
-            Outcome::Wielded(k) if self.item_id(k) == "stick_long" => (k, "on_wield"),
-            Outcome::Worn(k) if self.item_id(k) == "hat_hard" => (k, "on_wear"),
+            Outcome::Wielded(k) if self.watches_item_id(self.item_id(k)) => (k, "on_wield"),
+            Outcome::Worn(k) if self.watches_item_id(self.item_id(k)) => (k, "on_wear"),
             Outcome::PickedUp(k) => {
-                if self.item_id(k) == "stick_long" {
+                if self.watches_item_id(self.item_id(k)) {
                     self.item_event(k, "on_pickup", (0, 0));
                 }
                 let Action::Pickup(id) = action else { return };
                 if !self.instance(id).is_some_and(|i| i.equipped) {
                     return;
                 }
-                match self.item_id(k) {
-                    "stick_long" => (k, "on_wield"),
-                    "hat_hard" => (k, "on_wear"),
-                    _ => return,
+                if self.weapon_instance() == Some(id) {
+                    (k, "on_wield")
+                } else {
+                    (k, "on_wear")
                 }
             }
             _ => return,
@@ -308,7 +336,7 @@ impl World<'_> {
 
     /// A part of a broken weapon went into the empty hand.
     pub(in crate::world) fn lua_part_wielded(&mut self, kind: Item) {
-        if self.item_id(kind) == "stick_long" {
+        if self.watches_item_id(self.item_id(kind)) {
             self.item_event(kind, "on_wield", (0, 0));
         }
     }
