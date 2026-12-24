@@ -98,7 +98,7 @@ pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
 pub(in crate::world) use uses::SurfaceMarks;
 pub use uses::CAMERA_WIPE_SLOT;
-pub use uses::{BloodDraw, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport};
+pub use uses::{BloodDraw, Inscription, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport};
 pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
 pub(super) use zones::Ground;
@@ -1206,6 +1206,9 @@ impl World<'_> {
             }
             return Ok(250);
         }
+        if self.cuffs_locked() == Some(id) {
+            return Err(Outcome::HandsBusy);
+        }
         if self.weapon_instance() == Some(id) {
             return Ok(0);
         }
@@ -1237,6 +1240,9 @@ impl World<'_> {
         count: u16,
         position: Point,
     ) -> Outcome {
+        if self.cuffs_locked() == Some(id) {
+            return Outcome::HandsBusy;
+        }
         let worn = self.worn_armor_ids().any(|it| it == id);
         // BN item::on_takeoff switches a part off while the survivor still has
         // it. A worn garment is one item, so placing it cannot fail after this.
@@ -1345,6 +1351,13 @@ impl World<'_> {
             return Outcome::Blocked;
         };
         let kind = item.kind;
+        // Cuffs on the wrists stay, and nothing else can be taken in hand.
+        if self
+            .cuffs_locked()
+            .is_some_and(|cuffs| cuffs == id || self.weapon_stats(kind).is_some())
+        {
+            return Outcome::HandsBusy;
+        }
         if !item.equipped
             && (self.mutation_blocks_gear(kind)
                 || self.filter_limit_reached(kind)
@@ -1532,7 +1545,11 @@ impl World<'_> {
                 return Some(stats);
             }
         }
-        if self.implant_weapon() == Some(item) {
+        // A riot robot puts its cuffs into the hands, where every rule of a
+        // wielded thing needs numbers for them.
+        if self.implant_weapon() == Some(item)
+            || self.weapon() == Some(item) && self.item_id(item) == "e_handcuffs"
+        {
             let def = self.item_definition(item)?;
             return WeaponStats::melee(def, def.weight_mg <= 0 || def.volume_ml <= 0).ok();
         }

@@ -283,6 +283,7 @@ pub use crate::world::HordeSighting;
 pub use crate::world::Infestation;
 pub use crate::world::Injuries;
 pub use crate::world::InjuryKind;
+pub use crate::world::Inscription;
 pub use crate::world::Item;
 pub use crate::world::ItemInstance;
 pub use crate::world::ItemUse;

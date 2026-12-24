@@ -1,7 +1,7 @@
 //! Surface handling tools (`misc-surface-tools`, BN `src/iuse.cpp` &
 //! `src/iuse_actor.cpp`): `MOP`, `inscribe`, `paint_stuff`, and `LADDER`.
 //!
-//! Item inscriptions reuse `NativeItemState::vars["description"]` (`B22:carrier`).
+//! Labels and notes of items are BN's `item_label` and `item_note` variables.
 //! Square graffiti and paint colours are stored in `SurfaceMarks` (omitted from
 //! checkpoints when empty, `deny_unknown_fields`, deterministic `BTreeMap` only).
 //! Gated strictly on `gates::MISC_SURFACE_TOOLS`.
@@ -11,14 +11,27 @@ use std::collections::BTreeMap;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::world::World;
-use crate::{gates, Point, MOVES_PER_TURN};
+use crate::random::Random;
+use crate::world::{gates, World};
+use crate::{Point, UseAction, UseDenial, MOVES_PER_TURN};
 
 const MOP_MOVES_PER_TILE: u32 = 150;
+const MOP_SALT: u64 = 0x4d4f_505f_5355_5246;
 const LADDER_MOVES: u32 = 5 * MOVES_PER_TURN;
 const LADDER_FURN: &str = "f_ladder";
-const INSCRIPTION_VAR: &str = "description";
+const LABEL_VAR: &str = "item_label";
+const NOTE_VAR: &str = "item_note";
+/// BN iuse_paint_stuff_do_paint for one square.
+const PAINT_MOVES: u32 = 30;
 const MAX_MARK_LEN: usize = 256;
+
+/// Where BN's inscription of an item goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Inscription {
+    /// It takes the place of the name of the item.
+    Label,
+    Note,
+}
 
 fn valid_mark_text(text: &str) -> bool {
     !text.is_empty() && text.len() <= MAX_MARK_LEN && !text.chars().any(char::is_control)
@@ -87,12 +100,18 @@ impl SurfaceMarks {
         self.tiles.get(zone)?.get(&tile_key(pos))
     }
 
-    fn entry_mut(&mut self, zone: &str, pos: Point) -> &mut TileMark {
-        self.tiles
-            .entry(zone.to_owned())
-            .or_default()
-            .entry(tile_key(pos))
-            .or_default()
+    /// Change one square and forget it when nothing is left on it.
+    fn change(&mut self, zone: &str, pos: Point, change: impl FnOnce(&mut TileMark)) {
+        let rows = self.tiles.entry(zone.to_owned()).or_default();
+        let key = tile_key(pos);
+        let mut mark = rows.remove(&key).unwrap_or_default();
+        change(&mut mark);
+        if !mark.is_empty() {
+            rows.insert(key, mark);
+        }
+        if rows.is_empty() {
+            self.tiles.remove(zone);
+        }
     }
 }
 
@@ -146,33 +165,95 @@ impl World<'_> {
         })
     }
 
+    /// Whether the use of a tool of BN asks for more than a row of the use
+    /// menu. The client then calls the rule itself.
+    pub(super) fn tool_listing(&self, id: u64, action: &UseAction) -> Option<Option<UseDenial>> {
+        let needs_charge = match action.action.as_str() {
+            "MOP" | "RADIO_MOD" | "RADIOCAR" | "RADIOCARON" => false,
+            "inscribe" | "paint_stuff" => self.mark_charges(id) > 0,
+            "RADIOCONTROL" => true,
+            "LADDER" if self.settlement_enabled() => {
+                return Some(self.is_riding().then_some(UseDenial::Mounted))
+            }
+            _ => return None,
+        };
+        let level = self.power(id).map_or(0, |(_, level)| level);
+        Some((needs_charge && level == 0).then_some(UseDenial::NeedsCharges(1)))
+    }
+
+    /// Charges that one line of writing or one painted square takes.
+    fn mark_charges(&self, id: u64) -> u32 {
+        let Some(kind) = self.instance(id).map(|it| it.kind) else {
+            return 0;
+        };
+        let per_use = self
+            .item_definition(kind)
+            .map_or(0, |def| def.charges_per_use);
+        // BN spray cans pay by the square, not by `charges_per_use`.
+        let painter = self.has_carried_tool_action(id, "paint_stuff");
+        let holds =
+            self.tool_capacity(id) > 0 || self.tool_cells(id).is_some_and(|c| !c.is_empty());
+        per_use.max(u32::from(painter && holds))
+    }
+
+    /// A brush has no paint of its own: BN's holds solvent, which strips.
+    pub fn paint_strips_only(&self, id: u64) -> bool {
+        self.mark_charges(id) == 0
+    }
+
+    fn pay_mark(&mut self, id: u64) -> Result<()> {
+        let charges = self.mark_charges(id);
+        if charges > 0 {
+            let (holder, level) = self.power(id).context("the tool has no charges")?;
+            ensure!(
+                level >= charges && self.drain(holder, charges),
+                "the tool has no charges"
+            );
+        }
+        Ok(())
+    }
+
+    fn mark_time(&mut self, moves: u32) -> Result<()> {
+        if moves > 0 {
+            self.work(self.elapsed_cost(moves))?;
+        }
+        Ok(())
+    }
+
     /// Mop all liquid/spill fields in the 3x3 area around the survivor
     /// (BN `iuse::mop`). Spends `150` moves per cleared tile and returns the
-    /// number of tiles mopped.
+    /// number of tiles mopped. A blind survivor hits one square in three.
     pub fn use_mop(&mut self, id: u64) -> Result<u32> {
         self.check_surface_wave()?;
         ensure!(
             self.has_carried_tool_action(id, "MOP"),
             "item cannot be used as a mop"
         );
+        let blind = self.bile_blinded() || self.eyes_fail() || self.bionic_active("bio_blindfold");
+        let seed = self.environment.as_ref().map_or(0, |e| e.seed);
+        let mut rolls = Random(seed ^ self.elapsed_moves ^ id.rotate_left(32) ^ MOP_SALT);
         let mut mopped = 0_u32;
         let p = self.player;
         for y in p.y.saturating_sub(1)..=p.y.saturating_add(1).min(self.map.height() - 1) {
             for x in p.x.saturating_sub(1)..=p.x.saturating_add(1).min(self.map.width() - 1) {
-                if self.mop_spills_at(Point { x, y }) {
+                if (!blind || rolls.below(3) == 0) && self.mop_spills_at(Point { x, y }) {
                     mopped += 1;
                 }
             }
         }
-        if mopped > 0 {
-            self.advance_time(mopped * MOP_MOVES_PER_TILE)?;
-        }
+        self.mark_time(mopped * MOP_MOVES_PER_TILE)?;
         Ok(mopped)
     }
 
-    /// Inscribe text onto a carried or accessible item using `tool_id`.
-    /// Stored in `NativeItemState::vars["description"]` (`B22:carrier`).
-    pub fn inscribe_item(&mut self, tool_id: u64, target_id: u64, text: &str) -> Result<()> {
+    /// BN `inscribe_actor::item_inscription`: a label or a note on a carried
+    /// or reachable item. An empty text takes it off again.
+    pub fn inscribe_item(
+        &mut self,
+        tool_id: u64,
+        target_id: u64,
+        what: Inscription,
+        text: &str,
+    ) -> Result<()> {
         self.check_surface_wave()?;
         ensure!(tool_id != target_id, "cannot inscribe a tool onto itself");
         ensure!(
@@ -186,43 +267,70 @@ impl World<'_> {
                 .map_or(true, |pos| self.can_access_items(pos)),
             "target item is out of reach"
         );
+        let var = match what {
+            Inscription::Label => LABEL_VAR,
+            Inscription::Note => NOTE_VAR,
+        };
         let trimmed = text.trim();
-        ensure!(!trimmed.is_empty(), "inscription text cannot be empty");
+        if trimmed.is_empty() {
+            ensure!(
+                self.item_state(target_id)
+                    .is_some_and(|s| s.vars.contains_key(var)),
+                "inscription text cannot be empty"
+            );
+        } else {
+            ensure!(valid_mark_text(trimmed), "invalid inscription text");
+        }
+        self.pay_mark(tool_id)?;
         self.update_item_state(target_id, |state| {
-            state
-                .vars
-                .insert(INSCRIPTION_VAR.to_owned(), trimmed.to_owned());
+            if trimmed.is_empty() {
+                state.vars.remove(var);
+            } else {
+                state.vars.insert(var.to_owned(), trimmed.to_owned());
+            }
         })?;
         Ok(())
     }
 
-    /// Read the inscription stored on `id`, if any.
+    /// The label of `id`, or its note.
     pub fn item_inscription(&self, id: u64) -> Option<&str> {
-        self.item_state(id)?
-            .vars
-            .get(INSCRIPTION_VAR)
-            .map(String::as_str)
+        let state = self.item_state(id)?;
+        state.label().or_else(|| state.note())
     }
 
-    /// Write graffiti/inscription text onto an adjacent square.
+    /// Write on an adjacent square or on the own one with a marker or a paint
+    /// tool (BN `iuse::handle_ground_graffiti`). An empty text rubs the
+    /// writing out. It takes 2 moves for each byte, 3 to rub one out.
     pub fn inscribe_tile(&mut self, tool_id: u64, at: Point, text: &str) -> Result<()> {
         self.check_surface_wave()?;
         self.check_adjacent_tile(at)?;
         ensure!(
-            self.has_carried_tool_action(tool_id, "inscribe"),
+            self.has_carried_tool_action(tool_id, "inscribe")
+                || self.has_carried_tool_action(tool_id, "paint_stuff"),
             "item cannot be used to inscribe"
         );
         let trimmed = text.trim();
-        ensure!(
-            valid_mark_text(trimmed),
-            "inscription text must be non-empty, bounded and free of control characters"
-        );
+        let old = self.tile_mark(at).and_then(|mark| mark.text.as_ref());
+        let moves = if trimmed.is_empty() {
+            3 * old.context("there is nothing to rub out")?.len()
+        } else {
+            ensure!(
+                valid_mark_text(trimmed),
+                "inscription text must be bounded and free of control characters"
+            );
+            2 * trimmed.len()
+        };
+        self.pay_mark(tool_id)?;
         let zone = self.active_zone().to_owned();
-        self.items.surface_marks.entry_mut(&zone, at).text = Some(trimmed.to_owned());
-        Ok(())
+        let text = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        self.items
+            .surface_marks
+            .change(&zone, at, |mark| mark.text = text);
+        self.mark_time(u32::try_from(moves)?)
     }
 
-    /// Paint an adjacent square with `color`.
+    /// Paint an adjacent square with `color`. An empty colour is BN's paint
+    /// solvent, which only a brush holds.
     pub fn paint_tile(&mut self, tool_id: u64, at: Point, color: &str) -> Result<()> {
         self.check_surface_wave()?;
         self.check_adjacent_tile(at)?;
@@ -231,13 +339,25 @@ impl World<'_> {
             "item cannot be used to paint"
         );
         let trimmed = color.trim();
-        ensure!(
-            valid_mark_text(trimmed),
-            "paint color must be non-empty, bounded and free of control characters"
-        );
+        if self.paint_strips_only(tool_id) {
+            ensure!(trimmed.is_empty(), "a brush has no paint");
+            ensure!(
+                self.tile_mark(at).is_some_and(|mark| mark.paint.is_some()),
+                "there is no paint to remove"
+            );
+        } else {
+            ensure!(
+                valid_mark_text(trimmed),
+                "paint color must be non-empty, bounded and free of control characters"
+            );
+        }
+        self.pay_mark(tool_id)?;
         let zone = self.active_zone().to_owned();
-        self.items.surface_marks.entry_mut(&zone, at).paint = Some(trimmed.to_owned());
-        Ok(())
+        let paint = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        self.items
+            .surface_marks
+            .change(&zone, at, |mark| mark.paint = paint);
+        self.mark_time(PAINT_MOVES)
     }
 
     /// Read any saved inscription/paint mark on `at`.
@@ -254,6 +374,7 @@ impl World<'_> {
             self.settlement_enabled(),
             "placing a ladder requires settlement rules"
         );
+        ensure!(!self.is_riding(), "you cannot do that while mounted");
         let tool = self.instance(tool_id).context("ladder item not found")?;
         ensure!(
             tool.position.map_or(true, |p| self.can_access_items(p)),
@@ -266,7 +387,7 @@ impl World<'_> {
         );
         let cell = self.map.at(at).context("target square is off the map")?;
         ensure!(
-            cell.furniture.is_none() && cell.terrain.cost > 0,
+            cell.furniture.is_none() && self.free_square(at),
             "cannot place ladder on an occupied or impassable square"
         );
         let ladder = self
@@ -278,9 +399,9 @@ impl World<'_> {
             furniture: Some(ladder),
             ..cell
         };
-        self.set_site_tile(at, next_cell);
+        self.edit_site(at, next_cell);
         self.dismiss_item(tool_id);
-        self.advance_time(LADDER_MOVES)?;
+        self.mark_time(LADDER_MOVES)?;
         Ok(())
     }
 }

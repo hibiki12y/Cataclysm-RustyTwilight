@@ -46,6 +46,7 @@ pub(super) const DISCHARGE: Suffering = rule(
             w.suffer_delay = w.suffer_delay.saturating_add(150);
             w.change_implant_power(-(cost as i64));
             w.show_sign(SignKind::Discharged, second);
+            w.discharge_cuffs(second);
         }
     },
 );

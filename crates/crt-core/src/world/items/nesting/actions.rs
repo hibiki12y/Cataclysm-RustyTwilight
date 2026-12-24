@@ -182,7 +182,7 @@ impl<'a> World<'a> {
         if def.flags.contains("NO_DROP") {
             return Err(NestDenial::CannotDrop);
         }
-        if wielded && def.flags.contains("NO_UNWIELD") {
+        if wielded && (def.flags.contains("NO_UNWIELD") || self.cuffs_locked() == Some(item)) {
             return Err(NestDenial::CannotUnwield);
         }
         // An imported item may be lit before its deadline is registered.

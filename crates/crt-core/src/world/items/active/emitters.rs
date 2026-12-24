@@ -7,6 +7,7 @@
 
 use super::{Place, World};
 use crate::world::gates;
+use crate::world::items::uses::{UseDenial, UseReport, Used};
 use crate::Point;
 
 impl World<'_> {
@@ -28,7 +29,7 @@ impl World<'_> {
                 let Some(def) = self.item_definition(kind) else {
                     continue;
                 };
-                if def.emits.is_empty() {
+                if def.emits.is_empty() && !self.lit_canister(kind) {
                     continue;
                 }
                 let fallback = def.revert_to.clone();
@@ -58,9 +59,11 @@ impl World<'_> {
                 }
             }
             if interval > 0 {
+                let fuse = emits.is_empty();
                 let next_elapsed = elapsed_before.saturating_add(ticks);
                 if next_elapsed >= interval {
-                    self.set_running(id, None);
+                    // A pin that has burnt down starts the emission.
+                    self.set_running(id, fuse.then_some(0));
                     self.eject_tool_cell(id);
                     if let Some(target_id) = target
                         .as_deref()
@@ -78,8 +81,10 @@ impl World<'_> {
         }
     }
 
-    /// Arm an emitting canister (e.g. `smokebomb_act`, `gasbomb_act`) with zero
-    /// elapsed countdown seconds, storing its timer in `NativeItemState::running`.
+    /// Arm a canister (BN's `countdown` use of a canister grenade): an unarmed
+    /// one burns its pin's five seconds and then gives off its field, an
+    /// armed one starts to give it off at once. The elapsed seconds are in
+    /// `NativeItemState::running`.
     pub fn start_emitter(&mut self, id: u64) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.in_wave(gates::ITEMS_RUNNING_EFFECTS),
@@ -91,9 +96,29 @@ impl World<'_> {
         let def = self
             .item_definition(kind)
             .ok_or_else(|| anyhow::anyhow!("no item definition"))?;
-        anyhow::ensure!(!def.emits.is_empty(), "item does not emit fields");
+        anyhow::ensure!(
+            !def.emits.is_empty() || self.lit_canister(kind),
+            "item does not emit fields"
+        );
+        anyhow::ensure!(!self.tool_running(id), "the item is armed already");
+        if self.items.batch(id).is_some() {
+            self.items.isolate(id);
+        }
         self.set_running(id, Some(0));
         Ok(())
+    }
+
+    /// An unarmed canister whose countdown makes it emit.
+    pub(in crate::world) fn lit_canister(&self, kind: crate::Item) -> bool {
+        self.item_definition(kind).is_some_and(|def| {
+            def.emits.is_empty()
+                && def.countdown_interval > 0
+                && def
+                    .countdown_target
+                    .as_deref()
+                    .and_then(|id| self.map.catalog().item_definition(id))
+                    .is_some_and(|next| !next.emits.is_empty())
+        })
     }
 
     /// Trigger BN `drop_action` when an item lands on `at` (e.g.
@@ -113,5 +138,28 @@ impl World<'_> {
         self.dismiss_item(id);
         self.fired_blast(at, explosion, false);
         true
+    }
+}
+
+impl<'a> World<'a> {
+    /// The `countdown` use of a canister grenade. None for other countdowns,
+    /// which have no rule here.
+    pub(in crate::world::items) fn arm_canister(
+        &self,
+        id: u64,
+    ) -> Option<Result<Used<'a>, UseDenial>> {
+        let kind = self.items.batch(id)?.1.kind;
+        if !self.lit_canister(kind) || self.tool_running(id) {
+            return None;
+        }
+        let mut world = self.clone();
+        world.start_emitter(id).ok()?;
+        let report = UseReport {
+            before: kind,
+            after: kind,
+            moves: 0,
+            care: None,
+        };
+        Some(Ok(Used { world, report }))
     }
 }

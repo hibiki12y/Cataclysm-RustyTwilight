@@ -16,6 +16,7 @@ pub use crafting::CraftMenu;
 mod diary;
 mod dormant;
 pub(crate) mod extraction;
+pub(crate) mod gadget_uses;
 pub(crate) mod gear;
 #[cfg(test)]
 pub(crate) mod gear_testing;

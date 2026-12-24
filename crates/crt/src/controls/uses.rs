@@ -5,7 +5,7 @@ use anyhow::{bail, Context, Result};
 use crt_core::{combat_tool_needs_square, Direction, ItemUse, CAMERA_WIPE_SLOT};
 
 use super::{
-    care,
+    care, gadget_uses,
     panels::{Deed, PanelDef, Said, Step},
     treatment_choices, Session,
 };
@@ -58,6 +58,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         return super::gear::choose(game, row, deed);
     }
     let (item, slot) = unpacked(row)?;
+    if gadget_uses::owns(&game.mission.world, row, item, slot) {
+        return gadget_uses::choose(game, row, item, slot, deed);
+    }
     if slot >= CAMERA_WIPE_SLOT {
         return care::wipe(game, item, deed);
     }

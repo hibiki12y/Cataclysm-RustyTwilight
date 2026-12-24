@@ -8,7 +8,7 @@ use crt_core::{
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
 use crate::{
     controls::{
-        treatment_choices,
+        gadget_uses, treatment_choices,
         uses::{row, PANEL},
         PanelMenu, Session,
     },
@@ -130,7 +130,15 @@ fn strength(language: Language, level: i32) -> &'static str {
     language.text(ko, en)
 }
 
+/// The words of a note of the turn, for a message of a use.
+pub(crate) fn note_words(language: Language, world: &World, note: crt_core::DoseNote) -> String {
+    super::needs::dose_note_words(language, world, note)
+}
+
 pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
+    if let Some(page) = gadget_uses::page(game, menu, language) {
+        return page;
+    }
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
     if let Some(page) = menu.pages.last() {
@@ -200,6 +208,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             }
         }
     }
+    gadget_uses::decorate(world, &uses, chosen, &mut list, language);
     list
 }
 

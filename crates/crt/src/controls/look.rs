@@ -29,7 +29,8 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 pub(crate) enum Key {
     Square(Point),
     /// One thing on a square: terrain 0, furniture 1, sign 2, trap 3,
-    /// graffiti 5, unknown things 6, and 16 and up for the fields.
+    /// paint 4, graffiti 5, unknown things 6, own writing 7, and 16 and up
+    /// for the fields.
     Line(Point, u8),
     Item(u64),
     Monster(u64),

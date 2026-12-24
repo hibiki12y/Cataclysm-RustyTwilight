@@ -41,6 +41,7 @@ mod injuries;
 pub use injuries::CareReport;
 mod instruments;
 mod items;
+pub use items::Inscription;
 mod lifecycle;
 mod loot_zones;
 #[cfg(feature = "lua")]
@@ -871,7 +872,12 @@ impl<'a> World<'a> {
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
         let outcome = match action {
-            Action::Step(dir) if self.vehicle_grab().is_some() => self.grabbed_step(dir),
+            // The keys of a remote control go to its car, not to a held one.
+            Action::Step(dir)
+                if self.vehicle_grab().is_some() && self.rc_controller().is_none() =>
+            {
+                self.grabbed_step(dir)
+            }
             _ => self.apply_action(action, true),
         };
         self.settle_vehicle_grab();
@@ -918,6 +924,12 @@ impl<'a> World<'a> {
         let result = match action {
             Action::Step(_) | Action::Hurl { .. } if self.knocked_down() => {
                 self.try_stand();
+                Outcome::Waited
+            }
+            // BN's movement keys drive the car under remote control.
+            Action::Step(direction) if self.rc_controller().is_some() => {
+                cost = self.drive_controlled_car(direction);
+                silent = true;
                 Outcome::Waited
             }
             _ if struggle => {

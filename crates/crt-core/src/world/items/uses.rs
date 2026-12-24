@@ -19,7 +19,7 @@ pub use care::CAMERA_WIPE_SLOT;
 pub use personal::{BloodDraw, TowelOutcome};
 mod surface;
 pub(in crate::world) use surface::SurfaceMarks;
-pub use surface::TileMark;
+pub use surface::{Inscription, TileMark};
 mod survey;
 mod transform;
 pub(in crate::world) mod wiring;
@@ -319,6 +319,31 @@ const RULES: &[Rule] = &[
         wave: gates::PET_HABITS,
         label: "Feed it to a person",
     },
+    Rule {
+        action: "MOP",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Mop",
+    },
+    Rule {
+        action: "inscribe",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Write",
+    },
+    Rule {
+        action: "paint_stuff",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Paint",
+    },
+    Rule {
+        action: "LADDER",
+        wave: gates::MISC_SURFACE_TOOLS,
+        label: "Set down",
+    },
+    Rule {
+        action: "countdown",
+        wave: gates::ITEMS_RUNNING_EFFECTS,
+        label: "Arm grenade",
+    },
 ];
 
 /// One line of the use menu.
@@ -454,6 +479,9 @@ impl<'a> World<'a> {
         }
         if action.action == "CAMERA" {
             return self.use_camera(id);
+        }
+        if action.action == "countdown" {
+            return self.arm_canister(id);
         }
         match action.action.as_str() {
             "gps_device" => return self.use_gps_device(id),
@@ -605,6 +633,8 @@ impl<'a> World<'a> {
                         self.is_riding().then_some(UseDenial::Mounted)
                     } else if care::is_care(&action.action) {
                         self.care_denial(item, &action.action)
+                    } else if let Some(denial) = self.tool_listing(item, action) {
+                        denial
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
                         self.combat_tool_denial(item, action)
                     } else if matches!(

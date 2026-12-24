@@ -78,6 +78,18 @@ pub enum DoseNote {
     Dread,
     Inhaler,
     FinishedSmoke(Item),
+    CuffsShock,
+    CuffsGrounded,
+    CuffsSpark,
+    CuffsOpened,
+    CuffsSwitchedOff,
+    CuffsBionic,
+    CuffsPulsed,
+    CuffsDrained,
+    CuffsClamped,
+    CuffsDischarged,
+    RadioCarBlocked,
+    RadioCarGone,
 }
 
 /// Deterministic summary shown before taking a drug, drink or remedy tool.
@@ -149,7 +161,7 @@ impl<'a> World<'a> {
         self.last_dose_refusal
     }
 
-    pub(super) fn push_dose_note(&mut self, note: DoseNote) {
+    pub(in crate::world) fn push_dose_note(&mut self, note: DoseNote) {
         self.dose_notes.push(note);
     }
 

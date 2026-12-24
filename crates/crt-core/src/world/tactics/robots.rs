@@ -289,6 +289,10 @@ fn perform_riotbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perf
             if let Some(kind) = world.map.catalog().item_kind("e_handcuffs") {
                 if let Ok(cuffs) = world.insert_items(kind, 1, None) {
                     world.items.equip_weapon(Some(cuffs));
+                    let charge = world.tool_capacity(cuffs);
+                    // Without the rules of the combat tools the cuffs are
+                    // inert, as older saves recorded them.
+                    let _ = world.activate_ehandcuffs(cuffs, charge);
                     state.cuffed = true;
                 }
             }

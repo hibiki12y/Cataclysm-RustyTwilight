@@ -509,6 +509,17 @@ impl<'w, 'a> Look<'w, 'a> {
             let name = self.view.language.trap_name(trap).to_owned();
             lines.push((3, vec![tr("함정", "Trap"), name.clone()], name));
         }
+        // What the survivor wrote and painted there.
+        if let Some(mark) = world.tile_mark(at) {
+            if let Some(paint) = &mark.paint {
+                let text = format!("{}: {paint}", tr("칠", "Paint"));
+                lines.push((4, vec![text.clone()], text));
+            }
+            if let Some(writing) = &mark.text {
+                let head = tr("쓴 글", "Written:");
+                lines.push((7, vec![head, writing.clone()], writing.clone()));
+            }
+        }
         if let Some(writing) = annotated.and_then(|map| map.graffiti_at(at)) {
             // BN swaps the two words, and so does this.
             let head = if cell.terrain.id == "t_grave_new" {

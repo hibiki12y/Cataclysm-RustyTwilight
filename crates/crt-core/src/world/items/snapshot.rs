@@ -800,7 +800,7 @@ impl World<'_> {
         let def = self.item_definition(kind).context("running non-item")?;
         if self.in_wave(gates::ITEMS_RUNNING_EFFECTS)
             && !installed
-            && !def.emits.is_empty()
+            && (!def.emits.is_empty() || self.lit_canister(kind))
             && def.countdown_interval > 0
         {
             ensure!(used < def.countdown_interval, "invalid emitter countdown");
@@ -1272,7 +1272,9 @@ impl World<'_> {
             let kind = batch.kind;
             if Some(id) == saved.weapon {
                 ensure!(
-                    self.implant_weapon().is_none() && self.weapon_stats(kind).is_some(),
+                    self.implant_weapon().is_none()
+                        && (self.weapon_stats(kind).is_some()
+                            || self.item_id(kind) == "e_handcuffs"),
                     "invalid wielded weapon"
                 );
                 self.items.equip_weapon(Some(id));
