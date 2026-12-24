@@ -2,8 +2,9 @@
 //! zone can have, and the choices for a typed option. The game rules are in
 //! `controls/zones.rs`.
 use crt_core::{
-    overmap::LevelCoord, BlueprintLayout, Direction, LootCatalog, LootZone, Point, ZoneOptions,
-    ZoneSquare, ZoneType,
+    overmap::LevelCoord,
+    work::{Target, Worker},
+    BlueprintLayout, Direction, LootCatalog, LootZone, Point, ZoneOptions, ZoneSquare, ZoneType,
 };
 
 use super::{
@@ -15,6 +16,8 @@ use super::{
 use crate::controls::{panels::Edit, PanelMenu, Session};
 
 pub(crate) const ID: &str = "zones";
+/// The action of the list that sorts loot.
+pub(crate) const SORT: char = 'g';
 /// A larger zone shows only its outline. The map stays readable and the data
 /// for a client stays small.
 const FILLED: usize = 1024;
@@ -365,7 +368,42 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
     } else if menu.row != Some(0) {
         list.action('.', tr("칸 고르기", "Squares"));
     }
+    sorting(game, chosen.map(LootZone::id), &mut list, language);
     list
+}
+
+/// The action that sorts loot, or why the chosen unsorted zone cannot be
+/// sorted now.
+fn sorting(game: &Session, chosen: Option<u64>, list: &mut ListPanel, language: Language) {
+    let world = &game.mission.world;
+    if world
+        .current_work()
+        // A job of another floor cannot go on here.
+        .is_some_and(|work| work.job == "sort_loot" && work.zone == world.active_zone())
+    {
+        list.action(SORT, language.text("정리 계속", "Go on sorting"));
+        return;
+    }
+    let offers = world.work_offers(Worker::Survivor, &Target::Here);
+    let Some(offer) = offers.into_iter().find(|offer| offer.job.id == "sort_loot") else {
+        return;
+    };
+    match offer.plan {
+        Ok(_) => list.action(SORT, language.text("정리 시작", "Sort loot")),
+        Err(why) => {
+            let unsorted = chosen
+                .and_then(|id| world.loot_zone(id))
+                .is_some_and(|zone| zone.kind() == "LOOT_UNSORTED");
+            let row = list
+                .rows
+                .iter_mut()
+                .find(|row| unsorted && Some(row.id) == chosen);
+            if let Some(row) = row {
+                let why = language.text(&why.ko, &why.en);
+                row.detail.push_str(&format!(" · {why}"));
+            }
+        }
+    }
 }
 
 /// The data has English names only. A kind from a mod keeps its own name.

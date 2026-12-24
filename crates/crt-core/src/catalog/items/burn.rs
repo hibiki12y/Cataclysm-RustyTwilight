@@ -297,6 +297,21 @@ impl Catalog {
         value > i64::from(threshold)
     }
 
+    /// `item::flammable(0)` of a thing made of these materials, such as a
+    /// corpse, which has the materials of its monster.
+    pub(crate) fn materials_burn<'a>(&self, materials: impl Iterator<Item = &'a String>) -> bool {
+        let mut fuel = 0_i32;
+        for material in materials {
+            let heat = self.items.burns.0.get(material).map(|b| b.at(1));
+            let heat = heat.unwrap_or_default();
+            if heat.immune {
+                return false;
+            }
+            fuel = (fuel as f32 + heat.fuel) as i32;
+        }
+        fuel > 0
+    }
+
     /// Extend the field rules by everything that a burning fire reads.
     pub(crate) fn burn_hash(&self, legacy: u64) -> Result<u64> {
         /// Weight, counting by charges and pack size of a product.

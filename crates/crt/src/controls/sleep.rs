@@ -1,1 +1,163 @@
-//! Planned for the package `sm-sleep`.
+//! The question of an attempt to sleep, and what the body has to tell.
+
+use anyhow::{bail, ensure, Result};
+use crt_core::{BodyNews, Drowse, Wake};
+
+use super::{
+    panels::{Deed, PanelDef, Step},
+    Mode, Session,
+};
+use crate::{
+    messages::Message,
+    view::{
+        marks::Tone,
+        panels::{ListPanel, PanelRow},
+        Language,
+    },
+};
+
+const ID: &str = "sleep-question";
+
+pub(crate) const PANEL: PanelDef = PanelDef {
+    id: ID,
+    key: None,
+    label: ("잠 청하기", "Trying to sleep"),
+    available: |game| game.mission.world.sleep_question() && !game.mission.phase.finished(),
+    open: |_| Step::Free,
+    content: |_, _, language| list(language),
+    choose,
+};
+
+fn list(language: Language) -> ListPanel {
+    let tr = |ko, en| language.text(ko, en);
+    let mut list = ListPanel::new(
+        ID,
+        tr(
+            "잠이 오지 않습니다. 계속 청할까요?",
+            "You have trouble sleeping. Keep trying?",
+        ),
+    );
+    list.rows = [
+        tr("그만두고 일어납니다", "Get up"),
+        tr("계속 잠을 청합니다", "Keep trying"),
+        tr(
+            "다시 묻지 않고 계속합니다",
+            "Keep trying and do not ask again",
+        ),
+    ]
+    .into_iter()
+    .zip(1..)
+    .map(|(text, id)| PanelRow::new(id, [text]))
+    .collect();
+    list.action('a', tr("고르기", "Choose"));
+    list
+}
+
+fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
+    if *deed != Deed::Act('.') && *deed != Deed::Act('a') {
+        bail!("no such action");
+    }
+    let world = &mut game.mission.world;
+    ensure!(world.sleep_question(), "no attempt to sleep waits");
+    match row {
+        1 => world.stop_trying()?,
+        2 => world.keep_trying(true)?,
+        3 => world.keep_trying(false)?,
+        _ => bail!("no such answer"),
+    }
+    Ok(Step::Changed)
+}
+
+/// One line for what happened, the most urgent first.
+fn line(news: &BodyNews) -> Option<Message> {
+    let warn = |ko, en| Some(Message::new(Tone::Warn, ko, en));
+    if let Some(report) = news.woke {
+        if let Some(cause) = report.cause {
+            return match cause {
+                Drowse::Nap => warn("깜빡 졸았습니다.", "You nodded off."),
+                Drowse::Exhausted => warn(
+                    "더는 버티지 못하고 잠들었습니다.",
+                    "You could not stay awake any longer.",
+                ),
+                Drowse::Collapse => warn(
+                    "밀린 잠을 이기지 못하고 쓰러졌습니다.",
+                    "You pass out from lack of sleep.",
+                ),
+            };
+        }
+        if let Some(ended) = report.ended {
+            return match ended {
+                Wake::Rested => Some(Message::new(
+                    Tone::Good,
+                    "푹 자고 일어났습니다.",
+                    "You feel well rested.",
+                )),
+                Wake::StillInDebt => warn(
+                    "몸은 쉬었지만 밀린 잠이 남았습니다.",
+                    "Your body is rested, but you still owe sleep.",
+                ),
+                Wake::TimeUp if report.slept => warn("잠에서 깼습니다.", "Woke up."),
+                Wake::TimeUp => warn("끝내 잠들지 못했습니다.", "You could not fall asleep."),
+                Wake::Bright => warn("너무 밝아서 깼습니다.", "It is too bright to sleep."),
+                Wake::Noise => warn("무슨 소리에 깼습니다.", "Something is making noise."),
+                Wake::Cold => warn("추워서 깼습니다.", "It is too cold to sleep."),
+                Wake::Hot => warn("더워서 깼습니다.", "It is too hot to sleep."),
+                Wake::Pain | Wake::Hurt => warn("아파서 깼습니다.", "Pain wakes you."),
+                Wake::Danger => warn(
+                    "다가오는 적을 보고 깼습니다.",
+                    "You see an enemy approach and wake.",
+                ),
+                Wake::Vomit => warn("속이 뒤집혀 깼습니다.", "Your stomach wakes you."),
+                Wake::Refused => warn(
+                    "약효 때문에 잠들 수 없습니다.",
+                    "Something keeps you from sleeping.",
+                ),
+            };
+        }
+    }
+    if let Some(stage) = news.hungry {
+        return match stage {
+            1 => warn("배가 허전합니다.", "You are eating too little."),
+            2 => warn("제대로 먹지 못해 몸이 축납니다.", "You are malnourished."),
+            3 => warn("굶어서 뼈만 남았습니다.", "You are emaciated."),
+            _ => warn("굶어 죽기 직전입니다.", "You are starving to death."),
+        };
+    }
+    if news.yawned {
+        return warn(
+            "하품이 납니다. 잠을 자야 합니다.",
+            "You yawn. You should get some sleep.",
+        );
+    }
+    if let Some(sign) = news.drowsy {
+        return match sign {
+            1 => warn("피곤해서 눈을 비빕니다.", "You tiredly rub your eyes."),
+            2 => warn("작게 하품을 합니다.", "You let out a small yawn."),
+            3 => warn("등을 쭉 폅니다.", "You stretch your back."),
+            _ => warn("정신이 지칩니다.", "You feel mentally tired."),
+        };
+    }
+    None
+}
+
+impl Session<'_> {
+    pub(super) fn body_news(&mut self) -> Result<()> {
+        let news = self.mission.world.take_body_news();
+        if self.mission.phase.finished() {
+            return Ok(());
+        }
+        if let Some(message) = line(&news) {
+            self.tell(message);
+        }
+        if news.asked && self.mission.world.sleep_question() {
+            self.open_panel(ID)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn leave_sleep_question(&mut self) {
+        if self.mode == Mode::Panel && self.panel.id == ID {
+            self.cancel();
+        }
+    }
+}

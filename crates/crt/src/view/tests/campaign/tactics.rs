@@ -1153,15 +1153,21 @@ fn a_bile_burst_names_its_effects() {
 /// not reach the far end of the hall. A resident stands beside the survivor
 /// and a car behind them.
 fn standoff(resident: &str) -> Mission<'static> {
+    standoff_in(None, resident)
+}
+
+/// The same yard in a game that has `wave` from before its lifecycle.
+fn standoff_in(wave: Option<crt_core::Wave>, resident: &str) -> Mission<'static> {
     use crt_core::{community::CommunityCatalog, Calendar};
     let map = serde_json::json!({
         "rows":vec![format!("{}{}", "h".repeat(8), ".".repeat(16));24],
         "fill_ter":"t_pavement","terrain":{"h":"t_floor"}
     });
-    let mut game = dojo_on(map, &[], false);
+    let mut game = dojo_in(wave, map, &[], false);
     let (data, _) = populated_catalog();
     let w = &mut game.world;
-    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.enable_wave(wave.unwrap_or(crt_core::Wave::CURRENT))
+        .unwrap();
     w.enable_advanced_tactics().unwrap();
     w.enable_combat_effects().unwrap();
     w.enable_weapon_attacks().unwrap();
@@ -1194,9 +1200,11 @@ fn blow_lines(s: &Session) -> Vec<String> {
 
 /// Strike a bandit with a real key press. The map line and both pages of the
 /// log name the resident, and the log says that such a blow needs no roll.
+/// Residents roll their blows since the release after the pinned one.
 #[test]
 fn a_fight_with_a_resident_names_both_sides() {
-    let mut s = Session::new(standoff("bandit"));
+    let pinned = crate::mission::CampaignRules::pinned().wave();
+    let mut s = Session::new(standoff_in(pinned, "bandit"));
     let name = s.mission.world.npc(1).unwrap().name.clone();
     // The survivor is quick, so the bandit cannot answer every blow.
     for _ in 0..5 {
@@ -1217,17 +1225,101 @@ fn a_fight_with_a_resident_names_both_sides() {
         let line = format!("{}  {name}", lang.text("명중", "Hit"));
         assert!(screen.contains(&line), "{line} missing in {screen}");
     });
-    for (ko, en) in [
-        (format!("생존자 → {name}"), format!("You → {name}")),
-        (format!("{name} → 생존자"), format!("{name} → You")),
+    for (ko, en, roll) in [
+        (
+            format!("생존자 → {name}"),
+            format!("You → {name}"),
+            ("판정 없이 명중", "Always hits"),
+        ),
+        (
+            format!("{name} → 생존자"),
+            format!("{name} → You"),
+            ("판정 없이 명중", "Always hits"),
+        ),
     ] {
         s.key(if s.mode == Mode::Combat { ']' } else { '?' })
             .unwrap();
-        shows(&s, &[(&ko, &en), ("판정 없이 명중", "Always hits")]);
         screens(&s, |lang, screen| {
-            assert!(!screen.contains(lang.text("명중 판정", "Attack roll")));
+            assert!(screen.contains(lang.text(&ko, &en)), "{screen}");
+            assert!(screen.contains(lang.text(roll.0, roll.1)), "{screen}");
         });
     }
+}
+
+/// A resident of this release rolls to hit like a monster: the combat page of
+/// their blow shows both rolls, also when the screen is small or in Korean.
+#[test]
+fn the_blow_of_a_resident_shows_its_rolls() {
+    let mut s = Session::new(standoff("bandit"));
+    let blow = |s: &Session| {
+        let log = s.mission.world.combat_report()?;
+        let theirs =
+            |a: &crt_core::AttackReport| matches!(a.attacker, crt_core::Combatant::Resident(_));
+        log.attacks.iter().position(theirs)
+    };
+    let found = (0..10).find_map(|_| {
+        s.key('d').unwrap();
+        blow(&s)
+    });
+    let page = found.expect("the bandit answers");
+    s.key('?').unwrap();
+    for _ in 0..page {
+        s.key(']').unwrap();
+    }
+    shows(&s, &[("명중 판정", "Attack roll")]);
+}
+
+/// A bandit can dodge the survivor, and a hit names the struck part. Strike in
+/// new games until the last attack of an action is the survivor's, once with a
+/// dodge or miss and once with a hit, and read the line under the map in both
+/// languages and sizes.
+#[test]
+fn a_blow_at_a_resident_shows_a_dodge_or_the_part() {
+    use crt_core::{Combatant, HitResult};
+    let mut seen = [false; 2];
+    for seed in 0..60 {
+        let mut mission = standoff("bandit");
+        mission.world.seed_combat(seed);
+        let mut s = Session::new(mission);
+        s.key('d').unwrap();
+        let log = s.mission.world.combat_report().unwrap();
+        let attack = log.attacks.last().unwrap().clone();
+        if attack.attacker != Combatant::Player {
+            continue;
+        }
+        let landed = attack.part.is_some();
+        screens(&s, |lang, screen| {
+            let tr = |ko, en| lang.text(ko, en);
+            let wanted = match (attack.part, &attack.result) {
+                (Some(part), _) => {
+                    format!(
+                        "{} 1   {}",
+                        tr("공격 횟수", "Attacks"),
+                        lang.body_part(part)
+                    )
+                }
+                (None, HitResult::Dodge) => {
+                    format!("{} 1   {}", tr("공격 횟수", "Attacks"), tr("회피", "Dodge"))
+                }
+                (None, _) => format!(
+                    "{} 1   {}",
+                    tr("공격 횟수", "Attacks"),
+                    tr("빗나감", "Miss")
+                ),
+            };
+            assert!(screen.contains(&wanted), "{wanted}: {screen}");
+        });
+        s.key('?').unwrap();
+        screens(&s, |lang, screen| {
+            assert!(!screen.contains(lang.text("판정 없이 명중", "Always hits")));
+            assert!(screen.contains(lang.text("명중 판정", "Attack roll")));
+        });
+        seen[usize::from(landed)] = true;
+        if seen == [true; 2] {
+            return;
+        }
+    }
+    panic!("{seen:?}");
 }
 
 /// A turret fires out of the dark end of the hall. The combat page and the
@@ -1547,22 +1639,41 @@ fn a_human_body_asks_before_the_knife() {
                     "{screen}"
                 )
             });
+            // B opens the list of ways to butcher and changes nothing.
             let before = state(&s.mission.world);
-            assert!(s.key('b').is_err());
+            s.key('b').unwrap();
+            assert!(s.panel().is_some());
+            assert!(s.key('.').is_err());
             assert_eq!(before, state(&s.mission.world));
-            screens(&s, |lang, screen| {
-                let question = lang.text(
-                    "사람의 시체입니다. 그래도 훼손하려면 Y",
-                    "Human remains. Press Y to desecrate them.",
-                );
-                assert!(screen.contains(question), "{screen}");
-            });
+            for language in [Language::Ko, Language::En] {
+                for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                    let screen = sized_frame(&s, language, cols, rows);
+                    let question = language.text("사람의 시체입니다.", "Would you dare");
+                    assert!(screen.contains(question), "{screen}");
+                }
+            }
             s.key('y').unwrap();
+            let w = &s.mission.world;
+            assert_eq!(w.corpses().count(), 0);
+            let meat = |it: &crt_core::ItemInstance| w.item_id(it.kind) == "human_flesh";
+            assert!(w.instances().any(|it| meat(&it)));
+            // The work tells its own result and writes no report.
+            assert!(s
+                .mission
+                .campaign
+                .as_ref()
+                .unwrap()
+                .tactics_report
+                .is_none());
+            let mut replay = Session::new(initial);
+            replay.replay(s.commands()).unwrap();
+            assert_eq!(state(&s.mission.world), state(&replay.mission.world));
+            continue;
         }
         assert_eq!(s.mission.world.corpses().count(), 0);
         let report = s.mission.campaign.as_ref().unwrap().tactics_report.unwrap();
         assert!(report.complete && report.products > 0);
-        assert_eq!(s.commands().contains('y'), wave != old);
+        assert!(!s.commands().contains('y'));
         let w = &s.mission.world;
         assert!(report.valid(w));
         let mut forged = report;
@@ -1570,7 +1681,7 @@ fn a_human_body_asks_before_the_knife() {
         assert!(!forged.valid(w));
         let mut empty = report;
         empty.products = 0;
-        assert_eq!(empty.valid(w), wave != old);
+        assert!(!empty.valid(w));
         let mut replay = Session::new(initial);
         replay.replay(s.commands()).unwrap();
         assert_eq!(state(&s.mission.world), state(&replay.mission.world));

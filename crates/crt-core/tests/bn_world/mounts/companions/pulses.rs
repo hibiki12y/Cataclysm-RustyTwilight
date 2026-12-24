@@ -374,7 +374,14 @@ fn temporary_drone_engages_a_visible_enemy_without_a_survivor_kill() {
     assert_eq!(state(&w), state(&copy));
     copy.advance_time(1000).unwrap();
     assert_eq!(copy.monsters().len(), 1);
-    assert_eq!(copy.monsters()[0].position, after);
+    // With nothing left to fight, the drone stumbles as every idle monster of BN does.
+    assert_eq!(
+        copy.monsters()[0].position,
+        Point {
+            x: after.x + 1,
+            ..after
+        }
+    );
     assert_eq!(
         copy.temporary_friendship_moves(&copy.monsters()[0]),
         Some(4800)

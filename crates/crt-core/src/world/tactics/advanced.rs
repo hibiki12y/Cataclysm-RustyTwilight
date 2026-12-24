@@ -176,6 +176,11 @@ impl World<'_> {
         };
         self.reset_aim();
         self.running = false;
+        // BN's fling ends in an impact, also against a wall that stops the
+        // survivor at once, and an impact ends a haul.
+        if strength > 0 {
+            self.stop_haul();
+        }
         let old = self.player;
         for _ in 0..strength.div_ceil(35).min(4) {
             let Some(to) = self.player.neighbor(dir) else {
@@ -204,5 +209,35 @@ impl World<'_> {
             self.enter_water();
             self.refresh_senses();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// A blow that throws the survivor into a wall does not move him, and yet
+    /// ends a haul, as BN's impact does.
+    #[test]
+    fn a_fling_against_a_wall_ends_a_haul() {
+        let data = checkout::data();
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows":["#.."],"fill_ter":"t_floor","terrain":{"#":"t_wall"}}),
+        )
+        .unwrap();
+        let here = Point { x: 1, y: 0 };
+        let mut w = World::new(spec.build(data).unwrap(), here).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_manual_pickup(true);
+        let rock = data.item_kind("rock").unwrap();
+        w.place_ground_stack(here, rock, 1).unwrap();
+        assert!(w.toggle_haul().unwrap());
+        w.knock_player_back(Point { x: 2, y: 0 }, 40);
+        assert_eq!(w.player(), here);
+        assert!(!w.hauling());
+        assert!(w.haul_report().unwrap().stopped);
     }
 }

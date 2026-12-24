@@ -153,6 +153,10 @@ impl<'a> World<'a> {
                     let first = def.tool_initial.min(def.tool_capacity);
                     batch.stored_charges.unwrap_or(first)
                 })
+                .or_else(|| {
+                    self.inner_power(id, self.tool_cells(id)?, def.charges_per_use)
+                        .map(|(_, level)| level)
+                })
                 .or_else(|| cell?.batch.stored_charges)
         });
         matches!(def.kind.as_str(), "TOOL" | "TOOL_ARMOR")

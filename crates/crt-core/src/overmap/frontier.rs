@@ -7,8 +7,11 @@ pub(super) mod roads;
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{Overmap, REGION_SIZE, SECTOR_SIZE};
-use crate::{random::Random, Catalog, Direction, GeneratedMap, Map, MapLibrary, Point, World};
+use super::{levels::closest, Overmap, Vertical, REGION_SIZE, SECTOR_SIZE};
+use crate::{
+    random::Random, world::gates, Catalog, Direction, Distance, GeneratedMap, Map, MapLibrary,
+    Point, Surroundings, Wave, World,
+};
 
 const SIDES: [Direction; 4] = [
     Direction::North,
@@ -17,6 +20,8 @@ const SIDES: [Direction; 4] = [
     Direction::West,
 ];
 const WORLD: u16 = REGION_SIZE * SECTOR_SIZE;
+/// Draws of the same extra before a region goes without it.
+const EXTRA_TRIES: usize = 4;
 
 fn side(direction: Direction) -> Option<usize> {
     SIDES.iter().position(|&d| d == direction)
@@ -163,6 +168,8 @@ pub struct FrontierRegion<'a> {
     pub map_id: String,
     pub generated: GeneratedMap<'a>,
     pub modified: Vec<Point>,
+    /// The map extra that changed the finished section.
+    pub extra: Option<String>,
     roads: [bool; 4],
 }
 
@@ -175,11 +182,18 @@ impl FrontierRegion<'_> {
 #[derive(Clone, Copy, Debug)]
 pub struct Frontier {
     seed: u64,
+    /// The rules of the game. None gives the maps of games without them.
+    wave: Option<Wave>,
 }
 
 impl Frontier {
     pub const fn new(seed: u64) -> Self {
-        Self { seed }
+        Self { seed, wave: None }
+    }
+
+    /// The rules decide whether a new region rolls a map extra.
+    pub const fn with_wave(self, wave: Option<Wave>) -> Self {
+        Self { wave, ..self }
     }
 
     pub(crate) fn world_seed(&self) -> u64 {
@@ -301,6 +315,7 @@ impl Frontier {
                     spawns: Vec::new(),
                 },
                 modified: Vec::new(),
+                extra: None,
                 roads,
             });
         }
@@ -344,11 +359,12 @@ impl Frontier {
                     map_id: id.to_owned(),
                     generated,
                     modified,
+                    extra: None,
                     roads,
                 })
             };
             match attempt() {
-                Ok(region) => return Ok(region),
+                Ok(region) => return self.add_extra(catalog, maps, region),
                 Err(e) => failure = Some(e),
             }
         }
@@ -356,5 +372,150 @@ impl Frontier {
             "no suitable BN site at {coord:?}: {:#}",
             failure.context("empty site list")?
         )
+    }
+
+    /// What a function extra may ask about the neighbors of a region.
+    fn surroundings(&self, coord: RegionCoord) -> Surroundings {
+        Surroundings {
+            roads: SIDES.map(|d| self.road(coord, d)),
+            forest: SIDES.map(|d| {
+                let other = coord.neighbor(d);
+                other.is_some_and(|c| self.kind(c) == RegionKind::Wilderness)
+            }),
+            gates: SIDES.map(|d| self.gate(coord, d)),
+        }
+    }
+
+    /// BN rolls a map extra once the map of a tile is finished, so the extra never changes
+    /// which map a region has. An extra that would close the way is left out.
+    fn add_extra<'a>(
+        &self,
+        catalog: &'a Catalog,
+        maps: &MapLibrary,
+        mut region: FrontierRegion<'a>,
+    ) -> Result<FrontierRegion<'a>> {
+        let Some(wave) = self.wave.filter(|w| w.reaches(gates::W_EXTRAS_CORE)) else {
+            return Ok(region);
+        };
+        // Without the tables a restore would build other maps than the game did.
+        ensure!(maps.has_extras(), "map extras need the start maps");
+        let Some(mut extra) = maps.choose_extra(&region.map_id, region.seed) else {
+            return Ok(region);
+        };
+        let around = self.surroundings(region.coord);
+        let gates = around.gates;
+        let first = gates.into_iter().flatten().next().context("no entrances")?;
+        let stairs = |map: &Map<'_>| {
+            [Vertical::Up, Vertical::Down]
+                .map(|dir| closest(map, Point { x: 0, y: 0 }, dir, Distance::default()))
+        };
+        let mut seeds = Random(extra.seed);
+        for _ in 0..EXTRA_TRIES {
+            extra.seed = seeds.next();
+            let attempt = || -> Result<_> {
+                let Some(generated) =
+                    maps.apply_extra(catalog, &region.generated, &extra, around, wave)?
+                else {
+                    return Ok(None);
+                };
+                ensure!(
+                    roads::open(&generated.map, gates),
+                    "extra closes an entrance"
+                );
+                ensure!(
+                    stairs(&generated.map) == stairs(&region.generated.map),
+                    "extra changes the stairs"
+                );
+                let copy = GeneratedMap {
+                    map: generated.map.clone(),
+                    spawns: generated.spawns.clone(),
+                };
+                // BN drops a monster without a free square, so packs may be crowded.
+                let check = World::from_frontier(copy, region.seed, first)?;
+                for p in gates.into_iter().flatten() {
+                    ensure!(
+                        check.items_at(p).is_empty()
+                            && !check.monsters().iter().any(|m| m.position == p),
+                        "occupied entrance"
+                    );
+                }
+                Ok(Some(generated))
+            };
+            match attempt() {
+                Ok(Some(generated)) => {
+                    region.generated = generated;
+                    region.extra = Some(extra.id);
+                    break;
+                }
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+        Ok(region)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::MapSpec;
+
+    /// What: the check after an extra walks in eight directions. Why: CRT and BN both step
+    /// between two diagonal squares, and `mx_roadworks` closes the road for a walker of four.
+    /// How: a diagonal wall across the whole map lets through, a straight one does not.
+    #[test]
+    fn an_extra_may_leave_a_diagonal_way() {
+        let data = Catalog::from_json(
+            r##"[{"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"terrain","id":"wall","name":"wall","symbol":"#","move_cost":0}]"##,
+        )
+        .unwrap();
+        let map = |wall: fn(usize, usize) -> bool| {
+            let rows: Vec<String> = (0..24)
+                .map(|y| {
+                    (0..24)
+                        .map(|x| if wall(x, y) { '#' } else { '.' })
+                        .collect()
+                })
+                .collect();
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": rows, "terrain": {".": "floor", "#": "wall"}
+            }))
+            .unwrap();
+            spec.build(&data).unwrap()
+        };
+        let gates = [
+            Some(Point { x: 10, y: 0 }),
+            None,
+            Some(Point { x: 10, y: 23 }),
+            None,
+        ];
+        assert!(roads::open(&map(|x, y| x + y == 23), gates));
+        assert!(!roads::open(&map(|_, y| y == 12), gates));
+        assert!(!roads::open(&map(|x, y| x == 10 && y == 23), gates));
+    }
+
+    /// What: a builder can read the roads, the wilderness and the gates around a region. Why:
+    /// BN's road blocks and crashes ask their neighbor tiles. How: compare with the plan for a
+    /// block of regions, which has roads and wilderness.
+    #[test]
+    fn a_builder_sees_the_neighbors() {
+        let plan = Frontier::new(42);
+        let mut seen = (false, false);
+        for x in -5..=5 {
+            for y in -5..=5 {
+                let coord = RegionCoord::new(x, y);
+                let around = plan.surroundings(coord);
+                for (index, side) in SIDES.into_iter().enumerate() {
+                    let other = coord.neighbor(side).unwrap();
+                    assert_eq!(around.roads[index], plan.road(coord, side));
+                    let wild = plan.kind(other) == RegionKind::Wilderness;
+                    assert_eq!(around.forest[index], wild);
+                    assert_eq!(around.gates[index], plan.gate(coord, side));
+                    seen = (seen.0 || around.roads[index], seen.1 || wild);
+                }
+            }
+        }
+        assert_eq!(seen, (true, true));
     }
 }

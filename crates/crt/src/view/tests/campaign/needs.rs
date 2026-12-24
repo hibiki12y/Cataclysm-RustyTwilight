@@ -22,7 +22,8 @@ fn nearby_food_shows_effects_and_why_the_next_meal_is_blocked() {
             ("포만 300s", "Full 300s"),
         ],
     );
-    game.key('!').unwrap();
+    // A survivor who is not thirsty is asked before the water is wasted.
+    game.replay("!.").unwrap();
     shows(
         &game,
         &[("먹음  사과", "Ate  apple"), ("갈증 -3", "Thirst -3")],
@@ -69,7 +70,7 @@ fn drinking_from_a_carried_canteen_refreshes_both_quantities() {
         .find(|it| it.position.is_none() && game.mission.world.contents(it.id).is_some())
         .unwrap()
         .id;
-    game.key('!').unwrap();
+    game.replay("!.").unwrap();
     shows(&game, &[("마심  깨끗한 물", "Drank  clean water")]);
     game.replay(&format!(";{canteen}")).unwrap();
     shows(
@@ -82,9 +83,9 @@ fn drinking_from_a_carried_canteen_refreshes_both_quantities() {
 }
 
 /// Add a perishable BN fish to the shelter. Waiting past its shelf life
-/// replaces the meal shortcut with a warning, preserving the raw-food risks.
+/// adds the rot to the warnings about raw food. The meal stays possible.
 #[test]
-fn raw_fish_warns_about_parasites_and_loses_its_shortcut_after_spoiling() {
+fn raw_fish_warns_about_parasites_and_about_rot_after_spoiling() {
     let (data, maps) = populated_catalog();
     let mut mission = Start {
         campaign: true,
@@ -113,10 +114,15 @@ fn raw_fish_warns_about_parasites_and_loses_its_shortcut_after_spoiling() {
         ],
     );
     game.replay(&format!(",~7~75,{id}")).unwrap();
-    shows(&game, &[("부패", "Rotten"), ("섭취 불가", "Spoiled")]);
-    screens(&game, |lang, screen| {
-        assert!(!screen.contains(lang.text("! 먹기", "! Eat")), "{screen}");
-    });
+    shows(
+        &game,
+        &[
+            ("부패", "Rotten"),
+            ("! 먹기", "! Eat"),
+            ("썩음", "Rotten"),
+            ("건강 추세 -", "Health trend -"),
+        ],
+    );
 }
 
 /// Use a seed that rolls parasites on the first serving of raw fish. The
@@ -128,7 +134,7 @@ fn parasites_are_visible_after_a_risky_meal() {
     let tile = mission.world.player().neighbor(Direction::North).unwrap();
     let id = mission.world.place_single_by_id(tile, "fish").unwrap();
     let mut game = Session::new(mission);
-    game.replay(&format!(",{id}!")).unwrap();
+    game.replay(&format!(",{id}!.")).unwrap();
     shows(&game, &[("질병", "Sick")]);
     game.key('~').unwrap();
     shows(&game, &[("질병", "Sick")]);
@@ -140,7 +146,16 @@ fn parasites_are_visible_after_a_risky_meal() {
 /// hours and check that the clock and HUD show the actual early wake time.
 #[test]
 fn sleeping_shows_the_latest_wake_time_and_reports_early_recovery() {
-    let mut game = campaign(None);
+    // The rules of the release before `sm-sleep`: sleep starts at once.
+    let (data, maps) = populated_catalog();
+    let start = Start {
+        campaign: true,
+        campaign_rules: CampaignRules::Wave(crt_core::Wave::of_release("0.208.0").unwrap()),
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut game = Session::new(start.build(data, Some(maps)).unwrap());
     shows(
         &game,
         &[("17400 kcal", "17400 kcal"), ("갈증 0", "Thirst 0")],
@@ -180,7 +195,8 @@ fn sleeping_shows_the_latest_wake_time_and_reports_early_recovery() {
 #[test]
 fn fatal_thirst_names_the_cause_and_keeps_restart_visible() {
     let mut game = campaign(None);
-    game.replay("~7~7~7~7~7").unwrap();
+    // Sleep debt drops the survivor into naps, and each nap ends its wait.
+    game.replay(&"~7".repeat(12)).unwrap();
     shows(
         &game,
         &[
@@ -225,7 +241,7 @@ fn legacy_campaign_keeps_the_clock_without_metabolism_or_sleep() {
 }
 
 /// Inspect imported milk and a rotten apple through normal inventory keys.
-/// Both languages must identify the seal and refuse the spoiled serving.
+/// Both languages must identify the seal and warn about the spoiled serving.
 #[test]
 fn native_inventory_marks_a_preserving_seal_in_both_languages() {
     let (data, maps) = populated_catalog();
@@ -254,7 +270,12 @@ fn native_inventory_marks_a_preserving_seal_in_both_languages() {
         ],
     );
     game.replay(";;/apple.").unwrap();
-    shows(&game, &[("부패", "Rotten"), ("섭취 불가", "Spoiled")]);
+    shows(&game, &[("부패", "Rotten"), ("썩음", "Rotten")]);
+    game.key('!').unwrap();
+    shows(
+        &game,
+        &[("썩어서 악취가 납니다.", "It is rotten and smells awful.")],
+    );
     assert_eq!(game.mission.world.elapsed_moves(), 0);
 }
 
@@ -379,7 +400,7 @@ fn disease_cure_preview_follows_the_selected_parasite_treatment() {
         .world
         .place_single_by_id(tile, "antiparasitic")
         .unwrap();
-    game.replay(&format!(",{fish}!,{drug}")).unwrap();
+    game.replay(&format!(",{fish}!.,{drug}")).unwrap();
     shows(
         &game,
         &[("기생충 제거 · 통증 +8~24", "Cure parasites · pain +8–24")],
@@ -518,5 +539,160 @@ fn fungicide_taste_preview_follows_the_selected_pack_and_implant() {
             game.mission.world.training().unwrap().effective_morale(),
             next.morale
         );
+    }
+}
+
+/// What: the screens of tainted food of a BN save, in both languages.
+/// Why: dirt shows and stops the meal; hidden poison must stay hidden.
+/// How: import dirty meat and a poisoned mushroom and select each of them.
+#[test]
+fn dirty_food_says_so_and_hidden_poison_does_not() {
+    let (data, _) = populated_catalog();
+    let raw = serde_json::json!({"turn":43200, "player":{
+        "name":"Lin", "str_max":8, "dex_max":8, "int_max":8, "per_max":8, "stamina":8000,
+        "worn":[{"typeid":"backpack"}],
+        "inv":[{"typeid":"meat_cooked","item_tags":["DIRTY"]},
+            {"typeid":"mushroom","charges":1,"poison":4,"item_tags":["HIDDEN_POISON"]}]
+    }});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut game = imported_campaign(save, Start::default());
+    let id = |game: &Session, name: &str| {
+        let world = &game.mission.world;
+        let found = world.instances().find(|it| world.item_id(it.kind) == name);
+        found.unwrap().id
+    };
+    let (meat, mushroom) = (id(&game, "meat_cooked"), id(&game, "mushroom"));
+    game.replay(&format!(";{meat}")).unwrap();
+    shows(&game, &[("(흙투성이)", "(dirty)"), ("흙투성이", "Dirty")]);
+    game.key('!').unwrap();
+    shows(&game, &[("흙투성이라 먹을 수 없습니다.", "Full of dirt.")]);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    game.replay(&format!(";;{mushroom}")).unwrap();
+    screens(&game, |lang, screen| {
+        let poison = lang.text("(유독)", "(poisonous)");
+        assert!(!screen.contains(poison), "{screen}");
+    });
+}
+
+/// A rested survivor who tries to sleep sees the bed and the chance, is
+/// asked at the half hour and can get up. The same keys replay the same game.
+#[test]
+fn a_rested_survivor_is_asked_whether_to_keep_trying() {
+    let mut game = campaign(None);
+    game.replay("~z").unwrap();
+    shows(
+        &game,
+        &[
+            ("잠자리", "Bed:"),
+            ("지금은 잠들 수 없습니다", "you cannot sleep now"),
+            (
+                "소리, 빛, 추위와 통증에도 깹니다.",
+                "Noise, light, cold and pain wake you.",
+            ),
+        ],
+    );
+    game.key('1').unwrap();
+    shows(
+        &game,
+        &[("끝내 잠들지 못했습니다.", "You could not fall asleep.")],
+    );
+    game.replay("~z3").unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&game, language, cols, rows);
+            for (ko, en) in [
+                (
+                    "잠이 오지 않습니다. 계속 청할까요?",
+                    "You have trouble sleeping. Keep trying?",
+                ),
+                ("그만두고 일어납니다", "Get up"),
+                (
+                    "다시 묻지 않고 계속합니다",
+                    "Keep trying and do not ask again",
+                ),
+            ] {
+                assert!(screen.contains(language.text(ko, en)), "{screen}");
+            }
+        }
+    }
+    game.choose("sleep-question", 1, crate::controls::panels::Deed::Act('.'))
+        .unwrap();
+    assert!(!game.mission.world.sleep_question());
+    let mut again = campaign(None);
+    again.replay(game.commands()).unwrap();
+    assert_eq!(
+        serde_json::to_value(again.mission.world.snapshot().unwrap()).unwrap(),
+        serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
+    );
+}
+
+/// An attempt that waits for an answer is asked again after a load, and a lit
+/// lamp is named below the sleep choices. Both are checked by building a new
+/// session from the saved state and by pressing the lamp key in the list.
+#[test]
+fn a_loaded_attempt_asks_again_and_the_lamp_is_named() {
+    let mut game = campaign(None);
+    game.replay("~z3").unwrap();
+    let loaded = Session::new(game.mission.clone());
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&loaded, language, cols, rows);
+            let row = language.text("계속 잠을 청합니다", "Keep trying");
+            assert!(screen.contains(row), "{screen}");
+        }
+    }
+    let mut lit = campaign(None);
+    lit.replay("^~z").unwrap();
+    assert!(lit.mission.world.light_on());
+    shows(
+        &lit,
+        &[(
+            "등불을 켜 두면 잠에서 깰 수 있습니다.",
+            "The lamp can wake you.",
+        )],
+    );
+}
+
+/// The line of the sleep debt shows what the debt costs, also on the narrow
+/// screen. The test writes the greatest debt into the needs and opens the
+/// inventory.
+#[test]
+fn the_greatest_sleep_debt_shows_its_speed_on_a_narrow_screen() {
+    let mut game = campaign(None);
+    let world = &mut game.mission.world;
+    let mut saved = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+    saved["needs"]["sleep_deprivation"] = 8640.into();
+    saved["needs"]["stomach_kcal"] = 2500.into();
+    saved["needs"]["hunger"] = 0.into();
+    let saved = serde_json::from_value(saved).unwrap();
+    world.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    game.key('i').unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&game, language, cols, rows);
+            let speed = language.text("속도 -36", "speed -36");
+            assert!(screen.contains(speed), "{screen}");
+        }
+    }
+}
+
+/// A trait that raises the calorie limit makes the inventory show the reserve
+/// against that limit. The test imports a survivor with the trait and opens
+/// the inventory.
+#[test]
+fn a_raised_calorie_limit_is_shown() {
+    let (data, _) = populated_catalog();
+    let raw = serde_json::json!({"turn":43200,"player":{
+        "name":"Lin","str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
+        "traits":["EATHEALTH"],"stored_calories":22750,"worn":[{"typeid":"backpack"}]
+    }});
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+    let mut game = imported_campaign(save, Start::default());
+    game.key('i').unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&game, language, cols, rows);
+            assert!(screen.contains("22750/22750 kcal"), "{screen}");
+        }
     }
 }

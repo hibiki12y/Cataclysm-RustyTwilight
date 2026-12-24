@@ -1,13 +1,18 @@
 //! Optional grid vehicles. Parts retain BN mount coordinates while the vehicle
 //! rotates. All state, including parked vehicles, belongs to the campaign.
 mod access;
+pub use access::DoorRefusal;
+pub(super) use access::{Walker, CLOSE_MOVES, OPEN_MOVES};
 mod animals;
 mod assembly;
 mod autodrive;
 mod autopilot;
 mod boarding;
 mod cables;
+mod grid;
 pub use cables::{CableOption, TowLine, VehicleCable};
+pub(in crate::world) use grid::{Banks, Links, Pool, Step, Store};
+pub use grid::{GridCable, GridEntry};
 mod comfort;
 mod damage;
 pub use damage::BrokenPart;
@@ -17,6 +22,7 @@ mod farming;
 mod faults;
 mod foldables;
 mod generators;
+pub use generators::{PowerSources, Reactor};
 mod harness;
 mod hazards;
 mod ignition;
@@ -26,8 +32,10 @@ mod lamps;
 mod leaks;
 mod links;
 mod loot;
+pub use loot::LootEntry;
 mod network;
 mod noise;
+pub use noise::{HornState, Ready, Speaker, SpeakerState};
 mod nudge;
 mod place;
 mod power;
@@ -170,6 +178,8 @@ pub(super) struct Fleet {
     /// Only the starting passenger may occupy a non-driving position until exit.
     native_passenger: Option<NativePassenger>,
     breakage: damage::Breakage,
+    /// Grid cables that the import placed.
+    imported_grid: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -269,8 +279,7 @@ impl Vehicle {
             .filter(|p| p.hp > 0)
             .map(|p| (p, &data.parts()[&p.part]))
     }
-    /// The working parts with a flag. Whether a mount blocks movement and
-    /// whether it closes a corner is asked here, so that both stay alike.
+    /// The working parts with a flag.
     fn flagged<'a>(
         &'a self,
         data: &'a VehicleCatalog,
@@ -282,16 +291,15 @@ impl Vehicle {
     }
     /// Whether walls of this vehicle close the diagonal step between these two
     /// squares. BN blocks it when the walls sit on neighbouring mounts and one
-    /// end of the step belongs to the vehicle.
+    /// end of the step belongs to the vehicle. An open door is no wall.
     fn closes(&self, data: &VehicleCatalog, walls: [Point; 2], step: [Point; 2]) -> bool {
-        let mounts = |at: Point| {
-            self.flagged(data, "OBSTACLE")
-                .filter(move |p| self.position(p.offset) == Some(at))
-                .map(|p| p.offset)
+        let [Some(a), Some(b)] = walls.map(|p| self.mount_at(p)) else {
+            return false;
         };
-        step.iter().any(|&p| self.occupies(p))
-            && mounts(walls[0])
-                .any(|a| mounts(walls[1]).any(|b| a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]) == 1))
+        a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]) == 1
+            && step.iter().any(|&p| self.occupies(p))
+            && self.walls(data, a)
+            && self.walls(data, b)
     }
     fn seat(&self, data: &VehicleCatalog) -> Option<Point> {
         self.working(data)
@@ -383,6 +391,7 @@ impl World<'_> {
             data.record_extra(&mut hash, &reads)?;
         }
         self.fleet = Some(Fleet {
+            imported_grid: 0,
             data: data.clone(),
             calendar,
             sight: Default::default(),
@@ -411,7 +420,7 @@ impl World<'_> {
             .vehicles
             .get(id.checked_sub(1)? as usize)
     }
-    fn vehicle_mut(&mut self, id: u32) -> &mut Vehicle {
+    pub(in crate::world) fn vehicle_mut(&mut self, id: u32) -> &mut Vehicle {
         &mut self.fleet.as_mut().expect("enabled").state.vehicles[id as usize - 1]
     }
     pub(in crate::world) fn occupied_mounts(&self) -> impl Iterator<Item = Point> + '_ {
@@ -422,17 +431,8 @@ impl World<'_> {
     /// BN map::move_cost_internal gives only unobstructed vehicle aisles a cost of two.
     pub(super) fn vehicle_aisle(&self, v: &Vehicle, p: Point) -> bool {
         let data = &self.fleet.as_ref().expect("active vehicle").data;
-        let mut aisle = false;
-        for (_, def) in v
-            .working(data)
-            .filter(|(part, _)| v.position(part.offset) == Some(p))
-        {
-            if def.flags.contains("OBSTACLE") {
-                return false;
-            }
-            aisle |= def.flags.contains("AISLE");
-        }
-        aisle
+        v.mount_at(p)
+            .is_some_and(|offset| v.tread(data, offset) == Some(2))
     }
     /// The walls of one vehicle close the step, see [`Vehicle::closes`].
     pub(super) fn vehicle_closes(&self, walls: [Point; 2], step: [Point; 2]) -> bool {
@@ -441,8 +441,13 @@ impl World<'_> {
             vehicle.closes(data, walls, step)
         })
     }
+    /// A closed door or another part that blocks. An open door does not.
     pub(super) fn vehicle_obstacle(&self, p: Point) -> bool {
-        self.vehicle_mount_flag(p, "OBSTACLE")
+        self.vehicle_at(p).is_some_and(|v| {
+            let data = &self.fleet.as_ref().expect("active vehicle").data;
+            v.mount_at(p)
+                .is_some_and(|offset| v.barrier(data, offset).is_some())
+        })
     }
     pub(super) fn vehicle_mount_flag(&self, p: Point, flag: &str) -> bool {
         self.vehicle_at(p).is_some_and(|vehicle| {
@@ -450,6 +455,17 @@ impl World<'_> {
             vehicle
                 .flagged(data, flag)
                 .any(|part| vehicle.position(part.offset) == Some(p))
+        })
+    }
+
+    /// Whether the vehicle on this square has a working part with the flag
+    /// anywhere.
+    pub(super) fn vehicle_flag(&self, p: Point, flag: &str) -> bool {
+        self.vehicle_at(p).is_some_and(|vehicle| {
+            let data = &self.fleet.as_ref().expect("active vehicle").data;
+            vehicle
+                .working(data)
+                .any(|(_, def)| def.flags.contains(flag))
         })
     }
 
@@ -578,6 +594,7 @@ impl World<'_> {
                 ..VehiclePart::new(&mount.part, mount.offset, def.durability)
             });
         }
+        self.stock_reactors(&mut vehicle, fuel_pct);
         vehicle.battery_j =
             vehicle.capacity(&fleet.data, self.map.catalog()) * u64::from(fuel_pct) / 100;
         Ok(vehicle)
@@ -608,19 +625,24 @@ impl World<'_> {
     pub(in crate::world) fn replace_generated_vehicles(
         &mut self,
         edits: &std::collections::BTreeMap<u32, String>,
+        discard_cargo: bool,
     ) -> Result<()> {
         for &id in edits.keys() {
             let v = self.vehicle(id).context("missing generated vehicle")?;
             ensure!(
                 v.zone == self.active_zone()
                     && !self.vehicle_has_cables(id)
-                    && v.cargo.is_empty()
+                    && (discard_cargo || v.cargo.is_empty())
                     && !v.engine_on
                     && v.speed == 0
                     && self.boarded_vehicle().map(|v| v.id) != Some(id),
                 "vehicle has a driver, cargo or motion"
             );
-            self.vehicle_mut(id).parts.clear();
+            let v = self.vehicle_mut(id);
+            v.parts.clear();
+            v.cargo_parts.clear();
+            let old = std::mem::take(&mut v.cargo);
+            self.discard_cargo(&old);
         }
         for (&id, model) in edits {
             let v = self.vehicle(id).expect("checked");

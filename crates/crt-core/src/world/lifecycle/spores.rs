@@ -21,6 +21,7 @@ const ID: &str = "mon_spore";
 pub(super) static AGAIN: BirthCause = BirthCause {
     name: "fungicide",
     wave: 2,
+    body_only: false,
     allows: |_, birth| birth.kind == ID && birth.maker.is_none() && birth.side == Side::Wild,
     shape: |_, _| {},
 };

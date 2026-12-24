@@ -760,6 +760,22 @@ impl<'a> World<'a> {
         self.invalidate_visibility();
     }
 
+    /// The fire that a cutting torch leaves in goods: BN's `add_field` with
+    /// an intensity of 1 and an age of 10 minutes.
+    pub(in crate::world) fn torch_fire(&mut self, p: Point) {
+        if self.environment.is_none() || self.map.at(p).is_none() {
+            return;
+        }
+        let i = index(&self.map, p);
+        let e = self.environment.as_mut().expect("enabled");
+        let fire = Cloud {
+            intensity: 1,
+            age: 600,
+        };
+        e.here.feed(&self.map, i, fire);
+        self.invalidate_visibility();
+    }
+
     /// Lit explosives stay with their timer, and bodies with their own rules.
     fn fireproof(&self, id: u64) -> bool {
         self.item_state(id).is_some_and(|s| s.corpse.is_some())
@@ -772,7 +788,7 @@ impl<'a> World<'a> {
 
     /// The units of a pile as BN stacks: equal packs of a type that counts by
     /// charges are one.
-    fn stacks(&self, pile: &[u64]) -> Vec<(Item, Vec<u64>)> {
+    pub(in crate::world) fn stacks(&self, pile: &[u64]) -> Vec<(Item, Vec<u64>)> {
         type Key = (Item, Option<NativeItemState>, (u32, i128, i128));
         let mut out: Vec<(Item, Vec<u64>)> = Vec::new();
         let mut packs: Vec<(Key, usize)> = Vec::new();

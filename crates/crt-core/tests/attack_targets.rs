@@ -2,7 +2,7 @@
 //! the saves that keep them.
 use crt_core::{
     community::{CommunityCatalog, NpcAction},
-    Action, AttackReport, Catalog, Combatant, DamageType,
+    Action, AttackReport, BodyPart, Catalog, Combatant, DamageType,
     Direction::East,
     HitResult, MapSpec, Outcome, Point, Survivor, Wave, World,
 };
@@ -100,41 +100,78 @@ fn a_fight_with_a_resident_is_reported_in_new_games_only() {
 fn fight_a_resident(before: Option<Wave>) {
     let new = Some(Wave::CURRENT);
     let (mut w, mut old) = (corridor(new), corridor(before));
-    for (w, wave) in [(&mut w, new), (&mut old, before)] {
+    for (w, wave, hp) in [(&mut w, new, 8), (&mut old, before, 14)] {
         w.spawn_npc("thug", at(1)).unwrap();
         // Weak enough to lose this fight.
         let mut weak = save(w);
-        weak["community"]["npcs"][0]["hp"] = json!(14);
+        weak["community"]["npcs"][0]["hp"] = json!(hp);
         *w = load(corridor(wave), weak).unwrap();
     }
+    let part_hp = |w: &World<'_>, part: BodyPart| {
+        let npc = w.npc(1).unwrap();
+        npc.profile()
+            .and_then(|p| p.parts.as_ref())
+            .and_then(|parts| parts.iter().find(|(p, _)| *p == part.main()))
+            .map_or_else(
+                || {
+                    if part.main() == BodyPart::Torso {
+                        npc.hp
+                    } else {
+                        npc.max_hp()
+                    }
+                },
+                |(_, p)| p.hp,
+            )
+    };
     let (mut end, mut counters) = (Outcome::Hit, 0);
-    for blow in 0..100 {
-        let (mine, theirs) = (w.npc(1).unwrap().hp, w.hp());
+    for _ in 0..100 {
+        let old_parts = BodyPart::MAIN.map(|part| (part, part_hp(&w, part)));
+        let theirs = w.hp();
         end = w.apply(Action::Step(East));
-        assert_eq!(old.apply(Action::Step(East)), end);
-        assert_eq!(without_reports(&w), without_reports(&old), "blow {blow}");
-        assert_eq!(attacks(&old), []);
-
         let log = attacks(&w);
         let dealt = |hit: &AttackReport| hit.damage.iter().map(|row| row.dealt).sum::<u16>();
         assert_eq!(log[0].attacker, Combatant::Player);
         assert_eq!(log[0].defender, Combatant::Resident(1));
-        assert_eq!(log[0].result, HitResult::Hit);
-        assert_eq!(dealt(&log[0]), mine - w.npc(1).unwrap().hp);
+        if let Some(part) = log[0].part {
+            assert!(matches!(
+                log[0].result,
+                HitResult::Hit | HitResult::Critical
+            ));
+            let before_hp = old_parts
+                .into_iter()
+                .find(|(p, _)| *p == part.main())
+                .unwrap()
+                .1;
+            let lost = if w.npc(1).unwrap().alive() {
+                before_hp - part_hp(&w, part)
+            } else {
+                before_hp
+            };
+            assert_eq!(dealt(&log[0]), lost);
+        } else {
+            assert!(matches!(log[0].result, HitResult::Dodge | HitResult::Miss));
+            assert_eq!(dealt(&log[0]), 0);
+        }
         assert_eq!(dealt(&log[0]), w.damage_dealt());
-        if let [_, counter] = log {
+        // An unarmed resident swings faster than the survivor, so a turn may
+        // carry zero, one or more counterblows (and limb hits leave vital HP).
+        let mut taken = 0;
+        for counter in &log[1..] {
             assert_eq!(counter.attacker, Combatant::Resident(1));
             assert_eq!(counter.defender, Combatant::Player);
-            assert_eq!(counter.damage[0].kind, DamageType::Bash);
-            assert_eq!(dealt(counter), w.damage_taken());
-            assert!(w.hp() < theirs);
-            counters += 1;
-        } else {
-            assert_eq!((log.len(), w.damage_taken()), (1, 0));
+            if matches!(counter.result, HitResult::Hit | HitResult::Critical) {
+                assert_eq!(counter.damage[0].kind, DamageType::Bash);
+                let hit = dealt(counter);
+                taken += hit;
+                counters += usize::from(hit > 0);
+            } else {
+                assert!(counter.damage.is_empty());
+            }
         }
+        assert_eq!(taken, w.damage_taken());
+        assert!(w.hp() <= theirs);
         w = load(corridor(new), save(&w)).unwrap();
-        old = load(corridor(before), save(&old)).unwrap();
-        if end != Outcome::Hit {
+        if !matches!(end, Outcome::Hit | Outcome::Missed) {
             break;
         }
     }
@@ -142,6 +179,24 @@ fn fight_a_resident(before: Option<Wave>) {
     assert!(counters > 1);
     // The report still names the dead.
     assert_eq!(w.npc(1).unwrap().hp, 0);
+
+    // Earlier campaigns have no report and keep their deterministic fight.
+    let (mut old_end, mut old_counters) = (Outcome::Hit, 0);
+    for _ in 0..100 {
+        let theirs = old.hp();
+        old_end = old.apply(Action::Step(East));
+        assert_eq!(attacks(&old), []);
+        if old.hp() < theirs {
+            old_counters += 1;
+        }
+        old = load(corridor(before), save(&old)).unwrap();
+        if old_end != Outcome::Hit {
+            break;
+        }
+    }
+    assert_eq!(old_end, Outcome::Killed);
+    assert!(old_counters > 1);
+    assert_eq!(old.npc(1).unwrap().hp, 0);
 }
 
 /// A companion strikes a monster beside it. The report names both and takes
@@ -149,25 +204,35 @@ fn fight_a_resident(before: Option<Wave>) {
 #[test]
 fn a_companion_and_a_monster_are_both_named() {
     let [oldest, last] = earlier();
-    for (wave, reports) in [(oldest, 0), (last, 0), (Some(Wave::CURRENT), 1)] {
+    for (wave, reports) in [(oldest, false), (last, false), (Some(Wave::CURRENT), true)] {
         let mut start = corridor(wave);
         start.spawn_monster(at(2), "raider").unwrap();
         let mut w = start.clone();
         w.spawn_npc("cook", at(1)).unwrap();
         w.interact_npc(1, NpcAction::Follow).unwrap();
-        let before = w.monsters()[0].hp;
-        w.apply(Action::Wait);
-        let lost = before - w.monsters()[0].hp;
+        // A rolled blow of this release can miss.
+        let mut lost = 0;
+        for _ in 0..20 {
+            let before = w.monsters()[0].hp;
+            w.apply(Action::Wait);
+            lost = before - w.monsters()[0].hp;
+            if lost > 0 {
+                break;
+            }
+        }
         assert!(lost > 0);
         let blows: Vec<_> = attacks(&w)
             .iter()
             .filter(|a| a.attacker == Combatant::Resident(1))
             .collect();
-        assert_eq!(blows.len(), reports);
+        // A quick swing of this release leaves moves for a second one.
+        assert_eq!(!blows.is_empty(), reports);
+        let mut dealt = 0;
         for blow in blows {
             assert_eq!(blow.defender, Combatant::Monster("raider".into()));
-            assert_eq!(blow.damage[0].dealt, lost);
+            dealt += blow.damage.iter().map(|row| row.dealt).sum::<u16>();
         }
+        assert_eq!(dealt, if reports { lost } else { 0 });
         assert_eq!(save(&load(start, save(&w)).unwrap()), save(&w));
     }
 }
@@ -194,7 +259,9 @@ fn a_resident_in_a_fight_does_not_wake_the_survivor() {
             assert_eq!(attacks(&w), []);
             without_reports(&w)
         };
-        let new = rest(Some(Wave::CURRENT));
+        // The rolled blows of this release change the fight, not the sleep.
+        rest(Some(Wave::CURRENT));
+        let new = rest(Some(Wave::of_release("0.209.0").unwrap()));
         for wave in earlier() {
             assert_eq!(rest(wave), new);
         }

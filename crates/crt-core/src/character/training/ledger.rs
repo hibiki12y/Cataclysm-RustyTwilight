@@ -149,6 +149,8 @@ pub(crate) struct MoodRules<'a> {
     /// The timed effects that play started or changed, each with the time of
     /// a dose. Nothing when play left the effects of the start alone.
     pub doses: Option<Vec<(&'a str, u32)>>,
+    /// The effects that a blood filter has removed in play.
+    pub purged: &'a [&'a str],
 }
 
 /// logarithmic_range: 1 at the start of the decay and 0 from its end on. The
@@ -624,10 +626,12 @@ impl Ledger {
         };
         let ended =
             |old: &Drug| rules.doses.is_some() && rules.data.effect_rule(&old.effect).is_some();
+        let purged = |old: &Drug| rules.purged.contains(&old.effect.as_str());
         self.drugs.iter().all(|d| aged(d) || dosed(d))
             && initial.drugs.iter().all(|old| {
                 old.seconds <= turns
                     || ended(old)
+                    || purged(old)
                     || self.drugs.iter().any(|d| d.effect == old.effect)
             })
     }
@@ -699,6 +703,15 @@ impl Training {
             (Some(i), Some(drug)) => ledger.drugs[i] = drug,
             (Some(i), None) => drop(ledger.drugs.remove(i)),
             (None, drug) => ledger.drugs.extend(drug),
+        }
+    }
+
+    /// End the drugs of these effects, also those without a timed effect.
+    pub(crate) fn purge_drugs(&mut self, effects: &[&str]) {
+        if let Some(ledger) = &mut self.ledger {
+            ledger
+                .drugs
+                .retain(|d| !effects.contains(&d.effect.as_str()));
         }
     }
 

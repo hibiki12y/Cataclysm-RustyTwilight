@@ -310,7 +310,7 @@ fn row_lines(row: &PanelRow, cols: u16) -> Vec<String> {
     wrap(&row.cells.join(" "), usize::from(cols).saturating_sub(6))
 }
 
-/// Lines of the detail that a list shows.
+/// Lines of the detail that a list shows, except the list of work.
 const DETAIL_LINES: usize = 3;
 
 fn all_detail_lines(row: &PanelRow, width: usize) -> Vec<String> {
@@ -746,11 +746,17 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
     let chosen = list.rows.iter().position(|row| row.selected);
     let sizes = columns(&list.rows, width.saturating_sub(4));
     let mut detail = chosen.map_or(Vec::new(), |i| all_detail_lines(&list.rows[i], width));
+    // The detail of a work has its price, its note and up to two warnings.
+    let most = if list.id == "work" {
+        DETAIL_LINES + 2
+    } else {
+        DETAIL_LINES
+    };
     // A chosen row that is cut is written out again, so that similar names
     // can be told apart, unless the lines of its detail show all that is cut.
     let full = chosen.filter(|&i| {
         let row = &list.rows[i];
-        let shown = detail.len() <= DETAIL_LINES;
+        let shown = detail.len() <= most;
         let mut both = row.cells.iter().zip(&sizes);
         both.any(|(cell, &size)| cell.width() > size && !(shown && row.detail.contains(cell)))
     });
@@ -761,7 +767,7 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
             width,
         )
     });
-    detail.truncate(DETAIL_LINES);
+    detail.truncate(most);
     let below = below(list, width);
     let room = usize::from(rows)
         .saturating_sub(1 + full.len() + detail.len() + below.len())

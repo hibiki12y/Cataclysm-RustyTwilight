@@ -56,6 +56,10 @@ impl Language {
             return panels::current(game, self).map_or(Vec::new(), |list| list.actions);
         }
         let (current, keys) = self.actions(game);
+        // A seated survivor has the driving actions in place of the main list.
+        // Only that list of an open screen offers the vehicle (`$`), and the
+        // lists, which include the devices of the vehicle, stay in reach.
+        let seated = current && keys.iter().any(|&(key, _)| key == '$');
         let keys = keys.into_iter().map(|(key, label)| {
             let pick = if current {
                 Command::Key { key }
@@ -64,7 +68,7 @@ impl Language {
             };
             item(Some(key), label, pick)
         });
-        let lists = game.lists().filter(|_| !current).map(|def| {
+        let lists = game.lists().filter(|_| !current || seated).map(|def| {
             let (ko, en) = def.label;
             let id = def.id.into();
             item(def.key, self.text(ko, en), Command::Panel { id })
@@ -315,6 +319,10 @@ impl Language {
                 ('g', tr("분리", "Remove mod")),
             ],
             Mode::Carried | Mode::Nearby if game.menu.deploying => directions(),
+            Mode::Carried | Mode::Nearby if game.menu.confirm_meal => vec![
+                ('.', tr("먹기", "Eat it")),
+                ('l', tr("그만두기", "Leave it")),
+            ],
             Mode::Carried if game.menu.aiming => directions(),
             Mode::Carried if game.menu.power.is_some() => digits(),
             Mode::Carried | Mode::Nearby if game.menu.pour_from.is_some() => vec![
@@ -380,16 +388,27 @@ impl Language {
                 }
                 if world.gun_maintenance_enabled()
                     && !mission.phase.finished()
-                    && selected.is_some_and(|it| !world.gun_maintenance_options(it.id).is_empty())
+                    && selected.is_some_and(|it| {
+                        !world.gun_maintenance_options(it.id).is_empty()
+                            || world.gun_to_clean(it.id).is_some()
+                    })
                 {
                     actions.push(('l', tr("총기 정비", "Gun maintenance")));
                 }
                 if mission.recipes().is_some()
-                    && !selected.is_some_and(|it| world.caged_cat(it.id).is_some())
+                    && !selected.is_some_and(|it| world.holds_animal(it.id))
                 {
                     actions.extend([
                         ('b', tr("읽기", "Read")),
-                        ('m', tr("수선", "Mend")),
+                        (
+                            'm',
+                            if world.gun_upkeep() && selected.is_some_and(|it| world.firearm(it.id))
+                            {
+                                tr("총 수리", "Fix gun")
+                            } else {
+                                tr("수선", "Mend")
+                            },
+                        ),
                         ('z', tr("분해", "Salvage")),
                     ]);
                 }
@@ -622,6 +641,18 @@ impl Language {
                     ('y', tr("기술 목록", "Skill list")),
                 ]
             }
+            Mode::Community if game.community.drafting(world) => vec![
+                ('i', tr("대화", "Talk")),
+                ('m', tr("의뢰", "Mission")),
+                ('b', tr("구매", "Buy")),
+                ('s', tr("판매", "Sell")),
+                ('d', tr("기부", "Donate")),
+                ('j', tr("다음 줄", "Next line")),
+                ('k', tr("이전 줄", "Previous line")),
+                ('l', tr("전부", "All")),
+                ('h', tr("없음", "None")),
+                ('.', tr("확정", "Confirm")),
+            ],
             Mode::Community if game.community.input.lists_lessons() => {
                 let training = game.community.input == crate::controls::CommunityInput::Train;
                 let actor = game.community.selected(world);
@@ -1044,7 +1075,12 @@ impl Language {
                     && game.vehicle.input == VehicleInput::Drive
                     && (game.mission.world.boarded_vehicle().is_none()
                         || game.mission.world.passenger_only());
-                if !game.menu.aiming && !game.menu.deploying && !cannot_coast && !empty_transfer {
+                if !game.menu.aiming
+                    && !game.menu.deploying
+                    && !game.menu.confirm_meal
+                    && !cannot_coast
+                    && !empty_transfer
+                {
                     commands.push(('.', label));
                 }
             }

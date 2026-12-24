@@ -26,7 +26,7 @@ pub enum PowerMode {
     Discharge,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MaintenanceMenu {
     pub method: GunMaintenance,
@@ -60,6 +60,9 @@ pub struct ItemMenu {
     /// The selected robot is waiting for a deployment direction.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deploying: bool,
+    /// The selected food has warnings and waits for the answer to eat it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub confirm_meal: bool,
     /// The list mode still identifies the source. The cursor now selects a destination.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pour_from: Option<u64>,
@@ -74,6 +77,14 @@ pub struct ItemMenu {
     pub callback_key: Option<char>,
 }
 
+/// Whether `!` must ask first: the meal can be eaten and has warnings.
+fn asks_before_eating(world: &World, id: u64) -> bool {
+    world.consume_cost(id).is_some()
+        && world
+            .meal_preview(id)
+            .is_some_and(|meal| !meal.warnings.is_empty())
+}
+
 impl ItemMenu {
     /// Left is a direction only after entering a prompt. Selecting an
     /// item and pressing Left must never activate it.
@@ -85,8 +96,13 @@ impl ItemMenu {
         if !mode.item_list() {
             return *self == Self::default();
         }
-        !(self.deploying && self.maintenance.is_some())
-            && (self.maintenance.is_none() && !self.deploying
+        let prompts = [
+            self.deploying,
+            self.confirm_meal,
+            self.maintenance.is_some(),
+        ];
+        prompts.into_iter().filter(|&open| open).count() <= 1
+            && (!prompts.contains(&true)
                 || (!self.gun_mods
                     && self.id.is_some()
                     && !self.typing_id
@@ -130,7 +146,7 @@ impl ItemMenu {
     fn on_list(world: &World, mode: Mode, it: ItemInstance) -> bool {
         match it.position {
             None => mode == Mode::Carried,
-            Some(pos) => mode == Mode::Nearby && world.can_access_items(pos),
+            Some(pos) => mode == Mode::Nearby && world.can_pick_up_at(pos),
         }
     }
 
@@ -140,19 +156,24 @@ impl ItemMenu {
         if self.callback_key.is_some() {
             return self.pending_callback(world, mode).is_some();
         }
+        if self.confirm_meal {
+            return self.id.is_some_and(|id| {
+                self.index(&self.rows(world, mode)).is_some() && asks_before_eating(world, id)
+            });
+        }
         if self.deploying {
             return self.id.is_some_and(|id| {
                 self.index(&self.rows(world, mode)).is_some()
                     && world.robot_deployment(id).is_some_and(|p| !p.random)
             });
         }
-        if let Some(menu) = self.maintenance {
+        if let Some(menu) = &self.maintenance {
             return self.id.is_some_and(|id| {
                 self.index(&self.rows(world, mode)).is_some()
                     && world
                         .gun_maintenance_options(id)
                         .iter()
-                        .any(|&(m, s)| menu.method == m && menu.offset < requirements(s).max(1))
+                        .any(|(m, s)| menu.method == *m && menu.offset < requirements(s).max(1))
             });
         }
         if self.gun_mods {
@@ -183,6 +204,7 @@ impl ItemMenu {
         let key = self.callback_key?;
         if self.gun_mods
             || self.deploying
+            || self.confirm_meal
             || self.maintenance.is_some()
             || !mode.item_list()
             || self.pour_from.is_some()
@@ -370,19 +392,23 @@ impl Session<'_> {
                 let n = requirements(options[index].1).max(1);
                 menu.offset = (menu.offset + if key == 'a' { n - 1 } else { 1 }) % n;
             }
-            'w' | 'k' | 's' | 'j' | '1'..='4' => {
+            'w' | 'k' | 's' | 'j' | '1'..='9' => {
                 let next = match key {
                     'w' | 'k' => (index + count - 1) % count,
                     's' | 'j' => (index + 1) % count,
                     _ => (key as u8 - b'1') as usize,
                 };
-                menu.method = options.get(next).context("select a listed method")?.0;
+                let listed = options.get(next).context("select a listed method")?;
+                menu.method = listed.0.clone();
                 menu.offset = 0;
             }
             '.' => {
                 self.mission
                     .item_work(id, ItemWork::Maintain(menu.method))?;
-                self.record_item_work(id, &format!("l{}.", index + 1));
+                // Each key is replayed alone, so a later entry is reached
+                // from the ninth with the down key.
+                let down = "s".repeat(index.saturating_sub(8));
+                self.record_item_work(id, &format!("l{}{down}.", index.min(8) + 1));
                 return Ok(());
             }
             _ => bail!("choose a maintenance method"),
@@ -442,7 +468,7 @@ impl Session<'_> {
             }
             return Ok(());
         }
-        if let Some(menu) = self.menu.maintenance {
+        if let Some(menu) = self.menu.maintenance.clone() {
             return self.maintenance_key(menu, key);
         }
         if let Some(mode) = self.menu.power {
@@ -469,6 +495,15 @@ impl Session<'_> {
                 .map(|i| rows[i])
                 .context("no matching item in this list")
         };
+        if self.menu.confirm_meal {
+            // Only Enter eats. A second `!` must not.
+            if key == '.' {
+                self.act(key, Action::ConsumeAnyway(selected()?.id));
+            } else {
+                self.menu.confirm_meal = false;
+            }
+            return Ok(());
+        }
         if self.menu.deploying {
             let direction = direction_for_key(key).context("expected a robot direction")?;
             return self.place_robot(selected()?.id, Some(direction));
@@ -600,14 +635,31 @@ impl Session<'_> {
             }
             (_, Some(_)) => bail!("select a destination container"),
             ('l', None) if world.gun_maintenance_enabled() && !self.mission.phase.finished() => {
-                let id = selected()?.id;
+                let shown = selected()?.id;
+                let mut id = shown;
+                if world.gun_maintenance_options(id).is_empty() {
+                    if let Some(gun) = world.gun_to_clean(id) {
+                        id = gun;
+                    } else if world.gun_cleaner(id) {
+                        self.notice = Some(super::Notice::NoGunToClean);
+                        return Ok(());
+                    }
+                }
                 let options = world.gun_maintenance_options(id);
                 let method = options
                     .iter()
-                    .find(|(m, _)| world.work_remaining(id, ItemWork::Maintain(*m)).is_some())
+                    .find(|(m, _)| {
+                        let task = ItemWork::Maintain(m.clone());
+                        world.work_remaining(id, task).is_some()
+                    })
                     .or_else(|| options.first())
                     .context("no gun faults to mend")?
-                    .0;
+                    .0
+                    .clone();
+                // Another gun than the selected tool may not match the search.
+                if id != shown {
+                    self.menu.filter.clear();
+                }
                 self.menu.id = Some(id);
                 self.menu.typing_id = false;
                 self.menu.count = None;
@@ -655,7 +707,15 @@ impl Session<'_> {
                 self.announce(notice);
             }
             ('!', None) if world.needs().is_some() && !self.mission.phase.finished() => {
-                self.act(key, Action::Consume(selected()?.id));
+                let id = selected()?.id;
+                if asks_before_eating(world, id) {
+                    self.menu.id = Some(id);
+                    self.menu.typing_id = false;
+                    self.menu.count = None;
+                    self.menu.confirm_meal = true;
+                } else {
+                    self.act(key, Action::Consume(id));
+                }
             }
             ('@', None) if carried && world.ranged_enabled() => {
                 return self.begin_aim(Some(selected()?.id));
@@ -698,7 +758,8 @@ impl Session<'_> {
             {
                 let id = selected()?.id;
                 ensure!(
-                    world.shield_instance() == Some(id),
+                    world.shield_instance() == Some(id)
+                        || world.splints().iter().any(|&(worn, _)| worn == id),
                     "select the shield you are wearing"
                 );
                 let side = if key == '[' { Side::Left } else { Side::Right };

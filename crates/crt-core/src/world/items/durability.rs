@@ -16,7 +16,9 @@ pub struct WeaponCondition {
 
 impl World<'_> {
     pub(in crate::world) fn weapon_durability(&self, kind: Item) -> Option<DurabilityStats> {
-        let mut stats = self.base_weapon_durability(kind)?;
+        let mut stats = self
+            .base_weapon_durability(kind)
+            .or_else(|| self.held_part(kind).map(|part| part.1))?;
         if let Some(limit) = self.wreck_limit(kind) {
             stats.max_damage = limit;
         }
@@ -88,6 +90,12 @@ impl World<'_> {
     /// Apply a confirmed melee wear event without consuming another turn.
     /// Return true on destruction, false on damage, or None for an invalid target.
     pub fn damage_weapon(&mut self, id: u64) -> Option<bool> {
+        self.wear_weapon(id, true)
+    }
+
+    /// One damage step. `spill` is for melee wear: BN destroys the contents of
+    /// a gun that a failed gunmod installation breaks.
+    pub(super) fn wear_weapon(&mut self, id: u64, spill: bool) -> Option<bool> {
         let item = self.instance(id)?;
         let def = self.item_definition(item.kind)?;
         if self.hp == 0 || item.position.is_some() || def.flags.contains("UNBREAKABLE_MELEE") {
@@ -95,6 +103,11 @@ impl World<'_> {
         }
         let limit = self.weapon_durability(item.kind)?.max_damage;
         if self.absorb_reinforcement(id, 1) == 0 {
+            #[cfg(feature = "lua")]
+            self.lua_reinforcement_lost(item.kind);
+            return Some(false);
+        }
+        if self.spend_worn_charge(id, item.kind) {
             return Some(false);
         }
         let step = self.wear_step(item.kind);
@@ -109,15 +122,22 @@ impl World<'_> {
             }
             return Some(false);
         }
+        // If every adjacent square is blocked, leave the occupied carrier
+        // at maximum damage until there is room to escape.
         if let Some((uid, _)) = self.caged_cat(id) {
-            // If every adjacent square is blocked, leave the occupied
-            // carrier at maximum damage until there is room to escape.
             self.spill_caged_cat(uid)?;
+        } else if !self.release_before_breaking(id) {
+            return Some(false);
         }
+        #[cfg(feature = "lua")]
+        self.lua_weapon_destroyed(item.kind, limit);
         if self.items.weapon == Some(id) {
             self.items.equip_weapon(None);
         }
         self.eject_tool_cell(id);
+        if spill {
+            self.spill_broken_weapon(id);
+        }
         // Contents spill on breakage. CRT does not retain loose liquid on
         // the map, so the contained stack leaves play with its vessel.
         self.spill_at_item(id);

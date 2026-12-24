@@ -4,6 +4,7 @@ use crt_core::MechAction;
 
 use super::{fit_name, marks::Tone, Language, Place, View};
 use crate::{
+    client::Refused,
     controls::{Notice, Session},
     messages::Message,
     mission::Mission,
@@ -33,6 +34,37 @@ impl Session<'_> {
 }
 
 impl View {
+    /// The answer to a refused command. Its text never comes from an error.
+    pub(super) fn refusal(&self, kind: Refused) -> Told {
+        let tr = |ko, en| self.language.text(ko, en);
+        told(
+            Tone::Warn,
+            match kind {
+                Refused::NotNow => tr(" 지금은 할 수 없습니다.", " You cannot do that now."),
+                Refused::Unreachable => tr(
+                    " 아는 지형에 이동 가능한 칸을 선택하세요.",
+                    " Choose a reachable tile on known terrain.",
+                ),
+                Refused::WalkStopped => tr(
+                    " 이동 중지. 앞쪽 상황을 확인하세요.",
+                    " Walk stopped. Check the way ahead.",
+                ),
+                Refused::Slot => tr(
+                    " 저장 슬롯을 사용할 수 없습니다.",
+                    " The save slot cannot be used.",
+                ),
+                Refused::Text => tr(
+                    " 이 입력은 받을 수 없습니다.",
+                    " That entry is not accepted.",
+                ),
+                Refused::Gone => tr(
+                    " 목록이 바뀌었습니다. 다시 고르세요.",
+                    " The list has changed. Choose again.",
+                ),
+            },
+        )
+    }
+
     /// The words of a notice. They start with the margin of the row.
     pub(super) fn notice(&self, game: &Mission, notice: &Notice) -> Told {
         let tr = |ko, en| self.language.text(ko, en);
@@ -113,6 +145,10 @@ impl View {
                     },
                     robot.hp
                 ),
+            ),
+            Notice::NoGunToClean => told(
+                Tone::Warn,
+                tr(" 손볼 총이 없습니다.", " There is no gun to clean or mend."),
             ),
             Notice::RobotBlocked => told(
                 Tone::Warn,

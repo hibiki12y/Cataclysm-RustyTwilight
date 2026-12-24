@@ -72,6 +72,7 @@ impl Items {
                 .map(|(id, state)| (id + offset, state)),
         );
         self.native.import_ground(incoming.native, offset);
+        self.nested.extend(incoming.nested.shifted(offset));
         self.native_tags.extend(
             incoming
                 .native_tags
@@ -269,5 +270,440 @@ impl Ground {
             .range(..=id)
             .next_back()
             .is_some_and(|(&first, b)| id - first < u64::from(b.units()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, MapSpec, Survivor, Wave};
+    use serde_json::{json, Value};
+
+    const HERE: Point = Point { x: 1, y: 0 };
+    const EAST: Point = Point { x: 2, y: 0 };
+    const FAR: Point = Point { x: 3, y: 0 };
+
+    fn floor<'a>(data: &'a Catalog, fill: &str) -> World<'a> {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":fill})).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w
+    }
+
+    fn game() -> World<'static> {
+        let data = crate::catalog::checkout::data();
+        let mut w = floor(data, "t_floor");
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w
+    }
+
+    /// Load the save into a fresh game and check that it writes the same.
+    fn reload(w: &World) {
+        let data = crate::catalog::checkout::data();
+        let saved = w.snapshot().unwrap();
+        let mut fresh = game();
+        if w.water_sources_enabled() {
+            fresh = with_water(fresh);
+        }
+        fresh
+            .restore_snapshot(&saved, |_| Ok(floor(data, "t_floor")))
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(fresh.snapshot().unwrap()).unwrap(),
+            serde_json::to_value(saved).unwrap()
+        );
+    }
+
+    fn with_water(mut w: World<'static>) -> World<'static> {
+        w.enable_needs().unwrap();
+        w.seed_combat(42);
+        w.enable_settlement(crate::Calendar::default()).unwrap();
+        w.enable_environment(crate::Calendar::default(), 42)
+            .unwrap();
+        w.enable_food_temperature().unwrap();
+        w.enable_water_sources(42).unwrap();
+        w
+    }
+
+    fn put(w: &mut World, at: Point, id: &str) -> u64 {
+        w.place_single_by_id(at, id).unwrap()
+    }
+
+    fn pour(w: &mut World, bottle: u64, charges: u16) -> u64 {
+        pour_of(w, "water_clean", bottle, charges)
+    }
+
+    fn pour_of(w: &mut World, liquid: &str, bottle: u64, charges: u16) -> u64 {
+        let water = w.map.catalog().item_kind(liquid).unwrap();
+        w.place_liquid(bottle, water, charges).unwrap()
+    }
+
+    /// Move a floor item below `parent` as a restored save would, without the
+    /// time and the rules of a player action.
+    fn nest(w: &mut World, child: u64, parent: u64) {
+        w.items.isolate(child);
+        let mut batch = w.items.batches.remove(&child).unwrap();
+        let at = batch.position.take().unwrap();
+        w.items.remove_ground(at, batch.kind, 1);
+        w.items.nested.insert(parent, child, batch);
+    }
+
+    fn total(w: &World, id: &str) -> u32 {
+        let kind = w.map.catalog().item_kind(id).unwrap();
+        w.items.quantities.get(&kind).map_or(0, |q| q.total)
+    }
+
+    /// Everything below `id`, with its parent, in the order of the list.
+    fn tree(w: &World, id: u64) -> Vec<(u64, u64, String)> {
+        w.nested(id)
+            .map(|n| (n.id, n.parent, w.item_id(n.kind).to_owned()))
+            .collect()
+    }
+
+    fn row(id: u64, parent: u64, kind: &str) -> (u64, u64, String) {
+        (id, parent, kind.to_owned())
+    }
+
+    /// The items of a new zone get ids above those in use. A sack with a
+    /// hammer, a zipper bag around a screwdriver and a bottle of water has to
+    /// arrive with every child, parent link, liquid id, label and opened pack
+    /// shifted by the same number, beside the tree that was already there.
+    #[test]
+    fn a_new_zone_shifts_nested_ids_and_parents() {
+        let data = crate::catalog::checkout::data();
+        let mut w = game();
+        let stone = put(&mut w, EAST, "rock");
+        let old_sack = put(&mut w, EAST, "bag_canvas");
+        let old_hammer = put(&mut w, EAST, "hammer");
+        nest(&mut w, old_hammer, old_sack);
+        assert_eq!([stone, old_sack, old_hammer], [1, 2, 3]);
+
+        let mut new = floor(data, "t_floor");
+        let ids = [
+            "bag_canvas",
+            "hammer",
+            "bag_zipper",
+            "aspirin",
+            "bottle_plastic",
+        ]
+        .map(|id| put(&mut new, EAST, id));
+        let [sack, hammer, zipper, pills, bottle] = ids;
+        assert_eq!(pour(&mut new, bottle, 2), 6);
+        new.update_item_state(hammer, |s| {
+            s.vars.insert("item_label".into(), "Ada".into());
+        })
+        .unwrap();
+        new.items.portions.insert(pills, 7);
+        nest(&mut new, pills, zipper);
+        for child in [hammer, zipper, bottle] {
+            nest(&mut new, child, sack);
+        }
+        w.enter_zone("forest", Some(new)).unwrap();
+
+        assert_eq!(
+            tree(&w, 4),
+            [
+                row(5, 4, "hammer"),
+                row(6, 4, "bag_zipper"),
+                row(7, 6, "aspirin"),
+                row(8, 4, "bottle_plastic"),
+            ]
+        );
+        assert_eq!(w.items.last_id, 9);
+        assert_eq!(w.items.nested.get(8).unwrap().contents.unwrap().id, 9);
+        assert!(w.items.native.same(5, 5) && w.items.portions.get(&7) == Some(&7));
+        reload(&w);
+        let label = w.item_state(5).and_then(|s| s.vars.get("item_label"));
+        assert_eq!(label.map(String::as_str), Some("Ada"));
+        assert_eq!(total(&w, "hammer"), 2);
+        // The sack of the old zone keeps its ids on its parked floor.
+        assert_eq!(tree(&w, old_sack), [row(3, 2, "hammer")]);
+    }
+
+    /// A save from an import can hold poisoned raw water in a bottle inside a
+    /// sack. The check of an imported world against its original must see it,
+    /// and the save must load.
+    #[test]
+    fn poisoned_water_in_a_sack_is_still_known() {
+        let mut w = with_water(game());
+        let sack = put(&mut w, EAST, "bag_canvas");
+        let bottle = put(&mut w, EAST, "bottle_plastic");
+        let water = pour_of(&mut w, "water", bottle, 1);
+        w.items.isolate(bottle).contents.as_mut().unwrap().poison = 2;
+        nest(&mut w, bottle, sack);
+        let found = w.contaminated_vessels();
+        assert_eq!(found.keys().copied().collect::<Vec<_>>(), [bottle]);
+        assert_eq!(found[&bottle].id, water);
+        reload(&w);
+    }
+
+    /// A saved record that names an item (a repair, an issued data card) asks
+    /// for its type wherever it is. Look one item up as it moves from the
+    /// pocket to a floor, a container, another container, vehicle cargo and a
+    /// parked floor, and after it is gone.
+    #[test]
+    fn an_item_is_found_wherever_it_is() {
+        let mut w = game();
+        let hammer = put(&mut w, EAST, "hammer");
+        let kind = w.instance(hammer).unwrap().kind;
+        let check = |w: &World| {
+            assert_eq!(w.kind_anywhere(hammer), Some(kind));
+        };
+        check(&w);
+        let zipper = put(&mut w, EAST, "bag_zipper");
+        let sack = put(&mut w, EAST, "bag_canvas");
+        nest(&mut w, hammer, zipper);
+        check(&w);
+        nest(&mut w, zipper, sack);
+        check(&w);
+        w.store_cargo(sack).unwrap();
+        check(&w);
+        w.drop_stored_items("valley", HERE, std::iter::once(sack));
+        let data = crate::catalog::checkout::data();
+        w.enter_zone("forest", Some(floor(data, "t_floor")))
+            .unwrap();
+        check(&w);
+        w.enter_zone("valley", None).unwrap();
+        w.dismiss_item(sack);
+        assert_eq!(w.kind_anywhere(hammer), None);
+    }
+
+    /// When a floor falls, the sacks on a square go to the landing square
+    /// with everything inside, between two maps in either direction or on the
+    /// same one. Ids, ages and rot corrections of nested food do not change.
+    #[test]
+    fn a_falling_floor_takes_the_contents_along() {
+        for case in 0..3 {
+            let data = crate::catalog::checkout::data();
+            let mut w = game();
+            w.enter_zone("below", Some(floor(data, "t_floor"))).unwrap();
+            w.enter_zone("valley", None).unwrap();
+            let sack = put(&mut w, EAST, "bag_canvas");
+            let meat = put(&mut w, EAST, "meat_cooked");
+            let empty = put(&mut w, EAST, "bag_canvas");
+            nest(&mut w, meat, sack);
+            {
+                let batch = w.items.nested.get_mut(meat).unwrap();
+                (batch.born_at, batch.rot_delta) = (-600, 12);
+            }
+            let (from, to) = match case {
+                0 => ("valley", "valley"),
+                1 => ("valley", "below"),
+                _ => ("below", "valley"),
+            };
+            if case == 2 {
+                w.send_to_zone("below", [sack, empty]);
+            }
+            w.drop_ground((from, EAST), (to, FAR));
+            let (batches, _) = w.ground_of(to);
+            for id in [sack, empty] {
+                assert_eq!(batches[&id].position, Some(FAR), "{case}");
+            }
+            assert_eq!(tree(&w, sack), [row(meat, sack, "meat_cooked")]);
+            let batch = w.items.nested.get(meat).unwrap();
+            assert_eq!((batch.born_at, batch.rot_delta), (-600, 12), "{case}");
+        }
+    }
+
+    /// BN moves an item off a door square as a whole, or breaks glass with
+    /// its contents at one in two (game::forced_door_closing). A jar with a
+    /// hammer weighs 365 + 566 g; the hammer never lies loose. A rigid box of
+    /// cardboard never breaks.
+    #[test]
+    fn a_closing_gate_moves_a_container_or_ends_it_with_its_contents() {
+        let mut ends = [0, 0];
+        for seed in 1..=64 {
+            for (container, glass) in [("jar_3l_glass", true), ("box_small", false)] {
+                let mut w = game();
+                w.seed_combat(42);
+                w.enable_settlement(crate::Calendar::default()).unwrap();
+                w.settlement.as_mut().unwrap().rolls = crate::random::Random(seed);
+                let jar = put(&mut w, EAST, container);
+                let hammer = put(&mut w, EAST, "hammer");
+                nest(&mut w, hammer, jar);
+                w.clear_gate_items(EAST, FAR);
+                assert_eq!(total(&w, container), total(&w, "hammer"));
+                if let Some(it) = w.instance(jar) {
+                    assert_eq!(it.position, Some(FAR));
+                    assert_eq!(tree(&w, jar), [row(hammer, jar, "hammer")]);
+                    if glass {
+                        assert_eq!(w.dimensions(it).0, 931_000);
+                        ends[0] += 1;
+                    }
+                } else {
+                    assert!(glass && w.kind_anywhere(hammer).is_none(), "{seed}");
+                    ends[1] += 1;
+                }
+                assert!(w
+                    .items
+                    .batches
+                    .values()
+                    .all(|b| b.kind != kind_of(&w, "hammer")));
+            }
+        }
+        assert!(ends[0] > 0 && ends[1] > 0, "{ends:?}");
+    }
+
+    fn kind_of(w: &World, id: &str) -> Item {
+        w.map.catalog().item_kind(id).unwrap()
+    }
+
+    /// BN drops what is in the hand for no moves, whatever is inside it. A
+    /// sack has no weapon values in CRT, so put it into the hand directly.
+    #[test]
+    fn a_sack_leaves_the_hand_at_once_with_its_contents() {
+        let mut w = game();
+        let data = crate::catalog::checkout::data();
+        let kind = data.item_kind("bag_canvas").unwrap();
+        let sack = w.give_starting_item(kind).unwrap();
+        let hammer = put(&mut w, EAST, "hammer");
+        nest(&mut w, hammer, sack);
+        w.items.equip_weapon(Some(sack));
+        assert_eq!(w.drop_cost(sack, 1).unwrap(), 0);
+        let outcome = w.drop_item(sack, 1, EAST);
+        assert!(matches!(outcome, crate::Outcome::Dropped(_)), "{outcome:?}");
+        assert_eq!(tree(&w, sack), [row(hammer, sack, "hammer")]);
+    }
+
+    /// Floor capacity counts the whole volume of a sack and its contents as
+    /// one item (BN map::add_item_or_charges). On a square of 1500 ml an empty
+    /// sack of 1000 ml stays and one of 1900 ml goes east whole. Where no
+    /// square takes it, sack and contents are gone.
+    #[test]
+    fn an_overflowing_sack_moves_or_ends_whole() {
+        let item = |id: &str, volume: &str| {
+            json!({"type":"CONTAINER","id":id,"weight":"1 g","volume":volume,
+                "contains":"15 L","seals":true,"rigid":false})
+        };
+        let data = Catalog::from_json(
+            &Value::Array(vec![
+                json!({"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2}),
+                json!({"type":"terrain","id":"small","copy-from":"floor","max_volume":"1500 ml"}),
+                json!({"type":"terrain","id":"void","copy-from":"floor","flags":["NOITEM"]}),
+                item("sack", "1000 ml"),
+                json!({"type":"GENERIC","id":"log","weight":"1 g","volume":"900 ml"}),
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        for open in [true, false] {
+            let rest = if open { "floor" } else { "void" };
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows":["s.."], "fill_ter":rest, "terrain":{"s":"small"}
+            }))
+            .unwrap();
+            let start = Point { x: 0, y: 0 };
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 2, y: 0 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            let empty = put(&mut w, start, "sack");
+            assert!(matches!(
+                w.settle_overflowing(start, &[empty], false),
+                super::super::ItemDrop::Placed { at, .. } if at == start
+            ));
+            w.dismiss_item(empty);
+            let full = put(&mut w, start, "sack");
+            let log = put(&mut w, start, "log");
+            nest(&mut w, log, full);
+            let fate = w.settle_overflowing(start, &[full], false);
+            if open {
+                let east = Point { x: 1, y: 0 };
+                assert_eq!(w.instance(full).unwrap().position, Some(east));
+                assert_eq!(tree(&w, full), [row(log, full, "log")]);
+                assert_eq!(w.items_at(east).iter().map(|s| s.1).sum::<u32>(), 1);
+            } else {
+                assert_eq!(fate, super::super::ItemDrop::Refused);
+                assert!(w.instance(full).is_none() && w.items.nested.is_empty());
+                assert_eq!([total(&w, "sack"), total(&w, "log")], [0, 0]);
+            }
+        }
+    }
+
+    /// BN counts a mission item on every level (mission::is_complete) and
+    /// gives back the contents of a container that it takes (remove_ammo).
+    /// A filled box is handed in and its screwdriver stays with the survivor;
+    /// a hammer and water inside a sack count; the sack stays.
+    #[test]
+    fn a_hand_in_takes_items_at_every_level_and_returns_contents() {
+        let mut w = game();
+        let filled = put(&mut w, EAST, "box_small");
+        let driver = put(&mut w, EAST, "screwdriver");
+        nest(&mut w, driver, filled);
+        assert!(w.can_hand_in_object("box_small"));
+        w.hand_in("box_small", 1).unwrap();
+        assert!(w.instance(filled).is_none());
+        let back = w.instance(driver).expect("given back");
+        assert_eq!(back.position, None);
+        assert_eq!(total(&w, "screwdriver"), 1);
+        reload(&w);
+
+        let sack = put(&mut w, EAST, "bag_canvas");
+        let hammer = put(&mut w, EAST, "hammer");
+        let bottle = put(&mut w, EAST, "bottle_plastic");
+        pour(&mut w, bottle, 2);
+        nest(&mut w, hammer, sack);
+        nest(&mut w, bottle, sack);
+        assert!(w.can_hand_in_object("hammer"));
+        w.hand_in("hammer", 1).unwrap();
+        w.hand_in("water_clean", 2).unwrap();
+        assert!(w.kind_anywhere(hammer).is_none() && total(&w, "hammer") == 0);
+        assert!(w.items.nested.get(bottle).unwrap().contents.is_none());
+        assert_eq!(tree(&w, sack), [row(bottle, sack, "bottle_plastic")]);
+        reload(&w);
+    }
+
+    /// A box in a box of the wanted type: the inner one goes first, and the
+    /// outer one only when a second is asked, with nothing lost either way.
+    #[test]
+    fn a_hand_in_spends_the_inner_item_first() {
+        let mut w = game();
+        let outer = put(&mut w, EAST, "box_medium");
+        let inner = put(&mut w, EAST, "box_small");
+        let loose = put(&mut w, EAST, "box_small");
+        nest(&mut w, inner, outer);
+        w.hand_in("box_small", 1).unwrap();
+        assert!(w.instance(loose).is_some() && w.kind_anywhere(inner).is_none());
+        assert!(tree(&w, outer).is_empty());
+        reload(&w);
+    }
+
+    /// A campaign from before the rule hands in only outer, empty items.
+    #[test]
+    fn an_earlier_campaign_hands_in_nothing_that_is_inside() {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+        w.enable_wave(Wave::of_release("0.209.0").unwrap()).unwrap();
+        let sack = put(&mut w, EAST, "bag_canvas");
+        let hammer = put(&mut w, EAST, "hammer");
+        nest(&mut w, hammer, sack);
+        assert!(!w.can_hand_in_object("hammer"));
+        assert!(!w.can_hand_in_object("bag_canvas"));
+    }
+
+    /// BN spills the solids of a bucket that is picked up (item::on_pickup)
+    /// or put into a vehicle (vehicle::add_item). Only a save from an import
+    /// can hold such a bucket.
+    #[test]
+    fn a_bucket_spills_when_it_is_picked_up_or_loaded() {
+        for load in [false, true] {
+            let mut w = game();
+            let bucket = put(&mut w, EAST, "bucket");
+            let hammer = put(&mut w, EAST, "hammer");
+            nest(&mut w, hammer, bucket);
+            if load {
+                w.store_cargo(bucket).unwrap();
+                assert!(w.cargo_item(bucket).is_some());
+            } else {
+                let outcome = w.apply(crate::Action::Pickup(bucket));
+                assert!(
+                    matches!(outcome, crate::Outcome::PickedUp(_)),
+                    "{outcome:?}"
+                );
+            }
+            assert!(tree(&w, bucket).is_empty());
+            assert!(w.instance(hammer).unwrap().position.is_some(), "{load}");
+        }
     }
 }

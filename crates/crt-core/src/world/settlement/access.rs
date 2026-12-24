@@ -1,7 +1,7 @@
 //! BN's iexamine::cardreader and doors::open_locked_door_rows. A deactivated
 //! turret disappears without counting as a combat kill or dropping loot.
 use super::World;
-use crate::{overmap::Overmap, Direction, Monster, MonsterAttitude, Point, MOVES_PER_TURN};
+use crate::{gates, overmap::Overmap, Direction, Monster, MonsterAttitude, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use std::collections::HashSet;
 
@@ -11,10 +11,20 @@ fn controlled(m: &Monster<'_>) -> bool {
 }
 
 impl World<'_> {
+    /// A console that the old key `z` can hack. With the rules for terminals
+    /// a console with a record of its own is hacked from its screen instead.
+    fn plain_console(&self, at: Point) -> bool {
+        self.map.at(at).is_some_and(|c| c.terrain.id == "t_console")
+            && !(self.in_wave(gates::W_CONSOLE_CORE_HACKING)
+                && self
+                    .annotated_map()
+                    .is_some_and(|m| m.console_at(at).is_some()))
+    }
+
     /// Microlab firebreaks have a pair of consoles. Other lab computers
     /// keep their own actions and cannot be used as a security terminal.
     pub fn firebreak_console(&self, at: Point) -> bool {
-        self.map.at(at).is_some_and(|c| c.terrain.id == "t_console")
+        self.plain_console(at)
             && self.map.floor_sections.iter().any(|s| {
                 s.map == "microlab_generic_firebreak"
                     && Overmap::sector_of(s.origin) == Overmap::sector_of(at)
@@ -24,7 +34,7 @@ impl World<'_> {
     /// The Armory Access console sits at the outer edge of a selected
     /// prison block. A log console in another room cannot open any doors.
     pub fn armory_console(&self, at: Point) -> bool {
-        self.map.at(at).is_some_and(|c| c.terrain.id == "t_console")
+        self.plain_console(at)
             && self.map.floor_sections.iter().any(|s| {
                 s.map == "lab_security_z-1"
                     && [4, 20].into_iter().any(|y| {
@@ -80,7 +90,7 @@ impl World<'_> {
             .as_mut()
             .context("missing settlement")?
             .rolls;
-        let passed = Self::computer_access(rng, computer, intelligence, security);
+        let passed = Self::computer_access(rng, computer, intelligence, security.into());
         let mut cost = 10 * (5 + 2 * u32::from(security)) / (1 + u32::from(computer));
         if passed {
             cost += 30;
