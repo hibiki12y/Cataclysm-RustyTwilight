@@ -115,7 +115,7 @@ impl Frontier {
     }
 
     /// The overmap terrain that stands for a region in BN's neighbor conditions.
-    fn terrain(&self, coord: RegionCoord) -> &'static str {
+    pub(super) fn terrain(&self, coord: RegionCoord) -> &'static str {
         if let Some(part) = self.bridge(coord) {
             return part.id();
         }
