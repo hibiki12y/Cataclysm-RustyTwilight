@@ -416,10 +416,10 @@ pub(in crate::world) fn read_perks(
     if !wave.reaches(crate::world::gates::LUA_PERKS) {
         return Ok(());
     }
-    let catalog = data.perk_catalog().ok();
+    let catalog = data.perk_catalog()?;
     for id in input {
         ensure!(valid_id(&id), "invalid BN perk id");
-        if catalog.is_some_and(|c| c.get(&id).is_none()) {
+        if catalog.get(&id).is_none() {
             warnings.insert(format!("Unknown BN perk preserved: {id}"));
         }
         result.perks.insert(id);

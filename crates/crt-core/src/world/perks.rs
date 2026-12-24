@@ -47,8 +47,17 @@ impl Subsystem for Perks {
         gates::LUA_PERKS
     }
 
-    fn validate(&self, _: &World<'_>, _: &World<'_>) -> Result<()> {
+    fn validate(&self, _: &World<'_>, initial: &World<'_>) -> Result<()> {
+        ensure!(!self.ids.is_empty(), "empty perk set");
         ensure!(self.ids.iter().all(|id| valid_id(id)), "invalid perk id");
+        if let Some(start) = initial.features.perks.as_deref() {
+            ensure!(start.ids.is_subset(&self.ids), "perks lost an imported id");
+        }
+        Ok(())
+    }
+
+    fn validate_missing(_: &World<'_>, initial: &World<'_>) -> Result<()> {
+        ensure!(initial.features.perks.is_none(), "perks are missing");
         Ok(())
     }
 }
@@ -186,9 +195,16 @@ mod tests {
         assert!(restored.has_perk("mod_unknown_perk"));
         assert_eq!(restored.reading_minute(hard), unpenalized);
 
-        // Empty perks omit state from serialized JSON.
+        // Empty perks omit state from serialized JSON, and a tampered empty
+        // perk set is rejected on restore.
         let empty = serde_json::to_value(Perks::default()).unwrap();
         assert!(empty.get("ids").is_none());
+        let mut bad = serde_json::to_value(&saved).unwrap();
+        bad["features"]["perks"]["ids"] = json!([]);
+        let bad = serde_json::from_value(bad).unwrap();
+        assert!(world(Some(Wave::CURRENT))
+            .restore_snapshot(&bad, |_| unreachable!())
+            .is_err());
 
         // Earlier wave refuses grant_perk and reports no perks.
         let mut old = world(Wave::of_release("0.209.0"));
