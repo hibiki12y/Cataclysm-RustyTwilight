@@ -288,9 +288,7 @@ impl<'a> World<'a> {
             let sees = self.zombies[index]
                 .definition
                 .is_some_and(|d| d.flags.contains("SEES"));
-            let liquid = self.zombies[index]
-                .definition
-                .is_some_and(|d| d.combat.materials.contains("liquid"));
+            let liquid = self.zombies[index].definition.is_some_and(|d| d.liquid);
             if sees
                 && rng.below(2) == 0
                 && self.in_wave(gates::COMBAT_CONDITIONS)
@@ -304,22 +302,24 @@ impl<'a> World<'a> {
             if liquid {
                 let dmg = rng_range(&mut rng, 20, 60) as u16;
                 damaged = dmg;
+                self.zombies[index].stats.speed = (self.zombies[index].stats.speed / 2).max(1);
                 let _ = self.hurt_monster(index, dmg);
             }
         }
         let mut beyond = 0u8;
         let passable = self.map.at(at).is_some_and(|c| c.terrain.cost > 0);
         if passable {
-            let next_pt = Point {
-                x: at.x + (at.x - self.player.x),
-                y: at.y + (at.y - self.player.y),
-            };
-            if self.fire_intensity(next_pt) > 0 {
-                let a = rng.below(2) as i32;
-                let b = rng.below(2) as i32;
-                if a - b > 0 {
-                    self.reduce_fire(next_pt);
-                    beyond = 1;
+            let nx = i32::from(at.x) + (i32::from(at.x) - i32::from(self.player.x));
+            let ny = i32::from(at.y) + (i32::from(at.y) - i32::from(self.player.y));
+            if let (Ok(x), Ok(y)) = (u16::try_from(nx), u16::try_from(ny)) {
+                let next_pt = Point { x, y };
+                if self.fire_intensity(next_pt) > 0 {
+                    let a = rng.below(2) as i32;
+                    let b = rng.below(2) as i32;
+                    if a - b > 0 {
+                        self.reduce_fire(next_pt);
+                        beyond = 1;
+                    }
                 }
             }
         }
@@ -747,7 +747,80 @@ mod tests {
         let decoded: crate::character::NativeItemState = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded, active_state);
 
-        w.tick_combat_tools(0, 2);
+        w.work(200).unwrap();
         assert!(w.cuffs_state(id).is_none());
+    }
+
+    /// Spraying an extinguisher West or North must never underflow coordinates,
+    /// including from edge tiles (x == 0 or y == 0).
+    #[test]
+    fn extinguisher_west_and_north_do_not_underflow() {
+        let data = catalog();
+        let mut w = yard(&data, &["...", "...", "..."], Point { x: 1, y: 1 });
+        w.enable_environment(crate::Calendar::new(0, 8, 91).unwrap(), 0)
+            .unwrap();
+        let kind = data.item_kind("extinguisher").unwrap();
+        let ext = w.give_starting_item(kind).unwrap();
+        let slot = w
+            .uses_of(kind)
+            .unwrap()
+            .keys()
+            .position(|k| k == EXTINGUISHER)
+            .unwrap();
+        for target in [Point { x: 0, y: 1 }, Point { x: 1, y: 0 }] {
+            w.light_fire(target);
+            let report = w.use_combat_tool_at(ext, slot, target).unwrap();
+            assert_eq!(report.target, target);
+            assert_eq!(w.fire_intensity(target), 0);
+        }
+    }
+
+    /// Snapshot validation rejects `NativeItemState::cuffs` on earlier waves.
+    #[test]
+    fn cuffs_state_is_rejected_on_earlier_waves() {
+        let data = catalog();
+        let mut w = yard(&data, &["..."], Point { x: 1, y: 0 });
+        let kind = data.item_kind("e_handcuffs").unwrap();
+        let id = w.give_starting_item(kind).unwrap();
+        w.activate_ehandcuffs(id, 10).unwrap();
+        let mut snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        snap["wave"] = serde_json::json!(1);
+        let decoded: crate::WorldSnapshot = serde_json::from_value(snap).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows": ["..."], "fill_ter": "t_floor"}))
+                .unwrap();
+        let mut copy = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        assert!(copy
+            .restore_snapshot(&decoded, |_| anyhow::bail!("no zone"))
+            .is_err());
+    }
+
+    /// Extinguisher halves the base speed of liquid monsters when it hits them.
+    #[test]
+    fn extinguisher_halves_liquid_monster_speed() {
+        let data = catalog();
+        let mut w = yard(&data, &["...", "...", "..."], Point { x: 1, y: 1 });
+        w.enable_environment(crate::Calendar::new(0, 8, 91).unwrap(), 0)
+            .unwrap();
+        let target = Point { x: 2, y: 1 };
+        w.spawn_monster(target, "mon_blob").unwrap();
+        let before_speed = w.zombies[0].stats.speed;
+        let kind = data.item_kind("extinguisher").unwrap();
+        let ext = w.give_starting_item(kind).unwrap();
+        let slot = w
+            .uses_of(kind)
+            .unwrap()
+            .keys()
+            .position(|k| k == EXTINGUISHER)
+            .unwrap();
+        let report = w.use_combat_tool_at(ext, slot, target).unwrap();
+        if let CombatToolOutcome::Extinguished { damaged, .. } = report.outcome {
+            assert!((20..=60).contains(&damaged));
+        } else {
+            panic!("expected Extinguished outcome");
+        }
+        if let Some(m) = w.zombies.iter().find(|m| m.position == target) {
+            assert_eq!(m.stats.speed, (before_speed / 2).max(1));
+        }
     }
 }

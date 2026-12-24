@@ -709,6 +709,7 @@ impl World<'_> {
             ensure!(
                 self.in_wave(1)
                     && (state.fuse.is_none() || self.in_wave(2))
+                    && (state.cuffs.is_none() || self.combat_tools_enabled())
                     && (!state.singed() || self.burns_fuel())
                     && batch.units() == 1
                     && !loose_liquid
