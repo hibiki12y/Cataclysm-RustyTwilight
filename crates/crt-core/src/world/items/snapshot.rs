@@ -729,6 +729,7 @@ impl World<'_> {
                 self.in_wave(1)
                     && (state.fuse.is_none() || self.in_wave(2))
                     && (state.cuffs.is_none() || self.combat_tools_enabled())
+                    && (state.counter.is_none() || self.in_wave(gates::B_ACTIVE_TOOLS))
                     && (state.fuse.is_none()
                         || data.lit_preview(kind).is_none()
                         || self.in_wave(gates::COMBAT_INCENDIARIES))

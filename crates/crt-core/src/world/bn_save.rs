@@ -587,6 +587,7 @@ impl BnSave {
             keep_resident_gear: native_world && wave.reaches(super::gates::NPC_STARTING_GEAR),
             vehicle_contents_enabled: native_world
                 && wave.reaches(super::gates::B_VEHICLE_CONTENTS),
+            active_tools_enabled: native_world && wave.reaches(super::gates::B_ACTIVE_TOOLS),
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut warnings,
@@ -950,8 +951,10 @@ impl BnSave {
                             && (s.rounds.is_none()
                                 || save.in_wave(super::gates::COMBAT_INCENDIARIES))
                             && s.valid()
-                            // The importer resumes no running tool yet.
-                            && s.running.is_none()
+                            && (s.running.is_none()
+                                || save.in_wave(super::gates::B_ACTIVE_TOOLS))
+                            && (s.counter.is_none()
+                                || save.in_wave(super::gates::B_ACTIVE_TOOLS))
                             && (s.toolmods.is_empty()
                                 || save.in_wave(crate::world::gates::ITEMS_TOOLMODS))
                             && (s.corpse.is_none() || save.in_wave(2))

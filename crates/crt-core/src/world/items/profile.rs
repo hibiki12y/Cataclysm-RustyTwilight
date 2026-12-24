@@ -294,9 +294,17 @@ fn issue_state(world: &mut World<'_>, id: u64, state: Option<&NativeItemState>) 
         *new = NativeItemState {
             magazine: None,
             carried_damage: 0,
+            running: None,
             ..state.clone()
         }
     })?;
+    if state.running.is_some() {
+        ensure!(
+            world.in_wave(crate::world::gates::B_ACTIVE_TOOLS),
+            "active tools need the rules of B_ACTIVE_TOOLS"
+        );
+        world.set_running(id, state.running);
+    }
     // Another place gives the damage of an item that has a row of its own.
     ensure!(
         state.carried_damage == 0 || world.wear_consistent(id),
@@ -903,6 +911,22 @@ impl Outfit {
             // sleeve, belt, attachment or other solid remains usable separately.
             for (child_index, child) in gear.contents.iter().enumerate() {
                 if world.fit_starting_toolmod(id, kind, child)? {
+                    continue;
+                }
+                if world.tool_running(id)
+                    && world.holds_cell(id)
+                    && world.running_cell(id).is_none()
+                    && def.tool_cells.contains(&child.id)
+                {
+                    let cell_kind = resolve(&child.id)?;
+                    let cell_id = world.insert_items(cell_kind, 1, None)?;
+                    if let Some(cell) = world.item_definition(cell_kind).and_then(|d| d.battery) {
+                        if let Some(level) = child.charges {
+                            world.items.isolate(cell_id).stored_charges =
+                                Some(level.min(cell.capacity));
+                        }
+                    }
+                    world.install_magazine(id, cell_id);
                     continue;
                 }
                 // BN stores a mission file inside its digital medium. Keep

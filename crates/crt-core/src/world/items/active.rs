@@ -207,6 +207,7 @@ impl Subsystem for Tools {
 
     fn pass(world: &mut World<'_>, start: u64) {
         world.advance_running_tools(start);
+        world.advance_item_timers(start);
     }
 
     fn validate(&self, world: &World<'_>, _: &World<'_>) -> Result<()> {
@@ -347,6 +348,10 @@ impl World<'_> {
     pub fn tool_seconds(&self, id: u64) -> Option<u64> {
         let used = self.running(id)?;
         self.drain_of(id)?.lasts(used, self.running_charges(id)?)
+    }
+
+    pub(super) fn active_item_present(&self, id: u64) -> bool {
+        self.place(id).is_some()
     }
 
     fn place(&self, id: u64) -> Option<Place> {

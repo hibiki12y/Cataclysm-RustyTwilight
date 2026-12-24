@@ -638,6 +638,9 @@ impl BnSave {
             vehicle_contents_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::B_VEHICLE_CONTENTS)),
+            active_tools_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::B_ACTIVE_TOOLS)),
             cataclysm: body["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut save.warnings,

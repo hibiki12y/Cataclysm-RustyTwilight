@@ -134,6 +134,14 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub running: Option<u32>,
+    /// Remaining BN `item_counter` turns for an imported active non-food item.
+    /// Counts down once per second and ends once.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub counter: Option<u32>,
     /// Whose dead body the item is.
     #[serde(
         default,
@@ -322,6 +330,7 @@ impl NativeItemState {
     pub fn valid(&self) -> bool {
         *self != Self::default()
             && self.fuse != Some(0)
+            && self.counter != Some(0)
             && self.rounds.map_or(true, |n| self.fuse.is_some() && n <= 26)
             && self.vars.keys().all(|name| !name.is_empty())
             && self.toolmods.len() <= Self::MAX_TOOLMODS

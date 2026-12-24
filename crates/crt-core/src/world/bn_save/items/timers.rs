@@ -142,8 +142,48 @@ impl Inventory<'_> {
             self.warnings
                 .insert("Loose active cables keep their charge but start disconnected.".into());
         } else if data.food_stats(row.kind).is_none() && (gear.gas_mask.is_none() || counter != 0) {
-            self.warnings
-                .insert("Active tools and non-food item timers are not resumed.".into());
+            if !self.active_tools_enabled {
+                self.warnings
+                    .insert("Active tools and non-food item timers are not resumed.".into());
+            } else {
+                let def = row.def;
+                let can_run = crate::world::items::active::is_tool(def)
+                    && crate::world::items::active::cannot_run(def, &def.tool_cells).is_none()
+                    && crate::world::items::active::left_running(data, row.id);
+                if counter > 0 {
+                    let state = gear.native.get_or_insert_with(Default::default);
+                    state.counter = Some(counter as u32);
+                    if !can_run {
+                        self.warnings.insert(format!(
+                            "The {} keeps its remaining timer, but this game has no rule for its active effect.",
+                            def.name
+                        ));
+                    }
+                } else if row.active && can_run {
+                    let state = gear.native.get_or_insert_with(Default::default);
+                    let used = if def.turns_per_charge > 0 {
+                        let ticks = row
+                            .raw
+                            .get("turns_active")
+                            .map(i64::deserialize)
+                            .transpose()
+                            .context("invalid BN active tool ticks")?
+                            .unwrap_or(0);
+                        ticks.clamp(0, i64::from(def.turns_per_charge)) as u32
+                    } else {
+                        0
+                    };
+                    state.running = Some(used);
+                    if def.tool_capacity > 0 && gear.charges.is_none() {
+                        gear.charges = Some(0);
+                    }
+                } else if row.active {
+                    self.warnings.insert(format!(
+                        "The {} has no active rule in this game; its state was preserved.",
+                        def.name
+                    ));
+                }
+            }
         }
         Ok(())
     }

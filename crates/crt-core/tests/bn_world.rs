@@ -104,6 +104,8 @@ mod native_spawns;
 mod native_taint;
 #[path = "bn_world/native_tiles.rs"]
 mod native_tiles;
+#[path = "bn_world/native_tools.rs"]
+mod native_tools;
 #[path = "bn_world/native_tracker.rs"]
 mod native_tracker;
 #[path = "bn_world/native_training.rs"]
