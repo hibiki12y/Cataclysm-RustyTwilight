@@ -101,7 +101,7 @@ def finish_crafting(play, initial):
             (item,) = (i for i in report["item_instances"] if i["id"] == "craft")
             keys = f"{{unfinished-craft:{item['instance']}:.}}"
         else:
-            keys = "&>"
+            keys = "+>"
         report = play(f"{stage}-done", ["--load", start], keys)
         check(
             report["current_craft"] is None and amounts(report) == [0, 1, 0, 0],

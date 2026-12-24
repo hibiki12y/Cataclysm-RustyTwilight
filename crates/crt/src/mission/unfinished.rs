@@ -70,8 +70,7 @@ mod tests {
     /// started as the game starts an import.
     fn imported(recipe: &str) -> Session<'static> {
         let (data, maps) = checkout();
-        let dir =
-            std::env::temp_dir().join(format!("crt-craft-{recipe}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("crt-craft-{recipe}-{}", std::process::id()));
         let segment = dir.join("maps/-1.-1.0");
         std::fs::create_dir_all(&segment).unwrap();
         let character = json!({"turn":43200,"player":{
@@ -120,10 +119,7 @@ mod tests {
                 };
                 let frame = view.frame(game, cols, rows);
                 let packed = |text: &str| text.split_whitespace().collect::<String>();
-                assert!(
-                    packed(&frame).contains(&packed(shown(language))),
-                    "{frame}"
-                );
+                assert!(packed(&frame).contains(&packed(shown(language))), "{frame}");
             }
         }
     }
@@ -140,9 +136,9 @@ mod tests {
         assert_eq!(game.mission.world.elapsed_moves(), 0);
         let mut again = reload(&game);
         assert_eq!(encode(&again), encode(&game));
-        game.key('&').unwrap();
-        frames(&game, |language| language.text("냄비 투구", "pot helmet"));
-        again.key('&').unwrap();
+        game.key('+').unwrap();
+        frames(&game, |_| "pot helmet");
+        again.key('+').unwrap();
         for game in [&mut game, &mut again] {
             game.key('>').unwrap();
         }

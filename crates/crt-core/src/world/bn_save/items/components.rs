@@ -103,6 +103,7 @@ fn numbers(raw: &Value, work: &Value) -> Option<UnfinishedCraft> {
 /// mission object can no longer be handed in, and work holds no other work.
 fn strip(item: &mut StartingItem) {
     item.water_poison = None;
+    item.water_marks = Default::default();
     item.mission_uid = None;
     if let Some(mut state) = item.native.take() {
         state.craft = None;

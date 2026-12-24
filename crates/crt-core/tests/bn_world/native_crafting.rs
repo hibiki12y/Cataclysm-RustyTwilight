@@ -62,9 +62,7 @@ fn works(w: &World<'_>) -> Vec<(bool, UnfinishedCraft)> {
 }
 
 fn count(w: &World<'_>, id: &str) -> usize {
-    w.instances()
-        .filter(|it| w.item_id(it.kind) == id)
-        .count()
+    w.instances().filter(|it| w.item_id(it.kind) == id).count()
 }
 
 fn start_running(save: &BnSave) -> World<'static> {
@@ -87,9 +85,7 @@ fn same_after_reload(save: &BnSave, w: &mut World<'static>, budget: u32) {
         .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
         .unwrap();
     for world in [&mut *w, &mut other] {
-        world
-            .craft_for(recipes(), "pot_helmet", 1, budget)
-            .unwrap();
+        world.craft_for(recipes(), "pot_helmet", 1, budget).unwrap();
     }
     assert_eq!(
         serde_json::to_value(w.snapshot().unwrap()).unwrap(),
@@ -106,8 +102,7 @@ fn unfinished_items_keep_recipe_progress_and_ingredients() {
     let mut second = helmet(1_234_567);
     second["charges"] = json!(2);
     second["components"] = json!([{"typeid":"rag","charges":8},{"typeid":"pot"},{"typeid":"pot"}]);
-    second["craft_data"]["comps_used"] =
-        json!([{"type":"rag","count":8},{"type":"pot","count":2}]);
+    second["craft_data"]["comps_used"] = json!([{"type":"rag","count":8},{"type":"pot","count":2}]);
     second["craft_data"]["next_failure_point"] = json!(1_000_000);
     floor(&files, &[(6, 5, json!([second]))]);
     player(
@@ -339,6 +334,7 @@ fn bad_ingredients_never_stop_the_import() {
     let mut item = helmet(5_000_000);
     item["components"] = json!([
         {"typeid":"no_such_thing"},
+        {"typeid":"rag","item_tags":["HIDDEN_POISON"]},
         {"typeid":"meat_cooked","item_tags":["HIDDEN_POISON"]},
         {"typeid":"water","charges":1,"poison":3},
         {"typeid":"rag","mission_id":7},
@@ -352,7 +348,12 @@ fn bad_ingredients_never_stop_the_import() {
     let w = start(&save);
     let work = works(&w).remove(0).1;
     let ids: Vec<_> = work.parts.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids, ["water", "rag", "pot"]);
+    // b-tainted-food keeps poisoned food with its mark; gear cannot hold one.
+    assert_eq!(ids, ["meat_cooked", "water", "rag", "pot"]);
+    assert!(work.parts[0]
+        .native
+        .as_ref()
+        .is_some_and(|s| s.marks.hidden_poison));
     assert!(work
         .parts
         .iter()
@@ -422,8 +423,7 @@ fn broken_imports_are_refused() {
     let refused = |change: &dyn Fn(&mut Value)| {
         let mut value = good.clone();
         change(&mut value);
-        serde_json::from_value::<BnSave>(value)
-            .map_or(true, |save| save.validate().is_err())
+        serde_json::from_value::<BnSave>(value).map_or(true, |save| save.validate().is_err())
     };
     assert!(!refused(&|_| {}));
     let item = |v: &mut Value, key: &str, new: Value| v["nearby"]["ground"][0][1][0][key] = new;

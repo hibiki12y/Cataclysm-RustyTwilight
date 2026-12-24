@@ -192,11 +192,7 @@ impl Inventory<'_> {
             id: row.id.to_owned(),
             count: 1,
             // BN raises a negative batch to zero. The work reads it.
-            charges: if row.unfinished() {
-                None
-            } else {
-                count(raw)?
-            },
+            charges: if row.unfinished() { None } else { count(raw)? },
             mission_uid: mission_tag(raw.get("mission_id"))?,
             flags: flag.into_iter().map(str::to_owned).collect(),
             native: self.unread_state(&row),
