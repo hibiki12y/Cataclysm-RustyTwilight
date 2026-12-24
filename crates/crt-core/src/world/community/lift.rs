@@ -179,6 +179,13 @@ impl World<'_> {
         }
         inside_ids.sort_unstable();
 
+        ensure!(
+            !self
+                .boarded_vehicle()
+                .is_some_and(|b| inside_ids.contains(&b.id)),
+            "cannot lift a boarded vehicle without transferring the driver"
+        );
+
         for v in self
             .vehicles()
             .filter(|v| v.zone == dest_zone && v.folded_item.is_none())
@@ -230,13 +237,32 @@ impl World<'_> {
         if let Some(parked) = self.zones.parked.get(dest_zone) {
             for (idx, m) in parked.monsters.iter().enumerate() {
                 if dest_tiles.contains(&(m.position.x, m.position.y)) {
-                    if let Some(to) = self.open_push_tile(dest_zone, m.position, &occupied) {
-                        occupied.remove(&(m.position.x, m.position.y));
-                        occupied.insert((to.x, to.y));
-                        monster_moves.push((idx, to));
-                    }
+                    let to = self
+                        .open_push_tile(dest_zone, m.position, &occupied)
+                        .context("no free tile to push a creature off the destination elevator")?;
+                    occupied.remove(&(m.position.x, m.position.y));
+                    occupied.insert((to.x, to.y));
+                    monster_moves.push((idx, to));
                 }
             }
+        }
+        let mut npc_moves = Vec::new();
+        let dest_npcs: Vec<(u32, Point)> = self
+            .npcs()
+            .filter(|n| {
+                n.alive()
+                    && n.zone == dest_zone
+                    && dest_tiles.contains(&(n.position.x, n.position.y))
+            })
+            .map(|n| (n.id, n.position))
+            .collect();
+        for (id, pos) in dest_npcs {
+            let to = self
+                .open_push_tile(dest_zone, pos, &occupied)
+                .context("no free tile to push a creature off the destination elevator")?;
+            occupied.remove(&(pos.x, pos.y));
+            occupied.insert((to.x, to.y));
+            npc_moves.push((id, to));
         }
         if !monster_moves.is_empty() {
             if let Some(parked) = self.zones.parked.get_mut(dest_zone) {
@@ -244,6 +270,15 @@ impl World<'_> {
                 for (idx, to) in monster_moves {
                     if let Some(m) = floor.monsters.get_mut(idx) {
                         m.position = to;
+                    }
+                }
+            }
+        }
+        if !npc_moves.is_empty() {
+            if let Some(c) = &mut self.community {
+                for (id, to) in npc_moves {
+                    if let Some(n) = c.state.npcs.iter_mut().find(|n| n.id == id) {
+                        n.position = to;
                     }
                 }
             }

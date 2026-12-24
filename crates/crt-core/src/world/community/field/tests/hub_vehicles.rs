@@ -59,6 +59,7 @@ fn lift_moves_inside_vehicle_and_pushes_destination_creatures() {
         "............",
     ];
     let mut upper = floor(&rows, Point { x: 1, y: 1 }, Wave::CURRENT);
+    let fresh = upper.clone();
     let mut lower = bare_floor(&rows, Point { x: 1, y: 1 });
     lower
         .spawn_monster(Point { x: 5, y: 2 }, "mon_player_blob")
@@ -80,11 +81,91 @@ fn lift_moves_inside_vehicle_and_pushes_destination_creatures() {
     assert_eq!(upper.vehicle(1).unwrap().zone, "hub_b2");
     assert_eq!(upper.vehicle(1).unwrap().origin, Point { x: 5, y: 2 });
 
+    // Snapshot round-trip keeps the moved vehicle on hub_b2.
+    let snap = upper.snapshot().unwrap();
+    let mut lower_copy = bare_floor(&rows, Point { x: 1, y: 1 });
+    lower_copy
+        .spawn_monster(Point { x: 5, y: 2 }, "mon_player_blob")
+        .unwrap();
+    let mut restored = fresh;
+    restored
+        .restore_snapshot(&snap, |id| {
+            assert_eq!(id, "hub_b2");
+            Ok(lower_copy.clone())
+        })
+        .unwrap();
+    assert_eq!(restored.vehicle(1).unwrap().zone, "hub_b2");
+    assert_eq!(restored.vehicle(1).unwrap().origin, Point { x: 5, y: 2 });
+
     // Entering hub_b2 confirms the creature was pushed off the elevator tiles.
     upper.enter_zone("hub_b2", None).unwrap();
     assert_eq!(upper.monsters().len(), 1);
     let mpos = upper.monsters()[0].position;
     assert!(!from.contains(&(mpos.x, mpos.y)));
+}
+
+/// Moving a vehicle while the survivor is boarded inside it is refused so
+/// `boarded_vehicle` can never point into a parked zone.
+#[test]
+fn lift_refuses_boarded_vehicle() {
+    let rows = vec![
+        "............",
+        "....EEEE....",
+        "....EEEE....",
+        "....EEEE....",
+        "....EEEE....",
+        "............",
+    ];
+    let mut upper = floor(&rows, Point { x: 5, y: 1 }, Wave::CURRENT);
+    let lower = bare_floor(&rows, Point { x: 1, y: 1 });
+    let start_zone = upper.active_zone().to_owned();
+    upper.enter_zone("hub_b2", Some(lower)).unwrap();
+    upper.enter_zone(&start_zone, None).unwrap();
+
+    upper
+        .spawn_vehicle("bicycle", Point { x: 5, y: 2 }, Direction::East, 100)
+        .unwrap();
+    upper.apply(crate::Action::Step(Direction::South));
+    upper
+        .vehicle_action(1, crate::vehicles::VehicleAction::Board)
+        .unwrap();
+    let from = upper.elevator_tiles(Point { x: 5, y: 2 });
+    let err = upper
+        .move_lift_vehicles("hub_b2", (0, 0), &from, &from)
+        .unwrap_err();
+    assert!(err.to_string().contains("boarded vehicle"));
+    assert_eq!(upper.vehicle(1).unwrap().zone, start_zone);
+}
+
+/// A destination-floor vehicle inside `dest_tiles` blocks the elevator and
+/// refuses without moving the source-floor vehicle.
+#[test]
+fn lift_refuses_destination_blocking_vehicle() {
+    let rows = vec![
+        "............",
+        "....EEEE....",
+        "....EEEE....",
+        "....EEEE....",
+        "....EEEE....",
+        "............",
+    ];
+    let mut upper = floor(&rows, Point { x: 1, y: 1 }, Wave::CURRENT);
+    let lower = bare_floor(&rows, Point { x: 1, y: 1 });
+    let start_zone = upper.active_zone().to_owned();
+    upper.enter_zone("hub_b2", Some(lower)).unwrap();
+    upper
+        .spawn_vehicle("bicycle", Point { x: 5, y: 2 }, Direction::East, 100)
+        .unwrap();
+    upper.enter_zone(&start_zone, None).unwrap();
+    upper
+        .spawn_vehicle("bicycle", Point { x: 6, y: 2 }, Direction::East, 100)
+        .unwrap();
+    let from = upper.elevator_tiles(Point { x: 5, y: 2 });
+    let err = upper
+        .move_lift_vehicles("hub_b2", (0, 0), &from, &from)
+        .unwrap_err();
+    assert!(err.to_string().contains("blocking the elevator"));
+    assert_eq!(upper.vehicle(2).unwrap().zone, start_zone);
 }
 
 /// A straddling vehicle on the source floor or any vehicle on the destination
