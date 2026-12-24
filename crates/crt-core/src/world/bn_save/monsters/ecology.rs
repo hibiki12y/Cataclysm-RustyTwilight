@@ -138,4 +138,84 @@ mod tests {
         assert!(Ecology::read(None, false, -1, None, 100, "fish").is_err());
         assert!(Ecology::read(Some("bad\nfac"), false, 0, None, 100, "fish").is_err());
     }
+
+    /// `faction_of()` prefers `ecology.faction` over `default_faction` on
+    /// `Wave::CURRENT` and falls back to `default_faction` on `0.209.0`;
+    /// `imported_baby_due()` returns the converted move offset; and JSON
+    /// round-trip preserves `fish_population` while omitting defaults.
+    #[test]
+    fn faction_override_baby_due_and_serde_round_trip() {
+        use crate::{
+            world::bn_save::monsters::NativeMonster, Catalog, MapSpec, Point, Survivor, Wave,
+        };
+        use serde_json::json;
+
+        let e = Ecology::read(Some("player"), true, 17, Some(1300), 1000, "zombie")
+            .unwrap()
+            .unwrap();
+        let raw = serde_json::to_value(&e).unwrap();
+        assert_eq!(raw["faction"], json!("player"));
+        assert_eq!(raw["underwater"], json!(true));
+        assert_eq!(raw["fish_population"], json!(17));
+        assert_eq!(raw["baby_due_s"], json!(300));
+        let round: Ecology = serde_json::from_value(raw).unwrap();
+        assert_eq!(round, e);
+
+        // Default fields are omitted from JSON.
+        let fish_only = Ecology::read(None, false, 3, None, 0, "fish")
+            .unwrap()
+            .unwrap();
+        let raw_fish = serde_json::to_value(&fish_only).unwrap();
+        assert_eq!(raw_fish, json!({"fish_population": 3}));
+
+        let cat = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".","flags":["FLAT","TRANSPARENT"]},
+                {"type":"MONSTER","id":"mon_turncoat","name":"turncoat","default_faction":"zombie","speed":100,"hp":50}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+        let at = Point { x: 1, y: 0 };
+
+        let check_wave = |wave: Wave, expected_faction: &str, expected_due: Option<u64>| {
+            let mut w = World::new(spec.build(&cat).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(&cat)).unwrap();
+            w.spawn_monster(at, "mon_turncoat").unwrap();
+            let slot = w.zombies[0].spawn_index;
+            let native = NativeMonster {
+                ecology: Some(e.clone()),
+                ..serde_json::from_value(json!({
+                    "position": {"x": at.x, "y": at.y},
+                    "kind": "mon_turncoat",
+                    "speed": null,
+                    "credit": 0,
+                    "mood": {"anger": null, "morale": null, "aggro_character": null, "player_anger": 0, "friendly": false},
+                    "bleeding": 0,
+                    "bleed_seconds": 0,
+                    "stunned": 0,
+                    "downed": 0,
+                    "sap": 0,
+                    "cooldowns": {},
+                    "disabled": [],
+                    "no_extra_death_drops": false,
+                    "items": []
+                }))
+                .unwrap()
+            };
+            w.zombies[0].native = Some(std::sync::Arc::new(native));
+            assert_eq!(w.faction_of(&w.zombies[0]), expected_faction);
+            assert_eq!(w.imported_baby_due(slot), expected_due);
+        };
+
+        check_wave(Wave::CURRENT, "player", Some(300 * SECOND));
+        check_wave(
+            Wave::of_release("0.209.0").unwrap(),
+            "zombie",
+            Some(300 * SECOND),
+        );
+    }
 }
