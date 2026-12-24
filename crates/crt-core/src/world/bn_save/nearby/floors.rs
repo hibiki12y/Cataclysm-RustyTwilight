@@ -50,8 +50,38 @@ impl Nearby {
         // Since v0.199.0 every LIQUIDCONT square, such as a bathtub, a toilet
         // or a gas pump, keeps its loose liquid as in BN.
         let basins = save.includes_native_companion_actions();
-        for (pos, items) in &self.ground {
-            world.place_bn_ground(*pos, items, basins)?;
+        let starting = save
+            .nearby
+            .as_ref()
+            .is_some_and(|s| s.origin == self.origin);
+        let item_target = save
+            .item_task
+            .as_ref()
+            .filter(|_| starting)
+            .and_then(super::ItemTask::lying);
+        let body_target = save
+            .body_task
+            .as_ref()
+            .filter(|_| starting)
+            .map(super::BodyTask::lying);
+        for (pile, (pos, items)) in self.ground.iter().enumerate() {
+            let need_item = item_target.filter(|at| at.pile == pile);
+            let need_body = body_target.filter(|at| at.pile == pile);
+            if need_item.is_some() || need_body.is_some() {
+                for (place, gear) in items.iter().enumerate() {
+                    let placed = world.place_bn_ground(*pos, std::slice::from_ref(gear), basins)?;
+                    if let Some(&id) = placed.first() {
+                        if need_item.is_some_and(|at| at.place == place) {
+                            world.items.imported_targets.item = Some(id);
+                        }
+                        if need_body.is_some_and(|at| at.place == place) {
+                            world.items.imported_targets.body = Some(id);
+                        }
+                    }
+                }
+            } else {
+                world.place_bn_ground(*pos, items, basins)?;
+            }
         }
         for (i, (pos, id, hp)) in self.actors.monsters.iter().enumerate() {
             let ridden = self

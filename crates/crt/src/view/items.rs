@@ -870,9 +870,13 @@ impl View {
                 && world.repair_outcomes()
         });
         let pending = work.and_then(|it| {
-            [("M", ItemWork::Repair), ("Z", ItemWork::Dismantle)]
-                .into_iter()
-                .find_map(|(key, task)| world.work_remaining(it.id, task).map(|n| (key, n)))
+            [
+                ("B", ItemWork::Study),
+                ("M", ItemWork::Repair),
+                ("Z", ItemWork::Dismantle),
+            ]
+            .into_iter()
+            .find_map(|(key, task)| world.work_remaining(it.id, task).map(|n| (key, n)))
         });
         let hint = if let Some(from) = menu.pour_from {
             let contents = self

@@ -39,15 +39,15 @@ fn damaged(id: &str) -> Value {
 
 fn unread() -> Files {
     let queue = [
-        "ACT_BUILD",
-        "ACT_BUTCHER",
-        "ACT_BUTCHER_FULL",
+        "ACT_DIG",
+        "ACT_CHOP_TREE",
+        "ACT_CHOP_TREE",
         "ACT_NULL",
-        "ACT_READ",
-        "ACT_READ",
+        "ACT_FORAGE",
+        "ACT_FORAGE",
     ];
     with_player(&[
-        ("activity", json!({"type":"ACT_READ","moves_left":100})),
+        ("activity", json!({"type":"ACT_FORAGE","moves_left":100})),
         ("destination_activity", row("ACT_MULTIPLE_FARM")),
         ("backlog", json!(queue.map(row))),
     ])
@@ -60,13 +60,13 @@ fn unread() -> Files {
 fn each_unread_activity_is_named_once() {
     let files = unread();
     let expected = [
-        "The BN activity in progress was omitted: reading.",
+        "The BN activity in progress was omitted: foraging.",
         "The BN activity planned at a destination was omitted: farming.",
-        "A suspended BN activity was omitted: constructing.",
-        "Suspended BN activity 2 was omitted: butchering.",
-        "Suspended BN activity 3 was omitted: butchering.",
-        "Suspended BN activity 5 was omitted: reading.",
-        "Suspended BN activity 6 was omitted: reading.",
+        "A suspended BN activity was omitted: digging.",
+        "Suspended BN activity 2 was omitted: chopping down a tree.",
+        "Suspended BN activity 3 was omitted: chopping down a tree.",
+        "Suspended BN activity 5 was omitted: foraging.",
+        "Suspended BN activity 6 was omitted: foraging.",
     ];
     for save in [files.load().unwrap(), survivor_only(&files)] {
         assert_eq!(notices(&save).len(), expected.len());
@@ -172,12 +172,12 @@ fn only_the_front_of_the_queue_is_resumed() {
         .unwrap()
     };
     let idle = || row("ACT_NULL");
-    let save = load(idle(), idle(), json!([row("ACT_READ"), row("ACT_TRAIN")]));
+    let save = load(idle(), idle(), json!([row("ACT_FORAGE"), row("ACT_TRAIN")]));
     assert!(save.native_lesson().is_none());
     assert_eq!(
         set(notices(&save)),
         set([
-            "A suspended BN activity was omitted: reading.",
+            "A suspended BN activity was omitted: foraging.",
             "Suspended BN activity 2 was omitted: training."
         ])
     );

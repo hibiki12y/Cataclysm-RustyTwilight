@@ -229,9 +229,14 @@ impl<'a> Mission<'a> {
         } else {
             BTreeSet::new()
         };
-        let mut report =
-            self.world
-                .item_work_for(recipes, id, action, 600 * MOVES_PER_TURN, &known)?;
+        let budget = if action == ItemWork::Study {
+            u32::MAX
+        } else {
+            600 * MOVES_PER_TURN
+        };
+        let mut report = self
+            .world
+            .item_work_for(recipes, id, action, budget, &known)?;
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
         }

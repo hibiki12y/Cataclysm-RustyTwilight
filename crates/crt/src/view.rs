@@ -1218,6 +1218,9 @@ impl View {
             if !faded.is_empty() {
                 return self.paint(AMBER, faded.trim_start());
             }
+            if let Some(line) = self.pending_work_line(game, cols) {
+                return self.paint(AMBER, line);
+            }
             if game.world.magic_enabled() {
                 return tr(
                     "@ 전술  @C 시체  0 변이·생체공학·주문",

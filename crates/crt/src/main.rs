@@ -3175,6 +3175,15 @@ fn report(game: &Mission) -> serde_json::Value {
             if let Some(activity) = game.world.animal_work() {
                 result["movement"]["animal_work"] = json!(activity);
             }
+            if game.world.in_wave(crt_core::gates::B_ACTIVITY_WORK) {
+                if let Some((item, action, remaining)) = game.world.pending_item_work() {
+                    result["pending_work"] = json!({
+                        "item": item,
+                        "action": action,
+                        "remaining": remaining,
+                    });
+                }
+            }
             if let Some(mount) = game
                 .world
                 .ridden_animal()

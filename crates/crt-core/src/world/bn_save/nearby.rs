@@ -3,6 +3,7 @@
 mod activities;
 mod actors;
 pub(super) use activities::omitted;
+pub(in crate::world::bn_save) use activities::{BodyTask, ItemTask};
 pub(super) use actors::ContainedCat;
 mod boarding;
 mod consoles;
@@ -48,7 +49,11 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use source::Source;
-use std::{collections::HashSet, io::Read, path::Path};
+use std::{
+    collections::{BTreeMap, HashSet},
+    io::Read,
+    path::Path,
+};
 
 const SIDE: u16 = 120;
 const SUB: u16 = 12;
@@ -66,6 +71,10 @@ pub(super) struct Nearby {
     boarding: Option<boarding::Boarding>,
     pub(super) fleet: Vec<vehicles::Parked>,
     pub(super) ground: Vec<(Point, Vec<StartingItem>)>,
+    /// Safe-reference map for the starting area's ground items. `None` marks
+    /// ambiguous duplicate references. Not serialized.
+    #[serde(skip)]
+    pub(super) references: BTreeMap<u64, Option<activities::Lying>>,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -324,6 +333,7 @@ impl Nearby {
             chunks: vec![],
             conditions: None,
             ground: vec![],
+            references: BTreeMap::new(),
             actors: Default::default(),
             boarding: None,
             fleet: vec![],
@@ -403,9 +413,19 @@ impl Nearby {
                             serde_json::from_value(row[0].clone())?,
                             serde_json::from_value(row[1].clone())?,
                         )?;
-                        let stack = row[2]
-                            .as_array()
-                            .context("invalid BN ground items")?
+                        let pile = area.ground.len();
+                        let raw_items = row[2].as_array().context("invalid BN ground items")?;
+                        if starting {
+                            for (place, it) in raw_items.iter().enumerate() {
+                                if let Some(id) = it.get("id").and_then(activities::safe_ref) {
+                                    area.references
+                                        .entry(id)
+                                        .and_modify(|slot| *slot = None)
+                                        .or_insert(Some(activities::Lying { pile, place }));
+                                }
+                            }
+                        }
+                        let stack = raw_items
                             .iter()
                             .map(|it| inventory.item(it, None, 0))
                             .collect::<Result<_>>()?;
@@ -804,6 +824,10 @@ impl BnSave {
         self.populate_floors(&mut next)?;
         self.plant_crops(&mut next)?;
         next.tend_fuses();
+        if let Some(task) = &self.body_task {
+            next.bind_body_work(task)?;
+        }
+        next.items.imported_targets = Default::default();
         if let Some(clock) = self.native_evolution() {
             next.start_native_evolution(clock);
         }

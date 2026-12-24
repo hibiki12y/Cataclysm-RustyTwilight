@@ -86,6 +86,8 @@ mod native_tiles;
 mod native_tracker;
 #[path = "bn_world/native_training.rs"]
 mod native_training;
+#[path = "bn_world/native_work.rs"]
+mod native_work;
 #[path = "bn_world/native_zones.rs"]
 mod native_zones;
 #[path = "bn_world/private_training.rs"]

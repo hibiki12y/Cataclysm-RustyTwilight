@@ -13,6 +13,7 @@ pub(in crate::world) use fixtures::Reach;
 pub(super) use history::History;
 pub use imported::{ResumeDenial, UnfinishedItem};
 pub(in crate::world) use outcome::Unfinished;
+pub(in crate::world) use workshop::ItemProgress;
 pub(super) use workshop::Workshop;
 pub use workshop::{Breakage, BrokenPart, PartFate};
 mod planner;
