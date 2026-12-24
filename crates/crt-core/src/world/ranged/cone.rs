@@ -95,18 +95,66 @@ mod tests {
             half_angle: 15,
             length: 8,
         };
-        let wall = Point { x: 4, y: 5 };
-        let tiles = cone_tiles(
-            origin,
-            target,
-            cone,
-            |p| p.x < 12 && p.y < 12,
-            |p| p == wall,
-        );
+        let tiles = cone_tiles(origin, target, cone, |p| p.x < 12 && p.y < 12, |p| p.x == 4);
         assert!(tiles.contains(&Point { x: 1, y: 5 }));
-        assert!(tiles.contains(&wall));
-        assert!(!tiles.contains(&Point { x: 5, y: 5 }) || tiles.contains(&Point { x: 4, y: 4 }));
+        assert!(tiles.contains(&Point { x: 3, y: 5 }));
+        assert!(tiles.contains(&Point { x: 4, y: 5 }));
+        assert!(!tiles.contains(&Point { x: 5, y: 5 }));
         assert!(!tiles.contains(&Point { x: 9, y: 5 }));
         assert!(!tiles.contains(&Point { x: 1, y: 0 }));
+    }
+
+    #[test]
+    fn fire_cone_skips_adjacent_friendly_monster() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = crate::Catalog::load(&root).unwrap();
+        let rows = vec!["............"; 7];
+        let spec: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows": rows, "fill_ter": "t_floor"}))
+                .unwrap();
+        let mut w = crate::World::new(spec.build(&data).unwrap(), Point { x: 1, y: 3 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+
+        let gun = w
+            .give_starting_item(data.item_kind("remington_870").unwrap())
+            .unwrap();
+        let _ammo = w
+            .give_starting_item(data.item_kind("shot_dragon").unwrap())
+            .unwrap();
+        w.apply(crate::Action::ToggleInstance(gun));
+        w.apply(crate::Action::Reload);
+
+        let friend = Point { x: 2, y: 3 };
+        let foe = Point { x: 5, y: 3 };
+        w.spawn_monster(friend, "mon_dog").unwrap();
+        w.spawn_monster(foe, "mon_zombie").unwrap();
+        w.zombies[0].timers.friendly_until = Some(u64::MAX);
+        let friend_hp = w.zombies[0].hp;
+        let foe_hp = w.zombies[1].hp;
+
+        assert_eq!(
+            w.apply(crate::Action::Shoot(Point { x: 8, y: 3 })),
+            crate::Outcome::Fired
+        );
+        assert_eq!(
+            w.monsters()
+                .iter()
+                .find(|m| m.kind.id() == "mon_dog")
+                .unwrap()
+                .hp,
+            friend_hp,
+            "adjacent friend skipped"
+        );
+        assert!(
+            w.monsters()
+                .iter()
+                .find(|m| m.kind.id() == "mon_zombie")
+                .map_or(true, |m| m.hp < foe_hp),
+            "foe in cone hit"
+        );
     }
 }

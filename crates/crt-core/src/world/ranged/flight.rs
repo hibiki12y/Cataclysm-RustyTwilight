@@ -1531,10 +1531,11 @@ impl World<'_> {
         };
         let cover = self.in_wave(gates::COMBAT_COVER_DAMAGE);
         let delta = dispersion.roll(&mut rolls);
-        let aim_target = if shot_paths && delta.abs() >= 1.0 && preview.distance > 0 {
+        let (aim_target, line_delta) = if shot_paths && delta.abs() >= 1.0 && preview.distance > 0 {
             let missed_by_tiles = f64::from(preview.distance) * delta.abs().to_radians().tan();
             if missed_by_tiles >= 1.0 {
-                super::spread::wild_miss_target(
+                // BN ballistics.cpp:428: wild miss already rotates target; trace straight.
+                let deflected = super::spread::wild_miss_target(
                     self.player,
                     target,
                     delta.abs() * 60.0,
@@ -1542,14 +1543,15 @@ impl World<'_> {
                     preview.range,
                     false,
                     &mut rolls,
-                )
+                );
+                (deflected, 0.0)
             } else {
-                target
+                (target, delta)
             }
         } else {
-            target
+            (target, delta)
         };
-        let line = self.aim_line(aim_target, delta);
+        let line = self.aim_line(aim_target, line_delta);
         let flight = if cover {
             let def = self.item_definition(item.kind);
             let tags = FlightTags {

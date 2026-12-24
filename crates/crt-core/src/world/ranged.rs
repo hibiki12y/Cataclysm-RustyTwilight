@@ -443,7 +443,14 @@ impl World<'_> {
                 .configured_shot(gun, ammo, profile.strength)
                 .ok_or(Outcome::NoAmmo)?
         };
-        let distance = self.check_target(target, stats.range)?;
+        let effective_range = if self.in_wave(crate::gates::COMBAT_SHOT_PATHS) {
+            stats
+                .cone
+                .map_or(stats.range, |c| stats.range.max(c.length))
+        } else {
+            stats.range
+        };
+        let distance = self.check_target(target, effective_range)?;
         let mode = self.fire_mode(weapon_id);
         let requested = mode.and_then(|id| gun.modes.get(id)).copied().unwrap_or(1);
         let skill = self.skill(&gun.skill).min(10);

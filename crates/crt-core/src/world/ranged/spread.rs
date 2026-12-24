@@ -34,7 +34,10 @@ pub(super) fn wild_miss_target(
     let dx = f64::from(target.x) - f64::from(source.x);
     let dy = f64::from(target.y) - f64::from(source.y);
     let base_rad = dy.atan2(dx);
-    let cap_rad = dispersion_arcmin.to_radians().abs().min(MAX_WILD_MISS_RAD);
+    let cap_rad = (dispersion_arcmin / 60.0)
+        .to_radians()
+        .abs()
+        .min(MAX_WILD_MISS_RAD);
     let sign = if rolls.below(2) == 0 { 1.0 } else { -1.0 };
     let rad = base_rad + sign * cap_rad;
 
@@ -64,7 +67,8 @@ pub(super) fn wild_miss_target(
 }
 
 /// BN `src/ranged.cpp:1779-1799`: throwing dispersion with throwing skill
-/// (scales from 100% at skill 0 down to 20% at skill 10) and 4× blind penalty.
+/// (`10 * difficulty / (6 * skill + 20)`: 50% at skill 0 down to 12.5% at
+/// skill 10) and 4× blind penalty.
 pub(super) fn throw_dispersion(
     throw_skill: u8,
     difficulty: u64,
@@ -119,6 +123,18 @@ mod tests {
             assert!(
                 angle <= MAX_WILD_MISS_RAD + 0.15,
                 "angle too large: {angle}"
+            );
+        }
+        // Non-clamped input: 600 arcminutes = 10 degrees (must stay near 10°, not 30°).
+        let ten_deg = 10.0_f64.to_radians();
+        for _ in 0..32 {
+            let p = wild_miss_target(source, target, 600.0, 9.0, 20, false, &mut rolls);
+            let angle = (f64::from(p.y) - f64::from(source.y))
+                .atan2(f64::from(p.x) - f64::from(source.x))
+                .abs();
+            assert!(
+                angle <= ten_deg + 0.15 && angle < MAX_WILD_MISS_RAD - 0.1,
+                "expected ~10 deg, got {angle}"
             );
         }
     }
