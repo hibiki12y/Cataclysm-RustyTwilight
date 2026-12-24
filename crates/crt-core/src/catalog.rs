@@ -29,6 +29,7 @@ mod descriptions;
 pub use descriptions::Described;
 mod dreams;
 pub use dreams::Dream;
+mod earth;
 mod effect_kinds;
 pub(crate) use effect_kinds::EffectKind;
 mod emit;
@@ -1685,6 +1686,7 @@ impl Fields {
         self.site.apply(&source.site);
         if let Some(dig) = &source.digging_results {
             self.diggable = dig["result_ter"].as_str().is_some_and(|id| id != "t_null");
+            self.site.earth.read_dig(dig);
         }
         if let Some(id) = &source.trap {
             self.trap = (id != "tr_null").then(|| id.clone());

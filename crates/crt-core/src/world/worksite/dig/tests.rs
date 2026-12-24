@@ -1,0 +1,354 @@
+//! Earth work on a yard of dirt with the real data. The numbers are BN's.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+use super::*;
+use crate::{
+    world::work::{Offer, WorkEnd, WorkReport},
+    Calendar, Cell, Map, Survivor, Wave, WorldSnapshot,
+};
+
+const HOME: Point = Point { x: 5, y: 5 };
+const EAST: Point = Point { x: 6, y: 5 };
+const WEST: Point = Point { x: 4, y: 5 };
+const LONG: u32 = 10_000_000;
+/// The answer that puts the spoil east.
+const EASTWARD: u64 = 3;
+
+fn data() -> &'static crate::Catalog {
+    crate::catalog::checkout::data()
+}
+
+fn tile(id: &str) -> Cell<'static> {
+    Cell {
+        terrain: data().terrain(id).unwrap(),
+        furniture: None,
+    }
+}
+
+/// A 12 by 12 field of dirt and a survivor of STR 8 in the middle.
+fn yard_of(wave: Wave) -> World<'static> {
+    let map = Map::from_cells(data(), 12, 12, vec![tile("t_dirt"); 144]);
+    let mut world = World::new(map, HOME).unwrap();
+    world.enable_wave(wave).unwrap();
+    let mut survivor = Survivor::new(data());
+    (survivor.strength, survivor.dexterity) = (8, 8);
+    world.set_survivor(survivor).unwrap();
+    let noon = Calendar::new(0, 12, 14).unwrap();
+    world.enable_senses(noon).unwrap();
+    world.enable_settlement(noon).unwrap();
+    world.enable_needs().unwrap();
+    assert_eq!(world.speed(), 100);
+    world
+}
+
+fn yard() -> World<'static> {
+    yard_of(Wave::CURRENT)
+}
+
+fn set(world: &mut World<'static>, at: Point, id: &str) {
+    world.lay_terrain(at, id).unwrap();
+}
+
+fn give(world: &mut World<'static>, id: &str) -> u64 {
+    let kind = data().item_kind(id).unwrap();
+    world.give_starting_item(kind).unwrap()
+}
+
+fn at(world: &World<'_>, p: Point) -> String {
+    world.map.at(p).unwrap().terrain.id.clone()
+}
+
+/// The units on a square by item id.
+fn pile(world: &World<'_>, p: Point) -> BTreeMap<String, u32> {
+    let mut pile = BTreeMap::new();
+    for item in world.instances().filter(|i| i.position == Some(p)) {
+        *pile.entry(world.item_id(item.kind).to_owned()).or_default() += 1;
+    }
+    pile
+}
+
+fn line(world: &World<'_>, job: &Job, target: Point) -> Option<Offer> {
+    world
+        .nearby_offers()
+        .into_iter()
+        .find(|offer| offer.job.id == job.id && offer.order.target == Target::Square(target))
+}
+
+fn order(world: &World<'_>, job: &Job, target: Point, way: Option<u64>) -> Order {
+    let mut order = line(world, job, target).unwrap().order;
+    if let Some(way) = way {
+        order.answer = Answer::Amount(way);
+    }
+    order
+}
+
+fn run(
+    world: &mut World<'static>,
+    job: &Job,
+    target: Point,
+    way: Option<u64>,
+    budget: u32,
+) -> WorkReport {
+    let order = order(world, job, target, way);
+    world.start_work(job.id, order, budget).unwrap()
+}
+
+fn planned(world: &World<'_>, job: &Job, target: Point) -> Result<u32, String> {
+    let line = line(world, job, target).ok_or_else(|| "no line".to_owned())?;
+    line.plan.map(|p| p.moves).map_err(|why| why.en)
+}
+
+fn save(world: &World<'_>) -> Value {
+    serde_json::to_value(world.snapshot().unwrap()).unwrap()
+}
+
+fn load(mut fresh: World<'static>, saved: &Value) -> World<'static> {
+    let saved: WorldSnapshot = serde_json::from_value(saved.clone()).unwrap();
+    fresh.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    fresh
+}
+
+/// Every sound of this volume that a save holds.
+fn sounds(value: &Value, volume: u64) -> usize {
+    match value {
+        Value::Object(map) => {
+            let own = map.get("volume").and_then(Value::as_u64) == Some(volume);
+            usize::from(own) + map.values().map(|v| sounds(v, volume)).sum::<usize>()
+        }
+        Value::Array(list) => list.iter().map(|v| sounds(v, volume)).sum(),
+        _ => 0,
+    }
+}
+
+/// Why: BN digs a shallow pit in 60 and a deep one in 120 minutes, divided by
+/// STR/10 and the DIG quality, and the soil goes where the player says. How:
+/// STR 8 with a shovel (DIG 3) digs both, with a save and resume in between.
+#[test]
+fn a_shovel_digs_both_pits_and_gives_soil() {
+    let mut world = yard();
+    give(&mut world, "shovel");
+    assert_eq!(planned(&world, &DIG_PIT, HOME), Ok(150_000));
+
+    let report = run(&mut world, &DIG_PIT, HOME, Some(EASTWARD), 6_100);
+    assert_eq!(report.end, WorkEnd::Spent);
+    assert!(sounds(&save(&world), 60) > 0);
+    let saved = save(&world);
+    let mut world = load(yard(), &saved);
+    assert_eq!(save(&world), saved);
+    assert_eq!(world.continue_work(LONG).unwrap().end, WorkEnd::Finished);
+    assert_eq!(at(&world, HOME), "t_pit_shallow");
+    let soil = world
+        .instances()
+        .filter(|i| world.item_id(i.kind) == "material_soil")
+        .count();
+    assert!((36..=44).contains(&soil), "{soil}");
+
+    assert_eq!(planned(&world, &DIG_PIT, HOME), Ok(300_000));
+    assert_eq!(
+        run(&mut world, &DIG_PIT, HOME, Some(EASTWARD), LONG).end,
+        WorkEnd::Finished
+    );
+    assert_eq!(at(&world, HOME), "t_pit");
+}
+
+/// Why: BN asks for DIG 2 to deepen a pit, clear diggable ground and a
+/// passable place for the soil. How: each condition is broken once.
+#[test]
+fn a_pit_needs_tool_ground_and_a_place() {
+    let mut world = yard();
+    give(&mut world, "digging_stick");
+    set(&mut world, HOME, "t_pit_shallow");
+    assert_eq!(
+        planned(&world, &DIG_PIT, HOME).unwrap_err(),
+        "You don't have a good enough digging tool to dig there!"
+    );
+    give(&mut world, "shovel");
+    set(&mut world, HOME, "t_dirt");
+    set(&mut world, EAST, "t_rock");
+    let refused = order(&world, &DIG_PIT, HOME, Some(EASTWARD));
+    assert!(world.start_work(DIG_PIT.id, refused, LONG).is_err());
+    let plank = data().item_kind("2x4").unwrap();
+    world.place_ground_stack(HOME, plank, 1).unwrap();
+    assert!(planned(&world, &DIG_PIT, HOME)
+        .unwrap_err()
+        .starts_with("You can't dig a pit here."));
+}
+
+/// Why: BN's channel needs flowing water beside it and becomes shallow moving
+/// water. How: refused on dry ground, then dug next to a stream.
+#[test]
+fn a_channel_fills_with_water_only_beside_a_current() {
+    let mut world = yard();
+    give(&mut world, "shovel");
+    assert_eq!(
+        planned(&world, &DIG_CHANNEL, HOME).unwrap_err(),
+        "You can't dig a channel here. It must be clear diggable ground next to flowing water."
+    );
+    set(&mut world, WEST, "t_water_moving_sh");
+    assert_eq!(planned(&world, &DIG_CHANNEL, HOME), Ok(150_000));
+    let report = run(&mut world, &DIG_CHANNEL, HOME, Some(EASTWARD), LONG);
+    assert_eq!(report.end, WorkEnd::Finished);
+    assert_eq!(at(&world, HOME), "t_water_moving_sh");
+    assert!(pile(&world, EAST).contains_key("material_soil"));
+}
+
+/// Why: BN fills a shallow pit to dirt in 10 minutes and a deep one to a
+/// shallow one in 15, at a price in calories. How: both are filled, one with a
+/// save in between.
+#[test]
+fn pits_are_filled_back() {
+    let mut world = yard();
+    give(&mut world, "shovel");
+    set(&mut world, EAST, "t_pit_shallow");
+    set(&mut world, WEST, "t_pit");
+    assert_eq!(planned(&world, &FILL_PIT, EAST), Ok(60_000));
+    assert_eq!(planned(&world, &FILL_PIT, WEST), Ok(90_000));
+    let kcal = world.needs.as_ref().unwrap().stored_kcal;
+    run(&mut world, &FILL_PIT, EAST, None, 6_100);
+    assert!(sounds(&save(&world), 60) > 0);
+    let mut world = load(yard(), &save(&world));
+    assert_eq!(world.continue_work(LONG).unwrap().end, WorkEnd::Finished);
+    assert_eq!(at(&world, EAST), "t_dirt");
+    assert!(kcal - world.needs.as_ref().unwrap().stored_kcal >= 30);
+    run(&mut world, &FILL_PIT, WEST, None, LONG);
+    assert_eq!(at(&world, WEST), "t_pit_shallow");
+}
+
+/// Why: BN's examine action lays one plank over a pit and gives it back on the
+/// survivor's square. How: refused without a plank, covered, then uncovered
+/// after a save.
+#[test]
+fn a_pit_is_covered_and_uncovered() {
+    let mut world = yard();
+    set(&mut world, EAST, "t_pit");
+    assert_eq!(
+        planned(&world, &COVER_PIT, EAST).unwrap_err(),
+        "You need a plank to cover the pit."
+    );
+    give(&mut world, "2x4");
+    run(&mut world, &COVER_PIT, EAST, None, LONG);
+    assert_eq!(at(&world, EAST), "t_pit_covered");
+    assert!(world.inventory().all(|(_, n)| n == 0));
+    let mut world = load(yard(), &save(&world));
+    run(&mut world, &UNCOVER_PIT, EAST, None, LONG);
+    assert_eq!(at(&world, EAST), "t_pit");
+    assert_eq!(pile(&world, HOME).get("2x4"), Some(&1));
+}
+
+/// Why: BN clears rubble in 30 seconds divided by DIG - 1, with a DIG 2 tool,
+/// and drops the furniture's bash items. How: a shovel clears a rock rubble.
+#[test]
+fn a_shovel_clears_rubble() {
+    let mut world = yard();
+    give(&mut world, "shovel");
+    let mut cell = tile("t_dirt");
+    cell.furniture = Some(data().furniture("f_rubble_rock").unwrap());
+    world.edit_site(EAST, cell);
+    assert_eq!(planned(&world, &CLEAR_RUBBLE, EAST), Ok(1_500));
+    let report = run(&mut world, &CLEAR_RUBBLE, EAST, None, LONG);
+    assert_eq!(report.end, WorkEnd::Finished);
+    assert!(world.map.at(EAST).unwrap().furniture.is_none());
+    assert!(!pile(&world, EAST).is_empty());
+}
+
+/// Why: BN's pickaxe takes 30 minutes and 225 seconds for each point of STR
+/// under 24, half on pavement, and sounds at 90 each minute. How: STR 8 mines
+/// rock with a save in between, and pavement is only planned.
+#[test]
+fn a_pickaxe_mines_in_bn_time_and_noise() {
+    let mut world = yard();
+    give(&mut world, "pickaxe");
+    set(&mut world, WEST, "t_pavement");
+    set(&mut world, EAST, "t_rock");
+    assert_eq!(planned(&world, &PICKAXE, WEST), Ok(270_000));
+    assert_eq!(planned(&world, &PICKAXE, EAST), Ok(540_000));
+    run(&mut world, &PICKAXE, EAST, None, 6_100);
+    let saved = save(&world);
+    assert!(sounds(&saved, 90) > 0);
+    let mut world = load(yard(), &saved);
+    assert_eq!(world.continue_work(LONG).unwrap().end, WorkEnd::Finished);
+    let after = world.map.at(EAST).unwrap();
+    assert!(after.move_cost().is_some(), "{}", after.terrain.id);
+    assert!(!has_flag(after, "MINEABLE"));
+}
+
+/// Why: BN's jackhammer takes 10 minutes and 75 seconds for each point of STR
+/// under 24, sounds at 130 and takes its charges at the start and at the end.
+/// How: 400 charges pay 10 and 10 across a save; 9 charges are refused.
+#[test]
+fn a_jackhammer_burns_fuel_twice() {
+    let fuelled = |charges: u32| {
+        let mut world = yard();
+        set(&mut world, EAST, "t_rock");
+        let hammer = StartingItem {
+            id: "jackhammer".into(),
+            count: 1,
+            charges: Some(charges),
+            ammo: Some("gasoline".into()),
+            ..StartingItem::default()
+        };
+        world.place_overflowing(WEST, &[hammer], false).unwrap();
+        let id = world
+            .instances()
+            .find(|i| i.position == Some(WEST))
+            .unwrap()
+            .id;
+        (world, id)
+    };
+    let (mut world, hammer) = fuelled(400);
+    assert_eq!(planned(&world, &JACKHAMMER, EAST), Ok(180_000));
+    run(&mut world, &JACKHAMMER, EAST, None, 6_100);
+    assert_eq!(world.tool_charges(hammer), Some(390));
+    let saved = save(&world);
+    assert!(sounds(&saved, 130) > 0);
+    let mut world = load(yard(), &saved);
+    assert_eq!(world.continue_work(LONG).unwrap().end, WorkEnd::Finished);
+    assert_eq!(world.tool_charges(hammer), Some(380));
+    assert!(world.map.at(EAST).unwrap().move_cost().is_some());
+
+    let (short, _) = fuelled(9);
+    assert_eq!(
+        planned(&short, &JACKHAMMER, EAST).unwrap_err(),
+        "The tool does not have enough charges."
+    );
+}
+
+/// Why: a campaign of an older release must not change. How: in the rules of
+/// 0.209.0 no line of this file appears and an order is refused without a
+/// change of the save.
+#[test]
+fn an_older_campaign_has_no_earth_work() {
+    let mut world = yard_of(Wave::of_release("0.209.0").unwrap());
+    give(&mut world, "shovel");
+    give(&mut world, "pickaxe");
+    give(&mut world, "2x4");
+    set(&mut world, EAST, "t_pit");
+    set(&mut world, WEST, "t_rock");
+    let mine = [
+        DIG_PIT,
+        DIG_CHANNEL,
+        FILL_PIT,
+        COVER_PIT,
+        UNCOVER_PIT,
+        CLEAR_RUBBLE,
+        PICKAXE,
+        JACKHAMMER,
+    ];
+    assert!(world
+        .nearby_offers()
+        .iter()
+        .all(|o| mine.iter().all(|job| job.id != o.job.id)));
+    let before = save(&world);
+    let order = Order {
+        worker: Worker::Survivor,
+        target: Target::Square(EAST),
+        pick: String::new(),
+        tool: None,
+        answer: Answer::None,
+    };
+    assert!(world.start_work(FILL_PIT.id, order, LONG).is_err());
+    assert_eq!(save(&world), before);
+}

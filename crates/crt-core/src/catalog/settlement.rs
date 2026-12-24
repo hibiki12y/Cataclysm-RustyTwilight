@@ -260,6 +260,8 @@ pub(super) struct Source {
     pub(super) nail_pull_result: Option<Value>,
     pub(super) nail_pull_items: Option<Value>,
     harvest_by_season: Option<Vec<Value>>,
+    fill_result: Option<String>,
+    fill_minutes: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -330,6 +332,9 @@ pub struct SiteRules {
     /// BN `harvest_by_season`. Bound by `Catalog::forage_hash`.
     #[serde(skip)]
     pub(crate) harvest: super::forage::Seasons,
+    /// Digging and filling.
+    #[serde(skip)]
+    pub(crate) earth: super::earth::Earth,
 }
 
 /// What BN's `plant_data` says about the next growth step of a plant.
@@ -436,6 +441,8 @@ impl SiteRules {
 
 impl SiteRules {
     pub(super) fn apply(&mut self, s: &Source) {
+        self.earth
+            .read_fill(s.fill_result.as_deref(), s.fill_minutes);
         if let Some(tools) = &s.crafting_pseudo_item {
             let list = tools
                 .as_array()
