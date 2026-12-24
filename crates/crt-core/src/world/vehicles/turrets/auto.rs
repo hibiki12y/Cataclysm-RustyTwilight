@@ -1,9 +1,10 @@
 //! Automatic firing for vehicle turrets (`src/vehicle/turret.cpp`:
 //! `turrets_set_targeting`, `turrets_set_mode`, `automatic_fire_turret`).
 //!
-//! Each enabled turret fires at one hostile creature within range and line of
-//! sight per turn, even on an empty vehicle. It holds fire whenever the
-//! survivor, a living resident or a friendly animal stands on the shot path.
+//! Each enabled non-manual turret fires at one hostile creature within range
+//! and line of sight per turn, even on an empty vehicle in the active zone.
+//! It holds fire whenever the survivor, a living resident or a friendly animal
+//! stands on the shot path.
 
 use super::{TurretFault, TurretRef, World};
 use crate::{world::gates, Monster, MonsterAttitude, Point, MOVES_PER_TURN};
@@ -18,6 +19,20 @@ impl World<'_> {
         self.turrets_enabled() && self.in_wave(gates::VEH_TURRET_AUTO)
     }
 
+    fn turret_in_active_zone(&self, vehicle: u32) -> bool {
+        self.vehicle(vehicle)
+            .is_some_and(|v| v.zone == self.active_zone() && v.folded_item.is_none())
+    }
+
+    fn turret_is_manual(&self, at: TurretRef) -> bool {
+        let (Some(fleet), Ok((v, part))) = (&self.fleet, self.turret_part(at)) else {
+            return false;
+        };
+        v.parts.iter().any(|p| {
+            p.offset == part.offset && fleet.data.parts()[&p.part].flags.contains("MANUAL")
+        })
+    }
+
     /// True when automatic targeting is enabled on `at`.
     pub fn turret_auto_fire(&self, at: TurretRef) -> bool {
         self.auto_turrets_enabled()
@@ -28,8 +43,8 @@ impl World<'_> {
                 .is_some_and(|t| t.auto_fire)
     }
 
-    /// Switch automatic targeting on or off for one turret part. Disabling an
-    /// untouched turret leaves no saved state behind.
+    /// Switch automatic targeting on or off for one non-manual turret part.
+    /// Disabling an untouched turret leaves no saved state behind.
     pub fn set_turret_auto_fire(
         &mut self,
         at: TurretRef,
@@ -38,9 +53,15 @@ impl World<'_> {
         if !self.auto_turrets_enabled() {
             return Err(TurretFault::Unsupported);
         }
+        if !self.turret_in_active_zone(at.vehicle) {
+            return Err(TurretFault::OutOfReach);
+        }
         let (_, part) = self.turret_part(at)?;
         if part.hp == 0 {
             return Err(TurretFault::Broken);
+        }
+        if enabled && self.turret_is_manual(at) {
+            return Err(TurretFault::HandOnly);
         }
         if !enabled && part.systems.turret.is_none() {
             return Ok(());
@@ -82,7 +103,11 @@ impl World<'_> {
     /// contains no friendly actor (survivor, resident or pet). Ties break by
     /// `(y, x, spawn_index)` so reloads pick the exact same target.
     pub fn auto_turret_target(&self, at: TurretRef) -> Option<Point> {
-        if !self.turret_auto_fire(at) || self.turret_state_fault(at).is_some() {
+        if !self.turret_auto_fire(at)
+            || !self.turret_in_active_zone(at.vehicle)
+            || self.turret_is_manual(at)
+            || self.turret_state_fault(at).is_some()
+        {
             return None;
         }
         let square = self.turret_square(at)?;
@@ -118,9 +143,10 @@ impl World<'_> {
     }
 }
 
-/// Fire every automatic turret on `vehicle` once per elapsed turn (second).
+/// Fire every automatic turret on `vehicle` once per elapsed turn (second) if
+/// the survivor is alive and the vehicle is in the active zone.
 pub(super) fn pass(world: &mut World<'_>, vehicle: u32, start: u64) {
-    if !world.auto_turrets_enabled() {
+    if !world.auto_turrets_enabled() || world.hp == 0 || !world.turret_in_active_zone(vehicle) {
         return;
     }
     let (from, to) = (start / SECOND, world.elapsed_moves / SECOND);

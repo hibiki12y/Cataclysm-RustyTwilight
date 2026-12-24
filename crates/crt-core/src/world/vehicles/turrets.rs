@@ -687,6 +687,14 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
             !state.auto_fire || world.in_wave(gates::VEH_TURRET_AUTO),
             "auto turret needs the rules of VEH_TURRET_AUTO"
         );
+        let manual = vehicle
+            .parts
+            .iter()
+            .any(|p| p.offset == part.offset && data.parts()[&p.part].flags.contains("MANUAL"));
+        ensure!(
+            !state.auto_fire || !manual,
+            "manual turret cannot use automatic targeting"
+        );
     }
     Ok(())
 }

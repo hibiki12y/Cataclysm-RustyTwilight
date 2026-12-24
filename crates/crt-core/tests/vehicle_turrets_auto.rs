@@ -47,6 +47,12 @@ fn rig_catalog() -> VehicleCatalog {
             &["SEAT", "BOARDABLE", "CONTROLS"],
         ),
         part("turret_mount", "turret_mount", "center", &["TURRET_MOUNT"]),
+        part(
+            "manual_mount",
+            "frame",
+            "center",
+            &["TURRET_MOUNT", "MANUAL"],
+        ),
         part("battery", "storage_battery", "fuel_source", &[]),
         gun,
         json!({
@@ -56,6 +62,16 @@ fn rig_catalog() -> VehicleCatalog {
             "parts": [
                 { "x": 0, "y": 0, "parts": ["frame", "bench"] },
                 { "x": 1, "y": 0, "parts": ["frame", "turret_mount", "m249"] },
+                { "x": 0, "y": 1, "parts": ["frame", "battery"] }
+            ]
+        }),
+        json!({
+            "type": "vehicle",
+            "id": "manual_rig",
+            "name": "manual_rig",
+            "parts": [
+                { "x": 0, "y": 0, "parts": ["frame", "bench"] },
+                { "x": 1, "y": 0, "parts": ["frame", "manual_mount", "m249"] },
                 { "x": 0, "y": 1, "parts": ["frame", "battery"] }
             ]
         }),
@@ -193,4 +209,71 @@ fn auto_turret_target_survives_reload_and_respects_wave_gate() {
     let mut old = yard(Wave::of_release("0.209.0").unwrap(), p(10, 8));
     assert!(!old.auto_turrets_enabled());
     assert!(old.set_turret_auto_fire(TURRET, true).is_err());
+
+    // A tampered 0.209.0 snapshot with `auto_fire: true` must fail restore.
+    let mut tampered = saved;
+    tampered["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+    let snapshot: WorldSnapshot = serde_json::from_value(tampered).unwrap();
+    let mut fresh = yard(Wave::of_release("0.209.0").unwrap(), p(11, 9));
+    for at in [p(16, 11), p(16, 9)] {
+        fresh.spawn_monster(at, "mon_zombie").unwrap();
+    }
+    assert!(fresh
+        .restore_snapshot(&snapshot, |_| unreachable!())
+        .is_err());
+}
+
+/// Checks that a turret on a `MANUAL` mount rejects automatic targeting, that
+/// a friendly resident on the shot path stops fire, and that a vehicle parked
+/// in another zone does not target active-zone zombies.
+#[test]
+fn auto_turret_rejects_manual_other_zone_and_friendly_line() {
+    // Manual turret refuses auto_fire.
+    let map: MapSpec =
+        serde_json::from_value(json!({"fill_ter": "t_floor", "rows": vec![".".repeat(40); 21]}))
+            .unwrap();
+    let mut manual = World::new(map.build(data()).unwrap(), p(11, 9)).unwrap();
+    manual.enable_wave(Wave::CURRENT).unwrap();
+    manual.set_survivor(Survivor::new(data())).unwrap();
+    manual.enable_injuries().unwrap();
+    manual.enable_combat().unwrap();
+    manual.enable_ranged().unwrap();
+    manual.prepare_gun_mods().unwrap();
+    manual.prepare_advanced_gun_mods().unwrap();
+    manual.prepare_burst_fire().unwrap();
+    manual
+        .enable_vehicles(&rig_catalog(), Calendar::default())
+        .unwrap();
+    manual
+        .spawn_vehicle("manual_rig", SEAT, Direction::East, 100)
+        .unwrap();
+    assert_eq!(
+        manual.set_turret_auto_fire(TURRET, true),
+        Err(crt_core::vehicles::TurretFault::HandOnly)
+    );
+
+    // Friendly NPC on the shot path holds fire.
+    let mut w = yard(Wave::CURRENT, p(11, 9));
+    w.enable_settlement(Calendar::default()).unwrap();
+    w.enable_community(data().community_catalog().unwrap())
+        .unwrap();
+    load_ammo(&mut w);
+    w.spawn_npc("NPC_evac_shelter_survivor", p(14, 10)).unwrap();
+    w.spawn_monster(p(17, 10), "mon_zombie").unwrap();
+    w.set_turret_auto_fire(TURRET, true).unwrap();
+    assert_eq!(w.auto_turret_target(TURRET), None);
+    let before_rounds = w.turret(TURRET).unwrap().rounds;
+    assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+    assert_eq!(w.turret(TURRET).unwrap().rounds, before_rounds);
+
+    // Moving to another zone keeps the parked turret from targeting active-zone zombies.
+    let other_map: MapSpec =
+        serde_json::from_value(json!({"fill_ter": "t_floor", "rows": vec![".".repeat(40); 21]}))
+            .unwrap();
+    let mut other = World::new(other_map.build(data()).unwrap(), p(11, 9)).unwrap();
+    other.enable_wave(Wave::CURRENT).unwrap();
+    w.enter_zone("elsewhere", Some(other)).unwrap();
+    w.spawn_monster(p(16, 10), "mon_zombie").unwrap();
+    assert_eq!(w.auto_turret_target(TURRET), None);
+    assert_eq!(w.apply(Action::Wait), Outcome::Waited);
 }
