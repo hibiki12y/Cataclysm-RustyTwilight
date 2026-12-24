@@ -2,6 +2,7 @@
 
 mod accost;
 mod dialogue;
+mod lift;
 mod look;
 mod refusals;
 mod safe_mode;

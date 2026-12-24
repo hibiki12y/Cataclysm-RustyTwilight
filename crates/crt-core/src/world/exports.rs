@@ -35,6 +35,7 @@ pub use super::combat::{CoverEffect, CoverHit, CoverKind};
 pub use super::combat::{DamageReport, Flared};
 pub use super::combat::{Meeting, ShotLine, ShotStop};
 pub use super::community::Disarm;
+pub use super::community::LiftBlocked;
 pub use super::conditions::Binding;
 pub use super::conditions::ConditionView;
 pub use super::conditions::Deafness;

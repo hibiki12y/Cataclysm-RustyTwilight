@@ -48,6 +48,7 @@ mod import;
 mod kit;
 pub use kit::{Handover, KitRefusal};
 mod lift;
+pub use lift::LiftBlocked;
 mod native;
 pub use native::NativeObjective;
 pub(in crate::world) use native::NativeTarget;

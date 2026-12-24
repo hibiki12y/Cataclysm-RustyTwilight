@@ -288,7 +288,11 @@ impl<'a> Building<'a> {
             None
         };
         let cost = world.elapsed_cost(moves);
-        world.enter_zone_at(&id, fresh, p)?;
+        if self.id == "hub_01" && !world.can_travel_vertical(dir) {
+            world.enter_by_lift(&id, fresh, p)?;
+        } else {
+            world.enter_zone_at(&id, fresh, p)?;
+        }
         world.advance_travel(cost)
     }
 }
