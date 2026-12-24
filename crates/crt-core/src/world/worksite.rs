@@ -73,6 +73,8 @@ pub(super) const JOBS: &[&Job] = &[
     &super::settlement::fluid::fixtures::FILL,
     &super::settlement::fluid::fixtures::ASSIGN,
     &super::settlement::fluid::fixtures::UNASSIGN,
+    &super::settlement::fluid::plumbing::ASSIGN,
+    &super::settlement::fluid::plumbing::UNASSIGN,
     &machines::NANOFAB,
     &machines::NANOFORGE,
     &machines::VAT_START,
