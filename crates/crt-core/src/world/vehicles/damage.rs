@@ -186,8 +186,21 @@ impl World<'_> {
         if breakage.held.is_some() || std::mem::replace(&mut breakage.settling, true) {
             return settled;
         }
-        while let Some(broken) = self.breakage().waiting.pop_front() {
+        let limit = self
+            .fleet
+            .as_ref()
+            .map_or(0, |f| f.state.vehicles.iter().map(|v| v.parts.len()).sum())
+            .max(1);
+        let mut seen = std::collections::BTreeSet::new();
+        while settled.len() < limit {
+            let Some(broken) = self.breakage().waiting.pop_front() else {
+                break;
+            };
+            if !seen.insert((broken.vehicle, broken.part)) {
+                continue;
+            }
             systems.broken(self, &broken);
+            self.settle_broken_fuel(&broken);
             settled.push(broken);
         }
         self.breakage().settling = false;

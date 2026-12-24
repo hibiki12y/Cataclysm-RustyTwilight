@@ -33,6 +33,8 @@ mod vehicle_autopilot;
 mod vehicle_generators;
 #[path = "../vehicle_ignition.rs"]
 mod vehicle_ignition;
+#[path = "../vehicle_leaks.rs"]
+mod vehicle_leaks;
 #[path = "../vehicle_loot.rs"]
 mod vehicle_loot;
 #[path = "../vehicle_noise.rs"]
