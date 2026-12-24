@@ -13,6 +13,7 @@ mod logging;
 mod machines;
 mod marloss;
 mod payment;
+pub use payment::{AtmAction, AtmStatus, GasPumpStatus, VendingOffer};
 mod pry;
 mod temple;
 

@@ -19,6 +19,8 @@ mod forage;
 mod locks;
 #[path = "../loot_sorting.rs"]
 mod loot_sorting;
+#[path = "../machine_payment.rs"]
+mod machine_payment;
 #[path = "../metal_cutting.rs"]
 mod metal_cutting;
 #[path = "../nested_moves.rs"]
