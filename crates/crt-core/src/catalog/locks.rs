@@ -201,6 +201,9 @@ impl Catalog {
                 if entry.site.lock != Lock::default() {
                     hash.record(&(name, &entry.site.lock))?;
                 }
+                if let Some(b) = &entry.site.whole_bash {
+                    hash.record(&(name, b, b.below, b.blocked, b.supported, &b.items))?;
+                }
             }
         }
         Ok(hash.finish())

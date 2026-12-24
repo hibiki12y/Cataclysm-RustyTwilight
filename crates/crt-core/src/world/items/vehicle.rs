@@ -14,6 +14,11 @@ impl World<'_> {
         self.map.catalog().magazine_stats(kind)?;
         Some(self.items.ammo.loads.get(&id)?.ammo)
     }
+    /// The liquid in a stored vessel. [`World::contents`] looks only at items
+    /// on the map and carried ones.
+    pub fn cargo_contents(&self, id: u64) -> Option<super::LiquidStack> {
+        self.items.cargo.get(&id)?.contents
+    }
     pub(in crate::world) fn cargo_damage(&self, id: u64) -> Option<u32> {
         Some(self.items.cargo.get(&id)?.damage)
     }
@@ -21,7 +26,7 @@ impl World<'_> {
         self.items.cargo.get_mut(&id).expect("stored item").damage = damage;
     }
     /// A stored thing is gone for good. What it held falls on `at`.
-    pub(in crate::world) fn discard_cargo(&mut self, id: u64, at: crate::Point) {
+    pub(in crate::world) fn destroy_cargo_item(&mut self, id: u64, at: crate::Point) {
         self.spill(id, at);
         let batch = self.items.cargo.remove(&id).expect("stored item");
         let quantities = self.items.quantities.get_mut(&batch.kind);

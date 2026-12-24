@@ -593,3 +593,53 @@ mod push;
 
 #[path = "mounts/companions.rs"]
 mod companions;
+
+/// A rider cannot use a carrier. A saddled horse fits only the carrier of DinoMod. The save with the horse
+/// inside opens again, and the horse comes out with its saddle.
+#[test]
+fn a_saddled_horse_stays_saddled_in_a_carrier() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let data = DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/mods");
+        let mods = crt_core::mods::ModIndex::discover(&root).unwrap();
+        mods.resolve(&["DinoMod"])
+            .unwrap()
+            .load_for_mission()
+            .unwrap()
+    });
+    CATALOG.with(|c| c.set(Some(data)));
+    let save = native(rider()).unwrap();
+    let fresh = || {
+        let mut w = mounted_world(&save, true);
+        w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        let kind = data.item_kind("dino_carrier").unwrap();
+        let carrier = w.give_starting_item(kind).unwrap();
+        (w, carrier)
+    };
+    let (mut riding, carrier) = fresh();
+    riding.mount_animal(East).unwrap();
+    assert_eq!(
+        riding.carrier_targets(carrier),
+        Err(crt_core::CarrierDenial::Mounted)
+    );
+    let (mut w, carrier) = fresh();
+    let horse = |w: &World<'_>| state(w)["zones"][0]["monsters"][0].clone();
+    let before = horse(&w);
+    assert!(before.is_object());
+    let at = w.monsters()[0].position;
+    let slot = w
+        .item_uses()
+        .into_iter()
+        .find(|u| u.item == carrier)
+        .unwrap()
+        .slot;
+    w.use_item_at(carrier, slot, at).unwrap();
+    assert!(w.monsters().is_empty());
+    let saved: WorldSnapshot = w.snapshot().unwrap();
+    let mut back = fresh().0;
+    back.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    assert_eq!(state(&back), state(&w));
+    back.use_item_at(carrier, slot, at).unwrap();
+    assert_eq!(horse(&back), before);
+    CATALOG.with(|c| c.set(None));
+}

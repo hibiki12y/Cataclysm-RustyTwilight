@@ -175,6 +175,22 @@ pub struct Crop {
         skip_serializing_if = "Option::is_none"
     )]
     pub before: Option<Before>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fertilizer: Option<Fertilizer>,
+}
+
+/// A plant gets fertilizer once in its life.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fertilizer {
+    /// Its token lay on the plant in a BN save. The seed already has the age.
+    Imported,
+    /// Given in play: the seed is six tenths of a growth step older.
+    Given,
 }
 
 impl Crop {
@@ -194,7 +210,13 @@ impl Crop {
         let (start, age) = self
             .before
             .map_or((CropStage::Seed, 0), |b| (b.stage, b.age));
-        stage_at(start, age, grown, epoch(seed, calendar))
+        let step = epoch(seed, calendar);
+        // BN moves the birthday of the seed back by `get_plant_epoch() * 0.6`.
+        let boost = match self.fertilizer {
+            Some(Fertilizer::Given) => step.saturating_mul(6) / 10,
+            _ => 0,
+        };
+        stage_at(start, age, grown.saturating_add(boost), step)
     }
 
     /// The furniture of `stage` for a plant that stands as `now`: BN's own
@@ -328,9 +350,28 @@ impl World<'_> {
                 planted_at: self.elapsed_moves,
                 stage: CropStage::Seed,
                 before: None,
+                fertilizer: None,
             };
             self.site_mut().crops.insert(i, crop);
             self.edit_site(p, cell);
+        }
+        Ok(())
+    }
+
+    /// Make a growing crop older, once in its life. It takes the growth steps
+    /// of its new age at once, so that the saved stage stays the expected one.
+    pub(in crate::world) fn fertilize_crop(&mut self, p: Point) -> Result<()> {
+        let i = index(&self.map, p);
+        let now = self.elapsed_moves;
+        let zone = self.zones.active.as_deref().unwrap_or("valley");
+        let settlement = self.settlement.as_mut().context("no settlement")?;
+        let site = settlement.zones.get_mut(zone).context("unvisited floor")?;
+        let crop = site.crops.get_mut(&i).context("no crop")?;
+        ensure!(crop.fertilizer.is_none(), "already fertilized");
+        ensure!(crop.stage != CropStage::Harvest, "crop is ready");
+        crop.fertilizer = Some(Fertilizer::Given);
+        if site.grow(&mut self.map, settlement.calendar, now) {
+            self.refresh_senses();
         }
         Ok(())
     }
@@ -408,7 +449,10 @@ impl World<'_> {
             seed,
             age,
             taint,
+            fertilized,
         } = plant;
+        let fertilizer =
+            (fertilized && self.in_wave(gates::W_FORAGE)).then_some(Fertilizer::Imported);
         let (map, site) = self.floor_parts(zone)?;
         let stage = map
             .at(at)
@@ -420,6 +464,7 @@ impl World<'_> {
             planted_at: 0,
             stage,
             before: Some(Before { age, stage, taint }),
+            fertilizer,
         };
         site.crops.insert(index(map, at), crop);
         Ok(())
@@ -434,6 +479,8 @@ pub(in crate::world) struct BnPlant<'s> {
     /// In seconds at the moment of the import.
     pub age: i64,
     pub taint: Taint,
+    /// The fertilizer token of BN lay on the plant.
+    pub fertilized: bool,
 }
 
 #[cfg(test)]

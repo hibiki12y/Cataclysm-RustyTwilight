@@ -18,6 +18,7 @@ mod events;
 mod flames;
 pub(crate) mod graphical;
 mod hands;
+mod held;
 mod homestead;
 pub(crate) use homestead::takedown_block_text;
 mod inventory;
@@ -53,7 +54,7 @@ mod statistics;
 mod tactics;
 #[cfg(test)]
 mod tests;
-mod toolmods;
+pub(crate) mod toolmods;
 pub(crate) mod transfer;
 mod traps;
 mod treatment;
@@ -766,6 +767,9 @@ impl View {
         }
         if let Some(feedback) = self.craft_feedback(game, usize::from(cols).saturating_sub(2)) {
             return Some(self.paint(WATER, format!("  {feedback}")));
+        }
+        if let Some(sign) = crate::controls::extraction::news(session, self.language) {
+            return Some(self.paint(PINK, format!("  {sign}")));
         }
         if let Some(&id) = game.world.last_rust().first() {
             if let Some(item) = game.world.instance(id) {

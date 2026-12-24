@@ -358,6 +358,9 @@ fn validate_path(
     trail: &crate::AttackPath,
 ) -> Result<()> {
     use crate::{AttackSource, HitResult};
+    if attack.attacker == Combatant::Player {
+        return world.validate_thrown_body(attack, trail);
+    }
     let Combatant::Monster(id) = &attack.attacker else {
         anyhow::bail!("missing trajectory source")
     };

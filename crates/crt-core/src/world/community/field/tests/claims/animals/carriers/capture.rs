@@ -318,3 +318,45 @@ fn directed_cat_keeps_its_fire_in_the_cage() {
     assert_eq!(w.kills(), 0);
     resume(&start, &w);
 }
+
+/// A chicken cage that holds a creature of the carrier rules is no cage for
+/// the quest cat. With a second, empty cage the cat goes into that one.
+#[test]
+fn directed_cat_does_not_share_a_full_cage() {
+    for spare in [false, true] {
+        let save = source(false, |row| {
+            if spare {
+                row["player"]["inv"] = json!([{"typeid":"chicken_cage"},{"typeid":"chicken_cage"}]);
+            }
+        });
+        let mut start = before_carriers(&save);
+        start.enable_wave(crate::Wave::CURRENT).unwrap();
+        start.enable_native_cat_carriers().unwrap();
+        start.enable_imported_cat_carriers(vec![]).unwrap();
+        start.enable_native_cat_capture(42).unwrap();
+        let mut w = start.clone();
+        let dir = adjacent(&mut w);
+        let cage = w
+            .instances()
+            .find(|i| w.item_id(i.kind) == "chicken_cage")
+            .unwrap()
+            .id;
+        let free = Direction::ALL
+            .into_iter()
+            .filter_map(|d| w.player().neighbor(d))
+            .find(|&p| w.free_square(p))
+            .unwrap();
+        w.spawn_monster(free, "mon_squirrel").unwrap();
+        let index = w.zombies.iter().position(|m| m.position == free).unwrap();
+        w.contain(index, cage).unwrap();
+        match w.interact_native_cat(Some(dir)) {
+            Ok(report) if spare => {
+                assert_eq!(report.outcome, CatOutcome::Captured);
+                assert_ne!(report.cage, cage);
+            }
+            report => assert!(!spare && report.is_err(), "{report:?}"),
+        }
+        assert!(w.carried_creature(cage).is_some());
+        w.validate_carriers().unwrap();
+    }
+}

@@ -24,7 +24,10 @@ pub(super) use vars::MAX_STATE_BYTES;
 pub(super) use wear::read_shield_side;
 
 use super::StartingItem;
-use crate::{world::Item, Catalog, ItemDefinition};
+use crate::{
+    world::{gates, items::DUSTY, Item, Wave},
+    Catalog, ItemDefinition,
+};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
@@ -230,8 +233,20 @@ impl Inventory<'_> {
             // BN omits a zero charge count. The catalog initial_charges
             // apply to a newly spawned tool, not to a depleted saved one.
             let fuel = gear.charges.unwrap_or(0);
-            ensure!(fuel <= row.def.tool_capacity, "tool over capacity");
-            gear.charges = Some(fuel);
+            let capacity = self.fitted_capacity(&row, &gear);
+            if capacity == 0 {
+                // Only Lua or an edited save keeps a charge beside an adaptor.
+                if fuel > 0 {
+                    self.warnings.insert(format!(
+                        "The {} takes cells now. Its built-in charge was omitted.",
+                        row.id
+                    ));
+                }
+                gear.charges = None;
+            } else {
+                ensure!(fuel <= capacity, "tool over capacity");
+                gear.charges = Some(fuel);
+            }
         }
         Ok(gear)
     }
@@ -374,10 +389,15 @@ impl Inventory<'_> {
                 gear.ammo = magazine.ammo;
                 gear.charges = magazine.charges;
             } else {
-                self.warnings
-                    .insert(format!("{}: nested solid items separated", row.id));
-                gear.contents
-                    .push(self.item(child, Some("no_auto_equip"), row.depth + 1)?);
+                let item = self.item(child, Some("no_auto_equip"), row.depth + 1)?;
+                let inside = data
+                    .item_definition(&item.id)
+                    .is_some_and(|def| crate::world::items::stays_inside(row.def, def, &item));
+                if !inside {
+                    self.warnings
+                        .insert(format!("{}: nested solid items separated", row.id));
+                }
+                gear.contents.push(item);
             }
         }
         if let Some((ammo, amount)) = loaded {
@@ -417,10 +437,14 @@ impl Inventory<'_> {
     /// The faults of a gun or gunmod that `GunCondition` does not hold, on
     /// that item itself.
     fn read_faults(&mut self, row: &Row<'_>, gear: &mut StartingItem) -> Result<()> {
-        if !wear::upkeep() || !matches!(row.def.kind.as_str(), "GUN" | "GUNMOD") {
+        let firearm = matches!(row.def.kind.as_str(), "GUN" | "GUNMOD");
+        if !wear::upkeep() || !(firearm || self.dusty_row(row)) {
             return Ok(());
         }
         let mut faults = self.row_faults(row)?;
+        if !firearm {
+            faults.retain(|id| id == DUSTY);
+        }
         let recipes = self.data.recipe_catalog()?;
         let found = faults.len();
         faults.retain(|id| recipes.fault(id).is_some());
@@ -445,6 +469,18 @@ impl Inventory<'_> {
             gear.native.get_or_insert_with(Default::default).faults = faults;
         }
         Ok(())
+    }
+
+    /// Whether this gun or gun mod has BN's fault "Dusty". A mod can be of
+    /// another kind than GUNMOD. The row is read leniently, so no save that
+    /// loaded before is refused.
+    fn dusty_row(&self, row: &Row<'_>) -> bool {
+        Wave::CURRENT.reaches(gates::ITEMS_GUN_UPKEEP_CLOG)
+            && (matches!(row.def.kind.as_str(), "GUN" | "GUNMOD")
+                || self.data.gun_mod_stats(row.kind).is_some())
+            && row.raw["faults"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|id| id == DUSTY))
     }
 
     /// The faults of the item, and of its factory parts, which have no

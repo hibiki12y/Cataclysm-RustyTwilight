@@ -133,6 +133,7 @@ impl World<'_> {
                     .map(|(_, e)| e),
             )
             .chain(self.relief_modifier())
+            .chain(self.deprivation())
             .map(attribute)
             .map(i64::from)
             .sum::<i64>()

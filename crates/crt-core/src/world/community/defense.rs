@@ -342,7 +342,7 @@ impl World<'_> {
             .get_or_insert_with(Default::default)
             .ruined
             .push(worn);
-        self.discard_cargo(worn, at);
+        self.destroy_cargo_item(worn, at);
     }
 
     /// What a blow does after the armor: bleeding, then health. The rows are

@@ -39,6 +39,15 @@ pub(in crate::world) struct Record {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) work: Option<Work>,
+    /// Paused work beside work that is done and only waits to be finished, as
+    /// a cut tree for the way of its fall. BN asks inside the finish, so the
+    /// paused work stays in its backlog meanwhile.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) held: Option<Work>,
     /// Jobs that started while the clock could stand: those without duration
     /// and those of residents. It tells their dice apart.
     #[serde(default, skip_serializing_if = "is_none_yet")]
@@ -60,20 +69,31 @@ impl Subsystem for Record {
         };
         // The engine takes the record out while its own time passes, so here
         // the survivor did something else.
-        let restarts =
-            Job::named(&work.job).is_some_and(|job| job.interruption == Interruption::Restart);
-        if world.hp == 0 || restarts && world.elapsed_moves > start {
+        if world.hp == 0 || restarts(work) && world.elapsed_moves > start {
             world.take_work();
         }
     }
 
     fn validate(&self, world: &World<'_>, _: &World<'_>) -> Result<()> {
         ensure!(self.work.is_some() || self.instant > 0, "empty record");
+        if let Some(held) = &self.held {
+            ensure!(
+                self.work.as_ref().is_some_and(|work| work.remaining() == 0),
+                "paused work beside work that is not done"
+            );
+            ensure!(!restarts(held), "paused work that cannot be resumed");
+            world.check_work(held)?;
+        }
         match &self.work {
             Some(work) => world.check_work(work).map(drop),
             None => Ok(()),
         }
     }
+}
+
+/// Work that is lost as soon as time passes without it.
+fn restarts(work: &Work) -> bool {
+    Job::named(&work.job).is_some_and(|job| job.interruption == Interruption::Restart)
 }
 
 /// The job that an open game may run.
@@ -175,6 +195,7 @@ impl World<'_> {
     pub(super) fn take_work(&mut self) -> Option<Work> {
         let record = self.features.work.as_mut()?;
         let work = record.work.take();
+        record.held = None;
         if record.instant == 0 {
             self.features.work = None;
         }
@@ -735,10 +756,9 @@ impl World<'_> {
         let paused = self
             .current_work()
             .filter(|old| old.zone != work.zone || !old.continues(&work.job, &work.order))
-            .filter(|old| {
-                Job::named(&old.job).is_some_and(|j| j.interruption != Interruption::Restart)
-            })
+            .filter(|old| Job::named(&old.job).is_some() && !restarts(old))
             .cloned();
+        let held = self.features.work.as_ref().and_then(|r| r.held.clone());
         let mut trial = self.clone();
         trial.take_work();
         // The report of harm covers this command.
@@ -763,12 +783,25 @@ impl World<'_> {
             trial.run_job(job, &mut work, budget, &mut report)?
         };
         report.end = ending.end.clone();
+        // The newer one first. A record that no save could load any more is
+        // given up.
+        let mut older = [paused, held]
+            .into_iter()
+            .flatten()
+            .filter(|old| trial.check_work(old).is_ok())
+            .collect::<Vec<_>>()
+            .into_iter();
         if ending.keep && trial.hp > 0 {
-            trial.record_mut().work = Some(work);
+            let done = work.remaining() == 0;
+            let record = trial.record_mut();
+            record.held = older.next().filter(|_| done);
+            record.work = Some(work);
         } else if ending.end == WorkEnd::Finished {
-            // A record that no save could load any more is given up.
-            if let Some(old) = paused.filter(|old| trial.check_work(old).is_ok()) {
-                trial.record_mut().work = Some(old);
+            if let Some(old) = older.next() {
+                let done = old.remaining() == 0;
+                let record = trial.record_mut();
+                record.held = older.next().filter(|_| done);
+                record.work = Some(old);
             }
         }
         trial.reset_aim();

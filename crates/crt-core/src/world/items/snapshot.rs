@@ -210,10 +210,15 @@ impl World<'_> {
         for kind in self.unfinished_kinds() {
             add(kind);
         }
-        for actor in self.zombies.iter().chain(parked.flat_map(|z| &z.monsters)) {
+        let inside = self.contained_creatures();
+        let actors = self.zombies.iter().chain(parked.flat_map(|z| &z.monsters));
+        for actor in actors.chain(inside) {
             for &(kind, _) in actor.death_loot() {
                 add(kind);
             }
+        }
+        for part in self.items.native.toolmod_ids() {
+            add(resolve(data, part)?);
         }
         for bomb in self.saved_ranged().iter().flat_map(|r| &r.explosives) {
             add(resolve(data, &bomb.item_id)?);
@@ -408,6 +413,18 @@ impl World<'_> {
                         .map(|d| (d.flags.contains("NO_DAMAGE"), d.liquid)),
                 ))?;
             }
+            if self.toolmods_enabled() {
+                if let Some(d) = definition {
+                    if d.tool_mod.is_some() || !d.tool_ammo.is_empty() {
+                        hash.record(&(
+                            "BN tool modifications",
+                            &d.tool_mod,
+                            &d.tool_ammo,
+                            &d.own_cells,
+                        ))?;
+                    }
+                }
+            }
             self.record_uses(kind, &mut hash)?;
             self.record_relic_rules(kind, &mut hash)?;
             if self.ranged_enabled() {
@@ -561,12 +578,14 @@ impl World<'_> {
             obj.count > 0 && (!installed || (obj.count == 1 && obj.position.is_none())),
             "invalid object count or installed magazine"
         );
+        let parts = obj.native.as_ref().map_or(&[][..], |s| &s.toolmods);
+        let capacity = self
+            .fitted_kind(kind, parts)
+            .map_or(0, |tool| tool.capacity);
         match (obj.charges, def.and_then(|d| d.battery)) {
             (None, None) => {}
             (Some(level), Some(cell)) if level <= cell.capacity => {}
-            (Some(level), None)
-                if batch.units() == 1
-                    && def.is_some_and(|d| d.tool_capacity > 0 && level <= d.tool_capacity) => {}
+            (Some(level), None) if batch.units() == 1 && capacity > 0 && level <= capacity => {}
             _ => anyhow::bail!("invalid stored charge for {}", obj.kind),
         }
         if let Some(turn) = obj.relic_turn {
@@ -681,8 +700,11 @@ impl World<'_> {
             if state.craft.is_some() {
                 self.check_unfinished_item(kind, state)?;
             }
+            self.check_toolmods(kind, &state.toolmods, batch.units() == 1 && !installed)?;
             if let Some(used) = state.running {
-                self.check_running(kind, installed, used, obj.charges)?;
+                // A mod can have taken the reservoir away.
+                let charges = obj.charges.or((capacity == 0).then_some(0));
+                self.check_running(kind, installed, used, charges)?;
             }
             self.items.native.insert(obj.id, state.clone());
         }
@@ -807,8 +829,11 @@ impl World<'_> {
         // on a map that has no player shooting or reload actions.
         let salvaged = self.death_effects_enabled();
         // A running tool holds the cell that powers it.
-        let tool = data.definition_for_item(batch.kind).filter(|d| {
-            active::takes_cell(d, self.cells_of(d))
+        let parts = rec.object.native.as_ref().map_or(&[][..], |s| &s.toolmods);
+        let fitted = self.fitted_kind(batch.kind, parts);
+        let takes_cell = fitted.is_some_and(|t| t.capacity == 0 && !t.cells.is_empty());
+        let tool = data.definition_for_item(batch.kind).filter(|_| {
+            takes_cell
                 && rec
                     .object
                     .native
@@ -823,15 +848,16 @@ impl World<'_> {
         );
         // The gas of a tank in a running tool is saved as the load.
         let mut load = rec.load.as_ref();
-        if let Some((mag, def)) = rec.magazine.as_ref().zip(tool) {
-            let gas = def.tool_cells.is_empty();
+        if let Some(mag) = rec.magazine.as_ref().filter(|_| tool.is_some()) {
+            let gas = fitted.is_some_and(|t| t.gas);
             ensure!(
                 batch.units() == 1 && (gas || rec.load.is_none()) && rec.loose.is_none(),
                 "unexpected ammunition state"
             );
             let cell = self.restore_object(mag, ids, true)?;
             ensure!(
-                self.cells_of(def).contains(&mag.kind) && cell.stored_charges.is_some() != gas,
+                fitted.is_some_and(|t| t.cells.contains(&mag.kind))
+                    && cell.stored_charges.is_some() != gas,
                 "invalid cell of a running tool"
             );
             if let Some((name, rounds)) = load.take() {

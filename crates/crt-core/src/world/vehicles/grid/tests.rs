@@ -114,3 +114,51 @@ fn the_end_of_the_clock_has_no_next_minute() {
     let mut w = connected();
     w.advance_linked_grids(u64::MAX - 100, u64::MAX);
 }
+
+/// The car of `connected` on a cable to its grid, with empty batteries and a
+/// running reactor of ten fuel charges.
+fn atomic() -> World<'static> {
+    let mut w = connected();
+    w.enable_wave(crate::Wave::CURRENT).unwrap();
+    let kind = w.map().catalog().item_kind("jumper_cable").unwrap();
+    let spool = w.give_starting_item(kind).unwrap();
+    w.import_grid_cable(GridCable {
+        vehicle: 1,
+        mount: [0, 0],
+        target: [2, 2, 0],
+        item: spool,
+        cable: "jumper_cable".into(),
+        rank: 0,
+        carry_j: 0,
+    })
+    .unwrap();
+    charge(&mut w, 0);
+    let v = &mut w.fleet.as_mut().unwrap().state.vehicles[0];
+    let mut reactor = v.parts[0].clone();
+    reactor.part = "minireactor".into();
+    reactor.hp = 580;
+    reactor.fuel = Some("plut_cell".into());
+    reactor.charges = 10;
+    reactor.systems.generator.on = true;
+    v.parts.push(reactor);
+    w
+}
+
+/// What: a reactor also works on a vehicle that a cable ties to a grid. Why:
+/// BN's reactors ask for the missing energy of every cabled vehicle and grid.
+/// How: 100 kW for five seconds fill the empty car with 500 kJ, which takes
+/// five charges of 100 kJ, and the lamps stay on, because it pays them first.
+#[test]
+fn a_reactor_feeds_the_vehicles_of_its_grid() {
+    let mut w = atomic();
+    w.advance_vehicle_span(0, 500);
+    let v = w.vehicle(1).unwrap();
+    assert_eq!(v.battery_j, 500_000);
+    assert_eq!(v.parts.last().unwrap().charges, 5);
+    let mut w = atomic();
+    w.fleet.as_mut().unwrap().state.vehicles[0].lights_on = true;
+    w.advance_vehicle_span(0, 500);
+    let v = w.vehicle(1).unwrap();
+    assert!(v.lights_on);
+    assert!((1..500_000).contains(&v.battery_j));
+}
