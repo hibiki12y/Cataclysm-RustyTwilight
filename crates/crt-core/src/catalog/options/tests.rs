@@ -323,9 +323,15 @@ fn a_wrong_type_of_a_rule_is_named_as_such() {
     }
     // Earlier releases ignored these, so a wrong row must not stop them.
     let lenient = [
+        "BALANCED_MUTATIONS",
+        "CBM_SLOTS_ENABLED",
         "DISABLE_ROBOT_RESPONSE",
+        "MANUAL_BIONIC_INSTALLATION",
         "NO_NPC_FOOD",
         "NPC_HEALING_RATE",
+        "PATHFINDING_H_COEFF_DEFAULT",
+        "PATHFINDING_MOB_PRESENCE_PENALTY_DEFAULT",
+        "PATHFINDING_RANGE_MULT",
         "RESTOCK_DELAY_MULT",
     ];
     for name in APPLIED.iter().filter(|name| !ONCE.contains(name)) {
@@ -502,8 +508,6 @@ fn shipped_data_keeps_its_rules_and_real_mods_are_reported() {
             "PATHFINDING_DEFAULT_IS_OVERRIDE",
             "PATHFINDING_MAX_F_COEFF_DEFAULT",
             "PATHFINDING_MAX_F_LIMIT_BASED_ON_MAX_DIST",
-            "PATHFINDING_MOB_PRESENCE_PENALTY_DEFAULT",
-            "PATHFINDING_RANGE_MULT",
             "VEHICLE_GUN_RECOIL_FACTOR",
             "VEHICLE_LOCKS",
         ]

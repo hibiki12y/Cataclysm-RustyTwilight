@@ -25,7 +25,9 @@ pub use misfit::{OptionFault, OptionMisfit, Wanted};
 /// Options that change play in CRT. Add a name together with its rule.
 /// SKILL_TRAINING_SPEED depends on its value, see [`GameOption::applied`],
 /// and the spawn rates of items are named in `mapgen::spawn_rates`.
-const APPLIED: [&str; 18] = [
+const APPLIED: [&str; 24] = [
+    "BALANCED_MUTATIONS",
+    "CBM_SLOTS_ENABLED",
     "DISABLE_ROBOT_RESPONSE",
     "DISPERSION_PER_GUN_DAMAGE",
     "GUN_DISPERSION_DIVIDER",
@@ -33,9 +35,13 @@ const APPLIED: [&str; 18] = [
     "MANA_REGEN_FLAT",
     "MANA_REGEN_HOURS_RATE",
     "MANA_REGEN_IS_FLAT",
+    "MANUAL_BIONIC_INSTALLATION",
     "MIN_MOVE_COST",
     "NO_NPC_FOOD",
     "NPC_HEALING_RATE",
+    "PATHFINDING_H_COEFF_DEFAULT",
+    "PATHFINDING_MOB_PRESENCE_PENALTY_DEFAULT",
+    "PATHFINDING_RANGE_MULT",
     "PLAYER_BASE_STAMINA_BURN_RATE",
     "PLAYER_BASE_STAMINA_REGEN_RATE",
     "PLAYER_FATIGUE_RATE",

@@ -653,6 +653,9 @@ impl World<'_> {
     /// Search a bounded neighborhood with terrain costs and live occupancy. Stop behind
     /// the leader in a narrow corridor when all squares next to the player are occupied.
     pub(super) fn pursuit_step(&self, actor: &Zombie, target: Point) -> Option<(Point, u32)> {
+        if let Some(tuning) = self.pathfinding_tuning() {
+            return self.pursuit_step_tuned(actor, target, tuning);
+        }
         const RADIUS: u16 = 6;
         const SIDE: usize = RADIUS as usize * 2 + 1;
         let origin = actor.position;
@@ -700,6 +703,81 @@ impl World<'_> {
                     first[index(pos)]
                 };
                 queue.push(Reverse((price, next.y, next.x)));
+            }
+        }
+        let (_, _, y, x) = best;
+        let next = first[index(Point { x, y })];
+        (next != origin).then_some((next, spent[index(next)]))
+    }
+
+    /// Tuned pursuit used only when a `PATHFINDING_*` mod option is set.
+    fn pursuit_step_tuned(
+        &self,
+        actor: &Zombie,
+        target: Point,
+        tuning: super::option_rules::PathfindingTuning,
+    ) -> Option<(Point, u32)> {
+        let radius = (6.0 * tuning.range_mult).round().clamp(2.0, 12.0) as u16;
+        let side = usize::from(radius) * 2 + 1;
+        let origin = actor.position;
+        let x0 = origin.x.saturating_sub(radius);
+        let y0 = origin.y.saturating_sub(radius);
+        let index = |p: Point| usize::from(p.y - y0) * side + usize::from(p.x - x0);
+        let mut spent = vec![u32::MAX; side * side];
+        let mut first = vec![origin; side * side];
+        let mut queue = BinaryHeap::new();
+        spent[index(origin)] = 0;
+        let h = |p: Point| (tuning.h_coeff * f64::from(range(p, target)) * 100.0).round() as u32;
+        queue.push(Reverse((h(origin), 0_u32, origin.y, origin.x)));
+        let mut best = (range(origin, target), 0_u32, origin.y, origin.x);
+        let attacking = target == self.player;
+        while let Some(Reverse((_, cost, y, x))) = queue.pop() {
+            let pos = Point { x, y };
+            if spent[index(pos)] != cost {
+                continue;
+            }
+            let gap = range(pos, target);
+            best = best.min((gap, cost, y, x));
+            if gap == 0 || (attacking && gap == 1) {
+                break;
+            }
+            for dir in Direction::ALL {
+                let Some(next) = pos.neighbor(dir) else {
+                    continue;
+                };
+                if range(origin, next) > radius || next == self.player || spent[index(next)] <= cost
+                {
+                    continue;
+                }
+                let Some(step) = self.monster_step_cost(actor, pos, next) else {
+                    continue;
+                };
+                let crowd = if tuning.mob_penalty > 0.0
+                    && self
+                        .zombies
+                        .iter()
+                        .any(|z| z.position != actor.position && range(z.position, next) == 1)
+                {
+                    (tuning.mob_penalty * 100.0).round().clamp(0.0, 10_000.0) as u32
+                } else {
+                    0
+                };
+                let price = cost.saturating_add(step).saturating_add(crowd);
+                if price >= spent[index(next)] || self.zombies.iter().any(|z| z.position == next) {
+                    continue;
+                }
+                spent[index(next)] = price;
+                first[index(next)] = if pos == origin {
+                    next
+                } else {
+                    first[index(pos)]
+                };
+                queue.push(Reverse((
+                    price.saturating_add(h(next)),
+                    price,
+                    next.y,
+                    next.x,
+                )));
             }
         }
         let (_, _, y, x) = best;

@@ -115,7 +115,7 @@ impl Mutations {
 
     /// If a selected branch lacks an ancestor, the ancestor can itself be
     /// gained even when it belongs to a different category (e.g. NAILS).
-    fn mutate(&mut self, data: &Catalog, category: &str) {
+    fn mutate(&mut self, data: &Catalog, category: &str, unbalanced: bool) {
         let mut stack: Vec<_> = data
             .mutations()
             .filter(|m| {
@@ -157,6 +157,16 @@ impl Mutations {
         }
         if !candidates.is_empty() {
             candidates.sort_unstable_by_key(|m| &m.id);
+            if unbalanced && self.rolls.below(3) == 0 {
+                let bad: Vec<_> = candidates
+                    .iter()
+                    .copied()
+                    .filter(|m| m.points < 0)
+                    .collect();
+                if !bad.is_empty() {
+                    candidates = bad;
+                }
+            }
             let index = self.rolls.below(candidates.len() as u64) as usize;
             let selected = candidates[index];
             if self.smart && !self.eligible(data, selected) {
@@ -222,7 +232,12 @@ impl Mutations {
         }
     }
 
-    fn apply_iv(&mut self, data: &Catalog, dose: &Injection) -> Result<SideEffects> {
+    fn apply_iv(
+        &mut self,
+        data: &Catalog,
+        dose: &Injection,
+        unbalanced: bool,
+    ) -> Result<SideEffects> {
         let Injection::Mutagen { category, tier } = dose else {
             return Ok(self.purify(data, true));
         };
@@ -243,7 +258,7 @@ impl Mutations {
         let shout = cat.iv_sound && !self.active.contains("NOPAIN");
         let mut pain = if shout { i64::from(cat.iv_pain) } else { 0 };
         for _ in 0..count {
-            self.mutate(data, category);
+            self.mutate(data, category, unbalanced);
             if !self.active.contains("NOPAIN") {
                 pain += i64::from(cat.iv_pain) * (1 + self.rolls.below(5) as i64);
             }
@@ -260,9 +275,11 @@ impl Mutations {
         })
     }
 
-    pub(super) fn oral(&mut self, data: &Catalog, dose: &Mutagen) {
+    pub(super) fn oral(&mut self, data: &Catalog, dose: &Mutagen, unbalanced: bool) {
         match dose {
-            Mutagen::Oral(category) => self.mutate(data, category.as_deref().unwrap_or("ANY")),
+            Mutagen::Oral(category) => {
+                self.mutate(data, category.as_deref().unwrap_or("ANY"), unbalanced)
+            }
             Mutagen::Purifier => {
                 self.purify(data, false);
             }
@@ -275,6 +292,7 @@ impl Mutations {
         data: &Catalog,
         saved: &Self,
         elapsed: u64,
+        unbalanced: bool,
     ) -> Result<()> {
         ensure!(
             saved.smart == self.smart && saved.progression.is_some() == self.progression.is_some(),
@@ -304,9 +322,13 @@ impl Mutations {
                     .without_target(data, target)
                     .context("invalid purifier target")?;
             } else if let Some(iv) = &def.injection {
-                check.apply_iv(data, iv)?;
+                check.apply_iv(data, iv, unbalanced)?;
             } else {
-                check.oral(data, def.mutagen.as_ref().context("not a mutagen")?);
+                check.oral(
+                    data,
+                    def.mutagen.as_ref().context("not a mutagen")?,
+                    unbalanced,
+                );
             }
         }
         for at in changes {
@@ -403,8 +425,9 @@ impl<'a> World<'a> {
         let time = next.elapsed_cost(250);
         let strength = next.spell_survivor().context("no survivor")?.strength;
         let tiers = next.mutation_threshold().map_or(0, |(_, tier)| tier);
+        let unbalanced = next.unbalanced_mutations_enabled();
         let state = next.mutations.as_mut().expect("enabled");
-        let change = state.apply_iv(data, def.injection.as_ref().expect("serum"))?;
+        let change = state.apply_iv(data, def.injection.as_ref().expect("serum"), unbalanced)?;
         state
             .progression
             .as_mut()

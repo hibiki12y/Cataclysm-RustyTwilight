@@ -107,6 +107,8 @@ pub struct Mutation {
     pub profession: bool,
     #[serde(default)]
     pub debug: bool,
+    #[serde(default, skip_serializing)]
+    pub(crate) points: i16,
     #[serde(flatten)]
     pub effects: MutationEffects,
     #[serde(skip)]

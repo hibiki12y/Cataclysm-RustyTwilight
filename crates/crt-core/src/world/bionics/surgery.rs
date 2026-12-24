@@ -493,7 +493,8 @@ impl<'a> World<'a> {
         let manual = !station
             && state.devices.is_some()
             && self.boarded_vehicle().is_none()
-            && !self.swimming();
+            && !self.swimming()
+            && self.manual_bionic_install_allowed();
         let assistant = self.surgery_assistant();
         let exempt = manual
             || self.has_bionic("bio_painkiller")
@@ -517,6 +518,7 @@ impl<'a> World<'a> {
             manual,
             assistant,
             compatible: state.clone().change_operation(data, id, removal).is_ok()
+                && (removal || self.cbm_slots_fit(id))
                 && (!removal || self.can_drop_at(self.player)),
             cancels: data
                 .bionic(id)
