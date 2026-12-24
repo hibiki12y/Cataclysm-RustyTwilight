@@ -101,7 +101,7 @@ impl ContainedCat {
             None => Actor::from_definition(0, at, def),
         };
         actor.hp = self.hp;
-        self.state.apply(&mut actor, data)?;
+        self.state.apply(&mut actor, data, false)?;
         ensure!(
             actor.bleeding == 0 && actor.bleed_seconds == 0,
             "unsupported bleeding BN occupant"

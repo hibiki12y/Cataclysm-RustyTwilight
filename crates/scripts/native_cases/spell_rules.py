@@ -143,10 +143,14 @@ def native_spell_rules(stage, report, source, cells, slot):
         and conjured(slot) == lasting,
         f"{stage} changed a pet or a conjured item during import",
     )
-    # CRT does not keep these effects on a monster of a BN save. It must say so.
+    # CRT keeps these monster effects as records without their behaviour.
     check(
-        omits(report, "Unsupported monster effects were omitted.")
+        omits(
+            report,
+            "Some unsupported monster effects are kept without their behaviour.",
+        )
         == bool(effects & {"entangled", "root_impale", "zapped"})
+        and not omits(report, "Unsupported monster effects were omitted.")
         and effects
         <= {"entangled", "root_impale", "corroding", "zapped", "stunned", "pet"},
         f"{stage} lost {effects} in silence",

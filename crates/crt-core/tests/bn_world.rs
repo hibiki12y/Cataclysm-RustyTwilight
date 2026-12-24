@@ -2218,8 +2218,17 @@ fn imported_effects_validate_and_restore_monster_slots() {
     let partial = files.load().unwrap();
     assert!(partial
         .warnings()
+        .contains("Some unsupported monster effects are kept without their behaviour."));
+    assert!(!partial
+        .warnings()
         .contains("Unsupported monster effects were omitted."));
-    assert_eq!(tactical(&partial).monsters()[0].native_blind_moves(0), 0);
+    let blind_world = tactical(&partial);
+    assert_eq!(blind_world.monsters()[0].native_blind_moves(0), 0);
+    let kept: Vec<_> = blind_world
+        .monster_dormant_effects(&blind_world.monsters()[0])
+        .map(|e| (e.id, e.remaining_seconds))
+        .collect();
+    assert_eq!(kept, [("blind", None)]);
     let mut normalized = serde_json::to_value(save).unwrap();
     for value in [
         Value::Null,
@@ -2501,6 +2510,8 @@ fn mission_events_lethal_failure_obeys_the_native_clock() {
 
 #[path = "bn_world/mounts.rs"]
 mod mounts;
+#[path = "bn_world/native_monster_clocks.rs"]
+mod native_monster_clocks;
 #[path = "bn_world/native_progress.rs"]
 mod native_progress;
 

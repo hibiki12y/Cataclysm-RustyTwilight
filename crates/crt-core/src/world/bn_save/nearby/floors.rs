@@ -61,9 +61,10 @@ impl Nearby {
                 .and_then(|m| m.pet)
                 .is_some_and(|pet| pet.rider);
             let state = self.actors.states.get(i);
+            let clocks = save.in_wave(gates::B_MONSTER_CLOCKS);
             let apply = |actor: &mut Monster<'a>| {
                 if let Some(state) = state {
-                    state.apply(actor, data)?;
+                    state.apply(actor, data, clocks)?;
                     if *hp > actor.max_hp() {
                         if let Some(maximum) = state.fragment_health(actor) {
                             actor.stats.hp = maximum;
