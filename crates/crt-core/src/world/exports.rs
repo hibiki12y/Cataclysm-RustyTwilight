@@ -4,6 +4,8 @@
 pub use super::ailments::Dose;
 pub use super::ailments::DoseOutcome;
 pub use super::ailments::NativeModifier;
+pub use super::backlog::Backlog;
+pub use super::backlog::BacklogEntry;
 pub use super::bionics::SurgeryPreview;
 pub use super::bionics::SurgeryReport;
 pub use super::bionics::{ImplantSign, SignKind};

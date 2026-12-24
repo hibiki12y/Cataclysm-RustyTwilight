@@ -443,6 +443,7 @@ pub struct World<'a> {
     tactics: Option<tactics::TacticsState>,
     lifecycle: Option<lifecycle::Lifecycle>,
     timed_events: timed_events::TimedEvents,
+    backlog: backlog::Backlog,
     arts: Option<martial::Arts>,
     magic: Option<magic::Magic>,
     bionics: Option<bionics::Bionics>,
@@ -574,6 +575,7 @@ impl<'a> World<'a> {
             tactics: None,
             lifecycle: None,
             timed_events: Default::default(),
+            backlog: Default::default(),
             arts: None,
             magic: None,
             bionics: None,
@@ -774,6 +776,7 @@ impl<'a> World<'a> {
         copy.zombies.retain(|m| Some(m.spawn_index) == ridden);
         copy.community = None;
         copy.timed_events = Default::default();
+        copy.backlog = Default::default();
         // A preview records nothing and need not copy the counters.
         copy.features.statistics = None;
         // Terrain-only previews never draw or track a pursuer.

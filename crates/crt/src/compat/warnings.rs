@@ -51,6 +51,8 @@ const WARNINGS: &[(&str, &str)] = &[
     ("A suspended BN activity was omitted: {}.", "멈춰 둔 BN 작업은 제외했습니다: {}."),
     ("Suspended BN activity {} was omitted: {}.", "멈춰 둔 BN 작업 {}번은 제외했습니다: {}."),
     ("Further suspended BN activities were omitted: {}.", "그 밖에 멈춰 둔 BN 작업도 제외했습니다: {}개."),
+    ("Suspended BN activity {} was queued without full runtime support: {}.", "멈춰 둔 BN 작업 {}번은 실행 지원 없이 대기열에 남겼습니다: {}."),
+    ("Resident BN activity was omitted for {}: {}.", "주민 {}의 BN 작업은 제외했습니다: {}."),
     // Items
     ("Some plants cannot grow in CRT.", "CRT에서 자랄 수 없는 식물이 있습니다."),
     ("Hallucinogenic food keeps its mark, but CRT has no hallucinations yet.", "환각성 음식의 표시는 남지만 CRT에는 아직 환각이 없습니다."),
@@ -423,6 +425,7 @@ mod tests {
         let core = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crt-core/src/world");
         let mut sources: Vec<_> = [
             "bn_save.rs",
+            "backlog.rs",
             "loot_zones/import.rs",
             "consumption/history.rs",
             "statistics/import.rs",

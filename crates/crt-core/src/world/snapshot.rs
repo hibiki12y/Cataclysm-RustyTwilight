@@ -225,6 +225,8 @@ pub struct WorldSnapshot {
         skip_serializing_if = "super::timed_events::TimedEvents::is_empty"
     )]
     timed_events: super::timed_events::TimedEvents,
+    #[serde(default, skip_serializing_if = "super::backlog::Backlog::is_empty")]
+    backlog: super::backlog::Backlog,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     arts: Option<super::martial::Arts>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -378,6 +380,7 @@ impl<'a> World<'a> {
             tactics: self.tactics.clone(),
             lifecycle: self.lifecycle.clone(),
             timed_events: self.timed_events.clone(),
+            backlog: self.backlog.clone(),
             arts: self.arts.clone(),
             magic: self.save_magic(),
             bionics: self.bionics.clone(),
@@ -698,6 +701,7 @@ impl<'a> World<'a> {
         next.check_faction_rules(s.faction_rules)?;
         next.restore_traps(s.traps.as_ref(), &mut ids)?;
         next.restore_timed_events(&s.timed_events)?;
+        next.restore_backlog(&s.backlog)?;
         next.restore_senses(s.senses.as_ref())?;
         next.validate_pursuits()?;
         next.validate_work_site()?;
