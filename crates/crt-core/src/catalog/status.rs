@@ -63,6 +63,8 @@ const PLAYED: &[(&str, u16)] = &[
     ("pkill3", 2),
     ("pkill_l", 2),
     ("hallu", gates::SM_SLEEP),
+    ("onfire", gates::SM_ABLAZE),
+    ("downed", gates::SM_ABLAZE),
     ("blind", gates::COMBAT_CONDITIONS),
     ("deaf", gates::COMBAT_CONDITIONS),
     ("corroding", gates::COMBAT_CONDITIONS),
