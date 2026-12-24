@@ -52,6 +52,8 @@ mod native_active_tiles;
 mod native_activities;
 #[path = "bn_world/native_animals.rs"]
 mod native_animals;
+#[path = "bn_world/native_cans.rs"]
+mod native_cans;
 #[path = "bn_world/native_city.rs"]
 mod native_city;
 #[path = "bn_world/native_construction.rs"]
