@@ -607,10 +607,13 @@ impl World<'_> {
                 level,
             },
         );
-        Ok(if prior.is_some() {
-            DoseOutcome::Extended
-        } else {
+        let mon = m.kind.id().to_owned();
+        let added = prior.is_none();
+        self.lua_mon_effect(&mon, kind.effect(), added);
+        Ok(if added {
             DoseOutcome::Started
+        } else {
+            DoseOutcome::Extended
         })
     }
 
@@ -655,12 +658,25 @@ impl World<'_> {
     /// Forget states that are over, and the slot with the last of them.
     fn prune_conditions(&mut self, index: usize, now: u64) {
         let owing = self.zombies[index].move_debt_hundredths() > 0;
+        let mut removed = Vec::new();
         let slot = &mut self.zombies[index].timers.state.conditions;
         if let Some(state) = slot {
-            state.rows.retain(|&kind, r| now <= r.last(kind));
+            state.rows.retain(|&kind, r| {
+                let keep = now <= r.last(kind);
+                if !keep {
+                    removed.push(kind.effect());
+                }
+                keep
+            });
             state.owes &= owing;
             if state.rows.is_empty() && state.tied.is_none() && !state.owes {
                 *slot = None;
+            }
+        }
+        if !removed.is_empty() {
+            let mon = self.zombies[index].kind.id().to_owned();
+            for effect in removed {
+                self.lua_mon_effect_removed(&mon, effect);
             }
         }
     }

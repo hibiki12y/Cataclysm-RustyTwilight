@@ -8,8 +8,8 @@ pub use load::ModAudit;
 #[cfg(feature = "lua")]
 pub(crate) use lua::events::{
     AiDefinition, AiState, AiTurn, Callback, CharacterEvent, CivilianTurn, ConsumeOverrides,
-    ConsumeParams, CraftResultParams, DeviceEffect, DeviceUse, DroneBirth, DroneOrder, Event,
-    MoveParams, Session, Storage, TrapCall, TrapResponse, HAIRCUT,
+    ConsumeParams, CraftResultParams, CreatureEvent, DeviceEffect, DeviceUse, DroneBirth,
+    DroneOrder, Event, MoveParams, Session, Storage, TrapCall, TrapResponse, HAIRCUT,
 };
 #[cfg(feature = "lua")]
 pub(crate) use lua::events::{Calls, Reply, Stop};

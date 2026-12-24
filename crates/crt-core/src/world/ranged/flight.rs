@@ -1389,6 +1389,15 @@ impl World<'_> {
         }
         self.mark_grazed(strikes);
         self.set_down_angry(aimed);
+        let gun_id = if event.weapon == 0 {
+            "integrated_gun".to_owned()
+        } else {
+            self.instance(event.weapon)
+                .map(|g| self.item_id(g.kind).to_owned())
+                .unwrap_or_default()
+        };
+        let ammo_id = (!shot.reload_and_shoot).then(|| self.item_id(shot.ammo).to_owned());
+        self.lua_on_shoot(target, i32::from(event.fired), &gun_id, ammo_id.as_deref());
         Ok((Outcome::Fired, shot.preview.move_cost))
     }
 
@@ -1794,6 +1803,7 @@ impl World<'_> {
         }
         self.set_down_angry(aimed);
         let projectile = self.item_id(item.kind).to_owned();
+        self.lua_on_throw(target, muzzle.from, &projectile);
         self.ranged_state().report = Some(RangedReport {
             target,
             impact: flight.landing,

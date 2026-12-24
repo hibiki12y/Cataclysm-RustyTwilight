@@ -13,6 +13,7 @@ pub(crate) use character::{
 pub(super) mod civilians;
 pub(crate) use civilians::CivilianTurn;
 mod creature;
+pub(crate) use creature::CreatureEvent;
 pub(super) mod drones;
 pub(crate) use drones::{DroneBirth, DroneOrder};
 mod devices;
@@ -149,24 +150,57 @@ pub(super) const HOOKS: &[Hook] = &[
     Hook::since("on_control_npc", crate::world::gates::LUA_CHARACTER_HOOKS),
     Hook::since("on_craft_result", crate::world::gates::LUA_CHARACTER_HOOKS),
     // lua-creature-hooks
-    Hook::waiting("on_creature_attacked_by_character"),
-    Hook::waiting("on_creature_blocked"),
-    Hook::waiting("on_creature_do_turn"),
-    Hook::waiting("on_creature_dodged"),
-    Hook::waiting("on_creature_melee_attacked"),
-    Hook::waiting("on_creature_performed_technique"),
-    Hook::waiting("on_mon_effect"),
-    Hook::waiting("on_mon_effect_added"),
-    Hook::waiting("on_mon_effect_removed"),
-    Hook::waiting("on_monster_do_turn"),
-    Hook::waiting("on_monster_tame"),
-    Hook::waiting("on_monster_try_evolve"),
-    Hook::waiting("on_monster_try_move"),
-    Hook::waiting("on_npc_do_turn"),
-    Hook::waiting("on_shoot"),
-    Hook::waiting("on_throw"),
-    Hook::waiting("on_spell_try_cast"),
-    Hook::waiting("on_spell_cast"),
+    Hook::since(
+        "on_creature_attacked_by_character",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since(
+        "on_creature_blocked",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since(
+        "on_creature_do_turn",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since(
+        "on_creature_dodged",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since(
+        "on_creature_melee_attacked",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since(
+        "on_creature_performed_technique",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since("on_mon_effect", crate::world::gates::LUA_CREATURE_HOOKS),
+    Hook::since(
+        "on_mon_effect_added",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since(
+        "on_mon_effect_removed",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since(
+        "on_monster_do_turn",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since("on_monster_tame", crate::world::gates::LUA_CREATURE_HOOKS),
+    Hook::since(
+        "on_monster_try_evolve",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since(
+        "on_monster_try_move",
+        crate::world::gates::LUA_CREATURE_HOOKS,
+    ),
+    Hook::since("on_npc_do_turn", crate::world::gates::LUA_CREATURE_HOOKS),
+    Hook::since("on_shoot", crate::world::gates::LUA_CREATURE_HOOKS),
+    Hook::since("on_throw", crate::world::gates::LUA_CREATURE_HOOKS),
+    Hook::since("on_spell_try_cast", crate::world::gates::LUA_CREATURE_HOOKS),
+    Hook::since("on_spell_cast", crate::world::gates::LUA_CREATURE_HOOKS),
     // lua-world-hooks
     Hook::since("on_elevator_try_use", crate::world::gates::LUA_WORLD_HOOKS),
     Hook::since("on_explosion_start", crate::world::gates::LUA_WORLD_HOOKS),
@@ -191,6 +225,7 @@ pub(crate) enum Event<'a> {
     NpcKilled,
     Map(&'a [u32]),
     Character(CharacterEvent<'a>),
+    Creature(CreatureEvent<'a>),
 }
 
 impl Event<'_> {
@@ -206,6 +241,7 @@ impl Event<'_> {
             Self::NpcKilled => &["on_character_death"],
             Self::Map(_) => &["on_mapgen_postprocess"],
             Self::Character(event) => event.names(),
+            Self::Creature(c) => c.names(),
         }
     }
 }

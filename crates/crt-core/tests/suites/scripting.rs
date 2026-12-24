@@ -9,6 +9,8 @@ mod lua_ai;
 mod lua_callbacks;
 #[path = "../lua_civilians.rs"]
 mod lua_civilians;
+#[path = "../lua_creature_hooks.rs"]
+mod lua_creature_hooks;
 #[path = "../lua_devices.rs"]
 mod lua_devices;
 #[path = "../lua_drones.rs"]

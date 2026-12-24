@@ -1,1 +1,228 @@
-//! Planned for the package `lua-creature-hooks`.
+//! World helpers that dispatch creature, monster, NPC, ranged and spell hooks.
+#[cfg(feature = "lua")]
+use crate::mods::{CreatureEvent, Event, Stop};
+#[cfg(feature = "lua")]
+use crate::world::gates;
+use crate::world::World;
+use crate::Point;
+
+impl World<'_> {
+    #[cfg(feature = "lua")]
+    pub(in crate::world) fn lua_notify_creature(&mut self, event: CreatureEvent<'_>) {
+        if self.in_wave(gates::LUA_CREATURE_HOOKS) {
+            self.lua_notify(Event::Creature(event));
+        }
+    }
+
+    #[cfg(feature = "lua")]
+    pub(in crate::world) fn lua_ask_creature(&mut self, event: CreatureEvent<'_>) -> bool {
+        if !self.in_wave(gates::LUA_CREATURE_HOOKS) {
+            return true;
+        }
+        match self.lua_ask(Event::Creature(event), Stop::Early) {
+            Ok(reply) => reply.allowed,
+            Err(e) => {
+                if let Some(session) = &mut self.lua_session {
+                    session.report_error(e);
+                }
+                true
+            }
+        }
+    }
+
+    pub(in crate::world) fn lua_monster_turn(&mut self, monster: &str) {
+        #[cfg(feature = "lua")]
+        self.lua_notify_creature(CreatureEvent::MonsterTurn { monster });
+        #[cfg(not(feature = "lua"))]
+        let _ = monster;
+    }
+
+    pub(in crate::world) fn lua_npc_turn(&mut self, npc: &str) {
+        #[cfg(feature = "lua")]
+        self.lua_notify_creature(CreatureEvent::NpcTurn { npc });
+        #[cfg(not(feature = "lua"))]
+        let _ = npc;
+    }
+
+    pub(in crate::world) fn lua_allow_monster_move(
+        &mut self,
+        monster: &str,
+        from: Point,
+        to: Point,
+        force: bool,
+    ) -> bool {
+        #[cfg(feature = "lua")]
+        {
+            self.lua_ask_creature(CreatureEvent::MonsterTryMove {
+                monster,
+                from: (i32::from(from.x), i32::from(from.y), 0),
+                to: (i32::from(to.x), i32::from(to.y), 0),
+                force,
+            })
+        }
+        #[cfg(not(feature = "lua"))]
+        {
+            let _ = (monster, from, to, force);
+            true
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(in crate::world) fn lua_allow_monster_evolve(
+        &mut self,
+        monster: &str,
+        from: &str,
+        into: &str,
+    ) -> bool {
+        #[cfg(feature = "lua")]
+        {
+            self.lua_ask_creature(CreatureEvent::MonsterTryEvolve {
+                monster,
+                from,
+                into,
+            })
+        }
+        #[cfg(not(feature = "lua"))]
+        {
+            let _ = (monster, from, into);
+            true
+        }
+    }
+
+    pub(in crate::world) fn lua_monster_tame(&mut self, monster: &str) {
+        #[cfg(feature = "lua")]
+        self.lua_notify_creature(CreatureEvent::MonsterTame { monster });
+        #[cfg(not(feature = "lua"))]
+        let _ = monster;
+    }
+
+    pub(in crate::world) fn lua_mon_effect(&mut self, monster: &str, effect: &str, added: bool) {
+        #[cfg(feature = "lua")]
+        {
+            if added {
+                self.lua_notify_creature(CreatureEvent::MonsterEffectAdded { monster, effect });
+            }
+            self.lua_notify_creature(CreatureEvent::MonsterEffect { monster, effect });
+        }
+        #[cfg(not(feature = "lua"))]
+        let _ = (monster, effect, added);
+    }
+
+    pub(in crate::world) fn lua_mon_effect_removed(&mut self, monster: &str, effect: &str) {
+        #[cfg(feature = "lua")]
+        self.lua_notify_creature(CreatureEvent::MonsterEffectRemoved { monster, effect });
+        #[cfg(not(feature = "lua"))]
+        let _ = (monster, effect);
+    }
+
+    pub(in crate::world) fn lua_melee_attacked(
+        &mut self,
+        attacker: &str,
+        target: &str,
+        success: bool,
+    ) {
+        #[cfg(feature = "lua")]
+        {
+            self.lua_notify_creature(CreatureEvent::MeleeAttacked {
+                attacker,
+                target,
+                success,
+            });
+            if attacker == "avatar" {
+                self.lua_notify_creature(CreatureEvent::AttackedByCharacter { target, success });
+            }
+        }
+        #[cfg(not(feature = "lua"))]
+        let _ = (attacker, target, success);
+    }
+
+    pub(in crate::world) fn lua_creature_dodged(&mut self, source: &str, difficulty: i32) {
+        #[cfg(feature = "lua")]
+        self.lua_notify_creature(CreatureEvent::Dodged { source, difficulty });
+        #[cfg(not(feature = "lua"))]
+        let _ = (source, difficulty);
+    }
+
+    pub(in crate::world) fn lua_creature_blocked(
+        &mut self,
+        source: &str,
+        bodypart: &str,
+        damage_blocked: f64,
+    ) {
+        #[cfg(feature = "lua")]
+        self.lua_notify_creature(CreatureEvent::Blocked {
+            source,
+            bodypart,
+            damage_blocked,
+        });
+        #[cfg(not(feature = "lua"))]
+        let _ = (source, bodypart, damage_blocked);
+    }
+
+    pub(in crate::world) fn lua_performed_technique(
+        &mut self,
+        technique: &str,
+        target: &str,
+        move_cost: i32,
+    ) {
+        #[cfg(feature = "lua")]
+        self.lua_notify_creature(CreatureEvent::PerformedTechnique {
+            technique,
+            target,
+            move_cost,
+        });
+        #[cfg(not(feature = "lua"))]
+        let _ = (technique, target, move_cost);
+    }
+
+    pub(in crate::world) fn lua_on_shoot(
+        &mut self,
+        target: Point,
+        shots: i32,
+        gun: &str,
+        ammo: Option<&str>,
+    ) {
+        #[cfg(feature = "lua")]
+        self.lua_notify_creature(CreatureEvent::Shoot {
+            target: (i32::from(target.x), i32::from(target.y), 0),
+            shots,
+            gun,
+            ammo,
+        });
+        #[cfg(not(feature = "lua"))]
+        let _ = (target, shots, gun, ammo);
+    }
+
+    pub(in crate::world) fn lua_on_throw(&mut self, target: Point, from: Point, thrown: &str) {
+        #[cfg(feature = "lua")]
+        self.lua_notify_creature(CreatureEvent::Throw {
+            target: (i32::from(target.x), i32::from(target.y), 0),
+            from: (i32::from(from.x), i32::from(from.y), 0),
+            thrown,
+        });
+        #[cfg(not(feature = "lua"))]
+        let _ = (target, from, thrown);
+    }
+
+    pub(in crate::world) fn lua_allow_spell_cast(&mut self, spell: &str) -> bool {
+        #[cfg(feature = "lua")]
+        {
+            self.lua_ask_creature(CreatureEvent::SpellTryCast { spell })
+        }
+        #[cfg(not(feature = "lua"))]
+        {
+            let _ = spell;
+            true
+        }
+    }
+
+    pub(in crate::world) fn lua_on_spell_cast(&mut self, spell: &str, target: Point) {
+        #[cfg(feature = "lua")]
+        self.lua_notify_creature(CreatureEvent::SpellCast {
+            spell,
+            target: (i32::from(target.x), i32::from(target.y), 0),
+        });
+        #[cfg(not(feature = "lua"))]
+        let _ = (spell, target);
+    }
+}

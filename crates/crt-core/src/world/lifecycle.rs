@@ -384,6 +384,7 @@ impl Population {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn grow<'a>(
         &mut self,
         map: &Map<'a>,
@@ -393,6 +394,7 @@ impl Population {
         id: &str,
         // Whether forms change again, and the wave that restarts named attacks.
         (advanced, wave): (bool, Option<rules::Wave>),
+        allow_evolve: &mut dyn FnMut(&str, &str, &str) -> bool,
     ) {
         for actor in monsters {
             if actor.summon.is_some()
@@ -430,6 +432,9 @@ impl Population {
                         .at(actor.position)
                         .is_some_and(|c| def.allows_water_depth(c))
                 {
+                    break;
+                }
+                if !allow_evolve(actor.kind.id(), actor.kind.id(), &def.id) {
                     break;
                 }
                 actor.transform(def);
@@ -845,6 +850,41 @@ impl World<'_> {
             let id = self.zones.active.as_deref().unwrap_or("valley");
             let advanced = self.advanced_tactics_enabled();
             let wave = self.wave;
+            #[cfg(feature = "lua")]
+            let mut lua_session = self.lua_session.take();
+            let lua_enabled = self.in_wave(crate::world::gates::LUA_CREATURE_HOOKS);
+            let mut allow = |mon: &str, from: &str, into: &str| {
+                #[cfg(feature = "lua")]
+                {
+                    if !lua_enabled {
+                        return true;
+                    }
+                    let Some(session) = lua_session.as_mut() else {
+                        return true;
+                    };
+                    match session.ask(
+                        crate::mods::Event::Creature(
+                            crate::mods::CreatureEvent::MonsterTryEvolve {
+                                monster: mon,
+                                from,
+                                into,
+                            },
+                        ),
+                        crate::mods::Stop::Early,
+                    ) {
+                        Ok(reply) => reply.allowed,
+                        Err(e) => {
+                            session.report_error(e);
+                            true
+                        }
+                    }
+                }
+                #[cfg(not(feature = "lua"))]
+                {
+                    let _ = (lua_enabled, mon, from, into);
+                    true
+                }
+            };
             population.grow(
                 &self.map,
                 &mut self.zombies,
@@ -852,7 +892,12 @@ impl World<'_> {
                 s.seed,
                 id,
                 (advanced, wave),
+                &mut allow,
             );
+            #[cfg(feature = "lua")]
+            {
+                self.lua_session = lua_session;
+            }
         }
         let native = s.native_evolution.filter(|c| c.factor > 0);
         self.lifecycle = Some(s);

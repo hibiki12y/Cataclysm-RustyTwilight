@@ -569,6 +569,8 @@ impl World<'_> {
             if low && !self.gun_ready(id) {
                 continue;
             }
+            let npc_name = self.resident(id).name.clone();
+            self.lua_npc_turn(&npc_name);
             let actor = Actor {
                 id,
                 at,
