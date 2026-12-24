@@ -1694,9 +1694,7 @@ impl View {
             .world
             .monsters()
             .iter()
-            .filter(|z| {
-                z.position != player && listed(z.position) && game.world.can_see(z.position)
-            })
+            .filter(|z| z.position != player && listed(z.position) && game.world.can_see_monster(z))
             .collect();
         let foes: Vec<_> = game
             .world

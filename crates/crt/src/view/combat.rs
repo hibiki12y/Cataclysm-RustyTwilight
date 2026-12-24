@@ -152,7 +152,7 @@ impl View {
             .iter()
             .filter_map(|m| {
                 let moves = w.temporary_friendship_moves(m)?;
-                w.can_see(m.position).then_some((moves, m))
+                w.can_see_monster(m).then_some((moves, m))
             })
             .min_by_key(|(left, _)| *left)?;
         let label = self.language.text("임시 우호", "Temporary ally");

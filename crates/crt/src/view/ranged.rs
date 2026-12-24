@@ -803,7 +803,7 @@ impl View {
         if let Some(monster) = world
             .monsters()
             .iter()
-            .find(|monster| monster.position == target && world.can_see(target))
+            .find(|monster| monster.position == target && world.can_see_monster(monster))
         {
             let (symbol, tint, name) = self.live_monster(game, monster);
             rows.push(self.paint(tint, label(&format!("{symbol} {name}"))));

@@ -104,7 +104,7 @@ fn in_sight(game: &Mission, who: &Combatant) -> bool {
     let mut near = game.world.monsters().iter();
     near.any(|monster| {
         matches!(who, Combatant::Monster(id) if monster.kind.id() == id)
-            && game.world.can_see(monster.position)
+            && game.world.can_see_monster(monster)
     })
 }
 

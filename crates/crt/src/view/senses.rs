@@ -161,4 +161,51 @@ mod tests {
             }
         }
     }
+
+    /// What: a `CAMOUFLAGE` monster beyond `spotting_range` is omitted from
+    /// the rendered map and threat list in both languages and sizes.
+    /// Why: verifies client view wiring to `can_see_monster` / `sees_creature`.
+    /// How: spawn `mon_cat_tabby` 9 tiles away in daylight and inspect frames.
+    #[test]
+    fn camouflaged_monster_is_hidden_from_map_and_threat_list() {
+        let (data, maps) = checkout();
+        let raw = json!({"turn": 43200, "player": {"name": "Eyes", "str_max": 8,
+            "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000}});
+        let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), data).unwrap();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        let here = game.mission.world.player();
+        let far = (0..=30u16)
+            .flat_map(|dy| (0..=30u16).map(move |dx| (dx, dy)))
+            .map(|(dx, dy)| crt_core::Point {
+                x: (here.x + dx).saturating_sub(15),
+                y: (here.y + dy).saturating_sub(15),
+            })
+            .find(|&p| {
+                let d = p.x.abs_diff(here.x).max(p.y.abs_diff(here.y));
+                d >= 9
+                    && game.mission.world.can_see(p)
+                    && game.mission.world.spawn_monster(p, "mon_cat_tabby").is_ok()
+            });
+        // `find` may succeed on the first visible open square at range >= 9.
+        if let Some(far) = far {
+            let cat = game
+                .mission
+                .world
+                .monsters()
+                .iter()
+                .find(|m| m.position == far)
+                .expect("spawned cat");
+            assert!(game.mission.world.can_see(far));
+            assert!(!game.mission.world.can_see_monster(cat));
+            frames(&game, |_, frame| {
+                assert!(!frame.contains("cat"), "{frame}");
+            });
+        }
+    }
 }

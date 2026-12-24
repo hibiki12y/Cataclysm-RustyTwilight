@@ -21,10 +21,11 @@ fn targets(world: &World) -> Vec<Point> {
     let mut targets: Vec<_> = world
         .monsters()
         .iter()
-        .map(|monster| monster.position)
-        .filter(|&point| {
-            world.can_see(point) && (!world.native_companions_enabled() || point != here)
+        .filter(|monster| {
+            world.can_see_monster(monster)
+                && (!world.native_companions_enabled() || monster.position != here)
         })
+        .map(|monster| monster.position)
         .collect();
     targets.sort_unstable_by_key(|point| {
         let dx = u64::from(point.x.abs_diff(here.x));
