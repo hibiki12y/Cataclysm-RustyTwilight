@@ -40,6 +40,8 @@ fn before_cover(s: &BnSave) -> BnSave {
 }
 #[path = "bn_world/boarding.rs"]
 mod boarding;
+#[path = "bn_world/carriers.rs"]
+mod carriers;
 #[path = "bn_world/evolution.rs"]
 mod evolution;
 #[path = "bn_world/fungus.rs"]

@@ -14,6 +14,12 @@ pub(in crate::world) struct Ground {
     pub(super) stacks: HashMap<Point, Vec<(Item, u32)>>,
 }
 
+impl Ground {
+    pub(in crate::world) fn has_single(&self, id: u64) -> bool {
+        self.batches.get(&id).is_some_and(|b| b.units() == 1)
+    }
+}
+
 impl Items {
     /// A freshly generated map has only ground placements. Offset its id
     /// space once, including child liquids and all members of a batch.
@@ -82,6 +88,11 @@ impl Items {
         if let (Some(all), Some(files)) = (&mut self.analysis_files, incoming.analysis_files) {
             all.extend(files.into_iter().map(|(id, data)| (id + offset, data)));
         }
+        self.pending_carriers
+            .extend(incoming.pending_carriers.into_iter().map(|mut p| {
+                p.instance += offset;
+                p
+            }));
         self.last_id = last;
         self.quantities = quantities;
         Ok(Ground {

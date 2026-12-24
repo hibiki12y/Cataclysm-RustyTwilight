@@ -4,7 +4,7 @@ mod activities;
 mod actors;
 pub(super) use activities::omitted;
 pub(in crate::world::bn_save) use activities::{BodyTask, ItemTask};
-pub(super) use actors::ContainedCat;
+pub(super) use actors::{ContainedAnimal, ContainedCat, UNPLACED};
 mod boarding;
 mod consoles;
 mod crops;
@@ -76,6 +76,10 @@ pub(super) struct Nearby {
     /// ambiguous duplicate references. Not serialized.
     #[serde(skip)]
     pub(super) references: BTreeMap<u64, Option<activities::Lying>>,
+    /// Ground carriers read from this area, before floors are sorted and
+    /// assigned final zone indices.
+    #[serde(skip)]
+    carried: Vec<super::cages::LocalCarrier>,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -335,6 +339,7 @@ impl Nearby {
             conditions: None,
             ground: vec![],
             references: BTreeMap::new(),
+            carried: vec![],
             actors: Default::default(),
             boarding: None,
             fleet: vec![],
@@ -414,7 +419,7 @@ impl Nearby {
                             serde_json::from_value(row[0].clone())?,
                             serde_json::from_value(row[1].clone())?,
                         )?;
-                        let pile = area.ground.len();
+                        let stack_index = area.ground.len();
                         let raw_items = row[2].as_array().context("invalid BN ground items")?;
                         if starting {
                             for (place, it) in raw_items.iter().enumerate() {
@@ -422,13 +427,38 @@ impl Nearby {
                                     area.references
                                         .entry(id)
                                         .and_modify(|slot| *slot = None)
-                                        .or_insert(Some(activities::Lying { pile, place }));
+                                        .or_insert(Some(activities::Lying {
+                                            pile: stack_index,
+                                            place,
+                                        }));
                                 }
                             }
                         }
                         let stack = raw_items
                             .iter()
-                            .map(|it| inventory.item(it, None, 0))
+                            .enumerate()
+                            .map(|(item_index, it)| {
+                                let start = inventory.carried.len();
+                                let item = inventory.in_ground_slot(
+                                    0,
+                                    stack_index,
+                                    item_index,
+                                    |inv| inv.item(it, None, 0),
+                                )?;
+                                for entry in inventory.carried.drain(start..) {
+                                    let super::CarrierPlace::Ground { stack, path, .. } =
+                                        entry.place
+                                    else {
+                                        anyhow::bail!("unexpected profile carrier in BN ground");
+                                    };
+                                    area.carried.push(super::cages::LocalCarrier {
+                                        stack,
+                                        path,
+                                        animal: entry.animal,
+                                    });
+                                }
+                                Ok(item)
+                            })
                             .collect::<Result<_>>()?;
                         area.ground.push((pos, stack));
                     }
@@ -544,12 +574,15 @@ impl BnSave {
     pub(super) fn native_monster_records(
         &self,
     ) -> impl Iterator<Item = &super::monsters::NativeMonster> {
-        self.native_areas().flat_map(|a| &a.actors.states).chain(
-            self.caged_animals
-                .iter()
-                .flatten()
-                .map(|entry| &entry.cat.state),
-        )
+        self.native_areas()
+            .flat_map(|a| &a.actors.states)
+            .chain(
+                self.caged_animals
+                    .iter()
+                    .flatten()
+                    .map(|entry| &entry.cat.state),
+            )
+            .chain(self.carried_animals.iter().map(|entry| &entry.animal.state))
     }
 
     fn validate_dropped_ammo(&self, data: &Catalog) -> Result<()> {
@@ -591,6 +624,9 @@ impl BnSave {
         let mut inventory = Inventory {
             turn: save.turn,
             native_world: true,
+            carriers_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::ANIMAL_CARRIER_IMPORT)),
             cataclysm: body["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut save.warnings,
@@ -602,10 +638,25 @@ impl BnSave {
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::UI_LOOT_SORTING))
                 .then_some(save.name.as_str()),
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         };
         let mut area = Nearby::read(&mut source, player, &mut inventory, true)?
             .context("missing BN starting floor")?;
         let mut floors = area.connected_floors(&mut source, &mut inventory)?;
+        for (zone, current) in std::iter::once(&mut area).chain(&mut floors).enumerate() {
+            for entry in current.carried.drain(..) {
+                save.carried_animals.push(super::cages::Carried {
+                    place: super::CarrierPlace::Ground {
+                        zone,
+                        stack: entry.stack,
+                        path: entry.path,
+                    },
+                    animal: entry.animal,
+                });
+            }
+        }
         daylight::read(&mut source, data, &mut area, &mut floors)?;
         save.wiring = Some(area.read_actors(
             &mut floors,
@@ -649,6 +700,7 @@ impl BnSave {
             }
         }
         save.validate()?;
+        save.validate_carried_animals(data)?;
         save.validate_expansion(data)?;
         let mut preview = save.build_nearby(data)?;
         jobs.read(&mut save, activities::Stage::Map(&preview));
@@ -807,6 +859,7 @@ impl BnSave {
     /// Reconstruct the immutable starting map before applying CRT deltas.
     pub fn build_nearby_with_seed<'a>(&self, data: &'a Catalog, seed: u64) -> Result<World<'a>> {
         self.validate()?;
+        self.validate_carried_animals(data)?;
         self.validate_dropped_ammo(data)?;
         self.validate_expansion(data)?;
         self.validate_crops(data)?;
@@ -814,11 +867,19 @@ impl BnSave {
         let at = area
             .local(self.position.context("no BN position")?)
             .context("BN player outside map")?;
-        area.world(area.map(data, self.includes_floors())?, at, self, seed)
+        area.world(
+            area.map(data, self.includes_floors())?,
+            at,
+            self,
+            seed,
+            0,
+            "valley",
+        )
     }
     /// Populate the confirmed terrain once survivor and campaign rules exist.
     pub fn populate_nearby(&self, world: &mut World<'_>) -> Result<()> {
         self.validate()?;
+        self.validate_carried_animals(world.map.catalog())?;
         self.validate_dropped_ammo(world.map.catalog())?;
         self.validate_expansion(world.map.catalog())?;
         self.validate_crops(world.map.catalog())?;

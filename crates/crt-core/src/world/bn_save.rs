@@ -3,7 +3,7 @@
 mod actors;
 mod addictions;
 mod cages;
-pub(super) use cages::PendingCage;
+pub(super) use cages::{CarrierPlace, PendingCage, PendingCarrier};
 mod climate;
 pub(super) mod effects;
 mod evolution;
@@ -169,6 +169,8 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     caged_animals: Option<Vec<cages::Occupied>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    carried_animals: Vec<cages::Carried>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_pet_leashes: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -486,6 +488,7 @@ impl BnSave {
         let mut inventory = Inventory {
             turn,
             native_world,
+            carriers_enabled: native_world && wave.reaches(super::gates::ANIMAL_CARRIER_IMPORT),
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
             warnings: &mut warnings,
@@ -496,6 +499,9 @@ impl BnSave {
             owner: wave
                 .reaches(super::gates::UI_LOOT_SORTING)
                 .then_some(player.name.as_str()),
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         };
         let mut items = vec![];
         let mut cages = Vec::new();
@@ -523,6 +529,7 @@ impl BnSave {
                 &mut cages,
             )?);
         }
+        let carried_animals = inventory.carried;
         place_splints(&mut items, data, &health, &player.effects);
         if items::any_corpse(&items) {
             warnings.insert("A carried corpse stays an object and does not rise.".into());
@@ -587,6 +594,7 @@ impl BnSave {
             statistics,
             loot_zones: LootZones::default(),
             caged_animals: native_world.then_some(cages),
+            carried_animals,
             native_pet_leashes: native_world,
             native_pet_bags: native_world,
             native_pet_armor: native_world,
@@ -986,6 +994,7 @@ impl BnSave {
         }
         let mut profile_budget = Budget::new(ImportLimit::CarriedItems);
         self.validate_cages()?;
+        self.validate_carried_structure()?;
         ensure!(
             !self.native_pet_play || self.native_pet_feeding,
             "invalid BN pet play revision"
@@ -1165,6 +1174,9 @@ impl BnSave {
         for entry in self.caged_animals.iter().flatten() {
             gear(&entry.cat.state.items, &mut profile_budget, 0, self)?;
         }
+        for entry in &self.carried_animals {
+            gear(&entry.animal.state.items, &mut profile_budget, 0, self)?;
+        }
         gear(&p.items, &mut profile_budget, 0, self)
     }
     /// Refuse, before anything is built, an import that needs more item packs
@@ -1173,12 +1185,18 @@ impl BnSave {
         if !self.in_wave(super::gates::B_IMPORT_LIMITS) {
             return Ok(());
         }
-        let survivor = std::iter::once(self.profile.items.as_slice()).chain(
-            self.caged_animals
-                .iter()
-                .flatten()
-                .map(|entry| entry.cat.state.items.as_slice()),
-        );
+        let survivor = std::iter::once(self.profile.items.as_slice())
+            .chain(
+                self.caged_animals
+                    .iter()
+                    .flatten()
+                    .map(|entry| entry.cat.state.items.as_slice()),
+            )
+            .chain(
+                self.carried_animals
+                    .iter()
+                    .map(|entry| entry.animal.state.items.as_slice()),
+            );
         let world = self.native_areas().flat_map(|area| {
             area.carried_stacks()
                 .chain(area.fleet.iter().map(|v| v.cargo.as_slice()))
@@ -1227,6 +1245,10 @@ impl BnSave {
                 .iter()
                 .flatten()
                 .any(|entry| tainted(&entry.cat.state.items))
+            || self
+                .carried_animals
+                .iter()
+                .any(|entry| tainted(&entry.animal.state.items))
             || self.native_areas().any(|area| {
                 area.carried_stacks().any(tainted)
                     || area.fleet.iter().any(|v| tainted(&v.cargo))
@@ -1254,6 +1276,10 @@ impl BnSave {
                 .iter()
                 .flatten()
                 .any(|entry| contains_mask(&entry.cat.state.items))
+            || self
+                .carried_animals
+                .iter()
+                .any(|entry| contains_mask(&entry.animal.state.items))
             || self.native_areas().any(|area| {
                 area.carried_stacks().any(contains_mask)
                     || area.fleet.iter().any(|v| contains_mask(&v.cargo))
@@ -1335,19 +1361,25 @@ impl World<'_> {
                 state.validate_armor(next.map.catalog())?;
             }
         }
+        save.validate_carried_animals(next.map.catalog())?;
         next.prepare_profile_cages(save)?;
         next.import_survivor(save)?;
         next.enable_injuries()?;
+        let carrier_targets = save.profile_carrier_targets();
         let need_ids = save.pet_stash_activity.is_some()
             || save.animal_work.is_some()
             || save
                 .item_task
                 .as_ref()
-                .is_some_and(|t| t.carried().is_some());
+                .is_some_and(|t| t.carried().is_some())
+            || !carrier_targets.is_empty();
         let mut carried_ids = Vec::new();
         let equipment = if need_ids {
             carried_ids.reserve(save.profile.items.len());
-            let equipment = next.equip_indexed_profile(&save.profile, |id| carried_ids.push(id))?;
+            let equipment =
+                next.equip_indexed_profile_with_carriers(&save.profile, carrier_targets, |id| {
+                    carried_ids.push(id)
+                })?;
             if let Some(stash) = &save.pet_stash_activity {
                 next.bind_native_stash(stash, &carried_ids)?;
             }

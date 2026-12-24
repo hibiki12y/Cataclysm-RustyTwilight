@@ -229,6 +229,9 @@ pub(super) struct Items {
     pub(super) profile_cages: BTreeMap<usize, super::bn_save::PendingCage>,
     /// Ground targets for imported BN work activities (transient).
     pub(super) imported_targets: ImportedTargets,
+    /// Construction only. Physical IDs of imported general animal carriers
+    /// before `enable_native_caged_animals` moves them into `World::carriers`.
+    pub(super) pending_carriers: Vec<super::bn_save::PendingCarrier>,
     /// A stable initial object ID is never reused after sale or consumption.
     pub(super) native_tags: BTreeMap<u64, Vec<(i32, Item, Item)>>,
     /// Ordinary BN analysis files have no mission_id. Preserve the media

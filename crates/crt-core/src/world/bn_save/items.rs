@@ -23,9 +23,9 @@ pub(super) use corpses::any_corpse;
 pub(super) use vars::MAX_STATE_BYTES;
 pub(super) use wear::read_shield_side;
 
-use super::StartingItem;
+use super::{cages::Carried, StartingItem};
 use crate::{
-    world::{gates, items::DUSTY, Item, Wave},
+    world::{carriers::CAPTURE, gates, items::DUSTY, Item, Wave},
     Catalog, ItemDefinition,
 };
 use anyhow::{ensure, Context, Result};
@@ -34,11 +34,20 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use vars::Vars;
 
+/// Where an imported item sits so a carrier inside it keeps its exact path.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum CarrierScope {
+    Profile,
+    Ground { zone: usize, stack: usize },
+}
+
 /// Shared by all items that one importer reads, so that the limits on their
 /// number and state and the list of warnings cover the whole save.
 pub(super) struct Inventory<'a> {
     pub(super) turn: u32,
     pub(super) native_world: bool,
+    /// Whether `gates::ANIMAL_CARRIER_IMPORT` allows non-quest animal carriers.
+    pub(super) carriers_enabled: bool,
     /// BN leaves the birthday out of an item that is as old as the cataclysm.
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,
@@ -55,6 +64,70 @@ pub(super) struct Inventory<'a> {
     /// The name of the survivor, whose mark on fetched items CRT writes as
     /// its own. None leaves every mark as BN saved it.
     pub(super) owner: Option<&'a str>,
+    /// Active location/path while walking profile or ground items.
+    pub(super) carrier_scope: Option<CarrierScope>,
+    pub(super) carrier_path: Vec<usize>,
+    /// General carriers collected while reading this scope.
+    pub(super) carried: Vec<Carried>,
+}
+
+impl Inventory<'_> {
+    /// Run `f` without tracking a carrier path (used for monster equipment).
+    pub(super) fn without_carrier_path<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let scope = self.carrier_scope.take();
+        let path = std::mem::take(&mut self.carrier_path);
+        let result = f(self);
+        self.carrier_scope = scope;
+        self.carrier_path = path;
+        result
+    }
+
+    pub(super) fn in_profile_slot<T>(
+        &mut self,
+        slot: usize,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let prev_scope = self.carrier_scope.replace(CarrierScope::Profile);
+        let prev_path = std::mem::replace(&mut self.carrier_path, vec![slot]);
+        let result = f(self);
+        self.carrier_scope = prev_scope;
+        self.carrier_path = prev_path;
+        result
+    }
+
+    pub(super) fn in_ground_slot<T>(
+        &mut self,
+        zone: usize,
+        stack: usize,
+        slot: usize,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let prev_scope = self
+            .carrier_scope
+            .replace(CarrierScope::Ground { zone, stack });
+        let prev_path = std::mem::replace(&mut self.carrier_path, vec![slot]);
+        let result = f(self);
+        self.carrier_scope = prev_scope;
+        self.carrier_path = prev_path;
+        result
+    }
+
+    pub(super) fn in_carrier_child<T>(
+        &mut self,
+        index: usize,
+        f: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if self.carrier_scope.is_none() {
+            return f(self);
+        }
+        self.carrier_path.push(index);
+        let result = f(self);
+        self.carrier_path.pop();
+        result
+    }
 }
 
 /// One saved item together with the definitions every step asks for.
@@ -184,10 +257,39 @@ impl Inventory<'_> {
         self.charge_item()?;
         ensure!(depth < 24, "BN item nesting too deep");
         let row = Row::read(raw, self.data, self.native_world, depth)?;
-        ensure!(
-            row.vars.get("contained_json").is_none() && row.vars.get("contained_name").is_none(),
-            "occupied BN carriers require a top-level player slot and world import"
-        );
+        let has_contained = row.vars.get("contained_json").is_some();
+        let has_name = row.vars.get("contained_name").is_some();
+        if has_contained || has_name {
+            ensure!(
+                self.native_world && self.carriers_enabled && self.carrier_scope.is_some(),
+                "occupied BN carriers require a top-level player slot and world import"
+            );
+            let raw_json = row
+                .vars
+                .get("contained_json")
+                .context("missing BN contained_json")?
+                .as_str()
+                .context("invalid BN contained_json")?;
+            ensure!(
+                row.def.use_actions.contains(CAPTURE) && row.contents.is_empty(),
+                "unsupported BN animal carrier"
+            );
+            let capacity = row
+                .def
+                .creature_capacity
+                .context("BN carrier has no creature capacity")?;
+            super::cages::check_carrier_vars(&row.raw["item_vars"])?;
+            let animal = super::nearby::ContainedAnimal::read(raw_json, self, capacity)?;
+            let place = match self.carrier_scope.expect("checked scope") {
+                CarrierScope::Profile => super::CarrierPlace::Profile(self.carrier_path.clone()),
+                CarrierScope::Ground { zone, stack } => super::CarrierPlace::Ground {
+                    zone,
+                    stack,
+                    path: self.carrier_path.clone(),
+                },
+            };
+            self.carried.push(Carried { place, animal });
+        }
         let mut gear = StartingItem {
             id: row.id.to_owned(),
             count: 1,
@@ -399,7 +501,10 @@ impl Inventory<'_> {
                 gear.ammo = magazine.ammo;
                 gear.charges = magazine.charges;
             } else {
-                let item = self.item(child, Some("no_auto_equip"), row.depth + 1)?;
+                let child_index = gear.contents.len();
+                let item = self.in_carrier_child(child_index, |inv| {
+                    inv.item(child, Some("no_auto_equip"), row.depth + 1)
+                })?;
                 let inside = data
                     .item_definition(&item.id)
                     .is_some_and(|def| crate::world::items::stays_inside(row.def, def, &item));

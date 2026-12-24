@@ -80,6 +80,7 @@ impl Candidate {
         let mut probe = Inventory {
             turn: inv.turn,
             native_world: inv.native_world,
+            carriers_enabled: inv.carriers_enabled,
             cataclysm: inv.cataclysm,
             data: inv.data,
             warnings: &mut warnings,
@@ -88,6 +89,9 @@ impl Candidate {
             state_bytes: inv.state_bytes,
             parts: inv.parts,
             owner: inv.owner,
+            carrier_scope: None,
+            carrier_path: Vec::new(),
+            carried: Vec::new(),
         };
         let area = Nearby::read(source, [x + 48, y + 48, z], &mut probe, false)?;
         // What was read stays in memory until the search ends.

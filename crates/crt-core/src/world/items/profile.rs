@@ -26,6 +26,9 @@ struct Outfit {
     /// A BN basin such as a bathtub, a toilet or a gas pump keeps loose
     /// liquid without a vessel.
     basins: bool,
+    carrier_zone: String,
+    carrier_path: Vec<usize>,
+    carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
 }
 
 impl World<'_> {
@@ -41,6 +44,15 @@ impl World<'_> {
     pub(in crate::world) fn equip_indexed_profile(
         &mut self,
         profile: &CharacterProfile,
+        outer: impl FnMut(u64),
+    ) -> Result<StartingEquipment> {
+        self.equip_indexed_profile_with_carriers(profile, std::collections::BTreeMap::new(), outer)
+    }
+
+    pub(in crate::world) fn equip_indexed_profile_with_carriers(
+        &mut self,
+        profile: &CharacterProfile,
+        carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
         mut outer: impl FnMut(u64),
     ) -> Result<StartingEquipment> {
         ensure!(
@@ -81,10 +93,20 @@ impl World<'_> {
             candidates: Vec::new(),
             issued: StartingEquipment::default(),
             basins: false,
+            carrier_zone: if carrier_targets.is_empty() {
+                String::new()
+            } else {
+                self.active_zone().to_owned()
+            },
+            carrier_path: Vec::new(),
+            carrier_targets,
         };
         for (index, item) in profile.items.iter().enumerate() {
             let first = outfit.candidates.len();
-            outfit.place(&mut next, item, 0)?;
+            outfit.carrier_path.push(index);
+            let placed = outfit.place(&mut next, item, 0);
+            outfit.carrier_path.pop();
+            placed?;
             let row = outfit
                 .candidates
                 .get(first)
@@ -125,15 +147,36 @@ impl World<'_> {
         stack: &[StartingItem],
         basins: bool,
     ) -> Result<Vec<u64>> {
+        self.place_bn_ground_indexed(origin, stack, basins, "", std::collections::BTreeMap::new())
+    }
+
+    pub(in crate::world) fn place_bn_ground_indexed(
+        &mut self,
+        origin: Point,
+        stack: &[StartingItem],
+        basins: bool,
+        zone: &str,
+        carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
+    ) -> Result<Vec<u64>> {
         ensure!(self.map.at(origin).is_some(), "BN stack outside the map");
         let mut outfit = Outfit {
             origin,
             candidates: vec![],
             issued: StartingEquipment::default(),
             basins,
+            carrier_zone: if carrier_targets.is_empty() {
+                String::new()
+            } else {
+                zone.to_owned()
+            },
+            carrier_path: Vec::new(),
+            carrier_targets,
         };
-        for gear in stack {
-            outfit.place(self, gear, 0)?;
+        for (index, gear) in stack.iter().enumerate() {
+            outfit.carrier_path.push(index);
+            let placed = outfit.place(self, gear, 0);
+            outfit.carrier_path.pop();
+            placed?;
         }
         Ok(outfit.candidates.into_iter().map(|c| c.item.id).collect())
     }
@@ -603,8 +646,11 @@ impl Outfit {
                             host =
                                 self.insert(world, vessel.expect("outer vessel"), 1, gear, true)?;
                         }
-                        for child in &gear.contents {
-                            self.place(world, child, depth + 1)?;
+                        for (child_index, child) in gear.contents.iter().enumerate() {
+                            self.carrier_path.push(child_index);
+                            let placed = self.place(world, child, depth + 1);
+                            self.carrier_path.pop();
+                            placed?;
                         }
                         continue;
                     }
@@ -622,6 +668,20 @@ impl Outfit {
             };
             ensure!(count > 0, "empty starting pack");
             let id = self.insert(world, kind, count, gear, outer.is_none())?;
+            if let Some(&carrier_index) = self.carrier_targets.get(&self.carrier_path) {
+                ensure!(
+                    gear.count == 1 && gear.container.is_none() && gear.contents.is_empty(),
+                    "invalid BN animal carrier"
+                );
+                world
+                    .items
+                    .pending_carriers
+                    .push(crate::world::bn_save::PendingCarrier {
+                        index: carrier_index,
+                        zone: self.carrier_zone.clone(),
+                        instance: id,
+                    });
+            }
             if gear.container.is_none() {
                 issue_state(world, id, gear.native.as_ref())?;
             }
@@ -804,7 +864,7 @@ impl Outfit {
             }
             // The inventory models liquid and magazines as nested items. A
             // sleeve, belt, attachment or other solid remains usable separately.
-            for child in &gear.contents {
+            for (child_index, child) in gear.contents.iter().enumerate() {
                 if world.fit_starting_toolmod(id, kind, child)? {
                     continue;
                 }
@@ -841,7 +901,10 @@ impl Outfit {
                 } else {
                     world.record_digital_file(id, child)?;
                     let first = self.candidates.len();
-                    self.place(world, child, depth + 1)?;
+                    self.carrier_path.push(child_index);
+                    let placed = self.place(world, child, depth + 1);
+                    self.carrier_path.pop();
+                    placed?;
                     self.keep_inside(world, id, def, child, first)?;
                 }
             }
