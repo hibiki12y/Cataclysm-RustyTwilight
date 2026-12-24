@@ -301,6 +301,22 @@ impl World<'_> {
         if !passives.is_empty() {
             hash.record(&("BN relic passives", passives))?;
         }
+        if self.in_wave(gates::ITEMS_RELIC_PASSIVE_GRANTS) {
+            let grants: Vec<_> = self
+                .map
+                .catalog()
+                .relic_passives(kind)
+                .iter()
+                .filter(|p| {
+                    (!p.mutations.is_empty() || !p.effects.is_empty())
+                        && !p.conditions.contains(&Condition::Never)
+                })
+                .map(|p| (&p.mutations, &p.effects))
+                .collect();
+            if !grants.is_empty() {
+                hash.record(&("BN relic grants", grants))?;
+            }
+        }
         Ok(())
     }
 

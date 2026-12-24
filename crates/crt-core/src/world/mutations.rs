@@ -358,7 +358,7 @@ impl<'a> World<'a> {
         if self.trait_cancelled(id) {
             return false;
         }
-        if self.has_taught_class(id) {
+        if self.has_taught_class(id) || self.relic_has_mutation(id) {
             return true;
         }
         self.mission_rewards()
