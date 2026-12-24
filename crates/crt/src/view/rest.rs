@@ -131,6 +131,11 @@ impl View {
         } else {
             format!("Year {}", now.year)
         };
+        let time_text = if game.world.shows_exact_time() {
+            wall_time(now)
+        } else {
+            crt_core::World::approx_time_label(now, self.language.korean()).to_owned()
+        };
         let mut rows = vec![
             self.paint(
                 RUST,
@@ -144,9 +149,8 @@ impl View {
             self.paint(
                 AMBER,
                 line(&format!(
-                    "{year}   {}   {}   {}",
+                    "{year}   {}   {time_text}   {}",
                     self.language.calendar_date(now),
-                    wall_time(now),
                     self.language.daylight(now)
                 )),
             ),
@@ -234,11 +238,16 @@ impl View {
             } else {
                 format!(" +{days}{}", tr("일", "d"))
             };
+            let end_text = if game.world.shows_exact_time() {
+                wall_time(end)
+            } else {
+                crt_core::World::approx_time_label(end, self.language.korean()).to_owned()
+            };
             rows.push(format!(
                 "  {}   {label}{gap}{:<15}{}{}",
                 self.paint(MINT, key),
                 duration(moves),
-                wall_time(end),
+                end_text,
                 self.paint(AMBER, extra)
             ));
         }

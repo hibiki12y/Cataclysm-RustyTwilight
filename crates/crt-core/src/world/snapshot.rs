@@ -99,6 +99,12 @@ pub struct WorldSnapshot {
         deserialize_with = "crate::present",
         skip_serializing_if = "Option::is_none"
     )]
+    alarm_at: Option<u64>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
     loot_zones: Option<super::loot_zones::LootZones>,
     #[serde(default, skip_serializing_if = "super::features::Features::empty")]
     features: super::features::Features,
@@ -319,6 +325,7 @@ impl<'a> World<'a> {
             unfinished_craft: self.unfinished_craft(),
             payment: self.payment_snapshot(),
             surface_marks: self.surface_marks_snapshot(),
+            alarm_at: self.alarm_snapshot(),
             loot_zones: (!self.loot_zones.is_empty()).then(|| self.loot_zones.clone()),
             features: self.features.clone(),
             animal_followers: self.animal_followers,
@@ -524,6 +531,7 @@ impl<'a> World<'a> {
         next.restore_unfinished(s.unfinished_craft.as_ref())?;
         next.restore_payment(s.payment.as_ref())?;
         next.restore_surface_marks(s.surface_marks.as_ref())?;
+        next.restore_alarm(s.alarm_at)?;
         let mut tiles = 0usize;
         let mut generated = 0usize;
         let mut alive = 0usize;

@@ -357,21 +357,27 @@ fn clock_and_wait_previews_fit_while_the_shelter_is_paused() {
         ] {
             assert!(screen.contains(lang.text(ko, en)), "{screen}");
         }
-        for (key, time) in [
-            ('1', "08:01:00"),
-            ('2', "08:05:00"),
-            ('3', "09:00:00"),
-            ('4', "05:28:00"),
-            ('5', "20:00:00"),
-            ('6', "00:00:00"),
-            ('7', "08:00:00"),
-            ('8', "16:00:00"),
+        let exact = game.mission.world.shows_exact_time();
+        for (key, time, ko_approx, en_approx) in [
+            ('1', "08:01:00", "아침", "Morning"),
+            ('2', "08:05:00", "아침", "Morning"),
+            ('3', "09:00:00", "아침", "Morning"),
+            ('4', "05:28:00", "새벽", "Dawn"),
+            ('5', "20:00:00", "해질녘", "Dusk"),
+            ('6', "00:00:00", "밤", "Night"),
+            ('7', "08:00:00", "아침", "Morning"),
+            ('8', "16:00:00", "오후", "Afternoon"),
         ] {
             let row = screen
                 .lines()
                 .find(|line| line.starts_with(&format!("  {key}   ")))
                 .unwrap();
-            assert!(row.contains(time), "{row}");
+            let expected = if exact {
+                time
+            } else {
+                lang.text(ko_approx, en_approx)
+            };
+            assert!(row.contains(expected), "{row}");
             assert_eq!(
                 row.contains(lang.text("+1일", "+1d")),
                 matches!(key, '4' | '6' | '7'),
