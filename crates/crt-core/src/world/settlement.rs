@@ -491,7 +491,7 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    pub(super) fn set_site_tile(&mut self, p: Point, cell: Cell<'a>) {
+    pub(in crate::world) fn set_site_tile(&mut self, p: Point, cell: Cell<'a>) {
         let id = self.active_zone().to_owned();
         self.edit_floor(&id, p, cell).expect("visited zone");
     }

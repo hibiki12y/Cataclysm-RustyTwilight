@@ -79,7 +79,11 @@ pub use radio::{RadioReport, RcCarReport};
 pub use temperature::{FoodStorage, FoodTemperature};
 pub use toolmods::{ToolModDenial, ToolModJob, ToolModOffer, ToolModReport};
 pub use transfer::{TransferPlace, TransferReport, TransferStays, TransferWhat};
-pub use uses::{HeatReport, Heater, ItemUse, UseDenial, UseReport, HEAT_MOVES, THAW_MOVES};
+pub(in crate::world) use uses::SurfaceMarks;
+pub use uses::{
+    HeatReport, Heater, ItemUse, TileMark, TowelOutcome, UseDenial, UseReport, HEAT_MOVES,
+    THAW_MOVES,
+};
 pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
 pub(super) use zones::Ground;
@@ -245,6 +249,7 @@ pub(super) struct Items {
     /// What the current craft holds, from wave 2 on.
     unfinished: Option<crafting::Unfinished>,
     payment: cash::Payment,
+    surface_marks: uses::SurfaceMarks,
     workshop: Option<crafting::Workshop>,
     provenance: BTreeMap<u64, crafting::History>,
     alterations: BTreeMap<u64, crate::crafting::Alterations>,

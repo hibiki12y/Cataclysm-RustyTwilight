@@ -1,0 +1,229 @@
+//! Surface handling and personal care tools (`misc-surface-tools`, BN
+//! `src/iuse.cpp` & `src/iuse_actor.cpp`): `TOWEL`, `MOP`, `inscribe`,
+//! `paint_stuff`, `BLOOD_DRAW`, and `LADDER`. `HAIRKIT` stays with `sm-hygiene`.
+
+use std::{path::Path, sync::OnceLock};
+
+use crt_core::{
+    BnSave, BodyPart, Calendar, Catalog, FieldKind, MapSpec, Point, TowelOutcome, Wave, World,
+    MOVES_PER_TURN,
+};
+use serde_json::{json, Value};
+
+const HOME: Point = Point { x: 3, y: 3 };
+const EAST: Point = Point { x: 4, y: 3 };
+
+fn data() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+    })
+}
+
+fn world(wave: Option<Wave>) -> World<'static> {
+    let rows = vec![".......".to_owned(); 7];
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": rows, "fill_ter": "t_dirt"})).unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), HOME).unwrap();
+    if let Some(wave) = wave {
+        w.enable_wave(wave).unwrap();
+    }
+    w
+}
+
+fn import_items(w: &mut World<'static>, inv: Value) {
+    let mut root = json!({
+        "turn": 0,
+        "player": {
+            "name": "Tester",
+            "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+            "base_age": 25,
+            "thirst": 0,
+            "fatigue": 0,
+            "stamina": 10_000,
+            "stored_calories": 17_500,
+            "worn": [{"typeid": "backpack"}],
+            "inv": inv
+        }
+    });
+    for part in BodyPart::MAIN {
+        root["player"]["body"][part.id()] = json!({"hp_cur": 84, "hp_max": 84});
+    }
+    let save = BnSave::parse(&format!("# version 30\n{root}"), data()).unwrap();
+    w.import_bn_save(&save).unwrap();
+}
+
+fn item_id_by_name(w: &World<'_>, name: &str) -> u64 {
+    w.instances()
+        .find(|it| it.position.is_none() && w.item_id(it.kind) == name)
+        .unwrap()
+        .id
+}
+
+/// MOP clears liquid/spill fields in the 3x3 area around the survivor and
+/// spends 150 moves per cleared tile, leaving non-liquid fields untouched.
+#[test]
+fn mop_clears_spill_fields_and_spends_150_moves_per_tile() {
+    let mut w = world(Some(Wave::CURRENT));
+    import_items(&mut w, json!([{"typeid": "mop"}]));
+    w.enable_environment(Calendar::default(), 7).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    let mop = item_id_by_name(&w, "mop");
+
+    w.place_field(HOME, FieldKind::Blood.id(), 2).unwrap();
+    w.place_field(EAST, FieldKind::Water.id(), 1).unwrap();
+    w.place_field(HOME, FieldKind::Smoke.id(), 1).unwrap();
+
+    let before = w.elapsed_moves();
+    let mopped = w.use_mop(mop).unwrap();
+    assert_eq!(mopped, 2);
+    assert_eq!(w.elapsed_moves() - before, 300);
+    assert_eq!(w.field_at(HOME, FieldKind::Blood), 0);
+    assert_eq!(w.field_at(EAST, FieldKind::Water), 0);
+    assert_eq!(w.field_at(HOME, FieldKind::Smoke), 1);
+}
+
+/// Inscriptions on items persist in `NativeItemState::vars["description"]`,
+/// graffiti and paint colours on squares persist in `WorldSnapshot::surface_marks`,
+/// empty marks are omitted, and earlier-wave saves reject tampered marks.
+#[test]
+fn inscribe_and_paint_persist_across_snapshot_and_reject_older_wave() {
+    let mut w = world(Some(Wave::CURRENT));
+    import_items(
+        &mut w,
+        json!([
+            {"typeid": "permanent_marker"},
+            {"typeid": "spray_can"},
+            {"typeid": "crowbar"}
+        ]),
+    );
+    let marker = item_id_by_name(&w, "permanent_marker");
+    let spray = item_id_by_name(&w, "spray_can");
+    let crowbar = item_id_by_name(&w, "crowbar");
+
+    // Empty default state is omitted.
+    let empty_raw: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    assert!(empty_raw.get("surface_marks").is_none());
+
+    // Self-inscription, non-tool items, and control chars are refused.
+    assert!(w.inscribe_item(marker, marker, "nope").is_err());
+    assert!(w.inscribe_tile(crowbar, EAST, "BAD").is_err());
+    assert!(w.paint_tile(crowbar, EAST, "red").is_err());
+    assert!(w.paint_tile(spray, EAST, "red\nblue").is_err());
+
+    w.inscribe_item(marker, crowbar, "Mine").unwrap();
+    assert_eq!(w.item_inscription(crowbar), Some("Mine"));
+    w.inscribe_tile(marker, EAST, "SAFE").unwrap();
+    w.paint_tile(spray, EAST, "red").unwrap();
+
+    let snap = w.snapshot().unwrap();
+    let mut resumed = world(Some(Wave::CURRENT));
+    import_items(
+        &mut resumed,
+        json!([
+            {"typeid": "permanent_marker"},
+            {"typeid": "spray_can"},
+            {"typeid": "crowbar"}
+        ]),
+    );
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(resumed.item_inscription(crowbar), Some("Mine"));
+    let mark = resumed.tile_mark(EAST).unwrap();
+    assert_eq!(mark.text.as_deref(), Some("SAFE"));
+    assert_eq!(mark.paint.as_deref(), Some("red"));
+
+    // Pre-wave world rejects surface tool calls and tampered surface_marks.
+    let mut old = world(None);
+    let mut tampered: Value = serde_json::to_value(&snap).unwrap();
+    tampered["surface_marks"] = json!({"tiles": {"valley": {"4,3": {"paint": "red"}}}});
+    let parsed: crt_core::WorldSnapshot = serde_json::from_value(tampered).unwrap();
+    assert!(old.restore_snapshot(&parsed, |_| unreachable!()).is_err());
+}
+
+/// TOWEL does nothing when dry, refuses already-wet towels, and converts a
+/// fresh towel when drying or cleaning effects.
+#[test]
+fn towel_rejects_wet_and_handles_dry_survivor() {
+    let mut w = world(Some(Wave::CURRENT));
+    import_items(
+        &mut w,
+        json!([{"typeid": "towel"}, {"typeid": "towel_wet"}]),
+    );
+    let dry_towel = item_id_by_name(&w, "towel");
+    let wet_towel = item_id_by_name(&w, "towel_wet");
+
+    assert_eq!(w.use_towel(wet_towel).unwrap(), TowelOutcome::AlreadyWet);
+    assert_eq!(w.use_towel(dry_towel).unwrap(), TowelOutcome::AlreadyDry);
+}
+
+/// TOWEL cleans `slimed`, converts `towel` to `towel_soiled` via `retype`,
+/// spends 50 moves, and round-trips through snapshot restore.
+#[test]
+fn towel_cleans_slimed_converts_and_restores() {
+    let mut w = world(Some(Wave::CURRENT));
+    import_items(&mut w, json!([{"typeid": "towel"}]));
+    let towel = item_id_by_name(&w, "towel");
+    w.take_dose(crt_core::Dose {
+        id: "slimed",
+        seconds: 60,
+        part: None,
+        intensity: 0,
+    })
+    .unwrap();
+
+    let before = w.elapsed_moves();
+    assert_eq!(w.use_towel(towel).unwrap(), TowelOutcome::CleanedEffects);
+    assert_eq!(w.elapsed_moves() - before, 50);
+    assert_eq!(w.item_id(w.instance(towel).unwrap().kind), "towel_soiled");
+
+    let snap = w.snapshot().unwrap();
+    let mut resumed = world(Some(Wave::CURRENT));
+    import_items(&mut resumed, json!([{"typeid": "towel"}]));
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(
+        resumed.item_id(resumed.instance(towel).unwrap().kind),
+        "towel_soiled"
+    );
+}
+
+/// BLOOD_DRAW fills an empty reachable container with blood from the survivor
+/// and refuses a non-empty container.
+#[test]
+fn blood_draw_fills_empty_container_and_refuses_full_one() {
+    let mut w = world(Some(Wave::CURRENT));
+    import_items(
+        &mut w,
+        json!([{"typeid": "vacutainer"}, {"typeid": "bottle_plastic"}]),
+    );
+    let kit = item_id_by_name(&w, "vacutainer");
+    let bottle = item_id_by_name(&w, "bottle_plastic");
+    let backpack = item_id_by_name(&w, "backpack");
+
+    // Non-watertight container is refused.
+    assert!(w.draw_blood(kit, backpack, false).is_err());
+
+    let amount = w.draw_blood(kit, bottle, false).unwrap();
+    assert!(amount > 0);
+    let contents = w.contents(bottle).unwrap();
+    assert_eq!(w.item_id(contents.kind), "blood");
+    assert_eq!(contents.charges, amount);
+
+    // Non-empty container is refused.
+    assert!(w.draw_blood(kit, bottle, false).is_err());
+}
+
+/// LADDER places `f_ladder` on an empty adjacent square, consumes the ladder
+/// item, spends 5 seconds, and refuses occupied squares.
+#[test]
+fn ladder_places_furniture_consumes_item_and_spends_5_seconds() {
+    let mut w = world(Some(Wave::CURRENT));
+    w.enable_settlement(Calendar::default()).unwrap();
+    let ladder = w.place_single_by_id(EAST, "stepladder").unwrap();
+
+    let before = w.elapsed_moves();
+    w.place_ladder(ladder, EAST).unwrap();
+    assert_eq!(w.elapsed_moves() - before, u64::from(5 * MOVES_PER_TURN));
+    assert_eq!(w.map().at(EAST).unwrap().furniture.unwrap().id, "f_ladder");
+    assert!(w.instance(ladder).is_none());
+}

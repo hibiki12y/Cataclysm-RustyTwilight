@@ -53,6 +53,8 @@ mod nesting;
 mod relic_passives;
 #[path = "../split_armor.rs"]
 mod split_armor;
+#[path = "../surface_tools.rs"]
+mod surface_tools;
 #[path = "../toolmods.rs"]
 mod toolmods;
 #[path = "../transfer.rs"]

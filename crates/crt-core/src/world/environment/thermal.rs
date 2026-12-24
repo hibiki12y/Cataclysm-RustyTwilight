@@ -249,6 +249,25 @@ impl World<'_> {
                     .any(|p| p.centi_c <= if p.part == Torso { 3400 } else { 3100 })
             })
     }
+
+    /// Clear wetness on every body part and the summary reading. Returns `true`
+    /// if the survivor was wet before drying.
+    pub(in crate::world) fn dry_body(&mut self) -> bool {
+        let Some(e) = &mut self.environment else {
+            return false;
+        };
+        let mut was_wet = e.exposure.wetness > 0;
+        e.exposure.wetness = 0;
+        if let Some(parts) = &mut e.exposure.parts {
+            for part in parts {
+                if part.wetness > 0 {
+                    was_wet = true;
+                    part.wetness = 0;
+                }
+            }
+        }
+        was_wet
+    }
     /// Read worn gear on demand. A dropped coat, a changed shield side and
     /// clothing dried by a fire all change the next reading immediately.
     pub fn thermal_clothing(&self) -> Option<[ThermalClothing; 11]> {
