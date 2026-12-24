@@ -15,7 +15,7 @@ mod robots;
 mod self_destruct;
 mod speech;
 mod spellcasting;
-mod support;
+pub(super) mod support;
 mod swarm;
 mod trails;
 mod uncanny;

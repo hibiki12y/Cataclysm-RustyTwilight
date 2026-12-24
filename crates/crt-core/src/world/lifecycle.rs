@@ -5,7 +5,7 @@ mod births;
 pub(super) use births::SlotRange;
 #[cfg(test)]
 pub(super) use births::CHAR;
-pub(super) use births::{Birth, BirthCause, Newborn};
+pub(super) use births::{Birth, BirthCause, Newborn, NECROMANCY};
 pub(super) use offspring::Side;
 mod breeding;
 pub(super) use breeding::State as Breeding;
@@ -305,7 +305,7 @@ fn distance(a: Point, b: Point) -> u16 {
 }
 
 impl<'a> Monster<'a> {
-    pub(super) fn transform(&mut self, def: &'a MonsterDefinition) {
+    pub(in crate::world) fn transform(&mut self, def: &'a MonsterDefinition) {
         let old_max = self.max_hp();
         self.matured |=
             def.life.breeding.dated() && self.definition.is_some_and(|d| !d.life.breeding.dated());
@@ -474,7 +474,7 @@ impl World<'_> {
     }
 
     /// A sleeper sees nothing.
-    fn note_rising(&mut self, at: Point, def: &MonsterDefinition) {
+    pub(in crate::world) fn note_rising(&mut self, at: Point, def: &MonsterDefinition) {
         let asleep = self.needs.as_ref().is_some_and(|n| n.sleeping);
         if self.in_wave(2) && !asleep && self.can_see(at) {
             self.rising = Some(if def.species.contains("ROBOT") {

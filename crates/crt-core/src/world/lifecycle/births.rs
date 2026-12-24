@@ -317,7 +317,7 @@ impl<'a> World<'a> {
         Ok(count)
     }
 
-    pub(super) fn room_to_rise(&self, at: Point, def: &MonsterDefinition) -> bool {
+    pub(in crate::world) fn room_to_rise(&self, at: Point, def: &MonsterDefinition) -> bool {
         self.player != at
             && self.zombies.iter().all(|m| m.position != at)
             && self.npc_at(at).is_none()
@@ -462,9 +462,25 @@ pub(super) static REANIMATION: BodyCause = BodyCause {
     },
 };
 
+/// A necromancer raises a whole zombie corpse in sight without duplicating
+/// kills or loot.
+pub(in crate::world) static NECROMANCY: BodyCause = BodyCause {
+    name: "necromancy",
+    wave: crate::world::gates::COMBAT_SUPPORT_ATTACKS,
+    effect: BodyEffect::Raises {
+        who: |def| {
+            def.flags.contains("REVIVES")
+                && def.species.contains("ZOMBIE")
+                && !def.flags.contains("NO_NECRO")
+        },
+        after: 0,
+    },
+};
+
 /// Every cause that changes or raises a body.
 static BODIES: &[&BodyCause] = &[
     &REANIMATION,
+    &NECROMANCY,
     #[cfg(test)]
     &tests::ROT,
     #[cfg(test)]

@@ -35,6 +35,8 @@ mod monster_mood;
 mod monster_traits;
 #[path = "../monsters.rs"]
 mod monsters;
+#[path = "../support_attacks.rs"]
+mod support_attacks;
 #[path = "../tactics.rs"]
 mod tactics;
 #[path = "../yields.rs"]
