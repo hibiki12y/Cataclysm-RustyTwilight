@@ -64,3 +64,42 @@ impl World<'_> {
         self.run_lua_table_action(|s| s.call_mutation(key, arg))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, MapSpec, Point, Wave};
+
+    fn world_at(data: &Catalog, wave: Wave) -> World<'_> {
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows": ["."], "fill_ter": "t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w
+    }
+
+    #[test]
+    fn world_helpers_respect_wave_gate_and_tolerate_absent_session() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+
+        let mut old = world_at(&data, Wave::of_release("0.209.0").unwrap());
+        assert!(old.lua_call_table("examine_functions", "k", "").is_err());
+        assert!(!old.lua_examine("k", ""));
+        assert!(!old.lua_activity("k", ""));
+        assert!(!old.lua_dialogue_fn("k", ""));
+        assert!(!old.lua_recipe("k", ""));
+        assert!(!old.lua_spell("k", ""));
+        assert!(!old.lua_mutation("k", ""));
+
+        let mut cur = world_at(&data, Wave::CURRENT);
+        assert!(!cur.lua_call_table("examine_functions", "k", "").unwrap());
+        assert!(!cur.lua_examine("k", ""));
+        assert!(!cur.lua_activity("k", ""));
+        assert!(!cur.lua_dialogue_fn("k", ""));
+        assert!(!cur.lua_recipe("k", ""));
+        assert!(!cur.lua_spell("k", ""));
+        assert!(!cur.lua_mutation("k", ""));
+    }
+}

@@ -40,12 +40,20 @@ fn registry_key(name: &str) -> String {
     format!("crt.table.{name}")
 }
 
-/// Create every BN data table on `game` and store a handle in the registry.
+/// Create every BN data table on `game` (reusing any table already installed
+/// by another subsystem, such as `monster_attitude_functions`) and store a
+/// handle in the registry.
 pub(in crate::catalog::mods::lua) fn install(lua: &Lua, game: &Table) -> mlua::Result<()> {
     for &name in BN_TABLES {
-        let table = lua.create_table()?;
-        lua.set_named_registry_value(&registry_key(name), table.clone())?;
-        game.raw_set(name, table)?;
+        let table = match game.raw_get::<_, Option<Table>>(name)? {
+            Some(existing) => existing,
+            None => {
+                let created = lua.create_table()?;
+                game.raw_set(name, created.clone())?;
+                created
+            }
+        };
+        lua.set_named_registry_value(&registry_key(name), table)?;
     }
     Ok(())
 }
@@ -76,7 +84,8 @@ pub(super) fn call_in_program(
 
 impl Session {
     /// Invoke `game[table][key](arg)` across active programs, returning `true`
-    /// if at least one handler ran. Rejects unknown table names.
+    /// if at least one handler ran. Rejects unknown table names; errors inside
+    /// a handler are reported on that program so later handlers still run.
     pub(crate) fn call_table(&mut self, table: &str, key: &str, arg: &str) -> Result<bool> {
         ensure!(
             BN_TABLES.contains(&table),
@@ -85,8 +94,9 @@ impl Session {
         let mut ran = false;
         let programs = self.programs.clone();
         for program in programs.iter() {
-            if call_in_program(program, table, key, arg)? {
-                ran = true;
+            match call_in_program(program, table, key, arg) {
+                Ok(hit) => ran |= hit,
+                Err(err) => self.report_error(err),
             }
         }
         Ok(ran)
@@ -148,29 +158,42 @@ mod tests {
     #[test]
     fn action_tables_invoke_callbacks_and_contain_budget_overrun() {
         let script = r#"
-game.examine_functions.ex = function(a) return a end
-game.activity_functions.act = function(a) return a end
-game.dialogue_functions.dlg = function(a) return a end
-game.recipe_functions.rec = function(a) return a end
-game.spell_functions.spl = function(a) return a end
-game.mutation_functions.mut = function(a) return a end
+game.examine_functions.ex = function(a) assert(a == 'arg_ex', 'bad arg') return a end
+game.activity_functions.act = function(a) assert(a == 'arg_act', 'bad arg') return a end
+game.dialogue_functions.dlg = function(a) assert(a == 'arg_dlg', 'bad arg') return a end
+game.recipe_functions.rec = function(a) assert(a == 'arg_rec', 'bad arg') return a end
+game.spell_functions.spl = function(a) assert(a == 'arg_spl', 'bad arg') return a end
+game.mutation_functions.mut = function(a) assert(a == 'arg_mut', 'bad arg') return a end
 game.activity_functions.runaway = function()
     while true do end
 end
 "#;
         let prog = program(script);
-        for (tbl, key) in [
-            ("examine_functions", "ex"),
-            ("activity_functions", "act"),
-            ("dialogue_functions", "dlg"),
-            ("recipe_functions", "rec"),
-            ("spell_functions", "spl"),
-            ("mutation_functions", "mut"),
+        for (tbl, key, expected) in [
+            ("examine_functions", "ex", "arg_ex"),
+            ("activity_functions", "act", "arg_act"),
+            ("dialogue_functions", "dlg", "arg_dlg"),
+            ("recipe_functions", "rec", "arg_rec"),
+            ("spell_functions", "spl", "arg_spl"),
+            ("mutation_functions", "mut", "arg_mut"),
         ] {
-            assert!(call_in_program(&prog, tbl, key, "ok").unwrap());
+            assert!(call_in_program(&prog, tbl, key, expected).unwrap());
         }
         // Budget overrun returns Err without panicking or breaking later calls.
         assert!(call_in_program(&prog, "activity_functions", "runaway", "").is_err());
-        assert!(call_in_program(&prog, "examine_functions", "ex", "still_ok").unwrap());
+        assert!(call_in_program(&prog, "examine_functions", "ex", "arg_ex").unwrap());
+    }
+
+    #[test]
+    fn install_preserves_existing_table_handle() {
+        let lua = Lua::new();
+        let game = lua.create_table().unwrap();
+        let existing = lua.create_table().unwrap();
+        existing.raw_set("sentinel", 42).unwrap();
+        game.raw_set("monster_attitude_functions", existing)
+            .unwrap();
+        install(&lua, &game).unwrap();
+        let after: Table = game.raw_get("monster_attitude_functions").unwrap();
+        assert_eq!(after.raw_get::<_, i32>("sentinel").unwrap(), 42);
     }
 }
