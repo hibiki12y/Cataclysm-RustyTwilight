@@ -26,15 +26,21 @@ fn forecast_matches_the_campaign_clock_without_advancing_it() {
         game.mission.seed().unwrap(),
         3 * 3600 * 100,
     );
+    let exact = game.mission.world.shows_exact_time();
     game.key('#').unwrap();
     screens(&game, |lang, screen| {
+        let forecast_time = if exact {
+            "+3h   11:00"
+        } else {
+            lang.text("+3h   한낮", "+3h   Midday")
+        };
         for label in [
             lang.text("날씨와 노출", "WEATHER & EXPOSURE"),
             lang.text("체온 37.00°C", "Body 37.00°C"),
             lang.text("최저 몸통 37.0°C", "Min Torso 37.0°C"),
             lang.text("정상", "Normal"),
             lang.text("보온", "Warmth"),
-            "+3h   11:00",
+            forecast_time,
             lang.text("현 위치", "Here"),
             lang.text("# / Esc 닫기", "# / Esc back"),
         ] {
