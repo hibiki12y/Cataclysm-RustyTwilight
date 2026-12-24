@@ -1037,7 +1037,7 @@ impl<'a> World<'a> {
                         return Outcome::Blocked;
                     }
                     cost = self.attack_cost();
-                    self.strike_npc(target)
+                    self.strike_npc(target, &mut cost)
                 } else if npc.is_some() && self.swimming() {
                     // Exchanging places must not strand a companion in deep water.
                     return Outcome::Blocked;

@@ -22,6 +22,18 @@ impl World<'_> {
     pub(in crate::world) fn cargo_damage(&self, id: u64) -> Option<u32> {
         Some(self.items.cargo.get(&id)?.damage)
     }
+    pub(in crate::world) fn set_cargo_damage(&mut self, id: u64, damage: u32) {
+        self.items.cargo.get_mut(&id).expect("stored item").damage = damage;
+    }
+    /// A stored thing is gone for good. What it held falls on `at`.
+    pub(in crate::world) fn destroy_cargo_item(&mut self, id: u64, at: crate::Point) {
+        self.spill(id, at);
+        let batch = self.items.cargo.remove(&id).expect("stored item");
+        let quantities = self.items.quantities.get_mut(&batch.kind);
+        quantities.expect("live item").total -= u32::from(batch.count);
+        self.items.end_nested(id);
+        self.items.forget(id);
+    }
     pub(in crate::world) fn cargo_charge(&self, id: u64) -> Option<u32> {
         self.items.cargo.get(&id)?.stored_charges
     }

@@ -227,7 +227,7 @@ fn solve(w: &mut World<'_>) {
                 if !w.npc(npc).unwrap().alive() {
                     break;
                 }
-                w.strike_npc(w.npc(npc).unwrap().position);
+                w.strike_npc(w.npc(npc).unwrap().position, &mut 0);
             }
         }
         Objective::Dialogue { required, .. } => {

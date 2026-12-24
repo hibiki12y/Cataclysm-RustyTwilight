@@ -1,6 +1,7 @@
 //! Accuracy, avoidance, critical strikes and player damage against monster armor.
 
-use super::{combined, AttackReport, Combatant, Contact, DamageReport, HitResult, Lesson};
+use super::{combined, AttackReport, Combatant, Contact, DamageReport, HitResult, Lesson, Target};
+use crate::world::community::{bleeds, Swing};
 use crate::world::enchantments::MeleeRelic;
 use crate::{catalog::BuffEvent, world::martial::Bonuses};
 use crate::{
@@ -8,7 +9,7 @@ use crate::{
     MOVES_PER_TURN,
 };
 
-pub(super) fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
+pub(in crate::world) fn hit_roll(rolls: &mut Random, accuracy: f32) -> f32 {
     accuracy * 5.0 + rolls.normal_offset(25.0) as f32
 }
 
@@ -47,6 +48,31 @@ fn critical_chance(
         0.0
     };
     triple + extra
+}
+
+impl Swing {
+    /// The swings of a monster or mech against armor.
+    pub(in crate::world) fn of_monster(
+        def: Option<&crate::MonsterDefinition>,
+        bash: u16,
+        disarmed: bool,
+    ) -> Vec<Self> {
+        creature_damage(def, bash, disarmed)
+            .into_iter()
+            .map(|unit| {
+                let percent = def
+                    .and_then(|d| d.combat.melee_armor_percent.get(&unit.kind))
+                    .map_or(100, |&n| n);
+                Self {
+                    kind: unit.kind,
+                    amount: f32::from(unit.amount),
+                    multiplier: 1.0,
+                    armor: f32::from(percent) / 100.0,
+                    penetration: u32::from(unit.penetration),
+                }
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -93,11 +119,41 @@ impl Weapon<'_> {
         self,
         survivor: Survivor,
         crit: bool,
-        mut rolls: Option<&mut Random>,
+        rolls: Option<&mut Random>,
         target: Option<&MonsterCombat>,
         technique: Option<&crate::Technique>,
         buffs: &Bonuses,
     ) -> Vec<DamageReport> {
+        self.swings(survivor, crit, rolls, technique, buffs)
+            .into_iter()
+            .map(|swing| {
+                let raw = swing.value();
+                let resistance = target.map_or(0, |stats| stats.resistance(swing.kind));
+                let armor = resistance.saturating_sub(swing.penetration) as f32 * swing.armor;
+                let dealt = if target.is_some_and(|stats| stats.immune(swing.kind)) {
+                    0
+                } else {
+                    ((swing.amount - armor).max(0.0) * swing.multiplier) as u16
+                };
+                DamageReport {
+                    kind: swing.kind,
+                    raw,
+                    blocked: raw - dealt,
+                    dealt,
+                }
+            })
+            .collect()
+    }
+
+    /// The kinds of damage of one swing, before any armor.
+    fn swings(
+        self,
+        survivor: Survivor,
+        crit: bool,
+        mut rolls: Option<&mut Random>,
+        technique: Option<&crate::Technique>,
+        buffs: &Bonuses,
+    ) -> Vec<Swing> {
         let mut result = Vec::with_capacity(2);
         let mut strike =
             |kind, amount: f32, multiplier: f32, armor_multiplier: f32, penetration: u32| {
@@ -135,19 +191,12 @@ impl Weapon<'_> {
                     * self.condition_multiplier
                     * bonus.multiplier
                     * technique.map_or(1., |t| f32::from(t.damage_percent(kind)) / 100.);
-                let raw = (amount * multiplier) as u16;
-                let resistance = target.map_or(0, |stats| stats.resistance(kind));
-                let armor = resistance.saturating_sub(penetration) as f32 * armor_multiplier;
-                let dealt = if target.is_some_and(|stats| stats.immune(kind)) {
-                    0
-                } else {
-                    ((amount - armor).max(0.0) * multiplier) as u16
-                };
-                result.push(DamageReport {
+                result.push(Swing {
                     kind,
-                    raw,
-                    blocked: raw - dealt,
-                    dealt,
+                    amount,
+                    multiplier,
+                    armor: armor_multiplier,
+                    penetration,
                 });
             };
         let strength = f32::from(survivor.strength);
@@ -635,6 +684,62 @@ impl<'a> World<'a> {
             })
     }
 
+    /// The survivor, or the mech that they pilot, against a hostile resident
+    /// who dodges and wears armor: the report with its rolls and, on a hit,
+    /// the swings.
+    pub(in crate::world) fn swing_at_resident(&mut self, id: u32) -> (AttackReport, Vec<Swing>) {
+        let now = self.elapsed_moves;
+        if self.piloting_mech() {
+            let mech = self.ridden_animal().expect("pilot");
+            let def = mech.definition.expect("mech");
+            let accuracy =
+                mech.trained_melee(def.combat.melee_skill) + self.condition_hit(mech, now);
+            let stats = mech.melee_stats();
+            let size = def.combat.size_penalty;
+            let attack = hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
+            let attacker = Combatant::Monster(def.id.clone());
+            let bash = self.roll_melee_dice(stats);
+            let report = self.face(id, attacker, attack, size, now);
+            let swings = if report.result == HitResult::Hit {
+                Swing::of_monster(Some(def), bash, false)
+            } else {
+                Vec::new()
+            };
+            return (report, swings);
+        }
+        let weapon = self.weapon();
+        let survivor = self.spell_survivor().expect("combat survivor");
+        let buffs = self.martial_bonuses(weapon, now);
+        let Some((used, technique, _)) = self.swing_against_a_person(weapon) else {
+            let target = self.combatant(Target::Resident(id));
+            return (
+                AttackReport::new(Combatant::Player, target, -1, 0),
+                Vec::new(),
+            );
+        };
+        let technique = technique.cloned();
+        let accuracy = self.melee_accuracy(used, &buffs, now);
+        let attack = hit_roll(&mut self.combat_state().rolls, accuracy) as i32;
+        let size = self.mounts.map_or(0, |_| self.rider_size().0);
+        let mut report = self.face(id, Combatant::Player, attack, size, now);
+        if report.result != HitResult::Hit {
+            return (report, Vec::new());
+        }
+        // BN looks at the dodge again, after this one was spent.
+        let dodge = (self.resident_agility(id, now) * 5.0).floor();
+        let perception = self.perception();
+        let mut rolls = self.combat_state().rolls;
+        let clean = hit_roll(&mut rolls, accuracy) > dodge * 1.5;
+        let crit = rolls.uniform() < critical_chance(survivor, perception, used, clean);
+        if crit {
+            report.result = HitResult::Critical;
+        }
+        let technique = technique.filter(|t| crit || !t.effects.critical_only);
+        let swings = used.swings(survivor, crit, Some(&mut rolls), technique.as_ref(), &buffs);
+        self.combat_state().rolls = rolls;
+        (report, swings)
+    }
+
     pub(in crate::world) fn stumble_cost(&self) -> u32 {
         let Some(item) = self.weapon_instance().and_then(|id| self.instance(id)) else {
             return 0;
@@ -922,17 +1027,9 @@ impl<'a> World<'a> {
             let rules = self.map.catalog().injury_rules();
             let target = &mut self.zombies[index];
             for row in rows {
-                if row.dealt > 15
-                    && matches!(
-                        row.kind,
-                        DamageType::Cut | DamageType::Stab | DamageType::Bullet
-                    )
-                {
-                    for _ in 0..(row.dealt / 25).clamp(1, 3) {
-                        let seconds =
-                            4 * (1 + self.injury_rolls.below(u64::from(row.dealt)) as u32);
-                        rules.add_bleed(&mut target.bleeding, &mut target.bleed_seconds, seconds);
-                    }
+                for _ in 0..bleeds(row.kind, row.dealt) {
+                    let seconds = 4 * (1 + self.injury_rolls.below(u64::from(row.dealt)) as u32);
+                    rules.add_bleed(&mut target.bleeding, &mut target.bleed_seconds, seconds);
                 }
             }
         }

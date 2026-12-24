@@ -2,7 +2,7 @@
 //! the saves that keep them.
 use crt_core::{
     community::{CommunityCatalog, NpcAction},
-    Action, AttackReport, Catalog, Combatant, DamageType,
+    Action, AttackReport, BodyPart, Catalog, Combatant, DamageType,
     Direction::East,
     HitResult, MapSpec, Outcome, Point, Survivor, Wave, World,
 };
@@ -100,27 +100,58 @@ fn a_fight_with_a_resident_is_reported_in_new_games_only() {
 fn fight_a_resident(before: Option<Wave>) {
     let new = Some(Wave::CURRENT);
     let (mut w, mut old) = (corridor(new), corridor(before));
-    for (w, wave) in [(&mut w, new), (&mut old, before)] {
+    for (w, wave, hp) in [(&mut w, new, 8), (&mut old, before, 14)] {
         w.spawn_npc("thug", at(1)).unwrap();
         // Weak enough to lose this fight.
         let mut weak = save(w);
-        weak["community"]["npcs"][0]["hp"] = json!(14);
+        weak["community"]["npcs"][0]["hp"] = json!(hp);
         *w = load(corridor(wave), weak).unwrap();
     }
+    let part_hp = |w: &World<'_>, part: BodyPart| {
+        let npc = w.npc(1).unwrap();
+        npc.profile()
+            .and_then(|p| p.parts.as_ref())
+            .and_then(|parts| parts.iter().find(|(p, _)| *p == part.main()))
+            .map_or_else(
+                || {
+                    if part.main() == BodyPart::Torso {
+                        npc.hp
+                    } else {
+                        npc.max_hp()
+                    }
+                },
+                |(_, p)| p.hp,
+            )
+    };
     let (mut end, mut counters) = (Outcome::Hit, 0);
-    for blow in 0..100 {
-        let (mine, theirs) = (w.npc(1).unwrap().hp, w.hp());
+    for _ in 0..100 {
+        let old_parts = BodyPart::MAIN.map(|part| (part, part_hp(&w, part)));
+        let theirs = w.hp();
         end = w.apply(Action::Step(East));
-        assert_eq!(old.apply(Action::Step(East)), end);
-        assert_eq!(without_reports(&w), without_reports(&old), "blow {blow}");
-        assert_eq!(attacks(&old), []);
-
         let log = attacks(&w);
         let dealt = |hit: &AttackReport| hit.damage.iter().map(|row| row.dealt).sum::<u16>();
         assert_eq!(log[0].attacker, Combatant::Player);
         assert_eq!(log[0].defender, Combatant::Resident(1));
-        assert_eq!(log[0].result, HitResult::Hit);
-        assert_eq!(dealt(&log[0]), mine - w.npc(1).unwrap().hp);
+        if let Some(part) = log[0].part {
+            assert!(matches!(
+                log[0].result,
+                HitResult::Hit | HitResult::Critical
+            ));
+            let before_hp = old_parts
+                .into_iter()
+                .find(|(p, _)| *p == part.main())
+                .unwrap()
+                .1;
+            let lost = if w.npc(1).unwrap().alive() {
+                before_hp - part_hp(&w, part)
+            } else {
+                before_hp
+            };
+            assert_eq!(dealt(&log[0]), lost);
+        } else {
+            assert!(matches!(log[0].result, HitResult::Dodge | HitResult::Miss));
+            assert_eq!(dealt(&log[0]), 0);
+        }
         assert_eq!(dealt(&log[0]), w.damage_dealt());
         if let [_, counter] = log {
             assert_eq!(counter.attacker, Combatant::Resident(1));
@@ -133,8 +164,7 @@ fn fight_a_resident(before: Option<Wave>) {
             assert_eq!((log.len(), w.damage_taken()), (1, 0));
         }
         w = load(corridor(new), save(&w)).unwrap();
-        old = load(corridor(before), save(&old)).unwrap();
-        if end != Outcome::Hit {
+        if !matches!(end, Outcome::Hit | Outcome::Missed) {
             break;
         }
     }
@@ -142,6 +172,24 @@ fn fight_a_resident(before: Option<Wave>) {
     assert!(counters > 1);
     // The report still names the dead.
     assert_eq!(w.npc(1).unwrap().hp, 0);
+
+    // Earlier campaigns have no report and keep their deterministic fight.
+    let (mut old_end, mut old_counters) = (Outcome::Hit, 0);
+    for _ in 0..100 {
+        let theirs = old.hp();
+        old_end = old.apply(Action::Step(East));
+        assert_eq!(attacks(&old), []);
+        if old.hp() < theirs {
+            old_counters += 1;
+        }
+        old = load(corridor(before), save(&old)).unwrap();
+        if old_end != Outcome::Hit {
+            break;
+        }
+    }
+    assert_eq!(old_end, Outcome::Killed);
+    assert!(old_counters > 1);
+    assert_eq!(old.npc(1).unwrap().hp, 0);
 }
 
 /// A companion strikes a monster beside it. The report names both and takes
