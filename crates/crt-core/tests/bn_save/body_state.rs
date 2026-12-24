@@ -179,9 +179,21 @@ fn an_unsupported_module_is_named() {
 #[test]
 fn a_crowded_body_leaves_out_the_new_modules_by_name() {
     let ids = [
-        "bio_ground_sonar", "bio_scent_mask", "bio_ads", "bio_uncanny_dodge", "bio_laser",
-        "bio_railgun", "bio_chain_lightning", "bio_flashbang", "bio_shockwave", "bio_cqb",
-        "bio_time_freeze", "bio_earplugs", "bio_ears", "bio_teleport", "bio_probability_travel",
+        "bio_ground_sonar",
+        "bio_scent_mask",
+        "bio_ads",
+        "bio_uncanny_dodge",
+        "bio_laser",
+        "bio_railgun",
+        "bio_chain_lightning",
+        "bio_flashbang",
+        "bio_shockwave",
+        "bio_cqb",
+        "bio_time_freeze",
+        "bio_earplugs",
+        "bio_ears",
+        "bio_teleport",
+        "bio_probability_travel",
         "bio_magnet",
     ];
     let save = parse(&wired(&ids.map(|id| module(id, false, 0))));
@@ -189,8 +201,13 @@ fn a_crowded_body_leaves_out_the_new_modules_by_name() {
     let out: Vec<_> = ids.iter().filter(|id| !w.has_bionic(id)).collect();
     assert!(!out.is_empty());
     for id in out {
-        let text = format!("The bionic module {id} does not fit into the body slots and was omitted.");
-        assert!(save.warnings().contains(&text), "{text}: {:?}", save.warnings());
+        let text =
+            format!("The bionic module {id} does not fit into the body slots and was omitted.");
+        assert!(
+            save.warnings().contains(&text),
+            "{text}: {:?}",
+            save.warnings()
+        );
     }
 }
 
