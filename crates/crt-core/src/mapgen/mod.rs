@@ -52,6 +52,7 @@ pub(crate) use palette::{validate_palettes, NamedPalette, Palette};
 pub(crate) use region::{Region, RegionSettings};
 pub(crate) use sites::RECORDS as SITE_RECORDS;
 pub use sites::{SiteCatalog, SiteFloor, SiteSection, SiteStairs, SiteStart};
+pub use slimepit::SlimePit;
 use spawn::SpawnRule;
 pub use spawn::{Spawn, SpawnKind};
 

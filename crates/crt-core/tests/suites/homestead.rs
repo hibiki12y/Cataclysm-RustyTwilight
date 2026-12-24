@@ -7,6 +7,8 @@ mod barter;
 mod building;
 #[path = "../community.rs"]
 mod community;
+#[path = "../core_events_others.rs"]
+mod core_events_others;
 #[path = "../deconstruct.rs"]
 mod deconstruct;
 #[path = "../deployables.rs"]

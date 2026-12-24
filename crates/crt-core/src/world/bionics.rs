@@ -12,6 +12,7 @@ pub(in crate::world) use survival::{marked_volume, recycled, whole_water, FILTER
 pub use survival::{ImplantSign, SignKind};
 mod travel;
 mod weapons;
+use super::core_scripts::minirose;
 use super::{gates, rules::Wave, Outcome, World, MOVES_PER_TURN};
 use crate::catalog::Kind;
 use crate::{Bionic, BodyPart, Catalog, DamageType, DamageUnit};
@@ -109,6 +110,7 @@ impl Bionics {
                     || (id == "bio_ups"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || weapons::supported_in_wave(&b.id, wave)
+                    || minirose::in_rules(&b.id, wave)
                     || defense::supported_in_wave(&b.id, wave)
                     || if surgical {
                         // The parasite and fungal rules add capabilities
@@ -158,6 +160,7 @@ impl Bionics {
                     || (id == "bio_ups"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::ITEMS_UPS)))
                     || weapons::switch_in_wave(&b.id, wave)
+                    || minirose::in_rules(&b.id, wave)
                     || defense::switch_in_wave(&b.id, wave)
                     || if surgical {
                         data.surgical_switch(b)
@@ -409,6 +412,7 @@ impl<'a> World<'a> {
                 && self.in_wave(crate::world::gates::ITEMS_UPS))
             || (self.bionics_enabled()
                 && (weapons::switch_in_wave(&b.id, self.wave())
+                    || minirose::in_rules(&b.id, self.wave())
                     || defense::switch_in_wave(&b.id, self.wave())))
     }
     #[cfg(feature = "lua")]
@@ -424,6 +428,16 @@ impl<'a> World<'a> {
         s.installed.insert(id.into(), 1);
         s.validate(self.map.catalog())
     }
+    /// Take an implant that spends itself, such as the minirose, out of the
+    /// body, after it paid `cost`.
+    pub(in crate::world) fn use_up_bionic(&mut self, id: &str, cost: u32) {
+        if let Some(state) = &mut self.bionics {
+            state.power = state.power.saturating_sub(u64::from(cost));
+            state.installed.remove(id);
+            state.active.remove(id);
+        }
+    }
+
     pub fn set_bionic(&mut self, id: &str, on: bool) -> Result<()> {
         let b = self.map.catalog().bionic(id).context("unknown bionic")?;
         ensure!(
@@ -679,7 +693,14 @@ impl<'a> World<'a> {
             ensure!(self.bionics.is_none(), "missing bionic rules");
             return Ok(());
         };
-        let initial = self.bionics.as_ref().context("unexpected bionics")?;
+        let mut initial = self.bionics.clone().context("unexpected bionics")?;
+        // A minirose that went off has left the body.
+        if minirose::in_rules("bio_minirose", initial.wave)
+            && !saved.installed.contains_key("bio_minirose")
+        {
+            initial.installed.remove("bio_minirose");
+        }
+        let initial = &initial;
         ensure!(
             saved.rules == initial.rules && saved.support == initial.support,
             "changed implant rules"
