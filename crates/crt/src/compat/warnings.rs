@@ -173,6 +173,8 @@ const WARNINGS: &[(&str, &str)] = &[
     ("A monster's wander goal outside the imported map was omitted.", "가져온 지도 밖을 가리키는 몬스터의 배회 목표는 제외했습니다."),
     ("A monster on the stairs outside the imported map was omitted.", "가져온 지도 밖의 계단 대기 몬스터는 제외했습니다."),
     ("A monster on the stairs had no free tile within ten squares.", "계단 대기 몬스터가 10칸 안에서 빈 칸을 찾지 못했습니다."),
+    // Faction records
+    ("A faction relation pointing to an undefined faction was omitted.", "정의되지 않은 세력을 가리키는 관계는 제외했습니다."),
 ];
 
 /// Warnings of earlier releases, which their saves still show.
