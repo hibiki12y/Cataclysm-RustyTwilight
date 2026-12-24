@@ -892,6 +892,31 @@ impl World<'_> {
         }
     }
 
+    /// Record a map tile's terrain/furniture symbol into map memory without
+    /// requiring line of sight. Returns `true` when the tile was newly learned.
+    pub(in crate::world) fn remember_tile(&mut self, p: Point) -> bool {
+        let Some(cell) = self.map.at(p) else {
+            return false;
+        };
+        let Some(symbol) = cell
+            .furniture
+            .map(|f| f.symbol)
+            .or_else(|| self.map.terrain_symbol(p))
+        else {
+            return false;
+        };
+        let Some(s) = &mut self.senses else {
+            return false;
+        };
+        let i = index(&self.map, p);
+        if s.recorded[i as usize] {
+            return false;
+        }
+        s.here.memory.insert(i, symbol);
+        s.recorded[i as usize] = true;
+        true
+    }
+
     pub(super) fn observe(&mut self) {
         self.update_passage_light();
         let sky = self.ambient_light();
