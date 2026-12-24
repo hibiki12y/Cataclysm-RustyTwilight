@@ -210,6 +210,15 @@ impl World<'_> {
             .is_some_and(|mount| v.steers(data, mount))
     }
 
+    /// A rider can take the wheel where he stands. Locked imported controls
+    /// stay locked, so `$b` exits instead of failing on them.
+    pub fn can_take_wheel(&self) -> bool {
+        self.at_controls()
+            && self
+                .boarded_vehicle()
+                .is_some_and(|v| !self.controls_locked(v))
+    }
+
     pub fn rolled(&self) -> Option<&Rolled> {
         self.fleet.as_ref()?.rolled.as_ref()
     }

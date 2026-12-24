@@ -747,7 +747,7 @@ impl Mission<'_> {
                         '0' => Release,
                         'b' => {
                             if self.world.boarded_vehicle().is_some()
-                                && !(self.world.rider() && self.world.at_controls())
+                                && !(self.world.rider() && self.world.can_take_wheel())
                             {
                                 Exit
                             } else {

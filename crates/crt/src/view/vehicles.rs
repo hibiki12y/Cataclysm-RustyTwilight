@@ -455,7 +455,7 @@ impl View {
                 }
             }
             lines.extend(sources);
-            if world.rider() && world.at_controls() {
+            if world.rider() && world.can_take_wheel() {
                 lines.push(self.paint(
                     AMBER,
                     line(tr("B 운전대 잡기   L 조명", "B take the wheel   L lights")),

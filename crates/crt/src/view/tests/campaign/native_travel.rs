@@ -16,6 +16,17 @@ fn border_carrying(
     passenger: bool,
     items: serde_json::Value,
 ) -> Session<'static> {
+    border_with(name, riding, passenger, false, items, Start::default())
+}
+
+fn border_with(
+    name: &str,
+    riding: bool,
+    passenger: bool,
+    locked: bool,
+    items: serde_json::Value,
+    start: Start,
+) -> Session<'static> {
     let (data, _) = populated_catalog();
     let dir = std::env::temp_dir().join(format!("crt-crossing-{name}-{}", std::process::id()));
     let path = dir.join("traveler.sav");
@@ -44,6 +55,7 @@ fn border_carrying(
             {"version":30,"coordinates":[x*2+1,-1,0],"terrain":[["t_floor",144]]}]);
         if x == -3 && passenger {
             cells[0]["vehicles"] = json!([{"type":"bicycle_electric","posx":11,"posy":5,"faceDir":0,
+                "is_locked":locked,
                 "parts":[{"id":"saddle_pedal","base":{"typeid":"saddle"},"mount_dx":0,"mount_dy":0,
                     "flags":1,"passenger_id":1}]}]);
         }
@@ -59,7 +71,8 @@ fn border_carrying(
     }
     let save = crt_core::BnSave::load_world(&path, data);
     fs::remove_dir_all(dir).unwrap();
-    imported_campaign(save.unwrap(), Start::default())
+    let save = imported_by(save.unwrap(), start.campaign_rules);
+    imported_campaign(save, start)
 }
 
 /// A crossing is a single step between adjacent BN squares. The normal
@@ -151,7 +164,17 @@ fn native_transport_rider_keeps_the_mount_and_correct_return_hint() {
 /// even on a seat which normally exposes the driving keys.
 #[test]
 fn native_boarding_passenger_has_exit_instead_of_driving_prompts() {
-    let mut s = border_with_passenger("passenger", false, true);
+    let mut s = border_with(
+        "passenger",
+        false,
+        true,
+        false,
+        json!([]),
+        Start {
+            campaign_rules: CampaignRules::pinned(),
+            ..Default::default()
+        },
+    );
     assert!(s.mission.world.passenger_only());
     screens(&s, |lang, screen| {
         assert!(screen.contains(lang.text("동승", "Passenger")), "{screen}");
@@ -162,6 +185,36 @@ fn native_boarding_passenger_has_exit_instead_of_driving_prompts() {
     screens(&s, |lang, screen| {
         assert!(screen.contains(lang.text("B 하차", "B exit")), "{screen}");
         assert!(!screen.contains("W/S"), "{screen}");
+    });
+    s.replay("b").unwrap();
+    assert!(s.mission.world.boarded_vehicle().is_none());
+    assert!(!s.mission.world.passenger_only());
+}
+
+/// What: a locked native passenger at controls in the latest wave.
+/// Why: `B` must exit instead of offering or attempting locked controls.
+/// How: import a locked bicycle with the player on `saddle_pedal`, check both
+/// languages/sizes show `B 하차`/`B exit`, then press `b` to leave.
+#[test]
+fn locked_native_passenger_has_exit_instead_of_take_wheel() {
+    let mut s = border_with(
+        "locked-passenger",
+        false,
+        true,
+        true,
+        json!([]),
+        Start::default(),
+    );
+    assert!(s.mission.world.rider());
+    assert!(s.mission.world.at_controls());
+    assert!(!s.mission.world.can_take_wheel());
+    s.replay("$").unwrap();
+    screens(&s, |lang, screen| {
+        assert!(screen.contains(lang.text("B 하차", "B exit")), "{screen}");
+        assert!(
+            !screen.contains(lang.text("운전대 잡기", "take the wheel")),
+            "{screen}"
+        );
     });
     s.replay("b").unwrap();
     assert!(s.mission.world.boarded_vehicle().is_none());

@@ -897,7 +897,7 @@ impl Language {
                 }
                 if world.passenger_only() {
                     tabs.retain(|(key, _)| !matches!(key, 'g' | 'e' | 'm' | 'i' | 'x'));
-                    tabs[0] = if world.rider() && world.at_controls() {
+                    tabs[0] = if world.rider() && world.can_take_wheel() {
                         ('b', tr("운전대 잡기", "Take the wheel"))
                     } else {
                         ('b', tr("하차", "Exit"))
