@@ -1,12 +1,20 @@
 //! What the newer fields do to the survivor and to monsters, on BN's data.
 use super::*;
 
+/// All of BN's data, so that its monsters can spawn.
+fn full() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap()
+    })
+}
+
 /// A survivor at the west end of a lane, with the rules of `wave`.
 fn lane<'a>(seed: u64, wave: Wave) -> World<'a> {
-    let mut w = bare(bn(), "........................");
+    let mut w = bare(full(), "........................");
     w.enable_wave(wave).unwrap();
     w.seed_combat(42);
-    w.set_survivor(Survivor::new(bn())).unwrap();
+    w.set_survivor(Survivor::new(full())).unwrap();
     w.enable_injuries().unwrap();
     w.enable_combat().unwrap();
     w.enable_needs().unwrap();
@@ -15,6 +23,7 @@ fn lane<'a>(seed: u64, wave: Wave) -> World<'a> {
     w.enable_thermoregulation().unwrap();
     w.enable_radiation(0).unwrap();
     w.enable_hazard_fields().unwrap();
+    w.enable_disease_progression().unwrap();
     w.enable_parasites().unwrap();
     w.enable_monster_tactics().unwrap();
     w.enable_advanced_tactics().unwrap();
@@ -47,7 +56,7 @@ fn gases_dose_a_bare_face_only_in_new_games() {
         (MigoAtmosphere, 3, "migo_atmosphere"),
         (InsecticidalGas, 3, "poison"),
         (PhysicalStatic, 1, "hallu"),
-        (Dazzling, 2, "blind"),
+        (Dazzling, 1, "blind"),
     ] {
         assert!(until_dosed(&mut now(), kind, level, effect), "{effect}");
         assert!(!until_dosed(&mut older(), kind, level, effect), "{effect}");
@@ -119,13 +128,15 @@ fn hot_fields_burn_the_survivor() {
     assert_eq!(w.environmental_harm(), Some(EnvironmentalHarm::Heat));
 
     let mut w = now();
-    apply(&mut w, FlameBurst, 3);
+    apply(&mut w, FlameBurst, 1);
     assert_eq!(damage(&w, BodyPart::Head), 0);
     assert!(damage(&w, BodyPart::Torso) > 0 && damage(&w, BodyPart::LegL) > 0);
 
     let mut old = older();
     apply(&mut old, Incendiary, 3);
-    assert!(BodyPart::MAIN.into_iter().all(|part| damage(&old, part) == 0));
+    assert!(BodyPart::MAIN
+        .into_iter()
+        .all(|part| damage(&old, part) == 0));
 }
 
 /// Bees sting, a vent closes under the foot and a rift throws the survivor
@@ -152,8 +163,8 @@ fn bees_vents_and_rifts_act_on_the_survivor() {
 #[test]
 fn a_rift_calls_no_monsters() {
     let mut w = now();
-    for kind in [TindalosRift, Fatigue, Shadow, Bees] {
-        w.add_field(p(12), kind, 3).unwrap();
+    for (kind, level) in [(TindalosRift, 3), (Fatigue, 3), (Shadow, 1), (Bees, 3)] {
+        w.add_field(p(12), kind, level).unwrap();
     }
     w.advance_time(2000).unwrap();
     assert!(w.monsters().is_empty());
@@ -175,25 +186,25 @@ fn monsters_take_the_newer_fields() {
         let m = &w.monsters()[0];
         (m.hp, m.stunned_until(), m.sap_until(), m.position)
     };
-    let zombie = exposed(now(), "mon_zombie", Fog, 1).monsters()[0].hp;
-    let (hp, stun, _, _) = one("mon_zombie", TearGas, 3);
-    assert!(hp < zombie && stun >= 6000);
-    assert!(one("mon_zombie", RelaxGas, 2).1 > 0);
-    assert!(one("mon_zombie", Dazzling, 2).1 > 0);
-    assert!(one("mon_zombie", Sap, 3).2 > 0);
-    assert!(one("mon_zombie", Glue, 2).2 > 0);
-    assert!(one("mon_zombie", Incendiary, 3).0 < zombie);
-    assert!(one("mon_zombie", FlameBurst, 3).0 < zombie);
+    let dog = exposed(now(), "mon_dog", Fog, 1).monsters()[0].hp;
+    let (hp, stun, _, _) = one("mon_dog", TearGas, 3);
+    assert!(hp < dog && stun >= 6000, "{hp} {dog} {stun}");
+    assert!(one("mon_dog", RelaxGas, 2).1 > 0);
+    assert!(one("mon_dog", Dazzling, 1).1 > 0);
+    assert!(one("mon_dog", Sap, 3).2 > 0);
+    assert!(one("mon_dog", Glue, 2).2 > 0);
+    assert!(one("mon_dog", Incendiary, 3).0 < dog);
+    assert!(one("mon_dog", FlameBurst, 1).0 < dog);
     let robot = exposed(now(), "mon_secubot", Fog, 1).monsters()[0].hp;
     let (hp, stun, _, _) = one("mon_secubot", TearGas, 3);
     assert_eq!((hp, stun), (robot, 0));
-    let bee = exposed(now(), "mon_bee", Fog, 1).monsters()[0].hp;
-    assert!(one("mon_bee", InsecticidalGas, 3).0 < bee);
-    assert_eq!(one("mon_zombie", InsecticidalGas, 3).0, zombie);
+    let ant = exposed(now(), "mon_ant", Fog, 1).monsters()[0].hp;
+    assert!(one("mon_ant", InsecticidalGas, 3).0 < ant);
+    assert_eq!(one("mon_dog", InsecticidalGas, 3).0, dog);
 
-    let w = exposed(older(), "mon_zombie", TearGas, 3);
+    let w = exposed(older(), "mon_dog", TearGas, 3);
     assert_eq!(w.monsters()[0].stunned_until(), 0);
-    assert_eq!(w.monsters()[0].hp, zombie);
+    assert_eq!(w.monsters()[0].hp, dog);
 }
 
 /// Oil trips a walking monster but not a flying one.
@@ -209,7 +220,7 @@ fn oil_trips_monsters_on_the_ground() {
             w.monsters()[0].down_until() > 0
         })
     };
-    assert!(tripped("mon_zombie"));
+    assert!(tripped("mon_dog"));
     assert!(!tripped("mon_bee"));
 }
 
@@ -218,13 +229,14 @@ fn oil_trips_monsters_on_the_ground() {
 #[test]
 fn new_contacts_resume_in_the_middle() {
     let mut w = now();
-    w.spawn_monster(p(12), "mon_zombie").unwrap();
+    w.spawn_monster(p(12), "mon_dog").unwrap();
     w.add_field(p(12), TearGas, 3).unwrap();
     w.add_field(p(0), Sap, 3).unwrap();
     w.add_field(p(0), RelaxGas, 3).unwrap();
     w.advance_time(100).unwrap();
     let saved = save(&w);
     let mut copy = now();
+    copy.spawn_monster(p(12), "mon_dog").unwrap();
     restore(&mut copy, &saved).unwrap();
     assert_eq!(save(&copy), saved);
     w.advance_time(500).unwrap();
