@@ -246,6 +246,9 @@ impl World<'_> {
         if self.has_mutation("GILLS") || self.has_mutation("GILLS_CEPH") {
             return;
         }
+        if self.diving_enabled() {
+            self.tick_dive_tanks();
+        }
         let Some(oxygen) = self.oxygen() else {
             return;
         };

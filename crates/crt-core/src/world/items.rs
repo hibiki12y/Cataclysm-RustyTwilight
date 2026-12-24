@@ -1017,6 +1017,15 @@ impl World<'_> {
         }
     }
 
+    pub(super) fn raw_pack_charges(&self, id: u64) -> Option<u16> {
+        self.items.portions.get(&id).copied()
+    }
+
+    pub(super) fn set_pack_charges(&mut self, id: u64, charges: u16) {
+        self.items.isolate(id);
+        self.items.portions.insert(id, charges);
+    }
+
     pub(super) fn spend_portion(&mut self, id: u64) {
         let count = self.pack_charges(id).unwrap_or(1);
         self.items.isolate(id);
@@ -1551,6 +1560,9 @@ impl World<'_> {
             || self.in_wave(gates::SM_DRUGS) && self.item_id(item) == "rx11_stimpack"
         {
             return Some(ArmorStats::badge());
+        }
+        if let Some(stats) = self.dive_tank_armor(item) {
+            return Some(stats);
         }
         if self.shield_gear {
             if let Some(shield) = self.map.catalog().blocking_armor(item) {
