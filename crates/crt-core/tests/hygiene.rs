@@ -208,3 +208,41 @@ fn shavekit_requires_soap_and_wave_gate() {
     assert_eq!(w.tool_charges(kit), Some(0));
     assert!(w.start_work("shave", order, 100_000).is_err());
 }
+
+/// Finishing a shower converts a nearby dry `towel` into `towel_wet`.
+#[test]
+fn wash_finish_wets_nearby_towel() {
+    let mut w = world_with_furn("f_shower", Some(Wave::CURRENT));
+    place_water(&mut w, "jug_plastic", "water_clean", 15);
+    place_water(&mut w, "jug_plastic", "water_clean", 9);
+    let towel = w.place_single_by_id(Point { x: 1, y: 0 }, "towel").unwrap();
+    w.start_work("wash_self", order_here("cold"), 200_000)
+        .unwrap();
+    assert!(w.instance(towel).is_none());
+    assert!(w.instances().any(|it| w.item_id(it.kind) == "towel_wet"));
+}
+
+/// A tampered `wash_self` snapshot with an extra key or contradictory
+/// `warm: true, cold_wash: true` is rejected by `restore_snapshot`.
+#[test]
+fn tampered_wash_notes_are_rejected_on_restore() {
+    let mut w = world_with_furn("f_shower", Some(Wave::CURRENT));
+    place_water(&mut w, "jug_plastic", "water_clean", 15);
+    place_water(&mut w, "jug_plastic", "water_clean", 9);
+    w.start_work("wash_self", order_here("cold"), 1_000)
+        .unwrap();
+    let base = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    for bad in [
+        json!({"mode":"shower","warm":false,"cold_wash":false,"clean_water":true,"cleansed":false,"extra":1}),
+        json!({"mode":"shower","warm":true,"cold_wash":true,"clean_water":true,"cleansed":false}),
+    ] {
+        let mut tampered = base.clone();
+        tampered["features"]["work"]["work"]["notes"] = bad.clone();
+        let saved = serde_json::from_value(tampered).unwrap();
+        let mut fresh = world_with_furn("f_shower", Some(Wave::CURRENT));
+        assert!(
+            fresh.restore_snapshot(&saved, |_| unreachable!()).is_err(),
+            "expected tampered notes {bad} to be rejected"
+        );
+    }
+}

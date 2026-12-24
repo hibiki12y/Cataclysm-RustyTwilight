@@ -180,6 +180,16 @@ fn choose_water(
     }
 }
 
+fn drain_tank_part(part: &mut crate::world::vehicles::VehiclePart, amount: u32) -> u32 {
+    let take = amount.min(part.charges);
+    part.charges -= take;
+    if part.charges == 0 {
+        part.fuel = None;
+        part.liquid = None;
+    }
+    take
+}
+
 fn drain_liquid(world: &mut World<'_>, pos: Point, source: Source, liquid: &str, mut amount: u32) {
     match source {
         Source::Vehicle => {
@@ -192,12 +202,7 @@ fn drain_liquid(world: &mut World<'_>, pos: Point, source: Source, liquid: &str,
                     break;
                 }
                 if part.hp > 0 && part.fuel.as_deref() == Some(liquid) && part.charges > 0 {
-                    let take = amount.min(part.charges);
-                    part.charges -= take;
-                    if part.charges == 0 {
-                        part.liquid = None;
-                    }
-                    amount -= take;
+                    amount -= drain_tank_part(part, amount);
                 }
             }
         }
@@ -271,9 +276,6 @@ fn drain_power(world: &mut World<'_>, pos: Point, source: Source, mut amount: u3
                 }
                 let take = amount.min(vehicle.parts[i].charges);
                 vehicle.parts[i].charges -= take;
-                if vehicle.parts[i].charges == 0 {
-                    vehicle.parts[i].liquid = None;
-                }
                 amount -= take;
             }
         }
@@ -327,8 +329,12 @@ fn wet_towel(world: &mut World<'_>, pos: Point) {
         return;
     };
     let position = world.instance(towel).and_then(|it| it.position);
-    world.dismiss_item(towel);
-    let _ = world.insert_items(wet, 1, position);
+    let inserted = world
+        .insert_items(wet, 1, position)
+        .or_else(|_| world.insert_items(wet, 1, Some(pos)));
+    if inserted.is_ok() {
+        world.dismiss_item(towel);
+    }
 }
 
 impl World<'_> {
@@ -526,6 +532,7 @@ fn wash_check(_world: &World<'_>, work: &Work) -> Result<()> {
     let Some(obj) = work.notes.as_object() else {
         bail!("wash_self notes must be an object");
     };
+    ensure!(obj.len() == 5, "unexpected wash_self notes");
     let mode = obj.get("mode").and_then(Value::as_str);
     ensure!(
         mode.and_then(WashMode::from_id).is_some(),
@@ -537,6 +544,9 @@ fn wash_check(_world: &World<'_>, work: &Work) -> Result<()> {
             "invalid wash note {key}"
         );
     }
+    let warm = obj["warm"].as_bool().unwrap_or(false);
+    let cold_wash = obj["cold_wash"].as_bool().unwrap_or(false);
+    ensure!(!(warm && cold_wash), "wash cannot be both warm and cold");
     Ok(())
 }
 
@@ -675,3 +685,32 @@ pub(in crate::world) const HAIRCUT: Job = Job {
     },
     ..Job::PLAIN
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Draining a vehicle water tank to zero clears both `part.fuel` and
+    /// `part.liquid` (matching `vehicles/place/condition.rs`).
+    #[test]
+    fn drain_vehicle_water_clears_fuel_and_liquid() {
+        let mut tank = crate::world::vehicles::VehiclePart {
+            part: "tank_medium".to_owned(),
+            offset: [0, 0],
+            hp: 100,
+            fuel: Some("water_clean".to_owned()),
+            charges: 24,
+            liquid: Some(crate::world::vehicles::TankLiquid {
+                rot_seconds: 12,
+                last_rot_check: 0,
+                poison: 0,
+                marks: Default::default(),
+            }),
+            systems: Default::default(),
+        };
+        assert_eq!(drain_tank_part(&mut tank, 24), 24);
+        assert_eq!(tank.charges, 0);
+        assert!(tank.fuel.is_none());
+        assert!(tank.liquid.is_none());
+    }
+}
