@@ -223,6 +223,7 @@ impl GunStats {
             sight_dispersion: self.sight_dispersion,
             pellets: 1,
             half_angle: 0,
+            cone: None,
             explosion: None,
             flight: self.reliability.effects.flight,
             fields: self.fields.clone(),
@@ -256,6 +257,13 @@ struct Projectile {
     speed: i32,
 }
 
+/// Shaped cone ammunition (e.g. `shot_dragon`, `shot_paper_dragon`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ConeShape {
+    pub half_angle: u16,
+    pub length: u16,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AmmoStats {
     #[serde(skip)]
@@ -272,6 +280,8 @@ pub struct AmmoStats {
     pub dont_recover_one_in: u16,
     pub pellets: u16,
     pub half_angle: u16,
+    #[serde(skip)]
+    pub cone: Option<ConeShape>,
     projectile: Projectile,
 }
 
@@ -380,6 +390,8 @@ pub struct ShotStats {
     pub sight_dispersion: u16,
     pub pellets: u16,
     pub half_angle: u16,
+    #[serde(skip)]
+    pub(crate) cone: Option<ConeShape>,
     pub explosion: Option<ExplosionStats>,
     impacts: Vec<Impact>,
     /// Kept out of the hash of monster rounds.
@@ -534,6 +546,7 @@ impl Catalog {
             sight_dispersion: weapon.sight_dispersion,
             pellets: round.pellets,
             half_angle: round.half_angle,
+            cone: round.cone,
             explosion: self.explosion_stats(ammo),
             flight: weapon.reliability.effects.flight.join(round.effects.flight),
             fields: weapon.fields.join(&round.fields),

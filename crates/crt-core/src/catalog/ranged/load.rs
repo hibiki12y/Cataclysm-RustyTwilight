@@ -313,6 +313,7 @@ impl Slot {
             "default_ammo",
             "modes",
             "shot",
+            "shape",
             "explosion",
             "drop",
         ] {
@@ -488,6 +489,7 @@ impl Items {
                         dont_recover_one_in,
                         pellets,
                         half_angle: number(&data["shot"], "half_angle", 0)?,
+                        cone: parse_cone_shape(&data["shape"]),
                         projectile,
                     },
                 );
@@ -755,4 +757,16 @@ fn inherited_magazine_count_is_adjusted_once_per_definition() {
         let mag = data.magazine_stats(data.item_kind(id).unwrap()).unwrap();
         assert_eq!((mag.count, mag.capacity, mag.reload_time), expected, "{id}");
     }
+}
+
+/// Parse BN `"shape": ["cone", { "half_angle": N, "length": L }]`.
+fn parse_cone_shape(value: &Value) -> Option<super::ConeShape> {
+    let arr = value.as_array()?;
+    if arr.first()?.as_str()? != "cone" {
+        return None;
+    }
+    let obj = arr.get(1)?;
+    let half_angle = u16::try_from(obj["half_angle"].as_u64()?).ok()?;
+    let length = u16::try_from(obj["length"].as_u64()?).ok()?;
+    (half_angle > 0 && length > 0).then_some(super::ConeShape { half_angle, length })
 }

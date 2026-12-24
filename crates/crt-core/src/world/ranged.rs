@@ -460,7 +460,14 @@ impl World<'_> {
                 .configured_shot(gun, ammo, profile.strength)
                 .ok_or(Outcome::NoAmmo)?
         };
-        let distance = self.check_target(target, stats.range)?;
+        let effective_range = if self.in_wave(crate::gates::COMBAT_SHOT_PATHS) {
+            stats
+                .cone
+                .map_or(stats.range, |c| stats.range.max(c.length))
+        } else {
+            stats.range
+        };
+        let distance = self.check_target(target, effective_range)?;
         let mode = self.fire_mode(weapon_id);
         let requested = mode.and_then(|id| gun.modes.get(id)).copied().unwrap_or(1);
         let skill = self.skill(&gun.skill).min(10);
@@ -628,7 +635,18 @@ impl World<'_> {
         let dex = (2.0 + f32::from(profile.dexterity) / 4.0 - hands as f32 / 40.0).max(1.0);
         let penalty = ((100.0 / dex).trunc() * dodge * if distance == 1 { 5. } else { 1. }) as u64;
         let eyes = self.clothing_encumbrance(BodyPart::Eyes).saturating_sub(8) * 10;
-        let dispersion = difficulty / 2 + penalty + u64::from(eyes);
+        let dispersion = if self.in_wave(crate::gates::COMBAT_SHOT_PATHS) {
+            let blind = !self.can_see(target);
+            spread::throw_dispersion(
+                self.skill("throw"),
+                difficulty,
+                penalty,
+                u64::from(eyes),
+                blind,
+            )
+        } else {
+            difficulty / 2 + penalty + u64::from(eyes)
+        };
         Ok(RangedPreview {
             shots: 1,
             burst_penalty: 0,
