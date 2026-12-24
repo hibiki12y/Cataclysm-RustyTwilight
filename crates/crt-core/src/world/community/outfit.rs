@@ -53,17 +53,30 @@ pub(in crate::world) fn is_resident_gear(def: &ItemDefinition) -> bool {
     matches!(
         def.kind.as_str(),
         "GUN" | "AMMO" | "TOOL" | "TOOLMOD" | "MAGAZINE" | "COMESTIBLE_TOOL"
-    ) || def.bashing > 0
-        || def.cutting > 0
-        || def.tool_capacity > 0
+    ) || def.tool_capacity > 0
         || def.battery.is_some()
-        || !def.uses.is_empty()
+        || !def.weapon_categories.is_empty()
+        || def.flags.contains("DURABLE_MELEE")
+        || def
+            .category
+            .as_deref()
+            .is_some_and(|c| c == "tools" || c.starts_with("tools_") || c == "weapons")
+        || (!matches!(def.kind.as_str(), "COMESTIBLE" | "BOOK" | "GENERIC") && def.cutting > 0)
 }
 
-fn spawn_stored_item(world: &mut World<'_>, kind: Item) -> Result<u64> {
-    let id = world.give_starting_item(kind)?;
-    world.store_cargo(id)?;
-    Ok(id)
+/// Insert one item directly into `items.cargo` at any simulation time without
+/// using `give_starting_item` (which fails after `elapsed_moves > 0`).
+/// Skips liquids and `NO_DROP` items that require a container.
+fn spawn_stored_item(world: &mut World<'_>, kind: Item) -> Result<Option<u64>> {
+    if world
+        .item_definition(kind)
+        .is_some_and(|def| def.liquid || def.flags.contains("NO_DROP"))
+    {
+        return Ok(None);
+    }
+    let id = world.insert_items(kind, 1, None)?;
+    world.shelve(id);
+    Ok(Some(id))
 }
 
 fn pick_group(world: &World<'_>, class_id: &str, slot: &str) -> Option<String> {
@@ -118,8 +131,9 @@ impl World<'_> {
                     .roll_death_drops(Some(&group), &[], &mut rolls)?;
                 if let Some((item_id, _)) = dropped.into_iter().next() {
                     if let Some(kind) = self.map.catalog().item_kind(&item_id) {
-                        let id = spawn_stored_item(self, kind)?;
-                        gear.weapon = Some(id);
+                        if let Some(id) = spawn_stored_item(self, kind)? {
+                            gear.weapon = Some(id);
+                        }
                     }
                 }
             }
@@ -156,8 +170,9 @@ impl World<'_> {
         }
         for item_id in worn_items {
             if let Some(kind) = self.map.catalog().item_kind(&item_id) {
-                let id = spawn_stored_item(self, kind)?;
-                gear.worn.push(id);
+                if let Some(id) = spawn_stored_item(self, kind)? {
+                    gear.worn.push(id);
+                }
             }
         }
 
@@ -181,12 +196,44 @@ impl World<'_> {
         }
         for item_id in carry_items {
             if let Some(kind) = self.map.catalog().item_kind(&item_id) {
-                let id = spawn_stored_item(self, kind)?;
-                gear.carried.push(id);
+                if let Some(id) = spawn_stored_item(self, kind)? {
+                    gear.carried.push(id);
+                }
             }
         }
 
         let has_any = gear.ids().next().is_some();
         Ok(has_any.then_some(gear))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::data, Calendar, Cell, Map, Point, Survivor, Wave};
+
+    /// `spawn_stored_item` must skip liquids/uncontainerized items cleanly
+    /// instead of failing mid-game `spawn_npc`.
+    #[test]
+    fn spawn_stored_item_skips_liquids_cleanly() {
+        let data = data();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let mut w = World::new(
+            Map::from_cells(data, 3, 3, vec![floor; 9]),
+            Point { x: 1, y: 1 },
+        )
+        .unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 1)
+            .unwrap();
+        let water = data.item_kind("water").unwrap();
+        assert_eq!(spawn_stored_item(&mut w, water).unwrap(), None);
+        assert!(w.items.cargo.is_empty());
     }
 }

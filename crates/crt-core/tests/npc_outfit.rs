@@ -135,7 +135,9 @@ fn imported_resident_keeps_weapons_ammo_and_tools_out_of_stock() {
                     {"typeid": "hammer"},
                     {"typeid": "glock_19"},
                     {"typeid": "9mm"},
-                    {"typeid": "jerky"}
+                    {"typeid": "jerky"},
+                    {"typeid": "bandages"},
+                    {"typeid": "2x4"}
                 ],
                 "body": {"torso": {"hp_cur": 43, "hp_max": 87}}
             }]
@@ -157,8 +159,10 @@ fn imported_resident_keeps_weapons_ammo_and_tools_out_of_stock() {
     save.populate_nearby(&mut w).unwrap();
 
     let npc = w.npc(1).unwrap();
-    // Plain trade good stays in stock.
+    // Plain trade goods (including `uses` / `bashing > 0` goods) stay in stock.
     assert_eq!(npc.stock.get("jerky"), Some(&1));
+    assert_eq!(npc.stock.get("bandages"), Some(&1));
+    assert_eq!(npc.stock.get("2x4"), Some(&1));
     // Weapon, ammo, and tool stay out of stock and inside physical `gear.carried`.
     assert!(!npc.stock.contains_key("hammer"));
     assert!(!npc.stock.contains_key("glock_19"));
@@ -175,4 +179,40 @@ fn imported_resident_keeps_weapons_ammo_and_tools_out_of_stock() {
     assert!(carried.contains(&"glock_19"), "carried={carried:?}");
     assert!(carried.contains(&"9mm"), "carried={carried:?}");
     assert!(!carried.contains(&"jerky"), "carried={carried:?}");
+    assert!(!carried.contains(&"bandages"), "carried={carried:?}");
+    assert!(!carried.contains(&"2x4"), "carried={carried:?}");
+}
+
+/// Spawning a resident after `elapsed_moves > 0` succeeds and round-trips
+/// through snapshots (does not call `give_starting_item`).
+#[test]
+fn mid_game_npc_spawn_equips_gear_and_round_trips() {
+    let mut w = world(Wave::CURRENT);
+    w.enable_community(data().community_catalog().unwrap())
+        .unwrap();
+    w.apply(crt_core::Action::Wait);
+    assert!(w.elapsed_moves() > 0);
+    let id = w
+        .spawn_npc("NPC_evac_shelter_survivor", Point { x: 0, y: 1 })
+        .unwrap();
+    let gear = w
+        .npc(id)
+        .unwrap()
+        .gear
+        .as_ref()
+        .expect("mid-game NPC should receive starting gear");
+    assert!(gear.ids().next().is_some());
+
+    let snap = w.snapshot().unwrap();
+    let mut restored = world(Wave::CURRENT);
+    restored
+        .enable_community(data().community_catalog().unwrap())
+        .unwrap();
+    restored
+        .spawn_npc("NPC_evac_shelter_survivor", Point { x: 0, y: 1 })
+        .unwrap();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(w.npc(id).unwrap().gear, restored.npc(id).unwrap().gear);
 }
