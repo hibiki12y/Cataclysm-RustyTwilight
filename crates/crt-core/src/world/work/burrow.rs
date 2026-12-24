@@ -16,7 +16,11 @@ use crate::{
 
 const BURROW_SOUND_VOLUME: u8 = 65;
 const BURROW_NOISE_INTERVAL: u32 = 6_000; // 60 seconds
-const CHURN_MOVES: u32 = 60_000; // 10 minutes
+const CHURN_MOVES: u32 = 18_000; // 3 minutes (BN src/iuse.cpp:2546)
+
+fn is_adjacent(a: Point, b: Point) -> bool {
+    a != b && a.x.abs_diff(b.x) <= 1 && a.y.abs_diff(b.y) <= 1
+}
 
 fn has_burrow_mutation(world: &World<'_>) -> bool {
     world.has_mutation("BURROW")
@@ -25,11 +29,13 @@ fn has_burrow_mutation(world: &World<'_>) -> bool {
 }
 
 fn can_burrow_at(world: &World<'_>, at: Point) -> bool {
-    world
-        .map
-        .at(at)
-        .is_some_and(|cell| has_flag(cell, "MINEABLE"))
-        && world.vehicle_at(at).is_none()
+    world.settlement_enabled()
+        && is_adjacent(world.player, at)
+        && world.work_site_clear(at)
+        && world
+            .map
+            .at(at)
+            .is_some_and(|cell| has_flag(cell, "MINEABLE"))
 }
 
 fn burrow_moves(world: &World<'_>, at: Point) -> u32 {
@@ -42,11 +48,14 @@ fn burrow_moves(world: &World<'_>, at: Point) -> u32 {
 }
 
 fn can_churn_at(world: &World<'_>, at: Point) -> bool {
-    world
-        .map
-        .at(at)
-        .is_some_and(|cell| has_flag(cell, "PLOWABLE") && cell.terrain.id != "t_dirtmound")
-        && world.vehicle_at(at).is_none()
+    world.settlement_enabled()
+        && is_adjacent(world.player, at)
+        && world.work_site_clear(at)
+        && world.map.at(at).is_some_and(|cell| {
+            has_flag(cell, "PLOWABLE")
+                && !has_flag(cell, "PLANT")
+                && cell.terrain.id != "t_dirtmound"
+        })
 }
 
 fn read_placement(saved: &super::SavedActivity<'_>, worker: Worker) -> Result<Resumed> {
@@ -118,7 +127,7 @@ pub(in crate::world) const BURROW: Job = Job {
                 "You need a burrowing mutation.",
             ));
         }
-        if world.ridden_animal().is_some() {
+        if world.ridden_animal().is_some() || world.boarded_vehicle().is_some() {
             return Err(Words::new(
                 "탈것에 탄 채로 굴을 팔 수 없습니다.",
                 "You cannot burrow while mounted.",
@@ -145,7 +154,12 @@ pub(in crate::world) const BURROW: Job = Job {
         let Target::Square(at) = work.order.target else {
             return Err(Words::new("대상 칸이 없습니다.", "Missing burrow target."));
         };
-        if !has_burrow_mutation(world) || !can_burrow_at(world, at) {
+        if !has_burrow_mutation(world)
+            || world.ridden_animal().is_some()
+            || world.boarded_vehicle().is_some()
+            || world.oxygen().is_some()
+            || !can_burrow_at(world, at)
+        {
             return Err(Words::new(
                 "더 이상 굴을 팔 수 없습니다.",
                 "You can no longer burrow there.",
@@ -172,9 +186,12 @@ pub(in crate::world) const BURROW: Job = Job {
         };
         let mut cell = world.work_square(at)?;
         cell.furniture = None;
-        if let Some(dirt) = world.map.catalog().terrain("t_dirt") {
-            cell.terrain = dirt;
-        }
+        let dirt = world
+            .map
+            .catalog()
+            .terrain("t_dirt")
+            .context("missing t_dirt")?;
+        cell.terrain = dirt;
         world.edit_site(at, cell);
         apply_burrow_needs(world, work.total);
         Ok(Finish {
@@ -219,6 +236,12 @@ pub(in crate::world) const CHURN: Job = Job {
                 "Not a diggable square.",
             ));
         };
+        if world.ridden_animal().is_some() || world.boarded_vehicle().is_some() {
+            return Err(Words::new(
+                "탈것에 탄 채로 땅을 갈 수 없습니다.",
+                "You cannot churn earth while mounted.",
+            ));
+        }
         if !can_churn_at(world, at) {
             return Err(Words::new(
                 "여기는 땅을 갈 수 없습니다.",
@@ -234,7 +257,10 @@ pub(in crate::world) const CHURN: Job = Job {
         let Target::Square(at) = work.order.target else {
             return Err(Words::new("대상 칸이 없습니다.", "Missing churn target."));
         };
-        if !can_churn_at(world, at) {
+        if world.ridden_animal().is_some()
+            || world.boarded_vehicle().is_some()
+            || !can_churn_at(world, at)
+        {
             return Err(Words::new(
                 "더 이상 땅을 갈 수 없습니다.",
                 "You can no longer churn here.",
@@ -310,16 +336,22 @@ mod tests {
         }
     }
 
-    /// Checks that `BURROW` requires a burrowing mutation, persists across an
-    /// interruption + JSON round-trip, applies BN hunger/thirst/fatigue/
-    /// stamina costs (halved by `STOCKY_TROGLO`), and destroys the wall tile.
+    /// Checks that `BURROW` requires a burrowing mutation, persists across a
+    /// full `World::snapshot` / `restore_snapshot` round-trip via `start_work`,
+    /// rejects distant squares, applies BN hunger/thirst/fatigue/stamina costs
+    /// (halved by `STOCKY_TROGLO`), and destroys the wall tile.
     #[test]
     fn burrow_requires_mutation_applies_needs_and_clears_square() {
         let mut w = yard("t_rock");
         let order = order_for(Target::Square(WALL));
-        assert!((BURROW.plan)(&w, &order).is_err());
+        assert!(w.start_work("burrow", order.clone(), 0).is_err());
 
         w.enable_mutations(&["BURROW"]).unwrap();
+        // Distant square refused before any moves or noise are spent.
+        assert!(w
+            .start_work("burrow", order_for(Target::Square(Point { x: 0, y: 0 })), 0)
+            .is_err());
+
         let plan = (BURROW.plan)(&w, &order).unwrap();
         assert_eq!(plan.moves, 120_000 + 16 * 15_000);
         let initial_kcal = w.needs.as_ref().unwrap().stored_kcal;
@@ -327,20 +359,23 @@ mod tests {
         let initial_thirst = w.needs.as_ref().unwrap().thirst;
         let initial_stamina = w.survivor.as_ref().unwrap().stamina;
 
-        // Start, pause halfway, serialize/deserialize `Work`, then finish.
-        let mut work = Work::new(&w, &BURROW, order, &plan);
+        // Start via start_work, pause halfway, snapshot/restore, then finish.
+        let mut restored = w.clone();
+        w.start_work("burrow", order, 10_000).unwrap();
+        let snap = w.snapshot().unwrap();
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        let mut work = Work::new(&restored, &BURROW, order_for(Target::Square(WALL)), &plan);
         work.worked = 10_000;
-        assert_eq!((BURROW.turn)(&mut w, &mut work).unwrap(), Flow::Go);
-        let saved = serde_json::to_string(&work).unwrap();
-        let mut resumed: Work = serde_json::from_str(&saved).unwrap();
-        assert_eq!(resumed.worked, 10_000);
-        (BURROW.check)(&w, &resumed).unwrap();
-        (BURROW.finish)(&mut w, &mut resumed).unwrap();
-        assert_eq!(w.map.at(WALL).unwrap().terrain.id, "t_dirt");
-        assert!(w.needs.as_ref().unwrap().stored_kcal < initial_kcal);
-        assert!(w.needs.as_ref().unwrap().fatigue > initial_fatigue);
-        assert!(w.needs.as_ref().unwrap().thirst > initial_thirst);
-        assert!(w.survivor.as_ref().unwrap().stamina < initial_stamina);
+        assert_eq!((BURROW.turn)(&mut restored, &mut work).unwrap(), Flow::Go);
+        (BURROW.check)(&restored, &work).unwrap();
+        (BURROW.finish)(&mut restored, &mut work).unwrap();
+        assert_eq!(restored.map.at(WALL).unwrap().terrain.id, "t_dirt");
+        assert!(restored.needs.as_ref().unwrap().stored_kcal < initial_kcal);
+        assert!(restored.needs.as_ref().unwrap().fatigue > initial_fatigue);
+        assert!(restored.needs.as_ref().unwrap().thirst > initial_thirst);
+        assert!(restored.survivor.as_ref().unwrap().stamina < initial_stamina);
 
         // STOCKY_TROGLO halves the exertion cost.
         let mut troglo = yard("t_rock");
@@ -355,13 +390,16 @@ mod tests {
         assert!(troglo_spent < base_spent);
     }
 
-    /// Checks that `CHURN` turns a diggable square into `t_dirtmound`.
+    /// Checks that `CHURN` uses BN's 18_000-move duration, rejects distant
+    /// squares, and turns a diggable square into `t_dirtmound`.
     #[test]
     fn churn_turns_diggable_tile_into_dirtmound() {
         let mut w = yard("t_dirt");
+        assert_eq!(CHURN_MOVES, 18_000);
+        assert!((CHURN.plan)(&w, &order_for(Target::Square(Point { x: 0, y: 0 }))).is_err());
         let order = order_for(Target::Square(WALL));
         let plan = (CHURN.plan)(&w, &order).unwrap();
-        assert_eq!(plan.moves, CHURN_MOVES);
+        assert_eq!(plan.moves, 18_000);
         let mut work = Work::new(&w, &CHURN, order, &plan);
         (CHURN.finish)(&mut w, &mut work).unwrap();
         assert_eq!(w.map.at(WALL).unwrap().terrain.id, "t_dirtmound");

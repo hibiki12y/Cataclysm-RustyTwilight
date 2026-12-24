@@ -37,10 +37,13 @@ fn crank_capacity(world: &World<'_>, id: u64) -> Option<(u32, u32)> {
     }
     let def = world.item_definition(it.kind)?;
     if let Some(cell) = def.battery {
+        if !cell.rechargeable {
+            return None;
+        }
         let level = world.battery(id).map_or(0, |b| b.charges);
         return Some((level, cell.capacity));
     }
-    if def.tool_capacity > 0 {
+    if (def.id == "hand_crank_charger" || def.flags.contains("RECHARGE")) && def.tool_capacity > 0 {
         let level = world.tool_charges(id).unwrap_or(0);
         return Some((level, def.tool_capacity));
     }
@@ -57,19 +60,31 @@ fn reader_has_book(world: &World<'_>, reader_id: u64, book_id: &str) -> bool {
         .is_some_and(|s| s.vars.contains_key(&scanned_var_key(book_id)))
 }
 
+fn reader_cost(world: &World<'_>, reader_id: u64) -> u32 {
+    world
+        .instance(reader_id)
+        .and_then(|r| world.item_definition(r.kind))
+        .map_or(0, |d| d.charges_per_use)
+}
+
+fn is_valid_reader(world: &World<'_>, reader_id: u64, book_id: &str) -> bool {
+    let Some(r) = world.instance(reader_id).filter(|i| i.position.is_none()) else {
+        return false;
+    };
+    let Some(def) = world.item_definition(r.kind) else {
+        return false;
+    };
+    if !def.flags.contains("DIGITAL_STORAGE") || reader_has_book(world, reader_id, book_id) {
+        return false;
+    }
+    let cost = def.charges_per_use;
+    cost == 0 || world.power(reader_id).is_some_and(|(_, c)| c >= cost)
+}
+
 fn find_powered_reader(world: &World<'_>, book_id: &str) -> Option<u64> {
     world
         .instances()
-        .filter(|it| {
-            it.position.is_none()
-                && world
-                    .item_definition(it.kind)
-                    .is_some_and(|d| d.flags.contains("DIGITAL_STORAGE"))
-        })
-        .find(|it| {
-            world.power(it.id).is_some_and(|(_, c)| c > 0)
-                && !reader_has_book(world, it.id, book_id)
-        })
+        .find(|it| is_valid_reader(world, it.id, book_id))
         .map(|it| it.id)
 }
 
@@ -142,6 +157,12 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
                 "The battery is already fully charged.",
             ));
         }
+        if world.oxygen().is_some() {
+            return Err(Words::new(
+                "물속에서는 사용할 수 없습니다.",
+                "It's not waterproof enough to work underwater.",
+            ));
+        }
         if world
             .needs
             .as_ref()
@@ -161,10 +182,22 @@ pub(in crate::world) const HAND_CRANK: Job = Job {
         let Target::Item(id) = work.order.target else {
             return Err(Words::new("충전 대상이 없습니다.", "Missing crank target."));
         };
-        if crank_capacity(world, id).is_none() {
+        if world.oxygen().is_some() {
+            return Err(Words::new(
+                "물속에서는 사용할 수 없습니다.",
+                "It's not waterproof enough to work underwater.",
+            ));
+        }
+        let Some((cur, cap)) = crank_capacity(world, id) else {
             return Err(Words::new(
                 "물건을 더 이상 들고 있지 않습니다.",
                 "You no longer carry the item.",
+            ));
+        };
+        if cur >= cap {
+            return Err(Words::new(
+                "이미 가득 찼습니다.",
+                "The battery is already fully charged.",
             ));
         }
         Ok(())
@@ -294,14 +327,13 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
         }
         let reader_id = match order.tool {
             Some(id) => {
-                let valid = world.instance(id).is_some_and(|r| {
-                    r.position.is_none()
-                        && world
-                            .item_definition(r.kind)
-                            .is_some_and(|d| d.flags.contains("DIGITAL_STORAGE"))
-                        && world.power(id).is_some_and(|(_, c)| c > 0)
-                });
-                if !valid {
+                if reader_has_book(world, id, &def.id) {
+                    return Err(Words::new(
+                        "이미 스캔된 책입니다.",
+                        "This copy is already installed on the reader.",
+                    ));
+                }
+                if !is_valid_reader(world, id, &def.id) {
                     return Err(Words::new(
                         "전력이 있는 전자책 리더가 필요합니다.",
                         "You need a powered reader to scan.",
@@ -354,14 +386,22 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
         };
         let notes =
             parse_scan(&work.notes).map_err(|_| Words::new("손상된 기록", "Invalid notes"))?;
-        if world
-            .instance(book_id)
-            .map_or(true, |i| i.position.is_some())
-            || world
-                .instance(notes.reader)
-                .map_or(true, |i| i.position.is_some())
-            || world.power(notes.reader).map_or(true, |(_, c)| c == 0)
-        {
+        let Some(it) = world.instance(book_id).filter(|i| i.position.is_none()) else {
+            return Err(Words::new(
+                "책을 들고 있어야 합니다.",
+                "You need physical reading material to scan.",
+            ));
+        };
+        let Some(def) = world.item_definition(it.kind) else {
+            return Err(Words::new("알 수 없는 책입니다.", "Unknown book."));
+        };
+        if def.kind != "BOOK" || def.flags.contains("DIGITAL") {
+            return Err(Words::new(
+                "실물 책만 스캔할 수 있습니다.",
+                "Only physical books can be scanned.",
+            ));
+        }
+        if !is_valid_reader(world, notes.reader, &def.id) {
             return Err(Words::new(
                 "책이나 전력 있는 리더가 없습니다.",
                 "You need the book and a powered reader.",
@@ -376,21 +416,20 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
         if minute > notes.last_minute {
             notes.last_minute = minute;
             work.notes = serde_json::to_value(&notes)?;
-            let cost = world
-                .instance(notes.reader)
-                .and_then(|r| world.item_definition(r.kind))
-                .map_or(1, |d| d.charges_per_use.max(1));
-            let Some((holder, level)) = world.power(notes.reader) else {
-                return Ok(Flow::Stop(Words::new(
-                    "전력이 부족합니다.",
-                    "The reader is out of power.",
-                )));
-            };
-            if level < cost || !world.drain(holder, cost) {
-                return Ok(Flow::Stop(Words::new(
-                    "전력이 부족합니다.",
-                    "The reader is out of power.",
-                )));
+            let cost = reader_cost(world, notes.reader);
+            if cost > 0 {
+                let Some((holder, level)) = world.power(notes.reader) else {
+                    return Ok(Flow::Stop(Words::new(
+                        "전력이 부족합니다.",
+                        "The reader is out of power.",
+                    )));
+                };
+                if level < cost || !world.drain(holder, cost) {
+                    return Ok(Flow::Stop(Words::new(
+                        "전력이 부족합니다.",
+                        "The reader is out of power.",
+                    )));
+                }
             }
         }
         Ok(Flow::Go)
@@ -414,8 +453,12 @@ pub(in crate::world) const SCAN_BOOK: Job = Job {
             next: None,
         })
     },
-    check: |_, work| {
-        let _ = parse_scan(&work.notes)?;
+    check: |world, work| {
+        let notes = parse_scan(&work.notes)?;
+        anyhow::ensure!(
+            (1..=world.items.last_id).contains(&notes.reader),
+            "unknown scan reader item id"
+        );
         Ok(())
     },
 };
@@ -469,6 +512,19 @@ mod tests {
         assert_eq!(crank_capacity(&w, cell), Some((cap, cap)));
         assert_eq!(w.needs.as_ref().unwrap().fatigue, 1);
 
+        // Non-rechargeable disposable battery or plain tool is refused.
+        if let Some(disp) = data()
+            .item_definitions()
+            .find(|d| d.battery.is_some_and(|b| !b.rechargeable))
+        {
+            let disp_kind = data().item_kind(&disp.id).unwrap();
+            let disp_item = w.give_starting_item(disp_kind).unwrap();
+            assert_eq!(crank_capacity(&w, disp_item), None);
+        }
+        let lighter_kind = data().item_kind("lighter").unwrap();
+        let lighter = w.give_starting_item(lighter_kind).unwrap();
+        assert_eq!(crank_capacity(&w, lighter), None);
+
         // Exhaustion refuses starting.
         w.drain(cell, cap);
         w.needs.as_mut().unwrap().fatigue = CRANK_FATIGUE_LIMIT;
@@ -480,6 +536,16 @@ mod tests {
             answer: Answer::None,
         };
         assert!((HAND_CRANK.plan)(&w, &order2).is_err());
+
+        // Start via start_work and verify snapshot round-trip.
+        w.needs.as_mut().unwrap().fatigue = 0;
+        let mut restored = w.clone();
+        w.start_work("hand_crank", order2, CRANK_INTERVAL_MOVES / 2)
+            .unwrap();
+        let snap = w.snapshot().unwrap();
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
     }
 
     /// Checks that `SCAN_BOOK` requires a powered `DIGITAL_STORAGE` reader,
@@ -514,15 +580,38 @@ mod tests {
         let plan = (SCAN_BOOK.plan)(&w, &order).unwrap();
         assert!(plan.moves >= SCAN_MINUTE_MOVES);
 
-        let mut work = Work::new(&w, &SCAN_BOOK, order.clone(), &plan);
-        (SCAN_BOOK.start)(&mut w, &mut work).unwrap();
+        // Start via start_work (with tool: None since SCAN_BOOK has no declared Tool list)
+        // and verify full World snapshot/restore.
+        let mut restored = w.clone();
+        let start_order = Order {
+            tool: None,
+            ..order.clone()
+        };
+        w.start_work("scan_book", start_order, SCAN_MINUTE_MOVES / 2)
+            .unwrap();
+        let snap = w.snapshot().unwrap();
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+
+        let mut work = Work::new(&restored, &SCAN_BOOK, order.clone(), &plan);
+        (SCAN_BOOK.start)(&mut restored, &mut work).unwrap();
         work.worked = SCAN_MINUTE_MOVES;
-        assert_eq!((SCAN_BOOK.turn)(&mut w, &mut work).unwrap(), Flow::Go);
-        let saved = serde_json::to_string(&work).unwrap();
-        let mut resumed: Work = serde_json::from_str(&saved).unwrap();
-        (SCAN_BOOK.check)(&w, &resumed).unwrap();
-        (SCAN_BOOK.finish)(&mut w, &mut resumed).unwrap();
-        assert!(reader_has_book(&w, reader, &book_id));
-        assert!((SCAN_BOOK.plan)(&w, &order).is_err());
+        assert_eq!(
+            (SCAN_BOOK.turn)(&mut restored, &mut work).unwrap(),
+            Flow::Go
+        );
+        (SCAN_BOOK.check)(&restored, &work).unwrap();
+        // Unknown reader id rejected by check.
+        let mut bad = work.clone();
+        bad.notes = json!(ScanNotes {
+            reader: u64::MAX,
+            last_minute: 0,
+        });
+        assert!((SCAN_BOOK.check)(&restored, &bad).is_err());
+
+        (SCAN_BOOK.finish)(&mut restored, &mut work).unwrap();
+        assert!(reader_has_book(&restored, reader, &book_id));
+        assert!((SCAN_BOOK.plan)(&restored, &order).is_err());
     }
 }

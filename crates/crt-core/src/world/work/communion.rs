@@ -1,5 +1,7 @@
 //! `ACT_TREE_COMMUNION` (`tree_communion_do_turn`): roots beside a tree and
 //! periodically reveals surrounding wooded/field map tiles.
+use std::collections::{BTreeSet, VecDeque};
+
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -12,11 +14,13 @@ use super::{
 };
 use crate::{
     world::{gates, items::has_flag, World},
-    Direction,
+    Direction, Point,
 };
 
 const MINUTE_MOVES: u32 = 6_000;
 const COMMUNION_TOTAL_MOVES: u32 = 180 * MINUTE_MOVES; // 3 hours max session
+const COMMUNION_FATIGUE_LIMIT: i32 = 575; // BN fatigue_levels::dead_tired
+const COMMUNION_REVEAL_RADIUS: u16 = 6;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,30 +53,49 @@ fn rooting_minutes(world: &World<'_>) -> u32 {
     }
 }
 
-fn count_wooded_or_field_nearby(world: &World<'_>) -> u32 {
-    let mut found = 0u32;
-    let px = i32::from(world.player.x);
-    let py = i32::from(world.player.y);
-    for dy in -3..=3 {
-        for dx in -3..=3 {
-            let (x, y) = (px + dx, py + dy);
-            if x < 0 || y < 0 {
+fn is_wooded_or_field(world: &World<'_>, p: Point) -> bool {
+    world
+        .map
+        .at(p)
+        .is_some_and(|c| has_flag(c, "TREE") || c.terrain.id == "t_grass")
+}
+
+/// BFS connected wooded/field tiles starting from adjacent trees and record
+/// newly revealed tiles into map memory (`Trace::memory`).
+/// Overmap-level reveal is deferred to a future overmap-memory hookup.
+fn reveal_wooded_or_field(world: &mut World<'_>) -> u32 {
+    let origin = world.player;
+    let mut visited = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    for p in std::iter::once(origin).chain(
+        Direction::ALL
+            .into_iter()
+            .filter_map(|d| origin.neighbor(d)),
+    ) {
+        if is_wooded_or_field(world, p) && visited.insert((p.y, p.x)) {
+            queue.push_back(p);
+        }
+    }
+    let mut revealed = 0u32;
+    while let Some(p) = queue.pop_front() {
+        if world.remember_tile(p) {
+            revealed = revealed.saturating_add(1);
+        }
+        for d in Direction::ALL {
+            let Some(next) = p.neighbor(d) else {
+                continue;
+            };
+            if next.x.abs_diff(origin.x) > COMMUNION_REVEAL_RADIUS
+                || next.y.abs_diff(origin.y) > COMMUNION_REVEAL_RADIUS
+            {
                 continue;
             }
-            let p = crate::Point {
-                x: x as u16,
-                y: y as u16,
-            };
-            if world
-                .map
-                .at(p)
-                .is_some_and(|c| has_flag(c, "TREE") || c.terrain.id == "t_grass")
-            {
-                found += 1;
+            if is_wooded_or_field(world, next) && visited.insert((next.y, next.x)) {
+                queue.push_back(next);
             }
         }
     }
-    found
+    revealed
 }
 
 fn parse_notes(value: &Value) -> Result<CommunionNotes> {
@@ -168,6 +191,13 @@ pub(in crate::world) const TREE_COMMUNION: Job = Job {
     },
     pace: |world, work| world.activity_pace("ACT_TREE_COMMUNION", work.order.worker),
     turn: |world, work| {
+        if world
+            .needs
+            .as_ref()
+            .is_some_and(|n| n.fatigue >= COMMUNION_FATIGUE_LIMIT)
+        {
+            return Ok(Flow::Done);
+        }
         let mut notes = parse_notes(&work.notes)?;
         let minute = work.worked / MINUTE_MOVES;
         if minute <= notes.last_minute {
@@ -180,9 +210,9 @@ pub(in crate::world) const TREE_COMMUNION: Job = Job {
             work.notes = serde_json::to_value(notes)?;
             return Ok(Flow::Go);
         }
-        let nearby = count_wooded_or_field_nearby(world);
-        if nearby > 0 {
-            notes.revealed = notes.revealed.saturating_add(nearby);
+        let newly_revealed = reveal_wooded_or_field(world);
+        if newly_revealed > 0 {
+            notes.revealed = notes.revealed.saturating_add(newly_revealed);
             work.notes = serde_json::to_value(notes)?;
         }
         Ok(Flow::Go)
@@ -233,12 +263,14 @@ mod tests {
         w.enable_wave(Wave::CURRENT).unwrap();
         w.set_survivor(crate::Survivor::new(data())).unwrap();
         w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
         w
     }
 
     /// Checks that `TREE_COMMUNION` requires the mutation and an adjacent tree,
-    /// scales rooting time with `ROOTS3`, reveals nearby wooded/field tiles
-    /// after rooting, and resumes cleanly from serialized `Work`.
+    /// scales rooting time with `ROOTS3`, genuinely reveals connected
+    /// wooded/field tiles into map memory (`known_tiles()`), stops when dead
+    /// tired, and survives `World::snapshot` / `restore_snapshot`.
     #[test]
     fn tree_communion_roots_reveals_and_resumes_from_snapshot() {
         let order = Order {
@@ -256,30 +288,52 @@ mod tests {
         assert!((TREE_COMMUNION.plan)(&w, &order).is_err());
 
         w.enable_mutations(&["TREE_COMMUNION", "ROOTS3"]).unwrap();
-        let plan = (TREE_COMMUNION.plan)(&w, &order).unwrap();
-        let mut work = Work::new(&w, &TREE_COMMUNION, order, &plan);
-        (TREE_COMMUNION.start)(&mut w, &mut work).unwrap();
+        w.enable_senses(crate::Calendar::from_bn_turn(0)).unwrap();
+        let before_known = w.known_tiles();
+
+        // Start via the public work engine and round-trip a full snapshot.
+        let mut restored = w.clone();
+        w.start_work("tree_communion", order.clone(), MINUTE_MOVES)
+            .unwrap();
+        let snap = w.snapshot().unwrap();
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        let plan = (TREE_COMMUNION.plan)(&restored, &order).unwrap();
+        let mut work = Work::new(&restored, &TREE_COMMUNION, order, &plan);
+        (TREE_COMMUNION.start)(&mut restored, &mut work).unwrap();
         assert_eq!(parse_notes(&work.notes).unwrap().rooting_left, 15);
 
-        // Save/restore mid-rooting via Work JSON.
         work.worked = 10 * MINUTE_MOVES;
-        assert_eq!((TREE_COMMUNION.turn)(&mut w, &mut work).unwrap(), Flow::Go);
+        assert_eq!(
+            (TREE_COMMUNION.turn)(&mut restored, &mut work).unwrap(),
+            Flow::Go
+        );
         assert_eq!(parse_notes(&work.notes).unwrap().rooting_left, 5);
-        let saved = serde_json::to_string(&work).unwrap();
-        let mut resumed: Work = serde_json::from_str(&saved).unwrap();
-        (TREE_COMMUNION.check)(&w, &resumed).unwrap();
-        resumed.worked = 16 * MINUTE_MOVES;
+        work.worked = 16 * MINUTE_MOVES;
         assert_eq!(
-            (TREE_COMMUNION.turn)(&mut w, &mut resumed).unwrap(),
+            (TREE_COMMUNION.turn)(&mut restored, &mut work).unwrap(),
             Flow::Go
         );
-        resumed.worked = 17 * MINUTE_MOVES;
+        // One minute after rooting completes, BFS reveals the 3 unrecorded tiles.
+        work.worked = 17 * MINUTE_MOVES;
         assert_eq!(
-            (TREE_COMMUNION.turn)(&mut w, &mut resumed).unwrap(),
+            (TREE_COMMUNION.turn)(&mut restored, &mut work).unwrap(),
             Flow::Go
         );
-        assert!(parse_notes(&resumed.notes).unwrap().revealed > 0);
-        let done = (TREE_COMMUNION.finish)(&mut w, &mut resumed).unwrap();
+        assert!(restored.known_tiles() > before_known);
+        assert_eq!(
+            reveal_wooded_or_field(&mut restored),
+            0,
+            "second pass finds no unrecorded tiles"
+        );
+        // Exhaustion ends communion cleanly.
+        restored.needs.as_mut().unwrap().fatigue = COMMUNION_FATIGUE_LIMIT;
+        assert_eq!(
+            (TREE_COMMUNION.turn)(&mut restored, &mut work).unwrap(),
+            Flow::Done
+        );
+        let done = (TREE_COMMUNION.finish)(&mut restored, &mut work).unwrap();
         assert!(!done.said.is_empty());
     }
 }
