@@ -258,6 +258,9 @@ impl World<'_> {
                 npc.quest = jobs.next();
                 npc.other_quests = jobs.collect();
             }
+            let has_vars = journal.is_some_and(|j| j.has_dialogue_vars(row.id));
+            self.apply_imported_dialogue(id, &row.chat, has_vars);
+            let npc = self.npc_mut(id);
             npc.stock = row.stock.clone();
             npc.hp = (u32::from(npc.max_hp()) * u32::from(row.health[0]))
                 .div_ceil(u32::from(row.health[1])) as u16;
@@ -281,6 +284,9 @@ impl World<'_> {
             let due = self.npc(id).and_then(|n| n.profile()?.restock);
             let due = due.or(companion.then_some(u64::MAX));
             self.resume_shop(id, due);
+        }
+        if self.in_wave(gates::NPC_DIALOGUE_PROGRESS) {
+            self.hand_over_variables();
         }
         Ok(())
     }

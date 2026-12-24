@@ -68,6 +68,8 @@ mod native_corpses;
 mod native_crafting;
 #[path = "bn_world/native_crops.rs"]
 mod native_crops;
+#[path = "bn_world/native_dialogue.rs"]
+mod native_dialogue;
 #[path = "bn_world/native_dogs.rs"]
 mod native_dogs;
 #[path = "bn_world/native_effects.rs"]

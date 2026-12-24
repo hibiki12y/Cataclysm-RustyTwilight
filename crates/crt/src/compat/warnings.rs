@@ -132,6 +132,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("An unsupported BN pet play activity was omitted.", "지원하지 않는 BN 반려동물 놀이 작업은 제외했습니다."),
     ("An unsupported BN pet stash activity was omitted.", "지원하지 않는 BN 반려동물 가방 보관 작업은 제외했습니다."),
     // Residents and missions
+    ("Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained.", "온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지합니다."),
     ("Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.", "온전한 거래 물품은 개인 장비와 따로 상인의 재고로 남습니다. 고른 의뢰와 평판은 유지하고 다른 대화의 진행은 초기화합니다."),
     ("Residents saved without all six body parts use torso health.", "부위 여섯 곳의 체력이 모두 저장되지 않은 주민은 몸통 체력을 씁니다."),
     ("Effects, bionics and mutations of residents are kept but do not act yet.", "주민의 효과, 생체 모듈과 변이는 보존하지만 아직 작용하지 않습니다."),

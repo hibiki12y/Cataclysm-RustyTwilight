@@ -299,7 +299,7 @@ impl Nearby {
             }
         }
         if areas.iter().any(|area| !area.actors.residents.is_empty()) {
-            inventory.warnings.insert("Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained. Other dialogue progress resets.".into());
+            inventory.warnings.insert("Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained.".into());
         }
         // Read one monster at a time from the borrowed list. Its place in the
         // complete list still counts.

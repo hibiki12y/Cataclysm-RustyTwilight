@@ -38,4 +38,5 @@ subsystems! {
     pickup_rules: super::items::auto_pickup::Rules,
     addictions: super::addiction::Addictions,
     processing: super::settlement::processing::Processing,
+    source_missions: super::community::SourceMissions,
 }
