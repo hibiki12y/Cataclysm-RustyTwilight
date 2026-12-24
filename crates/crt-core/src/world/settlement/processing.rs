@@ -3,9 +3,9 @@
 //! [`Subsystem`] on `World::features` (omitted from saves when empty).
 
 pub(super) mod furnaces;
-mod mill;
+pub(in crate::world) mod mill;
 pub(in crate::world) mod multicooker;
-mod smoker;
+pub(super) mod smoker;
 pub(in crate::world) mod vats;
 
 use anyhow::{ensure, Result};

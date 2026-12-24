@@ -8,6 +8,7 @@ mod callbacks;
 mod definitions;
 mod firestarter;
 mod members;
+mod processed;
 mod toolmods;
 pub use actions::{
     AmmoBelt, DelayedTransform, DeployTent, DrugUse, EffectDose, FireweaponOff, FireweaponOn,
@@ -419,6 +420,9 @@ pub struct ItemDefinition {
     pub cbm_upgrade: bool,
     #[serde(skip)]
     pub fuel_j: u32,
+    /// What a millstone or a smoking rack makes of the item.
+    #[serde(skip)]
+    pub(crate) processed: Option<Box<processed::Processed>>,
 }
 
 impl ItemDefinition {
@@ -1625,6 +1629,7 @@ impl Loaded {
                 .map(str::to_owned)
                 .collect();
         }
+        processed::read(&mut def.processed, record);
         if let Some(interval) = record.get("countdown_interval").and_then(Value::as_u64) {
             def.countdown_interval = u32::try_from(interval).unwrap_or(u32::MAX);
         }
