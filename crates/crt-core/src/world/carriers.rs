@@ -18,7 +18,7 @@ use crate::{CreatureSize, Direction, MonsterAttitude, Point};
 pub(in crate::world) const CAPTURE: &str = "CAPTURE_MONSTER_ACT";
 /// BN's moves for a creature that avoids the carrier. A catch or a release
 /// costs nothing.
-const ESCAPE_MOVES: u32 = 100;
+pub(in crate::world) const ESCAPE_MOVES: u32 = 100;
 
 /// A creature inside a carried item. It is still registered in `zone`.
 #[derive(Clone, Debug)]
@@ -105,7 +105,7 @@ impl<'a> World<'a> {
             .map_or_else(|| m.kind.id().to_owned(), |def| def.name.clone())
     }
 
-    fn creature_size_of(&self, m: &Monster<'_>) -> CreatureSize {
+    pub(in crate::world) fn creature_size_of(&self, m: &Monster<'_>) -> CreatureSize {
         self.monster_definition(m.kind)
             .map_or(CreatureSize::Medium, |def| def.creature_size())
     }
@@ -138,7 +138,7 @@ impl<'a> World<'a> {
 
     /// A creature that a job, a place or a script counts on its map. BN lets
     /// any creature in; the saves of CRT would lose the job.
-    fn bound_creature(&self, m: &Monster<'_>) -> bool {
+    pub(in crate::world) fn bound_creature(&self, m: &Monster<'_>) -> bool {
         let (home, slot) = self.monster_origin(m);
         let assigned = self
             .zone_map(home)
@@ -184,27 +184,27 @@ impl<'a> World<'a> {
     }
 
     /// Whether the creature could stand on an adjacent free square.
-    fn may_release(&self, m: &Monster<'_>, at: Point) -> bool {
+    pub(in crate::world) fn may_release(&self, m: &Monster<'_>, at: Point) -> bool {
         self.free_square(at)
             // BN's `will_move_to` minds sharp ground unless the creature attacks.
             && self.stands_on(m, at, m.attitude(self.player) != MonsterAttitude::Attack)
             && !(self.hazard_fields_enabled() && self.avoids_field_as(m, at, true))
     }
 
-    fn adjacent_squares(&self) -> impl Iterator<Item = Point> + '_ {
+    pub(in crate::world) fn adjacent_squares(&self) -> impl Iterator<Item = Point> + '_ {
         Direction::ALL
             .into_iter()
             .filter_map(|d| self.player.neighbor(d))
             .filter(|&p| self.map.at(p).is_some())
     }
 
-    fn one_in(m: &Monster<'_>, friendly: bool) -> Option<u32> {
+    pub(in crate::world) fn one_in(m: &Monster<'_>, friendly: bool) -> Option<u32> {
         let chance = u32::from(m.hp) * 10 / u32::from(m.max_hp().max(1));
         (!friendly && chance > 1).then_some(chance)
     }
 
     /// BN's `friendly != 0`, which includes friends for a time.
-    fn friend_now(&self, m: &Monster<'_>) -> bool {
+    pub(in crate::world) fn friend_now(&self, m: &Monster<'_>) -> bool {
         m.friendly_animal()
             || m.timers
                 .friendly_until

@@ -260,6 +260,9 @@ impl World<'_> {
                 let per = super::generators::charges_per_item(&fuel.id);
                 mass = mass.saturating_add(each.saturating_mul(u64::from(part.charges)) / per);
             }
+            if let Some(id) = part.systems.animal {
+                mass = mass.saturating_add(self.occupant_weight(id, 1));
+            }
         }
         for (row, &id) in v.cargo.iter().enumerate() {
             let held = v
