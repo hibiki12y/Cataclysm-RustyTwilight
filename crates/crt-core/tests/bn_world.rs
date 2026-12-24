@@ -58,6 +58,8 @@ mod native_animals;
 mod native_cans;
 #[path = "bn_world/native_city.rs"]
 mod native_city;
+#[path = "bn_world/native_climate.rs"]
+mod native_climate;
 #[path = "bn_world/native_construction.rs"]
 mod native_construction;
 #[path = "bn_world/native_corpses.rs"]

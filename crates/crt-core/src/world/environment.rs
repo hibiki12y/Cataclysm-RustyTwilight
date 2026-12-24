@@ -365,7 +365,9 @@ impl World<'_> {
         saved.exposure.validate()?;
         self.check_radiation(saved)?;
         self.check_storm(saved)?;
-        saved.exposure.validate_parts(self.elapsed_moves)?;
+        saved
+            .exposure
+            .validate_parts(self.elapsed_moves, &e.exposure)?;
         ensure!(
             saved.parked.keys().eq(self.zones.parked.keys()),
             "invalid parked atmosphere"

@@ -15,6 +15,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Survival needs limited to CRT ranges.", "허기, 갈증과 피로를 CRT 범위로 맞췄습니다."),
     ("The survivor was asleep in BN and wakes up.", "BN에서 잠들어 있던 생존자는 깨어난 상태로 시작합니다."),
     ("Focus limited to the CRT range.", "집중력을 CRT 범위로 맞췄습니다."),
+    ("Body temperature was limited to the CRT range.", "체온을 CRT 범위로 맞췄습니다."),
     ("Health was limited to the range of BN.", "건강 수치를 BN의 범위로 맞췄습니다."),
     ("Mood entries of unknown types or about unknown items were omitted.", "종류를 알 수 없거나 알 수 없는 물품에 관한 사기 항목은 제외했습니다."),
     ("Mood entries of inactive effects were omitted.", "걸려 있지 않은 효과의 사기 항목은 제외했습니다."),

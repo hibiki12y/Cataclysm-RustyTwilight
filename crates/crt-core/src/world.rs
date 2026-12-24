@@ -391,6 +391,8 @@ pub struct World<'a> {
     survivor: Option<Survivor>,
     base_speed: Option<u16>,
     imported_effects: Option<bn_save::effects::SurvivorEffects>,
+    /// Body parts of an import that wait for the body temperature rules.
+    imported_climate: Option<[BodyTemperature; 11]>,
     native_modifiers: Option<std::sync::Arc<ailments::Schedule>>,
     /// Only an identified survivor can become an animal's bonded character.
     native_avatar_id: Option<i32>,
@@ -520,6 +522,7 @@ impl<'a> World<'a> {
             survivor: None,
             base_speed: None,
             imported_effects: None,
+            imported_climate: None,
             native_modifiers: None,
             native_avatar_id: None,
             training: None,
