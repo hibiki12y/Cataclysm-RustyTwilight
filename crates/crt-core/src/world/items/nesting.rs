@@ -16,6 +16,7 @@ mod reach;
 
 pub use actions::{NestReport, NestedItem};
 pub(in crate::world) use import::stays_inside;
+pub(in crate::world::items) use reach::visits_contents;
 
 /// Every item inside another is below this level. The outermost item is at 0.
 pub(super) const MAX_LEVEL: usize = 24;

@@ -21,6 +21,8 @@ mod loot_sorting;
 mod metal_cutting;
 #[path = "../nested_moves.rs"]
 mod nested_moves;
+#[path = "../nested_use.rs"]
+mod nested_use;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_access.rs"]

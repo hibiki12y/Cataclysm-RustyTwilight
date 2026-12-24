@@ -276,6 +276,10 @@ pub struct Npc {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gear: Option<NpcGear>,
     pub stock: BTreeMap<String, u16>,
+    /// Containers sold with contents, kept as physical item ids in cargo
+    /// beside the per-kind counts in `stock`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stocked_items: Vec<u64>,
     pub kills: u32,
     pub food_kcal: u32,
     pub water: u32,
@@ -686,6 +690,7 @@ impl World<'_> {
             debt: 0,
             gear: None,
             stock,
+            stocked_items: Vec::new(),
             kills: 0,
             food_kcal: 0,
             water: 0,

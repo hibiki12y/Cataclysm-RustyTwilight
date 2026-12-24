@@ -837,7 +837,12 @@ impl World<'_> {
             if power == 0 {
                 continue;
             }
-            match self.place(id) {
+            let root = if self.in_wave(gates::ITEMS_NESTED_STORAGE_USE) {
+                self.items.nested.root(id)
+            } else {
+                id
+            };
+            match self.place(root) {
                 Some(Place::Carried) => carried = carried.max(power),
                 Some(Place::Ground(p)) => ground.push((p, power)),
                 Some(Place::Cargo(p, false)) => ground.push((p, power)),
@@ -865,6 +870,9 @@ impl World<'_> {
                 let (at, covered) = self.cargo_tile(id)?;
                 (!covered).then_some((at, power))
             }));
+            let (nested_carried, nested_ground) = self.nested_lights(&fixed);
+            carried = carried.max(nested_carried);
+            ground.extend(nested_ground);
         }
         ground.sort_unstable_by_key(|&(p, power)| (p.x, p.y, power));
         (carried, ground)

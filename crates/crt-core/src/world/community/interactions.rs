@@ -270,23 +270,105 @@ impl World<'_> {
     /// moves gate on only those that a stock cannot count.
     pub fn npc_refuses_contents(&self, id: u32, item: u64) -> bool {
         self.in_wave(gates::ITEMS_NESTED_STORAGE_MOVES)
+            && !self.stocked_container(item)
             && self.npc(id).is_some()
             && !self.occupied_carrier(item)
             && self.sellable_when_empty(item)
             && self.sale_lot(item).is_none()
     }
 
+    /// Containers with contents currently held in this resident's shop beside
+    /// the per-kind counts in `stock`.
+    pub fn npc_stocked_items(&self, id: u32) -> &[u64] {
+        self.npc(id).map_or(&[], |n| n.stocked_items.as_slice())
+    }
+
+    /// The price to buy back a stocked container with its contents.
+    pub fn npc_buy_item_price(&self, id: u32, item: u64) -> Option<u32> {
+        let n = self.npc(id)?;
+        if !n.stocked_items.contains(&item) {
+            return None;
+        }
+        if self.barters() {
+            return self
+                .buy_stocked_item_price(n, item)
+                .and_then(|p| u32::try_from(p).ok());
+        }
+        let base = u64::try_from(self.container_tree_price(item)?).ok()?;
+        let likes = self.reputation(&n.faction)?.likes.clamp(-50, 50);
+        let raw = base * (140 - i32::from(likes) / 2) as u64;
+        Some((raw / 100).max(1) as u32)
+    }
+
+    /// Buy back a stocked container with its exact contents from this resident.
+    pub fn npc_buy_item(&mut self, id: u32, item: u64) -> Result<NpcReport> {
+        self.check_npc_range(id, false)?;
+        let price = self.npc_buy_item_price(id, item).context("not in stock")?;
+        let mut next = self.clone();
+        let mut report = NpcReport {
+            id,
+            ..NpcReport::default()
+        };
+        if next.barters() {
+            let n = next.npc(id).context("unknown NPC")?;
+            let (credit_limit, _) = next.trade_limits(n);
+            let owed = n.balance();
+            let balance = owed.saturating_sub(i64::from(price));
+            ensure!(
+                next.is_ally(n) || balance.saturating_add(credit_limit) >= 0,
+                "credit is limited to {credit_limit} cents"
+            );
+            let n = next.npc_mut(id);
+            let pos = n
+                .stocked_items
+                .iter()
+                .position(|&x| x == item)
+                .context("not in stock")?;
+            n.stocked_items.remove(pos);
+            if balance >= 0 {
+                n.credit = balance as u32;
+                n.debt = 0;
+            } else {
+                n.credit = 0;
+                n.debt = balance.unsigned_abs() as u32;
+            }
+        } else {
+            let n = next.npc_mut(id);
+            n.credit = n
+                .credit
+                .checked_sub(price)
+                .context("insufficient trade credit")?;
+            let pos = n
+                .stocked_items
+                .iter()
+                .position(|&x| x == item)
+                .context("not in stock")?;
+            n.stocked_items.remove(pos);
+        }
+        next.release_stocked_container(item)?;
+        next.record_trade(id, -i64::from(price));
+        next.advance_time(next.elapsed_cost(MOVES_PER_TURN))?;
+        report.elapsed = next.elapsed_moves - self.elapsed_moves;
+        report.credit = next.npc(id).expect("registered").credit;
+        *self = next;
+        Ok(report)
+    }
+
     fn plain_price(&self, id: u32, item: u64) -> Option<u32> {
         if self.occupied_carrier(item) || self.carried_creature(item).is_some() {
             return None;
         }
-        let lot = self.sale_lot(item)?;
         let n = self.npc(id)?;
         let likes = self.reputation(&n.faction)?.likes.clamp(-50, 50);
         // BN item::price adds up the item and everything inside it.
-        let base = lot.iter().try_fold(0_u64, |sum, name| {
-            Some(sum + u64::from(self.trade_base(name)?))
-        })?;
+        let base = if self.stocked_container(item) {
+            u64::try_from(self.container_tree_price(item)?).ok()?
+        } else {
+            let lot = self.sale_lot(item)?;
+            lot.iter().try_fold(0_u64, |sum, name| {
+                Some(sum + u64::from(self.trade_base(name)?))
+            })?
+        };
         let raw = base * (60 + i32::from(likes) / 2) as u64;
         Some((raw / 100).max(1) as u32)
     }
@@ -574,24 +656,33 @@ impl World<'_> {
             }
             NpcAction::Sell(item) => {
                 let price = self.npc_sell_price(id, item).context("cannot trade item")?;
-                let lot: Vec<String> = self
-                    .sale_lot(item)
-                    .context("invalid trade")?
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect();
-                self.remove_lot(item)?;
-                let n = self.npc_mut(id);
-                for name in lot {
-                    ensure!(
-                        n.stock.len() < MAX_STOCK || n.stock.contains_key(&name),
-                        "shop full"
-                    );
-                    let count = n.stock.entry(name).or_default();
-                    *count = count.checked_add(1).context("shop stack full")?;
+                if self.stocked_container(item) {
+                    self.store_stocked_container(item)?;
+                    let n = self.npc_mut(id);
+                    ensure!(n.stocked_items.len() < MAX_STOCK, "shop full");
+                    n.stocked_items.push(item);
+                    n.earn(price)?;
+                    self.record_trade(id, i64::from(price));
+                } else {
+                    let lot: Vec<String> = self
+                        .sale_lot(item)
+                        .context("invalid trade")?
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect();
+                    self.remove_lot(item)?;
+                    let n = self.npc_mut(id);
+                    for name in lot {
+                        ensure!(
+                            n.stock.len() < MAX_STOCK || n.stock.contains_key(&name),
+                            "shop full"
+                        );
+                        let count = n.stock.entry(name).or_default();
+                        *count = count.checked_add(1).context("shop stack full")?;
+                    }
+                    n.earn(price)?;
+                    self.record_trade(id, i64::from(price));
                 }
-                n.earn(price)?;
-                self.record_trade(id, i64::from(price));
             }
             NpcAction::Buy(name) => {
                 let supply = name == "microcentrifuge" && self.negotiation(id).is_some();

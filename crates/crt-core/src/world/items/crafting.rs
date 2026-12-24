@@ -72,15 +72,23 @@ impl World<'_> {
         }
         for spent in &usage.components {
             if let Some(container) = spent.holder {
-                self.remove_liquid_portions(container, spent.count as u16);
+                if self.is_nested(container) {
+                    self.remove_nested_liquid(container, spent.count as u16);
+                } else {
+                    self.remove_liquid_portions(container, spent.count as u16);
+                }
+                continue;
+            }
+            if self.is_nested(spent.id) {
+                self.consume_nested_material(spent.id, spent.count as u16);
                 continue;
             }
             self.consume_material(spent.id, spent.count as u16);
         }
         for spent in &usage.tools {
             if self.is_nested(spent.id) {
-                let paid = self.draw_cell(spent.id, spent.count);
-                debug_assert!(paid, "reserved cell");
+                let paid = self.drain_nested_tool(spent.id, spent.count);
+                debug_assert!(paid, "reserved cell or nested tool");
                 continue;
             }
             let current = self
