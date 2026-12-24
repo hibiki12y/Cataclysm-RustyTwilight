@@ -18,6 +18,11 @@ const MOP_MOVES_PER_TILE: u32 = 150;
 const LADDER_MOVES: u32 = 5 * MOVES_PER_TURN;
 const LADDER_FURN: &str = "f_ladder";
 const INSCRIPTION_VAR: &str = "description";
+const MAX_MARK_LEN: usize = 256;
+
+fn valid_mark_text(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_MARK_LEN && !text.chars().any(char::is_control)
+}
 
 fn tile_key(pos: Point) -> String {
     format!("{},{}", pos.x, pos.y)
@@ -67,7 +72,10 @@ impl SurfaceMarks {
             );
             for (key, mark) in rows {
                 ensure!(
-                    valid_tile_key(key) && !mark.is_empty(),
+                    valid_tile_key(key)
+                        && !mark.is_empty()
+                        && mark.text.as_deref().map_or(true, valid_mark_text)
+                        && mark.paint.as_deref().map_or(true, valid_mark_text),
                     "invalid surface mark record"
                 );
             }
@@ -133,8 +141,9 @@ impl World<'_> {
         let Some(it) = self.instance(id).filter(|it| it.position.is_none()) else {
             return false;
         };
-        self.item_definition(it.kind)
-            .is_some_and(|def| def.use_actions.contains(action))
+        self.item_definition(it.kind).is_some_and(|def| {
+            def.use_actions.contains(action) || def.uses.values().any(|u| u.action == action)
+        })
     }
 
     /// Mop all liquid/spill fields in the 3x3 area around the survivor
@@ -167,9 +176,8 @@ impl World<'_> {
         self.check_surface_wave()?;
         ensure!(tool_id != target_id, "cannot inscribe a tool onto itself");
         ensure!(
-            self.instance(tool_id)
-                .is_some_and(|it| it.position.is_none()),
-            "scribing tool must be carried"
+            self.has_carried_tool_action(tool_id, "inscribe"),
+            "item cannot be used to inscribe"
         );
         let target = self.instance(target_id).context("target item not found")?;
         ensure!(
@@ -201,12 +209,14 @@ impl World<'_> {
         self.check_surface_wave()?;
         self.check_adjacent_tile(at)?;
         ensure!(
-            self.instance(tool_id)
-                .is_some_and(|it| it.position.is_none()),
-            "scribing tool must be carried"
+            self.has_carried_tool_action(tool_id, "inscribe"),
+            "item cannot be used to inscribe"
         );
         let trimmed = text.trim();
-        ensure!(!trimmed.is_empty(), "inscription text cannot be empty");
+        ensure!(
+            valid_mark_text(trimmed),
+            "inscription text must be non-empty, bounded and free of control characters"
+        );
         let zone = self.active_zone().to_owned();
         self.items.surface_marks.entry_mut(&zone, at).text = Some(trimmed.to_owned());
         Ok(())
@@ -217,12 +227,14 @@ impl World<'_> {
         self.check_surface_wave()?;
         self.check_adjacent_tile(at)?;
         ensure!(
-            self.instance(tool_id)
-                .is_some_and(|it| it.position.is_none()),
-            "painting tool must be carried"
+            self.has_carried_tool_action(tool_id, "paint_stuff"),
+            "item cannot be used to paint"
         );
         let trimmed = color.trim();
-        ensure!(!trimmed.is_empty(), "paint color cannot be empty");
+        ensure!(
+            valid_mark_text(trimmed),
+            "paint color must be non-empty, bounded and free of control characters"
+        );
         let zone = self.active_zone().to_owned();
         self.items.surface_marks.entry_mut(&zone, at).paint = Some(trimmed.to_owned());
         Ok(())

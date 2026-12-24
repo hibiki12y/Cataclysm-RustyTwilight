@@ -92,28 +92,40 @@ fn inscribe_and_paint_persist_across_snapshot_and_reject_older_wave() {
     let mut w = world(Some(Wave::CURRENT));
     import_items(
         &mut w,
-        json!([{"typeid": "permanent_marker"}, {"typeid": "crowbar"}]),
+        json!([
+            {"typeid": "permanent_marker"},
+            {"typeid": "spray_can"},
+            {"typeid": "crowbar"}
+        ]),
     );
     let marker = item_id_by_name(&w, "permanent_marker");
+    let spray = item_id_by_name(&w, "spray_can");
     let crowbar = item_id_by_name(&w, "crowbar");
 
     // Empty default state is omitted.
     let empty_raw: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     assert!(empty_raw.get("surface_marks").is_none());
 
-    // Self-inscription is refused.
+    // Self-inscription, non-tool items, and control chars are refused.
     assert!(w.inscribe_item(marker, marker, "nope").is_err());
+    assert!(w.inscribe_tile(crowbar, EAST, "BAD").is_err());
+    assert!(w.paint_tile(crowbar, EAST, "red").is_err());
+    assert!(w.paint_tile(spray, EAST, "red\nblue").is_err());
 
     w.inscribe_item(marker, crowbar, "Mine").unwrap();
     assert_eq!(w.item_inscription(crowbar), Some("Mine"));
     w.inscribe_tile(marker, EAST, "SAFE").unwrap();
-    w.paint_tile(marker, EAST, "red").unwrap();
+    w.paint_tile(spray, EAST, "red").unwrap();
 
     let snap = w.snapshot().unwrap();
     let mut resumed = world(Some(Wave::CURRENT));
     import_items(
         &mut resumed,
-        json!([{"typeid": "permanent_marker"}, {"typeid": "crowbar"}]),
+        json!([
+            {"typeid": "permanent_marker"},
+            {"typeid": "spray_can"},
+            {"typeid": "crowbar"}
+        ]),
     );
     resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
     assert_eq!(resumed.item_inscription(crowbar), Some("Mine"));
@@ -145,6 +157,36 @@ fn towel_rejects_wet_and_handles_dry_survivor() {
     assert_eq!(w.use_towel(dry_towel).unwrap(), TowelOutcome::AlreadyDry);
 }
 
+/// TOWEL cleans `slimed`, converts `towel` to `towel_soiled` via `retype`,
+/// spends 50 moves, and round-trips through snapshot restore.
+#[test]
+fn towel_cleans_slimed_converts_and_restores() {
+    let mut w = world(Some(Wave::CURRENT));
+    import_items(&mut w, json!([{"typeid": "towel"}]));
+    let towel = item_id_by_name(&w, "towel");
+    w.take_dose(crt_core::Dose {
+        id: "slimed",
+        seconds: 60,
+        part: None,
+        intensity: 0,
+    })
+    .unwrap();
+
+    let before = w.elapsed_moves();
+    assert_eq!(w.use_towel(towel).unwrap(), TowelOutcome::CleanedEffects);
+    assert_eq!(w.elapsed_moves() - before, 50);
+    assert_eq!(w.item_id(w.instance(towel).unwrap().kind), "towel_soiled");
+
+    let snap = w.snapshot().unwrap();
+    let mut resumed = world(Some(Wave::CURRENT));
+    import_items(&mut resumed, json!([{"typeid": "towel"}]));
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(
+        resumed.item_id(resumed.instance(towel).unwrap().kind),
+        "towel_soiled"
+    );
+}
+
 /// BLOOD_DRAW fills an empty reachable container with blood from the survivor
 /// and refuses a non-empty container.
 #[test]
@@ -156,6 +198,10 @@ fn blood_draw_fills_empty_container_and_refuses_full_one() {
     );
     let kit = item_id_by_name(&w, "vacutainer");
     let bottle = item_id_by_name(&w, "bottle_plastic");
+    let backpack = item_id_by_name(&w, "backpack");
+
+    // Non-watertight container is refused.
+    assert!(w.draw_blood(kit, backpack, false).is_err());
 
     let amount = w.draw_blood(kit, bottle, false).unwrap();
     assert!(amount > 0);

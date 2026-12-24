@@ -48,47 +48,32 @@ impl World<'_> {
         if def.flags.contains("WET") || def.id == "towel_wet" {
             return Ok(TowelOutcome::AlreadyWet);
         }
+        let mut next = self.clone();
         let mut mult = 0_u32;
-        if self.ailments_enabled() {
+        if next.ailments_enabled() {
             for effect in ["slimed", "boomered", "glowing"] {
-                if self.end_effect(effect, None).unwrap_or(false) {
+                if next.end_effect(effect, None).unwrap_or(false) {
                     mult += 1;
                 }
             }
         }
         if mult > 0 {
-            self.convert_towel(id, "towel_soiled");
-            self.advance_time(TOWEL_BASE_MOVES * mult)?;
+            if let Some(soiled) = next.map.catalog().item_kind("towel_soiled") {
+                next.retype(id, soiled);
+            }
+            next.advance_time(TOWEL_BASE_MOVES * mult)?;
+            *self = next;
             return Ok(TowelOutcome::CleanedEffects);
         }
-        if self.dry_body() {
-            self.convert_towel(id, "towel_wet");
-            self.advance_time(TOWEL_BASE_MOVES)?;
+        if next.dry_body() {
+            if let Some(wet) = next.map.catalog().item_kind("towel_wet") {
+                next.retype(id, wet);
+            }
+            next.advance_time(TOWEL_BASE_MOVES)?;
+            *self = next;
             return Ok(TowelOutcome::Dried);
         }
         Ok(TowelOutcome::AlreadyDry)
-    }
-
-    fn convert_towel(&mut self, id: u64, target_id: &str) {
-        let Some(next_kind) = self.map.catalog().item_kind(target_id) else {
-            return;
-        };
-        let Some(item) = self.instance(id) else {
-            return;
-        };
-        let old_kind = item.kind;
-        if old_kind == next_kind {
-            return;
-        }
-        let batch = self.items.isolate(id);
-        batch.kind = next_kind;
-        if let Some(q) = self.items.quantities.get_mut(&old_kind) {
-            q.carried = q.carried.saturating_sub(1);
-            q.total = q.total.saturating_sub(1);
-        }
-        let q = self.items.quantities.entry(next_kind).or_default();
-        q.carried += 1;
-        q.total += 1;
     }
 
     /// Draw blood from the survivor or a corpse on the survivor's square into
@@ -122,8 +107,8 @@ impl World<'_> {
         );
         ensure!(
             self.item_definition(host.kind)
-                .is_some_and(|def| def.container.is_some()),
-            "target is not a container"
+                .is_some_and(|def| def.container.as_ref().is_some_and(|slot| slot.watertight)),
+            "container must be watertight"
         );
         ensure!(
             self.contents(container_id).is_none(),

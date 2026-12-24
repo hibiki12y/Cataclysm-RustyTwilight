@@ -624,7 +624,7 @@ impl World<'_> {
 
     /// Change the type of a tool wherever it is, as item::convert. The charge
     /// stays up to the capacity of the new type.
-    fn retype(&mut self, id: u64, to: Item) {
+    pub(in crate::world) fn retype(&mut self, id: u64, to: Item) {
         let fitted = self.fitted_kind(to, self.toolmods(id));
         let capacity = fitted.map_or(0, |tool| tool.capacity);
         let level = self.running_charges(id).unwrap_or(0);
