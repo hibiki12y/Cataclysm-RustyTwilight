@@ -1005,6 +1005,11 @@ impl BnSave {
             "invalid BN death rules"
         );
         ensure!(
+            self.in_wave(super::gates::B_MONSTER_PURSUIT)
+                || self.native_monster_records().all(|m| m.pursuit.is_none()),
+            "invalid BN monster pursuit revision"
+        );
+        ensure!(
             if self.robot_pulses {
                 self.monster_guns
             } else {

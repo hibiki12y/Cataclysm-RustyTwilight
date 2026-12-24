@@ -1285,6 +1285,7 @@ impl NativeMonster {
             && (self.bleeding == 0) == (self.bleed_seconds == 0)
             && self.bleeding <= u16::from(u8::MAX)
             && self.bleed_seconds <= i32::MAX as u32
+            && self.pursuit.as_ref().map_or(true, pursuit::Pursuit::valid)
             && self.cooldowns.values().all(|&v| v > 0)
     }
 

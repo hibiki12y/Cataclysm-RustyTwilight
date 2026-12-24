@@ -173,3 +173,34 @@ fn native_missing_drag_target_clears_only_the_drag() {
         assert_eq!(warned(&save, LOST), reported, "{foe} {effect}");
     }
 }
+
+/// An older wave save (0.209.0) must not carry `pursuit` state, and invalid
+/// pursuit bounds must be rejected by `BnSave::validate()`.
+#[test]
+fn native_pursuit_rejects_older_wave_and_invalid_fields() {
+    let f = files(
+        json!([{"typeid":"mon_zombie","pos_abs":[-12,-12,0],"hp":41,"summon_time_limit":2}]),
+        json!([]),
+    );
+    let save = f.load().unwrap();
+    let mut old = serde_json::to_value(&save).unwrap();
+    rewind(&mut old, "0.209.0");
+    let old: BnSave = serde_json::from_value(old).unwrap();
+    assert!(old.validate().is_err());
+
+    let mut bad_summon = serde_json::to_value(&save).unwrap();
+    bad_summon["nearby"]["actors"]["states"][0]["pursuit"]["summon"] = json!(u32::MAX);
+    let bad_summon: BnSave = serde_json::from_value(bad_summon).unwrap();
+    assert!(bad_summon.validate().is_err());
+
+    let mut bad_drag = serde_json::to_value(&save).unwrap();
+    bad_drag["nearby"]["actors"]["states"][0]["pursuit"] = json!({"drag": 0});
+    let bad_drag: BnSave = serde_json::from_value(bad_drag).unwrap();
+    assert!(bad_drag.validate().is_err());
+
+    let mut bad_wander = serde_json::to_value(&save).unwrap();
+    bad_wander["nearby"]["actors"]["states"][0]["pursuit"] =
+        json!({"wander": {"at": {"x": 1, "y": 1}, "left": 0}});
+    let bad_wander: BnSave = serde_json::from_value(bad_wander).unwrap();
+    assert!(bad_wander.validate().is_err());
+}

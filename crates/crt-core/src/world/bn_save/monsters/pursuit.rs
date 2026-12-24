@@ -189,6 +189,13 @@ impl Pursuit {
         Ok((found != Self::default()).then_some(found))
     }
 
+    pub(in crate::world) fn valid(&self) -> bool {
+        self.wander
+            .map_or(true, |w| (1..=LONGEST_WANDER).contains(&w.left))
+            && self.summon.map_or(true, |t| t <= LONGEST_SUMMON)
+            && self.drag.map_or(true, |id| id > 0)
+    }
+
     /// Give a monster that the save clock finds at 0 its state.
     pub(in crate::world) fn apply(&self, actor: &mut Monster<'_>) {
         let state = &mut actor.timers.state;
@@ -234,6 +241,18 @@ impl World<'_> {
     pub(in crate::world) fn advance_pursuit(&mut self, now: u64) {
         if !self.in_wave(gates::B_MONSTER_PURSUIT) {
             return;
+        }
+        if let Some(slot) = self.ridden_slot() {
+            if self.zombies.iter().any(|m| {
+                m.spawn_index == slot
+                    && m.timers
+                        .state
+                        .summon_limit
+                        .as_ref()
+                        .is_some_and(|s| s.until <= now)
+            }) {
+                self.release_mount();
+            }
         }
         self.zombies.retain(|m| {
             m.timers
