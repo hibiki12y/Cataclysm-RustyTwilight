@@ -268,7 +268,7 @@ impl World<'_> {
                 return;
             }
             self.lapse_paid_bot(index, now);
-            if self.rides_idly(index) {
+            if self.rides_idly(index) || self.harnessed_in_place(slot) {
                 self.zombies[index].credit = 0;
                 return;
             }

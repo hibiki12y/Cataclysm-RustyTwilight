@@ -21,13 +21,37 @@ fn vehicles() -> &'static VehicleCatalog {
 }
 
 fn yard(wave: Option<Wave>) -> World<'static> {
+    yard_at(wave, Point { x: 0, y: 0 })
+}
+
+/// One square with controls, a camera and a battery, so that a survivor
+/// beside it can reach the switch.
+fn camera_cart() -> VehicleCatalog {
+    let part = |id: &str, item: &str, location: &str, flags: &[&str]| {
+        json!({"type": "vehicle_part", "id": id, "item": item, "location": location,
+            "symbol": "+", "durability": 100, "flags": flags})
+    };
+    let mut camera = part("cam", "steel_chunk", "on_roof", &["CAMERA"]);
+    camera["epower"] = json!(-10);
+    let rows = json!([
+        part("frame", "steel_chunk", "structure", &["MOUNTABLE", "INITIAL_PART"]),
+        part("wheel", "steel_chunk", "center", &["CONTROLS"]),
+        camera,
+        part("cell", "storage_battery", "under", &["FUEL_STORE"]),
+        {"type": "vehicle", "id": "cart", "name": "cart",
+            "parts": [{"x": 0, "y": 0, "parts": ["frame", "wheel", "cam", "cell"]}]},
+    ]);
+    VehicleCatalog::from_json(&rows.to_string()).unwrap()
+}
+
+fn yard_at(wave: Option<Wave>, player: Point) -> World<'static> {
     let data = data();
     let spec: MapSpec = serde_json::from_value(json!({
         "rows": vec![".".repeat(20); 20],
         "fill_ter": "t_floor"
     }))
     .unwrap();
-    let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), player).unwrap();
     if let Some(wave) = wave {
         w.enable_wave(wave).unwrap();
     }
@@ -37,7 +61,12 @@ fn yard(wave: Option<Wave>) -> World<'static> {
     w.enable_needs().unwrap();
     w.enable_environment(noon, 42).unwrap();
     w.enable_thermoregulation().unwrap();
-    w.enable_vehicles(vehicles(), noon).unwrap();
+    let at_origin = player == Point { x: 0, y: 0 };
+    if at_origin {
+        w.enable_vehicles(vehicles(), noon).unwrap();
+    } else {
+        w.enable_vehicles(&camera_cart(), noon).unwrap();
+    }
     w
 }
 
@@ -77,31 +106,22 @@ fn part_systems_omits_default_comfort_on() {
     let val = serde_json::to_value(&sys).unwrap();
     assert!(val.get("comfort_on").is_none());
 
-    let vcat = vehicles();
-    let mut w = yard(Some(Wave::CURRENT));
+    // The switch answers only beside the controls.
+    let beside = Point { x: 10, y: 11 };
+    let mut w = yard_at(Some(Wave::CURRENT), beside);
     let v = w
-        .spawn_vehicle("autotractor", Point { x: 10, y: 10 }, Direction::East, 100)
+        .spawn_vehicle("cart", Point { x: 10, y: 10 }, Direction::East, 100)
         .unwrap();
-    let idx = w
-        .vehicle(v)
-        .unwrap()
-        .parts
-        .iter()
-        .position(|p| {
-            vcat.parts()
-                .get(&p.part)
-                .is_some_and(|d| d.flags.contains("CAMERA"))
-        })
-        .expect("autotractor ships with CAMERA");
+    let idx = 2;
     assert!(w.toggle_vehicle_comfort(v, idx).unwrap());
     assert!(w.vehicle_comfort_active(v, idx));
     assert!(!w.vehicle_cameras_active(v).is_empty());
 
     let snap = w.snapshot().unwrap();
-    let mut copy = yard(Some(Wave::CURRENT));
+    let mut copy = yard_at(Some(Wave::CURRENT), beside);
     copy.restore_snapshot(&snap, |_| unreachable!()).unwrap();
     assert!(copy.vehicle_comfort_active(v, idx));
 
-    let mut old = yard(Wave::of_release("0.209.0"));
+    let mut old = yard_at(Wave::of_release("0.209.0"), beside);
     assert!(old.restore_snapshot(&snap, |_| unreachable!()).is_err());
 }

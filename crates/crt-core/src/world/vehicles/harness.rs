@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use anyhow::{ensure, Context, Result};
 
 use super::{
+    fittings::{permit, refusal},
     systems::{Case, Ride, Step, System},
     BrokenPart, Vehicle, VehicleCatalog, VehiclePart, World,
 };
@@ -178,11 +179,12 @@ fn prune_harnessed(world: &mut World<'_>, vehicle_id: u32, _elapsed: u64) {
             if part.hp == 0 {
                 return Some(idx);
             }
-            let alive = world
+            // A dead or no longer friendly animal is free again.
+            let held = world
                 .zombies
                 .iter()
-                .any(|m| m.spawn_index == spawn && m.hp > 0);
-            (!alive).then_some(idx)
+                .any(|m| m.spawn_index == spawn && animal_can_be_harnessed(world, m));
+            (!held).then_some(idx)
         })
         .collect();
     if dead.is_empty() {
@@ -317,52 +319,89 @@ impl World<'_> {
             "vehicle harnesses require the rules of veh-harness"
         );
         let active = self.active_zone().to_owned();
-        let (dest, already_used) = {
-            let fleet = self.fleet.as_ref().context("vehicles are disabled")?;
-            let already_used = fleet.state.vehicles.iter().any(|v| {
-                v.parts
+        let fleet = self.fleet.as_ref().context("vehicles are disabled")?;
+        let already_used = fleet.state.vehicles.iter().any(|v| {
+            v.parts
+                .iter()
+                .any(|p| p.systems.harness == Some(spawn_index))
+        });
+        let vehicle = fleet
+            .state
+            .vehicles
+            .iter()
+            .find(|v| v.id == vehicle_id && v.zone == active && v.folded_item.is_none())
+            .context("vehicle not found on active zone")?;
+        let part = vehicle
+            .parts
+            .get(part_index)
+            .context("invalid part index")?;
+        permit!(
+            part.hp > 0,
+            "마구가 망가졌습니다.",
+            "The harness is broken."
+        );
+        ensure!(is_harness_part(&fleet.data, part), "part is not a harness");
+        permit!(
+            part.systems.harness.is_none(),
+            "이미 동물이 매여 있습니다.",
+            "An animal is already harnessed there."
+        );
+        let dest = vehicle
+            .position(part.offset)
+            .context("harness position is out of bounds")?;
+        permit!(
+            vehicle.speed == 0,
+            "먼저 차량을 세우세요.",
+            "Stop the vehicle first."
+        );
+        permit!(
+            within_reach(self, vehicle_id, dest),
+            "마구에 손이 닿지 않습니다.",
+            "The harness is out of reach."
+        );
+        // BN `g->is_empty` of the harness square.
+        permit!(
+            self.player != dest
+                && self
+                    .zombies
                     .iter()
-                    .any(|p| p.systems.harness == Some(spawn_index))
-            });
-            let vehicle = fleet
-                .state
-                .vehicles
-                .iter()
-                .find(|v| v.id == vehicle_id && v.zone == active && v.folded_item.is_none())
-                .context("vehicle not found on active zone")?;
-            let part = vehicle
-                .parts
-                .get(part_index)
-                .context("invalid part index")?;
-            ensure!(part.hp > 0, "harness is broken");
-            ensure!(is_harness_part(&fleet.data, part), "part is not a harness");
-            ensure!(
-                part.systems.harness.is_none(),
-                "harness is already occupied"
-            );
-            let animal = self
-                .zombies
-                .iter()
-                .find(|m| m.spawn_index == spawn_index)
-                .context("animal not found")?;
-            ensure!(
-                animal_can_be_harnessed(self, animal),
-                "animal is not a tame harnessable creature"
-            );
-            ensure!(
-                bodytype_fits(&fleet.data, part, monster_bodytype(self, animal)),
-                "harness is not adapted for this creature bodytype"
-            );
-            let dest = vehicle
-                .position(part.offset)
-                .context("harness position is out of bounds")?;
-            ensure!(
-                within_reach(self, vehicle_id, dest),
-                "harness is out of reach"
-            );
-            (dest, already_used)
+                    .all(|m| m.position != dest || m.spawn_index == spawn_index)
+                && self
+                    .npcs()
+                    .all(|n| !n.alive() || n.zone != active || n.position != dest),
+            "마구 자리가 막혀 있습니다.",
+            "The harness is blocked."
+        );
+        let Some(animal) = self.zombies.iter().find(|m| {
+            m.spawn_index == spawn_index
+                && m.position.x.abs_diff(self.player.x) <= 1
+                && m.position.y.abs_diff(self.player.y) <= 1
+        }) else {
+            return Err(refusal(
+                "바로 옆에 동물이 없습니다.",
+                "There is no creature beside you there.",
+            ));
         };
-        ensure!(!already_used, "animal is already harnessed to a vehicle");
+        permit!(
+            animal.attitude(self.player) == MonsterAttitude::Friend,
+            "길들이지 않은 동물입니다.",
+            "This creature is not friendly."
+        );
+        permit!(
+            animal_can_be_harnessed(self, animal),
+            "마구를 맬 수 없는 동물입니다.",
+            "This creature cannot be harnessed."
+        );
+        permit!(
+            bodytype_fits(&fleet.data, part, monster_bodytype(self, animal)),
+            "이 동물의 몸에 맞지 않는 마구입니다.",
+            "The harness does not fit this creature."
+        );
+        permit!(
+            !already_used,
+            "이미 다른 곳에 매여 있습니다.",
+            "The animal is already harnessed to a vehicle."
+        );
         if let Some(animal) = self
             .zombies
             .iter_mut()
@@ -370,14 +409,9 @@ impl World<'_> {
         {
             animal.position = dest;
         }
-        let fleet = self.fleet.as_mut().expect("fleet");
-        let vehicle = fleet
-            .state
-            .vehicles
-            .iter_mut()
-            .find(|v| v.id == vehicle_id)
-            .expect("vehicle");
-        vehicle.parts[part_index].systems.harness = Some(spawn_index);
+        self.vehicle_mut(vehicle_id).parts[part_index]
+            .systems
+            .harness = Some(spawn_index);
         Ok(())
     }
 
@@ -420,6 +454,19 @@ impl World<'_> {
             .find(|v| v.id == vehicle_id)
             .expect("vehicle");
         Ok(vehicle.parts[part_index].systems.harness.take())
+    }
+
+    /// BN `effect_harnessed`: an animal in a harness stays where it is put.
+    pub(in crate::world) fn harnessed_in_place(&self, spawn_index: usize) -> bool {
+        self.in_wave(gates::VEH_HARNESS)
+            && self.fleet.as_ref().is_some_and(|fleet| {
+                fleet.state.vehicles.iter().any(|v| {
+                    v.zone == self.active_zone()
+                        && v.parts
+                            .iter()
+                            .any(|p| p.systems.harness == Some(spawn_index))
+                })
+            })
     }
 
     /// Returns the `spawn_index` of the animal hitched to `part_index`, if any.
@@ -494,7 +541,7 @@ mod tests {
             contents: Vec::new(),
         });
         let part_idx = v.parts.len() - 1;
-        w.spawn_monster(Point { x: 6, y: 2 }, "mon_horse").unwrap();
+        w.spawn_monster(Point { x: 5, y: 1 }, "mon_horse").unwrap();
         let animal = w.zombies.last_mut().unwrap();
         let spawn_index = animal.spawn_index;
         animal.timers.care = Some(

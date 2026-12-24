@@ -2,8 +2,7 @@
 //! rotates. All state, including parked vehicles, belongs to the campaign.
 mod access;
 pub use access::{
-    DoorPickReport, DoorRefusal, MotorAction, MotorDoor, MotorRefusal, MotorReport,
-    DOOR_MOTOR_COST_J,
+    DoorRefusal, MotorAction, MotorDoor, MotorRefusal, MotorReport, DOOR_MOTOR_COST_J,
 };
 pub(super) use access::{Walker, CLOSE_MOVES, OPEN_MOVES};
 mod animals;
@@ -27,6 +26,7 @@ mod dismiss;
 mod drive;
 mod farming;
 mod faults;
+mod fittings;
 mod foldables;
 pub(crate) use foldables::UnfoldVehicle;
 mod generators;
@@ -36,6 +36,8 @@ mod hazards;
 mod ignition;
 pub use ignition::{Ignition, IgnitionReport, Start};
 mod jacks;
+pub use faults::{engine_fault, EngineFault, ENGINE_FAULTS};
+pub use fittings::{Fitting, FittingKind, FittingRefusal};
 pub use jacks::Jacking;
 mod labels;
 mod lamps;

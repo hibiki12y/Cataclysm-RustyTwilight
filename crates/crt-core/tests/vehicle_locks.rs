@@ -279,34 +279,6 @@ fn locked_door_state_round_trips_and_older_wave_rejects_it() {
         .is_err());
 }
 
-/// Checks that lockpicking a locked vehicle door uses `w-locks` mechanics,
-/// requires a lockpick item in reach, and unlocks the door when successful.
-#[test]
-fn pick_vehicle_door_uses_w_locks_with_perfect_pick() {
-    let here = Point { x: 10, y: 12 };
-    let door_at = Point { x: 10, y: 11 };
-    let mut w = make_world(Wave::CURRENT, here);
-    let id = w
-        .spawn_vehicle("sedan", Point { x: 10, y: 10 }, East, 50)
-        .unwrap();
-    let door_idx = w
-        .vehicle(id)
-        .unwrap()
-        .parts
-        .iter()
-        .position(|p| p.part == "t_door")
-        .unwrap();
-    let mut snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-    snap["vehicles"]["vehicles"][0]["parts"][door_idx]["systems"]["locked"] = json!(true);
-    let mut w = make_world(Wave::CURRENT, here);
-    w.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
-        .unwrap();
-
-    // Missing tool fails cleanly.
-    assert!(w.pick_vehicle_door(door_at, None, 42).is_err());
-    assert!(w.vehicle_door_locked(door_at));
-}
-
 /// Checks `DOOR_MOTOR` returns `Occupied` when someone stands on an open
 /// motor-driven door that is asked to close.
 #[test]

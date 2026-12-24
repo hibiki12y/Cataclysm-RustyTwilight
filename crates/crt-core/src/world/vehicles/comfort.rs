@@ -3,6 +3,7 @@
 //! `PartSystems::open` from `veh-access-doors` (no second state).
 
 use super::{
+    fittings::permit,
     systems::{Case, System},
     PartDefinition, Vehicle, VehicleCatalog, World,
 };
@@ -68,20 +69,17 @@ fn dark(vehicle: &mut Vehicle) {
 }
 
 impl World<'_> {
-    /// Toggle a working `SPACE_HEATER`, `COOLER`, or `CAMERA` part on `vehicle`.
-    /// Requires vehicle power to switch on.
+    /// Toggle the `SPACE_HEATER`, `COOLER`, or `CAMERA` units of the kind at
+    /// `part_index`. BN switches all working units of a kind together.
+    /// Switching on needs vehicle power.
     pub fn toggle_vehicle_comfort(&mut self, vehicle: u32, part_index: usize) -> Result<bool> {
         ensure!(
             self.in_wave(gates::VEH_COMFORT),
             "vehicle comfort requires current wave rules"
         );
+        self.ensure_switches(vehicle)?;
         let fleet = self.fleet.as_ref().context("vehicles disabled")?;
-        let v = fleet
-            .state
-            .vehicles
-            .iter()
-            .find(|v| v.id == vehicle && v.zone == self.active_zone())
-            .context("unknown vehicle")?;
+        let v = self.vehicle(vehicle).context("unknown vehicle")?;
         let part = v.parts.get(part_index).context("unknown part")?;
         let def = fleet
             .data
@@ -94,19 +92,26 @@ impl World<'_> {
         );
         let next = !part.systems.comfort_on;
         if next {
-            ensure!(
+            permit!(
                 self.vehicle_supplied(&fleet.state, v),
-                "vehicle has no power"
+                "차량에 전력이 없습니다.",
+                "The vehicle has no power."
             );
         }
-        let fleet = self.fleet.as_mut().expect("vehicles enabled");
-        let v = fleet
-            .state
-            .vehicles
-            .iter_mut()
-            .find(|v| v.id == vehicle)
-            .expect("vehicle exists");
-        v.parts[part_index].systems.comfort_on = next;
+        let kind = ["SPACE_HEATER", "COOLER", "CAMERA"]
+            .into_iter()
+            .find(|&flag| def.flags.contains(flag))
+            .context("part is not a working comfort device")?;
+        let data = fleet.data.clone();
+        for part in &mut self.vehicle_mut(vehicle).parts {
+            let same = data
+                .parts()
+                .get(&part.part)
+                .is_some_and(|d| d.flags.contains(kind));
+            if same && part.hp > 0 {
+                part.systems.comfort_on = next;
+            }
+        }
         Ok(next)
     }
 
