@@ -12,7 +12,7 @@ use super::{
     fit_name, seconds, valley::arrow, weather::field_rows, Language, Place, View, AMBER, DANGER,
     DIM, MINT, RUST, WATER,
 };
-use crate::controls::{step_key, BuildRow, HomesteadInput, HomesteadReport, Session};
+use crate::controls::{step_key, BuildNews, BuildRow, HomesteadInput, HomesteadReport, Session};
 use crate::mission::Mission;
 
 impl Language {
@@ -78,6 +78,31 @@ impl Language {
                 "이 지형이나 가구에는 쓸 수 없는 공법입니다.",
                 "This method does not suit the tile.",
             ),
+            "visit the floor above first" => {
+                self.text("먼저 위층에 가 보세요.", "Visit the floor above first.")
+            }
+            "visit the floor below first" => {
+                self.text("먼저 아래층에 가 보세요.", "Visit the floor below first.")
+            }
+            "cannot build stairs past the map height limit"
+            | "cannot build a ramp past the map height limit" => self.text(
+                "층 높이 한계라 지을 수 없습니다.",
+                "This is the height limit of the map.",
+            ),
+            "build the high end next to a low end of a ramp" => self.text(
+                "경사로 낮은 쪽 옆에 지어야 합니다.",
+                "Build it next to a low end of a ramp.",
+            ),
+            "construction needs at least two supports" => self.text(
+                "양옆에 지지대가 둘 이상 필요합니다.",
+                "Needs two supports beside the square.",
+            ),
+            "construction requires a roof overhead" => {
+                self.text("지붕 아래에만 지을 수 있습니다.", "Needs a roof overhead.")
+            }
+            "construction site is blocked" => {
+                self.text("작업할 칸을 먼저 비우세요.", "Clear the work site first.")
+            }
             "trap on the construction site" => self.text(
                 "작업할 칸에 함정이 있습니다.",
                 "There is a trap on the site.",
@@ -124,6 +149,23 @@ impl Language {
                 "Missing materials, tool qualities or charges.",
             ),
             _ => self.text("이곳에는 건설할 수 없습니다.", "Cannot build here."),
+        }
+    }
+
+    fn build_news(self, news: BuildNews) -> &'static str {
+        match news {
+            BuildNews::LavaBelow => self.text(
+                "바닥이 뜨거워 구덩이에서 멈췄습니다.",
+                "Hot rock below. You stop at a pit.",
+            ),
+            BuildNews::BlockedAbove => self.text(
+                "위가 뜨겁거나 축축해 파기를 멈췄습니다.",
+                "Hot or damp rock overhead. You stop.",
+            ),
+            BuildNews::Curtains => self.text(
+                "창을 막고 커튼과 봉을 거두었습니다.",
+                "Window boarded. The curtains are yours.",
+            ),
         }
     }
 
@@ -326,6 +368,9 @@ impl View {
         let lang = self.language;
         if let Some(text) = lang.site_result(game, report) {
             return Some(fit_name(&text, width));
+        }
+        if let Some(news) = report.news {
+            return Some(fit_name(lang.build_news(news), width));
         }
         if let Some(note) = report.takedown {
             return Some(fit_name(&lang.takedown_result(note), width));
@@ -550,11 +595,12 @@ impl View {
                         plan.id
                     )),
                 ));
+                // A handler of BN can do all the work of a construction.
                 let result = plan
                     .post_furniture
                     .as_ref()
                     .or(plan.post_terrain.as_ref())
-                    .expect("construction output");
+                    .unwrap_or(&plan.rules.group);
                 lines.push(line(&format!(
                     "{}s  →  {result}",
                     seconds(u64::from(world.construction_time(plan.duration_moves)))

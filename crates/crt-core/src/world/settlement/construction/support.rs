@@ -27,7 +27,6 @@ impl World<'_> {
 
     /// BN `construct::check_support`: the tile must be passable and have at
     /// least two orthogonally adjacent tiles with `SUPPORTS_ROOF`.
-    #[allow(dead_code)] // Called by tests and once catalog loads `check_support` plans.
     pub(super) fn check_support(&self, p: Point) -> Result<()> {
         if !self.support_rules_enabled() {
             return Ok(());
@@ -43,7 +42,6 @@ impl World<'_> {
 
     /// BN `construct::check_ceiling`: the tile must be empty (`check_empty`)
     /// and have a ceiling/floor overhead (`!outdoors`).
-    #[allow(dead_code)] // Called by tests and once catalog loads `check_ceiling` plans.
     pub(super) fn check_ceiling(&self, p: Point, cell: Cell<'_>, stage: Stage) -> Result<()> {
         if !self.support_rules_enabled() || stage != Stage::Start {
             return Ok(());

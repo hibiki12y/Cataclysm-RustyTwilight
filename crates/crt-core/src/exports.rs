@@ -25,6 +25,7 @@ pub use crate::catalog::Bionic;
 pub use crate::catalog::BodyPart;
 pub use crate::catalog::BodySite;
 pub use crate::catalog::BuildRules;
+pub use crate::catalog::BuildSpecial;
 pub use crate::catalog::Catalog;
 pub use crate::catalog::Comparison;
 pub use crate::catalog::Construction;

@@ -557,7 +557,7 @@ pub struct Construction {
 }
 
 impl Construction {
-    pub(super) fn read(mut raw: Value) -> Result<Option<Self>> {
+    pub(super) fn read(raw: Value) -> Result<Option<Self>> {
         if raw.get("abstract").is_some()
             || raw.get("post_special").is_some()
             || !matches!(raw["pre_special"].as_str(), None | Some("check_empty"))
@@ -568,6 +568,17 @@ impl Construction {
         {
             return Ok(None);
         }
+        let check_empty = raw["pre_special"] == "check_empty";
+        ensure!(
+            raw["post_terrain"].is_string() || raw["post_furniture"].is_string(),
+            "invalid construction target"
+        );
+        Self::parse(raw, check_empty).map(Some)
+    }
+
+    /// The members that every construction has. A handler can do all the
+    /// work, so the result may be missing.
+    pub(super) fn parse(mut raw: Value, check_empty: bool) -> Result<Self> {
         let id = raw["id"]
             .as_str()
             .context("construction without id")?
@@ -592,21 +603,16 @@ impl Construction {
             .map(super::string_set)
             .transpose()?
             .unwrap_or_default();
-        let check_empty = raw["pre_special"] == "check_empty";
         let rules = super::BuildRules::read(&raw);
         let mut field = |key: &str| raw[key].take().as_str().map(str::to_owned);
         let pre_terrain = field("pre_terrain");
         let post_terrain = field("post_terrain");
         let pre_furniture = field("pre_furniture");
         let post_furniture = field("post_furniture");
-        ensure!(
-            post_terrain.is_some() || post_furniture.is_some(),
-            "invalid construction target"
-        );
         raw.as_object_mut()
             .expect("construction")
             .retain(|k, _| matches!(k.as_str(), "using" | "tools" | "components" | "qualities"));
-        Ok(Some(Self {
+        Ok(Self {
             id,
             duration_moves,
             skills,
@@ -618,7 +624,7 @@ impl Construction {
             post_furniture,
             requirements: raw,
             rules,
-        }))
+        })
     }
 }
 

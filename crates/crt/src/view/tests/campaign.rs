@@ -26,6 +26,7 @@ mod needs;
 mod powers;
 mod relics;
 mod senses;
+mod special_builds;
 mod tactics;
 mod vehicles;
 mod weather;

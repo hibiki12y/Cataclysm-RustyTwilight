@@ -69,8 +69,8 @@ fn two_floors(lower: &[&str], upper: &[&str], wave: Wave) -> World<'static> {
 
 fn built() -> World<'static> {
     let mut w = two_floors(&FLAT, &FLAT, Wave::CURRENT);
-    w.build_ramp(LOW, RampKind::Low, true).unwrap();
-    w.build_ramp(HIGH, RampKind::High, true).unwrap();
+    w.build_ramp(LOW, RampKind::Low).unwrap();
+    w.build_ramp(HIGH, RampKind::High).unwrap();
     w
 }
 
@@ -121,16 +121,14 @@ fn a_ramp_crossing_survives_a_save_on_the_upper_floor() {
     assert_eq!(next.active_zone(), upper_id());
 }
 
-/// What: BN asks for a low end beside the high end, and `check_empty` for a
-/// wooden ramp. How: try both against a site that fails them; nothing changes.
+/// What: BN asks for a low end beside the high end. How: ask the start check
+/// of a high end alone, then beside a built low end.
 #[test]
-fn a_high_end_alone_or_an_occupied_site_is_refused() {
+fn a_high_end_asks_for_a_low_end_beside_it() {
     let mut w = two_floors(&FLAT, &FLAT, Wave::CURRENT);
-    assert!(w.build_ramp(HIGH, RampKind::High, false).is_err());
-    assert_eq!(w.map().at(HIGH).unwrap().terrain.id, "t_floor");
-    w.build_ramp(LOW, RampKind::Low, false).unwrap();
-    assert!(w.build_ramp(LOW, RampKind::Low, true).is_err());
-    w.build_ramp(HIGH, RampKind::High, false).unwrap();
+    assert!(w.ramp_ready(HIGH, RampKind::High).is_err());
+    w.build_ramp(LOW, RampKind::Low).unwrap();
+    w.ramp_ready(HIGH, RampKind::High).unwrap();
     assert_eq!(
         RampKind::from_special(Some("check_empty_ramp_high"), Some("done_ramp_high")),
         Some((RampKind::High, true))
@@ -185,7 +183,7 @@ fn a_route_goes_round_a_ramp_but_can_end_on_it() {
 fn an_older_campaign_walks_over_ramps_on_the_same_floor() {
     let old = Wave::of_release("0.209.0").unwrap();
     let mut w = two_floors(&[".lh.", "...."], &[".LH.", "...."], old);
-    assert!(w.build_ramp(LOW, RampKind::Low, false).is_err());
+    assert!(w.build_ramp(LOW, RampKind::Low).is_err());
     step(&mut w, Direction::North);
     assert_eq!(step(&mut w, Direction::East), Outcome::Moved);
     assert_eq!((w.active_zone(), w.player()), (lower_id().as_str(), HIGH));

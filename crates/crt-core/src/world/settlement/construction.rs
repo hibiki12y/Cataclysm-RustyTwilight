@@ -4,6 +4,7 @@
 mod deconstruct;
 pub use deconstruct::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 mod levels;
+mod plans;
 pub use levels::{StairKind, StairReport};
 mod ramps;
 pub use ramps::{RampKind, RampReport};
@@ -51,8 +52,9 @@ impl<'a> World<'a> {
     ) -> Result<(&'a Construction, Cell<'a>)> {
         let mut cell = self.work_square(p)?;
         ensure!(self.build_site(p).is_none(), "unfinished construction here");
-        let data = self.map.catalog();
-        let plan = data.construction(id).context("unsupported construction")?;
+        let plan = self
+            .build_order_plan(id)
+            .context("unsupported construction")?;
         ensure!(
             plan.skills
                 .iter()
@@ -134,6 +136,9 @@ impl<'a> World<'a> {
             self.check_empty_site(p, cell)?;
         }
         ensure!(self.crop_at(p).is_none(), "site occupied");
+        if let Some(special) = plan.rules.special.filter(|_| start) {
+            self.build_special_ready(p, special, cell)?;
+        }
         if start {
             // BN reads the furniture alone where there is some.
             let flags = &cell.furniture.unwrap_or(cell.terrain).flags;
@@ -186,9 +191,7 @@ impl<'a> World<'a> {
     /// or a new one.
     pub(super) fn build_stage(&self, p: Point, id: &str) -> Stage {
         let total = self
-            .map
-            .catalog()
-            .construction(id)
+            .build_order_plan(id)
             .map(|plan| self.build_total(plan.duration_moves));
         match total {
             Some(total)

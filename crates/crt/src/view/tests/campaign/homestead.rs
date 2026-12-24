@@ -425,11 +425,12 @@ fn the_panel_names_why_a_stair_stays() {
 }
 
 /// A construction that BN has and CRT cannot run is named instead of being
-/// missing without a word. Why: players look for the grave. How: filter for it.
+/// missing without a word. Why: players look for the vehicle frame. How:
+/// filter for it.
 #[test]
 fn an_unsupported_construction_is_named() {
     let mut game = takedown_plot();
-    game.replay("|6b/constr_grave.").unwrap();
+    game.replay("|6b/constr_veh.").unwrap();
     screens(&game, |lang, screen| {
         let text = lang.text("아직 지원하지 않는 건설", "Not supported yet");
         assert!(screen.contains(text), "{screen}");
