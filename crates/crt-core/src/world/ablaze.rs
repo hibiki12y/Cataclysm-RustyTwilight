@@ -78,17 +78,17 @@ impl World<'_> {
 
     /// Beat or roll out flames for one turn (BN `src/character_turn.cpp:1186`).
     /// Standing removes `5s` per burning part and drops the survivor (`downed`)
-    /// when `total_left > 3` and the current tile is not on fire; rolling
-    /// removes `dur / 2 + 2` per burning part. Returns total seconds removed.
+    /// when fire remains (`remaining_after > 3`) and the current tile is not
+    /// on fire; rolling removes `dur / 2 + 2` per burning part. Returns total
+    /// seconds removed.
     pub fn douse_flames_turn(&mut self, rolling: bool) -> Result<u32> {
         self.check_ablaze_wave()?;
-        let mut total_left = 0_u32;
+        let mut remaining_after = 0_u32;
         let mut total_removed = 0_u32;
         for part in BodyPart::MAIN {
             let Some(left) = self.part_on_fire(part) else {
                 continue;
             };
-            total_left = total_left.saturating_add(left);
             let removed = if rolling {
                 left / 2 + 2
             } else {
@@ -101,11 +101,12 @@ impl World<'_> {
                 let next_left = left - removed;
                 let _ = self.end_effect(ONFIRE, Some(part.id()))?;
                 self.ignite_part(part, next_left)?;
+                remaining_after = remaining_after.saturating_add(next_left);
                 total_removed = total_removed.saturating_add(removed);
             }
         }
         let on_fire_tile = self.field_at(self.player, FieldKind::Fire) > 0;
-        if !rolling && total_left > ROLL_THRESHOLD_SECONDS && !on_fire_tile {
+        if !rolling && remaining_after > ROLL_THRESHOLD_SECONDS && !on_fire_tile {
             let _ = self.take_dose(Dose {
                 id: DOWNED,
                 seconds: DOWNED_SECONDS,
@@ -144,14 +145,14 @@ impl World<'_> {
             return Ok(0);
         }
         let outer = self
-            .instances()
-            .filter(|it| {
-                it.position.is_none()
-                    && it.equipped
-                    && self.armor_stats(it.kind).is_some_and(|a| a.covers(part))
+            .worn_armor_ids()
+            .filter_map(|id| {
+                let kind = self.instance(id)?.kind;
+                self.armor_stats(kind)
+                    .is_some_and(|a| a.covers(part))
+                    .then_some((id, kind))
             })
-            .map(|it| (it.id, it.kind))
-            .last();
+            .max_by_key(|&(_, kind)| self.armor_profile(kind).map(|p| p.layer));
         let Some((garment_id, kind)) = outer else {
             return Ok(0);
         };
@@ -167,8 +168,11 @@ impl World<'_> {
             return Ok(0);
         }
         let fuel_turns = (heat_damage / 5).max(1);
-        self.ignite_part(part, fuel_turns + 1)?;
-        if heat_damage >= 10 {
+        let next_turns = self.part_on_fire(part).unwrap_or(0).max(fuel_turns + 1);
+        let _ = self.end_effect(ONFIRE, Some(part.id()))?;
+        self.ignite_part(part, next_turns)?;
+        if heat_damage >= 10 && !self.holds_items(garment_id) && self.contents(garment_id).is_none()
+        {
             self.dismiss_item(garment_id);
         }
         Ok(fuel_turns)

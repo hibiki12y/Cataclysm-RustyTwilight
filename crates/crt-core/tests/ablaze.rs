@@ -107,3 +107,62 @@ fn outer_clothing_burns_and_old_wave_refuses() {
     let mut old = world("t_dirt", Some(Wave::of_release("0.209.0").unwrap()));
     assert!(old.ignite_part(BodyPart::Torso, 10).is_err());
 }
+
+/// Standing douse of a 4s fire completely extinguishes it and must not apply
+/// `downed` because zero fire remains after the douse.
+#[test]
+fn standing_douse_extinguishes_short_fire_without_downed() {
+    let mut w = world("t_dirt", Some(Wave::CURRENT));
+    import_player(&mut w, json!([]));
+    w.ignite_part(BodyPart::Torso, 4).unwrap();
+    let removed = w.douse_flames_turn(false).unwrap();
+    assert_eq!(removed, 4);
+    assert!(!w.on_fire());
+    assert!(
+        w.native_modifiers().all(|e| e.id != "downed"),
+        "downed must not trigger when douse extinguishes all fire"
+    );
+}
+
+/// When an inner garment has a higher spawn ID than an outer garment,
+/// `burn_outer_clothing` selects and burns the outermost layer covering `part`.
+#[test]
+fn burn_outer_clothing_picks_outermost_layer_over_spawn_id() {
+    let mut w = world("t_dirt", Some(Wave::CURRENT));
+    import_player(
+        &mut w,
+        json!([{"typeid": "jacket_leather"}, {"typeid": "tshirt"}]),
+    );
+    let fuel = w.burn_outer_clothing(BodyPart::Torso, 20).unwrap();
+    assert!(fuel >= 1);
+    assert!(w.on_fire());
+    assert!(
+        w.instances()
+            .all(|it| w.item_id(it.kind) != "jacket_leather"),
+        "outer jacket_leather must burn before inner tshirt"
+    );
+    assert!(
+        w.instances().any(|it| w.item_id(it.kind) == "tshirt"),
+        "inner tshirt must remain untouched"
+    );
+}
+
+/// A `0.209.0` snapshot tampered to carry `onfire` is rejected by
+/// `restore_snapshot` because `onfire` is gated on `SM_ABLAZE`.
+#[test]
+fn old_wave_snapshot_with_onfire_is_rejected() {
+    let mut w = world("t_dirt", Some(Wave::CURRENT));
+    import_player(&mut w, json!([]));
+    w.ignite_part(BodyPart::Torso, 10).unwrap();
+    let snap = w.snapshot().unwrap();
+    let mut doc: Value = serde_json::to_value(&snap).unwrap();
+    assert!(doc.get("wave").is_some(), "snapshot must carry wave field");
+    doc["wave"] = json!(Wave::of_release("0.209.0").unwrap());
+    let tampered = serde_json::from_value(doc).unwrap();
+
+    let mut old = world("t_dirt", Some(Wave::of_release("0.209.0").unwrap()));
+    assert!(
+        old.restore_snapshot(&tampered, |_| unreachable!()).is_err(),
+        "0.209.0 snapshot carrying onfire must be rejected"
+    );
+}
