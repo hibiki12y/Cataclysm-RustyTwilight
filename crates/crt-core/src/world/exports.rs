@@ -76,6 +76,7 @@ pub use super::dogs::PetStashPlan;
 pub use super::dogs::PetStashReport;
 pub use super::dogs::PetTrainingPreview;
 pub use super::dogs::PetTrainingReport;
+pub use super::dreams::DreamText;
 pub use super::environment::BodyTemperature;
 pub use super::environment::EnvironmentalHarm;
 pub use super::environment::EnvironmentalProtection;

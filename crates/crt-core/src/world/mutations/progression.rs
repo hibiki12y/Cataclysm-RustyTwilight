@@ -72,6 +72,50 @@ impl Mutations {
             .next()
     }
 
+    /// BN `get_highest_category()` paired with its dream strength band:
+    /// `4` after crossing a threshold, `1` for 20..35, `2` for 35..50,
+    /// `3` for 50+, or `None` when too weak to dream.
+    pub(in crate::world) fn dream_category<'a>(&self, data: &'a Catalog) -> Option<(&'a str, u8)> {
+        let scores = self.scores(data);
+        let top = scores
+            .iter()
+            .fold(None::<(&'a str, u64)>, |best, (&cat, &score)| match best {
+                Some((_, best_score)) if score <= best_score => best,
+                _ => Some((cat, score)),
+            });
+        if self.threshold(data).is_some() {
+            let category = top
+                .map(|(cat, _)| cat)
+                .or_else(|| self.threshold(data).map(|(cat, _)| cat))?;
+            return Some((category, 4));
+        }
+        let (category, score) = top?;
+        let strength = if (20..35).contains(&score) {
+            1
+        } else if (35..50).contains(&score) {
+            2
+        } else if score >= 50 {
+            3
+        } else {
+            return None;
+        };
+        Some((category, strength))
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn acquire_for_test(&mut self, id: &str) {
+        self.active.insert(id.to_owned());
+        self.acquired.push(id.to_owned());
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn scores_for_test<'a>(
+        &self,
+        data: &'a Catalog,
+    ) -> BTreeMap<&'a str, u64> {
+        self.scores(data)
+    }
+
     pub(super) fn has_tier(&self, data: &Catalog, m: &Mutation) -> bool {
         m.threshold_tier == 0
             || m.category.iter().any(|category| {

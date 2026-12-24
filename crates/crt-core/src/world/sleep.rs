@@ -835,6 +835,7 @@ impl World<'_> {
             return None;
         }
         if fatigue <= 25 {
+            self.maybe_dream();
             self.needs.as_mut().expect("needs").fatigue = 0;
             return Some(if debt < DEBT_EFFECT as i32 {
                 Wake::Rested

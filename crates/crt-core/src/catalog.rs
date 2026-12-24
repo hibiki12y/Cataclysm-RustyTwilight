@@ -22,6 +22,7 @@ pub(crate) mod cutting;
 mod descriptions;
 pub use descriptions::Described;
 mod dreams;
+pub use dreams::Dream;
 mod effect_kinds;
 pub(crate) use effect_kinds::EffectKind;
 mod emit;
@@ -349,6 +350,7 @@ pub struct Catalog {
     mutation_categories: BTreeMap<String, MutationCategory>,
     /// The species that each BN scent type attracts.
     pub(crate) scent_types: BTreeMap<String, BTreeSet<String>>,
+    dreams: Vec<dreams::Dream>,
     mutations: BTreeMap<String, Mutation>,
     magic: magic::MagicRules,
     implants: bionics::Implants,
@@ -981,6 +983,7 @@ struct Sources {
     mutation_categories: BTreeMap<String, MutationCategory>,
     /// The species that each BN scent type attracts.
     pub(crate) scent_types: BTreeMap<String, BTreeSet<String>>,
+    dreams: Vec<dreams::Dream>,
     mutations: BTreeMap<String, serde_json::Value>,
     enchantments: BTreeMap<String, serde_json::Value>,
     harvests: BTreeMap<String, Vec<HarvestEntry>>,
@@ -1111,6 +1114,10 @@ impl Sources {
                 let category = MutationCategory::read(text)?;
                 self.mutation_categories
                     .insert(category.id.clone(), category);
+                return Ok(());
+            }
+            "dream" => {
+                self.dreams.push(dreams::Dream::read(text)?);
                 return Ok(());
             }
             "mutation" => {
@@ -1437,6 +1444,7 @@ impl Sources {
             implants: self.implants,
             mutation_categories: self.mutation_categories,
             scent_types: self.scent_types,
+            dreams: self.dreams,
             mutations: mutations::resolve(self.mutations, &self.enchantments)?,
             palettes: self.palettes,
             region: Region::default(),
