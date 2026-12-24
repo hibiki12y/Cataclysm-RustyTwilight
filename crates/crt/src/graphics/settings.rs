@@ -50,6 +50,9 @@ pub(super) struct Settings {
     /// the file with it, so it is written only after a choice.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub language: Option<String>,
+    /// Optional BN soundpack folder name under `data/sound/`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soundpack: Option<String>,
 }
 
 impl Default for Settings {
@@ -65,6 +68,7 @@ impl Default for Settings {
             animate: true,
             fixed_camera: false,
             language: None,
+            soundpack: None,
         }
     }
 }

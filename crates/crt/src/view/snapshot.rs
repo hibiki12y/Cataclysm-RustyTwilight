@@ -14,7 +14,10 @@ use super::{
     Language, View,
 };
 use crate::{
-    client::status::Status,
+    client::{
+        sounds::{heard_for, Heard},
+        status::Status,
+    },
     controls::{Mode, Session},
 };
 
@@ -56,6 +59,9 @@ pub(crate) struct Snapshot {
     pub trap: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vehicle: Option<String>,
+    /// Sound cues heard during `action`. A front end plays them only when
+    /// `action` is strictly greater than the last action it played.
+    pub heard: Heard,
 }
 
 /// The survivor's own condition and the state of the game as numbers. It
@@ -235,6 +241,7 @@ impl Snapshot {
             blast_toll: view.toll_line(&game.mission, 95),
             trap: view.trap_feedback(&game.mission, 95),
             vehicle: view.vehicle_feedback(&game.mission, 95),
+            heard: heard_for(game),
         }
     }
 }
