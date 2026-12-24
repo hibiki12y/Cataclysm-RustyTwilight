@@ -5,9 +5,9 @@ mod atlas;
 mod audio;
 mod draw;
 mod projection;
+mod soundpack;
 use projection::{map_rect, Projection, Viewport};
 mod settings;
-mod soundpack;
 mod terrain;
 pub(crate) mod title;
 
@@ -215,6 +215,7 @@ struct Client {
     /// again, so a held arrow cannot go on as a walk.
     answered: Option<Keycode>,
     audio: Option<Audio>,
+    sound_cursor: client::sounds::SoundCursor,
     error: Option<String>,
 }
 
@@ -229,7 +230,7 @@ impl Client {
         let path = Settings::path();
         let prefs = Settings::read(path.as_deref());
         let (language, notices) = languages.open(initial(locale, &prefs));
-        let audio = Audio::open(sdl, root)
+        let audio = Audio::open(sdl, root, prefs.soundpack.as_deref())
             .map_err(|e| eprintln!("SDL audio unavailable: {e}"))
             .ok();
         if let Some(audio) = &audio {
@@ -251,6 +252,7 @@ impl Client {
             binding: None,
             answered: None,
             audio,
+            sound_cursor: client::sounds::SoundCursor::default(),
             error: notice_line(&notices, language),
         }
     }
@@ -459,7 +461,13 @@ impl Client {
                 Reply::Quit => return false,
                 Reply::Ignored => {}
                 Reply::Menu => self.menu = Some(0),
-                reply => *shown = Snapshot::new(game, self.status(Some(&reply)), self.language),
+                reply => {
+                    *shown = Snapshot::new(game, self.status(Some(&reply)), self.language);
+                    let cues = self.sound_cursor.take(&shown.heard);
+                    if let Some(audio) = self.audio.as_mut() {
+                        audio.play_heard(&self.prefs, cues, shown.heard.action);
+                    }
+                }
             },
         }
         true
@@ -891,6 +899,7 @@ impl Window<'_, '_, '_> {
             root,
         } = self;
         let mut shown = Snapshot::new(session, client.status(None), client.language);
+        let _ = client.sound_cursor.take(&shown.heard);
         let text_input = display.canvas.window().subsystem().text_input();
         loop {
             let covered = client.settings || client.tongue.is_some() || client.menu.is_some();
@@ -1111,6 +1120,7 @@ mod keyboard_tests {
             binding: None,
             answered: None,
             audio: None,
+            sound_cursor: client::sounds::SoundCursor::default(),
             error: None,
         }
     }
@@ -1287,6 +1297,7 @@ mod keyboard_tests {
             let request = client.key_down(key, Mod::empty(), false, session);
             table.with_storage(|_, _, storage| {
                 let mut shown = Snapshot::new(session, client.status(None), client.language);
+                let _ = client.sound_cursor.take(&shown.heard);
                 request.map_or(true, |r| client.handle(r, session, storage, &mut shown))
             })
         };

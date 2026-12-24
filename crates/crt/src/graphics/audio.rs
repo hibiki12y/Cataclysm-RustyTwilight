@@ -1,31 +1,43 @@
 //! The built-in BN sound pack contains two UI effects and no music.
 //! An original quiet chord loop is available even without an extra pack.
 
-use super::settings::Settings;
+use super::{settings::Settings, soundpack::Soundpack};
+use crate::client::sounds::SoundCue;
 use sdl2::{
     mixer::{self, Channel, Chunk, InitFlag, LoaderRWops, Sdl2MixerContext},
     AudioSubsystem,
 };
-use std::{f32::consts::TAU, path::Path};
+use std::{
+    collections::BTreeMap,
+    f32::consts::TAU,
+    path::{Path, PathBuf},
+};
 
 const RATE: i32 = 22_050;
 
 pub(super) struct Audio {
     tick: Option<Chunk>,
     error: Option<Chunk>,
+    pack: Option<Soundpack>,
+    cache: BTreeMap<PathBuf, Option<Chunk>>,
     loop_track: Chunk,
     _mixer: Sdl2MixerContext,
     _device: AudioSubsystem,
 }
 
 impl Audio {
-    pub fn open(sdl: &sdl2::Sdl, root: &Path) -> Result<Self, String> {
+    pub fn open(sdl: &sdl2::Sdl, root: &Path, selected: Option<&str>) -> Result<Self, String> {
         let device = sdl.audio()?;
         let mixer = mixer::init(InitFlag::OGG)?;
         mixer::open_audio(RATE, mixer::AUDIO_S16SYS, 2, 1024)?;
         mixer::allocate_channels(8);
         mixer::reserve_channels(1);
         let dir = root.join("data/sound/Basic");
+        let pack = selected
+            .filter(|name| !name.is_empty() && !name.contains(['/', '\\']))
+            .map(|name| root.join("data/sound").join(name))
+            .and_then(|path| Soundpack::load(&path).ok())
+            .or_else(|| Soundpack::load(&dir).ok());
         let tick = Chunk::from_file(dir.join("menu_move.ogg")).ok();
         let error = Chunk::from_file(dir.join("menu_error.ogg")).ok();
         let wav = encode_wav(&theme());
@@ -33,6 +45,8 @@ impl Audio {
         Ok(Self {
             tick,
             error,
+            pack,
+            cache: BTreeMap::new(),
             loop_track,
             _mixer: mixer,
             _device: device,
@@ -58,6 +72,37 @@ impl Audio {
         if let Some(chunk) = target {
             if let Ok(ch) = Channel::all().play(chunk, 0) {
                 ch.set_volume(i32::from(prefs.volume));
+            }
+        }
+    }
+
+    pub fn play_heard(&mut self, prefs: &Settings, cues: &[SoundCue], seed: u64) {
+        if !prefs.sounds || cues.is_empty() {
+            return;
+        }
+        let Some(pack) = &self.pack else {
+            return;
+        };
+        for (i, cue) in cues.iter().enumerate() {
+            let Some((path, pack_vol)) =
+                pack.pick_effect(&cue.id, &cue.variant, seed.wrapping_add(i as u64))
+            else {
+                continue;
+            };
+            let path = path.to_path_buf();
+            let chunk = self
+                .cache
+                .entry(path.clone())
+                .or_insert_with(|| Chunk::from_file(&path).ok());
+            if let Some(chunk) = chunk {
+                let vol = (u32::from(cue.volume) * u32::from(pack_vol) * u32::from(prefs.volume)
+                    / 10_000)
+                    .min(128) as i32;
+                if vol > 0 {
+                    if let Ok(ch) = Channel::all().play(chunk, 0) {
+                        ch.set_volume(vol);
+                    }
+                }
             }
         }
     }
