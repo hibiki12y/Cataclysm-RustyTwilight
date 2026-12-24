@@ -406,3 +406,78 @@ fn night_vision_ends_with_the_battery() {
     assert_eq!(name(&w), "goggles_nv");
     assert!(!w.can_see(p(9)));
 }
+
+/// Sounds from 120 to 129 dB never create a lingering 1-second `deaf` span on
+/// healthy ears, while already-deaf ears still shorten and can suffer eardrum
+/// ache pain (BN `sounds.cpp:2730-2740`).
+#[test]
+fn sub_130_db_never_starts_deaf_and_still_aches_deaf_ears() {
+    let calendar = Calendar::new(0, NOON, 14).unwrap();
+    let world = |seed| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["............"], "fill_ter": "t_dirt", "terrain": {"#": "t_wall"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+        w.seed_combat(7);
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_environment(calendar, seed).unwrap();
+        w.enable_senses(calendar).unwrap();
+        w
+    };
+    for seed in 0..200 {
+        for volume in [120, 127, 129] {
+            let mut w = world(seed);
+            w.emit_sound(HERE, volume).unwrap();
+            assert!(!w.native_modifiers().any(|e| e.id == "deaf"));
+            assert_eq!(deaf(&w), None);
+        }
+    }
+    let mut shortened = false;
+    let mut ached = false;
+    for seed in 0..200 {
+        let mut w = world(seed);
+        w.deafen(250).unwrap();
+        assert!(w.is_deaf());
+        let before_pain = w.injuries().unwrap().pain();
+        let before_left = deaf(&w).unwrap().0;
+        w.emit_sound(HERE, 127).unwrap();
+        if deaf(&w).unwrap().0 < before_left {
+            shortened = true;
+            if w.injuries().unwrap().pain() > before_pain {
+                ached = true;
+            }
+        }
+    }
+    assert!(shortened, "expected 127 dB to shorten deafness");
+    assert!(ached, "expected 127 dB to ache already-deaf ears");
+}
+
+/// A real flashbang's 180 dB noise flows through the same ear damage and
+/// immunity rules: 50 s bare, 10 s with ear plugs, none with PARTIAL_DEAF
+/// gear. (`bio_ears` immunity is wired in `conditions.rs` `wards_off("deaf")`
+/// and waits on `sm-bionic-senses` to list `bio_ears` as supported.)
+#[test]
+fn a_flashbang_deafens_through_the_same_ear_rules() {
+    use crt_core::BombSource;
+    let mut w = yard(NOON, &[]);
+    assert!(w.release_bomb("flashbang_act", HERE, BombSource::Survivor));
+    assert_eq!(deaf(&w), Some((50, 1)), "bare ears");
+
+    let mut w = yard(NOON, &[]);
+    wear(&mut w, "ear_plugs");
+    assert!(w.release_bomb("flashbang_act", HERE, BombSource::Survivor));
+    assert_eq!(deaf(&w), Some((10, 1)), "ear plugs");
+
+    let mut w = yard(NOON, &[]);
+    wear(&mut w, "powered_earmuffs_on");
+    assert!(w.release_bomb("flashbang_act", HERE, BombSource::Survivor));
+    assert_eq!(deaf(&w), None, "PARTIAL_DEAF gear");
+}

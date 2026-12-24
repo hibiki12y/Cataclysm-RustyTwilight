@@ -125,25 +125,29 @@ impl World<'_> {
                 return;
             }
             let ache = self.is_deaf();
-            if ache || seconds <= 0 {
+            if seconds <= 0 {
                 if let Ok(less) = u32::try_from(-seconds) {
-                    if self.shorten_effect("deaf", less, second) {
-                        continue;
+                    if less > 0 {
+                        self.shorten_effect("deaf", less, second);
                     }
                 }
-            }
-            let seconds = u32::try_from(seconds).unwrap_or(0);
-            let dose = Dose {
-                id: "deaf",
-                seconds: if ache {
-                    seconds.min(MOST_SECONDS)
-                } else {
-                    seconds
-                },
-                ..Dose::default()
-            };
-            if self.dose_at(dose, second).is_err() {
-                return;
+                if !ache {
+                    continue;
+                }
+            } else {
+                let seconds = u32::try_from(seconds).unwrap_or(0);
+                let dose = Dose {
+                    id: "deaf",
+                    seconds: if ache {
+                        seconds.min(MOST_SECONDS)
+                    } else {
+                        seconds
+                    },
+                    ..Dose::default()
+                };
+                if self.dose_at(dose, second).is_err() {
+                    return;
+                }
             }
             let pain = self.injuries.as_ref().map(|h| h.pain());
             if ache && !self.has_mutation("NOPAIN") && pain.is_some_and(|p| p < 10) {
