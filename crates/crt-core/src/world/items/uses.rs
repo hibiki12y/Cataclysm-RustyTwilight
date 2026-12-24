@@ -165,6 +165,26 @@ const RULES: &[Rule] = &[
         wave: gates::MISC_INSTRUMENTS_SURVEY,
         label: "Sonar scan",
     },
+    Rule {
+        action: "WEATHER_TOOL",
+        wave: gates::MISC_INSTRUMENTS_METERS,
+        label: "Check weather",
+    },
+    Rule {
+        action: "RADGLOVE",
+        wave: gates::MISC_INSTRUMENTS_METERS,
+        label: "Check radiation",
+    },
+    Rule {
+        action: "weigh_self",
+        wave: gates::MISC_INSTRUMENTS_METERS,
+        label: "Weigh yourself",
+    },
+    Rule {
+        action: "reveal_contents",
+        wave: gates::MISC_INSTRUMENTS_METERS,
+        label: "Open",
+    },
 ];
 
 /// One line of the use menu.
@@ -283,6 +303,10 @@ impl<'a> World<'a> {
             "gps_device" => return self.use_gps_device(id),
             "prospect_pick" => return self.use_prospect_pick(id),
             "sonar_scan" => return self.use_sonar_scan(id),
+            "WEATHER_TOOL" => return self.weather_tool_use(id),
+            "RADGLOVE" => return self.radglove_use(id),
+            "weigh_self" => return self.weigh_self_use(id),
+            "reveal_contents" => return self.reveal_contents_use(id),
             _ => {}
         }
         if self
