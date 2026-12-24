@@ -183,6 +183,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
 fn change(rule: &UseRule) -> Option<&Transform> {
     match rule {
         UseRule::Transform(rule) => Some(rule),
+        UseRule::DelayedTransform(rule) => Some(&rule.change),
         UseRule::SetTransform(set) => Some(&set.change),
         UseRule::SetTransformed(set) => Some(&set.change),
         UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
@@ -574,6 +575,10 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
         UseDenial::NoPartHelped => (
             "이 물품이 도움이 될 부위가 없습니다.".to_owned(),
             "No limb would benefit from it.".to_owned(),
+        ),
+        UseDenial::NotReady(seconds) => (
+            format!("{seconds}초 남았습니다."),
+            format!("{seconds} s remaining."),
         ),
         UseDenial::Incompatible => (
             "이 몸에는 맞지 않는 치료품입니다.".to_owned(),

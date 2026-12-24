@@ -125,6 +125,7 @@ pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
             UseRule::Firestarter(_)
             | UseRule::DeployFurn { .. }
             | UseRule::DeployTent(_)
+            | UseRule::DelayedTransform(_)
             | UseRule::Untyped
             | UseRule::Invalid(_) => return false,
         };
@@ -1058,6 +1059,7 @@ mod tests {
                 UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => return None,
                 UseRule::DeployFurn { .. }
                 | UseRule::DeployTent(_)
+                | UseRule::DelayedTransform(_)
                 | UseRule::Untyped
                 | UseRule::Invalid(_) => return None,
             };
