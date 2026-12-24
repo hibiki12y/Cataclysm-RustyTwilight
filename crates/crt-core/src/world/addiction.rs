@@ -272,7 +272,7 @@ impl World<'_> {
         let mut cravings: Vec<(String, i32, i32)> = Vec::new();
         let mut removed: Vec<String> = Vec::new();
         let mut stim_delta: i32 = 0;
-        let current_stim = self.needs().map_or(0, |n| n.stimulant);
+        let mut current_stim = self.needs().map_or(0, |n| n.stimulant);
         let painkiller = self
             .needs()
             .and_then(|n| n.effect_symptoms)
@@ -302,6 +302,7 @@ impl World<'_> {
                         .map_or((0, None), |(i, m)| (*i, m.as_deref()));
                     let in_withdrawal =
                         entry.sated_secs <= 0 && entry.intensity >= MIN_ADDICTION_LEVEL;
+                    let mut opiate_doped = false;
                     if !in_withdrawal {
                         entry.withdrawal_timer_secs = 0;
                     } else if interval <= 0 || entry.withdrawal_timer_secs <= 0 {
@@ -318,6 +319,7 @@ impl World<'_> {
                                         && rng.below((400 - 20 * intensity).max(1) as u64) == 0
                                     {
                                         stim_delta -= 1;
+                                        current_stim = (current_stim - 1).clamp(-200, 200);
                                     }
                                 }
                             }
@@ -331,6 +333,7 @@ impl World<'_> {
                                         && (rng.below(11) as i32) < intensity
                                     {
                                         stim_delta -= 1;
+                                        current_stim = (current_stim - 1).clamp(-200, 200);
                                     }
                                 }
                             }
@@ -347,7 +350,11 @@ impl World<'_> {
                                 }
                             }
                             "opiate" => {
-                                if painkiller < 35 && rng.below(20) == 0 {
+                                if painkiller >= 35 {
+                                    // BN `addiction.cpp:259-262`: pin sated at 0 while doped up.
+                                    entry.sated_secs = 0;
+                                    opiate_doped = true;
+                                } else if rng.below(20) == 0 {
                                     let roll = (1 + rng.below(20)) + (1 + rng.below(20));
                                     if (roll as i32) < intensity {
                                         if let Some(morale) = craving_morale {
@@ -363,6 +370,7 @@ impl World<'_> {
                             "amphetamine" => {
                                 if second % 180 == 0 && current_stim > -75 {
                                     stim_delta -= 1;
+                                    current_stim = (current_stim - 1).clamp(-200, 200);
                                 }
                                 let roll = (1 + rng.below(100)) + (1 + rng.below(100));
                                 if (roll as i32) < intensity {
@@ -407,6 +415,9 @@ impl World<'_> {
                         }
                     } else {
                         entry.withdrawal_timer_secs = entry.withdrawal_timer_secs.saturating_sub(1);
+                    }
+                    if opiate_doped {
+                        continue;
                     }
                     entry.sated_secs -= 1;
                     if entry.sated_secs - 600 * i64::from(entry.intensity) < recovery_limit {

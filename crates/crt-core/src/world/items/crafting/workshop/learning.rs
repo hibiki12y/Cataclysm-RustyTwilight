@@ -156,6 +156,7 @@ impl World<'_> {
             + self.implant_stat("INT")
             + self.relic_stat("INTELLIGENCE", base)
             + self.native_bonus(|e| e.intelligence)
+            + self.addiction_stat_penalties()[3]
             + self.spell_bonus(|r| r.intelligence))
         .clamp(1, self.stat_limit(20).into()) as u8
     }

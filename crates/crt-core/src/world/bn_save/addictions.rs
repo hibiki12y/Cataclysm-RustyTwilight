@@ -1,9 +1,9 @@
 //! Import BN `player.addictions` array (`src/savegame_json.cpp:4162-4184`).
 
-use anyhow::{Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde_json::Value;
 
-use crate::world::addiction::AddictionEntry;
+use crate::world::addiction::{AddictionEntry, MAX_ADDICTION_LEVEL};
 
 /// Legacy BN `enum add_type` integer mapping (`src/addiction.cpp:104-126`).
 fn legacy_kind(code: i64) -> Option<&'static str> {
@@ -33,6 +33,7 @@ pub(super) fn read(value: &Value) -> Result<Vec<AddictionEntry>> {
     let list = value.as_array().context("invalid BN addictions array")?;
     let mut entries = Vec::with_capacity(list.len());
     for row in list {
+        ensure!(row.is_object(), "invalid BN addiction entry");
         let kind = match row.get("type").and_then(Value::as_str) {
             Some(id) if !id.is_empty() => id.to_owned(),
             _ => match row
@@ -41,11 +42,18 @@ pub(super) fn read(value: &Value) -> Result<Vec<AddictionEntry>> {
                 .and_then(legacy_kind)
             {
                 Some(id) => id.to_owned(),
-                None => continue,
+                None => bail!("unknown BN addiction type in save"),
             },
         };
-        let intensity = row["intensity"].as_i64().unwrap_or(0) as i32;
-        if intensity <= 0 {
+        let raw_intensity = row["intensity"]
+            .as_i64()
+            .context("invalid BN addiction intensity")?;
+        let intensity = i32::try_from(raw_intensity).context("BN addiction intensity overflow")?;
+        ensure!(
+            (0..=MAX_ADDICTION_LEVEL).contains(&intensity),
+            "invalid BN addiction intensity {intensity}"
+        );
+        if intensity == 0 {
             continue;
         }
         let sated_secs = row["sated"].as_i64().unwrap_or(0);

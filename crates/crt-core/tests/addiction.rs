@@ -76,13 +76,13 @@ fn all_13_addiction_types_and_core_addictive_items_load() {
             with_potential += 1;
         }
     }
-    assert!(
-        with_type >= 169,
-        "expected >= 169 items with type, got {with_type}"
+    assert_eq!(
+        with_type, 175,
+        "expected 175 core items with addiction type, got {with_type}"
     );
-    assert!(
-        with_potential >= 160,
-        "expected >= 160 items with positive potential, got {with_potential}"
+    assert_eq!(
+        with_potential, 169,
+        "expected 169 core items with positive addiction potential, got {with_potential}"
     );
 }
 
@@ -145,9 +145,8 @@ fn withdrawal_stat_penalties_match_bn_types() {
         // Advance past the sated window (default 2 h; extra doses add time).
         let sated = w.addictions().unwrap()[kind].sated_secs as u32;
         w.advance_time((sated + 1) * 100).unwrap();
-        if w.has_addiction(kind) {
-            assert_eq!(w.addiction_stat_penalties(), expected, "{kind}");
-        }
+        assert!(w.has_addiction(kind), "{kind} must remain active");
+        assert_eq!(w.addiction_stat_penalties(), expected, "{kind}");
     }
 }
 
@@ -174,4 +173,85 @@ fn snapshot_round_trips_addictions_and_older_wave_disables_them() {
     old.add_addiction("nicotine", 101);
     assert!(old.addictions().is_none());
     assert_eq!(old.addiction_stat_penalties(), [0, 0, 0, 0]);
+}
+
+/// Checks: tampered addiction snapshots are rejected on restore (`0.209.0`
+/// carrying addictions, empty `entries`, unknown addiction type, and
+/// `intensity` outside `1..=20`). Why: `Addictions::validate` must refuse
+/// unreachable or pre-wave states. How: mutate the saved snapshot JSON and
+/// assert `restore_snapshot` returns `Err`.
+#[test]
+fn tampered_addictions_snapshot_is_rejected() {
+    let mut w = world(Wave::CURRENT);
+    for _ in 0..10 {
+        w.add_addiction("nicotine", 101);
+    }
+    let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+
+    // Empty entries map rejected.
+    let mut empty = saved.clone();
+    empty["features"]["addictions"]["entries"] = json!({});
+    let snap: crt_core::WorldSnapshot = serde_json::from_value(empty).unwrap();
+    assert!(world(Wave::CURRENT)
+        .restore_snapshot(&snap, |_| unreachable!("one zone"))
+        .is_err());
+
+    // Unknown addiction type rejected.
+    let mut unknown = saved.clone();
+    unknown["features"]["addictions"]["entries"] = json!({
+        "bogus": { "kind": "bogus", "intensity": 3, "sated_secs": 0 }
+    });
+    let snap: crt_core::WorldSnapshot = serde_json::from_value(unknown).unwrap();
+    assert!(world(Wave::CURRENT)
+        .restore_snapshot(&snap, |_| unreachable!("one zone"))
+        .is_err());
+
+    // Intensity 0 and > 20 rejected.
+    for bad in [0, 21] {
+        let mut edited = saved.clone();
+        edited["features"]["addictions"]["entries"]["nicotine"]["intensity"] = json!(bad);
+        let snap: crt_core::WorldSnapshot = serde_json::from_value(edited).unwrap();
+        assert!(
+            world(Wave::CURRENT)
+                .restore_snapshot(&snap, |_| unreachable!("one zone"))
+                .is_err(),
+            "intensity {bad} must be rejected"
+        );
+    }
+
+    // Earlier wave 0.209.0 carrying addictions rejected.
+    let snap: crt_core::WorldSnapshot = serde_json::from_value(saved).unwrap();
+    assert!(world(Wave::of_release("0.209.0").unwrap())
+        .restore_snapshot(&snap, |_| unreachable!("one zone"))
+        .is_err());
+}
+
+/// Checks: `ADDICTIVE` increases acquisition rate while `NONADDICTIVE` lowers
+/// it. Why: S01 acceptance requires trait modifiers from `mutations.json`.
+/// How: grant each trait to worlds with the same caffeine doses across 120
+/// time offsets and compare acquisition counts.
+#[test]
+fn addictive_and_nonaddictive_traits_change_acquisition() {
+    let sample = |trait_id: Option<&str>| {
+        let mut got = 0;
+        for step in 0..120_u32 {
+            let mut w = world(Wave::CURRENT);
+            if let Some(id) = trait_id {
+                w.enable_mutations(&[id]).unwrap();
+            }
+            w.advance_time(step * 100).unwrap();
+            w.add_addiction("caffeine", 30);
+            if w.addictions().is_some() {
+                got += 1;
+            }
+        }
+        got
+    };
+    let resistant = sample(Some("NONADDICTIVE"));
+    let plain = sample(None);
+    let addictive = sample(Some("ADDICTIVE"));
+    assert!(
+        resistant < plain && plain < addictive,
+        "expected resistant ({resistant}) < plain ({plain}) < addictive ({addictive})"
+    );
 }
