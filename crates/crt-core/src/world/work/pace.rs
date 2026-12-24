@@ -16,6 +16,11 @@ pub(super) struct Hand<'a> {
     /// BN's `fine_detail_vision_mod`: 1 is perfect, 11 is blind.
     pub vision: f32,
     pub morale: i32,
+    /// Number of awake nearby helpers assisting this activity (already capped
+    /// to `rule.max_assistants`, 0 when gated off).
+    pub assistants: u32,
+    /// Worker's `speech` skill level for `calc_assistants_factor`.
+    pub speech: i32,
     pub stat: &'a dyn Fn(Stat) -> i32,
     pub skill: &'a dyn Fn(&str) -> i32,
     /// The best level of a quality in reach, or zero.
@@ -48,6 +53,12 @@ pub(super) fn rate(rule: &PaceRule, hand: &Hand<'_>) -> u32 {
     }
     if rule.light && hand.vision > FINE_VISION {
         total *= (1. - (hand.vision - FINE_VISION) / 7.).clamp(0.05, 2.);
+    }
+    if rule.max_assistants > 0 && hand.assistants > 0 {
+        total *= super::helpers::assistants_factor(
+            hand.assistants.min(rule.max_assistants),
+            hand.speech,
+        );
     }
     // A float cast saturates, so no worker can leave the range.
     ((total * 100.).round() as u32).clamp(1, MOST)
@@ -157,6 +168,8 @@ mod tests {
                 speed: case.speed,
                 vision: case.vision,
                 morale: case.morale,
+                assistants: 0,
+                speech: 0,
                 stat: &|stat| case.stats[stat as usize],
                 skill: &|id| level(case.skills, id),
                 quality: &|id| level(case.tools, id),

@@ -6,7 +6,7 @@ use super::{
     ensure, range, BTreeMap, BuildReport, Consumption, Context, Deserialize, Point, RecipeCatalog,
     Result, Serialize, World,
 };
-use crate::{Cell, Direction};
+use crate::{world::gates, Cell, Direction};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -101,14 +101,22 @@ impl World<'_> {
         100
     }
     pub(super) fn construction_rate(&self) -> u32 {
+        #[allow(unused_mut)]
+        let mut base = 100_u32;
         #[cfg(feature = "lua")]
         if self
             .lua_rpg()
             .is_some_and(|r| r.has_rpg_trait("RPG_TRAIT_MASTER_CRAFTSMAN"))
         {
-            return self.maximum_construction_rate();
+            base = self.maximum_construction_rate();
         }
-        100
+        if self.in_wave(gates::ITEMS_WORK_HELPERS) {
+            let helpers = self.work_helpers(u32::MAX).len();
+            let mult = crate::world::work::helpers::construction_assistant_multiplier(helpers);
+            ((base as f32 / mult).round() as u32).max(base)
+        } else {
+            base
+        }
     }
     pub fn construction_time(&self, moves: u32) -> u32 {
         self.worked_moves(self.build_total(moves))

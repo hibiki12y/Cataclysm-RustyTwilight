@@ -584,6 +584,15 @@ impl World<'_> {
         let morale = self.training().map_or(0, |t| t.effective_morale());
         let needs_light = rule.light && survivor;
         let bench = bulk.map_or(1., |(mass, volume)| self.best_bench(mass, volume));
+        let (assistants, speech) =
+            if survivor && self.in_wave(gates::ITEMS_WORK_HELPERS) && rule.max_assistants > 0 {
+                (
+                    self.work_helpers(rule.max_assistants).len() as u32,
+                    i32::from(self.skill("speech")),
+                )
+            } else {
+                (0, 0)
+            };
         Pace::Fixed(pace::rate(
             rule,
             &pace::Hand {
@@ -591,6 +600,8 @@ impl World<'_> {
                 speed: self.worker_speed(worker),
                 vision: if needs_light { self.fine_vision() } else { 1. },
                 morale: if survivor { i32::from(morale) } else { 0 },
+                assistants,
+                speech,
                 stat: &stat,
                 skill: &skill,
                 quality: &quality,

@@ -265,6 +265,7 @@ impl<'a> World<'a> {
         }
         // Light and sight follow the new tile and what now lies around it.
         self.refresh_senses();
+        self.award_construction_xp(plan);
         Ok(leftovers)
     }
 

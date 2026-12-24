@@ -36,6 +36,9 @@ pub(crate) struct ActivityRule {
 /// crafting, is empty: the activity names its own needs.
 #[derive(Debug, Default)]
 pub(crate) struct PaceRule {
+    /// BN `complex_moves.max_assistants` (0..=32). Zero means helpers do not
+    /// speed up this activity.
+    pub max_assistants: u32,
     /// The load of a workbench slows the work, see `World::best_bench`.
     pub bench: bool,
     pub speed: bool,
@@ -92,6 +95,7 @@ fn read(row: &Value) -> Result<ActivityRule> {
     let pace = match row.get("complex_moves") {
         None => None,
         Some(moves) => Some(PaceRule {
+            max_assistants: moves["max_assistants"].as_u64().unwrap_or(0).min(32) as u32,
             bench: flag(moves, "bench", false),
             speed: flag(moves, "speed", false),
             light: flag(moves, "light", false),

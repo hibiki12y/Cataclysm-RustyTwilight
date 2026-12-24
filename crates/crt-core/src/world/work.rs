@@ -30,7 +30,7 @@ mod burrow;
 mod communion;
 mod devices;
 pub(super) mod engine;
-mod helpers;
+pub(in crate::world) mod helpers;
 mod pace;
 mod table;
 #[cfg(test)]
