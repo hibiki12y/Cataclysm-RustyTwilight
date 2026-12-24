@@ -222,10 +222,10 @@ mod tests {
         assert!(w.item_state(pack).is_none());
     }
 
-    /// Eating `EATEN_HOT` food grants `morale_food_hot` only when warmed by a
-    /// heater or already hot; non-`EATEN_HOT` food never spends a heater.
+    /// Eating `EATEN_HOT` food grants `morale_food_hot` only when a toggled
+    /// heater warms it; other food never spends a heater charge.
     #[test]
-    fn eaten_hot_morale_bonus_with_heater_or_warm_food_only() {
+    fn eaten_hot_morale_bonus_with_a_toggled_heater_only() {
         let mut cold_world = world(Wave::CURRENT);
         let soup = carry(&mut cold_world, "soup");
         let _plate = carry(&mut cold_world, "hotplate"); // untoggled
