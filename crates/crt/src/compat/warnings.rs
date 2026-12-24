@@ -159,6 +159,10 @@ const RETIRED: &[(&str, &str)] = &[
         "Health was limited to the CRT integer range.",
         "건강 수치를 CRT 정수 범위로 맞췄습니다.",
     ),
+    (
+        "The {} will not go off, because this game has no rule for its gas, fire or flash. Its remaining fuse was dropped.",
+        "{}: 가스, 불이나 섬광을 다루는 규칙이 없어 터지지 않습니다. 남은 시간은 제외했습니다.",
+    ),
 ];
 
 /// Why a mission is only a record.
