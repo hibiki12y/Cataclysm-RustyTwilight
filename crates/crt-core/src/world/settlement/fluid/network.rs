@@ -11,6 +11,10 @@ use serde::{Deserialize, Serialize};
 use super::{index, point, Map, Point, World};
 use crate::world::gates;
 
+mod import;
+mod pairs;
+pub(in crate::world) use import::NativeFluids;
+
 /// Overmap-tile coordinate `(omt_x, omt_y, z)`.
 pub type FluidOmt = (i32, i32, i32);
 
@@ -40,33 +44,10 @@ pub struct FluidStats {
 pub(in crate::world::settlement) struct FluidNetworks {
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     links: BTreeSet<(FluidOmt, FluidOmt)>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "rows")]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty", with = "pairs")]
     stores: BTreeMap<FluidOmt, BTreeMap<String, u64>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     assigned: BTreeMap<String, BTreeMap<u32, String>>,
-}
-
-/// A JSON object cannot have a tile as its key, so the stores are saved as
-/// pairs of a tile and its liquids.
-mod rows {
-    use super::{BTreeMap, FluidOmt};
-    use serde::{de::Error, Deserialize, Deserializer, Serializer};
-
-    type Stores = BTreeMap<FluidOmt, BTreeMap<String, u64>>;
-
-    pub(super) fn serialize<S: Serializer>(stores: &Stores, to: S) -> Result<S::Ok, S::Error> {
-        to.collect_seq(stores)
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Stores, D::Error> {
-        let rows = Vec::<(FluidOmt, BTreeMap<String, u64>)>::deserialize(from)?;
-        let count = rows.len();
-        let stores: Stores = rows.into_iter().collect();
-        if stores.len() != count {
-            return Err(D::Error::custom("repeated fluid store"));
-        }
-        Ok(stores)
-    }
 }
 
 fn edge(a: FluidOmt, b: FluidOmt) -> (FluidOmt, FluidOmt) {

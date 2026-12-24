@@ -125,7 +125,9 @@ fn hot_fields_burn_the_survivor() {
 
     let mut old = older();
     apply(&mut old, Incendiary, 3);
-    assert!(BodyPart::MAIN.into_iter().all(|part| damage(&old, part) == 0));
+    assert!(BodyPart::MAIN
+        .into_iter()
+        .all(|part| damage(&old, part) == 0));
 }
 
 /// Bees sting, a vent closes under the foot and a rift throws the survivor

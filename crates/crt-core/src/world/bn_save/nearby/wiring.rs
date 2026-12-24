@@ -6,7 +6,7 @@ use crate::world::settlement::Wiring;
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeSet;
 
-fn nodes<'a>(areas: impl Iterator<Item = &'a Nearby>) -> BTreeSet<Abs> {
+pub(super) fn nodes<'a>(areas: impl Iterator<Item = &'a Nearby>) -> BTreeSet<Abs> {
     areas
         .flat_map(|area| {
             let [x, y, z] = area.origin;

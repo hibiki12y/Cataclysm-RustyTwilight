@@ -215,8 +215,7 @@ impl World<'_> {
         let n = u16::from(level);
         let riding = self.in_vehicle();
         let inside = self.inside_vehicle();
-        let fire_proof =
-            self.bionic_active("bio_heatsink") || self.wears_item("rm13_armor_on");
+        let fire_proof = self.bionic_active("bio_heatsink") || self.wears_item("rm13_armor_on");
         match kind {
             Sap if !riding => self.consume_field(self.player, Sap, 1),
             Sludge if !riding => {
@@ -233,9 +232,7 @@ impl World<'_> {
                 {
                     self.field_dose("teargas", 20, Some("eyes"), second);
                 }
-                if level > 1
-                    && (!inside || rng.below(3) == 0)
-                    && penetrates(&mut rng, 2 * n, eyes)
+                if level > 1 && (!inside || rng.below(3) == 0) && penetrates(&mut rng, 2 * n, eyes)
                 {
                     self.field_dose("blind", 10, Some("eyes"), second);
                 }
@@ -464,9 +461,8 @@ impl World<'_> {
         let flag = |f: &str| {
             def.is_some_and(|d| d.flags.contains(f)) || self.zombies[i].has_monster_flag(f)
         };
-        let made = |set: &[&str]| {
-            def.is_some_and(|d| set.iter().any(|m| d.combat.materials.contains(*m)))
-        };
+        let made =
+            |set: &[&str]| def.is_some_and(|d| set.iter().any(|m| d.combat.materials.contains(*m)));
         let species = |s: &str| def.is_some_and(|d| d.species.contains(s));
         let immune = |ty| def.is_some_and(|d| d.combat.immune(ty));
         let (digs, fly) = (flag("DIGS"), flag("FLIES"));
@@ -606,8 +602,8 @@ impl World<'_> {
         }
         if sap > 0 && self.advanced_tactics_enabled() {
             let timers = &mut self.zombies[i].timers;
-            timers.sap_until = (timers.sap_until.max(now) + sap * SECOND)
-                .min(now + SAP_LIMIT * SECOND);
+            timers.sap_until =
+                (timers.sap_until.max(now) + sap * SECOND).min(now + SAP_LIMIT * SECOND);
         }
         if down && self.advanced_tactics_enabled() {
             let timers = &mut self.zombies[i].timers;
@@ -625,9 +621,9 @@ impl World<'_> {
         if jump {
             let mut rng = self.field_rolls(second, Fatigue, u64::MAX - 1 - slot as u64);
             if let Some(to) = self.field_landing(at, &mut rng) {
-                let swims = self.zombies[i]
-                    .definition
-                    .map_or(true, |d| d.allows_water_depth(self.map.at(to).expect("free")));
+                let swims = self.zombies[i].definition.map_or(true, |d| {
+                    d.allows_water_depth(self.map.at(to).expect("free"))
+                });
                 if swims {
                     self.zombies[i].position = to;
                     self.release_grabs(Some(i));
