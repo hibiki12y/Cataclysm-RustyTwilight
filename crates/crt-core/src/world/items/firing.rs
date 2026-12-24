@@ -2,7 +2,7 @@
 //! time or disturb aim. DEFAULT can itself be a multi-round mode.
 
 mod auxiliary;
-pub(in crate::world) use auxiliary::{format_aux_mode, parse_aux_mode};
+pub(in crate::world) use auxiliary::{format_aux_mode, parse_aux_mode, AUX_MODE_PREFIX};
 
 use super::World;
 use anyhow::{ensure, Context, Result};
@@ -120,6 +120,8 @@ impl<'a> World<'a> {
         let next = &modes[(index + 1) % modes.len()];
         if id == 0 {
             self.set_mech_mode((next != "DEFAULT").then(|| next.clone()));
+        } else if let Some(mod_id) = parse_aux_mode(next) {
+            self.select_auxiliary(id, Some(mod_id))?;
         } else if next == "DEFAULT" {
             self.items.ammo.modes.remove(&id);
         } else {

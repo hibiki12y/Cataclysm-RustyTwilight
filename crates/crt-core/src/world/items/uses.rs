@@ -159,6 +159,11 @@ const RULES: &[Rule] = &[
         label: "Make noise",
     },
     Rule {
+        action: "TOGGLE_UPS_CHARGING",
+        wave: gates::ITEMS_UPS,
+        label: "Toggle UPS charging",
+    },
+    Rule {
         action: "unfold_vehicle",
         wave: gates::VEH_WORKSHOP,
         label: "Unfold vehicle",
@@ -408,6 +413,9 @@ impl<'a> World<'a> {
         }
         if matches!(action.action.as_str(), "HOTPLATE" | "HEATPACK") {
             return self.toggle_heats_food(id);
+        }
+        if action.action == "TOGGLE_UPS_CHARGING" {
+            return self.toggle_ups_use(id);
         }
         if action.action == "CAMERA" {
             return self.use_camera(id);
@@ -660,6 +668,22 @@ impl<'a> World<'a> {
         }
         *self = next;
         Ok(report)
+    }
+
+    /// BN `toggle_ups_charging`: it takes no time.
+    fn toggle_ups_use(&self, id: u64) -> Option<Result<Used<'a>, UseDenial>> {
+        let kind = self.items.batch(id)?.1.kind;
+        let mut world = self.clone();
+        world.toggle_ups_charging(id).ok()?;
+        Some(Ok(Used {
+            world,
+            report: UseReport {
+                before: kind,
+                after: kind,
+                moves: 0,
+                care: None,
+            },
+        }))
     }
 
     /// Bind the parameters of the usable actions of one item type to the save.

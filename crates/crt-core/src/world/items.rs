@@ -24,6 +24,7 @@ mod durability;
 mod fire;
 pub(in crate::world) use fire::jobs::{FINGER, LIGHT};
 mod firing;
+pub(in crate::world) use firing::AUX_MODE_PREFIX;
 mod fish_traps;
 mod flaming;
 mod food;
