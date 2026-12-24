@@ -41,12 +41,12 @@ mod monsters;
 mod pet_habits;
 #[path = "../plant_attacks.rs"]
 mod plant_attacks;
+#[path = "../robot_nurse.rs"]
+mod robot_nurse;
 #[path = "../support_attacks.rs"]
 mod support_attacks;
 #[path = "../swarm_attacks.rs"]
 mod swarm_attacks;
-#[path = "../robot_nurse.rs"]
-mod robot_nurse;
 #[path = "../tactics.rs"]
 mod tactics;
 #[path = "../uncanny_attacks.rs"]
