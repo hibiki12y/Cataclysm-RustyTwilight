@@ -60,6 +60,28 @@ impl CombatCondition {
         }
     }
 
+    /// The longest effect that a contact attack or a blow can give.
+    pub(in crate::world) fn contact_seconds(self, data: &Catalog) -> u16 {
+        let id = match self {
+            Downed => "downed",
+            Dazed => "stunned",
+            Unsteady => "bouldering",
+            Poisoned => "poison",
+            BadlyPoisoned => "badpoison",
+            Weakened => "venom_weaken",
+            _ => return 0,
+        };
+        let defs = data.monster_definitions();
+        defs.flat_map(|d| {
+            let contacts = d.tactics.contacts.values().flat_map(|a| &a.effects);
+            contacts.chain(&d.blows.effects)
+        })
+        .filter(|e| e.id == id && e.chance > 0)
+        .map(|e| u16::try_from(e.seconds).unwrap_or(u16::MAX))
+        .max()
+        .unwrap_or(0)
+    }
+
     pub(in crate::world) fn max_seconds(self, data: &Catalog, mount_fear: bool) -> u16 {
         if matches!(self, BadlyPoisoned | Sapped) {
             return 1800;
@@ -124,6 +146,11 @@ impl CombatEffects {
                     kind.max_seconds(data, world.native_mount_fear_enabled())
                         .max(if water && kind == Poisoned { 4 * 60 } else { 0 })
                         .max(if bursts { kind.burst_seconds() } else { 0 })
+                        .max(if world.contacts_enabled() {
+                            kind.contact_seconds(data)
+                        } else {
+                            0
+                        })
                         // A thrown survivor lies for up to 1 + 3 seconds.
                         .max(
                             if kind == Downed
@@ -158,6 +185,10 @@ impl World<'_> {
             "combat effects require new advanced world"
         );
         let rules = self.map.catalog().combat_effects_hash()?;
+        if self.in_wave(crate::world::gates::COMBAT_CONTACT_ATTACKS) {
+            let contacts = self.map.catalog().contact_hash()?;
+            self.tactics.as_mut().expect("advanced").contact_rules = Some(contacts);
+        }
         self.tactics.as_mut().expect("advanced").effects = Some(CombatEffects {
             rules,
             conditions: BTreeMap::new(),
@@ -256,6 +287,21 @@ impl World<'_> {
         .into_iter()
         .filter_map(|(kind, n)| self.afflicted(kind, self.elapsed_moves).then_some(n))
         .sum()
+    }
+    /// What an old condition of the same effect already takes from hit and dodge.
+    pub(in crate::world) fn old_penalty(&self, id: &str, now: u64) -> f32 {
+        let inhaled = self.combat_effects().is_some_and(|e| e.inhaled_poison);
+        let (kind, points) = match id {
+            "poison" => (Poisoned, if inhaled { 1. } else { 0. }),
+            "badpoison" => (BadlyPoisoned, 2.),
+            "dazed" => (Dazed, 2.),
+            _ => return 0.,
+        };
+        if self.afflicted(kind, now) {
+            points
+        } else {
+            0.
+        }
     }
     pub(in crate::world) fn combat_accuracy_penalty(&self, now: u64) -> f32 {
         [
@@ -486,7 +532,7 @@ impl World<'_> {
         let actor = &self.zombies[index];
         if !(profile.consider[0]..=profile.consider[1]).contains(&range)
             || (kind != Leap && !(profile.range[0]..=profile.range[1]).contains(&range))
-            || (profile.requires_grab && (range != 1 || actor.timers.holding_until <= now))
+            || (profile.requires_grab && (range != 1 || !self.grip_met(index, now)))
             || self.boarded_vehicle().is_some()
             || !self.sees_survivor(actor, now)
             || (!self.traces_monster_projectile(kind)
@@ -508,6 +554,12 @@ impl World<'_> {
             }),
             _ => true,
         }
+    }
+    /// BN's `requires_grab`: the survivor is held by anybody, or this monster
+    /// has a grip. Older campaigns ask for its own grip alone.
+    pub(super) fn grip_met(&self, index: usize, now: u64) -> bool {
+        self.zombies[index].timers.holding_until > now
+            || self.contacts_enabled() && self.held_at(now)
     }
     pub(super) fn use_profile(
         &mut self,

@@ -318,6 +318,11 @@ impl World<'_> {
             self.leave_scent();
         }
         self.player = target;
+        if moved && self.contacts_enabled() && self.native_modifier_active("grabbed") {
+            // BN's try_remove_grab: without a holder the first step frees.
+            // The effect needs the timed effects, so it cannot be refused.
+            let _ = self.end_effect("grabbed", None);
+        }
         if let Some(i) = self.ridden_index() {
             // game::place_player resolves the mount before the avatar's field pass.
             self.zombies[i].position = target;

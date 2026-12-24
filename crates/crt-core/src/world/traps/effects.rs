@@ -38,6 +38,7 @@ pub(super) fn active(t: &Trap) -> bool {
 
 fn report(defender: Combatant) -> AttackReport {
     AttackReport {
+        effects: Vec::new(),
         source: AttackSource::Trap,
         technique: None,
         trajectory: None,

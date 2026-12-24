@@ -201,6 +201,7 @@ fn wave(stats: ExplosionStats, distance: u16, size_penalty: i16) -> u16 {
 
 pub(super) fn blast_report(defender: Combatant) -> AttackReport {
     AttackReport {
+        effects: Vec::new(),
         attacker: Combatant::Player,
         unseen_attacker: false,
         defender,

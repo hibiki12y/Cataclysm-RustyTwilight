@@ -551,6 +551,9 @@ impl View {
         if lost > 0 {
             text.push_str(&format!("  -{lost} HP"));
         }
+        for id in &attack.effects {
+            text.push_str(&format!("  {}", super::effects::name(self.language, id, 1)));
+        }
         if let Some(block) = &attack.block {
             text.push_str(&format!("  {} {}", tr("막음", "Block"), block.prevented));
         }

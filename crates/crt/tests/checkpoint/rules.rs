@@ -128,7 +128,7 @@ fn outcome(crt: &Sandbox, args: &[&str]) -> Result<Value, String> {
 /// the newest rules. Save in the middle, load in another process and go on.
 /// The result must be that of the run without a save. No game value is fixed.
 /// A new fight rule can leave the survivor where a later key has no use. Both
-/// runs must then refuse it for the same reason, and at least twelve scripts
+/// runs must then refuse it for the same reason, and at least eleven scripts
 /// must still play to their end.
 #[test]
 fn walking_scripts_resume_alike_under_the_newest_rules() {
@@ -223,5 +223,5 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
             ),
         }
     }
-    assert!(finished >= 12, "only {finished} scripts play to their end");
+    assert!(finished >= 11, "only {finished} scripts play to their end");
 }

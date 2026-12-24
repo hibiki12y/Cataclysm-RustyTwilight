@@ -158,13 +158,13 @@ impl World<'_> {
             SpecialAttack::Smash => {
                 range == 1
                     && self.boarded_vehicle().is_none()
-                    && (!def.tactics.smash_requires_grab || actor.timers.holding_until > now)
+                    && (!def.tactics.smash_requires_grab || self.grip_met(index, now))
             }
             _ => false,
         }
     }
 
-    pub(super) fn knock_player_back(&mut self, from: Point, strength: u16) {
+    pub(in crate::world) fn knock_player_back(&mut self, from: Point, strength: u16) {
         if self.current_bonuses().throw_immune {
             return;
         }

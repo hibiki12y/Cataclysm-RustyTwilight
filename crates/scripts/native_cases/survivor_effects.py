@@ -14,7 +14,7 @@ PERMANENT = ("beartrap", "dermatik")
 # BN adds visuals while the hallucinations last. CRT has a rule for that
 # effect, so it is one of the timed effects and not in this list.
 # A dressing goes with the wounds, and the haze of exhaustion runs in play.
-PLAYING = ("took_prozac", "sleep_deprived", "visuals", "disinfected", "hallu")
+PLAYING = ("took_prozac", "sleep_deprived", "visuals", "disinfected", "hallu", "grabbed")
 
 
 def kept(report):
@@ -42,14 +42,17 @@ def verify(stage):
 
 def resume(run):
     """Wait in CRT for the time between two BN saves and get the later list."""
-    for start, end, turns in (
-        ("dormant_applied", "dormant_10", 10),
-        ("dormant_10", "dormant_100", 90),
+    # `grabbed` level 2 reduces speed to 80, so each wait takes 125 moves
+    # until its lingering turn ends (31s = 25 waits = 3125 moves after
+    # dormant_10, then 59 waits at speed 100 = 9025 moves).
+    for start, end, waits, moves in (
+        ("dormant_applied", "dormant_10", 8, 1000),
+        ("dormant_10", "dormant_100", 84, 9025),
     ):
-        report = run.play("waited", ["--load", start], "." * turns)
+        report = run.play("waited", ["--load", start], "." * waits)
         actual, expected = kept(report), kept(run.initial[end])
         check(
-            report["elapsed_moves"] == turns * 100 and actual == expected,
-            f"{start} after {turns} turns: {actual}, BN {expected}",
+            report["elapsed_moves"] == moves and actual == expected,
+            f"{start} after {waits} waits: moves={report['elapsed_moves']} {actual}, BN {expected}",
         )
     run.say("Verified the end of effects without behaviour between the BN saves")

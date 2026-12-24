@@ -20,6 +20,13 @@ pub struct NativeModifier<'a> {
     pub speed: i32,
 }
 
+/// Points of hit and dodge that effects take away. A bonus is negative.
+#[derive(Clone, Copy, Debug, Default)]
+pub(in crate::world) struct Penalty {
+    pub(in crate::world) hit: f32,
+    pub(in crate::world) dodge: f32,
+}
+
 impl World<'_> {
     pub fn native_modifier_active(&self, id: &str) -> bool {
         self.native_modifier_active_at(id, self.elapsed_moves / SECOND)
@@ -90,6 +97,52 @@ impl World<'_> {
                     }
                 })
         })
+    }
+
+    /// Hit and dodge modifiers of an active timed effect on the survivor.
+    /// Uses normal (unresisted) `Fight` values because `catalog/status.rs`
+    /// only stores the normal column today.
+    pub fn modifier_fight(&self, effect: NativeModifier<'_>) -> [i32; 2] {
+        if !self.contacts_enabled() {
+            return [0, 0];
+        }
+        self.map
+            .catalog()
+            .effect_rule(effect.id)
+            .map_or([0, 0], |rule| rule.fight_values(effect.intensity))
+    }
+
+    /// What the timed effects take from the hit and the dodge of the
+    /// survivor. Each effect is cut to a whole number on its own, as BN's
+    /// effect::get_mod. An effect that the old conditions hold as well counts
+    /// once, with the larger value.
+    pub(in crate::world) fn timed_fight(&self, now: u64) -> Penalty {
+        let mut penalty = Penalty::default();
+        if !self.contacts_enabled() {
+            return penalty;
+        }
+        let mut sums = std::collections::BTreeMap::<&str, [i32; 2]>::new();
+        for effect in self.modifiers_at(now) {
+            let Some(rule) = self.map.catalog().effect_rule(effect.id) else {
+                continue;
+            };
+            let [hit, dodge] = rule.fight_values(effect.intensity);
+            let sum = sums.entry(effect.id).or_default();
+            (sum[0], sum[1]) = (sum[0] - hit, sum[1] - dodge);
+        }
+        for (id, [hit, dodge]) in sums {
+            let held = self.old_penalty(id, now);
+            let extra = |timed: i32| {
+                if held > 0. {
+                    (timed as f32 - held).max(0.)
+                } else {
+                    timed as f32
+                }
+            };
+            penalty.hit += extra(hit);
+            penalty.dodge += extra(dodge);
+        }
+        penalty
     }
 
     pub(in crate::world) fn resists_modifier(&self, rule: &ModifierRule, second: u64) -> bool {

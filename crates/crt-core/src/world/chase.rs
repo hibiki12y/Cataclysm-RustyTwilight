@@ -130,6 +130,10 @@ impl World<'_> {
                     self.elapsed_moves = now;
                 }
             }
+            if new_turn {
+                self.poison_monsters(now / SCALE * SCALE);
+                self.keep_grips(now);
+            }
             #[cfg(feature = "lua")]
             let civilians = if now / (10 * SCALE) != (now - u64::from(slice)) / (10 * SCALE) {
                 self.lua_civilian_turn(now)

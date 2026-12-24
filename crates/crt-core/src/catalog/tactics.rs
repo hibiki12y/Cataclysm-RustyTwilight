@@ -2,6 +2,7 @@
 //! available to a later implementation without disabling the base monster.
 
 mod contact;
+pub(crate) use contact::{body_part, ContactAttack, ContactEffect, EffectPart};
 mod deployers;
 mod effects;
 mod named;
@@ -134,6 +135,9 @@ pub struct Tactics {
     /// Raw entries until the table of `monster_attack` rows is complete.
     #[serde(skip)]
     undeclared: BTreeMap<String, Value>,
+    /// The declared melee and bite actors of the kinds that CRT knows.
+    #[serde(skip)]
+    pub(crate) contacts: BTreeMap<SpecialAttack, ContactAttack>,
     #[serde(skip)]
     pub smash_requires_grab: bool,
     #[serde(skip)]

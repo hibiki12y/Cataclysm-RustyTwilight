@@ -222,6 +222,13 @@ impl Timers {
         }
     }
 
+    pub(in crate::world) fn holding_until(&self) -> u64 {
+        self.holding_until
+    }
+    pub(in crate::world) fn set_holding_until(&mut self, until: u64) {
+        self.holding_until = until;
+    }
+
     /// Move every end that was still to come at `caught` by the `by` moves
     /// that the creature spent inside a carrier, where BN's countdowns stand
     /// still. Dates, such as those of milk and births, go on.
@@ -273,7 +280,6 @@ impl Timers {
         self.state.postpone(caught, by);
         self.held = self.held.saturating_add(by);
     }
-
     pub(super) fn release_grip(&mut self) {
         self.holding_until = 0;
     }
@@ -408,6 +414,13 @@ pub(super) struct TacticsState {
         skip_serializing_if = "Option::is_none"
     )]
     trait_rules: Option<u64>,
+    /// The blow values of the species, of games with the contact rules.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) contact_rules: Option<u64>,
     rolls: Random,
     pub(super) last: Option<SpecialAttack>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -477,6 +490,7 @@ impl<'a> World<'a> {
         };
         self.tactics = Some(TacticsState {
             trait_rules,
+            contact_rules: None,
             rules: self.map.catalog().tactics_hash()?,
             advanced: None,
             effects: None,
@@ -722,6 +736,11 @@ impl<'a> World<'a> {
             self.monster_projectile(index, kind, now);
             return;
         }
+        let contact = def.tactics.contacts.get(&kind);
+        if let Some(attack) = contact.filter(|_| self.contacts_enabled()) {
+            self.contact_strike(index, kind, attack, now);
+            return;
+        }
         if let Some(profile) = def.tactics.profiles.get(&kind) {
             self.use_profile(index, kind, now, def, profile);
             return;
@@ -887,6 +906,10 @@ impl<'a> World<'a> {
         ensure!(
             self.tactics.as_ref().and_then(|t| t.trait_rules) == s.and_then(|t| t.trait_rules),
             "monster traits or named attacks changed"
+        );
+        ensure!(
+            self.tactics.as_ref().and_then(|t| t.contact_rules) == s.and_then(|t| t.contact_rules),
+            "contact attack rules changed"
         );
         if let Some(t) = s {
             if let Some(effects) = &t.effects {

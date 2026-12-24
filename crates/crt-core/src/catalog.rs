@@ -132,7 +132,10 @@ pub use ranged::{Flash, GasCloud, Payload, PayloadTool};
 pub(crate) use settlement::ActiveSpecial;
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
-pub(crate) use tactics::{Affliction, AttackDeclaration, AttackProfile};
+pub(crate) use tactics::{
+    body_part, Affliction, AttackDeclaration, AttackProfile, ContactAttack, ContactEffect,
+    EffectPart,
+};
 pub use tactics::{AttackTiming, SpecialAttack, Tactics};
 pub use traps::{Trap, TrapDrop, TrapSetup, TrapTool, VehicleTrap, WheelDrop};
 pub(crate) use weapon::volume_ml;
@@ -1357,6 +1360,7 @@ impl Sources {
                 .resolve_profiles(&self.attack_definitions)
                 .with_context(|| format!("special attacks of {}", monster.id))?;
             monster.tactics.resolve_declared(&self.attack_definitions);
+            monster.tactics.resolve_contacts();
         }
         ensure!(
             !self.terrain.is_empty()

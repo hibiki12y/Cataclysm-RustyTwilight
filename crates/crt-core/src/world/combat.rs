@@ -1,6 +1,7 @@
 //! Optional typed melee simulation. Legacy missions keep the original combat stream.
 
 mod armor;
+use armor::{ContactShare, Struck};
 mod brittle;
 mod contact;
 mod cover;
@@ -245,6 +246,9 @@ pub struct AttackReport {
     )]
     pub mutation: Option<MutationStrike>,
     pub damage: Vec<DamageReport>,
+    /// The ids of the effects that a blow on the survivor gave.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -291,6 +295,7 @@ impl AttackReport {
             retaliation: false,
             mutation: None,
             damage: Vec::new(),
+            effects: Vec::new(),
         }
     }
 

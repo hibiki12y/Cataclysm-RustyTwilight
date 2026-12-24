@@ -97,21 +97,26 @@ fn effects_without_behaviour_keep_their_four_values() {
             entry("attention", "num_bp", 3, Some(3600)),
             entry("beartrap", "leg_l", 1, None),
             entry("dermatik", "torso", 1, None),
-            entry("grabbed", "arm_l", 2, Some(40)),
             entry("lying_down", "num_bp", 1, Some(1)),
         ]
     );
     assert_eq!(disinfected(&world), 3600);
-    // `hallu` has a behaviour since the sleep rules: it is a timed effect.
+    // `hallu` and `grabbed` have behaviour now: they are timed effects.
     assert_eq!(hallu(&world), Some(u64::from(30 * SECOND)));
     // `took_flumed` moved to PLAYED under sm-drugs (out of dormant_effects).
     assert_eq!(
         world.dormant_effects().find(|e| e.id == "took_flumed"),
         None
     );
+    assert_eq!(
+        world
+            .native_modifiers()
+            .find(|m| m.id == "grabbed")
+            .map(|m| (m.part, m.intensity, m.remaining_moves)),
+        Some(("arm_l", 2, u64::from(40 * SECOND)))
+    );
     let names: Vec<_> = world.dormant_effects().map(|e| e.name).collect();
     assert_eq!(names[1], Some("Stuck in beartrap"));
-    assert_eq!(names[3], Some("Grabbed"));
 }
 
 fn hallu(world: &World<'_>) -> Option<u64> {
@@ -139,10 +144,18 @@ fn time_ends_them_as_bn_does_and_permanent_ones_stay() {
     assert_eq!(has(&one, "lying_down"), Some(Some(0)));
     assert_eq!(has(&pass_to(&mut world, 2), "lying_down"), None);
     let ten = pass_to(&mut world, 10);
-    assert_eq!(has(&ten, "grabbed"), Some(Some(30)));
+    assert_eq!(
+        world
+            .native_modifiers()
+            .find(|m| m.id == "grabbed")
+            .map(|m| m.remaining_moves),
+        Some(u64::from(30 * SECOND))
+    );
+    assert_eq!(has(&ten, "took_flumed"), Some(Some(590)));
     assert_eq!(disinfected(&world), 3590);
     pass_to(&mut world, 31);
     assert_eq!(has(&pass_to(&mut world, 41), "grabbed"), None);
+    assert!(world.native_modifiers().all(|m| m.id != "grabbed"));
     assert_eq!(hallu(&world), None);
     let late = pass_to(&mut world, 100);
     assert_eq!(

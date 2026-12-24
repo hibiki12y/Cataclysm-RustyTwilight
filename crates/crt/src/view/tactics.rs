@@ -422,12 +422,15 @@ impl View {
                         };
                         let part = part.unwrap_or_else(|| tr("전신", "Whole body"));
                         details.push(format!("{part}  {resistance}"));
+                        let [hit, dodge] = world.modifier_fight(effect);
                         for (label, value) in [
                             (tr("힘", "STR"), effect.strength),
                             (tr("민첩", "DEX"), effect.dexterity),
                             (tr("지각", "PER"), effect.perception),
                             (tr("지능", "INT"), effect.intelligence),
                             (tr("속도", "Speed"), effect.speed),
+                            (tr("명중", "Hit"), hit),
+                            (tr("회피", "Dodge"), dodge),
                         ] {
                             if value != 0 {
                                 details.push(format!("{label}{value:+}"));

@@ -784,3 +784,100 @@ fn resident_fight_summary_fits_both_sizes_and_languages() {
         }
     }
 }
+
+/// A contact blow that inflicts an effect puts the translated effect name
+/// after the lost HP and before the attacker in the message log, with no raw
+/// BN id leaking, in both languages at 56x21 and 80x24.
+#[test]
+fn contact_blow_names_effects_in_message_log() {
+    let data = Catalog::from_json(&serde_json::json!([
+        {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]},
+        {"type":"terrain","id":"closed","copy-from":"floor"},
+        {"type":"effect_type","id":"venom_dmg","name":["Poisoned Wound"],
+         "max_duration":"37 m 30 s","max_intensity":125,"int_dur_factor":"18 s"},
+        {"type":"effect_type","id":"poison","name":["Poisoned"],"max_duration":"30 m"},
+        {"type":"effect_type","id":"slimed","name":["Slimed"]},
+        {"type":"MONSTER","id":"mon_centipede_small","name":"centipede","hp":15,"speed":115,"vision_night":6,
+         "aggression":100,"morale":100,"melee_skill":5,"melee_dice":2,"melee_dice_sides":6,"flags":["SEES"],
+         "special_attacks":[{"type":"bite","cooldown":10,"move_cost":115,
+                             "damage_max_instance":[{"damage_type":"stab","amount":2,"armor_penetration":8}],
+                             "min_mul":3,"max_mul":5.4,
+                             "effects":[{"id":"venom_dmg","duration":250,"affect_hit_bp":true}]}]},
+        {"type":"MONSTER","id":"triple","name":"small centipede","hp":15,"speed":115,"vision_night":6,
+         "aggression":100,"morale":100,"melee_skill":5,"melee_dice":2,"melee_dice_sides":6,"flags":["SEES"],
+         "special_attacks":[{"type":"bite","cooldown":10,"move_cost":100,
+                             "damage_max_instance":[{"damage_type":"stab","amount":6}],
+                             "effects":[{"id":"venom_dmg","duration":250,"affect_hit_bp":true},
+                                        {"id":"poison","duration":180},
+                                        {"id":"slimed","duration":40}]}]}
+    ]).to_string()).unwrap();
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": vec![".".repeat(12); 5],
+        "fill_ter": "floor"
+    }))
+    .unwrap();
+    for (monster, ids) in [
+        ("mon_centipede_small", vec!["venom_dmg"]),
+        ("triple", vec!["venom_dmg", "poison", "slimed"]),
+    ] {
+        let mut hit_session = None;
+        for seed in 1..=60 {
+            let mut mission = arena(11, false, None).mission;
+            let mut world = World::new(spec.build(&data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+            world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+            world.set_survivor(Survivor::new(&data)).unwrap();
+            world.enable_injuries().unwrap();
+            world.seed_combat(seed);
+            world.enable_combat().unwrap();
+            world.enable_monster_tactics().unwrap();
+            world.enable_advanced_tactics().unwrap();
+            world.enable_combat_effects().unwrap();
+            world.enable_needs().unwrap();
+            world.enable_disease_progression().unwrap();
+            world.enable_parasites().unwrap();
+            world
+                .enable_environment(crt_core::Calendar::default(), seed)
+                .unwrap();
+            world.enable_lifecycle(seed).unwrap();
+            world.spawn_monster(Point { x: 3, y: 2 }, monster).unwrap();
+            mission.world = world;
+            let mut s = Session::new(mission);
+            s.key('.').unwrap();
+            if s.mission.world.combat_report().is_some_and(|log| {
+                log.attacks
+                    .iter()
+                    .any(|a| ids.iter().all(|id| a.effects.iter().any(|e| e == id)))
+            }) {
+                hit_session = Some(s);
+                break;
+            }
+        }
+        let game = hit_session.unwrap_or_else(|| panic!("{monster} hit with {ids:?}"));
+        let news = crate::view::messages::news(&game, true, false);
+        for lang in [Language::Ko, Language::En] {
+            let first = lang.text("독에 부은 상처", "Poisoned Wound");
+            let line = news
+                .iter()
+                .map(|m| m.text(lang))
+                .find(|t| t.contains(first))
+                .unwrap_or_else(|| panic!("missing {first} in {news:?}"));
+            let hp_pos = line.find("HP").expect("HP in blow line");
+            let mut last_pos = hp_pos;
+            for id in &ids {
+                assert!(!line.contains(id), "leaked {id} in {line}");
+                let word = crate::view::effects::name(lang, id, 1);
+                let rel = line[last_pos..]
+                    .find(word)
+                    .unwrap_or_else(|| panic!("missing {word} after {last_pos} in {line}"));
+                last_pos += rel + word.len();
+            }
+            for cols in [MIN_COLS, 80] {
+                let fitted = fit_name(line, (cols - 2).into());
+                assert!(
+                    fitted.contains(first) || cols == MIN_COLS && ids.len() > 1,
+                    "{fitted}"
+                );
+            }
+        }
+    }
+}
