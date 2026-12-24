@@ -1232,6 +1232,11 @@ impl BnSave {
             "invalid BN monster clock revision"
         );
         ensure!(
+            self.in_wave(crate::world::gates::B_MONSTER_ECOLOGY)
+                || self.native_monster_records().all(|m| m.ecology.is_none()),
+            "invalid BN monster ecology revision"
+        );
+        ensure!(
             (!self.native_robot_controls || self.native_companion_actions)
                 && self
                     .native_monster_records()

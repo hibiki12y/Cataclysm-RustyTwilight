@@ -220,7 +220,17 @@ impl World<'_> {
         Ok(())
     }
 
-    pub(super) fn faction_of(&self, m: &Monster<'_>) -> &str {
+    pub(in crate::world) fn faction_of<'r>(&'r self, m: &'r Monster<'_>) -> &'r str {
+        if self.in_wave(gates::B_MONSTER_ECOLOGY) {
+            if let Some(faction) = m
+                .native
+                .as_ref()
+                .and_then(|n| n.ecology.as_ref())
+                .and_then(|e| e.faction.as_deref())
+            {
+                return faction;
+            }
+        }
         self.monster_definition(m.kind)
             .map_or("", |def| def.default_faction.as_str())
     }

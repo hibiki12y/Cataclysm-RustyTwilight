@@ -54,6 +54,10 @@ fn no_wait(seconds: &u32) -> bool {
 #[serde(default)]
 pub(super) struct RawMonster {
     underwater: bool,
+    faction: Option<String>,
+    fish_population: i32,
+    #[serde(deserialize_with = "crate::present")]
+    baby_timer: Option<i64>,
     pub(super) unique_name: String,
     training_level: u16,
     #[serde(deserialize_with = "flags::read")]
@@ -129,6 +133,8 @@ pub(in crate::world) struct NativeMonster {
     pub(in crate::world) move_debt: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::world) gait: Option<ImportedGait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(in crate::world) ecology: Option<ecology::Ecology>,
     pub(in crate::world) mood: Mood,
     /// Anger towards a mount's faction can differ from anger towards the rider.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -415,6 +421,18 @@ impl RawMonster {
                 inventory.warnings.insert(text.into());
             })
         });
+        let ecology = if crate::Wave::CURRENT.reaches(gates::B_MONSTER_ECOLOGY) {
+            ecology::Ecology::read(
+                self.faction.as_deref(),
+                self.underwater,
+                self.fish_population,
+                self.baby_timer,
+                inventory.turn,
+                &def.default_faction,
+            )?
+        } else {
+            None
+        };
         let mut evolution = MonsterEvolution {
             effect_pet: false,
             upgrades: self.upgrades.unwrap_or(def.life.upgrade.is_some()),
@@ -501,6 +519,7 @@ impl RawMonster {
             credit,
             move_debt,
             gait: movement,
+            ecology,
             archived: false,
             docile: false,
             stay: false,
@@ -1281,6 +1300,7 @@ impl NativeMonster {
                 .tack_index
                 .map_or(true, |i| i < self.carried_items().len())
             && self.effects.map_or(true, Shared::valid)
+            && self.ecology.as_ref().map_or(true, ecology::Ecology::valid)
             && self.position == position
             && self.kind == kind
             && self.temporary_friendship.map_or(true, |seconds| {

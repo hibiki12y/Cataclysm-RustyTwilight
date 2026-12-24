@@ -409,8 +409,16 @@ impl Subsystem for State {
                 continue;
             };
             let interval = interval.saturating_mul(SECOND);
+            let imported_due = if !parent.grown && world.in_wave(gates::B_MONSTER_ECOLOGY) {
+                world.imported_baby_due(parent.slot)
+            } else {
+                None
+            };
             let dates = state.next.entry(parent.home.clone()).or_default();
             let next = *dates.entry(parent.original).or_insert_with(|| {
+                if let Some(due) = imported_due {
+                    return due;
+                }
                 let from = if parent.grown { now } else { parent.born };
                 from.saturating_add(interval)
             });
