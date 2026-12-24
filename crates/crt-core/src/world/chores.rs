@@ -2,7 +2,7 @@
 //! the fetching that the multi activities of BN use. The job engine keeps the
 //! clock and the record; this module moves the worker, whoever it is.
 
-mod build;
+pub(in crate::world) mod build;
 pub(in crate::world) mod farm;
 pub(in crate::world) mod fetch;
 mod gather;
