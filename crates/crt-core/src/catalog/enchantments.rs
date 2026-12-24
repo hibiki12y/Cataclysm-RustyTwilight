@@ -84,6 +84,12 @@ pub(crate) struct Passive {
     /// BN special_vision INFRARED: warm creatures show in the dark.
     #[serde(skip)]
     pub(crate) infrared: bool,
+    /// BN `mutations` granted while this passive applies.
+    #[serde(skip)]
+    pub(crate) mutations: BTreeSet<String>,
+    /// BN `ench_effects` (`effect` -> max `intensity`) granted while this passive applies.
+    #[serde(skip)]
+    pub(crate) effects: BTreeMap<String, i32>,
 }
 
 /// The suffixes of the damage values in enchantment_values.json.
@@ -143,9 +149,7 @@ fn migrated(id: &str) -> String {
 }
 
 /// The other effects of enchantment::load. None of them is a sum.
-const OTHER: [&str; 11] = [
-    "ench_effects",
-    "mutations",
+const OTHER: [&str; 9] = [
     "fake_items",
     "immune_effects",
     "immune_fields",
@@ -212,6 +216,27 @@ fn one(effect: &Value) -> Passive {
         .into_iter()
         .flatten()
         .any(|v| v == "INFRARED");
+    for id in effect["mutations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if !id.is_empty() {
+            passive.mutations.insert(id.to_owned());
+        }
+    }
+    for row in effect["ench_effects"].as_array().into_iter().flatten() {
+        let Some(id) = row["effect"].as_str().filter(|id| !id.is_empty()) else {
+            continue;
+        };
+        let intensity = row["intensity"].as_i64().unwrap_or(1) as i32;
+        passive
+            .effects
+            .entry(id.to_owned())
+            .and_modify(|v| *v = (*v).max(intensity))
+            .or_insert(intensity);
+    }
     for key in OTHER {
         let present = match &effect[key] {
             Value::Null => false,
@@ -247,6 +272,13 @@ fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
                 same.values.merge(&next.values);
                 same.unsupported.extend(next.unsupported);
                 same.infrared |= next.infrared;
+                same.mutations.extend(next.mutations);
+                for (id, intensity) in next.effects {
+                    same.effects
+                        .entry(id)
+                        .and_modify(|v| *v = (*v).max(intensity))
+                        .or_insert(intensity);
+                }
             }
             None => list.push(next),
         }

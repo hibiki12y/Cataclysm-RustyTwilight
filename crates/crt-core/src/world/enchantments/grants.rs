@@ -1,1 +1,169 @@
-//! Planned for the package `items-relic-passive-grants`.
+//! Mutations and status effects granted by carried, worn or wielded relics.
+//! Derived live from active `item_passives` so dropping, unequipping or
+//! unwielding an item removes its grants immediately with zero saved state.
+//! Gated strictly on `gates::ITEMS_RELIC_PASSIVE_GRANTS`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{gates, World};
+
+impl World<'_> {
+    fn relic_grants_enabled(&self) -> bool {
+        self.relics_count() && self.in_wave(gates::ITEMS_RELIC_PASSIVE_GRANTS)
+    }
+
+    fn active_relic_ids(&self) -> Vec<u64> {
+        let data = self.map.catalog();
+        self.items
+            .batches()
+            .filter(|(_, batch)| {
+                batch.position.is_none()
+                    && data
+                        .relic_passives(batch.kind)
+                        .iter()
+                        .any(|p| !p.mutations.is_empty() || !p.effects.is_empty())
+            })
+            .flat_map(|(first, batch)| (0..batch.units()).map(move |n| first + u64::from(n)))
+            .collect()
+    }
+
+    /// Mutations granted by currently active relics (empty before
+    /// `gates::ITEMS_RELIC_PASSIVE_GRANTS`).
+    pub fn relic_granted_mutations(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        if !self.relic_grants_enabled() {
+            return out;
+        }
+        for id in self.active_relic_ids() {
+            for passive in self.item_passives(id) {
+                out.extend(passive.mutations.iter().cloned());
+            }
+        }
+        out
+    }
+
+    /// Whether an active relic currently grants the mutation `id`.
+    pub fn relic_has_mutation(&self, id: &str) -> bool {
+        if !self.relic_grants_enabled() {
+            return false;
+        }
+        self.active_relic_ids()
+            .into_iter()
+            .any(|item| self.item_passives(item).any(|p| p.mutations.contains(id)))
+    }
+
+    /// Status effects (`effect` -> max `intensity`) granted by currently
+    /// active relics (empty before `gates::ITEMS_RELIC_PASSIVE_GRANTS`).
+    pub fn relic_granted_effects(&self) -> BTreeMap<String, i32> {
+        let mut out: BTreeMap<String, i32> = BTreeMap::new();
+        if !self.relic_grants_enabled() {
+            return out;
+        }
+        for id in self.active_relic_ids() {
+            for passive in self.item_passives(id) {
+                for (effect, &intensity) in &passive.effects {
+                    out.entry(effect.clone())
+                        .and_modify(|v| *v = (*v).max(intensity))
+                        .or_insert(intensity);
+                }
+            }
+        }
+        out
+    }
+
+    /// Intensity of status effect `id` if currently granted by an active relic.
+    pub fn relic_effect_intensity(&self, id: &str) -> Option<i32> {
+        self.relic_granted_effects().get(id).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Catalog, MapSpec, Point, Survivor, Wave, World};
+    use serde_json::json;
+
+    fn catalog() -> Catalog {
+        let records = json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"GENERIC","id":"charm","name":"charm","weight":"100 g","volume":"100 ml",
+             "relic_data":{"passive_effects":[
+                {"conditions":["HELD"],
+                 "mutations":["EAGLEEYED"],
+                 "ench_effects":[{"effect":"invisibility","intensity":2}]}]}},
+            {"type":"GENERIC","id":"blade","name":"blade","weight":"200 g","volume":"200 ml",
+             "bashing":4,
+             "relic_data":{"passive_effects":[
+                {"conditions":["WIELD"],
+                 "mutations":["UNCANNY_DODGE"],
+                 "ench_effects":[{"effect":"haste","intensity":1}]}]}},
+            {"type":"GENERIC","id":"other","name":"other","weight":"100 g","volume":"100 ml",
+             "relic_data":{"passive_effects":[
+                {"conditions":["HELD"],
+                 "ench_effects":[{"effect":"invisibility","intensity":3}]}]}}
+        ]);
+        Catalog::from_json(&records.to_string()).unwrap()
+    }
+
+    fn world_with(data: &Catalog, wave: Wave) -> World<'_> {
+        let map: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+        let mut w = World::new(map.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_wave(wave).unwrap();
+        w
+    }
+
+    /// What: carried relics grant their mutations and status effects, max
+    /// intensity wins across multiple relics, dropping removes them immediately,
+    /// `WIELD` requires wielding, and `0.209.0` leaves everything inactive.
+    /// Why: covers the acceptance criterion for `items-relic-passive-grants`
+    /// with deterministic checks and zero saved state.
+    /// How: pick up, wield, drop, and compare across `Wave::CURRENT` and `0.209.0`.
+    #[test]
+    fn granted_mutations_and_effects_vanish_when_dropped() {
+        let data = catalog();
+        let charm = data.item_kind("charm").unwrap();
+        let blade = data.item_kind("blade").unwrap();
+        let other = data.item_kind("other").unwrap();
+
+        let mut w = world_with(&data, Wave::CURRENT);
+        let id = w.give_starting_item(charm).unwrap();
+        assert!(w.has_mutation("EAGLEEYED"));
+        assert!(w.relic_has_mutation("EAGLEEYED"));
+        assert_eq!(w.relic_effect_intensity("invisibility"), Some(2));
+        assert!(w.unsupported_relic_values(id).is_empty());
+
+        // Second relic with higher intensity raises the granted intensity.
+        let id2 = w.give_starting_item(other).unwrap();
+        assert_eq!(w.relic_effect_intensity("invisibility"), Some(3));
+
+        // Dropping the stronger relic lowers intensity back to 2.
+        w.drop_item(id2, 1, Point { x: 0, y: 0 });
+        assert_eq!(w.relic_effect_intensity("invisibility"), Some(2));
+
+        // Dropping the last relic removes both mutation and effect immediately.
+        w.drop_item(id, 1, Point { x: 0, y: 0 });
+        assert!(!w.has_mutation("EAGLEEYED"));
+        assert!(!w.relic_has_mutation("EAGLEEYED"));
+        assert_eq!(w.relic_effect_intensity("invisibility"), None);
+        assert!(w.relic_granted_mutations().is_empty());
+        assert!(w.relic_granted_effects().is_empty());
+
+        // WIELD condition applies only while wielded.
+        let bid = w.give_starting_item(blade).unwrap();
+        assert!(!w.has_mutation("UNCANNY_DODGE"));
+        assert_eq!(w.relic_effect_intensity("haste"), None);
+        w.wield_starting_item(bid).unwrap();
+        assert!(w.has_mutation("UNCANNY_DODGE"));
+        assert_eq!(w.relic_effect_intensity("haste"), Some(1));
+        w.drop_item(bid, 1, Point { x: 0, y: 0 });
+        assert!(!w.has_mutation("UNCANNY_DODGE"));
+        assert_eq!(w.relic_effect_intensity("haste"), None);
+
+        // Older wave (0.209.0) ignores all relic grants.
+        let mut old = world_with(&data, Wave::of_release("0.209.0").unwrap());
+        old.give_starting_item(charm).unwrap();
+        assert!(!old.has_mutation("EAGLEEYED"));
+        assert_eq!(old.relic_effect_intensity("invisibility"), None);
+    }
+}
