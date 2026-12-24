@@ -15,19 +15,59 @@ use crate::{Catalog, Point};
 pub(crate) const MAX_BACKLOG: usize = 128;
 
 /// BN activities that can never be resumed and must restart from scratch when
-/// assigned again (`data/json/player_activities.json` `no_resume: true`).
+/// assigned again (exact 50 entries from `data/json/player_activities.json`
+/// with `"no_resume": true`).
 const NO_RESUME: &[&str] = &[
+    "ACT_ADV_INVENTORY",
+    "ACT_AIM",
+    "ACT_ARMOR_LAYERS",
+    "ACT_ASSIST",
+    "ACT_ATM",
+    "ACT_AUTODRIVE",
+    "ACT_CHOP_PLANKS",
+    "ACT_CONSUME_DRINK_MENU",
+    "ACT_CONSUME_FOOD_MENU",
+    "ACT_CONSUME_MEDS_MENU",
+    "ACT_DROP",
+    "ACT_EAT_MENU",
+    "ACT_ENCHANT",
+    "ACT_FERTILIZE_PLOT",
+    "ACT_FETCH_REQUIRED",
+    "ACT_FILL_LIQUID",
+    "ACT_FIND_MOUNT",
+    "ACT_HACKING",
+    "ACT_LOCKPICK",
+    "ACT_LONGSALVAGE",
+    "ACT_MIGRATION_CANCEL",
+    "ACT_MILK",
+    "ACT_MIND_SPLICER",
+    "ACT_MOVE_ITEMS",
+    "ACT_MULTIPLE_BUTCHER",
+    "ACT_MULTIPLE_CHOP_PLANKS",
+    "ACT_MULTIPLE_CHOP_TREES",
+    "ACT_MULTIPLE_CONSTRUCTION",
+    "ACT_MULTIPLE_DISSECT",
+    "ACT_MULTIPLE_FARM",
+    "ACT_MULTIPLE_MINE",
+    "ACT_PICKUP",
+    "ACT_PULP",
+    "ACT_ROBOT_CONTROL",
+    "ACT_SHEAR",
+    "ACT_SPELLCASTING",
+    "ACT_START_FIRE",
+    "ACT_STASH",
+    "ACT_STUDY_SPELL",
+    "ACT_THROW",
+    "ACT_TRAVELLING",
+    "ACT_TREE_COMMUNION",
+    "ACT_VEHICLE_DECONSTRUCTION",
+    "ACT_VEHICLE_REPAIR",
     "ACT_WAIT",
-    "ACT_WAIT_WEATHER",
     "ACT_WAIT_NPC",
     "ACT_WAIT_STAMINA",
-    "ACT_TRY_SLEEP",
-    "ACT_START_ENGINES",
-    "ACT_START_FIRE",
-    "ACT_FIRSTAID",
-    "ACT_FILL_LIQUID",
-    "ACT_PICKUP",
-    "ACT_MOVE_ITEMS",
+    "ACT_WAIT_WEATHER",
+    "ACT_WASH_SELF",
+    "ACT_WEAR",
 ];
 
 /// Tool-cutting and loot-sorting activities carried by `npc-backlog`.
@@ -307,7 +347,13 @@ impl World<'_> {
             "activity backlog requires the rules of npc-backlog"
         );
         ensure!(
-            saved.entries.len() <= MAX_BACKLOG && saved.entries.iter().all(BacklogEntry::valid),
+            saved.entries.len() <= MAX_BACKLOG
+                && saved.entries.iter().all(|entry| {
+                    entry.valid()
+                        && entry.position.map_or(true, |p| {
+                            entry.resident.is_some() || self.map.at(p).is_some()
+                        })
+                }),
             "invalid saved activity backlog"
         );
         self.backlog = saved.clone();
@@ -460,5 +506,71 @@ mod tests {
         assert!(warnings
             .iter()
             .any(|w| w.contains("CRT Helper") && w.contains("ACT_UNKNOWN_CHORE")));
+    }
+
+    /// Verify `NO_RESUME` matches all 50 `no_resume: true` activities in BN's
+    /// `data/json/player_activities.json`, and verify tampered snapshots are
+    /// rejected on both `0.209.0` and `Wave::CURRENT`.
+    #[test]
+    fn no_resume_matches_bn_and_tampered_snapshots_are_rejected() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../data/json/player_activities.json");
+        let raw: Vec<Value> = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let mut bn: Vec<String> = raw
+            .into_iter()
+            .filter(|v| v.get("no_resume").and_then(Value::as_bool) == Some(true))
+            .filter_map(|v| v.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        bn.sort();
+        let ours: Vec<String> = NO_RESUME.iter().map(|s| (*s).to_owned()).collect();
+        assert_eq!(ours, bn);
+        assert!(!is_no_resume("ACT_FIRSTAID"));
+        assert!(!is_no_resume("ACT_START_ENGINES"));
+
+        let good = BacklogEntry {
+            activity_id: "ACT_READ".into(),
+            target: "manual_mechanics".into(),
+            total_moves: 1000,
+            remaining_moves: 500,
+            no_resume: false,
+            index: None,
+            position: None,
+            resident: None,
+        };
+        let mut w = test_world(Some(Wave::CURRENT));
+        w.assign_backlog(good.clone()).unwrap();
+        let base_json = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+
+        // 0.209.0 rejects non-empty backlog.
+        let mut old = test_world(Some(Wave::of_release("0.209.0").unwrap()));
+        let base_snap = serde_json::from_value(base_json.clone()).unwrap();
+        assert!(old
+            .restore_snapshot(&base_snap, |_| anyhow::bail!("no zones"))
+            .is_err());
+
+        // Helper to test tampered backlog entries against Wave::CURRENT.
+        let rejects = |entries: Vec<BacklogEntry>| {
+            let mut v = base_json.clone();
+            v["backlog"] = json!({ "entries": entries });
+            let snap = serde_json::from_value(v).unwrap();
+            let mut target = test_world(Some(Wave::CURRENT));
+            target
+                .restore_snapshot(&snap, |_| anyhow::bail!("no zones"))
+                .is_err()
+        };
+
+        assert!(rejects(vec![BacklogEntry {
+            remaining_moves: 1001,
+            ..good.clone()
+        }]));
+        assert!(rejects(vec![BacklogEntry {
+            target: "bad\nline".into(),
+            ..good.clone()
+        }]));
+        assert!(rejects(vec![BacklogEntry {
+            position: Some(Point { x: 99, y: 99 }),
+            ..good.clone()
+        }]));
+        assert!(rejects(vec![good; MAX_BACKLOG + 1]));
     }
 }
