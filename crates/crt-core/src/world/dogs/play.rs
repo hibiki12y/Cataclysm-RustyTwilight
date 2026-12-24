@@ -116,7 +116,7 @@ impl Monster<'_> {
             .or(self.timers.mount_wait)
             .unwrap_or_else(|| self.original_wait())
     }
-    pub(super) fn pet_waiting_at(&self, now: u64) -> bool {
+    pub(in crate::world) fn pet_waiting_at(&self, now: u64) -> bool {
         now < self.wait_until()
     }
     fn play_task(&self) -> Option<PlayTask> {

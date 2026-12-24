@@ -36,7 +36,7 @@ impl Monster<'_> {
 impl World<'_> {
     fn ally_threat(&self, index: usize, now: u64) -> Option<usize> {
         let ally = &self.zombies[index];
-        if ally.is_docile() {
+        if ally.is_docile() || ally.timers.thrall {
             return None;
         }
         let from = ally.position;

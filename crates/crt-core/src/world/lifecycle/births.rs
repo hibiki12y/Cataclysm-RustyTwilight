@@ -638,6 +638,8 @@ impl Fate {
         let row = world.zombies.partition_point(|m| m.spawn_index < slot);
         let mut risen = Monster::from_definition(slot, at, def);
         risen.hp = def.hp.div_ceil(2);
+        let bound = |c: &super::Corpse| c.zlave == Some(super::Zlave::Bound);
+        risen.timers.thrall = self.remains.as_ref().is_some_and(bound);
         world.zombies.insert(row, risen);
         self.remains = None;
         self.dead = false;

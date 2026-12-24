@@ -49,6 +49,8 @@ mod support_attacks;
 mod swarm_attacks;
 #[path = "../tactics.rs"]
 mod tactics;
+#[path = "../thralls.rs"]
+mod thralls;
 #[path = "../uncanny_attacks.rs"]
 mod uncanny_attacks;
 #[path = "../yields.rs"]

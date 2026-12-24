@@ -341,6 +341,7 @@ impl World<'_> {
                 )?;
                 let nogib = def.is_some_and(|d| d.flags.contains("NOGIB"));
                 c.check_damage(s.yield_rules.is_some(), nogib)?;
+                self.check_zlave(c)?;
                 ensure!(
                     if self.butchery_methods_enabled() {
                         c.carved.check(c.died_at, self.elapsed_moves)

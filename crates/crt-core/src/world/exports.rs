@@ -148,6 +148,7 @@ pub use super::lifecycle::DeployedRobot;
 pub use super::lifecycle::HordeSighting;
 pub use super::lifecycle::Rising;
 pub use super::lifecycle::RobotDeployment;
+pub use super::lifecycle::Zlave;
 pub use super::lifecycle::{ButcheryReport, Carved};
 pub use super::loot_zones::Blueprint;
 pub use super::loot_zones::BlueprintLayout;
