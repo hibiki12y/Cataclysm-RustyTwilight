@@ -6,9 +6,30 @@
 
 use super::super::{gates, vehicles::Vehicle, World};
 use crate::{Direction, Map, Point};
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
+
+/// Why the elevator does not move: a vehicle stands across its edge, or one
+/// waits at the destination (BN `warn_blocking`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct LiftBlocked {
+    pub vehicle: String,
+    pub at_destination: bool,
+}
+
+impl std::fmt::Display for LiftBlocked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let place = if self.at_destination {
+            "at the destination floor"
+        } else {
+            "here"
+        };
+        write!(f, "{} {place} is blocking the elevator.", self.vehicle)
+    }
+}
+
+impl std::error::Error for LiftBlocked {}
 
 /// Whether `p` is part of an elevator shaft/platform (`t_elevator` or `ELEVATOR` flag).
 pub(in crate::world) fn is_elevator_tile(map: &Map<'_>, p: Point) -> bool {
@@ -173,7 +194,11 @@ impl World<'_> {
                 LiftOverlap::Outside => {}
                 LiftOverlap::Inside => inside_ids.push(v.id),
                 LiftOverlap::Straddling => {
-                    bail!("{} here is blocking the elevator.", v.prototype);
+                    return Err(LiftBlocked {
+                        vehicle: v.prototype.clone(),
+                        at_destination: false,
+                    }
+                    .into());
                 }
             }
         }
@@ -191,10 +216,11 @@ impl World<'_> {
             .filter(|v| v.zone == dest_zone && v.folded_item.is_none())
         {
             if vehicle_lift_overlap(v, dest_tiles) != LiftOverlap::Outside {
-                bail!(
-                    "{} at the destination floor is blocking the elevator.",
-                    v.prototype
-                );
+                return Err(LiftBlocked {
+                    vehicle: v.prototype.clone(),
+                    at_destination: true,
+                }
+                .into());
             }
         }
 
@@ -292,5 +318,49 @@ impl World<'_> {
         }
         self.invalidate_visibility();
         Ok(inside_ids)
+    }
+}
+
+impl<'a> World<'a> {
+    /// Ride the Hub elevator to `landing` on the floor `id`, with the vehicles
+    /// that stand wholly on the platform (BN `iexamine::elevator`). A refusal
+    /// changes nothing.
+    pub(crate) fn enter_by_lift(
+        &mut self,
+        id: &str,
+        fresh: Option<World<'a>>,
+        landing: Point,
+    ) -> Result<()> {
+        let (source, origin) = (self.active_zone().to_owned(), self.player());
+        let from = self.elevator_tiles(origin);
+        if !self.hub_lift_enabled() || from.is_empty() {
+            return self.enter_zone_at(id, fresh, landing);
+        }
+        let mut next = self.clone();
+        next.enter_zone_at(id, fresh, landing)?;
+        let dest = next.elevator_tiles(landing);
+        let riding = next
+            .vehicles()
+            .any(|v| v.zone == source && vehicle_lift_overlap(v, &from) != LiftOverlap::Outside);
+        if riding {
+            let shift = (
+                i32::from(landing.x) - i32::from(origin.x),
+                i32::from(landing.y) - i32::from(origin.y),
+            );
+            next.enter_zone_at(&source, None, origin)?;
+            next.move_lift_vehicles(id, shift, &from, &dest)?;
+            next.enter_zone_at(id, None, landing)?;
+        } else if let Some(v) = next
+            .vehicles()
+            .find(|v| v.zone == id && vehicle_lift_overlap(v, &dest) != LiftOverlap::Outside)
+        {
+            return Err(LiftBlocked {
+                vehicle: v.prototype.clone(),
+                at_destination: true,
+            }
+            .into());
+        }
+        *self = next;
+        Ok(())
     }
 }

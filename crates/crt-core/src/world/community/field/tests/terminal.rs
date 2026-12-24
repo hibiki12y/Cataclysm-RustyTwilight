@@ -75,7 +75,7 @@ fn lab_with(seed: u64, computers: u8, survivor: impl FnOnce(&mut World<'_>)) -> 
         w.apply(Action::Step(dir));
     }
     assert_eq!(w.player(), pos);
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert!(matches!(
         w.apply(Action::Drop {
             id: box_id,
@@ -95,7 +95,7 @@ fn mission_terminals_scan_one_box_and_keep_it_after_the_report() {
     let view = w.analyzer().unwrap();
     let extra = w.place_single_by_id(view.scanner, "rock").unwrap();
     let old = w.elapsed_moves();
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert_eq!(w.elapsed_moves(), old);
     assert!(matches!(
         w.apply(Action::Pickup(extra)),
@@ -104,7 +104,7 @@ fn mission_terminals_scan_one_box_and_keep_it_after_the_report() {
     let mut w = restore(&w, &b, &start);
     let before = w.elapsed_moves();
     let duration = w.elapsed_cost(112);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert_eq!(w.elapsed_moves() - before, u64::from(duration));
     assert_eq!(w.analyzer().unwrap().unlocked, 2);
     assert_eq!(w.analyzer().unwrap().last, Some(AnalyzerResult::Printed));
@@ -141,14 +141,14 @@ fn mission_terminals_record_an_intelligence_above_twenty() {
         w.enable_wave(crate::Wave::CURRENT).unwrap();
         w.training.as_mut().unwrap().stats.intelligence = 35;
     });
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     let first = &saved["community"]["analyzer"]["attempts"][0];
     assert_eq!(first["intelligence"], 35);
     restore(&w, &b, &start);
 
     let (mut w, b, start, _) = lab(42, 4);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut edit = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     edit["community"]["analyzer"]["attempts"][0]["intelligence"] = json!(21);
     assert!(start
@@ -164,7 +164,7 @@ fn mission_terminals_failed_login_persists_damage_and_cooldown() {
     let (mut w, b, start, recorder) = lab(42, 0);
     let before = w.elapsed_moves();
     let hp = w.hp();
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert!(w.hp() < hp);
     let mut w = restore(&w, &b, &start);
     let screen = w.analyzer().unwrap();
@@ -172,7 +172,7 @@ fn mission_terminals_failed_login_persists_damage_and_cooldown() {
     assert_eq!(screen.blocked_until, Some(before + 270000));
     assert_eq!(w.instance(recorder).unwrap().position, Some(screen.scanner));
     let saved = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), saved);
     let mut edit = saved;
     edit["community"]["analyzer"]["attempts"][0]["failure"] = json!(null);
@@ -187,7 +187,7 @@ fn mission_terminals_failed_login_persists_damage_and_cooldown() {
 #[test]
 fn mission_terminals_security_robots_keep_their_slots_after_a_kill() {
     let (mut w, b, start, _) = lab(17, 0);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert_eq!(
         w.analyzer().unwrap().last,
         Some(AnalyzerResult::Manhacks(6))
@@ -211,7 +211,7 @@ fn mission_terminals_security_robots_keep_their_slots_after_a_kill() {
 #[test]
 fn mission_terminals_command_failure_keeps_the_box_and_first_unlock() {
     let (mut w, b, start, recorder) = lab(0, 4);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let w = restore(&w, &b, &start);
     let screen = w.analyzer().unwrap();
     assert_eq!(screen.unlocked, 1);
@@ -265,7 +265,7 @@ fn mission_terminals_are_not_hacked_from_the_terminal_list() {
     let before = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     assert!(w.hack_terminal(at).is_err());
     assert_eq!(serde_json::to_value(w.snapshot().unwrap()).unwrap(), before);
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     assert_eq!(block(&w), Some(crate::HackBlock::Job));
     restore(&w, &b, &start);
 }

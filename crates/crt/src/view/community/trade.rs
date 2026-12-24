@@ -172,7 +172,8 @@ impl View {
                     if world.weapon_instance() == Some(id) {
                         name = format!("{name} {}", tr("(손에 듦)", "(in hand)"));
                     }
-                    (u16::from(draft.give.contains(&id)), format!("#{id} "), name)
+                    let chosen = draft.give.contains(&id) || draft.back.contains(&id);
+                    (u16::from(chosen), format!("#{id} "), name)
                 }
                 None => (
                     draft.take.get(&row.name).copied().unwrap_or(0),

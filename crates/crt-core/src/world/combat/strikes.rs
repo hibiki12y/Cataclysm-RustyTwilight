@@ -594,6 +594,24 @@ impl<'a> World<'a> {
         self.accuracy_with(survivor.dexterity, weapon, buffs, now)
     }
 
+    /// The accuracy with which the survivor would grab a weapon of this type
+    /// (BN `try_disarm_npc` rolls with the weapon of the target).
+    pub(in crate::world) fn grab_accuracy(&self, kind: Item, now: u64) -> f32 {
+        let profile = self
+            .map
+            .catalog()
+            .definition_for_item(kind)
+            .and_then(|def| def.default_melee_attack());
+        let buffs = self.martial_bonuses(self.weapon(), now);
+        let dexterity = self.spell_survivor().expect("combat survivor").dexterity;
+        self.accuracy_with(
+            dexterity,
+            self.melee_weapon(Some(kind), profile),
+            &buffs,
+            now,
+        )
+    }
+
     /// The weapon of a natural attack is what the style uses now, with the
     /// first of its attacks and the effective dexterity.
     pub(in crate::world) fn unbuffed_natural_accuracy(&self, now: u64) -> f32 {

@@ -3,6 +3,7 @@
 use super::features::{Case, Feature};
 use super::{QuestStatus, State, World, MAX_NPCS, MAX_STOCK};
 use anyhow::{ensure, Context, Result};
+use std::collections::BTreeSet;
 use std::collections::HashSet;
 
 /// Only imported residents walk on webs, and the dead are never caught.
@@ -194,12 +195,21 @@ impl World<'_> {
                 continue;
             }
             let badge = saved.tracker_badge(n.id);
+            // A mission that a reply gave stands beside the chain.
+            let own = |id: &str| !n.gave(id);
+            let ids: BTreeSet<_> = n.quests().map(|q| &q.id).collect();
             ensure!(
-                n.other_quests.is_empty()
-                    && n.quest
-                        .as_ref()
-                        .map_or(badge.is_none(), |q| q.native_uid == badge
-                            && q.followup_of.is_none()),
+                ids.len() == n.quests().count()
+                    && (ids.iter().all(|id| own(id))
+                        || self.in_wave(super::super::gates::NPC_DIALOGUE_PROGRESS)),
+                "unexpected given mission"
+            );
+            let mut chain = n.quests().filter(|q| own(&q.id));
+            let main = chain.next();
+            ensure!(
+                chain.next().is_none()
+                    && main.map_or(badge.is_none(), |q| q.native_uid == badge
+                        && q.followup_of.is_none()),
                 "unexpected BN mission instance"
             );
             let mut expected = template.mission.as_ref();
@@ -216,13 +226,10 @@ impl World<'_> {
                 if n.completed.contains(id) {
                     finished.insert(id);
                     recipes.extend(def.recipes.iter().cloned());
-                } else if n.quest.as_ref().is_some_and(|q| q.id == *id) {
+                } else if main.is_some_and(|q| q.id == *id) {
                     break;
                 }
-                if n.quest
-                    .as_ref()
-                    .is_some_and(|q| q.id == *id && q.status == QuestStatus::Completed)
-                {
+                if main.is_some_and(|q| q.id == *id && q.status == QuestStatus::Completed) {
                     break;
                 }
                 expected = if saved.events.is_some() {
@@ -234,10 +241,11 @@ impl World<'_> {
                 };
             }
             ensure!(
-                finished.len() == n.completed.len() && expected == n.quest.as_ref().map(|q| &q.id),
+                finished.len() == n.completed.iter().filter(|id| own(id)).count()
+                    && expected == main.map(|q| &q.id),
                 "invalid mission history"
             );
-            if let Some(q) = &n.quest {
+            for q in n.quests() {
                 let def = data.missions().get(&q.id).context("unknown mission")?;
                 ensure!(
                     (q.status != QuestStatus::Offered || q.kills == 0)
@@ -245,12 +253,15 @@ impl World<'_> {
                         && q.kills <= self.kills
                         && q.accepted_at.map_or(true, |t| t <= self.elapsed_moves)
                         && (q.status == QuestStatus::Offered) == q.accepted_at.is_none()
-                        && (q.status == QuestStatus::Completed) == n.completed.contains(&q.id)
+                        // A given mission that repeats is offered again.
+                        && (q.status == QuestStatus::Completed || !own(&q.id) && def.followup.as_ref() == Some(&q.id))
+                            >= n.completed.contains(&q.id)
+                        && (q.status != QuestStatus::Completed || n.completed.contains(&q.id))
                         && (q.status != QuestStatus::Active
                             || (n.alive() && q.deadline.map_or(true, |v| v >= self.elapsed_moves))),
                     "invalid quest state"
                 );
-                self.validate_evidence(n, saved, &def.goal)?;
+                self.validate_evidence(n, q, saved, &def.goal)?;
                 ensure!(
                     q.status == QuestStatus::Offered || def.goal != super::Goal::Unsupported,
                     "unsupported active quest"

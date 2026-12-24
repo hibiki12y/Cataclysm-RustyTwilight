@@ -39,7 +39,6 @@ subsystems! {
     addictions: super::addiction::Addictions,
     processing: super::settlement::processing::Processing,
     mill_smoker: super::settlement::processing::mill::Timers,
-    source_missions: super::community::SourceMissions,
     signs: super::worksite::interior::Signs,
     vats: super::settlement::processing::vats::Vats,
     atlas: super::atlas::Atlas,

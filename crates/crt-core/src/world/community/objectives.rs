@@ -1,6 +1,6 @@
 //! A quest points to a particular overmap section or resident. A subject
 //! that moves, follows or dies keeps its permanent NPC id across reloads.
-use super::{Duty, Goal, Npc, PersonGoal, QuestStatus, State, World};
+use super::{Duty, Goal, Npc, PersonGoal, Quest, QuestStatus, State, World};
 use crate::{overmap::SiteSection, Map, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -343,8 +343,13 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn validate_evidence(&self, giver: &Npc, saved: &State, goal: &Goal) -> Result<()> {
-        let q = giver.quest.as_ref().expect("quest");
+    pub(super) fn validate_evidence(
+        &self,
+        giver: &Npc,
+        q: &Quest,
+        saved: &State,
+        goal: &Goal,
+    ) -> Result<()> {
         let delivery = self
             .mission_definition(&q.id)
             .and_then(|def| def.events.rewards.delivery.as_ref())

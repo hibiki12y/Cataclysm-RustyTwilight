@@ -19,6 +19,9 @@ const BORN_STORAGE_ML: i64 = 15_000;
 pub struct Deal {
     pub take: BTreeMap<String, u16>,
     pub give: BTreeSet<u64>,
+    /// Filled containers that the resident holds and hands back whole.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub back: BTreeSet<u64>,
     /// Accept that the resident never pays all that it would owe.
     pub forgive: bool,
 }
@@ -580,6 +583,11 @@ impl World<'_> {
             ml = ml.saturating_sub(v);
             mg = mg.saturating_sub(w);
         }
+        for &id in &deal.back {
+            let (v, w) = size(id);
+            ml = ml.saturating_add(v);
+            mg = mg.saturating_add(w);
+        }
         for (name, &count) in &deal.take {
             let (v, w) = pack(name, count.into());
             ml = ml.saturating_add(v);
@@ -600,6 +608,11 @@ impl World<'_> {
                 "not in stock"
             );
             let price = self.taken_price(npc, name, count);
+            taken = taken.saturating_add(price.context("not for sale")?);
+        }
+        for &item in &deal.back {
+            ensure!(npc.stocked_items.contains(&item), "not in stock");
+            let price = self.buy_stocked_item_price(npc, item);
             taken = taken.saturating_add(price.context("not for sale")?);
         }
         // BN cuts the price of a whole line, so equal goods count together.
@@ -683,7 +696,10 @@ impl World<'_> {
     ) -> Result<()> {
         // BN lets a service be bought on credit, without any goods.
         ensure!(
-            lesson.is_some() || !deal.take.is_empty() || !deal.give.is_empty(),
+            lesson.is_some()
+                || !deal.take.is_empty()
+                || !deal.give.is_empty()
+                || !deal.back.is_empty(),
             "choose something to trade"
         );
         let lesson = match lesson {
@@ -730,6 +746,16 @@ impl World<'_> {
                 let count = stock.entry(name).or_default();
                 *count = count.checked_add(1).context("shop stack full")?;
             }
+        }
+        for &item in &deal.back {
+            let stocked = &mut self.npc_mut(id).stocked_items;
+            let at = stocked
+                .iter()
+                .position(|&x| x == item)
+                .context("not in stock")?;
+            stocked.remove(at);
+            self.release_stocked_container(item)?;
+            report.received.push(item);
         }
         let supply = deal.take.contains_key("microcentrifuge") && self.negotiation(id).is_some();
         // The record of a supply drop names the first thing received.

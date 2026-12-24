@@ -126,8 +126,11 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         .iter()
         .flat_map(|g| g.worn.iter().copied())
         .collect();
+    // A resident who arrived after the start has no gear to compare with,
+    // yet can lose what it brought.
+    let late = case.start.is_none() && case.world.in_wave(gates::NPC_STARTING_GEAR);
     ensure!(
-        kit.gone.iter().all(|id| start_ids.contains(id))
+        (late || kit.gone.iter().all(|id| start_ids.contains(id)))
             && kit.got.iter().all(|id| !start_ids.contains(id))
             && kit.gone.is_disjoint(&kit.got),
         "invalid companion kit membership"
@@ -449,16 +452,15 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Drop a resident's wielded weapon onto their square, updating `kit` and
-    /// `combat` grip state so `restore_community` stays valid.
-    pub(super) fn drop_resident_weapon(&mut self, id: u32) -> Option<u64> {
+    /// Drop a resident's wielded weapon at `pos`, updating `kit` and `combat`
+    /// grip state so `restore_community` stays valid.
+    pub(super) fn drop_resident_weapon(&mut self, id: u32, pos: crate::Point) -> Option<u64> {
         let npc = self.npc(id)?;
         if !npc.alive() {
             return None;
         }
         let item = npc.gear.as_ref()?.weapon?;
         let zone = npc.zone.clone();
-        let pos = npc.position;
         let took_found = self.take_survival_found(id, item);
         let npc = self.npc_mut(id);
         if !took_found {

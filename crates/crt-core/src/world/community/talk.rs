@@ -23,10 +23,10 @@ use std::{
 
 mod conditions;
 mod effects;
+mod given;
 mod papers;
 mod progress;
-pub(in crate::world) use progress::SourceMissions;
-pub use progress::{dialogue_mission_gaps, SourceMission};
+pub use progress::dialogue_mission_gaps;
 mod risk;
 mod topics;
 mod variables;
@@ -76,6 +76,9 @@ pub(super) struct Talk {
     traits: BTreeSet<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     hostile: bool,
+    /// Missions that a reply gave.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    given: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

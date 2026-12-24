@@ -1,8 +1,9 @@
 //! Persistent survivors, jobs, faction trust and settlements. Definitions
 //! are shared by navigation copies and validated when restoring a campaign.
 
+mod accost;
 mod aggression;
-pub use aggression::Provoke;
+pub use accost::Disarm;
 mod back_bay;
 mod bile;
 mod body;
@@ -47,6 +48,7 @@ mod import;
 mod kit;
 pub use kit::{Handover, KitRefusal};
 mod lift;
+pub use lift::LiftBlocked;
 mod native;
 pub use native::NativeObjective;
 pub(in crate::world) use native::NativeTarget;
@@ -77,8 +79,7 @@ mod supply;
 mod survival;
 pub use survival::{Deed, ResidentDeed};
 mod talk;
-pub(in crate::world) use talk::SourceMissions;
-pub use talk::{dialogue_mission_gaps, SourceMission};
+pub use talk::dialogue_mission_gaps;
 pub use talk::{TalkLock, TalkMenu, TalkReply, TalkStep, TalkTrial, TalkView};
 mod teachers;
 pub use supply::{Approach, Negotiation, SupplyDrop};

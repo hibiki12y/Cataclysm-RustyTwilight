@@ -247,17 +247,37 @@ fn sell_and_buy_back_container_preserves_exact_contents() {
     assert!(buy_price >= sell_price / 2);
     // Strangers do not extend credit; verify insufficient-credit refusal first,
     // then buy back once the broker owes enough credit to cover the price.
-    let err = w.npc_buy_item(npc, sack).unwrap_err();
+    let back = || Deal {
+        back: [sack].into(),
+        ..Deal::default()
+    };
+    let err = w
+        .interact_npc(
+            npc,
+            NpcAction::Barter {
+                deal: back(),
+                lesson: None,
+            },
+        )
+        .unwrap_err();
     assert!(
-        err.to_string().contains("credit is limited to"),
+        err.to_string().contains("offer more") || err.to_string().contains("credit is limited to"),
         "unexpected error: {err}"
     );
     let mut saved = save(&w);
-    saved["community"]["npcs"][0]["credit"] = json!(buy_price);
+    // BN wants one cent above the price, as for any trade on credit.
+    saved["community"]["npcs"][0]["credit"] = json!(buy_price + 1);
     let mut w = fresh(Wave::CURRENT);
     w.restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(bare()))
         .unwrap();
-    w.npc_buy_item(npc, sack).unwrap();
+    w.interact_npc(
+        npc,
+        NpcAction::Barter {
+            deal: back(),
+            lesson: None,
+        },
+    )
+    .unwrap();
     assert!(w.npc_stocked_items(npc).is_empty());
     assert!(w.instance(sack).is_some());
     assert_eq!(

@@ -7,6 +7,7 @@ mod care;
 mod combat;
 pub(crate) mod community;
 pub(crate) use community::deals;
+pub(crate) use community::{Accost, ATTACK, DISARM};
 pub(crate) use community::{AnimalJob, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
 pub(crate) mod console;

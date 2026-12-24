@@ -1,6 +1,9 @@
 //! Exercise the same mission, controller and frame builder used by the interactive client.
 
+mod accost;
+mod buyback;
 mod dialogue;
+mod lift;
 mod look;
 mod refusals;
 mod safe_mode;

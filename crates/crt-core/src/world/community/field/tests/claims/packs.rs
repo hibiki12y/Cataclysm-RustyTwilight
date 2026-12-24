@@ -249,7 +249,7 @@ fn native_packs_carrier_releases_the_same_registered_cat() {
         .find(|m| m.position == at)
         .unwrap()
         .spawn_index;
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert_eq!(w.monsters().len(), count - 1);
     assert_eq!(w.kills, 0);
@@ -297,13 +297,13 @@ fn native_packs_carrier_releases_the_same_registered_cat() {
     assert_eq!(swapped.native_cat_cage(3), Some(cage));
     assert!(swapped.native_cat_action().is_none());
     let before = bytes(&w);
-    assert!(w.interact_field().is_err());
+    assert!(w.interact_field_at(0).is_err());
     assert_eq!(bytes(&w), before);
     assert!(matches!(
         w.apply(Action::Pickup(cage)),
         Outcome::PickedUp(_)
     ));
-    w.interact_field().unwrap();
+    w.interact_field_at(0).unwrap();
     let mut w = resume(&start, &w);
     assert_eq!(w.monsters()[0].spawn_index, slot);
     assert!(w.native_cat_cage(3).is_none());

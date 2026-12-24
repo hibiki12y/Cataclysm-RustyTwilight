@@ -46,6 +46,9 @@ impl Session<'_> {
             if self.mission.fuse_holds_stairs(direction) {
                 self.notice = Some(Notice::FuseHolds);
             }
+            if let Some(blocked) = error.downcast_ref::<crt_core::LiftBlocked>() {
+                self.announce(Notice::Kept(blocked_lift(blocked)));
+            }
             return Err(error);
         }
         self.record_crossing(key, false);
@@ -77,4 +80,19 @@ impl Session<'_> {
         }
         self.commit_commands();
     }
+}
+
+/// BN `warn_blocking`.
+fn blocked_lift(blocked: &crt_core::LiftBlocked) -> crate::messages::Message {
+    let name = &blocked.vehicle;
+    let (ko, en) = if blocked.at_destination {
+        ("도착 층에서", "at the destination floor")
+    } else {
+        ("여기서", "here")
+    };
+    crate::messages::Message::new(
+        crate::view::marks::Tone::Warn,
+        &format!("{ko} {name}이(가) 승강기를 막고 있다."),
+        &format!("{name} {en} is blocking the elevator."),
+    )
 }
