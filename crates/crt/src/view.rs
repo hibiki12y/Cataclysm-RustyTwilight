@@ -695,7 +695,10 @@ impl View {
                 .or_else(|| self.flame_line(game, cols))
                 .or_else(|| self.toll_line(game, cols))
                 .or_else(|| self.temporary_ally(game, cols))
-                .or_else(|| self.action_line(session, cols));
+                .or_else(|| {
+                    let news = session.refused.is_none() || game.phase.finished();
+                    news.then(|| self.action_line(session, cols)).flatten()
+                });
             // Pursuers stay on this row for many steps. Leave them beside it.
             match (news, self.owned_ground(game, cols)) {
                 (Some(news), Some(owner))
@@ -967,6 +970,9 @@ impl View {
     /// left for them. None without a report.
     fn report_words(&self, session: &Session, cols: u16) -> Option<ReportWords> {
         let report = session.report.as_ref()?;
+        if session.refused.is_some() {
+            return None;
+        }
         let game = &session.mission;
         let since = session.action_start() / u64::from(MOVES_PER_TURN);
         let faded = self.ended(game, since);
@@ -1190,7 +1196,10 @@ impl View {
             )
             .into();
         }
-        let Some((outcome, cost)) = game.last else {
+        let answered = game
+            .last
+            .filter(|_| session.refused.is_none() || game.phase.finished());
+        let Some((outcome, cost)) = answered else {
             if session.mode == Mode::Aim {
                 return tr(
                     "조준점을 옮길 때는 시간이 흐르지 않습니다.",
@@ -1936,11 +1945,12 @@ impl View {
         #[cfg(feature = "lua")]
         if let Some(menu) = game.world.lua_start_menu() {
             let width = usize::from(cols.saturating_sub(3));
+            let refused = usize::from(matches!(session.refused, Some(Some(_))));
             lines.truncate(1);
             lines.push(self.paint(MINT, fit_name(&menu.title, width)));
             for (id, (label, description)) in &menu.options {
                 lines.push(fit_name(&format!(" {id}  {label}"), width));
-                if usize::from(rows) >= menu.options.len() * 2 + 3 {
+                if usize::from(rows) >= menu.options.len() * 2 + 3 + refused {
                     lines.push(fit_name(&format!("    {description}"), width));
                 }
             }
