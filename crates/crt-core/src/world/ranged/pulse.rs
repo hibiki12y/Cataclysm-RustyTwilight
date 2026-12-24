@@ -101,10 +101,14 @@ impl World<'_> {
                 && until >= MIN_SECONDS * SECOND
                 && until <= now.saturating_add(MAX_SECONDS * SECOND)
                 && until >= imported.unwrap_or(0);
+            const MAX_CHARM_SECONDS: u64 = 24 * 3600;
+            let charmed = self.in_wave(crate::gates::SM_SPELL_BODY)
+                && actor.summon.is_none()
+                && until <= now.saturating_add(MAX_CHARM_SECONDS * SECOND);
             ensure!(
                 !permanent
                     && (until > now || self.hp == 0)
-                    && (Some(until) == imported || refreshed),
+                    && (Some(until) == imported || refreshed || charmed),
                 "invalid temporary allegiance"
             );
         } else {
