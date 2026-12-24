@@ -264,6 +264,11 @@ const RULES: &[Rule] = &[
         label: "Play a game",
     },
     Rule {
+        action: "train_skill",
+        wave: gates::SM_EXERCISE,
+        label: "Practise",
+    },
+    Rule {
         action: "PORTABLE_GAME",
         wave: gates::SM_RECREATION,
         label: "Play a video game",
@@ -560,6 +565,7 @@ impl<'a> World<'a> {
                             | "musical_instrument"
                             | "MP3_ON"
                             | "MEDITATE"
+                            | "train_skill"
                     ) {
                         None
                     } else {

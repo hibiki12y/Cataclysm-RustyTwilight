@@ -1,6 +1,7 @@
-//! Training with exercise equipment (`train_skill_actor` / `use_furn_fake_item`)
-//! and optional skill rust (`SKILL_RUST`). Uses typed `SkillPractice` values
-//! from `catalog::items::actions::practice`.
+//! Training with exercise equipment (`train_skill_actor` / `use_furn_fake_item`),
+//! as jobs of the work engine in [`jobs`], and optional skill rust
+//! (`SKILL_RUST`). Uses typed `SkillPractice` values from
+//! `catalog::items::actions::practice`.
 
 use anyhow::{ensure, Context, Result};
 
@@ -8,34 +9,14 @@ use super::{gates, World, MOVES_PER_TURN};
 use crate::{
     catalog::{ItemDefinition, SkillPractice, UseRule},
     character::SkillRust,
+    work::Target,
     Point,
 };
 
+pub(in crate::world) mod jobs;
+
 /// Moves in one hour of BN exercise (`hours * 360000`).
 pub(in crate::world) const MOVES_PER_HOUR: u64 = 3600 * MOVES_PER_TURN as u64;
-const MOVES_PER_MINUTE: u64 = 60 * MOVES_PER_TURN as u64;
-
-/// Planned parameters for an exercise session.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExercisePlan {
-    pub skill: String,
-    pub total_moves: u64,
-    pub interval_moves: u64,
-    pub max_level: u8,
-    pub fatigue_per_interval: i32,
-}
-
-/// Summary of a completed exercise session.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExerciseReport {
-    pub skill: String,
-    pub start_level: u8,
-    pub end_level: u8,
-    pub intervals: u32,
-    pub gained_xp: u32,
-    pub fatigue_added: i32,
-    pub moves: u64,
-}
 
 impl World<'_> {
     /// Current `SKILL_RUST` option for this campaign (defaults to `Off`).
@@ -74,189 +55,49 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Find the typed `train_skill` rule on an item or pseudo-tool definition.
-    pub(in crate::world) fn train_skill_rule<'a>(
-        &self,
-        def: &'a ItemDefinition,
-    ) -> Option<&'a SkillPractice> {
+    /// The typed `train_skill` rule of an item or pseudo-tool definition.
+    fn train_skill_rule(def: &ItemDefinition) -> Option<&SkillPractice> {
         def.uses.values().find_map(|action| match &action.rule {
             UseRule::Practice(rule) => Some(rule.as_ref()),
             _ => None,
         })
     }
 
-    /// Validate a `train_skill` session without mutating the world.
-    pub fn exercise_plan(&self, rule: &SkillPractice, hours: u32) -> Result<ExercisePlan> {
-        ensure!(
-            self.in_wave(gates::SM_EXERCISE),
-            "exercise requires newer rules"
-        );
-        ensure!(self.hp > 0, "only the living exercise");
-        ensure!(hours > 0, "exercise requires at least one hour");
-        ensure!(!self.is_riding(), "dismount before exercising");
-        ensure!(self.training.is_some(), "training disabled");
-        let level = i32::from(self.skill(&rule.skill));
-        ensure!(
-            level >= rule.min_level,
-            "skill too low to train with this equipment"
-        );
-        ensure!(
-            level < rule.max_level,
-            "skill already at maximum for this equipment"
-        );
-        let interval_moves = u64::from(rule.interval_minutes.max(1) as u32) * MOVES_PER_MINUTE;
-        let total_moves = u64::from(hours) * MOVES_PER_HOUR;
-        Ok(ExercisePlan {
-            skill: rule.skill.clone(),
-            total_moves,
-            interval_moves,
-            max_level: rule.max_level.clamp(0, 10) as u8,
-            fatigue_per_interval: rule.fatigue,
-        })
+    /// The rule of a carried training tool, its charges and their cost.
+    fn practice_item(&self, id: u64) -> Option<(SkillPractice, u32, u32)> {
+        let copy = self.instance(id).filter(|i| i.position.is_none())?;
+        let def = self.item_definition(copy.kind)?;
+        let rule = Self::train_skill_rule(def)?.clone();
+        let charges = self.power(id).map_or(0, |(_, level)| level);
+        Some((rule, charges, def.charges_per_use))
     }
 
-    /// Execute a `train_skill` session using a carried item for `hours`.
-    pub fn exercise_with_item(&mut self, item: u64, hours: u32) -> Result<ExerciseReport> {
-        let copy = self.instance(item).context("missing training item")?;
-        ensure!(copy.position.is_none(), "pick the training item up first");
-        let def = self
-            .item_definition(copy.kind)
-            .context("unknown training item")?;
-        let rule = self
-            .train_skill_rule(def)
-            .context("item cannot train a skill")?
-            .clone();
-        let charge_cost = def.charges_per_use;
-        if charge_cost > 0 {
-            let have = self.power(item).map_or(0, |(_, level)| level);
-            ensure!(have >= charge_cost, "not enough charges to train");
-        }
-        let mut next = self.clone();
-        if charge_cost > 0 {
-            if let Some((holder, _)) = next.power(item) {
-                next.drain(holder, charge_cost);
-            }
-        }
-        let report = next.run_exercise(&rule, hours, true)?;
-        *self = next;
-        Ok(report)
+    /// The same for the tool of the furniture on `at`.
+    fn practice_furniture(&self, at: Point) -> Option<(SkillPractice, u32, u32)> {
+        let tool = self.furniture_tools_for(at, "train_skill").pop()?;
+        let def = self.pseudo_tool(self.item_id(tool.item))?;
+        let rule = Self::train_skill_rule(def)?.clone();
+        Some((rule, tool.charges, def.charges_per_use))
     }
 
-    /// Check adjacency, charges, and `train_skill` rule for furniture at `at`.
-    pub(in crate::world) fn furniture_train_tool(
-        &self,
-        at: Point,
-    ) -> Result<(String, u32, SkillPractice)> {
-        ensure!(
-            self.in_wave(gates::SM_EXERCISE),
-            "exercise requires newer rules"
-        );
-        ensure!(!self.is_riding(), "dismount before exercising");
-        ensure!(
-            at.x.abs_diff(self.player.x) <= 1 && at.y.abs_diff(self.player.y) <= 1,
-            "training equipment is out of reach"
-        );
-        let tool = self
-            .furniture_tools_for(at, "train_skill")
-            .pop()
-            .context("no training equipment here")?;
-        let id = self.item_id(tool.item).to_owned();
-        let def = self.pseudo_tool(&id).context("missing training tool")?;
-        let rule = self
-            .train_skill_rule(def)
-            .context("furniture tool cannot train a skill")?
-            .clone();
-        let charge_cost = def.charges_per_use;
-        ensure!(
-            tool.charges >= charge_cost,
-            "not enough charges on this equipment"
-        );
-        Ok((id, charge_cost, rule))
-    }
-
-    /// Execute a `train_skill` session using furniture fake tool at `at`
-    /// (`use_furn_fake_item`).
-    pub fn exercise_with_furniture(&mut self, at: Point, hours: u32) -> Result<ExerciseReport> {
-        self.run_furniture_exercise(at, hours, true)
-    }
-
-    /// Finish a `train_skill` furniture job whose duration was already
-    /// advanced by the work engine.
-    pub(in crate::world) fn finish_furniture_exercise(
-        &mut self,
-        at: Point,
-        hours: u32,
-    ) -> Result<ExerciseReport> {
-        self.run_furniture_exercise(at, hours, false)
-    }
-
-    fn run_furniture_exercise(
-        &mut self,
-        at: Point,
-        hours: u32,
-        advance_clock: bool,
-    ) -> Result<ExerciseReport> {
-        let (id, charge_cost, rule) = self.furniture_train_tool(at)?;
-        let mut next = self.clone();
-        if charge_cost > 0 {
-            next.pay_furniture(at, &id, charge_cost)?;
-        }
-        let report = next.run_exercise(&rule, hours, advance_clock)?;
-        *self = next;
-        Ok(report)
-    }
-
-    fn run_exercise(
-        &mut self,
-        rule: &SkillPractice,
-        hours: u32,
-        advance_clock: bool,
-    ) -> Result<ExerciseReport> {
-        let plan = self.exercise_plan(rule, hours)?;
-        let start_level = self.skill(&rule.skill);
-        let start_moves = self.elapsed_moves;
-        let mut remaining = plan.total_moves;
-        let mut intervals = 0_u32;
-        let mut gained_xp = 0_u32;
-        let mut fatigue_added = 0_i32;
-        let cap = plan.max_level.saturating_sub(1);
-        while remaining >= plan.interval_moves {
-            if self.hp == 0 || self.skill(&rule.skill) >= plan.max_level {
-                break;
-            }
-            if advance_clock {
-                let step = u32::try_from(plan.interval_moves).unwrap_or(u32::MAX);
-                self.advance_fed_time(step)?;
-            }
-            remaining -= plan.interval_moves;
-            intervals += 1;
-            if plan.fatigue_per_interval > 0 {
-                if let Some(needs) = self.needs.as_mut() {
-                    needs.fatigue = needs.fatigue.saturating_add(plan.fatigue_per_interval);
+    /// BN takes one charge for each interval, whatever a use costs.
+    fn spend_practice_charge(&mut self, target: &Target) -> Result<()> {
+        match *target {
+            Target::Item(id) => {
+                if let Some((holder, _)) = self.power(id) {
+                    self.drain(holder, 1);
                 }
-                fatigue_added = fatigue_added.saturating_add(plan.fatigue_per_interval);
             }
-            let chance = rule.xp_chance.clamp(0, 100) as u32;
-            let hit = chance >= 100
-                || (chance > 0
-                    && self
-                        .training
-                        .as_mut()
-                        .is_some_and(|t| t.roll(0, 99) < chance));
-            if hit && rule.xp > 0 {
-                gained_xp =
-                    gained_xp.saturating_add(self.practice(&rule.skill, rule.xp as u32, cap));
+            Target::Square(at) => {
+                let tool = self.furniture_tools_for(at, "train_skill").pop();
+                if let Some(tool) = tool {
+                    let id = self.item_id(tool.item).to_owned();
+                    self.pay_furniture(at, &id, 1)?;
+                }
             }
+            _ => {}
         }
-        Ok(ExerciseReport {
-            skill: plan.skill,
-            start_level,
-            end_level: self.skill(&rule.skill),
-            intervals,
-            gained_xp,
-            fatigue_added,
-            moves: self.elapsed_moves - start_moves,
-        })
+        Ok(())
     }
 }
 

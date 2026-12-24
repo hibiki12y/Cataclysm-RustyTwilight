@@ -44,4 +44,5 @@ pub(super) const JOBS: &[&Job] = &[
     &crate::world::recreation::jobs::PLAY_GAME,
     &crate::world::recreation::jobs::PORTABLE_GAME,
     &crate::world::recreation::jobs::MEDITATE,
+    &crate::world::exercise::jobs::TRAIN_ITEM,
 ];

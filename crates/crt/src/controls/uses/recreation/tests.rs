@@ -196,3 +196,53 @@ fn an_instrument_is_played_from_the_use_menu() {
     let list = Snapshot::new(&game, Status::default(), Language::En);
     assert!(list.list.is_some(), "the menu stays open");
 }
+
+/// Practice asks for its hours, takes them, tires and teaches. One that danger
+/// stops goes on where it was.
+#[test]
+fn practice_asks_for_hours_and_takes_them() {
+    let (mut game, ids) = game(&["engine_block_tiny"]);
+    let mut table = Table::new(&game);
+    send(
+        &mut table,
+        json!({"cmd": "panel", "id": PANEL.id}),
+        &mut game,
+    );
+    let practise = row_of(&game, ids[0], "train_skill");
+    let before = game.mission.world.elapsed_moves();
+    choose(&mut table, practise, &mut game);
+    assert_eq!(game.mission.world.elapsed_moves(), before, "asked first");
+    for command in [
+        json!({"cmd": "text", "text": "1"}),
+        json!({"cmd": "key", "key": "\n"}),
+    ] {
+        send(&mut table, command, &mut game);
+    }
+    // Danger can stop it. The row then goes on without another question.
+    let mut tries = 0;
+    while game.mission.world.current_work().is_some() {
+        tries += 1;
+        assert!(tries < 20, "{:?}", game.mission.world.current_work());
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": PANEL.id}),
+            &mut game,
+        );
+        let now = game.mission.world.elapsed_moves();
+        choose(&mut table, practise, &mut game);
+        assert!(game.mission.world.elapsed_moves() > now, "goes on");
+    }
+    assert_eq!(game.mission.world.elapsed_moves(), before + 360_000);
+    assert!(game.mission.world.needs().unwrap().fatigue > 0);
+    check_news(&game, |language| {
+        language
+            .text("조금 배운 것 같습니다.", "learned a little bit.")
+            .into()
+    });
+    let copy = reload(&game);
+    assert_same(&game, &copy, "after the practice");
+    let (mut again, _) = self::game(&["engine_block_tiny"]);
+    again.replay(game.commands()).unwrap();
+    assert_eq!(again.mission.world.elapsed_moves(), before + 360_000);
+}

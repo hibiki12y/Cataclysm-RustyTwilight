@@ -1,12 +1,12 @@
-//! Games, meditation and music from the use menu. A game or a meditation is a
-//! job of the work engine, so choosing the row again goes on where it stopped.
+//! Games, meditation, practice and music from the use menu. All but music are
+//! jobs of the work engine, so choosing the row again goes on where it stopped.
 use super::super::{
     homestead::work::begin,
     panels::{Deed, Step},
     Session,
 };
 use crate::{messages::Message, view::marks::Tone};
-use anyhow::{ensure, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use crt_core::work::{Answer, Order, Target, Worker};
 
 /// The job of a use that takes time.
@@ -15,6 +15,7 @@ fn job(action: &str) -> Option<&'static str> {
         "PLAY_GAME" => "play_game",
         "PORTABLE_GAME" => "portable_game",
         "MEDITATE" => "meditate",
+        "train_skill" => "item_train",
         _ => return None,
     })
 }
@@ -30,18 +31,47 @@ fn name(game: &Session, item: u64) -> Option<String> {
     Some(world.item_definition(kind)?.name.clone())
 }
 
-pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -> Result<Step> {
-    ensure!(matches!(deed, Deed::Act('.')), "no such action");
-    if let Some(job) = job(action) {
-        let order = Order {
-            worker: Worker::Survivor,
-            target: Target::Item(item),
-            pick: String::new(),
-            tool: None,
-            answer: Answer::None,
-        };
-        return begin(game, job, order, u32::MAX);
+/// Start the job, or go on with it. Practice first asks for its hours, as BN
+/// does, unless it only goes on.
+fn work(game: &mut Session, item: u64, job: &str, deed: &Deed) -> Result<Step> {
+    let mut order = Order {
+        worker: Worker::Survivor,
+        target: Target::Item(item),
+        pick: String::new(),
+        tool: None,
+        answer: Answer::None,
+    };
+    let world = &game.mission.world;
+    let paused = world.current_work();
+    let goes_on = paused.is_some_and(|work| work.continues(job, &order));
+    match deed {
+        Deed::Act('.') if job == "item_train" && !goes_on => {
+            // A tool that cannot be used says why before any question.
+            let offers = world.nearby_offers();
+            let offer = offers
+                .into_iter()
+                .find(|offer| offer.job.id == job && offer.order.target == order.target)
+                .context("the tool cannot be used now")?;
+            offer.plan.map_err(anyhow::Error::new)?;
+            return Ok(Step::Text {
+                field: "hours",
+                label: ("시간", "Hours"),
+                text: String::new(),
+                limit: 3,
+            });
+        }
+        Deed::Act('.') => {}
+        Deed::Text { field, text } if field == "hours" => order.answer = Answer::Text(text.clone()),
+        _ => bail!("no such action"),
     }
+    begin(game, job, order, u32::MAX)
+}
+
+pub(super) fn choose(game: &mut Session, item: u64, action: &str, deed: &Deed) -> Result<Step> {
+    if let Some(job) = job(action) {
+        return work(game, item, job, deed);
+    }
+    ensure!(matches!(deed, Deed::Act('.')), "no such action");
     let name = name(game, item).context("no such item")?;
     let world = &mut game.mission.world;
     let message = if action == "MP3_ON" {
