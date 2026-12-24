@@ -46,6 +46,7 @@ mod nudge;
 mod place;
 mod power;
 mod propulsion;
+pub use propulsion::{PropulsionMode, WaterMetrics};
 mod rack;
 mod refrigeration;
 pub use refrigeration::{CargoHold, Cooling, CoolingUnit};

@@ -34,6 +34,7 @@ const SYSTEMS: &[System] = &[
     super::stains::BLOOD,
     super::labels::LABEL,
     super::loot::ROW,
+    super::propulsion::ROW,
     #[cfg(test)]
     tests::IDLE,
     #[cfg(test)]

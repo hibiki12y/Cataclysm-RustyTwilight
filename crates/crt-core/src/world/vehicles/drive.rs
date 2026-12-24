@@ -68,6 +68,8 @@ pub struct VehicleReport {
     pub broken: Vec<BrokenPart>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ignition: Option<super::ignition::IgnitionReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 
 /// What moves the vehicle in a drive.
@@ -224,6 +226,7 @@ impl World<'_> {
                     "stop engine before leaving"
                 );
                 next.leave_with_passengers(&v)?;
+                report.warning = next.exit_water_warning(&v, next.player);
                 next.on_player_trap();
                 next.search_traps();
             }
@@ -470,10 +473,12 @@ impl World<'_> {
             "invalid driver input"
         );
         let hazards = self.vehicle_hazards_enabled();
-        let limit = if hazards {
-            v.rolling_limit(data, self.map.catalog())
-        } else {
+        let watercraft = self.in_wave(crate::world::gates::VEH_WATERCRAFT)
+            && v.is_watercraft_ready(data, &self.map);
+        let limit = if watercraft || !hazards {
             4
+        } else {
+            v.rolling_limit(data, self.map.catalog())
         };
         ensure!(limit > 0, "vehicle has insufficient wheel support");
         let speed = match push {
@@ -498,6 +503,7 @@ impl World<'_> {
         }
         ensure!(
             (hazards
+                || watercraft
                 || v.working(data)
                     .filter(|(_, d)| d.flags.contains("WHEEL"))
                     .count()
@@ -506,7 +512,7 @@ impl World<'_> {
             "vehicle cannot roll"
         );
         ensure!(
-            steer == 0 || v.working(data).any(|(_, d)| d.flags.contains("STEERABLE")),
+            steer == 0 || watercraft || v.working(data).any(|(_, d)| d.flags.contains("STEERABLE")),
             "steering unavailable"
         );
         if !unattended {
@@ -529,6 +535,12 @@ impl World<'_> {
             for _ in 0..if route.is_some() { 1 } else { 2 } {
                 heading = (heading + 8).wrapping_add_signed(isize::from(steer)) % 8;
                 candidate.facing = FACINGS[heading];
+                if self.in_wave(crate::world::gates::VEH_WATERCRAFT) && v.can_use_rails(data) {
+                    ensure!(
+                        super::propulsion::rail_turn_allowed(&self.map, &candidate, data),
+                        "rails do not allow that turn"
+                    );
+                }
                 impact = self.obstruction(v, &candidate, &mut cost);
                 if impact.is_some() {
                     break;
