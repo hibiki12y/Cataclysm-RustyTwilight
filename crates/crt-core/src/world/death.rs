@@ -260,6 +260,9 @@ impl World<'_> {
             self.happened_to_monster(&slain);
         }
         self.release_death_fields(&slain);
+        if let Some(item_id) = self.tied_item_of(&slain).map(str::to_owned) {
+            self.drop_tied_item(slain.position, &item_id);
+        }
         self.splatter_death(&slain, excess, consumed);
         self.discard_processors(&slain);
         self.release_burst(&slain, burst, blasts);

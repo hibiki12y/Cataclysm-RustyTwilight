@@ -153,6 +153,14 @@ pub(super) struct Conditions {
         skip_serializing_if = "Option::is_none"
     )]
     tied: Option<Binding>,
+    /// Item id (e.g. `"net"`, `"bolas"`) returned when the monster breaks free
+    /// or dies. Omitted while unset.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    tied_item: Option<String>,
     /// A special of the tied monster left a move debt that is not paid yet.
     /// The slot stays until it is, also when the monster gets free before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -242,6 +250,7 @@ impl ImportedConditions {
         actor.timers.state.conditions = Some(Box::new(Conditions {
             rows,
             tied: self.tied,
+            tied_item: None,
             owes: false,
             rules: rules_hash(data)?,
         }));
@@ -272,7 +281,12 @@ impl Slot for Conditions {
         let data = world.map.catalog();
         ensure!(
             (self.tied.is_some() || self.owes || !self.rows.is_empty())
-                && self.rules == rules_hash(data)?,
+                && self.rules == rules_hash(data)?
+                && self.tied_item.as_ref().map_or(true, |id| {
+                    world.in_wave(gates::COMBAT_DISABLING_AMMO)
+                        && self.tied.is_some()
+                        && data.item_kind(id).is_some()
+                }),
             "invalid monster condition"
         );
         // These deadlines run on the campaign clock, also on a parked map.
@@ -639,17 +653,49 @@ impl World<'_> {
         })
     }
 
-    /// Cut a monster free. False if it was not tied.
+    /// Cut a monster free. False if it was not tied. Returns any stored net or
+    /// bolas item back to the monster's square.
     pub fn release_monster(&mut self, slot: usize) -> bool {
         let Some(index) = self.monster_index(slot) else {
             return false;
         };
         let held = self.zombies[index].bound().is_some();
-        if let Some(state) = self.zombies[index].timers.state.conditions.as_deref_mut() {
-            state.tied = None;
-        }
+        let pos = self.zombies[index].position;
+        let dropped = self.zombies[index]
+            .timers
+            .state
+            .conditions
+            .as_deref_mut()
+            .and_then(|state| {
+                state.tied = None;
+                state.tied_item.take()
+            });
         self.prune_conditions(index, self.elapsed_moves);
+        if let Some(item_id) = dropped {
+            self.drop_tied_item(pos, &item_id);
+        }
         held
+    }
+
+    pub(in crate::world) fn set_tied_item(&mut self, slot: usize, item_id: Option<String>) {
+        let Some(index) = self.monster_index(slot) else {
+            return;
+        };
+        if let Some(state) = self.zombies[index].timers.state.conditions.as_deref_mut() {
+            if state.tied.is_some() {
+                state.tied_item = item_id;
+            }
+        }
+    }
+
+    pub(in crate::world) fn tied_item_of<'b>(&self, m: &'b Monster<'_>) -> Option<&'b str> {
+        m.condition_state()?.tied_item.as_deref()
+    }
+
+    pub(in crate::world) fn drop_tied_item(&mut self, at: Point, item_id: &str) {
+        if self.in_wave(gates::COMBAT_DISABLING_AMMO) {
+            let _ = self.place_single_by_id(at, item_id);
+        }
     }
 
     /// Forget states that are over, and the slot with the last of them.
@@ -781,12 +827,23 @@ impl World<'_> {
             .is_some_and(slips_bonds);
         let force = u32::from(m.stats.melee_dice) * u32::from(m.stats.melee_dice_sides);
         if slips || self.combat_state().rolls.below(901) < release_chance(force, binding) {
-            let slot = &mut self.zombies[index].timers.state.conditions;
-            if let Some(state) = slot {
-                state.tied = None;
-                if state.rows.is_empty() {
+            let pos = self.zombies[index].position;
+            let dropped = {
+                let slot = &mut self.zombies[index].timers.state.conditions;
+                let item = slot.as_deref_mut().and_then(|state| {
+                    state.tied = None;
+                    state.tied_item.take()
+                });
+                if slot
+                    .as_deref()
+                    .is_some_and(|state| state.rows.is_empty() && !state.owes)
+                {
                     *slot = None;
                 }
+                item
+            };
+            if let Some(item_id) = dropped {
+                self.drop_tied_item(pos, &item_id);
             }
         }
     }

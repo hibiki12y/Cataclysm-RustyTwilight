@@ -210,6 +210,7 @@ pub use crate::world::Crop;
 pub use crate::world::CropStage;
 pub use crate::world::Deafness;
 pub use crate::world::DeployedRobot;
+pub use crate::world::DisablingAmmoHit;
 pub use crate::world::Disease;
 pub use crate::world::DormantEffect;
 pub use crate::world::Dose;

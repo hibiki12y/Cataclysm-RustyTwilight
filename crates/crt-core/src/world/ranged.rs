@@ -4,6 +4,7 @@
 mod ammo_effects;
 mod cone;
 mod disabling_ammo;
+pub use disabling_ammo::DisablingAmmoHit;
 mod explosion;
 pub(in crate::world) use explosion::{BlastQueue, Contact, Frame};
 mod flash;
