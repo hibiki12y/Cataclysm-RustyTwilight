@@ -24,7 +24,7 @@ mod homestead;
 pub(crate) use homestead::takedown_block_text;
 mod inventory;
 mod items;
-mod layers;
+pub(crate) mod layers;
 pub(crate) mod look;
 mod maintenance;
 pub(crate) mod marks;
