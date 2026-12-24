@@ -516,7 +516,7 @@ impl World<'_> {
         Some(self.plan_reload().ok()?.cost)
     }
 
-    fn spend_loose(&mut self, id: u64, count: u16) {
+    pub(super) fn spend_loose(&mut self, id: u64, count: u16) {
         let left = self.loose_rounds(id).expect("source pack") - count;
         self.items.isolate(id);
         if left == 0 {

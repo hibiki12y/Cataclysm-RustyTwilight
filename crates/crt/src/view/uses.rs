@@ -176,6 +176,7 @@ fn change(rule: &UseRule) -> Option<&Transform> {
         UseRule::SetTransformed(set) => Some(&set.change),
         UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
         UseRule::Heal(_) | UseRule::Cauterize(_) => None,
+        UseRule::Unpack(_) | UseRule::AmmoBelt(_) => None,
         UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
     }
 }

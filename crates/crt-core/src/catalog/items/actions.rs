@@ -49,11 +49,29 @@ pub enum UseRule {
     SetTransformed(Box<SetTransformed>),
     Heal(Box<crate::Heal>),
     Cauterize(crate::Cauterize),
+    /// `unpack`: spawn item group contents and consume the package.
+    Unpack(Unpack),
+    /// `ammobelt`: assemble a loaded belt magazine from linkages and ammo.
+    AmmoBelt(AmmoBelt),
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
     /// never use the action.
     Invalid(String),
+}
+
+/// `unpack_actor`: consumes the package and drops its item group contents.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Unpack {
+    pub group: String,
+    pub items_fit: bool,
+}
+
+/// `ammobelt_actor`: assembles a loaded belt magazine from belt linkages and
+/// matching loose ammunition.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AmmoBelt {
+    pub belt: String,
 }
 
 /// iuse_transform. The texts are not part of the rules.
@@ -231,6 +249,13 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         })),
         "heal" => UseRule::Heal(Box::new(crate::Heal::read(value)?)),
         "cauterize" => UseRule::Cauterize(crate::Cauterize::read(value)?),
+        "unpack" => UseRule::Unpack(Unpack {
+            group: required(value, "group")?,
+            items_fit: field(value, "items_fit")?.unwrap_or(false),
+        }),
+        "ammobelt" => UseRule::AmmoBelt(AmmoBelt {
+            belt: required(value, "belt")?,
+        }),
         _ => UseRule::Untyped,
     })
 }
@@ -506,6 +531,18 @@ mod tests {
                         } else {
                             burns += 1;
                         }
+                    }
+                    UseRule::Unpack(rule) => {
+                        assert!(data.has_cargo_group(&rule.group), "{id}: {}", rule.group);
+                    }
+                    UseRule::AmmoBelt(rule) => {
+                        assert!(
+                            data.item_kind(&rule.belt)
+                                .and_then(|k| data.magazine_stats(k))
+                                .is_some(),
+                            "{id}: {}",
+                            rule.belt
+                        );
                     }
                     UseRule::Untyped | UseRule::Firestarter(_) => {}
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),

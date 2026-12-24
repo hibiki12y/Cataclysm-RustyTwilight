@@ -73,6 +73,16 @@ const RULES: &[Rule] = &[
         wave: gates::ANIMAL_CARRIER,
         label: "Capture/place",
     },
+    Rule {
+        action: "unpack",
+        wave: gates::ITEMS_PACKAGES,
+        label: "Unpack",
+    },
+    Rule {
+        action: "ammobelt",
+        wave: gates::ITEMS_PACKAGES,
+        label: "Assemble ammo belt",
+    },
 ];
 
 /// One line of the use menu.
@@ -192,6 +202,8 @@ impl<'a> World<'a> {
             UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => None,
             UseRule::SetTransform(rule) => self.set_transform(id, rule),
             UseRule::SetTransformed(rule) => self.set_transformed(id, rule),
+            UseRule::Unpack(rule) => self.unpack(id, rule),
+            UseRule::AmmoBelt(rule) => self.assemble_ammobelt(id, rule),
             // [`World::use_remedy`] performs these.
             UseRule::Heal(_) | UseRule::Cauterize(_) => None,
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
