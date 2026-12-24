@@ -19,6 +19,8 @@ mod crafting;
 mod filled_weapon;
 #[path = "../firestarting.rs"]
 mod firestarting;
+#[path = "../flaming_weapons.rs"]
+mod flaming_weapons;
 #[path = "../food_temperature.rs"]
 mod food_temperature;
 #[path = "../gear.rs"]

@@ -53,6 +53,8 @@ pub enum UseRule {
     Unpack(Unpack),
     /// `ammobelt`: assemble a loaded belt magazine from linkages and ammo.
     AmmoBelt(AmmoBelt),
+    FireweaponOff(FireweaponOff),
+    FireweaponOn(FireweaponOn),
     /// The registry keeps the action, but CRT does not know its parameters.
     Untyped,
     /// The data contradicts BN's format. This must not stop campaigns that
@@ -72,6 +74,23 @@ pub struct Unpack {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct AmmoBelt {
     pub belt: String,
+}
+
+/// fireweapon_off_actor. The texts are not part of the rules.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct FireweaponOff {
+    pub target_id: String,
+    pub noise: u32,
+    pub moves: u32,
+    pub success_chance: i32,
+}
+
+/// fireweapon_on_actor. The texts are not part of the rules.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct FireweaponOn {
+    pub noise: u32,
+    pub noise_chance: u32,
+    pub auto_extinguish_chance: u32,
 }
 
 /// iuse_transform. The texts are not part of the rules.
@@ -256,6 +275,8 @@ fn read_rule(kind: &str, value: &Value) -> Result<UseRule> {
         "ammobelt" => UseRule::AmmoBelt(AmmoBelt {
             belt: required(value, "belt")?,
         }),
+        "fireweapon_off" => UseRule::FireweaponOff(FireweaponOff::read(value)?),
+        "fireweapon_on" => UseRule::FireweaponOn(FireweaponOn::read(value)?),
         _ => UseRule::Untyped,
     })
 }
@@ -290,6 +311,38 @@ fn field<T: DeserializeOwned>(value: &Value, key: &str) -> Result<Option<T>> {
         .map(|v| T::deserialize(v))
         .transpose()
         .with_context(|| format!("invalid {key}"))
+}
+
+impl FireweaponOff {
+    fn read(value: &Value) -> Result<Self> {
+        let target_id: String = required(value, "target_id")?;
+        ensure!(!target_id.is_empty(), "empty target_id");
+        let noise = u32::try_from(field::<i32>(value, "noise")?.unwrap_or(0)).unwrap_or(0);
+        let moves = field::<i32>(value, "moves")?.unwrap_or(0);
+        let moves = u32::try_from(moves).context("negative moves")?;
+        let success_chance = field::<i32>(value, "success_chance")?.unwrap_or(i32::MIN);
+        Ok(Self {
+            target_id,
+            noise,
+            moves,
+            success_chance,
+        })
+    }
+}
+
+impl FireweaponOn {
+    fn read(value: &Value) -> Result<Self> {
+        let noise = u32::try_from(field::<i32>(value, "noise")?.unwrap_or(0)).unwrap_or(0);
+        let noise_chance = field::<i32>(value, "noise_chance")?.unwrap_or(1);
+        let noise_chance = u32::try_from(noise_chance.max(1)).unwrap_or(1);
+        let auto_extinguish_chance =
+            u32::try_from(field::<i32>(value, "auto_extinguish_chance")?.unwrap_or(0)).unwrap_or(0);
+        Ok(Self {
+            noise,
+            noise_chance,
+            auto_extinguish_chance,
+        })
+    }
 }
 
 impl Transform {
@@ -358,6 +411,7 @@ impl Catalog {
                 UseRule::Transform(rule) => Some(&rule.target),
                 UseRule::SetTransform(rule) if switched => Some(&rule.change.target),
                 UseRule::SetTransformed(rule) if switched => Some(&rule.change.target),
+                UseRule::FireweaponOff(rule) if switched => Some(&rule.target_id),
                 _ => None,
             });
             let reverted = def.revert_to.iter().filter(|_| switched);
@@ -544,6 +598,10 @@ mod tests {
                             rule.belt
                         );
                     }
+                    UseRule::FireweaponOff(rule) => {
+                        assert!(data.item_kind(&rule.target_id).is_some(), "{id}: {rule:?}");
+                    }
+                    UseRule::FireweaponOn(_) => {}
                     UseRule::Untyped | UseRule::Firestarter(_) => {}
                     UseRule::Invalid(why) => panic!("{id} {key}: {why}"),
                 }

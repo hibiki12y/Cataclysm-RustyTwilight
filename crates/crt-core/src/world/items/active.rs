@@ -65,6 +65,7 @@ const ACTIONS: &[&str] = &[
     "set_transform",
     "set_transformed",
     "firestarter",
+    "fireweapon_on",
     "EINKTABLETPC",
     "deploy_furn",
 ];
@@ -115,6 +116,8 @@ pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
             UseRule::Transform(rule) => &**rule,
             UseRule::SetTransform(set) => &set.change,
             UseRule::SetTransformed(set) => &set.change,
+            UseRule::FireweaponOff(rule) => return rule.target_id == id,
+            UseRule::FireweaponOn(_) => return false,
             UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return false,
             UseRule::Heal(_) | UseRule::Cauterize(_) => return false,
             UseRule::Unpack(_) | UseRule::AmmoBelt(_) => return false,
@@ -156,19 +159,23 @@ pub enum ToolStop {
     Water,
     Rain,
     Wind,
+    Auto,
 }
 
 /// Whether a running tool of this type can go out for this cause.
 fn can_go_out(def: &ItemDefinition, cells: &BTreeSet<String>, cause: ToolStop) -> bool {
     let water = def.flags.contains("WATER_EXTINGUISH");
     let wind = def.flags.contains("WIND_EXTINGUISH");
+    let fire = super::flaming::has_fireweapon_on(def);
     cannot_run(def, cells).is_none()
         && match cause {
             ToolStop::Empty => {
                 def.power_draw > 0 || def.turns_per_charge > 0 || def.charges_per_use > 0
             }
-            ToolStop::Water | ToolStop::Rain => water || wind,
+            ToolStop::Water => water || wind || fire,
+            ToolStop::Rain => water || wind,
             ToolStop::Wind => wind,
+            ToolStop::Auto => super::flaming::fireweapon_auto_chance(def) > 0,
         }
 }
 
@@ -446,6 +453,16 @@ impl World<'_> {
             let (charges, rest) = step.drain.due(step.used, billed);
             self.drain_running(step.id, u32::try_from(charges).unwrap_or(u32::MAX));
             self.set_running(step.id, Some(rest));
+            let last_active = quenched.map_or(step.end, |(s, _)| s - 1);
+            if last_active > from {
+                if let (Some(kind), Some(place)) = (self.tool_kind(step.id), self.place(step.id)) {
+                    let at = match place {
+                        Place::Carried => self.player,
+                        Place::Ground(p) | Place::Cargo(p, _) => p,
+                    };
+                    self.fireweapon_tick_noise(step.id, kind, at, from, last_active);
+                }
+            }
         }
         let mut stops: Vec<_> = steps
             .iter()
@@ -471,9 +488,23 @@ impl World<'_> {
         let (drain, level) = (self.drain_of(id)?, self.running_charges(id)?);
         let empty = drain.lasts(used, level).map(|n| from.saturating_add(n));
         let end = empty.map_or(to, |n| n.min(to));
-        let quench = self
-            .flame(id)
-            .and_then(|_| (from + 1..=end).find_map(|s| Some((s, self.quenched(id, s)?))));
+        let kind = self.tool_kind(id)?;
+        let has_weather_flame = self.flame(id).is_some();
+        let has_fireweapon = self
+            .item_definition(kind)
+            .is_some_and(super::flaming::has_fireweapon_on);
+        let quench = if has_weather_flame || has_fireweapon {
+            let carried = matches!(self.place(id)?, Place::Carried);
+            (from + 1..=end).find_map(|s| {
+                let weather = has_weather_flame.then(|| self.quenched(id, s)).flatten();
+                let fire = has_fireweapon
+                    .then(|| self.fireweapon_tick_stop(id, kind, carried, s))
+                    .flatten();
+                weather.or(fire).map(|cause| (s, cause))
+            })
+        } else {
+            None
+        };
         let out = empty.filter(|&n| n <= to).map(|n| (n, ToolStop::Empty));
         Some(Step {
             id,
@@ -537,9 +568,23 @@ impl World<'_> {
         let next = self.running_tools().into_iter().filter_map(|id| {
             let empty = self.tool_seconds(id).map(|n| now.saturating_add(n));
             let end = empty.map_or(horizon, |n| n.min(horizon));
-            let quench = self
-                .flame(id)
-                .and_then(|_| (now + 1..=end).find(|&s| self.quenched(id, s).is_some()));
+            let kind = self.tool_kind(id);
+            let has_weather_flame = self.flame(id).is_some();
+            let has_fireweapon = kind
+                .and_then(|k| self.item_definition(k))
+                .is_some_and(super::flaming::has_fireweapon_on);
+            let quench = if has_weather_flame || has_fireweapon {
+                let carried = matches!(self.place(id), Some(Place::Carried));
+                (now + 1..=end).find(|&s| {
+                    (has_weather_flame && self.quenched(id, s).is_some())
+                        || (has_fireweapon
+                            && kind.is_some_and(|k| {
+                                self.fireweapon_tick_stop(id, k, carried, s).is_some()
+                            }))
+                })
+            } else {
+                None
+            };
             let orphan = self.orphaned(id).then_some(now + 1);
             [empty, quench, orphan].into_iter().flatten().min()
         });
@@ -625,7 +670,7 @@ impl World<'_> {
 
     /// Change the type of a tool wherever it is, as item::convert. The charge
     /// stays up to the capacity of the new type.
-    fn retype(&mut self, id: u64, to: Item) {
+    pub(in crate::world) fn retype(&mut self, id: u64, to: Item) {
         let fitted = self.fitted_kind(to, self.toolmods(id));
         let capacity = fitted.map_or(0, |tool| tool.capacity);
         let level = self.running_charges(id).unwrap_or(0);
@@ -987,6 +1032,7 @@ mod tests {
                 UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return None,
                 UseRule::Heal(_) | UseRule::Cauterize(_) => return None,
                 UseRule::Unpack(_) | UseRule::AmmoBelt(_) => return None,
+                UseRule::FireweaponOff(_) | UseRule::FireweaponOn(_) => return None,
                 UseRule::Firestarter(_) => return None,
                 UseRule::Untyped | UseRule::Invalid(_) => return None,
             };

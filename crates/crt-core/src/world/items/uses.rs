@@ -69,6 +69,16 @@ const RULES: &[Rule] = &[
         label: "Cauterize",
     },
     Rule {
+        action: "fireweapon_off",
+        wave: gates::COMBAT_FLAMING_WEAPONS,
+        label: "Ignite",
+    },
+    Rule {
+        action: "fireweapon_on",
+        wave: gates::COMBAT_FLAMING_WEAPONS,
+        label: "Extinguish",
+    },
+    Rule {
         action: carriers::CAPTURE,
         wave: gates::ANIMAL_CARRIER,
         label: "Capture/place",
@@ -152,9 +162,9 @@ pub struct UseReport {
 }
 
 /// The world after the use, before its time passes.
-struct Used<'a> {
-    world: World<'a>,
-    report: UseReport,
+pub(in crate::world::items) struct Used<'a> {
+    pub(in crate::world::items) world: World<'a>,
+    pub(in crate::world::items) report: UseReport,
 }
 
 impl<'a> World<'a> {
@@ -206,6 +216,8 @@ impl<'a> World<'a> {
             UseRule::AmmoBelt(rule) => self.assemble_ammobelt(id, rule),
             // [`World::use_remedy`] performs these.
             UseRule::Heal(_) | UseRule::Cauterize(_) => None,
+            UseRule::FireweaponOff(rule) => self.fireweapon_off(id, rule),
+            UseRule::FireweaponOn(rule) => self.fireweapon_on(id, rule),
             UseRule::Firestarter(_) | UseRule::Untyped | UseRule::Invalid(_) => None,
         }
     }

@@ -93,8 +93,9 @@ pub use injury::{
 };
 pub(crate) use items::{after_turn, sun_power, turns, Fuel};
 pub use items::{
-    AmmoBelt, BatteryStats, ContainerStats, DrugUse, EffectDose, Firestarter, Instrument,
-    ItemDefinition, SetTransform, SetTransformed, SkillPractice, Transform, Unpack, UseAction,
+    AmmoBelt, BatteryStats, ContainerStats, DrugUse, EffectDose, Firestarter, FireweaponOff,
+    FireweaponOn, Instrument, ItemDefinition, SetTransform, SetTransformed, SkillPractice,
+    Transform, Unpack, UseAction,
     UseActions, UseRule,
 };
 pub(crate) use items::{FittedTool, ManualNoise, RobotUse};
