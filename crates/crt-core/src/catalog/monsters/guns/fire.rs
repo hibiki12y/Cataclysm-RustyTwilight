@@ -168,10 +168,11 @@ impl GunAttack {
             ensure!(near <= far && far > 0, "invalid gun range");
             // Some feral shooters name a single shot by its label.
             // A missing burst mode cannot be inferred from that label.
-            let shots =
-                gun.modes.get(name).copied().or_else(|| {
-                    matches!(name.as_str(), "DEFAULT" | "SINGLE" | "semi").then_some(1)
-                });
+            let shots = gun
+                .modes
+                .get(name)
+                .copied()
+                .or_else(|| matches!(name.as_str(), "SINGLE" | "semi").then_some(1));
             if let Some(shots) = shots {
                 modes.push(Mode { near, far, shots });
             }
@@ -319,7 +320,8 @@ impl GunAttack {
         }
         // Self-powered energy/beam guns (e.g. `mon_laserturret`) supply their
         // own built-in projectile via `powered_shot()` without a physical round.
-        if rounds.is_empty() {
+        // Guard against turning a physical gun with missing ammo into infinite ammo.
+        if rounds.is_empty() && (gun.ammo_to_fire == 0 || gun.ammo_types.is_empty()) {
             let shot = gun.powered_shot();
             if !shot.damage.is_empty() {
                 ammo_per_shot = 0;

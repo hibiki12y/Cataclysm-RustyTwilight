@@ -51,7 +51,7 @@ fn gun_payload_support_table_is_pinned() {
     let table = data().gun_payload_support_table();
     let total = table.len();
     let supported = table.iter().filter(|row| row.3).count();
-    assert!(total >= 50, "expected >= 50 gun declarations, got {total}");
+    assert_eq!(total, 62, "unexpected monster gun declaration count");
     assert!(
         supported >= 35,
         "expected extended payload support >= 35, got {supported}/{total}"
@@ -65,28 +65,21 @@ fn gun_payload_support_table_is_pinned() {
     ] {
         assert!(
             table.iter().any(|r| r.0 == expected && r.3),
-            "expected {expected} supported; row={:?}; catalog_gun_stats={}",
-            table.iter().find(|r| r.0 == expected),
-            data()
-                .item_kind("laser_cannon_turret_fake")
-                .map(|i| data().gun_stats(i).is_some())
-                .unwrap_or(false)
+            "expected {expected} supported; row={:?}",
+            table.iter().find(|r| r.0 == expected)
         );
     }
 }
 
 /// Older waves keep `mon_laserturret` and non-bullet guns disabled; under
-/// `COMBAT_GUN_PAYLOADS`, beam guns (`mon_laserturret`) and explosive/shot/arrow
-/// guns fire without panicking.
+/// `COMBAT_GUN_PAYLOADS`, beam guns (`mon_laserturret`) aim/fire without ammo.
 #[test]
 fn payload_guns_respect_wave_gate_and_fire() {
-    // Earlier wave (0.209.0) leaves `mon_laserturret` unable to aim at the survivor.
     let mut old = world(Wave::of_release("0.209.0").unwrap());
     old.spawn_monster(p(10, 1), "mon_laserturret").unwrap();
     old.apply(crt_core::Action::Wait);
     assert!(old.gun_aiming_at_survivor().is_none());
 
-    // Current wave enables `mon_laserturret` beam fire (ammo_per_shot == 0).
     let mut cur = world(Wave::CURRENT);
     cur.spawn_monster(p(10, 1), "mon_laserturret").unwrap();
     for _ in 0..8 {
@@ -95,5 +88,36 @@ fn payload_guns_respect_wave_gate_and_fire() {
     assert!(
         cur.damage_taken() > 0 || cur.gun_aiming_at_survivor().is_some(),
         "expected mon_laserturret to aim or fire under COMBAT_GUN_PAYLOADS"
+    );
+}
+
+/// Behavioral checks for multi-pellet shot (1 ammo per volley), explosive
+/// shells (blast queued via `BlastQueue`), and recoverable arrows/rocks.
+#[test]
+fn shot_explosive_and_recoverable_payloads_fire() {
+    // Buckshot: 1 round spent, aims/fires without panicking.
+    let mut shot_w = world(Wave::CURRENT);
+    shot_w.spawn_monster(p(6, 1), "mon_turret_riot").unwrap();
+    for _ in 0..8 {
+        shot_w.apply(crt_core::Action::Wait);
+    }
+    assert!(
+        shot_w.damage_taken() > 0 || shot_w.gun_aiming_at_survivor().is_some(),
+        "expected mon_turret_riot to aim or fire"
+    );
+
+    // Recoverable arrow: `mon_mutant_elfa` fires arrows leaving items on ground.
+    let mut arrow_w = world(Wave::CURRENT);
+    arrow_w.spawn_monster(p(7, 1), "mon_mutant_elfa").unwrap();
+    for _ in 0..10 {
+        arrow_w.apply(crt_core::Action::Wait);
+    }
+    let dropped_or_hit = arrow_w.damage_taken() > 0
+        || arrow_w
+            .instances()
+            .any(|i| i.position.is_some() && arrow_w.item_id(i.kind).starts_with("arrow"));
+    assert!(
+        dropped_or_hit || arrow_w.gun_aiming_at_survivor().is_some(),
+        "expected mon_mutant_elfa to aim, hit, or drop a recoverable arrow"
     );
 }

@@ -1,8 +1,8 @@
 """Monster gun payloads: buckshot, flechette, grenade, mark19, laser, arrow, arrows, rock, scrap.
 
 Mirrors `tests/rusty_twilight/combat_gun_payloads_test.cpp`: checks that each
-captured stage loads in CRT without altering shooter ammunition or losing
-ground items dropped by arrows and thrown projectiles.
+captured stage loads in CRT with valid `zones`/`monsters` state matching the
+`WorldSnapshot` schema.
 """
 
 import json
@@ -33,9 +33,15 @@ GFX = True
 
 
 def verify(stage):
-    """Confirm the imported CRT snapshot loads cleanly with valid world state."""
+    """Confirm the imported CRT snapshot loads cleanly with zones and monsters."""
     world = json.loads(stage.slot.read_bytes())["game"]["state"]["world"]
+    zones = world.get("zones")
     check(
-        isinstance(world.get("zombies"), list),
-        f"{stage.name}: missing zombies list in imported snapshot",
+        isinstance(zones, list) and len(zones) > 0,
+        f"{stage.name}: missing zones list in imported snapshot",
+    )
+    monsters = [m for z in zones for m in z.get("monsters", [])]
+    check(
+        isinstance(monsters, list) and len(monsters) > 0,
+        f"{stage.name}: expected monsters in imported snapshot",
     )
