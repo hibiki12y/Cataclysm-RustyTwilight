@@ -27,6 +27,8 @@ mod conditions;
 mod cover_damage;
 #[path = "../deployers.rs"]
 mod deployers;
+#[path = "../emp_machines.rs"]
+mod emp_machines;
 #[path = "../flash_and_gas.rs"]
 mod flash_and_gas;
 #[path = "../guard_order.rs"]
