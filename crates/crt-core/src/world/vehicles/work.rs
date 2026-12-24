@@ -130,6 +130,7 @@ impl World<'_> {
         // The mounted gun is the item of a turret part, with all it holds.
         let mut mounted = None;
         let mut released = None;
+        let mut drained = Vec::new();
         match work {
             Install { part, .. } => {
                 ensure!(
@@ -199,7 +200,7 @@ impl World<'_> {
             Remove(i) => {
                 self.systems().detach(&v, i)?;
                 v.release_mount(i)?;
-                let old = v.parts.remove(i);
+                let mut old = v.parts.remove(i);
                 super::labels::keep(&mut v, &old);
                 ensure!(
                     !v.parts.is_empty() && old.charges == 0,
@@ -244,6 +245,7 @@ impl World<'_> {
                         None => recover = true,
                     }
                 }
+                drained = old.drain_contents();
             }
             Repair(i) => {
                 ensure!(v.parts[i].hp < def.durability, "part undamaged");
@@ -265,6 +267,19 @@ impl World<'_> {
         next.advance_time(moves.max(1))?;
         if recover && next.hp > 0 {
             next.make_product(&def.item, 1, self.player, None, &mut report.produced)?;
+        }
+        if next.hp > 0 {
+            for content in drained {
+                if next.map.catalog().item_definition(&content.id).is_some() {
+                    next.make_product(
+                        &content.id,
+                        content.charges,
+                        self.player,
+                        None,
+                        &mut report.produced,
+                    )?;
+                }
+            }
         }
         report.elapsed = next.elapsed_moves - self.elapsed_moves;
         *self = next;

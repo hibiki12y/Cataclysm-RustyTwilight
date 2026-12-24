@@ -149,6 +149,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("A power cable beyond this BN area was left disconnected.", "이 BN 구역을 벗어나는 전력 케이블은 끊긴 채로 두었습니다."),
     ("An unmatched BN power cable was left disconnected.", "짝이 없는 BN 전력 케이블은 끊긴 채로 두었습니다."),
     ("Non-fuel internal vehicle part contents omitted.", "연료가 아닌 차량 부품의 내용물은 제외했습니다."),
+    ("Unsupported internal vehicle part contents preserved without behavior.", "지원하지 않는 차량 부품 내부 내용물은 동작 없이 보존했습니다."),
     ("Unmatched or duplicate BN vehicle seat claims were ignored.", "맞지 않거나 겹치는 BN 차량 좌석 정보는 무시했습니다."),
     ("Remote vehicle control is unavailable. The survivor starts on foot.", "차량 원격 조종은 쓸 수 없습니다. 생존자는 걸어서 시작합니다."),
     ("No matching working BN seat. The survivor starts on foot, beside the vehicle if necessary.", "맞는 정상 좌석이 BN 차량에 없습니다. 생존자는 걸어서 시작하며 필요하면 차량 옆에 섭니다."),

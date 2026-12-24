@@ -192,3 +192,72 @@ fn pre_wave_save_omits_non_fuel_part_contents() {
     let cart = w.vehicles().next().expect("imported CRT Gun Cart");
     assert!(cart.parts.iter().all(|p| p.contents.is_empty()));
 }
+
+/// Checks: `part.contents` and reactor `fuel`/`charges` round-trip through
+/// `snapshot()` / `restore_snapshot()`, while tampered `0.209.0` snapshots with
+/// non-empty `contents` and `Wave::CURRENT` snapshots with `charges == 0` are
+/// both rejected.
+/// Why: save validation must preserve valid contents and reject invalid or
+/// pre-wave `part.contents`.
+/// How: snapshot the imported `CRT Gun Cart`, restore it cleanly, then mutate
+/// the snapshot JSON to test both rejection cases.
+#[test]
+fn snapshot_round_trips_and_rejects_tampered_or_pre_wave_contents() {
+    let files = save_with_cart();
+    let save = files.load().unwrap();
+    let w = start(&save);
+    let snap = w.snapshot().unwrap();
+
+    // Valid round-trip preserves reactor fuel and turret ammo.
+    let mut restored = start(&save);
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    let cart = restored.vehicles().next().expect("restored CRT Gun Cart");
+    let reactor = cart.parts.iter().find(|p| p.part == "minireactor").unwrap();
+    assert_eq!(reactor.fuel.as_deref(), Some("plut_cell"));
+    assert_eq!(reactor.charges, 1234);
+    let turret = cart.parts.iter().find(|p| p.part == "m249").unwrap();
+    assert_eq!(
+        turret.contents,
+        [PartContent {
+            id: "223".into(),
+            charges: 137
+        }]
+    );
+
+    // Tampered charges == 0 must be rejected on Wave::CURRENT.
+    let mut bad_charges = serde_json::to_value(&snap).unwrap();
+    fn tamper_m249_zero(v: &mut Value) -> bool {
+        match v {
+            Value::Object(map) => {
+                if map.get("part").and_then(Value::as_str) == Some("m249") {
+                    map.insert("contents".into(), json!([{"id":"223","charges":0}]));
+                    return true;
+                }
+                let mut hit = false;
+                for child in map.values_mut() {
+                    hit |= tamper_m249_zero(child);
+                }
+                hit
+            }
+            Value::Array(items) => items.iter_mut().any(tamper_m249_zero),
+            _ => false,
+        }
+    }
+    assert!(tamper_m249_zero(&mut bad_charges));
+    let bad_snap: crt_core::WorldSnapshot = serde_json::from_value(bad_charges).unwrap();
+    let mut target = start(&save);
+    assert!(target
+        .restore_snapshot(&bad_snap, |_| unreachable!())
+        .is_err());
+
+    // Pre-wave (0.209.0) snapshot containing non-empty contents must be rejected.
+    let mut pre_wave_json = serde_json::to_value(&snap).unwrap();
+    rewind(&mut pre_wave_json, "0.209.0");
+    let pre_snap: crt_core::WorldSnapshot = serde_json::from_value(pre_wave_json).unwrap();
+    let mut target2 = start(&save);
+    assert!(target2
+        .restore_snapshot(&pre_snap, |_| unreachable!())
+        .is_err());
+}

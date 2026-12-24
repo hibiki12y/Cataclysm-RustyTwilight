@@ -146,6 +146,22 @@ impl World<'_> {
                     && (v.speed == 0 || v.engine_on),
                 "invalid vehicle identity or motion"
             );
+            let contents_ok = self.in_wave(crate::world::gates::B_VEHICLE_CONTENTS);
+            for p in &v.parts {
+                if !p.contents.is_empty() {
+                    ensure!(contents_ok, "non-fuel vehicle part contents require gate");
+                    for c in &p.contents {
+                        ensure!(
+                            !c.id.is_empty()
+                                && c.id.len() <= 128
+                                && !c.id.chars().any(char::is_control)
+                                && c.charges > 0
+                                && self.map.catalog().item_definition(&c.id).is_some(),
+                            "invalid vehicle part contents"
+                        );
+                    }
+                }
+            }
             if custom {
                 let mut frames = HashSet::new();
                 let mut slots = HashSet::new();
