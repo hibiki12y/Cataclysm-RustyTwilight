@@ -1,6 +1,6 @@
 //! Integration tests for `sm-bionic-combat` (`M05:combat`).
 
-use crt_core::{BodyPart, Calendar, Catalog, MapSpec, Point, Survivor, Wave, World};
+use crt_core::{Action, BodyPart, Calendar, Catalog, MapSpec, Point, Survivor, Wave, World};
 use serde_json::json;
 use std::{path::Path, sync::OnceLock};
 
@@ -345,4 +345,157 @@ fn a_special_attack_triggers_the_uncanny_dodge() {
         w.advance_time(100).unwrap();
     }
     assert!(w.bionic_power_j() + 75_000 <= before);
+}
+
+/// What: a robot shoots at the survivor. The uncanny dodge pays for the shots
+/// and lets fewer of them hit, and the shield weakens those that hit without
+/// making a row of the report stronger than its raw damage. Why: shots take
+/// another path than blows. How: the same seeded robots with no implant on,
+/// with the dodge and with the shield.
+#[test]
+fn shots_meet_the_uncanny_dodge_and_the_shield() {
+    let robot_fire = |on: Option<&str>| {
+        let (mut shots, mut hits, mut raw, mut dealt, mut paid) = (0, 0, 0_u32, 0_u32, 0);
+        for seed in 0..6 {
+            let mut w = gunfight(seed);
+            if let Some(id) = on {
+                w.set_bionic(id, true).unwrap();
+            }
+            w.advance_time(1500).unwrap();
+            let power = w.bionic_power_j();
+            w.spawn_monster(Point { x: 8, y: 2 }, "mon_secubot")
+                .unwrap();
+            for _ in 0..8 {
+                if w.hp() == 0 {
+                    break;
+                }
+                w.apply(Action::Wait);
+                for a in w.combat_report().into_iter().flat_map(|r| &r.attacks) {
+                    if a.source != crt_core::AttackSource::Projectile {
+                        continue;
+                    }
+                    shots += 1;
+                    hits += usize::from(!a.damage.is_empty());
+                    for row in &a.damage {
+                        assert!(row.blocked + row.dealt <= row.raw);
+                        raw += u32::from(row.raw);
+                        dealt += u32::from(row.raw - row.blocked);
+                    }
+                }
+            }
+            paid += power - w.bionic_power_j();
+        }
+        (shots, hits, raw, dealt, paid)
+    };
+    let bare = robot_fire(None);
+    assert!(bare.1 > 0, "{bare:?}");
+    let dodge = robot_fire(Some("bio_uncanny_dodge"));
+    assert!(dodge.4 >= 75_000, "{dodge:?}");
+    assert!(dodge.1 * bare.0 < bare.1 * dodge.0, "{dodge:?} {bare:?}");
+    let shield = robot_fire(Some("bio_ads"));
+    assert!(shield.1 > 0, "{shield:?}");
+    // The shield lets a quarter of a bullet through while it has charge.
+    assert!(shield.3 * bare.2 < bare.3 * shield.2, "{shield:?} {bare:?}");
+}
+
+/// A lit field where monsters with guns can shoot at the survivor.
+fn gunfight(seed: u64) -> World<'static> {
+    let d = full_data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": vec![".".repeat(24); 5],
+        "fill_ter": "t_pavement",
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(d).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(d)).unwrap();
+    w.seed_combat(seed);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_combat_effects().unwrap();
+    w.enable_weapon_attacks().unwrap();
+    w.enable_monster_guns().unwrap();
+    let noon = Calendar::new(0, 12, 30).unwrap();
+    w.enable_senses(noon).unwrap();
+    w.enable_environment(noon, 1).unwrap();
+    let storage = "bio_power_storage_mkII";
+    w.enable_bionics(&[storage, storage, "bio_uncanny_dodge", "bio_ads"], 500_000)
+        .unwrap();
+    w
+}
+
+/// What: an unskilled survivor hits more often and harder with `bio_cqb` on.
+/// Why: the skill floor must reach the blows and not only its getter. How:
+/// the same swings at tough monsters over several seeds.
+#[test]
+fn cqb_makes_real_blows_better() {
+    let brawl = |on: bool| {
+        let (mut hits, mut raw) = (0, 0_u32);
+        for seed in 0..12 {
+            let mut w = arena(
+                Wave::CURRENT,
+                &["....."; 5],
+                &["bio_power_storage_mkII", "bio_cqb"],
+                200_000,
+            );
+            w.seed_combat(seed);
+            if on {
+                w.set_bionic("bio_cqb", true).unwrap();
+            }
+            w.spawn_monster(Point { x: 3, y: 2 }, "mon_zombie_hulk")
+                .unwrap();
+            w.apply(Action::Step(crt_core::Direction::East));
+            for a in w.combat_report().into_iter().flat_map(|r| &r.attacks) {
+                if a.attacker == crt_core::Combatant::Player && !a.damage.is_empty() {
+                    hits += 1;
+                    raw += a.damage.iter().map(|d| u32::from(d.raw)).sum::<u32>();
+                }
+            }
+        }
+        (hits, raw)
+    };
+    let (plain, trained) = (brawl(false), brawl(true));
+    assert!(trained.0 >= plain.0, "{trained:?} {plain:?}");
+    assert!(trained.1 > plain.1, "{trained:?} {plain:?}");
+}
+
+/// What: iron thrown with the railgun hits harder. Why: BN doubles the
+/// strength of the throw, not only its reach. How: throw a crowbar at the
+/// same monster with the implant off and on, over several seeds.
+#[test]
+fn the_railgun_throws_iron_harder() {
+    let throws = |on: bool| {
+        let mut raw = 0_u32;
+        for seed in 0..12 {
+            let mut w = arena(
+                Wave::CURRENT,
+                &["....."; 5],
+                &["bio_power_storage_mkII", "bio_railgun"],
+                200_000,
+            );
+            w.enable_ranged().unwrap();
+            w.seed_combat(seed);
+            let kind = full_data().item_kind("crowbar").unwrap();
+            w.give_starting_item(kind).unwrap();
+            let id = w.instances().find(|i| i.kind == kind).unwrap().id;
+            if on {
+                w.set_bionic("bio_railgun", true).unwrap();
+            }
+            let target = Point { x: 4, y: 2 };
+            w.spawn_monster(target, "mon_zombie_hulk").unwrap();
+            w.apply(Action::Throw { id, target });
+            for a in w.combat_report().into_iter().flat_map(|r| &r.attacks) {
+                if a.source == crt_core::AttackSource::Projectile {
+                    raw += a.damage.iter().map(|d| u32::from(d.raw)).sum::<u32>();
+                }
+            }
+        }
+        raw
+    };
+    let (plain, railgun) = (throws(false), throws(true));
+    assert!(plain > 0);
+    assert!(railgun > plain, "{railgun} vs {plain}");
 }

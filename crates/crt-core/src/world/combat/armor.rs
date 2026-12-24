@@ -476,7 +476,8 @@ impl World<'_> {
             }
             let through = self.shield_absorb(unit.kind, damage.dealt);
             if through != damage.dealt {
-                damage = DamageReport::mitigated(unit.kind, damage.raw, through, impact.scale);
+                // The rows are scaled already.
+                damage = DamageReport::mitigated(unit.kind, damage.raw, through, 1.0);
             }
             blocked = blocked.saturating_add(damage.blocked);
             report.damage.push(damage);
