@@ -136,7 +136,7 @@ pub use ranged::{Flash, GasCloud, Payload, PayloadTool};
 pub(crate) use settlement::ActiveSpecial;
 pub use settlement::{Bash, Construction, Debris, Device, Seed, SiteRules};
 pub use stamina::StaminaRules;
-pub(crate) use tactics::{Affliction, AttackDeclaration, AttackProfile};
+pub(crate) use tactics::{Affliction, AttackDeclaration, AttackProfile, MonsterSpell};
 pub use tactics::{AttackTiming, SpecialAttack, Tactics};
 pub use traps::{Trap, TrapDrop, TrapSetup, TrapTool, VehicleTrap, WheelDrop};
 pub(crate) use weapon::volume_ml;

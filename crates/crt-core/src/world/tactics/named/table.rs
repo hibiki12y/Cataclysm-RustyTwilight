@@ -10,6 +10,7 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     &super::super::deployers::DEPLOYER,
     &super::super::deployers::GRENADIER,
     &super::super::deployers::GRENADIER_ELITE,
+    &super::super::spellcasting::SPELL,
     #[cfg(test)] &super::tests::FUSE,
     #[cfg(test)] &super::tests::HICCUP,
     #[cfg(test)] &super::tests::CULL,

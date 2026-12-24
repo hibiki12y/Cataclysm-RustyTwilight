@@ -1,1 +1,335 @@
-//! Planned for the package `combat-monster-spells`.
+//! BN `mon_spellcasting_actor::call`: casts supported monster spells within
+//! range and sight, spending `casting_time` moves and routing damage spells
+//! through survivor protection and `AttackReport`.
+
+use super::{
+    distance,
+    named::{declared, AttackText, Handles, NamedAttack, Performed, Plan, Turn},
+    World,
+};
+use crate::{
+    catalog::{AttackDeclaration, MonsterSpell},
+    world::{combat::Target, gates},
+    Catalog, DamageUnit, MonsterDefinition, SpellEffect,
+};
+
+pub(super) const SPELL: NamedAttack = NamedAttack {
+    handles: Handles::Actor("spell"),
+    wave: gates::COMBAT_MONSTER_SPELLS,
+    name: AttackText::new("주문", "Spell"),
+    accepts: accepts_spell,
+    cooldown: declared,
+    prepare: prepare_spell,
+    perform: perform_spell,
+    switches_off: false,
+    memory: None,
+};
+
+fn accepts_spell(data: &Catalog, _: &MonsterDefinition, attack: &AttackDeclaration) -> bool {
+    let Ok(decl) = MonsterSpell::read(attack) else {
+        return false;
+    };
+    let Some(spell) = data.spell(&decl.spell_id) else {
+        return false;
+    };
+    // Keep spells with extra follow-up effects unsupported until monster
+    // spellcasting executes follow-up chains.
+    if spell
+        .rules
+        .as_ref()
+        .is_some_and(|r| !r.followups.is_empty())
+    {
+        return false;
+    }
+    match spell.effect {
+        Some(SpellEffect::Attack(_)) => spell.power(decl.level).1 > 0,
+        Some(SpellEffect::Noise) => spell.power(decl.level).1 > 0,
+        Some(SpellEffect::Teleport | SpellEffect::Blink) => true,
+        _ => false,
+    }
+}
+
+fn prepare_spell(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
+    if !world.in_wave(gates::COMBAT_MONSTER_SPELLS) {
+        return None;
+    }
+    let foe = turn.foe?;
+    let decl = MonsterSpell::read(turn.attack).ok()?;
+    let spell = world.map.catalog().spell(&decl.spell_id)?;
+    let idx = world.monster_index(turn.slot)?;
+    let mon_pos = world.zombies[idx].position;
+    let cost = spell.casting_time(decl.level);
+    match spell.effect? {
+        SpellEffect::Attack(_) => {
+            if foe != Target::Player {
+                return None;
+            }
+            let max_dist = if decl.hit_self {
+                spell.radius(decl.level)
+            } else {
+                spell.range(decl.level)
+            };
+            if distance(mon_pos, world.player) > max_dist || !world.sees(mon_pos, world.player) {
+                return None;
+            }
+            Some(Plan {
+                cost,
+                target: Some(Target::Player),
+                square: Some(if decl.hit_self { mon_pos } else { world.player }),
+            })
+        }
+        SpellEffect::Noise => {
+            let foe_pos = match foe {
+                Target::Player => world.player,
+                Target::Monster(slot) => world.zombies[world.monster_index(slot)?].position,
+                Target::Resident(id) => world.npcs().find(|n| n.id == id)?.position,
+                Target::Vehicle { id, .. } => world.vehicles().find(|v| v.id == id)?.origin,
+            };
+            let range = spell.range(decl.level);
+            if (range > 0 && distance(mon_pos, foe_pos) > range) || !world.sees(mon_pos, foe_pos) {
+                return None;
+            }
+            Some(Plan {
+                cost,
+                target: Some(foe),
+                square: Some(mon_pos),
+            })
+        }
+        SpellEffect::Teleport | SpellEffect::Blink => {
+            let max_dist = spell.range(decl.level).max(spell.radius(decl.level)).max(1);
+            if teleport_targets(world, mon_pos, max_dist).is_empty() {
+                return None;
+            }
+            Some(Plan {
+                cost,
+                target: None,
+                square: Some(mon_pos),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn perform_spell(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Performed {
+    let Ok(decl) = MonsterSpell::read(turn.attack) else {
+        return Performed::No;
+    };
+    let Some(spell) = world.map.catalog().spell(&decl.spell_id) else {
+        return Performed::No;
+    };
+    let Some(idx) = world.monster_index(turn.slot) else {
+        return Performed::No;
+    };
+    let mon_pos = world.zombies[idx].position;
+    let caster = world.zombies[idx].kind.id().to_owned();
+    match spell.effect {
+        Some(SpellEffect::Attack(kind)) => {
+            if plan.target != Some(Target::Player) {
+                return Performed::No;
+            }
+            let (lo, hi) = spell.power(decl.level);
+            let lo = lo.max(0);
+            let hi = hi.max(lo);
+            let rolled = if hi > lo {
+                let span = (hi - lo) as u64 + 1;
+                lo + world.combat_state().rolls.below(span) as i32
+            } else {
+                lo
+            };
+            let raw = rolled.clamp(0, i32::from(u16::MAX)) as u16;
+            if raw == 0 {
+                return Performed::No;
+            }
+            let unit = DamageUnit {
+                kind,
+                amount: raw,
+                penetration: spell.penetration(decl.level),
+            };
+            world.monster_spell_hit_player(&caster, spell, unit);
+            Performed::Yes
+        }
+        Some(SpellEffect::Noise) => {
+            let (lo, hi) = spell.power(decl.level);
+            let volume = lo.max(hi).clamp(0, i32::from(u8::MAX)) as u8;
+            if volume > 0 {
+                world.noise(mon_pos, volume, turn.now);
+            }
+            Performed::Yes
+        }
+        Some(SpellEffect::Teleport | SpellEffect::Blink) => {
+            let max_dist = spell.range(decl.level).max(spell.radius(decl.level)).max(1);
+            let candidates = teleport_targets(world, mon_pos, max_dist);
+            if candidates.is_empty() {
+                return Performed::No;
+            }
+            let pick = world.combat_state().rolls.below(candidates.len() as u64) as usize;
+            let dest = candidates[pick];
+            if let Some(idx) = world.monster_index(turn.slot) {
+                world.zombies[idx].position = dest;
+                world.invalidate_visibility();
+            }
+            Performed::Yes
+        }
+        _ => Performed::No,
+    }
+}
+
+/// Passable, unoccupied tiles within `max_dist` of `origin` that a teleporting
+/// monster may land on, excluding the player, vehicles, monsters and residents.
+fn teleport_targets(world: &World<'_>, origin: crate::Point, max_dist: u16) -> Vec<crate::Point> {
+    world
+        .nearby_squares(origin, max_dist)
+        .filter(|&p| p != origin && distance(origin, p) <= max_dist)
+        .filter(|&p| {
+            world.map.at(p).is_some_and(|c| c.move_cost().is_some())
+                && p != world.player
+                && world.vehicle_at(p).is_none()
+                && world.npc_at(p).is_none()
+                && !world.zombies.iter().any(|m| m.position == p)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        world::tactics::named::{rule, AttackSupport},
+        Calendar, MapSpec, Point, Survivor, Wave,
+    };
+    use serde_json::json;
+    use std::{collections::BTreeSet, path::Path, sync::OnceLock};
+
+    fn data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load(&root).unwrap()
+        })
+    }
+
+    /// Checks: every `type: "spell"` declaration in BN parses id, `min_level`,
+    /// `hit_self`, and `cooldown`, and the sets of supported and unsupported
+    /// monster spells stay locked. Why: C06 requires parsing all four fields
+    /// and locking the unsupported spell count and ids. How: iterate every
+    /// `AttackDeclaration` with `actor == Some("spell")` in `data/json`.
+    #[test]
+    fn bn_spell_declarations_parse_and_lock_unsupported_set() {
+        let cat = data();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["............"],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(cat).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(cat)).unwrap();
+        w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+
+        let slaver = cat.monster_definition("mon_mi_go_slaver").unwrap();
+        let beam = slaver
+            .tactics
+            .declared
+            .values()
+            .find(|a| a.actor.as_deref() == Some("spell"))
+            .unwrap();
+        let parsed = MonsterSpell::read(beam).unwrap();
+        assert_eq!(parsed.spell_id, "mi-go_slaver_beam");
+        assert_eq!(parsed.level, 3);
+        assert!(!parsed.hit_self);
+        assert_eq!(parsed.cooldown, 100);
+
+        let foreman = cat.monster_definition("mon_zombie_foreman").unwrap();
+        let summon = foreman
+            .tactics
+            .declared
+            .values()
+            .find(|a| a.actor.as_deref() == Some("spell"))
+            .unwrap();
+        let parsed = MonsterSpell::read(summon).unwrap();
+        assert_eq!(parsed.spell_id, "zombie_foreman_summoning");
+        assert!(parsed.hit_self);
+        assert_eq!(parsed.cooldown, 30);
+
+        let mut supported = BTreeSet::new();
+        let mut unsupported = BTreeSet::new();
+        for def in cat.monster_definitions() {
+            for attack in def.tactics.declared.values() {
+                if attack.actor.as_deref() != Some("spell") {
+                    continue;
+                }
+                let decl = MonsterSpell::read(attack).unwrap();
+                match rule(cat, def, attack) {
+                    Some(_) => {
+                        supported.insert(decl.spell_id);
+                    }
+                    None => {
+                        unsupported.insert(decl.spell_id);
+                    }
+                }
+            }
+        }
+        assert_eq!(supported, BTreeSet::new());
+        let expected_unsupported = BTreeSet::from([
+            "anomaly_clone".to_owned(),
+            "centipede_mom_summon".to_owned(),
+            "conjoiner_heal".to_owned(),
+            "deafening_howl".to_owned(),
+            "dermatik_emergence".to_owned(),
+            "feral_pa_boss_time_dilation".to_owned(),
+            "fpf_boss_shockwave".to_owned(),
+            "mi-go_slaver_beam".to_owned(),
+            "signal_tree_emission".to_owned(),
+            "spell_ghost_in_the_machine_blink".to_owned(),
+            "spell_ghost_in_the_machine_static_bolt".to_owned(),
+            "spell_kraken_boss_summon".to_owned(),
+            "spell_mothman_ninja_vanish".to_owned(),
+            "spell_mutant_alpha".to_owned(),
+            "spell_mutant_elfa".to_owned(),
+            "spell_mutant_elfa_decoy".to_owned(),
+            "spell_mutant_medical".to_owned(),
+            "spell_mutant_medical_summon".to_owned(),
+            "spell_radiant_triffid_boss_blind".to_owned(),
+            "spell_shade_boss_summon".to_owned(),
+            "stormbringer_electric_ball".to_owned(),
+            "summon_task_force".to_owned(),
+            "suspended_task_force_swarm".to_owned(),
+            "zombie_foreman_summoning".to_owned(),
+            "zombie_supply_sergeant_summoning".to_owned(),
+        ]);
+        assert_eq!(unsupported.len(), 25);
+        assert_eq!(unsupported, expected_unsupported);
+
+        let conjoiner_spell = cat
+            .special_attacks()
+            .find(|(m, a, _)| *m == "mon_zombie_conjoiner" && *a == "spell")
+            .map(|(_, _, s)| s);
+        assert_eq!(conjoiner_spell, Some(AttackSupport::Missing));
+    }
+
+    /// Checks: `teleport_targets` excludes squares occupied by a resident.
+    /// Why: a teleporting monster must not land on top of an NPC. How: spawn a
+    /// resident on `(2, 0)` beside the player `(1, 0)` and assert `(2, 0)` is
+    /// excluded while empty `(3, 0)` stays available.
+    #[test]
+    fn teleport_targets_skip_residents() {
+        let cat = data();
+        let community = crate::community::CommunityCatalog::from_json(
+            &json!([
+                {"type":"npc_class","id":"bystander","name":"bystander","job_description":"test"},
+                {"type":"faction","id":"test_faction","name":"test","likes_u":0,"respects_u":0,"trusts_u":0,"known_by_u":true,"size":10,"power":10,"food_supply":{"rations":0},"wealth":0,"currency":"USD"},
+                {"type":"npc","id":"bystander","name_suffix":"bystander","class":"bystander","faction":"test_faction"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(cat).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(cat)).unwrap();
+        w.enable_community(&community).unwrap();
+        let npc_tile = Point { x: 2, y: 0 };
+        w.spawn_npc("bystander", npc_tile).unwrap();
+        let targets = teleport_targets(&w, Point { x: 3, y: 0 }, 1);
+        assert!(!targets.contains(&npc_tile), "{targets:?}");
+        assert!(targets.contains(&Point { x: 4, y: 0 }), "{targets:?}");
+    }
+}

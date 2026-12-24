@@ -43,6 +43,39 @@ impl World<'_> {
         self.resolve_incoming(report, part, units, false, Some(100), guard);
     }
 
+    pub(in crate::world) fn monster_spell_hit_player(
+        &mut self,
+        caster: &str,
+        spell: &Spell,
+        unit: DamageUnit,
+    ) {
+        let part = match self.hit_rolls.below(360) {
+            0..=39 => BodyPart::Head,
+            40..=243 => BodyPart::Torso,
+            244..=272 => BodyPart::ArmL,
+            273..=301 => BodyPart::ArmR,
+            302..=330 => BodyPart::LegL,
+            _ => BodyPart::LegR,
+        };
+        let units = vec![unit];
+        let guard = self.incoming_guard(
+            self.elapsed_moves,
+            part,
+            &units,
+            &self.current_bonuses(),
+            true,
+        );
+        let mut report = AttackReport::new(
+            Combatant::Monster(caster.to_owned()),
+            Combatant::Player,
+            0,
+            0,
+        );
+        report.spell = Some(spell.id.clone());
+        report.source = AttackSource::Projectile;
+        self.resolve_incoming(report, part, units, false, Some(100), guard);
+    }
+
     /// An ethereal shield can expire while time advances after the impact.
     pub(in crate::world) fn can_expire_shield(&self, item: &str) -> bool {
         self.arcana_enabled()
@@ -55,6 +88,43 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn validate_spell_hit(&self, hit: &AttackReport, id: &str) -> Result<()> {
+        if let Combatant::Monster(ref caster) = hit.attacker {
+            let first = hit.damage.first().context("missing spell damage")?;
+            let spell = self.spell(id).context("unknown spell impact")?;
+            let declared = self
+                .map
+                .catalog()
+                .monster_definition(caster)
+                .and_then(|def| {
+                    def.tactics.declared.values().find_map(|attack| {
+                        let decl = crate::catalog::MonsterSpell::read(attack).ok()?;
+                        (attack.actor.as_deref() == Some("spell") && decl.spell_id == id)
+                            .then_some(decl)
+                    })
+                });
+            let bound = declared.map(|decl| {
+                let (_, max) = spell.power(decl.level);
+                f64::from(max.max(0)) * self.bone_bound(hit, first.kind)
+            });
+            ensure!(
+                self.in_wave(crate::world::gates::COMBAT_MONSTER_SPELLS)
+                    && hit.source == AttackSource::Projectile
+                    && hit.defender == Combatant::Player
+                    && hit.result == HitResult::Hit
+                    && hit.part.is_some_and(|p| p == p.main())
+                    && !hit.retaliation
+                    && hit.technique.is_none()
+                    && hit.weapon_attack.is_none()
+                    && hit.attack_roll == 0
+                    && hit.dodge_roll == 0
+                    && first.raw > 0
+                    && hit.damage.len() == 1
+                    && spell.effect == Some(SpellEffect::Attack(first.kind))
+                    && bound.is_some_and(|limit| f64::from(first.raw) <= limit),
+                "invalid monster spell impact"
+            );
+            return Ok(());
+        }
         let data = self.map.catalog();
         let spell = self.spell(id).context("unknown spell impact")?;
         let first = hit.damage.first().context("missing spell damage")?;
