@@ -57,7 +57,7 @@ pub(super) use nearby::{choose_spawn, Boarding, Journal, MAX_AREAS, MAX_NEW_OBJE
 pub use nearby::{ImportLimit, LimitExceeded};
 pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
 mod options;
-mod progress;
+pub(in crate::world) mod progress;
 mod underwater;
 mod vitamins;
 use super::{loot_zones::LootZones, Ability, World};

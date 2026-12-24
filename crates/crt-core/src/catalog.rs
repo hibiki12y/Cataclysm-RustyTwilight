@@ -17,6 +17,7 @@ pub use achievements::{
     StatRequirement, TimeConstraint,
 };
 pub use construction::BuildRules;
+pub use perks::{Perk, PerkCatalog};
 mod deconstruct;
 pub use deconstruct::{Deconstruct, ExcludedBuild, Special, Takedown};
 mod cover;
@@ -329,6 +330,7 @@ pub struct Catalog {
     salvage: std::sync::OnceLock<crate::crafting::salvage::SalvageCatalog>,
     statistics: std::sync::OnceLock<crate::StatisticsCatalog>,
     achievements: std::sync::OnceLock<crate::AchievementsCatalog>,
+    perks: std::sync::OnceLock<PerkCatalog>,
     monster_guns: std::sync::OnceLock<MonsterGuns>,
     descriptions: std::sync::OnceLock<descriptions::Descriptions>,
     terrain: Definitions,
@@ -569,6 +571,15 @@ impl Catalog {
             achievements::AchievementsCatalog::load_layers,
         )?;
         Ok(self.achievements.get_or_init(|| catalog))
+    }
+
+    /// BN's perk definitions (`data/json/perks.json`).
+    pub fn perk_catalog(&self) -> Result<&PerkCatalog> {
+        if let Some(catalog) = self.perks.get() {
+            return Ok(catalog);
+        }
+        let catalog = self.optional("perks", PerkCatalog::load_layers)?;
+        Ok(self.perks.get_or_init(|| catalog))
     }
 
     /// The kinds of loot zones and what decides where an item belongs.
@@ -1434,6 +1445,7 @@ impl Sources {
             salvage: Default::default(),
             statistics: Default::default(),
             achievements: Default::default(),
+            perks: Default::default(),
             monster_guns: Default::default(),
             descriptions: Default::default(),
             terrain: resolve_table(&self.terrain, Layer::Terrain)?,

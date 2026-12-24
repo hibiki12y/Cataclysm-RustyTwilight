@@ -24,6 +24,7 @@ pub(super) struct Native {
     max_power_level: Value,
     magic: Option<Spellbook>,
     learned_recipes: Vec<String>,
+    my_perks: Vec<String>,
 }
 impl Native {
     pub(super) fn values(&self) -> Option<&serde_json::Map<String, Value>> {
@@ -56,7 +57,7 @@ struct Lesson {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Progress {
+pub(in crate::world) struct Progress {
     mutations: BTreeSet<String>,
     // The standalone spell pack omits ordinary mutation definitions.
     // Keep only class identity in this case, without rerunning grants.
@@ -74,6 +75,8 @@ pub(super) struct Progress {
     mana: Option<u32>,
     pub(super) spells: BTreeMap<String, u32>,
     recipes: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(in crate::world) perks: BTreeSet<String>,
 }
 
 pub(super) const CAPPED_SPELL_XP: &str = "Spell experience limited to the maximum level.";
@@ -305,6 +308,9 @@ impl Progress {
                 }
             }
         }
+        if !input.my_perks.is_empty() {
+            read_perks(input.my_perks, data, wave, &mut result, warnings)?;
+        }
         Ok(result)
     }
 
@@ -320,7 +326,9 @@ impl Progress {
                     .chain(self.implants.keys())
                     .chain(self.spells.keys())
                     .chain(&self.recipes)
+                    .chain(&self.perks)
                     .all(|id| valid_id(id))
+                && (self.perks.is_empty() || save.in_wave(crate::world::gates::LUA_PERKS))
                 && self.startup.is_subset(&self.active)
                 && self
                     .auto_start
@@ -388,6 +396,9 @@ impl Progress {
         world.enable_surgery(&installed, self.power_j, intelligence)?;
         world.activate_imported_bionics(&self.active)?;
         world.import_implant_fuel(&self.fuel, &self.startup, &self.auto_start)?;
+        if !self.perks.is_empty() {
+            world.import_perks(&self.perks)?;
+        }
         if data.spell_progression() {
             world.import_magic(intelligence, &self.spells, self.mana)?;
         } else {
@@ -398,6 +409,27 @@ impl Progress {
         }
         Ok(())
     }
+}
+
+pub(in crate::world) fn read_perks(
+    input: Vec<String>,
+    data: &Catalog,
+    wave: Wave,
+    result: &mut Progress,
+    warnings: &mut BTreeSet<String>,
+) -> Result<()> {
+    if !wave.reaches(crate::world::gates::LUA_PERKS) {
+        return Ok(());
+    }
+    let catalog = data.perk_catalog()?;
+    for id in input {
+        ensure!(valid_id(&id), "invalid BN perk id");
+        if catalog.get(&id).is_none() {
+            warnings.insert(format!("Unknown BN perk preserved: {id}"));
+        }
+        result.perks.insert(id);
+    }
+    Ok(())
 }
 
 impl BnSave {

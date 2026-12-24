@@ -85,7 +85,11 @@ impl World<'_> {
 
     pub(super) fn reading_time(&self, book: &Chapter) -> Result<u32> {
         let student = self.training().context("reading requires a character")?;
-        let deficit = book.intelligence.saturating_sub(student.stats.intelligence);
+        let deficit = if self.no_reading_complexity_penalty() {
+            0
+        } else {
+            book.intelligence.saturating_sub(student.stats.intelligence)
+        };
         if self.rpg_traits_enabled() {
             Ok(u32::try_from(
                 (u64::from(book.moves) * u64::from(self.reading_minute(book.intelligence)))

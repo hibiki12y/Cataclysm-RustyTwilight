@@ -34,4 +34,5 @@ subsystems! {
     translocators: super::translocation::Translocators,
     recreation: super::recreation::Recreation,
     devices: super::devices::Devices,
+    perks: super::perks::Perks,
 }
