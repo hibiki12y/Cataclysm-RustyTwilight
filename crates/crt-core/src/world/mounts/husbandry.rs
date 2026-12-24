@@ -130,7 +130,11 @@ pub enum MilkUse {
 impl Monster<'_> {
     fn sheared_until(&self) -> u64 {
         self.timers.sheared_until.unwrap_or_else(|| {
-            u64::from(self.native.as_ref().and_then(|n| n.sheared).unwrap_or(0)) * SECOND
+            // The imported cooldown stood still inside a carrier.
+            match u64::from(self.native.as_ref().and_then(|n| n.sheared).unwrap_or(0)) * SECOND {
+                0 => 0,
+                end => end + self.timers.held,
+            }
         })
     }
 
@@ -301,6 +305,7 @@ impl World<'_> {
             .iter()
             .map(|m| (true, m))
             .chain(parked.map(|m| (false, m)))
+            .chain(self.contained_creatures().map(|m| (false, m)))
         {
             if let Some(udder) = m.timers.udder {
                 ensure!(

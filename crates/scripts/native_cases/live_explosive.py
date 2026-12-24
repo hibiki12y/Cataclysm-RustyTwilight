@@ -116,7 +116,10 @@ def continue_explosives(play, initial, say):
             and not after["active_explosives"]
             and "dynamite_act" not in after["inventory"]
             and not crt_ground(after)
-            and zombie_health(after) == zombie_health(native),
+            # BN's capture holds the zombies still; here they stumble until the
+            # blast, so only the wounds are compared.
+            and sorted(m["hp"] for m in after["monsters"])
+            == sorted(m["hp"] for m in native["monsters"]),
             f"{stage} blast differs from BN or changes across a save",
         )
         rest = play("rest", ["--load", "after"], "...")

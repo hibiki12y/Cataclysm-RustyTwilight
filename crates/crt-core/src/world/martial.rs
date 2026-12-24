@@ -74,8 +74,12 @@ impl<'a> World<'a> {
                 .filter(|s| s.autolearn_melee.is_some_and(|level| level <= melee))
                 .map(|s| s.id.clone()),
         );
+        let mut rules = data.art_hash()?;
+        if self.in_wave(super::gates::COMBAT_KNOCKBACK) {
+            rules = data.knockback_hash(rules)?;
+        }
         self.arts = Some(Arts {
-            rules: data.art_hash()?,
+            rules,
             requirements: None,
             selection: None,
             blocking: None,

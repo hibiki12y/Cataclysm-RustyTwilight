@@ -65,12 +65,25 @@ fn damage_row(kind: &str, raw: &str, blocked: &str, dealt: &str) -> String {
     line
 }
 
-/// Blows between people follow simple rules without an accuracy roll.
+/// The blows of a resident, and in older campaigns those at a resident, follow
+/// simple rules without an accuracy roll. A resident who can dodge is struck
+/// on a part, so a real roll of 0 against 0 shows its numbers.
 fn unrolled(attack: &AttackReport) -> bool {
-    [&attack.attacker, &attack.defender]
-        .iter()
-        .any(|who| matches!(who, Combatant::Resident(_)))
+    let resident = |who| matches!(who, &Combatant::Resident(_));
+    (resident(&attack.attacker) || resident(&attack.defender) && attack.part.is_none())
         && (attack.attack_roll, attack.dodge_roll) == (0, 0)
+}
+
+/// A blow that a throw of the survivor dealt: it follows the path of a body.
+fn thrown(attack: &AttackReport) -> bool {
+    attack.attacker == Combatant::Player
+        && attack.source == AttackSource::Melee
+        && attack.technique.is_none()
+        && attack.weapon_attack.is_none()
+        && attack
+            .trajectory
+            .as_ref()
+            .is_some_and(|trail| trail.gun.is_none())
 }
 
 impl View {
@@ -148,7 +161,7 @@ impl View {
                 .iter()
                 .filter(move |a| !fights || !World::between_monsters(a))
         };
-        let (attack, count, head) = match own().next_back() {
+        let (mut attack, count, head) = match own().next_back() {
             Some(attack) => (attack, own().count(), tr("공격 횟수", "Attacks")),
             None => (
                 log.attacks.last()?,
@@ -156,6 +169,12 @@ impl View {
                 tr("몬스터끼리 싸움", "Monsters fighting"),
             ),
         };
+        // The blow that caused a throw says more than the last body it hit.
+        let alone = own().all(|a| a.attacker == Combatant::Player);
+        if let Some(first) = own().position(thrown).filter(|_| alone) {
+            let blow = first.checked_sub(1).and_then(|i| own().nth(i));
+            attack = blow.filter(|a| !a.damage.is_empty()).unwrap_or(attack);
+        }
         let mut text = format!("  {head} {count}");
         let mut impact = String::new();
         if matches!(attack.defender, Combatant::Player) {
@@ -179,6 +198,10 @@ impl View {
             }
         } else {
             let mut dealt = String::new();
+            let resident = matches!(attack.defender, Combatant::Resident(_));
+            if let Some(part) = attack.part.filter(|_| resident) {
+                dealt.push_str(&format!("   {}", self.language.body_part(part)));
+            }
             for row in &attack.damage {
                 dealt.push_str(&format!(
                     "   {} {}",
@@ -199,6 +222,10 @@ impl View {
                 let left = fit_name(left, room - right.width().min(room / 2));
                 let right = fit_name(right, room.saturating_sub(left.width()));
                 text.push_str(&format!("   {left} → {right}"));
+            }
+            // A resident can dodge the survivor.
+            if resident && dealt.is_empty() {
+                dealt = format!("   {}", self.language.hit_result(&attack.result));
             }
             text.push_str(&dealt);
         }
@@ -422,7 +449,20 @@ impl View {
                     (AttackSource::Melee, None) if attack.retaliation => {
                         tr("접촉 반격", "Contact retaliation").into()
                     }
-                    (AttackSource::Melee, None) if unrolled(attack) => {
+                    (AttackSource::Melee, None) if thrown(attack) => {
+                        tr("던져진 피해", "Damage from the throw").into()
+                    }
+                    (AttackSource::Melee, None)
+                        if (unrolled(attack)
+                            // A resident who judges rolls, also two zeros.
+                            && !(matches!(attack.attacker, Combatant::Resident(_))
+                                && world.resident_judges()))
+                            || (attack.attacker == Combatant::Player
+                                && (attack.attack_roll, attack.dodge_roll) == (0, 0)
+                                && world
+                                    .combat_report()
+                                    .is_some_and(|log| log.attacks.iter().any(thrown))) =>
+                    {
                         tr("판정 없이 명중", "Always hits").into()
                     }
                     (AttackSource::Melee, None) => format!(
@@ -549,6 +589,12 @@ impl View {
         if let Some(flames) = self.flame_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(flames);
         }
+        if let Some(burn) = self.sunburn_line(game, cols).filter(|_| lines.len() < 16) {
+            lines.push(burn);
+        }
+        if let Some(healing) = self.healing_line(game, cols).filter(|_| lines.len() < 16) {
+            lines.push(healing);
+        }
         if let Some(toll) = self.toll_line(game, cols).filter(|_| lines.len() < 16) {
             lines.push(toll);
         }
@@ -568,5 +614,48 @@ impl View {
             "P save   R restart   Q quit",
         )));
         lines
+    }
+}
+
+impl View {
+    /// BN tells why a monster in view loses health in the sun. The others
+    /// that burned are counted.
+    pub(super) fn sunburn_line(&self, game: &Mission, cols: u16) -> Option<String> {
+        let mut burnt = game.world.sunburnt_monsters();
+        let who = Combatant::Monster(burnt.next()?.to_owned());
+        let mut tail = self
+            .language
+            .text(
+                ": 햇빛에 끔찍하게 타들어 갑니다!",
+                ": burns horribly in the sunlight!",
+            )
+            .to_owned();
+        if burnt.len() > 0 {
+            tail.push_str(&format!("  +{}", burnt.len()));
+        }
+        let room = usize::from(cols).saturating_sub(2 + tail.width());
+        let name = fit_name(self.actor(game, &who), room);
+        Some(self.paint(MINT, format!("  {name}{tail}")))
+    }
+
+    /// BN tells of the healing that the survivor saw. The largest amount of
+    /// the last action leads and the others are counted.
+    pub(super) fn healing_line(&self, game: &Mission, cols: u16) -> Option<String> {
+        let healed = game.world.healed_monsters();
+        let most = healed.iter().max_by_key(|healed| healed.amount)?;
+        let amount = most.amount;
+        let mut tail = match (self.language.korean(), most.dark) {
+            (true, false) => format!(": 체력을 {amount} 회복했습니다."),
+            (true, true) => format!(": 어둠 속에서 체력을 {amount} 회복했습니다."),
+            (false, false) => format!(": regenerates {amount} damage."),
+            (false, true) => format!(": uses the darkness to regenerate {amount} damage."),
+        };
+        if healed.len() > 1 {
+            tail.push_str(&format!("  +{}", healed.len() - 1));
+        }
+        let who = Combatant::Monster(most.monster.clone());
+        let room = usize::from(cols).saturating_sub(2 + tail.width());
+        let name = fit_name(self.actor(game, &who), room);
+        Some(self.paint(MINT, format!("  {name}{tail}")))
     }
 }

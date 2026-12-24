@@ -8,7 +8,12 @@ mod fling;
 pub(in crate::world) use damage::{Contact, Frame};
 
 use super::{ActiveExplosive, RangedReport};
-use crate::{catalog::Burst, random::Random, world::death::KillCredit};
+use crate::{
+    catalog::Burst,
+    character::StartingItem,
+    random::Random,
+    world::{death::KillCredit, mood::Culprit},
+};
 use crate::{
     AttackReport, AttackSource, BodyPart, Combatant, DamageReport, DamageType, DamageUnit,
     ExplosionStats, HitResult, Outcome, Point, World, MOVES_PER_TURN,
@@ -22,6 +27,11 @@ pub(in crate::world) struct BlastQueue {
     waiting: VecDeque<Blast>,
     /// Blasts of this queue that have started.
     started: usize,
+    /// What a death leaves only when its blast is over.
+    after: Vec<(Point, Vec<StartingItem>)>,
+    /// BN holds blasts back while it processes the items on the ground, so a
+    /// death there drops everything before its blast.
+    pub(in crate::world) drops_first: bool,
 }
 
 struct Blast {
@@ -51,6 +61,18 @@ impl Source {
             report.unseen_attacker = *unseen;
         }
         report
+    }
+}
+
+impl World<'_> {
+    /// Whom the mood of a monster blames for a blast: BN's source of it. An
+    /// item that went off counts for who set off the chain.
+    fn blast_culprit(&self, source: &Source) -> Culprit {
+        match source {
+            Source::Survivor | Source::Item(KillCredit::Survivor) => Culprit::Character,
+            Source::Item(KillCredit::Other) => Culprit::Nobody,
+            Source::Monster { id, .. } => self.culprit(&Combatant::Monster(id.clone())),
+        }
     }
 }
 
@@ -86,17 +108,47 @@ impl BlastQueue {
         }
     }
 
+    /// BN runs the EXPLODE blast, and all that it sets off, before the next
+    /// death function drops its items.
+    pub(in crate::world) fn drop_after(&mut self, at: Point, items: Vec<StartingItem>) {
+        self.after.push((at, items));
+    }
+
     pub(in crate::world) fn resolve(self, world: &mut World<'_>) {
         let frame = Frame::at(world.player);
         self.resolve_at(world, frame, world.elapsed_moves);
     }
 
     fn resolve_at(mut self, world: &mut World<'_>, frame: Frame, now: u64) {
+        self.drain(world, frame, now);
+        self.place_after(world, 0);
+    }
+
+    fn drain(&mut self, world: &mut World<'_>, frame: Frame, now: u64) {
         while let Some(wave) = self.waiting.pop_front() {
             if world.blast_damage_enabled() && self.started >= damage::DRAIN_LIMIT {
                 break;
             }
-            world.apply_blast(wave, now, frame, &mut self);
+            world.apply_blast(wave, now, frame, self);
+        }
+    }
+
+    /// A death inside a blast, after `mark` drops were waiting. BN runs the
+    /// whole queue inside that death, drops, and goes on with the outer blast.
+    fn settle(&mut self, world: &mut World<'_>, frame: Frame, now: u64, mark: usize) {
+        if self.after.len() > mark {
+            // These drops must not be placed by a death that follows.
+            let own = self.after.split_off(mark);
+            self.drain(world, frame, now);
+            self.after.extend(own);
+            self.place_after(world, mark);
+        }
+    }
+
+    fn place_after(&mut self, world: &mut World<'_>, mark: usize) {
+        for (at, items) in self.after.split_off(mark) {
+            // The death made sure that they can be placed.
+            let _ = world.drop_monster_items(at, &[], &[], &items);
         }
     }
 }
@@ -150,7 +202,7 @@ impl World<'_> {
         item: Option<u64>,
     ) {
         if stats.fuse == 0 {
-            self.detonate_tool(&item_id, position, stats, self.elapsed_moves);
+            self.detonate_tool(&item_id, position, stats, self.elapsed_moves, false);
             return;
         }
         let detonate_at = self
@@ -188,10 +240,15 @@ impl World<'_> {
             .is_some_and(|bomb| bomb.detonate_at <= now)
         {
             let bomb = self.ranged_state().explosives.remove(0);
+            // A thrown charge lies where it fell. The survivor may hold an item.
+            let carried = bomb
+                .item
+                .and_then(|id| self.instance(id))
+                .is_some_and(|i| i.position.is_none());
             let Some(bomb) = self.spend_lit_item(bomb) else {
                 continue;
             };
-            self.detonate_tool(&bomb.item_id, bomb.position, bomb.stats, now);
+            self.detonate_tool(&bomb.item_id, bomb.position, bomb.stats, now, !carried);
             self.ranged_state().report = Some(RangedReport {
                 projectile: bomb.item_id,
                 target: bomb.position,
@@ -206,14 +263,30 @@ impl World<'_> {
         }
     }
 
-    fn detonate_tool(&mut self, id: &str, at: Point, stats: ExplosionStats, now: u64) {
+    pub(super) fn detonate_tool(
+        &mut self,
+        id: &str,
+        at: Point,
+        stats: ExplosionStats,
+        now: u64,
+        on_ground: bool,
+    ) {
+        // Two bombs of one kind on one square draw their own cloud.
+        let bomb = super::flash::Bomb {
+            source: super::flash::BombSource::Survivor,
+            salt: self.active_explosives().len() as u64,
+            on_ground,
+        };
+        if self.detonate_payload(id, at, bomb, now) {
+            return;
+        }
         let catalog = self.map.catalog();
         let pulse = catalog
             .item_kind(id)
             .filter(|_| self.robot_pulses_enabled())
             .and_then(|kind| catalog.pulse_tool(kind));
         if let Some(tool) = pulse {
-            self.apply_pulses(at, tool.radii, now);
+            self.apply_pulses(at, tool.radii, now, on_ground);
             if let Some(pressure) = tool.pressure {
                 self.blast_at(at, pressure, now);
             }
@@ -395,15 +468,17 @@ impl World<'_> {
                 false,
             );
             if !report.damage.is_empty() {
-                let outcome = match source {
-                    Source::Survivor => self.damage_monster(index, &mut report, queue),
+                let by = self.blast_culprit(&source);
+                let health = actor.hp;
+                let outcome = self.land_harm(index, by, |world| match source {
+                    Source::Survivor => world.damage_monster(index, &mut report, queue),
                     // Only the rules that damage surroundings set off items.
                     Source::Item(_) | Source::Monster { .. } => {
                         let damage = report.impact_damage();
-                        report.cap_damage(actor.hp);
-                        self.hit_in(index, damage, KillCredit::Other, queue)
+                        report.cap_damage(health);
+                        world.hit_in(index, damage, KillCredit::Other, queue)
                     }
-                };
+                });
                 if self.combat_enabled() && outcome != Outcome::Blocked {
                     self.combat_state().record(report);
                 }

@@ -354,7 +354,9 @@ impl<'a> World<'a> {
                     }
                 })
                 .collect();
-            struck = self.damage_monster_rows(index, total, &rows);
+            struck = self.land_blow(index, crate::world::mood::Culprit::Character, |world| {
+                world.damage_monster_rows(index, total, &rows)
+            });
             ensure!(struck != Outcome::Blocked, "cannot place spell victim loot");
             result.hits.push(SpellHit {
                 position,

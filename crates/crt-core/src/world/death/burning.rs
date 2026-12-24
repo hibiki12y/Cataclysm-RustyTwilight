@@ -56,9 +56,13 @@ impl World<'_> {
             && self.hazard_fields_enabled()
             && now >= SECOND
             && until <= now.saturating_add(burn_moves(MAX_FIRE));
+        // A stay in a carrier moves the imported end by whole seconds.
+        let carried = actor.timers.held > 0
+            && original.is_some_and(|end| until >= end)
+            && until <= now.saturating_add(burn_moves(MAX_FIRE));
         ensure!(
             until % SECOND == 0
-                && (Some(until) == original || from_field)
+                && (Some(until) == original || from_field || carried)
                 && self
                     .monster_definition(actor.kind)
                     .is_some_and(MonsterDefinition::flammable),

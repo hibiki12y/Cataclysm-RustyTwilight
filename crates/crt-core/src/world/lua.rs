@@ -69,7 +69,7 @@ impl World<'_> {
             .map(|v| v.id)
             .collect::<Vec<_>>();
         if !ids.is_empty() {
-            next.lua_mapgen(&ids)?;
+            next.replace_generated_vehicles_at_start(&ids)?;
         }
         *self = next;
         Ok(())
@@ -122,10 +122,23 @@ impl World<'_> {
         }
         Ok(())
     }
-    pub(super) fn lua_mapgen(&mut self, ids: &[u32]) -> Result<()> {
+    /// The map hook on the start zone, whose cars may have their loot
+    /// already. BN's replace_vehicle removes the old vehicle with its cargo
+    /// and the new one is filled. Lua starts before the first turn, so all
+    /// cargo of a map that CRT made is generated loot.
+    fn replace_generated_vehicles_at_start(&mut self, ids: &[u32]) -> Result<()> {
+        let restock = self.in_wave(crate::world::gates::VEH_LOOT) && self.map.native.is_none();
+        let replaced = self.lua_map_hook(ids, restock)?;
+        if restock {
+            self.stock_vehicles(&replaced, self.civilian_seed())?;
+        }
+        Ok(())
+    }
+    /// Returns the vehicles that the hook replaced.
+    pub(super) fn lua_map_hook(&mut self, ids: &[u32], discard_cargo: bool) -> Result<Vec<u32>> {
         let event = Event::Map(ids);
         if !self.lua_session.as_ref().is_some_and(|s| s.accepts(event)) {
-            return Ok(());
+            return Ok(vec![]);
         }
         ensure!(
             self.fleet.is_some(),
@@ -137,9 +150,9 @@ impl World<'_> {
             .as_mut()
             .expect("active hook")
             .emit(event)?;
-        next.replace_generated_vehicles(&edits)?;
+        next.replace_generated_vehicles(&edits, discard_cargo)?;
         *self = next;
-        Ok(())
+        Ok(edits.keys().copied().collect())
     }
 }
 

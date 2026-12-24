@@ -594,8 +594,10 @@ fn marked_bicycle(blood: u32, label: &str) -> Mission<'static> {
     parts[at]["systems"] = serde_json::json!({"blood": blood, "label": label});
     // The first row of the part list, on the middle mount.
     parts[0]["systems"] = serde_json::json!({"blood": blood});
-    parts.push(serde_json::json!({"part":"atomic_lamp","offset":[1,0],"hp":1,"charges":0,
-        "systems":{"lit":"own"}}));
+    parts.push(
+        serde_json::json!({"part":"atomic_lamp","offset":[1,0],"hp":1,"charges":0,
+        "systems":{"lit":"own"}}),
+    );
     let mut restored = fresh();
     restored
         .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| Ok(fresh()))
@@ -635,10 +637,7 @@ fn blood_and_labels_show_on_the_map_and_in_the_lists() {
         }
         game.replay("$m").unwrap();
         screens(&game, |lang, screen| {
-            assert!(
-                screen.contains(lang.text("피 묻음", "bloodst")),
-                "{screen}"
-            );
+            assert!(screen.contains(lang.text("피 묻음", "bloodst")), "{screen}");
         });
         let mut game = Session::new(initial.clone());
         game.replay("$").unwrap();
@@ -659,4 +658,49 @@ fn blood_and_labels_show_on_the_map_and_in_the_lists() {
         replay.replay(game.commands()).unwrap();
         assert_eq!(frame(&replay, Language::Ko), frame(&game, Language::Ko));
     }
+}
+
+/// The cargo list of a stocked car names the liquid of a vessel before its
+/// compartment, so both fit at 56 columns. The list is longer than a page.
+#[test]
+fn stocked_cargo_shows_its_liquids() {
+    let mut game = campaign(None).mission;
+    let (data, _) = populated_catalog();
+    let items: Vec<_> = std::iter::once("cola")
+        .chain(std::iter::repeat("rag").take(30))
+        .collect();
+    let cars = crt_core::vehicles::VehicleCatalog::from_json(
+        &serde_json::json!([
+            {"type":"vehicle_part","id":"trunk","item":"frame","durability":40,
+             "flags":["CARGO"],"size":"100 L"},
+            {"type":"vehicle","id":"car","parts":[{"x":0,"y":0,"part":"trunk"}],
+             "items":[{"x":0,"y":0,"chance":100,"items":items}]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows":vec![".".repeat(32);32],"fill_ter":"t_pavement"
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 9, y: 9 }).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    let calendar = game.calendar().unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_needs().unwrap();
+    world.enable_environment(calendar, 42).unwrap();
+    world.enable_food_temperature().unwrap();
+    world.enable_training(game.character().unwrap()).unwrap();
+    world.enable_vehicles(&cars, calendar).unwrap();
+    world.enable_vehicle_refrigeration().unwrap();
+    world
+        .spawn_stocked_vehicle("car", Point { x: 10, y: 10 }, Direction::East, 0, 1)
+        .unwrap()
+        .unwrap();
+    game.world = world;
+    let mut session = Session::new(game);
+    session.replay("$t").unwrap();
+    screens(&session, |_, screen| {
+        assert!(screen.contains("can_drink cola ×1  #1 trunk"), "{screen}");
+    });
 }

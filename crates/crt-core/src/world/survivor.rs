@@ -96,7 +96,7 @@ impl Survivor {
         )
     }
 
-    fn swing_cost(
+    pub(in crate::world) fn swing_cost(
         self,
         weapon: Option<WeaponStats>,
         maximum: u32,

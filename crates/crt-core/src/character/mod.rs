@@ -21,7 +21,7 @@ use crate::{
     mapgen::ItemGroups,
     Calendar, Catalog, MapLibrary, Survivor,
 };
-pub use gear::{CorpseState, NativeItemState, RobotItemState, StartingItem};
+pub use gear::{CorpseState, FittedToolMod, NativeItemState, RobotItemState, StartingItem};
 pub use select::{Attributes, CharacterOptions, Points};
 pub use unfinished::{CachedTool, UnfinishedCraft};
 

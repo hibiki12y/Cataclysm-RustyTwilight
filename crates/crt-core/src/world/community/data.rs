@@ -1,7 +1,11 @@
 //! Optional BN survivor, camp faction, conversation and mission records.
 mod assignments;
 pub use assignments::{Assignment, Objective};
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
 
 use anyhow::{ensure, Context, Result};
 use serde::Serialize;
@@ -77,6 +81,12 @@ pub struct NpcTemplate {
     pub faction: String,
     pub mission: Option<String>,
     pub hostile: bool,
+    /// The BN mission number of the template is SHOPKEEP.
+    #[serde(skip)]
+    pub(super) shopkeeper: bool,
+    /// An imported class lost its stock group, which also gives BN room.
+    #[serde(skip)]
+    pub(super) shop_class: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,6 +101,9 @@ pub struct Class {
     pub(super) dexterity: super::defense::Dexterity,
     #[serde(skip)]
     pub(super) instructor: super::events::tuition::Instructor,
+    /// The saved bravery of an imported person. Others roll theirs.
+    #[serde(skip)]
+    pub(super) bravery: Option<i8>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -108,6 +121,9 @@ pub struct Faction {
     #[serde(skip)]
     pub(super) currency: Option<String>,
     pub hostile: bool,
+    /// The factions whose back this one watches.
+    #[serde(skip)]
+    pub(crate) guards: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -700,6 +716,8 @@ impl CommunityCatalog {
                                 faction: text(&row["faction"]).into(),
                                 mission: optional_text(&row["mission_offered"]),
                                 hostile: row["attitude"] == 10,
+                                shopkeeper: row["mission"] == 3,
+                                shop_class: false,
                             },
                         )
                         .is_some()
@@ -722,6 +740,7 @@ impl CommunityCatalog {
                                 teacher: super::teachers::Teacher::class(&row),
                                 dexterity: super::defense::Dexterity::class(&row),
                                 instructor: super::events::tuition::Instructor::class(&row),
+                                bravery: None,
                             },
                         )
                         .is_some()
@@ -746,6 +765,13 @@ impl CommunityCatalog {
                                 as i32,
                             currency: optional_text(&row["currency"]),
                             hostile: row["relations"]["your_followers"]["kill on sight"] == true,
+                            guards: row["relations"]
+                                .as_object()
+                                .into_iter()
+                                .flatten()
+                                .filter(|(_, r)| r["watch your back"] == true)
+                                .map(|(id, _)| id.clone())
+                                .collect(),
                         },
                     )
                     .is_some(),

@@ -353,6 +353,7 @@ impl World<'_> {
             freshness: food.freshness,
             age_seconds: food.age_seconds,
             poison: 0,
+            marks: Default::default(),
         };
         let (taste, plan) = self.plan(&serving, false)?;
         let eaten_serving = self.diet_serving(serving);
@@ -378,5 +379,68 @@ impl World<'_> {
             power_spent_j: plan.power_j,
             morale,
         })
+    }
+}
+
+impl World<'_> {
+    /// BN `will_eat` for a resident: whether one refuses this serving. `has`
+    /// and `traits` are the mutations of the resident. `room` is the energy
+    /// and thirst that the body still takes.
+    pub(in crate::world) fn diet_refuses(
+        &self,
+        serving: &Serving,
+        traits: &[&crate::Mutation],
+        room: (i32, i32),
+    ) -> bool {
+        let data = self.map.catalog();
+        let (Some(def), Some(details)) = (
+            self.item_definition(serving.kind),
+            data.food_details(serving.kind),
+        ) else {
+            return true;
+        };
+        let shelf = serving.stats.spoils_seconds;
+        let dish = Dish {
+            item: self.item_id(serving.kind),
+            flags: &def.flags,
+            details,
+            stats: serving.stats,
+            rot: if shelf == 0 {
+                0.0
+            } else {
+                serving.age_seconds as f64 / shelf as f64
+            },
+            rotten: serving.freshness == Freshness::Rotten,
+            cold: Cold::No,
+        };
+        let has = |id: &str| traits.iter().any(|m| m.id == id);
+        let diet = traits
+            .iter()
+            .map(|m| m.diet)
+            .fold(Default::default(), crate::catalog::DietTraits::join);
+        let eater = Eater {
+            has: &has,
+            limits: traits
+                .iter()
+                .map(|m| &m.traits.can_only_eat)
+                .filter(|limit: &&BTreeSet<String>| !limit.is_empty())
+                .collect(),
+            eat_rotten: diet.eat_rotten,
+            rotten_tastes_good: diet.rotten_tastes_good,
+            only_eat_rotten: diet.only_rotten,
+            poison_immune: false,
+            cannibal: traits.iter().any(|m| m.traits.flags.contains("CANNIBAL")),
+            food_fun: (diet.fun_add as f32, diet.fun_mul as f32),
+            bionic_digestion: false,
+            under_water: false,
+            lactaid: false,
+            bear: 0,
+            threshold: false,
+        };
+        let room = Room {
+            kcal: room.0,
+            thirst: room.1,
+        };
+        diet::refusal(&dish, &eater).is_some() || !diet::warnings(&dish, &eater, room).is_empty()
     }
 }

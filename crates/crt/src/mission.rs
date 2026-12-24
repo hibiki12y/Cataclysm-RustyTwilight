@@ -442,7 +442,7 @@ impl Start<'_> {
                                     {
                                         true
                                     } else if self.powers.surgery_kit {
-                                        data.surgical_bionic(b)
+                                        data.bionic_support(b, self.campaign_rules.wave())
                                             || self.campaign_rules >= CampaignRules::FungalInfection
                                                 && b.taste_blocker()
                                     } else {
@@ -452,6 +452,15 @@ impl Start<'_> {
                             })
                             .cloned(),
                     );
+                    if self.powers.surgery_kit {
+                        let ids: Vec<_> = implants.iter().map(String::as_str).collect();
+                        let wave = self.campaign_rules.wave();
+                        implants = data
+                            .with_included(&ids, wave)
+                            .into_iter()
+                            .map(str::to_owned)
+                            .collect();
+                    }
                 }
                 let library = maps.context("missing campaign maps")?;
                 start_maps = if self.campaign_rules >= CampaignRules::Levels {

@@ -455,10 +455,11 @@ impl World<'_> {
                     if self.in_wave(1) {
                         self.settle_drive(v, data)?;
                     }
-                    ensure!(
-                        self.finish_strike(index, u32::from(damage) * 2) != Outcome::Blocked,
-                        "blocked collision loot"
-                    );
+                    let by = crate::world::mood::Culprit::Character;
+                    let hit = self.land_harm(index, by, |world| {
+                        world.finish_strike(index, u32::from(damage) * 2)
+                    });
+                    ensure!(hit != Outcome::Blocked, "blocked collision loot");
                 }
                 if let Some(other) = self.vehicle_at(at).filter(|o| o.id != v.id) {
                     let mut other = other.clone();

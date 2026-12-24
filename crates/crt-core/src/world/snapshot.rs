@@ -482,6 +482,8 @@ impl<'a> World<'a> {
             "changed or disabled Lua scripts or stat bonuses"
         );
         let mut next = self.clone();
+        // The zones bring the creatures in carriers back.
+        next.carriers = Default::default();
         next.features = s.features.clone();
         next.check_feature_waves()?;
         next.pet_feeding = s.pet_feeding;
@@ -493,6 +495,8 @@ impl<'a> World<'a> {
         next.restore_player(s)?;
         next.restore_ailments(s.ailments.as_ref())?;
         next.restore_mounts(s.mounts)?;
+        // Asks for the hit points and the ridden animal of the save.
+        next.check_sleep_state()?;
         next.restore_magic(s.magic.as_ref(), s.community.as_ref())?;
         next.restore_bionics(s.bionics.as_ref(), s.inventory.last_id)?;
         next.restore_arts(s.arts.as_ref(), s.community.as_ref())?;
@@ -606,9 +610,15 @@ impl<'a> World<'a> {
             }
         }
         next.check_shifted_bodies()?;
+        alive += next.carriers.len();
         // A delayed creature can have followed the survivor to another map.
         let parked = next.zones.parked.values().flat_map(|z| &z.monsters);
-        for m in next.zombies.iter().chain(parked) {
+        for m in next
+            .zombies
+            .iter()
+            .chain(parked)
+            .chain(next.contained_creatures())
+        {
             next.validate_move_balance(m, bursts)?;
         }
         ensure!(
@@ -635,6 +645,7 @@ impl<'a> World<'a> {
         next.check_surgery_assistants()?;
         next.validate_conjurations()?;
         next.restore_vehicles(s.vehicles.as_ref())?;
+        next.validate_carriers()?;
         if s.elapsed_moves == 0 && self.items.native_inventory && self.tank_liquids_enabled() {
             ensure!(
                 self.contaminated_vessels() == next.contaminated_vessels(),
@@ -701,7 +712,14 @@ impl<'a> World<'a> {
             if let Some(learned) = &s.training {
                 let initial = self.training.as_ref().context("training disabled")?;
                 learned.validate(initial)?;
-                self.check_mood(learned, initial, s.elapsed_moves, s.ailments.as_ref())?;
+                let filtered = s.bionics.as_ref().is_some_and(|b| b.filtered());
+                self.check_mood(
+                    learned,
+                    initial,
+                    s.elapsed_moves,
+                    s.ailments.as_ref(),
+                    filtered,
+                )?;
                 original.melee = learned.level("melee");
             }
             ensure!(

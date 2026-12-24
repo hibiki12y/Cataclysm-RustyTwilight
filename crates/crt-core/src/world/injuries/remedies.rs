@@ -443,6 +443,18 @@ impl<'a> World<'a> {
     /// `heal_actor::finish_using`, without the item that pays for it.
     pub(in crate::world) fn apply_heal(&mut self, rule: &Heal, part: BodyPart) -> CareReport {
         let level = self.skill("firstaid");
+        self.apply_heal_at(rule, part, level, true)
+    }
+
+    /// The same with the first aid level of whoever treats. Only a survivor
+    /// who treats gets the practice.
+    pub(in crate::world) fn apply_heal_at(
+        &mut self,
+        rule: &Heal,
+        part: BodyPart,
+        level: u8,
+        practise: bool,
+    ) -> CareReport {
         let dressings = *self.map.catalog().dressing_rules();
         let mut report = CareReport::new(part);
         let value = match part {
@@ -543,7 +555,9 @@ impl<'a> World<'a> {
                 }
             }
         }
-        self.practice("firstaid", (practice / 1000).max(9) as u32, 10);
+        if practise {
+            self.practice("firstaid", (practice / 1000).max(9) as u32, 10);
+        }
         report
     }
 

@@ -23,7 +23,11 @@ impl World<'_> {
         // BN can save a switched-on lamp on an empty battery. It goes out at
         // once, as on the next turn of BN.
         let systems = self.systems();
-        let supplied: Vec<bool> = state.vehicles.iter().map(|v| state.supplied(v)).collect();
+        let supplied: Vec<bool> = state
+            .vehicles
+            .iter()
+            .map(|v| self.vehicle_supplied(&state, v))
+            .collect();
         for (v, supplied) in state.vehicles.iter_mut().zip(supplied) {
             if !supplied {
                 systems.dark(v);
@@ -267,12 +271,16 @@ impl World<'_> {
                     }
                 }
                 if let Some(fuel) = &p.fuel {
-                    let cap = tank_capacity(map.catalog(), d, fuel);
+                    let reactor = self.reactor_room(d, fuel);
+                    let cap = reactor.unwrap_or_else(|| tank_capacity(map.catalog(), d, fuel));
                     ensure!(
                         cap > 0
                             && p.charges <= cap
                             && (p.hp > 0 || p.charges == 0)
-                            && (!saved.tank_liquids || p.charges == 0 || d.accepts_liquid(fuel)),
+                            && (reactor.is_some()
+                                || !saved.tank_liquids
+                                || p.charges == 0
+                                || d.accepts_liquid(fuel)),
                         "invalid tank contents"
                     );
                 } else {

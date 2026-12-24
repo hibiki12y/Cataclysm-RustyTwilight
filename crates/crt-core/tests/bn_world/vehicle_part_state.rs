@@ -1,9 +1,7 @@
 //! What BN saves on the parts of a vehicle: open doors, lamp and device
 //! switches, blood, labels, and who stands on its floor.
 use super::*;
-use crt_core::{
-    vehicles::VehicleAction::ToggleLights, Calendar, DamageType, MOVES_PER_TURN,
-};
+use crt_core::{vehicles::VehicleAction::ToggleLights, Calendar, DamageType, MOVES_PER_TURN};
 
 const SECOND: u32 = MOVES_PER_TURN;
 /// The square of the survivor. A vehicle at `posx` 6 starts east of it.
@@ -46,9 +44,7 @@ fn source(terrain: &str, vehicles: Vec<Value>) -> Files {
         "id":1,"name":"Mechanic","abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
         "stamina":8000,"active_missions":[7]
     }}));
-    let area = |x: i8, vehicles: Vec<Value>| {
-        json!({"version":30,"coordinates":[x,-1,0],"terrain":[[terrain,144]],"vehicles":vehicles})
-    };
+    let area = |x: i8, vehicles: Vec<Value>| json!({"version":30,"coordinates":[x,-1,0],"terrain":[[terrain,144]],"vehicles":vehicles});
     files.map(&json!([area(-1, vehicles), area(-2, vec![])]));
     files
 }
@@ -203,9 +199,7 @@ fn each_lamp_lights_its_own_shape() {
             "abs_pos":[-7,-7,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,"stamina":8000,
             "active_missions":[7]}}),
         );
-        let area = |x: i8, vehicles: Vec<Value>| {
-            json!({"version":30,"coordinates":[x,-1,0],"terrain":[["t_pavement",144]],"vehicles":vehicles})
-        };
+        let area = |x: i8, vehicles: Vec<Value>| json!({"version":30,"coordinates":[x,-1,0],"terrain":[["t_pavement",144]],"vehicles":vehicles});
         files.map(&json!([area(-1, vec![]), area(-2, vec![car])]));
         let save = files.load().unwrap();
         game(&save, 1).unwrap()
@@ -433,8 +427,7 @@ fn labels_and_blood_stay_on_their_mount() {
         dry["blood"] = json!(-5);
         let mut soaked = frame(4, 1);
         soaked["blood"] = json!(3_000_000_000_u64);
-        let label =
-            |x: i64, y: i64, z: i64, text: &str| json!({"x":x,"y":y,"z":z,"text":text});
+        let label = |x: i64, y: i64, z: i64, text: &str| json!({"x":x,"y":y,"z":z,"text":text});
         let mut car = vehicle(6, 5, heading, vec![dry, frame(3, 1), seat, soaked]);
         car["pivot"] = json!([2, 1, 0]);
         car["labels"] = json!([
@@ -459,7 +452,10 @@ fn labels_and_blood_stay_on_their_mount() {
             parts.iter().map(|p| p.systems.blood()).collect::<Vec<_>>(),
             [0, 0, 250, i32::MAX as u32]
         );
-        assert_eq!(parts.iter().filter(|p| p.systems.label().is_some()).count(), 1);
+        assert_eq!(
+            parts.iter().filter(|p| p.systems.label().is_some()).count(),
+            1
+        );
     }
 }
 
@@ -563,8 +559,11 @@ fn older_imports_keep_their_bytes() {
     let mut old = serde_json::to_value(&save).unwrap();
     rewind(&mut old, "0.209.0");
     let kept: BnSave = serde_json::from_value(old.clone()).unwrap();
-    let error = game(&kept, 1).err().expect("new state under old rules");
-    assert!(format!("{error:#}").contains("needs the rules of wave"), "{error:#}");
+    let error = game(&kept, 1).expect_err("new state under old rules");
+    assert!(
+        format!("{error:#}").contains("needs the rules of wave"),
+        "{error:#}"
+    );
     forget_part_state(&mut old);
     let old: BnSave = serde_json::from_value(old).unwrap();
     let mut w = game(&old, 1).unwrap();
