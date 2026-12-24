@@ -494,9 +494,10 @@ fn deep_water_refuses_a_vehicle() {
         place("boat", json!([request("boat", 8, 5, 0)])),
         place("joined", json!([request("bar", 4, 5, 0), request("bar", 6, 5, 0)])),
     ]));
-    for id in ["car", "boat", "joined"] {
+    for id in ["car", "joined"] {
         assert!(all(&populated(&d, id, 1)).is_empty(), "{id}");
     }
+    assert_eq!(all(&populated(&d, "boat", 1)).len(), 1, "boat");
 }
 
 /// BN joins two vehicles only if they have at most 250 frames together. Two crossing blocks

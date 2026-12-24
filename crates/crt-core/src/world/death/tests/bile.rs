@@ -299,7 +299,8 @@ fn camp(seed: u64, source: &str, residents: &[(&str, Point)]) -> World<'static> 
     w.spawn_monster(LAIR, source).unwrap();
     w.enable_community(&people()).unwrap();
     for &(who, at) in residents {
-        w.spawn_npc(who, at).unwrap();
+        let id = w.spawn_npc(who, at).unwrap();
+        w.clear_npc_gear(id);
     }
     w
 }

@@ -60,7 +60,12 @@ fn native_archive_joins_negative_coordinates_after_the_active_slots() {
         .collect();
     assert_eq!(
         found,
-        [([-10, -10, 0], 41), ([-2, -11, 0], 24), ([-6, -5, 0], 11)]
+        [
+            ([-10, -10, 0], 41),
+            ([-2, -11, 0], 24),
+            ([-6, -5, 0], 11),
+            ([-2, -1, 0], 6)
+        ]
     );
     let mut other = trained(&copy);
     other

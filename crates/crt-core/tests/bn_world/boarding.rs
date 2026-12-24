@@ -422,6 +422,10 @@ fn an_imported_boat_stays_moored_on_deep_water() {
         assert_eq!(square.terrain.id, "t_water_dp");
     }
     let before = snapshot(&w);
+    if w.in_wave(crt_core::gates::VEH_WATERCRAFT) {
+        assert!(w.vehicle_action(1, Board).is_ok());
+        return;
+    }
     assert_eq!(
         w.vehicle_action(1, Board).unwrap_err().to_string(),
         "cannot operate a boat on deep water"

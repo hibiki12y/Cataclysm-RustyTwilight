@@ -44,8 +44,7 @@ fn waiting_hooks_are_named_on_the_command_line() {
     .unwrap();
     fs::write(
         dir.join("mods/later/main.lua"),
-        "game.add_hook('on_throw', function() end)
-         game.add_hook('on_shoot', function() end)",
+        "game.add_hook('on_make_mapgen_factory_list', function() end)",
     )
     .unwrap();
     let run = |args: &[&str]| {
@@ -60,7 +59,7 @@ fn waiting_hooks_are_named_on_the_command_line() {
         assert!(out.status.success(), "{text}");
         text.lines().map(str::to_owned).collect::<Vec<_>>()
     };
-    let names = "on_shoot, on_throw";
+    let names = "on_make_mapgen_factory_list";
     let said = run(&["--campaign", "--mods", "later", "--save", "save.json"]);
     assert_eq!(said, ["아직 부르지 않는 Lua 훅:", "later:", names]);
     let resumed = run(&["--lang", "en", "--load", "save.json"]);

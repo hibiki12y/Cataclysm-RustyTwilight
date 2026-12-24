@@ -832,15 +832,18 @@ mod tests {
         }
     }
 
-    /// Only time turns a lit kiln into charcoal, and CRT has no rule for that
-    /// yet. A lit kiln would be lost, so the menu must not offer to light one,
-    /// even with a full lighter in the bag.
+    /// Only time turns a lit kiln into charcoal. Before `items-furnaces-kilns`,
+    /// lighting a kiln is refused so it cannot be lost.
     #[test]
     fn a_kiln_is_not_lit_without_a_way_to_finish_it() {
         let mut w = game();
         let kiln = give(&mut w, "kiln_full");
         let lighter = give(&mut w, "lighter");
         w.set_initial_charge(lighter, 2).unwrap();
+        if w.in_wave(crate::gates::ITEMS_FURNACES_KILNS) {
+            assert!(w.item_uses().iter().any(|it| it.item == kiln));
+            return;
+        }
         assert!(w.item_uses().iter().all(|it| it.item != kiln));
         assert!(w.use_item(kiln, 0).is_err());
         assert_eq!(name(&w, kiln), "kiln_full");

@@ -474,6 +474,7 @@ fn a_shot_kills_a_person_and_records_it() {
     let id = w
         .spawn_npc("NPC_evac_shelter_survivor", Point { x: 3, y: 0 })
         .unwrap();
+    w.clear_npc_gear(id);
     w.enable_ranged().unwrap();
     w.seed_combat(42);
     let ammo_spot = Point { x: 0, y: 1 };

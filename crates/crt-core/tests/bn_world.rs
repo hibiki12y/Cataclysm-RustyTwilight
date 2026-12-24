@@ -2580,7 +2580,16 @@ fn mission_rewards_remove_the_patients_medicine_once() {
     w.interact_npc_quest(1, 1, NpcAction::Accept).unwrap();
     assert!(w.cargo_item(medicine).is_none());
     assert!(!w.npc(1).unwrap().stock.contains_key("antibiotics"));
-    assert_eq!(w.npc(1).unwrap().stock["hammer"], 1);
+    assert!(!w.npc(1).unwrap().stock.contains_key("hammer"));
+    assert!(w
+        .npc(1)
+        .unwrap()
+        .gear
+        .as_ref()
+        .unwrap()
+        .carried
+        .iter()
+        .any(|&id| w.item_id(w.cargo_item(id).unwrap().kind) == "hammer"));
     let mut resumed = build();
     resumed
         .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())

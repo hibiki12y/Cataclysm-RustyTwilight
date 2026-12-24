@@ -765,6 +765,7 @@ fn residents_teach_and_are_taught() {
         w.enable_lifecycle(42).unwrap();
         w.enable_community(rules).unwrap();
         let id = w.spawn_npc(&owner, FOE).unwrap();
+        w.clear_npc_gear(id);
         w.populate_residents(None, 42).unwrap();
         w.enable_training(&CharacterProfile::valley(survivor, 0))
             .unwrap();

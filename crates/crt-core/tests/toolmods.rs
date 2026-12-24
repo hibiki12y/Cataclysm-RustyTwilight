@@ -362,14 +362,27 @@ fn dismantling_returns_only_removable_mods() {
     }
 }
 
-/// Acceptance 5: battery_ups needs a UPS, which CRT does not have yet, so it
-/// is not offered. A tool that already holds one keeps its own cells and
-/// built-in charge.
+/// Acceptance 5: before `items-ups`, battery_ups is not offered and a tool
+/// that already holds one keeps its own cells. In the current wave, UPS
+/// replaces the tool's internal battery slots.
 #[test]
 fn a_ups_mod_is_not_offered_and_changes_nothing() {
     let mut w = packed();
     let plate = give(&mut w, "hotplate");
     give(&mut w, "battery_ups");
+    if w.in_wave(crt_core::gates::ITEMS_UPS) {
+        w.update_item_state(plate, |s| {
+            s.toolmods.push(FittedToolMod {
+                id: "battery_ups".into(),
+                fixed: true,
+                ..Default::default()
+            });
+        })
+        .unwrap();
+        assert!(cells(&w, plate).is_empty());
+        reload(&w);
+        return;
+    }
     assert!(offer(&w, plate).is_none());
     let own: Vec<String> = cells(&w, plate).iter().map(|s| (*s).into()).collect();
     w.update_item_state(plate, |s| {

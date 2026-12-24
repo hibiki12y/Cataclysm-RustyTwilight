@@ -205,6 +205,20 @@ impl World<'_> {
         let has_any = gear.ids().next().is_some();
         Ok(has_any.then_some(gear))
     }
+
+    #[cfg(test)]
+    pub(in crate::world) fn clear_npc_gear(&mut self, id: u32) {
+        if let Some(gear) = self.npc_mut(id).gear.take() {
+            for item_id in gear.ids() {
+                if let Some(batch) = self.items.cargo.remove(&item_id) {
+                    if let Some(q) = self.items.quantities.get_mut(&batch.kind) {
+                        q.total = q.total.saturating_sub(u32::from(batch.count));
+                    }
+                    self.items.forget(item_id);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -147,8 +147,14 @@ impl World<'_> {
         if self.in_wave(gates::PET_HABITS) && !temporary {
             let ally = &self.zombies[index];
             if ally.leash_pet()
+                && !ally
+                    .definition
+                    .is_some_and(|d| d.flags.contains("ELECTRONIC"))
+                && !ally.bn_pet_effect()
+                && ally.mission_pet.is_none()
                 && !ally.is_docile()
                 && !ally.leash_state().tied
+                && !ally.recently_fed(now)
                 && self.wander_pet(index, now)
             {
                 return true;
@@ -270,8 +276,9 @@ mod tests {
         let mut w = yard(&["...", "...", "..."]);
         let start = Point { x: 1, y: 1 };
         let i = spawn_tame_dog(&mut w, start);
+        let idle_now = 61 * u64::from(MOVES_PER_TURN);
         w.zombies[i].credit = 1_000_000;
-        assert!(w.advance_ally(i, 100));
+        assert!(w.advance_ally(i, idle_now));
         let after = w.zombies[i].position;
         assert_ne!(after, start);
         assert!(after.x.abs_diff(start.x) <= 1 && after.y.abs_diff(start.y) <= 1);
@@ -297,7 +304,7 @@ mod tests {
         legacy.wave = Some(Wave::of_release("0.209.0").unwrap());
         let i = spawn_tame_dog(&mut legacy, start);
         legacy.zombies[i].credit = 1_000_000;
-        assert!(!legacy.advance_ally(i, 100));
+        assert!(!legacy.advance_ally(i, idle_now));
         assert_eq!(legacy.zombies[i].position, start);
     }
 

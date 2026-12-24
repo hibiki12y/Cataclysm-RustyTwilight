@@ -79,6 +79,16 @@ impl Monster<'_> {
         self.timers.release_grip();
     }
 
+    /// True during the first minute after a pet accepted food or was tamed,
+    /// so it does not immediately stroll away during feeding.
+    pub(in crate::world) fn recently_fed(&self, now: u64) -> bool {
+        let Some(fed_until) = self.timers.care.map(|c| c.fed_until) else {
+            return false;
+        };
+        let fed_at = fed_until.saturating_sub(DAY);
+        fed_until > now && now.saturating_sub(fed_at) < 60 * u64::from(MOVES_PER_TURN)
+    }
+
     pub(in crate::world) fn well_fed_until(&self) -> u64 {
         if self.timers.pet_training.is_some_and(|t| t.consumed_meal) {
             return 0;

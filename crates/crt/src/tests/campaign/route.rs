@@ -53,6 +53,7 @@ fn campaign() -> Session<'static> {
 
 /// Walk the survivor to the east region, mark it explored, and return west.
 fn visit_east_and_return(s: &mut Session<'_>) -> RegionCoord {
+    s.safe_mode.enabled = false;
     let east_exit = s.mission.region_exit(Direction::East).expect("east exit");
     let east_coord = s.mission.region_coord().neighbor(Direction::East).unwrap();
     let route = s

@@ -303,8 +303,12 @@ fn a_companion_trades_without_a_balance() {
 /// refused and nothing moves. A shopkeeper has 5000 L and takes them.
 #[test]
 fn a_load_that_does_not_fit_is_refused() {
-    let bats = |npc| {
-        let mut w = Setup::new(npc).start();
+    let bats = |npc, wave| {
+        let mut w = Setup {
+            wave,
+            ..Setup::new(npc)
+        }
+        .start();
         let ids = carry(&mut w, "bat", 9);
         let offer = Deal {
             forgive: true,
@@ -312,7 +316,7 @@ fn a_load_that_does_not_fit_is_refused() {
         };
         (w, offer)
     };
-    let (mut w, offer) = bats("guide");
+    let (mut w, offer) = bats("guide", Wave::of_release("0.209.0").unwrap());
     let before = state(&w);
     let quote = w.trade_quote(ID, &offer, 0).unwrap();
     assert_eq!(quote.refusal, Some(Refusal::Load));
@@ -322,7 +326,7 @@ fn a_load_that_does_not_fit_is_refused() {
     fewer.give.pop_last();
     barter(&mut w, fewer).unwrap();
 
-    let (mut w, offer) = bats("keeper");
+    let (mut w, offer) = bats("keeper", Wave::CURRENT);
     let quote = w.trade_quote(ID, &offer, 0).unwrap();
     assert!(quote.shopkeeper);
     assert_eq!(quote.given, 9 * 1050);
