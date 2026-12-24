@@ -415,7 +415,7 @@ impl World<'_> {
             let facing = HEADINGS[(host + (turn.rem_euclid(360) + 22) / 45) as usize % 8];
             let mut identity = source.identity.clone();
             identity
-                .get_or_insert_with(|| VehicleIdentity {
+                .get_or_insert(VehicleIdentity {
                     name: None,
                     owner: None,
                     old_owner: None,

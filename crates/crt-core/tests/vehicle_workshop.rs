@@ -3,7 +3,7 @@
 use crt_core::{
     vehicles::{VehicleAction, VehicleWork},
     Action, Calendar, Catalog, DamageType,
-    Direction::{self, East, South, West},
+    Direction::{self, East, West},
     MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::json;

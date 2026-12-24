@@ -78,7 +78,7 @@ pub(super) fn read(
         let mount = at(0)
             .and_then(|x| x.checked_sub(px))
             .zip(at(1).and_then(|y| y.checked_sub(py)));
-        let zone = LootZone::from_vehicle(&row["zone"], known, &mut inventory.warnings);
+        let zone = LootZone::from_vehicle(&row["zone"], known, inventory.warnings);
         if let (Some((x, y)), Some(zone)) = (mount, zone) {
             parked.links.zones.push(([x, y], zone));
         }
