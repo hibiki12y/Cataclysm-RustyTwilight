@@ -169,6 +169,7 @@ impl Nearby {
         body: &Value,
         journal: &mut super::Journal,
         inventory: &mut Inventory<'_>,
+        keep_hallucinations: bool,
     ) -> Result<crate::world::settlement::Wiring> {
         let start = self.origin;
         let mut areas = std::iter::once(self)
@@ -335,7 +336,7 @@ impl Nearby {
             else {
                 continue;
             };
-            if m.dead {
+            if m.dead || (m.hallucination && !keep_hallucinations) {
                 continue;
             }
             kept.take(1)?;

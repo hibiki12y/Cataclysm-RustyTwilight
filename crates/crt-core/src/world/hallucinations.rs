@@ -227,4 +227,27 @@ mod tests {
         assert_eq!(w.instances().count(), items_before);
         assert_eq!(w.kills(), kills_before);
     }
+
+    /// A hallucination spawned with `spawn_hallucination` uses `[FIRST, FIRST + MAX)`
+    /// and rejects slots outside that range on `restore_hallucination`.
+    #[test]
+    fn restore_hallucination_rejects_physical_slot() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = crate::Catalog::load(&root).unwrap();
+        let spec: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows": ["..."], "fill_ter": "t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        let hallu = Hallucination {
+            kind: "mon_zombie".to_owned(),
+            born_at: 0,
+        };
+        assert!(w
+            .restore_hallucination(&hallu, Point { x: 1, y: 0 }, 0, 0)
+            .is_err());
+        assert!(w
+            .restore_hallucination(&hallu, Point { x: 1, y: 0 }, FIRST, 0)
+            .is_ok());
+    }
 }
