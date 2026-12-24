@@ -547,3 +547,31 @@ fn cutting_practises_fabrication_up_to_one() {
         assert_eq!(gained > 0, learns, "{level}: {gained}");
     }
 }
+
+/// Why: BN lets a tool with mods be cut up, gives the removable mods back and
+/// loses the fixed ones. How: cut two hotplates, each with one of the two
+/// kinds of a battery mod, with a hacksaw and count the loose mods.
+#[test]
+fn a_removable_mod_survives_its_tool() {
+    const MOD: &str = "magazine_battery_medium_mod";
+    for fixed in [false, true] {
+        let mut w = shop(5, 12);
+        give(&mut w, "hacksaw");
+        let plate = give(&mut w, "hotplate");
+        w.set_initial_charge(plate, 0).ok();
+        w.update_item_state(plate, |s| {
+            s.toolmods.push(crt_core::character::FittedToolMod {
+                id: MOD.into(),
+                fixed,
+                ..Default::default()
+            });
+        })
+        .unwrap();
+        let report = cut(&mut w, plate, 90_000);
+        assert_eq!(report.end, WorkEnd::Finished);
+        assert!(w.instance(plate).is_none());
+        let loose = w.instances().filter(|it| w.item_id(it.kind) == MOD);
+        assert_eq!(loose.count(), usize::from(!fixed));
+        reload(&shop(5, 12), &w);
+    }
+}

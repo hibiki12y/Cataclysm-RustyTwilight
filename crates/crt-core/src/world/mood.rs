@@ -696,7 +696,7 @@ impl World<'_> {
         rows.truncate(MAX_HEALED);
     }
 
-    fn sunlit(&self, p: Point) -> bool {
+    fn in_sunlight(&self, p: Point) -> bool {
         self.senses.as_ref().is_some_and(|s| {
             self.map.outdoors(p)
                 && !s.calendar.at(self.elapsed_moves).is_night
@@ -747,7 +747,7 @@ impl World<'_> {
             if rule.restores_morale {
                 self.restore_morale(index, def);
             }
-            if self.zombies[index].flagged(def, "SUNDEATH") && self.sunlit(position) {
+            if self.zombies[index].flagged(def, "SUNDEATH") && self.in_sunlight(position) {
                 self.note_sunburn(index);
                 self.apply_monster_hit(index, 100, super::death::KillCredit::Other);
             }

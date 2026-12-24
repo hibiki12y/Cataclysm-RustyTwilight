@@ -264,3 +264,5 @@ fn reject_altered_bionics() {
 
 #[path = "bionics/surgery.rs"]
 mod surgery;
+#[path = "bionics/survival.rs"]
+mod survival;

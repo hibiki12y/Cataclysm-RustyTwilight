@@ -79,7 +79,14 @@ impl World<'_> {
         } else {
             0
         };
-        let can_owe = push || debt <= initial.max(gun_cost).max(special_cost).saturating_add(daze);
+        let gait = self.gait_debt_limit(m);
+        let can_owe = push
+            || debt
+                <= initial
+                    .max(gun_cost)
+                    .max(special_cost)
+                    .saturating_add(daze)
+                    .max(gait);
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
                 && debt

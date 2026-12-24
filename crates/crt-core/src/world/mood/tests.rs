@@ -543,7 +543,27 @@ fn an_absence_calms_and_heals() {
 #[test]
 fn a_split_wait_ends_like_a_long_one() {
     let start = || {
-        let mut w = noon();
+        let mut rows = vec![".".repeat(32); 24];
+        // Keep the wolf in sight at circular distance 5 behind reinforced
+        // glass so it builds mood without killing the survivor during the wait.
+        for (y, row) in (6..=8).zip(&mut rows[6..=8]) {
+            for x in 5..=7 {
+                if (x, y) != (6, 7) {
+                    row.replace_range(x..=x, "G");
+                }
+            }
+        }
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": rows, "fill_ter": "t_dirt", "terrain": {"G": "t_reinforced_glass"}
+        }))
+        .unwrap();
+        let data = crate::catalog::checkout::data();
+        let mut w = World::new(spec.build(data).unwrap(), HOME).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(7);
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_lifecycle(7).unwrap();
+        w.enable_senses(Calendar::new(0, 12, 14).unwrap()).unwrap();
         let zombie = put(&mut w, at(20, 8), "mon_zombie_radiation_2");
         w.zombies[zombie].hp = 20;
         put(&mut w, at(-4, -3), "mon_wolf");

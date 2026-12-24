@@ -8,4 +8,6 @@ pub(super) const DEVICES: &[&Device] = &[
     &noise::HORN,
     &noise::STEREO,
     &noise::CHIMES,
+    &generators::SWITCH,
+    &generators::FUEL,
 ];

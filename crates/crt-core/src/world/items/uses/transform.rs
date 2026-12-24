@@ -195,7 +195,8 @@ impl<'a> World<'a> {
         let def = self.item_definition(from).expect("item with actions");
         let power = self.power(id);
         let level = power.map_or(0, |(_, level)| level);
-        let powered = def.tool_capacity > 0 || !self.cells_of(def).is_empty();
+        let powered = self.tool_capacity(id) > 0
+            || self.tool_cells(id).is_some_and(|cells| !cells.is_empty());
         if !linked && powered && level < def.charges_per_use {
             return Err(UseDenial::NeedsCharges(def.charges_per_use));
         }
@@ -302,7 +303,8 @@ impl<'a> World<'a> {
     fn convert(&mut self, id: u64, to: Item, rule: &Transform) -> Option<()> {
         let data = self.map.catalog();
         let level = self.tool_charges(id).unwrap_or(0);
-        let capacity = self.item_definition(to).map_or(0, |def| def.tool_capacity);
+        let fitted = self.fitted_kind(to, self.toolmods(id));
+        let capacity = fitted.map_or(0, |tool| tool.capacity);
         let ammo = rule.target_ammo.as_deref().and_then(|a| data.item_kind(a));
         let batch = self.items.isolate(id);
         let from = std::mem::replace(&mut batch.kind, to);

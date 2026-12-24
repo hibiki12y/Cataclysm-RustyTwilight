@@ -31,6 +31,9 @@ pub(super) trait Slot {
     fn settled(&self, _now: u64) -> bool {
         false
     }
+    /// The monster spent `by` moves since `caught` inside a carrier. A state
+    /// with an end that was still to come moves it by that time.
+    fn postpone(&mut self, _caught: u64, _by: u64) {}
 }
 
 fn filled<const N: usize>(slots: [Option<&dyn Slot>; N]) -> impl Iterator<Item = &dyn Slot> {
@@ -58,6 +61,15 @@ macro_rules! slots {
                 filled([$($(#[cfg($cfg)])? self.$name.as_deref().map(|s| s as &dyn Slot),)*])
             }
 
+            pub(super) fn postpone(&mut self, caught: u64, by: u64) {
+                // Also used while the table is empty.
+                let _ = (caught, by);
+                $($(#[cfg($cfg)])?
+                if let Some(slot) = &mut self.$name {
+                    slot.postpone(caught, by);
+                })*
+            }
+
             fn retain(&mut self, keep: impl Fn(&dyn Slot) -> bool) {
                 // Also used while the table is empty.
                 let _ = &keep;
@@ -75,6 +87,11 @@ slots! {
     mood: super::mood::Temperament,
     grudges: super::mood::Grudges,
     conditions: super::conditions::Conditions,
+    retreat: super::chase::gait::Retreat,
+    shoved: super::chase::gait::Shoved,
+    pushed: super::chase::gait::Pushed,
+    buried: super::chase::gait::Buried,
+    route: super::chase::gait::Route,
     #[cfg(test)] mark: tests::Mark,
     #[cfg(test)] goal: tests::Goal,
 }

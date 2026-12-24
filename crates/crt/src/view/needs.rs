@@ -2,7 +2,8 @@
 //! Keep effects and quantities tied to the selected physical item.
 
 use crt_core::{
-    FoodState, Freshness, MealRefusal, MealWarning, Medicine, NeedDeath, Needs, Outcome, World,
+    Comfort, FoodState, Freshness, MealRefusal, MealWarning, Medicine, NeedDeath, Needs, Outcome,
+    Outlook, World,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -100,9 +101,14 @@ impl View {
 
     pub(super) fn needs_summary(&self, n: &Needs) -> String {
         let tr = |ko, en| self.language.text(ko, en);
+        // A trait that moves the calorie limit shows the reserve against it.
+        let kcal = if n.healthy_kcal == 17_500 {
+            n.stored_kcal.to_string()
+        } else {
+            format!("{}/{}", n.stored_kcal, n.healthy_kcal)
+        };
         format!(
-            "{} kcal   {} {}   {} {}",
-            n.stored_kcal,
+            "{kcal} kcal   {} {}   {} {}",
             tr("갈증", "Thirst"),
             n.thirst,
             tr("피로", "Fatigue"),
@@ -110,7 +116,45 @@ impl View {
         )
     }
 
-    pub(super) fn needs_inventory(&self, n: &Needs, width: usize) -> Vec<String> {
+    /// The bed and the chance to fall asleep, for the list of sleeps.
+    pub(super) fn bed_line(&self, world: &World) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let comfort = match world.sleep_comfort() {
+            Comfort::Uncomfortable => tr("불편함", "uncomfortable"),
+            Comfort::Neutral => tr("보통", "neutral"),
+            Comfort::Slight => tr("조금 편함", "fair"),
+            Comfort::Comfortable => tr("편함", "comfortable"),
+            Comfort::Very => tr("아주 편함", "very comfortable"),
+        };
+        let outlook = match world.sleep_outlook() {
+            Outlook::Never => tr("지금은 잠들 수 없습니다", "you cannot sleep now"),
+            Outlook::Later => tr(
+                "조금 뒤에 다시 시도할 수 있습니다",
+                "you must wait to try again",
+            ),
+            Outlook::Maybe => tr("뒤척일 수 있습니다", "you may toss and turn"),
+            Outlook::Certain => tr("곧 잠듭니다", "you will fall asleep"),
+        };
+        format!("{} {comfort} · {outlook}", tr("잠자리", "Bed:"))
+    }
+
+    /// The stage of the sleep debt and what it does to the speed.
+    fn debt_stage(&self, n: &Needs, world: &World) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let Some(effect) = world.deprivation() else {
+            return String::new();
+        };
+        let stage = match n.sleep_deprivation {
+            ..=4319 => tr("졸림", "drowsy"),
+            4320..=5759 => tr("멍함", "foggy"),
+            5760..=7199 => tr("지침", "weary"),
+            7200..=8639 => tr("한계", "failing"),
+            _ => tr("탈진", "collapsing"),
+        };
+        format!(" {stage} {} {}", tr("속도", "speed"), effect.speed)
+    }
+
+    pub(super) fn needs_inventory(&self, n: &Needs, world: &World, width: usize) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let mut condition = self.language.illness(n).to_owned();
@@ -121,15 +165,23 @@ impl View {
             condition.push_str(&format!("   {} {}s", tr("포만", "Full"), n.bloated_seconds));
         }
         let color = if n.ill() { DANGER } else { MINT };
-        let mut rows = vec![
-            self.paint(WATER, line(&self.needs_summary(n))),
-            line(&format!(
-                "{} {} kcal   {} {}m",
+        let stage = self.debt_stage(n, world);
+        let digesting = |debt: &str| {
+            format!(
+                "{} {} kcal   {debt} {}m{stage}",
                 tr("소화 중", "Digesting"),
                 n.stomach_kcal,
-                tr("수면 부족", "Sleep debt"),
-                n.sleep_deprivation
-            )),
+                n.sleep_deprivation,
+            )
+        };
+        let mut digest = digesting(tr("수면 부족", "Sleep debt"));
+        // The cost of the debt must not be cut off the narrow screen.
+        if digest.width() > width {
+            digest = digesting(tr("수면 부족", "Debt")).replacen("   ", "  ", 1);
+        }
+        let mut rows = vec![
+            self.paint(WATER, line(&self.needs_summary(n))),
+            line(&digest),
             line(&format!(
                 "{} {:+}   {} {:+}   {} {}",
                 tr("건강", "Health"),
@@ -241,6 +293,7 @@ impl View {
         } else {
             match world.consume_preview(id) {
                 Outcome::Spoiled => tr("섭취 불가", "Spoiled").into(),
+                Outcome::Dirty => tr("흙투성이", "Dirty").into(),
                 Outcome::MealRefused(refusal) => {
                     let (ko, en) = refusal_words(refusal);
                     tr(ko, en).into()

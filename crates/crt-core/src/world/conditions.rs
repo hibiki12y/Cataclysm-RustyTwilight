@@ -285,6 +285,15 @@ impl Slot for Conditions {
         true
     }
 
+    fn postpone(&mut self, caught: u64, by: u64) {
+        for (&kind, row) in &mut self.rows {
+            if row.last(kind) >= caught {
+                row.from = row.from.saturating_add(by);
+                row.until = row.until.saturating_add(by);
+            }
+        }
+    }
+
     fn settled(&self, now: u64) -> bool {
         self.tied.is_none() && !self.owes && self.rows.iter().all(|(&kind, r)| now > r.last(kind))
     }

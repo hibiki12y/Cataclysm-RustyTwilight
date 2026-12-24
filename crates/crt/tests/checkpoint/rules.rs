@@ -148,7 +148,7 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
     ];
     let bike = "aeddvawssssssssssssss1aaa$x3.$i1/horn_bi";
     let garden = "aeddvawssssssssssssss|6t.|6s*2.|6";
-    let bank = "\"a.222223666988888888777887788";
+    let bank = "\"a....222223666988888888777887788";
     let errand = "2233333333333333333333333333333332233322222222144478888\"c.";
     let cases: [(&[&str], &str, &str); 14] = [
         (&["--campaign"], "aeddva g>>>>", ">>>>"),
@@ -185,7 +185,7 @@ fn walking_scripts_resume_alike_under_the_newest_rules() {
                 "--shelter-item",
                 "pur_tablets",
             ],
-            "aeddvawssssssssssssss;58!|4f",
+            "aeddvawsssssssssssss..s;58!.|4f",
             ".;58",
         ),
         (&["--campaign"], "ws\"s1", ".\"b4."),

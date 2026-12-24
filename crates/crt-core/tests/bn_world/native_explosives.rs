@@ -194,8 +194,6 @@ fn a_slow_fuse_takes_several_turns_for_a_charge() {
 #[test]
 fn a_lit_grenade_without_a_blast_is_reported() {
     let duds = [
-        "flashbang_act",
-        "gasbomb_makeshift_act",
         "grenade_inc_act",
         "molotov_lit",
         "firecracker_act",
@@ -224,20 +222,18 @@ fn a_lit_grenade_without_a_blast_is_reported() {
     assert!(!warnings.any(|s| s.contains("not resumed") || s.contains("Lit explosives")));
 }
 
-/// Not everything that looks lit has a fuse. CRT gives a flashbang no blast,
-/// and BN saves some sticks unlit. Both must come in without stopping the
+/// Not everything that looks lit has a fuse. BN saves some sticks unlit, Both must come in without stopping the
 /// import and stay quiet, next to rocket candy that really burns.
 #[test]
 fn only_a_burning_blast_gets_a_fuse() {
     let pack = json!([
-        {"typeid":"flashbang_act","active":true,"charges":2},
         {"typeid":STICK,"charges":5},
         {"typeid":"dynamite"},
         {"typeid":"tool_rocket_candy_act","active":true,"charges":1}
     ]);
     let save = source(pack, json!([]), &[]);
     let mut w = layered(&save);
-    let quiet = ["flashbang_act", STICK, "dynamite"];
+    let quiet = [STICK, "dynamite"];
     assert!(quiet
         .iter()
         .all(|id| w.item_state(ids(&w, id)[0]).is_none()));
@@ -245,6 +241,28 @@ fn only_a_burning_blast_gets_a_fuse() {
     w.advance_time(2_500).unwrap();
     assert!(quiet.iter().all(|id| ids(&w, id).len() == 1));
     assert!(ids(&w, "tool_rocket_candy_act").is_empty());
+}
+
+/// A lit flashbang and gas bomb of a BN save keep their fuse and go off on the
+/// survivor's square and in the next square. A checkpoint in between loads.
+#[test]
+fn lit_flash_and_gas_bombs_go_off_after_their_fuse() {
+    let bomb = |id: &str, charges| json!({"typeid":id,"active":true,"charges":charges});
+    let save = source(
+        json!([bomb("flashbang_act", 3)]),
+        json!([bomb("tear_gas_payload_act", 2)]),
+        &[],
+    );
+    assert!(save.warnings().iter().any(|s| s.contains("Lit explosives")));
+    let mut w = layered(&save);
+    // BN goes off in the turn that finds no charge left.
+    assert_eq!(fuses(&w), [(3, EAST), (4, HOME)]);
+    w.advance_time(150).unwrap();
+    let mut w = resume(&save, &w);
+    w.advance_time(250).unwrap();
+    assert!(fuses(&w).is_empty());
+    assert!(ids(&w, "flashbang_act").is_empty());
+    assert!(ids(&w, "tear_gas_payload_act").is_empty());
 }
 
 /// Carry a stick away from the square where the save held it. It must go

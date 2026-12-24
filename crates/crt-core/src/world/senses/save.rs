@@ -160,6 +160,10 @@ impl World<'_> {
                     }),
                 "invalid sound"
             );
+            ensure!(
+                self.valid_footfalls(&trace.steps, map, now),
+                "invalid heard step"
+            );
             if id == self.active_zone() {
                 s.here = trace.clone();
             } else {
