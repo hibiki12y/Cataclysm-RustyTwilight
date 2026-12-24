@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 7,
+ "merged_waves": 8,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -8950,7 +8950,7 @@
   },
   "w-mapgen-rules": {
    "title": "이웃 조건과 predecessor mapgen",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W09:rules"
