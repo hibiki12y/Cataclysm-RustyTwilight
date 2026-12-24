@@ -60,7 +60,7 @@ pub use import::NpcGear;
 pub(super) use import::{InstructorRecord, Resident, ResidentState};
 mod orders;
 pub use orders::{CommandReport, Order, OrderRefusal, RestView, RuleEdit, Who};
-mod outfit;
+pub(in crate::world) mod outfit;
 mod ranch;
 mod ranch_works;
 pub use necropolis::VaultTopic;
@@ -695,7 +695,8 @@ impl World<'_> {
         let shop_seed = self
             .in_wave(super::gates::NPC_TRADE_RESTOCK)
             .then(|| rolls.next());
-        let npc = Npc {
+        let class_id = rule.class.clone();
+        let mut npc = Npc {
             #[cfg(feature = "lua")]
             rpg: None,
             id,
@@ -727,6 +728,9 @@ impl World<'_> {
             moves: 0,
             features: Features::default(),
         };
+        if !template.starts_with("bn_resident_") {
+            npc.gear = self.roll_npc_outfit(&class_id, id, seed)?;
+        }
         #[cfg(feature = "lua")]
         self.lua_actor_event(crate::mods::Event::Npc(&npc.name, false))?;
         self.community

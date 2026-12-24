@@ -29,6 +29,8 @@ mod monster_vehicles;
 mod nested_moves;
 #[path = "../nested_use.rs"]
 mod nested_use;
+#[path = "../npc_outfit.rs"]
+mod npc_outfit;
 #[path = "../settlement.rs"]
 mod settlement;
 #[path = "../vehicle_access.rs"]

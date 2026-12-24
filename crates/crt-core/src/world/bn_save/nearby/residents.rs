@@ -244,6 +244,8 @@ impl ResidentState {
                     && def.price_postapoc.unwrap_or(def.price) > 0
                     && !def.flags.contains("NO_DROP")
                     && !def.flags.contains("TRADER_AVOID")
+                    && !(inventory.keep_resident_gear
+                        && crate::world::community::outfit::is_resident_gear(def))
             }) && [
                 "contents",
                 "charges",
