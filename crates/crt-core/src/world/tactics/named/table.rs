@@ -10,4 +10,8 @@ pub(super) static NAMED: &[&NamedAttack] = &[
     #[cfg(test)] &super::tests::FUSE,
     #[cfg(test)] &super::tests::HICCUP,
     #[cfg(test)] &super::tests::CULL,
+    &super::super::bosses::JACKSON,
+    &super::super::bosses::DANCE,
+    &super::super::bosses::DARKMAN,
+    &super::super::bosses::BREATHE,
 ];

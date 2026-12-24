@@ -241,6 +241,7 @@ impl World<'_> {
             blasts.drop_after(slain.position, after);
         }
         self.place_offspring(offspring);
+        self.run_boss_death(&slain, credit);
         if let Some(mourning) = mourning {
             self.mourn(mourning);
         }

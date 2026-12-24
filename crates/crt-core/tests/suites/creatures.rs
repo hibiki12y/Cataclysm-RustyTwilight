@@ -5,6 +5,8 @@
 mod advanced_tactics;
 #[path = "../bile_release.rs"]
 mod bile_release;
+#[path = "../boss_powers.rs"]
+mod boss_powers;
 #[path = "../breeding.rs"]
 mod breeding;
 #[path = "../butchery.rs"]

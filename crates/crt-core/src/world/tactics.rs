@@ -2,7 +2,7 @@
 //! surviving an attack all use the same combat accuracy and armor pipeline.
 
 mod advanced;
-mod bosses;
+pub(super) mod bosses;
 mod control;
 mod deployers;
 mod effects;
