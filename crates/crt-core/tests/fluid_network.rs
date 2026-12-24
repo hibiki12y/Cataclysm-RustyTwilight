@@ -163,8 +163,18 @@ fn old_wave_gating_and_empty_state_omission() {
     w.fluid_add_connection(a, (1, 0, 0)).unwrap();
     let snap = w.snapshot().unwrap();
 
-    let mut old = world(Wave::of_release("0.209.0").unwrap(), rows);
+    let mut old = world(Wave::of_release("0.209.0").unwrap(), rows.clone());
     assert!(old.fluid_add_connection(a, (1, 0, 0)).is_err());
     assert!(old.fluid_add_liquid_charges(a, "water", 1).is_err());
     assert!(old.restore_snapshot(&snap, |_| unreachable!()).is_err());
+
+    // Tampered snapshot with extreme i32::MIN / i32::MAX edge is rejected cleanly without overflow.
+    let mut tampered: serde_json::Value = serde_json::to_value(&snap).unwrap();
+    tampered["settlement"]["fluid_networks"]["links"] =
+        json!([[[i32::MIN, 0, 0], [i32::MAX, 0, 0]]]);
+    let tampered_snap = serde_json::from_value(tampered).unwrap();
+    let mut fresh = world(Wave::CURRENT, rows);
+    assert!(fresh
+        .restore_snapshot(&tampered_snap, |_| unreachable!())
+        .is_err());
 }

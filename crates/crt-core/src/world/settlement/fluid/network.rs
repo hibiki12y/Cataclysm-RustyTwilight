@@ -55,10 +55,10 @@ fn edge(a: FluidOmt, b: FluidOmt) -> (FluidOmt, FluidOmt) {
 }
 
 fn orthogonal(a: FluidOmt, b: FluidOmt) -> bool {
-    let dx = (a.0 - b.0).abs();
-    let dy = (a.1 - b.1).abs();
-    let dz = (a.2 - b.2).abs();
-    dx + dy + dz == 1
+    let dx = a.0.abs_diff(b.0);
+    let dy = a.1.abs_diff(b.1);
+    let dz = a.2.abs_diff(b.2);
+    dx.saturating_add(dy).saturating_add(dz) == 1
 }
 
 fn omt_at(map: &Map<'_>, p: Point) -> FluidOmt {
@@ -200,7 +200,14 @@ impl FluidNetworks {
         queue.push_back(start);
         while let Some(cur) = queue.pop_front() {
             for (dx, dy, dz) in SIX_DIRS {
-                let next = (cur.0 + dx, cur.1 + dy, cur.2 + dz);
+                let (Some(x), Some(y), Some(z)) = (
+                    cur.0.checked_add(dx),
+                    cur.1.checked_add(dy),
+                    cur.2.checked_add(dz),
+                ) else {
+                    continue;
+                };
+                let next = (x, y, z);
                 if self.links.contains(&edge(cur, next)) && seen.insert(next) {
                     queue.push_back(next);
                 }
