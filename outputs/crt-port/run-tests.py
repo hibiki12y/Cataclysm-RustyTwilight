@@ -10,10 +10,13 @@ Usage: run-tests.py [--timeout S] [cargo test selection] [FILTER...] [-- --ignor
   run-tests.py --release -- --ignored                      the extended tests of CI
 Run it in the root of a checkout. The exit code is 1 when a build or a test fails, or when nothing matches.
 """
-import argparse, concurrent.futures as cf, json, os, pathlib, re, subprocess, sys, time
+import argparse, atexit, concurrent.futures as cf, json, os, pathlib, re, shutil, subprocess, sys, tempfile, time
 
 sys.dont_write_bytecode = True
 import jobs
+
+if not os.environ.get("CRT_JOBS") and not {"-h", "--help"} & set(sys.argv[1:]):  # under the pool: it measures, stops and repeats this run
+    os.execv(sys.executable, [sys.executable, "-B", jobs.__file__, sys.executable, "-B", os.path.abspath(__file__), *sys.argv[1:]])
 
 ap = argparse.ArgumentParser()
 ap.add_argument("-j", type=int, help="least number of processes, two test threads each; more run when jobs.py grants a larger share")
@@ -48,8 +51,8 @@ for arg in row:
         else:
             whole.add(value)
     select += [arg, value]
-share = jobs.take()
-os.nice(5)
+jobs.own_target()
+share = int(os.environ["CRT_JOBS"])
 opt.j = max(opt.j or 4, share if which == ["--ignored"] else share // 2)  # an extended test uses one thread
 start = time.time()
 build = subprocess.run(
@@ -71,7 +74,7 @@ print(f"build {time.time() - start:.0f}s, {len(bins)} test executables", flush=T
 # Seconds per test of each executable, and of each extended test, in earlier runs.
 # Slow executables get smaller shards and start first. An extended test without a time starts before all others.
 SHARD, SECONDS = 24, 20
-PACE = pathlib.Path(json.loads((jobs.HERE / "packages.json").read_text())["policy"]["root"]) / "jobs" / "pace.json"
+PACE = jobs.config()["room"] / "pace.json"
 try:
     pace = json.loads(PACE.read_text())
 except (OSError, ValueError):
@@ -108,7 +111,11 @@ def run(item):
     except subprocess.TimeoutExpired as e:
         return name, 124, f"timed out after {opt.timeout}s\n{e.stdout or ''}", time.time() - t
 
-t = time.time(); failed = ignored = 0; slow = []; spent = {}
+# Tests name their directories by the number of their process. Each command of a lane has its own process space, so the numbers come
+# again, and what a stopped run left behind would make the next one fail. So each run gets a directory of its own.
+os.environ["TMPDIR"] = own = tempfile.mkdtemp(prefix="tests-")
+atexit.register(shutil.rmtree, own, ignore_errors=True)
+t = begun = time.time(); failed = ignored = 0; slow = []; spent = {}
 with cf.ThreadPoolExecutor(opt.j) as pool:
     work = sorted((w for part in pool.map(shards, bins) for w in part), key=lambda w: -len(w[3]) * pace.get(w[0], opt.timeout if " " in w[0] else 1))
     total = sum(len(w[3]) for w in work)
@@ -125,7 +132,11 @@ if not total:
 print(f"tests {time.time() - t:.0f}s, {total - ignored} tests ({ignored} more ignored) in {len(work)} processes, failed processes: {failed}; slowest:",
       ", ".join(f"{n} {s:.0f}s" for s, n in sorted(slow, reverse=True)[:5]))
 if spent:
-    new = PACE.with_suffix(f".{os.getpid()}")
+    new = PACE.with_suffix(f".{time.time_ns()}")  # not the pid: each lane has its own pid namespace
     new.write_text(json.dumps(pace | {k: round(sum(v) / len(v), 3) for k, v in spent.items()}))
     new.replace(PACE)  # atomic, because other lanes read it
+if not failed and os.environ.get("CARGO_TARGET_DIR"):  # copies of the game data that green tests leave in the target directory, up to 1 GiB
+    for path in pathlib.Path(os.environ["CARGO_TARGET_DIR"], "tmp").glob("*"):
+        if path.lstat().st_mtime >= begun:
+            shutil.rmtree(path, ignore_errors=True) if path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
 sys.exit(bool(failed))

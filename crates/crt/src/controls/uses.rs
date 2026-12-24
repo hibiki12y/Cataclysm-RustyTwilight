@@ -5,9 +5,9 @@ use crt_core::ItemUse;
 
 use super::{
     panels::{Deed, PanelDef, Step},
-    Session,
+    treatment_choices, Session,
 };
-use crate::view::uses::{done, list};
+use crate::view::uses::{carried, done, list};
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "use-item",
@@ -31,20 +31,71 @@ const SLOTS: u64 = 64;
 /// The row of one use: the item id and the place of the action in its type.
 pub(crate) fn row(it: &ItemUse) -> Option<u64> {
     let slot = u64::try_from(it.slot).ok().filter(|&slot| slot < SLOTS)?;
+    // Item 0 stands for the implanted tools. No list has a row 0.
+    let slot = slot + u64::from(it.item == 0);
     it.item.checked_mul(SLOTS)?.checked_add(slot)
 }
 
+fn unpacked(row: u64) -> Result<(u64, usize)> {
+    let (item, slot) = (row / SLOTS, row % SLOTS);
+    let slot = if item == 0 {
+        slot.checked_sub(1).context("no such item")?
+    } else {
+        slot
+    };
+    Ok((item, usize::try_from(slot)?))
+}
+
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    if *deed != Deed::Act('.') {
-        bail!("no such action");
-    }
-    let (item, slot) = (row / SLOTS, usize::try_from(row % SLOTS)?);
+    let (item, slot) = unpacked(row)?;
     let world = &mut game.mission.world;
-    let kind = world.instance(item).context("no such item")?.kind;
-    let report = world.use_item(item, slot)?;
-    let def = world.map().catalog().definition_for_item(kind);
-    let action = def.and_then(|def| def.uses.values().nth(slot));
-    let message = done(world, report, action.context("no such action")?);
+    let (_, action) = world.use_action(item, slot).context("no such item")?;
+    // The capture action of BN is the one that asks for a square.
+    if action.action == "CAPTURE_MONSTER_ACT" {
+        return carrier(game, item, slot, deed);
+    }
+    // Enter takes the preselected part; 1 to 6 name one, as in the wounds.
+    let part = match deed {
+        Deed::Act('.') => None,
+        Deed::Act(key) => Some(
+            treatment_choices()
+                .find(|(choice, _)| choice == key)
+                .context("no such action")?
+                .1,
+        ),
+        _ => bail!("no such action"),
+    };
+    let report = world.use_item_on(item, slot, part)?;
+    let message = done(world, report, action);
+    game.tell(message);
+    Ok(Step::Changed)
+}
+
+/// Catch a creature or set it down. As with BN's default option, the only
+/// adjacent creature is taken without a question. A release always asks.
+fn carrier(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let at = match *deed {
+        Deed::Square(at) => at,
+        Deed::Act('.') => {
+            let Ok(targets) = world.carrier_targets(item) else {
+                bail!("the carrier cannot be used now");
+            };
+            let player = world.player();
+            let beside = world.monsters().iter().filter(|m| {
+                let at = m.position;
+                at.x.abs_diff(player.x).max(at.y.abs_diff(player.y)) == 1
+            });
+            if world.carried_creature(item).is_none() && beside.count() == 1 {
+                targets[0].at
+            } else {
+                return Ok(Step::Square { from: player });
+            }
+        }
+        _ => bail!("no such action"),
+    };
+    let report = world.use_item_at(item, slot, at)?;
+    let message = carried(world, &report);
     game.tell(message);
     Ok(Step::Changed)
 }
@@ -63,7 +114,7 @@ mod tests {
         mission::{CampaignRules, Start},
         view::{panels::current, snapshot::Snapshot, Language, View},
     };
-    use crt_core::{Survivor, UseRule, Wave};
+    use crt_core::{BodyPart, Direction, Survivor, UseRule, Wave};
     use serde_json::json;
     use unicode_width::UnicodeWidthStr;
 
@@ -456,5 +507,159 @@ mod tests {
         let told = |language: Language| vec![language.text("방전", "ran out").to_owned()];
         check_frames(&game, told);
         check_frames(&reload(&game), told);
+    }
+
+    /// What: a part key on a remedy row treats that part, and the list, the
+    /// news and the wound screen fit both sizes in both languages. Why: BN
+    /// lets the player choose the body part. How: disinfect a hurt left arm
+    /// with key 3, then open the wound screen; reload and replay agree.
+    #[test]
+    fn a_part_key_treats_that_part() {
+        let start = || {
+            let (mut game, ids) = game(CampaignRules::default(), &["disinfectant", "bandages"]);
+            let world = &mut game.mission.world;
+            world.injure(BodyPart::ArmL, 30).unwrap();
+            world.injure(BodyPart::Head, 20).unwrap();
+            (game, ids)
+        };
+        let (mut game, ids) = start();
+        let mut table = Table::new(&game);
+        game.open_panel(PANEL.id).unwrap();
+        let flask = row_of(&game, ids[0], "heal");
+        game.pick(PANEL.id, flask, SELECT).unwrap();
+        check_frames(&game, |language| {
+            vec![language.text("치료", "Heal").to_owned()]
+        });
+        let keys: String = current(&game, Language::En)
+            .unwrap()
+            .actions
+            .iter()
+            .filter_map(|a| a.key)
+            .collect();
+        assert_eq!(keys, ".23", "only the hurt head and left arm");
+        send(
+            &mut table,
+            json!({"cmd": "choose", "panel": "use-item", "row": flask, "action": "3"}),
+            &mut game,
+        );
+        let arm = game.mission.world.injuries().unwrap().part(BodyPart::ArmL);
+        assert!(arm.disinfected_seconds > 0);
+        check_frames(&game, |language| {
+            vec![language
+                .text("상처를 소독했습니다.", "You disinfect your")
+                .to_owned()]
+        });
+        assert_same(&game, &reload(&game), "disinfected");
+        let (mut copy, _) = start();
+        copy.replay(game.commands()).unwrap();
+        send(&mut table, json!({"cmd": "back"}), &mut game);
+        assert_same(&game, &copy, "replayed");
+        game.key('F').unwrap();
+        check_frames(&game, |language| {
+            vec![
+                language.text("소독", "Disinf.").to_owned(),
+                language
+                    .text(
+                        "다른 치료품: 물품 사용 목록",
+                        "Other remedies: use item list",
+                    )
+                    .to_owned(),
+            ]
+        });
+    }
+
+    /// Catch a cat from the list and set it down on a chosen square, through
+    /// JSON commands. The only adjacent creature is taken at once, a release
+    /// asks for the square, and a replay of the record ends in the same game.
+    #[test]
+    fn a_creature_is_caught_and_set_down_and_replayed() {
+        let start = || {
+            let (mut game, ids) = game(CampaignRules::default(), &["pet_carrier"]);
+            let world = &mut game.mission.world;
+            let player = world.player();
+            let way = [
+                Direction::East,
+                Direction::West,
+                Direction::North,
+                Direction::South,
+            ]
+            .into_iter()
+            .find(|&way| {
+                player
+                    .neighbor(way)
+                    .is_some_and(|p| world.spawn_monster(p, "mon_cat").is_ok())
+            })
+            .expect("a free square");
+            (game, ids[0], way)
+        };
+        let (mut game, carrier, way) = start();
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let row = row_of(&game, carrier, "CAPTURE_MONSTER_ACT");
+        let choose = |action: char| {
+            json!({"cmd": "choose", "panel": "use-item", "row": row,
+                "action": action.to_string()})
+        };
+        send(&mut table, choose(SELECT), &mut game);
+        check_frames(&game, |language| {
+            let text = |ko: &str, en: &str| language.text(ko, en).to_owned();
+            vec![
+                text("가두기/내려놓기", "Capture/place"),
+                "shorthair cat 1/10".into(),
+            ]
+        });
+        for _ in 0..40 {
+            if game.mission.world.holds_animal(carrier) {
+                break;
+            }
+            send(&mut table, choose('.'), &mut game);
+            assert!(game.panel().unwrap().cursor.is_none(), "taken at once");
+        }
+        assert!(game.mission.world.holds_animal(carrier));
+        let cats = |game: &Session| {
+            let all = game.mission.world.monsters();
+            all.iter().filter(|m| m.kind.id() == "mon_cat").count()
+        };
+        assert_eq!(cats(&game), 0);
+        check_frames(&game, |language| {
+            vec![
+                "pet carrier (shorthair cat)".into(),
+                language
+                    .text("놓을 방향 선택", "Choose where to place the shorthair cat")
+                    .into(),
+            ]
+        });
+        let before = game.mission.world.elapsed_moves();
+        send(&mut table, choose('.'), &mut game);
+        assert!(game.panel().unwrap().cursor.is_some(), "a release asks");
+        let key = match way {
+            Direction::East => "6",
+            Direction::West => "4",
+            Direction::North => "8",
+            _ => "2",
+        };
+        send(&mut table, json!({"cmd": "key", "key": key}), &mut game);
+        send(&mut table, json!({"cmd": "key", "key": "."}), &mut game);
+        assert!(!game.mission.world.holds_animal(carrier));
+        assert_eq!(cats(&game), 1);
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        check_frames(&game, |language| {
+            vec![language
+                .text(
+                    "shorthair cat을(를) 놓아주었습니다.",
+                    "You release the shorthair cat.",
+                )
+                .into()]
+        });
+        let (mut copy, ..) = start();
+        copy.replay(game.commands()).unwrap();
+        assert_eq!(
+            serde_json::to_value(copy.mission.world.snapshot().unwrap()).unwrap(),
+            serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
+        );
     }
 }

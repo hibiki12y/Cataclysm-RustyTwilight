@@ -2,7 +2,7 @@
 //! not roll another attack, even when the target or weapon has disappeared.
 
 use crt_core::{
-    ArmorLayer, AttackReport, AttackSource, Combatant, DamageType, HitResult, Item, Outcome,
+    ArmorLayer, AttackReport, AttackSource, Combatant, DamageType, HitResult, Item, Outcome, World,
     ZombieKind,
 };
 use unicode_width::UnicodeWidthStr;
@@ -73,6 +73,18 @@ fn unrolled(attack: &AttackReport) -> bool {
         && (attack.attack_roll, attack.dodge_roll) == (0, 0)
 }
 
+/// A blow that a throw of the survivor dealt: it follows the path of a body.
+fn thrown(attack: &AttackReport) -> bool {
+    attack.attacker == Combatant::Player
+        && attack.source == AttackSource::Melee
+        && attack.technique.is_none()
+        && attack.weapon_attack.is_none()
+        && attack
+            .trajectory
+            .as_ref()
+            .is_some_and(|trail| trail.gun.is_none())
+}
+
 impl View {
     pub(super) fn strike_message(&self, game: &Mission, outcome: Outcome) -> String {
         let tr = |ko, en| self.language.text(ko, en);
@@ -140,9 +152,29 @@ impl View {
     /// result on the map and leave every strike accessible in the full log.
     pub(super) fn combat_summary(&self, game: &Mission, cols: u16) -> Option<String> {
         let log = game.world.combat_report()?;
-        let attack = log.attacks.last()?;
         let tr = |ko, en| self.language.text(ko, en);
-        let mut text = format!("  {} {}", tr("공격 횟수", "Attacks"), log.attacks.len());
+        // A fight between monsters does not stand in for the survivor's own.
+        let fights = game.world.faction_fights();
+        let own = || {
+            log.attacks
+                .iter()
+                .filter(move |a| !fights || !World::between_monsters(a))
+        };
+        let (mut attack, count, head) = match own().next_back() {
+            Some(attack) => (attack, own().count(), tr("공격 횟수", "Attacks")),
+            None => (
+                log.attacks.last()?,
+                log.attacks.len(),
+                tr("몬스터끼리 싸움", "Monsters fighting"),
+            ),
+        };
+        // The blow that caused a throw says more than the last body it hit.
+        let alone = own().all(|a| a.attacker == Combatant::Player);
+        if let Some(first) = own().position(thrown).filter(|_| alone) {
+            let blow = first.checked_sub(1).and_then(|i| own().nth(i));
+            attack = blow.filter(|a| !a.damage.is_empty()).unwrap_or(attack);
+        }
+        let mut text = format!("  {head} {count}");
         let mut impact = String::new();
         if matches!(attack.defender, Combatant::Player) {
             let result = match attack.result {
@@ -408,7 +440,17 @@ impl View {
                     (AttackSource::Melee, None) if attack.retaliation => {
                         tr("접촉 반격", "Contact retaliation").into()
                     }
-                    (AttackSource::Melee, None) if unrolled(attack) => {
+                    (AttackSource::Melee, None) if thrown(attack) => {
+                        tr("던져진 피해", "Damage from the throw").into()
+                    }
+                    (AttackSource::Melee, None)
+                        if unrolled(attack)
+                            || (attack.attacker == Combatant::Player
+                                && (attack.attack_roll, attack.dodge_roll) == (0, 0)
+                                && world
+                                    .combat_report()
+                                    .is_some_and(|log| log.attacks.iter().any(thrown))) =>
+                    {
                         tr("판정 없이 명중", "Always hits").into()
                     }
                     (AttackSource::Melee, None) => format!(

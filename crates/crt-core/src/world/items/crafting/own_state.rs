@@ -88,8 +88,8 @@ impl OwnState {
             native: self.native.clone(),
             ..Self::default()
         };
-        let taint_only = *self == only_native
-            && self.native.as_ref().is_some_and(|s| s.only_taint());
+        let taint_only =
+            *self == only_native && self.native.as_ref().is_some_and(|s| s.only_taint());
         ensure!(
             w.in_wave(2)
                 && *self != Self::default()
@@ -105,7 +105,8 @@ impl OwnState {
                 || state.running.is_some()
                 || state.fuse.is_some()
                 || state.corpse.is_some()
-                || state.craft.is_some();
+                || state.craft.is_some()
+                || !state.toolmods.is_empty();
             ensure!(
                 state.valid()
                     && !held

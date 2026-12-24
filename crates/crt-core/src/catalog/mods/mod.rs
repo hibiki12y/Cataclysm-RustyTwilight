@@ -11,6 +11,12 @@ pub(crate) use lua::events::{
     DroneOrder, Event, Session, Storage, TrapCall, TrapResponse, HAIRCUT,
 };
 #[cfg(feature = "lua")]
+pub(crate) use lua::events::{Calls, Reply, Stop};
+// For the packages that read what the hooks answered.
+#[cfg(feature = "lua")]
+#[allow(unused_imports)]
+pub(crate) use lua::events::{Answer, Row};
+#[cfg(feature = "lua")]
 pub use lua::events::{LuaConversation, LuaMenu, RpgProgress, SkillDisplay};
 #[cfg(feature = "lua")]
 pub use lua::LuaRuntime;

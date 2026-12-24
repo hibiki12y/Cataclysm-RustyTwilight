@@ -220,7 +220,8 @@ impl World<'_> {
                 && self.conjured_seconds(id).is_none()
                 && !self.fuse_burning(id)
         };
-        let filled = |c: Option<super::LiquidStack>| c.map(|c| (c.kind, c.charges, c.poison, c.marks));
+        let filled =
+            |c: Option<super::LiquidStack>| c.map(|c| (c.kind, c.charges, c.poison, c.marks));
         let ammo = &self.items.ammo;
         let load = |id| ammo.loads.get(&id).map(|l| (l.ammo, l.rounds));
         x.kind == y.kind
@@ -539,7 +540,8 @@ impl World<'_> {
         Ok(())
     }
 
-    fn check_transfer(&self, from: TransferPlace, to: TransferPlace) -> Result<()> {
+    /// Why `from` cannot give to `to` at all, whatever the items are.
+    pub fn check_transfer(&self, from: TransferPlace, to: TransferPlace) -> Result<()> {
         ensure!(
             self.in_wave(gates::UI_ADVANCED_INVENTORY),
             "this game has no transfer"

@@ -197,6 +197,7 @@ impl World<'_> {
             self.distance,
             crate::MOVES_PER_TURN,
             closed.iter().copied(),
+            self.in_wave(crate::gates::W_LOCKS),
             |base, _| base,
             // Every vehicle square is closed to a walk, see `closed_to`.
             (&Default::default(), &|a, b| self.vehicle_wall(a, b)),
@@ -290,7 +291,10 @@ impl World<'_> {
         };
         match act {
             Act::Open(door) => {
-                if chebyshev(at, door) == 1 && self.map.change_door(door, true) {
+                if chebyshev(at, door) == 1
+                    && self.may_open(door, at)
+                    && self.map.change_door(door, true)
+                {
                     if worker == Worker::Survivor {
                         self.action_stimulus(Outcome::Opened);
                     }

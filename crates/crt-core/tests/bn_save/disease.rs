@@ -233,7 +233,7 @@ fn poisoning_tapeworm_and_cure_affect_real_meals() {
         ));
         assert_eq!(w.injuries().unwrap().pain(), pain);
         assert!(matches!(
-            w.apply(Action::Consume(apple)),
+            w.apply(Action::ConsumeAnyway(apple)),
             Outcome::Consumed(_)
         ));
         assert_eq!(w.needs().unwrap().stomach_kcal, 95);

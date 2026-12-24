@@ -311,6 +311,7 @@ impl BnSave {
                     seed: &crop.seed,
                     age: self.seed_age(crop),
                     taint: crop.taint,
+                    fertilized: crop.fertilized,
                 })?;
             }
         }

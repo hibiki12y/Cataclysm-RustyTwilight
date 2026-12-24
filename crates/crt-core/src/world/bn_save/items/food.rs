@@ -112,10 +112,8 @@ impl Inventory<'_> {
         );
         // BN reads `poison` of every item. Only food and drink act on it.
         if edible || water_limit > 0 {
-            let poured = def.liquid
-                && def.count_by_charges
-                && row.contents.is_empty()
-                && row.depth > 0;
+            let poured =
+                def.liquid && def.count_by_charges && row.contents.is_empty() && row.depth > 0;
             if poured {
                 let strength = serving_poison(poison);
                 gear.water_poison = (strength > 0).then_some(strength);

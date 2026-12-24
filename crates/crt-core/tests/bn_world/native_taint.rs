@@ -79,9 +79,10 @@ fn bytes(w: &World<'_>) -> Vec<u8> {
 fn resume(save: &BnSave, w: &World<'_>) -> World<'static> {
     let written = bytes(w);
     let mut next = game(save);
-    next.restore_snapshot(&serde_json::from_slice(&written).unwrap(), |_| {
-        unreachable!()
-    })
+    next.restore_snapshot(
+        &serde_json::from_slice(&written).unwrap(),
+        |_| unreachable!(),
+    )
     .unwrap();
     assert_eq!(bytes(&next), written);
     next
@@ -161,14 +162,20 @@ fn eating_tainted_food_does_what_bn_did() {
     // Each meal below is measured alone, as the capture did.
     let mut w = game(&save);
     let mild = item(&w, "blueberries");
-    assert!(matches!(w.apply(Action::Consume(mild)), Outcome::Consumed(_)));
+    assert!(matches!(
+        w.apply(Action::Consume(mild)),
+        Outcome::Consumed(_)
+    ));
     assert_eq!(poisoned(&w), None);
     let left = sickness(&w);
     assert!(left > 1700 && left <= 1800, "{left}");
 
     let mut w = game(&save);
     let strong = item(&w, "mushroom");
-    assert!(matches!(w.apply(Action::Consume(strong)), Outcome::Consumed(_)));
+    assert!(matches!(
+        w.apply(Action::Consume(strong)),
+        Outcome::Consumed(_)
+    ));
     let mut w = resume(&save, &w);
     let left = sickness(&w);
     assert!(left > 7000 && left <= 7200, "{left}");
@@ -188,7 +195,10 @@ fn hallucinogenic_food_lifts_the_mood() {
     let save = save_with(meals());
     let mut w = game(&save);
     let dried = item(&w, "dry_mushroom");
-    assert!(matches!(w.apply(Action::Consume(dried)), Outcome::Consumed(_)));
+    assert!(matches!(
+        w.apply(Action::Consume(dried)),
+        Outcome::Consumed(_)
+    ));
     let w = resume(&save, &w);
     let mood = w.training().expect("imported skills").morale_sources();
     assert!(
@@ -229,7 +239,10 @@ fn a_dish_keeps_the_poison_of_its_ingredient() {
 fn siphoned_water_keeps_the_taint_of_its_tank() {
     let tainted = json!({"typeid":"water","charges":20,"poison":5,"item_tags":["DIRTY"]});
     let files = native_column();
-    carry(&files, json!([{"typeid":"hose"},{"typeid":"bottle_plastic"}]));
+    carry(
+        &files,
+        json!([{"typeid":"hose"},{"typeid":"bottle_plastic"}]),
+    );
     let mut maps = map();
     maps[0]["terrain"] = json!([["t_floor", 65], "t_stairs_down", ["t_floor", 78]]);
     maps[0]["vehicles"] = json!([{"type":"none","posx":6,"posy":5,"faceDir":0,"parts":[
@@ -267,9 +280,10 @@ fn siphoned_water_keeps_the_taint_of_its_tank() {
     w.vehicle_tank_action(1, draw, 1).unwrap();
     let written = bytes(&w);
     let mut w = start(&save);
-    w.restore_snapshot(&serde_json::from_slice(&written).unwrap(), |_| {
-        unreachable!()
-    })
+    w.restore_snapshot(
+        &serde_json::from_slice(&written).unwrap(),
+        |_| unreachable!(),
+    )
     .unwrap();
     let drink = w.contents(bottle).unwrap();
     assert_eq!(drink.poison, 5);

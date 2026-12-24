@@ -273,6 +273,13 @@ impl World<'_> {
         self.insert_liquid(container, liquid, charges)
     }
 
+    /// Add charges to the same liquid. The caller checked the room.
+    pub(in crate::world) fn top_up_vessel(&mut self, container: u64, charges: u16) {
+        if let Some(stack) = &mut self.items.isolate(container).contents {
+            stack.charges = stack.charges.saturating_add(charges);
+        }
+    }
+
     /// Load an existing drink from a sealed or already opened BN package.
     /// This does not make a non-resealable package refillable.
     pub(in crate::world) fn place_factory_drink(

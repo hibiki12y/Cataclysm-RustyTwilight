@@ -11,6 +11,16 @@ use crt_core::{
     World, MOVES_PER_TURN,
 };
 
+/// The words behind the name of a container with solids, for every level.
+pub(super) fn nested_mark(lang: Language, world: &World, id: u64) -> String {
+    let count = world.nested(id).count();
+    if count == 0 {
+        return String::new();
+    }
+    let (ko, en) = (format!(" 내용물 {count}개"), format!(" {count} items"));
+    lang.text(&ko, &en).to_owned()
+}
+
 impl Language {
     fn vehicle_tab(self, input: VehicleInput) -> &'static str {
         use VehicleInput::*;
@@ -71,6 +81,22 @@ impl Language {
             ));
         }
         status
+    }
+
+    /// The watts of each generator, as BN's vehicle screen shows them.
+    fn power_sources(self, world: &World, id: u32) -> Option<String> {
+        let now = world.vehicle_power_sources(id)?;
+        let parts = [
+            (self.text("태양", "Solar"), now.solar),
+            (self.text("풍력", "Wind"), now.wind),
+            (self.text("수차", "Water"), now.water_wheel),
+            (self.text("원자로", "Reactor"), now.reactor),
+        ]
+        .into_iter()
+        .filter_map(|(name, watts)| Some(format!("{name} {}W", watts?)))
+        .collect::<Vec<_>>();
+        // No heading: all four with their watts must fit in 56 columns.
+        (!parts.is_empty()).then(|| parts.join(" "))
     }
 
     fn vehicle_state(self, world: &World, v: &Vehicle) -> String {
@@ -421,11 +447,14 @@ impl View {
             lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
         }
         if menu.input == Drive {
+            let sources = lang.power_sources(world, v.id);
+            let sources = sources.map(|text| line(&text));
             if world.wheel_hit().is_some_and(|hit| hit.vehicle == v.id) {
                 if let Some(text) = self.vehicle_feedback(game, width) {
                     lines[4] = self.paint(RUST, line(&text));
                 }
             }
+            lines.extend(sources);
             if world.passenger_only() {
                 lines.push(self.paint(AMBER, line(tr("B 하차   L 조명", "B exit   L lights"))));
             } else {
@@ -725,6 +754,10 @@ impl View {
                 for (i, it) in items.iter().enumerate().skip(start).take(page) {
                     let id = it.id;
                     let name = self.line_name(game, *it);
+                    let liquid = world.contents(id).or_else(|| world.cargo_contents(id));
+                    let liquid = liquid.map_or_else(String::new, |liquid| {
+                        format!(" {} ×{}", world.item_id(liquid.kind), liquid.charges)
+                    });
                     let detail = if let Some(h) = holds.iter().find(|h| h.items.contains(&id)) {
                         let age = h
                             .food
@@ -732,19 +765,19 @@ impl View {
                             .map(|f| format!(" {}s", f.age_seconds))
                             .unwrap_or_default();
                         format!(
-                            "  #{} {} {}°C{age}",
+                            "{liquid}  #{} {} {}°C{age}",
                             h.part + 1,
                             h.name,
                             h.temperature.temperature_c
                         )
                     } else if let Some(cell) = world.battery(id) {
                         format!(" {}/{} kJ", cell.charges, cell.capacity)
-                    } else if let Some(liquid) = world.contents(id) {
-                        format!(" {} ×{}", world.item_id(liquid.kind), liquid.charges)
                     } else {
-                        String::new()
+                        liquid
                     };
-                    row(i, format!("#{id}  {name}{detail}"));
+                    // Before the hold text, which is cut first.
+                    let mark = nested_mark(lang, world, id);
+                    row(i, format!("#{id}  {name}{mark}{detail}"));
                 }
                 if items.is_empty() {
                     empty_transfer = menu.input.transfer();

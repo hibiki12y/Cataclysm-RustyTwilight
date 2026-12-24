@@ -1,6 +1,6 @@
 //! Physical fuel, ignition tools and water used at an adjacent work site.
 
-mod jobs;
+pub(in crate::world) mod jobs;
 
 use super::{has_flag, World};
 use crate::{Direction, FieldKind::Fire, Point, MOVES_PER_TURN};

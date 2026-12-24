@@ -728,6 +728,10 @@ impl<'a> World<'a> {
         let primary = cost.is_some();
         // What the blow was made with: a kick drops the weapon.
         let mut used = weapon;
+        // A throw writes its records during the blow. The blow goes before them.
+        let records = self.combat_report().map_or(0, |log| log.attacks.len());
+        let stood = self.player;
+        let mut thrown = false;
         let outcome = if report.result == HitResult::Hit {
             let clean = hit_roll(&mut rolls, accuracy) > dodge as f32 * 1.5;
             let chance = critical_chance(survivor, self.perception(), weapon, clean);
@@ -769,7 +773,22 @@ impl<'a> World<'a> {
                 bash.dealt /= 2 + rolls.below(3) as u16;
                 bash.blocked = bash.raw - bash.dealt;
             }
-            self.damage_monster(index, &mut report, &mut blasts)
+            if let Some(t) = active.filter(|t| self.throws(index, t)) {
+                thrown = true;
+                self.throwing_blow(
+                    index,
+                    &mut report,
+                    super::knockback::ThrowingBlow {
+                        technique: t,
+                        now,
+                        primary,
+                    },
+                    &mut rolls,
+                    &mut blasts,
+                )
+            } else {
+                self.damage_monster(index, &mut report, &mut blasts)
+            }
         } else {
             if self.martial_selection_enabled() && primary && !reach {
                 technique = None;
@@ -778,7 +797,7 @@ impl<'a> World<'a> {
             self.last_target = Some(kind);
             Outcome::Missed
         };
-        if outcome == Outcome::Hit {
+        if outcome == Outcome::Hit && !thrown {
             if let Some(t) = technique.filter(|t| {
                 self.martial_selection_enabled()
                     || !t.effects.critical_only
@@ -825,6 +844,10 @@ impl<'a> World<'a> {
                 self.practice_swing(lesson, false);
                 self.trigger_buffs(BuffEvent::Miss, now, completion);
             } else {
+                // game::on_move_effects, after a throw that took the survivor along.
+                if self.player != stood {
+                    self.trigger_buffs(BuffEvent::Move, now, completion);
+                }
                 self.trigger_buffs(BuffEvent::Hit, now, completion);
                 // The extra targets of a sweep teach first, as in BN.
                 if extra.is_empty() {
@@ -840,7 +863,12 @@ impl<'a> World<'a> {
             self.trigger_buffs(BuffEvent::Attack, now, completion);
             let state = self.combat_state();
             state.rolls = rolls;
-            state.record(report);
+            if thrown {
+                let log = state.report.get_or_insert_with(Default::default);
+                log.attacks.insert(records.min(log.attacks.len()), report);
+            } else {
+                state.record(report);
+            }
             blasts.resolve(self);
             if !extra.is_empty() {
                 if self.hp > 0 {
@@ -936,7 +964,11 @@ impl<'a> World<'a> {
         }
     }
 
-    pub(super) fn survivor_avoidance(&mut self, now: u64, buffs: &Bonuses) -> f32 {
+    pub(in crate::world) fn survivor_avoidance(&mut self, now: u64, buffs: &Bonuses) -> f32 {
+        // BN `get_dodge` is 0 in the sleep state.
+        if self.sleep_rules() && self.in_sleep_state() {
+            return 0.0;
+        }
         let survivor = self.spell_survivor().expect("combat survivor");
         // A mounted survivor takes the ordinary dodge roll. Apply the
         // rider penalty before low stamina and repeated dodge reductions.
@@ -972,19 +1004,40 @@ impl<'a> World<'a> {
         let target = &self.zombies[enemy];
         let defenses = self.monster_defenses(target);
         let penalty = defenses.as_ref().map_or(0, |s| i32::from(s.size_penalty));
+        let fights = self.faction_fights();
+        // Creature::deal_melee_attack finds an immobile target an easy one.
+        let helpless = fights && target.has_monster_flag("IMMOBILE");
         let mut report = AttackReport::new(
             Combatant::Monster(kind.id().to_owned()),
             Combatant::Monster(target.kind.id().to_owned()),
-            roll.saturating_sub(penalty),
+            roll.saturating_sub(penalty)
+                .saturating_add(if helpless { 40 } else { 0 }),
             self.dodge_roll_of(target, defenses.as_deref(), now),
         );
         report.unseen_attacker = self.attacker_unseen(self.zombies[index].position);
+        // BN tells nothing of a blow by a monster that is out of sight.
+        let untold = fights && report.unseen_attacker;
+        let before = self.combat_report().map_or(0, |log| log.attacks.len());
         let bash = self.roll_melee_dice(stats);
         if report.result == HitResult::Hit {
             let units = creature_damage(def, bash, disarmed);
             self.resolve_creature_damage(enemy, report, super::Impact::ordinary(&units));
         } else {
             self.combat_state().record(report);
+        }
+        if untold {
+            self.forget_attack(before);
+        }
+    }
+
+    /// Drop one record. A report without any entry does not exist.
+    fn forget_attack(&mut self, index: usize) {
+        let state = self.combat_state();
+        if let Some(log) = &mut state.report {
+            log.attacks.remove(index);
+            if log.attacks.is_empty() && log.armor_damage.is_empty() {
+                state.report = None;
+            }
         }
     }
 
@@ -1070,10 +1123,14 @@ impl<'a> World<'a> {
         let event = teaches && contact != Contact::Silent;
         // BN tests the counter by distance, also for bile.
         let bile = event && special == Some(Boomer) && beside;
+        // BN's `on_dodge` does not ask for sleep. Without that event a roll of
+        // zero against no dodge reads as a dodge; a sleeper makes no move of it.
         let dodged = if event {
             evaded
         } else {
-            !hits_mount && report.result == HitResult::Dodge
+            !hits_mount
+                && report.result == HitResult::Dodge
+                && !(self.sleep_rules() && self.in_sleep_state())
         };
         if report.result != HitResult::Hit {
             self.combat_state().record(report);
@@ -1191,10 +1248,7 @@ impl<'a> World<'a> {
         // GRAB follows its grapple with an ordinary melee attack.
         let blockable_melee =
             special.is_none() || special == Some(Grab) && stats.melee_dice > 0 && !teaches;
-        let buffs = if equipment_blocks
-            && blockable_melee
-            && !self.needs.as_ref().is_some_and(|n| n.sleeping)
-        {
+        let buffs = if equipment_blocks && blockable_melee && !self.in_sleep_state() {
             self.trigger_buffs(BuffEvent::GetHit, now, now);
             self.martial_bonuses(self.weapon(), now)
         } else {

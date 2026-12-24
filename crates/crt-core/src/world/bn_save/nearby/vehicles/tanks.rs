@@ -86,9 +86,11 @@ impl Parked {
                     .iter()
                     .all(|p| p.liquid.map_or(true, |liquid| p.charges > 0
                         && p.hp > 0
-                        && p.fuel
-                            .as_deref()
-                            .is_some_and(|name| liquid.valid(name, u64::from(turn), taint)))),
+                        && p.fuel.as_deref().is_some_and(|name| liquid.valid(
+                            name,
+                            u64::from(turn),
+                            taint
+                        )))),
             "invalid original vehicle tank"
         );
         Ok(())

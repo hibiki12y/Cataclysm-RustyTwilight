@@ -14,6 +14,11 @@ impl World<'_> {
         self.map.catalog().magazine_stats(kind)?;
         Some(self.items.ammo.loads.get(&id)?.ammo)
     }
+    /// The liquid in a stored vessel. [`World::contents`] looks only at items
+    /// on the map and carried ones.
+    pub fn cargo_contents(&self, id: u64) -> Option<super::LiquidStack> {
+        self.items.cargo.get(&id)?.contents
+    }
     pub(in crate::world) fn cargo_damage(&self, id: u64) -> Option<u32> {
         Some(self.items.cargo.get(&id)?.damage)
     }
@@ -54,6 +59,8 @@ impl World<'_> {
     }
     /// The move of [`Self::store_cargo`] for a caller that has checked reach.
     pub(in crate::world) fn shelve(&mut self, id: u64) {
+        let at = self.instance(id).and_then(|item| item.position);
+        self.spill_bucket(id, at.unwrap_or(self.player));
         let mut batch = *self.items.isolate(id);
         self.items.batches.remove(&id);
         if let Some(p) = batch.position.take() {
