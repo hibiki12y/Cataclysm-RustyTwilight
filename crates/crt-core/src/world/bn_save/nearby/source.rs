@@ -37,6 +37,11 @@ pub(super) struct Source {
     remaining: usize,
     #[cfg(feature = "bn-sqlite")]
     db: Option<rusqlite::Connection>,
+    /// The file name of the survivor without its extension: BN keeps what he
+    /// remembers beside it, in files or in a database of his own.
+    player: String,
+    #[cfg(feature = "bn-sqlite")]
+    player_db: Option<rusqlite::Connection>,
 }
 
 impl Source {
@@ -57,26 +62,61 @@ impl Source {
             "SQLite BN worlds require --features bn-sqlite"
         );
         #[cfg(feature = "bn-sqlite")]
-        let db = db_path.map(|path| open_db(&root, &path)).transpose()?;
+        let db = db_path
+            .map(|path| open_db(&root, &path, "map.sqlite3"))
+            .transpose()?;
+        let player = save
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty() && !stem.contains(['/', '\\']))
+            .unwrap_or_default()
+            .to_owned();
+        #[cfg(feature = "bn-sqlite")]
+        let player_db = match regular(&root, &format!("{player}.sqlite3"))? {
+            Some(path) if db.is_some() && !player.is_empty() => {
+                Some(open_db(&root, &path, &format!("{player}.sqlite3"))?)
+            }
+            _ => None,
+        };
         Ok(Self {
             root,
             remaining: MAX_TOTAL,
             #[cfg(feature = "bn-sqlite")]
             db,
+            player,
+            #[cfg(feature = "bn-sqlite")]
+            player_db,
         })
+    }
+
+    /// The squares and notes that the survivor remembers. `key` is the name of
+    /// the record in his database and `file` its place beside the save. None
+    /// when BN never wrote it.
+    pub(super) fn read_player(&mut self, key: &str, file: &str) -> Result<Option<Vec<u8>>> {
+        if self.player.is_empty() {
+            return Ok(None);
+        }
+        let file = format!("{}{file}", self.player);
+        self.read_up_to(key, &file, MAX_REGION_RECORD, true)
     }
 
     /// A map, a ceiling or the world options.
     pub(super) fn read(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
-        self.read_up_to(path, MAX_MAP_RECORD)
+        self.read_up_to(path, path, MAX_MAP_RECORD, false)
     }
 
     /// An overmap or `master.gsav`, which hold a whole region.
     pub(super) fn read_region(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
-        self.read_up_to(path, MAX_REGION_RECORD)
+        self.read_up_to(path, path, MAX_REGION_RECORD, false)
     }
 
-    fn read_up_to(&mut self, path: &str, max: usize) -> Result<Option<Vec<u8>>> {
+    fn read_up_to(
+        &mut self,
+        path: &str,
+        file: &str,
+        max: usize,
+        player: bool,
+    ) -> Result<Option<Vec<u8>>> {
         let limit = self.remaining.min(max);
         let too_large = || {
             let (limit, max) = if limit < max {
@@ -89,7 +129,7 @@ impl Source {
                 max: max as u64,
             }
         };
-        let bytes = self.record(path, limit, &too_large);
+        let bytes = self.record(path, file, limit, player, &too_large);
         let bytes = bytes.with_context(|| format!("reading BN world record {path}"))?;
         if let Some(bytes) = &bytes {
             if bytes.len() > limit {
@@ -105,15 +145,24 @@ impl Source {
     fn record(
         &self,
         path: &str,
+        file: &str,
         limit: usize,
+        player: bool,
         too_large: &dyn Fn() -> LimitExceeded,
     ) -> Result<Option<Vec<u8>>> {
         #[cfg(feature = "bn-sqlite")]
-        if let Some(db) = self
-            .db
-            .as_ref()
-            .filter(|_| !matches!(path, "master.gsav" | "worldoptions.json"))
-        {
+        if player && self.db.is_some() && self.player_db.is_none() {
+            // A database world keeps nothing of the survivor outside his own.
+            return Ok(None);
+        }
+        #[cfg(feature = "bn-sqlite")]
+        if let Some(db) = if player {
+            self.player_db.as_ref()
+        } else {
+            self.db
+                .as_ref()
+                .filter(|_| !matches!(path, "master.gsav" | "worldoptions.json"))
+        } {
             let mut query=db.prepare("SELECT compression, length(data), CASE WHEN length(data) <= ?2 THEN data END FROM files WHERE path=?1 LIMIT 2")?;
             let mut rows = query.query(rusqlite::params![path, limit])?;
             let Some(row) = rows.next()? else {
@@ -140,7 +189,7 @@ impl Source {
             ensure!(rows.next()?.is_none(), "duplicate BN record");
             return Ok(Some(bytes));
         }
-        let Some(file) = regular(&self.root, path)? else {
+        let Some(file) = regular(&self.root, file)? else {
             return Ok(None);
         };
         let mut bytes = Vec::new();
@@ -152,10 +201,11 @@ impl Source {
 }
 
 #[cfg(feature = "bn-sqlite")]
-fn open_db(root: &Path, path: &Path) -> Result<rusqlite::Connection> {
+fn open_db(root: &Path, path: &Path, name: &str) -> Result<rusqlite::Connection> {
     use rusqlite::{Connection, OpenFlags as Flags};
     use std::fmt::Write;
-    for name in ["map.sqlite3-wal", "map.sqlite3-journal"] {
+    for sidecar in [format!("{name}-wal"), format!("{name}-journal")] {
+        let name = sidecar.as_str();
         if let Some(sidecar) = regular(root, name)? {
             ensure!(
                 sidecar.metadata()?.len() == 0,

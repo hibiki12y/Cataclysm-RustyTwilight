@@ -284,6 +284,7 @@ pub use crate::world::NativeStairPush;
 pub use crate::world::NeedDeath;
 pub use crate::world::Needs;
 pub use crate::world::Outcome;
+pub use crate::world::OvermapNote;
 pub use crate::world::Pace;
 pub use crate::world::PageText;
 pub use crate::world::PartHealth;

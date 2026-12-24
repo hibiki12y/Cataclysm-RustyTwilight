@@ -192,7 +192,32 @@ impl<'a> World<'a> {
             shovels: None,
             preview: false,
         });
+        self.settle_imported_traps();
         Ok(())
+    }
+
+    /// The traps that an import knew from BN. A trap that is no longer on
+    /// its square, or is another one, is not known.
+    pub(super) fn settle_imported_traps(&mut self) {
+        if self.traps.is_none() {
+            return;
+        }
+        let found = self
+            .take_imported_traps()
+            .into_iter()
+            .filter_map(|(zone, p, id)| {
+                let map = self.zone_map(&zone)?;
+                let area = self.traps.as_ref()?.areas.get(&zone)?;
+                let trap = area.active(map, p)?;
+                (trap.id == id && !trap.always_invisible && trap.visibility >= 0)
+                    .then(|| (zone, index(map, p), trap))
+            })
+            .collect::<Vec<_>>();
+        for (zone, key, trap) in found {
+            if let Some(area) = self.traps.as_mut().and_then(|s| s.areas.get_mut(&zone)) {
+                area.remember(key, trap);
+            }
+        }
     }
 
     pub fn traps_enabled(&self) -> bool {

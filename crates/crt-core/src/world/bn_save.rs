@@ -101,6 +101,9 @@ pub struct BnSave {
     statistics: Option<super::statistics::Statistics>,
     #[serde(default, skip_serializing_if = "LootZones::is_empty")]
     loot_zones: LootZones,
+    /// The squares, notes and traps that the survivor remembered.
+    #[serde(default, skip_serializing_if = "nearby::Memory::is_empty")]
+    memory: nearby::Memory,
     turn: u32,
     name: String,
     position: Option<[i32; 3]>,
@@ -580,6 +583,7 @@ impl BnSave {
             cataclysm: Some(root["calendar_start"].as_i64().unwrap_or(0)),
             statistics,
             loot_zones: LootZones::default(),
+            memory: nearby::Memory::default(),
             caged_animals: native_world.then_some(cages),
             native_pet_leashes: native_world,
             native_pet_bags: native_world,
@@ -1004,6 +1008,7 @@ impl BnSave {
             "invalid BN named attack revision"
         );
         self.loot_zones.validate(self.in_wave(2))?;
+        self.memory.validate(self)?;
         ensure!(
             self.has_known_fields(),
             "BN fields need the rules of wave 1"
