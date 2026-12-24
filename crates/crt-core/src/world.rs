@@ -1160,6 +1160,7 @@ impl<'a> World<'a> {
                             let (from, gait) = (self.elevation(), self.move_gait());
                             self.arrive(target);
                             self.moved_to(from, gait);
+                            cost = cost.saturating_add(self.auto_mop_on_walk(gait));
                             cost = cost.saturating_add(self.trap_delay());
                             Outcome::Moved
                         }
