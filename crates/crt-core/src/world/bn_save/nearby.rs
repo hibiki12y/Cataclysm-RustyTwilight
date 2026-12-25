@@ -364,15 +364,25 @@ impl Nearby {
                 let Some(bytes) = source.read(&path)? else {
                     continue;
                 };
-                let raw: Vec<Raw> = serde_json::from_slice(&bytes)
+                let rows: Vec<Value> = serde_json::from_slice(&bytes)
                     .with_context(|| format!("invalid BN map {path}"))?;
-                ensure!((1..=4).contains(&raw.len()), "invalid BN submap group");
+                ensure!((1..=4).contains(&rows.len()), "invalid BN submap group");
+                let mut raw = Vec::with_capacity(rows.len());
+                for mut row in rows {
+                    let own = row["version"]
+                        .as_i64()
+                        .context("missing BN submap version")?;
+                    let own = super::version::check(own, "submap")?;
+                    super::version::submap(&mut row, source.version, own, inventory.data)?;
+                    raw.push(
+                        Raw::deserialize(row).with_context(|| format!("invalid BN map {path}"))?,
+                    );
+                }
                 for mut sm in raw {
                     let [sx, sy, sz] = sm.coordinates;
                     ensure!(
-                        (29..=30).contains(&sm.version)
-                            && [sx.div_euclid(2), sy.div_euclid(2), sz] == [x, y, z],
-                        "BN submap version or coordinates mismatch"
+                        [sx.div_euclid(2), sy.div_euclid(2), sz] == [x, y, z],
+                        "BN submap coordinates mismatch"
                     );
                     let at = area
                         .local([sx * 12, sy * 12, z])
@@ -626,9 +636,11 @@ impl BnSave {
         // A surviving practice record can restore the player's excess XP.
         // Keep the same warning from a clipped resident independent.
         let clipped = save.warnings.take(super::progress::CAPPED_SPELL_XP);
-        let body: Value =
+        let mut body: Value =
             serde_json::from_str(text.split_once('\n').context("missing BN header")?.1)?;
         drop(text);
+        super::version::save(&mut body, save.version)?;
+        source.version = save.version;
         ensure!(
             body.get("current_dimension_id").map_or(true, |id| id == ""),
             "unsupported BN dimension"

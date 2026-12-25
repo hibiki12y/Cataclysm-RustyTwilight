@@ -79,15 +79,13 @@ struct Monster {
     hallucination: bool,
 }
 
-pub(super) fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+/// The version of an overmap or `master.gsav` record, and its JSON.
+pub(super) fn decode(bytes: &[u8]) -> Result<(u8, Value)> {
     let (header, data) = std::str::from_utf8(bytes)?
         .split_once('\n')
         .context("missing BN world header")?;
-    ensure!(
-        matches!(header.trim_end(), "# version 29" | "# version 30"),
-        "unsupported BN world version"
-    );
-    Ok(serde_json::from_str(data)?)
+    let version = crate::world::bn_save::version::header(header, "world")?;
+    Ok((version, serde_json::from_str(data)?))
 }
 
 fn field<T: serde::de::DeserializeOwned>(row: &Value, key: &str) -> Result<T> {
@@ -212,7 +210,9 @@ impl Nearby {
             let Some(bytes) = source.read_region(&format!("o.{mx}.{my}"))? else {
                 continue;
             };
-            let region: Region = decode(&bytes)?;
+            let (version, mut region) = decode(&bytes)?;
+            crate::world::bn_save::version::region(&mut region, version);
+            let region = Region::deserialize(region)?;
             read_archive([mx, my], region.monster_map, &areas, &mut archived)?;
             if hordes {
                 super::hordes::read(region.monster_groups, &mut areas)?;
