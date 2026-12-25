@@ -489,4 +489,20 @@ fn uppercase_e_opens_effects_and_equals_wields_carried_weapon() {
     assert!(resumed.mission.world.pickup_limit_capacity());
     resumed.key('r').unwrap();
     assert!(resumed.mission.world.pickup_limit_capacity());
+
+    // Tampering limit_pickup_capacity onto a pre-UI_PICKUP_RULES save must fail decode.
+    let old_mission = Mission::new(data).unwrap();
+    let mut old_json: Value = serde_json::from_slice(&encode(&Session::new(old_mission))).unwrap();
+    old_json["game"]["limit_pickup_capacity"] = json!(true);
+    let err = format!(
+        "{:#}",
+        checkpoint::signed(old_json)
+            .and_then(|bytes| checkpoint::decode(&bytes, data))
+            .map(|_| ())
+            .unwrap_err()
+    );
+    assert!(
+        err.contains("pickup rules require the rules of the current wave"),
+        "{err}"
+    );
 }

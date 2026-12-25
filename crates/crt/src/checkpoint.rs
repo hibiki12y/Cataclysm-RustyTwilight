@@ -1717,7 +1717,7 @@ pub fn restore_authorized<'a>(
         approved,
         maps,
     )?;
-    if saved.limit_pickup_capacity && mission.world.in_wave(crt_core::gates::UI_PICKUP_RULES) {
+    if saved.limit_pickup_capacity {
         mission.world.set_pickup_limit_capacity(true)?;
     }
     let surface = mission
