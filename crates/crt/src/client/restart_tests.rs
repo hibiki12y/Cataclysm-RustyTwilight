@@ -279,3 +279,44 @@ fn text_fields_keep_their_letters() {
     assert_eq!(game.mobility.pet_name.as_deref(), Some("Ry"));
     assert_eq!(game.question, None);
 }
+
+/// Checks `LP-BUG-07`: once the survivor dies, `'m'` cannot open the overmap,
+/// `Command::Save` refuses with a localized notice without overwriting the live
+/// save file, and `Command::SaveQuit` quits without overwriting it.
+#[test]
+fn dead_session_blocks_overmap_save_and_save_quit() {
+    let (mut game, mut table) = started();
+    let live = encode(&game);
+    let file = table.slots.paths[0].clone();
+    table.done(Command::Save {}, &mut game);
+    assert_eq!(std::fs::read(&file).unwrap(), live);
+
+    game.mission.phase = Phase::Dead;
+    assert!(game.key('m').is_err());
+    assert_ne!(game.mode, Mode::Overmap);
+
+    table.refused(Command::Save {}, &mut game, Refused::NotNow);
+    for lang in LANGUAGES {
+        let frame = View {
+            language: lang,
+            color: false,
+        }
+        .frame(&game, 56, 21);
+        assert!(
+            frame.contains(lang.text(
+                "사망 후에는 저장할 수 없습니다.",
+                "Cannot save after death."
+            )),
+            "{frame}"
+        );
+        assert!(frame.contains(lang.text("사망", "Dead")), "{frame}");
+        assert!(!frame.contains(lang.text("걷기", "Walking")), "{frame}");
+    }
+    assert_eq!(std::fs::read(&file).unwrap(), live);
+
+    assert!(matches!(
+        table.send(Command::SaveQuit {}, &mut game),
+        Reply::Quit
+    ));
+    assert_eq!(std::fs::read(&file).unwrap(), live);
+}

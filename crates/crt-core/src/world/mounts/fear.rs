@@ -148,7 +148,7 @@ impl World<'_> {
         Ok(())
     }
 
-    pub(in crate::world) fn knocked_down(&self) -> bool {
+    pub fn knocked_down(&self) -> bool {
         self.native_mount_fear_enabled() && !self.is_riding() && self.downed_at(self.elapsed_moves)
     }
 

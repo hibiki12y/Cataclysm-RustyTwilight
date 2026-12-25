@@ -542,3 +542,75 @@ fn a_new_game_lights_a_fire_from_the_homestead_panel() {
         serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
     );
 }
+
+/// Checks `LP-BUG-08`: pressing `2` (South) in the homestead menu at the south
+/// edge of the map refuses with a localized off-map notice rather than silently
+/// flipping to North without explanation.
+#[test]
+fn south_edge_rejects_off_map_direction_with_notice() {
+    let mut game = plot();
+    let (data, _) = populated_catalog();
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": ["...", "...", "..."],
+        "fill_ter": "t_dirt"
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 1, y: 2 }).unwrap();
+    let profile = game.mission.character().unwrap().clone();
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    game.mission.world = world;
+
+    game.key('|').unwrap();
+    let before = game.homestead.target;
+    assert!(game.key('2').is_err());
+    assert_eq!(game.homestead.target, before);
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("지도 밖 방향입니다.", "That direction is outside the map.")),
+            "{screen}"
+        );
+    });
+}
+
+/// Checks `LP-BUG-08`: standing on a sealed `f_displaycase` holding an item
+/// explains in `NEARBY` that it must be bashed open, and `Surroundings` labels
+/// distance-0 items under the survivor as `here` instead of `0`.
+#[test]
+fn sealed_displaycase_nearby_hint_and_here_bearing() {
+    let mut game = plot();
+    let (data, _) = populated_catalog();
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": ["...", ".D.", "..."],
+        "fill_ter": "t_floor",
+        "furniture": {"D": "f_displaycase"}
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 0, y: 1 }).unwrap();
+    let profile = game.mission.character().unwrap().clone();
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    world
+        .place_item_by_id(Point { x: 1, y: 1 }, "stick", 1)
+        .unwrap();
+    game.mission.world = world;
+    game.key('d').unwrap();
+    assert_eq!(game.mission.world.player(), Point { x: 1, y: 1 });
+
+    game.key(',').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text(
+                "봉인된 보관함 안입니다. | X 강타로 깨서 꺼내세요.",
+                "Sealed container here. Smash open with | X bash."
+            )),
+            "{screen}"
+        );
+    });
+    game.open_panel("look").unwrap();
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("여기", "here")), "{screen}");
+    });
+}

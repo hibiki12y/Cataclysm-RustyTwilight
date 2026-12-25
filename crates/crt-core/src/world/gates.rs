@@ -270,6 +270,7 @@ pub const VEH_TURRET_AUTO: u16 = OPEN; // V03
 pub const VEH_TURRET_MANUAL: u16 = OPEN; // V03
 pub const VEH_WATERCRAFT: u16 = OPEN; // V07
 pub const VEH_WORKSHOP: u16 = OPEN; // V09, V11
+pub const WAIT_DANGER_INTERRUPT: u16 = OPEN; // LP-BUG-06
 pub const W_ALARM: u16 = OPEN; // W18
 pub const W_ATLAS: u16 = OPEN; // W08
 pub const W_CONSOLE_ACTIONS: u16 = OPEN; // W13, W21

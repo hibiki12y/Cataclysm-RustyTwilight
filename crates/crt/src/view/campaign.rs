@@ -305,7 +305,7 @@ impl View {
             let hint = if at == game.world.player() {
                 tr("현재 위치", "Here").to_owned()
             } else if active {
-                Guide::to(game, at).map_or_else(
+                Guide::to_cached(session, at).map_or_else(
                     || tr("경로 없음", "No route").to_owned(),
                     |p| p.hint(game, self.language),
                 )

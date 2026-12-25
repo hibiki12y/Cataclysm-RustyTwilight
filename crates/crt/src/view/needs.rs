@@ -69,34 +69,52 @@ impl View {
     pub(super) fn needs_hud(&self, n: &Needs) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         let ill = n.ill();
-        let mut text = format!(
-            "{} {}  {} {}",
-            tr("갈증", "Thirst"),
-            n.thirst,
-            tr("피로", "Fatigue"),
-            n.fatigue
-        );
-        if ill {
-            text = format!(
-                "{}{}  {}{} {}",
+        let thirsty = n.thirst >= 200;
+        let starving =
+            n.healthy_kcal > 0 && i64::from(n.stored_kcal) * 2 < i64::from(n.healthy_kcal);
+        let hungry =
+            n.healthy_kcal > 0 && i64::from(n.stored_kcal) * 10 < i64::from(n.healthy_kcal) * 7;
+        let badge = if ill {
+            Some((tr("질병", "Sick"), DANGER))
+        } else if thirsty {
+            Some((
+                tr("탈수", "Dehydrated"),
+                if n.thirst > 240 { DANGER } else { AMBER },
+            ))
+        } else if starving {
+            Some((tr("기아", "Starving"), DANGER))
+        } else if hungry {
+            Some((tr("허기", "Hungry"), AMBER))
+        } else {
+            None
+        };
+        let (text, color) = if let Some((label, color)) = badge {
+            let mut text = format!(
+                "{}{} {}{} {label}",
                 tr("갈증", "T"),
                 n.thirst,
                 tr("피로", "F"),
                 n.fatigue,
-                tr("질병", "Sick")
             );
-        } else if text.width() > usize::from(SIDEBAR_COLS) {
-            // Four-digit thirst and fatigue fit when the fields share one space.
-            text = text.replace("  ", " ");
-        }
-        self.paint(
-            if ill || n.speed_penalty() > 0 {
-                DANGER
-            } else {
-                WATER
-            },
-            text,
-        )
+            if text.width() > usize::from(SIDEBAR_COLS) {
+                text = format!("T{} F{} {label}", n.thirst, n.fatigue);
+            }
+            (text, color)
+        } else {
+            let mut text = format!(
+                "{} {}  {} {}",
+                tr("갈증", "Thirst"),
+                n.thirst,
+                tr("피로", "Fatigue"),
+                n.fatigue
+            );
+            if text.width() > usize::from(SIDEBAR_COLS) {
+                // Four-digit thirst and fatigue fit when the fields share one space.
+                text = text.replace("  ", " ");
+            }
+            (text, if n.speed_penalty() > 0 { DANGER } else { WATER })
+        };
+        self.paint(color, text)
     }
 
     pub(super) fn needs_hud_with_drugs(&self, n: &Needs, world: &World) -> String {
@@ -104,7 +122,10 @@ impl View {
         let drunk = world
             .native_modifiers()
             .any(|m| m.id == "drunk" && m.intensity > 0);
-        if !drunk || n.ill() {
+        let urgent = n.ill()
+            || n.thirst >= 200
+            || n.healthy_kcal > 0 && i64::from(n.stored_kcal) * 10 < i64::from(n.healthy_kcal) * 7;
+        if !drunk || urgent {
             return base;
         }
         let tr = |ko, en| self.language.text(ko, en);

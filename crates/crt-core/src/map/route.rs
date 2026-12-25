@@ -28,6 +28,7 @@ pub(super) struct Passage {
 pub(super) struct PassageCache {
     entries: Arc<Vec<Option<Passage>>>,
     costs: BTreeMap<u16, u32>,
+    revision: u64,
 }
 
 fn door_open_cell<'a>(catalog: &'a Catalog, mut cell: Cell<'a>) -> Option<Cell<'a>> {
@@ -81,7 +82,12 @@ impl PassageCache {
         Self {
             entries: Arc::new(entries),
             costs,
+            revision: 0,
         }
+    }
+
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
     }
 
     fn sync(&mut self, index: usize, next: Option<Passage>) {
@@ -89,6 +95,7 @@ impl PassageCache {
         if prev == next {
             return;
         }
+        self.revision = self.revision.wrapping_add(1);
         if let Some(old) = prev.filter(|p| p.cost > 0) {
             if let Some(count) = self.costs.get_mut(&old.cost) {
                 *count -= 1;

@@ -29,6 +29,21 @@ fn compact_measurements(weight_mg: u64, volume_ml: u64) -> String {
     format!("{weight} {volume}")
 }
 
+fn sealed_item_nearby(world: &crt_core::World<'_>, here: crt_core::Point) -> bool {
+    world.instances().any(|it| {
+        let Some(pos) = it.position else {
+            return false;
+        };
+        if here.x.abs_diff(pos.x) > 1 || here.y.abs_diff(pos.y) > 1 {
+            return false;
+        }
+        world.map().at(pos).is_some_and(|cell| {
+            cell.terrain.flags.contains("SEALED")
+                || cell.furniture.is_some_and(|f| f.flags.contains("SEALED"))
+        })
+    })
+}
+
 impl View {
     /// A loose pack and a detached magazine are each one physical object.
     /// Show their actual remaining rounds in both inventory lists.
@@ -318,6 +333,15 @@ impl View {
                         line(tr(
                             "가까이에 받을 용기가 없습니다.",
                             "No suitable container in reach.",
+                        ))
+                    } else if i == 0
+                        && nearby
+                        && menu.filter.is_empty()
+                        && sealed_item_nearby(world, here)
+                    {
+                        line(tr(
+                            "봉인된 보관함 안입니다. | X 강타로 깨서 꺼내세요.",
+                            "Sealed container here. Smash open with | X bash.",
                         ))
                     } else if i == 0 {
                         line(tr("표시할 물건이 없습니다.", "No matching items."))

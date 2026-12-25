@@ -66,18 +66,25 @@ impl Session<'_> {
         let Some(dir) = self.export_dir().filter(|dir| dir.is_dir()) else {
             return;
         };
-        let path = dir.join(format!("memorial-{:016x}.txt", hash(&identity(world))));
+        let name = format!("memorial-{:016x}.txt", hash(&identity(world)));
+        let path = dir.join(&name);
         if path.exists() {
             return;
         }
         let written = write(&path, &memorial::text(self, self.export_language()));
-        if written.is_err() {
-            self.notice = Some(Notice::Kept(Message::new(
+        self.notice = Some(Notice::Kept(if written.is_err() {
+            Message::new(
                 Tone::Warn,
                 "추모 기록을 남기지 못했습니다.",
                 "The memorial could not be written.",
-            )));
-        }
+            )
+        } else {
+            Message::new(
+                Tone::Plain,
+                &format!("추모 기록 저장: {name}"),
+                &format!("Memorial saved: {name}"),
+            )
+        }));
     }
 }
 

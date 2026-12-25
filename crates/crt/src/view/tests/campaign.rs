@@ -940,3 +940,64 @@ fn nearby_work_hides_wall_fires_and_equipped_salvage() {
         "World::nearby_offers retains BN salvage offer"
     );
 }
+
+/// Checks `LP-BUG-01`: exit guidance caches the A* route on `Session`, reuses
+/// it as the survivor walks along the cached path, and invalidates cleanly when
+/// tile passability or running pace changes.
+#[test]
+fn guide_cache_reuses_route_on_walk_and_invalidates_on_map_edit() {
+    let mut game = campaign(None);
+    game.key('g').unwrap();
+    let target = crate::view::campaign::exits(&game.mission)
+        .into_iter()
+        .find(|exit| Some(exit.direction) == game.guide_exit)
+        .expect("selected exit")
+        .position;
+    let first = valley::Guide::to_cached(&game, target).expect("initial guide");
+    let uncached = valley::Guide::to(&game.mission, target).expect("uncached guide");
+    assert_eq!(first.path, uncached.path);
+    assert_eq!(
+        first.hint(&game.mission, Language::En),
+        uncached.hint(&game.mission, Language::En)
+    );
+    let rev_before = game.mission.world.map().passages_revision();
+    let cache_len = game.guide_cache.lock().unwrap().len();
+    assert_eq!(cache_len, 1);
+
+    // Walking one step along the route keeps the cached entry without rebuilding.
+    let next_step = first.first();
+    game.key(crate::controls::step_key(next_step)).unwrap();
+    let stepped = valley::Guide::to_cached(&game, target).expect("cached stepped guide");
+    let fresh = valley::Guide::to(&game.mission, target).expect("fresh stepped guide");
+    assert_eq!(stepped.path, fresh.path);
+    assert_eq!(
+        stepped.hint(&game.mission, Language::En),
+        fresh.hint(&game.mission, Language::En)
+    );
+    assert_eq!(game.guide_cache.lock().unwrap().len(), 1);
+    assert_eq!(game.mission.world.map().passages_revision(), rev_before);
+
+    // Toggling running pace forces a new key and exact recalculation.
+    game.key('!').unwrap();
+    let running = valley::Guide::to_cached(&game, target).expect("running guide");
+    let fresh_run = valley::Guide::to(&game.mission, target).expect("fresh running guide");
+    assert_eq!(
+        running.hint(&game.mission, Language::En),
+        fresh_run.hint(&game.mission, Language::En)
+    );
+    assert_eq!(game.guide_cache.lock().unwrap().len(), 2);
+
+    // Opening a closed door increments the map passage revision.
+    let (data, _) = populated_catalog();
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": ["...", ".+.", "..."],
+        "fill_ter": "t_floor",
+        "terrain": {"+": "t_door_c"}
+    }))
+    .unwrap();
+    let mut doors = campaign(None);
+    doors.mission.world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 1 }).unwrap();
+    let rev0 = doors.mission.world.map().passages_revision();
+    doors.replay("Od").unwrap();
+    assert!(doors.mission.world.map().passages_revision() > rev0);
+}

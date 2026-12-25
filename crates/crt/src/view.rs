@@ -65,7 +65,7 @@ mod treatment;
 pub(crate) mod tutorial;
 pub(crate) mod unfinished;
 pub(crate) mod uses;
-mod valley;
+pub(crate) mod valley;
 mod vehicles;
 mod weather;
 pub(crate) mod zones;
@@ -565,7 +565,9 @@ impl View {
         }
         // A bracketed key distinguishes the run command from the bandage map symbol.
         // Paused screens and direction prompts show the mode without suggesting a toggle.
-        let (pace, key, tint) = if game.world.passenger_only() {
+        let (pace, key, tint) = if game.phase == Phase::Dead {
+            (tr("사망", "Dead"), "", DANGER)
+        } else if game.world.passenger_only() {
             (tr("동승", "Passenger"), "", WATER)
         } else if game.world.boarded_vehicle().is_some() {
             (tr("운전", "Driving"), "", WATER)
@@ -578,17 +580,19 @@ impl View {
         } else {
             (tr("걷기", "Walking"), tr("  [!] 달리기", "  [!] Run"), MINT)
         };
-        let mobile = self.movement_status(&game.world);
+        let mobile = (game.phase != Phase::Dead)
+            .then(|| self.movement_status(&game.world))
+            .flatten();
         let pace = mobile.as_deref().unwrap_or(pace);
         let mut room = usize::from(cols).saturating_sub(1 + pace.width());
         let mut status = String::new();
-        if session.safe_mode.enabled {
+        if session.safe_mode.enabled && game.phase != Phase::Dead {
             let badge = tr("안전  ", "SAFE  ");
             room = room.saturating_sub(badge.width());
             status.push_str(&self.paint(MINT, badge));
         }
         status.push_str(&self.paint(tint, pace));
-        if show_toggle && !game.world.is_riding() {
+        if show_toggle && game.phase != Phase::Dead && !game.world.is_riding() {
             let available = game.world.is_running() || game.world.can_run();
             room = room.saturating_sub(key.width());
             status.push_str(&self.paint(if available { PALE } else { DIM }, key));
@@ -1748,11 +1752,11 @@ impl View {
             exits
                 .iter()
                 .find(|exit| exit.direction == direction)
-                .and_then(|exit| Guide::to(game, exit.position))
+                .and_then(|exit| Guide::to_cached(session, exit.position))
         } else if let Some(at) = session.guide_stair {
-            Guide::to(game, at)
+            Guide::to_cached(session, at)
         } else {
-            Guide::plan(game)
+            Guide::plan_cached(session)
         }
     }
 

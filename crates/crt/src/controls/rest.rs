@@ -7,6 +7,8 @@
 //! until the stamina is full or until the weather changes. As in BN, a new
 //! enemy in sight ends these two waits, and so does one that comes close.
 
+use std::collections::BTreeMap;
+
 use anyhow::{ensure, Context, Result};
 use crt_core::{
     BodyPart, EnvironmentalHarm, MonsterAttitude, Outcome, PartHealth, Point, Rising, World,
@@ -144,6 +146,54 @@ impl Watch {
     }
 }
 
+/// Danger tracking during timed waits: interrupts when a visible non-hostile
+/// NPC is hurt/killed or a hostile comes within [`CLOSE`] squares.
+struct TimedWatch {
+    allies: BTreeMap<u32, (Point, u16)>,
+}
+
+impl TimedWatch {
+    fn new(world: &World, key: char) -> Option<Self> {
+        (!matches!(key, BREATH | WEATHER) && world.in_wave(crt_core::gates::WAIT_DANGER_INTERRUPT))
+            .then(|| Self {
+                allies: visible_allies(world),
+            })
+    }
+
+    fn danger(&mut self, world: &World) -> Option<Halt> {
+        let seen = Enemies::new(world);
+        let allies = visible_allies(world);
+        let ally_hurt = self.allies.iter().any(|(id, &(pos, hp))| {
+            let still_seen = world.can_see(pos);
+            match allies.get(id) {
+                Some(&(_, now_hp)) => now_hp < hp,
+                None if still_seen => world
+                    .npcs()
+                    .find(|n| n.id == *id && n.zone == world.active_zone())
+                    .map_or(true, |n| !n.alive() || n.hp < hp),
+                None => false,
+            }
+        });
+        let danger = if ally_hurt {
+            Some(Halt::Fight)
+        } else {
+            seen.close.map(|survivor| Halt::Close { survivor })
+        };
+        self.allies = allies;
+        danger
+    }
+}
+
+fn visible_allies(world: &World) -> BTreeMap<u32, (Point, u16)> {
+    world
+        .npcs()
+        .filter(|n| {
+            n.alive() && !n.hostile && n.zone == world.active_zone() && world.can_see(n.position)
+        })
+        .map(|n| (n.id, (n.position, n.hp)))
+        .collect()
+}
+
 /// The enemies in sight.
 #[derive(Default)]
 struct Enemies {
@@ -277,7 +327,9 @@ impl Session<'_> {
             .checked_add(u64::from(moves))
             .context("world clock overflow")?;
         let mut watch = Watch::new(world, key);
+        let mut timed_watch = TimedWatch::new(world, key);
         let mut halt = None;
+        let mut timed_halt = false;
         while world.elapsed_moves() < end && world.hp() > 0 {
             let now = world.elapsed_moves();
             let remaining = (end - now) as u32;
@@ -297,6 +349,7 @@ impl Session<'_> {
             if watch.is_some()
                 || world.oxygen().is_some()
                 || !world.monsters().is_empty()
+                || (timed_watch.is_some() && world.npcs().any(|n| n.alive() && n.hostile))
                 || explosives != 0
                 || world
                     .injuries()
@@ -335,8 +388,12 @@ impl Session<'_> {
             } else if world.timed_event_report() != noticed {
                 // Only rules that have waiting events can report one.
                 Some(Halt::Eyebot)
+            } else if let Some(h) = watch.as_mut().and_then(|w| w.danger(world)) {
+                Some(h)
             } else {
-                watch.as_mut().and_then(|w| w.danger(world))
+                let h = timed_watch.as_mut().and_then(|w| w.danger(world));
+                timed_halt = h.is_some();
+                h
             };
             if halt.is_some() || watch.as_ref().is_some_and(|w| w.arrived(world)) {
                 break;
@@ -355,7 +412,9 @@ impl Session<'_> {
         // not that the cold or an illness ended one of the older waits.
         // Earlier campaigns must keep the report of their last action.
         let told = |halt: &Halt| {
-            watch.is_some() || matches!(halt, Halt::Hurt(Some(_))) && self.mission.world.in_wave(1)
+            watch.is_some()
+                || timed_halt
+                || matches!(halt, Halt::Hurt(Some(_))) && self.mission.world.in_wave(1)
         };
         if let Some(halt) = halt.filter(|h| told(h) && !self.mission.phase.finished()) {
             self.tell(halt.message(waited));
@@ -1017,5 +1076,95 @@ mod tests {
             .unwrap();
         assert!(world.can_see_monster(&world.monsters()[1]));
         assert_eq!(Enemies::new(&world).count, 1);
+    }
+
+    /// Checks `LP-BUG-06`: timed waits stop early when a visible non-hostile
+    /// NPC takes damage or dies, or when a hostile enters sightline, and report
+    /// the interruption instead of sleeping through an ambush.
+    #[test]
+    fn timed_wait_interrupts_when_visible_npc_is_attacked_or_enemy_enters() {
+        let rows = serde_json::json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"t_wall","name":"wall","symbol":"#","move_cost":0},
+            {"type":"MONSTER_FACTION","name":"","by_mood":""},
+            {"type":"MONSTER_FACTION","name":"hunters","by_mood":["human","player"]},
+            {"type":"MONSTER","id":"hunter","name":"hunter","default_faction":"hunters","hp":200,
+                "speed":100,"attack_cost":100,"aggression":100,"morale":100,"vision_day":40,
+                "vision_night":40,"melee_skill":50,"melee_dice":5,"melee_dice_sides":1,
+                "flags":["SEES"]},
+        ]);
+        let data = Box::leak(Box::new(
+            crt_core::Catalog::from_json(&rows.to_string()).unwrap(),
+        ));
+        let comm = crt_core::community::CommunityCatalog::from_json(
+            &serde_json::json!([
+                {"type": "faction", "id": "free_merchants", "name": "Merchants",
+                    "likes_u": 10, "respects_u": 10, "mon_faction": "player"},
+                {"type": "npc_class", "id": "scav_class", "name": "Scavenger",
+                    "job_description": "scavenger", "bonus_dex": -8},
+                {"type": "npc", "id": "scav", "name_unique": "Scav", "class": "scav_class",
+                    "faction": "free_merchants"},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: crt_core::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": vec![".".repeat(20); 3], "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut mission = open(start(10_000)).mission;
+        let mut w = crt_core::World::new(spec.build(data).unwrap(), Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.seed_combat(42);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w.enable_community(&comm).unwrap();
+        w.spawn_npc("scav", Point { x: 1, y: 1 }).unwrap();
+        w.spawn_monster(Point { x: 2, y: 1 }, "hunter").unwrap();
+        let mut fresh = w.clone();
+        mission.world = w;
+        let mut game = Session::new(mission);
+        let then = game.mission.world.elapsed_moves();
+        game.replay("~3").unwrap();
+        let waited = game.mission.world.elapsed_moves() - then;
+        assert!(waited < u64::from(3600 * MOVES_PER_TURN), "{waited}");
+        let msg = game.report.as_ref().expect("wait stop report");
+        assert!(
+            msg.text(Language::En).starts_with("Wait stopped: "),
+            "{}",
+            msg.text(Language::En)
+        );
+        assert!(
+            msg.text(Language::Ko).starts_with("대기 중단: "),
+            "{}",
+            msg.text(Language::Ko)
+        );
+
+        // Even when the hostile starts far outside CLOSE range, harming a visible
+        // non-hostile neighbor interrupts TimedWatch with Halt::Fight.
+        let mut watch = TimedWatch::new(&game.mission.world, '3').unwrap();
+        let ally_id = game.mission.world.npcs().next().unwrap().id;
+        assert!(watch.allies.contains_key(&ally_id));
+        let prev_hp = watch.allies[&ally_id].1;
+        let mut snap = serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap();
+        for npc in snap["community"]["npcs"].as_array_mut().unwrap() {
+            if npc["id"].as_u64() == Some(u64::from(ally_id)) {
+                let next = prev_hp.saturating_sub(1);
+                npc["hp"] = serde_json::json!(next);
+                if let Some(parts) = npc
+                    .pointer_mut("/features/profile/parts")
+                    .and_then(|v| v.as_array_mut())
+                {
+                    if let Some(first) = parts.first_mut() {
+                        first["hp"] = serde_json::json!(next);
+                    }
+                }
+            }
+        }
+        let snap = serde_json::from_value(snap).unwrap();
+        fresh.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(watch.danger(&fresh), Some(Halt::Fight));
     }
 }

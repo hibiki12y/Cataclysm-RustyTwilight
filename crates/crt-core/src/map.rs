@@ -268,6 +268,11 @@ impl<'a> Map<'a> {
         self.elevation
     }
 
+    /// Monotonic counter incremented whenever cached tile passability changes.
+    pub fn passages_revision(&self) -> u64 {
+        self.passages.revision()
+    }
+
     /// The original z+1 tile, including a canopy that cannot support an actor.
     pub fn overhead_at(&self, p: Point) -> Option<Cell<'a>> {
         self.overhead.get(&(p.x, p.y)).copied()

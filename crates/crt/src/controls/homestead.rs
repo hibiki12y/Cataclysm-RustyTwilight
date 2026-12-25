@@ -922,10 +922,14 @@ impl Session<'_> {
             }
             '1'..='9' => {
                 let direction = direction_for_key(key).context("select a neighboring direction")?;
-                ensure!(
-                    neighbor(&self.mission, direction).is_some(),
-                    "outside the map"
-                );
+                if neighbor(&self.mission, direction).is_none() {
+                    self.notice = Some(Notice::Kept(crate::messages::Message::new(
+                        crate::view::marks::Tone::Warn,
+                        "지도 밖 방향입니다.",
+                        "That direction is outside the map.",
+                    )));
+                    bail!("outside the map");
+                }
                 if menu.input == Move {
                     menu.destination = Some(direction);
                 } else {
