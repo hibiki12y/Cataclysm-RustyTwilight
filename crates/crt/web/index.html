@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cataclysm: Rusty Twilight</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="hud-bar">
+        <div class="hud-row hud-primary">
+          <div class="brand">
+            <span class="brand-mark" aria-hidden="true"></span>
+            <span class="brand-name">RUSTY TWILIGHT</span>
+            <span id="role-badge" class="badge badge-player">PLAYER</span>
+          </div>
+
+          <div class="hud-stats">
+            <span id="hud-clock" class="stat-chip mono">—</span>
+            <span id="hud-seed" class="stat-chip stat-muted mono"></span>
+            <div class="gauge" id="gauge-hp">
+              <div class="gauge-head">
+                <span id="hp-label">HP</span>
+                <span id="hp-value" class="mono">0/0</span>
+              </div>
+              <div class="gauge-track"><div id="hp-fill" class="gauge-fill fill-aqua"></div></div>
+            </div>
+            <div class="gauge" id="gauge-stamina" hidden>
+              <div class="gauge-head">
+                <span id="stamina-label">STA</span>
+                <span id="stamina-value" class="mono">0/0</span>
+              </div>
+              <div class="gauge-track"><div id="stamina-fill" class="gauge-fill fill-amber"></div></div>
+            </div>
+            <span id="hud-pace" class="stat-chip"></span>
+            <div id="hud-needs" class="needs-strip" hidden>
+              <span id="need-hunger" class="need-item mono"></span>
+              <span id="need-thirst" class="need-item mono"></span>
+              <span id="need-fatigue" class="need-item mono"></span>
+            </div>
+          </div>
+
+          <div class="hud-controls">
+            <select id="tileset-select" class="control-select" title="Tileset (F6)"></select>
+            <button id="lang-toggle" class="control-btn" type="button" title="Language (F2)">KO / EN</button>
+            <div class="control-group">
+              <button id="zoom-out" class="control-btn icon-btn" type="button" title="Zoom out">−</button>
+              <span id="zoom-value" class="zoom-readout mono">48px</span>
+              <button id="zoom-in" class="control-btn icon-btn" type="button" title="Zoom in">+</button>
+            </div>
+            <button id="camera-toggle" class="control-btn" type="button" title="Camera mode (F5)">Follow</button>
+            <button id="camera-center" class="control-btn" type="button" title="Center camera (Home)">Center</button>
+            <label class="volume-control" title="Volume">
+              <span id="volume-icon" aria-hidden="true">♪</span>
+              <input id="volume-slider" type="range" min="0" max="100" step="5" value="50" />
+            </label>
+          </div>
+        </div>
+
+        <div class="hud-row hud-secondary">
+          <div id="hud-objective" class="objective-line"></div>
+          <div id="hud-warnings" class="warnings-strip"></div>
+        </div>
+      </header>
+
+      <main class="main-grid">
+        <section class="viewport-pane" aria-label="Game viewport">
+          <canvas id="map-canvas"></canvas>
+          <div id="cursor-banner" class="cursor-banner" hidden></div>
+          <div id="screen-modal" class="viewport-modal" hidden></div>
+          <div id="list-modal" class="viewport-modal" hidden></div>
+          <div id="status-banner" class="status-banner" hidden></div>
+        </section>
+
+        <aside class="sidebar">
+          <section class="side-section">
+            <div class="section-head">
+              <span id="inspect-title">INSPECT</span>
+              <span id="inspect-coords" class="mono muted"></span>
+            </div>
+            <div id="inspect-text" class="inspect-body"></div>
+          </section>
+
+          <section class="side-section side-actions">
+            <div class="section-head">
+              <span id="actions-title">ACTIONS</span>
+              <span id="player-coords" class="mono muted"></span>
+            </div>
+            <div id="actions-grid" class="actions-grid"></div>
+          </section>
+
+          <section class="side-section side-log">
+            <div class="section-head">
+              <span id="log-title">LOG</span>
+            </div>
+            <ul id="message-log" class="message-log"></ul>
+          </section>
+
+          <section class="side-section side-slots">
+            <div class="section-head">
+              <span id="slots-title">SAVES</span>
+              <span id="slots-active" class="mono muted"></span>
+            </div>
+            <div id="slots-row" class="slots-row"></div>
+            <div id="slots-pending" class="slots-pending" hidden></div>
+            <div class="sys-buttons">
+              <button id="btn-save" class="control-btn btn-accent" type="button">Save</button>
+              <button id="btn-load" class="control-btn" type="button">Load</button>
+              <button id="btn-restart" class="control-btn btn-warn" type="button">Restart</button>
+              <button id="btn-quit" class="control-btn btn-danger" type="button">Quit</button>
+            </div>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="footer-bar">
+        <div class="footer-left">
+          <div id="notice-text" class="notice-text"></div>
+          <div id="hint-text" class="hint-text muted"></div>
+        </div>
+        <div id="route-bar" class="route-bar" hidden>
+          <span id="route-text" class="mono aqua"></span>
+          <button id="btn-walk" class="control-btn btn-accent" type="button">Walk</button>
+          <button id="btn-stop" class="control-btn" type="button">Stop</button>
+        </div>
+      </footer>
+    </div>
+
+    <div id="slot-modal" class="overlay-backdrop" hidden></div>
+    <div id="question-modal" class="overlay-backdrop overlay-top" hidden></div>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>
