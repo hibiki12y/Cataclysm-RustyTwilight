@@ -300,3 +300,157 @@ fn item_and_vehicle_owners_show_and_vehicle_door_asks() {
     );
     assert_eq!(bytes(&game), before);
 }
+
+/// Checks: `Command::Back` dismisses only the theft prompt in both `Mode::Move`
+/// and `Mode::Nearby`, without returning `Reply::Menu` or leaving `Mode::Nearby`.
+/// Why: `keys::prompt_exit` previously omitted `game.theft.is_some()`.
+/// How: trigger a vehicle-door theft prompt via `Action::Open` in `Mode::Move`
+/// and a pickup theft prompt in `Mode::Nearby`, sending `Command::Back` to each.
+#[test]
+fn command_back_dismisses_only_the_theft_prompt() {
+    use crate::client::{tests::Table, Command, Reply};
+    use crate::controls::Mode;
+    let (mut game, ids) = start(&["rag"]);
+    let here = game.mission.world.player();
+    let (dir, veh_id) = crt_core::Direction::ALL
+        .into_iter()
+        .find_map(|d| {
+            let p = here.neighbor(d)?;
+            let id = game
+                .mission
+                .world
+                .spawn_vehicle("shopping_cart", p, d, 0)
+                .ok()?;
+            Some((d, id))
+        })
+        .expect("a neighbor tile that fits a shopping cart");
+    game.mission
+        .world
+        .set_vehicle_owner(veh_id, Some(THEIRS))
+        .unwrap();
+    game.ask_theft(
+        crate::controls::theft::Held::Act {
+            key: 'o',
+            action: Action::Open(dir),
+        },
+        THEIRS,
+    );
+    assert!(game.theft.is_some());
+    assert!(!crate::view::screen::map_mode(&game));
+    let mut table = Table::new(&game);
+    assert!(!matches!(
+        table.send(Command::Back {}, &mut game),
+        Reply::Menu
+    ));
+    assert!(game.theft.is_none());
+    assert_eq!(game.mode, Mode::Move);
+    assert!(crate::view::screen::map_mode(&game));
+
+    // In Mode::Nearby, Back dismisses only the theft prompt and keeps Nearby open.
+    keys(&mut game, &format!(",{}.", ids[0]));
+    assert!(game.theft.is_some());
+    assert_eq!(game.mode, Mode::Nearby);
+    let mut table = Table::new(&game);
+    assert!(!matches!(
+        table.send(Command::Back {}, &mut game),
+        Reply::Menu
+    ));
+    assert!(game.theft.is_none());
+    assert_eq!(game.mode, Mode::Nearby);
+}
+
+/// Checks: answering `'v'` ("Never") on dismantling an owned item commits as a
+/// setting (not a work result) and persists cleanly across save/reload.
+/// Why: `controls/items.rs` previously called `record_item_work` (`commit_commands`).
+/// How: place an owned `hairpin_picklock`, run `,{id}zv`, assert `ThiefMode::Never`,
+/// and verify `reload()` matches.
+#[test]
+fn dismantle_never_answer_saves_as_setting_and_replays() {
+    let (mut game, ids) = start(&["hairpin_picklock"]);
+    let id = ids[0];
+    keys(&mut game, &format!(",{id}zv"));
+    assert_eq!(game.mission.world.thief_mode(), ThiefMode::Never);
+    let loaded = reload(&game);
+    assert_eq!(loaded.mission.world.thief_mode(), ThiefMode::Never);
+    assert_same(&game, &loaded, "saved after dismantle never answer");
+}
+
+/// Checks: the vehicle owner line and `Accost::Steal` picker render cleanly in
+/// Korean and English at 56x21 and 80x24, `j`/`k` cycle steal choices, and
+/// vehicle theft through `controls/vehicles.rs` prompts and round-trips.
+/// Why: verifies client UI layout and the real `Mode::Vehicle` theft path.
+/// How: inspect a claimed cart in `Mode::Vehicle`, drive it after answering
+/// `'y'`, reload the checkpoint, then open `Accost::Steal` on a stocked NPC.
+#[test]
+fn vehicle_owner_screen_and_steal_picker_fit_both_sizes() {
+    let (mut game, _) = start(&[]);
+    let here = game.mission.world.player();
+    let (dir, veh_id) = crt_core::Direction::ALL
+        .into_iter()
+        .find_map(|d| {
+            let p = here.neighbor(d)?;
+            let id = game
+                .mission
+                .world
+                .spawn_vehicle("shopping_cart", p, d, 0)
+                .ok()?;
+            Some((d, id))
+        })
+        .expect("a neighbor tile that fits a shopping cart");
+    let rag = game.mission.world.map().catalog().item_kind("rag").unwrap();
+    let rag_id = game.mission.world.give_starting_item(rag).unwrap();
+    game.mission
+        .world
+        .vehicle_action(veh_id, crt_core::vehicles::VehicleAction::Store(rag_id))
+        .unwrap();
+    game.mission
+        .world
+        .set_vehicle_owner(veh_id, Some(THEIRS))
+        .unwrap();
+    let faction = game.mission.world.faction_name(THEIRS);
+    game.begin_vehicle().unwrap();
+    check_frames(&game, |language| {
+        vec![language.text("소유", "Owner").into(), faction.clone()]
+    });
+    // Trigger theft prompt via Take action ('.') on the claimed shopping cart.
+    game.vehicle.input = crate::controls::VehicleInput::Take;
+    keys(&mut game, ".");
+    assert!(game.theft.is_some());
+    keys(&mut game, "y");
+    assert!(game.theft.is_none());
+    assert!(game
+        .mission
+        .world
+        .vehicle(veh_id)
+        .unwrap()
+        .identity
+        .as_ref()
+        .is_some_and(|id| id.old_owner.as_deref() == Some(THEIRS)));
+    let loaded = reload(&game);
+    assert_eq!(
+        loaded.mission.world.vehicle(veh_id).unwrap().identity,
+        game.mission.world.vehicle(veh_id).unwrap().identity
+    );
+    let _ = dir;
+
+    // Accost::Steal screen fits both sizes and languages and J/K navigate choices.
+    let (mut game, _) = start(&[]);
+    let npc = witness(&mut game);
+    let choices = game.mission.world.steal_choices(npc).len();
+    assert!(
+        choices >= 1,
+        "refugee_UyenTran should carry stealable items"
+    );
+    game.begin_community().unwrap();
+    game.community.accost = Some(crate::controls::Accost::Steal(0));
+    let start_choice = game.community.accost;
+    keys(&mut game, "j");
+    if choices >= 2 {
+        assert_ne!(game.community.accost, start_choice);
+        keys(&mut game, "k");
+    }
+    assert_eq!(game.community.accost, start_choice);
+    check_frames(&game, |language| {
+        vec![language.text("훔치기", "Steal").into()]
+    });
+}

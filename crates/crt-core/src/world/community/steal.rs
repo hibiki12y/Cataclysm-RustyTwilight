@@ -43,7 +43,7 @@ impl World<'_> {
         let Some(npc) = self.npc(id).filter(|n| !n.hostile && !self.is_ally(n)) else {
             return Vec::new();
         };
-        if !self.ownership_enabled() || !self.can_accost(id) {
+        if !self.ownership_enabled() || !self.combat_enabled() || !self.can_accost(id) {
             return Vec::new();
         }
         let carried = npc.gear.iter().flat_map(|g| &g.carried).filter_map(|&id| {
@@ -69,6 +69,7 @@ impl World<'_> {
     /// Try to take `choice` of [`World::steal_choices`]. A refusal changes
     /// nothing.
     pub fn steal_from_resident(&mut self, id: u32, choice: usize) -> Result<Steal> {
+        ensure!(self.combat_enabled(), "stealing requires combat");
         let choices = self.steal_choices(id);
         let loot = choices.get(choice).context("they have nothing like that")?;
         let survivor = self.spell_survivor().context("no survivor")?;

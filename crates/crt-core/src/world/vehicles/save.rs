@@ -135,14 +135,29 @@ impl World<'_> {
             let map = self.zone_map(&v.zone).context("unknown vehicle zone")?;
             let custom = v.prototype == "none" && saved.assembly.is_some();
             let template = data.prototypes().get(&v.prototype);
+            let src_identity = fleet
+                .state
+                .vehicles
+                .get(i)
+                .and_then(|src| src.identity.as_ref());
+            let now_turns = (self.elapsed_moves / u64::from(crate::MOVES_PER_TURN)) as i64;
+            let valid_faction =
+                |f: &str| !f.is_empty() && f.len() <= 128 && !f.chars().any(char::is_control);
+            let identity_ok = v.identity.as_ref() == src_identity
+                || (self.ownership_enabled()
+                    && match (&v.identity, src_identity) {
+                        (Some(id), orig) => {
+                            id.name.as_ref() == orig.and_then(|o| o.name.as_ref())
+                                && id.owner.as_deref().map_or(true, valid_faction)
+                                && id.old_owner.as_deref().map_or(true, valid_faction)
+                                && id.old_owner.is_some() == id.theft_time.is_some()
+                                && id.theft_time.map_or(true, |t| (0..=now_turns).contains(&t))
+                        }
+                        (None, _) => false,
+                    });
             ensure!(
                 v.id as usize == i + 1
-                    && v.identity.as_ref()
-                        == fleet
-                            .state
-                            .vehicles
-                            .get(i)
-                            .and_then(|src| src.identity.as_ref())
+                    && identity_ok
                     && (custom || template.is_some_and(|model| !model.parts.is_empty()))
                     && (1..=MAX_PARTS).contains(&v.parts.len())
                     && map.at(v.origin).is_some()

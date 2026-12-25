@@ -15,6 +15,7 @@ const PAGE: usize = 10;
 pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
     if game.mobility.submenu()
         || game.stair_push.is_some()
+        || game.theft.is_some()
         || game.text_field().is_some()
         || game.map_cursor().is_some()
         || game.panel().is_some_and(|menu| !menu.pages.is_empty())

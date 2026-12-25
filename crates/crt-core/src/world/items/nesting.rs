@@ -61,6 +61,8 @@ pub enum NestDenial {
     Empty,
     /// The opened package type has no room for one more item.
     TooMany,
+    /// Belongs to another faction and theft was not approved.
+    Theirs,
     Busy,
 }
 

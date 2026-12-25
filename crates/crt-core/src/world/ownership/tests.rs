@@ -205,3 +205,183 @@ fn gifted_items_belong_to_the_player() {
     assert_eq!(report.received.len(), 1);
     assert_eq!(w.item_owner(report.received[0]), None);
 }
+
+/// Checks: vehicle identity changes during theft and takeover round-trip across
+/// snapshots when `ITEMS_OWNERSHIP` is open, while mutating `identity.name` or
+/// any identity field on a closed-gate (`0.209.0`) world is rejected.
+/// Why: `vehicles/save.rs` previously required byte-identical `VehicleIdentity`,
+/// breaking save/resume after any vehicle theft action.
+/// How: claim a shopping cart, meddle once and reload, advance past 15 minutes
+/// and meddle again for takeover and reload, then tamper `name` and test a
+/// `0.209.0` snapshot with a changed owner.
+#[test]
+fn vehicle_theft_round_trips_and_rejects_name_or_closed_gate_tamper() {
+    let data = checkout();
+    let make = |wave: Wave| {
+        let mut w = world();
+        if wave != Wave::CURRENT {
+            let spec: MapSpec = serde_json::from_value(
+                json!({"rows": [".....", ".....", "....."], "fill_ter": "t_floor"}),
+            )
+            .unwrap();
+            let mut old = World::new(spec.build(data).unwrap(), HERE).unwrap();
+            old.enable_wave(wave).unwrap();
+            old.set_survivor(Survivor::new(data)).unwrap();
+            old.enable_vehicles(data.vehicle_catalog().unwrap(), crate::Calendar::default())
+                .unwrap();
+            old.spawn_vehicle("shopping_cart", BESIDE, crate::Direction::East, 0)
+                .unwrap();
+            return old;
+        }
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), crate::Calendar::default())
+            .unwrap();
+        w.spawn_vehicle("shopping_cart", BESIDE, crate::Direction::East, 0)
+            .unwrap();
+        w
+    };
+    let mut w = make(Wave::CURRENT);
+    let vid = w.vehicles().next().unwrap().id;
+    w.set_vehicle_owner(vid, Some("free_merchants")).unwrap();
+    w.meddle_with_vehicle(vid);
+    let mid = w.vehicle(vid).unwrap().identity.clone().unwrap();
+    assert_eq!(mid.old_owner.as_deref(), Some("free_merchants"));
+    assert!(mid.theft_time.is_some());
+    let mut w = restored(&w, make(Wave::CURRENT));
+    assert_eq!(w.vehicle(vid).unwrap().identity.as_ref(), Some(&mid));
+
+    // Advance past VEHICLE_TURNS (15 * 60 turns) and meddle again unseen.
+    w.advance_time((15 * 60 + 1) * crate::MOVES_PER_TURN)
+        .unwrap();
+    w.meddle_with_vehicle(vid);
+    let taken = w.vehicle(vid).unwrap().identity.clone().unwrap();
+    assert_eq!(taken.owner.as_deref(), Some("your_followers"));
+    assert_eq!(taken.old_owner, None);
+    assert_eq!(taken.theft_time, None);
+    let w = restored(&w, make(Wave::CURRENT));
+    assert_eq!(w.vehicle(vid).unwrap().identity.as_ref(), Some(&taken));
+
+    // Tampering identity.name must fail restore.
+    let mut snap: serde_json::Value = serde_json::from_str(&saved(&w)).unwrap();
+    snap["vehicles"]["vehicles"][0]["identity"]["name"] = json!("forged");
+    let snap = serde_json::from_value(snap).unwrap();
+    let mut fresh = make(Wave::CURRENT);
+    assert!(fresh.restore_snapshot(&snap, |_| unreachable!()).is_err());
+
+    // Closed-gate (0.209.0) save rejects any modified identity.
+    let old_wave = Wave::of_release("0.209.0").unwrap();
+    let old = make(old_wave);
+    let mut snap: serde_json::Value = serde_json::from_str(&saved(&old)).unwrap();
+    snap["vehicles"]["vehicles"][0]["identity"] = json!({
+        "name": null,
+        "owner": "free_merchants",
+        "old_owner": null,
+        "theft_time": null
+    });
+    let snap = serde_json::from_value(snap).unwrap();
+    let mut fresh = make(old_wave);
+    assert!(fresh.restore_snapshot(&snap, |_| unreachable!()).is_err());
+}
+
+/// Checks: walking over an owned multi-use bandage leaves its full `batch.count`
+/// on the ground without inflating `carried`.
+/// Why: `take_at` previously subtracted and re-added 1 instead of `batch.count`.
+/// How: place a 3-use owned bandage at `BESIDE`, step east onto it, and verify
+/// both instance count and `world.count(Item::Bandage)` stay accurate.
+#[test]
+fn walking_over_owned_bandage_keeps_full_batch_count() {
+    let mut w = world();
+    let bandage = w.insert_items(Item::Bandage, 3, Some(BESIDE)).unwrap();
+    assert_eq!(w.instance(bandage).unwrap().count, 3);
+    w.set_item_owner(bandage, Some("free_merchants")).unwrap();
+    assert_eq!(
+        w.apply(Action::Step(crate::Direction::East)),
+        Outcome::Moved
+    );
+    assert_eq!(position(&w, bandage), Some(BESIDE));
+    assert_eq!(w.instance(bandage).unwrap().count, 3);
+    assert_eq!(w.count(Item::Bandage), 0);
+}
+
+/// Checks: stealing from a resident fails cleanly without panicking when combat
+/// is disabled.
+/// Why: `steal_from_resident` previously dereferenced `combat_state()` directly.
+/// How: build a world without `enable_combat()`, spawn a resident with a rag,
+/// and assert `steal_choices` is empty and `steal_from_resident` returns `Err`.
+#[test]
+fn stealing_without_combat_returns_err_instead_of_panicking() {
+    let data = checkout();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows": [".....", ".....", "....."], "fill_ter": "t_floor"}))
+            .unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), HERE).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_community(data.community_catalog().unwrap())
+        .unwrap();
+    let npc = resident(&mut w, BESIDE);
+    assert!(w.steal_choices(npc).is_empty());
+    assert!(w.steal_from_resident(npc, 0).is_err());
+}
+
+/// Checks: transferring out of a claimed vehicle hold and nesting foreign floor
+/// items or emptying foreign floor containers are blocked without consent.
+/// Why: closes ownership bypasses in `transfer.rs` and `nesting/actions.rs`.
+/// How: test `put_in_preview`, `take_out_preview`, `empty_preview` with
+/// `NestDenial::Theirs`, and `transfer` from a claimed cart hold with
+/// `TransferStays::Theirs`.
+#[test]
+fn transfer_and_nesting_block_foreign_items_and_claimed_holds() {
+    use crate::world::items::{NestDenial, TransferPlace, TransferStays, TransferWhat};
+    let data = checkout();
+    let mut w = world();
+    let cal = crate::Calendar::default();
+    w.enable_needs().unwrap();
+    w.enable_environment(cal, 42).unwrap();
+    w.enable_food_temperature().unwrap();
+    w.enable_vehicles(data.vehicle_catalog().unwrap(), cal)
+        .unwrap();
+    w.enable_vehicle_refrigeration().unwrap();
+    let vid = w
+        .spawn_vehicle("shopping_cart", BESIDE, crate::Direction::East, 0)
+        .unwrap();
+    let bag_kind = data.item_kind("box_small").unwrap();
+    let carried_bag = w.give_starting_item(bag_kind).unwrap();
+    let owned_rag = theirs(&mut w, HERE, "rag");
+    assert_eq!(
+        w.put_in_preview(owned_rag, carried_bag),
+        Err(NestDenial::Theirs)
+    );
+
+    let owned_box = theirs(&mut w, HERE, "box_small");
+    let inner_rag = lay(&mut w, HERE, "rag");
+    w.put_in(inner_rag, owned_box).unwrap();
+    assert_eq!(w.take_out_preview(inner_rag), Err(NestDenial::Theirs));
+    assert_eq!(w.empty_preview(owned_box), Err(NestDenial::Theirs));
+
+    // Place a free rag into the cart hold, then claim the cart and try to pull it out.
+    let part = w.cargo_holds(vid)[0].part;
+    let free_rag = lay(&mut w, HERE, "rag");
+    let hold = TransferPlace::Hold { vehicle: vid, part };
+    w.transfer(
+        TransferPlace::Ground(HERE),
+        TransferWhat::Items {
+            ids: &[free_rag],
+            amount: Some(1),
+        },
+        hold,
+    )
+    .unwrap();
+    w.set_vehicle_owner(vid, Some("free_merchants")).unwrap();
+    let report = w
+        .transfer(
+            hold,
+            TransferWhat::Items {
+                ids: &[free_rag],
+                amount: Some(1),
+            },
+            TransferPlace::Bag,
+        )
+        .unwrap();
+    assert_eq!(report.reason, Some(TransferStays::Theirs));
+    assert_eq!(report.left, 1);
+}

@@ -447,20 +447,21 @@ impl Items {
                 true
             }
         });
-        // Other people's things are single units that stay too.
+        // Other people's things stay on the ground with their full batch count
+        // (multi-use items such as bandages store uses in `batch.count`).
         let mut kept = Vec::new();
         for &id in theirs {
-            let kind = self.batches.get(&id).map(|b| b.kind);
-            if let Some(kind) = kind.filter(|&kind| !leave(kind)) {
+            let entry = self.batches.get(&id).map(|b| (b.kind, u32::from(b.count)));
+            if let Some((kind, count)) = entry.filter(|&(kind, _)| !leave(kind)) {
                 if let Some(stack) = stacks.iter_mut().find(|s| s.0 == kind) {
-                    stack.1 -= 1;
-                    kept.push(kind);
+                    stack.1 = stack.1.saturating_sub(count);
+                    kept.push((kind, count));
                 }
             }
         }
         stacks.retain(|&(_, count)| count > 0);
-        for kind in kept {
-            self.add_ground(pos, kind, 1);
+        for (kind, count) in kept {
+            self.add_ground(pos, kind, count);
         }
         let mut ids = Vec::new();
         for (&id, batch) in &mut self.batches {

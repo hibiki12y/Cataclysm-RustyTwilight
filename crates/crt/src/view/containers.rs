@@ -77,6 +77,7 @@ fn denial(language: Language, denial: &NestDenial) -> String {
             "It is switched on. Turn it off first.",
         ),
         NestDenial::CannotUnwield => ("손에서 뗄 수 없습니다.", "You cannot let go of it."),
+        NestDenial::Theirs => ("다른 사람의 것입니다.", "That belongs to someone else."),
         NestDenial::Busy => ("지금은 할 수 없습니다.", "Not now."),
         _ => ("넣을 수 없습니다.", "That does not go in there."),
     };

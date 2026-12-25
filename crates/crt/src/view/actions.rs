@@ -139,6 +139,17 @@ impl Language {
                 ],
             );
         }
+        if game.theft.is_some() {
+            return (
+                true,
+                vec![
+                    ('y', tr("예", "Yes")),
+                    ('n', tr("아니요", "No")),
+                    ('a', tr("항상", "Always")),
+                    ('v', tr("안함", "Never")),
+                ],
+            );
+        }
         if game.conversation_prompt() {
             return (
                 true,

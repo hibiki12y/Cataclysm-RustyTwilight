@@ -1008,7 +1008,9 @@ impl BnSave {
                             && (s.faults.is_empty()
                                 || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR))
                             && (s.radio_channel.is_none()
-                                || save.in_wave(super::gates::ITEMS_RADIO_CONTROL)))
+                                || save.in_wave(super::gates::ITEMS_RADIO_CONTROL))
+                            && ((s.owner.is_none() && s.old_owner.is_none())
+                                || save.in_wave(super::gates::ITEMS_OWNERSHIP)))
                         && (item.shield_side.is_none()
                             || (native
                                 && depth == 0

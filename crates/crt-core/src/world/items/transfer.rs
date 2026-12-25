@@ -252,7 +252,7 @@ impl World<'_> {
                 want: units,
                 units,
             };
-            self.transfer_room(&it, to)
+            self.transfer_room(&it, None, to)
                 .is_ok_and(|(n, _)| n == units || n > 0 && self.divisible(id))
         })
     }
@@ -407,11 +407,27 @@ impl World<'_> {
     fn transfer_room(
         &self,
         it: &Moving,
+        from: Option<TransferPlace>,
         to: TransferPlace,
     ) -> Result<(u32, Option<TransferStays>)> {
         let item = self.stored_item(it.id).context("missing item")?;
-        // BN skips other people's things when it moves items.
-        if item.position.is_some() && self.foreign_item(it.id).is_some() && !self.theft_allowed() {
+        // BN skips other people's things when it moves items, including cargo
+        // inside a claimed vehicle hold.
+        let owned = match from {
+            Some(TransferPlace::Hold { vehicle, .. }) => {
+                self.vehicle_claimant(vehicle).is_some() || self.foreign_item(it.id).is_some()
+            }
+            Some(TransferPlace::Ground(_)) => self.foreign_item(it.id).is_some(),
+            Some(TransferPlace::Bag) => false,
+            None => {
+                self.foreign_item(it.id).is_some()
+                    || (item.position.is_none()
+                        && self.vehicles().any(|v| {
+                            self.vehicle_claimant(v.id).is_some() && v.cargo.contains(&it.id)
+                        }))
+            }
+        };
+        if owned && !self.theft_allowed() {
             return Ok((0, Some(TransferStays::Theirs)));
         }
         let limit = match to {
@@ -656,7 +672,7 @@ impl World<'_> {
                 if !self.transfer_places().contains(&to) || !self.place_items(from).contains(&id) {
                     (0, Some(TransferStays::NoRoom))
                 } else {
-                    let (mut n, mut reason) = self.transfer_room(&it, to)?;
+                    let (mut n, mut reason) = self.transfer_room(&it, Some(from), to)?;
                     if n > 0 && n < units && !self.divisible(id) {
                         (n, reason) = (0, Some(TransferStays::Fixed));
                     }

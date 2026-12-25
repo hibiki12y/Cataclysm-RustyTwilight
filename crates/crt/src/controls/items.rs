@@ -687,7 +687,14 @@ impl Session<'_> {
                     answer = given;
                 }
                 if answer == Some('v') {
-                    self.record_item_work(id, "zv");
+                    let list = if self.mode == Mode::Carried { ';' } else { ',' };
+                    self.cancel();
+                    self.legacy_pickup = None;
+                    self.commands.truncate(self.committed);
+                    self.commands.push(list);
+                    self.commands.push_str(&id.to_string());
+                    self.commands.push_str("zv");
+                    self.commit_setting();
                     return Ok(());
                 }
                 if key == 'y' {

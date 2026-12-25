@@ -163,6 +163,9 @@ impl<'a> World<'a> {
         }
         let child = self.reachable(item)?;
         self.reachable(into)?;
+        if self.foreign_item(item).is_some() && !self.theft_allowed() {
+            return Err(NestDenial::Theirs);
+        }
         if self.items.nested.holds(item, into) {
             return Err(NestDenial::Inside);
         }
@@ -431,6 +434,12 @@ impl<'a> World<'a> {
             return Err(NestDenial::Busy);
         }
         self.reachable(container)?;
+        if (self.foreign_item(container).is_some()
+            || items.iter().any(|&id| self.foreign_item(id).is_some()))
+            && !self.theft_allowed()
+        {
+            return Err(NestDenial::Theirs);
+        }
         let mut next = self.clone();
         let mut report = NestReport {
             container,
