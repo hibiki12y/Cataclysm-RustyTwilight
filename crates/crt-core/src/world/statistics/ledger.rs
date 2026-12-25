@@ -75,6 +75,8 @@ pub enum Happening {
         category: String,
     },
     MycusThreshold,
+    ExhumesGrave,
+    TriggersAlarm,
 }
 
 /// Longest id or name in a row, in bytes.
@@ -107,7 +109,11 @@ impl Happening {
             Self::SkillLevel { skill, level } => {
                 valid_name(skill) && (1..=MAX_LEVEL).contains(level)
             }
-            Self::Headshot | Self::WokeUp | Self::MycusThreshold => true,
+            Self::Headshot
+            | Self::WokeUp
+            | Self::MycusThreshold
+            | Self::ExhumesGrave
+            | Self::TriggersAlarm => true,
         }
     }
 }

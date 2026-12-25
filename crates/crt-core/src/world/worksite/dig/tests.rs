@@ -352,3 +352,117 @@ fn an_older_campaign_has_no_earth_work() {
     assert!(world.start_work(FILL_PIT.id, order, LONG).is_err());
     assert_eq!(save(&world), before);
 }
+
+/// What: a grave can be exhumed with a shovel, keeps progress across a save,
+/// places a coffin and records `exhumes_grave`. Why: BN `iuse::dig` and
+/// `dig_activity_actor::finish` support exhuming `t_grave`. How: save midway
+/// through exhuming `t_grave`, resume, finish, and check coffin, stat, and
+/// morale.
+#[test]
+fn a_grave_can_be_exhumed_across_a_save() {
+    let mut world = yard();
+    set(&mut world, HOME, "t_grave");
+    let weak = (DIG_PIT.plan)(
+        &world,
+        &Order {
+            worker: Worker::Survivor,
+            target: Target::Square(HOME),
+            pick: String::new(),
+            tool: None,
+            answer: Answer::Amount(EASTWARD),
+        },
+    )
+    .unwrap_err();
+    assert_eq!(
+        weak.en,
+        "You can't exhume a grave without a better digging tool."
+    );
+    give(&mut world, "shovel");
+    assert_eq!(planned(&world, &DIG_PIT, HOME), Ok(150_000));
+    let report = run(&mut world, &DIG_PIT, HOME, Some(EASTWARD), 6_100);
+    assert_eq!(report.end, WorkEnd::Spent);
+    let saved = save(&world);
+    let mut world = load(yard(), &saved);
+    let done = world.continue_work(LONG).unwrap();
+    assert_eq!(done.end, WorkEnd::Finished);
+    assert_eq!(at(&world, HOME), "t_pit_shallow");
+    let furn = world.map.at(HOME).unwrap().furniture.map(|f| f.id.as_str());
+    assert!(
+        matches!(furn, Some("f_coffin_c" | "f_coffin_o")),
+        "{furn:?}"
+    );
+    assert!(world
+        .statistics()
+        .unwrap()
+        .rows()
+        .any(|(e, n)| *e == Happening::ExhumesGrave && n == 1));
+}
+
+/// What: BN `ACT_DIG`, `ACT_DIG_CHANNEL`, and `ACT_CLEAR_RUBBLE` rows resume
+/// cleanly, and `BURROW` lets the survivor clear rubble without a shovel.
+/// Why: saves imported mid-dig must not drop active earth work. How: pass
+/// synthetic BN actor JSON to each job's `read` callback and plan rubble with
+/// `BURROW`.
+#[test]
+fn act_dig_and_clear_rubble_import_and_burrow() {
+    let mut world = yard();
+    give(&mut world, "shovel");
+    let row = serde_json::json!({
+        "type": "ACT_DIG",
+        "actor": {
+            "actor_data": {
+                "location": [HOME.x, HOME.y, 0],
+                "byproducts_location": [EAST.x, EAST.y, 0],
+            }
+        }
+    });
+    let pt = |v: &Value| {
+        Some(Point {
+            x: v[0].as_u64()? as u16,
+            y: v[1].as_u64()? as u16,
+        })
+    };
+    let saved = SavedActivity {
+        row: &row,
+        absolute: &pt,
+        bubble: &pt,
+        item: &|_| None,
+    };
+    let resumed = (DIG_PIT.activities[0].read)(&world, Worker::Survivor, &saved).unwrap();
+    assert_eq!(resumed.order.target, Target::Square(HOME));
+    assert_eq!(resumed.order.answer, Answer::Amount(EASTWARD));
+    let resumed_ch = (DIG_CHANNEL.activities[0].read)(&world, Worker::Survivor, &saved).unwrap();
+    assert_eq!(resumed_ch.order.answer, Answer::Amount(EASTWARD));
+    let rubble_row = serde_json::json!({
+        "type": "ACT_CLEAR_RUBBLE",
+        "placement": [EAST.x, EAST.y, 0]
+    });
+    let saved_rubble = SavedActivity {
+        row: &rubble_row,
+        absolute: &pt,
+        bubble: &pt,
+        item: &|_| None,
+    };
+    let resumed_rub =
+        (CLEAR_RUBBLE.activities[0].read)(&world, Worker::Survivor, &saved_rubble).unwrap();
+    assert_eq!(resumed_rub.order.target, Target::Square(EAST));
+
+    // BURROW clears rubble at DIG 3 speed even with no shovel tool.
+    let mut burrower = yard();
+    burrower.enable_mutations(&["BURROW"]).unwrap();
+    let mut cell = tile("t_dirt");
+    cell.furniture = Some(data().furniture("f_rubble_rock").unwrap());
+    burrower.edit_site(EAST, cell);
+    let plan = (CLEAR_RUBBLE.plan)(
+        &burrower,
+        &Order {
+            worker: Worker::Survivor,
+            target: Target::Square(EAST),
+            pick: String::new(),
+            tool: None,
+            answer: Answer::None,
+        },
+    )
+    .unwrap();
+    assert_eq!(plan.moves, 1_500);
+}

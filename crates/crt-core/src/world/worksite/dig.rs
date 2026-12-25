@@ -12,7 +12,7 @@ mod tests;
 use anyhow::{ensure, Context, Result};
 
 use crate::{
-    character::StartingItem,
+    character::{MoraleGain, MoraleSubject, StartingItem},
     crafting::{Component, Requirements},
     gates,
     mapgen::ItemSource,
@@ -20,9 +20,10 @@ use crate::{
     world::{
         items::has_flag,
         settlement::smash::Layer,
+        statistics::Happening,
         work::{
-            Answer, Ask, Choice, Finish, Flow, Job, Order, Pace, Plan, Target, Tool, Words, Work,
-            Worker,
+            Activity, Answer, Ask, Choice, Finish, Flow, Job, Order, Pace, Plan, Resumed,
+            SavedActivity, Target, Tool, Words, Work, Worker,
         },
         World,
     },
@@ -122,12 +123,19 @@ fn dry(world: &World<'_>) -> Result<(), Words> {
     Ok(())
 }
 
-/// The DIG level of the tool of the order.
+/// The DIG level of the tool of the order, or the best carried tool when an
+/// imported BN activity did not record a tool id.
 fn dig_level(world: &World<'_>, order: &Order) -> Option<i16> {
-    let id = order.tool?;
-    let item = world.instance(id).or_else(|| world.cargo_item(id))?;
     let recipes = world.map.catalog().recipe_catalog().ok()?;
-    recipes.quality(world.item_id(item.kind), "DIG")
+    if let Some(id) = order.tool {
+        let item = world.instance(id).or_else(|| world.cargo_item(id))?;
+        return recipes.quality(world.item_id(item.kind), "DIG");
+    }
+    world
+        .instances()
+        .filter(|it| it.position.is_none())
+        .filter_map(|it| recipes.quality(world.item_id(it.kind), "DIG"))
+        .max()
 }
 
 fn strength(world: &World<'_>) -> u32 {
@@ -228,23 +236,33 @@ fn plan_dig(world: &World<'_>, order: &Order, channel: bool) -> Result<Plan, Wor
         bail_words()?
     };
     let quality = dig_level(world, order).unwrap_or(0);
-    if !channel && terrain.id == "t_grave" {
-        return Err(Words::new(
-            "무덤은 아직 파낼 수 없습니다.",
-            "Graves cannot be exhumed yet.",
-        ));
-    }
+    let grave = !channel && terrain.id == "t_grave";
     if quality < if channel { 1 } else { dig.min.max(1) } {
-        return Err(Words::new(
-            "여기를 파기에는 도구가 모자랍니다.",
-            "You don't have a good enough digging tool to dig there!",
-        ));
+        return Err(if grave {
+            Words::new(
+                "더 좋은 발굴 도구 없이는 무덤을 파낼 수 없습니다.",
+                "You can't exhume a grave without a better digging tool.",
+            )
+        } else {
+            Words::new(
+                "여기를 파기에는 도구가 모자랍니다.",
+                "You don't have a good enough digging tool to dig there!",
+            )
+        });
     }
     deposit(world, at, &order.answer)?;
     let minutes = if channel { 60 } else { dig.minutes };
+    let note = if grave && world.has_mutation("SPIRITUAL") && !world.has_mutation("PSYCHOPATH") {
+        Words::new(
+            "정말로 죽은 자의 신성한 안식처에 손을 대시겠습니까? 흙을 둘 곳: 1북 2북동 3동 4남동 5남 6남서 7서 8북서",
+            "Would you really touch the sacred resting place of the dead? Spoil: 1 N 2 NE 3 E 4 SE 5 S 6 SW 7 W 8 NW",
+        )
+    } else {
+        needs_way()
+    };
     Ok(Plan {
         moves: helped(world, dig_moves(minutes, strength(world), quality)),
-        note: Some(needs_way()),
+        note: Some(note),
     })
 }
 
@@ -324,15 +342,125 @@ fn drawn(
         .collect())
 }
 
+/// The morale and stomach shock of exhuming a grave (BN `iuse::dig`).
+fn exhume_reaction(world: &mut World<'_>, rolls: &mut Random, said: &mut Vec<Words>) {
+    let morale = |w: &mut World<'_>, bonus, max, lasts, fades| {
+        if w.elapsed_moves > 0 {
+            let _ = w.add_morale(&MoraleGain {
+                kind: "morale_gravedigger",
+                subject: MoraleSubject::None,
+                bonus,
+                max,
+                lasts,
+                fades,
+                capped: false,
+            });
+        }
+    };
+    if world.has_mutation("SPIRITUAL") && !world.has_mutation("PSYCHOPATH") {
+        said.push(Words::new(
+            "무덤을 파헤치는 일은 당신의 신념에 크게 어긋납니다.",
+            "Exhuming a grave is really against your beliefs.",
+        ));
+        morale(world, -50, -100, 48 * 3600, 12 * 3600);
+        if rolls.below(3) == 0 {
+            if let Some(needs) = world.needs.as_mut() {
+                needs.vomit();
+            }
+        }
+    } else if world.has_mutation("PSYCHOPATH") {
+        said.push(Words::new(
+            "아무도 막지 못하는 지금, 무덤 파헤치기는 제법 즐겁습니다.",
+            "Exhuming a grave is fun now, where there is no one to object.",
+        ));
+        morale(world, 25, 50, 2 * 3600, 3600);
+    } else if !world.has_mutation("EATDEAD") && !world.has_mutation("SAPROVORE") {
+        said.push(Words::new(
+            "무덤을 파헤치는 일은 끔찍하게 역겹습니다!",
+            "Exhuming this grave is utterly disgusting!",
+        ));
+        morale(world, -25, -50, 2 * 3600, 3600);
+        if rolls.below(5) == 0 {
+            if let Some(needs) = world.needs.as_mut() {
+                needs.vomit();
+            }
+        }
+    }
+}
+
 /// BN `dig_activity_actor::finish` and the channel's: new terrain, the spoil
 /// and the effort.
 fn dug(world: &mut World<'_>, work: &mut Work, channel: bool) -> Result<Finish> {
     let at = square(&work.order.target).context("a pit is on a square")?;
     let terrain = world.map.at(at).context("outside the map")?.terrain;
+    let grave = !channel && terrain.id == "t_grave";
     let dig = terrain.site.earth.dig.clone().context("not diggable")?;
     let spoil = deposit(world, at, &work.order.answer)?.context("no place for the spoil")?;
     let mut rolls = work.rolls;
+    let mut said = Vec::new();
     let items = drawn(world, &dig.items, &mut rolls)?;
+    if grave {
+        const UNDEAD: [&str; 5] = [
+            "mon_zombie",
+            "mon_zombie_fat",
+            "mon_zombie_rot",
+            "mon_skeleton",
+            "mon_zombie_crawler",
+        ];
+        exhume_reaction(world, &mut rolls, &mut said);
+        let coffin = if rolls.below(10) == 0 {
+            let kind = UNDEAD[rolls.below(UNDEAD.len() as u64) as usize];
+            let _ = world.spawn_monster(spoil, kind);
+            said.push(Words::new(
+                "관에서 무언가 기어 나옵니다!",
+                "Something crawls out of the coffin!",
+            ));
+            "f_coffin_o"
+        } else {
+            let bones = 5 + rolls.below(11);
+            world.place_overflowing(
+                at,
+                &[StartingItem {
+                    id: "bone_human".into(),
+                    count: bones as u32,
+                    ..Default::default()
+                }],
+                true,
+            )?;
+            "f_coffin_c"
+        };
+        let mut cell = world.map.at(at).context("outside the map")?;
+        cell.furniture = world.map.catalog().furniture(coffin);
+        world.edit_site(at, cell);
+        let mut grave_loot = Vec::new();
+        for (group, chance, damage_armor) in [
+            ("allclothes", 50_u64, true),
+            ("grave", 25_u64, false),
+            ("jewelry_front", 20_u64, false),
+        ] {
+            if rolls.below(100) < chance {
+                let mut batch = drawn(world, &serde_json::json!(group), &mut rolls)?;
+                if damage_armor {
+                    for item in &mut batch {
+                        let max = world
+                            .map
+                            .catalog()
+                            .item_definition(&item.id)
+                            .filter(|d| matches!(d.kind.as_str(), "ARMOR" | "TOOL_ARMOR"))
+                            .map_or(0, |d| d.max_damage);
+                        if max > 1 {
+                            item.damage = Some(1 + rolls.below(u64::from(max - 1)) as u32);
+                        }
+                    }
+                }
+                grave_loot.extend(batch);
+            }
+        }
+        if !grave_loot.is_empty() {
+            world.place_overflowing(at, &grave_loot, true)?;
+        }
+        world.happened(Happening::ExhumesGrave);
+    }
     let result = if channel {
         "t_water_moving_sh"
     } else {
@@ -343,13 +471,36 @@ fn dug(world: &mut World<'_>, work: &mut Work, channel: bool) -> Result<Finish> 
     world.place_overflowing(spoil, &items, true)?;
     exert(world, &mut rolls, work.total, SPADE);
     work.rolls = rolls;
-    Ok(Finish {
-        said: vec![if channel {
-            Words::new("수로를 다 팠습니다.", "You finish digging the channel.")
-        } else {
-            Words::new("구덩이를 다 팠습니다.", "You finish digging the pit.")
-        }],
-        next: None,
+    said.push(if channel {
+        Words::new("수로를 다 팠습니다.", "You finish digging the channel.")
+    } else if grave {
+        Words::new("무덤 발굴을 마쳤습니다.", "You finish exhuming a grave.")
+    } else {
+        Words::new("구덩이를 다 팠습니다.", "You finish digging the pit.")
+    });
+    Ok(Finish { said, next: None })
+}
+
+/// Read an in-progress BN `ACT_DIG` or `ACT_DIG_CHANNEL` activity.
+fn read_dig(world: &World<'_>, worker: Worker, saved: &SavedActivity<'_>) -> Result<Resumed> {
+    let data = &saved.row["actor"]["actor_data"];
+    let at = (saved.bubble)(&data["location"]).context("missing dig location")?;
+    let spoil =
+        (saved.bubble)(&data["byproducts_location"]).context("missing dig spoil location")?;
+    let way = SPOTS
+        .iter()
+        .position(|&step| spot(world, at, step) == Some(spoil))
+        .context("invalid dig spoil direction")? as u64
+        + 1;
+    Ok(Resumed {
+        order: Order {
+            worker,
+            target: Target::Square(at),
+            pick: String::new(),
+            tool: None,
+            answer: Answer::Amount(way),
+        },
+        notes: serde_json::Value::Null,
     })
 }
 
@@ -423,6 +574,10 @@ pub(super) const DIG_PIT: Job = Job {
     id: "dig_pit",
     wave: gates::W_DIG,
     name: ("구덩이 파기", "Dig a pit"),
+    activities: &[Activity {
+        id: "ACT_DIG",
+        read: read_dig,
+    }],
     tools: &[Tool::Quality("DIG", 1)],
     choices: |world, worker, target| {
         offered(world, worker, target, Ask::Amount { most: 8 }, under_feet)
@@ -441,6 +596,10 @@ pub(super) const DIG_CHANNEL: Job = Job {
     id: "dig_channel",
     wave: gates::W_DIG,
     name: ("수로 파기", "Dig a channel"),
+    activities: &[Activity {
+        id: "ACT_DIG_CHANNEL",
+        read: read_dig,
+    }],
     tools: &[Tool::Quality("DIG", 1)],
     choices: |world, worker, target| {
         offered(world, worker, target, Ask::Amount { most: 8 }, under_feet)
@@ -640,6 +799,22 @@ pub(super) const CLEAR_RUBBLE: Job = Job {
     id: "clear_rubble",
     wave: gates::W_DIG,
     name: ("잔해 치우기", "Clear rubble"),
+    activities: &[Activity {
+        id: "ACT_CLEAR_RUBBLE",
+        read: |_, worker, saved| {
+            let at = (saved.absolute)(&saved.row["placement"]).context("missing rubble tile")?;
+            Ok(Resumed {
+                order: Order {
+                    worker,
+                    target: Target::Square(at),
+                    pick: String::new(),
+                    tool: None,
+                    answer: Answer::None,
+                },
+                notes: serde_json::Value::Null,
+            })
+        },
+    }],
     tools: &[Tool::Quality("DIG", 2)],
     choices: |world, worker, target| offered(world, worker, target, Ask::Nothing, rubble),
     plan: |world, order| {
@@ -650,7 +825,10 @@ pub(super) const CLEAR_RUBBLE: Job = Job {
                 "There's no rubble to clear.",
             ));
         }
-        let quality = dig_level(world, order).unwrap_or(0);
+        let mut quality = dig_level(world, order).unwrap_or(0);
+        if world.has_mutation("BURROW") {
+            quality = quality.max(3);
+        }
         if quality < 2 {
             return Err(Words::new(
                 "DIG 2 도구가 필요합니다.",

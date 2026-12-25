@@ -83,7 +83,7 @@ const EVENTS: [&str; 62] = [
 ];
 
 /// The events that CRT counts. A statistic that needs another one has no value.
-const RECORDED: [&str; 11] = [
+const RECORDED: [&str; 13] = [
     "avatar_moves",
     "character_gets_headshot",
     "character_heals_damage",
@@ -93,8 +93,10 @@ const RECORDED: [&str; 11] = [
     "character_wakes_up",
     "crosses_mutation_threshold",
     "crosses_mycus_threshold",
+    "exhumes_grave",
     "gains_skill_level",
     "game_start",
+    "triggers_alarm",
 ];
 
 /// The survivor is the only character whose deeds are counted.
@@ -183,6 +185,8 @@ impl Happening {
                 vec![who, ("category", text(category))],
             ),
             Self::MycusThreshold => ("crosses_mycus_threshold", vec![who]),
+            Self::ExhumesGrave => ("exhumes_grave", vec![who]),
+            Self::TriggersAlarm => ("triggers_alarm", vec![who]),
         };
         let fields = fields.into_iter().map(|(k, v)| (k.to_owned(), v));
         (kind, fields.collect())

@@ -200,7 +200,7 @@ impl Needs {
         Ok(())
     }
 
-    pub(super) fn vomit(&mut self) {
+    pub(in crate::world) fn vomit(&mut self) {
         self.stomach_kcal = 0;
         self.thirst = self.thirst.max(0);
         self.bloated_seconds = 0;

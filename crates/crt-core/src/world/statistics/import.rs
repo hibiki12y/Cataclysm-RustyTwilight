@@ -74,7 +74,9 @@ fn read_events(
             | "character_wakes_up"
             | "gains_skill_level"
             | "crosses_mutation_threshold"
-            | "crosses_mycus_threshold" => Some("character"),
+            | "crosses_mycus_threshold"
+            | "exhumes_grave"
+            | "triggers_alarm" => Some("character"),
             _ => continue,
         };
         let Some(rows) = events["event_counts"].as_array() else {
@@ -175,6 +177,8 @@ fn happening(kind: &str, fields: Data) -> Option<Happening> {
             category: text("category")?,
         },
         "crosses_mycus_threshold" => Happening::MycusThreshold,
+        "exhumes_grave" => Happening::ExhumesGrave,
+        "triggers_alarm" => Happening::TriggersAlarm,
         _ => return None,
     })
 }
