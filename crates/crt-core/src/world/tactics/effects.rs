@@ -547,14 +547,30 @@ impl World<'_> {
             Leap => range > 1 && self.leap_target(actor.position, def, profile).is_some(),
             Tazer => !actor.disarmed(),
             RangedPull => actor.timers.holding_until <= now,
-            ShriekStun => actor.special_ready_at(ShriekAlert).is_some_and(|t| {
-                let cooldown = def.tactics.advanced[&ShriekAlert].cooldown;
-                let began = t.saturating_sub(u64::from(cooldown) * SECOND);
-                t > now && now.saturating_sub(began) < 60 * SECOND
-            }),
+            ShriekStun => self.shrieking(index, now),
             _ => true,
         }
     }
+    /// BN `effect_shrieking`: the minute that follows a shriek alert.
+    pub(super) fn shrieking(&self, index: usize, now: u64) -> bool {
+        let actor = &self.zombies[index];
+        let def = actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind));
+        let Some(cooldown) = def
+            .and_then(|d| d.tactics.advanced.get(&SpecialAttack::ShriekAlert))
+            .map(|a| a.cooldown)
+        else {
+            return false;
+        };
+        actor
+            .special_ready_at(SpecialAttack::ShriekAlert)
+            .is_some_and(|t| {
+                let began = t.saturating_sub(u64::from(cooldown) * SECOND);
+                t > now && now.saturating_sub(began) < 60 * SECOND
+            })
+    }
+
     /// BN's `requires_grab`: the survivor is held by anybody, or this monster
     /// has a grip. Older campaigns ask for its own grip alone.
     pub(super) fn grip_met(&self, index: usize, now: u64) -> bool {

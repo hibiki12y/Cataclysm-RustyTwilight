@@ -4,8 +4,8 @@
 use std::{collections::BTreeSet, path::Path, sync::OnceLock};
 
 use crt_core::{
-    Binding, Calendar, Catalog, CombatCondition, DisablingAmmoHit, MapSpec, MonsterCondition,
-    Point, Survivor, Wave, World,
+    community::CommunityCatalog, Binding, Calendar, Catalog, CombatCondition, DisablingAmmoHit,
+    MapSpec, MonsterCondition, Point, ResidentAil, ShotEffect, Survivor, Wave, World, WorldNews,
 };
 use serde_json::json;
 
@@ -216,5 +216,237 @@ fn a_bolas_round_from_a_gun_monster_fells_the_survivor() {
             w.combat_conditions().contains_key(&CombatCondition::Downed)
         });
         assert_eq!(fell, felled);
+    }
+}
+
+/// What: a bolas round that strikes a person downs and stuns them, and the
+/// state is saved. Why: BN `deal_projectile_attack` treats every creature
+/// alike. How: the gun monster shoots a resident who stands between it and the
+/// survivor; before the rules the same shot leaves no state.
+#[test]
+fn a_bolas_round_from_a_gun_monster_fells_a_resident() {
+    static PEOPLE: OnceLock<CommunityCatalog> = OnceLock::new();
+    let people = PEOPLE.get_or_init(|| {
+        let rows = json!([
+            {"type":"faction","id":"town","name":"town","likes_u":50,"respects_u":0},
+            {"type":"npc_class","id":"NC_TOWNER","name":"towner","job_description":"A towner."},
+            {"type":"npc","id":"towner","name_suffix":"towner","class":"NC_TOWNER",
+             "faction":"town"}
+        ]);
+        CommunityCatalog::from_json(&rows.to_string()).unwrap()
+    });
+    for (wave, felled) in [
+        (Some(Wave::CURRENT), true),
+        (Wave::of_release("0.209.0"), false),
+    ] {
+        let wave = wave.expect("known release");
+        let start = || {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": vec!["..........."; 3],
+                "fill_ter": "t_floor"
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(gunner()).unwrap(), Point { x: 0, y: 1 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(gunner())).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.seed_combat(7);
+            w.prepare_gun_mods().unwrap();
+            w.enable_ranged().unwrap();
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.enable_combat_effects().unwrap();
+            w.enable_weapon_attacks().unwrap();
+            w.enable_monster_guns().unwrap();
+            w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 1)
+                .unwrap();
+            w.enable_community(people).unwrap();
+            w.spawn_npc("towner", Point { x: 5, y: 1 }).unwrap();
+            w.spawn_monster(Point { x: 8, y: 1 }, "mon_netter").unwrap();
+            w
+        };
+        let mut w = start();
+        let fell = (0..30).any(|_| {
+            w.apply(crt_core::Action::Wait);
+            w.resident_ails(1).contains_key(&ResidentAil::Downed)
+        });
+        assert_eq!(fell, felled);
+        if felled {
+            assert!(w.resident_ails(1).contains_key(&ResidentAil::Stunned));
+            let mut again = start();
+            again
+                .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                .unwrap();
+            assert_eq!(again.resident_ails(1), w.resident_ails(1));
+        }
+    }
+}
+
+/// What: poison, paralyze, and beanbag rounds apply their BN effects and news
+/// to both the survivor and a resident, persist across snapshot/restore, and
+/// stay inert on `0.209.0`. Why: BN `Creature::deal_projectile_attack` applies
+/// these tags to people as well as monsters. How: turrets loaded with each
+/// ammo tag fire across an open lane at the survivor or an intervening resident.
+#[test]
+fn poison_paralyze_and_beanbag_rounds_affect_people() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let cat = DATA.get_or_init(|| {
+        let ammo = |id: &str, dmg_type: &str, amt: u16, fx: &[&str]| {
+            json!({"type":"AMMO","id":id,"name":id,"ammo_type":"dart_ammo","range":16,
+                "damage":{"damage_type":dmg_type,"amount":amt},"dispersion":1,"recoil":0,
+                "count":10,"weight":"10 g","volume":"10 ml","effects":fx})
+        };
+        let turret = |id: &str, round: &str| {
+            json!({"type":"MONSTER","id":id,"name":id,"default_faction":"bot","speed":100,
+                "hp":50,"vision_day":20,"vision_night":20,"aggression":100,"morale":100,
+                "flags":["SEES","IMMOBILE"],"starting_ammo":{round:20},
+                "special_attacks":[{"type":"gun","cooldown":1,"gun_type":"dart_gun",
+                    "ammo_type":[round],"move_cost":100,"targeting_cost":100,
+                    "targeting_timeout":8,"require_targeting_player":true,
+                    "ranges":[[0,16,"SINGLE"]]}]})
+        };
+        let rows = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".",
+             "flags":["FLAT","TRANSPARENT"]},
+            {"type":"ammunition_type","id":"dart_ammo","name":"dart","default":"poison_dart"},
+            {"type":"GUN","id":"dart_gun","name":"dart gun","skill":"pistol","ammo":"dart_ammo",
+             "clip_size":1,"range":16,"dispersion":1,"recoil":0,"reload":80,"weight":"1 kg",
+             "volume":"1 L"},
+            ammo("poison_dart", "bullet", 4, &["POISON"]),
+            ammo("para_dart", "bullet", 4, &["PARALYZEPOISON"]),
+            ammo("bean_dart", "bash", 2, &["BEANBAG"]),
+            turret("mon_poisoner", "poison_dart"),
+            turret("mon_paralyzer", "para_dart"),
+            turret("mon_beanbagger", "bean_dart"),
+            {"type":"effect_type","id":"poison","name":["poisoned"]},
+            {"type":"effect_type","id":"badpoison","name":["badly poisoned"]},
+            {"type":"effect_type","id":"paralyzepoison","name":["paralyzed"]},
+            {"type":"base_weather","id":"default","spring_temp":20,"summer_temp":20,
+             "autumn_temp":20,"winter_temp":20,"base_wind":"0 km/h",
+             "base_wind_season_variation":100,"temperature_noise_amplitude":0,
+             "temperature_daily_amplitude":0,"weather_types":["clear"]},
+            {"type":"weather_type","id":"clear","precip":"none"}
+        ]);
+        Catalog::from_json(&rows.to_string()).unwrap()
+    });
+    static PEOPLE: OnceLock<CommunityCatalog> = OnceLock::new();
+    let people = PEOPLE.get_or_init(|| {
+        let rows = json!([
+            {"type":"faction","id":"town","name":"town","likes_u":50,"respects_u":0},
+            {"type":"npc_class","id":"NC_TOWNER","name":"towner","job_description":"A towner."},
+            {"type":"npc","id":"towner","name_suffix":"towner","class":"NC_TOWNER",
+             "faction":"town"}
+        ]);
+        CommunityCatalog::from_json(&rows.to_string()).unwrap()
+    });
+    let build = |wave: Wave, monster: &str, with_npc: bool| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["..........."; 3],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(cat).unwrap(), Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(cat)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.seed_combat(7);
+        w.prepare_gun_mods().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_monster_guns().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 1)
+            .unwrap();
+        if with_npc {
+            w.enable_community(people).unwrap();
+            w.spawn_npc("towner", Point { x: 4, y: 1 }).unwrap();
+        }
+        w.spawn_monster(Point { x: 7, y: 1 }, monster).unwrap();
+        w
+    };
+    let old = Wave::of_release("0.209.0").unwrap();
+
+    for (monster, effect_id, expected_news, ail) in [
+        (
+            "mon_poisoner",
+            Some("poison"),
+            &[ShotEffect::Envenomed, ShotEffect::Venom][..],
+            ResidentAil::Poison,
+        ),
+        (
+            "mon_paralyzer",
+            Some("paralyzepoison"),
+            &[ShotEffect::Paralyzing][..],
+            ResidentAil::Paralyzed,
+        ),
+        (
+            "mon_beanbagger",
+            None,
+            &[ShotEffect::Stunned][..],
+            ResidentAil::Stunned,
+        ),
+    ] {
+        // Survivor under current wave vs 0.209.0.
+        let mut w = build(Wave::CURRENT, monster, false);
+        let mut saw_news = false;
+        let hit = (0..30).any(|_| {
+            w.apply(crt_core::Action::Wait);
+            for n in w.take_news() {
+                if let WorldNews::Shot(s) = n {
+                    if expected_news.contains(&s) {
+                        saw_news = true;
+                    }
+                }
+            }
+            match effect_id {
+                Some(id) => w.native_modifiers().any(|m| m.id == id),
+                None => w.combat_conditions().contains_key(&CombatCondition::Dazed),
+            }
+        });
+        assert!(hit && saw_news, "{monster}: hit={hit} news={saw_news}");
+
+        let mut old_w = build(old, monster, false);
+        let old_hit = (0..25).any(|_| {
+            old_w.apply(crt_core::Action::Wait);
+            let bad_news = old_w
+                .take_news()
+                .into_iter()
+                .any(|n| matches!(n, WorldNews::Shot(_)));
+            let bad_state = match effect_id {
+                Some(id) => old_w.native_modifiers().any(|m| m.id == id),
+                None => old_w
+                    .combat_conditions()
+                    .contains_key(&CombatCondition::Dazed),
+            };
+            bad_news || bad_state
+        });
+        assert!(!old_hit, "{monster} fired disabling state on 0.209.0");
+
+        // Resident under current wave + snapshot round-trip vs 0.209.0.
+        let mut rw = build(Wave::CURRENT, monster, true);
+        let rhit = (0..30).any(|_| {
+            rw.apply(crt_core::Action::Wait);
+            rw.resident_ails(1).contains_key(&ail)
+        });
+        assert!(rhit, "{monster} did not afflict resident with {ail:?}");
+        let mut restored = build(Wave::CURRENT, monster, true);
+        restored
+            .restore_snapshot(&rw.snapshot().unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(restored.resident_ails(1), rw.resident_ails(1));
+
+        let mut old_rw = build(old, monster, true);
+        let old_rhit = (0..25).any(|_| {
+            old_rw.apply(crt_core::Action::Wait);
+            old_rw.resident_ails(1).contains_key(&ail)
+        });
+        assert!(!old_rhit, "{monster} afflicted resident on 0.209.0");
     }
 }

@@ -16,6 +16,15 @@ pub(super) fn from_temple(t: &Trap) -> bool {
     matches!(t.action.as_str(), "temple_flood" | "temple_toggle")
 }
 
+/// The coloured rock of the temple. BN lets it close over a creature, so
+/// a creature of a BN save can stand inside it.
+pub(in crate::world) fn temple_rock(cell: Cell<'_>) -> bool {
+    matches!(
+        cell.terrain.id.as_str(),
+        "t_rock_red" | "t_rock_green" | "t_rock_blue"
+    )
+}
+
 /// The floor and the rock that change places for the tile underfoot: always
 /// those of the next colour, never of the colour that was stepped on.
 fn swapped_by(underfoot: &str) -> Option<[&'static str; 2]> {

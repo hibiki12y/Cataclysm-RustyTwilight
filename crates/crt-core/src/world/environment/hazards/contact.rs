@@ -9,7 +9,8 @@
 use super::{part_id, penetrates, roll, Random};
 use crate::world::{environment::index, gates, CombatCondition, MonsterCondition};
 use crate::{
-    DamageType, Dose, EnvironmentalHarm, FieldKind, Point, ThermalPart, World, MOVES_PER_TURN,
+    DamageType, Dose, EnvironmentalHarm, FieldKind, FieldLine, Point, ThermalPart, World,
+    MOVES_PER_TURN,
 };
 use FieldKind::*;
 
@@ -22,7 +23,7 @@ const DOWNED_SECONDS: u16 = 2;
 const STUN_LIMIT: u64 = 255;
 const SAP_LIMIT: u64 = 1800;
 
-fn acts(kind: FieldKind) -> bool {
+pub(super) fn acts(kind: FieldKind) -> bool {
     matches!(
         kind,
         Sap | Sludge
@@ -48,7 +49,7 @@ fn acts(kind: FieldKind) -> bool {
 }
 
 /// The odds, one in this, of slipping on a spill.
-fn slip_odds(kind: FieldKind) -> Option<u64> {
+pub(super) fn slip_odds(kind: FieldKind) -> Option<u64> {
     match kind {
         Oil | CookingOil | SoapyWater => Some(8),
         IndustrialLubricant => Some(2),
@@ -57,7 +58,7 @@ fn slip_odds(kind: FieldKind) -> Option<u64> {
 }
 
 /// Seconds that one contact adds to the `sap` effect.
-fn sap_seconds(kind: FieldKind, level: u8) -> u32 {
+pub(super) fn sap_seconds(kind: FieldKind, level: u8) -> u32 {
     match (kind, level) {
         (Sap, n) => 2 * u32::from(n),
         (Soda, _) | (Syrup, 2..) => 1,
@@ -82,7 +83,9 @@ impl World<'_> {
 
     /// Whether the survivor's square needs a look every second.
     pub(in crate::world) fn field_contact_due(&self) -> bool {
-        self.field_contact_rules() && self.fields_at(self.player).any(|(kind, _)| acts(kind))
+        self.field_contact_rules()
+            && (self.fields_at(self.player).any(|(kind, _)| acts(kind))
+                || self.resident_fields_due())
     }
 
     /// BN applies `downed` only to a step, never to standing still.
@@ -98,6 +101,9 @@ impl World<'_> {
             let mut rng = self.field_rolls(self.elapsed_moves, kind, 0);
             if rng.below(odds) != 0 || self.holds_footing() {
                 continue;
+            }
+            if let Some(line) = FieldLine::slips(kind) {
+                self.tell_field(line, None);
             }
             if self.combat_effects_enabled() {
                 self.inflict_if_active(CombatCondition::Downed, self.elapsed_moves, DOWNED_SECONDS);
@@ -149,7 +155,7 @@ impl World<'_> {
     }
 
     /// Take a level or all of a field off a square.
-    fn consume_field(&mut self, at: Point, kind: FieldKind, levels: u8) {
+    pub(super) fn consume_field(&mut self, at: Point, kind: FieldKind, levels: u8) {
         let i = index(&self.map, at);
         let Some(e) = &mut self.environment else {
             return;
@@ -223,6 +229,7 @@ impl World<'_> {
                     .suffer_delay
                     .saturating_add(u32::from(level) * SLUDGE_MOVES);
                 self.consume_field(self.player, Sludge, level);
+                self.tell_field(FieldLine::Sludge, None);
             }
             TearGas => {
                 let (_, eyes, _) = self.breathing_guard();
@@ -248,7 +255,11 @@ impl World<'_> {
                     self.field_dose("blind", seconds, Some("eyes"), second);
                 }
             }
-            FlameBurst if !inside && !fire_proof => {
+            FlameBurst if !inside && fire_proof => {
+                self.tell_field(FieldLine::FlameProof, None);
+            }
+            FlameBurst if !inside => {
+                self.tell_field(FieldLine::Torched, None);
                 for (region, low, high) in [
                     (ThermalPart::LegL, 2, 6),
                     (ThermalPart::LegR, 2, 6),
@@ -259,6 +270,7 @@ impl World<'_> {
                 }
             }
             Fatigue if !riding && rng.below(3) < u64::from(level) => {
+                self.tell_field(FieldLine::Teleported, None);
                 self.field_hurt_all(n, EnvironmentalHarm::Electricity);
                 self.field_teleport(&mut rng, second);
             }
@@ -267,12 +279,14 @@ impl World<'_> {
             Incendiary => {
                 let tough = self.has_mutation("M_SKIN2") || self.has_mutation("M_SKIN3");
                 if tough || level == 1 {
+                    self.tell_field(FieldLine::IncendiaryBurn, None);
                     let harm = roll(&mut rng, 1, 3);
                     self.field_hurt_all(harm, EnvironmentalHarm::Heat);
                 } else {
                     if !self.hazard_immune(DamageType::Heat) {
                         self.field_dose("onfire", 8, Some("torso"), second);
                     }
+                    self.tell_field(FieldLine::IncendiaryMelt, None);
                     let harm = roll(&mut rng, 2, 6);
                     self.field_hurt_all(harm, EnvironmentalHarm::Heat);
                 }
@@ -364,6 +378,7 @@ impl World<'_> {
             let bare = cut <= 1 || cover < 100 && rng.below(100) < u64::from(100 - cover);
             if bare && penetrates(rng, level, self.acid_gear(region).1) {
                 self.field_dose("stung", 9 * 60, Some(part_id(region)), second);
+                self.tell_field(FieldLine::Stung, None);
             }
         }
     }
@@ -376,6 +391,7 @@ impl World<'_> {
         let seconds = u32::from(level) * 10;
         if penetrates(rng, 5, mouth) {
             self.field_dose("poison", seconds, Some("mouth"), second);
+            self.tell_field(FieldLine::GasSick, None);
         }
         let mut scores: Vec<_> = self.mutation_scores().into_iter().collect();
         scores.sort_by_key(|&(_, score)| std::cmp::Reverse(score));
@@ -406,6 +422,9 @@ impl World<'_> {
         let sap = sap_seconds(kind, level);
         if sap > 0 && !riding {
             self.field_dose("sap", sap, Some("torso"), second);
+            if let Some(line) = FieldLine::sticks(kind) {
+                self.tell_field(line, None);
+            }
         }
         match kind {
             PhysicalStatic => {
@@ -413,11 +432,13 @@ impl World<'_> {
                 self.field_dose("hallu", seconds, None, second);
                 let seconds = u32::from(roll(&mut rng, 60, 180));
                 self.field_dose("deaf", seconds, None, second);
+                self.tell_field(FieldLine::Static, None);
             }
             PollenTriffid if mouth < 15 && !inside => {
                 let (strength, seconds) = if level == 1 { (2, 120) } else { (5, 180) };
                 if penetrates(&mut rng, strength, mouth) {
                     self.field_dose("tpollen", seconds, Some("mouth"), second);
+                    self.tell_field(FieldLine::Pollen, None);
                 }
             }
             Plasma if !self.hazard_immune(DamageType::Heat) => {

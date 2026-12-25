@@ -257,8 +257,12 @@ impl Actor {
             .map
             .at(self.position)
             .context("monster outside zone")?;
+        // A creature of a BN save can stand inside the rock of the temple.
+        let entombed = initial.in_wave(crate::world::gates::COMBAT_TEMPLE_TRAPS)
+            && crate::world::traps::temple_rock(cell);
         ensure!(
             carried
+                || entombed
                 || if gait {
                     initial.map.perch(self.position)
                 } else {

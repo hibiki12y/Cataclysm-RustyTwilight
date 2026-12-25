@@ -3,7 +3,9 @@
 
 mod accost;
 mod aggression;
+mod ails;
 pub use accost::Disarm;
+pub use ails::ResidentAil;
 mod back_bay;
 mod bile;
 mod body;
@@ -112,6 +114,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Everything residents do, in the order in which it takes their turn.
 const FEATURES: &[features::Feature] = &[
+    ails::AILS,
     turns::NEEDS,
     orders::ORDERS,
     defense::DEFENSE,
@@ -228,6 +231,8 @@ pub struct NativeContact {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Features {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ails: Option<ails::Ails>,
     #[serde(skip_serializing_if = "Option::is_none")]
     orders: Option<orders::Orders>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -81,12 +81,14 @@ impl<'a> Monster<'a> {
         let stunned = self.timers.stunned_until;
         let down = self.timers.down_until;
         let sap = self.timers.sap_until;
+        let marked = self.timers.marked_until;
         self.transform(def);
         self.hp = (fraction * f64::from(self.max_hp())) as u16;
         self.timers.webbed = web;
         self.timers.stunned_until = stunned;
         self.timers.down_until = down;
         self.timers.sap_until = sap;
+        self.timers.marked_until = marked;
         self.timers
             .reset_attacks(def, turn.at, effects, projectiles);
         if let Some((data, wave)) = named {

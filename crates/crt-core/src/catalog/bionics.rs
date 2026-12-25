@@ -60,6 +60,9 @@ pub struct Bionic {
     /// The switched on bionic shows warm creatures in the dark.
     #[serde(skip)]
     pub(crate) infrared: bool,
+    /// Shows what a friendly eyebot marked.
+    #[serde(skip)]
+    pub(crate) drone_cam: bool,
     #[serde(skip_deserializing)]
     pub speed_bonus: f32,
     #[serde(skip_deserializing)]
@@ -237,6 +240,7 @@ impl Implants {
                 .is_some_and(|c| c.iter().any(|r| r == "ACTIVE"));
             let vision = e["special_vision"].as_array();
             b.infrared |= active && vision.is_some_and(|v| v.iter().any(|v| v == "INFRARED"));
+            b.drone_cam |= vision.is_some_and(|v| v.iter().any(|v| v == "DRONE_CAM"));
             for v in e["values"].as_array().into_iter().flatten() {
                 match (active, v["value"].as_str()) {
                     (false, Some(key @ ("LIE" | "PERSUADE" | "INTIMIDATE")))

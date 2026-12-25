@@ -55,6 +55,9 @@ pub(super) struct Timers {
     holding_until: u64,
     #[serde(default, skip_serializing_if = "zero")]
     pub(super) sap_until: u64,
+    /// BN `drone_marker`: a friendly eyebot shows the creature until then.
+    #[serde(default, skip_serializing_if = "zero")]
+    pub(super) marked_until: u64,
     /// What a goo pit or a glowing trap left on the monster.
     #[serde(
         default,
@@ -267,6 +270,7 @@ impl Timers {
         }
         [
             &mut self.sap_until,
+            &mut self.marked_until,
             &mut self.stunned_until,
             &mut self.down_until,
             &mut self.struck_until,
@@ -339,6 +343,7 @@ impl Timers {
             && self.holding_until <= now
             && self.stunned_until <= now
             && self.sap_until <= now
+            && self.marked_until <= now
             && self.burning_until <= now
             && self.down_until <= now
             && self.struck_until <= now

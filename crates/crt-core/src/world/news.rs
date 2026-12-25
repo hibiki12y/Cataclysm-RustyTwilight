@@ -3,6 +3,7 @@
 //! them after each recorded action, so none of them is part of a save.
 
 use super::World;
+use crate::FieldKind;
 
 /// Lines that nobody takes, as in a test of the rules, stop here.
 const MOST: usize = 128;
@@ -24,6 +25,76 @@ pub enum WorldNews {
     SlimeHemmed,
     /// The survivor flung quills.
     Barbs,
+    /// A shot left more than its damage on the survivor.
+    Shot(ShotEffect),
+    /// BN `parrot` while it shrieks.
+    Wail,
+    /// A field touched the survivor or a resident that they see.
+    Field(FieldNews),
+}
+
+/// One line of BN `map::player_in_field` or `map::creature_in_field`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FieldNews {
+    pub line: FieldLine,
+    /// The name of the resident, or nothing for the survivor.
+    pub who: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FieldLine {
+    Sap,
+    Soda,
+    Syrup,
+    Glue,
+    StickyFuel,
+    Sludge,
+    Oil,
+    CookingOil,
+    Lubricant,
+    SoapyWater,
+    Static,
+    Pollen,
+    Torched,
+    FlameProof,
+    Teleported,
+    Stung,
+    IncendiaryBurn,
+    IncendiaryMelt,
+    GasSick,
+}
+
+impl FieldLine {
+    pub(in crate::world) fn sticks(kind: FieldKind) -> Option<Self> {
+        match kind {
+            FieldKind::Sap => Some(Self::Sap),
+            FieldKind::Soda => Some(Self::Soda),
+            FieldKind::Syrup => Some(Self::Syrup),
+            FieldKind::Glue => Some(Self::Glue),
+            FieldKind::StickyFuel => Some(Self::StickyFuel),
+            _ => None,
+        }
+    }
+
+    pub(in crate::world) fn slips(kind: FieldKind) -> Option<Self> {
+        match kind {
+            FieldKind::Oil => Some(Self::Oil),
+            FieldKind::CookingOil => Some(Self::CookingOil),
+            FieldKind::IndustrialLubricant => Some(Self::Lubricant),
+            FieldKind::SoapyWater => Some(Self::SoapyWater),
+            _ => None,
+        }
+    }
+}
+
+/// The lines of BN `Creature::deal_projectile_attack`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShotEffect {
+    Tangled,
+    Paralyzing,
+    Envenomed,
+    Venom,
+    Stunned,
 }
 
 /// The lines of BN's `eff_fun_hallu`.
@@ -37,6 +108,8 @@ pub enum HalluNews {
     Fractals,
     Boring,
     Normal,
+    /// The upset stomach on the way up.
+    Sick,
 }
 
 impl World<'_> {
@@ -44,6 +117,11 @@ impl World<'_> {
         if self.news.len() < MOST {
             self.news.push(news);
         }
+    }
+
+    /// Whether this line already waits for the client.
+    pub(in crate::world) fn has_news(&self, news: &WorldNews) -> bool {
+        self.news.contains(news)
     }
 
     /// Hand over what happened since the last call, oldest first.

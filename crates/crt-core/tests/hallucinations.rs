@@ -49,14 +49,14 @@ fn wait_until_gone(w: &mut World<'static>) {
 }
 
 /// A room to take a pink tab in, with a survivor who has all the needs.
-fn lounge() -> (World<'static>, u64) {
+fn lounge_with(seed: u64, wave: Wave) -> (World<'static>, u64) {
     let data = checkout();
     let rows = vec![".".repeat(25); 25];
     let spec: MapSpec =
         serde_json::from_value(json!({"rows": rows, "fill_ter": "t_floor"})).unwrap();
     let mut w = World::new(spec.build(data).unwrap(), Point { x: 12, y: 12 }).unwrap();
-    w.enable_wave(Wave::CURRENT).unwrap();
-    w.seed_combat(7);
+    w.enable_wave(wave).unwrap();
+    w.seed_combat(seed);
     let survivor = Survivor::new(data);
     w.set_survivor(survivor).unwrap();
     w.enable_injuries().unwrap();
@@ -66,11 +66,15 @@ fn lounge() -> (World<'static>, u64) {
     w.enable_combat().unwrap();
     w.enable_disease_progression().unwrap();
     w.enable_parasites().unwrap();
-    w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 7)
+    w.enable_environment(Calendar::new(0, 12, 14).unwrap(), seed)
         .unwrap();
     let tab = w.place_single_by_id(Point { x: 13, y: 12 }, "lsd").unwrap();
     assert!(matches!(w.apply(Action::Pickup(tab)), Outcome::PickedUp(_)));
     (w, tab)
+}
+
+fn lounge() -> (World<'static>, u64) {
+    lounge_with(7, Wave::CURRENT)
 }
 
 /// What a whole trip brought: the lines, and how often and how long a
@@ -81,6 +85,7 @@ struct Trip {
     most: usize,
     faded: usize,
     struck: usize,
+    saw_visuals: bool,
 }
 
 fn take_the_tab() -> (Trip, World<'static>) {
@@ -94,6 +99,7 @@ fn take_the_tab() -> (Trip, World<'static>) {
     let hp = w.hp();
     for _ in 0..3600 {
         w.apply(Action::Wait);
+        trip.saw_visuals |= w.native_modifiers().any(|m| m.id == "visuals");
         let now = w.monsters().len();
         trip.faded += usize::from(now < before);
         trip.most = trip.most.max(now);
@@ -122,12 +128,73 @@ fn a_pink_tab_brings_hallucinations_that_come_and_go() {
         trip.lines
     );
     assert!(trip.lines.contains(&HalluNews::Fractals));
+    assert!(trip.saw_visuals, "expected visuals effect during peak");
     assert!(matches!(
         trip.lines.last(),
         Some(HalluNews::Boring | HalluNews::Normal)
     ));
     assert!(trip.most > 0 && trip.faded > 0 && trip.struck > 0);
     assert!(w.kills() == 0);
+}
+
+/// What: a fed survivor gets nauseous (`HalluNews::Sick`) during the hallucination
+/// comeup and gains `visuals` at peak; `0.209.0` triggers neither. Why: matches
+/// BN `eff_fun_hallu` comeup stomach check and `effect_visuals`. How: eat an
+/// apple before taking `lsd` across deterministic seeds until `HalluNews::Sick`
+/// fires, and verify `0.209.0` stays clean.
+#[test]
+fn hallucination_comeup_sets_visuals_and_upsets_fed_stomach() {
+    let run = |seed: u64, wave: Wave| {
+        let (mut w, tab) = lounge_with(seed, wave);
+        let taken = w.apply(Action::Consume(tab));
+        if wave == Wave::CURRENT {
+            assert!(matches!(taken, Outcome::Consumed(_)), "taken={taken:?}");
+        } else if !matches!(taken, Outcome::Consumed(_)) {
+            return (false, false);
+        }
+        let food = w
+            .place_single_by_id(Point { x: 13, y: 12 }, "apple")
+            .unwrap();
+        assert!(matches!(
+            w.apply(Action::Pickup(food)),
+            Outcome::PickedUp(_)
+        ));
+        // `lsd` lasts 3600s (comeup 360..720s), while `digest` drains 100 kcal every 300s;
+        // eat the 95 kcal apple right before comeup so the stomach stays non-empty during it.
+        let (mut sick, mut visuals) = (false, false);
+        for turn in 0..900 {
+            if turn == 350 {
+                let mut ate = w.apply(Action::Consume(food));
+                if ate == Outcome::MealNeedsConsent {
+                    ate = w.apply(Action::ConsumeAnyway(food));
+                }
+                assert!(matches!(ate, Outcome::Consumed(_)), "ate={ate:?}");
+                assert!(w.needs().unwrap().stomach_kcal > 0);
+            }
+            w.apply(Action::Wait);
+            visuals |= w.native_modifiers().any(|m| m.id == "visuals");
+            sick |= w
+                .take_news()
+                .into_iter()
+                .any(|n| n == WorldNews::Hallu(HalluNews::Sick));
+        }
+        (sick, visuals)
+    };
+    let mut got_sick = false;
+    let mut got_visuals = false;
+    for seed in 1..=16 {
+        let (sick, visuals) = run(seed, Wave::CURRENT);
+        got_sick |= sick;
+        got_visuals |= visuals;
+        if got_sick && got_visuals {
+            break;
+        }
+    }
+    assert!(
+        got_sick && got_visuals,
+        "sick={got_sick} visuals={got_visuals}"
+    );
+    assert_eq!(run(1, Wave::of_release("0.209.0").unwrap()), (false, false));
 }
 
 /// Earlier rule wave refuses spawning a hallucination and rejects a tampered

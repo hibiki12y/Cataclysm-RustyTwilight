@@ -10,6 +10,7 @@ use ThermalPart::*;
 
 mod contact;
 mod fungus;
+mod residents;
 pub use fungus::FungalInfection;
 mod monsters;
 
@@ -563,6 +564,7 @@ impl World<'_> {
             }
         }
         self.new_field_contact(second);
+        self.resident_field_contact(second);
         if self.hp == 0 {
             self.running = false;
         }

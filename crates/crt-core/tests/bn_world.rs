@@ -106,6 +106,8 @@ mod native_residents;
 mod native_spawns;
 #[path = "bn_world/native_taint.rs"]
 mod native_taint;
+#[path = "bn_world/native_temple.rs"]
+mod native_temple;
 #[path = "bn_world/native_tiles.rs"]
 mod native_tiles;
 #[path = "bn_world/native_tools.rs"]

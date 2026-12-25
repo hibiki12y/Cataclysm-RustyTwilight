@@ -243,3 +243,265 @@ fn new_contacts_resume_in_the_middle() {
     copy.advance_time(500).unwrap();
     assert_eq!(save(&w), save(&copy));
 }
+
+/// What: residents in the newer fields get BN's timed effects, damage, slip
+/// downs and `WorldNews::Field` lines (with their name), the survivor gets
+/// `FieldLine::Sludge`, state survives snapshot/restore, and `0.209.0` stays
+/// clean. Why: closes the `sm-field-contact` resident and message gaps. How:
+/// place residents on each field under current and older waves, restore mid-
+/// effect and continue both worlds together.
+#[test]
+fn resident_fields_contact_messages_and_resume() {
+    use crt_core::{community::CommunityCatalog, FieldLine, FieldNews, ResidentAil, WorldNews};
+
+    static PEOPLE: OnceLock<CommunityCatalog> = OnceLock::new();
+    let people = PEOPLE.get_or_init(|| {
+        CommunityCatalog::from_json(
+            &json!([
+                {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+                {"type":"npc_class","id":"NC_APIS","name":"helper","job_description":"guard"},
+                {"type":"npc","id":"friend","name_suffix":"friend","class":"NC_APIS","faction":"camp"},
+                {"type":"npc","id":"raider","name_suffix":"raider","class":"NC_APIS","faction":"camp","attitude":10}
+            ])
+            .to_string(),
+        )
+        .unwrap()
+    });
+    let with_people = |wave: Wave| {
+        let mut w = lane(7, wave);
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_community(people).unwrap();
+        w
+    };
+    for (kind, level, ail) in [
+        (Sludge, 2, ResidentAil::Stuck),
+        (Sap, 3, ResidentAil::Sap),
+        (TearGas, 3, ResidentAil::TearGas),
+        (InsecticidalGas, 3, ResidentAil::Poison),
+        (PollenTriffid, 2, ResidentAil::Pollen),
+        (MigoAtmosphere, 3, ResidentAil::Migo),
+    ] {
+        let (got, news, debug) = {
+            let mut w = with_people(Wave::CURRENT);
+            let id = w.spawn_npc("friend", p(3)).unwrap();
+            let got = (0..30).any(|_| {
+                let at = w.npc(id).unwrap().position;
+                w.add_field(at, kind, level).unwrap();
+                w.advance_time(100).unwrap();
+                w.resident_ails(id).contains_key(&ail)
+            });
+            let at = w.npc(id).unwrap().position;
+            let debug = format!(
+                "pos={at:?} field={} ails={:?} t={} hazards={}",
+                w.field_at(at, kind),
+                w.resident_ails(id),
+                w.elapsed_moves(),
+                w.hazard_fields_enabled()
+            );
+            (got, w.take_news(), debug)
+        };
+        assert!(got, "{kind:?} -> {ail:?}: {debug}");
+        if kind == Sap {
+            assert!(news.contains(&WorldNews::Field(FieldNews {
+                line: FieldLine::Sap,
+                who: Some("friend".into()),
+            })));
+        }
+    }
+
+    for (kind, level, expected_line) in [
+        (FlameBurst, 1, FieldLine::Torched),
+        (Incendiary, 3, FieldLine::IncendiaryMelt),
+    ] {
+        let mut w = with_people(Wave::CURRENT);
+        // Place the resident adjacent to the survivor so opaque incendiary smoke cannot hide them.
+        let id = w.spawn_npc("friend", p(1)).unwrap();
+        let hp_before = w.npc(id).unwrap().hp;
+        let mut news = Vec::new();
+        let hurt = (0..10).any(|_| {
+            // Paint the lane beyond the survivor so a resident fleeing fire still stands in it.
+            for x in 1..24 {
+                w.add_field(p(x), kind, level).unwrap();
+            }
+            w.advance_time(100).unwrap();
+            news.extend(w.take_news());
+            w.npc(id).unwrap().hp < hp_before
+        });
+        assert!(hurt, "{kind:?}");
+        assert!(
+            news.contains(&WorldNews::Field(FieldNews {
+                line: expected_line,
+                who: Some("friend".into()),
+            })),
+            "{kind:?}: {news:?}"
+        );
+    }
+
+    // Hostile resident slips on lubricant while advancing.
+    let mut slip_w = with_people(Wave::CURRENT);
+    let raider = slip_w.spawn_npc("raider", p(8)).unwrap();
+    for x in 1..24 {
+        slip_w.add_field(p(x), IndustrialLubricant, 1).unwrap();
+    }
+    let slipped = (0..20).any(|_| {
+        slip_w.advance_time(100).unwrap();
+        slip_w
+            .resident_ails(raider)
+            .contains_key(&ResidentAil::Downed)
+    });
+    assert!(
+        slipped,
+        "pos={:?} ails={:?}",
+        slip_w.npc(raider).map(|n| n.position),
+        slip_w.resident_ails(raider)
+    );
+    let slip_news = slip_w.take_news();
+    assert!(
+        slip_news.contains(&WorldNews::Field(FieldNews {
+            line: FieldLine::Lubricant,
+            who: Some("raider".into()),
+        })),
+        "{slip_news:?}"
+    );
+
+    // Survivor stepping onto sludge hears FieldLine::Sludge.
+    let mut sw = with_people(Wave::CURRENT);
+    sw.add_field(p(1), Sludge, 2).unwrap();
+    sw.apply(Action::Step(Direction::East));
+    sw.advance_time(100).unwrap();
+    assert!(sw.take_news().contains(&WorldNews::Field(FieldNews {
+        line: FieldLine::Sludge,
+        who: None,
+    })));
+
+    // Mid-state save/resume keeps resident ailments deterministic.
+    let mut w = with_people(Wave::CURRENT);
+    let id = w.spawn_npc("friend", p(3)).unwrap();
+    let at = w.npc(id).unwrap().position;
+    w.add_field(at, Sap, 3).unwrap();
+    w.add_field(at, TearGas, 3).unwrap();
+    w.advance_time(100).unwrap();
+    let saved = save(&w);
+    let mut copy = with_people(Wave::CURRENT);
+    restore(&mut copy, &saved).unwrap();
+    assert_eq!(copy.resident_ails(id), w.resident_ails(id));
+    w.advance_time(500).unwrap();
+    copy.advance_time(500).unwrap();
+    assert_eq!(save(&w), save(&copy));
+
+    // Pre-wave (0.209.0) leaves residents untouched and emits no field news.
+    let mut old = with_people(Wave::of_release("0.209.0").unwrap());
+    let old_id = old.spawn_npc("friend", p(3)).unwrap();
+    let old_at = old.npc(old_id).unwrap().position;
+    old.add_field(old_at, TearGas, 3).unwrap();
+    old.add_field(old_at, Sap, 3).unwrap();
+    old.add_field(old_at, Incendiary, 3).unwrap();
+    old.advance_time(200).unwrap();
+    assert!(old.resident_ails(old_id).is_empty());
+    assert!(!old
+        .take_news()
+        .into_iter()
+        .any(|n| matches!(n, WorldNews::Field(_))));
+}
+
+/// What: a resident wearing a gas mask resists inhaled gas fields, while a
+/// bare resident gets poisoned. Why: `resident_mouth_seal` must check
+/// respirators and `covers_mouth()` rather than head armor. How: spawn a
+/// resident from a custom class wearing `mask_gas` on `PollenTriffid` /
+/// `MigoAtmosphere` and compare against a bare resident.
+#[test]
+fn resident_gas_mask_blocks_breathed_fields() {
+    use crt_core::{community::CommunityCatalog, ResidentAil};
+
+    static CAT: OnceLock<Catalog> = OnceLock::new();
+    let cat = CAT.get_or_init(|| {
+        let mut rows: Vec<Value> = serde_json::from_str(
+            &std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json/field_type.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        rows.extend([
+            json!({"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]}),
+            json!({"type":"terrain","id":"t_floor","copy-from":"t_dirt"}),
+            json!({"type":"terrain","id":"t_water_sh","copy-from":"t_dirt","flags":["TRANSPARENT","SWIMMABLE"]}),
+            json!({"type":"TOOL_ARMOR","id":"mask_gas","name":"gas mask","weight":"500 g","volume":"1 L",
+                "covers":["eyes","mouth"],"material_thickness":2,"environmental_protection":20,"coverage":100,
+                "flags":["GAS_PROOF"],"max_charges":100}),
+            json!({"type":"item_group","id":"gas_kit","subtype":"collection","items":[{"item":"mask_gas"}]}),
+            json!({"type":"npc_class","id":"bare_cls","name":"bare","job_description":"bare",
+                "worn_override":"EMPTY_GROUP"}),
+            json!({"type":"npc_class","id":"masked_cls","name":"masked","job_description":"masked",
+                "worn_override":"gas_kit"}),
+            json!({"type":"base_weather","id":"default","spring_temp":20,"summer_temp":20,
+                "autumn_temp":20,"winter_temp":20,"base_wind":"0 km/h",
+                "base_wind_season_variation":100,"temperature_noise_amplitude":0,
+                "temperature_daily_amplitude":0,"weather_types":["clear"]}),
+            json!({"type":"weather_type","id":"clear","precip":"none"}),
+        ]);
+        Catalog::from_json(&Value::Array(rows).to_string()).unwrap()
+    });
+    static PEOPLE: OnceLock<CommunityCatalog> = OnceLock::new();
+    let people = PEOPLE.get_or_init(|| {
+        CommunityCatalog::from_json(
+            &json!([
+                {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+                {"type":"npc_class","id":"bare_cls","name":"bare","job_description":"bare",
+                 "worn_override":"EMPTY_GROUP"},
+                {"type":"npc_class","id":"masked_cls","name":"masked","job_description":"masked",
+                 "worn_override":"gas_kit"},
+                {"type":"npc","id":"bare","name_suffix":"bare","class":"bare_cls","faction":"camp"},
+                {"type":"npc","id":"masked","name_suffix":"masked","class":"masked_cls","faction":"camp"}
+            ])
+            .to_string(),
+        )
+        .unwrap()
+    });
+    let spawn = |tpl: &str| {
+        let mut w = bare(cat, "......");
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(42);
+        w.set_survivor(Survivor::new(cat)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_mobility(2).unwrap();
+        w.enable_environment(Calendar::default(), 7).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_radiation(0).unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_community(people).unwrap();
+        let id = w.spawn_npc(tpl, p(3)).unwrap();
+        (w, id)
+    };
+    let (mut bw, bid) = spawn("bare");
+    let bare_hit = (0..30).any(|_| {
+        let at = bw.npc(bid).unwrap().position;
+        bw.add_field(at, PollenTriffid, 2).unwrap();
+        bw.advance_time(100).unwrap();
+        bw.resident_ails(bid).contains_key(&ResidentAil::Pollen)
+    });
+    assert!(bare_hit);
+
+    let (mut mw, mid) = spawn("masked");
+    assert!(
+        mw.npc(mid)
+            .unwrap()
+            .gear
+            .as_ref()
+            .is_some_and(|g| !g.worn.is_empty()),
+        "masked resident must wear mask_gas"
+    );
+    let masked_hit = (0..30).any(|_| {
+        let at = mw.npc(mid).unwrap().position;
+        mw.add_field(at, PollenTriffid, 2).unwrap();
+        mw.advance_time(100).unwrap();
+        mw.resident_ails(mid).contains_key(&ResidentAil::Pollen)
+    });
+    assert!(!masked_hit);
+}

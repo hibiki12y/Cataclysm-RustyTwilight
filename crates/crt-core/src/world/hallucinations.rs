@@ -94,8 +94,8 @@ impl<'a> World<'a> {
             kind: def.id.clone(),
             born_at: self.elapsed_moves,
         });
-        let index = self.zombies.len();
-        self.zombies.push(actor);
+        let index = self.zombies.partition_point(|m| m.spawn_index < slot);
+        self.zombies.insert(index, actor);
         Ok(index)
     }
 
@@ -166,6 +166,9 @@ impl<'a> World<'a> {
                 HalluNews::Wrong
             }
         } else if remaining == total * 8 / 10 {
+            // BN `visuals` lasts until the comedown.
+            let visuals = total * 8 / 10 - total * 3 / 10;
+            self.dose_effect("visuals", visuals.try_into().unwrap_or(u32::MAX), None);
             HalluNews::Fractals
         } else if remaining == total * 3 / 10 {
             if rolls.below(42) == 0 {
@@ -174,10 +177,32 @@ impl<'a> World<'a> {
                 HalluNews::Normal
             }
         } else {
+            if remaining > total * 8 / 10 && remaining < comeup {
+                self.trip_stomach(&mut rolls);
+            }
             self.tick_hallucinations(remaining, total, &mut rolls);
             return;
         };
         self.tell_news(WorldNews::Hallu(line));
+    }
+
+    /// BN's upset stomach on the way up: only with food in it, and one time
+    /// in six it comes up.
+    fn trip_stomach(&mut self, rolls: &mut Random) {
+        if !self.needs.as_ref().is_some_and(|n| n.stomach_kcal > 0) {
+            return;
+        }
+        if rolls.below(1200) != 0 && rolls.below(300) != 0 {
+            return;
+        }
+        self.tell_news(WorldNews::Hallu(HalluNews::Sick));
+        let up = rolls.below(6) == 0;
+        if let Some(needs) = &mut self.needs {
+            needs.charge_needs(-20, 0, 0);
+            if up {
+                needs.vomit();
+            }
+        }
     }
 
     /// Tick BN `eff_fun_hallu` spawning for the current second: any species
