@@ -87,6 +87,19 @@ def frame(fd, key, footer, cols, rows):
     )
 
 
+def assert_refused(press, tr, key, before, error):
+    """Check that a refused key adds only the r-14 notice on row 3."""
+    notice = tr("지금은 할 수 없습니다.", "You cannot do that now.")
+    screen = press(key, notice)
+    got, want = screen.splitlines(), before.splitlines()
+    if (
+        len(got) < 3
+        or got[2].strip() != notice
+        or got[:2] + got[3:] != want[:2] + want[3:]
+    ):
+        raise RuntimeError(f"{error}\n{screen}")
+
+
 def prepare_mask(press, tr):
     """A packed mask can be prepared once. Its filter still needs to be worn."""
     prepare = tr("필터 준비", "Prepare filter")
@@ -106,7 +119,14 @@ def prepare_mask(press, tr):
         tr("착용 시 작동", "Wear to use"),
         tr("흡수 0/100", "Absorbed 0/100"),
     )
-    if press("a") != active or prepare in press(F1, menu=True):
+    assert_refused(
+        press,
+        tr,
+        "a",
+        active,
+        "the prepared filter still offers activation",
+    )
+    if prepare in press(F1, menu=True):
         raise RuntimeError("the prepared filter still offers activation")
     press(F1)
     press("\x1b")
@@ -182,12 +202,14 @@ def report_hunt(press, tr, save, before):
     press('"')
     press("l", exposed, "I don't think that was quite a hundred")
     record = press("m", tr("의뢰 종료", "Assignment closed"), "99/100")
-    if press("!") != record:
-        raise RuntimeError("an exposed claim could be repeated")
+    assert_refused(press, tr, "!", record, "an exposed claim could be repeated")
     press("l", exposed, tr("N 다음 의뢰", "N next mission"))
     # This save has no cabin for the recruit. Keep the offer readable.
     offer = press("n", "Recruit Tracker", tr("목표 지점이 없어", "Target missing"))
-    if press("a") != offer or tr("A    수락", "A    Accept") in press(F1, menu=True):
+    assert_refused(
+        press, tr, "a", offer, "a mission with no target could be accepted"
+    )
+    if tr("A    수락", "A    Accept") in press(F1, menu=True):
         raise RuntimeError("a mission with no target could be accepted")
     press(F1)
     press("n", "99/100")
@@ -464,8 +486,13 @@ def finish_bonded_training(press, tr, save, before):
     capped = press(
         "+", "HP 30/51", tr("최고 단계에 도달했습니다.", "Maximum level reached.")
     )
-    if press("x") != capped:
-        raise RuntimeError("the dog started another lesson at the maximum level")
+    assert_refused(
+        press,
+        tr,
+        "x",
+        capped,
+        "the dog started another lesson at the maximum level",
+    )
 
 
 def bypass_upstairs(press, tr, save, before):
@@ -1130,8 +1157,9 @@ def heavy_armor(press, tr, save, before):
     empty = press(
         "i", "6000/9000 g", tr("맞는 방어구가 없습니다.", "No suitable armor.")
     )
-    if press(".") != empty:
-        raise RuntimeError("an unavailable suit could be confirmed")
+    assert_refused(
+        press, tr, ".", empty, "an unavailable suit could be confirmed"
+    )
     press("i")
     press("\x1b")
     if save() != before:
@@ -1523,10 +1551,27 @@ def lead_dog(press, tr, save, before):
     press(".")
 
 
-# Walk to the actual cabin spawn and return across the same saved boundaries.
-TO_CABIN = "d" * 273
-TO_CAT = "s" * 10
+# Walk back from the cabin across the same saved boundaries.
 FROM_CABIN = "w" * 10 + "a" * 273
+# Match the fleeing-cat chase sequences in import-smoke.py.
+CAT_ROAD_OUT = (
+    "d" * 290
+    + "dssdsdsdsdsdsssdddd"
+    + '"el."el."ek.ss"ej."ej."el.'
+    + '"ej.' * 13
+)
+CAT_ROAD_BACK = "w" * 11 + "a" * 300
+CAT_ASSIGNED_OUT = (
+    "!"
+    + "d" * 300
+    + "s" * 12
+    + '"el.' * 5
+    + "d"
+    + "w" * 20
+    + "aaww"
+    + '"ek.' * 6
+)
+CAT_ASSIGNED_BACK = "s" * 10 + "a" * 299
 
 
 def accept_cat(press, tr, save, before):
@@ -1534,53 +1579,24 @@ def accept_cat(press, tr, save, before):
     press('"')
     press("a", tr("수락 시 닭장 지급", "Receive a cage on acceptance"))
     press(".")
-    rescue_cat(press, tr, save, before, escapes=True)
+    chase_cat(press, tr, save, CAT_ROAD_OUT, CAT_ROAD_BACK)
 
 
-def rescue_cat(press, tr, save, before, *, escapes=False):
-    """Cancel a capture, then carry the cat back and release it by the giver."""
-    for key in TO_CABIN:
+def rescue_cat(press, tr, save, before):
+    """Chase the fleeing assigned cat, then carry it back and release it."""
+    chase_cat(press, tr, save, CAT_ASSIGNED_OUT, CAT_ASSIGNED_BACK)
+
+
+def chase_cat(press, tr, save, outbound, back):
+    """Walk the chase sequence, assert capture, and return by the giver."""
+    for key in outbound[:-1]:
         press(key)
-    away = press(
-        "m", tr("닭장을 들고 지정 고양이에게 접근", "Approach a marked cat with a cage")
-    )
-    if "OMT" in away or tr("보고 가능", "Report ready") in away:
-        raise RuntimeError(
-            "the nearby cat still points at the cabin or offers a remote report"
-        )
-    press("m")
-    for key in TO_CAT:
-        press(key)
-    at_cabin = save()
-    press("m", tr('" E . 포획', '" E . Cage cat'))
-    press("m")
-    press('"', tr("E . 고양이 포획", "E . Cage cat"))
-    press(F1, tr("고양이 포획", "Cage cat"), menu=True)
-    press(F1)
-    press("e", tr(". 고양이 포획", ". Cage cat"), tr("포획 확률 1/10", "Chance 1/10"))
-    press(F1, tr("남동쪽", "Southeast"), menu=True)
-    press(F1)
-    press("n", tr("실패 100 이동력", "Escape 100 moves"))
-    press('"')
-    if save() != at_cabin:
-        raise RuntimeError("cancelling a capture changed the checkpoint")
-    press('"')
-    press("e")
-    if escapes:
-        press(
-            ".",
-            tr("고양이가 달아났습니다", "Cat escaped"),
-            tr("100 이동력", "100 moves"),
-        )
-        press('"')
-        press("e")
-    press("n")
-    press(".", tr("고양이 포획 성공", "Cat captured"), tr("0 이동력", "0 moves"))
+    press(outbound[-1], tr("고양이 포획 성공", "Cat captured"), tr("0 이동력", "0 moves"))
     captured = save()
-    bring_cat(press, tr, save, captured)
+    bring_cat(press, tr, save, captured, back=back)
 
 
-def bring_cat(press, tr, save, before):
+def bring_cat(press, tr, save, before, *, back=FROM_CABIN):
     """Inspect the same numbered carrier before and after returning the cat."""
     label = tr(
         "닭장에 고양이 있음 · HP 12 · 의뢰 #7", "Cat in cage · HP 12 · Mission #7"
@@ -1592,7 +1608,7 @@ def bring_cat(press, tr, save, before):
         raise RuntimeError("inspecting the occupied cage changed the checkpoint")
     press("m", tr("의뢰인에게 복귀", "Return to the giver"))
     press("m")
-    for key in FROM_CABIN:
+    for key in back:
         press(key)
     press("m", tr('" E . 방생', '" E . Release cat'))
     press("m")
@@ -2322,13 +2338,12 @@ def check(binary, data, directory, jobs):
         add(take(rides, name), "42", keys, scenario, verify)
     roads = directory / "roads"
     demo["pack_jobs"](roads)
-    cabin = TO_CABIN + TO_CAT
-    for folder, scenario, outbound, elapsed in [
-        ("cats_road", accept_cat, '"a.' + cabin + '"e."en.', 56900),
-        ("cats_assigned", rescue_cat, cabin + '"en.', 56700),
-        ("cats_caged", bring_cat, "", 28400),
+    for folder, scenario, outbound, back, elapsed in [
+        ("cats_road", accept_cat, '"a.' + CAT_ROAD_OUT, CAT_ROAD_BACK, 65250),
+        ("cats_assigned", rescue_cat, CAT_ASSIGNED_OUT, CAT_ASSIGNED_BACK, 60250),
+        ("cats_caged", bring_cat, "", FROM_CABIN, 28400),
     ]:
-        keys = outbound + FROM_CABIN + '"eh."el."c.'
+        keys = outbound + back + '"eh."el."c.'
 
         def verify(report, _, folder=folder, elapsed=elapsed):
             if not (
