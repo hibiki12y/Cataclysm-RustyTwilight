@@ -73,6 +73,8 @@ fn read_events(
             | "character_gets_headshot"
             | "character_wakes_up"
             | "gains_skill_level"
+            | "consumes_marloss_item"
+            | "crosses_marloss_threshold"
             | "crosses_mutation_threshold"
             | "crosses_mycus_threshold" => Some("character"),
             _ => continue,
@@ -174,6 +176,10 @@ fn happening(kind: &str, fields: Data) -> Option<Happening> {
         "crosses_mutation_threshold" => Happening::Threshold {
             category: text("category")?,
         },
+        "consumes_marloss_item" => Happening::MarlossItem {
+            item: text("itype")?,
+        },
+        "crosses_marloss_threshold" => Happening::MarlossThreshold,
         "crosses_mycus_threshold" => Happening::MycusThreshold,
         _ => return None,
     })

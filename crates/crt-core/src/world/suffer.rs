@@ -54,6 +54,7 @@ const RULES: &[Suffering] = &[
     super::consumption::NAUSEA,
     super::consumption::BLACKOUT,
     super::consumption::FATIGUE,
+    super::vitamins::ROOTS,
     sunlight::SUNLIGHT,
     traits::ASTHMA,
     traits::CHEMIMBALANCE,

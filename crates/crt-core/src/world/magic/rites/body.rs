@@ -39,6 +39,7 @@ impl World<'_> {
                         if let Some(needs) = &mut self.needs {
                             needs.vomit();
                         }
+                        self.vomit_drugs();
                     }
                 }
             }

@@ -298,6 +298,34 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
     let lines = scores(game, language).unwrap_or_default();
     section(&mut out, tr("점수", "Scores"), lines);
 
+    if let Some(stats) = world.statistics() {
+        let mut marloss = Vec::new();
+        for (event, count) in stats.rows() {
+            match event {
+                crt_core::Happening::MarlossItem { item } => {
+                    let name = data
+                        .item_kind(item)
+                        .map_or(item.as_str(), |kind| view.item(mission, kind).1);
+                    let line = if language.korean() {
+                        format!("{name} 섭취 ×{count}")
+                    } else {
+                        format!("Consumed a {name}. ×{count}")
+                    };
+                    marloss.push(line);
+                }
+                crt_core::Happening::MarlossThreshold => {
+                    marloss.push(
+                        tr("마를로스 관문을 열었습니다.", "Opened the Marloss Gateway.").to_owned(),
+                    );
+                }
+                _ => {}
+            }
+        }
+        if !marloss.is_empty() {
+            section(&mut out, tr("마를로스", "Marloss"), marloss);
+        }
+    }
+
     out.push(String::new());
     out.join("\n")
 }

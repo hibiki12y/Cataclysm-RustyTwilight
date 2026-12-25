@@ -741,7 +741,12 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         let item = name(world, report.before);
         let mut ko = Vec::new();
         let mut en = Vec::new();
-        if !world.dose_notes().is_empty() {
+        // A vitamin message comes besides the words of the drug.
+        if world
+            .dose_notes()
+            .iter()
+            .any(|n| !matches!(n, crt_core::DoseNote::Vitamin(_)))
+        {
             for &note in world.dose_notes() {
                 ko.push(super::needs::dose_note_words(Language::Ko, world, note));
                 en.push(super::needs::dose_note_words(Language::En, world, note));
@@ -760,6 +765,10 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
             };
             ko.push(format!("{item}: 복용했습니다."));
             en.push(eng);
+            for &note in world.dose_notes() {
+                ko.push(super::needs::dose_note_words(Language::Ko, world, note));
+                en.push(super::needs::dose_note_words(Language::En, world, note));
+            }
         }
         let tone = if world.dose_notes().iter().any(|n| {
             matches!(

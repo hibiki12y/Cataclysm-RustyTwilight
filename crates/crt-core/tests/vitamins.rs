@@ -346,3 +346,102 @@ fn an_older_campaign_has_no_vitamins() {
     edited["vitamins"] = json!({"levels": {"vitC": -3000}});
     assert!(load(&start, &edited).is_err());
 }
+
+/// What: vomiting throws up the vitamins that are not yet digested. Why: BN
+/// `Character::vomit` empties the stomach. How: eat, then vomit with the
+/// `VOMITOUS` power, and resume.
+#[test]
+fn vomiting_empties_the_vitamins_of_the_stomach() {
+    let mut w = build(data(), Wave::CURRENT, &["VOMITOUS"]);
+    w.enable_mutation_progression().unwrap();
+    w.enable_mutation_powers().unwrap();
+    let start = w.clone();
+    swallow(&mut w, "blueberries");
+    assert!(
+        stored(&w, "stomach", "vitC") > 0,
+        "{}",
+        state(&w)["vitamins"]
+    );
+    w.use_mutation("VOMITOUS").unwrap();
+    assert_eq!(stored(&w, "stomach", "vitC"), 0);
+    let copy = load(&start, &state(&w)).unwrap();
+    assert_eq!(state(&copy), state(&w));
+}
+
+/// What: a bleeding wound costs iron each time it hurts. Why: BN
+/// `eff_fun_bleed`. How: wound a leg, wait five minutes beside a survivor who
+/// does not bleed, saving in the middle.
+#[test]
+fn bleeding_costs_iron() {
+    let start = hungry(&plain());
+    let mut value = state(&start);
+    let leg = &mut value["injuries"]["parts"][4];
+    leg["bleeding"] = json!(3);
+    leg["bleed_seconds"] = json!(600);
+    let mut hurt = load(&start, &value).unwrap();
+    let mut whole = start.clone();
+    pass(&mut whole, 5 * MINUTE);
+    pass(&mut hurt, 2 * MINUTE);
+    let mut hurt = load(&start, &state(&hurt)).unwrap();
+    pass(&mut hurt, 3 * MINUTE);
+    assert!(
+        stored(&hurt, "levels", "iron") < stored(&whole, "levels", "iron") - 5,
+        "{} {}",
+        stored(&hurt, "levels", "iron"),
+        stored(&whole, "levels", "iron")
+    );
+}
+
+/// What: BN's message comes when a deficiency starts and when it ends. Why:
+/// `update_vitamins` adds and removes the effect. How: wait across the limit
+/// of iron, then raise the level with iron pills.
+#[test]
+fn a_deficiency_is_told_when_it_comes_and_goes() {
+    let start = plain();
+    let mut w = with_levels(&start, &[("iron", -4799)]);
+    pass(&mut w, 30 * MINUTE);
+    let told = format!("{:?}", w.dose_notes());
+    assert!(told.contains("Vitamin(Tired)"), "{told}");
+    let mut w = with_levels(&start, &[("iron", -4801)]);
+    let syringe = w.place_single_by_id(BESIDE, "syringe").unwrap();
+    w.apply(Pickup(syringe));
+    swallow(&mut w, "inj_iron");
+    let told = format!("{:?}", w.dose_notes());
+    assert!(told.contains("Vitamin(NotAnemic)"), "{told}");
+}
+
+/// What: roots in bare soil draw iron and calcium, both for `ROOTS3` and for a
+/// wait with `ROOTS2`. Why: BN `suffer` and `Character::rooted`. How: wait two
+/// hours on soil and on a floor, and compare the iron.
+#[test]
+fn roots_draw_minerals_from_soil() {
+    for traits in [&["ROOTS3"][..], &["ROOTS2"]] {
+        let iron = |fill: &str| {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": [".....", ".....", ".....", ".....", "....."],
+                "fill_ter": fill
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.seed_combat(7);
+            let survivor = Survivor::new(data());
+            w.set_survivor(survivor).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_training(&CharacterProfile::valley(survivor, 0))
+                .unwrap();
+            w.enable_combat().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 7)
+                .unwrap();
+            w.enable_mutations(traits).unwrap();
+            let mut w = with_levels(&w, &[("iron", -2000)]);
+            w.advance_wait(120 * MINUTE).unwrap();
+            stored(&w, "levels", "iron")
+        };
+        let (soil, floor) = (iron("t_dirt"), iron("t_floor"));
+        assert!(soil > floor, "{traits:?}: soil {soil}, floor {floor}");
+    }
+}

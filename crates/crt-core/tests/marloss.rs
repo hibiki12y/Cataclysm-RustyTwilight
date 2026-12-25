@@ -182,6 +182,16 @@ fn three_colors_cross_the_marloss_threshold() {
         assert!(!three.has_mutation(color), "{color}");
     }
     assert_eq!(ground(&three, HERE), "t_marloss");
+    let stats = three.statistics().unwrap();
+    let count =
+        |wanted: &crt_core::Happening| stats.rows().find(|(e, _)| *e == wanted).map(|(_, n)| n);
+    for item in ["marloss_berry", "marloss_seed", "marloss_gel"] {
+        assert!(
+            count(&crt_core::Happening::MarlossItem { item: item.into() }).unwrap_or(0) >= 1,
+            "{item}"
+        );
+    }
+    assert_eq!(count(&crt_core::Happening::MarlossThreshold), Some(1));
     let mut again = settled(&start, &resume(&start, &three));
     ate(&mut again, "marloss_berry");
     assert!(notes(&again).contains("Communion"), "{}", notes(&again));
@@ -375,6 +385,12 @@ fn an_older_campaign_has_none_of_it() {
     }
     assert_eq!(lying(&w, "wax"), 0);
     assert!(state(&w)["mutations"].get("marloss").is_none());
+    assert!(w.statistics().map_or(true, |s| s.rows().all(|(e, _)| {
+        !matches!(
+            e,
+            crt_core::Happening::MarlossItem { .. } | crt_core::Happening::MarlossThreshold
+        )
+    })));
     let offers = w.work_offers(Worker::Survivor, &Target::Square(PLANT));
     assert!(offers.iter().all(|o| o.job.id != "marloss_harvest"));
     resume(&start, &w);

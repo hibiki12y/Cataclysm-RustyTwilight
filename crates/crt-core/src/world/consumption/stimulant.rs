@@ -208,6 +208,7 @@ impl World<'_> {
     /// BN `Character::vomit` drug side effects: shorten `drunk` and end
     /// `pkill1`, `pkill2` and `pkill3` (leaving `pkill_l`).
     pub(in crate::world) fn vomit_drugs(&mut self) {
+        self.vomit_vitamins();
         if !self.in_wave(gates::SM_DRUGS) {
             return;
         }

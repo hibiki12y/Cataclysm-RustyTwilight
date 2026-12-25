@@ -413,6 +413,7 @@ impl Injuries {
                     happened.push(hurt_of(hurt));
                     lost += hurt;
                     self.pain = self.pain.saturating_add(1);
+                    care.bled.push(turn);
                     if part.is_vital() && state.hp == 0 {
                         break;
                     }
@@ -944,7 +945,10 @@ impl World<'_> {
         } else {
             Until::Done
         };
-        self.advance_interval(moves, until).map(drop)
+        let start = self.elapsed_moves;
+        let done = self.advance_interval(moves, until).map(drop);
+        self.rooted(start);
+        done
     }
 
     pub(super) fn advance_activity(&mut self, moves: u32) -> Result<()> {
@@ -1238,9 +1242,11 @@ impl World<'_> {
                 break;
             }
         }
+        let bled = std::mem::take(&mut care.bled);
         for event in happened {
             self.happened(event);
         }
+        self.bleed_iron(&bled);
         if injured {
             self.reset_aim();
         }
