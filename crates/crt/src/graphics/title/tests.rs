@@ -46,8 +46,9 @@ fn edit_seed_without_overflow() {
 #[test]
 fn shortcuts_follow_the_current_page() {
     let mut title = Title::default();
-    assert_eq!(title.event(key(Keycode::UP)), Some(Action::Focus(2)));
+    assert_eq!(title.event(key(Keycode::UP)), Some(Action::Focus(3)));
     assert_eq!(title.event(key(Keycode::N)), Some(Action::New));
+    assert_eq!(title.event(key(Keycode::T)), Some(Action::Tutorial));
     assert_eq!(title.event(key(Keycode::F3)), Some(Action::Load));
     title.page = Page::Continue;
     assert_eq!(title.event(key(Keycode::KP_2)), Some(Action::Focus(1)));

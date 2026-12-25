@@ -11,7 +11,7 @@ use super::{
     scene::Scene,
     screen::{map_mode, plain, scrollable, Screen},
     sight::Seen,
-    Language, View,
+    tutorial, Language, View,
 };
 use crate::{
     client::{
@@ -33,6 +33,9 @@ pub(crate) struct Snapshot {
     /// save, load, slot and quit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<Prompt>,
+    /// The tutorial lesson that covers the game.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lesson: Option<tutorial::Card>,
     /// The route, the save slots and the last refusal of this front end.
     pub status: Status,
     /// Draw the scene. Otherwise the screen replaces it.
@@ -224,6 +227,7 @@ impl Snapshot {
             mode: game.mode,
             action: game.action_number(),
             question: question::prompt(game, language),
+            lesson: tutorial::card(game, language),
             status,
             map: map_mode(game),
             editing: game.editing(),

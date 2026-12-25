@@ -8,6 +8,7 @@ pub(super) mod tests;
 use super::{key_char, with_window, Storage, Window};
 use crate::{
     checkpoint::{self, Autosave, Slot},
+    client::slots::Slots,
     controls::Session,
     translate::{Languages, Locale, LOCALES},
 };
@@ -33,6 +34,7 @@ enum Page {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Action {
     New,
+    Tutorial,
     Load,
     Back,
     Quit,
@@ -85,7 +87,7 @@ pub(crate) fn run(
 impl Title {
     fn count(&self) -> usize {
         match self.page {
-            Page::Home => 3,
+            Page::Home => 4,
             Page::Create => Field::ALL.len(),
             Page::Continue => 4,
             Page::Language => LOCALES.len(),
@@ -150,6 +152,7 @@ impl Title {
                     Keycode::ESCAPE => Some(Back),
                     Keycode::Q => Some(Quit),
                     Keycode::N if self.page == Page::Home => Some(New),
+                    Keycode::T if self.page == Page::Home => Some(Tutorial),
                     Keycode::L | Keycode::F3 if self.page == Page::Home => Some(Load),
                     Keycode::UP => Some(self.focus(-1)),
                     Keycode::DOWN | Keycode::TAB => Some(self.focus(1)),
@@ -179,7 +182,7 @@ impl Title {
     fn begin(&mut self, mut action: Action, current: usize) -> Option<Action> {
         use Action::*;
         if self.page == Page::Home && action == Confirm {
-            action = [New, Load, Quit][self.index];
+            action = [New, Tutorial, Load, Quit][self.index];
         }
         self.error = None;
         if action != Confirm {
@@ -250,6 +253,16 @@ impl Title {
                     self.page = Page::Create;
                     self.index = 0;
                 }
+                Tutorial => {
+                    self.busy(window)?;
+                    match self.tutorial(window, paths) {
+                        Ok(Played(exit)) => return exit,
+                        Err(e) => {
+                            eprintln!("{e:#}");
+                            self.error = Some(e.to_string());
+                        }
+                    }
+                }
                 Load => {
                     self.page = Page::Continue;
                     self.index = window.client.slots.active;
@@ -298,6 +311,20 @@ impl Title {
         let game = creator.session(&self.draft)?;
         window.client.slots.active = 0;
         window.campaign(paths, game, &creator.data, creator.maps(), None, false)
+    }
+
+    /// The tutorial has slots of its own, beside those of the campaigns.
+    fn tutorial(&self, window: &mut Window, paths: &Paths) -> Result<Played> {
+        let (data, maps) = crate::compat::start_maps(paths.data, None)?;
+        let game = crate::mission::tutorial_session(&data, &maps)?;
+        let path = crate::mission::tutorial_path(paths.save);
+        window.client.slots = Slots::new(&path);
+        let paths = Paths {
+            data: paths.data,
+            save: paths.save.map(|_| path.as_path()),
+            auto: None,
+        };
+        window.campaign(&paths, game, &data, &maps, None, false)
     }
 
     fn resume(&self, window: &mut Window, paths: &Paths) -> Result<Played> {

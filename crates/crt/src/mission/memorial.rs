@@ -56,7 +56,11 @@ impl Session<'_> {
     /// or a script, writes nothing.
     pub(crate) fn leave_memorial(&mut self) {
         let world = &self.mission.world;
-        if world.hp() != 0 || !world.in_wave(gates::MISC_SCORES_MEMORIAL) {
+        // A lesson game leaves no memorial among those of the campaigns.
+        if world.hp() != 0
+            || !world.in_wave(gates::MISC_SCORES_MEMORIAL)
+            || self.mission.tutorial().is_some()
+        {
             return;
         }
         let Some(dir) = self.export_dir().filter(|dir| dir.is_dir()) else {

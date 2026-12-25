@@ -124,6 +124,17 @@ pub(in crate::world) struct BirthCause {
     pub(in crate::world) shape: fn(&mut Monster<'_>, &Birth),
 }
 
+/// A basic zombie spawned by the tutorial's weapon or firearm lessons.
+static TUTORIAL_ZOMBIE: BirthCause = BirthCause {
+    name: "tutorial_zombie",
+    wave: crate::world::gates::MISC_TUTORIAL,
+    body_only: false,
+    allows: |_, birth| {
+        birth.maker.is_none() && birth.side == Side::Wild && birth.kind == "mon_zombie"
+    },
+    shape: |_, _| {},
+};
+
 /// Every cause of a permanent birth without a record of its own.
 static BIRTHS: &[&BirthCause] = &[
     &super::spores::AGAIN,
@@ -155,6 +166,7 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::tactics::fungi::FUNGAL_YOUNG,
     &crate::world::tactics::fungi::FUNGAL_HEDGEROW,
     &crate::world::tactics::fungi::FUNGAL_TENDRIL,
+    &TUTORIAL_ZOMBIE,
     #[cfg(test)]
     &tests::NEST,
 ];
@@ -302,6 +314,20 @@ impl<'a> World<'a> {
             .births
             .push(birth);
         Ok(slot)
+    }
+
+    /// Place a basic zombie for the tutorial's weapon or firearm lesson as a
+    /// recorded permanent birth so checkpoints rebuild it faithfully.
+    pub fn spawn_tutorial_zombie(&mut self, position: Point) -> Result<usize> {
+        self.give_birth(
+            &TUTORIAL_ZOMBIE,
+            Newborn {
+                kind: "mon_zombie",
+                maker: None,
+                side: Side::Wild,
+                position,
+            },
+        )
     }
 
     /// Rebuild every recorded birth on the map where it happened, dead and

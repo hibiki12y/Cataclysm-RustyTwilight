@@ -210,6 +210,11 @@ impl<'a> Map<'a> {
         }
     }
 
+    /// Put a hand-drawn floor one level under the ground, where it is dark.
+    pub fn bury(&mut self) {
+        self.elevation = -1;
+    }
+
     /// A single-floor preview uses raw BN movement costs. On an actual
     /// upper level, air is transparent but cannot support a standing actor.
     pub(crate) fn set_elevation(&mut self, z: i8) {

@@ -52,6 +52,9 @@ pub(super) struct MissionState {
     battery: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sector_battery: Option<Point>,
+    /// The tutorial lessons that were shown.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    lessons: std::collections::BTreeSet<String>,
     last: Option<(Outcome<String>, u64)>,
     /// When an action without an outcome began. Only the news that [`dated`]
     /// looks for need it.
@@ -146,6 +149,7 @@ impl MissionState {
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
+            lessons: game.tutorial().map(|t| t.seen.clone()).unwrap_or_default(),
             last,
             began: Some(session.action_start()).filter(|&at| {
                 game.last.is_none() && dated(&game.world) && at < game.world.elapsed_moves()
@@ -189,7 +193,11 @@ impl MissionState {
             game.restore_refuge(region)?;
         }
         game.redraw_native_areas(&self.world)?;
+        let tutorial = initial.tutorial().is_some();
         game.world.restore_snapshot(&self.world, |id| {
+            if tutorial {
+                return initial.tutorial_floor(data, id);
+            }
             if let Some(campaign) = &mut game.campaign {
                 return campaign.restore_region(data, id);
             }
@@ -200,7 +208,16 @@ impl MissionState {
             campaign.validate()?;
             game.world.validate_resident_zones()?;
             game.world.validate_vehicle_zones()?;
-            if game.levels_enabled() {
+            if tutorial {
+                let zones: std::collections::BTreeSet<_> = game.world.visited_zones().collect();
+                ensure!(
+                    zones.contains("valley")
+                        && zones
+                            .iter()
+                            .all(|&z| z == "valley" || z == crate::mission::tutorial::BASEMENT),
+                    "invalid tutorial floors"
+                );
+            } else if game.levels_enabled() {
                 game.world.validate_site_zones(campaign.stairs())?;
             }
         }
@@ -576,6 +593,23 @@ impl MissionState {
         ensure!(valid, "saved mission phase is inconsistent with the world");
         game.battery = self.battery;
         game.sector_battery = self.sector_battery;
+        let seen = self.lessons.clone();
+        ensure!(
+            seen.iter()
+                .all(|id| crate::view::tutorial::LESSONS.iter().any(|l| l.id == id)),
+            "unknown tutorial lesson"
+        );
+        let lessons_on = game.lessons_on();
+        match game.campaign.as_mut().and_then(|c| c.tutorial.as_mut()) {
+            Some(tutorial) => {
+                ensure!(
+                    seen.is_empty() || lessons_on,
+                    "tutorial lessons without their rules"
+                );
+                tutorial.seen = seen;
+            }
+            None => ensure!(seen.is_empty(), "lessons without a tutorial"),
+        }
         game.phase = self.phase;
         game.last = self
             .last

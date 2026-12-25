@@ -174,6 +174,7 @@ pub const MISC_SCORES_MEMORIAL: u16 = OPEN; // X01
 pub const MISC_STATISTICS_EVENTS: u16 = OPEN; // X01
 pub const MISC_STATISTICS_GOALS: u16 = OPEN; // X01
 pub const MISC_SURFACE_TOOLS: u16 = OPEN; // X02
+pub const MISC_TUTORIAL: u16 = OPEN; // X04
 pub const NPC_AGGRESSION: u16 = OPEN; // N10
 pub const NPC_BACKLOG: u16 = OPEN; // N05
 pub const NPC_CLASS_LESSON: u16 = OPEN; // N05
