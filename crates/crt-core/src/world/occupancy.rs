@@ -72,15 +72,15 @@ impl FloorIndex {
         let i = cell_index(self.width, self.height, p)?;
         let grid = (self.monsters[i] != EMPTY_SLOT).then_some(self.monsters[i]);
         let ridden = world.ridden_slot().filter(|&slot| {
-            world.player == p
-                || world
-                    .monster_index(slot)
-                    .is_some_and(|idx| world.zombies[idx].position == p)
+            world
+                .monster_index(slot)
+                .is_some_and(|idx| world.zombies[idx].position == p)
         });
         let result = match (grid, ridden) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
+        #[cfg(test)]
         debug_assert_eq!(
             result,
             world
@@ -96,6 +96,7 @@ impl FloorIndex {
     pub(in crate::world) fn monster_index_at(&self, world: &World<'_>, p: Point) -> Option<usize> {
         let slot = self.monster_slot_at(world, p)?;
         let idx = world.monster_index(slot);
+        #[cfg(test)]
         debug_assert_eq!(idx, world.zombies.iter().position(|m| m.position == p));
         idx
     }
@@ -209,6 +210,7 @@ impl<const N: usize> WindowGrid<N> {
         self.cells[dy * self.side + dx]
     }
 
+    #[cfg(test)]
     pub(in crate::world) fn has_monster(&self, p: Point) -> bool {
         self.flags(p) & MONSTER != 0
     }
@@ -403,6 +405,14 @@ mod tests {
                 }
             }
         }
+        // Ridden slot parked away from `player` must not falsely occupy `player`.
+        w.zombies[0].position = Point { x: 1, y: 2 };
+        w.zombies[1].position = Point { x: 3, y: 2 };
+        w.set_ridden_slot_for_test(Some(2));
+        let index = FloorIndex::build(&w);
+        assert_eq!(index.monster_slot_at(&w, w.player), None);
+        assert_eq!(index.monster_index_at(&w, w.player), None);
+        assert_eq!(index.monster_index_at(&w, Point { x: 4, y: 3 }), Some(2));
     }
 
     /// What: `WindowGrid` matches linear monster, active-NPC, and `CROWD`

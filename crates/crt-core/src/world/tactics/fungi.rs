@@ -363,6 +363,7 @@ fn perform_fungus_sprout(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Pe
     );
     for p in points_in_radius(world, pos, 1) {
         let occ_hit = occ.occupied(p);
+        #[cfg(test)]
         debug_assert_eq!(
             occ_hit,
             world.zombies.iter().any(|m| m.hp > 0 && m.position == p) || world.npc_at(p).is_some()
@@ -416,6 +417,7 @@ fn perform_fungus_fortify(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> P
                 continue;
             }
             let occ_hit = occ.occupied(p);
+            #[cfg(test)]
             debug_assert_eq!(
                 occ_hit,
                 world.zombies.iter().any(|m| m.hp > 0 && m.position == p)

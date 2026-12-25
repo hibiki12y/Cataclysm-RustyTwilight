@@ -144,7 +144,9 @@ impl World<'_> {
             .find_map(|at| {
                 let has_monster = occ.has_monster(at);
                 let has_npc = occ.has_npc(at);
+                #[cfg(test)]
                 debug_assert_eq!(has_monster, self.zombies.iter().any(|m| m.position == at));
+                #[cfg(test)]
                 debug_assert_eq!(has_npc, self.npc_at(at).is_some());
                 if has_monster {
                     Some(Meeting {

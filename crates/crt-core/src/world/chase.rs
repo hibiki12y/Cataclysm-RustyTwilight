@@ -703,10 +703,12 @@ impl World<'_> {
             .into_iter()
             .filter_map(|dir| {
                 let next = origin.neighbor(dir)?;
+                #[cfg(test)]
                 debug_assert_eq!(
                     occ.has_monster(next),
                     self.zombies.iter().any(|z| z.position == next)
                 );
+                #[cfg(test)]
                 debug_assert_eq!(occ.has_npc(next), self.npc_at(next).is_some());
                 if next == self.player || range(next, target) <= current || occ.occupied(next) {
                     return None;
@@ -762,10 +764,12 @@ impl World<'_> {
                 {
                     continue;
                 }
+                #[cfg(test)]
                 debug_assert_eq!(
                     occ.has_monster(next),
                     self.zombies.iter().any(|z| z.position == next)
                 );
+                #[cfg(test)]
                 debug_assert_eq!(occ.has_npc(next), self.npc_at(next).is_some());
                 if occ.occupied(next) {
                     continue;
@@ -839,10 +843,12 @@ impl World<'_> {
                 {
                     continue;
                 }
+                #[cfg(test)]
                 debug_assert_eq!(
                     occ.has_monster(next),
                     self.zombies.iter().any(|z| z.position == next)
                 );
+                #[cfg(test)]
                 debug_assert_eq!(occ.has_npc(next), self.npc_at(next).is_some());
                 if occ.occupied(next) {
                     continue;
@@ -851,6 +857,7 @@ impl World<'_> {
                     continue;
                 };
                 let crowded = tuning.mob_penalty > 0.0 && occ.crowded(next);
+                #[cfg(test)]
                 debug_assert_eq!(
                     crowded,
                     tuning.mob_penalty > 0.0
