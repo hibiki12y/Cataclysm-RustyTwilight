@@ -20,7 +20,14 @@ import {
   xtermColor,
   ZOOMS,
 } from '../protocol.js';
-import { directionArrow, reprojectPan, Viewport } from '../renderer.js';
+import {
+  belowShadeAlpha,
+  buildRenderLayers,
+  directionArrow,
+  MapRenderer,
+  reprojectPan,
+  Viewport,
+} from '../renderer.js';
 
 test('key-to-Command mapping translates physical keys and client shortcuts', () => {
   const mapSnap = { map: true, mode: 'move', editing: false, question: null };
@@ -309,4 +316,116 @@ test('xtermColor, text helpers, and refusal messages work cleanly', () => {
   assert.equal(utf8ByteLength('abc'), 3);
   assert.match(refusalText('unreachable', 'en'), /No known route/);
   assert.match(refusalText('unreachable', 'ko'), /경로/);
+});
+
+test('Snapshot.lesson closes only on Enter/Space/Esc and suppresses repeats', () => {
+  const lessonSnap = {
+    map: true,
+    mode: 'move',
+    question: null,
+    lesson: { title: 'Tutorial', text: 'Welcome!', hint: 'Enter: Close' },
+  };
+  const liveSnap = { map: true, mode: 'move', question: null, lesson: null };
+  const guard = new KeyRepeatGuard();
+
+  for (const key of ['Enter', ' ', 'Escape']) {
+    assert.deepEqual(translateDomKey({ key, repeat: false }, lessonSnap), {
+      kind: 'command',
+      command: { cmd: 'back' },
+    });
+    assert.equal(translateDomKey({ key, repeat: true }, lessonSnap), null);
+  }
+  for (const key of ['ArrowRight', 'w', 'r', 'q', 'F5']) {
+    assert.equal(translateDomKey({ key, repeat: false }, lessonSnap), null);
+  }
+  assert.equal(guard.shouldIgnore({ key: ' ', code: 'Space', repeat: false }, lessonSnap), false);
+  assert.equal(guard.shouldIgnore({ key: ' ', code: 'Space', repeat: true }, liveSnap), true);
+  assert.equal(guard.shouldIgnore({ key: 'ArrowRight', code: 'ArrowRight', repeat: false }, lessonSnap), false);
+  assert.equal(guard.shouldIgnore({ key: 'ArrowRight', code: 'ArrowRight', repeat: true }, liveSnap), true);
+});
+
+test('scene.below renders after ground with furniture, contents, actors, and depth shade', () => {
+  const rect = { x: 0, y: 0, w: 400, h: 400 };
+  const pos = { x: 5, y: 5 };
+  const key = (pos.y << 16) | pos.x;
+  const below = {
+    at: pos,
+    depth: 2,
+    terrain: { id: 0, glyph: '.' },
+    furniture: { id: 1, glyph: 'h' },
+    vehicle: { facing: 'north', parts: [{ id: 2, broken: false, open: false }], origin: true },
+    item: 3,
+    more_items: true,
+    body: { at: pos, id: 4, rises: true },
+    npc: { at: pos, seed: 7, hostile: true },
+    monster: { at: pos, id: 5, glyph: 'Z', burning: true },
+  };
+  const scene = {
+    zone: 'valley',
+    floor: 1,
+    width: 10,
+    height: 10,
+    ids: ['t_floor', 'f_chair', 'frame', 'rock', 'mon_zombie', 'mon_zombie'],
+    cells: [{ seen: 'shown', at: pos, terrain: { id: 0, glyph: ' ' }, furniture: { id: 1, glyph: '+' } }],
+    below: [below],
+    bodies: [],
+    npcs: [],
+    monsters: [],
+    player: { at: { x: 5, y: 6 }, female: false, worn: [], wielded: null },
+  };
+  const cellMap = new Map([[key, scene.cells[0]]]);
+  const belowMap = new Map([[key, below]]);
+
+  // Verify ground -> below -> objects order in both square and isometric projections.
+  for (const projection of ['square', 'isometric']) {
+    const view = new Viewport({ projection, focus: pos, width: 48, rect });
+    const { layers } = buildRenderLayers(scene, [pos], view, [0, 0], () => true, cellMap, belowMap);
+    const cellKinds = layers.filter((l) => l.pos.x === pos.x && l.pos.y === pos.y).map((l) => l.kind);
+    assert.deepEqual(cellKinds, ['ground', 'below', 'objects'], projection);
+  }
+
+  // Verify drawBelow renders terrain, furniture, vehicle, item, body, npc, monster, and depth shade.
+  const fills = [];
+  const texts = [];
+  const fakeCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+    fillRect(x, y, w, h) {
+      fills.push({ style: this.fillStyle, x, y, w, h });
+    },
+    strokeRect() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    fill() {
+      fills.push({ style: this.fillStyle });
+    },
+    stroke() {},
+    fillText(text) {
+      texts.push(text);
+    },
+  };
+  const fakeCanvas = { getContext: () => fakeCtx };
+  const renderer = new MapRenderer(fakeCanvas);
+  renderer.drawBelow(scene, below, { x: 0, y: 0, w: 48, h: 48 });
+
+  assert.ok(texts.includes('.'), 'below terrain glyph');
+  assert.ok(texts.includes('h'), 'below furniture glyph (no seen gate)');
+  assert.ok(texts.includes('V'), 'below vehicle');
+  assert.ok(texts.includes('*'), 'below item');
+  assert.ok(texts.includes('%'), 'below body');
+  assert.ok(texts.includes('@'), 'below npc');
+  assert.ok(texts.includes('Z'), 'below monster');
+  assert.ok(texts.includes('▲'), 'below burning monster flame');
+
+  const expectedAlpha = belowShadeAlpha(2);
+  assert.equal(expectedAlpha, (70 + 40) / 255);
+  assert.equal(belowShadeAlpha(9), (70 + 80) / 255);
+  const lastFill = fills[fills.length - 1];
+  assert.equal(lastFill.style, `rgba(12, 24, 40, ${expectedAlpha.toFixed(4)})`);
 });

@@ -93,7 +93,7 @@ export class KeyRepeatGuard {
       return true;
     }
     const id = event.code || event.key;
-    const asked = Boolean(snapshot?.question);
+    const asked = Boolean(snapshot?.question || snapshot?.lesson);
     const repeat = Boolean(event.repeat);
     if (repeat && (asked || this.answered === id || !REPEATABLE_KEYS.has(event.key))) {
       return true;
@@ -202,6 +202,17 @@ export function translateDomKey(event, snapshot) {
     }
     const yes = !hasModifier && (event.key === 'y' || event.key === 'Y');
     return { kind: 'command', command: { cmd: 'answer', yes } };
+  }
+
+  // Tutorial lesson card: matches graphics/mod.rs (Enter/Space/Esc close it).
+  if (snapshot?.lesson) {
+    if (event.repeat || BARE_MODIFIERS.has(event.key) || hasModifier) {
+      return null;
+    }
+    if (event.key === 'Enter' || event.key === ' ' || event.key === 'Escape') {
+      return { kind: 'command', command: { cmd: 'back' } };
+    }
+    return null;
   }
 
   // Client-only function shortcuts outside modal questions.

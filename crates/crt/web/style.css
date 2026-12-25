@@ -863,8 +863,30 @@ button.screen-row:hover:not(:disabled) {
   display: none;
 }
 
+.overlay-lesson {
+  z-index: 50;
+}
+
 .overlay-top {
   z-index: 60;
+}
+
+.dialog-card-wide {
+  width: min(640px, 100%);
+}
+
+.dialog-body-wrap {
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+
+.dialog-single-action {
+  display: flex;
+  justify-content: center;
+}
+
+.dialog-single-action .dialog-btn {
+  min-width: 200px;
 }
 
 .dialog-card {
