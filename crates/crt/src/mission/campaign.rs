@@ -1,6 +1,8 @@
 //! A trip is a normal step out of an edge gate. Only the first trip to
 //! a coordinate asks mapgen to build that area. The world owns all changes.
 
+mod tunnels;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
@@ -453,8 +455,9 @@ impl<'a> Campaign<'a> {
     }
 
     /// Saved roads may loop. All visits must be reachable from the valley
-    /// through a chain of orthogonally adjacent visited maps.
-    pub(crate) fn validate(&self) -> Result<()> {
+    /// through a chain of orthogonally adjacent visited maps, above ground or
+    /// through the tunnels `below` these regions.
+    pub(crate) fn validate(&self, below: &BTreeSet<RegionCoord>) -> Result<()> {
         ensure!(
             self.building.is_none() || self.names.contains_key(&Building::REGION),
             "missing starting building"
@@ -466,12 +469,15 @@ impl<'a> Campaign<'a> {
                 .into_iter()
                 .filter_map(|dir| self.connected(coord, dir))
             {
-                if self.names.contains_key(&next) && seen.insert(next) {
+                if (self.names.contains_key(&next) || below.contains(&next)) && seen.insert(next) {
                     pending.push(next);
                 }
             }
         }
-        ensure!(seen.len() == self.names.len(), "disconnected campaign map");
+        ensure!(
+            self.names.keys().all(|coord| seen.contains(coord)),
+            "disconnected campaign map"
+        );
         Ok(())
     }
 }
@@ -611,6 +617,9 @@ impl Mission<'_> {
 
     fn floor_name(&self, coord: LevelCoord) -> Option<&str> {
         let c = self.campaign.as_ref()?;
+        if let Some(tunnel) = c.tunnel(coord) {
+            return Some(tunnel.name());
+        }
         if let Some(building) = c.building_at(coord.region) {
             return building.sections(coord.z).map(|_| building.id.as_str());
         }
@@ -695,6 +704,7 @@ impl Mission<'_> {
             building.travel(&mut self.world, dir)?;
         } else {
             c.plan.travel_vertical(&mut self.world, c.maps, dir)?;
+            self.name_surface()?;
         }
         self.finish_floor_change(before)
     }
@@ -759,7 +769,7 @@ impl Mission<'_> {
                 .flatten();
         }
         if self.world.elevation() != 0 {
-            return None;
+            return self.tunnel_exit(dir);
         }
         let coord = self.region_coord();
         if campaign
@@ -917,6 +927,9 @@ impl Mission<'_> {
     }
 
     fn change_region(&mut self, dir: Direction) -> Result<()> {
+        if self.world.elevation() != 0 {
+            return self.change_tunnel(dir);
+        }
         let coord = self
             .region_coord()
             .neighbor(dir)

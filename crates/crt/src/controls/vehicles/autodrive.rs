@@ -293,6 +293,11 @@ mod tests {
             game.mission.world.active_zone()
         );
         // The new region is named, so that a save can restore it.
-        game.mission.campaign.as_ref().unwrap().validate().unwrap();
+        game.mission
+            .campaign
+            .as_ref()
+            .unwrap()
+            .validate(&Default::default())
+            .unwrap();
     }
 }

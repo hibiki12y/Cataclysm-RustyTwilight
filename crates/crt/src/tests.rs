@@ -801,6 +801,7 @@ mod pickup;
 mod pouring;
 mod ranged_routes;
 pub(crate) mod traps;
+mod tunnels;
 mod weapon_wear;
 mod world_mods;
 

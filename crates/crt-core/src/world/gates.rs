@@ -280,6 +280,7 @@ pub const W_INTERIOR: u16 = OPEN; // W02
 pub const W_LEDGES: u16 = OPEN; // W17
 pub const W_LOCKS: u16 = OPEN; // W01, W06
 pub const W_MACHINES: u16 = OPEN; // W02
+pub const W_MAPGEN_LEVELS: u16 = OPEN; // W09
 pub const W_MAPGEN_RULES: u16 = OPEN; // W09
 pub const W_MAPGEN_VEHICLES: u16 = OPEN; // W09
 pub const W_PAYMENT: u16 = OPEN; // W07

@@ -61,6 +61,8 @@ mod nested_mapgen;
 mod overmap;
 #[path = "../parked_fields.rs"]
 mod parked_fields;
+#[path = "../procedural_floors.rs"]
+mod procedural_floors;
 #[path = "../sector_sweep.rs"]
 mod sector_sweep;
 #[path = "../shaft.rs"]

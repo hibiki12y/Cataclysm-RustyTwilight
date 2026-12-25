@@ -233,6 +233,9 @@ impl World<'_> {
             .collect::<Result<BTreeSet<_>>>()?;
         for coord in coords.iter().filter(|c| c.z != 0) {
             let map = self.zone_map(&coord.zone_id()).context("missing floor")?;
+            if map.is_tunnel() {
+                continue;
+            }
             if coord.z == 1
                 && coord.region == super::Building::REGION
                 && self.connected_mill_roof(map)
@@ -279,6 +282,12 @@ impl World<'_> {
         }
         Ok(())
     }
+}
+
+fn manhole_cover(map: &Map<'_>) -> Option<Point> {
+    (0..map.height())
+        .flat_map(|y| (0..map.width()).map(move |x| Point { x, y }))
+        .find(|&p| map.at(p).is_some_and(|c| c.terrain.id == "t_manhole_cover"))
 }
 
 pub(crate) fn closest(
@@ -332,6 +341,16 @@ impl Frontier {
             coord.z != 0 && (-10..=10).contains(&coord.z),
             "expected a non-surface floor"
         );
+        if let Some(tunnel) = self.tunnel(coord) {
+            let (world, seed) = self.tunnel_map(data, coord, tunnel)?;
+            return Ok(LevelRegion {
+                coord,
+                seed,
+                map_id: tunnel.map_id(),
+                base_only: false,
+                world,
+            });
+        }
         let surface = if coord.region == RegionCoord::VALLEY {
             if coord.z < 0 {
                 "shelter".into()
@@ -420,7 +439,14 @@ impl Frontier {
                 world.visited_zones().count() < WorldSnapshot::MAX_ZONES,
                 "visited region limit reached"
             );
-            Some(self.generate_level(world.map().catalog(), maps, to)?.world)
+            let data = world.map().catalog();
+            // A sewer can lead below a region that nobody has walked through.
+            Some(if to.z == 0 {
+                let surface = self.generate(data, maps, to.region)?;
+                World::from_sector(surface.generated, surface.seed)?
+            } else {
+                self.generate_level(data, maps, to)?.world
+            })
         } else {
             None
         };
@@ -439,10 +465,19 @@ impl Frontier {
                 y: world.player().y % SECTOR_SIZE,
             }
         };
-        let arrival = closest(destination, origin, dir.opposite(), world.distance)
-            .context("missing return stairs")?;
+        let stairs = closest(destination, origin, dir.opposite(), world.distance);
+        // BN climbs out through a closed manhole and pushes its cover aside.
+        let cover = if stairs.is_none() && dir == Vertical::Up && self.tunnel(from).is_some() {
+            manhole_cover(destination)
+        } else {
+            None
+        };
+        let arrival = stairs.or(cover).context("missing return stairs")?;
         let cost = world.elapsed_cost(MOVES_PER_TURN);
         world.enter_zone_at(&id, fresh, arrival)?;
+        if cover.is_some() {
+            world.push_off_manhole_cover(arrival)?;
+        }
         world.advance_travel(cost)?;
         Ok(to)
     }
