@@ -83,7 +83,7 @@ const EVENTS: [&str; 62] = [
 ];
 
 /// The events that CRT counts. A statistic that needs another one has no value.
-const RECORDED: [&str; 13] = [
+const RECORDED: [&str; 15] = [
     "avatar_moves",
     "character_gets_headshot",
     "character_heals_damage",
