@@ -161,6 +161,7 @@ impl World<'_> {
             item: self.item_id(serving.kind),
             flags: &def.flags,
             details: data.food_details(serving.kind)?,
+            cooked_fun: serving.item.and_then(|id| self.cooked_food_fun(id)),
             stats: serving.stats,
             rot: if shelf == 0 {
                 0.0
@@ -413,6 +414,7 @@ impl World<'_> {
             item: self.item_id(serving.kind),
             flags: &def.flags,
             details,
+            cooked_fun: None,
             stats: serving.stats,
             rot: if shelf == 0 {
                 0.0

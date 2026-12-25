@@ -45,7 +45,6 @@ impl World<'_> {
     }
 
     /// Saved `comestible_fun` taste override for a physical item, if any.
-    #[allow(dead_code)] // Read by tests and future meal-enjoyment consumers.
     pub fn cooked_food_fun(&self, id: u64) -> Option<i32> {
         if !self.in_wave(gates::LUA_CORE_EVENTS_COOKING) {
             return None;
@@ -100,6 +99,7 @@ mod tests {
         let mut w = World::new(spec.build(catalog).unwrap(), Point { x: 1, y: 0 }).unwrap();
         w.enable_wave(wave).unwrap();
         w.set_survivor(Survivor::new(catalog)).unwrap();
+        w.enable_needs().unwrap();
         if level > 0 {
             let mut profile = crate::character::CharacterProfile::valley(Survivor::new(catalog), 1);
             profile.skills.insert("cooking".to_owned(), level);
@@ -138,6 +138,7 @@ mod tests {
         let report = w.craft(recipes, "test_meal", 1).unwrap();
         let id = report.produced[0];
         assert_eq!(w.cooked_food_fun(id), Some(30));
+        assert_eq!(w.meal_preview(id).unwrap().taste.fun, 30);
 
         let saved = w.snapshot().unwrap();
         let mut reloaded = world_with_cooking(Wave::CURRENT, 10);
@@ -145,11 +146,19 @@ mod tests {
             .restore_snapshot(&saved, |_| unreachable!("one zone"))
             .unwrap();
         assert_eq!(reloaded.cooked_food_fun(id), Some(30));
+        assert_eq!(reloaded.meal_preview(id).unwrap().taste.fun, 30);
+
+        let mut base = world_with_cooking(Wave::CURRENT, 0);
+        let base_report = base.craft(recipes, "test_meal", 1).unwrap();
+        let base_id = base_report.produced[0];
+        assert_eq!(base.cooked_food_fun(base_id), None);
+        assert_eq!(base.meal_preview(base_id).unwrap().taste.fun, 20);
 
         let mut old = world_with_cooking(Wave::of_release("0.209.0").unwrap(), 10);
         let old_report = old.craft(recipes, "test_meal", 1).unwrap();
         let old_id = old_report.produced[0];
         assert_eq!(old.cooked_food_fun(old_id), None);
+        assert!(old.meal_preview(old_id).is_none());
         assert!(old
             .item_state(old_id)
             .map_or(true, |s| !s.vars.contains_key(COMESTIBLE_FUN)));
