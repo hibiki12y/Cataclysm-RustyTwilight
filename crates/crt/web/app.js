@@ -19,11 +19,14 @@ import {
 import {
   buildClientMessage,
   canSendCommand,
+  isTuiKeybindLine,
   KeyRepeatGuard,
   loadPreferences,
+  localizeInspectText,
   parseRole,
   plainLine,
   refusalText,
+  resolveInitialLanguage,
   savePreferences,
   SoundCursor,
   STRIDE_INTERVAL_MS,
@@ -93,6 +96,9 @@ const els = {
 
 const role = parseRole(window.location.search);
 const prefs = loadPreferences(window.localStorage);
+/** @type {'ko' | 'en'} */
+let activeLang = prefs.language ?? 'ko';
+document.documentElement.lang = activeLang;
 const renderer = new MapRenderer(els.mapCanvas);
 const soundCursor = new SoundCursor();
 const keyRepeatGuard = new KeyRepeatGuard();
@@ -265,7 +271,7 @@ function requestInspect(force = false) {
     (snapshot.mode === 'panel' && scene.focus) ||
     scene.player?.at;
   if (!target) return;
-  const key = `${snapshot.action}:${prefs.language}:${target.x},${target.y}`;
+  const key = `${snapshot.action}:${activeLang}:${target.x},${target.y}`;
   if (!force && key === lastInspectKey) return;
   lastInspectKey = key;
   sendMessage({ type: 'inspect', x: target.x, y: target.y });
@@ -278,8 +284,10 @@ function requestInspect(force = false) {
  */
 function recordSnapshotLogs(snap) {
   if (!snap) return;
-  const event = (snap.hud?.event ?? '').trim();
-  const msg = (snap.hud?.message ?? '').trim();
+  const rawEvent = (snap.hud?.event ?? '').trim();
+  const rawMsg = (snap.hud?.message ?? '').trim();
+  const event = isTuiKeybindLine(rawEvent) ? '' : rawEvent;
+  const msg = isTuiKeybindLine(rawMsg) ? '' : rawMsg;
   const key = `${snap.action}|${event}|${msg}`;
   if (key === lastLogKey) return;
   lastLogKey = key;
@@ -332,7 +340,7 @@ function updateUI() {
     {
       snapshot,
       role,
-      prefs,
+      prefs: { ...prefs, language: activeLang },
       tilesets: serverTilesets,
       lastRefused,
       connected,
@@ -350,7 +358,7 @@ function updateUI() {
     {
       snapshot,
       role,
-      lang: prefs.language,
+      lang: activeLang,
       inspect: inspectState,
       logs,
     },
@@ -360,18 +368,18 @@ function updateUI() {
     },
   );
 
-  renderListModal(els.listModal, els.cursorBanner, snapshot, role, prefs.language, {
+  renderListModal(els.listModal, els.cursorBanner, snapshot, role, activeLang, {
     onCommand: sendCommand,
     onEditSubmit: submitEditText,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
 
-  renderScreenModal(els.screenModal, snapshot, role, prefs.language, {
+  renderScreenModal(els.screenModal, snapshot, role, activeLang, {
     onCommand: sendCommand,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
 
-  renderSlotModal(els.slotModal, snapshot, role, prefs.language, {
+  renderSlotModal(els.slotModal, snapshot, role, activeLang, {
     onCommand: sendCommand,
   });
 
@@ -430,7 +438,7 @@ async function loadTileset(name) {
   tilesetLoading = true;
   loadingTilesetName = chosen;
   tilesetError = null;
-  const ko = prefs.language === 'ko';
+  const ko = activeLang === 'ko';
   setStatusBanner(ko ? `타일셋 로딩 중: ${chosen}…` : `Loading tileset: ${chosen}…`);
   updateUI();
   try {
@@ -465,9 +473,11 @@ async function loadTileset(name) {
 }
 
 function toggleLanguage() {
-  prefs.language = prefs.language === 'ko' ? 'en' : 'ko';
+  activeLang = activeLang === 'ko' ? 'en' : 'ko';
+  prefs.language = activeLang;
+  document.documentElement.lang = activeLang;
   savePreferences(window.localStorage, prefs);
-  sendMessage({ type: 'language', language: prefs.language });
+  sendMessage({ type: 'language', language: activeLang });
   requestInspect(true);
   updateUI();
 }
@@ -512,7 +522,7 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
   snapshot = nextSnapshot;
   lastRefused = refusedCode;
   if (refusedCode) {
-    pushLog('refused', refusalText(refusedCode, prefs.language));
+    pushLog('refused', refusalText(refusedCode, activeLang));
   }
   recordSnapshotLogs(snapshot);
   const cues = soundCursor.take(snapshot?.heard);
@@ -541,8 +551,11 @@ function handleServerMessage(msg) {
         savePreferences(window.localStorage, prefs);
       }
       soundCursor.reset();
+      renderer.resetMemory();
+      activeLang = resolveInitialLanguage(prefs, msg.snapshot?.language);
+      document.documentElement.lang = activeLang;
       applySnapshot(msg.snapshot, null);
-      if (msg.snapshot?.language && msg.snapshot.language !== prefs.language) {
+      if (prefs.language !== null && msg.snapshot?.language && msg.snapshot.language !== prefs.language) {
         sendMessage({ type: 'language', language: prefs.language });
       }
       if (renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset) {
@@ -556,8 +569,9 @@ function handleServerMessage(msg) {
       if (msg.reply === 'quit') {
         quitReceived = true;
         syncStrideTimer();
+        renderer.resetMemory();
         setStatusBanner(
-          prefs.language === 'ko' ? '게임이 종료되었습니다.' : 'Session ended.',
+          activeLang === 'ko' ? '게임이 종료되었습니다.' : 'Session ended.',
         );
       }
       applySnapshot(msg.snapshot, null);
@@ -568,7 +582,11 @@ function handleServerMessage(msg) {
       break;
     }
     case 'inspect': {
-      inspectState = { x: msg.x, y: msg.y, text: msg.text ?? '' };
+      inspectState = {
+        x: msg.x,
+        y: msg.y,
+        text: localizeInspectText(msg.text ?? '', activeLang),
+      };
       els.inspectCoords.textContent = `${inspectState.x}, ${inspectState.y}`;
       els.inspectText.textContent = inspectState.text || '—';
       break;
@@ -579,7 +597,7 @@ function handleServerMessage(msg) {
 function connect() {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const url = `${proto}//${window.location.host}/ws?role=${encodeURIComponent(role)}`;
-  setStatusBanner(prefs.language === 'ko' ? '서버에 연결 중…' : 'Connecting to server…');
+  setStatusBanner(activeLang === 'ko' ? '서버에 연결 중…' : 'Connecting to server…');
   ws = new WebSocket(url);
 
   ws.addEventListener('open', () => {
@@ -605,7 +623,7 @@ function connect() {
     syncStrideTimer();
     if (!quitReceived) {
       setStatusBanner(
-        prefs.language === 'ko'
+        activeLang === 'ko'
           ? '연결이 끊어졌습니다. 페이지를 새로고침하세요.'
           : 'Disconnected from server. Reload the page to reconnect.',
         true,

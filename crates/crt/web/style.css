@@ -40,6 +40,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -871,10 +875,6 @@ button.screen-row:hover:not(:disabled) {
   z-index: 60;
 }
 
-.dialog-card-wide {
-  width: min(640px, 100%);
-}
-
 .dialog-body-wrap {
   white-space: pre-wrap;
   line-height: 1.5;
@@ -900,6 +900,10 @@ button.screen-row:hover:not(:disabled) {
   flex-direction: column;
   gap: 12px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+}
+
+.dialog-card-wide {
+  width: min(640px, 100%);
 }
 
 .dialog-title {
