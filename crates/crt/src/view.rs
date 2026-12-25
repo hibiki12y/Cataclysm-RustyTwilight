@@ -1914,8 +1914,13 @@ impl View {
         self.screen(session, cols, rows).render(self.color)
     }
 
-    /// The painted text of a screen. Only `Screen::parse` reads it.
-    fn frame_content(&self, session: &Session, cols: u16, rows: u16, draw_map: bool) -> String {
+    /// The three header lines (title, objective, notice) plus whether the F1 hint fits in the title.
+    pub(super) fn frame_header(
+        &self,
+        session: &Session,
+        cols: u16,
+        draw_map: bool,
+    ) -> (Vec<String>, &'static str, bool) {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         let subtitle = match game.seed() {
@@ -1937,7 +1942,7 @@ impl View {
         } else {
             subtitle
         };
-        let mut lines = vec![
+        let lines = vec![
             format!(
                 " {}  {}    {}",
                 self.paint(PALE, "CATACLYSM"),
@@ -2032,6 +2037,14 @@ impl View {
                 None => String::new(),
             },
         ];
+        (lines, action_hint, hint_in_header)
+    }
+
+    /// The painted text of a screen. Only `Screen::parse` reads it.
+    fn frame_content(&self, session: &Session, cols: u16, rows: u16, draw_map: bool) -> String {
+        let tr = |ko, en| self.language.text(ko, en);
+        let game = &session.mission;
+        let (mut lines, action_hint, hint_in_header) = self.frame_header(session, cols, draw_map);
         #[cfg(feature = "lua")]
         if let Some(menu) = game.world.lua_start_menu() {
             let width = usize::from(cols.saturating_sub(3));

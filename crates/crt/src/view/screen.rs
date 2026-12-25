@@ -70,7 +70,8 @@ pub(crate) fn map_mode(game: &Session) -> bool {
 /// The screen has a free cursor that K and J move. In a text field, on the
 /// map, on the vehicle drive screen and in a direction prompt the same
 /// letters are text or actions.
-pub(crate) fn scrollable(game: &Session) -> bool {
+/// Variant of [`scrollable`] that reuses a precomputed panel row presence flag.
+pub(crate) fn scrollable_with(game: &Session, panel_has_rows: bool) -> bool {
     if game.editing() {
         return false;
     }
@@ -86,9 +87,16 @@ pub(crate) fn scrollable(game: &Session) -> bool {
         Mode::Powers | Mode::Tactics => true,
         Mode::Community => !game.community.field,
         Mode::Vehicle => game.vehicle.input != VehicleInput::Drive,
-        Mode::Panel => game.map_cursor().is_none() && !panels::visible(game).is_empty(),
+        Mode::Panel => game.map_cursor().is_none() && panel_has_rows,
         _ => false,
     }
+}
+
+pub(crate) fn scrollable(game: &Session) -> bool {
+    let has_rows = game.mode == Mode::Panel
+        && game.map_cursor().is_none()
+        && !panels::visible(game).is_empty();
+    scrollable_with(game, has_rows)
 }
 
 /// Only the contiguous numbered list containing the selected cursor can
@@ -286,12 +294,10 @@ impl View {
     pub(crate) fn screen(&self, game: &Session, cols: u16, rows: u16) -> Screen {
         self.question(game, cols, rows)
             .or_else(|| self.lesson(game, cols, rows))
-            .unwrap_or_else(|| self.assemble(game, (cols, rows), true))
+            .unwrap_or_else(|| self.assemble(game, (cols, rows), true, None))
     }
 
-    fn assemble(&self, game: &Session, size: (u16, u16), draw_map: bool) -> Screen {
-        let raw = self.frame_content(game, size.0, size.1, draw_map);
-        let mut screen = Screen::parse(&raw, game, size);
+    fn apply_refusal(&self, screen: &mut Screen, game: &Session, size: (u16, u16)) {
         // One place for every screen, over whatever the notice row showed.
         if let Some(Some(kind)) = game.refused {
             let (tone, text) = self.refusal(kind);
@@ -309,18 +315,46 @@ impl View {
                 }
             }
         }
-        // The rows of a list already know what they are and what they send.
-        let made = self.list_rows(game, size.0, size.1);
-        for (row, made) in screen.body.iter_mut().zip(made.into_iter().flatten()) {
-            (row.selected, row.pick) = (made.selected, made.pick);
+    }
+
+    fn assemble(
+        &self,
+        game: &Session,
+        size: (u16, u16),
+        draw_map: bool,
+        prepared: Option<&panels::PreparedPanel>,
+    ) -> Screen {
+        if game.mode == Mode::Panel
+            && game.map_cursor().is_none()
+            && game.stair_push.is_none()
+            && !game.start_menu_visible()
+        {
+            let header = self.frame_header(game, size.0, draw_map).0.join("\n");
+            let mut screen = Screen::parse(&header, game, size);
+            self.apply_refusal(&mut screen, game, size);
+            let mut body = match prepared {
+                Some(prepared) => self.list_rows_from(game, prepared.list.as_ref(), size.0, size.1),
+                None => self.list_rows(game, size.0, size.1).unwrap_or_default(),
+            };
+            body.push(panels::plain_row(panels::line(self.list_keys(game), None)));
+            screen.body = body;
+            return screen;
         }
+        let raw = self.frame_content(game, size.0, size.1, draw_map);
+        let mut screen = Screen::parse(&raw, game, size);
+        self.apply_refusal(&mut screen, game, size);
         screen
     }
 
-    /// The same screen for a client that draws the map by itself.
-    #[cfg(any(test, feature = "graphics"))]
-    pub(super) fn screen_without_map(&self, game: &Session, cols: u16, rows: u16) -> Screen {
-        self.assemble(game, (cols, rows), false)
+    /// Variant that reuses an already-prepared open list from `Snapshot::new`.
+    pub(super) fn screen_without_map_with(
+        &self,
+        game: &Session,
+        cols: u16,
+        rows: u16,
+        prepared: &panels::PreparedPanel,
+    ) -> Screen {
+        self.assemble(game, (cols, rows), false, Some(prepared))
     }
 }
 

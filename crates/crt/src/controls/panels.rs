@@ -438,7 +438,7 @@ impl Session<'_> {
     /// Act on a row of the open list, or only move the cursor there with
     /// [`SELECT`]. A client may send this late, so everything is checked.
     pub(crate) fn pick(&mut self, panel: &str, row: u64, action: char) -> Result<()> {
-        let (def, _) = self.shown(panel, row)?;
+        let (def, initial_enabled, built) = self.shown_list(panel, row)?;
         let menu = &self.panel;
         ensure!(
             menu.edit.is_none() && menu.cursor.is_none(),
@@ -452,11 +452,16 @@ impl Session<'_> {
             return Ok(());
         }
         // The actions of the row that the command names, not of the cursor.
-        let named = PanelMenu {
-            row: Some(row),
-            ..menu.clone()
+        let list = match built {
+            Some(list) if menu.row == Some(row) => list,
+            _ => {
+                let named = PanelMenu {
+                    row: Some(row),
+                    ..menu.clone()
+                };
+                (def.content)(self, &named, Language::default())
+            }
         };
-        let list = (def.content)(self, &named, Language::default());
         // An action for the whole list does not depend on the chosen row.
         let row = if list.whole.contains(&action) { 0 } else { row };
         let danger = list.rows.iter().any(|r| r.id == row && r.danger);
@@ -465,7 +470,8 @@ impl Session<'_> {
             danger && action == 'y' || list.actions.iter().any(|item| item.key == Some(action)),
             "no such action in this list"
         );
-        if !self.shown(panel, row)?.1 {
+        let enabled = row == 0 || initial_enabled;
+        if !enabled {
             // Old news would look like the answer to this key.
             self.notice = Some(Notice::Kept(Message::new(
                 Tone::Warn,
@@ -477,17 +483,37 @@ impl Session<'_> {
     }
 
     /// The list is still open and the row is still in it. The second value
-    /// says whether the row can act.
-    fn shown(&self, panel: &str, row: u64) -> Result<(&'static PanelDef, bool)> {
+    /// says whether the row can act; the third reuses the built panel.
+    fn shown_list(
+        &self,
+        panel: &str,
+        row: u64,
+    ) -> Result<(
+        &'static PanelDef,
+        bool,
+        Option<crate::view::panels::ListPanel>,
+    )> {
         let def = self.listed(panel)?;
         let menu = self.panel().filter(|menu| menu.id == panel);
         let menu = menu.ok_or(Gone("this list is closed"))?;
         if row == 0 {
-            return Ok((def, true));
+            return Ok((def, true, None));
         }
         let list = (def.content)(self, menu, Language::default());
-        let row = list.rows.iter().find(|r| r.id == row);
-        Ok((def, row.ok_or(Gone("this row is gone"))?.enabled))
+        let enabled = list
+            .rows
+            .iter()
+            .find(|r| r.id == row)
+            .ok_or(Gone("this row is gone"))?
+            .enabled;
+        Ok((def, enabled, Some(list)))
+    }
+
+    /// The list is still open and the row is still in it. The second value
+    /// says whether the row can act.
+    fn shown(&self, panel: &str, row: u64) -> Result<(&'static PanelDef, bool)> {
+        let (def, enabled, _) = self.shown_list(panel, row)?;
+        Ok((def, enabled))
     }
 
     /// Settle something in the open list. It is recorded only after success.
@@ -658,7 +684,7 @@ impl Session<'_> {
             }
             'k' | 'w' | 'j' | 's' => {
                 let ids = data::visible(self);
-                let row = data::selected(self);
+                let row = data::chosen_id(self.panel().and_then(|m| m.row), &ids);
                 let index = ids.iter().position(|&id| Some(id) == row);
                 // Without a chosen row, the first move chooses the first one.
                 let next = index.map_or(0, |index| {
