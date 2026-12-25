@@ -254,7 +254,7 @@ impl Mutations {
                 candidates.len() - 1
             };
             let m = candidates.swap_remove(index);
-            if !self.may_remove_leaf(&m.id, data) {
+            if !self.may_remove_leaf(&m.id, true, data) {
                 continue;
             }
             let mut next = self.clone();
