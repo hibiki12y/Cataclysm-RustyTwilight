@@ -54,7 +54,8 @@ pub(in crate::catalog::mods::lua) fn start(lua: &Lua, p: &Program) -> Result<()>
     ensure!(p.scripts.len() == 3, "unexpected RPG scripts");
     checked(bindings::install(lua, p))?;
     for name in HOOKS {
-        let t: Table = checked(lua.named_registry_value(name))?;
+        let t = checked(super::registry::run_list(lua, name))?
+            .context("missing or repeated RPG hook")?;
         ensure!(t.raw_len() == 1, "missing or repeated RPG hook");
     }
     let _: Function = checked(lua.named_registry_value("crt.rpg.timer"))?;

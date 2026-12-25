@@ -3,40 +3,18 @@ use super::{Subject, World};
 use crate::mods::{
     CharacterEvent, ConsumeOverrides, ConsumeParams, CraftResultParams, Event, MoveParams,
 };
-use crate::world::{gates, Item};
+use crate::world::Item;
 use crate::Point;
 
 impl World<'_> {
     #[inline]
-    fn char_hooks_active(&self) -> bool {
-        self.lua_session.is_some() && self.in_wave(gates::LUA_CHARACTER_HOOKS)
-    }
-
-    #[inline]
-    pub(in crate::world) fn lua_hears_character(&self, event: CharacterEvent<'_>) -> bool {
-        self.in_wave(gates::LUA_CHARACTER_HOOKS)
-            && self
-                .lua_session
-                .as_ref()
-                .is_some_and(|session| session.accepts(Event::Character(event)))
-    }
-
-    #[inline]
     pub(in crate::world) fn lua_hears_effect_tick(&self) -> bool {
-        self.lua_hears_character(CharacterEvent::EffectTick {
-            id: "",
-            part: "",
-            intensity: 0,
-        })
+        self.lua_hears("on_character_effect")
     }
 
     #[inline]
     pub(in crate::world) fn lua_hears_effect_removed(&self) -> bool {
-        self.lua_hears_character(CharacterEvent::EffectRemoved {
-            id: "",
-            part: "",
-            intensity: 0,
-        })
+        self.lua_hears("on_character_effect_removed")
     }
 
     fn item_labels(&self, kind: Item) -> (&str, &str) {
@@ -76,7 +54,7 @@ impl World<'_> {
         fun: i32,
         fun_max: i32,
     ) -> ConsumeOverrides {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_get_consume_values") {
             return ConsumeOverrides::default();
         }
         let (item_id, item_name) = self.item_labels(kind);
@@ -109,16 +87,8 @@ impl World<'_> {
         fun: i32,
         fun_max: i32,
     ) -> Option<ConsumeOverrides> {
-        let probe = ConsumeParams {
-            item_id: "",
-            item_name: "",
-            nutrition,
-            thirst,
-            fun,
-            fun_max,
-        };
-        let wants_get = self.lua_hears_character(CharacterEvent::GetConsumeValues(probe));
-        let wants_try = self.lua_hears_character(CharacterEvent::TryConsume(probe));
+        let wants_get = self.lua_hears("on_character_get_consume_values");
+        let wants_try = self.lua_hears("on_character_try_consume");
         if !wants_get && !wants_try {
             return Some(ConsumeOverrides::default());
         }
@@ -162,7 +132,7 @@ impl World<'_> {
         fun: i32,
         fun_max: i32,
     ) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_consume") {
             return;
         }
         let (item_id, item_name) = self.item_labels(kind);
@@ -179,7 +149,7 @@ impl World<'_> {
 
     /// Ask `on_character_try_wear`. Returns `false` if blocked.
     pub(in crate::world) fn lua_try_wear(&mut self, id: u64) -> bool {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_try_wear") {
             return true;
         }
         let Some((item_id, item_name)) = self.instance_labels(id) else {
@@ -204,7 +174,7 @@ impl World<'_> {
 
     /// Ask `on_character_try_takeoff`. Returns `false` if blocked.
     pub(in crate::world) fn lua_try_takeoff(&mut self, id: u64) -> bool {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_try_takeoff") {
             return true;
         }
         let Some((item_id, item_name)) = self.instance_labels(id) else {
@@ -229,7 +199,7 @@ impl World<'_> {
 
     /// Notify `on_character_item_wear`.
     pub(in crate::world) fn lua_on_item_wear(&mut self, id: u64) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_item_wear") {
             return;
         }
         let Some((item_id, item_name)) = self.instance_labels(id) else {
@@ -247,7 +217,7 @@ impl World<'_> {
 
     /// Notify `on_character_item_takeoff`.
     pub(in crate::world) fn lua_on_item_takeoff(&mut self, id: u64) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_item_takeoff") {
             return;
         }
         let Some((item_id, item_name)) = self.instance_labels(id) else {
@@ -265,7 +235,7 @@ impl World<'_> {
 
     /// Notify `on_character_wield`.
     pub(in crate::world) fn lua_on_wield(&mut self, id: u64) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_wield") {
             return;
         }
         let Some((item_id, item_name)) = self.instance_labels(id) else {
@@ -283,7 +253,7 @@ impl World<'_> {
 
     /// Notify `on_character_unwield`.
     pub(in crate::world) fn lua_on_unwield(&mut self, id: u64) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_unwield") {
             return;
         }
         let Some((item_id, item_name)) = self.instance_labels(id) else {
@@ -301,7 +271,7 @@ impl World<'_> {
 
     /// Notify `on_character_wake_up`.
     pub(in crate::world) fn lua_on_wake_up(&mut self) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_wake_up") {
             return;
         }
         self.lua_notify(Event::Character(CharacterEvent::WakeUp));
@@ -314,7 +284,7 @@ impl World<'_> {
         to: Point,
         via_ramp: bool,
     ) -> bool {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_player_try_move") && !self.lua_hears("on_character_try_move") {
             return true;
         }
         let params = MoveParams {
@@ -328,30 +298,25 @@ impl World<'_> {
         };
         let p_ev = CharacterEvent::PlayerTryMove(params);
         let c_ev = CharacterEvent::CharacterTryMove(params);
-        let p_ok = match self.lua_ask(Event::Character(p_ev), p_ev.stop()) {
-            Ok(reply) => reply.allowed,
+        match self.lua_ask_pair_for(
+            Subject::default(),
+            Event::Character(p_ev),
+            Event::Character(c_ev),
+            p_ev.stop(),
+        ) {
+            Ok(allowed) => allowed,
             Err(e) => {
                 if let Some(session) = &mut self.lua_session {
                     session.report_error(e);
                 }
                 true
             }
-        };
-        let c_ok = match self.lua_ask(Event::Character(c_ev), c_ev.stop()) {
-            Ok(reply) => reply.allowed,
-            Err(e) => {
-                if let Some(session) = &mut self.lua_session {
-                    session.report_error(e);
-                }
-                true
-            }
-        };
-        p_ok && c_ok
+        }
     }
 
     /// Ask `on_npc_try_move` and `on_character_try_move`. Returns `false` if blocked.
     pub(in crate::world) fn lua_try_move_npc(&mut self, id: u32, from: Point, to: Point) -> bool {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_npc_try_move") && !self.lua_hears("on_character_try_move") {
             return true;
         }
         let Some(npc_name) = self.npc(id).map(|n| n.name.clone()) else {
@@ -368,31 +333,25 @@ impl World<'_> {
         };
         let n_ev = CharacterEvent::NpcTryMove(params);
         let c_ev = CharacterEvent::CharacterTryMove(params);
-        let subject = Subject::npc(id);
-        let n_ok = match self.lua_ask_for(subject, Event::Character(n_ev), n_ev.stop()) {
-            Ok(reply) => reply.allowed,
+        match self.lua_ask_pair_for(
+            Subject::npc(id),
+            Event::Character(n_ev),
+            Event::Character(c_ev),
+            n_ev.stop(),
+        ) {
+            Ok(allowed) => allowed,
             Err(e) => {
                 if let Some(session) = &mut self.lua_session {
                     session.report_error(e);
                 }
                 true
             }
-        };
-        let c_ok = match self.lua_ask_for(subject, Event::Character(c_ev), c_ev.stop()) {
-            Ok(reply) => reply.allowed,
-            Err(e) => {
-                if let Some(session) = &mut self.lua_session {
-                    session.report_error(e);
-                }
-                true
-            }
-        };
-        n_ok && c_ok
+        }
     }
 
     /// Notify `on_character_effect_added`.
     pub(in crate::world) fn lua_on_effect_added(&mut self, id: &str, part: &str, intensity: u16) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_effect_added") {
             return;
         }
         self.lua_notify(Event::Character(CharacterEvent::EffectAdded {
@@ -425,7 +384,7 @@ impl World<'_> {
 
     /// Notify `on_character_effect_removed`.
     pub(in crate::world) fn lua_on_effect_removed(&mut self, id: &str, part: &str, intensity: u16) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_character_effect_removed") {
             return;
         }
         self.lua_notify(Event::Character(CharacterEvent::EffectRemoved {
@@ -454,7 +413,7 @@ impl World<'_> {
             dehydrated_result,
             crafting_menu: false,
         };
-        if self.char_hooks_active() {
+        if self.lua_hears("on_craft_result") {
             self.lua_notify(Event::Character(CharacterEvent::CraftResult(data)));
         }
         self.lua_recipe_crafted(data);
@@ -466,7 +425,7 @@ impl World<'_> {
         pos: Point,
         construction: &str,
     ) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_construction_complete") {
             return;
         }
         self.lua_notify(Event::Character(CharacterEvent::ConstructionComplete {
@@ -477,7 +436,7 @@ impl World<'_> {
 
     /// Notify `on_construction_fail`.
     pub(in crate::world) fn lua_on_construction_fail(&mut self, pos: Point, construction: &str) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_construction_fail") {
             return;
         }
         self.lua_notify(Event::Character(CharacterEvent::ConstructionFail {
@@ -488,7 +447,7 @@ impl World<'_> {
 
     /// Notify `on_control_npc`.
     pub(in crate::world) fn lua_on_control_npc(&mut self, npc_name: &str) {
-        if !self.char_hooks_active() {
+        if !self.lua_hears("on_control_npc") {
             return;
         }
         self.lua_notify(Event::Character(CharacterEvent::ControlNpc { npc_name }));

@@ -220,29 +220,45 @@ impl World<'_> {
     /// BN `game.mutation_functions`: `on_gain`, `on_loss`, `on_activate` and
     /// `on_deactivate`, for every change since the last look.
     pub(in crate::world) fn lua_sync_mutations(&mut self) {
-        if self
-            .lua_session
-            .as_ref()
-            .map_or(true, |s| s.traits.is_none())
-        {
+        let Some(old) = self.lua_session.as_ref().and_then(|s| s.traits.as_ref()) else {
+            return;
+        };
+        // Zero-allocation fast check covering active traits, mission rewards,
+        // cancellation, body swaps, and powered toggles.
+        let mut count = 0_usize;
+        let same_held = self.mutations().all(|m| {
+            count += 1;
+            old.0.contains(&m.id)
+        }) && count == old.0.len();
+        let same_on = same_held
+            && old
+                .0
+                .iter()
+                .filter(|id| self.mutation_powered(id))
+                .eq(old.1.iter());
+        if same_on {
             return;
         }
         let now = self.lua_trait_state();
         let Some(session) = &mut self.lua_session else {
             return;
         };
-        let Some(old) = session.traits.replace(now.clone()) else {
+        let Some(old_ref) = session.traits.as_mut() else {
             return;
         };
-        if old == now {
+        let (old_held, old_on) = std::mem::replace(old_ref, now);
+        let Some((now_held, now_on)) = self.lua_session.as_ref().and_then(|s| s.traits.as_ref())
+        else {
             return;
-        }
+        };
+        let now_held = now_held.clone();
+        let now_on = now_on.clone();
         let mut activities = VecDeque::new();
         for (field, ids) in [
-            ("on_deactivate", old.1.difference(&now.1)),
-            ("on_loss", old.0.difference(&now.0)),
-            ("on_gain", now.0.difference(&old.0)),
-            ("on_activate", now.1.difference(&old.1)),
+            ("on_deactivate", old_on.difference(&now_on)),
+            ("on_loss", old_held.difference(&now_held)),
+            ("on_gain", now_held.difference(&old_held)),
+            ("on_activate", now_on.difference(&old_on)),
         ] {
             for id in ids {
                 if let Some(Some(c)) = self.lua_run(Subject::default(), |s, live| {

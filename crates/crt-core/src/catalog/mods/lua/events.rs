@@ -295,7 +295,12 @@ pub(crate) struct Session {
     pub(crate) traits: Option<(BTreeSet<String>, BTreeSet<String>)>,
     /// What the list of mapgen functions said when the session started.
     mapgen: Arc<[String]>,
+    /// Bitmask of `HOOKS` indices that are both wave-enabled and registered
+    /// by at least one active program (excluding special adapters).
+    heard_mask: u128,
 }
+
+const _: () = assert!(HOOKS.len() <= u128::BITS as usize);
 
 impl Session {
     pub(crate) fn new(runtime: &LuaRuntime, calls: Calls) -> Result<Option<Self>> {
@@ -388,6 +393,17 @@ impl Session {
         {
             storage.init_character();
         }
+        let mut heard_mask = 0_u128;
+        for p in &programs {
+            if p.house_remote() || p.civilians() || p.rpg() {
+                continue;
+            }
+            for hook in &p.hooks {
+                if calls.hears(hook) {
+                    heard_mask |= registry::hook_bit(hook);
+                }
+            }
+        }
         let mapgen: Arc<[String]> = mapgen::factory_list(&runtime.programs, &calls).into();
         let used = !programs.is_empty() || !weather.is_empty() || !mapgen.is_empty();
         Ok(used.then(|| Self {
@@ -407,6 +423,7 @@ impl Session {
             linked_devices: None,
             messages: mapgen.iter().cloned().collect(),
             mapgen,
+            heard_mask,
         }))
     }
     #[cfg(test)]
@@ -486,17 +503,13 @@ impl Session {
                 .collect::<String>()
         ));
     }
+    #[inline]
+    pub(crate) fn hears_name(&self, name: &str) -> bool {
+        !self.busy && (self.heard_mask & registry::hook_bit(name)) != 0
+    }
+    #[inline]
     pub(crate) fn accepts(&self, event: Event<'_>) -> bool {
-        !self.busy
-            && self.programs.iter().any(|p| {
-                !p.house_remote()
-                    && !p.civilians()
-                    && !p.rpg()
-                    && event
-                        .names()
-                        .iter()
-                        .any(|&h| self.calls.hears(h) && p.hooks.contains(h))
-            })
+        !self.busy && event.names().iter().any(|&h| self.hears_name(h))
     }
     pub(crate) fn emit(&mut self, event: Event<'_>) -> Result<BTreeMap<u32, String>> {
         self.emit_live(event, None)
@@ -650,7 +663,16 @@ fn run(
     let map = bindings::parameters(lua, event, &params)?;
     let mut errors = vec![];
     for name in event.names() {
-        let hooks: Table = lua.named_registry_value(name)?;
+        let Some(hooks) = registry::run_list(lua, name)? else {
+            if let Err(e) = registry::sync(lua) {
+                if tolerant {
+                    errors.push(anyhow::anyhow!("{e}"));
+                } else {
+                    return Err(e);
+                }
+            }
+            continue;
+        };
         // A hook that adds hooks does not change this run.
         let hooks = hooks
             .sequence_values::<Function>()

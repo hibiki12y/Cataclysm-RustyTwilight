@@ -11,6 +11,33 @@ impl World<'_> {
             self.in_wave(wave)
         })
     }
+    /// O(1) check whether any active, wave-enabled mod listens to `name`.
+    #[inline]
+    pub(in crate::world) fn lua_hears(&self, name: &str) -> bool {
+        self.lua_session
+            .as_ref()
+            .is_some_and(|session| session.hears_name(name))
+    }
+    /// Ask two independent hooks sequentially on one shared `Bus` so each mod
+    /// spins up its VM and captures `Storage` at most once per step.
+    pub(in crate::world) fn lua_ask_pair_for(
+        &mut self,
+        subject: Subject,
+        first: Event<'_>,
+        second: Event<'_>,
+        stop: Stop,
+    ) -> Result<bool> {
+        self.lua_run(subject, |session, live| {
+            let result = session.ask_pair_live(first, second, stop, live);
+            if result.is_err() {
+                if let Some(live) = live {
+                    live.fail();
+                }
+            }
+            result
+        })
+        .unwrap_or(Ok(true))
+    }
     /// Ask the hooks for permission or values. Without a session or a hook
     /// the answer is the default: allowed, and nothing else.
     #[allow(dead_code)]

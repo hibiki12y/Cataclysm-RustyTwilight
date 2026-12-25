@@ -43,9 +43,10 @@ pub struct ExamineOutcome {
 }
 
 fn callbacks<'a>(lua: &'a Lua, name: &str) -> mlua::Result<Vec<Function<'a>>> {
-    lua.named_registry_value::<Table>(name)?
-        .sequence_values()
-        .collect()
+    let Some(list) = super::registry::run_list(lua, name)? else {
+        return Ok(vec![]);
+    };
+    list.sequence_values().collect()
 }
 
 fn make_params<'a>(lua: &'a Lua, monster: &MonsterRef) -> mlua::Result<Table<'a>> {

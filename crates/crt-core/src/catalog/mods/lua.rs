@@ -275,8 +275,8 @@ impl Program {
         }
         {
             let game: Table = checked(lua.globals().raw_get("game"))?;
-            checked(events::install_tables(&lua, &game))?;
             checked(events::monster_ids(&lua))?;
+            let _ = game;
         }
         if self.civilians() {
             checked(events::civilians::preload(&lua))?;
@@ -439,7 +439,9 @@ impl UserData for Character {
 
 /// Call the hooks of one mod, in the order of their priority.
 fn dispatch<'a>(lua: &'a Lua, name: &str, params: Table<'a>) -> mlua::Result<()> {
-    let hooks: Table = lua.named_registry_value(name)?;
+    let Some(hooks) = registry::run_list(lua, name)? else {
+        return registry::sync(lua);
+    };
     // A hook that adds hooks does not change this run.
     let hooks = hooks
         .sequence_values::<Function>()

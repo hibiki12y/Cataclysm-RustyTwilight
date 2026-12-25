@@ -2,11 +2,11 @@
 
 use super::{Subject, World};
 use crate::mods::{Event, Stop};
-use crate::{overmap::Vertical, world::gates, Point};
+use crate::{overmap::Vertical, Point};
 
 impl World<'_> {
     pub(in crate::world) fn lua_mission_start(&mut self, mission_id: &str) {
-        if !self.in_wave(gates::LUA_WORLD_HOOKS) {
+        if !self.lua_hears("on_mission_start") {
             return;
         }
         self.lua_run(Subject::default(), |session, live| {
@@ -20,7 +20,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn lua_mission_end(&mut self, mission_id: &str, success: bool) {
-        if !self.in_wave(gates::LUA_WORLD_HOOKS) {
+        if !self.lua_hears("on_mission_end") {
             return;
         }
         self.lua_run(Subject::default(), |session, live| {
@@ -34,7 +34,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn lua_weather_changed(&mut self, weather_id: &str) {
-        if !self.in_wave(gates::LUA_WORLD_HOOKS) {
+        if !self.lua_hears("on_weather_changed") {
             return;
         }
         self.lua_run(Subject::default(), |session, live| {
@@ -54,7 +54,7 @@ impl World<'_> {
         radius: i32,
         fire: bool,
     ) {
-        if !self.in_wave(gates::LUA_WORLD_HOOKS) {
+        if !self.lua_hears("on_explosion_start") {
             return;
         }
         let z = self.elevation();
@@ -78,7 +78,7 @@ impl World<'_> {
     /// place without an elevator that way, are not asked. A refusal costs no
     /// time and is told in the messages.
     pub fn lua_elevator_try_use(&mut self, dir: Vertical) -> bool {
-        if !self.in_wave(gates::LUA_WORLD_HOOKS) || self.can_travel_vertical(dir) {
+        if !self.lua_hears("on_elevator_try_use") || self.can_travel_vertical(dir) {
             return true;
         }
         let Some(om_terrain) = self.map.lift_name(dir).map(str::to_owned) else {
