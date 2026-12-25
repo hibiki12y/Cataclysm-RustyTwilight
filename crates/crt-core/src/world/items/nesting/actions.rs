@@ -125,6 +125,15 @@ impl<'a> World<'a> {
         Some((self.filled_ml(id), def.container?.capacity_ml))
     }
 
+    /// Volume used by direct liquid contents of a container, in ml.
+    pub fn container_liquid_ml(&self, id: u64) -> u64 {
+        let Some(stack) = self.contents(id) else {
+            return 0;
+        };
+        self.item_definition(stack.kind)
+            .map_or(0, |def| def.volume_for(stack.charges))
+    }
+
     fn can_nest_now(&self) -> bool {
         self.in_wave(gates::ITEMS_NESTED_STORAGE_CORE)
             && self.hp > 0

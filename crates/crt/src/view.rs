@@ -557,7 +557,13 @@ impl View {
         let mobile = self.movement_status(&game.world);
         let pace = mobile.as_deref().unwrap_or(pace);
         let mut room = usize::from(cols).saturating_sub(1 + pace.width());
-        let mut status = self.paint(tint, pace);
+        let mut status = String::new();
+        if session.safe_mode.enabled {
+            let badge = tr("안전  ", "SAFE  ");
+            room = room.saturating_sub(badge.width());
+            status.push_str(&self.paint(MINT, badge));
+        }
+        status.push_str(&self.paint(tint, pace));
         if show_toggle && !game.world.is_riding() {
             let available = game.world.is_running() || game.world.can_run();
             room = room.saturating_sub(key.width());
@@ -1436,6 +1442,10 @@ impl View {
             Outcome::Moved if game.world.stopped_running() => {
                 tr("지구력 부족으로 걷기로 전환", "Low stamina. Now walking.")
             }
+            Outcome::Moved if game.world.last_pickup_blocked() => tr(
+                "공간이 부족해 일부 물건을 두고 갔습니다.",
+                "Not enough room; some items left behind.",
+            ),
             Outcome::Moved if game.world.last_pickups().len() > 1 => {
                 tr("보급품 획득", "Supplies collected.")
             }

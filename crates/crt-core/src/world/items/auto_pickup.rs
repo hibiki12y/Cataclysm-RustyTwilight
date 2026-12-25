@@ -31,6 +31,9 @@ pub struct PickupRule {
 pub struct Rules {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rules: Vec<PickupRule>,
+    /// When set, automatic pickup on movement checks carry weight and volume.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub limit_capacity: bool,
 }
 
 impl Rules {
@@ -54,7 +57,10 @@ impl Subsystem for Rules {
     }
 
     fn validate(&self, _world: &World<'_>, _initial: &World<'_>) -> Result<()> {
-        ensure!(!self.rules.is_empty(), "empty pickup rules");
+        ensure!(
+            !self.rules.is_empty() || self.limit_capacity,
+            "empty pickup rules"
+        );
         self.validate_entries()
     }
 }
@@ -122,15 +128,47 @@ impl World<'_> {
             .map_or(&[], |r| r.rules.as_slice())
     }
 
+    /// Whether automatic pickup on movement enforces carry weight and volume.
+    pub fn pickup_limit_capacity(&self) -> bool {
+        self.in_wave(gates::UI_PICKUP_RULES)
+            && self
+                .features
+                .pickup_rules
+                .as_deref()
+                .is_some_and(|r| r.limit_capacity)
+    }
+
+    /// Enable or disable weight/volume checks during automatic pickup on movement.
+    pub fn set_pickup_limit_capacity(&mut self, limit_capacity: bool) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::UI_PICKUP_RULES),
+            "pickup rules require the rules of the current wave"
+        );
+        let rules = self.pickup_rules().to_vec();
+        self.features.pickup_rules = if rules.is_empty() && !limit_capacity {
+            None
+        } else {
+            Some(Box::new(Rules {
+                rules,
+                limit_capacity,
+            }))
+        };
+        Ok(())
+    }
+
     /// Replace the auto-pickup rule list (omitted from the save when empty).
     pub fn set_pickup_rules(&mut self, rules: Vec<PickupRule>) -> Result<()> {
         ensure!(
             self.in_wave(gates::UI_PICKUP_RULES),
             "pickup rules require the rules of the current wave"
         );
-        let next = Rules { rules };
+        let limit_capacity = self.pickup_limit_capacity();
+        let next = Rules {
+            rules,
+            limit_capacity,
+        };
         next.validate_entries()?;
-        self.features.pickup_rules = if next.rules.is_empty() {
+        self.features.pickup_rules = if next.rules.is_empty() && !next.limit_capacity {
             None
         } else {
             Some(Box::new(next))
@@ -391,6 +429,45 @@ mod tests {
 
         w.remove_pickup_rule(0).unwrap();
         assert!(w.pickup_rules().is_empty());
+        let cleared = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        assert!(cleared["features"].get("pickup_rules").is_none());
+    }
+
+    /// What: `limit_capacity` prevents automatic pickup from exceeding carry
+    /// volume/weight, flags `last_pickup_blocked`, persists across snapshots,
+    /// and is omitted when false. Why: fresh `--campaign` runs vacuumed 20 L
+    /// into 0–1 L capacity without changing legacy unlimited-inventory tests.
+    /// How: enable `limit_capacity`, step onto a heavy/bulky rock with a naked
+    /// survivor, verify it stays on the floor, and round-trip the snapshot.
+    #[test]
+    fn limit_capacity_leaves_excess_items_and_round_trips() {
+        let mut w = yard(Some(Wave::CURRENT));
+        w.set_survivor(crate::Survivor::new(data())).unwrap();
+        w.set_pickup_limit_capacity(true).unwrap();
+        let rock = data().item_kind("rock").unwrap();
+        w.place_item(Point { x: 1, y: 0 }, rock, 1).unwrap();
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Moved);
+        assert_eq!(w.count(rock), 0);
+        assert!(w.last_pickup_blocked());
+        assert_eq!(w.items_at(Point { x: 1, y: 0 }), &[(rock, 1)]);
+
+        let saved = w.snapshot().unwrap();
+        let mut back = yard(Some(Wave::CURRENT));
+        back.set_survivor(crate::Survivor::new(data())).unwrap();
+        back.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+        assert!(back.pickup_limit_capacity());
+
+        let mut old_json = serde_json::to_value(&saved).unwrap();
+        old_json["wave"] = json!(2);
+        let mut old = yard(Some(Wave::CURRENT));
+        old.set_survivor(crate::Survivor::new(data())).unwrap();
+        assert!(old
+            .restore_snapshot(&serde_json::from_value(old_json).unwrap(), |_| {
+                unreachable!()
+            })
+            .is_err());
+
+        w.set_pickup_limit_capacity(false).unwrap();
         let cleared = serde_json::to_value(w.snapshot().unwrap()).unwrap();
         assert!(cleared["features"].get("pickup_rules").is_none());
     }

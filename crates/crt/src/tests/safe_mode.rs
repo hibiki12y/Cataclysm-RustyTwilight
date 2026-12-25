@@ -349,3 +349,114 @@ fn safe_mode_ignores_hidden_camouflage_monster_on_visible_tile() {
     assert!(session.safe_mode.ignored.is_empty());
     assert!(session.mission.world.elapsed_moves() > before);
 }
+
+/// What: Safe Mode stops `>` auto-walk before moving into a visible hostile
+/// monster, resolves the monster's display name instead of raw `mon_zombie`,
+/// and displays `SAFE`/`안전` on the HUD while enabled.
+/// Why: `approach_exit` called `self.act` directly, bypassing `check_step`.
+/// How: enable Safe Mode on a campaign, spawn a zombie on the East exit route,
+/// press `g` then `>`, and assert zero damage plus HUD badge and name.
+#[test]
+fn safe_mode_stops_auto_walk_to_exit_and_names_valley_monster() {
+    let mut session = new_game();
+    session.safe_mode.enabled = true;
+    for language in [Language::En, Language::Ko] {
+        let view = View {
+            language,
+            color: false,
+        };
+        let frame = view.frame(&session, 80, 24);
+        assert!(frame.contains(language.text("안전", "SAFE")), "{frame}");
+    }
+    let exit = session
+        .mission
+        .region_exit(crt_core::Direction::East)
+        .expect("east exit");
+    let route = session.mission.world.walking_route(exit).expect("route");
+    let target = session.mission.world.player();
+    let spot = route
+        .squares
+        .iter()
+        .copied()
+        .find(|&p| p != target && session.mission.world.can_see(p))
+        .expect("visible step along east exit route");
+    session
+        .mission
+        .world
+        .spawn_monster(spot, "mon_zombie")
+        .unwrap();
+    session.guide_exit = Some(crt_core::Direction::East);
+    session.guide = true;
+    let before = session.mission.world.player();
+    session.key('>').unwrap();
+    assert_eq!(session.mission.world.player(), before);
+    assert_eq!(session.mission.world.damage_taken(), 0);
+    let report = session.report.as_ref().expect("safe mode warning");
+    assert!(report.text(Language::En).contains("zombie"));
+    assert!(!report.text(Language::En).contains("mon_zombie"));
+}
+
+/// What: uppercase `'E'` opens `TacticsPage::Effects` when an effect is
+/// active, and `'='` wields/stows a carried melee weapon when no valley
+/// `extra_item` exists. Why: `'E'` previously fell through to lowercase `'e'`
+/// (`No bat in inventory`) and `'='` was a silent no-op in campaigns.
+/// How: apply a `pkill1` effect and press `'E'`, then carry a `bat` and press
+/// `'='` twice.
+#[test]
+fn uppercase_e_opens_effects_and_equals_wields_carried_weapon() {
+    let mut session = new_game();
+    if !session.mission.world.monster_tactics_enabled() {
+        session.mission.world.enable_monster_tactics().unwrap();
+    }
+    let dose = crt_core::Dose {
+        id: "pkill1",
+        seconds: 60,
+        intensity: 1,
+        ..Default::default()
+    };
+    session.mission.world.take_dose(dose).unwrap();
+    session.key('E').unwrap();
+    assert_eq!(session.mode, Mode::Tactics);
+    assert_eq!(session.tactics.page, crate::controls::TacticsPage::Effects);
+    session.cancel();
+
+    let here = session.mission.world.player();
+    let bat = crt_core::Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d))
+        .find_map(|p| session.mission.world.place_single_by_id(p, "bat").ok())
+        .expect("free square beside player");
+    session.mission.world.apply(crt_core::Action::Pickup(bat));
+    if let Some(wielded) = session.mission.world.weapon_instance() {
+        session
+            .mission
+            .world
+            .apply(crt_core::Action::ToggleInstance(wielded));
+    }
+    assert!(session.mission.world.weapon_instance().is_none());
+    let expected = session
+        .mission
+        .world
+        .instances()
+        .find(|it| {
+            it.position.is_none()
+                && !it.equipped
+                && session.mission.world.weapon_stats(it.kind).is_some()
+        })
+        .map(|it| it.id)
+        .expect("carried melee weapon");
+    session.key('=').unwrap();
+    assert_eq!(
+        session.mission.world.weapon_instance(),
+        Some(expected),
+        "extra={:?} last={:?} change={:?} commands={:?} survival={} mode={:?}",
+        session.mission.extra_item(),
+        session.mission.last,
+        session.mission.world.gear_change(expected),
+        session.commands(),
+        session.mission.survival,
+        session.mode
+    );
+    session.key('=').unwrap();
+    assert!(session.mission.world.weapon_instance().is_none());
+}

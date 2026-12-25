@@ -987,6 +987,18 @@ impl<'a> Session<'a> {
         if self.menu.letter.is_some() && self.mode.item_list() {
             return self.letter_key(key);
         }
+        // Uppercase `E` opens the active Effects tab shown in the HUD prompt,
+        // keeping lowercase `e` for the legacy valley bat shortcut.
+        if key == 'E'
+            && self.mode == Mode::Move
+            && self.mission.campaign.is_some()
+            && self.mission.world.monster_tactics_enabled()
+            && self.mission.world.boarded_vehicle().is_none()
+            && !self.mission.phase.finished()
+            && self.mission.world.native_modifiers().next().is_some()
+        {
+            return self.begin_tactics_page(tactics::TacticsPage::Effects);
+        }
         let key = key.to_ascii_lowercase();
         #[cfg(feature = "lua")]
         if key != 'r' && self.mission.world.lua_start_menu().is_some() {
@@ -1237,8 +1249,9 @@ impl<'a> Session<'a> {
             let gear = if key == '=' {
                 let world = &self.mission.world;
                 self.mission.extra_item().filter(|&item| {
-                    world.weapon_stats(item).is_some()
-                        || (world.combat_enabled() && world.armor_stats(item).is_some())
+                    world.count(item) > 0
+                        && (world.weapon_stats(item).is_some()
+                            || (world.combat_enabled() && world.armor_stats(item).is_some()))
                 })
             } else {
                 gear_for_key(key)
@@ -1246,6 +1259,30 @@ impl<'a> Session<'a> {
             if let Some(item) = gear {
                 self.act(key, Action::ToggleGear(item));
                 return Ok(());
+            }
+            if key == '=' {
+                let world = &self.mission.world;
+                let target = world
+                    .weapon_instance()
+                    .filter(|&id| {
+                        world
+                            .instance(id)
+                            .is_some_and(|it| world.weapon_stats(it.kind).is_some())
+                    })
+                    .or_else(|| {
+                        world
+                            .instances()
+                            .find(|it| {
+                                it.position.is_none()
+                                    && !it.equipped
+                                    && world.weapon_stats(it.kind).is_some()
+                            })
+                            .map(|it| it.id)
+                    });
+                if let Some(id) = target {
+                    self.act('e', Action::ToggleInstance(id));
+                    return Ok(());
+                }
             }
         }
         if self.mode == Mode::Inventory && !matches!(key, 'i' | 'f' | 'r') {
