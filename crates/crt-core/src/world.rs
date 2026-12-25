@@ -20,6 +20,7 @@ mod conditions;
 mod console;
 mod console_despawn;
 mod consumption;
+pub use items::relics::ArtifactNote;
 mod core_scripts;
 mod death;
 mod devices;

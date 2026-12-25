@@ -246,6 +246,9 @@ pub(super) const CLOSED: Job = Job {
             .iter()
             // The genome workstation has its own job.
             .filter(|(action, ..)| *action != "dna_editor" || !world.in_wave(gates::W_MACHINES))
+            .filter(|(action, ..)| {
+                *action != "ARTIFACT_ANALYZER" || !world.in_wave(gates::ITEMS_RELIC_ACTIVE)
+            })
             .filter(|(action, ..)| !world.furniture_tools_for(at, action).is_empty())
             .map(|&(action, ko, en)| Choice {
                 pick: action.to_owned(),

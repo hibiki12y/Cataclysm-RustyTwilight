@@ -87,6 +87,7 @@ pub enum DoseNote {
     CuffsBionic,
     CuffsPulsed,
     CuffsDrained,
+    Artifact(crate::ArtifactNote),
     CuffsClamped,
     CuffsDischarged,
     RadioCarBlocked,

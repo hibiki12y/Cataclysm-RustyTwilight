@@ -56,7 +56,11 @@ pub(super) const CHEMIMBALANCE: Suffering = rule(
 
 pub(super) const SCHIZOPHRENIC: Suffering = rule(
     "trait_schizophrenic",
-    |w| w.has_mutation("SCHIZOPHRENIC") && !w.asleep(),
+    |w| {
+        (w.has_mutation("SCHIZOPHRENIC")
+            || w.has_artifact_effect(crate::catalog::ArtifactPassive::Schizo))
+            && !w.asleep()
+    },
     |w, second, rolls| w.suffer_schizophrenic(second, rolls),
 );
 

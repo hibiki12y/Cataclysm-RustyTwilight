@@ -183,6 +183,7 @@ pub use crate::world::AnimalProduct;
 pub use crate::world::AnimalWork;
 pub use crate::world::AnimalWorkReport;
 pub use crate::world::ArmorDamage;
+pub use crate::world::ArtifactNote;
 pub use crate::world::AttackNotice;
 pub use crate::world::AttackPath;
 pub use crate::world::AttackReport;

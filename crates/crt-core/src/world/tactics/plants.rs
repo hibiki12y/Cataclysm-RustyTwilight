@@ -261,77 +261,97 @@ fn perform_growplants(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> P
     let center = world.zombies[index].position;
     let attacker_id = world.zombies[index].kind.id().to_owned();
     let friendly = world.zombies[index].attitude(world.player) == MonsterAttitude::Friend;
-    for p in adjacent_tiles(world, center, 3) {
-        let Some(cell) = world.map.at(p) else {
-            continue;
-        };
-        let ter_id = cell.terrain.id.as_str();
-        let diggable = cell.terrain.diggable
-            || cell.terrain.flags.contains("TREE")
-            || ter_id == "t_tree_young";
-        if !diggable {
-            continue;
-        }
-        let bashable = cell.terrain.flags.contains("BASHABLE");
-        if bashable && world.combat_state().rolls.below(3) == 0 {
-            set_terrain(world, p, "t_dirtmound");
-            continue;
-        }
-        if world.combat_state().rolls.below(4) != 0 {
-            if world.combat_state().rolls.below(3) == 0 {
-                set_terrain(world, p, "t_underbrush");
-            }
-            continue;
-        }
-        if friendly && p == world.player {
-            continue;
-        }
-        set_terrain(world, p, "t_tree_young");
-        if p == world.player && !world.uncanny_evade(world.elapsed_moves) {
-            let dmg = 10 + world.combat_state().rolls.below(21) as u16;
-            plant_hit_player(
-                world,
-                &attacker_id,
-                vec![DamageUnit {
-                    kind: DamageType::Stab,
-                    amount: dmg,
-                    penetration: 0,
-                }],
-            );
-        }
-    }
-    if world.combat_state().rolls.below(5) == 0 {
-        for p in adjacent_tiles(world, center, 5) {
-            let Some(cell) = world.map.at(p) else {
+    let mut rolls = world.combat_state().rolls;
+    world.grow_plants(center, &attacker_id, friendly, &mut rolls);
+    world.combat_state().rolls = rolls;
+    Performed::Yes
+}
+
+impl World<'_> {
+    /// `mattack::growplants` around `center`. The survivor is spared by a
+    /// friendly grower.
+    pub(in crate::world) fn grow_plants(
+        &mut self,
+        center: Point,
+        attacker_id: &str,
+        friendly: bool,
+        rolls: &mut crate::random::Random,
+    ) {
+        for p in adjacent_tiles(self, center, 3) {
+            let Some(cell) = self.map.at(p) else {
                 continue;
             };
             let ter_id = cell.terrain.id.as_str();
-            if ter_id != "t_tree_young" && ter_id != "t_underbrush" {
+            let diggable = cell.terrain.diggable
+                || cell.terrain.flags.contains("TREE")
+                || ter_id == "t_tree_young";
+            if !diggable {
                 continue;
             }
-            if friendly && p == world.player {
+            let bashable = cell.terrain.flags.contains("BASHABLE");
+            if bashable && rolls.below(3) == 0 {
+                set_terrain(self, p, "t_dirtmound");
                 continue;
             }
-            if ter_id == "t_tree_young" {
-                set_terrain(world, p, "t_tree");
-            } else {
-                set_terrain(world, p, "t_tree_young");
-                if p == world.player && !world.uncanny_evade(world.elapsed_moves) {
-                    let dmg = 10 + world.combat_state().rolls.below(21) as u16;
-                    plant_hit_player(
-                        world,
-                        &attacker_id,
-                        vec![DamageUnit {
-                            kind: DamageType::Stab,
-                            amount: dmg,
-                            penetration: 0,
-                        }],
-                    );
+            if rolls.below(4) != 0 {
+                if rolls.below(3) == 0 {
+                    set_terrain(self, p, "t_underbrush");
+                }
+                continue;
+            }
+            if friendly && p == self.player {
+                continue;
+            }
+            set_terrain(self, p, "t_tree_young");
+            if p == self.player && self.combat_enabled() && !self.uncanny_evade(self.elapsed_moves)
+            {
+                let dmg = 10 + rolls.below(21) as u16;
+                plant_hit_player(
+                    self,
+                    attacker_id,
+                    vec![DamageUnit {
+                        kind: DamageType::Stab,
+                        amount: dmg,
+                        penetration: 0,
+                    }],
+                );
+            }
+        }
+        if rolls.below(5) == 0 {
+            for p in adjacent_tiles(self, center, 5) {
+                let Some(cell) = self.map.at(p) else {
+                    continue;
+                };
+                let ter_id = cell.terrain.id.as_str();
+                if ter_id != "t_tree_young" && ter_id != "t_underbrush" {
+                    continue;
+                }
+                if friendly && p == self.player {
+                    continue;
+                }
+                if ter_id == "t_tree_young" {
+                    set_terrain(self, p, "t_tree");
+                } else {
+                    set_terrain(self, p, "t_tree_young");
+                    if p == self.player
+                        && self.combat_enabled()
+                        && !self.uncanny_evade(self.elapsed_moves)
+                    {
+                        let dmg = 10 + rolls.below(21) as u16;
+                        plant_hit_player(
+                            self,
+                            attacker_id,
+                            vec![DamageUnit {
+                                kind: DamageType::Stab,
+                                amount: dmg,
+                                penetration: 0,
+                            }],
+                        );
+                    }
                 }
             }
         }
     }
-    Performed::Yes
 }
 
 fn prepare_triffid_heartbeat(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {

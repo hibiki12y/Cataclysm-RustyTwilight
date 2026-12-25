@@ -367,6 +367,7 @@ impl World<'_> {
                 .max(self.mutation_light())
                 .max(self.conjured_light())
                 .max(self.goo_light())
+                .max(self.artifact_light())
                 .max(passive.carried),
             passive,
             shell: self.mutation_powered("SHELL2"),
@@ -863,6 +864,9 @@ impl World<'_> {
             return;
         }
         let volume = if result == Outcome::Moved {
+            let Some(volume) = self.artifact_step(volume, now) else {
+                return;
+            };
             let extra: i32 = self
                 .installed_bionics()
                 .map(|(b, _)| i32::from(b.noise))
@@ -1081,6 +1085,7 @@ impl World<'_> {
         }
         self.native_invisible_at(now) == 0
             && !self.has_spell_effect("invisibility")
+            && !self.artifact_invisible()
             && !self.bionic_active("bio_cloak")
             && self.sees_actor_at(actor, self.player, self.survivor_visibility(), now)
     }
@@ -1104,6 +1109,7 @@ impl World<'_> {
         if survivor
             && (self.native_invisible_at(self.elapsed_moves) != 0
                 || self.has_spell_effect("invisibility")
+                || self.artifact_invisible()
                 || self.bionic_active("bio_cloak"))
         {
             return false;

@@ -73,6 +73,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if combat_tool_needs_square(&action.action) {
         return combat_tool(game, item, slot, deed);
     }
+    if action.action == "ARTIFACT" {
+        return super::artifacts::activate(game, item, slot, deed);
+    }
     if care::handles(&action.action) {
         return care::choose(game, item, &action.action, deed);
     }

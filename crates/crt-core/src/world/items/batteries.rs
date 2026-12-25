@@ -60,11 +60,14 @@ impl Batch {
 impl World<'_> {
     /// The clock of a loose cell or of one that a craft holds.
     pub(super) fn check_relic_clock(&self, kind: Item, turn: u64) -> Result<()> {
+        let relic = self.in_wave(crate::gates::ITEMS_RELIC_ACTIVE)
+            && !self.map.catalog().recharges(kind).is_empty();
         ensure!(
-            self.native_companion_actions_enabled()
-                && self
-                    .item_definition(kind)
-                    .is_some_and(|d| d.self_charge.is_some())
+            (relic
+                || self.native_companion_actions_enabled()
+                    && self
+                        .item_definition(kind)
+                        .is_some_and(|d| d.self_charge.is_some()))
                 && turn <= self.companion_calendar().seconds(self.elapsed_moves),
             "invalid saved battery clock"
         );

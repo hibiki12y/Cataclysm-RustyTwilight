@@ -279,7 +279,9 @@ impl World<'_> {
 
     /// Whether the survivor has psychic shielding (`PSYSHIELD` or partial with 1/`partial_chance`).
     fn has_psy_protection(&mut self, partial_chance: u64) -> bool {
-        if player_armor_flag(self, "PSYSHIELD") {
+        if player_armor_flag(self, "PSYSHIELD")
+            || self.has_artifact_effect(crate::catalog::ArtifactPassive::Psyshield)
+        {
             return true;
         }
         if player_armor_flag(self, "PSYSHIELD_PARTIAL") && partial_chance > 0 {
@@ -291,7 +293,9 @@ impl World<'_> {
     /// Same as [`Self::has_psy_protection`] using the caller's RNG stream so
     /// background suffering rules never perturb combat rolls.
     fn has_psy_protection_with(&self, partial_chance: u64, rolls: &mut Random) -> bool {
-        if player_armor_flag(self, "PSYSHIELD") {
+        if player_armor_flag(self, "PSYSHIELD")
+            || self.has_artifact_effect(crate::catalog::ArtifactPassive::Psyshield)
+        {
             return true;
         }
         if player_armor_flag(self, "PSYSHIELD_PARTIAL") && partial_chance > 0 {

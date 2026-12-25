@@ -45,6 +45,11 @@ struct Rule {
 
 const RULES: &[Rule] = &[
     Rule {
+        action: "ARTIFACT",
+        wave: gates::ITEMS_RELIC_ACTIVE,
+        label: "Activate",
+    },
+    Rule {
         action: "reveal_map",
         wave: gates::W_ATLAS,
         label: "Read",
@@ -464,6 +469,9 @@ impl<'a> World<'a> {
     /// rule for it, so the menu does not offer it.
     fn attempt(&self, id: u64, action: &'a UseAction) -> Option<Result<Used<'a>, UseDenial>> {
         self.use_rule(action)?;
+        if action.action == "ARTIFACT" {
+            return self.activate_artifact(id, None);
+        }
         // Lenses are medical supplies that are not swallowed.
         if action.action == "CONTACTS" {
             return self.wear_contacts(id);
@@ -631,6 +639,9 @@ impl<'a> World<'a> {
                     } else if matches!(action.action.as_str(), "deploy_furn" | "deploy_tent") {
                         // It needs a square, so only the rider is asked here.
                         self.is_riding().then_some(UseDenial::Mounted)
+                    } else if action.action == "ARTIFACT" {
+                        // Trying it would roll its effects.
+                        self.artifact_denial(item)
                     } else if care::is_care(&action.action) {
                         self.care_denial(item, &action.action)
                     } else if let Some(denial) = self.tool_listing(item, action) {
@@ -723,12 +734,34 @@ impl<'a> World<'a> {
             .uses_of(item.kind)
             .and_then(|uses| uses.values().nth(slot))
             .context("the item has no such action")?;
-        let elapsed = |moves| self.elapsed_cost(moves);
-        let (mut next, report, moves) = match self.attempt(id, action) {
-            Some(Ok(used)) => (used.world, used.report, elapsed(used.report.moves)),
+        let used = match self.attempt(id, action) {
+            Some(Ok(used)) => used,
             Some(Err(denial)) => bail!("the item cannot be used now: {denial:?}"),
             None => bail!("no rule for {}", action.action),
         };
+        self.commit_use(used)
+    }
+
+    /// Activate an artifact whose fire or acid goes to `square`.
+    pub fn use_artifact_at(&mut self, id: u64, square: Point) -> Result<UseReport> {
+        ensure!(self.hp > 0, "only the living use items");
+        ensure!(
+            self.map.at(square).is_some(),
+            "that square is not on the map"
+        );
+        let item = self.instance(id).context("no such item")?;
+        ensure!(item.position.is_none(), "pick the item up first");
+        match self.activate_artifact(id, Some(square)) {
+            Some(Ok(used)) => self.commit_use(used),
+            Some(Err(denial)) => bail!("the item cannot be used now: {denial:?}"),
+            None => bail!("no artifact to activate"),
+        }
+    }
+
+    /// Spend the time of a use and keep the world that it made.
+    fn commit_use(&mut self, used: Used<'a>) -> Result<UseReport> {
+        let moves = self.elapsed_cost(used.report.moves);
+        let (mut next, report) = (used.world, used.report);
         if moves > 0 {
             if next.dose_notes.is_empty() {
                 next.work(moves)?;

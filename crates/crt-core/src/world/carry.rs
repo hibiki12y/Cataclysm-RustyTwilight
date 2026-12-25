@@ -216,6 +216,9 @@ impl World<'_> {
                 .storage_ml
                 .saturating_add(b.storage_ml.saturating_mul(u64::from(n)));
         }
+        if self.has_artifact_effect(crate::catalog::ArtifactPassive::CarryMore) {
+            load.capacity_mg = load.capacity_mg.saturating_add(22_500_000);
+        }
         if self.piloting_mech() {
             if let Some(bonus) = self
                 .ridden_animal()

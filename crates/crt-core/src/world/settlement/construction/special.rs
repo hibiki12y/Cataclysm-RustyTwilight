@@ -338,7 +338,7 @@ mod tests {
             w
         };
         let mut w = make();
-        w.remove_trap_at(site);
+        w.take_trap(site);
         assert!(w.check_no_trap(site));
         w.done_mark_firewood(site).unwrap();
         assert!(!w.check_no_trap(site));

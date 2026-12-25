@@ -1,4 +1,5 @@
 pub(crate) mod alarm;
+mod artifacts;
 mod bionic_powers;
 mod body;
 pub(crate) mod campaign;

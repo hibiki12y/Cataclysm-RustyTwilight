@@ -421,6 +421,18 @@ impl World<'_> {
         let frame = Frame::at(self.player);
         self.blast_framed_fiery(center, stats, now, frame, false, Source::Survivor);
     }
+    /// An explosion that also sets things on fire.
+    pub(in crate::world) fn fire_blast(
+        &mut self,
+        center: Point,
+        power: f64,
+        factor: f64,
+        now: u64,
+    ) {
+        let stats = ExplosionStats::from_power(power, factor, false);
+        let frame = Frame::at(self.player);
+        self.blast_framed_fiery(center, stats, now, frame, true, Source::Survivor);
+    }
     /// While a vehicle spans a gate the driver can still be on the other
     /// side. Use the actual seat relative to the wheel at detonation.
     pub(in crate::world) fn trap_blast(

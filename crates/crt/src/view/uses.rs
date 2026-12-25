@@ -736,7 +736,7 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         return remedy(care);
     }
     if matches!(action.rule, UseRule::Drug(_))
-        || matches!(action.action.as_str(), "INHALER" | "STIMPACK")
+        || matches!(action.action.as_str(), "ARTIFACT" | "INHALER" | "STIMPACK")
     {
         let item = name(world, report.before);
         let mut ko = Vec::new();
@@ -758,12 +758,17 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
                     .as_deref()
                     .map(|t| filled(t, item))
                     .unwrap_or_else(|| format!("You use your {item}.")),
+                _ if action.action == "ARTIFACT" => format!("You activate the {item}."),
                 _ if action.action == "STIMPACK" => {
                     "You inject yourself with the stimulants.".to_owned()
                 }
                 _ => format!("You use your {item}."),
             };
-            ko.push(format!("{item}: 복용했습니다."));
+            ko.push(if action.action == "ARTIFACT" {
+                format!("{item}: 발동했습니다.")
+            } else {
+                format!("{item}: 복용했습니다.")
+            });
             en.push(eng);
             for &note in world.dose_notes() {
                 ko.push(super::needs::dose_note_words(Language::Ko, world, note));

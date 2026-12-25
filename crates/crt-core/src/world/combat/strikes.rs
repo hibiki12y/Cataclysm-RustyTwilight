@@ -434,6 +434,19 @@ impl<'a> World<'a> {
         }
         [0, self.mutation_modifiers().cut_dmg_bonus, 0]
     }
+    #[cfg(test)]
+    pub(in crate::world) fn melee_cut_and_ap(
+        &self,
+        weapon: Item,
+    ) -> (i32, Option<u32>, Option<u32>) {
+        let w = self.melee_weapon(Some(weapon), None);
+        (
+            w.cutting.into(),
+            w.relic.penetration(DamageType::Cut, 0, 0),
+            w.relic.penetration(DamageType::Stab, 0, 0),
+        )
+    }
+
     fn melee_weapon(
         &self,
         weapon: Option<Item>,
@@ -451,7 +464,13 @@ impl<'a> World<'a> {
                 condition_multiplier *= 0.5 + 2. * (stamina as f32 / maximum as f32);
             }
         }
-        let relic = self.relic_melee(weapon.and_then(|k| self.preferred_gear_id(k)));
+        let id = weapon.and_then(|k| self.preferred_gear_id(k));
+        let mut relic = self.relic_melee(id);
+        let coated = self.in_wave(crate::world::gates::ITEMS_RELIC_ACTIVE)
+            && id.is_some_and(|id| self.is_diamond_coated(id));
+        if coated {
+            relic.coat_with_diamond();
+        }
         let Some(kind) = weapon else {
             let [bash, cutting, piercing] = if current {
                 [0; 3]
@@ -557,7 +576,15 @@ impl<'a> World<'a> {
             ),
             edge: def.edge_type(),
             piercing: 0,
-            cutting: def.cutting_at_level(condition.map_or(0, |state| state.level)),
+            cutting: {
+                let cut = def.cutting_at_level(condition.map_or(0, |state| state.level));
+                // BN adds the truncated bonus of `ITEM_DAMAGE_CUT` and `_STAB`.
+                if coated {
+                    cut + cut * 3 / 10
+                } else {
+                    cut
+                }
+            },
             unarmed,
             empty: false,
             natural: if current && unarmed {
@@ -1035,6 +1062,10 @@ impl<'a> World<'a> {
             self.last_target = Some(kind);
             Outcome::Missed
         };
+        if matches!(outcome, Outcome::Hit | Outcome::Killed) {
+            let dealt = report.damage.iter().map(|row| u32::from(row.dealt)).sum();
+            self.artifact_sap_life(dealt);
+        }
         if outcome == Outcome::Hit && !thrown && self.contacts_enabled() && used.empty {
             let sharp = report
                 .damage
@@ -1693,6 +1724,7 @@ impl<'a> World<'a> {
             }
         }
         // BN calls on_hit after everything that the attack itself does.
+        self.artifact_snakes(u32::from(self.damage_taken.saturating_sub(before)));
         if teaches {
             self.practice_failed_dodge(contact.struck(trained));
         }

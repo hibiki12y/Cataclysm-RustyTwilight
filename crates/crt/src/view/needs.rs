@@ -866,6 +866,7 @@ pub(super) fn dose_note_words(language: Language, world: &World, note: DoseNote)
     match note {
         DoseNote::Marloss(note) => tr(note.words().0, note.words().1).into(),
         DoseNote::Vitamin(note) => tr(note.words().0, note.words().1).into(),
+        DoseNote::Artifact(note) => super::artifacts::note_words(language, world, note),
         DoseNote::TooMuch => tr(
             "니코틴이 과해 속이 메스껍습니다.",
             "Ugh, too much nicotine… you feel nasty.",

@@ -5,6 +5,12 @@ mod achievements;
 mod activity;
 pub(crate) use activity::{Need, PaceRule, Stat};
 mod addiction;
+mod artifacts;
+mod recharge;
+pub(crate) use artifacts::{
+    ArtifactActive, ArtifactPassive, ChargeReq, ChargeType, LIMIT as ARTIFACT_LIMIT,
+};
+pub(crate) use recharge::{Recharge, RechargeReq, RechargeType};
 mod bionics;
 mod body;
 #[cfg(test)]
@@ -353,6 +359,9 @@ pub struct Catalog {
     clothing_mods: ClothingMods,
     items: items::ItemCatalog,
     relics: BTreeMap<Item, Vec<enchantments::Passive>>,
+    recharges: BTreeMap<Item, Vec<Recharge>>,
+    /// The artifacts that a BN save brought, by item and as their records.
+    artifacts: artifacts::Artifacts,
     monsters: monsters::MonsterCatalog,
     hit_weights: [u16; BodyPart::ALL.len()],
     hit_table: body::HitTable,
@@ -1580,6 +1589,13 @@ impl Sources {
             #[cfg(feature = "lua")]
             damaged_soul: injuries.damaged_soul,
             relics: enchantments::resolve(&items.passives, &self.enchantments),
+            artifacts: Default::default(),
+            recharges: items
+                .recharges
+                .iter()
+                .map(|(&item, entries)| (item, recharge::read(entries)))
+                .filter(|(_, entries)| !entries.is_empty())
+                .collect(),
             items,
             hit_table: self.hit_weights.table(),
             hit_weights: self.hit_weights.resolve()?,

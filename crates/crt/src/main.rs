@@ -1526,6 +1526,7 @@ fn run() -> Result<()> {
                     &data_dir,
                     plan.as_ref().and_then(|p| p.root("MagicalNights")),
                 )?;
+                compatibility.add_artifacts(&mut catalog, None)?;
                 let save = compatibility.read_import(&catalog)?;
                 let mut report = serde_json::to_value(&save)?;
                 if let Some(info) = save.as_ref().and_then(crt_core::BnSave::world_info) {
@@ -1977,6 +1978,7 @@ fn run() -> Result<()> {
             let mut data = ManuallyDrop::new(data);
             let maps = maps.map(ManuallyDrop::new);
             let maps = maps.as_deref();
+            compatibility.add_artifacts(&mut data, saved.as_ref())?;
             saved.as_ref().map_or(powers, |s| s.powers).load(
                 &mut data,
                 &data_dir,
