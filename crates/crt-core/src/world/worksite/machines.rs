@@ -662,7 +662,9 @@ impl<'a> World<'a> {
             .into_iter()
             .filter(|&(id, kind)| {
                 self.item_definition(kind).is_some_and(|d| {
-                    d.flags.contains("DIGITAL_STORAGE") && !d.flags.contains("DIGITAL_READER")
+                    d.flags.contains("DIGITAL_STORAGE")
+                        && !d.flags.contains("DIGITAL_READER")
+                        && !d.flags.contains("MC_ENCRYPTED")
                 }) && id != sample
                     && self
                         .nested(id)

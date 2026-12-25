@@ -209,7 +209,10 @@ fn the_hub_reader_swallows_a_science_card_and_breaks() {
     let mut w = setup("t_card_robofac").world(&[gear("id_science")]);
     assert!(offer(&w, "hack_lock").is_none());
     let report = run(&mut w, "swipe_id");
-    assert_eq!(said(&report), ["The card reader short circuits!"]);
+    assert_eq!(
+        said(&report),
+        ["The card reader short circuits!", "No one responds."]
+    );
     assert_eq!(terrain(&w, AT), "t_card_reader_broken");
     assert_eq!(terrain(&w, NEAR), "t_door_metal_locked");
     assert_eq!(carried(&w, "id_science"), 0);

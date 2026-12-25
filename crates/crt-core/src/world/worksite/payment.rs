@@ -465,7 +465,7 @@ fn slot_roll(rolls: &mut Random) -> (i64, (&'static str, &'static str)) {
 
 impl World<'_> {
     /// BN numbers the pumps within 12 squares of the console row by row.
-    fn gas_pumps(&self, console: Point) -> Vec<Point> {
+    pub(super) fn gas_pumps(&self, console: Point) -> Vec<Point> {
         let mut pumps = Vec::new();
         for y in console.y.saturating_sub(12)..=console.y.saturating_add(12) {
             for x in console.x.saturating_sub(12)..=console.x.saturating_add(12) {
@@ -496,7 +496,7 @@ impl World<'_> {
         packs
     }
 
-    fn fuel_units(&self, at: Point) -> u32 {
+    pub(super) fn fuel_units(&self, at: Point) -> u32 {
         self.loose_liquid_at(at)
             .into_iter()
             .filter(|&(_, kind, _)| self.item_id(kind) == GASOLINE_ID)
@@ -506,7 +506,7 @@ impl World<'_> {
 
     /// BN `getNearFilledGasTank`: the closest tank with fuel within 24
     /// squares, else the closest tank.
-    fn gas_tank(&self, console: Point) -> Option<Point> {
+    pub(super) fn gas_tank(&self, console: Point) -> Option<Point> {
         let mut best: Option<((bool, u16), Point)> = None;
         for y in console.y.saturating_sub(24)..=console.y.saturating_add(24) {
             for x in console.x.saturating_sub(24)..=console.x.saturating_add(24) {
@@ -563,6 +563,25 @@ impl World<'_> {
             left -= pack;
         }
         Ok(())
+    }
+
+    /// Move all gasoline from the nearest filled tank to `pump` (BN `HACK_GAS`).
+    pub(super) fn route_all_gas_to_pump(&mut self, console: Point, pump: Point) -> Result<bool> {
+        let Some(tank) = self.gas_tank(console) else {
+            return Ok(false);
+        };
+        let units = self.fuel_units(tank);
+        if units == 0 {
+            return Ok(false);
+        }
+        let fuel = self
+            .map
+            .catalog()
+            .item_kind(GASOLINE_ID)
+            .context("missing gasoline")?;
+        self.move_liquid(tank, pump, fuel, units)?;
+        self.noise(console, 40, self.elapsed_moves);
+        Ok(true)
     }
 
     /// Prepay for `liters`: the fuel goes from the tank into the pump.
@@ -734,7 +753,14 @@ pub(super) const GAS_PAY: Job = Job {
             ));
         }
         amount_of(order, most)?;
-        plan(PAY_MOVES)
+        let mut p = plan(PAY_MOVES)?;
+        if w.illiterate() {
+            p.note = Some(words(
+                "문맹이라 화면의 글자를 읽을 수 없습니다.",
+                "You're illiterate, and can't read the screen.",
+            ));
+        }
+        Ok(p)
     },
     finish: |w: &mut World<'_>, work: &mut Work| {
         let (console, pump, refund) = gas_order(w, &work.order).map_err(anyhow::Error::new)?;

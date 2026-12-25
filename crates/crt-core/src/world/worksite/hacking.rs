@@ -12,6 +12,7 @@ use crate::{
     gates,
     random::Random,
     world::{
+        statistics::Happening,
         work::{
             Activity, Choice, Finish, Interruption, Job, Order, Plan, Resumed, Target, Words, Work,
             Worker,
@@ -45,6 +46,7 @@ fn hack_roll(level: i32, rolls: &mut Random) -> i32 {
 enum Lock {
     Reader,
     Safe,
+    GasPump,
     /// BN takes the hack of the mask reader, but has no effect for it.
     MaskReader,
 }
@@ -77,6 +79,12 @@ impl World<'_> {
                 .then_some((at, Lock::Safe))
         } else if has_action(cell, "cardreader_fp") && !self.carries_mask() {
             Some((at, Lock::MaskReader))
+        } else if self.in_wave(gates::W_PAYMENT)
+            && has_action(cell, "pay_gas")
+            && !self.gas_pumps(at).is_empty()
+            && self.gas_tank(at).is_some()
+        {
+            Some((at, Lock::GasPump))
         } else {
             None
         }
@@ -128,6 +136,7 @@ impl World<'_> {
 
     /// A siren, and above the ground a police search in 30 minutes.
     fn hacking_alarm(&mut self) {
+        self.happened(Happening::TriggersAlarm);
         self.noise(self.player, 120, self.elapsed_moves);
         if self.map.elevation() > 0 && !self.event_queued(TimedEventKind::Wanted) {
             // A queue that is full only loses the police.
@@ -243,6 +252,26 @@ fn finish_hack(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
                     "근처 문의 잠금이 풀립니다.",
                     "The nearby doors unlock.",
                 ));
+            }
+            Lock::GasPump => {
+                let routed = world
+                    .gas_pumps(at)
+                    .into_iter()
+                    .find(|_| true)
+                    .map(|pump| world.route_all_gas_to_pump(at, pump))
+                    .transpose()?
+                    .unwrap_or(false);
+                if routed {
+                    said.push(Words::new(
+                        "단말기를 해킹해 남은 연료를 모두 주유기로 보냈습니다!",
+                        "You hack the terminal and route all available fuel to your pump!",
+                    ));
+                } else {
+                    said.push(Words::new(
+                        "아무 일도 일어나지 않습니다.",
+                        "Nothing happens.",
+                    ));
+                }
             }
             Lock::MaskReader => {}
         }
@@ -415,10 +444,32 @@ fn finish_swipe(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
             anyhow::ensure!(world.consume(kind), "no unequipped ID card");
             if slot == Slot::Robofac {
                 world.reshape(at, false, "t_card_reader_broken")?;
-                vec![Words::new(
-                    "카드 판독기가 합선됩니다!",
-                    "The card reader short circuits!",
-                )]
+                let zone = world.active_zone();
+                let data = world.map.catalog();
+                let classes = data.community_catalog().ok();
+                let answered = world.npcs().any(|npc| {
+                    npc.zone == zone
+                        && world.distance_to(npc.position, at) < 10
+                        && (npc.template == "robofac_intercom"
+                            || classes
+                                .and_then(|d| d.templates().get(&npc.template))
+                                .is_some_and(|t| t.class == "NC_ROBOFAC_INTERCOM"))
+                });
+                let reply = if answered {
+                    Words::new(
+                        "인터컴 너머에서 응답이 들립니다.",
+                        "Someone responds through the intercom.",
+                    )
+                } else {
+                    Words::new("아무도 응답하지 않습니다.", "No one responds.")
+                };
+                vec![
+                    Words::new(
+                        "카드 판독기가 합선됩니다!",
+                        "The card reader short circuits!",
+                    ),
+                    reply,
+                ]
             } else {
                 world.reshape(at, false, "t_concrete")?;
                 let generator = StartingItem {
@@ -656,5 +707,51 @@ mod tests {
                 .collect();
             assert_eq!(police.len(), queued, "elevation {elevation}");
         }
+    }
+
+    /// What: a failed hack increments `triggers_alarm`, and a `pay_gas`
+    /// console is hackable when pumps and a tank exist nearby. Why: BN
+    /// `hacking_activity_actor::finish` sends `triggers_alarm` on `HACK_FAIL`
+    /// and routes all tank fuel to the pump on `HACK_GAS` success. How: check
+    /// `hacking_alarm()` stat bump and `hackable()` on a gas console map.
+    #[test]
+    fn hacking_alarm_counts_stat_and_pay_gas_is_hackable() {
+        let data = Catalog::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap();
+        let spec: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": ["p.c.t"],
+            "fill_ter": "t_floor",
+            "terrain": {"p": "t_gas_pump", "t": "t_gas_tank"},
+            "furniture": {"c": "f_aut_gas_console"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(&data)).unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enable_lifecycle(5).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        let target = Target::Square(Point { x: 2, y: 0 });
+        assert_eq!(
+            w.hackable(Worker::Survivor, &target),
+            Some((Point { x: 2, y: 0 }, Lock::GasPump))
+        );
+        let fuel = data.item_kind("gasoline").unwrap();
+        w.place_loose_liquid(Point { x: 4, y: 0 }, fuel, 5_000, None)
+            .unwrap();
+        assert!(w
+            .route_all_gas_to_pump(Point { x: 2, y: 0 }, Point { x: 0, y: 0 })
+            .unwrap());
+        assert_eq!(w.fuel_units(Point { x: 0, y: 0 }), 5_000);
+        assert_eq!(w.fuel_units(Point { x: 4, y: 0 }), 0);
+
+        w.hacking_alarm();
+        assert!(w
+            .statistics()
+            .unwrap()
+            .rows()
+            .any(|(e, n)| *e == Happening::TriggersAlarm && n == 1));
     }
 }
