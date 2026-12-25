@@ -142,42 +142,8 @@ pub(in crate::world) fn suit_runs(def: &ItemDefinition) -> bool {
 
 /// Whether some switch of the catalog leaves the type `id` running.
 pub(in crate::world) fn left_running(data: &Catalog, id: &str) -> bool {
-    // The regulator switches on by its own use and not by a transform.
-    let regulator = id.ends_with("_on")
-        && data
-            .item_kind(id)
-            .and_then(|kind| data.definition_for_item(kind))
-            .is_some_and(is_regulator);
-    if regulator {
-        return true;
-    }
-    if data
-        .item_definition(id)
-        .is_some_and(super::radio::radio_runs)
-    {
-        return true;
-    }
-    let mut uses = data.item_definitions().flat_map(|def| def.uses.values());
-    uses.any(|a| {
-        let rule = match &a.rule {
-            UseRule::Transform(rule) => &**rule,
-            UseRule::SetTransform(set) => &set.change,
-            UseRule::SetTransformed(set) => &set.change,
-            UseRule::FireweaponOff(rule) => return rule.target_id == id,
-            UseRule::FireweaponOn(_) => return false,
-            UseRule::Drug(_) | UseRule::Practice(_) | UseRule::Instrument(_) => return false,
-            UseRule::Heal(_) | UseRule::Cauterize(_) => return false,
-            UseRule::Unpack(_) | UseRule::AmmoBelt(_) | UseRule::RevealMap(_) => return false,
-            UseRule::ManualNoise(_) | UseRule::PassiveNoise(_) => return false,
-            UseRule::Firestarter(_)
-            | UseRule::DeployFurn { .. }
-            | UseRule::DeployTent(_)
-            | UseRule::DelayedTransform(_)
-            | UseRule::Untyped
-            | UseRule::Invalid(_) => return false,
-        };
-        rule.active && rule.target == id
-    })
+    data.item_definition(id)
+        .is_some_and(|def| def.can_be_left_running)
 }
 
 pub(in crate::world) fn is_tool(def: &ItemDefinition) -> bool {
@@ -1325,5 +1291,64 @@ mod tests {
         let listed: usize = expected.iter().map(|it| it.1.len()).sum();
         let distinct: BTreeSet<_> = found.iter().map(|it| it.0).collect();
         assert_eq!(listed, distinct.len());
+    }
+
+    /// What: `ItemDefinition::can_be_left_running` matches the legacy full-catalog
+    /// `left_running` scan for every item definition.
+    /// Why: precomputing the flag avoids O(|items|) scans per running tool tick.
+    /// How: compare `left_running` against the original predicate on `checkout::data()`.
+    #[test]
+    fn can_be_left_running_matches_catalog_scan() {
+        let data = crate::catalog::checkout::data();
+        let legacy = |id: &str| {
+            let regulator = id.ends_with("_on")
+                && data
+                    .item_kind(id)
+                    .and_then(|kind| data.definition_for_item(kind))
+                    .is_some_and(is_regulator);
+            if regulator
+                || data
+                    .item_definition(id)
+                    .is_some_and(super::super::radio::radio_runs)
+            {
+                return true;
+            }
+            data.item_definitions()
+                .flat_map(|def| def.uses.values())
+                .any(|a| {
+                    let rule = match &a.rule {
+                        UseRule::Transform(rule) => &**rule,
+                        UseRule::SetTransform(set) => &set.change,
+                        UseRule::SetTransformed(set) => &set.change,
+                        UseRule::FireweaponOff(rule) => return rule.target_id == id,
+                        UseRule::FireweaponOn(_)
+                        | UseRule::Drug(_)
+                        | UseRule::Practice(_)
+                        | UseRule::Instrument(_)
+                        | UseRule::Heal(_)
+                        | UseRule::Cauterize(_)
+                        | UseRule::Unpack(_)
+                        | UseRule::AmmoBelt(_)
+                        | UseRule::RevealMap(_)
+                        | UseRule::ManualNoise(_)
+                        | UseRule::PassiveNoise(_)
+                        | UseRule::Firestarter(_)
+                        | UseRule::DeployFurn { .. }
+                        | UseRule::DeployTent(_)
+                        | UseRule::DelayedTransform(_)
+                        | UseRule::Untyped
+                        | UseRule::Invalid(_) => return false,
+                    };
+                    rule.active && rule.target == id
+                })
+        };
+        let mut active_count = 0usize;
+        for def in data.item_definitions() {
+            let fast = left_running(data, &def.id);
+            assert_eq!(fast, legacy(&def.id), "mismatch for {}", def.id);
+            active_count += usize::from(fast);
+        }
+        assert!(active_count > 0);
+        assert!(!left_running(data, "no_such_item"));
     }
 }

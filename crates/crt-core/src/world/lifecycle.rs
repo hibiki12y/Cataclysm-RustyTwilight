@@ -41,7 +41,7 @@ use crate::{catalog::CorpseRules, Map, MonsterDefinition, Point, ZombieKind};
 use anyhow::{ensure, Context, Result};
 pub use harvest::ButcheryReport;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const HOUR: u64 = 3600 * MOVES_PER_TURN as u64;
 const DAY: u64 = 24 * HOUR;
@@ -228,6 +228,12 @@ struct Population {
     changed: BTreeMap<usize, Fate>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     visitors: BTreeMap<usize, migration::Origin>,
+    /// Cached `changed` slots whose corpse currently has `age_seconds.is_some()`.
+    #[serde(skip)]
+    rotting_fates: Option<BTreeSet<usize>>,
+    /// Cached `bodies` indices whose corpse currently has `age_seconds.is_some()`.
+    #[serde(skip)]
+    rotting_imported: Option<BTreeSet<usize>>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -398,6 +404,25 @@ impl Population {
             bodies: Vec::new(),
             changed: BTreeMap::new(),
             visitors: BTreeMap::new(),
+            rotting_fates: None,
+            rotting_imported: None,
+        }
+    }
+
+    /// Keep the active rotting-corpse index aligned with `changed[slot]`.
+    fn sync_rotting_fate(&mut self, slot: usize) {
+        let Some(set) = &mut self.rotting_fates else {
+            return;
+        };
+        let rotting = self
+            .changed
+            .get(&slot)
+            .and_then(|f| f.remains.as_ref())
+            .is_some_and(|c| c.age_seconds.is_some());
+        if rotting {
+            set.insert(slot);
+        } else {
+            set.remove(&slot);
         }
     }
 
@@ -762,13 +787,8 @@ impl World<'_> {
         let name = actor.kind.id();
         let rules = s.corpse_rules();
         let now = self.elapsed_moves;
-        let life = s
-            .zones
-            .get_mut(id)
-            .expect("zone")
-            .changed
-            .entry(slot)
-            .or_default();
+        let pop = s.zones.get_mut(id).expect("zone");
+        let life = pop.changed.entry(slot).or_default();
         life.dead = true;
         life.non_player_deaths += u32::from(!player_kill);
         let def = self.map.catalog().monster_definition(name);
@@ -808,6 +828,7 @@ impl World<'_> {
                 .thrall
                 .then(|| thralls::remains_of_thrall(s.seed, slot, now)),
         });
+        pop.sync_rotting_fate(slot);
     }
 
     /// Every death on record, including those that nobody is credited with.

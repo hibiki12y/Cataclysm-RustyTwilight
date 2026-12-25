@@ -12,8 +12,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 struct Source<'a> {
     id: u64,
+    /// Number of consecutive uniform unit ids represented (`id..id + units`).
+    units: u16,
     name: &'a str,
     vessel: Option<u64>,
+    /// Available charges/portions per physical unit.
     available: u32,
     fuel: u32,
     component: bool,
@@ -25,6 +28,10 @@ struct Source<'a> {
 }
 
 impl Source<'_> {
+    fn total_available(&self) -> u32 {
+        self.available * u32::from(self.units)
+    }
+
     fn usage(&self, count: u32, recoverable: bool) -> Usage {
         Usage {
             id: self.id,
@@ -39,6 +46,9 @@ impl Source<'_> {
 struct Planner<'a> {
     recipes: &'a RecipeCatalog,
     stock: Vec<Source<'a>>,
+    by_name: BTreeMap<&'a str, Vec<usize>>,
+    total_available: BTreeMap<&'a str, u64>,
+    cells_inside: BTreeMap<u64, Vec<usize>>,
     requirements: &'a Requirements,
     batch: u16,
     budget: u32,
@@ -46,6 +56,29 @@ struct Planner<'a> {
     implants: Vec<&'a str>,
     implant_j: u64,
     fixtures: Vec<Fixed<'a>>,
+}
+
+impl<'a> Planner<'a> {
+    fn indexed(mut self) -> Self {
+        self.stock.sort_by_key(|s| (s.fuel, s.id));
+        for (idx, s) in self.stock.iter().enumerate() {
+            self.by_name.entry(s.name).or_default().push(idx);
+            if s.component {
+                *self.total_available.entry(s.name).or_default() +=
+                    u64::from(s.available) * u64::from(s.units);
+            }
+            if let Some(tool) = s.inside {
+                self.cells_inside.entry(tool).or_default().push(idx);
+            }
+        }
+        self
+    }
+
+    fn has_tool_candidate(&self, id: &str) -> bool {
+        self.by_name.contains_key(id)
+            || self.implants.contains(&id)
+            || self.fixtures.iter().any(|f| f.tool == id)
+    }
 }
 
 #[derive(Default, Clone)]
@@ -61,35 +94,68 @@ struct Plan {
 
 impl Plan {
     fn left(&self, s: &Source<'_>) -> u32 {
-        s.available - self.spent.get(&s.id).copied().unwrap_or_default()
+        s.total_available() - self.spent.get(&s.id).copied().unwrap_or_default()
     }
 
-    fn supplied(&self, s: &Source<'_>) -> bool {
-        s.tool && self.left(s) > 0
+    fn supplied_range(&self, s: &Source<'_>) -> (u64, usize) {
+        if !s.tool || s.available == 0 {
+            return (s.id, 0);
+        }
+        let spent = self.spent.get(&s.id).copied().unwrap_or(0);
+        let total = s.total_available();
+        if spent >= total {
+            return (s.id, 0);
+        }
+        let first = spent / s.available;
+        (
+            s.id + u64::from(first),
+            usize::from(s.units) - first as usize,
+        )
     }
 
-    fn consume(&mut self, stock: &[Source<'_>], input: &Component, mut remaining: u32) -> bool {
+    fn push_consumed(&mut self, s: &Source<'_>, mut used: u32, recoverable: bool) {
+        let mut offset = self.spent.get(&s.id).copied().unwrap_or(0);
+        *self.spent.entry(s.id).or_default() += used;
+        while used > 0 {
+            let unit = offset / s.available;
+            let room = s.available - offset % s.available;
+            let take = room.min(used);
+            self.report.components.push(Usage {
+                id: s.id + u64::from(unit),
+                kind: s.name.to_owned(),
+                count: take,
+                holder: s.vessel,
+                recoverable,
+            });
+            offset += take;
+            used -= take;
+        }
+    }
+
+    fn consume(&mut self, planner: &Planner<'_>, input: &Component, mut remaining: u32) -> bool {
+        let stock = &planner.stock;
+        let Some(indices) = planner.by_name.get(input.id.as_str()) else {
+            return false;
+        };
         // Empty whole vessels first. Taking two portions from a bottle and
         // four from a six-portion canteen leaves nowhere for six clean ones.
-        if let Some(vessels) = self.whole_vessels(stock, &input.id, remaining) {
+        if let Some(vessels) = self.whole_vessels(stock, indices, remaining) {
             for s in vessels {
                 let used = self.left(s);
-                self.spent.insert(s.id, s.available);
-                self.report
-                    .components
-                    .push(s.usage(used, input.recoverable));
+                self.push_consumed(s, used, input.recoverable);
             }
             return true;
         }
-        for s in stock.iter().filter(|s| s.component && s.name == input.id) {
+        for &idx in indices {
+            let s = &stock[idx];
+            if !s.component {
+                continue;
+            }
             let used = self.left(s).min(remaining);
             if used == 0 {
                 continue;
             }
-            *self.spent.entry(s.id).or_default() += used;
-            self.report
-                .components
-                .push(s.usage(used, input.recoverable));
+            self.push_consumed(s, used, input.recoverable);
             remaining -= used;
             if remaining == 0 {
                 return true;
@@ -104,12 +170,13 @@ impl Plan {
     fn whole_vessels<'a, 'd>(
         &self,
         stock: &'a [Source<'d>],
-        id: &str,
+        indices: &[usize],
         amount: u32,
     ) -> Option<Vec<&'a Source<'d>>> {
-        let mut available = stock
+        let mut available = indices
             .iter()
-            .filter(|s| s.component && s.vessel.is_some() && s.name == id && self.left(s) > 0)
+            .map(|&idx| &stock[idx])
+            .filter(|s| s.component && s.vessel.is_some() && self.left(s) > 0)
             .peekable();
         available.peek()?;
         let mut vessels = Vec::new();
@@ -149,23 +216,48 @@ impl Plan {
         Some(result)
     }
 
+    fn reusable_indices(&mut self, stock: &[Source<'_>], indices: &[usize], count: u32) -> bool {
+        let need = count as usize;
+        if need == 0 {
+            return true;
+        }
+        let mut found = Vec::with_capacity(need);
+        for &idx in indices {
+            let (first, avail) = self.supplied_range(&stock[idx]);
+            let take = avail.min(need - found.len());
+            found.extend(first..first + take as u64);
+            if found.len() == need {
+                self.report.reusable.extend(found);
+                return true;
+            }
+        }
+        false
+    }
+
     fn reusable(
         &mut self,
         stock: &[Source<'_>],
         count: u32,
         matches: impl Fn(&str) -> bool,
     ) -> bool {
-        let found: Vec<_> = stock
-            .iter()
-            .filter(|s| self.supplied(s) && matches(s.name))
-            .take(count as usize)
-            .map(|s| s.id)
-            .collect();
-        if found.len() != count as usize {
-            return false;
+        let need = count as usize;
+        if need == 0 {
+            return true;
         }
-        self.report.reusable.extend(found);
-        true
+        let mut found = Vec::with_capacity(need);
+        for s in stock {
+            if !matches(s.name) {
+                continue;
+            }
+            let (first, avail) = self.supplied_range(s);
+            let take = avail.min(need - found.len());
+            found.extend(first..first + take as u64);
+            if found.len() == need {
+                self.report.reusable.extend(found);
+                return true;
+            }
+        }
+        false
     }
 
     fn tool(&mut self, planner: &Planner<'_>, input: &Component, mut remaining: u32) -> bool {
@@ -175,7 +267,8 @@ impl Plan {
         let fixed = || planner.fixtures.iter().filter(|f| f.tool == id);
         if input.count < 0 {
             let present = u32::from(integrated) + fixed().count() as u32;
-            return self.reusable(stock, remaining.saturating_sub(present), |name| name == id);
+            let indices = planner.by_name.get(id).map(Vec::as_slice).unwrap_or(&[]);
+            return self.reusable_indices(stock, indices, remaining.saturating_sub(present));
         }
         // Of one id, the furniture is asked before the carried tools.
         for furniture in fixed() {
@@ -185,17 +278,30 @@ impl Plan {
         }
         let powered = planner.recipes.batteries(id);
         let mut found = Vec::new();
-        for s in stock {
-            if s.name == id && self.supplied(s) {
-                found.push(s);
-                if s.fuel > 0 && self.drain(s, &mut remaining) {
-                    return true;
+        if let Some(indices) = planner.by_name.get(id) {
+            for &idx in indices {
+                let s = &stock[idx];
+                if self.supplied_range(s).1 > 0 {
+                    found.push(s);
+                    if s.fuel > 0 && self.drain(s, &mut remaining) {
+                        return true;
+                    }
                 }
             }
         }
         // BN adds the charges of every such tool. The cells inside them go
-        // before the loose ones.
-        for cell in stock {
+        // before the loose ones, preserving `(fuel, id)` order across tools.
+        let mut cell_indices = Vec::new();
+        for t in &found {
+            if let Some(list) = planner.cells_inside.get(&t.id) {
+                cell_indices.extend_from_slice(list);
+            }
+        }
+        if found.len() > 1 {
+            cell_indices.sort_unstable();
+        }
+        for idx in cell_indices {
+            let cell = &stock[idx];
             let Some(tool) = found.iter().find(|t| cell.inside == Some(t.id)) else {
                 continue;
             };
@@ -210,6 +316,7 @@ impl Plan {
         }
         // Each copy takes its own magazines. Without mods they are all those
         // of the type, and the last copy stands for the others.
+        let mut mag_indices = Vec::new();
         for tool in found.into_iter().rev() {
             let Some(cells) = tool.cells.or(powered) else {
                 continue;
@@ -218,11 +325,18 @@ impl Plan {
                 continue;
             }
             self.report.reusable.insert(tool.id);
-            for cell in stock {
-                if cells.contains(cell.name)
-                    && self.supplied(cell)
-                    && self.drain(cell, &mut remaining)
-                {
+            mag_indices.clear();
+            for cell_name in cells {
+                if let Some(list) = planner.by_name.get(cell_name.as_str()) {
+                    mag_indices.extend_from_slice(list);
+                }
+            }
+            if cells.len() > 1 {
+                mag_indices.sort_unstable();
+            }
+            for &idx in &mag_indices {
+                let cell = &stock[idx];
+                if self.supplied_range(cell).1 > 0 && self.drain(cell, &mut remaining) {
                     return true;
                 }
             }
@@ -345,9 +459,22 @@ impl Planner<'_> {
                     .checked_mul(u32::from(self.batch))
                     .context("crafting count overflow")?
             };
+            if index < materials {
+                if self
+                    .total_available
+                    .get(input.id.as_str())
+                    .copied()
+                    .unwrap_or(0)
+                    < u64::from(amount)
+                {
+                    continue;
+                }
+            } else if !self.has_tool_candidate(input.id.as_str()) {
+                continue;
+            }
             let mut next = plan.clone();
             let success = if index < materials {
-                next.consume(&self.stock, input, amount)
+                next.consume(self, input, amount)
             } else {
                 next.tools.push(input.id.clone());
                 next.tool(self, input, amount)
@@ -425,6 +552,7 @@ impl World<'_> {
             .or_else(|| self.pack_charges_for(self.cargo_item(id)?));
         stock.push(Source {
             id,
+            units: 1,
             name,
             vessel: None,
             available: charges.map_or(1, u32::from),
@@ -440,6 +568,7 @@ impl World<'_> {
             };
             stock.push(Source {
                 id: child,
+                units: 1,
                 name: self.item_id(batch.kind),
                 vessel: None,
                 available: 1,
@@ -453,6 +582,7 @@ impl World<'_> {
         if let Some(liquid) = placed.contents {
             stock.push(Source {
                 id: liquid.id,
+                units: 1,
                 name: self.item_id(liquid.kind),
                 vessel: Some(id),
                 available: u32::from(liquid.charges),
@@ -494,6 +624,7 @@ impl World<'_> {
         let charges = self.pack_charges_for(placed.instance(id, false));
         stock.push(Source {
             id,
+            units: 1,
             name,
             vessel: None,
             available: charges.map_or(1, u32::from),
@@ -509,6 +640,7 @@ impl World<'_> {
             };
             stock.push(Source {
                 id: cell_id,
+                units: 1,
                 name: self.item_id(batch.kind),
                 vessel: None,
                 available: 1,
@@ -522,6 +654,7 @@ impl World<'_> {
         if let Some(liquid) = placed.contents {
             stock.push(Source {
                 id: liquid.id,
+                units: 1,
                 name: self.item_id(liquid.kind),
                 vessel: Some(id),
                 available: u32::from(liquid.charges),
@@ -554,10 +687,12 @@ impl World<'_> {
                 self.push_source(id, placed, &mut stock);
             }
         }
-        stock.sort_by_key(|s| (s.fuel, s.id));
         let mut planner = Planner {
             recipes,
             stock,
+            by_name: BTreeMap::new(),
+            total_available: BTreeMap::new(),
+            cells_inside: BTreeMap::new(),
             requirements,
             batch: 1,
             budget: 65_536,
@@ -565,7 +700,8 @@ impl World<'_> {
             implants: Vec::new(),
             implant_j: 0,
             fixtures: Vec::new(),
-        };
+        }
+        .indexed();
         Ok(planner.search(0, Plan::default())?.is_some())
     }
 
@@ -606,10 +742,12 @@ impl World<'_> {
                 stock.truncate(start + 1);
             }
         }
-        stock.sort_by_key(|s| (s.fuel, s.id));
         let mut planner = Planner {
             recipes,
             stock,
+            by_name: BTreeMap::new(),
+            total_available: BTreeMap::new(),
+            cells_inside: BTreeMap::new(),
             requirements,
             batch: 1,
             budget: 65_536,
@@ -617,7 +755,8 @@ impl World<'_> {
             implants: Vec::new(),
             implant_j: 0,
             fixtures: Vec::new(),
-        };
+        }
+        .indexed();
         let plan = planner
             .search(0, Plan::default())?
             .context("missing requirements")?;
@@ -730,12 +869,42 @@ impl World<'_> {
                 <= 128,
             "too many crafting groups"
         );
+        // Fuel on sealed furniture can only feed the tool of that furniture.
+        let fixtures = self.fixtures(reach, requirements);
+        let fuel_ids: BTreeSet<u64> = fixtures
+            .iter()
+            .filter_map(|fixed| match &fixed.store {
+                Store::Fuel(ids) => Some(ids.iter().copied()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
         let mut stock = Vec::new();
         for (first, placed) in self.items.batches() {
             // Other people's things serve no recipe, BN `form_from_map`.
             if !self.within_reach(placed.position, matches!(reach, Reach::Underfoot))
                 || self.foreign_item(first).is_some()
             {
+                continue;
+            }
+            if self.can_compress_batch(recipes, first, placed, &fuel_ids) {
+                let start = stock.len();
+                self.push_source(first, placed, &mut stock);
+                if stock.len() == start + 1
+                    && stock[start].cells.is_none()
+                    && stock[start].fuel == 0
+                    && stock[start].available > 0
+                    && stock[start]
+                        .available
+                        .checked_mul(u32::from(placed.units()))
+                        .is_some()
+                {
+                    stock[start].units = placed.units();
+                    continue;
+                }
+                for id in first + 1..=first + u64::from(placed.units() - 1) {
+                    self.push_source(id, placed, &mut stock);
+                }
                 continue;
             }
             for id in first..=first + u64::from(placed.units() - 1) {
@@ -749,35 +918,30 @@ impl World<'_> {
                 own.tool = false;
             }
         }
-        // Fuel on sealed furniture can only feed the tool of that furniture.
-        let fixtures = self.fixtures(reach, requirements);
-        for fixed in &fixtures {
-            let Store::Fuel(ids) = &fixed.store else {
+        for &id in &fuel_ids {
+            if stock.iter().any(|s| s.id == id) {
                 continue;
-            };
-            for &id in ids {
-                if stock.iter().any(|s| s.id == id) {
-                    continue;
-                }
-                let item = self.instance(id).context("missing fuel")?;
-                stock.push(Source {
-                    id,
-                    name: self.item_id(item.kind),
-                    vessel: None,
-                    available: self.pack_charges(id).map_or(1, u32::from),
-                    fuel: 0,
-                    component: false,
-                    tool: false,
-                    cells: None,
-                    inside: None,
-                });
             }
+            let item = self.instance(id).context("missing fuel")?;
+            stock.push(Source {
+                id,
+                units: 1,
+                name: self.item_id(item.kind),
+                vessel: None,
+                available: self.pack_charges(id).map_or(1, u32::from),
+                fuel: 0,
+                component: false,
+                tool: false,
+                cells: None,
+                inside: None,
+            });
         }
-        // Keep charged copies available to power a later tool requirement.
-        stock.sort_by_key(|s| (s.fuel, s.id));
         let mut planner = Planner {
             recipes,
             stock,
+            by_name: BTreeMap::new(),
+            total_available: BTreeMap::new(),
+            cells_inside: BTreeMap::new(),
             requirements,
             batch,
             budget: 65_536,
@@ -785,10 +949,191 @@ impl World<'_> {
             implants: self.crafting_implants().collect(),
             implant_j: self.bionic_power_j(),
             fixtures,
-        };
+        }
+        .indexed();
         let plan = planner
             .search(0, Plan::default())?
             .context("missing accessible materials, charged tools or required qualities")?;
         Ok((plan.report, plan.tools))
+    }
+
+    fn can_compress_batch(
+        &self,
+        recipes: &RecipeCatalog,
+        first: u64,
+        placed: Batch,
+        fuel_ids: &BTreeSet<u64>,
+    ) -> bool {
+        let units = placed.units();
+        if units <= 1 || placed.contents.is_some() {
+            return false;
+        }
+        if self.in_wave(gates::ITEMS_NESTED_STORAGE_USE)
+            && super::super::nesting::visits_contents(self, placed.kind)
+        {
+            return false;
+        }
+        let last = first + u64::from(units - 1);
+        let name = self.item_id(placed.kind);
+        recipes.batteries(name).is_none()
+            && self.battery_cells(first).is_none()
+            && fuel_ids.range(first..=last).next().is_none()
+            && !self.items.native.has_in_range(first, last)
+            && self.items.portions.range(first..=last).next().is_none()
+            && self.carriers.range(first..=last).next().is_none()
+            && self.items.weapon.map_or(true, |w| w < first || w > last)
+            && !self.items.worn.ids().any(|w| w >= first && w <= last)
+            && self.items.ammo.loads.range(first..=last).next().is_none()
+            && self
+                .items
+                .ammo
+                .installed
+                .range(first..=last)
+                .next()
+                .is_none()
+            && self.items.ammo.mods.range(first..=last).next().is_none()
+            && self.items.nested.children(first).is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crafting::Quality;
+
+    /// What: compressed multi-unit `Source` ranges and `by_name`/`total_available`/
+    /// `cells_inside` indexes produce identical `Consumption` to unit-per-entry search.
+    /// Why: batch compression and early rejection must preserve physical ids, ascending
+    /// `(fuel, id)` order, partial consumption, reusable tools, and inner-cell drain.
+    /// How: compare `Planner::search` on compressed ranges vs expanded `units = 1` entries
+    /// covering multi-unit materials, reusable tools, missing alternatives, and two tools
+    /// holding inner cells with interleaved `(fuel, id)` order.
+    #[test]
+    fn compressed_batches_and_indexes_match_expanded_search() {
+        let recipes = RecipeCatalog::from_json(
+            &serde_json::json!([
+                {"type":"tool_quality","id":"HAMMER","name":"hammering"},
+                {"id":"hammer","type":"TOOL","name":"hammer","qualities":[["HAMMER",1]]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let recipes = &recipes;
+        let req = Requirements {
+            components: vec![vec![
+                Component {
+                    id: "missing_comp".into(),
+                    count: 1,
+                    recoverable: false,
+                },
+                Component {
+                    id: "rag".into(),
+                    count: 4,
+                    recoverable: false,
+                },
+            ]],
+            tools: vec![
+                vec![
+                    Component {
+                        id: "missing_tool".into(),
+                        count: -1,
+                        recoverable: false,
+                    },
+                    Component {
+                        id: "stick".into(),
+                        count: -2,
+                        recoverable: false,
+                    },
+                ],
+                vec![Component {
+                    id: "flashlight".into(),
+                    count: 5,
+                    recoverable: false,
+                }],
+            ],
+            qualities: vec![vec![Quality {
+                id: "HAMMER".into(),
+                level: 1,
+                amount: 1,
+            }]],
+        };
+        let make = |id, units, name, available, fuel, component, tool, inside| Source {
+            id,
+            units,
+            name,
+            vessel: None,
+            available,
+            fuel,
+            component,
+            tool,
+            cells: None,
+            inside,
+        };
+        let compressed = vec![
+            make(10, 3, "rag", 2, 0, true, true, None),
+            make(20, 4, "stick", 1, 0, false, true, None),
+            make(30, 1, "hammer", 1, 0, false, true, None),
+            make(40, 1, "flashlight", 1, 0, false, true, None),
+            make(41, 1, "flashlight", 1, 0, false, true, None),
+            make(50, 1, "light_battery_cell", 1, 3, false, false, Some(41)),
+            make(51, 1, "light_battery_cell", 1, 2, false, false, Some(40)),
+        ];
+        let mut expanded = Vec::new();
+        for s in &compressed {
+            for offset in 0..u64::from(s.units) {
+                expanded.push(make(
+                    s.id + offset,
+                    1,
+                    s.name,
+                    s.available,
+                    s.fuel,
+                    s.component,
+                    s.tool,
+                    s.inside,
+                ));
+            }
+        }
+        let run = |stock: Vec<Source<'_>>| {
+            let mut planner = Planner {
+                recipes,
+                stock,
+                by_name: BTreeMap::new(),
+                total_available: BTreeMap::new(),
+                cells_inside: BTreeMap::new(),
+                requirements: &req,
+                batch: 1,
+                budget: 65_536,
+                nearby_fire: false,
+                implants: Vec::new(),
+                implant_j: 0,
+                fixtures: Vec::new(),
+            }
+            .indexed();
+            planner.search(0, Plan::default()).unwrap().unwrap()
+        };
+        let a = run(compressed);
+        let b = run(expanded);
+        assert_eq!(a.tools, b.tools);
+        assert_eq!(a.report.components, b.report.components);
+        assert_eq!(a.report.tools, b.report.tools);
+        assert_eq!(a.report.reusable, b.report.reusable);
+        assert_eq!(a.report.fixtures, b.report.fixtures);
+        assert_eq!(a.report.implant_j, b.report.implant_j);
+        assert_eq!(
+            a.report
+                .components
+                .iter()
+                .map(|u| (u.id, u.count))
+                .collect::<Vec<_>>(),
+            vec![(10, 2), (11, 2)]
+        );
+        assert_eq!(
+            a.report
+                .tools
+                .iter()
+                .map(|u| (u.id, u.count))
+                .collect::<Vec<_>>(),
+            vec![(51, 2), (50, 3)]
+        );
     }
 }

@@ -60,6 +60,9 @@ impl Lifecycle {
             born: source.born(prior),
         });
         let history = source.changed.remove(&prior);
+        if let Some(set) = &mut source.rotting_fates {
+            set.remove(&prior);
+        }
         let target = self.zones.get_mut(to).expect("destination population");
         let next = if home.zone == to {
             home.slot
@@ -72,6 +75,7 @@ impl Lifecycle {
         };
         if let Some(fate) = history {
             target.changed.insert(next, fate);
+            target.sync_rotting_fate(next);
         }
         next
     }

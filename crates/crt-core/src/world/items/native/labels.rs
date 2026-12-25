@@ -172,7 +172,7 @@ impl<'a> World<'a> {
         if !self.device_recipes() {
             return Vec::new();
         }
-        let states = self.items.native.0.iter();
+        let states = self.items.native.iter();
         states
             .filter_map(|(&id, state)| self.recipe_source(recipes, id, state))
             .collect()

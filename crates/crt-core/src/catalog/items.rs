@@ -378,6 +378,9 @@ pub struct ItemDefinition {
     pub flags: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) flag_bits: super::flags::ItemFlags,
+    /// Precomputed from catalog uses so `left_running` is O(1).
+    #[serde(skip)]
+    pub(crate) can_be_left_running: bool,
     pub techniques: BTreeSet<String>,
     #[serde(skip)]
     pub weapon_categories: BTreeSet<String>,
@@ -1389,6 +1392,32 @@ impl Sources {
         catalog.ranged.even_good = self.ranged.even_good.clone();
         catalog.ranged.finish(&catalog.kinds, &self.ranged);
         toolmods::finish(&mut catalog.definitions);
+        let mut left_running = BTreeSet::new();
+        for def in catalog.definitions.values() {
+            let regulator = def.id.ends_with("_on") && def.use_actions.contains("DIVE_TANK");
+            let radio = def
+                .uses
+                .values()
+                .any(|a| matches!(a.action.as_str(), "RADIOCONTROL" | "RADIOCARON"));
+            if regulator || radio {
+                left_running.insert(def.id.clone());
+            }
+            for a in def.uses.values() {
+                let target = match &a.rule {
+                    UseRule::Transform(rule) if rule.active => Some(&rule.target),
+                    UseRule::SetTransform(set) if set.change.active => Some(&set.change.target),
+                    UseRule::SetTransformed(set) if set.change.active => Some(&set.change.target),
+                    UseRule::FireweaponOff(rule) => Some(&rule.target_id),
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    left_running.insert(target.clone());
+                }
+            }
+        }
+        for def in catalog.definitions.values_mut() {
+            def.can_be_left_running = left_running.contains(&def.id);
+        }
         Ok(catalog)
     }
 }

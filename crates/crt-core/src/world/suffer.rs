@@ -74,12 +74,29 @@ const RULES: &[Suffering] = &[
     super::items::relics::SUFFERING,
 ];
 
+/// Precompute the stream tag for a rule name in `const` or runtime context.
+pub(super) const fn stream_tag(name: &str) -> u64 {
+    let bytes = name.as_bytes();
+    let mut tag = 0x7375_6666_6572_u64;
+    let mut i = 0;
+    while i < bytes.len() {
+        let mut z = (tag ^ bytes[i] as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        tag = z ^ (z >> 31);
+        i += 1;
+    }
+    tag
+}
+
+/// Mix a precomputed stream tag with the world seed and second.
+pub(super) fn stream_with_tag(seed: u64, tag: u64, second: u64) -> Random {
+    Random(Random(Random(seed ^ tag).next() ^ second).next())
+}
+
 /// Hash the name, so that the place of a row in the list does not matter.
 pub(super) fn stream(seed: u64, name: &str, second: u64) -> Random {
-    let tag = name.bytes().fold(0x7375_6666_6572, |tag, byte| {
-        Random(tag ^ u64::from(byte)).next()
-    });
-    Random(Random(Random(seed ^ tag).next() ^ second).next())
+    stream_with_tag(seed, stream_tag(name), second)
 }
 
 impl World<'_> {
@@ -92,17 +109,21 @@ impl World<'_> {
         let Some(seed) = self.environment.as_ref().map(|e| e.seed) else {
             return;
         };
-        let rules: Vec<_> = rules.iter().filter(|r| self.in_wave(r.wave)).collect();
+        let rules: Vec<(&Suffering, u64)> = rules
+            .iter()
+            .filter(|r| self.in_wave(r.wave))
+            .map(|r| (r, stream_tag(r.name)))
+            .collect();
         if rules.is_empty() {
             return;
         }
         for second in start / SECOND + 1..=self.elapsed_moves / SECOND {
-            for rule in &rules {
+            for &(rule, tag) in &rules {
                 if self.hp == 0 {
                     return;
                 }
                 if (rule.applies)(self) {
-                    (rule.act)(self, second, stream(seed, rule.name, second));
+                    (rule.act)(self, second, stream_with_tag(seed, tag, second));
                 }
             }
         }
@@ -225,5 +246,36 @@ mod tests {
         short.elapsed_moves = 2 * SECOND;
         short.suffer_from(&[TIRE], 0);
         assert_eq!(w.needs().unwrap().fatigue, short.needs().unwrap().fatigue);
+    }
+
+    /// What: `const fn stream_tag` and `stream_with_tag` produce the exact same RNG
+    /// sequence as the legacy byte-fold `Random(tag ^ byte).next()` formula.
+    /// Why: precomputing rule tags once per `suffer_from` must not alter any roll.
+    /// How: compare `stream_with_tag` against the legacy loop for every row in `RULES`
+    /// plus edge-case names across multiple seeds and seconds.
+    #[test]
+    fn stream_tag_matches_byte_fold_formula() {
+        let legacy = |seed: u64, name: &str, second: u64| {
+            let tag = name.bytes().fold(0x7375_6666_6572, |tag, byte| {
+                Random(tag ^ u64::from(byte)).next()
+            });
+            Random(Random(Random(seed ^ tag).next() ^ second).next())
+        };
+        let names = RULES
+            .iter()
+            .map(|r| r.name)
+            .chain(["", "a", "multi_byte_é"]);
+        for name in names {
+            let tag = stream_tag(name);
+            for (seed, second) in [(0, 1), (7, 42), (u64::MAX, 28_800)] {
+                let mut fast = stream_with_tag(seed, tag, second);
+                let mut old = legacy(seed, name, second);
+                assert_eq!(
+                    (fast.next(), fast.next()),
+                    (old.next(), old.next()),
+                    "name={name:?} seed={seed} second={second}"
+                );
+            }
+        }
     }
 }

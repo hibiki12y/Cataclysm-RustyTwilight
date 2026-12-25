@@ -214,54 +214,180 @@ impl World<'_> {
         if !self.corpse_decay_enabled() {
             return;
         }
+        let plain_rate = self.world_options().rot_rate(3600);
         let rot = |world: &Self, zone: &str, body: &mut Corpse, from: u64| {
             let rate = if world.food_temperature_enabled() {
                 world
                     .food_temperature_at(zone, Some(body.position), false)
                     .rot_per_hour
             } else {
-                world.world_options().rot_rate(3600)
+                plain_rate
             };
             let from = start.max(body.died_at).max(from);
             body.age(world.elapsed_moves.saturating_sub(from), rate);
         };
-        let rot_rate = self.world_options().rot_rate(3600);
         let mut state = self.lifecycle.take().expect("enabled");
         let rules = (state.corpse_rules(), state.decay_rules.is_some());
         let data = self.map.catalog();
         let zombify = self.zombify_corpses_enabled();
         for (zone, pop) in &mut state.zones {
-            for fate in pop.changed.values_mut() {
-                if let Some(body) = fate.remains.as_mut().filter(|c| c.age_seconds.is_some()) {
-                    rot(self, zone, body, fate.rots_from);
-                    if zombify {
-                        if let Some(shelf) = super::zombify::should_zombify(data, body) {
-                            if fate
-                                .turn(
-                                    data,
-                                    rules,
-                                    self.elapsed_moves,
-                                    rot_rate,
-                                    &super::zombify::ZOMBIFY,
-                                )
-                                .is_ok()
-                            {
-                                if let Some(b) = fate.remains.as_mut() {
-                                    b.age_seconds = b.age_seconds.map(|a| a.saturating_sub(shelf));
-                                }
+            let mut active_fates = pop.rotting_fates.take().unwrap_or_else(|| {
+                pop.changed
+                    .iter()
+                    .filter(|(_, f)| f.remains.as_ref().is_some_and(|c| c.age_seconds.is_some()))
+                    .map(|(&slot, _)| slot)
+                    .collect()
+            });
+            active_fates.retain(|&slot| {
+                let Some(fate) = pop.changed.get_mut(&slot) else {
+                    return false;
+                };
+                let Some(body) = fate.remains.as_mut().filter(|c| c.age_seconds.is_some()) else {
+                    return false;
+                };
+                rot(self, zone, body, fate.rots_from);
+                if zombify {
+                    if let Some(shelf) = super::zombify::should_zombify(data, body) {
+                        if fate
+                            .turn(
+                                data,
+                                rules,
+                                self.elapsed_moves,
+                                plain_rate,
+                                &super::zombify::ZOMBIFY,
+                            )
+                            .is_ok()
+                        {
+                            if let Some(b) = fate.remains.as_mut() {
+                                b.age_seconds = b.age_seconds.map(|a| a.saturating_sub(shelf));
                             }
                         }
                     }
-                    self.clear_rotted(state.seed, zone, &mut fate.remains);
                 }
-            }
-            for found in &mut pop.bodies {
-                if let Some(body) = found.remains.as_mut().filter(|c| c.age_seconds.is_some()) {
-                    rot(self, zone, body, 0);
-                    self.clear_rotted(state.seed, zone, &mut found.remains);
-                }
-            }
+                self.clear_rotted(state.seed, zone, &mut fate.remains);
+                fate.remains
+                    .as_ref()
+                    .is_some_and(|c| c.age_seconds.is_some())
+            });
+            pop.rotting_fates = Some(active_fates);
+
+            let mut active_bodies = pop.rotting_imported.take().unwrap_or_else(|| {
+                pop.bodies
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b.remains.as_ref().is_some_and(|c| c.age_seconds.is_some()))
+                    .map(|(idx, _)| idx)
+                    .collect()
+            });
+            active_bodies.retain(|&idx| {
+                let Some(found) = pop.bodies.get_mut(idx) else {
+                    return false;
+                };
+                let Some(body) = found.remains.as_mut().filter(|c| c.age_seconds.is_some()) else {
+                    return false;
+                };
+                rot(self, zone, body, 0);
+                self.clear_rotted(state.seed, zone, &mut found.remains);
+                found
+                    .remains
+                    .as_ref()
+                    .is_some_and(|c| c.age_seconds.is_some())
+            });
+            pop.rotting_imported = Some(active_bodies);
         }
         self.lifecycle = Some(state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, MapSpec, Survivor, Wave};
+    use serde_json::json;
+    use std::collections::BTreeSet;
+
+    /// What: `Population::{rotting_fates, rotting_imported}` lazily initialize on
+    /// first decay, prune corpses that rot away or are buried, and rebuild identically
+    /// after snapshot serialization drops the `#[serde(skip)]` sets.
+    /// Why: sparse rotting-corpse iteration must match full scans across mutations
+    /// and save/resume without changing saved JSON bytes.
+    /// How: record rotting and non-rotting corpses, run decay to populate and prune,
+    /// round-trip through snapshot JSON, and verify counts and ages remain exact.
+    #[test]
+    fn rotting_index_stays_exact_across_decay_and_restore() {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), crate::Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_environment(Calendar::default(), 7).unwrap();
+        w.enable_lifecycle(9).unwrap();
+        w.enable_corpse_decay().unwrap();
+        let at = crate::Point { x: 0, y: 0 };
+        w.spawn_monster(at, "mon_zombie").unwrap();
+        w.spawn_monster(crate::Point { x: 2, y: 0 }, "mon_zombie")
+            .unwrap();
+        w.record_death(0, false, false, 0);
+        w.zombies.remove(0);
+        w.advance_corpse_decay(0);
+        {
+            let pop = &w.lifecycle.as_ref().unwrap().zones["valley"];
+            assert_eq!(pop.rotting_fates.as_ref(), Some(&BTreeSet::from([0])));
+            assert_eq!(pop.rotting_imported.as_ref(), Some(&BTreeSet::new()));
+        }
+        w.elapsed_moves = 11 * DAY * MOVES_PER_TURN as u64;
+        w.lifecycle
+            .as_mut()
+            .unwrap()
+            .zones
+            .get_mut("valley")
+            .unwrap()
+            .changed
+            .get_mut(&0)
+            .unwrap()
+            .remains
+            .as_mut()
+            .unwrap()
+            .revive_at = None;
+        w.advance_corpse_decay(0);
+        {
+            let pop = &w.lifecycle.as_ref().unwrap().zones["valley"];
+            assert_eq!(pop.rotting_fates.as_ref(), Some(&BTreeSet::new()));
+            assert!(pop.changed[&0].remains.is_none());
+        }
+        // Recording a second death updates the warm cache in place.
+        w.record_death(0, false, false, 0);
+        w.zombies.clear();
+        {
+            let pop = &w.lifecycle.as_ref().unwrap().zones["valley"];
+            assert_eq!(pop.rotting_fates.as_ref(), Some(&BTreeSet::from([1])));
+        }
+        // Snapshot omits `#[serde(skip)]` caches; restore starts from `None`.
+        let saved = w.snapshot().unwrap();
+        let json = serde_json::to_value(&saved).unwrap();
+        let parsed: crate::WorldSnapshot = serde_json::from_value(json).unwrap();
+        let mut restored =
+            World::new(spec.build(data).unwrap(), crate::Point { x: 1, y: 0 }).unwrap();
+        restored.enable_wave(Wave::CURRENT).unwrap();
+        restored.set_survivor(Survivor::new(data)).unwrap();
+        restored.enable_environment(Calendar::default(), 7).unwrap();
+        restored.enable_lifecycle(9).unwrap();
+        restored.enable_corpse_decay().unwrap();
+        restored.spawn_monster(at, "mon_zombie").unwrap();
+        restored
+            .spawn_monster(crate::Point { x: 2, y: 0 }, "mon_zombie")
+            .unwrap();
+        restored
+            .restore_snapshot(&parsed, |_| {
+                Ok(World::new(spec.build(data).unwrap(), crate::Point { x: 1, y: 0 }).unwrap())
+            })
+            .unwrap();
+        let pop = &restored.lifecycle.as_ref().unwrap().zones["valley"];
+        assert!(pop.rotting_fates.is_none());
+        assert!(pop.rotting_imported.is_none());
+        restored.advance_corpse_decay(restored.elapsed_moves);
+        let pop = &restored.lifecycle.as_ref().unwrap().zones["valley"];
+        assert_eq!(pop.rotting_fates.as_ref(), Some(&BTreeSet::from([1])));
     }
 }
