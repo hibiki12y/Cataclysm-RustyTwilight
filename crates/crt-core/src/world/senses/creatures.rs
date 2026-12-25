@@ -6,7 +6,7 @@
 //! `Character::spotting_range` (`src/character.cpp:953-958`).
 //! Gated strictly on `gates::COMBAT_STEALTH_AND_GLOW`.
 
-use super::{distance, Monster, World};
+use super::{distance, Monster, SightPass, World};
 use crate::{world::gates, Point};
 
 /// BN `map::generate_lightmap`: a burning creature emits intensity 8 light.
@@ -33,8 +33,9 @@ impl World<'_> {
                 if m.hp == 0 {
                     return None;
                 }
-                let species_glow = data
-                    .monster_definition(m.kind.id())
+                let species_glow = m
+                    .definition
+                    .or_else(|| data.monster_definition(m.kind.id()))
                     .map_or(0, |d| d.traits.glow);
                 let fire_glow = if m.burning_until() > now {
                     BURNING_GLOW
@@ -56,19 +57,22 @@ impl World<'_> {
     /// Whether a monster on a visible square stays hidden because of
     /// `NIGHT_INVISIBILITY` or `CAMOUFLAGE`. Adjacent monsters (Chebyshev
     /// distance <= 1) are always visible, matching BN `Creature::sees`.
-    fn monster_hidden(&self, monster: &Monster<'_>) -> bool {
+    fn monster_hidden_with(&self, pass: &SightPass, monster: &Monster<'_>) -> bool {
         if !self.in_wave(gates::COMBAT_STEALTH_AND_GLOW) {
             return false;
         }
-        let dist = distance(self.player, monster.position);
+        let dist = distance(pass.player, monster.position);
         if dist <= 1 {
             return false;
         }
-        let Some(def) = self.map.catalog().monster_definition(monster.kind.id()) else {
+        let Some(def) = monster
+            .definition
+            .or_else(|| self.map.catalog().monster_definition(monster.kind.id()))
+        else {
             return false;
         };
         if def.flags.contains("NIGHT_INVISIBILITY")
-            && self.light_at(monster.position) < LOW_LIGHT_LIMIT
+            && self.light_at_with(pass, monster.position) < LOW_LIGHT_LIMIT
         {
             return true;
         }
@@ -79,9 +83,11 @@ impl World<'_> {
     }
 
     /// The same hiding places for a monster of a floor below, under its light.
-    pub(super) fn hidden_below(&self, monster: &Monster<'_>, light: u8) -> bool {
-        let dist = distance(self.player, monster.position);
-        let def = self.map.catalog().monster_definition(monster.kind.id());
+    pub(super) fn hidden_below_at(&self, from: Point, monster: &Monster<'_>, light: u8) -> bool {
+        let dist = distance(from, monster.position);
+        let def = monster
+            .definition
+            .or_else(|| self.map.catalog().monster_definition(monster.kind.id()));
         self.in_wave(gates::COMBAT_STEALTH_AND_GLOW)
             && dist > 1
             && def.is_some_and(|def| {
@@ -93,7 +99,18 @@ impl World<'_> {
     /// Whether the survivor can currently see `monster`, combining square
     /// visibility with `NIGHT_INVISIBILITY` and `CAMOUFLAGE`.
     pub fn can_see_monster(&self, monster: &Monster<'_>) -> bool {
-        self.drone_shows(monster) || self.can_see(monster.position) && !self.monster_hidden(monster)
+        let pass = self.sight_pass();
+        self.can_see_monster_with(&pass, monster)
+    }
+
+    /// Same check as [`Self::can_see_monster`], reusing a precomputed [`SightPass`].
+    pub(in crate::world) fn can_see_monster_with(
+        &self,
+        pass: &SightPass,
+        monster: &Monster<'_>,
+    ) -> bool {
+        self.drone_shows(monster)
+            || self.can_see_with(pass, monster.position) && !self.monster_hidden_with(pass, monster)
     }
 
     /// BN `Character::sees`: a creature that a friendly eyebot marked shows to

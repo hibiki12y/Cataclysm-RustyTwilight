@@ -316,6 +316,10 @@ impl Training {
         self.traits.contains(id)
     }
 
+    pub fn traits(&self) -> impl Iterator<Item = &str> + '_ {
+        self.traits.iter().map(String::as_str)
+    }
+
     /// The ledger has entries for both traits instead.
     fn baseline(&self) -> i16 {
         if self.ledger.is_some() {

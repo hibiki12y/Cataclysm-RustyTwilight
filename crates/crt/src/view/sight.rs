@@ -4,7 +4,7 @@
 //! Terrain, furniture and marks follow `known`: with senses on, a square has
 //! to be in sight. Anything that moves or can be picked up follows `sees`,
 //! also in a game without senses, where the whole terrain is known.
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeMap};
 
 use crt_core::{vehicles::Vehicle, Direction, Gaze, Item, Point, World};
 
@@ -33,6 +33,8 @@ pub(super) struct Seen<'s, 'a> {
     /// One answer of `World::can_see` per square, row by row. Links ask for
     /// each square several times, and one answer can cost a line of sight.
     sight: Vec<bool>,
+    /// Active-zone vehicle tile index built once per frame (first vehicle wins).
+    vehicles: BTreeMap<(u16, u16), (&'s Vehicle, Vec<usize>)>,
     /// The eyes, at the corner after a peek.
     gaze: Gaze<'s, 'a>,
     ids: RefCell<Ids>,
@@ -43,13 +45,48 @@ impl<'s, 'a> Seen<'s, 'a> {
         let world = &game.mission.world;
         let (width, height) = (world.map().width(), world.map().height());
         let gaze = world.gaze();
-        let sight = (0..height)
-            .flat_map(|y| (0..width).map(move |x| Point { x, y }))
-            .map(|at| gaze.sees(at))
-            .collect();
+        let sight = if world.senses_enabled() {
+            let mut grid = vec![false; usize::from(width) * usize::from(height)];
+            if width > 0 && height > 0 {
+                let from = gaze.from();
+                let radius = gaze.max_sight_range();
+                let min_x = from.x.saturating_sub(radius);
+                let max_x = from.x.saturating_add(radius).min(width - 1);
+                let min_y = from.y.saturating_sub(radius);
+                let max_y = from.y.saturating_add(radius).min(height - 1);
+                for y in min_y..=max_y {
+                    let row = usize::from(y) * usize::from(width);
+                    for x in min_x..=max_x {
+                        grid[row + usize::from(x)] = gaze.sees(Point { x, y });
+                    }
+                }
+            }
+            grid
+        } else {
+            (0..height)
+                .flat_map(|y| (0..width).map(move |x| Point { x, y }))
+                .map(|at| gaze.sees(at))
+                .collect()
+        };
+        let zone = world.active_zone();
+        let mut vehicles: BTreeMap<(u16, u16), (&'s Vehicle, Vec<usize>)> = BTreeMap::new();
+        for v in world.vehicles().filter(|v| v.zone == zone) {
+            for (idx, part) in v.parts.iter().enumerate() {
+                let Some(at) = v.position(part.offset) else {
+                    continue;
+                };
+                let entry = vehicles
+                    .entry((at.y, at.x))
+                    .or_insert_with(|| (v, Vec::new()));
+                if std::ptr::eq(entry.0, v) {
+                    entry.1.push(idx);
+                }
+            }
+        }
         Self {
             game,
             sight,
+            vehicles,
             gaze,
             ids: RefCell::default(),
         }
@@ -171,13 +208,30 @@ impl<'s, 'a> Seen<'s, 'a> {
 
     fn contents(&self, at: Point) -> Contents {
         let world = self.world();
-        let vehicle = world.vehicle_at(at).map(|v| self.vehicle_tile(v, at));
+        let vehicle = self
+            .vehicles
+            .get(&(at.y, at.x))
+            .map(|(v, indices)| VehicleTile {
+                facing: v.facing,
+                parts: indices
+                    .iter()
+                    .map(|&idx| {
+                        let part = &v.parts[idx];
+                        Part {
+                            id: self.id(&part.part),
+                            broken: part.hp == 0,
+                            open: part.systems.is_open(),
+                        }
+                    })
+                    .collect(),
+                origin: at == v.origin,
+            });
         // The battery that the mission asks for shows also in a container.
         let objective = matches!(world.items_at(at), [(Item::Battery, _), ..])
             && (!super::mapgen_area(&self.game.mission)
                 || self.game.mission.sector_battery == Some(at));
         // The battery alone: what else lies there stays unseen.
-        let items = if self.gaze.sees_items(at) {
+        let items = if self.gaze.can_look_into(at) {
             world.items_at(at)
         } else if objective {
             &world.items_at(at)[..1]
@@ -222,7 +276,8 @@ impl<'s, 'a> Seen<'s, 'a> {
 
     pub fn bodies(&self) -> impl Iterator<Item = Body> + '_ {
         let corpses = self.world().corpses();
-        let shown = corpses.filter(|c| self.gaze.sees_items(c.position));
+        let shown =
+            corpses.filter(|c| self.sees(c.position) && self.gaze.can_look_into(c.position));
         shown.map(|c| Body {
             at: c.position,
             id: self.id(&c.monster),

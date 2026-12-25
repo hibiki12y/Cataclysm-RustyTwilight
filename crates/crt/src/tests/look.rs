@@ -819,3 +819,75 @@ fn a_ledge_seen_from_the_corner_is_dangerous() {
     let scene = scene_value(&game);
     assert_eq!(named(&scene, ledge)["contents"]["trap"]["dangerous"], true);
 }
+
+/// `Seen` restricts LOS sweeps to `max_sight_range` when senses are active and
+/// serves active-zone vehicle tiles from its single-pass index matching
+/// `World::vehicle_at`.
+#[test]
+fn seen_bounds_sight_to_max_range_and_keeps_vehicle_tiles_exact() {
+    let rows = ["............."; 9];
+    let game = room(&rows, at(2, 6), |world| {
+        world.enable_mutations(&["MYOPIC"]).unwrap();
+        world.place_item_by_id(at(6, 6), "hammer", 1).unwrap();
+        world.place_item_by_id(at(8, 6), "tuba", 1).unwrap();
+        world
+            .enable_vehicles(
+                checkout().0.vehicle_catalog().unwrap(),
+                Calendar::new(0, 12, 30).unwrap(),
+            )
+            .unwrap();
+        world
+            .spawn_vehicle("car", at(6, 3), Direction::East, 0)
+            .unwrap();
+    });
+    let world = &game.mission.world;
+    assert_eq!(world.gaze().max_sight_range(), 4);
+    assert!(world.can_see(at(6, 6)));
+    assert!(!world.can_see(at(8, 6)));
+    let scene = scene_value(&game);
+    assert!(named(&scene, at(6, 6))["contents"]["item"].is_number());
+    fn has_contents(value: &serde_json::Value, at: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Array(list) => list.iter().any(|v| has_contents(v, at)),
+            serde_json::Value::Object(map) => {
+                (map.get("at") == Some(at) && map.contains_key("contents"))
+                    || map.values().any(|v| has_contents(v, at))
+            }
+            _ => false,
+        }
+    }
+    assert!(!has_contents(
+        &scene,
+        &serde_json::to_value(at(8, 6)).unwrap()
+    ));
+    for y in 0..9 {
+        for x in 0..13 {
+            let p = at(x, y);
+            if world.can_see(p) {
+                let cell = named(&scene, p);
+                let expected = world.vehicle_at(p);
+                let shown = cell["contents"]["vehicle"].is_object();
+                assert_eq!(shown, expected.is_some(), "vehicle mismatch at {p:?}");
+                if let Some(v) = expected {
+                    let parts = v
+                        .parts
+                        .iter()
+                        .filter(|part| v.position(part.offset) == Some(p))
+                        .count();
+                    assert_eq!(
+                        cell["contents"]["vehicle"]["parts"]
+                            .as_array()
+                            .map_or(0, Vec::len),
+                        parts,
+                        "part count mismatch at {p:?}"
+                    );
+                }
+            } else {
+                assert!(
+                    !has_contents(&scene, &serde_json::to_value(p).unwrap()),
+                    "unexpected contents at hidden {p:?}"
+                );
+            }
+        }
+    }
+}

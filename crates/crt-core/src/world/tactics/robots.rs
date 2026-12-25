@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     world::{combat::Target, gates},
-    AttackReport, BodyPart, Combatant, DamageType, DamageUnit, Map, Point,
+    AttackReport, BodyPart, Combatant, DamageType, DamageUnit, FieldKind, Map, Point,
 };
 
 /// Saved state for `SEARCHLIGHT` sweep and power status.
@@ -421,6 +421,7 @@ fn perform_riotbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perf
     if turn.now % (60 * SECOND) == 0 && world.environment.is_some() {
         let w = i32::from(world.map.width());
         let h = i32::from(world.map.height());
+        let mut cells = Vec::new();
         for dy in -4..=4 {
             for dx in -4..=4 {
                 let x = i32::from(pos.x) + dx;
@@ -434,10 +435,11 @@ fn perform_riotbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perf
                 };
                 if world.map.standing_cost(dest).is_some() {
                     let intensity = 1 + world.combat_state().rolls.below(3) as u8;
-                    let _ = world.place_field(dest, "fd_relax_gas", intensity);
+                    cells.push((dest, intensity));
                 }
             }
         }
+        let _ = world.add_field_area(FieldKind::RelaxGas, cells);
     }
     if cuffed {
         world.set_attack_memory(turn.slot, "RIOTBOT", Some(&state));
@@ -595,17 +597,19 @@ fn perform_flamethrower(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) ->
     let target = world.player;
     let path = trace_line(pos, target);
     let mut reached_target = false;
+    let mut fire = Vec::new();
     for step in path {
         if world.map.standing_cost(step).is_none() {
             break;
         }
         if world.environment.is_some() {
-            let _ = world.place_field(step, "fd_fire", 1);
+            fire.push((step, 1));
         }
         if step == target {
             reached_target = true;
         }
     }
+    let _ = world.add_field_area(FieldKind::Fire, fire);
     if reached_target {
         let dmg = 10 + world.combat_state().rolls.below(11) as u16;
         robot_hit_player(world, &id, DamageType::Heat, dmg);
@@ -909,6 +913,59 @@ mod tests {
             };
             assert_eq!(prepare_multi_robot(&w, &turn).is_some(), allowed, "rx={rx}");
         }
+    }
+
+    /// `FLAMETHROWER` batches `fd_fire` along the line of sight and stops at walls.
+    #[test]
+    fn flamethrower_places_fire_along_line_up_to_wall() {
+        let data = data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [
+                ".......",
+                ".......",
+                "....#..",
+                ".......",
+                "......."
+            ],
+            "fill_ter": "t_pavement",
+            "terrain": {"#": "t_wall"}
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 6, y: 2 }).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.spawn_monster(Point { x: 1, y: 2 }, "mon_tripod").unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(42);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_environment(Calendar::default(), 42).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        let slot = w.zombies[0].spawn_index;
+        let decl = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .get("FLAMETHROWER")
+            .unwrap()
+            .clone();
+        let turn = Turn {
+            slot,
+            now: 0,
+            foe: Some(Target::Player),
+            attack: &decl,
+        };
+        let plan = Plan {
+            cost: 500,
+            target: Some(Target::Player),
+            square: Some(Point { x: 6, y: 2 }),
+        };
+        assert_eq!(perform_flamethrower(&mut w, &turn, &plan), Performed::Yes);
+        assert!(w.field_at(Point { x: 2, y: 2 }, FieldKind::Fire) > 0);
+        assert!(w.field_at(Point { x: 3, y: 2 }, FieldKind::Fire) > 0);
+        assert_eq!(w.field_at(Point { x: 4, y: 2 }, FieldKind::Fire), 0);
+        assert_eq!(w.field_at(Point { x: 5, y: 2 }, FieldKind::Fire), 0);
+        assert_eq!(w.field_at(Point { x: 6, y: 2 }, FieldKind::Fire), 0);
     }
 
     /// Regression (#728): earlier campaigns (`0.209.0`) keep `ROBOT_LAW` off.

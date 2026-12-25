@@ -462,8 +462,20 @@ impl Environment {
     pub(in crate::world) fn unobscured(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
         self.here.unobscured(map, from, to)
     }
-    pub(in crate::world) fn field_light(&self, map: &Map<'_>, to: Point, glow: Glow) -> u8 {
-        self.here.light(map, to, glow)
+
+    /// Active-floor field cells emitting positive light under `glow`, collected once per pass.
+    pub(in crate::world) fn glowing_fields(&self, map: &Map<'_>, glow: Glow) -> Vec<(Point, u8)> {
+        self.here.glowing(map, glow)
+    }
+
+    /// Field light reaching `to` from pre-filtered [`Self::glowing_fields`].
+    pub(in crate::world) fn light_from(
+        &self,
+        map: &Map<'_>,
+        glowing: &[(Point, u8)],
+        to: Point,
+    ) -> u8 {
+        self.here.light_from(map, glowing, to)
     }
 
     /// Whether the smoke of one floor lets a look pass this square.
@@ -517,7 +529,7 @@ impl Fields {
             })
     }
 
-    fn light(&self, map: &Map<'_>, to: Point, glow: Glow) -> u8 {
+    fn glowing(&self, map: &Map<'_>, glow: Glow) -> Vec<(Point, u8)> {
         self.cells
             .iter()
             .filter_map(|(&i, row)| {
@@ -531,9 +543,45 @@ impl Fields {
                     })
                     .max()
                     .filter(|&n| n > 0)?;
-                let p = point(map, i);
+                Some((point(map, i), power))
+            })
+            .collect()
+    }
+
+    fn light_from(&self, map: &Map<'_>, glowing: &[(Point, u8)], to: Point) -> u8 {
+        glowing
+            .iter()
+            .filter_map(|&(p, power)| {
                 let d = p.x.abs_diff(to.x).max(p.y.abs_diff(to.y));
                 if d > 16 || !map.sees(p, to) || !self.unobscured(map, p, to) {
+                    return None;
+                }
+                Some((u32::from(power) * 4 / (4 + u32::from(d).pow(2))) as u8)
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn light(&self, map: &Map<'_>, to: Point, glow: Glow) -> u8 {
+        self.cells
+            .iter()
+            .filter_map(|(&i, row)| {
+                let p = point(map, i);
+                let d = p.x.abs_diff(to.x).max(p.y.abs_diff(to.y));
+                if d > 16 {
+                    return None;
+                }
+                let power = row
+                    .iter()
+                    .filter(|(&k, _)| {
+                        glow == Glow::All || matches!(k, Fire | FieldKind::Electricity)
+                    })
+                    .map(|(k, c)| {
+                        map.catalog().climate.fields[k].light[usize::from(c.intensity - 1)]
+                    })
+                    .max()
+                    .filter(|&n| n > 0)?;
+                if !map.sees(p, to) || !self.unobscured(map, p, to) {
                     return None;
                 }
                 Some((u32::from(power) * 4 / (4 + u32::from(d).pow(2))) as u8)
@@ -683,6 +731,37 @@ impl World<'_> {
             && (self.hazard_fields_enabled()
                 || self.mutation_powers_enabled()
                 || !matches!(kind, FieldKind::Web | FieldKind::FungalHaze))
+    }
+
+    /// Batch version of [`Self::add_field`]: checks rules/bounds once and runs
+    /// visibility observation once for the whole area.
+    pub(in crate::world) fn add_field_area(
+        &mut self,
+        kind: FieldKind,
+        cells: Vec<(Point, u8)>,
+    ) -> Result<()> {
+        if cells.is_empty() {
+            return Ok(());
+        }
+        let spilled = kind == FieldKind::Water || kind.companion_field();
+        ensure!(
+            self.older_field(kind) || self.in_wave(1) && (spilled || !kind.classic()),
+            "{} needs a rule that this game does not use",
+            kind.id()
+        );
+        let highest = self.map.catalog().field_levels(kind);
+        ensure!(self.hp > 0, "invalid place for a field");
+        ensure!(self.environment.is_some(), "environment disabled");
+        for &(p, intensity) in &cells {
+            ensure!(self.map.at(p).is_some(), "invalid place for a field");
+            ensure!(
+                (1..=highest).contains(&intensity),
+                "{} has no intensity {intensity}. Its highest intensity is {highest}",
+                kind.id()
+            );
+        }
+        self.put_field_area(kind, cells);
+        Ok(())
     }
 
     /// Place a whole area using BN's `add_field` stacking (`Fields::put`),

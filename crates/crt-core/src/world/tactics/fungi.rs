@@ -202,11 +202,12 @@ fn perform_fungus_haze(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Perf
     world.noise(pos, 60, world.elapsed_moves);
     if world.environment.is_some() {
         let mut rolls = world.combat_state().rolls;
-        for p in points_in_radius(world, pos, 3) {
-            let level = 1 + rolls.below(2) as u8;
-            let _ = world.add_field(p, FieldKind::FungalHaze, level);
-        }
+        let cells = points_in_radius(world, pos, 3)
+            .into_iter()
+            .map(|p| (p, 1 + rolls.below(2) as u8))
+            .collect();
         world.combat_state().rolls = rolls;
+        let _ = world.add_field_area(FieldKind::FungalHaze, cells);
     }
     Performed::Yes
 }
@@ -219,6 +220,7 @@ fn perform_fungus_big_blossom(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) 
     let mut firealarm = false;
     let area = points_in_radius(world, pos, 6);
     if world.environment.is_some() {
+        let mut haze = Vec::new();
         for &p in &area {
             if world.field_at(p, FieldKind::Fire) > 0 {
                 firealarm = true;
@@ -226,9 +228,10 @@ fn perform_fungus_big_blossom(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) 
             if firealarm {
                 world.clear_field(p, FieldKind::Fire);
                 world.clear_field(p, FieldKind::Smoke);
-                let _ = world.add_field(p, FieldKind::FungalHaze, 3);
+                haze.push((p, 3));
             }
         }
+        let _ = world.add_field_area(FieldKind::FungalHaze, haze);
     }
     if !firealarm {
         let mut rolls = world.combat_state().rolls;
@@ -1102,5 +1105,68 @@ mod tests {
         let mut resumed = plant_world(seed);
         resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
         assert_eq!(resumed.zombies[0].kind.id(), YOUNG_ID);
+    }
+
+    /// `FUNGUS_HAZE` populates radius 3 in one batched field-area write, and
+    /// `FUNGUS_BIG_BLOSSOM` triggers `firealarm` mid-loop: squares before the
+    /// fire stay clear of haze, while squares from the fire onward lose fire
+    /// and smoke and receive intensity-3 haze.
+    #[test]
+    fn fungus_haze_and_big_blossom_batch_fields_accurately() {
+        let layout = json!({
+            "rows": vec!["........."; 9],
+            "fill_ter": "t_dirt"
+        });
+        let mut w = arena(Wave::CURRENT, layout.clone());
+        let slot = spawn(&mut w, "mon_fungaloid", Point { x: 4, y: 4 });
+        let decl = AttackDeclaration {
+            id: "FUNGUS_HAZE".into(),
+            actor: None,
+            cooldown: 10,
+            settings: serde_json::Value::Null,
+        };
+        let turn = Turn {
+            slot,
+            now: 0,
+            foe: None,
+            attack: &decl,
+        };
+        let plan = Plan {
+            cost: 100,
+            target: None,
+            square: None,
+        };
+        assert_eq!(perform_fungus_haze(&mut w, &turn, &plan), Performed::Yes);
+        for p in points_in_radius(&w, Point { x: 4, y: 4 }, 3) {
+            let intensity = w.field_at(p, FieldKind::FungalHaze);
+            assert!(
+                (1..=2).contains(&intensity),
+                "expected haze on {p:?}, got {intensity}"
+            );
+        }
+
+        let mut blossom = arena(Wave::CURRENT, layout);
+        let bslot = spawn(&mut blossom, "mon_fungaloid", Point { x: 4, y: 4 });
+        let area = points_in_radius(&blossom, Point { x: 4, y: 4 }, 6);
+        let trigger_pos = area[area.len() / 2];
+        let before_pos = area[0];
+        let after_pos = *area.last().unwrap();
+        blossom.add_field(trigger_pos, FieldKind::Fire, 1).unwrap();
+        blossom.add_field(after_pos, FieldKind::Smoke, 2).unwrap();
+        let bturn = Turn {
+            slot: bslot,
+            now: 0,
+            foe: None,
+            attack: &decl,
+        };
+        assert_eq!(
+            perform_fungus_big_blossom(&mut blossom, &bturn, &plan),
+            Performed::Yes
+        );
+        assert_eq!(blossom.field_at(before_pos, FieldKind::FungalHaze), 0);
+        assert_eq!(blossom.field_at(trigger_pos, FieldKind::Fire), 0);
+        assert_eq!(blossom.field_at(trigger_pos, FieldKind::FungalHaze), 3);
+        assert_eq!(blossom.field_at(after_pos, FieldKind::Smoke), 0);
+        assert_eq!(blossom.field_at(after_pos, FieldKind::FungalHaze), 3);
     }
 }

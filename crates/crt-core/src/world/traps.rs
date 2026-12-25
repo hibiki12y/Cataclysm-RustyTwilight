@@ -363,6 +363,20 @@ impl<'a> World<'a> {
         .then_some(trap)
     }
 
+    /// Same check as [`Self::known_trap`], reusing a precomputed [`super::senses::SightPass`].
+    pub(in crate::world) fn known_trap_with(
+        &self,
+        pass: &super::senses::SightPass,
+        p: Point,
+    ) -> Option<&'a Trap> {
+        let area = self.trap_area()?;
+        let trap = area.active(&self.map, p)?;
+        (!trap.always_invisible
+            && (area.knows(index(&self.map, p), trap)
+                || trap.visibility < 0 && self.can_see_with(pass, p)))
+        .then_some(trap)
+    }
+
     pub fn known_traps(&self) -> impl Iterator<Item = (Point, &'a Trap)> + '_ {
         self.trap_area().into_iter().flat_map(|area| {
             area.known.iter().filter_map(|(key, id)| {
@@ -428,6 +442,16 @@ impl<'a> World<'a> {
 
     pub fn dangerous_trap(&self, p: Point) -> bool {
         self.known_trap(p)
+            .is_some_and(|t| !t.benign && t.action != "none")
+    }
+
+    /// Same check as [`Self::dangerous_trap`], reusing a precomputed [`super::senses::SightPass`].
+    pub(in crate::world) fn dangerous_trap_with(
+        &self,
+        pass: &super::senses::SightPass,
+        p: Point,
+    ) -> bool {
+        self.known_trap_with(pass, p)
             .is_some_and(|t| !t.benign && t.action != "none")
     }
 
@@ -511,6 +535,7 @@ impl<'a> World<'a> {
         {
             return;
         }
+        let mut pass = None;
         let candidates = super::senses::square(&self.map, self.player, 5)
             .filter_map(|p| {
                 if p == self.player {
@@ -518,10 +543,11 @@ impl<'a> World<'a> {
                 }
                 let area = self.trap_area()?;
                 let trap = area.active(&self.map, p)?;
-                (!trap.always_invisible
-                    && !area.knows(index(&self.map, p), trap)
-                    && self.can_see(p))
-                .then_some((p, trap))
+                if trap.always_invisible || area.knows(index(&self.map, p), trap) {
+                    return None;
+                }
+                let pass = pass.get_or_insert_with(|| self.sight_pass());
+                self.can_see_with(pass, p).then_some((p, trap))
             })
             .collect::<Vec<_>>();
         for (p, trap) in candidates {
