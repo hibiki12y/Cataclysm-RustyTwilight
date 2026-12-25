@@ -114,14 +114,28 @@ pub(crate) fn quality_edits(
 
 fn inherit(parent: &Value, child: &mut Value) -> Result<()> {
     // Changes only apply to this row. Its descendants inherit the result.
-    let inherited = parent
-        .get("qualities")
-        .map(Vec::deserialize)
-        .transpose()?
-        .unwrap_or_default();
-    let list = quality_edits(child, inherited)?;
-    if !list.is_empty() || parent.get("qualities").is_some() {
-        child["qualities"] = serde_json::to_value(list)?;
+    let edits = child
+        .get("delete")
+        .and_then(|v| v.get("qualities"))
+        .is_some()
+        || child
+            .get("extend")
+            .and_then(|v| v.get("qualities"))
+            .is_some();
+    if edits {
+        let inherited = parent
+            .get("qualities")
+            .map(Vec::deserialize)
+            .transpose()?
+            .unwrap_or_default();
+        let list = quality_edits(child, inherited)?;
+        if !list.is_empty() || parent.get("qualities").is_some() {
+            child["qualities"] = serde_json::to_value(list)?;
+        }
+    } else if child.get("qualities").is_none() {
+        if let Some(qualities) = parent.get("qualities") {
+            child["qualities"] = qualities.clone();
+        }
     }
     if let Some(parent_book) = parent.get("book_data") {
         if let Some(child_book) = child.get_mut("book_data") {

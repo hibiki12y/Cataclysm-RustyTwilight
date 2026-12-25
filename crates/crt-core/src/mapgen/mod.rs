@@ -128,6 +128,8 @@ pub struct MapSpec {
     place_monsters: Vec<MonsterPlacement>,
     #[serde(flatten)]
     palette: Palette,
+    #[serde(skip)]
+    validated: palette::Verified,
 }
 
 /// Every rule is validated before drawing, including rules on unused palette keys.
@@ -218,9 +220,12 @@ impl MapSpec {
         let mut rng = Random(seed);
         let mut streams = Streams::new(seed);
         let (width, height) = self.dimensions()?;
-        for (i, rule) in self.coordinate_rules().enumerate() {
-            rule.validate(Some((width, height)), catalog.into())
-                .with_context(|| format!("invalid coordinate placement {}", i + 1))?;
+        let validated = self.validated.matches(catalog.id);
+        if !validated {
+            for (i, rule) in self.coordinate_rules().enumerate() {
+                rule.validate(Some((width, height)), catalog.into())
+                    .with_context(|| format!("invalid coordinate placement {}", i + 1))?;
+            }
         }
         let fill = self
             .fill_ter
@@ -237,7 +242,9 @@ impl MapSpec {
         for (y, row) in self.rows.iter().enumerate() {
             let start = cells.len();
             for (x, key) in row.graphemes(true).enumerate() {
-                palette::check_key(key)?;
+                if !validated {
+                    palette::check_key(key)?;
+                }
                 let pieces = placements.pieces(key);
                 if !pieces.is_empty() {
                     pending.push((
@@ -258,6 +265,9 @@ impl MapSpec {
                 cells.len() - start == usize::from(width),
                 "uneven map row at y={y}"
             );
+        }
+        if !validated {
+            self.validated.record(catalog.id);
         }
         // BN probes passability after painting the rows, before replacing regional templates.
         let mut map = Map::from_cells(catalog, width, height, cells);
@@ -306,5 +316,58 @@ mod tests {
         assert_eq!(own.unwrap_err(), "test cycle involving b");
         let far = check(&[("a", &["b"]), ("b", &["c"]), ("c", &["d"]), ("d", &["b"])]);
         assert_eq!(far.unwrap_err(), "test cycle involving b");
+    }
+
+    /// What: cached `MapSpec` and `Palette` validation skips repeat checks on
+    /// the same `Catalog::id`, never caches failures, and re-validates on a
+    /// different catalog. Why: ensures one-time validation optimization keeps
+    /// validation errors intact across distinct catalogs. How: build an
+    /// invalid spec twice, a valid spec twice on `checkout::data()`, then
+    /// rebuild the valid spec against a freshly loaded minimal catalog that
+    /// lacks the referenced terrain.
+    #[test]
+    fn cached_validation_rejects_bad_spec_and_revalidates_new_catalog() {
+        let catalog = crate::catalog::checkout::data();
+        let bad: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": ["."],
+            "terrain": { ".": "t_does_not_exist" }
+        }))
+        .unwrap();
+        assert!(bad.build_populated(catalog, 1).is_err());
+        assert!(!bad.validated.matches(catalog.id));
+        assert!(bad.build_populated(catalog, 1).is_err());
+
+        let good: MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": [".#"],
+            "terrain": { ".": "t_floor", "#": "t_wall" }
+        }))
+        .unwrap();
+        let first = good.build_populated(catalog, 7).unwrap();
+        assert!(good.validated.matches(catalog.id));
+        assert!(good.palette.validated_for(catalog.id));
+        let second = good.build_populated(catalog, 7).unwrap();
+        assert_eq!(first.spawns, second.spawns);
+        assert_eq!(first.map.width(), second.map.width());
+        assert_eq!(
+            first.map.at(Point { x: 1, y: 0 }).unwrap().terrain.id,
+            second.map.at(Point { x: 1, y: 0 }).unwrap().terrain.id
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "crt-mapgen-reval-{}-{}",
+            std::process::id(),
+            catalog.id
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("ter.json"),
+            r#"[{"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2}]"#,
+        )
+        .unwrap();
+        let other = Catalog::load(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_ne!(other.id, catalog.id);
+        assert!(good.build_populated(&other, 7).is_err());
     }
 }

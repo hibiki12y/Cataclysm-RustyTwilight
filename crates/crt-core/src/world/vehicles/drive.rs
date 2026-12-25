@@ -359,7 +359,7 @@ impl World<'_> {
                     );
                     let available = v
                         .working(&data)
-                        .filter(|(_, d)| d.flags.contains("CARGO"))
+                        .filter(|(_, d)| d.has_flag("CARGO"))
                         .fold(0_u64, |n, (_, d)| n.saturating_add(d.size_ml));
                     ensure!(
                         available > 0 && next.cargo_volume(&v).is_some_and(|n| n <= available),
@@ -525,15 +525,12 @@ impl World<'_> {
         ensure!(
             (hazards
                 || watercraft
-                || v.working(data)
-                    .filter(|(_, d)| d.flags.contains("WHEEL"))
-                    .count()
-                    >= 2)
+                || v.working(data).filter(|(_, d)| d.has_flag("WHEEL")).count() >= 2)
                 && (unattended || self.berth(v, data) == Some(self.player)),
             "vehicle cannot roll"
         );
         ensure!(
-            steer == 0 || watercraft || v.working(data).any(|(_, d)| d.flags.contains("STEERABLE")),
+            steer == 0 || watercraft || v.working(data).any(|(_, d)| d.has_flag("STEERABLE")),
             "steering unavailable"
         );
         if !unattended {
@@ -695,7 +692,7 @@ impl World<'_> {
             }
             if !unattended {
                 let belt = v.working(data).any(|(p, d)| {
-                    d.flags.contains("SEATBELT") && v.position(p.offset) == Some(self.player)
+                    d.has_flag("SEATBELT") && v.position(p.offset) == Some(self.player)
                 });
                 let seats = self
                     .fleet
@@ -707,7 +704,7 @@ impl World<'_> {
                 for (id, offset) in seats {
                     let buckled = v
                         .working(data)
-                        .any(|(part, d)| part.offset == offset && d.flags.contains("SEATBELT"));
+                        .any(|(part, d)| part.offset == offset && d.has_flag("SEATBELT"));
                     self.hurt_npc(id, if buckled { severity } else { severity * 2 });
                 }
                 self.crash_vehicle(v, data, i, damage);

@@ -65,10 +65,11 @@ impl Cell<'_> {
     }
 
     pub fn transparent(self) -> bool {
-        self.terrain.flags.contains("TRANSPARENT")
+        use crate::catalog::flags::TileFlags;
+        self.terrain.flag_bits.has(TileFlags::TRANSPARENT)
             && self
                 .furniture
-                .map_or(true, |f| f.flags.contains("TRANSPARENT"))
+                .map_or(true, |f| f.flag_bits.has(TileFlags::TRANSPARENT))
     }
 }
 
@@ -316,7 +317,11 @@ impl<'a> Map<'a> {
     }
 
     pub(crate) fn supported(&self, cell: Cell<'_>) -> bool {
-        self.elevation == 0 || !cell.terrain.flags.contains("NO_FLOOR")
+        self.elevation == 0
+            || !cell
+                .terrain
+                .flag_bits
+                .has(crate::catalog::flags::TileFlags::NO_FLOOR)
     }
 
     fn walk_cost(&self, cell: Cell<'_>) -> Option<u16> {

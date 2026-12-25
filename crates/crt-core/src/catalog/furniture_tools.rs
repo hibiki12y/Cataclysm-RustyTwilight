@@ -2,8 +2,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Result};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
+
+use super::optional;
+use super::records::Record;
 
 const MEMBER: &str = "crafting_pseudo_item";
 
@@ -36,18 +39,6 @@ impl FurnitureTools {
     pub(crate) fn furniture(&self) -> impl Iterator<Item = &str> {
         self.rows.keys().map(String::as_str)
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct Record {
-    id: Option<String>,
-    #[serde(rename = "abstract")]
-    template: Option<String>,
-    #[serde(rename = "copy-from")]
-    parent: Option<String>,
-    crafting_pseudo_item: Option<Value>,
-    extend: Option<Value>,
-    delete: Option<Value>,
 }
 
 /// What one record does to the set that it got from its parent.
@@ -85,22 +76,96 @@ fn ids(value: &Value) -> Result<BTreeSet<String>> {
         .collect()
 }
 
+fn field<T: serde::de::DeserializeOwned>(record: Record<'_>, key: &str) -> Result<Option<T>> {
+    Ok(record
+        .get(key)
+        .map(serde_json::from_str::<Option<T>>)
+        .transpose()?
+        .flatten())
+}
+
 impl Loader {
-    pub fn add_furniture(&mut self, text: &str) -> Result<()> {
-        let record: Record = serde_json::from_str(text)?;
-        let template = record.id.is_none();
-        let Some(id) = record.id.or(record.template) else {
+    pub fn add_furniture(&mut self, input: &optional::Row<'_>) -> Result<()> {
+        match input.checked() {
+            Some(record) => self.add_record(record),
+            None => {
+                let optional::Row::Whole(text) = input else {
+                    anyhow::bail!("missing record");
+                };
+                let value: Value = serde_json::from_str(text)?;
+                let field_str = |key: &str| -> Result<Option<String>> {
+                    Ok(value
+                        .get(key)
+                        .map(|v| serde_json::from_value::<Option<String>>(v.clone()))
+                        .transpose()?
+                        .flatten())
+                };
+                let id = field_str("id")?;
+                let template = id.is_none();
+                let Some(id) = id.or(field_str("abstract")?) else {
+                    return Ok(());
+                };
+                let member = |key: &str| -> Result<Option<BTreeSet<String>>> {
+                    value
+                        .get(key)
+                        .and_then(|v| v.get(MEMBER))
+                        .map(ids)
+                        .transpose()
+                };
+                let step = Step {
+                    own: value
+                        .get(MEMBER)
+                        .filter(|v| !v.is_null())
+                        .map(ids)
+                        .transpose()?,
+                    extend: member("extend")?.unwrap_or_default(),
+                    delete: member("delete")?.unwrap_or_default(),
+                };
+                let parent = field_str("copy-from")?;
+                self.push(id, parent, template, step);
+                Ok(())
+            }
+        }
+    }
+
+    fn add_record(&mut self, record: Record<'_>) -> Result<()> {
+        let id: Option<String> = field(record, "id")?;
+        let template = id.is_none();
+        let Some(id) = id.or(field(record, "abstract")?) else {
             // The table of furniture reports a record without an id.
             return Ok(());
         };
-        let member = |v: &Option<Value>| v.as_ref().and_then(|v| v.get(MEMBER)).map(ids);
-        let step = Step {
-            own: record.crafting_pseudo_item.as_ref().map(ids).transpose()?,
-            extend: member(&record.extend).transpose()?.unwrap_or_default(),
-            delete: member(&record.delete).transpose()?.unwrap_or_default(),
+        let member = |key: &str| -> Result<Option<BTreeSet<String>>> {
+            let Some(raw) = record.get(key) else {
+                return Ok(None);
+            };
+            if !raw.contains(MEMBER) && !raw.contains("\\u") {
+                return Ok(None);
+            }
+            let value: Option<Value> = serde_json::from_str(raw)?;
+            value
+                .as_ref()
+                .and_then(|v| v.get(MEMBER))
+                .map(ids)
+                .transpose()
         };
+        let own = field::<Value>(record, MEMBER)?
+            .as_ref()
+            .map(ids)
+            .transpose()?;
+        let step = Step {
+            own,
+            extend: member("extend")?.unwrap_or_default(),
+            delete: member("delete")?.unwrap_or_default(),
+        };
+        let parent = field(record, "copy-from")?;
+        self.push(id, parent, template, step);
+        Ok(())
+    }
+
+    fn push(&mut self, id: String, parent: Option<String>, template: bool, step: Step) {
         let mut row = Row {
-            parent: record.parent,
+            parent,
             template,
             steps: Vec::new(),
         };
@@ -114,7 +179,6 @@ impl Loader {
         }
         row.steps.push(step);
         self.rows.insert(id, row);
-        Ok(())
     }
 
     /// Releases before this table ignored the member, so a broken chain of
@@ -164,7 +228,9 @@ mod tests {
     fn table(rows: &[&str]) -> FurnitureTools {
         let mut loader = Loader::default();
         for row in rows {
-            loader.add_furniture(row).unwrap();
+            let with_type = row.replacen('{', r#"{"type":"furniture","#, 1);
+            let parsed = super::super::records::Records::split(format!("[{with_type}]")).unwrap();
+            loader.add_record(parsed.get(0).unwrap()).unwrap();
         }
         loader.finish()
     }

@@ -45,6 +45,7 @@ pub(crate) use effect_kinds::EffectKind;
 mod emit;
 pub(crate) mod enchantments;
 mod environment;
+pub(crate) mod flags;
 mod fluid;
 mod food;
 pub(crate) mod forage;
@@ -306,8 +307,21 @@ pub struct Definition {
     #[serde(skip)]
     pub bedding_warmth: i32,
     pub flags: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) flag_bits: flags::TileFlags,
     pub open: Option<String>,
     pub close: Option<String>,
+}
+
+impl Definition {
+    /// Check a tile flag using the precomputed bitset for known hot flags.
+    #[inline]
+    pub(crate) fn has_flag(&self, flag: &str) -> bool {
+        match flags::TileFlags::bit(flag) {
+            0 => self.flags.contains(flag),
+            mask => self.flag_bits.has(mask),
+        }
+    }
 }
 
 /// Items and monsters that magic added after the maps of a catalog were read.
@@ -320,6 +334,8 @@ pub(crate) struct Late {
 /// Base-game definitions indexed separately, as in BN's two generic factories.
 #[derive(Debug)]
 pub struct Catalog {
+    /// Unique identifier for caching validation results against this exact catalog.
+    pub(crate) id: u64,
     source: Option<PathBuf>,
     /// What `source` and `mod_files` held when this catalog was read.
     files: Option<optional::DataFiles>,
@@ -1432,14 +1448,14 @@ impl Sources {
             }
             "terrain" => &mut self.terrain,
             "vehicle_part" => {
-                let bench = self.benches.add_part(text);
+                let bench = self.benches.add_part(input);
                 self.tolerate(bench, file, index);
                 return Ok(());
             }
             "furniture" => {
-                let bench = self.benches.add_furniture(text);
+                let bench = self.benches.add_furniture(input);
                 self.tolerate(bench, file, index);
-                let tools = self.furniture_tools.add_furniture(text);
+                let tools = self.furniture_tools.add_furniture(input);
                 self.tolerate(tools, file, index);
                 &mut self.furniture
             }
@@ -1539,7 +1555,9 @@ impl Sources {
         }
         let special_builds = special_builds::resolve(&rows)?;
         let builds = construction::resolve_builds(rows)?;
+        static NEXT_CATALOG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mut catalog = Catalog {
+            id: NEXT_CATALOG_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             source: None,
             files: None,
             late: Late::default(),
@@ -1803,6 +1821,7 @@ impl Fields {
             symbol,
             connect_group,
             cost,
+            flag_bits: flags::TileFlags::from_names(&self.flags),
             flags: self.flags,
             roof: self.roof,
             trap: self.trap,
@@ -1831,18 +1850,40 @@ fn resolve_table(sources: &Table, layer: Layer) -> Result<Definitions> {
         }
     }
     let canonical = |id: &str| aliases.get(id).map(String::as_str);
+    // Count canonical parent references so leaf records move without cloning into `cache`.
+    let mut remaining: BTreeMap<&str, usize> = BTreeMap::new();
+    for source in sources.values() {
+        if let Some(parent) = source.parent.as_deref() {
+            let target = canonical(parent).unwrap_or(parent);
+            *remaining.entry(target).or_insert(0) += 1;
+        }
+    }
     // Follow forward references without recursive calls, then apply parents before children.
     let mut cache: BTreeMap<&str, Fields> = BTreeMap::new();
+    let mut finished: BTreeMap<&str, Fields> = BTreeMap::new();
+    let mut done: BTreeSet<&str> = BTreeSet::new();
     for start in sources.keys() {
-        if cache.contains_key(start.as_str()) {
+        if done.contains(start.as_str()) {
             continue;
         }
         let mut id = start.as_str();
         let mut chain = Vec::new();
         let mut visiting = BTreeSet::new();
         let mut fields = loop {
-            if let Some(parent) = cache.get(id) {
-                break parent.clone();
+            if cache.contains_key(id) {
+                let rem = remaining
+                    .get_mut(id)
+                    .expect("cached parent has remaining use");
+                *rem -= 1;
+                break if *rem == 0 {
+                    let parent = cache.remove(id).expect("cached parent");
+                    if sources[id].template.is_none() {
+                        finished.insert(id, parent.clone());
+                    }
+                    parent
+                } else {
+                    cache[id].clone()
+                };
             }
             ensure!(
                 visiting.insert(id),
@@ -1861,21 +1902,36 @@ fn resolve_table(sources: &Table, layer: Layer) -> Result<Definitions> {
                 None => break Fields::default(),
             }
         };
-        for (id, source) in chain.into_iter().rev() {
+        let chain_len = chain.len();
+        for (idx, (id, source)) in chain.into_iter().rev().enumerate() {
             for prior in &source.prior {
                 fields.apply(prior, layer);
             }
             fields.apply(source, layer);
-            cache.insert(id, fields.clone());
+            done.insert(id);
+            let rem = remaining.get(id).copied().unwrap_or(0);
+            if idx + 1 < chain_len {
+                let left = rem - 1;
+                remaining.insert(id, left);
+                if left > 0 {
+                    cache.insert(id, fields.clone());
+                } else if source.template.is_none() {
+                    finished.insert(id, fields.clone());
+                }
+            } else {
+                if rem > 0 {
+                    cache.insert(id, fields);
+                } else if source.template.is_none() {
+                    finished.insert(id, fields);
+                }
+                break;
+            }
         }
     }
 
     let mut definitions = BTreeMap::new();
-    for (id, fields) in cache {
+    for (id, fields) in finished {
         let source = &sources[id];
-        if source.template.is_some() {
-            continue;
-        }
         let definition = fields
             .finish(id, layer, source)
             .with_context(|| format!("{}: {id}", source.file.display()))?;

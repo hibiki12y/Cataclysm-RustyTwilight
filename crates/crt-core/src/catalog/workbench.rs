@@ -3,9 +3,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
+use super::optional;
+use super::records::Record;
 use super::weapon::{mass_mg, volume_ml};
 
 /// Above these limits BN works at a quarter of the speed of the bench.
@@ -59,12 +61,9 @@ impl Benches {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug)]
 struct Row {
-    id: Option<String>,
-    #[serde(rename = "abstract")]
     template: Option<String>,
-    #[serde(rename = "copy-from")]
     parent: Option<String>,
     workbench: Option<Value>,
 }
@@ -76,12 +75,12 @@ pub(super) struct Loader {
 }
 
 impl Loader {
-    pub fn add_furniture(&mut self, text: &str) -> Result<()> {
-        insert(&mut self.furniture, text)
+    pub fn add_furniture(&mut self, input: &optional::Row<'_>) -> Result<()> {
+        insert_row(&mut self.furniture, input)
     }
 
-    pub fn add_part(&mut self, text: &str) -> Result<()> {
-        insert(&mut self.parts, text)
+    pub fn add_part(&mut self, input: &optional::Row<'_>) -> Result<()> {
+        insert_row(&mut self.parts, input)
     }
 
     /// Releases before wave 2 ignored workbenches, so a bench that cannot be
@@ -109,20 +108,72 @@ impl Loader {
 }
 
 /// A later layer may replace a bench or copy the entry it replaces.
-fn insert(rows: &mut BTreeMap<String, Row>, text: &str) -> Result<()> {
-    let mut row: Row = serde_json::from_str(text)?;
-    let Some(id) = row.id.clone().or_else(|| row.template.clone()) else {
+fn field<T: serde::de::DeserializeOwned>(record: Record<'_>, key: &str) -> Result<Option<T>> {
+    Ok(record
+        .get(key)
+        .map(serde_json::from_str::<Option<T>>)
+        .transpose()?
+        .flatten())
+}
+
+fn insert_row(rows: &mut BTreeMap<String, Row>, input: &optional::Row<'_>) -> Result<()> {
+    match input.checked() {
+        Some(record) => insert(rows, record),
+        None => {
+            let optional::Row::Whole(text) = input else {
+                anyhow::bail!("missing record");
+            };
+            let value: Value = serde_json::from_str(text)?;
+            let field_val = |key: &str| -> Result<Option<String>> {
+                Ok(value
+                    .get(key)
+                    .map(|v| serde_json::from_value::<Option<String>>(v.clone()))
+                    .transpose()?
+                    .flatten())
+            };
+            let id = field_val("id")?;
+            let template = field_val("abstract")?;
+            let Some(key) = id.or_else(|| template.clone()) else {
+                return Ok(());
+            };
+            let mut row = Row {
+                template,
+                parent: field_val("copy-from")?,
+                workbench: value.get("workbench").filter(|v| !v.is_null()).cloned(),
+            };
+            if let Some(old) = rows
+                .remove(&key)
+                .filter(|_| row.parent.as_deref() == Some(&*key))
+            {
+                row.parent = old.parent;
+                row.workbench = row.workbench.or(old.workbench);
+            }
+            rows.insert(key, row);
+            Ok(())
+        }
+    }
+}
+
+fn insert(rows: &mut BTreeMap<String, Row>, record: Record<'_>) -> Result<()> {
+    let id: Option<String> = field(record, "id")?;
+    let template: Option<String> = field(record, "abstract")?;
+    let Some(key) = id.or_else(|| template.clone()) else {
         // The table of the same kind reports a record without an id.
         return Ok(());
     };
+    let mut row = Row {
+        template,
+        parent: field(record, "copy-from")?,
+        workbench: field(record, "workbench")?,
+    };
     if let Some(old) = rows
-        .remove(&id)
-        .filter(|_| row.parent.as_deref() == Some(&*id))
+        .remove(&key)
+        .filter(|_| row.parent.as_deref() == Some(&*key))
     {
         row.parent = old.parent;
         row.workbench = row.workbench.or(old.workbench);
     }
-    rows.insert(id, row);
+    rows.insert(key, row);
     Ok(())
 }
 
@@ -185,17 +236,27 @@ fn read(value: &Value) -> Result<Workbench> {
 mod tests {
     use super::*;
 
+    fn parse_row(row: &str) -> Record<'static> {
+        let with_type = row.replacen('{', r#"{"type":"furniture","#, 1);
+        let parsed = Box::leak(Box::new(
+            super::super::records::Records::split(format!("[{with_type}]")).unwrap(),
+        ));
+        parsed.get(0).unwrap()
+    }
+
     /// A bench keeps its full speed up to the allowed load. From there the
     /// speed falls in a straight line to a quarter at a ton. Mass and volume
     /// count separately, so a craft that is both slows down twice.
     #[test]
     fn an_overloaded_bench_slows_down_to_a_quarter() {
         let mut loader = Loader::default();
-        loader
-            .add_furniture(
+        insert(
+            &mut loader.furniture,
+            parse_row(
                 r#"{"id":"bench","workbench":{"multiplier":1.2,"mass":"500 kg","volume":"200L"}}"#,
-            )
-            .unwrap();
+            ),
+        )
+        .unwrap();
         let benches = loader.finish();
         let bench = benches.furniture("bench").unwrap();
         for (kg, liters, expected) in [
@@ -227,7 +288,7 @@ mod tests {
             r#"{"id":"copy","copy-from":"copy"}"#,
             r#"{"id":"next","copy-from":"copy","workbench":{"multiplier":2}}"#,
         ] {
-            loader.add_part(row).unwrap();
+            insert(&mut loader.parts, parse_row(row)).unwrap();
         }
         let benches = loader.finish();
         assert_eq!(benches.part("copy").unwrap().multiplier, 1.1);
@@ -246,7 +307,7 @@ mod tests {
         ] {
             let mut loader = Loader::default();
             for row in rows {
-                loader.add_furniture(row).unwrap();
+                insert(&mut loader.furniture, parse_row(row)).unwrap();
             }
             let benches = loader.finish();
             assert!(!benches.tolerated.is_empty(), "{rows:?}");

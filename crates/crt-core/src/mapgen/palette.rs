@@ -211,6 +211,30 @@ struct Mapping {
     extra: BTreeMap<String, Value>,
 }
 
+/// Remembers the unique `Catalog::id` that last passed validation.
+#[derive(Default)]
+pub(super) struct Verified(std::sync::OnceLock<u64>);
+
+impl Verified {
+    pub(super) fn matches(&self, id: u64) -> bool {
+        self.0.get() == Some(&id)
+    }
+
+    pub(super) fn record(&self, id: u64) {
+        let _ = self.0.set(id);
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.0 = std::sync::OnceLock::new();
+    }
+}
+
+impl std::fmt::Debug for Verified {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Verified").field(&self.0.get()).finish()
+    }
+}
+
 /// BN has separate layers for direct placements and group draws.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -236,6 +260,8 @@ pub(crate) struct Palette {
     /// Keys that clear their square first; only the maps of the new rules have them.
     #[serde(skip)]
     pub(super) removals: BTreeSet<String>,
+    #[serde(skip)]
+    validated: Verified,
 }
 
 #[derive(Deserialize)]
@@ -265,7 +291,13 @@ pub(super) fn check_key(key: &str) -> Result<()> {
 impl Palette {
     /// Preserve unknown named layers per key. A map can safely use the other
     /// letters of a palette that also contains unsupported pieces.
+    #[cfg(test)]
+    pub(super) fn validated_for(&self, id: u64) -> bool {
+        self.validated.matches(id)
+    }
+
     pub(super) fn overlays(&mut self, extra: BTreeMap<String, Value>) {
+        self.validated.clear();
         let mut add = |key: String, kind: &str, value: Value| {
             if kind.starts_with("//") {
                 return;
@@ -329,6 +361,7 @@ impl Palette {
 
     /// CRT missions take only terrain and furniture from named BN palettes.
     pub(crate) fn clear_spawns(&mut self) {
+        self.validated.clear();
         self.item.clear();
         self.monster.clear();
         self.items.clear();
@@ -474,7 +507,14 @@ impl Palette {
         rng: &mut Random,
         extended: Option<&'a BTreeMap<String, Palette>>,
     ) -> Result<Placements<'a>> {
-        self.validate(catalog.into())?;
+        if extended.is_none() {
+            if !self.validated.matches(catalog.id) {
+                self.validate(catalog.into())?;
+                self.validated.record(catalog.id);
+            }
+        } else {
+            self.validate(catalog.into())?;
+        }
         let mut out = Placements::default();
         let mut pending = vec![(self, false)];
         // Acyclic palettes can still double the amount of work at each level by including

@@ -213,7 +213,7 @@ impl Slot {
         &mut self,
         record: Members,
         kind: &str,
-        slot: &mut Value,
+        slot: &mut std::sync::Arc<Value>,
     ) -> Result<()> {
         // Item_factory::load_basic_info recalculates default thrown damage for
         // every copy, including a child whose parent had an explicit override.
@@ -229,7 +229,7 @@ impl Slot {
             "ups_charges_modifier",
         ] {
             if let Some(value) = record.get(key) {
-                slot[key] = value.clone();
+                std::sync::Arc::make_mut(slot)[key] = value.clone();
             }
         }
         if let Some(data) = record.get("gunmod_data") {
@@ -292,7 +292,7 @@ impl Slot {
 
         if kind == "COMESTIBLE" {
             if let Some(value) = record.get("ammo_data") {
-                slot["ammo_data"] = value.clone();
+                std::sync::Arc::make_mut(slot)["ammo_data"] = value.clone();
             }
         }
 
@@ -319,14 +319,14 @@ impl Slot {
         for &(key, default) in fields {
             let base = number(slot, key, default)?;
             if let Some(n) = assigned(&record, key, base, Value::as_i64)? {
-                slot[key] = n.into();
+                std::sync::Arc::make_mut(slot)[key] = n.into();
             }
         }
         if kind == "GUN" {
             // Earlier releases did not read this member of a gun.
             let base = number(slot, "loudness", 0).unwrap_or(0);
             if let Ok(Some(n)) = assigned(&record, "loudness", base, Value::as_i64) {
-                slot["loudness"] = n.into();
+                std::sync::Arc::make_mut(slot)["loudness"] = n.into();
             }
             if let Some(ml) = assigned(
                 &record,
@@ -334,7 +334,7 @@ impl Slot {
                 number(slot, "magazine_well", 0)?,
                 weapon::volume_ml,
             )? {
-                slot["magazine_well"] = ml.into();
+                std::sync::Arc::make_mut(slot)["magazine_well"] = ml.into();
             }
         }
         for key in [
@@ -351,7 +351,7 @@ impl Slot {
             "drop",
         ] {
             if let Some(value) = record.get(key) {
-                slot[key] = value.clone();
+                std::sync::Arc::make_mut(slot)[key] = value.clone();
             }
         }
         Ok(())

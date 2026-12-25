@@ -270,12 +270,19 @@ impl Catalog {
 
 /// Item_factory::load( islot_armor ) after the scalar fields: take new
 /// portions, or edit the first of the inherited ones.
-pub(in crate::catalog) fn inherit(slot: &mut Value, record: &impl Row) -> Result<()> {
+pub(in crate::catalog) fn inherit(
+    slot: &mut std::sync::Arc<Value>,
+    record: &impl Row,
+) -> Result<()> {
     let own = record.member("armor_portion_data").filter(|v| v.is_array());
     let inherited = slot
         .get("armor_portion_data")
         .and_then(Value::as_array)
         .map(Vec::len);
+    if own.is_none() && inherited.is_none() {
+        return Ok(());
+    }
+    let slot = std::sync::Arc::make_mut(slot);
     if let Some(portions) = own {
         slot["armor_portion_data"] = portions.clone();
         drop_single(slot);

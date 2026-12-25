@@ -106,7 +106,7 @@ impl<'a> World<'a> {
             || actor.definition.is_none()
                 && self
                     .gait_definition(actor)
-                    .is_some_and(|d| d.flags.contains(flag))
+                    .is_some_and(|d| d.has_flag(flag))
     }
 
     fn size_of(&self, actor: &Monster<'_>) -> i16 {
@@ -200,7 +200,11 @@ impl<'a> World<'a> {
                 || tile("DEEP_WATER") && !gait.submerges && !gait.flies
                 || flag("AQUATIC") && !tile("SWIMMABLE")
                 || flag("SUNDEATH") && self.sunlit(to, now)
-                || self.size_of(actor) < 0 && cell.terrain.flags.contains("SMALL_PASSAGE")
+                || self.size_of(actor) < 0
+                    && cell
+                        .terrain
+                        .flag_bits
+                        .has(crate::catalog::flags::TileFlags::SMALL_PASSAGE)
                 || self.shuns(
                     actor,
                     to,
@@ -235,7 +239,11 @@ impl<'a> World<'a> {
             || flag("AQUATIC") && !tile("SWIMMABLE")
             || flag("DIGS") && !cell.terrain.diggable && !tile("BURROWABLE")
             || flag("SUNDEATH") && self.sunlit(to, now)
-            || self.size_of(actor) < 0 && cell.terrain.flags.contains("SMALL_PASSAGE")
+            || self.size_of(actor) < 0
+                && cell
+                    .terrain
+                    .flag_bits
+                    .has(crate::catalog::flags::TileFlags::SMALL_PASSAGE)
             || self.shuns(
                 actor,
                 to,
@@ -306,7 +314,7 @@ impl<'a> World<'a> {
             && self.in_wave(gates::COMBAT_MONSTER_GAIT))
         .then(|| {
             cell.furniture
-                .is_some_and(|f| f.flags.contains("CLIMBABLE"))
+                .is_some_and(|f| f.flag_bits.has(crate::catalog::flags::TileFlags::CLIMBABLE))
         })
     }
 
@@ -1122,7 +1130,10 @@ impl<'a> World<'a> {
             if p == self.player
                 || self.npc_at(p).is_some()
                 || self.zombies.iter().any(|m| m.position == p)
-                || cell.terrain.flags.contains("NO_FLOOR")
+                || cell
+                    .terrain
+                    .flag_bits
+                    .has(crate::catalog::flags::TileFlags::NO_FLOOR)
                 || dry && has_flag(cell, "SWIMMABLE")
                 || self
                     .gait_cost(&self.zombies[index], origin, p, now)
@@ -1238,7 +1249,10 @@ impl Map<'_> {
             return false;
         }
         match self.overhead_at(p) {
-            Some(above) => above.terrain.flags.contains("NO_FLOOR"),
+            Some(above) => above
+                .terrain
+                .flag_bits
+                .has(crate::catalog::flags::TileFlags::NO_FLOOR),
             None => self.elevation() >= 0 && self.sky_above(p),
         }
     }

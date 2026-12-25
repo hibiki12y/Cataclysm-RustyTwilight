@@ -22,7 +22,7 @@ pub enum VehicleWork {
 impl Vehicle {
     fn mounts(&self, data: &VehicleCatalog, offset: [i16; 2], flag: &str) -> bool {
         self.working(data)
-            .any(|(p, d)| p.offset == offset && d.flags.contains(flag))
+            .any(|(p, d)| p.offset == offset && d.has_flag(flag))
     }
     /// Broken mounts still physically support attached parts in a save.
     pub(super) fn supports(
@@ -40,7 +40,7 @@ impl Vehicle {
                 self.parts.iter().any(|p| {
                     p.offset == part.offset
                         && (!need_working || p.hp > 0)
-                        && data.parts()[&p.part].flags.contains(mount)
+                        && data.parts()[&p.part].has_flag(mount)
                 })
             })
     }
@@ -184,7 +184,7 @@ impl World<'_> {
                 super::noise::join(&v, &mut new, data);
                 v.parts.push(new);
                 ensure!(!frame || v.connected(), "detached frame");
-                if turrets && def.flags.contains("TURRET") {
+                if turrets && def.has_flag("TURRET") {
                     let kind = self.map.catalog().item_kind(&def.item);
                     let gun = self.instances().find(|it| {
                         Some(it.kind) == kind
@@ -258,9 +258,10 @@ impl World<'_> {
                 );
                 ensure!(
                     !(turrets
-                        && def.flags.contains("TURRET_MOUNT")
-                        && v.parts.iter().any(|p| p.offset == offset
-                            && data.parts()[&p.part].flags.contains("TURRET"))),
+                        && def.has_flag("TURRET_MOUNT")
+                        && v.parts.iter().any(
+                            |p| p.offset == offset && data.parts()[&p.part].has_flag("TURRET")
+                        )),
                     "remove dependents first"
                 );
                 if old.hp > 0 {
@@ -349,23 +350,22 @@ fn check_turret_mount(
     let here = |flag: &str| {
         v.parts
             .iter()
-            .any(|p| p.offset == offset && data.parts()[&p.part].flags.contains(flag))
+            .any(|p| p.offset == offset && data.parts()[&p.part].has_flag(flag))
     };
-    if new.flags.contains("TURRET") {
+    if new.has_flag("TURRET") {
         ensure!(
             v.working(data)
-                .any(|(p, d)| p.offset == offset && d.flags.contains("TURRET_MOUNT")),
+                .any(|(p, d)| p.offset == offset && d.has_flag("TURRET_MOUNT")),
             "missing support"
         );
         ensure!(!here("TURRET"), "mount occupied");
     }
     ensure!(
-        !(new.flags.contains("TURRET_MOUNT") && here("TURRET_MOUNT")),
+        !(new.has_flag("TURRET_MOUNT") && here("TURRET_MOUNT")),
         "mount occupied"
     );
     ensure!(
-        !((new.flags.contains("TURRET_CONTROLS") || new.flags.contains("LASER_DESIGNATOR"))
-            && here("MANUAL")),
+        !((new.has_flag("TURRET_CONTROLS") || new.has_flag("LASER_DESIGNATOR")) && here("MANUAL")),
         "no controls on a manual turret"
     );
     Ok(())
