@@ -342,4 +342,36 @@ mod tests {
             }
         }
     }
+
+    /// Scrolling a long diary entry into a second passage page sets
+    /// `panel.read > 0`; saving and restoring must succeed with `paged(ID)`
+    /// returning true for the diary panel.
+    #[test]
+    fn scrolled_diary_saves_restores_and_pages() {
+        let mut s = session(true);
+        s.open_panel(ID).unwrap();
+        s.choose(ID, 0, Deed::Act(NEW)).unwrap();
+        let id = s.mission.diary.pages()[0].id;
+        let long_text = (0..60)
+            .map(|i| format!("Line {i}: surviving the shelter."))
+            .collect::<Vec<_>>()
+            .join(" ");
+        s.choose(
+            ID,
+            id,
+            Deed::Text {
+                field: BODY.into(),
+                text: long_text,
+            },
+        )
+        .unwrap();
+        assert!(s.paged(ID));
+        s.key('>').unwrap();
+        assert!(s.panel().unwrap().read > 0);
+        let (data, maps) = world_data();
+        let bytes = checkpoint::encode(data, &s).unwrap();
+        let restored = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+        assert_eq!(restored.panel().unwrap().read, s.panel().unwrap().read);
+        assert!(restored.paged(ID));
+    }
 }

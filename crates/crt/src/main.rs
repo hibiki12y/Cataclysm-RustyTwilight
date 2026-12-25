@@ -2051,11 +2051,13 @@ fn run() -> Result<()> {
                     "demo did not reach the relay"
                 );
             }
-            if save_path.is_some() {
-                slot.save(&session)
-                    .with_context(|| format!("saving {}", slot.path.display()))?;
+            if interactive || !matches!(command, Command::Play) {
+                if save_path.is_some() {
+                    slot.save(&session)
+                        .with_context(|| format!("saving {}", slot.path.display()))?;
+                }
+                autosave.save(&session)?;
             }
-            autosave.save(&session)?;
             ended?;
             if matches!(command, Command::Replay(_)) {
                 let mut state = report(&session.mission);
