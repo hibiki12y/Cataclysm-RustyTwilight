@@ -260,9 +260,10 @@ fn autodrive_stops_for_hostile_obstacle_damage_and_respects_wave() {
     assert_eq!(r.step_autodrive(id).unwrap(), Some(AutodriveStop::NoPower));
 }
 
-/// Checks that autodrive enforces driver/control guards, ignores onboard
-/// passengers during path planning, and pulls a towed vehicle through
-/// `systems.step` while keeping the save reloadable.
+/// Checks that autodrive enforces driver/control guards (dead driver and
+/// passenger-only rider), sheds `UNMOUNT_ON_MOVE` jumper cables on move, and
+/// pulls a towed vehicle through `systems.step` while keeping the save
+/// reloadable.
 #[test]
 fn autodrive_checks_guards_passengers_and_towing() {
     let rows = vec![".".repeat(32); 24];
@@ -292,7 +293,12 @@ fn autodrive_checks_guards_passengers_and_towing() {
     let bike = w
         .spawn_vehicle("bicycle", Point { x: 6, y: 10 }, Direction::East, 0)
         .unwrap();
+    let parked = w
+        .spawn_vehicle("bicycle", Point { x: 11, y: 13 }, Direction::East, 0)
+        .unwrap();
     w.give_starting_item(data().item_kind("hd_tow_cable").unwrap())
+        .unwrap();
+    w.give_starting_item(data().item_kind("jumper_cable_heavy").unwrap())
         .unwrap();
     let tow = w
         .vehicle_cable_options(car)
@@ -300,6 +306,16 @@ fn autodrive_checks_guards_passengers_and_towing() {
         .find(|o| o.tow && o.other == bike)
         .expect("tow option");
     w.vehicle_cable_action(car, tow).unwrap();
+    let jumper = w
+        .vehicle_cable_options(car)
+        .into_iter()
+        .find(|o| !o.tow && !o.disconnect && o.other == parked)
+        .expect("jumper cable option");
+    w.vehicle_cable_action(car, jumper).unwrap();
+    assert!(w
+        .vehicle_cable_options(car)
+        .iter()
+        .any(|o| !o.tow && o.disconnect && o.other == parked));
     w.vehicle_action(car, VehicleAction::Board).unwrap();
     w.vehicle_action(car, VehicleAction::Start).unwrap();
 
@@ -330,15 +346,18 @@ fn autodrive_checks_guards_passengers_and_towing() {
     assert!(dead.start_autodrive(1, Point { x: 20, y: 10 }).is_err());
 
     // Passenger-only rider cannot start autodrive.
-    let mut rider = base();
-    let mut snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-    snap["vehicles"]["passenger_only"] = json!(true);
-    let _ = rider.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!());
-    if rider.passenger_only() {
-        assert!(rider.start_autodrive(car, Point { x: 20, y: 10 }).is_err());
-    }
+    let mut rider = no_inj();
+    let rcar = rider
+        .spawn_vehicle("car", Point { x: 11, y: 10 }, Direction::East, 100)
+        .unwrap();
+    rider.vehicle_action(rcar, VehicleAction::Board).unwrap();
+    rider.vehicle_action(rcar, VehicleAction::Start).unwrap();
+    rider.vehicle_action(rcar, VehicleAction::Release).unwrap();
+    assert!(rider.passenger_only());
+    assert!(rider.start_autodrive(rcar, Point { x: 20, y: 10 }).is_err());
 
-    // Active autodrive pulls the towed bicycle and reloads cleanly.
+    // Active autodrive sheds UNMOUNT_ON_MOVE cables, pulls the towed bicycle,
+    // and reloads cleanly.
     let bike_before = w.vehicle(bike).unwrap().origin;
     let car_before = w.vehicle(car).unwrap().origin;
     w.start_autodrive(car, Point { x: 20, y: 10 }).unwrap();
@@ -349,6 +368,10 @@ fn autodrive_checks_guards_passengers_and_towing() {
     }
     assert!(w.vehicle(car).unwrap().origin.x > car_before.x);
     assert!(w.vehicle(bike).unwrap().origin.x > bike_before.x);
+    assert!(!w
+        .vehicle_cable_options(car)
+        .iter()
+        .any(|o| !o.tow && o.disconnect && o.other == parked));
     let saved = w.snapshot().unwrap();
     let mut reloaded = base();
     reloaded

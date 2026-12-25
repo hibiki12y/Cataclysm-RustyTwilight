@@ -269,7 +269,9 @@ impl World<'_> {
 
     pub(super) fn set_down(&mut self, v: &Vehicle, id: u32, offset: [i16; 2]) -> Result<()> {
         let from = v.position(offset).expect("registered seat");
-        self.npc_mut(id).position = self.exit_square(v, from)?;
+        let dest = self.exit_square(v, from)?;
+        self.npc_mut(id).position = dest;
+        self.clear_orders_for_seat(id, dest);
         self.enter_resident_web(id);
         Ok(())
     }

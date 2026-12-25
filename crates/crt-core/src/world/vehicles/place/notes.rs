@@ -366,7 +366,9 @@ impl World<'_> {
         match self.collide(&mut made, lot, &mut joined, rolls) {
             Fit::Placed => {
                 if made.vehicle.parts.is_empty() {
+                    let spilled: Vec<u64> = made.spilled.iter().map(|&(_, id)| id).collect();
                     self.discard_cargo(&made.vehicle.cargo);
+                    self.discard_cargo(&spilled);
                     drop_from(lot, joined);
                     return false;
                 }
@@ -399,8 +401,11 @@ impl World<'_> {
                 true
             }
             Fit::Refused => {
-                // With the loot of all that it had absorbed.
+                // With the loot of all that it had absorbed, including parts
+                // already dropped by `wreck::smash`.
+                let spilled: Vec<u64> = made.spilled.iter().map(|&(_, id)| id).collect();
                 self.discard_cargo(&made.vehicle.cargo);
+                self.discard_cargo(&spilled);
                 drop_from(lot, joined);
                 false
             }
@@ -582,15 +587,34 @@ mod tests {
                 [0, 0],
                 1,
             ));
-            let draft = Draft::of(v, &vdata, w.map.catalog());
+            let rock = w.place_single_by_id(Point { x: 2, y: 1 }, "rock").unwrap();
+            w.store_cargo(rock).unwrap();
+            v.cargo.push(rock);
+            let mut draft = Draft::of(v, &vdata, w.map.catalog());
+            draft.held.push(0);
             let mut lot = Vec::new();
             let mut rolls = Random(seed ^ CRASH_STREAM);
             let placed = w.settle_vehicle(draft, &mut lot, &mut rolls);
             assert!(lot.iter().all(|d| !d.vehicle.parts.is_empty()));
             if !placed {
                 dropped = true;
+                assert!(w.items.cargo.is_empty(), "orphaned cargo after refusal");
             }
-            assert!(w.snapshot().is_ok());
+            if placed {
+                w.fleet.as_mut().unwrap().state.vehicles =
+                    lot.into_iter().map(Draft::finish).collect();
+            }
+            let snap = w.snapshot().unwrap();
+            let mut reloaded =
+                World::new(spec.build(&data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+            reloaded.enable_wave(Wave::CURRENT).unwrap();
+            reloaded.set_survivor(Survivor::new(&data)).unwrap();
+            reloaded
+                .enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+                .unwrap();
+            reloaded
+                .restore_snapshot(&snap, |_| unreachable!())
+                .unwrap();
         }
         assert!(
             dropped,

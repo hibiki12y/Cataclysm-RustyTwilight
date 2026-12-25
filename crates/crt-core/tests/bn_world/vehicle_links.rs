@@ -491,17 +491,30 @@ fn crew_assignment_prioritizes_seats_and_gates_older_campaigns() {
 /// asleep followers stay off the car while waking ones clear rest/place.
 #[test]
 fn boarding_beside_resting_or_ordered_follower_saves_cleanly() {
-    let car = vehicle(
+    let mut car = vehicle(
         6,
         5,
         vec![
             frame(0, 0),
             part("seat", "seat", 0, 0),
             part("controls", "vehicle_controls", 0, 0),
+            part("wheel_mount_medium", "wheel_mount_medium", 0, 0),
+            part("wheel", "wheel", 0, 0),
+            part("wheel_mount_medium", "wheel_mount_medium", 0, 1),
+            part("wheel", "wheel", 0, 1),
+            part("engine_electric", "motor", 0, 0),
+            {
+                let mut cell = part("storage_battery", "storage_battery", 0, 0);
+                cell["ammo_amount"] = json!(1000);
+                cell["base"] = json!({"typeid":"storage_battery","charges":1000,
+                    "curammo":"battery"});
+                cell
+            },
             frame(0, 1),
             part("seat", "seat", 0, 1),
         ],
     );
+    car["engine_on"] = json!(false);
     let files = source(vec![car]);
     let people = json!([
         {"name":"Alex","id":2,"abs_pos":[-7,-6,0],"my_fac":"your_followers",
@@ -546,6 +559,48 @@ fn boarding_beside_resting_or_ordered_follower_saves_cleanly() {
         w.vehicle_action(1, crt_core::vehicles::VehicleAction::Board)
             .unwrap();
         assert_eq!(w.is_vehicle_passenger(alex), should_board, "{label}");
-        resume(&save, &w);
+        let mut w = resume(&save, &w);
+        if label == "seeking" {
+            // An onboard NPC passenger does not block autodrive planning or steps.
+            w.vehicle_action(1, crt_core::vehicles::VehicleAction::Start)
+                .unwrap();
+            let start = w.vehicle(1).unwrap().origin;
+            let goal = Point {
+                x: start.x + 2,
+                y: start.y,
+            };
+            w.start_autodrive(1, goal).unwrap();
+            let _ = w.step_autodrive(1).unwrap();
+            assert!(w.vehicle(1).unwrap().origin.x > start.x);
+            w.vehicle_action(1, crt_core::vehicles::VehicleAction::Brake)
+                .unwrap();
+            w.vehicle_action(1, crt_core::vehicles::VehicleAction::Stop)
+                .unwrap();
+            let w = resume(&save, &w);
+            // Exiting via `set_down` onto `orders.place` clears the destination.
+            let mut snap = snapshot(&w);
+            let exit_probe = w.clone();
+            let mut exited = exit_probe;
+            exited
+                .vehicle_action(1, crt_core::vehicles::VehicleAction::Exit)
+                .unwrap();
+            let landed = exited.npc(alex).unwrap().position;
+            let npc = snap["community"]["npcs"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|n| n["id"] == json!(alex))
+                .unwrap();
+            npc["features"] = json!({"orders": {"place": {"x": landed.x, "y": landed.y}}});
+            let mut with_order = game(&save);
+            with_order
+                .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+                .unwrap();
+            with_order
+                .vehicle_action(1, crt_core::vehicles::VehicleAction::Exit)
+                .unwrap();
+            assert_eq!(with_order.npc(alex).unwrap().position, landed);
+            resume(&save, &with_order);
+        }
     }
 }
