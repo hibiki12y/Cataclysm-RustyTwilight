@@ -71,6 +71,10 @@ impl MapLibrary {
 
     /// The BN terrain id for an off-surface member of this column.
     pub fn level_id(&self, surface: &str, z: i8) -> Option<&str> {
+        // BN's mutable special has no list of places: its root is over one pit.
+        if surface == "slimepit_down" {
+            return (z == -1).then_some("slimepit");
+        }
         self.levels
             .columns
             .get(surface)?
@@ -84,6 +88,9 @@ impl MapLibrary {
         id: &str,
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, bool)> {
+        if id == "slimepit" {
+            return Ok((Self::slime_pit_floor(data, seed)?, false));
+        }
         if self.has_map(data, id) {
             return Ok((self.build_populated(data, id, seed)?, false));
         }

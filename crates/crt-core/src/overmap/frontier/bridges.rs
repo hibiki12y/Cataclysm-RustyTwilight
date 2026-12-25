@@ -200,6 +200,13 @@ impl Frontier {
         id: &str,
     ) -> Result<GeneratedMap<'a>> {
         let seed = self.region_seed(coord);
+        if id == "slimepit_down" {
+            let entrances: Vec<_> = super::SIDES
+                .iter()
+                .filter_map(|&d| self.gate(coord, d))
+                .collect();
+            return maps.slime_pit_entrance(catalog, seed, &entrances);
+        }
         if !self.ruled() {
             return maps.build_populated(catalog, id, seed);
         }

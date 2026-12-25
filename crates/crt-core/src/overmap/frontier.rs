@@ -350,6 +350,16 @@ impl Frontier {
         if !candidates.contains(&"4way_road") {
             candidates.push("4way_road");
         }
+        // BN's slime pit is a rare special out of town. Its own roll keeps the
+        // order of the other sites.
+        if kind == RegionKind::Special
+            && self
+                .wave
+                .is_some_and(|w| w.reaches(gates::LUA_CORE_EVENTS_OTHERS))
+            && Random(seed ^ 0x0073_6c69_6d65_7069).below(10) == 0
+        {
+            candidates.insert(0, "slimepit_down");
+        }
         if let Some(part) = bridge {
             candidates = vec![part.id()];
         }
