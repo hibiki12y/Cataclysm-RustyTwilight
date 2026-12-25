@@ -402,7 +402,7 @@ impl World<'_> {
         // The rot of the parked clock is stored under the first id, so it
         // must reach the batch before the batch is divided.
         let mut aging = Ground {
-            batches: [(first, batch)].into(),
+            batches: super::batch_index::BatchIndex::from_map([(first, batch)].into(), 0),
             stacks: Default::default(),
         };
         self.resume_food_temperature(&mut aging);

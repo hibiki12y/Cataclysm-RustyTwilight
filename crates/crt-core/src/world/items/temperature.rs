@@ -5,6 +5,7 @@ use crate::{Point, MOVES_PER_TURN};
 use anyhow::{ensure, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 const HOUR: i128 = 3600;
 const HOT: u32 = 21240;
@@ -58,16 +59,96 @@ impl FoodStorage {
     }
 }
 
+#[derive(Clone, Debug)]
+struct AgingEntry {
+    id: u64,
+    position: Option<Point>,
+    ages: bool,
+    children: Vec<u64>,
+}
+
+#[derive(Clone, Debug)]
+struct ActiveCache {
+    batches_rev: (u64, u64),
+    nested_rev: u64,
+    entries: Arc<Vec<AgingEntry>>,
+    has_carried: bool,
+    rates_key: Option<(u32, u64, i8, u32, bool, Option<Point>)>,
+    rates: Arc<Vec<i128>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ParkedZoneCache {
+    ground_rev: (u64, u64),
+    nested_rev: u64,
+    entries: Arc<Vec<AgingEntry>>,
+    has_nested: bool,
+    has_unpositioned: bool,
+    min_aging_id: u64,
+    max_aging_id: u64,
+    rates_key: Option<(u32, u64, i8, u32, bool)>,
+    rates: Arc<Vec<i128>>,
+    pending_moves: i128,
+}
+
+impl ParkedZoneCache {
+    fn flush_into(&mut self, parked: &mut BTreeMap<u64, i128>) {
+        if self.pending_moves == 0 {
+            return;
+        }
+        let moves = std::mem::take(&mut self.pending_moves);
+        for (entry, &rate) in self.entries.iter().zip(self.rates.iter()) {
+            if entry.ages {
+                let delta = moves * rate;
+                if delta != 0 {
+                    *parked.entry(entry.id).or_default() += delta;
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct FoodClock {
     /// Keep parked maps shared across previews. Materialize their changes
     /// in a snapshot or on entry, keyed by the immutable first batch id.
     parked: BTreeMap<u64, i128>,
+    /// Derived active-zone aging index and rate cache (never serialized).
+    active_cache: Option<ActiveCache>,
+    /// Derived per-parked-zone aging index, rate cache, and deferred moves
+    /// accumulated while weather/map/ground/fields stay constant (never serialized).
+    parked_cache: BTreeMap<String, ParkedZoneCache>,
+    /// Fast flag: true whenever any entry in `parked_cache` has `pending_moves != 0`.
+    any_pending_moves: bool,
 }
 
 impl FoodClock {
     pub(super) fn pending(&self, id: u64) -> i128 {
-        self.parked.get(&id).copied().unwrap_or(0)
+        let mut total = self.parked.get(&id).copied().unwrap_or(0);
+        if self.any_pending_moves {
+            for cache in self.parked_cache.values() {
+                if cache.pending_moves != 0 && id >= cache.min_aging_id && id <= cache.max_aging_id
+                {
+                    if let Ok(index) = cache.entries.binary_search_by_key(&id, |e| e.id) {
+                        if cache.entries[index].ages {
+                            total += cache.pending_moves * cache.rates[index];
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        total
+    }
+
+    fn flush_parked(&mut self) {
+        if !self.any_pending_moves {
+            return;
+        }
+        for cache in self.parked_cache.values_mut() {
+            cache.flush_into(&mut self.parked);
+        }
+        self.any_pending_moves = false;
     }
 }
 
@@ -179,6 +260,7 @@ impl World<'_> {
         let Some(clock) = &mut self.items.food_clock else {
             return;
         };
+        clock.flush_parked();
         for (&id, b) in &mut ground.batches {
             b.rot_delta += clock.parked.remove(&id).unwrap_or(0);
         }
@@ -283,6 +365,30 @@ impl World<'_> {
         }
     }
 
+    /// Build the list of aging batches (and any nested aging descendants) for one floor.
+    fn collect_aging_entries(
+        &self,
+        batches: &BTreeMap<u64, Batch>,
+        children: &mut Vec<u64>,
+        stack: &mut Vec<u64>,
+    ) -> Vec<AgingEntry> {
+        let mut entries = Vec::new();
+        for (&id, b) in batches {
+            children.clear();
+            self.push_aging_inside(id, b, children, stack);
+            let ages = b.ages(self);
+            if ages || !children.is_empty() {
+                entries.push(AgingEntry {
+                    id,
+                    position: b.position,
+                    ages,
+                    children: children.clone(),
+                });
+            }
+        }
+        entries
+    }
+
     /// Use the climate and operating appliances from the beginning of this
     /// interval, before weather and grid updates switch to the next minute.
     pub(in crate::world) fn advance_food_temperature(&mut self, start: u64) {
@@ -294,37 +400,218 @@ impl World<'_> {
         };
         let moves = i128::from(self.elapsed_moves - start);
         let correction = |t: FoodTemperature| moves * (i128::from(t.rot_per_hour) - HOUR);
+        let weather_bits = self.weather().map(|w| w.temperature_c.to_bits());
+        let hazards = self.hazard_fields_enabled();
+        let layered = self.layered_floors_enabled();
+        let rot_scale = self.world_options().rot_rate(3600);
+        let nested_rev = self.items.nested.rev();
         let mut active = Vec::new();
         // Food inside an item has the place of the outermost item.
         let mut inside = Vec::new();
         let mut children = Vec::new();
         let mut stack = Vec::new();
-        for (&id, b) in &self.items.batches {
-            children.clear();
-            self.push_aging_inside(id, b, &mut children, &mut stack);
-            let ages = b.ages(self);
-            if ages || !children.is_empty() {
-                let delta =
-                    correction(self.food_temperature_at(self.active_zone(), b.position, false));
-                if ages {
-                    active.push((id, delta));
+
+        // Active zone: rebuild aging index only when `items.batches` or `items.nested`
+        // changed structurally, and reuse per-entry rates while climate, map topology,
+        // carried-item player position, and hazard fields remain unchanged.
+        let active_rev = self.items.batches.revision();
+        let rebuild_active = clock.active_cache.as_ref().map_or(true, |c| {
+            c.batches_rev != active_rev || c.nested_rev != nested_rev
+        });
+        if rebuild_active {
+            let entries =
+                self.collect_aging_entries(&self.items.batches, &mut children, &mut stack);
+            let has_carried = entries.iter().any(|e| e.position.is_none());
+            clock.active_cache = Some(ActiveCache {
+                batches_rev: active_rev,
+                nested_rev,
+                entries: Arc::new(entries),
+                has_carried,
+                rates_key: None,
+                rates: Arc::default(),
+            });
+        }
+        if let Some(cache) = clock.active_cache.as_mut() {
+            if !cache.entries.is_empty() && moves != 0 {
+                let no_fields = !hazards || !self.zone_has_fields(self.active_zone());
+                let key = if no_fields {
+                    weather_bits.map(|wb| {
+                        (
+                            wb,
+                            self.map.topology_epoch(),
+                            self.map.elevation(),
+                            rot_scale,
+                            layered,
+                            cache.has_carried.then_some(self.player),
+                        )
+                    })
+                } else {
+                    None
+                };
+                if let Some(key) = key {
+                    if cache.rates_key != Some(key) {
+                        let rates: Vec<i128> = cache
+                            .entries
+                            .iter()
+                            .map(|entry| {
+                                i128::from(
+                                    self.food_temperature_at(
+                                        self.active_zone(),
+                                        entry.position,
+                                        false,
+                                    )
+                                    .rot_per_hour,
+                                ) - HOUR
+                            })
+                            .collect();
+                        cache.rates = Arc::new(rates);
+                        cache.rates_key = Some(key);
+                    }
+                    for (entry, &rate) in cache.entries.iter().zip(cache.rates.iter()) {
+                        let delta = moves * rate;
+                        if delta != 0 {
+                            if entry.ages {
+                                active.push((entry.id, delta));
+                            }
+                            inside.extend(entry.children.iter().map(|&child| (child, delta)));
+                        }
+                    }
+                } else {
+                    cache.rates_key = None;
+                    for entry in cache.entries.iter() {
+                        let delta = correction(self.food_temperature_at(
+                            self.active_zone(),
+                            entry.position,
+                            false,
+                        ));
+                        if delta != 0 {
+                            if entry.ages {
+                                active.push((entry.id, delta));
+                            }
+                            inside.extend(entry.children.iter().map(|&child| (child, delta)));
+                        }
+                    }
                 }
-                inside.extend(children.iter().map(|&child| (child, delta)));
             }
         }
+
+        // Prune cache entries for zones that are no longer parked (flushing any
+        // deferred moves first so no batch delta can ever be dropped).
+        if clock.parked_cache.len() > self.zones.parked.len() {
+            let parked_zones = &self.zones.parked;
+            let parked_deltas = &mut clock.parked;
+            clock.parked_cache.retain(|zone, cache| {
+                if parked_zones.contains_key(zone) {
+                    true
+                } else {
+                    cache.flush_into(parked_deltas);
+                    false
+                }
+            });
+        }
+
+        // Parked zones: skip non-aging / unchanged batches entirely, and defer
+        // ground-batch accumulation to a single O(1) `pending_moves += moves`
+        // while weather, map topology, ground/nested revisions, and fields stay constant.
         for (zone, parked) in &self.zones.parked {
-            for (&id, b) in &parked.ground.batches {
-                children.clear();
-                self.push_aging_inside(id, b, &mut children, &mut stack);
-                let ages = b.ages(self);
-                if ages || !children.is_empty() {
-                    let delta = correction(self.food_temperature_at(zone, b.position, false));
-                    if delta != 0 && ages {
-                        *clock.parked.entry(id).or_default() += delta;
+            let ground_rev = parked.ground.batches.revision();
+            let cache = match clock.parked_cache.get_mut(zone) {
+                Some(cache) => cache,
+                None => clock.parked_cache.entry(zone.clone()).or_default(),
+            };
+            let valid = (ground_rev.0 != 0 || parked.ground.batches.is_empty())
+                && cache.ground_rev == ground_rev
+                && cache.nested_rev == nested_rev;
+            if !valid {
+                cache.flush_into(&mut clock.parked);
+                let entries =
+                    self.collect_aging_entries(&parked.ground.batches, &mut children, &mut stack);
+                let mut has_nested = false;
+                let mut has_unpositioned = false;
+                let mut min_aging_id = u64::MAX;
+                let mut max_aging_id = 0;
+                for entry in &entries {
+                    if !entry.children.is_empty() {
+                        has_nested = true;
                     }
+                    if entry.position.is_none() {
+                        has_unpositioned = true;
+                    }
+                    if entry.ages {
+                        min_aging_id = min_aging_id.min(entry.id);
+                        max_aging_id = max_aging_id.max(entry.id);
+                    }
+                }
+                cache.ground_rev = ground_rev;
+                cache.nested_rev = nested_rev;
+                cache.entries = Arc::new(entries);
+                cache.has_nested = has_nested;
+                cache.has_unpositioned = has_unpositioned;
+                cache.min_aging_id = min_aging_id;
+                cache.max_aging_id = max_aging_id;
+                cache.rates_key = None;
+                cache.rates = Arc::default();
+            }
+            if cache.entries.is_empty() || moves == 0 {
+                continue;
+            }
+            let no_fields = !hazards || !self.zone_has_fields(zone);
+            let key = if no_fields && !cache.has_unpositioned {
+                weather_bits.map(|wb| {
+                    (
+                        wb,
+                        parked.map.topology_epoch(),
+                        parked.map.elevation(),
+                        rot_scale,
+                        layered,
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some(key) = key {
+                if cache.rates_key != Some(key) {
+                    cache.flush_into(&mut clock.parked);
+                    let rates: Vec<i128> = cache
+                        .entries
+                        .iter()
+                        .map(|entry| {
+                            i128::from(
+                                self.food_temperature_at(zone, entry.position, false)
+                                    .rot_per_hour,
+                            ) - HOUR
+                        })
+                        .collect();
+                    cache.rates = Arc::new(rates);
+                    cache.rates_key = Some(key);
+                }
+                if cache.min_aging_id <= cache.max_aging_id {
+                    cache.pending_moves += moves;
+                    clock.any_pending_moves = true;
+                }
+                if cache.has_nested {
                     // The nested table is not part of the shared floor, so
                     // its correction does not wait in the clock.
-                    inside.extend(children.iter().map(|&child| (child, delta)));
+                    for (entry, &rate) in cache.entries.iter().zip(cache.rates.iter()) {
+                        if !entry.children.is_empty() {
+                            let delta = moves * rate;
+                            if delta != 0 {
+                                inside.extend(entry.children.iter().map(|&child| (child, delta)));
+                            }
+                        }
+                    }
+                }
+            } else {
+                cache.flush_into(&mut clock.parked);
+                cache.rates_key = None;
+                for entry in cache.entries.iter() {
+                    let delta = correction(self.food_temperature_at(zone, entry.position, false));
+                    if delta != 0 {
+                        if entry.ages {
+                            *clock.parked.entry(entry.id).or_default() += delta;
+                        }
+                        inside.extend(entry.children.iter().map(|&child| (child, delta)));
+                    }
                 }
             }
         }
@@ -392,18 +679,10 @@ impl World<'_> {
             }
         }
         for (id, delta) in active {
-            self.items
-                .batches
-                .get_mut(&id)
-                .expect("active food")
-                .rot_delta += delta;
+            self.items.batches.add_rot_delta(id, delta);
         }
         for (id, delta) in inside {
-            self.items
-                .nested
-                .get_mut(id)
-                .expect("nested food")
-                .rot_delta += delta;
+            self.items.nested.add_rot_delta(id, delta);
         }
         for (id, delta) in cargo {
             self.items
@@ -533,5 +812,229 @@ mod tests {
         let can_b = w.items.batch(can).unwrap().1;
         w.push_aging_inside(can, &can_b, &mut out, &mut stack);
         assert!(out.is_empty());
+    }
+
+    /// Uncached reference implementation of `advance_food_temperature` for active
+    /// and parked floors, used by differential tests to prove byte-exact parity.
+    fn advance_food_temperature_reference(w: &mut World<'_>, start: u64) {
+        let Some(mut clock) = w.items.food_clock.take() else {
+            w.advance_tank_liquids(start, &Default::default());
+            return;
+        };
+        clock.flush_parked();
+        clock.active_cache = None;
+        clock.parked_cache.clear();
+        let moves = i128::from(w.elapsed_moves - start);
+        let correction = |t: FoodTemperature| moves * (i128::from(t.rot_per_hour) - HOUR);
+        let mut active = Vec::new();
+        let mut inside = Vec::new();
+        let mut children = Vec::new();
+        let mut stack = Vec::new();
+        for (&id, b) in &w.items.batches {
+            children.clear();
+            w.push_aging_inside(id, b, &mut children, &mut stack);
+            let ages = b.ages(w);
+            if ages || !children.is_empty() {
+                let delta = correction(w.food_temperature_at(w.active_zone(), b.position, false));
+                if ages {
+                    active.push((id, delta));
+                }
+                inside.extend(children.iter().map(|&child| (child, delta)));
+            }
+        }
+        for (zone, parked) in &w.zones.parked {
+            for (&id, b) in &parked.ground.batches {
+                children.clear();
+                w.push_aging_inside(id, b, &mut children, &mut stack);
+                let ages = b.ages(w);
+                if ages || !children.is_empty() {
+                    let delta = correction(w.food_temperature_at(zone, b.position, false));
+                    if delta != 0 && ages {
+                        *clock.parked.entry(id).or_default() += delta;
+                    }
+                    inside.extend(children.iter().map(|&child| (child, delta)));
+                }
+            }
+        }
+        for (id, delta) in active {
+            w.items.batches.add_rot_delta(id, delta);
+        }
+        for (id, delta) in inside {
+            w.items.nested.add_rot_delta(id, delta);
+        }
+        w.items.food_clock = Some(clock);
+    }
+
+    /// What: Cached `advance_food_temperature` (with `ActiveCache`, `ParkedZoneCache`,
+    /// and deferred `pending_moves`) produces 100% byte-identical `WorldSnapshot` JSON
+    /// to the uncached reference across `0.209.0` and `Wave::CURRENT`.
+    /// Why: `LPB-03` eliminates per-second full scans of non-aging/unchanged parked
+    /// batches; every mutation path (nested bags, sealed cans, fridge blackouts,
+    /// parked fire fields, `drop_ground`, `dismiss_item`, `send_to_zone`, `clone`)
+    /// must remain strictly equivalent.
+    /// How: Run parallel cached vs reference worlds through multi-zone mutations,
+    /// minute/weather changes, parked fire, clone isolation, and mid-minute snapshots.
+    #[test]
+    fn cached_food_temperature_matches_uncached_reference_across_edge_cases() {
+        let data = crate::catalog::checkout::data();
+        let make_floor = |row: &str| {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": [row],
+                "fill_ter": "t_floor",
+                "furniture": {"f": "f_glass_fridge_on"}
+            }))
+            .unwrap();
+            spec.build(data).unwrap()
+        };
+        for wave in [Wave::of_release("0.209.0").unwrap(), Wave::CURRENT] {
+            let mut cached = World::new(make_floor("...."), HERE).unwrap();
+            cached.enable_wave(wave).unwrap();
+            cached.set_survivor(Survivor::new(data)).unwrap();
+            cached.enable_injuries().unwrap();
+            cached.enable_combat().unwrap();
+            cached.enable_needs().unwrap();
+            let cal = Calendar::new(45, 12, 30).unwrap();
+            cached.enable_environment(cal, 42).unwrap();
+            cached.enable_thermoregulation().unwrap();
+            cached.enable_hazard_fields().unwrap();
+            cached.enable_settlement(cal).unwrap();
+            cached.enable_food_temperature().unwrap();
+
+            // Active floor: non-aging clutter, aging apple, carried apple, nested open bag & sealed can.
+            let _ = cached
+                .place_single_by_id(Point { x: 2, y: 0 }, "rock")
+                .unwrap();
+            let _ = cached
+                .place_single_by_id(Point { x: 2, y: 0 }, "apple")
+                .unwrap();
+            let _ = cached
+                .give_starting_item(data.item_kind("apple").unwrap())
+                .unwrap();
+            let bag = cached
+                .place_single_by_id(Point { x: 2, y: 0 }, "bag_canvas")
+                .unwrap();
+            let bag_apple = cached
+                .place_single_by_id(Point { x: 2, y: 0 }, "apple")
+                .unwrap();
+            cached.nest(bag_apple, bag);
+            let can = cached
+                .place_single_by_id(Point { x: 2, y: 0 }, "can_medium")
+                .unwrap();
+            let can_beans = cached
+                .place_single_by_id(Point { x: 2, y: 0 }, "can_beans")
+                .unwrap();
+            cached.nest(can_beans, can);
+
+            // Parked zone A: powered glass fridge (will black out after 10 min) + clutter + nested apple.
+            let mut z_a = World::new(make_floor(".f.."), Point { x: 0, y: 0 }).unwrap();
+            z_a.enable_wave(wave).unwrap();
+            let _ = z_a
+                .place_single_by_id(Point { x: 2, y: 0 }, "rock")
+                .unwrap();
+            let _ = z_a
+                .place_single_by_id(Point { x: 1, y: 0 }, "apple")
+                .unwrap();
+            let a_dismiss = z_a
+                .place_single_by_id(Point { x: 3, y: 0 }, "apple")
+                .unwrap();
+            cached.enter_zone("zone_a", Some(z_a)).unwrap();
+            let a_bag = cached
+                .place_single_by_id(Point { x: 2, y: 0 }, "bag_canvas")
+                .unwrap();
+            let a_nested = cached
+                .place_single_by_id(Point { x: 2, y: 0 }, "apple")
+                .unwrap();
+            cached.nest(a_nested, a_bag);
+
+            // Parked zone B: active fire field + aging apple.
+            let mut z_b = World::new(make_floor("...."), Point { x: 0, y: 0 }).unwrap();
+            z_b.enable_wave(wave).unwrap();
+            let _ = z_b
+                .place_single_by_id(Point { x: 2, y: 0 }, "apple")
+                .unwrap();
+            cached.enter_zone("zone_b", Some(z_b)).unwrap();
+            cached
+                .add_field(Point { x: 3, y: 0 }, crate::FieldKind::Fire, 2)
+                .unwrap();
+
+            // Parked zone C: non-aging clutter only (zero aging items).
+            let mut z_c = World::new(make_floor("...."), Point { x: 0, y: 0 }).unwrap();
+            z_c.enable_wave(wave).unwrap();
+            for _ in 0..20 {
+                let _ = z_c
+                    .place_single_by_id(Point { x: 2, y: 0 }, "rock")
+                    .unwrap();
+            }
+            cached.enter_zone("zone_c", Some(z_c)).unwrap();
+            cached.enter_zone("valley", None).unwrap();
+
+            let mut reference = cached.clone();
+            // Step 1: 45 individual 1-second ticks (sub-minute deferred pending_moves + mid-minute snapshot).
+            for _ in 0..45 {
+                let s = cached.elapsed_moves;
+                cached.elapsed_moves += u64::from(MOVES_PER_TURN);
+                cached.advance_food_temperature(s);
+                reference.elapsed_moves += u64::from(MOVES_PER_TURN);
+                advance_food_temperature_reference(&mut reference, s);
+            }
+            assert_eq!(
+                serde_json::to_vec(&cached.snapshot().unwrap()).unwrap(),
+                serde_json::to_vec(&reference.snapshot().unwrap()).unwrap(),
+                "mid-minute snapshot mismatch for wave {wave:?}"
+            );
+
+            // Step 2: Verify clone isolation — mutating a clone's parked ground must not corrupt original.
+            let mut branch = cached.clone();
+            branch.dismiss_item(a_dismiss);
+            for _ in 0..10 {
+                let s = branch.elapsed_moves;
+                branch.elapsed_moves += u64::from(MOVES_PER_TURN);
+                branch.advance_food_temperature(s);
+            }
+            assert_eq!(
+                serde_json::to_vec(&cached.snapshot().unwrap()).unwrap(),
+                serde_json::to_vec(&reference.snapshot().unwrap()).unwrap(),
+                "clone isolation violated for wave {wave:?}"
+            );
+
+            // Step 3: Parked->parked `drop_ground` + `dismiss_item` + 15 minutes (crossing fridge blackout).
+            cached.drop_ground(
+                ("zone_a", Point { x: 1, y: 0 }),
+                ("zone_c", Point { x: 1, y: 0 }),
+            );
+            reference.drop_ground(
+                ("zone_a", Point { x: 1, y: 0 }),
+                ("zone_c", Point { x: 1, y: 0 }),
+            );
+            cached.dismiss_item(a_dismiss);
+            reference.dismiss_item(a_dismiss);
+            for _ in 0..15 {
+                // Full minute step via real `advance_time` (triggers weather & settlement fridge blackout).
+                cached.advance_time(60 * MOVES_PER_TURN).unwrap();
+                // Advance reference through the exact same minute with its cache cleared each step.
+                if let Some(c) = &mut reference.items.food_clock {
+                    c.flush_parked();
+                    c.active_cache = None;
+                    c.parked_cache.clear();
+                }
+                reference.advance_time(60 * MOVES_PER_TURN).unwrap();
+            }
+            assert_eq!(
+                serde_json::to_vec(&cached.snapshot().unwrap()).unwrap(),
+                serde_json::to_vec(&reference.snapshot().unwrap()).unwrap(),
+                "post-blackout + drop_ground mismatch for wave {wave:?}"
+            );
+
+            // Step 4: Re-enter zone_c and zone_a to verify `resume_food_temperature` matches identically.
+            for z in ["zone_c", "zone_a", "zone_b", "valley"] {
+                cached.enter_zone(z, None).unwrap();
+                reference.enter_zone(z, None).unwrap();
+            }
+            assert_eq!(
+                serde_json::to_vec(&cached.snapshot().unwrap()).unwrap(),
+                serde_json::to_vec(&reference.snapshot().unwrap()).unwrap(),
+                "post-reentry mismatch for wave {wave:?}"
+            );
+        }
     }
 }

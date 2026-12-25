@@ -114,9 +114,15 @@ pub(super) struct Nests {
     items: BTreeMap<u64, Nested>,
     /// Parent to children in the order of BN. No empty lists.
     inside: BTreeMap<u64, Vec<u64>>,
+    /// Structural revision bumped on every mutation except `add_rot_delta`.
+    rev: u64,
 }
 
 impl Nests {
+    pub(super) fn rev(&self) -> u64 {
+        self.rev
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
@@ -126,7 +132,17 @@ impl Nests {
     }
 
     pub(super) fn get_mut(&mut self, id: u64) -> Option<&mut Batch> {
+        self.rev = self.rev.wrapping_add(1);
         self.items.get_mut(&id).map(|n| &mut n.batch)
+    }
+
+    /// Update only `rot_delta` on an existing nested item without bumping `rev`.
+    pub(super) fn add_rot_delta(&mut self, id: u64, delta: i128) {
+        self.items
+            .get_mut(&id)
+            .expect("nested food")
+            .batch
+            .rot_delta += delta;
     }
 
     pub(super) fn parent(&self, id: u64) -> Option<u64> {
@@ -202,11 +218,15 @@ impl Nests {
         self.inside = (self.inside.into_iter())
             .map(|(parent, list)| (parent + offset, list.iter().map(|id| id + offset).collect()))
             .collect();
+        self.rev = self.rev.wrapping_add(1);
         self
     }
 
     /// Take over the table of another map. The ids of the two are disjoint.
     pub(super) fn extend(&mut self, other: Self) {
+        if !other.items.is_empty() {
+            self.rev = self.rev.wrapping_add(1);
+        }
         self.items.extend(other.items);
         self.inside.extend(other.inside);
     }
@@ -218,12 +238,14 @@ impl Nests {
     /// At the end of the list of `parent`.
     pub(super) fn insert(&mut self, parent: u64, id: u64, batch: Batch) {
         debug_assert!(batch.position.is_none() && batch.units() == 1);
+        self.rev = self.rev.wrapping_add(1);
         self.items.insert(id, Nested { parent, batch });
         self.inside.entry(parent).or_default().push(id);
     }
 
     /// Take `id` out of its parent. Its own children stay inside it.
     pub(super) fn remove(&mut self, id: u64) -> Batch {
+        self.rev = self.rev.wrapping_add(1);
         let nested = self.items.remove(&id).expect("nested item");
         if let Some(list) = self.inside.get_mut(&nested.parent) {
             list.retain(|&c| c != id);

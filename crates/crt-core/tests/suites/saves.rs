@@ -14,5 +14,7 @@ mod modded_rows;
 mod mods;
 #[path = "../snapshot.rs"]
 mod snapshot;
+#[path = "../ultra_long_play.rs"]
+mod ultra_long_play;
 #[path = "../validation.rs"]
 mod validation;

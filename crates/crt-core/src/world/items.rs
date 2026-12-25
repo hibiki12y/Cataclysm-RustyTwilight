@@ -244,6 +244,123 @@ pub(super) struct ImportedTargets {
     pub(super) slot: Option<usize>,
 }
 
+/// First-instance batch index with a unique creation `id` and a structural
+/// revision counter `rev` bumped on every mutation except in-place `rot_delta`
+/// updates (`add_rot_delta`). Used by `FoodClock` to avoid re-scanning
+/// unchanged active and parked floors.
+pub(super) mod batch_index {
+    use super::Batch;
+    use std::collections::BTreeMap;
+    use std::ops::{Deref, RangeBounds};
+
+    #[derive(Clone, Debug, Default)]
+    pub(super) struct BatchIndex {
+        map: BTreeMap<u64, Batch>,
+        id: u64,
+        rev: u64,
+    }
+
+    impl Deref for BatchIndex {
+        type Target = BTreeMap<u64, Batch>;
+
+        fn deref(&self) -> &Self::Target {
+            &self.map
+        }
+    }
+
+    impl<'a> IntoIterator for &'a BatchIndex {
+        type Item = (&'a u64, &'a Batch);
+        type IntoIter = std::collections::btree_map::Iter<'a, u64, Batch>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            self.map.iter()
+        }
+    }
+
+    impl<'a> IntoIterator for &'a mut BatchIndex {
+        type Item = (&'a u64, &'a mut Batch);
+        type IntoIter = std::collections::btree_map::IterMut<'a, u64, Batch>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            self.rev = self.rev.wrapping_add(1);
+            self.map.iter_mut()
+        }
+    }
+
+    impl IntoIterator for BatchIndex {
+        type Item = (u64, Batch);
+        type IntoIter = std::collections::btree_map::IntoIter<u64, Batch>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            self.map.into_iter()
+        }
+    }
+
+    impl BatchIndex {
+        pub(super) fn from_map(map: BTreeMap<u64, Batch>, id: u64) -> Self {
+            Self { map, id, rev: 0 }
+        }
+
+        pub(super) fn revision(&self) -> (u64, u64) {
+            (self.id, self.rev)
+        }
+
+        pub(super) fn stamp(&mut self, id: u64) {
+            self.id = id;
+            self.rev = 0;
+        }
+
+        pub(super) fn insert(&mut self, id: u64, batch: Batch) -> Option<Batch> {
+            self.rev = self.rev.wrapping_add(1);
+            self.map.insert(id, batch)
+        }
+
+        pub(super) fn remove(&mut self, id: &u64) -> Option<Batch> {
+            let removed = self.map.remove(id);
+            if removed.is_some() {
+                self.rev = self.rev.wrapping_add(1);
+            }
+            removed
+        }
+
+        pub(super) fn get_mut(&mut self, id: &u64) -> Option<&mut Batch> {
+            self.rev = self.rev.wrapping_add(1);
+            self.map.get_mut(id)
+        }
+
+        pub(super) fn values_mut(
+            &mut self,
+        ) -> std::collections::btree_map::ValuesMut<'_, u64, Batch> {
+            self.rev = self.rev.wrapping_add(1);
+            self.map.values_mut()
+        }
+
+        pub(super) fn range_mut<R: RangeBounds<u64>>(
+            &mut self,
+            range: R,
+        ) -> std::collections::btree_map::RangeMut<'_, u64, Batch> {
+            self.rev = self.rev.wrapping_add(1);
+            self.map.range_mut(range)
+        }
+
+        pub(super) fn retain<F: FnMut(&u64, &mut Batch) -> bool>(&mut self, f: F) {
+            self.rev = self.rev.wrapping_add(1);
+            self.map.retain(f);
+        }
+
+        pub(super) fn extend<T: IntoIterator<Item = (u64, Batch)>>(&mut self, iter: T) {
+            self.rev = self.rev.wrapping_add(1);
+            self.map.extend(iter);
+        }
+
+        /// Update only `rot_delta` on an existing batch without bumping `rev`
+        /// because `rot_delta` never changes `ages()`, `position`, `kind`, or membership.
+        pub(super) fn add_rot_delta(&mut self, id: u64, delta: i128) {
+            self.map.get_mut(&id).expect("active food").rot_delta += delta;
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Items {
     pub(super) native_inventory: bool,
@@ -273,7 +390,9 @@ pub(super) struct Items {
     /// active flag and explicit zero charge when a checkpoint is opened.
     pub(super) expiring_filters: Vec<u64>,
     /// First instance id to batch. As items move, only their location changes.
-    batches: BTreeMap<u64, Batch>,
+    batches: batch_index::BatchIndex,
+    /// Monotonic token generator for `BatchIndex::stamp` (transient, never serialized).
+    next_ground_id: u64,
     /// Batch start ids with `position.is_none()`, kept in ascending id order.
     pub(super) carried_batches: BTreeSet<u64>,
     /// Solid items inside other items.
@@ -306,6 +425,14 @@ pub(super) struct Items {
 }
 
 impl Items {
+    pub(super) fn next_ground_id(&mut self) -> u64 {
+        self.next_ground_id = self.next_ground_id.wrapping_add(1);
+        if self.next_ground_id == 0 {
+            self.next_ground_id = 1;
+        }
+        self.next_ground_id
+    }
+
     pub(super) fn has_robot_items(&self) -> bool {
         !self.robot_items.is_empty()
     }
