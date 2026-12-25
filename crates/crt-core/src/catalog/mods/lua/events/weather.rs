@@ -57,7 +57,7 @@ fn setup<'lua>(lua: &'lua Lua, id: &str, avatar: Avatar) -> mlua::Result<Table<'
 }
 fn run(lua: &Lua, id: &str, avatar: Avatar) -> mlua::Result<(i64, Vec<String>)> {
     let log: Table = lua.named_registry_value("crt.log")?;
-    log.clear()?;
+    super::clear_list(&log)?;
     let params = setup(lua, id, avatar)?;
     dispatch(lua, "on_weather_updated", params)?;
     let user: AnyUserData = lua.named_registry_value("crt.avatar")?;
@@ -134,15 +134,23 @@ impl Session {
             };
             let mut bus = Bus::new(&weather);
             let name = "on_weather_updated";
-            bus.run(name, "weather hook", Stop::Never, true, |_| true, &mut host)?;
-            let (ran, logs) = bus.finish();
-            for (program, lua) in ran {
+            bus.run(
+                name,
+                "weather hook",
+                Stop::Never,
+                true,
+                false,
+                |_| true,
+                &mut host,
+            )?;
+            let out = bus.finish();
+            for (_, program, lua) in out.ran {
                 if host.persistent(program) {
                     host.storage.capture(&program.id, &lua)?;
                 }
             }
             self.storage = host.storage;
-            for line in logs {
+            for line in out.log {
                 self.message(line);
             }
             return Ok(u64::try_from(host.power)?);

@@ -228,7 +228,7 @@ impl Session {
         self.storage.apply(&p.id, &lua)?;
         checked(install(&lua, choices, &self.appearance))?;
         let log: Table = checked(lua.named_registry_value("crt.log"))?;
-        checked(log.clear())?;
+        checked(super::clear_list(&log))?;
         let actions: Table = checked(lua.named_registry_value("crt.iuse"))?;
         let callback: Function = checked(actions.raw_get(HAIRCUT))?;
         let user = checked(

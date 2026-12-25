@@ -259,7 +259,7 @@ impl Callback<'_> {
             }
         };
         let log: Table = lua.named_registry_value("crt.log")?;
-        log.clear()?;
+        super::clear_list(&log)?;
         let api: Table = lua.globals().raw_get("gapi")?;
         let user = lua.create_table()?;
         user.raw_set("name", "survivor")?;
@@ -420,7 +420,7 @@ mod tests {
     use crate::catalog::mods::lua::events::registry::Calls;
 
     fn make_lua_with_tables(script: &str) -> Lua {
-        let lua = crate::catalog::mods::lua::sandbox("custom_item_mod").unwrap();
+        let lua = crate::catalog::mods::lua::sandbox("custom_item_mod", true).unwrap();
         install_tables(&lua).unwrap();
         lua.load(script).exec().unwrap();
         lua
@@ -504,6 +504,7 @@ mod tests {
         // Exercise the full Program -> Session::callback_in_wave path.
         let mut prog = Program {
             id: "custom_item_mod".into(),
+            expose_hooks: true,
             hooks: BTreeSet::new(),
             entries: std::collections::BTreeMap::new(),
             iuse: BTreeSet::new(),

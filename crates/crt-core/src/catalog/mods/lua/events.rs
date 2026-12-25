@@ -56,6 +56,7 @@ use mlua::Function;
 use mlua::{Lua, Table};
 use registry::call;
 pub(crate) use registry::LiveWorld;
+pub(in crate::catalog::mods::lua) use registry::{clear_list, clear_table};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
@@ -304,11 +305,21 @@ impl Session {
         let mut menu = None;
         let mut entries = BTreeSet::new();
         for p in &runtime.programs {
+            let mut p = p.clone();
+            let mut started = None;
+            if !calls.shared() && !p.trap_module() {
+                p.expose_hooks = false;
+                let lua = p.start()?;
+                p.hooks.clear();
+                p.entries.clear();
+                checked(p.register(&lua))?;
+                started = Some(lua);
+            }
             if p.hooks.contains("on_weather_updated") {
                 weather.push(p.clone());
             }
             if p.trap_module() {
-                programs.push(p.clone());
+                programs.push(p);
                 continue;
             }
             let found = if calls.tables() && !p.rpg() && !p.drone_mod() {
@@ -330,7 +341,10 @@ impl Session {
             {
                 continue;
             }
-            let lua = p.start()?;
+            let lua = match started {
+                Some(lua) => lua,
+                None => p.start()?,
+            };
             if p.hooks.contains("on_game_started") && !p.callback_test() && !p.rpg() {
                 ensure!(menu.is_none(), "multiple startup menus are unsupported");
                 menu = Some(dialogue::startup(&lua, &p.id, None)?);
@@ -353,10 +367,20 @@ impl Session {
             }
             programs.push(p.clone());
         }
-        if !runtime.skills.is_empty()
+        let has_skills = programs.iter().any(|p| {
+            p.hooks.contains("on_character_display_skill_action")
+                || p.hooks.contains("on_character_display_skill_info")
+        });
+        let skills: Arc<[String]> = if has_skills {
+            runtime.skills.clone()
+        } else {
+            Vec::new().into()
+        };
+        let no_practice = runtime.no_practice && has_skills;
+        if has_skills
             || !entries.is_empty()
             || calls.live() && !programs.is_empty()
-            || runtime.programs.iter().any(|p| {
+            || programs.iter().any(|p| {
                 p.hooks
                     .iter()
                     .any(|h| calls.hears(h) && character::is_character_hook(h))
@@ -375,8 +399,8 @@ impl Session {
             appearance: runtime.appearance.clone(),
             weather: weather.into(),
             last_weather: None,
-            skills: runtime.skills.clone(),
-            no_practice: runtime.no_practice,
+            skills,
+            no_practice,
             programs: programs.into(),
             storage,
             rpg: None,
@@ -389,6 +413,7 @@ impl Session {
     pub(crate) fn for_test(id: &str, script: &str, calls: Calls) -> Option<Self> {
         let mut program = Program {
             id: id.into(),
+            expose_hooks: true,
             hooks: BTreeSet::new(),
             entries: BTreeMap::new(),
             iuse: BTreeSet::new(),
@@ -487,8 +512,10 @@ impl Session {
         if self.calls.shared() {
             return Ok(self.chain(event, Stop::Never, live)?.1);
         }
+        let tolerant = matches!(event, Event::Save(_) | Event::Load(_));
         let mut storage = self.storage.clone();
         let mut messages = vec![];
+        let mut errors = vec![];
         let mut vehicles = BTreeMap::new();
         for p in self.programs.iter() {
             if p.house_remote()
@@ -498,58 +525,130 @@ impl Session {
             {
                 continue;
             }
+            let context = || format!("{} {:?}", p.id, event.names());
             if p.ebook() {
                 let Event::Load(now) = event else {
+                    if tolerant {
+                        errors.push(anyhow::anyhow!("unexpected tablet hook").context(context()));
+                        continue;
+                    }
                     anyhow::bail!("unexpected tablet hook")
                 };
-                ebook::load(p, now)?;
+                if let Err(e) = ebook::load(p, now) {
+                    if tolerant {
+                        errors.push(e.context(context()));
+                    } else {
+                        return Err(e);
+                    }
+                }
                 continue;
             }
             if p.device_mod() {
-                devices::passive(&mut storage, p, event, &mut messages)?;
+                if tolerant {
+                    let mut next = storage.clone();
+                    let mut lines = vec![];
+                    match devices::passive(&mut next, p, event, &mut lines) {
+                        Ok(()) => {
+                            storage = next;
+                            messages.extend(lines);
+                        }
+                        Err(e) => errors.push(e.context(context())),
+                    }
+                } else {
+                    devices::passive(&mut storage, p, event, &mut messages)?;
+                }
                 continue;
-            }
-            let lua = p.start()?;
-            storage.apply(&p.id, &lua)?;
-            if self.menu.as_ref().is_some_and(|m| m.id == p.id) {
-                checked(
-                    lua.set_named_registry_value("crt.choice", storage.choice()?.unwrap_or(-1)),
-                )?;
             }
             let death = if live.is_some() {
                 storage.has_character()
             } else {
                 matches!(event, Event::Killed(..) | Event::NpcKilled) && !self.skills.is_empty()
             };
-            if death {
-                storage.apply_character(&lua)?;
+            let choice = (self.menu.as_ref().is_some_and(|m| m.id == p.id))
+                .then(|| storage.choice())
+                .transpose();
+            let started = choice.and_then(|choice| {
+                let lua = p.start()?;
+                storage.apply(&p.id, &lua)?;
+                if let Some(choice) = choice {
+                    checked(lua.set_named_registry_value("crt.choice", choice.unwrap_or(-1)))?;
+                }
+                if death {
+                    storage.apply_character(&lua)?;
+                }
+                Ok(lua)
+            });
+            let lua = match started {
+                Ok(lua) => lua,
+                Err(e) if tolerant => {
+                    errors.push(e.context(context()));
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            let out = match checked(run(&lua, event, live, tolerant)) {
+                Ok(out) => out,
+                Err(e) if tolerant => {
+                    errors.push(e.context(context()));
+                    continue;
+                }
+                Err(e) => return Err(e).with_context(context),
+            };
+            if tolerant && !out.errors.is_empty() {
+                messages.extend(out.log.into_iter().map(|line| format!("{}: {line}", p.id)));
+                errors.extend(out.errors.into_iter().map(|e| e.context(context())));
+                continue;
             }
-            let (changes, log) = checked(run(&lua, event, live))
-                .with_context(|| format!("{} {:?}", p.id, event.names()))?;
-            storage.capture(&p.id, &lua)?;
-            if death {
-                storage.capture_character(&lua)?;
+            let captured = {
+                let mut next = storage.clone();
+                next.capture(&p.id, &lua)
+                    .and_then(|()| {
+                        if death {
+                            next.capture_character(&lua)
+                        } else {
+                            Ok(())
+                        }
+                    })
+                    .map(|()| next)
+            };
+            match captured {
+                Ok(next) => {
+                    storage = next;
+                    vehicles.extend(out.vehicles);
+                    messages.extend(out.log.into_iter().map(|line| format!("{}: {line}", p.id)));
+                }
+                Err(e) if tolerant => errors.push(e.context(context())),
+                Err(e) => return Err(e),
             }
-            vehicles.extend(changes);
-            messages.extend(log.into_iter().map(|line| format!("{}: {line}", p.id)));
         }
         self.storage = storage;
         for text in messages {
             self.message(text);
         }
+        for err in errors {
+            self.report_error(err);
+        }
         Ok(vehicles)
     }
+}
+
+struct RunOutput {
+    vehicles: BTreeMap<u32, String>,
+    log: Vec<String>,
+    errors: Vec<anyhow::Error>,
 }
 
 fn run(
     lua: &Lua,
     event: Event<'_>,
     live: Option<&dyn LiveWorld>,
-) -> mlua::Result<(BTreeMap<u32, String>, Vec<String>)> {
+    tolerant: bool,
+) -> mlua::Result<RunOutput> {
     let log: Table = lua.named_registry_value("crt.log")?;
-    log.clear()?;
+    clear_list(&log)?;
     let params = lua.create_table()?;
     let map = bindings::parameters(lua, event, &params)?;
+    let mut errors = vec![];
     for name in event.names() {
         let hooks: Table = lua.named_registry_value(name)?;
         // A hook that adds hooks does not change this run.
@@ -557,11 +656,23 @@ fn run(
             .sequence_values::<Function>()
             .collect::<mlua::Result<Vec<_>>>()?;
         for hook in hooks {
-            call(live, lua, &hook, params.clone())?;
+            if let Err(e) = call(live, lua, &hook, params.clone()) {
+                if tolerant {
+                    errors.push(anyhow::anyhow!("{e}"));
+                } else {
+                    return Err(e);
+                }
+            }
         }
-        registry::sync(lua)?;
+        if let Err(e) = registry::sync(lua) {
+            if tolerant {
+                errors.push(anyhow::anyhow!("{e}"));
+            } else {
+                return Err(e);
+            }
+        }
     }
-    let replacements = if let Some(map) = map {
+    let vehicles = if let Some(map) = map {
         map.take::<bindings::Map>()?.replacements
     } else {
         BTreeMap::new()
@@ -569,5 +680,9 @@ fn run(
     let messages = log
         .sequence_values::<String>()
         .collect::<mlua::Result<_>>()?;
-    Ok((replacements, messages))
+    Ok(RunOutput {
+        vehicles,
+        log: messages,
+        errors,
+    })
 }

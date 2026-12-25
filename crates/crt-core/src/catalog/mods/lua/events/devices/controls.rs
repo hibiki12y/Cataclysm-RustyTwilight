@@ -200,7 +200,9 @@ impl Target {
             "station_placement_time",
             "anchor_omt",
         ] {
-            checked(checked(storage.raw_get::<_, Table>(key))?.clear())?;
+            checked(super::super::clear_table(&checked(
+                storage.raw_get::<_, Table>(key),
+            )?))?;
         }
         Ok(DeviceEffect::Recover {
             point: p,

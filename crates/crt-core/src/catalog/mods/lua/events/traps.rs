@@ -342,7 +342,7 @@ mod tests {
             ("tesla_damage = 30", "tesla_damage = 300"),
             ("grid:mod_resource(-tesla_power_cost)", ""),
         ] {
-            let lua = sandbox("bn").unwrap();
+            let lua = sandbox("bn", true).unwrap();
             let script = original.replace(from, to);
             assert_ne!(script, original);
             start(&lua, &script).unwrap();

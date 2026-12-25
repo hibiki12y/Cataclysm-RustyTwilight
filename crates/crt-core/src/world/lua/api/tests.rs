@@ -1054,3 +1054,107 @@ end)
         crate::world::tactics::MAX_SCRIPT_MOVE_DEBT
     );
 }
+
+/// What: verifies hallucination NPCs report `is_hallucination() == true` and
+/// reject `set_value` writes instead of mutating saved `script_values`.
+/// Why: `save.rs` forbids `script_values` on hallucination NPCs; writing them
+/// through Lua would corrupt saves.
+/// How: spawns a hallucination NPC in a `Wave::CURRENT` world, invokes
+/// `on_npc_do_turn` to assert the flag and reject `set_value`, then confirms
+/// snapshot save succeeds with empty `script_values`.
+#[test]
+fn hallucination_npc_reports_flag_and_blocks_script_values() {
+    let script = r#"
+game.add_hook("on_npc_do_turn", function(p)
+    assert(p.npc:is_hallucination())
+    gdebug.log_info("hallu:true")
+    p.npc:set_value("k", "v")
+end)
+"#;
+    let community = crate::world::community::CommunityCatalog::from_json(
+        &serde_json::to_string(&json!([
+            {"type": "faction", "id": "api_faction", "name": "API Faction", "likes_u": 9, "respects_u": 5, "wealth": 1000},
+            {"type": "npc_class", "id": "api_class", "name": "Guard", "job_description": "guard"},
+            {"type": "npc_class", "id": "NC_HALLU", "name": "Hallucination", "job_description": "hallucination"},
+            {"type": "npc", "id": "api_guard", "name_suffix": "Guard", "class": "api_class", "faction": "api_faction"}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let (_, _, mut w) = catalog_with_runtime("hallu_npc", Wave::CURRENT, script);
+    w.enable_community(&community).unwrap();
+    let id = w.spawn_hallucination_npc(Point { x: 1, y: 2 }).unwrap();
+    let name = w.npc(id).unwrap().name.clone();
+    w.lua_npc_turn(id, &name);
+    assert!(w.npc(id).unwrap().script_values.is_empty());
+    assert!(
+        w.lua_messages()
+            .any(|m| m.contains("CRT does not support the Lua method Npc:set_value")),
+        "{:?}",
+        w.lua_messages().collect::<Vec<_>>()
+    );
+    assert!(w.snapshot().is_ok());
+}
+
+/// What: verifies monster `add_effect("stunned"|"downed", ...)` fails when
+/// `advanced_tactics_enabled()` is false, and clamps durations above 255 s to
+/// `elapsed_moves + 255 * MOVES_PER_TURN` when enabled.
+/// Why: `world/tactics.rs` rejects stunned/downed timers without advanced
+/// tactics or above the 255-second cap during snapshot restore.
+/// How: invokes `on_monster_do_turn` once without advanced tactics (checking
+/// error and zero timers), then enables tactics + advanced tactics, calls
+/// `add_effect` with 999 s, checks exact clamping, and round-trips a snapshot.
+#[test]
+fn monster_add_effect_stun_and_down_require_advanced_tactics_and_clamp() {
+    let script = r#"
+game.add_hook("on_monster_do_turn", function(p)
+    local dur = tonumber(p.monster:get_value("dur")) or 999
+    p.monster:add_effect(EffectTypeId.new("stunned"), TimeDuration.from_seconds(dur))
+    p.monster:add_effect(EffectTypeId.new("downed"), TimeDuration.from_seconds(dur))
+end)
+"#;
+    let (data, runtime, mut w) = catalog_with_runtime("mon_stun_clamp", Wave::CURRENT, script);
+    w.spawn_monster(Point { x: 2, y: 1 }, "mon_api_zombie")
+        .unwrap();
+    let slot = w.zombies[0].spawn_index;
+    w.lua_monster_turn(slot, "mon_api_zombie");
+    assert_eq!(w.zombies[0].timers.stunned_until, 0);
+    assert_eq!(w.zombies[0].timers.down_until, 0);
+    assert!(
+        w.lua_messages()
+            .any(|m| m.contains("CRT does not support the Lua method Monster:add_effect")),
+        "{:?}",
+        w.lua_messages().collect::<Vec<_>>()
+    );
+
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.elapsed_moves = 500;
+    w.zombies[0]
+        .timers
+        .script_values
+        .insert("dur".into(), "0".into());
+    w.lua_monster_turn(slot, "mon_api_zombie");
+    assert_eq!(w.zombies[0].timers.stunned_until, 0);
+    assert_eq!(w.zombies[0].timers.down_until, 0);
+
+    w.zombies[0].timers.script_values.clear();
+    w.lua_monster_turn(slot, "mon_api_zombie");
+    let expected = w.elapsed_moves + 255 * crate::MOVES_PER_TURN as u64;
+    assert_eq!(w.zombies[0].timers.stunned_until, expected);
+    assert_eq!(w.zombies[0].timers.down_until, expected);
+
+    let snap: crate::WorldSnapshot =
+        serde_json::from_str(&serde_json::to_string(&w.snapshot().unwrap()).unwrap()).unwrap();
+    let mut restored = fresh_world(data, Wave::CURRENT, &runtime);
+    restored.enable_monster_tactics().unwrap();
+    restored.enable_advanced_tactics().unwrap();
+    restored
+        .spawn_monster(Point { x: 2, y: 1 }, "mon_api_zombie")
+        .unwrap();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!("single zone"))
+        .unwrap();
+    assert_eq!(restored.zombies[0].timers.stunned_until, expected);
+    assert_eq!(restored.zombies[0].timers.down_until, expected);
+}

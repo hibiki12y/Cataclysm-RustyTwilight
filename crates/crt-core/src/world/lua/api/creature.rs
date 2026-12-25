@@ -93,9 +93,12 @@ fn is_monster<'lua>(c: &mut Cx<'_, '_, 'lua>, _: Args<'lua>) -> Ret<'lua> {
     bool_of(c, matches!(c.who, Who::Monster(_)))
 }
 fn is_hallucination<'lua>(c: &mut Cx<'_, '_, 'lua>, _: Args<'lua>) -> Ret<'lua> {
-    let seen = c
-        .find_monster()
-        .is_some_and(|i| c.world.zombies[i].hallucination.is_some());
+    let seen = match c.who {
+        Who::Npc(_) => c.npc().ok().is_some_and(|id| c.world.is_hallu_npc_id(id)),
+        _ => c
+            .find_monster()
+            .is_some_and(|i| c.world.zombies[i].hallucination.is_some()),
+    };
     bool_of(c, seen)
 }
 fn is_dead<'lua>(c: &mut Cx<'_, '_, 'lua>, _: Args<'lua>) -> Ret<'lua> {
@@ -681,10 +684,6 @@ fn add_effect<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
         }
         Who::Monster(_) => {
             let i = c.monster()?;
-            let until = c
-                .world
-                .elapsed_moves
-                .saturating_add(u64::from(seconds) * SCALE);
             match (id.as_str(), condition(&id)) {
                 (_, Some(kind)) => {
                     let slot = c.world.zombies[i].spawn_index;
@@ -693,12 +692,30 @@ fn add_effect<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
                         .map_err(|e| c.error(format!("{e:#}")))?;
                 }
                 ("stunned", _) => {
-                    let t = &mut c.world.zombies[i].timers;
-                    t.stunned_until = t.stunned_until.max(until);
+                    if !c.world.advanced_tactics_enabled() {
+                        return Err(c.unsupported());
+                    }
+                    if seconds > 0 {
+                        let until = c
+                            .world
+                            .elapsed_moves
+                            .saturating_add(u64::from(seconds.min(255)) * SCALE);
+                        let t = &mut c.world.zombies[i].timers;
+                        t.stunned_until = t.stunned_until.max(until);
+                    }
                 }
                 ("downed", _) => {
-                    let t = &mut c.world.zombies[i].timers;
-                    t.down_until = t.down_until.max(until);
+                    if !c.world.advanced_tactics_enabled() {
+                        return Err(c.unsupported());
+                    }
+                    if seconds > 0 {
+                        let until = c
+                            .world
+                            .elapsed_moves
+                            .saturating_add(u64::from(seconds.min(255)) * SCALE);
+                        let t = &mut c.world.zombies[i].timers;
+                        t.down_until = t.down_until.max(until);
+                    }
                 }
                 _ => return Err(c.error(format!("CRT has no '{id}' on a monster"))),
             }
@@ -759,6 +776,9 @@ fn stored<'c>(
     match c.who {
         Who::Npc(_) => {
             let id = c.npc()?;
+            if c.world.is_hallu_npc_id(id) {
+                return Err(c.unsupported());
+            }
             Ok(&mut c.world.npc_mut(id).script_values)
         }
         Who::Monster(_) => {

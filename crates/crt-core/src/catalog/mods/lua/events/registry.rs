@@ -2,7 +2,7 @@
 //! order in which the mods of a campaign answer them.
 use super::{checked, Event, Session, Storage};
 use crate::catalog::mods::lua::{Program, MAX_HOOKS};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use mlua::{Error, Function, Lua, Table, Value};
 use std::{
     cmp::Reverse,
@@ -143,8 +143,14 @@ pub(in crate::catalog::mods::lua) fn phase(script: &str) -> u8 {
     }
 }
 
-/// Make `game.hooks`, its empty lists and `game.add_hook`.
-pub(in crate::catalog::mods::lua) fn install(lua: &Lua, game: &Table) -> mlua::Result<()> {
+/// Make `crt.hooks`, its empty lists and `game.add_hook`. `game.hooks` is
+/// exposed only when `LUA_HOOK_BUS_REGISTRY` is open so older campaigns do not
+/// activate scripts guarded by `if game.hooks then`.
+pub(in crate::catalog::mods::lua) fn install(
+    lua: &Lua,
+    game: &Table,
+    expose_hooks: bool,
+) -> mlua::Result<()> {
     let hooks = lua.create_table()?;
     let entries = lua.create_table()?;
     for hook in super::HOOKS {
@@ -152,7 +158,11 @@ pub(in crate::catalog::mods::lua) fn install(lua: &Lua, game: &Table) -> mlua::R
         entries.raw_set(hook.name, lua.create_table()?)?;
         lua.set_named_registry_value(hook.name, lua.create_table()?)?;
     }
-    game.raw_set("hooks", hooks)?;
+    lua.set_named_registry_value("crt.hooks", hooks.clone())?;
+    lua.set_named_registry_value("crt.expose_hooks", expose_hooks)?;
+    if expose_hooks {
+        game.raw_set("hooks", hooks)?;
+    }
     lua.set_named_registry_value("crt.game", game.clone())?;
     lua.set_named_registry_value("crt.hook_entries", entries)?;
     lua.set_named_registry_value("crt.hook_stamps", lua.create_table()?)?;
@@ -173,7 +183,7 @@ fn add<'lua>(lua: &'lua Lua, (name, entry): (String, Value<'lua>)) -> mlua::Resu
         return Err(unsupported(&name));
     }
     let game: Table = lua.named_registry_value("crt.game")?;
-    let hooks: Table = game.raw_get("hooks")?;
+    let hooks: Table = lua.named_registry_value("crt.hooks")?;
     let list = match hooks.raw_get::<_, Value>(name.as_str())? {
         Value::Table(list) => list,
         Value::Nil => {
@@ -222,9 +232,23 @@ fn priority(value: Value<'_>) -> Option<i32> {
 
 /// Empty a list. `Table::clear` of mlua 0.9 leaves the table on the Lua stack,
 /// which overflows after a few calls.
-fn empty(list: &Table<'_>) -> mlua::Result<()> {
+pub(in crate::catalog::mods::lua) fn clear_list(list: &Table<'_>) -> mlua::Result<()> {
     for index in (1..=list.raw_len()).rev() {
         list.raw_set(index, Value::Nil)?;
+    }
+    Ok(())
+}
+
+/// Empty any Lua table in place without `mlua` 0.9's `Table::clear` stack leak.
+/// Collects keys first so removing entries never perturbs `pairs` iteration.
+pub(in crate::catalog::mods::lua) fn clear_table(table: &Table<'_>) -> mlua::Result<()> {
+    let keys = table
+        .clone()
+        .pairs::<Value, Value>()
+        .map(|pair| pair.map(|(key, _)| key))
+        .collect::<mlua::Result<Vec<_>>>()?;
+    for key in keys {
+        table.raw_set(key, Value::Nil)?;
     }
     Ok(())
 }
@@ -282,7 +306,7 @@ fn rebuild(lua: &Lua, name: &str, list: Option<Table<'_>>) -> mlua::Result<()> {
     found.sort_by_key(|entry| Reverse(entry.0));
     // Fill the same table, because a caller may already hold it.
     let run: Table = lua.named_registry_value(name)?;
-    empty(&run)?;
+    clear_list(&run)?;
     let entries: Table = lua.named_registry_value("crt.hook_entries")?;
     let described = lua.create_table()?;
     for (priority, mod_id, stamp, f) in found {
@@ -301,8 +325,14 @@ pub(in crate::catalog::mods::lua) fn sync(lua: &Lua) -> mlua::Result<()> {
     let Some(game) = lua.named_registry_value::<Option<Table>>("crt.game")? else {
         return Ok(());
     };
-    let Value::Table(hooks) = game.raw_get("hooks")? else {
-        return Err(Error::runtime("invalid game.hooks"));
+    let expose = lua.named_registry_value::<bool>("crt.expose_hooks")?;
+    let hooks = if expose {
+        let Value::Table(hooks) = game.raw_get("hooks")? else {
+            return Err(Error::runtime("invalid game.hooks"));
+        };
+        hooks
+    } else {
+        lua.named_registry_value::<Table>("crt.hooks")?
     };
     let mut unknown = BTreeSet::new();
     for pair in hooks.clone().pairs::<Value, Value>() {
@@ -589,6 +619,24 @@ pub(super) struct Bus<'p> {
     vms: BTreeMap<usize, Lua>,
     last: Option<usize>,
     log: Vec<String>,
+    failed: BTreeSet<usize>,
+    errors: Vec<anyhow::Error>,
+}
+
+pub(super) struct BusOutput<'p> {
+    pub(super) ran: Vec<(usize, &'p Program, Lua)>,
+    pub(super) log: Vec<String>,
+    pub(super) failed: BTreeSet<usize>,
+    pub(super) errors: Vec<anyhow::Error>,
+}
+
+struct RunState {
+    shown: Results,
+    returned: Option<Results>,
+    rows: Vec<Row>,
+    visible: usize,
+    written: BTreeMap<usize, usize>,
+    previous: Option<(usize, Option<Answer>)>,
 }
 
 impl<'p> Bus<'p> {
@@ -598,147 +646,197 @@ impl<'p> Bus<'p> {
             vms: BTreeMap::new(),
             last: None,
             log: vec![],
+            failed: BTreeSet::new(),
+            errors: vec![],
         }
     }
-    /// The programs that ran, with their VMs, and the lines that they logged.
-    pub(super) fn finish(self) -> (Vec<(&'p Program, Lua)>, Vec<String>) {
+    /// The programs that ran, with their VMs, logged lines, and isolated errors.
+    pub(super) fn finish(self) -> BusOutput<'p> {
         let programs = self.programs;
-        let ran = self.vms.into_iter().map(|(i, lua)| (&programs[i], lua));
-        (ran.collect(), self.log)
+        let ran = self
+            .vms
+            .into_iter()
+            .map(|(i, lua)| (i, &programs[i], lua))
+            .collect();
+        BusOutput {
+            ran,
+            log: self.log,
+            failed: self.failed,
+            errors: self.errors,
+        }
     }
     /// Run one name. `results` is false for the map batch, which has none.
+    /// When `tolerant` is true, per-hook errors are recorded and skipped.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn run(
         &mut self,
         name: &str,
         label: &str,
         stop: Stop,
         results: bool,
+        tolerant: bool,
         takes: impl Fn(&Program) -> bool,
         host: &mut impl Host,
     ) -> Result<Reply> {
-        let mut shown = Results {
-            allowed: true,
-            values: vec![],
+        let mut state = RunState {
+            shown: Results {
+                allowed: true,
+                values: vec![],
+            },
+            returned: None,
+            rows: vec![],
+            visible: 0,
+            written: BTreeMap::new(),
+            previous: None,
         };
-        let mut returned: Option<Results> = None;
-        let mut rows: Vec<Row> = vec![];
-        // Rows that `params.results` holds, and those that each VM already has.
-        let mut visible = 0;
-        let mut written = BTreeMap::new();
-        let mut previous: Option<(usize, Option<Answer>)> = None;
         for call in plan(self.programs, name, takes) {
             let program = &self.programs[call.program];
             let context = || format!("{} {label}", program.id);
-            if call.index == 0 {
-                host.direct(program)?;
+            if tolerant
+                && call.index != 0
+                && !self.vms.contains_key(&call.program)
+                && self.failed.contains(&call.program)
+            {
                 continue;
             }
-            if let std::collections::btree_map::Entry::Vacant(slot) = self.vms.entry(call.program) {
-                slot.insert(host.start(program)?);
-                self.last = None;
-            }
-            let lua = &self.vms[&call.program];
-            host.before(lua, self.last != Some(call.program))?;
-            self.last = Some(call.program);
-            let keys = ["params", "fns", "results", "prev"].map(|k| format!("crt.bus.{k}.{name}"));
-            let [params_key, fns_key, results_key, prev_key] = &keys;
-            let log: Table = checked(lua.named_registry_value("crt.log"))?;
-            checked(empty(&log))?;
-            let params = match checked(lua.named_registry_value::<Option<Table>>(params_key))? {
-                Some(params) => params,
-                None => {
-                    let params = checked(host.params(lua, name)).with_context(context)?;
-                    checked(lua.set_named_registry_value(params_key, params.clone()))?;
-                    if results {
-                        let table = checked(lua.create_table())?;
-                        checked(params.raw_set("results", table.clone()))?;
-                        checked(lua.set_named_registry_value(results_key, table))?;
-                    }
-                    // A hook that adds hooks does not change this run.
-                    let list: Table = checked(lua.named_registry_value(name))?;
-                    let fns = checked(lua.create_table())?;
-                    for f in list.sequence_values::<Function>() {
-                        checked(fns.raw_push(checked(f)?))?;
-                    }
-                    checked(lua.set_named_registry_value(fns_key, fns))?;
-                    params
+            match self.step(call, name, stop, results, host, &mut state) {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(e) if tolerant => {
+                    self.failed.insert(call.program);
+                    self.errors.push(e.context(context()));
                 }
-            };
-            let fns: Table = checked(lua.named_registry_value(fns_key))?;
-            let f: Function = checked(fns.raw_get(call.index)).with_context(context)?;
-            let table: Option<Table> = checked(lua.named_registry_value(results_key))?;
-            if let Some(table) = &table {
-                let have = written.entry(call.program).or_insert(0);
-                for (index, row) in rows.iter().enumerate().take(visible).skip(*have) {
-                    let value = checked(to_lua(lua, row.result.as_ref()))?;
-                    checked(table.raw_set(index + 1, checked(row_table(lua, row, value))?))?;
-                }
-                *have = visible;
-                checked(shown.write(lua, table))?;
-            }
-            let prev = match &previous {
-                Some((owner, _)) if *owner == call.program => {
-                    checked(lua.named_registry_value::<Value>(prev_key))?
-                }
-                Some((_, prev)) => checked(to_lua(lua, prev.as_ref()))?,
-                None => Value::Nil,
-            };
-            checked(params.raw_set("prev", prev))?;
-            let value = self::call(host.live(), lua, &f, params.clone());
-            let value: Value = checked(value).with_context(context)?;
-            host.after(lua, name)?;
-            for line in log.sequence_values::<String>() {
-                self.log.push(format!("{}: {}", program.id, checked(line)?));
-            }
-            checked(lua.set_named_registry_value(prev_key, value.clone()))?;
-            let row = Row {
-                mod_id: program.entries[name][call.index - 1].mod_id.clone(),
-                priority: call.priority,
-                result: answer(&value),
-            };
-            previous = Some((call.program, row.result.clone()));
-            if let Some(table) = &table {
-                let mut now = checked(Results::read(table))?;
-                // A function cannot reach another VM. Keep it for its owner.
-                for (key, value) in &shown.values {
-                    if *value == Answer::Opaque && !now.values.iter().any(|(k, _)| k == key) {
-                        now.values.push((key.clone(), Answer::Opaque));
-                    }
-                }
-                now.values.sort_by(|a, b| a.0.cmp(&b.0));
-                shown = now;
-                if returned.is_none() {
-                    let value = value.clone();
-                    checked(table.raw_set(rows.len() + 1, checked(row_table(lua, &row, value))?))?;
-                    visible = rows.len() + 1;
-                    written.insert(call.program, visible);
-                }
-            }
-            rows.push(row);
-            match &value {
-                Value::Boolean(false) => {
-                    returned.as_mut().unwrap_or(&mut shown).allowed = false;
-                    if stop == Stop::Early {
-                        break;
-                    }
-                }
-                Value::Table(table) if stop == Stop::Early => {
-                    let next = checked(Results::read(table))?;
-                    let allowed = next.allowed;
-                    returned = Some(next);
-                    if !allowed {
-                        break;
-                    }
-                }
-                _ => {}
+                Err(e) => return Err(e.context(context())),
             }
         }
-        let last = returned.unwrap_or(shown);
+        let last = state.returned.unwrap_or(state.shown);
         Ok(Reply {
             allowed: last.allowed,
-            rows,
+            rows: state.rows,
             values: last.values,
         })
+    }
+    fn step(
+        &mut self,
+        call: Call,
+        name: &str,
+        stop: Stop,
+        results: bool,
+        host: &mut impl Host,
+        state: &mut RunState,
+    ) -> Result<bool> {
+        let program = &self.programs[call.program];
+        if call.index == 0 {
+            host.direct(program)?;
+            return Ok(false);
+        }
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.vms.entry(call.program) {
+            slot.insert(host.start(program)?);
+            self.last = None;
+        }
+        let lua = &self.vms[&call.program];
+        host.before(lua, self.last != Some(call.program))?;
+        self.last = Some(call.program);
+        let keys = ["params", "fns", "results", "prev"].map(|k| format!("crt.bus.{k}.{name}"));
+        let [params_key, fns_key, results_key, prev_key] = &keys;
+        let log: Table = checked(lua.named_registry_value("crt.log"))?;
+        checked(clear_list(&log))?;
+        let params = match checked(lua.named_registry_value::<Option<Table>>(params_key))? {
+            Some(params) => params,
+            None => {
+                let params = checked(host.params(lua, name))?;
+                checked(lua.set_named_registry_value(params_key, params.clone()))?;
+                if results {
+                    let table = checked(lua.create_table())?;
+                    checked(params.raw_set("results", table.clone()))?;
+                    checked(lua.set_named_registry_value(results_key, table))?;
+                }
+                // A hook that adds hooks does not change this run.
+                let list: Table = checked(lua.named_registry_value(name))?;
+                let fns = checked(lua.create_table())?;
+                for f in list.sequence_values::<Function>() {
+                    checked(fns.raw_push(checked(f)?))?;
+                }
+                checked(lua.set_named_registry_value(fns_key, fns))?;
+                params
+            }
+        };
+        let fns: Table = checked(lua.named_registry_value(fns_key))?;
+        let f: Function = checked(fns.raw_get(call.index))?;
+        let table: Option<Table> = checked(lua.named_registry_value(results_key))?;
+        if let Some(table) = &table {
+            let have = state.written.entry(call.program).or_insert(0);
+            for (index, row) in state
+                .rows
+                .iter()
+                .enumerate()
+                .take(state.visible)
+                .skip(*have)
+            {
+                let value = checked(to_lua(lua, row.result.as_ref()))?;
+                checked(table.raw_set(index + 1, checked(row_table(lua, row, value))?))?;
+            }
+            *have = state.visible;
+            checked(state.shown.write(lua, table))?;
+        }
+        let prev = match &state.previous {
+            Some((owner, _)) if *owner == call.program => {
+                checked(lua.named_registry_value::<Value>(prev_key))?
+            }
+            Some((_, prev)) => checked(to_lua(lua, prev.as_ref()))?,
+            None => Value::Nil,
+        };
+        checked(params.raw_set("prev", prev))?;
+        let value: Value = checked(self::call(host.live(), lua, &f, params.clone()))?;
+        host.after(lua, name)?;
+        for line in log.sequence_values::<String>() {
+            self.log.push(format!("{}: {}", program.id, checked(line)?));
+        }
+        checked(lua.set_named_registry_value(prev_key, value.clone()))?;
+        let row = Row {
+            mod_id: program.entries[name][call.index - 1].mod_id.clone(),
+            priority: call.priority,
+            result: answer(&value),
+        };
+        state.previous = Some((call.program, row.result.clone()));
+        if let Some(table) = &table {
+            let mut now = checked(Results::read(table))?;
+            // A function cannot reach another VM. Keep it for its owner.
+            for (key, value) in &state.shown.values {
+                if *value == Answer::Opaque && !now.values.iter().any(|(k, _)| k == key) {
+                    now.values.push((key.clone(), Answer::Opaque));
+                }
+            }
+            now.values.sort_by(|a, b| a.0.cmp(&b.0));
+            state.shown = now;
+            if state.returned.is_none() {
+                let value = value.clone();
+                checked(
+                    table.raw_set(state.rows.len() + 1, checked(row_table(lua, &row, value))?),
+                )?;
+                state.visible = state.rows.len() + 1;
+                state.written.insert(call.program, state.visible);
+            }
+        }
+        state.rows.push(row);
+        match &value {
+            Value::Boolean(false) => {
+                state.returned.as_mut().unwrap_or(&mut state.shown).allowed = false;
+                if stop == Stop::Early {
+                    return Ok(true);
+                }
+            }
+            Value::Table(table) if stop == Stop::Early => {
+                let next = checked(Results::read(table))?;
+                let allowed = next.allowed;
+                state.returned = Some(next);
+                if !allowed {
+                    return Ok(true);
+                }
+            }
+            _ => {}
+        }
+        Ok(false)
     }
 }
 
@@ -807,7 +905,12 @@ impl Host for Campaign<'_> {
             };
             super::ebook::load(program, now)
         } else {
-            super::devices::passive(&mut self.storage, program, self.event, &mut self.messages)
+            let mut next = self.storage.clone();
+            let mut lines = vec![];
+            super::devices::passive(&mut next, program, self.event, &mut lines)?;
+            self.storage = next;
+            self.messages.extend(lines);
+            Ok(())
         }
     }
 }
@@ -842,6 +945,7 @@ impl Session {
         let mut bus = Bus::new(&programs);
         let mut reply = Reply::default();
         let label = format!("{:?}", event.names());
+        let tolerant = matches!(event, Event::Save(_) | Event::Load(_));
         for &name in event.names() {
             if !self.calls.hears(name) {
                 continue;
@@ -851,17 +955,33 @@ impl Session {
                 &label,
                 stop,
                 !matches!(event, Event::Map(_)),
+                tolerant,
                 |p| !p.house_remote() && !p.civilians() && !p.rpg(),
                 &mut host,
             )?;
         }
-        let (ran, log) = bus.finish();
-        for (program, lua) in ran {
-            host.storage.capture(&program.id, &lua)?;
+        let out = bus.finish();
+        let mut errors = out.errors;
+        for (index, program, lua) in out.ran {
+            if tolerant && out.failed.contains(&index) {
+                continue;
+            }
+            if tolerant {
+                let mut next = host.storage.clone();
+                match next.capture(&program.id, &lua) {
+                    Ok(()) => host.storage = next,
+                    Err(e) => errors.push(e.context(format!("{} {label}", program.id))),
+                }
+            } else {
+                host.storage.capture(&program.id, &lua)?;
+            }
         }
         self.storage = host.storage;
-        for line in host.messages.into_iter().chain(log) {
+        for line in host.messages.into_iter().chain(out.log) {
             self.message(line);
+        }
+        for err in errors {
+            self.report_error(err);
         }
         Ok((reply, host.vehicles))
     }
@@ -911,6 +1031,7 @@ mod tests {
             .map(|(i, script)| {
                 let mut program = Program {
                     id: ["a", "b", "c"][i].into(),
+                    expose_hooks: true,
                     hooks: BTreeSet::new(),
                     entries: BTreeMap::new(),
                     iuse: BTreeSet::new(),
@@ -1076,5 +1197,34 @@ mod tests {
             Reply::default()
         );
         assert!(s.waiting().is_empty());
+    }
+
+    /// What: verifies `clear_list` and `clear_table` clear populated Lua tables
+    /// across 200 iterations without leaking Lua stack slots, while keeping the
+    /// same table object valid for local references.
+    /// Why: `mlua` 0.9.9's `Table::clear` leaks one stack slot per call and
+    /// overflows after repeated calls.
+    /// How: repeatedly fills and clears both a sequence and a mixed-key table
+    /// on one VM, checking emptiness and reference identity via Lua.
+    #[test]
+    fn clear_list_and_clear_table_do_not_leak_stack_and_keep_identity() {
+        let lua = Lua::new();
+        let list = lua.create_table().unwrap();
+        let map = lua.create_table().unwrap();
+        lua.globals().set("crt_ref", map.clone()).unwrap();
+        for i in 0..200 {
+            list.raw_push(i).unwrap();
+            list.raw_push("entry").unwrap();
+            clear_list(&list).unwrap();
+            assert_eq!(list.raw_len(), 0);
+
+            map.raw_set("key", i).unwrap();
+            map.raw_set(1, "arr").unwrap();
+            clear_table(&map).unwrap();
+            assert!(map.clone().pairs::<Value, Value>().next().is_none());
+        }
+        map.raw_set("after", 42).unwrap();
+        let seen: i64 = lua.load("return crt_ref.after").eval().unwrap();
+        assert_eq!(seen, 42);
     }
 }

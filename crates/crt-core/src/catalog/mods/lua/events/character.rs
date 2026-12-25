@@ -406,6 +406,7 @@ mod tests {
     fn session(script: &str, active: bool) -> Session {
         let mut program = Program {
             id: "char_hooks_test".into(),
+            expose_hooks: true,
             hooks: BTreeSet::new(),
             entries: BTreeMap::new(),
             iuse: BTreeSet::new(),

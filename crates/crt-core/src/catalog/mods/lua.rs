@@ -30,6 +30,7 @@ struct Program {
     ai: BTreeSet<String>,
     callbacks: BTreeSet<String>,
     id: String,
+    expose_hooks: bool,
     scripts: Vec<(&'static str, String)>,
 }
 
@@ -228,6 +229,7 @@ impl Program {
         ensure!(!scripts.is_empty(), "no Lua entry points for {}", info.id);
         Ok(Self {
             id: info.id.clone(),
+            expose_hooks: true,
             hooks: BTreeSet::new(),
             entries: BTreeMap::new(),
             iuse: BTreeSet::new(),
@@ -248,7 +250,10 @@ impl Program {
         Ok(())
     }
     fn start(&self) -> Result<Lua> {
-        let lua = checked(sandbox(&self.id))?;
+        self.start_with(self.expose_hooks)
+    }
+    fn start_with(&self, expose_hooks: bool) -> Result<Lua> {
+        let lua = checked(sandbox(&self.id, expose_hooks))?;
         if self.trap_module() {
             checked(events::traps::start(&lua, &self.scripts[0].1))?;
             return Ok(lua);
@@ -365,6 +370,9 @@ impl LuaRuntime {
         &self.startup_log
     }
     pub fn speed_bonus(&self, dexterity: u8) -> Result<i16> {
+        self.speed_bonus_in(dexterity, true)
+    }
+    pub(crate) fn speed_bonus_in(&self, dexterity: u8, expose_hooks: bool) -> Result<i16> {
         ensure!(STATS.contains(&dexterity), "invalid survivor dexterity");
         let mut total = 0_i16;
         for program in self
@@ -372,7 +380,7 @@ impl LuaRuntime {
             .iter()
             .filter(|p| !p.rpg() && !p.trap_module())
         {
-            let lua = program.start()?;
+            let lua = program.start_with(expose_hooks)?;
             let character = checked(lua.create_userdata(Character {
                 dexterity,
                 bonus: 0,
@@ -442,7 +450,7 @@ fn dispatch<'a>(lua: &'a Lua, name: &str, params: Table<'a>) -> mlua::Result<()>
     registry::sync(lua)
 }
 
-fn sandbox(id: &str) -> mlua::Result<Lua> {
+fn sandbox(id: &str, expose_hooks: bool) -> mlua::Result<Lua> {
     let lua = Lua::new_with(
         StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::UTF8,
         LuaOptions::default(),
@@ -512,7 +520,7 @@ fn sandbox(id: &str) -> mlua::Result<Lua> {
             game.raw_set(key, table)?;
         }
         events::install(&lua)?;
-        registry::install(&lua, &game)?;
+        registry::install(&lua, &game, expose_hooks)?;
         events::install_tables(&lua, &game)?;
         lua.set_named_registry_value("crt.conditions", lua.create_table()?)?;
         game.raw_set(

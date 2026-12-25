@@ -160,7 +160,7 @@ impl Session {
         let mut storage = self.storage.clone();
         storage.apply(&p.id, &lua)?;
         let log: Table = checked(lua.named_registry_value("crt.log"))?;
-        checked(log.clear())?;
+        checked(super::clear_list(&log))?;
         startup(&lua, &p.id, Some(id))?;
         storage.capture(&p.id, &lua)?;
         storage.set_choice(Some(id))?;
@@ -198,7 +198,7 @@ impl Session {
         startup(&lua, &p.id, Some(choice))?;
         self.storage.apply(&p.id, &lua)?;
         let log: Table = checked(lua.named_registry_value("crt.log"))?;
-        checked(log.clear())?;
+        checked(super::clear_list(&log))?;
         let result = checked(call(&lua, name, topic, answer, event))?;
         let lines = checked(log.sequence_values::<String>().collect::<Result<Vec<_>>>())?;
         let mut next = self.storage.clone();

@@ -152,7 +152,7 @@ fn api(lua: &Lua, origin: Tripoint) -> mlua::Result<Table<'_>> {
         lua.create_function(|lua, ()| lua.named_registry_value::<AnyUserData>("crt.map"))?,
     )?;
     let log: Table = lua.named_registry_value("crt.log")?;
-    log.clear()?;
+    super::clear_list(&log)?;
     Ok(t)
 }
 struct Id;

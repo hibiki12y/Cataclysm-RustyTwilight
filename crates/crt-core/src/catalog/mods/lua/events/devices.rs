@@ -437,7 +437,7 @@ fn init(lua: &Lua, now: u64) -> mlua::Result<()> {
     color.raw_set("c_white", "white")?;
     lua.globals().raw_set("Color", color)?;
     let log: Table = lua.named_registry_value("crt.log")?;
-    log.clear()
+    super::clear_list(&log)
 }
 fn requested(lua: &Lua, key: &str) -> Result<Option<Tripoint>> {
     let obj = checked(lua.named_registry_value::<Option<AnyUserData>>(key))?;
@@ -453,7 +453,7 @@ fn start(p: &Program, net: &Directory, now: u64) -> Result<Lua> {
     hook(&lua, "on_game_load")?;
     net.check_storage(&lua, &p.id)?;
     let log: Table = checked(lua.named_registry_value("crt.log"))?;
-    checked(log.clear())?;
+    checked(super::clear_list(&log))?;
     drop(log);
     Ok(lua)
 }

@@ -143,7 +143,10 @@ impl World<'_> {
             .survivor
             .ok_or_else(|| anyhow::anyhow!("Lua stats require a survivor"))?
             .dexterity;
-        let speed_bonus = runtime.speed_bonus(dexterity)?;
+        let speed_bonus = runtime.speed_bonus_in(
+            dexterity,
+            self.in_wave(crate::world::gates::LUA_HOOK_BUS_REGISTRY),
+        )?;
         self.start_lua_session(runtime, restoring)?;
         self.lua_stats = Some(LuaStats {
             scripts: runtime.hash(),

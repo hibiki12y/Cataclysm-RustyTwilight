@@ -287,7 +287,7 @@ impl Session {
             }
             checked(install_activity(&lua))?;
             let log: Table = checked(lua.named_registry_value("crt.log"))?;
-            checked(log.clear())?;
+            checked(super::clear_list(&log))?;
             let params = checked(lua.create_table())?;
             checked(build(&lua, &params))?;
             let value: Value = checked(call(live, &lua, &function, params))?;
