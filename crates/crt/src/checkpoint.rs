@@ -839,6 +839,8 @@ struct CheckpointRef<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     armor_kit: bool,
     pickup: PickupMode,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    limit_pickup_capacity: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     weapon_wear: Option<WeaponWear>,
     #[serde(skip_serializing_if = "Option::is_none")]
