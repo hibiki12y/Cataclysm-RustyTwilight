@@ -535,40 +535,66 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Ask the table in one action of a monster. It costs nothing in older
-    /// games and for a species without a rule.
-    pub(in crate::world) fn named_attack_turn(&mut self, index: usize, now: u64) -> NamedTurn {
+    /// Ask the table in one action of a monster, reusing any `quarry` computed
+    /// for a ready attack when the turn ends idle so `hunt` avoids recomputing it.
+    pub(in crate::world) fn named_attack_turn_with_quarry(
+        &mut self,
+        index: usize,
+        now: u64,
+    ) -> (
+        NamedTurn,
+        Option<Option<crate::world::chase::targets::Quarry>>,
+    ) {
         if !self.in_wave(gates::COMBAT_ATTACK_REGISTRY) || self.tactics.is_none() {
-            return NamedTurn::Idle;
+            return (NamedTurn::Idle, None);
         }
         let actor = &self.zombies[index];
         if actor.credit == 0 {
-            return NamedTurn::Idle;
+            return (NamedTurn::Idle, None);
         }
         let Some(def) = self.monster_definition(actor.kind) else {
-            return NamedTurn::Idle;
+            return (NamedTurn::Idle, None);
         };
-        let mut attacks = def.tactics.declared.keys();
-        if !attacks.any(|id| self.named_rule(def, id).is_some()) {
-            return NamedTurn::Idle;
+        let has_ready = def.tactics.declared.keys().any(|id| {
+            let state = actor.attack_state(id);
+            state.map_or(true, |state| state.ready_at <= now)
+                && !actor.named_off(id)
+                && self.named_rule(def, id).is_some()
+        });
+        if !has_ready {
+            return (NamedTurn::Idle, None);
         }
         let slot = actor.spawn_index;
-        let foe = self.named_foe(index, now);
-        self.try_named_attack(slot, now, foe)
+        let (foe, saved_quarry) = self.named_foe_with_quarry(index, now);
+        let turn = self.try_named_attack(slot, now, foe);
+        let reuse = (turn == NamedTurn::Idle).then_some(saved_quarry).flatten();
+        (turn, reuse)
+    }
+
+    #[cfg(test)]
+    fn named_foe(&self, index: usize, now: u64) -> Option<Target> {
+        self.named_foe_with_quarry(index, now).0
     }
 
     /// Whom this monster fights and sees now. A friend fights the nearest
     /// enemy that it sees itself, also a permanent one without eyes for it.
-    fn named_foe(&self, index: usize, now: u64) -> Option<Target> {
+    fn named_foe_with_quarry(
+        &self,
+        index: usize,
+        now: u64,
+    ) -> (
+        Option<Target>,
+        Option<Option<crate::world::chase::targets::Quarry>>,
+    ) {
         let actor = &self.zombies[index];
         let attention = self.has_attention();
         let attitude = actor.attitude_with_attention(self.player, attention);
         if attitude == MonsterAttitude::Friend {
             if actor.is_docile() {
-                return None;
+                return (None, None);
             }
             let gap = |m: &Monster<'_>| distance(actor.position, m.position);
-            return self
+            let foe = self
                 .zombies
                 .iter()
                 .filter(|other| {
@@ -580,20 +606,22 @@ impl<'a> World<'a> {
                 })
                 .min_by_key(|other| gap(other))
                 .map(|other| Target::Monster(other.spawn_index));
+            return (foe, None);
         }
         if !self.residents_hunted() {
             if let Some(id) = self.npc_melee_target(index) {
-                return Some(Target::Resident(id));
+                return (Some(Target::Resident(id)), None);
             }
         }
         if self.targets_mount(index, now) {
-            return self.ridden_slot().map(Target::Monster);
+            return (self.ridden_slot().map(Target::Monster), None);
         }
-        if let Some(quarry) = self.quarry(index, now) {
-            return quarry.hunted_target();
+        let quarry = self.quarry(index, now);
+        if let Some(q) = quarry {
+            return (q.hunted_target(), Some(Some(q)));
         }
         let hunts = attitude == MonsterAttitude::Attack && self.sees_survivor(actor, now);
-        hunts.then_some(Target::Player)
+        (hunts.then_some(Target::Player), Some(None))
     }
 
     /// The attacks with a rule in this game that the monster has.

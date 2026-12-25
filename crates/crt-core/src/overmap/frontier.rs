@@ -299,7 +299,9 @@ impl Frontier {
         self.exit(coord, map, SIDES[(side(direction)? + 2) % 4])
     }
 
-    pub fn generate<'a>(
+    /// Choose and validate a region's base map without rolling map extras or
+    /// entrances, neither of which can change `region.map_id`.
+    pub(super) fn select_base<'a>(
         &self,
         catalog: &'a Catalog,
         maps: &MapLibrary,
@@ -424,10 +426,7 @@ impl Frontier {
                 })
             };
             match attempt() {
-                Ok(region) => {
-                    let region = self.add_extra(catalog, maps, region)?;
-                    return self.add_entrance(catalog, maps, region);
-                }
+                Ok(region) => return Ok(region),
                 Err(e) => failure = Some(e),
             }
         }
@@ -435,6 +434,24 @@ impl Frontier {
             "no suitable BN site at {coord:?}: {:#}",
             failure.context("empty site list")?
         )
+    }
+
+    pub fn generate<'a>(
+        &self,
+        catalog: &'a Catalog,
+        maps: &MapLibrary,
+        coord: RegionCoord,
+    ) -> Result<FrontierRegion<'a>> {
+        let region = self.select_base(catalog, maps, coord)?;
+        if region.kind == RegionKind::Valley
+            || self
+                .bridge(coord)
+                .is_some_and(|b| matches!(b, BridgePart::Under { .. }))
+        {
+            return Ok(region);
+        }
+        let region = self.add_extra(catalog, maps, region)?;
+        self.add_entrance(catalog, maps, region)
     }
 
     /// What a function extra may ask about the neighbors of a region.

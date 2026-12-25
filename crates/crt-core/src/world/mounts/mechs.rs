@@ -4,7 +4,7 @@ use super::{Direction, Monster, Posture, World};
 use crate::{GunStats, Item, RangedWeaponState};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -105,7 +105,7 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    pub(in crate::world) fn validate_mechs(&self, claimed: &mut HashSet<u64>) -> Result<()> {
+    pub(in crate::world) fn validate_mechs(&self, claimed: &mut BTreeSet<u64>) -> Result<()> {
         for m in self
             .zombies
             .iter()

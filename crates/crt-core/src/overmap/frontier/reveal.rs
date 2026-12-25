@@ -82,7 +82,7 @@ impl Frontier {
             .chain(&["4way_road"])
             .any(|id| any_target(targets, id))
             && self
-                .generate(catalog, maps, coord)
+                .select_base(catalog, maps, coord)
                 .is_ok_and(|region| any_target(targets, &region.map_id))
     }
 }

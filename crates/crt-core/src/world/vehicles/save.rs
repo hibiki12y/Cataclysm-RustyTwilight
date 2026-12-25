@@ -4,7 +4,7 @@ use super::{
     afloat, systems::Case, tank_capacity, State, World, MAX_PARTS, MAX_VEHICLES, NO_PACKAGE,
 };
 use anyhow::{ensure, Context, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 impl World<'_> {
     pub(in crate::world) fn import_bn_fleet(
@@ -47,7 +47,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn restore_vehicles(&mut self, saved: Option<&State>) -> Result<()> {
-        let mut cargo = HashSet::new();
+        let mut cargo = BTreeSet::new();
         self.validate_animal_care(&mut cargo)?;
         self.validate_pet_leashes(&mut cargo)?;
         self.validate_pet_bags(&mut cargo)?;
@@ -124,12 +124,12 @@ impl World<'_> {
             "invalid vehicle data or zones"
         );
         let data = &fleet.data;
-        let mut occupied = HashMap::new();
+        let mut occupied = BTreeMap::new();
         let mut boarded = None;
         let mut packages = if saved.assembly.is_some() {
             self.packed_item_ids()?
         } else {
-            HashSet::new()
+            BTreeSet::new()
         };
         for (i, v) in saved.vehicles.iter().enumerate() {
             let map = self.zone_map(&v.zone).context("unknown vehicle zone")?;
@@ -182,8 +182,8 @@ impl World<'_> {
                 }
             }
             if custom {
-                let mut frames = HashSet::new();
-                let mut slots = HashSet::new();
+                let mut frames = BTreeSet::new();
+                let mut slots = BTreeSet::new();
                 for p in &v.parts {
                     let d = data.parts().get(&p.part).context("unknown vehicle part")?;
                     let key = if d.location.is_empty() {

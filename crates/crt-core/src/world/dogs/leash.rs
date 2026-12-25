@@ -4,7 +4,7 @@ use super::{Monster, World, MOVES_PER_TURN};
 use crate::{Direction, ItemDefinition, Outcome, Point};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -269,7 +269,7 @@ impl World<'_> {
 
     /// Fitted ropes share the global ownership set with cargo, saddles,
     /// NPC equipment and pets left behind on other floors.
-    pub(in crate::world) fn validate_pet_leashes(&self, cargo: &mut HashSet<u64>) -> Result<()> {
+    pub(in crate::world) fn validate_pet_leashes(&self, cargo: &mut BTreeSet<u64>) -> Result<()> {
         for m in self
             .zombies
             .iter()

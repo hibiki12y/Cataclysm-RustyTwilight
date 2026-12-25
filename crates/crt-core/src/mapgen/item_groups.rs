@@ -5,7 +5,7 @@ mod bind;
 pub(crate) use bind::Outputs;
 mod text;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
 
@@ -530,7 +530,7 @@ impl ItemGroups {
 
     pub(crate) fn validate(&self, catalog: &Catalog) -> Result<()> {
         // The groups name each item several times.
-        let items: HashSet<_> = catalog.item_ids().collect();
+        let items: BTreeSet<_> = catalog.item_ids().collect();
         let has_item = |id: &str| items.contains(id);
         let mut edges = BTreeMap::new();
         for (name, group) in &self.0 {

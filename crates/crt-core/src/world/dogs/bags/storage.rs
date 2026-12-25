@@ -3,7 +3,7 @@
 use super::{BagChange, Monster, PetBagAction, PetBagItem, PetBagSlot, PetBagState, World};
 use crate::{ItemInstance, Outcome};
 use anyhow::{ensure, Context, Result};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 impl Monster<'_> {
     pub(in crate::world) fn bag_item_ids(&self) -> impl Iterator<Item = u64> + '_ {
@@ -176,7 +176,7 @@ impl World<'_> {
         &self,
         pet: &Monster<'_>,
         change: &BagChange,
-        cargo: &mut HashSet<u64>,
+        cargo: &mut BTreeSet<u64>,
     ) -> Result<()> {
         let inv = pet.native.as_ref().map_or(0, |n| n.inventory_count);
         let all = change.taken.iter().copied().eq(0..inv);

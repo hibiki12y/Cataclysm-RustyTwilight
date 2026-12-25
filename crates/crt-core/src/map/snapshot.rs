@@ -1,7 +1,7 @@
 //! Verify the generated map before applying a sparse list of door states.
 //! Stored dimensions never drive allocation. The regenerated map bounds it.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -107,7 +107,7 @@ impl<'a> Map<'a> {
     /// catalog tile. A safe can replace furniture, and a door can replace terrain.
     fn reachable_door(&self, start: Cell<'a>, change: &Change) -> Option<Cell<'a>> {
         let target = (change.terrain.as_str(), change.furniture.as_deref());
-        let mut seen = HashSet::from([ids(start)]);
+        let mut seen = BTreeSet::from([ids(start)]);
         let mut queue = vec![start];
         while let Some(cell) = queue.pop() {
             for open in [true, false] {

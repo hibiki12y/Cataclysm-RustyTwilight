@@ -13,7 +13,7 @@ use crate::{
     MOVES_PER_TURN,
 };
 use anyhow::ensure;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 const FORAGE_RADIUS: u16 = 8;
 
@@ -124,8 +124,18 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn has_active_npcs(&self) -> bool {
-        self.npcs()
-            .any(|n| self.takes_turns(n) && FEATURES.iter().any(|f| (f.busy)(self, n)))
+        self.npcs().any(|n| {
+            self.takes_turns(n)
+                && FEATURES
+                    .iter()
+                    .any(|f| f.name != "survival" && (f.busy)(self, n))
+        }) || self.npcs().any(|n| {
+            self.takes_turns(n)
+                && FEATURES
+                    .iter()
+                    .find(|f| f.name == "survival")
+                    .is_some_and(|f| (f.busy)(self, n))
+        })
     }
 
     pub(in crate::world) fn yield_square(&mut self, target: Point) {
@@ -851,9 +861,9 @@ impl World<'_> {
         &self,
         at: Point,
         base: Point,
-        provisions: &HashMap<Point, u64>,
+        provisions: &BTreeMap<Point, u64>,
     ) -> Option<(Point, Option<u64>)> {
-        let mut seen = HashSet::from([at]);
+        let mut seen = BTreeSet::from([at]);
         let mut queue = VecDeque::from([(at, at)]);
         let mut home = None;
         while let Some((p, first)) = queue.pop_front() {
@@ -902,7 +912,7 @@ impl World<'_> {
 
     fn forage(&mut self, id: u32, at: Point) {
         let base = self.camp().expect("settled").position;
-        let mut provisions = HashMap::new();
+        let mut provisions = BTreeMap::new();
         for (pos, item) in self.instances().filter_map(|it| {
             let pos = it.position?;
             if distance(pos, base) > FORAGE_RADIUS

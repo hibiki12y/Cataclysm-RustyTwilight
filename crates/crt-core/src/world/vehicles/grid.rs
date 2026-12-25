@@ -10,7 +10,7 @@ use super::{refrigeration::Blackouts, Fleet, State, Vehicle, World};
 use crate::{catalog::ActiveSpecial, world::settlement::Circuits, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// An overmap tile; the root of a grid stands for the whole grid.
 pub(in crate::world) type Node = [i32; 3];
@@ -597,7 +597,7 @@ impl<'a> World<'a> {
     pub(super) fn validate_grid_links(
         &self,
         saved: &State,
-        cargo: &mut HashSet<u64>,
+        cargo: &mut BTreeSet<u64>,
     ) -> Result<()> {
         let Some(cables) = saved.cables.as_ref() else {
             return Ok(());

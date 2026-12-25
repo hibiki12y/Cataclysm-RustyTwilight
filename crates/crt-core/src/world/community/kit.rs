@@ -7,7 +7,7 @@ use super::{Npc, NpcGear, World};
 use crate::{Item, Outcome, WearDenial, MOVES_PER_TURN};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 const GIVE_COST: u32 = MOVES_PER_TURN;
 const TAKE_COST: u32 = MOVES_PER_TURN;
@@ -143,7 +143,7 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         "invalid companion kit membership"
     );
     if let Some(worn) = &kit.worn {
-        let mut seen = HashSet::new();
+        let mut seen = BTreeSet::new();
         let mut kinds: Vec<(u64, Item)> = Vec::with_capacity(worn.len());
         for &id in worn {
             ensure!(

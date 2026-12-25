@@ -2,7 +2,7 @@
 //! trading. Follows BN's `visitable.cpp`, `character.cpp::active_light`, and
 //! `item::price`.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Result};
 
@@ -280,7 +280,7 @@ impl World<'_> {
 
     /// Ensure every stocked container id belongs to exactly one NPC and lives
     /// in `self.items.cargo`, and reject them on earlier waves.
-    pub(in crate::world) fn validate_stocked_items(&self, cargo: &mut HashSet<u64>) -> Result<()> {
+    pub(in crate::world) fn validate_stocked_items(&self, cargo: &mut BTreeSet<u64>) -> Result<()> {
         for npc in self.npcs() {
             if !npc.stocked_items.is_empty() {
                 ensure!(

@@ -11,7 +11,7 @@ use super::{distance, events::Phase, Duty, Npc, World};
 use crate::{Point, MOVES_PER_TURN};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 pub(super) const WAVE: u16 = gates::NPC_ORDERS;
 const TALK_DISTANCE: u16 = 24;
@@ -437,8 +437,8 @@ impl World<'_> {
         from: Point,
         to: Point,
         avoid_people: bool,
-    ) -> HashSet<Point> {
-        let mut avoid = HashSet::new();
+    ) -> BTreeSet<Point> {
+        let mut avoid = BTreeSet::new();
         let npc = self.resident(id);
         if !self.orders_enabled() || !self.obeys(npc) {
             return avoid;
@@ -710,7 +710,7 @@ impl World<'_> {
                 return Err(OrderRefusal::Unreachable);
             }
             let mut promised: BTreeSet<(u16, u16)> = BTreeSet::new();
-            let walkers: HashSet<Point> = targets
+            let walkers: BTreeSet<Point> = targets
                 .iter()
                 .map(|&id| self.resident(id).position)
                 .collect();
@@ -795,7 +795,7 @@ impl World<'_> {
     fn nearest_order_square(
         &self,
         center: Point,
-        walkers: &HashSet<Point>,
+        walkers: &BTreeSet<Point>,
         promised: &BTreeSet<(u16, u16)>,
     ) -> Option<Point> {
         let radius = 6u16;

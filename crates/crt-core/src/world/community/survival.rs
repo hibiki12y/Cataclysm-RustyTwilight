@@ -245,6 +245,7 @@ enum Plan {
     },
     Fetch {
         at: Point,
+        walk_square: Point,
         item: Item,
     },
 }
@@ -616,9 +617,19 @@ impl<'a> World<'a> {
     }
 
     fn can_walk(&self, from: Point, to: Point) -> bool {
+        self.can_walk_with(from, to, &std::cell::OnceCell::new())
+    }
+
+    fn can_walk_with(
+        &self,
+        from: Point,
+        to: Point,
+        decks: &std::cell::OnceCell<BTreeMap<Point, crate::map::Deck>>,
+    ) -> bool {
         if distance(from, to) <= 1 {
             return !self.vehicle_wall(from, to);
         }
+        let decks = decks.get_or_init(|| self.vehicle_decks(Walker::Npc));
         self.map
             .route_with(
                 from,
@@ -628,9 +639,7 @@ impl<'a> World<'a> {
                 None,
                 self.in_wave(gates::W_LOCKS),
                 |cost, _| cost,
-                (&self.vehicle_decks(Walker::Npc), &|a, b| {
-                    self.vehicle_wall(a, b)
-                }),
+                (decks, &|a, b| self.vehicle_wall(a, b)),
             )
             .is_some()
     }
@@ -640,6 +649,7 @@ impl<'a> World<'a> {
         if distance(from, at) <= 1 && !self.vehicle_wall(from, at) {
             return Some(at);
         }
+        let decks = std::cell::OnceCell::new();
         std::iter::once(at)
             .chain(
                 crate::Direction::ALL
@@ -647,7 +657,7 @@ impl<'a> World<'a> {
                     .filter_map(|d| at.neighbor(d))
                     .filter(|&p| !self.vehicle_wall(p, at)),
             )
-            .find(|&p| p != from && self.can_walk(from, p))
+            .find(|&p| p != from && self.can_walk_with(from, p, &decks))
     }
 
     /// Care for itself, then for the survivor, then for allies.
@@ -921,13 +931,16 @@ impl<'a> World<'a> {
             };
             if value > best && self.room_left(id, room).is_some() {
                 best = value;
-                wanted = Some(Plan::Fetch { at, item });
+                wanted = Some((at, item));
             }
         }
-        match wanted {
-            Some(Plan::Fetch { at, .. }) if self.way_to(npc.position, at).is_none() => None,
-            plan => plan,
-        }
+        let (at, item) = wanted?;
+        let walk_square = self.way_to(npc.position, at)?;
+        Some(Plan::Fetch {
+            at,
+            walk_square,
+            item,
+        })
     }
 
     /// What this resident would do now. It draws nothing.
@@ -1046,14 +1059,17 @@ impl<'a> World<'a> {
                 }
                 self.take_painkiller(id, &supply, kind, self.elapsed_moves);
             }
-            Plan::Fetch { at: thing, item } => {
+            Plan::Fetch {
+                at: thing,
+                walk_square,
+                item,
+            } => {
                 if distance(at, thing) > 1 || self.vehicle_wall(at, thing) {
-                    let square = self.way_to(at, thing)?;
                     let community = self.community.as_mut().expect("enabled");
                     if community.errands.insert(id) {
                         self.tell(id, at, Deed::Wants { item });
                     }
-                    self.walk_npc(id, at, square);
+                    self.walk_npc(id, at, walk_square);
                 } else {
                     self.take_things(id, thing);
                 }

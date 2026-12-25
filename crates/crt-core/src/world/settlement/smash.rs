@@ -10,7 +10,7 @@
 
 mod clearing;
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use anyhow::{ensure, Context, Result};
@@ -82,7 +82,7 @@ enum Blow {
 }
 
 /// One square of one visited floor.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) struct Spot {
     pub(super) zone: String,
     pub(super) at: Point,
@@ -859,7 +859,7 @@ impl<'a> World<'a> {
     /// BN `map::collapse_at` for a support that has just been broken. A list
     /// of open squares replaces its recursion, which could get very deep.
     fn collapse(&mut self, first: Spot, rolls: &mut Random, hurts: &mut Vec<Hurt>) {
-        let mut fallen = HashSet::from([first.clone()]);
+        let mut fallen = BTreeSet::from([first.clone()]);
         let mut gaps = vec![self.gap(first, vec![true])];
         while let Some(gap) = gaps.last_mut() {
             let Some(&t) = gap.squares.get(gap.next) else {

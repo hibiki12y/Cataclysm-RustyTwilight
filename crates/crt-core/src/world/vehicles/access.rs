@@ -14,7 +14,7 @@ pub use locks::{MotorAction, MotorDoor, MotorRefusal, MotorReport, DOOR_MOTOR_CO
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{PartDefinition, Vehicle, VehicleCatalog, World};
 use crate::{
@@ -537,8 +537,8 @@ impl World<'_> {
     }
 
     /// What a route has to know of every vehicle square of this zone.
-    pub(in crate::world) fn vehicle_decks(&self, actor: Walker) -> HashMap<Point, Deck> {
-        let mut decks = HashMap::new();
+    pub(in crate::world) fn vehicle_decks(&self, actor: Walker) -> BTreeMap<Point, Deck> {
+        let mut decks = BTreeMap::new();
         if !self.doors() {
             return decks;
         }
