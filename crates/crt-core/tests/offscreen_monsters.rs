@@ -2,8 +2,8 @@
 //! fixed budget of seconds, and a long wait gives the same result as short
 //! ones.
 use crt_core::{
-    Action, Catalog, MapSpec, Point, Survivor, Wave, World, OFFSCREEN_MONSTERS, OFFSCREEN_TURNS,
-    OFFSCREEN_ZONES,
+    character::CharacterProfile, Action, Calendar, Catalog, Direction, MapSpec, Point, Survivor,
+    Wave, World, OFFSCREEN_MONSTERS, OFFSCREEN_TURNS, OFFSCREEN_ZONES,
 };
 use serde_json::{json, Value};
 use std::sync::OnceLock;
@@ -32,9 +32,19 @@ fn data() -> &'static Catalog {
                 "flags":["TRANSPARENT"]},
             {"type":"MONSTER_FACTION","name":"","by_mood":""},
             {"type":"MONSTER_FACTION","name":"haters","hate":"prey"},
+            {"type":"MONSTER_FACTION","name":"herbivore"},
+            {"type":"skill","id":"survival","name":"survival","description":"survival"},
+            {"type":"COMESTIBLE","id":"cattlefodder","name":"fodder","weight":"100 g",
+                "volume":"100 ml","use_action":["PETFOOD"],"petfood":["CATTLEFOOD"],
+                "comestible_type":"FOOD","calories":100,"fun":0,"quench":0,"charges":1},
             beast("hunter", "haters", json!({})),
             beast("walker", "haters", json!({})),
             beast("prey", "prey", json!({"melee_dice":0,"flags":["SEES","IMMOBILE"]})),
+            beast("horse", "herbivore", json!({
+                "weight":"750 kg","volume":"550 L","aggro_character":false,"melee_dice":0,
+                "flags":["SEES","PET_MOUNTABLE"],
+                "petfood":{"food":["CATTLEFOOD"]}
+            })),
         ]);
         Catalog::from_json(&things.to_string()).unwrap()
     })
@@ -236,4 +246,51 @@ fn an_old_campaign_leaves_the_floor_still() {
     assert_eq!(parked(&w, "valley"), before);
     assert!(save(&w)["lifecycle"]["offscreen"].is_null());
     assert_eq!(w.offscreen_turns_left("valley"), None);
+}
+
+fn riding_below(valley: &[(&str, u16, u16)]) -> World<'static> {
+    let mut w = room(valley);
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let survivor = Survivor::new(data());
+    w.set_survivor(survivor).unwrap();
+    let mut profile = CharacterProfile::valley(survivor, 0);
+    profile.skills.insert("survival".into(), 4);
+    w.enable_training(&profile).unwrap();
+    w.seed_combat(42);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_lifecycle(42).unwrap();
+    let calendar = Calendar::new(0, 12, 30).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.enable_environment(calendar, 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.enable_animal_mounts(175).unwrap();
+    w.enable_animal_care().unwrap();
+    let fodder = data().item_kind("cattlefodder").unwrap();
+    w.give_starting_item(fodder).unwrap();
+    go(&mut w, &floor(1), &[("horse", 1, 0)]);
+    w.feed_animal(Direction::East).unwrap();
+    w.mount_animal(Direction::East).unwrap();
+    assert!(w.is_riding());
+    w
+}
+
+/// While the survivor rides mount slot 0 on the active floor, parked-floor
+/// monsters in slot 0 must neither freeze nor dismount the survivor when slain.
+#[test]
+fn riding_slot_zero_does_not_freeze_or_dismount_from_a_parked_slot_zero() {
+    // Parked slot 0 is the hunter: it must still walk and kill the prey.
+    let mut hunting = riding_below(&[("hunter", 10, 2), ("prey", 13, 2)]);
+    wait(&mut hunting, 60);
+    assert_eq!(parked(&hunting, "valley").len(), 1);
+    assert!(hunting.is_riding());
+
+    // Parked slot 0 is the prey: when slain, it must not dismount the survivor.
+    let mut dying = riding_below(&[("prey", 12, 2), ("hunter", 10, 2)]);
+    wait(&mut dying, 60);
+    assert_eq!(parked(&dying, "valley").len(), 1);
+    assert!(dying.is_riding());
 }

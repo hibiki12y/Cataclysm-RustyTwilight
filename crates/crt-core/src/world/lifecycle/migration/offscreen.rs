@@ -177,6 +177,8 @@ impl<'a> World<'a> {
         std::mem::swap(&mut self.zombies, &mut zone.monsters);
         std::mem::swap(&mut self.player, &mut zone.player);
         let active = self.zones.active.replace(id.to_owned());
+        // The ridden slot belongs to the active floor, never to the parked one.
+        let mounts = self.mounts.take();
         // A death cloud and a smoke screen belong to the floor they are on.
         self.swap_parked_fields(id);
         let now = std::mem::replace(&mut self.elapsed_moves, at);
@@ -194,6 +196,7 @@ impl<'a> World<'a> {
 
         self.elapsed_moves = now;
         self.swap_parked_fields(id);
+        self.mounts = mounts;
         self.zones.active = active;
         let zone = Arc::make_mut(&mut floor);
         std::mem::swap(&mut self.player, &mut zone.player);
@@ -226,7 +229,6 @@ impl<'a> World<'a> {
             && m.webbed() == 0
             && !m.cannot_act(at)
             && m.disabled_until() < at
-            && self.ridden_slot() != Some(m.spawn_index)
             && !pursuing.contains(&m.spawn_index)
             && !m.has_monster_flag("RIDEABLE_MECH")
     }
