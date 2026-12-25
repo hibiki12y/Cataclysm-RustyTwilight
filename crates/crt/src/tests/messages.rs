@@ -162,14 +162,27 @@ fn past_messages_are_read_and_searched() {
     let before = encode(&game);
     table.type_keys("\\", &mut game);
     assert_eq!(game.panel().unwrap().id, ID);
+    let exact = game.mission.world.shows_exact_time();
     let clock = game.mission.clock().unwrap();
-    let time = format!("{:02}:{:02}", clock.hour, clock.minute);
     let titles = ["메시지 기록", "메시지 기록", "Message log", "Message log"];
     let newest = ["천장이", "천장이", "The roof", "The roof"];
-    for (frame, (title, text)) in frames(&game).iter().zip(titles.into_iter().zip(newest)) {
+    for (i, (frame, (title, text))) in frames(&game)
+        .iter()
+        .zip(titles.into_iter().zip(newest))
+        .enumerate()
+    {
+        let ko = i < 2;
+        let time = if exact {
+            format!("{:02}:{:02}", clock.hour, clock.minute)
+        } else {
+            crt_core::World::approx_time_label(clock, ko).to_owned()
+        };
         assert!(frame.contains(title), "{frame}");
         let row = frame.lines().find(|line| line.contains(text)).unwrap();
         assert!(row.contains(&time), "{row}");
+        if !exact {
+            assert!(!row.contains("08:00"), "{row}");
+        }
         assert!(
             !frame.contains(" 0번") && !frame.contains("News 0!"),
             "{frame}"
@@ -184,13 +197,16 @@ fn past_messages_are_read_and_searched() {
     }
     assert!(has(&game, "소식 0번", "News 0!") && !has(&game, "천장이", "The roof"));
 
-    for (word, ko, en) in [
+    let mut searches = vec![
         ("식 17", "소식 17번", "News 17!"),
         ("NEWS 23", "소식 23번", "News 23!"),
-        ("08:00:17", "소식 16번", "News 16!"),
         ("위험", "천장이", "The roof"),
         ("bad", "천장이", "The roof"),
-    ] {
+    ];
+    if exact {
+        searches.push(("08:00:17", "소식 16번", "News 16!"));
+    }
+    for (word, ko, en) in searches {
         table.type_keys("/", &mut game);
         table.done(Command::Text { text: word.into() }, &mut game);
         table.press(Input::Enter, &mut game);
