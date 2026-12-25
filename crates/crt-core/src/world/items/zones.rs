@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
 
-use super::{Batch, Item, Items, World};
+use super::{batch_index::BatchIndex, Batch, Item, Items, World};
 use crate::Point;
 
 /// Cached totals and sorted batch start ids for one ground square.
@@ -48,7 +48,7 @@ impl GroundTile {
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Ground {
-    pub(super) batches: BTreeMap<u64, Batch>,
+    pub(super) batches: BatchIndex,
     pub(super) stacks: BTreeMap<Point, GroundTile>,
 }
 
@@ -239,13 +239,20 @@ impl Items {
             .collect();
         self.last_id = last;
         self.quantities = quantities;
-        Ok(Ground { batches, stacks })
+        let ground_id = self.next_ground_id();
+        Ok(Ground {
+            batches: BatchIndex::from_map(batches, ground_id),
+            stacks,
+        })
     }
 
     /// Keep all carried batches in the active index. The global id allocator,
     /// equipment, ammunition records and per-kind totals do not move.
     pub(in crate::world) fn change_ground(&mut self, next: Ground) -> Ground {
+        let next_active_id = self.next_ground_id();
+        let next_parked_id = self.next_ground_id();
         let mut batches = std::mem::replace(&mut self.batches, next.batches);
+        self.batches.stamp(next_active_id);
         batches.retain(|&id, batch| {
             if batch.position.is_none() {
                 self.batches.insert(id, *batch);
@@ -254,6 +261,7 @@ impl Items {
                 true
             }
         });
+        batches.stamp(next_parked_id);
         Ground {
             batches,
             stacks: std::mem::replace(&mut self.ground, next.stacks),
@@ -264,7 +272,7 @@ impl Items {
 impl Ground {
     pub(in crate::world) fn empty() -> Self {
         Self {
-            batches: BTreeMap::new(),
+            batches: BatchIndex::default(),
             stacks: BTreeMap::new(),
         }
     }
@@ -333,10 +341,7 @@ impl World<'_> {
 }
 
 /// The items of one floor, by id and by square.
-type Piles<'g> = (
-    &'g mut BTreeMap<u64, Batch>,
-    &'g mut BTreeMap<Point, GroundTile>,
-);
+type Piles<'g> = (&'g mut BatchIndex, &'g mut BTreeMap<Point, GroundTile>);
 
 impl World<'_> {
     /// Run `place` with a visited floor as the active map and ground, so that

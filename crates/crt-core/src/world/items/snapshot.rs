@@ -1187,6 +1187,8 @@ impl World<'_> {
             let batch = self.restore_record(rec, ids)?;
             temp.insert_batch(rec.object.id, batch);
         }
+        let ground_id = self.items.next_ground_id();
+        temp.batches.stamp(ground_id);
         Ok(Ground {
             batches: temp.batches,
             stacks: temp.ground,

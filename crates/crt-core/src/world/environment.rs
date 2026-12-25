@@ -146,6 +146,18 @@ impl World<'_> {
         self.environment.as_ref()?.current.as_ref()
     }
 
+    /// True when `zone` currently holds any active field cells (such as fire or cold air).
+    pub(in crate::world) fn zone_has_fields(&self, zone: &str) -> bool {
+        let Some(e) = &self.environment else {
+            return false;
+        };
+        if zone == self.active_zone() {
+            !e.here.cells.is_empty()
+        } else {
+            e.parked.get(zone).is_some_and(|f| !f.cells.is_empty())
+        }
+    }
+
     pub(super) fn soak(&mut self) {
         if self.thermoregulation_enabled() {
             self.soak_parts();
