@@ -258,18 +258,13 @@ impl<'a> World<'a> {
             self.items.equip_weapon(None);
         }
         self.items.isolate(item);
-        let mut batch = self.items.batches.remove(&item).expect("isolated item");
-        match batch.position.take() {
-            Some(at) => self
-                .items
-                .remove_ground(at, batch.kind, u32::from(batch.count)),
-            None => {
-                self.items
-                    .quantities
-                    .get_mut(&batch.kind)
-                    .expect("carried item")
-                    .carried -= u32::from(batch.count);
-            }
+        let mut batch = self.items.remove_batch(item).expect("isolated item");
+        if batch.position.take().is_none() {
+            self.items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("carried item")
+                .carried -= u32::from(batch.count);
         }
         let root = self.items.nested.root(into);
         self.items.isolate(root);
@@ -357,9 +352,7 @@ impl<'a> World<'a> {
         let mut batch = self.items.nested.remove(child);
         self.thaw_batch(frozen, &mut batch);
         batch.position = Some(at);
-        self.items
-            .add_ground(at, batch.kind, u32::from(batch.count));
-        self.items.batches.insert(child, batch);
+        self.items.insert_batch(child, batch);
     }
 
     /// Answer whether the item found a square. Without one it is gone.
@@ -419,7 +412,7 @@ impl<'a> World<'a> {
                 .get_mut(&batch.kind)
                 .expect("nested item")
                 .carried += u32::from(batch.count);
-            self.items.batches.insert(item, batch);
+            self.items.insert_batch(item, batch);
             // A bucket spills when it is picked up.
             if bucket && self.holds_solids(item) && (!self.can_drop_at(at) || !self.spill(item, at))
             {
@@ -431,9 +424,7 @@ impl<'a> World<'a> {
             return Err(NestDenial::NoPlace);
         }
         batch.position = Some(at);
-        self.items
-            .add_ground(at, batch.kind, u32::from(batch.count));
-        self.items.batches.insert(item, batch);
+        self.items.insert_batch(item, batch);
         Ok(true)
     }
 
@@ -679,10 +670,9 @@ mod tests {
         // No time passes, so both cells of a pair were never processed.
         for id in [floor.0, floor.2] {
             let batch = w.items.isolate(id);
-            batch.position = Some(HERE);
             let (kind, count) = (batch.kind, u32::from(batch.count));
+            w.items.move_batch_to(id, Some(HERE));
             w.items.quantities.get_mut(&kind).unwrap().carried -= count;
-            w.items.add_ground(HERE, kind, count);
         }
         for id in [stowed.0, stowed.2] {
             w.store_cargo(id).unwrap();

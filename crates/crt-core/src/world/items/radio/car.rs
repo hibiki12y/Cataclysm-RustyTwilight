@@ -136,14 +136,9 @@ impl World<'_> {
             );
         }
         let mut batch = self.items.remove_batch_for_rc(item_id);
-        match batch.position.take() {
-            Some(at) => self
-                .items
-                .remove_ground(at, batch.kind, u32::from(batch.count)),
-            None => {
-                if let Some(q) = self.items.quantities.get_mut(&batch.kind) {
-                    q.carried = q.carried.saturating_sub(u32::from(batch.count));
-                }
+        if batch.position.take().is_none() {
+            if let Some(q) = self.items.quantities.get_mut(&batch.kind) {
+                q.carried = q.carried.saturating_sub(u32::from(batch.count));
             }
         }
         let root = self.items.nested.root(car_id);
@@ -190,16 +185,10 @@ impl World<'_> {
         let car_pos = car.position;
         let mut batch = self.items.nested.remove(item_id);
         batch.position = car_pos;
-        match car_pos {
-            Some(at) => self
-                .items
-                .add_ground(at, batch.kind, u32::from(batch.count)),
-            None => {
-                self.items.quantities.entry(batch.kind).or_default().carried +=
-                    u32::from(batch.count);
-            }
+        if car_pos.is_none() {
+            self.items.quantities.entry(batch.kind).or_default().carried += u32::from(batch.count);
         }
-        self.items.batches.insert(item_id, batch);
+        self.items.insert_batch(item_id, batch);
         self.invalidate_visibility();
         Ok(())
     }
@@ -368,12 +357,8 @@ impl World<'_> {
                 impact: true,
             });
         };
-        let batch = self.items.isolate(car_id);
-        let kind = batch.kind;
-        let count = u32::from(batch.count);
-        batch.position = Some(to);
-        self.items.remove_ground(from, kind, count);
-        self.items.add_ground(to, kind, count);
+        self.items.isolate(car_id);
+        self.items.move_batch_to(car_id, Some(to));
         self.noise(from, RADIO_SOUND_VOLUME, self.elapsed_moves);
         self.invalidate_visibility();
         Ok(RcCarReport {
@@ -430,6 +415,6 @@ impl World<'_> {
 impl super::super::Items {
     fn remove_batch_for_rc(&mut self, id: u64) -> super::super::Batch {
         self.isolate(id);
-        self.batches.remove(&id).expect("isolated batch")
+        self.remove_batch(id).expect("isolated batch")
     }
 }

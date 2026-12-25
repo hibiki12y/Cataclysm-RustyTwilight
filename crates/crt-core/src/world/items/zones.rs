@@ -1,22 +1,112 @@
 //! Active and parked maps share a single item id space. Ammunition and wear
 //! refer to those ids, so moving between maps never requires re-equipping.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
 
 use super::{Batch, Item, Items, World};
 use crate::Point;
 
+/// Cached totals and sorted batch start ids for one ground square.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct GroundTile {
+    pub(super) stacks: Vec<(Item, u32)>,
+    pub(super) batches: BTreeSet<u64>,
+}
+
+impl GroundTile {
+    pub(super) fn is_empty(&self) -> bool {
+        self.stacks.is_empty() && self.batches.is_empty()
+    }
+
+    pub(super) fn add_stack(&mut self, item: Item, count: u32) {
+        Items::add_to_stacks(&mut self.stacks, item, count);
+    }
+
+    pub(super) fn remove_stack(&mut self, item: Item, count: u32) {
+        let index = self
+            .stacks
+            .binary_search_by_key(&item, |&(kind, _)| kind)
+            .expect("ground stack");
+        self.stacks[index].1 -= count;
+        if self.stacks[index].1 == 0 {
+            self.stacks.remove(index);
+        }
+    }
+
+    pub(super) fn insert_batch(&mut self, id: u64, item: Item, count: u32) {
+        self.add_stack(item, count);
+        self.batches.insert(id);
+    }
+
+    pub(super) fn remove_batch(&mut self, id: u64, item: Item, count: u32) {
+        self.remove_stack(item, count);
+        self.batches.remove(&id);
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Ground {
     pub(super) batches: BTreeMap<u64, Batch>,
-    pub(super) stacks: HashMap<Point, Vec<(Item, u32)>>,
+    pub(super) stacks: BTreeMap<Point, GroundTile>,
 }
 
 impl Ground {
     pub(in crate::world) fn stack(&self, p: Point) -> Option<&Vec<(Item, u32)>> {
-        self.stacks.get(&p)
+        self.stacks.get(&p).map(|tile| &tile.stacks)
+    }
+
+    pub(super) fn insert_batch(&mut self, id: u64, batch: Batch) {
+        let pos = batch.position.expect("ground batch position");
+        let previous = self.batches.insert(id, batch);
+        debug_assert!(previous.is_none(), "duplicate parked batch id {id}");
+        self.stacks
+            .entry(pos)
+            .or_default()
+            .insert_batch(id, batch.kind, u32::from(batch.count));
+    }
+
+    pub(super) fn remove_batch(&mut self, id: u64) -> Option<Batch> {
+        let batch = self.batches.remove(&id)?;
+        let pos = batch.position.expect("ground batch position");
+        let tile = self.stacks.get_mut(&pos).expect("parked stack");
+        tile.remove_batch(id, batch.kind, u32::from(batch.count));
+        if tile.is_empty() {
+            self.stacks.remove(&pos);
+        }
+        Some(batch)
+    }
+
+    pub(super) fn isolate(&mut self, id: u64) -> Option<&mut Batch> {
+        let (&first, &batch) = self.batches.range(..=id).next_back()?;
+        let before = (id - first) as u16;
+        if before >= batch.units() {
+            return None;
+        }
+        if batch.units() > 1 {
+            let after = batch.units() - before - 1;
+            let segment = |count| Batch { count, ..batch };
+            let mut tile = batch
+                .position
+                .map(|pos| self.stacks.entry(pos).or_default());
+            if before > 0 {
+                self.batches.insert(first, segment(before));
+            } else if let Some(tile) = tile.as_deref_mut() {
+                tile.batches.remove(&first);
+            }
+            if after > 0 {
+                self.batches.insert(id + 1, segment(after));
+                if let Some(tile) = tile.as_deref_mut() {
+                    tile.batches.insert(id + 1);
+                }
+            }
+            self.batches.insert(id, segment(1));
+            if let Some(tile) = tile {
+                tile.batches.insert(id);
+            }
+        }
+        self.batches.get_mut(&id)
     }
 
     pub(in crate::world) fn has_single(&self, id: u64) -> bool {
@@ -34,9 +124,15 @@ impl Ground {
             .collect();
         let mut found = Vec::new();
         for (first, batch) in packs {
+            let mut tile = batch
+                .position
+                .map(|pos| self.stacks.entry(pos).or_default());
             for id in first..first + u64::from(batch.units()) {
                 if batch.units() > 1 {
                     self.batches.insert(id, Batch { count: 1, ..batch });
+                    if let Some(tile) = tile.as_deref_mut() {
+                        tile.batches.insert(id);
+                    }
                 }
                 found.push((id, batch.kind));
             }
@@ -118,12 +214,27 @@ impl Items {
                 p.instance += offset;
                 p
             }));
+        debug_assert!(
+            incoming.carried_batches.is_empty(),
+            "a new zone must not have carried batches"
+        );
+        let stacks = incoming
+            .ground
+            .into_iter()
+            .map(|(pos, tile)| {
+                let batches = tile.batches.into_iter().map(|id| id + offset).collect();
+                (
+                    pos,
+                    GroundTile {
+                        stacks: tile.stacks,
+                        batches,
+                    },
+                )
+            })
+            .collect();
         self.last_id = last;
         self.quantities = quantities;
-        Ok(Ground {
-            batches,
-            stacks: incoming.ground,
-        })
+        Ok(Ground { batches, stacks })
     }
 
     /// Keep all carried batches in the active index. The global id allocator,
@@ -149,7 +260,7 @@ impl Ground {
     pub(in crate::world) fn empty() -> Self {
         Self {
             batches: BTreeMap::new(),
-            stacks: HashMap::new(),
+            stacks: BTreeMap::new(),
         }
     }
 
@@ -208,18 +319,10 @@ impl World<'_> {
         let ground = &mut std::sync::Arc::make_mut(floor).ground;
         for id in ids {
             // Only the first number of a pile finds it.
-            let Some(batch) = self.items.batches.remove(&id) else {
+            let Some(batch) = self.items.remove_batch(id) else {
                 continue;
             };
-            let pos = batch.position.expect("batch on the floor");
-            self.items
-                .remove_ground(pos, batch.kind, u32::from(batch.count));
-            Items::add_to_stacks(
-                ground.stacks.entry(pos).or_default(),
-                batch.kind,
-                u32::from(batch.count),
-            );
-            ground.batches.insert(id, batch);
+            ground.insert_batch(id, batch);
         }
     }
 }
@@ -227,7 +330,7 @@ impl World<'_> {
 /// The items of one floor, by id and by square.
 type Piles<'g> = (
     &'g mut BTreeMap<u64, Batch>,
-    &'g mut HashMap<Point, Vec<(Item, u32)>>,
+    &'g mut BTreeMap<Point, GroundTile>,
 );
 
 impl World<'_> {
@@ -263,29 +366,23 @@ impl World<'_> {
         (from, at): (&str, Point),
         (to, landing): (&str, Point),
     ) {
-        let mut fallen = Ground {
-            batches: BTreeMap::new(),
-            stacks: HashMap::new(),
-        };
+        let mut fallen = Ground::empty();
         let (batches, stacks) = self.ground_of(from);
-        if stacks.remove(&at).is_none() {
+        let Some(tile) = stacks.remove(&at) else {
             return;
+        };
+        for id in tile.batches {
+            let batch = batches.remove(&id).expect("indexed ground batch");
+            fallen.batches.insert(id, batch);
         }
-        batches.retain(|&id, batch| {
-            let falls = batch.position == Some(at);
-            if falls {
-                fallen.batches.insert(id, *batch);
-            }
-            !falls
-        });
         if to == self.active_zone() {
             self.resume_food_temperature(&mut fallen);
         }
         let (batches, stacks) = self.ground_of(to);
+        let dest = stacks.entry(landing).or_default();
         for (id, mut batch) in fallen.batches {
             batch.position = Some(landing);
-            let pile = stacks.entry(landing).or_default();
-            Items::add_to_stacks(pile, batch.kind, u32::from(batch.count));
+            dest.insert_batch(id, batch.kind, u32::from(batch.count));
             batches.insert(id, batch);
         }
     }
@@ -301,6 +398,23 @@ impl World<'_> {
 }
 
 impl Ground {
+    #[cfg(test)]
+    pub(super) fn assert_partition(&self) {
+        let mut seen = BTreeSet::new();
+        for (&pos, tile) in &self.stacks {
+            assert!(!tile.is_empty(), "empty parked ground tile at {pos:?}");
+            let mut expected = Vec::new();
+            for &id in &tile.batches {
+                let batch = self.batches.get(&id).expect("parked ground batch exists");
+                assert_eq!(batch.position, Some(pos), "parked batch {id} mismatch");
+                assert!(seen.insert(id), "duplicate parked batch {id}");
+                Items::add_to_stacks(&mut expected, batch.kind, u32::from(batch.count));
+            }
+            assert_eq!(tile.stacks, expected, "parked stacks mismatch at {pos:?}");
+        }
+        assert_eq!(seen.len(), self.batches.len(), "parked partition missed");
+    }
+
     pub(in crate::world) fn has_object(&self, id: u64) -> bool {
         self.batches
             .range(..=id)
@@ -379,9 +493,8 @@ mod tests {
     /// time and the rules of a player action.
     fn nest(w: &mut World, child: u64, parent: u64) {
         w.items.isolate(child);
-        let mut batch = w.items.batches.remove(&child).unwrap();
-        let at = batch.position.take().unwrap();
-        w.items.remove_ground(at, batch.kind, 1);
+        let mut batch = w.items.remove_batch(child).unwrap();
+        batch.position = None;
         w.items.nested.insert(parent, child, batch);
     }
 
@@ -741,5 +854,113 @@ mod tests {
             assert!(tree(&w, bucket).is_empty());
             assert!(w.instance(hammer).unwrap().position.is_some(), "{load}");
         }
+    }
+
+    /// Check that `carried_batches` and `GroundTile::batches` partition
+    /// `items.batches`, that parked floors satisfy the same invariant, and that
+    /// `ground_instances_at(p)` yields the exact ascending-id sequence of
+    /// `instances().filter(|i| i.position == Some(p))` across batch splits,
+    /// moves, partial `take_at`, nesting, cross-floor transfers, `eject_tool_cell`,
+    /// `destroy_burnt_item`, and save/restore.
+    #[test]
+    fn ground_index_partitions_batches_and_matches_instances() {
+        let assert_parity = |w: &World| {
+            w.items.assert_partition();
+            for z in w.zones.parked.values() {
+                z.ground.assert_partition();
+            }
+            for p in [HERE, EAST, FAR] {
+                let indexed: Vec<_> = w.ground_instances_at(p).collect();
+                let scanned: Vec<_> = w.instances().filter(|i| i.position == Some(p)).collect();
+                assert_eq!(indexed, scanned, "parity mismatch at {p:?}");
+                let mut batch_ids: Vec<_> = w.ground_batches_at(p).collect();
+                let mut sorted = batch_ids.clone();
+                sorted.sort_unstable();
+                assert_eq!(batch_ids, sorted, "unsorted batches at {p:?}");
+                batch_ids.dedup();
+                assert_eq!(batch_ids.len(), sorted.len(), "duplicate batch at {p:?}");
+            }
+        };
+
+        let data = crate::catalog::checkout::data();
+        let mut w = game();
+        w.enter_zone("below", Some(floor(data, "t_floor"))).unwrap();
+        w.enter_zone("valley", None).unwrap();
+        let rock = data.item_kind("rock").unwrap();
+        let hammer = data.item_kind("hammer").unwrap();
+        let first_rocks = w.insert_items(rock, 4, Some(EAST)).unwrap();
+        let far_rocks = w.insert_items(rock, 3, Some(FAR)).unwrap();
+        let carried = w.give_starting_item(hammer).unwrap();
+        assert_parity(&w);
+
+        // Isolate middle unit of a ground batch and move it to HERE.
+        let mid_rock = first_rocks + 1;
+        w.items.isolate(mid_rock);
+        assert!(w.move_blast_item(mid_rock, HERE));
+        assert_parity(&w);
+
+        // Partial take_at leaving one kind and one foreign id on EAST.
+        let kept_hammer = put(&mut w, EAST, "hammer");
+        let leave_rock = first_rocks + 2;
+        let theirs: BTreeSet<u64> = [leave_rock].into_iter().collect();
+        let (_, taken_ids) = w.items.take_at(EAST, |k| k == hammer, &theirs);
+        assert!(taken_ids.contains(&first_rocks));
+        assert!(!taken_ids.contains(&kept_hammer));
+        assert!(!taken_ids.contains(&leave_rock));
+        assert_parity(&w);
+
+        // Nest and unnest a carried item onto a floor bag.
+        let bag = put(&mut w, EAST, "bag_canvas");
+        w.nest(carried, bag);
+        assert_parity(&w);
+        w.unwrap_item(carried, FAR);
+        assert_parity(&w);
+
+        // Cross-floor send_to_zone, set_apart_within, on_floor, drop_ground.
+        w.on_floor("below", |w| {
+            let _ = w.insert_items(rock, 2, Some(EAST))?;
+            Ok(())
+        })
+        .unwrap();
+        w.send_to_zone("below", far_rocks..=far_rocks);
+        assert_parity(&w);
+        let floor_mut = std::sync::Arc::make_mut(w.zones.parked.get_mut("below").unwrap());
+        let split = floor_mut.ground.set_apart_within(|p| p == EAST);
+        assert_eq!(split.len(), 2);
+        assert_parity(&w);
+        w.drop_ground(("below", EAST), ("valley", HERE));
+        assert_parity(&w);
+
+        // Consume the single moved rock on HERE until tile shrinks; keep parity.
+        w.items.consume_one(mid_rock);
+        assert_parity(&w);
+
+        // Exercise the two approved helper sites: eject_tool_cell and destroy_burnt_item.
+        let flash = put(&mut w, EAST, "flashlight");
+        let cell = data.item_kind("light_battery_cell").unwrap();
+        let cell_id = w.give_starting_item(cell).unwrap();
+        w.install_magazine(flash, cell_id);
+        w.eject_tool_cell(flash);
+        assert!(w.ground_instances_at(EAST).any(|it| it.id == cell_id));
+        assert_parity(&w);
+
+        let flash2 = put(&mut w, FAR, "flashlight");
+        let cell2 = w.give_starting_item(cell).unwrap();
+        w.install_magazine(flash2, cell2);
+        w.destroy_burnt_item(flash2, FAR);
+        assert!(w.ground_instances_at(FAR).any(|it| it.id == cell2));
+        assert_parity(&w);
+
+        // Snapshot round-trip keeps exact JSON and partition.
+        let saved = w.snapshot().unwrap();
+        let mut fresh = game();
+        fresh
+            .restore_snapshot(&saved, |_| Ok(floor(data, "t_floor")))
+            .unwrap();
+        assert_parity(&fresh);
+        assert_eq!(
+            serde_json::to_value(fresh.snapshot().unwrap()).unwrap(),
+            serde_json::to_value(saved).unwrap()
+        );
     }
 }

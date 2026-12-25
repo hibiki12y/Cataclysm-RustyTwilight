@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, OnceLock, RwLock},
 };
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::Value;
 
 use super::gear_denial::GearDenial;
@@ -500,7 +500,7 @@ impl<'a> World<'a> {
         let batch = next.items.nested.remove(item);
         let count = u32::from(batch.count);
         let kind = batch.kind;
-        next.items.batches.insert(item, batch);
+        next.items.insert_batch(item, batch);
         next.items.quantities.entry(kind).or_default().carried += count;
         let inst = next.instance(item).ok_or(GearDenial::Gone)?;
         let (base, penalties) = if worn {
@@ -687,14 +687,13 @@ impl<'a> World<'a> {
             let count = u32::from(batch.count);
             let kind = batch.kind;
             batch.position = None;
-            next.items.batches.insert(child, batch);
+            next.items.insert_batch(child, batch);
             next.items.quantities.entry(kind).or_default().carried += count;
             let load = next.load();
             if next.limited_inventory() && load.volume_ml > load.storage_ml {
                 let at = next.player;
                 next.items.quantities.entry(kind).or_default().carried -= count;
-                next.items.batches.get_mut(&child).context("pack")?.position = Some(at);
-                next.items.add_ground(at, kind, count);
+                next.items.move_batch_to(child, Some(at));
                 next.invalidate_visibility();
             }
         }
@@ -858,7 +857,8 @@ mod tests {
         assert!(dead.unload_bandolier(quiver).is_err());
 
         let mut ground = w;
-        ground.items.batches.get_mut(&quiver).unwrap().position = Some(ground.player);
+        ground.items.isolate(quiver);
+        ground.items.move_batch_to(quiver, Some(ground.player));
         assert!(ground.unload_bandolier(quiver).is_err());
     }
 

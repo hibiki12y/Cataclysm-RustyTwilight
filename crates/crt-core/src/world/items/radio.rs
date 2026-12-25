@@ -670,7 +670,7 @@ mod tests {
         for _ in 0..crate::world::items::nesting::MAX_LEVEL {
             let child = give(&mut w, "rock");
             w.items.isolate(child);
-            let batch = w.items.batches.remove(&child).unwrap();
+            let batch = w.items.remove_batch(child).unwrap();
             w.items.nested.insert(chain, child, batch);
             chain = child;
         }
@@ -701,7 +701,7 @@ mod tests {
         let bag = give(&mut w, "backpack");
         let rock = give(&mut w, "rock");
         w.items.isolate(rock);
-        let rock_batch = w.items.batches.remove(&rock).unwrap();
+        let rock_batch = w.items.remove_batch(rock).unwrap();
         w.items.nested.insert(bag, rock, rock_batch);
         assert!(w.unload_rc_car(bag, rock).is_err());
 
@@ -728,17 +728,12 @@ mod tests {
             Outcome::Dropped(_)
         ));
         // Place car beyond reach.
-        let batch = restored.items.isolate(ok_car);
-        let (kind, count) = (batch.kind, batch.count);
-        batch.position = Some(FAR);
-        restored.items.remove_ground(EAST, kind, count.into());
-        restored.items.add_ground(FAR, kind, count.into());
+        restored.items.isolate(ok_car);
+        restored.items.move_batch_to(ok_car, Some(FAR));
         assert!(restored.unload_rc_car(ok_car, ok_bomb).is_err());
         // Move back in reach and unload cleanly.
-        let batch = restored.items.isolate(ok_car);
-        batch.position = Some(EAST);
-        restored.items.remove_ground(FAR, kind, count.into());
-        restored.items.add_ground(EAST, kind, count.into());
+        restored.items.isolate(ok_car);
+        restored.items.move_batch_to(ok_car, Some(EAST));
         restored.unload_rc_car(ok_car, ok_bomb).unwrap();
         assert!(restored.rc_car_payload(ok_car).is_empty());
     }

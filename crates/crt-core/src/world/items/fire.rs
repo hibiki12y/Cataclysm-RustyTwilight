@@ -29,21 +29,17 @@ impl World<'_> {
             "cannot light a fire here"
         );
         let fuel = self
-            .instances()
+            .ground_instances_at(p)
             .find(|it| {
-                it.position == Some(p)
-                    && !self.holds_items(it.id)
+                !self.holds_items(it.id)
                     && self
                         .item_definition(it.kind)
                         .is_some_and(|d| d.flags.contains("FIREWOOD"))
             })
             .context("place firewood on the selected square")?;
         let ignition = self
-            .instances()
+            .accessible_instances(true)
             .filter_map(|it| {
-                if it.position.is_some_and(|q| !self.can_access_items(q)) {
-                    return None;
-                }
                 let def = self.item_definition(it.kind)?;
                 let moves = def.firestarter_moves?;
                 let charges = def.charges_per_use.max(1);
@@ -89,11 +85,8 @@ impl World<'_> {
             "no accessible fire here"
         );
         let (_, id) = self
-            .instances()
+            .accessible_instances(true)
             .filter_map(|it| {
-                if it.position.is_some_and(|q| !self.can_access_items(q)) {
-                    return None;
-                }
                 let clean = match self.item_id(self.contents(it.id)?.kind) {
                     "water" => false,
                     "water_clean" => true,

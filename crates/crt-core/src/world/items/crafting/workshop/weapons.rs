@@ -361,10 +361,9 @@ impl World<'_> {
     }
 
     fn drop_fitted(&mut self, id: u64, mut batch: Batch) {
-        let (at, kind) = (self.player, batch.kind);
+        let at = self.player;
         batch.position = Some(at);
-        self.items.batches.insert(id, batch);
-        self.items.add_ground(at, kind, 1);
+        self.items.insert_batch(id, batch);
         self.settle_overflowing(at, &[id], false);
     }
 
@@ -496,7 +495,7 @@ mod tests {
         let id = w.craft(recipes, "makeshift_halberd", 1).unwrap().produced[0];
         let listed = w.fragile_part_kinds();
         assert!(listed.iter().any(|k| k == "duct_tape"), "{listed:?}");
-        let batch = w.items.batches.remove(&id).unwrap();
+        let batch = w.items.remove_batch(id).unwrap();
         w.items.cargo.insert(id, batch);
         assert_eq!(w.fragile_part_kinds(), listed);
     }

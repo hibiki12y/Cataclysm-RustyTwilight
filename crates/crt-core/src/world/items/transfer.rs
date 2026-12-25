@@ -371,6 +371,9 @@ impl World<'_> {
                 self.items.cargo.get_mut(&id).context("missing pack")?.count = rest;
             } else {
                 self.items.isolate(id).count = rest;
+                if let Some(p) = batch.position {
+                    self.items.remove_ground(p, batch.kind, u32::from(count));
+                }
             }
             batch.count = count;
         } else {
@@ -380,11 +383,8 @@ impl World<'_> {
                 .get_mut(&batch.kind)
                 .context("missing totals")?;
             q.total += 1;
-            if !held {
-                match batch.position {
-                    Some(p) => self.items.add_ground(p, batch.kind, 1),
-                    None => q.carried += 1,
-                }
+            if !held && batch.position.is_none() {
+                q.carried += 1;
             }
             self.items.portions.insert(id, rest);
             self.items.portions.insert(new_id, count);
@@ -394,7 +394,7 @@ impl World<'_> {
         if held {
             self.items.cargo.insert(new_id, batch);
         } else {
-            self.items.batches.insert(new_id, batch);
+            self.items.insert_batch(new_id, batch);
         }
         Ok(new_id)
     }
@@ -527,12 +527,9 @@ impl World<'_> {
                 self.put_in_hold(id, vehicle, part)?;
             }
             (TransferPlace::Ground(_), TransferPlace::Bag) => self.stow(id)?,
-            (TransferPlace::Ground(source), TransferPlace::Ground(p)) => {
-                let batch = self.items.isolate(id);
-                let (kind, count) = (batch.kind, batch.count.into());
-                batch.position = Some(p);
-                self.items.remove_ground(source, kind, count);
-                self.items.add_ground(p, kind, count);
+            (TransferPlace::Ground(_source), TransferPlace::Ground(p)) => {
+                self.items.isolate(id);
+                self.items.move_batch_to(id, Some(p));
                 self.settle_overflowing(p, &[id], false);
             }
             (TransferPlace::Bag, TransferPlace::Ground(p)) => {

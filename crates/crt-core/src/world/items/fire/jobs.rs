@@ -790,11 +790,7 @@ impl<'a> World<'a> {
 
     /// The items of a square as BN stacks them.
     fn piles(&self, p: Point) -> Vec<Vec<u64>> {
-        let pile: Vec<u64> = self
-            .instances()
-            .filter(|it| it.position == Some(p))
-            .map(|it| it.id)
-            .collect();
+        let pile: Vec<u64> = self.ground_instances_at(p).map(|it| it.id).collect();
         self.stacks(&pile).into_iter().map(|(_, ids)| ids).collect()
     }
 
@@ -805,8 +801,7 @@ impl<'a> World<'a> {
         };
         let max = cell.furniture.unwrap_or(cell.terrain).max_volume_ml;
         let stored: u64 = self
-            .instances()
-            .filter(|it| it.position == Some(p))
+            .ground_instances_at(p)
             .map(|it| self.dimensions(it).1)
             .sum();
         max.unwrap_or(0).saturating_sub(stored)
@@ -862,14 +857,10 @@ impl<'a> World<'a> {
             }
             self.items.last_id = new_id;
             self.items.native.divide(id, new_id);
-            self.items.batches.insert(new_id, batch);
+            self.items.insert_batch(new_id, batch);
         } else {
-            self.items
-                .remove_ground(from, batch.kind, u32::from(batch.count));
-            self.items.batches.insert(id, batch);
+            self.items.move_batch_to(id, Some(to));
         }
-        self.items
-            .add_ground(to, batch.kind, u32::from(batch.count));
         self.invalidate_visibility();
     }
 

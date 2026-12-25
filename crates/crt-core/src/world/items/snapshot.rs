@@ -1182,8 +1182,7 @@ impl World<'_> {
             let position = rec.object.position.context("missing ground position")?;
             ensure!(map.at(position).is_some(), "item outside zone");
             let batch = self.restore_record(rec, ids)?;
-            temp.batches.insert(rec.object.id, batch);
-            temp.add_ground(position, batch.kind, u32::from(batch.count));
+            temp.insert_batch(rec.object.id, batch);
         }
         Ok(Ground {
             batches: temp.batches,
@@ -1242,7 +1241,7 @@ impl World<'_> {
                 "carried item has a ground position"
             );
             let batch = self.restore_record(rec, ids)?;
-            self.items.batches.insert(rec.object.id, batch);
+            self.items.insert_batch(rec.object.id, batch);
         }
         for rec in &saved.cargo {
             if self.in_wave(crate::world::gates::VEH_TURRET_MANUAL) {

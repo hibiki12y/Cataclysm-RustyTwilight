@@ -413,14 +413,13 @@ impl World<'_> {
         if pack {
             let quantities = self.items.quantities.get_mut(&kind);
             quantities.expect("nested item").carried += units;
-            self.items.batches.insert(id, batch);
+            self.items.insert_batch(id, batch);
             if self.item_definition(kind).is_some_and(is_bucket) {
                 self.spill(id, at);
             }
         } else {
             batch.position = Some(at);
-            self.items.add_ground(at, kind, units);
-            self.items.batches.insert(id, batch);
+            self.items.insert_batch(id, batch);
             let drop = self.settle_overflowing(at, &[id], false);
             if matches!(drop, ItemDrop::Refused | ItemDrop::Destroyed) {
                 while self.instance(id).is_some() {
