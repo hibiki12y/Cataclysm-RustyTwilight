@@ -250,3 +250,131 @@ fn failing_and_gated_lua_mapgen() {
     assert_eq!(notices.len(), 1, "{notices:?}");
     assert!(notices[0].contains("kaboom"), "{notices:?}");
 }
+
+/// What: `data:generate` draws a JSON record, handles self-generation without
+/// stack overflow, enforces `MAX_DEPTH` on mutual recursion, and `data:nest`
+/// overlays a nested mapgen chunk.
+/// Why: scripted mapgen must not bypass depth limits or recurse via `self.id`.
+/// How: run a mod with a nested chunk, a self-generating map with a JSON
+/// fallback, and two mutually recursive Lua mapgen ids.
+#[test]
+fn lua_mapgen_generate_depth_limit_and_nest() {
+    let script = r#"
+        game.mapgen_functions["draw_self"] = function(data, map)
+            data:generate("self_gen")
+            map:set_ter_at(PointOmtMs.new(1, 1), TerId.new("t_wall"))
+        end
+        game.mapgen_functions["draw_nested"] = function(data, map)
+            map:draw_fill_background("t_floor")
+            data:nest("mini_chunk", PointRelMs.new(2, 2))
+        end
+        game.mapgen_functions["draw_ping"] = function(data, map)
+            data:generate("pong")
+        end
+        game.mapgen_functions["draw_pong"] = function(data, map)
+            data:generate("ping")
+        end
+    "#;
+    let mapgen = json!([
+        {"type":"mapgen","method":"json","nested_mapgen_id":"mini_chunk","object":{"mapgensize":[2,2],"rows":["##",".."],"terrain":{"#":"t_wall",".":"t_dirt"}}},
+        {"type":"mapgen","method":"lua","om_terrain":"self_gen","luamethod":"draw_self","weight":1000},
+        {"type":"mapgen","method":"json","om_terrain":"self_gen","weight":1,"object":{"fill_ter":"t_dirt","rows":vec![".".repeat(SECTOR_SIZE.into()); SECTOR_SIZE.into()]}},
+        {"type":"mapgen","method":"lua","om_terrain":"with_nest","luamethod":"draw_nested"},
+        {"type":"mapgen","method":"lua","om_terrain":"ping","luamethod":"draw_ping"},
+        {"type":"mapgen","method":"lua","om_terrain":"pong","luamethod":"draw_pong"}
+    ]);
+    let f = Fixture::new(mapgen, script);
+    let (data, maps) = f.load();
+    let runtime = data.start_lua(&["test"]).unwrap();
+    maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+
+    let self_built = maps.build_populated(&data, "self_gen", 3).unwrap();
+    assert_eq!(
+        self_built.map.at(Point { x: 0, y: 0 }).unwrap().terrain.id,
+        "t_dirt"
+    );
+    assert_eq!(
+        self_built.map.at(Point { x: 1, y: 1 }).unwrap().terrain.id,
+        "t_wall"
+    );
+    assert!(maps.take_mapgen_notices().is_empty());
+
+    let nested = maps.build_populated(&data, "with_nest", 4).unwrap();
+    assert_eq!(
+        nested.map.at(Point { x: 2, y: 2 }).unwrap().terrain.id,
+        "t_wall"
+    );
+    assert_eq!(
+        nested.map.at(Point { x: 3, y: 3 }).unwrap().terrain.id,
+        "t_dirt"
+    );
+    assert!(maps.take_mapgen_notices().is_empty());
+
+    let err = maps
+        .build_populated(&data, "ping", 5)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("nest too deeply"), "{err}");
+    let notices = maps.take_mapgen_notices();
+    assert!(!notices.is_empty());
+    assert!(notices.iter().any(|n| n.contains("nest too deeply")));
+}
+
+/// What: a world built from a scripted Lua map saves and restores identically.
+/// Why: scripted maps must be deterministic so reload matches the live world.
+/// How: generate the map twice with the same seed, snapshot the first `World`,
+/// restore onto the second, and compare terrain, traps, fields, and bytes.
+#[test]
+fn lua_mapgen_world_round_trips_through_snapshot() {
+    let script = r#"
+        game.mapgen_functions["saved_room"] = function(data, map)
+            map:draw_fill_background("t_floor")
+            map:set_ter_at(PointOmtMs.new(3, 4), TerId.new("t_wall"))
+            map:set_furn_at(PointOmtMs.new(4, 4), FurnId.new("f_table"))
+            map:create_item_at(PointOmtMs.new(5, 4), ItypeId.new("rock"), 1)
+            map:set_trap_at(PointOmtMs.new(6, 4), TrapId.new("tr_beartrap"))
+            map:add_field_at(PointOmtMs.new(7, 4), FieldTypeId.new("fd_smoke"), 2, 0)
+        end
+    "#;
+    let mapgen = json!([
+        {"type":"mapgen","method":"lua","om_terrain":"saved_room","luamethod":"saved_room"}
+    ]);
+    let f = Fixture::new(mapgen, script);
+    let (data, maps) = f.load();
+    let runtime = data.start_lua(&["test"]).unwrap();
+    maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+
+    let make = || {
+        let drawn = maps.build_populated(&data, "saved_room", 99).unwrap();
+        let mut w = crt_core::World::from_sector(drawn, 99).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w
+    };
+    let w = make();
+    let saved = w.snapshot().unwrap();
+    let mut copy = make();
+    copy.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+    assert_eq!(
+        copy.map().at(Point { x: 3, y: 4 }).unwrap().terrain.id,
+        "t_wall"
+    );
+    assert_eq!(
+        copy.map()
+            .at(Point { x: 4, y: 4 })
+            .unwrap()
+            .furniture
+            .unwrap()
+            .id,
+        "f_table"
+    );
+    assert!(copy.items_at(Point { x: 5, y: 4 }).len() == 1);
+    assert_eq!(copy.map().initial_traps()[0].position, Point { x: 6, y: 4 });
+    assert_eq!(
+        copy.map().initial_fields()[0].position,
+        Point { x: 7, y: 4 }
+    );
+    assert_eq!(
+        serde_json::to_vec(&copy.snapshot().unwrap()).unwrap(),
+        serde_json::to_vec(&saved).unwrap()
+    );
+}

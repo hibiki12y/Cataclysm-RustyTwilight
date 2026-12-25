@@ -111,6 +111,26 @@ impl World<'_> {
     /// Errors are atomic. The loaded catalog fixes dexterity for a campaign.
     #[cfg(feature = "lua")]
     pub fn enable_lua(&mut self, runtime: &crate::mods::LuaRuntime) -> anyhow::Result<()> {
+        self.attach_lua(runtime, false)
+    }
+
+    /// Attach Lua scripts for a world that is about to call
+    /// `restore_snapshot`, without firing new-character starting-trait
+    /// callbacks before the saved state is restored.
+    #[cfg(feature = "lua")]
+    pub fn enable_lua_for_restore(
+        &mut self,
+        runtime: &crate::mods::LuaRuntime,
+    ) -> anyhow::Result<()> {
+        self.attach_lua(runtime, true)
+    }
+
+    #[cfg(feature = "lua")]
+    fn attach_lua(
+        &mut self,
+        runtime: &crate::mods::LuaRuntime,
+        restoring: bool,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.elapsed_moves == 0 && self.lua_stats.is_none(),
             "Lua requires an unmodified start"
@@ -124,7 +144,7 @@ impl World<'_> {
             .ok_or_else(|| anyhow::anyhow!("Lua stats require a survivor"))?
             .dexterity;
         let speed_bonus = runtime.speed_bonus(dexterity)?;
-        self.start_lua_session(runtime)?;
+        self.start_lua_session(runtime, restoring)?;
         self.lua_stats = Some(LuaStats {
             scripts: runtime.hash(),
             dexterity,

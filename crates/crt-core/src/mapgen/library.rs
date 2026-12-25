@@ -233,7 +233,7 @@ impl MapLibrary {
         turns: u16,
     ) -> Result<GeneratedMap<'a>> {
         #[cfg(feature = "lua")]
-        if let Some(drawn) = self.scripted_for(catalog, id, seed, around) {
+        if let Some(drawn) = self.scripted_for(catalog, id, seed, around, 0) {
             return drawn;
         }
         let index = self.rules.as_ref().context("start map index not loaded")?;
@@ -345,7 +345,7 @@ impl MapLibrary {
         special: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
         #[cfg(feature = "lua")]
-        if let Some(drawn) = self.scripted_for(catalog, id, seed, &Default::default()) {
+        if let Some(drawn) = self.scripted_for(catalog, id, seed, &Default::default(), 0) {
             return Ok((drawn?, 0));
         }
         let index = self.starts.as_ref().context("start map index not loaded")?;
@@ -395,9 +395,19 @@ impl MapLibrary {
         seed: u64,
     ) -> Result<GeneratedMap<'a>> {
         #[cfg(feature = "lua")]
-        if let Some(drawn) = self.scripted_for(catalog, id, seed, &Default::default()) {
+        if let Some(drawn) = self.scripted_for(catalog, id, seed, &Default::default(), 0) {
             return drawn;
         }
+        self.build_populated_json(catalog, id, seed)
+    }
+
+    /// Generate one JSON record without invoking Lua `mapgen_functions`.
+    pub(super) fn build_populated_json<'a>(
+        &self,
+        catalog: &'a Catalog,
+        id: &str,
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
         let strict = self.sections.get(id);
         let variants = strict.map_or_else(
             || self.extended.variants(catalog, id).collect(),
@@ -763,7 +773,7 @@ impl MapLibrary {
         seed: u64,
     ) -> Result<GeneratedMap<'a>> {
         #[cfg(feature = "lua")]
-        if let Some(drawn) = self.scripted_for(data, id, seed, &Default::default()) {
+        if let Some(drawn) = self.scripted_for(data, id, seed, &Default::default(), 0) {
             return drawn;
         }
         if self.lab_method(id) {

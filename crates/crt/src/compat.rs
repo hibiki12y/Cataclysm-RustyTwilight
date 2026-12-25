@@ -483,10 +483,35 @@ pub fn activate(
 pub fn activate_with_maps(
     game: &mut Mission,
     data: &Catalog,
-    mut setup: Option<Compatibility>,
+    setup: Option<Compatibility>,
     approved: &[String],
     maps: Option<&crt_core::MapLibrary>,
 ) -> Result<()> {
+    activate_inner(game, data, setup, approved, maps, false)
+}
+
+/// Like [`activate_with_maps`], for restoring a saved campaign without
+/// re-firing new-character `on_gain` callbacks before `restore_snapshot`.
+pub fn restore_with_maps(
+    game: &mut Mission,
+    data: &Catalog,
+    setup: Option<Compatibility>,
+    approved: &[String],
+    maps: Option<&crt_core::MapLibrary>,
+) -> Result<()> {
+    activate_inner(game, data, setup, approved, maps, true)
+}
+
+fn activate_inner(
+    game: &mut Mission,
+    data: &Catalog,
+    mut setup: Option<Compatibility>,
+    approved: &[String],
+    maps: Option<&crt_core::MapLibrary>,
+    restoring: bool,
+) -> Result<()> {
+    #[cfg(not(feature = "lua"))]
+    let _ = restoring;
     #[cfg(feature = "lua")]
     if let Some(maps) = maps {
         maps.attach_mapgen(None, None);
@@ -522,7 +547,11 @@ pub fn activate_with_maps(
                     game.calendar().unwrap_or_default(),
                 )?;
             }
-            game.world.enable_lua(&runtime)?;
+            if restoring {
+                game.world.enable_lua_for_restore(&runtime)?;
+            } else {
+                game.world.enable_lua(&runtime)?;
+            }
             if let Some(maps) = maps {
                 maps.attach_mapgen(Some(&runtime), game.world.wave());
                 for line in maps.take_mapgen_notices() {

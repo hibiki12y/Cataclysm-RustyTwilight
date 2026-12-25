@@ -263,30 +263,41 @@ fn a_hook_names_the_new_form() {
     );
 }
 
-/// What: the traits that a new survivor starts with reach `on_gain` once. How:
-/// hold the trait before the script starts, then reload and wait.
+/// What: the traits that a new survivor starts with reach `on_gain` once, not
+/// again on restore or later wait, and never in a released wave. How: start a
+/// world with `enable_lua`, restore into a world initialized with
+/// `enable_lua_for_restore`, wait, and compare with a `0.209.0` world.
 #[test]
 fn starting_traits_reach_the_mod() {
     let mods = Mods::new(POWER);
     let data = mods.data();
-    let holder = || {
-        let mut w = world(&data, Some(Wave::CURRENT));
+    let holder = |wave: Wave, restoring: bool| {
+        let mut w = world(&data, Some(wave));
         w.enable_mutations(&["GLOWER"]).unwrap();
         w.enable_needs().unwrap();
         w.enable_mutation_progression().unwrap();
         w.enable_mutation_powers().unwrap();
-        w.enable_lua(&data.start_lua(&["tables"]).unwrap()).unwrap();
+        let runtime = data.start_lua(&["tables"]).unwrap();
+        if restoring {
+            w.enable_lua_for_restore(&runtime).unwrap();
+        } else {
+            w.enable_lua(&runtime).unwrap();
+        }
         w
     };
-    let w = holder();
+    let w = holder(Wave::CURRENT, false);
     assert_eq!(said(&w), ["tables: gain GLOWER true"]);
     let saved = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
-    let mut copy = holder();
+    let mut copy = holder(Wave::CURRENT, true);
+    assert!(said(&copy).is_empty(), "{:?}", said(&copy));
     copy.restore_snapshot(&serde_json::from_slice(&saved).unwrap(), |_| unreachable!())
         .unwrap();
-    let told = said(&copy).len();
+    assert!(said(&copy).is_empty(), "{:?}", said(&copy));
     copy.apply(Action::Wait);
-    assert_eq!(said(&copy).len(), told, "{:?}", said(&copy));
+    assert!(said(&copy).is_empty(), "{:?}", said(&copy));
+
+    let old = holder(Wave::of_release("0.209.0").unwrap(), false);
+    assert!(said(&old).is_empty(), "{:?}", said(&old));
 }
 
 /// What: a game of a released wave calls no table entry. How: cast with the

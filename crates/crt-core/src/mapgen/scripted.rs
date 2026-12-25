@@ -259,6 +259,7 @@ struct Call<'r, 'a> {
     seed: u64,
     id: &'r str,
     around: &'r Neighbors,
+    z: i8,
     depth: u8,
     canvas: RefCell<Canvas>,
     rng: RefCell<Random>,
@@ -585,7 +586,7 @@ impl<'a> Call<'_, 'a> {
             "above" => terrain(8),
             "below" => terrain(9),
             "get_nesw" => terrain(number(a.first(), None)?.clamp(0, 7) as usize),
-            "zlevel" => Ok(Value::Integer(0)),
+            "zlevel" => Ok(Value::Integer(i64::from(self.z))),
             // It sets values that no function of the two objects reads.
             "set_dir" => Ok(Value::Nil),
             "get_rotation" => Ok(Value::Integer(turns as i64)),
@@ -645,12 +646,16 @@ impl<'a> Call<'_, 'a> {
         anyhow::ensure!(self.depth < MAX_DEPTH, "mapgen functions nest too deeply");
         anyhow::ensure!(self.nests.get() < 64, "too many nested maps");
         let seed = self.next_seed();
-        let drawn = match self
-            .library
-            .scripted(self.data, id, seed, self.around, 0, self.depth + 1)
-        {
-            Some(drawn) if id != self.id => drawn?,
-            _ => self.library.build_populated(self.data, id, seed)?,
+        let drawn = if id != self.id {
+            match self
+                .library
+                .scripted(self.data, id, seed, self.around, self.z, 0, self.depth + 1)
+            {
+                Some(drawn) => drawn?,
+                None => self.library.build_populated_json(self.data, id, seed)?,
+            }
+        } else {
+            self.library.build_populated_json(self.data, id, seed)?
         };
         let mut canvas = self.canvas.borrow_mut();
         canvas.spawns.clear();
@@ -830,6 +835,7 @@ impl MapLibrary {
         id: &str,
         seed: u64,
         around: &Neighbors,
+        z: i8,
     ) -> Option<Result<GeneratedMap<'a>>> {
         if !self.has_script_map(id) {
             return None;
@@ -842,18 +848,20 @@ impl MapLibrary {
                 .map(|v| u64::from(v.1))
                 .sum(),
         };
-        self.scripted(data, id, seed, around, other, 0)
+        self.scripted(data, id, seed, around, z, other, 0)
     }
 
     /// Draw `id` with a mod's function, if the roll among its records and the
     /// `other` weight of its JSON records takes one. None leaves the JSON map,
     /// also after a failure.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn scripted<'a>(
         &self,
         data: &'a Catalog,
         id: &str,
         seed: u64,
         around: &Neighbors,
+        z: i8,
         other: u64,
         depth: u8,
     ) -> Option<Result<GeneratedMap<'a>>> {
@@ -870,7 +878,7 @@ impl MapLibrary {
         })?;
         let scripts = self.scripts.lock().ok().and_then(|s| s.clone())?;
         let program = &scripts.programs[*scripts.functions.get(&name)?];
-        match self.draw(program, &name, data, id, seed, around, depth) {
+        match self.draw(program, &name, data, id, seed, around, z, depth) {
             Ok(drawn) => Some(Ok(drawn)),
             Err(e) => {
                 if let Ok(mut notices) = scripts.notices.lock() {
@@ -890,6 +898,7 @@ impl MapLibrary {
         id: &str,
         seed: u64,
         around: &Neighbors,
+        z: i8,
         depth: u8,
     ) -> Result<GeneratedMap<'a>> {
         let lua = program.start()?;
@@ -903,6 +912,7 @@ impl MapLibrary {
             seed,
             id,
             around,
+            z,
             depth,
             canvas: RefCell::new(Canvas {
                 cells: vec![(ground.id.clone(), None); usize::from(SECTOR_SIZE).pow(2)],
@@ -970,4 +980,114 @@ fn line(module: &str, function: &str, error: &anyhow::Error) -> String {
         .take(400)
         .collect();
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mods::ModIndex;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// What: underground Lua mapgen receives its real `z` level and `above`
+    /// terrain, and a scripted `slimepit_down` keeps its entry gates clear.
+    /// Why: BN's `slimepit.lua` branches on `data:zlevel()` and `data:above()`,
+    /// and frontier regions require open ground at gate squares.
+    /// How: attach a mod overriding `slimepit` and call `build_level` at
+    /// `z = -1` and `slime_pit_entrance` at `z = 0`.
+    #[test]
+    fn level_z_above_and_slimepit_entrances_reach_lua_mapgen() {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "crt-scripted-zlevel-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        for id in ["base", "test"] {
+            fs::create_dir_all(dir.join(id)).unwrap();
+        }
+        fs::write(
+            dir.join("base/modinfo.json"),
+            json!([
+                {"type":"MOD_INFO","id":"base","name":"base","core":true},
+                {"type":"terrain","id":"t_region_groundcover","name":"ground","symbol":".","move_cost":2},
+                {"type":"terrain","id":"t_rock_floor","name":"rock floor","symbol":".","move_cost":2},
+                {"type":"terrain","id":"t_wall","name":"wall","symbol":"#","move_cost":0},
+                {"type":"terrain","id":"t_slope_up","name":"up","symbol":"<","move_cost":2},
+                {"type":"furniture","id":"f_table","name":"table","symbol":"T","move_cost_mod":2}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("base/maps.json"),
+            json!([
+                {"type":"mapgen","method":"lua","om_terrain":["slimepit","slimepit_down"],"luamethod":"slimepit"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("test/modinfo.json"),
+            json!([{
+                "type":"MOD_INFO","id":"test","name":"test",
+                "dependencies":["base"],"lua_api_version":2
+            }])
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("test/main.lua"),
+            r#"
+            game.mapgen_functions["slimepit"] = function(data, map)
+                if data:zlevel() == 0 then
+                    map:draw_fill_background("t_wall")
+                    map:set_furn_at(PointOmtMs.new(0, 12), FurnId.new("f_table"))
+                elseif data:zlevel() == -1 and data:above():str() == "slimepit_down" then
+                    map:draw_fill_background("t_rock_floor")
+                    map:set_ter_at(PointOmtMs.new(2, 2), TerId.new("t_slope_up"))
+                else
+                    error("unexpected z=" .. tostring(data:zlevel()) .. " above=" .. data:above():str())
+                end
+            end
+            "#,
+        )
+        .unwrap();
+        let (data, maps) = ModIndex::discover(&dir)
+            .unwrap()
+            .resolve(&["test"])
+            .unwrap()
+            .load_with_maps()
+            .unwrap();
+        let runtime = data.start_lua(&["test"]).unwrap();
+        maps.attach_mapgen(Some(&runtime), Some(Wave::CURRENT));
+
+        let gate = Point { x: 0, y: 12 };
+        let surface = maps
+            .slime_pit_entrance(&data, 7, &[gate], &Neighbors::default())
+            .unwrap();
+        assert_eq!(
+            surface.map.at(Point { x: 1, y: 1 }).unwrap().terrain.id,
+            "t_wall"
+        );
+        assert_eq!(
+            surface.map.at(gate).unwrap().terrain.id,
+            "t_region_groundcover"
+        );
+        assert!(surface.map.at(gate).unwrap().furniture.is_none());
+
+        let around = Neighbors::default().with("above", "slimepit_down");
+        let (below, base_only) = maps.build_level(&data, "slimepit", 7, &around, -1).unwrap();
+        assert!(!base_only);
+        assert_eq!(
+            below.map.at(Point { x: 0, y: 0 }).unwrap().terrain.id,
+            "t_rock_floor"
+        );
+        assert_eq!(
+            below.map.at(Point { x: 2, y: 2 }).unwrap().terrain.id,
+            "t_slope_up"
+        );
+        assert!(maps.take_mapgen_notices().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

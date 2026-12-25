@@ -143,6 +143,9 @@ impl World<'_> {
                 let data = self.map.catalog();
                 if let Some(def) = data.monster_definition(&named).filter(|d| d.id != into) {
                     next.transform(def);
+                    next.timers
+                        .reset_attacks(def, at, resets.effects, resets.projectiles);
+                    next.restart_named_attacks(data, at, resets.wave);
                     redirected = Some(def.id.clone());
                 }
             }
@@ -282,6 +285,10 @@ impl Fate {
                     .monster_definition(name)
                     .context("unknown redirected monster")?;
                 actor.transform(def);
+                actor
+                    .timers
+                    .reset_attacks(def, when, replay.effects, replay.projectiles);
+                actor.restart_named_attacks(data, when, replay.wave);
             }
         }
         Ok(())
@@ -439,9 +446,15 @@ mod tests {
         let redirect =
             "game.add_hook('on_monster_try_evolve', function() return { into = MonsterTypeId.new('boomer') } end)";
         let mut w = make(redirect);
+        w.zombies[0]
+            .timers
+            .start_cooldown(crate::SpecialAttack::Acid, 50);
         w.elapsed_moves = 100;
         w.advance_native(clock, 100, true);
         assert_eq!(w.zombies[0].kind.id(), "boomer");
+        assert!(w.zombies[0]
+            .special_ready_at(crate::SpecialAttack::Acid)
+            .is_none());
         let saved = w.snapshot().unwrap();
         let mut copy = make(redirect);
         copy.restore_snapshot(&saved, |_| unreachable!()).unwrap();

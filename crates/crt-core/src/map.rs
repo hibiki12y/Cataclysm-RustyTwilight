@@ -167,6 +167,12 @@ pub struct Map<'a> {
 }
 
 impl<'a> Map<'a> {
+    pub(crate) fn replace_generated(&mut self, point: Point, cell: Cell<'a>) {
+        if let Some(index) = self.index(point) {
+            self.cells[index] = cell;
+        }
+    }
+
     pub(crate) fn from_cells(
         catalog: &'a Catalog,
         width: u16,

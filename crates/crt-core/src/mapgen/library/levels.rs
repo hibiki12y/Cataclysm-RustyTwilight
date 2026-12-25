@@ -87,11 +87,15 @@ impl MapLibrary {
         data: &'a Catalog,
         id: &str,
         seed: u64,
+        around: &crate::Neighbors,
+        z: i8,
     ) -> Result<(GeneratedMap<'a>, bool)> {
         #[cfg(feature = "lua")]
-        if let Some(Ok(drawn)) = self.scripted_for(data, id, seed, &Default::default()) {
+        if let Some(Ok(drawn)) = self.scripted_for(data, id, seed, around, z) {
             return Ok((drawn, false));
         }
+        #[cfg(not(feature = "lua"))]
+        let _ = (around, z);
         if id == "slimepit" {
             return Ok((Self::slime_pit_floor(data, seed)?, false));
         }

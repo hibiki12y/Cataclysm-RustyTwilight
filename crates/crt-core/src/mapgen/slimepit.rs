@@ -42,13 +42,26 @@ impl MapLibrary {
         data: &'a Catalog,
         seed: u64,
         entrances: &[Point],
+        around: &crate::Neighbors,
     ) -> Result<GeneratedMap<'a>> {
         // A mod may have its own `slimepit` function. A failed one leaves ours.
         #[cfg(feature = "lua")]
-        if let Some(Ok(drawn)) = self.scripted_for(data, "slimepit_down", seed, &Default::default())
-        {
+        if let Some(Ok(mut drawn)) = self.scripted_for(data, "slimepit_down", seed, around, 0) {
+            if let Some(base) = data.terrain("t_region_groundcover") {
+                for &at in entrances {
+                    drawn.map.replace_generated(
+                        at,
+                        Cell {
+                            terrain: base,
+                            furniture: None,
+                        },
+                    );
+                }
+            }
             return Ok(drawn);
         }
+        #[cfg(not(feature = "lua"))]
+        let _ = around;
         let place = SlimePit {
             down: true,
             surface: true,

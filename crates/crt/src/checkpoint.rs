@@ -1693,7 +1693,7 @@ pub fn restore_authorized<'a>(
         ranged_kit: saved.ranged_kit.as_deref(),
     }
     .prepare(data, maps)?;
-    crate::compat::activate_with_maps(
+    crate::compat::restore_with_maps(
         &mut mission,
         data,
         saved.compatibility.clone(),
@@ -1722,6 +1722,12 @@ pub fn restore_authorized<'a>(
             session.mission = base;
         }
         state.restore(&mut session, &saved, data)?;
+        #[cfg(feature = "lua")]
+        if let Some(maps) = maps {
+            for line in maps.take_mapgen_notices() {
+                session.mission.world.add_lua_notice(line);
+            }
+        }
     } else {
         replay_actions(&mut session, &saved, revision)?;
     }

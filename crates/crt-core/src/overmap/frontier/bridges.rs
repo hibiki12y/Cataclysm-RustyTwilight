@@ -128,7 +128,7 @@ impl Frontier {
     }
 
     /// What lies around a region, as its map's conditions and ground see it.
-    pub(super) fn neighbors(&self, coord: RegionCoord) -> Neighbors {
+    pub(in crate::overmap) fn neighbors(&self, coord: RegionCoord) -> Neighbors {
         let mut around = Neighbors::default();
         let own = self.bridge(coord);
         let at = |dx: i32, dy: i32| {
@@ -205,7 +205,7 @@ impl Frontier {
                 .iter()
                 .filter_map(|&d| self.gate(coord, d))
                 .collect();
-            return maps.slime_pit_entrance(catalog, seed, &entrances);
+            return maps.slime_pit_entrance(catalog, seed, &entrances, &self.neighbors(coord));
         }
         if !self.ruled() {
             return maps.build_populated(catalog, id, seed);
