@@ -292,6 +292,15 @@ impl<'a> World<'a> {
         self.trap_area_mut().remove(key);
     }
 
+    #[cfg(test)]
+    pub(in crate::world) fn put_trap(&mut self, p: Point, trap_id: &str) {
+        let trap = self.map.catalog().trap(trap_id).unwrap();
+        let key = index(&self.map, p);
+        let area = self.trap_area_mut();
+        area.placed.insert(key, trap.id.clone());
+        area.remember(key, trap);
+    }
+
     /// A report can install a camp on a previously explored floor. Keep
     /// existing removals and player deployments when adding its fixtures.
     pub(super) fn update_factory_traps(&mut self, zone: &str) {

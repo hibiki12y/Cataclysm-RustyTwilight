@@ -7,7 +7,9 @@ pub(crate) use activity::{Need, PaceRule, Stat};
 mod addiction;
 mod artifacts;
 mod recharge;
-pub(crate) use artifacts::{ArtifactActive, ArtifactPassive, ChargeReq, ChargeType};
+pub(crate) use artifacts::{
+    ArtifactActive, ArtifactPassive, ChargeReq, ChargeType, LIMIT as ARTIFACT_LIMIT,
+};
 pub(crate) use recharge::{Recharge, RechargeReq, RechargeType};
 mod bionics;
 mod body;

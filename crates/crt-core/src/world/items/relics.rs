@@ -230,6 +230,9 @@ impl<'a> World<'a> {
         id: u64,
         square: Option<Point>,
     ) -> Option<Result<Used<'a>, UseDenial>> {
+        if !self.artifacts_act() {
+            return None;
+        }
         let kind = self.instance(id)?.kind;
         let art = self.map.catalog().artifact(kind)?;
         if art.armor || art.activated.is_empty() {
@@ -539,7 +542,7 @@ impl<'a> World<'a> {
                 // A game without timed events stays dark.
                 let _ = self.schedule_event(timed_events::TimedEventKind::ArtifactLight, 180);
             }
-            Active::Growth => self.grow_plants(here, "mon_triffid", false),
+            Active::Growth => self.grow_plants(here, "mon_triffid", false, rolls),
             Active::Hurtall => {
                 let slots: Vec<_> = self.zombies.iter().map(|m| m.spawn_index).collect();
                 for slot in slots {
@@ -1096,5 +1099,55 @@ impl<'a> World<'a> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, Catalog, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// Checks: a `trap` recharge scheme consumes an adjacent matching trap and
+    /// adds charges, while leaving non-matching squares untouched.
+    /// Why: verifies `RechargeType::Trap` parity with `src/relic.cpp:450-462`.
+    /// How: place a `tr_bubblewrap` beside the survivor and invoke
+    /// `recharge_relic` directly.
+    #[test]
+    fn trap_recharge_eats_adjacent_trap() {
+        let data = Catalog::from_json(
+            &serde_json::to_string(&json!([
+                {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+                {"type":"trap","id":"tr_bubblewrap","name":"bubble wrap","symbol":"=","color":"light_cyan",
+                    "visibility":0,"avoidance":0,"difficulty":0,"action":"none"},
+                {"type":"TOOL","id":"t_trap","name":"trap eater","symbol":"*","max_charges":10,"initial_charges":0,
+                    "relic_data":{"recharge_scheme":[{"type":"trap","req":"none","interval":"60 s","rate":2,"trap":"tr_bubblewrap"}]}}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        let map: MapSpec = serde_json::from_value(json!({
+            "rows": ["...", "...", "..."],
+            "fill_ter": "t_floor",
+            "terrain": {".": "t_floor"}
+        }))
+        .unwrap();
+        let mut w = World::new(map.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_traps(42).unwrap();
+        let kind = data.item_kind("t_trap").unwrap();
+        let id = w.give_starting_item(kind).unwrap();
+        let trap_pos = Point { x: 1, y: 0 };
+        w.put_trap(trap_pos, "tr_bubblewrap");
+        let rule = data.recharges(kind)[0].clone();
+        let mut rolls = Random(42);
+        w.recharge_relic(id, None, &rule, 60, 60, &mut rolls);
+        assert_eq!(w.tool_charges(id), Some(2));
+        assert!(w.active_trap(trap_pos).is_none());
     }
 }

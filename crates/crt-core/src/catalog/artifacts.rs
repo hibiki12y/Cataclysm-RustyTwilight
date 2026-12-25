@@ -10,7 +10,7 @@ use super::{items::Sources, Catalog};
 use crate::Item;
 
 /// More than any BN world holds. It bounds the work of a damaged file.
-const LIMIT: usize = 4096;
+pub(crate) const LIMIT: usize = 4096;
 
 macro_rules! numbered {
     ($(#[$doc:meta])* $name:ident { $($variant:ident),* $(,)? }) => {

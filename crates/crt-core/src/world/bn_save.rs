@@ -722,7 +722,11 @@ impl BnSave {
             warnings.insert("Survival needs limited to CRT ranges.".into());
         }
         Ok(Self {
-            artifacts: data.artifact_records().to_vec(),
+            artifacts: if wave.reaches(super::gates::ITEMS_RELIC_ACTIVE) {
+                data.artifact_records().to_vec()
+            } else {
+                Vec::new()
+            },
             version,
             wave: Some(wave),
             cataclysm: Some(root["calendar_start"].as_i64().unwrap_or(0)),
@@ -900,6 +904,12 @@ impl BnSave {
         );
         self.lua_state
             .validate(self.in_wave(super::gates::B_LUA_STATE))?;
+        ensure!(
+            self.artifacts.is_empty()
+                || (self.in_wave(super::gates::ITEMS_RELIC_ACTIVE)
+                    && self.artifacts.len() <= crate::catalog::ARTIFACT_LIMIT),
+            "invalid BN artifacts"
+        );
         if let Some(statistics) = &self.statistics {
             statistics.check()?;
         }

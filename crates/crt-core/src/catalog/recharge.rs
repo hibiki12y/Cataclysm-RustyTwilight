@@ -70,7 +70,7 @@ fn entry(value: &Value) -> Option<Recharge> {
         RechargeType::Trap => value["trap"].as_str()?,
         _ => "",
     };
-    let low = number("intensity_min")?;
+    let low = number("int_min")?;
     Some(Recharge {
         kind,
         req,
@@ -78,7 +78,7 @@ fn entry(value: &Value) -> Option<Recharge> {
             .ok()
             .filter(|&n| n > 0)?,
         rate: number("rate")?,
-        intensity: (low, number("intensity_max")?.max(low)),
+        intensity: (low, number("int_max")?.max(low)),
         target: target.to_owned(),
         message: value["message"].as_str().map(str::to_owned),
     })

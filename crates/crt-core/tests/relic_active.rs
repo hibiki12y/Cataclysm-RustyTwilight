@@ -202,30 +202,47 @@ fn active_artifact_spends_charges_and_triggers_effects() {
     w.use_artifact_at(acid, target).unwrap();
     assert_eq!(w.tool_charges(acid), Some(1));
     assert!(w.field_at(target, FieldKind::Acid) > 0);
+
+    // Closed gate must refuse `use_artifact_at` as well as `use_item`.
+    let mut closed = floor_world(&data, None, &[".....", ".....", "....."]);
+    closed.enable_senses(Calendar::default()).unwrap();
+    closed.enable_environment(Calendar::default(), 42).unwrap();
+    let closed_acid = pickup_here(&mut closed, "art_acid");
+    assert!(closed.use_artifact_at(closed_acid, target).is_err());
+    assert_eq!(closed.tool_charges(closed_acid), Some(2));
 }
 
-/// Checks: BN `recharge_scheme` recharges `time`, `pain`, `field`, and `trap`
-/// relics only when their conditions are met, and preserves `relic_turn` across
-/// snapshot/restore while staying inert with the gate closed.
-/// Why: verifies `relic_funcs::process_recharge_entry` parity.
+/// Checks: BN `recharge_scheme` uses `int_min`/`int_max` and recharges `time`,
+/// `pain`, `hp`, `fatigue`, `field`, and `req: "equipped"` relics only when
+/// their conditions are met, preserving `relic_turn` across snapshot/restore
+/// while staying inert with the gate closed.
+/// Why: verifies `relic_funcs::process_recharge_entry` parity with `src/relic.cpp`.
 /// How: define custom tools with each recharge scheme, advance time past their
-/// interval, verify charge gains only under matching conditions, and reload.
+/// interval, assert pain/hp/fatigue/charge changes only when conditions hold,
+/// and reload mid-state.
 #[test]
 fn recharge_schemes_only_recharge_when_conditions_match() {
     let data = minimal_catalog(
         json!([
             {"type":"TOOL","id":"t_time","name":"time charm","symbol":"*","max_charges":10,"initial_charges":0,
                 "relic_data":{"recharge_scheme":[{"type":"time","req":"none","interval":"60 s","rate":2,"message":"recharged"}]}},
+            {"type":"TOOL_ARMOR","id":"t_equip","name":"held charm","symbol":"*","weight":"100 g","volume":"100 ml","covers":["torso"],"coverage":50,"material":["stone"],"material_thickness":1,"flags":["RAD_PROOF"],"max_charges":10,"initial_charges":0,
+                "relic_data":{"recharge_scheme":[{"type":"time","req":"equipped","interval":"60 s","rate":1}]}},
             {"type":"TOOL","id":"t_pain","name":"pain charm","symbol":"*","max_charges":10,"initial_charges":0,
-                "relic_data":{"recharge_scheme":[{"type":"pain","req":"none","interval":"60 s","rate":1,"intensity_min":2,"intensity_max":2}]}},
+                "relic_data":{"recharge_scheme":[{"type":"pain","req":"none","interval":"60 s","rate":1,"int_min":2,"int_max":2}]}},
+            {"type":"TOOL","id":"t_hp","name":"blood charm","symbol":"*","max_charges":10,"initial_charges":0,
+                "relic_data":{"recharge_scheme":[{"type":"hp","req":"none","interval":"60 s","rate":1,"int_min":1,"int_max":1}]}},
+            {"type":"TOOL","id":"t_fatigue","name":"sleep charm","symbol":"*","max_charges":10,"initial_charges":0,
+                "relic_data":{"recharge_scheme":[{"type":"fatigue","req":"none","interval":"60 s","rate":1,"int_min":5,"int_max":5}]}},
             {"type":"TOOL","id":"t_field","name":"smoke eater","symbol":"*","max_charges":10,"initial_charges":0,
-                "relic_data":{"recharge_scheme":[{"type":"field","req":"none","interval":"60 s","rate":3,"field":"fd_smoke","intensity_min":1,"intensity_max":3}]}}
+                "relic_data":{"recharge_scheme":[{"type":"field","req":"none","interval":"60 s","rate":3,"field":"fd_smoke","int_min":1,"int_max":3}]}}
         ]),
         &[],
     );
     fn enable_tick(w: &mut World<'_>) {
         w.enable_senses(Calendar::default()).unwrap();
         w.enable_environment(Calendar::default(), 42).unwrap();
+        w.enable_radiation(0).unwrap();
         w.enable_injuries().unwrap();
         w.enable_combat().unwrap();
         w.enable_needs().unwrap();
@@ -237,19 +254,37 @@ fn recharge_schemes_only_recharge_when_conditions_match() {
     enable_tick(&mut w);
 
     let time_id = pickup_here(&mut w, "t_time");
+    let equip_id = pickup_here(&mut w, "t_equip");
     let pain_id = pickup_here(&mut w, "t_pain");
+    let hp_id = pickup_here(&mut w, "t_hp");
+    let fatigue_id = pickup_here(&mut w, "t_fatigue");
     let field_id = pickup_here(&mut w, "t_field");
+    let start_hp = w.hp();
+    let start_fatigue = w.needs().unwrap().fatigue;
 
     // Before the interval elapses, nothing recharges.
     w.advance_time(59 * SECOND).unwrap();
     assert_eq!(w.tool_charges(time_id), Some(0));
+    assert_eq!(w.tool_charges(equip_id), Some(0));
     assert_eq!(w.tool_charges(pain_id), Some(0));
+    assert_eq!(w.tool_charges(hp_id), Some(0));
+    assert_eq!(w.tool_charges(fatigue_id), Some(0));
     assert_eq!(w.tool_charges(field_id), Some(0));
 
-    // At 60s without adjacent smoke, only time and pain recharge.
+    // At 60s without smoke or equipping t_equip, only unconditioned ones charge.
     w.advance_time(SECOND).unwrap();
     assert_eq!(w.tool_charges(time_id), Some(2));
+    assert_eq!(w.tool_charges(equip_id), Some(0));
     assert_eq!(w.tool_charges(pain_id), Some(1));
+    // +2 from t_pain and +1 from t_hp dealing 1 HP damage.
+    assert_eq!(w.injuries().unwrap().pain(), 3);
+    assert_eq!(w.tool_charges(hp_id), Some(1));
+    assert!(w.hp() < start_hp, "hp recharge must deal damage");
+    assert_eq!(w.tool_charges(fatigue_id), Some(1));
+    assert!(
+        w.needs().unwrap().fatigue >= start_fatigue + 5,
+        "fatigue recharge must add fatigue"
+    );
     assert_eq!(w.tool_charges(field_id), Some(0));
 
     // Round-trip mid-state: relic_turn survives snapshot/restore.
@@ -257,15 +292,36 @@ fn recharge_schemes_only_recharge_when_conditions_match() {
     let mut resumed = floor_world(&data, Some(Wave::CURRENT), &[".....", "....."]);
     enable_tick(&mut resumed);
     resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
-    resumed.advance_time(59 * SECOND).unwrap();
-    resumed
-        .add_field(resumed.player(), FieldKind::Smoke, 2)
-        .unwrap();
+    let pain_after_restore = resumed.injuries().unwrap().pain();
+    let eq_item = resumed.instance(equip_id).unwrap();
+    let outcome = resumed.apply(crt_core::Action::ToggleInstance(equip_id));
+    assert!(
+        matches!(outcome, crt_core::Outcome::Worn(_)),
+        "outcome={outcome:?} equipped={} armor={:?}",
+        eq_item.equipped,
+        resumed.armor_stats(eq_item.kind)
+    );
+    let rem = (120 * SECOND).saturating_sub(resumed.elapsed_moves() as u32);
+    assert!(rem >= SECOND, "wearing t_equip passed the 120s mark");
+    if rem > SECOND {
+        resumed.advance_time(rem - SECOND).unwrap();
+    }
+    let pain_before_smoke = resumed.injuries().unwrap().pain();
+    let adjacent = Point { x: 1, y: 0 };
+    resumed.add_field(adjacent, FieldKind::Smoke, 2).unwrap();
     resumed.advance_time(SECOND).unwrap();
     assert_eq!(resumed.tool_charges(time_id), Some(4));
+    assert_eq!(resumed.tool_charges(equip_id), Some(1));
     assert_eq!(resumed.tool_charges(pain_id), Some(2));
+    assert_eq!(resumed.tool_charges(hp_id), Some(2));
+    assert_eq!(resumed.tool_charges(fatigue_id), Some(2));
     assert_eq!(resumed.tool_charges(field_id), Some(3));
-    assert_eq!(resumed.field_at(resumed.player(), FieldKind::Smoke), 0);
+    assert_eq!(resumed.field_at(adjacent, FieldKind::Smoke), 0);
+    assert_eq!(
+        resumed.injuries().unwrap().pain(),
+        6,
+        "after_restore={pain_after_restore} before_smoke={pain_before_smoke}"
+    );
 
     // Closed gate: no recharge occurs even when suffering runs.
     let mut closed = floor_world(&data, None, &[".....", "....."]);
@@ -387,4 +443,55 @@ fn artifact_analyzer_reports_carried_artifact_and_refuses_empty() {
     closed.set_survivor(Survivor::new(&data)).unwrap();
     let cid = closed.give_starting_item(kind).unwrap();
     assert!(closed.artifact_report(cid).is_none());
+}
+
+/// Checks: activating an artifact with `Active::Growth` succeeds without
+/// combat enabled and does not panic on missing combat RNG.
+/// Why: `grow_plants` must use the activation RNG stream rather than
+/// `combat_state().rolls`.
+/// How: import a `Growth` artifact into a `t_dirt` world without calling
+/// `enable_combat()` and activate it.
+#[test]
+fn active_growth_works_without_combat_enabled() {
+    let records = vec![tool_artifact("art_grow", "Seed Stone", &[15], 0, 0)];
+    let data = minimal_catalog(json!([]), &records);
+    let map: MapSpec = serde_json::from_value(json!({
+        "rows": [".....", ".....", "....."],
+        "fill_ter": "t_dirt",
+        "terrain": {".": "t_dirt"}
+    }))
+    .unwrap();
+    let mut w = World::new(map.build(&data).unwrap(), Point { x: 2, y: 1 }).unwrap();
+    w.set_survivor(Survivor::new(&data)).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let id = pickup_here(&mut w, "art_grow");
+    w.use_item(id, 0).unwrap();
+    assert_eq!(w.tool_charges(id), Some(1));
+}
+
+/// Checks: `BnSave::validate` accepts imported `artifacts` on current wave and
+/// rejects non-empty `artifacts` when `ITEMS_RELIC_ACTIVE` is closed.
+/// Why: ensures tampered pre-wave checkpoints cannot carry artifact records.
+/// How: parse a minimal v30 BN save with an artifact loaded in the catalog,
+/// confirm `validate()` passes, then rewrite `wave` to `0.209.0` and assert
+/// `validate()` fails.
+#[test]
+fn bn_save_rejects_artifacts_when_gate_closed() {
+    let records = vec![tool_artifact("art_val", "Valve Stone", &[9], 1, 0)];
+    let data = checkout_with(&records);
+    let raw = json!({
+        "turn": 43_200,
+        "player": {
+            "name": "Tester", "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+            "stamina": 8000, "body": {}
+        }
+    });
+    let save = crt_core::BnSave::parse(&format!("# version 30\n{raw}"), &data).unwrap();
+    assert_eq!(save.artifacts().len(), 1);
+    save.validate().unwrap();
+
+    let mut value = serde_json::to_value(&save).unwrap();
+    value["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+    let closed: crt_core::BnSave = serde_json::from_value(value).unwrap();
+    assert!(closed.validate().is_err());
 }

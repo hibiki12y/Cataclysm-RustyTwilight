@@ -434,6 +434,19 @@ impl<'a> World<'a> {
         }
         [0, self.mutation_modifiers().cut_dmg_bonus, 0]
     }
+    #[cfg(test)]
+    pub(in crate::world) fn melee_cut_and_ap(
+        &self,
+        weapon: Item,
+    ) -> (i32, Option<u32>, Option<u32>) {
+        let w = self.melee_weapon(Some(weapon), None);
+        (
+            w.cutting.into(),
+            w.relic.penetration(DamageType::Cut, 0, 0),
+            w.relic.penetration(DamageType::Stab, 0, 0),
+        )
+    }
+
     fn melee_weapon(
         &self,
         weapon: Option<Item>,

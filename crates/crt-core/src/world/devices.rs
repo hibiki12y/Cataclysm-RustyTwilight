@@ -703,4 +703,62 @@ mod tests {
             .is_err());
         assert!(legacy.features.devices.is_none());
     }
+
+    /// Checks: CVD rejects steel items with cutting <= 5, floors batches per
+    /// 250 ml, and diamond coating adds +30% cut and +10/+35% AP only when
+    /// `ITEMS_RELIC_ACTIVE` is open.
+    /// Why: matches `cvd_machine.lua` and `ENCH_CVD_MACHINE` in `strikes.rs`.
+    /// How: inspect `batches_for_volume`, try coating `shears` (`cutting: 3`),
+    /// then coat `knife_combat` and compare `melee_cut_and_ap` on open vs closed
+    /// waves.
+    #[test]
+    fn cvd_diamond_eligibility_floor_batches_and_combat_bonus() {
+        assert_eq!(cvd::batches_for_volume(0), 1);
+        assert_eq!(cvd::batches_for_volume(499), 1);
+        assert_eq!(cvd::batches_for_volume(500), 2);
+
+        let data = crate::catalog::checkout::data();
+        let mut world = yard(Some(cvd::FURN_CVD));
+        world.set_survivor(crate::Survivor::new(data)).unwrap();
+        let shears = world.place_single_by_id(BENCH, "shears").unwrap();
+        place_charges(&mut world, BENCH, "plasma", 50);
+        place_charges(&mut world, BENCH, "charcoal", 250);
+        let bad = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(BENCH),
+            pick: shears.to_string(),
+            tool: None,
+            answer: Answer::None,
+        };
+        assert!(world.start_work(cvd::COAT.id, bad, 1000).is_err());
+
+        let knife = world.place_single_by_id(BENCH, "knife_combat").unwrap();
+        let kind = world.instance(knife).unwrap().kind;
+        assert!(matches!(
+            world.apply(crate::Action::Pickup(knife)),
+            crate::Outcome::PickedUp(_) | crate::Outcome::Wielded(_)
+        ));
+        let _ = world.apply(crate::Action::ToggleInstance(knife));
+        let base = world.melee_cut_and_ap(kind);
+        let batches = cvd::batches_for_volume(data.definition_for_item(kind).unwrap().volume_ml);
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Square(BENCH),
+            pick: knife.to_string(),
+            tool: None,
+            answer: Answer::None,
+        };
+        world
+            .start_work(cvd::COAT.id, order, batches * cvd::TIME_PER_BATCH_MOVES)
+            .unwrap();
+        assert!(world.is_diamond_coated(knife));
+        let coated = world.melee_cut_and_ap(kind);
+        assert_eq!(coated.0, base.0 + base.0 * 3 / 10);
+        assert!(coated.1.unwrap_or(0) > base.1.unwrap_or(0));
+        assert!(coated.2.unwrap_or(0) > base.2.unwrap_or(0));
+
+        // Closed gate keeps the coated weapon at its base cutting and AP.
+        world.wave = Some(Wave::of_release("0.209.0").unwrap());
+        assert_eq!(world.melee_cut_and_ap(kind), base);
+    }
 }
