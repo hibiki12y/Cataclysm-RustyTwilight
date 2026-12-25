@@ -3,6 +3,7 @@
 //! Interacts with the game exclusively through `client::apply`,
 //! `client::status::status`, `Snapshot::new`, and `View::inspect`.
 
+mod delta;
 mod http;
 #[cfg(test)]
 mod tests;
@@ -39,6 +40,8 @@ use crate::{
     translate::{Languages, Locale},
     view::{snapshot::Snapshot, Language, View},
 };
+
+use delta::{SceneEncoder, WireSnapshot};
 
 pub(crate) const DEFAULT_ADDR: &str = "127.0.0.1:8080";
 pub(crate) use http::{StaticRoots, DEFAULT_TILESET, TILESETS};
@@ -106,15 +109,15 @@ enum ServerMsg<'a> {
         role: Role,
         default_tileset: &'static str,
         tilesets: &'static [&'static str; 9],
-        snapshot: Snapshot,
+        snapshot: WireSnapshot<'a>,
     },
     Snapshot {
         reply: ReplyCode,
-        snapshot: Snapshot,
+        snapshot: WireSnapshot<'a>,
     },
     Refused {
         code: Refused,
-        snapshot: Snapshot,
+        snapshot: WireSnapshot<'a>,
     },
     Inspect {
         x: u16,
@@ -156,6 +159,7 @@ struct Viewer {
     role: Role,
     language: Language,
     writer: TcpStream,
+    encoder: SceneEncoder,
 }
 
 struct ConnGuard(Arc<AtomicUsize>);
@@ -456,12 +460,21 @@ pub(crate) fn serve_on<'a>(
                          walk: Option<&Walk>,
                          last: Option<&Reply>|
          -> Vec<u64> {
+            let mut cached: Vec<(Language, Snapshot)> = Vec::new();
             let mut dead = Vec::new();
             for (&id, viewer) in viewers.iter_mut() {
-                let snap = snapshot_for(game, slots, walk, last, viewer.language);
+                let lang = viewer.language;
+                let pos = match cached.iter().position(|(l, _)| *l == lang) {
+                    Some(pos) => pos,
+                    None => {
+                        cached.push((lang, snapshot_for(game, slots, walk, last, lang)));
+                        cached.len() - 1
+                    }
+                };
+                let wire = viewer.encoder.encode(&cached[pos].1);
                 let msg = ServerMsg::Snapshot {
                     reply,
-                    snapshot: snap,
+                    snapshot: wire,
                 };
                 if !send_json(&mut viewer.writer, &msg) {
                     dead.push(id);
@@ -495,17 +508,19 @@ pub(crate) fn serve_on<'a>(
                     };
                     let id = next_id;
                     next_id += 1;
+                    let mut encoder = SceneEncoder::new();
+                    let snap = snapshot_for(
+                        game,
+                        &slots,
+                        walk.as_ref(),
+                        last_reply.as_ref(),
+                        default_lang,
+                    );
                     let welcome = ServerMsg::Welcome {
                         role,
                         default_tileset: DEFAULT_TILESET,
                         tilesets: &TILESETS,
-                        snapshot: snapshot_for(
-                            game,
-                            &slots,
-                            walk.as_ref(),
-                            last_reply.as_ref(),
-                            default_lang,
-                        ),
+                        snapshot: encoder.encode(&snap),
                     };
                     if !send_json(&mut stream, &welcome) {
                         let _ = stream.shutdown(Shutdown::Both);
@@ -520,6 +535,7 @@ pub(crate) fn serve_on<'a>(
                             role,
                             language: default_lang,
                             writer: stream,
+                            encoder,
                         },
                     );
                     let reader_shutdown = Arc::clone(&shutdown);
@@ -569,7 +585,7 @@ pub(crate) fn serve_on<'a>(
                             );
                             let err_msg = ServerMsg::Refused {
                                 code: Refused::NotNow,
-                                snapshot: snap,
+                                snapshot: viewer.encoder.encode(&snap),
                             };
                             if !send_json(&mut viewer.writer, &err_msg) {
                                 remove_viewer(
@@ -634,7 +650,7 @@ pub(crate) fn serve_on<'a>(
                             );
                             let reply = ServerMsg::Snapshot {
                                 reply: ReplyCode::Done,
-                                snapshot: snap,
+                                snapshot: viewer.encoder.encode(&snap),
                             };
                             if !send_json(&mut viewer.writer, &reply) {
                                 remove_viewer(
@@ -660,7 +676,7 @@ pub(crate) fn serve_on<'a>(
                                     );
                                     let refused = ServerMsg::Refused {
                                         code: Refused::NotNow,
-                                        snapshot: snap,
+                                        snapshot: viewer.encoder.encode(&snap),
                                     };
                                     if !send_json(&mut viewer.writer, &refused) {
                                         remove_viewer(
@@ -689,21 +705,34 @@ pub(crate) fn serve_on<'a>(
                                 Reply::Refused(refusal) => {
                                     let code = refusal.kind;
                                     last_reply = Some(Reply::Refused(refusal));
+                                    let mut cached: Vec<(Language, Snapshot)> = Vec::new();
                                     let mut dead = Vec::new();
                                     for (&vid, viewer) in &mut viewers {
-                                        let snap = snapshot_for(
-                                            game,
-                                            &slots,
-                                            walk.as_ref(),
-                                            last_reply.as_ref(),
-                                            viewer.language,
-                                        );
+                                        let lang = viewer.language;
+                                        let pos = match cached.iter().position(|(l, _)| *l == lang)
+                                        {
+                                            Some(pos) => pos,
+                                            None => {
+                                                cached.push((
+                                                    lang,
+                                                    snapshot_for(
+                                                        game,
+                                                        &slots,
+                                                        walk.as_ref(),
+                                                        last_reply.as_ref(),
+                                                        lang,
+                                                    ),
+                                                ));
+                                                cached.len() - 1
+                                            }
+                                        };
+                                        let wire = viewer.encoder.encode(&cached[pos].1);
                                         let ok = if vid == id {
                                             send_json(
                                                 &mut viewer.writer,
                                                 &ServerMsg::Refused {
                                                     code,
-                                                    snapshot: snap,
+                                                    snapshot: wire,
                                                 },
                                             )
                                         } else {
@@ -711,7 +740,7 @@ pub(crate) fn serve_on<'a>(
                                                 &mut viewer.writer,
                                                 &ServerMsg::Snapshot {
                                                     reply: ReplyCode::Done,
-                                                    snapshot: snap,
+                                                    snapshot: wire,
                                                 },
                                             )
                                         };
@@ -744,7 +773,7 @@ pub(crate) fn serve_on<'a>(
                                             &mut viewer.writer,
                                             &ServerMsg::Snapshot {
                                                 reply: ReplyCode::Ignored,
-                                                snapshot: snap,
+                                                snapshot: viewer.encoder.encode(&snap),
                                             },
                                         ) {
                                             remove_viewer(

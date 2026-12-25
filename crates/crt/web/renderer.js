@@ -63,6 +63,7 @@ const MEMORY_GLYPH_MAP = Object.freeze({
   '>': { terrain: ['t_stairs_down', 't_wood_stairs_down'] },
   '<': { terrain: ['t_stairs_up', 't_wood_stairs_up'] },
   '~': { terrain: ['t_water_sh'] },
+  '1': { terrain: ['t_tree_young', 't_tree'] },
   '4': { terrain: ['t_tree'] },
   '7': { terrain: ['t_tree'] },
   T: { terrain: ['t_tree'] },
@@ -554,6 +555,8 @@ export class MapRenderer {
     this.memorySprites = new Map();
     /** @type {number | null} */
     this.lastAction = null;
+    /** @type {any} */
+    this.lastRememberedScene = null;
   }
 
   /**
@@ -562,6 +565,7 @@ export class MapRenderer {
   resetMemory() {
     this.memorySprites.clear();
     this.lastAction = null;
+    this.lastRememberedScene = null;
   }
 
   /**
@@ -581,13 +585,16 @@ export class MapRenderer {
 
   /**
    * Records static terrain/furniture sprites from already-shown cells only.
+   * When `scene` comes from `SceneReconstructor`, only scans `changedCells`
+   * and prunes keys removed by restarts/loads in O(delta).
    * @param {any} scene
    * @param {number | null | undefined} action
    */
   rememberShownCells(scene, action) {
-    if (!scene || !Array.isArray(scene.cells)) {
+    if (!scene || this.lastRememberedScene === scene) {
       return;
     }
+    this.lastRememberedScene = scene;
     if (typeof action === 'number') {
       if (this.lastAction !== null && action < this.lastAction) {
         this.memorySprites.clear();
@@ -595,7 +602,26 @@ export class MapRenderer {
       this.lastAction = action;
     }
     const mem = this.zoneMemory(scene.zone ?? '', scene.floor ?? 0);
-    for (const cell of scene.cells) {
+    if (scene.isFull && scene.cellMap instanceof Map) {
+      for (const key of mem.keys()) {
+        if (!scene.cellMap.has(key)) {
+          mem.delete(key);
+        }
+      }
+    } else if (Array.isArray(scene.removedKeys)) {
+      for (const key of scene.removedKeys) {
+        mem.delete(key);
+      }
+    }
+    const source = Array.isArray(scene.changedCells)
+      ? scene.changedCells
+      : Array.isArray(scene.cells)
+        ? scene.cells
+        : null;
+    if (!source) {
+      return;
+    }
+    for (const cell of source) {
       if (!cell || cell.seen !== 'shown' || !cell.at || !cell.terrain) {
         continue;
       }
@@ -1349,15 +1375,20 @@ export class MapRenderer {
     this.viewport = view;
     this.mapSize = { width: scene.width, height: scene.height };
 
-    if (!this.cellCache || this.cellCache.cellsRef !== scene.cells) {
-      this.cellCache = {
-        width: scene.width,
-        height: scene.height,
-        cellsRef: scene.cells,
-        map: indexCells(scene.cells),
-      };
+    let cellMap;
+    if (scene.cellMap instanceof Map) {
+      cellMap = scene.cellMap;
+    } else {
+      if (!this.cellCache || this.cellCache.cellsRef !== scene.cells) {
+        this.cellCache = {
+          width: scene.width,
+          height: scene.height,
+          cellsRef: scene.cells,
+          map: indexCells(scene.cells),
+        };
+      }
+      cellMap = this.cellCache.map;
     }
-    const cellMap = this.cellCache.map;
     this.rememberShownCells(scene, snapshot.action);
     const zoneMem = this.zoneMemory(scene.zone ?? '', scene.floor ?? 0);
 

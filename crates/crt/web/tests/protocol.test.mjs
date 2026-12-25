@@ -6,6 +6,7 @@ import {
   canSendCommand,
   classifyNeed,
   cleanObjectiveLine,
+  DEFAULT_HEALTHY_KCAL,
   DEFAULT_TILESET,
   DEFAULT_ZOOM_INDEX,
   formatShortcut,
@@ -24,6 +25,7 @@ import {
   resolveInitialLanguage,
   sanitizePreferences,
   savePreferences,
+  SceneReconstructor,
   SoundCursor,
   translateDomKey,
   utf8ByteLength,
@@ -611,8 +613,10 @@ test('BUG-08, BUG-16, and BUG-24 clean TUI legends, open-air void/labels, and ap
 });
 
 test('LPB-15 memory glyph fallback renders dimmed sprites without ASCII boxes for uncached FoW', () => {
-  const knownIds = new Set(['t_wall', 't_floor', 't_grass', 'f_rack', 't_door_c']);
+  const knownIds = new Set(['t_wall', 't_floor', 't_grass', 'f_rack', 't_door_c', 't_tree_young', 't_tree']);
+  const treeOnlyIds = new Set(['t_tree']);
   const msxAtlas = { name: 'MSX++UnDeadPeopleEdition', has: (id) => knownIds.has(id) };
+  const treeOnlyAtlas = { name: 'MSX++UnDeadPeopleEdition', has: (id) => treeOnlyIds.has(id) };
   const asciiAtlas = { name: 'ASCIITileset', has: (id) => knownIds.has(id) };
 
   const pos = { x: 4, y: 5 };
@@ -626,16 +630,25 @@ test('LPB-15 memory glyph fallback renders dimmed sprites without ASCII boxes fo
   const wall = resolveMemoryGlyphFallback('├', cellMap, scene, pos, msxAtlas);
   assert.deepEqual(wall, { terrain: { name: 't_wall', links: 3, glyph: '├' }, furniture: null });
 
-  // Shelf `{` resolves to t_floor + f_rack; `.` -> t_floor; `,` -> t_grass.
+  // Shelf `{` resolves to t_floor + f_rack; `.` -> t_floor; `,` -> t_grass; `1` -> t_tree_young (fallback t_tree).
   assert.deepEqual(resolveMemoryGlyphFallback('{', cellMap, scene, pos, msxAtlas), {
     terrain: { name: 't_floor', links: 0, glyph: '{' },
     furniture: { name: 'f_rack', links: 0, glyph: '{' },
   });
   assert.equal(resolveMemoryGlyphFallback('.', cellMap, scene, pos, msxAtlas).terrain.name, 't_floor');
   assert.equal(resolveMemoryGlyphFallback(',', cellMap, scene, pos, msxAtlas).terrain.name, 't_grass');
+  assert.deepEqual(resolveMemoryGlyphFallback('1', cellMap, scene, pos, msxAtlas), {
+    terrain: { name: 't_tree_young', links: 0, glyph: '1' },
+    furniture: null,
+  });
+  assert.deepEqual(resolveMemoryGlyphFallback('1', cellMap, scene, pos, treeOnlyAtlas), {
+    terrain: { name: 't_tree', links: 0, glyph: '1' },
+    furniture: null,
+  });
 
   // ASCIITileset intentionally stays on ASCII glyphs.
   assert.equal(resolveMemoryGlyphFallback('{', cellMap, scene, pos, asciiAtlas), null);
+  assert.equal(resolveMemoryGlyphFallback('1', cellMap, scene, pos, asciiAtlas), null);
 
   // Drawing an uncached memory tile (e.g. loaded save or late watcher) draws sprites + fog, zero ASCII text.
   const drawn = [];
@@ -670,15 +683,25 @@ test('LPB-15 memory glyph fallback renders dimmed sprites without ASCII boxes fo
     false,
     cellMap,
   );
+  renderer.drawGround(
+    scene,
+    { seen: 'memory', at: { x: 6, y: 7 }, glyph: '1' },
+    { x: 6, y: 7 },
+    { x: 0, y: 0, w: 48, h: 48 },
+    null,
+    false,
+    cellMap,
+  );
   assert.deepEqual(drawn, [
     { id: 't_floor', mask: 0 },
     { id: 'f_rack', mask: 0 },
+    { id: 't_tree_young', mask: 0 },
   ]);
   assert.equal(fills[fills.length - 1], 'rgba(12, 18, 22, 0.58)');
   assert.equal(texts.length, 0);
 });
 
-test('LUX-03 & LUX-04 widen tileset select and format needs with thresholds and labels', async () => {
+test('LUX-03 & LUX-04 widen tileset select and align hunger thresholds with view/needs.rs', async () => {
   const fs = await import('node:fs');
   const path = await import('node:path');
   const url = await import('node:url');
@@ -688,11 +711,30 @@ test('LUX-03 & LUX-04 widen tileset select and format needs with thresholds and 
   assert.match(css, /\.need-item\.need-warn\b/);
   assert.match(css, /\.need-item\.need-danger\b/);
 
-  assert.deepEqual(classifyNeed('hunger', 100, 'en').level, 'ok');
-  assert.equal(classifyNeed('hunger', 600, 'en').level, 'warn');
-  assert.equal(classifyNeed('hunger', 1393, 'en').level, 'danger');
-  assert.equal(classifyNeed('hunger', 1393, 'en').text, 'Hunger 1393');
-  assert.equal(classifyNeed('hunger', 1393, 'ko').text, '허기 1393');
+  // Baseline healthy_kcal = 17,500: Hungry when stored < 70% (deficit > 5250),
+  // Starving when stored < 50% (deficit > 8750), matching view/needs.rs:73-76.
+  assert.equal(DEFAULT_HEALTHY_KCAL, 17500);
+  assert.equal(classifyNeed('hunger', 100, 'en').level, 'ok');
+  assert.equal(classifyNeed('hunger', 1393, 'en').level, 'ok');
+  assert.equal(classifyNeed('hunger', 5250, 'en').level, 'ok');
+  assert.equal(classifyNeed('hunger', 5251, 'en').level, 'warn');
+  assert.equal(classifyNeed('hunger', 6759, 'en').level, 'warn');
+  assert.equal(classifyNeed('hunger', 6759, 'en').status, 'Hungry');
+  assert.equal(classifyNeed('hunger', 6759, 'en').text, 'Hunger 6759');
+  assert.equal(classifyNeed('hunger', 6759, 'ko').text, '허기 6759');
+  assert.equal(classifyNeed('hunger', 6759, 'ko').status, '배고픔');
+  assert.equal(classifyNeed('hunger', 8750, 'en').level, 'warn');
+  assert.equal(classifyNeed('hunger', 8751, 'en').level, 'danger');
+  assert.equal(classifyNeed('hunger', 8751, 'en').status, 'Starving');
+  assert.equal(classifyNeed('hunger', 12979, 'en').level, 'danger');
+  assert.equal(classifyNeed('hunger', 12979, 'ko').status, '굶주림');
+
+  // Custom healthy_kcal (e.g. +30% calorie reserve mutation = 22,750) scales exact boundaries.
+  assert.equal(classifyNeed('hunger', 6825, 'en', 22750).level, 'ok');
+  assert.equal(classifyNeed('hunger', 6826, 'en', 22750).level, 'warn');
+  assert.equal(classifyNeed('hunger', 11375, 'en', 22750).level, 'warn');
+  assert.equal(classifyNeed('hunger', 11376, 'en', 22750).level, 'danger');
+  assert.equal(classifyNeed('hunger', 6759, 'en', null).level, 'warn');
 
   assert.equal(classifyNeed('thirst', 0, 'en').level, 'ok');
   assert.equal(classifyNeed('thirst', 150, 'en').level, 'warn');
@@ -757,4 +799,117 @@ test('prepareScreenModal strips raw CATACLYSM/Seed headers, vitals notice, and T
   const prepLua = prepareScreenModal(luaStartSnap, 'en');
   assert.equal(plainLine(prepLua.titleSpans), 'Choose Starting Mod Option');
   assert.equal(prepLua.rows.length, 1);
+});
+
+test('SceneReconstructor merges incremental deltas, ids_append, removals, and zone resets identically', () => {
+  const recon = new SceneReconstructor();
+  const baseScene = {
+    zone: 'valley',
+    floor: 0,
+    width: 10,
+    height: 10,
+    ids: ['t_grass', 't_floor', 'f_chair'],
+    cells: [
+      { seen: 'memory', at: { x: 0, y: 0 }, glyph: ',' },
+      { seen: 'shown', at: { x: 1, y: 0 }, terrain: { id: 0, glyph: '.' } },
+      { seen: 'shown', at: { x: 2, y: 1 }, terrain: { id: 1, glyph: '.' }, furniture: { id: 2, glyph: 'h' } },
+    ],
+    bodies: [],
+    npcs: [],
+    monsters: [],
+    player: { at: { x: 1, y: 0 }, female: false, worn: [], wielded: null },
+    marks: [],
+    guided: 0,
+  };
+
+  const full = recon.apply(baseScene);
+  assert.equal(full.isFull, true);
+  assert.deepEqual(full.ids, ['t_grass', 't_floor', 'f_chair']);
+  assert.equal(full.cellMap.size, 3);
+  assert.equal(full.cells.length, 3);
+
+  const renderer = new MapRenderer({ getContext: () => ({}) });
+  renderer.rememberShownCells(full, 1);
+  assert.equal(renderer.zoneMemory('valley', 0).size, 2);
+
+  // Delta appends a new id, transitions (2,1) to compact memory tuple, adds (3,1) shown, and removes (0,0).
+  const delta1 = recon.apply({
+    delta: true,
+    zone: 'valley',
+    floor: 0,
+    width: 10,
+    height: 10,
+    ids_append: ['t_tree_young'],
+    cells: [{ seen: 'shown', at: { x: 3, y: 1 }, terrain: { id: 3, glyph: '1' } }],
+    mem: [[2, 1, 'h']],
+    removed: [[0, 0]],
+    bodies: [],
+    npcs: [],
+    monsters: [],
+    player: { at: { x: 2, y: 0 }, female: false, worn: [], wielded: null },
+    marks: [],
+    guided: 0,
+  });
+
+  assert.equal(delta1.isFull, false);
+  assert.equal('delta' in delta1, false);
+  assert.equal('mem' in delta1, false);
+  assert.deepEqual(delta1.ids, ['t_grass', 't_floor', 'f_chair', 't_tree_young']);
+  assert.equal(delta1.cellMap.size, 3);
+  assert.equal(delta1.cellMap.has(0), false);
+  assert.equal(delta1.cellMap.get(1).seen, 'shown');
+  assert.equal(delta1.cellMap.get((1 << 16) | 2).seen, 'memory');
+  assert.equal(delta1.cellMap.get((1 << 16) | 3).terrain.id, 3);
+  assert.deepEqual(
+    delta1.cells.map((c) => [c.at.x, c.at.y, c.seen]),
+    [
+      [1, 0, 'shown'],
+      [2, 1, 'memory'],
+      [3, 1, 'shown'],
+    ],
+  );
+
+  // Renderer records newly shown (3,1) and preserves cached memory sprite for (2,1).
+  renderer.rememberShownCells(delta1, 2);
+  assert.equal(renderer.zoneMemory('valley', 0).get((1 << 16) | 3).terrain.name, 't_tree_young');
+  assert.equal(renderer.zoneMemory('valley', 0).get((1 << 16) | 2).furniture.name, 'f_chair');
+
+  // Same-zone full reset (e.g. restart where action did not drop) prunes unseen sprites.
+  const resetFull = recon.apply({
+    zone: 'valley',
+    floor: 0,
+    width: 10,
+    height: 10,
+    ids: ['t_grass'],
+    cells: [{ seen: 'shown', at: { x: 1, y: 0 }, terrain: { id: 0, glyph: '.' } }],
+    bodies: [],
+    npcs: [],
+    monsters: [],
+    player: { at: { x: 1, y: 0 }, female: false, worn: [], wielded: null },
+    marks: [],
+    guided: 0,
+  });
+  renderer.rememberShownCells(resetFull, 3);
+  assert.equal(renderer.zoneMemory('valley', 0).size, 1);
+  assert.equal(renderer.zoneMemory('valley', 0).has((1 << 16) | 3), false);
+
+  // Zone/floor change replaces ids and cellMap cleanly.
+  const nextZone = recon.apply({
+    zone: 'shelter',
+    floor: -1,
+    width: 24,
+    height: 24,
+    ids: ['t_floor'],
+    cells: [{ seen: 'shown', at: { x: 5, y: 5 }, terrain: { id: 0, glyph: '.' } }],
+    bodies: [],
+    npcs: [],
+    monsters: [],
+    player: { at: { x: 5, y: 5 }, female: false, worn: [], wielded: null },
+    marks: [],
+    guided: 0,
+  });
+  assert.equal(nextZone.isFull, true);
+  assert.deepEqual(nextZone.ids, ['t_floor']);
+  assert.equal(nextZone.cellMap.size, 1);
+  assert.equal(nextZone.cellMap.has((5 << 16) | 5), true);
 });

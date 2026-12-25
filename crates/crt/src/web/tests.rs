@@ -992,7 +992,7 @@ fn ws_max_conns_caps_upgraded_sockets_and_reclaims_closed_slots() {
 #[test]
 fn web_module_respects_client_boundary_and_determinism() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web");
-    for name in ["mod.rs", "http.rs", "ws.rs"] {
+    for name in ["mod.rs", "http.rs", "ws.rs", "delta.rs"] {
         let src = fs::read_to_string(dir.join(name)).unwrap();
         for forbidden in [
             "HashMap",
@@ -1016,4 +1016,417 @@ fn web_module_respects_client_boundary_and_determinism() {
             );
         }
     }
+}
+
+/// Reconstructs a wire `scene` (full or delta) into a canonical coordinate map
+/// where every interned `id` index is resolved to its BN string name so tests
+/// can assert exact cell-by-cell equivalence against a full `Snapshot`.
+struct TestSceneState {
+    zone: String,
+    floor: i64,
+    width: i64,
+    height: i64,
+    ids: Vec<String>,
+    cells: std::collections::BTreeMap<(i64, i64), Value>,
+}
+
+impl TestSceneState {
+    fn new() -> Self {
+        Self {
+            zone: String::new(),
+            floor: 0,
+            width: 0,
+            height: 0,
+            ids: Vec::new(),
+            cells: std::collections::BTreeMap::new(),
+        }
+    }
+
+    fn apply(&mut self, scene: &Value) {
+        let is_delta = scene.get("delta").and_then(Value::as_bool).unwrap_or(false);
+        if !is_delta {
+            self.zone = scene["zone"].as_str().unwrap().to_owned();
+            self.floor = scene["floor"].as_i64().unwrap();
+            self.width = scene["width"].as_i64().unwrap();
+            self.height = scene["height"].as_i64().unwrap();
+            self.ids = scene["ids"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect();
+            self.cells.clear();
+            for cell in scene["cells"].as_array().unwrap() {
+                let key = (
+                    cell["at"]["y"].as_i64().unwrap(),
+                    cell["at"]["x"].as_i64().unwrap(),
+                );
+                self.cells.insert(key, cell.clone());
+            }
+            return;
+        }
+        assert_eq!(scene["zone"].as_str().unwrap(), self.zone);
+        assert_eq!(scene["floor"].as_i64().unwrap(), self.floor);
+        assert_eq!(scene["width"].as_i64().unwrap(), self.width);
+        assert_eq!(scene["height"].as_i64().unwrap(), self.height);
+        if let Some(append) = scene.get("ids_append").and_then(Value::as_array) {
+            for v in append {
+                self.ids.push(v.as_str().unwrap().to_owned());
+            }
+        }
+        if let Some(removed) = scene.get("removed").and_then(Value::as_array) {
+            for pt in removed {
+                let (x, y) = if let Some(pair) = pt.as_array() {
+                    (pair[0].as_i64().unwrap(), pair[1].as_i64().unwrap())
+                } else {
+                    (pt["x"].as_i64().unwrap(), pt["y"].as_i64().unwrap())
+                };
+                self.cells.remove(&(y, x));
+            }
+        }
+        if let Some(mem) = scene.get("mem").and_then(Value::as_array) {
+            for entry in mem {
+                let tup = entry.as_array().unwrap();
+                let x = tup[0].as_i64().unwrap();
+                let y = tup[1].as_i64().unwrap();
+                let glyph = tup[2].as_str().unwrap();
+                self.cells.insert(
+                    (y, x),
+                    json!({"seen": "memory", "at": {"x": x, "y": y}, "glyph": glyph}),
+                );
+            }
+        }
+        for cell in scene["cells"].as_array().unwrap() {
+            let key = (
+                cell["at"]["y"].as_i64().unwrap(),
+                cell["at"]["x"].as_i64().unwrap(),
+            );
+            self.cells.insert(key, cell.clone());
+        }
+    }
+
+    fn resolve_cell(ids: &[String], cell: &Value) -> Value {
+        let mut out = cell.clone();
+        let resolve_id = |val: &mut Value| {
+            if let Some(idx) = val.as_u64() {
+                *val = Value::String(ids[idx as usize].clone());
+            }
+        };
+        if let Some(obj) = out.as_object_mut() {
+            if let Some(t) = obj.get_mut("terrain").and_then(Value::as_object_mut) {
+                if let Some(id) = t.get_mut("id") {
+                    resolve_id(id);
+                }
+            }
+            if let Some(f) = obj.get_mut("furniture").and_then(Value::as_object_mut) {
+                if let Some(id) = f.get_mut("id") {
+                    resolve_id(id);
+                }
+            }
+            if let Some(c) = obj.get_mut("contents").and_then(Value::as_object_mut) {
+                if let Some(id) = c.get_mut("item") {
+                    resolve_id(id);
+                }
+                if let Some(trap) = c.get_mut("trap").and_then(Value::as_object_mut) {
+                    if let Some(id) = trap.get_mut("id") {
+                        resolve_id(id);
+                    }
+                }
+                if let Some(field) = c.get_mut("field").and_then(Value::as_object_mut) {
+                    if let Some(id) = field.get_mut("id") {
+                        resolve_id(id);
+                    }
+                    if let Some(fb) = field.get_mut("fallback") {
+                        resolve_id(fb);
+                    }
+                }
+                if let Some(veh) = c.get_mut("vehicle").and_then(Value::as_object_mut) {
+                    if let Some(parts) = veh.get_mut("parts").and_then(Value::as_array_mut) {
+                        for part in parts {
+                            if let Some(id) = part.get_mut("id") {
+                                resolve_id(id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn resolved_cells(&self) -> std::collections::BTreeMap<(i64, i64), Value> {
+        self.cells
+            .iter()
+            .map(|(&k, v)| (k, Self::resolve_cell(&self.ids, v)))
+            .collect()
+    }
+}
+
+/// Verifies that `SceneEncoder` produces full snapshots byte-equivalent to
+/// `view::snapshot::Snapshot`, emits compact deltas for unchanged/incremental
+/// turns, handles `ids` reordering without spurious diffs, and resets to a
+/// full snapshot on zone/floor/size changes or large removals.
+#[test]
+fn scene_delta_encoder_matches_full_snapshot_and_handles_reordering_and_transitions() {
+    use super::delta::{extract_id, SceneEncoder};
+    use crate::{
+        client::status::Status,
+        view::{snapshot::Snapshot, Language},
+    };
+
+    let (_, _, mut game) = new_campaign();
+    let base = Snapshot::new(&game, Status::default(), Language::En);
+    assert!(base.scene.cells.len() > 100);
+    for cell in &base.scene.cells {
+        if let crate::view::scene::Cell::Shown { terrain, .. } = cell {
+            assert_eq!(
+                base.scene.id(terrain.id),
+                base.scene.ids[usize::from(extract_id(terrain.id))]
+            );
+        }
+    }
+
+    // 1. First encode produces a full snapshot identical to raw Snapshot JSON.
+    let mut encoder = SceneEncoder::new();
+    let full_json = serde_json::to_value(encoder.encode(&base)).unwrap();
+    let raw_json = serde_json::to_value(&base).unwrap();
+    assert_eq!(full_json, raw_json);
+    assert!(full_json["scene"].get("delta").is_none());
+
+    let mut client = TestSceneState::new();
+    client.apply(&full_json["scene"]);
+
+    // 2. Identical next turn produces a minimal delta with 0 cells.
+    let mut same = base.clone();
+    same.action += 1;
+    let same_wire = serde_json::to_string(&encoder.encode(&same)).unwrap();
+    let full_wire = serde_json::to_string(&raw_json).unwrap();
+    let same_val: Value = serde_json::from_str(&same_wire).unwrap();
+    assert_eq!(same_val["scene"]["delta"], true);
+    assert!(same_val["scene"]["cells"].as_array().unwrap().is_empty());
+    assert!(same_val["scene"].get("ids").is_none());
+    assert!(same_val["scene"].get("ids_append").is_none());
+    assert!(
+        same_wire.len() * 4 < full_wire.len(),
+        "expected >=4x smaller delta on unchanged turn: delta={} full={}",
+        same_wire.len(),
+        full_wire.len()
+    );
+    client.apply(&same_val["scene"]);
+
+    // 3. Adding a new field in an early visible row inserts a new BN id mid-table
+    //    (shifting all subsequent raw `Id` indices in `Scene::new`), yet the
+    //    encoder remaps cleanly into its append-only id table, emits zero
+    //    spurious diffs for unchanged shifted-id cells, and reconstructs 100% identically.
+    let first_shown_at = base
+        .scene
+        .cells
+        .iter()
+        .find_map(|c| match *c {
+            crate::view::scene::Cell::Shown { at, .. } => Some(at),
+            _ => None,
+        })
+        .expect("at least one shown cell");
+    game.mission
+        .world
+        .add_field(first_shown_at, crt_core::FieldKind::Blood, 1)
+        .unwrap();
+    let mut reordered = Snapshot::new(&game, Status::default(), Language::En);
+    reordered.action = same.action + 1;
+    assert_ne!(
+        reordered.scene.ids, base.scene.ids,
+        "new field in first shown row should shift raw scene.ids"
+    );
+    let reordered_val = serde_json::to_value(encoder.encode(&reordered)).unwrap();
+    assert_eq!(reordered_val["scene"]["delta"], true);
+    assert_eq!(
+        reordered_val["scene"]["cells"].as_array().unwrap().len(),
+        1,
+        "only the single blood-stained tile should be sent despite raw id shift"
+    );
+    assert!(reordered_val["scene"]["ids_append"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v.as_str().is_some_and(|s| s.contains("blood"))));
+    client.apply(&reordered_val["scene"]);
+    let mut expected_reordered = TestSceneState::new();
+    expected_reordered.apply(&serde_json::to_value(&reordered).unwrap()["scene"]);
+    assert_eq!(client.resolved_cells(), expected_reordered.resolved_cells());
+
+    // 4. Small single-cell removal (<=64 -> delta with `removed`).
+    let mut small_remove = reordered.clone();
+    small_remove.action += 1;
+    let removed_cell = small_remove.scene.cells.remove(0);
+    let removed_at = removed_cell.at();
+    let rem_val = serde_json::to_value(encoder.encode(&small_remove)).unwrap();
+    assert_eq!(rem_val["scene"]["delta"], true);
+    assert_eq!(
+        rem_val["scene"]["removed"],
+        json!([[removed_at.x, removed_at.y]])
+    );
+    client.apply(&rem_val["scene"]);
+    let mut expected_small = TestSceneState::new();
+    expected_small.apply(&serde_json::to_value(&small_remove).unwrap()["scene"]);
+    assert_eq!(client.resolved_cells(), expected_small.resolved_cells());
+
+    // 5. Large removal (>64 cells) resets cleanly to a full snapshot.
+    let mut large_remove = small_remove.clone();
+    large_remove.action += 1;
+    large_remove.scene.cells.truncate(10);
+    let reset_val = serde_json::to_value(encoder.encode(&large_remove)).unwrap();
+    assert!(reset_val["scene"].get("delta").is_none());
+    assert_eq!(reset_val["scene"]["cells"].as_array().unwrap().len(), 10);
+    client.apply(&reset_val["scene"]);
+    assert_eq!(client.cells.len(), 10);
+
+    // 6. Zone and floor transitions always emit full snapshots.
+    let mut next_floor = large_remove.clone();
+    next_floor.action += 1;
+    next_floor.scene.floor = -1;
+    let floor_val = serde_json::to_value(encoder.encode(&next_floor)).unwrap();
+    assert!(floor_val["scene"].get("delta").is_none());
+    assert_eq!(floor_val["scene"]["floor"], -1);
+
+    let mut next_zone = next_floor.clone();
+    next_zone.action += 1;
+    next_zone.scene.zone = "shelter".into();
+    let zone_val = serde_json::to_value(encoder.encode(&next_zone)).unwrap();
+    assert!(zone_val["scene"].get("delta").is_none());
+    assert_eq!(zone_val["scene"]["zone"], "shelter");
+}
+
+/// Verifies over a live loopback WebSocket that incremental turns transmit
+/// compact deltas with exact Player/Watcher reconstruction parity, while
+/// initial connect, late-joining watcher, and reconnect always get full scenes.
+#[test]
+fn live_loopback_ws_delta_saves_bandwidth_and_preserves_watcher_parity() {
+    let dir = TempDir::new("delta-live");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: false,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            serve_on(listener, &mut game, config, &mut storage, server_shutdown).unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let mut player = WsClient::connect(addr, "/ws?role=player").unwrap();
+        let (_, welcome_raw) = player.recv_raw();
+        let welcome: Value = serde_json::from_slice(&welcome_raw).unwrap();
+        assert!(welcome["snapshot"]["scene"].get("delta").is_none());
+        let mut p_state = TestSceneState::new();
+        p_state.apply(&welcome["snapshot"]["scene"]);
+
+        // Wait turn + movement steps + language toggle emit compact deltas.
+        let mut wait_bytes = 0usize;
+        let mut delta_bytes = Vec::new();
+        for key in ["5", "l", "l", "h", "j", "k"] {
+            player.send_json(&json!({"type": "command", "command": {"cmd": "key", "key": key}}));
+            let (_, frame_raw) = player.recv_raw();
+            let msg: Value = serde_json::from_slice(&frame_raw).unwrap();
+            assert_eq!(msg["snapshot"]["scene"]["delta"], true);
+            if key == "5" {
+                wait_bytes = frame_raw.len();
+            }
+            delta_bytes.push(frame_raw.len());
+            p_state.apply(&msg["snapshot"]["scene"]);
+        }
+        player.send_json(&json!({"type": "language", "language": "en"}));
+        let (_, lang_raw) = player.recv_raw();
+        let lang_msg: Value = serde_json::from_slice(&lang_raw).unwrap();
+        assert_eq!(lang_msg["snapshot"]["scene"]["delta"], true);
+        assert!(lang_msg["snapshot"]["scene"]["cells"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(lang_msg["snapshot"]["scene"].get("mem").is_none());
+        p_state.apply(&lang_msg["snapshot"]["scene"]);
+
+        // Wait & language frames drop >10x vs full welcome, and even doorway
+        // FOV-sweep movement frames average >3x smaller than full welcome.
+        assert!(
+            wait_bytes * 8 < welcome_raw.len(),
+            "expected >=8x smaller wait frame: wait={wait_bytes} welcome={}",
+            welcome_raw.len()
+        );
+        assert!(
+            lang_raw.len() * 8 < welcome_raw.len(),
+            "expected >=8x smaller lang frame: lang={} welcome={}",
+            lang_raw.len(),
+            welcome_raw.len()
+        );
+        let avg_delta = delta_bytes.iter().sum::<usize>() / delta_bytes.len();
+        assert!(
+            avg_delta * 3 < welcome_raw.len(),
+            "expected >=3x smaller incremental frames: avg_delta={avg_delta} welcome={}",
+            welcome_raw.len()
+        );
+
+        // Late-joining watcher receives a FULL welcome whose cells match player's
+        // delta-reconstructed scene 100% cell-for-cell!
+        let mut watcher = WsClient::connect(addr, "/ws?role=watch").unwrap();
+        let w_welcome = watcher.recv_json();
+        assert!(w_welcome["snapshot"]["scene"].get("delta").is_none());
+        let mut w_state = TestSceneState::new();
+        w_state.apply(&w_welcome["snapshot"]["scene"]);
+        assert_eq!(p_state.resolved_cells(), w_state.resolved_cells());
+
+        // Subsequent step broadcasts deltas to both player and watcher in lockstep.
+        player.send_json(&json!({"type": "command", "command": {"cmd": "key", "key": "l"}}));
+        let p_step = player.recv_json();
+        let w_step = watcher.recv_json();
+        assert_eq!(p_step["snapshot"]["scene"]["delta"], true);
+        assert_eq!(w_step["snapshot"]["scene"]["delta"], true);
+        p_state.apply(&p_step["snapshot"]["scene"]);
+        w_state.apply(&w_step["snapshot"]["scene"]);
+        assert_eq!(p_state.resolved_cells(), w_state.resolved_cells());
+
+        // Reconnect receives a fresh full welcome matching current reconstructed state.
+        player.send_close();
+        drop(player);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut player2 = None;
+        while Instant::now() < deadline {
+            if let Ok(client) = WsClient::connect(addr, "/ws?role=player") {
+                player2 = Some(client);
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let mut player2 = player2.expect("reconnected player");
+        let p2_welcome = player2.recv_json();
+        assert!(p2_welcome["snapshot"]["scene"].get("delta").is_none());
+        let mut p2_state = TestSceneState::new();
+        p2_state.apply(&p2_welcome["snapshot"]["scene"]);
+        assert_eq!(p2_state.resolved_cells(), w_state.resolved_cells());
+
+        player2.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
+        let _ = player2.recv_json();
+        let _ = watcher.recv_json();
+        server.join().unwrap();
+    });
 }
