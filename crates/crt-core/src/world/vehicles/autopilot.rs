@@ -654,6 +654,9 @@ pub(in crate::world) struct BnAutopilot {
     pub follow_distance: u16,
     /// BN `cruise_velocity` with `cruise_on`, or 0.
     pub cruise_velocity: i32,
+    /// BN `is_patrolling`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub patrol: bool,
 }
 
 /// Autopilot parameters imported from a BN save (`b-vehicle-parts`).
@@ -879,6 +882,29 @@ impl World<'_> {
         Ok(())
     }
 
+    /// BN `autopilot_patrol`: the box around the VEHICLE_PATROL zones within
+    /// 60 squares of the vehicle.
+    fn bn_patrol_box(&self, from: Point) -> Option<[Point; 2]> {
+        let squares = self
+            .loot_zones()
+            .filter(|zone| zone.enabled() && zone.kind() == "VEHICLE_PATROL")
+            .flat_map(|zone| self.loot_zone_squares(zone))
+            .filter(|at| at.x.abs_diff(from.x).max(at.y.abs_diff(from.y)) <= 60);
+        squares.fold(None, |held, at| {
+            let [low, high] = held.unwrap_or([at, at]);
+            Some([
+                Point {
+                    x: low.x.min(at.x),
+                    y: low.y.min(at.y),
+                },
+                Point {
+                    x: high.x.max(at.x),
+                    y: high.y.max(at.y),
+                },
+            ])
+        })
+    }
+
     /// Let the vehicles of a BN save go on as they drove there. BN runs a
     /// following vehicle only while its engine runs, and cruise only under a
     /// driver. A vehicle without what that needs stays parked.
@@ -898,18 +924,26 @@ impl World<'_> {
                 && engine_was_on
                 && v.has_autopilot(&data)
                 && v.source(&data, 2).is_some();
+            let patrol_zone = (!follow
+                && record.patrol
+                && engine_was_on
+                && v.has_autopilot(&data)
+                && v.source(&data, 2).is_some())
+            .then(|| self.bn_patrol_box(v.origin))
+            .flatten();
             // Only the boarded vehicle has kept its engine by now.
-            let cruise = (!follow && v.engine_on && record.cruise_velocity != 0)
-                .then(|| {
-                    let catalog = self.map.catalog();
-                    v.native_speed(&data, catalog, record.cruise_velocity)
-                })
-                .filter(|&speed| speed != 0)
-                .map(|speed| speed.clamp(-2, 4));
-            if !follow && cruise.is_none() {
+            let cruise =
+                (!follow && patrol_zone.is_none() && v.engine_on && record.cruise_velocity != 0)
+                    .then(|| {
+                        let catalog = self.map.catalog();
+                        v.native_speed(&data, catalog, record.cruise_velocity)
+                    })
+                    .filter(|&speed| speed != 0)
+                    .map(|speed| speed.clamp(-2, 4));
+            if !follow && patrol_zone.is_none() && cruise.is_none() {
                 continue;
             }
-            let engine_on = follow || v.engine_on;
+            let engine_on = follow || patrol_zone.is_some() || v.engine_on;
             self.import_autopilot(
                 id,
                 ImportedAutopilot {
@@ -917,11 +951,13 @@ impl World<'_> {
                     cruise,
                     mode: if follow {
                         AutopilotMode::Follow
+                    } else if patrol_zone.is_some() {
+                        AutopilotMode::Patrol
                     } else {
                         AutopilotMode::Off
                     },
                     follow_distance: record.follow_distance,
-                    patrol_zone: None,
+                    patrol_zone,
                     target: None,
                 },
             )?;

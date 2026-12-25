@@ -326,8 +326,69 @@ impl World<'_> {
         }
         match self.shove_grabbed_vehicle(dir) {
             Ok(()) => Outcome::Moved,
-            Err(_) => Outcome::Blocked,
+            Err(why) => {
+                self.spend_failed_drag(dir, why);
+                Outcome::Blocked
+            }
         }
+    }
+
+    /// BN `grabbed_veh_move` keeps the hand on the vehicle when a step fails,
+    /// but the try still costs: a second's 100 moves when the vehicle is too
+    /// heavy, and the whole effort when it runs into something.
+    fn spend_failed_drag(&mut self, dir: Direction, why: ShoveRefusal) {
+        let Some(drag) = self.drag_plan(dir) else {
+            return;
+        };
+        let Some(grab) = self.vehicle_grab() else {
+            return;
+        };
+        let strength = self.survivor.map_or(0, |s| u32::from(s.strength));
+        let effort = match why {
+            ShoveRefusal::TooHeavy { .. } => None,
+            // Only the vehicle running into something was an effort.
+            ShoveRefusal::Blocked => {
+                let moves = |by| self.clone().nudge_vehicle(grab.vehicle, by);
+                if moves(drag.by) || drag.other.is_some_and(moves) {
+                    return;
+                }
+                let Some((required, _)) = self.drag_effort(grab.vehicle) else {
+                    return;
+                };
+                Some(required)
+            }
+            _ => return,
+        };
+        self.clear_action_feedback();
+        let load = self.load();
+        let speed = self.speed_with_load(load);
+        let cost = effort.map_or(100, |required| {
+            self.strain(grab.vehicle, required, strength)
+        });
+        let elapsed = movement::elapsed_at_speed(cost, speed);
+        self.advance_action_clock(Outcome::Blocked, cost, elapsed, load, false);
+        self.settle_vehicle_grab();
+    }
+
+    /// BN `u.moves -= 400 * str_req / str`, the stamina and the strain. Returns
+    /// the moves.
+    fn strain(&mut self, id: u32, required: u32, strength: u32) -> u32 {
+        let effort = strength.max(1);
+        let mut cost = 400u32.saturating_mul(required) / effort;
+        let mut rolls = Random(STRAIN_SALT ^ self.elapsed_moves ^ u64::from(id) << 40);
+        let exertion = rolls.below(6) as u32 + required;
+        if exertion >= strength {
+            cost = cost.saturating_add(200);
+            if exertion > strength + 1 {
+                self.add_pain(1);
+            }
+        }
+        if let Some(s) = self.survivor.as_mut() {
+            s.stamina = s
+                .stamina
+                .saturating_sub(200u32.saturating_mul(required) / effort);
+        }
+        cost
     }
 
     /// Walk one square in `dir` with the grabbed vehicle in hand: push, pull
@@ -402,22 +463,7 @@ impl World<'_> {
                 return Err(ShoveRefusal::Blocked);
             }
         }
-        // BN `u.moves -= 400 * str_req / str`, the stamina and the strain.
-        let effort = strength.max(1);
-        cost = cost.saturating_add(400u32.saturating_mul(required_str) / effort);
-        let mut rolls = Random(STRAIN_SALT ^ next.elapsed_moves ^ u64::from(grab.vehicle) << 40);
-        let exertion = rolls.below(6) as u32 + required_str;
-        if exertion >= strength {
-            cost = cost.saturating_add(200);
-            if exertion > strength + 1 {
-                next.add_pain(1);
-            }
-        }
-        if let Some(s) = next.survivor.as_mut() {
-            s.stamina = s
-                .stamina
-                .saturating_sub(200u32.saturating_mul(required_str) / effort);
-        }
+        cost = cost.saturating_add(next.strain(grab.vehicle, required_str, strength));
         if !wheeled {
             // Scraping along the ground.
             let volume = required_str.saturating_mul(2).min(80) as u8;
@@ -637,6 +683,21 @@ mod tests {
         assert!(matches!(err, ShoveRefusal::TooHeavy { .. }));
         assert_eq!(heavy.vehicle(hvid).unwrap().origin, before_pos);
         assert_eq!(heavy.player, before_player);
+
+        // As a step of the game the same tries cost time, as BN's
+        // `grabbed_veh_move`, and the hand stays on the vehicle.
+        let (held, time) = (heavy.vehicle_grab(), heavy.elapsed_moves);
+        assert_eq!(heavy.apply(Action::Step(Direction::East)), Outcome::Blocked);
+        assert!(heavy.elapsed_moves > time);
+        assert_eq!(heavy.vehicle_grab(), held);
+        assert_eq!(heavy.player, before_player);
+        let (held, time) = (blocked.vehicle_grab(), blocked.elapsed_moves);
+        assert_eq!(
+            blocked.apply(Action::Step(Direction::East)),
+            Outcome::Blocked
+        );
+        assert!(blocked.elapsed_moves > time);
+        assert_eq!(blocked.vehicle_grab(), held);
 
         // Release clears grab state.
         assert!(w.release_vehicle_grab().is_some());

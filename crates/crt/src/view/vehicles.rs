@@ -917,7 +917,11 @@ impl View {
             if let Some(need) = work.and_then(|work| world.vehicle_jacking(v.id, &work)) {
                 let text = format!(
                     "{} {} {} {}  ({})",
-                    tr("필요: 잭", "Needs jack"),
+                    if need.lift {
+                        tr("필요: 인양기", "Needs lift")
+                    } else {
+                        tr("필요: 잭", "Needs jack")
+                    },
                     need.level,
                     tr("또는 힘", "or strength"),
                     need.strength,

@@ -36,6 +36,8 @@ pub(super) struct Raw {
     zones: Vec<Value>,
     other_tow_point: Option<Abs>,
     is_following: bool,
+    /// BN patrols the VEHICLE_PATROL zones around the vehicle.
+    is_patrolling: bool,
     follow_distance: Option<i64>,
     /// BN writes `true` for a new vehicle.
     cruise_on: Option<bool>,
@@ -82,10 +84,11 @@ pub(super) fn read(
     } else {
         0
     };
-    if raw.is_following || cruise_velocity != 0 {
+    if raw.is_following || raw.is_patrolling || cruise_velocity != 0 {
         parked.links.engine_on = engine_on;
         parked.links.autopilot = Some(BnAutopilot {
             follow: raw.is_following,
+            patrol: raw.is_patrolling,
             follow_distance: raw
                 .follow_distance
                 .and_then(|n| u16::try_from(n).ok())

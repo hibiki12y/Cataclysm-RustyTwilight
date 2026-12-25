@@ -71,7 +71,76 @@ impl VehiclePart {
     }
 }
 
+/// A vehicle tank beside the survivor that a pump can fill.
+pub(in crate::world) struct PumpTank {
+    pub(in crate::world) vehicle: u32,
+    pub(in crate::world) part: usize,
+    pub(in crate::world) name: String,
+}
+
 impl World<'_> {
+    /// BN `handle_liquid` offers every vehicle with a part in reach, one
+    /// square around the survivor, whose tank can take this liquid.
+    pub(in crate::world) fn pump_tanks(&self, liquid: &str) -> Vec<PumpTank> {
+        let Some(fleet) = self.fleet.as_ref() else {
+            return Vec::new();
+        };
+        let data = self.map.catalog();
+        let mut tanks = Vec::new();
+        for v in self.vehicles() {
+            if v.zone != self.active_zone() || v.folded_item.is_some() || !self.nearby(v) {
+                continue;
+            }
+            for (part, p) in v.parts.iter().enumerate() {
+                let def = &fleet.data.parts()[&p.part];
+                if p.room(data, def, liquid) > 0 {
+                    let vehicle = v.identity.as_ref().and_then(|i| i.name.as_deref());
+                    let vehicle = vehicle.unwrap_or(&v.prototype);
+                    let tank = data
+                        .item_kind(&def.item)
+                        .and_then(|kind| self.item_definition(kind))
+                        .map_or(def.item.as_str(), |d| d.name.as_str());
+                    tanks.push(PumpTank {
+                        vehicle: v.id,
+                        part,
+                        name: format!("{vehicle}: {tank}"),
+                    });
+                }
+            }
+        }
+        tanks
+    }
+
+    /// Put up to `amount` of a liquid from outside into this tank, and return
+    /// how much it took.
+    pub(in crate::world) fn fill_vehicle_tank(
+        &mut self,
+        id: u32,
+        part: usize,
+        liquid: &str,
+        amount: u32,
+    ) -> Result<u32> {
+        let fleet = self.fleet.as_ref().context("no vehicles")?;
+        let data = fleet.data.clone();
+        let items = self.map.catalog();
+        let tracked = self.tank_liquids_enabled();
+        let incoming = TankLiquid::fresh(items, liquid, self.tank_turn());
+        let p = self
+            .vehicle(id)
+            .and_then(|v| v.parts.get(part))
+            .context("no such tank")?;
+        let taken = amount.min(p.room(items, &data.parts()[&p.part], liquid));
+        ensure!(taken > 0, "no compatible tank space");
+        let p = &mut self.vehicle_mut(id).parts[part];
+        if tracked {
+            p.receive(liquid, taken, amount, incoming);
+        } else {
+            p.fuel = Some(liquid.into());
+            p.charges += taken;
+        }
+        Ok(taken)
+    }
+
     /// BN `vehicle::drain` of a liquid: the tanks empty in part order.
     pub(in crate::world) fn drain_vehicle_liquid(&mut self, id: u32, name: &str, amount: u32) {
         let mut left = amount;

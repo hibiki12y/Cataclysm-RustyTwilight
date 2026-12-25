@@ -257,6 +257,16 @@ impl Client {
         }
     }
 
+    /// Whether the next turn of a car that drives itself may pass now.
+    fn drives(&self, session: &Session) -> bool {
+        session.autodriving().is_some()
+            && session.question.is_none()
+            && !self.settings
+            && self.tongue.is_none()
+            && self.menu.is_none()
+            && self.slots.selected.is_none()
+    }
+
     fn persist(&mut self) {
         if let Some(audio) = &self.audio {
             audio.update(&self.prefs);
@@ -901,6 +911,7 @@ impl Window<'_, '_, '_> {
         let mut shown = Snapshot::new(session, client.status(None), client.language);
         let _ = client.sound_cursor.take(&shown.heard);
         let text_input = display.canvas.window().subsystem().text_input();
+        let mut driven = Instant::now();
         loop {
             let covered = client.settings || client.tongue.is_some() || client.menu.is_some();
             let naming = composing(session) && !covered && client.slots.selected.is_none();
@@ -932,7 +943,10 @@ impl Window<'_, '_, '_> {
                 }
             }
             paint(session, client, display, &shown)?;
+            // A car that drives itself takes the next turn on its own.
+            let driving = client.drives(session);
             let walking = client.walk.as_ref().and_then(|walk| walk.due);
+            let walking = walking.or_else(|| driving.then(|| driven + DRIVE_STEP));
             let event = if let Some((started, _, _)) = client.camera.motion {
                 if started.elapsed() >= Duration::from_millis(135) {
                     client.camera.motion = None;
@@ -960,7 +974,9 @@ impl Window<'_, '_, '_> {
                 }
             }
             let due = client.walk.as_ref().and_then(|walk| walk.due);
+            let due = due.or_else(|| client.drives(session).then(|| driven + DRIVE_STEP));
             if due.is_some_and(|due| Instant::now() >= due) {
+                driven = Instant::now();
                 let stride = Request::Game(client::Command::Stride {});
                 client.handle(stride, session, storage, &mut shown);
             }
@@ -968,6 +984,9 @@ impl Window<'_, '_, '_> {
         Ok(())
     }
 }
+
+/// The time between two turns of a car that drives itself, as of a walk.
+const DRIVE_STEP: Duration = Duration::from_millis(165);
 
 /// Draw the snapshot. The game itself only answers what is on one square.
 fn paint(

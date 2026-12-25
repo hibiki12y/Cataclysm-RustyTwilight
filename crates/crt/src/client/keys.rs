@@ -18,6 +18,7 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.text_field().is_some()
         || game.map_cursor().is_some()
         || game.panel().is_some_and(|menu| !menu.pages.is_empty())
+        || game.autodriving().is_some()
     {
         Some('\u{1b}')
     } else {
@@ -30,6 +31,15 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
 pub(crate) fn answer(key: Option<Input>) -> Command {
     Command::Answer {
         yes: matches!(key, Some(Input::Char('y' | 'Y'))),
+    }
+}
+
+/// A key of the player while the car drives itself. It stops the car: only the
+/// front end lets the next turn pass, with `Stride`.
+pub(crate) fn interrupt(game: &Session, command: Command) -> Command {
+    match command {
+        Command::Key { key } if game.autodrive_takes(key) => Command::Key { key: '\u{1b}' },
+        command => command,
     }
 }
 

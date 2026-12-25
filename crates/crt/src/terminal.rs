@@ -514,8 +514,25 @@ fn interact<'a>(
 
         // Presses that arrived during the last command were not waited for.
         let ready = Instant::now();
+        // A car that drives itself takes the next turn when no key comes.
+        let driving = session.autodriving().is_some()
+            && session.question.is_none()
+            && keyboard.actions.is_none()
+            && slots.selected.is_none()
+            && !too_small(size);
         let event = match keyboard.ahead.take() {
             Some(event) => event,
+            None if driving && !event::poll(TICK)? && !lost.load(Ordering::Relaxed) => {
+                let desk = Desk {
+                    slots: &mut slots,
+                    walk: &mut walk,
+                    storage: &mut *storage,
+                };
+                busy.store(true, Ordering::Relaxed);
+                let _paced = client::apply(Command::Stride {}, session, desk);
+                busy.store(false, Ordering::Relaxed);
+                continue;
+            }
             None => match next_event(&lost)? {
                 Some(event) => event,
                 None => break,

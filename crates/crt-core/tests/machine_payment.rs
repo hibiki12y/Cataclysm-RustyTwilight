@@ -6,7 +6,7 @@ use std::{path::Path, sync::OnceLock};
 
 use crt_core::{
     work::{Answer, Offer, Target, WorkEnd},
-    BnSave, Calendar, Catalog, MapLibrary, MapSpec, Point, Survivor, Wave, World,
+    BnSave, Calendar, Catalog, Direction, MapLibrary, MapSpec, Point, Survivor, Wave, World,
 };
 use serde_json::json;
 
@@ -266,6 +266,62 @@ fn station(wave: Wave) -> World<'static> {
         .enable_settlement(Calendar::new(0, 12, 14).unwrap())
         .unwrap();
     world
+}
+
+/// What: the pump fills the tank of a vehicle beside the survivor. Why: BN
+/// `handle_liquid` offers every vehicle one square around. How: pay at the
+/// console, park a motorcycle by the survivor, pick its tank in the list of the
+/// pump, and go on from a save.
+#[test]
+fn a_pump_fills_the_tank_of_a_vehicle_in_reach() {
+    let park = || {
+        let map: MapSpec = serde_json::from_value(json!({
+            "rows": [".........", ".A.C.....", "..PT.....", ".........", "........."],
+            "fill_ter": "t_floor",
+            "terrain": {"A": "t_atm", "P": "t_gas_pump", "T": "t_gas_tank"},
+            "furniture": {"C": "f_aut_gas_console"},
+            "place_item": [{"item": "gasoline", "x": 3, "y": 2, "repeat": 40}],
+        }))
+        .unwrap();
+        let catalog = &data().0;
+        let map = map.build_populated(catalog, 1).unwrap();
+        let mut world = World::from_frontier(map, 1, Point { x: 2, y: 1 }).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(catalog)).unwrap();
+        let date = Calendar::new(0, 12, 14).unwrap();
+        world.enable_settlement(date).unwrap();
+        world
+            .enable_vehicles(catalog.vehicle_catalog().unwrap(), date)
+            .unwrap();
+        world
+    };
+    let mut world = park();
+    let car = world
+        .spawn_vehicle("motorcycle", Point { x: 2, y: 0 }, Direction::East, 0)
+        .unwrap();
+    let pump = Point { x: 2, y: 2 };
+    let console = Point { x: 3, y: 1 };
+    let held = |world: &World<'_>| -> u32 {
+        let car = world.vehicle(car).unwrap();
+        car.parts.iter().map(|p| p.charges).sum()
+    };
+    assert_eq!(held(&world), 0);
+    card(&mut world, Point { x: 1, y: 1 }, 10_000);
+    run(&mut world, "pay_gas", console, "buy/1", Some(3));
+    let pick = offers(&world, "gas_pump", pump)
+        .into_iter()
+        .map(|o| o.order.pick)
+        .find(|pick| pick.starts_with("veh/"))
+        .expect("the tank of the motorcycle is a row");
+    let mut world = reload(&world, park());
+    let before = world.elapsed_moves();
+    run(&mut world, "gas_pump", pump, &pick, None);
+    assert!(world.elapsed_moves() >= before + 1_000);
+    let poured = held(&world);
+    let spilled = units(&world, "gasoline", Some(world.player()));
+    assert!(poured > 0 || spilled > 0);
+    let left = units(&world, "gasoline", Some(pump));
+    assert_eq!(poured + spilled + left, 3_000);
 }
 
 /// What: a campaign of the rules before this package offers none of these

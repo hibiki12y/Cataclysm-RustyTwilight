@@ -116,6 +116,10 @@ impl World<'_> {
             "item out of reach"
         );
         let kind = self.item_id(instance.kind).to_owned();
+        let saved_parts = self
+            .item_state(item)
+            .and_then(|s| s.vars.get("folding_bicycle_parts"))
+            .cloned();
         let packed = self
             .fleet
             .iter()
@@ -141,6 +145,9 @@ impl World<'_> {
         } else {
             let fuel = if rule.full_battery { 100 } else { 0 };
             let id = next.spawn_vehicle(&rule.vehicle, origin, Direction::East, fuel)?;
+            if let Some(raw) = saved_parts.as_deref() {
+                next.restore_folded_damage(id, raw);
+            }
             let data = &next.fleet.as_ref().expect("fleet").data;
             let foldable = next
                 .vehicle(id)
@@ -159,6 +166,54 @@ impl World<'_> {
 }
 
 impl World<'_> {
+    /// Restore part HP saved in BN `item_vars.folding_bicycle_parts` (both
+    /// legacy space-separated integers and serialized part JSON objects).
+    /// BN `unfold_vehicle_iuse::use` has an inverted `has_var` guard that skips
+    /// this block; restoring matches the intended damage preservation.
+    fn restore_folded_damage(&mut self, id: u32, raw: &str) {
+        let Some(fleet) = &self.fleet else {
+            return;
+        };
+        let data = fleet.data.clone();
+        let items = self.map.catalog();
+        let hps: Vec<Option<u16>> = if raw.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+            raw.split_whitespace()
+                .filter_map(|tok| tok.parse::<i64>().ok())
+                .map(|hp| Some(hp.max(0) as u16))
+                .collect()
+        } else if let Ok(parts) = serde_json::from_str::<Vec<Value>>(raw) {
+            parts
+                .into_iter()
+                .map(|src| {
+                    if let Some(hp) = src.get("hp").and_then(Value::as_i64) {
+                        return Some(hp.max(0) as u16);
+                    }
+                    let damaged = src["base"]["damaged"].as_i64()?;
+                    let part_id = src["id"].as_str()?;
+                    let def = data.parts().get(part_id)?;
+                    let max = items
+                        .item_definition(&def.item)
+                        .and_then(|d| d.durability)
+                        .map_or(4, |d| d.max_damage)
+                        .max(1)
+                        .saturating_mul(1000);
+                    let clamped = damaged.clamp(0, i64::from(max)) as u64;
+                    let lost = u64::from(def.durability) * clamped / u64::from(max);
+                    Some(def.durability.saturating_sub(lost as u16))
+                })
+                .collect()
+        } else {
+            return;
+        };
+        let v = self.vehicle_mut(id);
+        for (dst, saved_hp) in v.parts.iter_mut().zip(hps) {
+            if let Some(hp) = saved_hp {
+                let dur = data.parts()[&dst.part].durability;
+                dst.hp = hp.min(dur);
+            }
+        }
+    }
+
     /// A saved `converts_to` names an item that unfolds. Its package is an
     /// ordinary item, so it may have been used up or packed away since.
     pub(super) fn converted_vehicle_ok(&self, v: &super::Vehicle) -> bool {

@@ -18,6 +18,11 @@ const LIST: &str = "vehicle-devices";
 
 /// A BN survivor who knows engines, with a tame horse to the east.
 fn imported() -> Mission<'static> {
+    imported_with(None)
+}
+
+/// The same, with the overmap people of the save.
+fn imported_with(people: Option<Value>) -> Mission<'static> {
     use std::{
         fs,
         sync::atomic::{AtomicUsize, Ordering},
@@ -39,6 +44,10 @@ fn imported() -> Mission<'static> {
             "effects":{"pet":pet}}]});
     let path = dir.join("test.sav");
     fs::write(&path, format!("# version 30\n{player}")).unwrap();
+    if let Some(people) = people {
+        let overmap = json!({"layers":vec![json!([["field",32400]]);21],"npcs":people});
+        fs::write(dir.join("o.0.0"), format!("# version 30\n{overmap}")).unwrap();
+    }
     let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]);
     fs::write(dir.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
     let save = crt_core::BnSave::load_world(&path, data);
@@ -498,4 +507,83 @@ fn the_work_list_picks_a_car_door() {
     let saved = json!(game.mission.world.snapshot().unwrap());
     let copy = replayed(&game);
     assert_eq!(json!(copy.mission.world.snapshot().unwrap()), saved);
+}
+
+/// What: a sled drives off with its horse still in the harness, and the screen
+/// shows it. Why: no screen test drove with a hitched animal. How: harness and
+/// board in the rules, drive with the keys of the vehicle menu, replay.
+#[test]
+fn a_harnessed_horse_pulls_the_sled() {
+    use crt_core::vehicles::{FittingKind::Harness, VehicleAction};
+    let mission = imported();
+    let ready = |world: &mut World, sled: u32| {
+        let fittings = world.vehicle_fittings(sled);
+        let Some(yoke) = fittings.iter().find(|f| f.kind == Harness) else {
+            return false;
+        };
+        let slot = world.monsters()[0].spawn_index();
+        world.harness_animal(sled, yoke.part, slot).is_ok()
+            && world.vehicle_action(sled, VehicleAction::Board).is_ok()
+            && world.vehicle_action(sled, VehicleAction::Start).is_ok()
+    };
+    let (mut mission, sled) = placed(&mission, "dogsled", |world, sled| {
+        let mut copy = world.clone();
+        ready(&mut copy, sled)
+            && copy
+                .vehicle_action(
+                    sled,
+                    VehicleAction::Drive {
+                        steer: 0,
+                        throttle: 1,
+                    },
+                )
+                .is_ok_and(|_| copy.player() != world.player())
+    });
+    assert!(ready(&mut mission.world, sled));
+    let mut game = Session::new(mission);
+    let from = game.mission.world.player();
+    let horse = game.mission.world.monsters()[0].position;
+    game.replay("$w.").unwrap();
+    let world = &game.mission.world;
+    let to = world.player();
+    assert_ne!(to, from);
+    let pulled = world.monsters()[0].position;
+    assert_eq!(
+        (
+            i32::from(pulled.x) - i32::from(horse.x),
+            i32::from(pulled.y) - i32::from(horse.y)
+        ),
+        (
+            i32::from(to.x) - i32::from(from.x),
+            i32::from(to.y) - i32::from(from.y)
+        )
+    );
+    settled(&game);
+}
+
+/// What: the crew seat row gives a seat to the follower and takes it back. Why:
+/// BN's `w` of the vehicle screen had no key. How: import a follower, park a
+/// dogsled, pick the row twice, replay.
+#[test]
+fn a_seat_is_given_to_a_follower() {
+    let river = json!([{"name":"River","id":2,"abs_pos":[4,5,0],"my_fac":"your_followers",
+        "myclass":"NC_SCAVENGER","attitude":3,"str_max":9,
+        "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],
+        "body":{"torso":{"hp_cur":50,"hp_max":88}}}]);
+    let mission = imported_with(Some(river));
+    let (mission, _) = placed(&mission, "dogsled", |world, sled| {
+        crate::controls::vehicles::VehicleMenu::nearby(world)
+            .iter()
+            .any(|v| v.id == sled)
+            && !world.crew_seats(sled).is_empty()
+    });
+    let mut game = Session::new(mission);
+    open(&mut game);
+    assert!(row(&game, "Crew seat").1.contains("nobody"));
+    choose(&mut game, "Crew seat");
+    assert!(row(&game, "Crew seat").1.contains("River"));
+    settled(&game);
+    choose(&mut game, "Crew seat");
+    assert!(row(&game, "Crew seat").1.contains("nobody"));
+    settled(&game);
 }

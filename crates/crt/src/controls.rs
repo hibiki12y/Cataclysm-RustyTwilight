@@ -966,6 +966,9 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Panel && key != 'r' {
             return self.panel_key(key);
         }
+        if self.autodrive_takes(key) {
+            return self.autodrive_key(key);
+        }
         if let Some(def) = panels::bound_to(key).filter(|_| self.mode == Mode::Move) {
             return self.open_panel(def.id);
         }

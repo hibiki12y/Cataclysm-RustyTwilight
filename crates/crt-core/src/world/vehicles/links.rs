@@ -8,7 +8,7 @@ use super::{
 use crate::{
     character::StartingItem,
     world::{gates, loot_zones::LootZone},
-    Direction, MOVES_PER_TURN,
+    Direction, Point, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -264,30 +264,50 @@ fn expire(world: &mut World<'_>, id: u32, _start: u64) {
     world.refresh_vehicle_sight();
 }
 
-/// Keep the zones of a vehicle on their mounts. A racked vehicle has none on
-/// the map, and a zone that the player removed is forgotten.
+/// Where the mount `at` of `v` lies on the map. A racked vehicle is part of
+/// its carrier in BN, so its mounts lie along the rack parts that hold it.
+fn mount_square(world: &World<'_>, v: &Vehicle, at: [i16; 2]) -> Option<(String, Option<Point>)> {
+    let Some(mount) = &v.systems.racked else {
+        return Some((v.zone.clone(), v.position(at)));
+    };
+    let carrier = world.vehicle(mount.carrier)?;
+    let own: BTreeSet<_> = v.parts.iter().map(|p| p.offset).collect();
+    let mut rack: Vec<_> = mount
+        .parts
+        .iter()
+        .filter_map(|&i| carrier.parts.get(i).map(|p| p.offset))
+        .collect();
+    rack.sort_unstable();
+    let index = own.iter().position(|&o| o == at)?;
+    let held = *rack.get(index).or_else(|| rack.last())?;
+    Some((carrier.zone.clone(), carrier.position(held)))
+}
+
+/// Keep the zones of a vehicle on their mounts. A zone that the player removed
+/// is forgotten.
 fn follow(world: &mut World<'_>, id: u32, _start: u64) {
     let Some(v) = world.vehicle(id) else {
         return;
     };
-    if v.systems.vehicle_zones.is_empty() || v.systems.racked.is_some() {
+    if v.systems.vehicle_zones.is_empty() {
         return;
     }
-    let zone = v.zone.clone();
     let places: Vec<_> = v
         .systems
         .vehicle_zones
         .iter()
-        .map(|z| (z.clone(), v.position(z.at)))
+        .map(|z| (z.clone(), mount_square(world, v, z.at)))
         .collect();
     let mut kept = Vec::new();
-    for (bound, at) in places {
+    for (bound, place) in places {
         let present = world
             .vehicle(id)
             .is_some_and(|v| v.parts.iter().any(|p| p.offset == bound.at));
         if !present {
             world.drop_vehicle_zone(bound.id);
-        } else if at.map_or(true, |at| world.move_vehicle_zone(bound.id, &zone, at)) {
+        } else if place.map_or(true, |(zone, at)| {
+            at.map_or(true, |at| world.move_vehicle_zone(bound.id, &zone, at))
+        }) {
             kept.push(bound);
         }
     }

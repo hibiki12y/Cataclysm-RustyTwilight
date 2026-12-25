@@ -265,3 +265,332 @@ fn older_campaigns_do_not_unfold() {
     assert!(w.unfold_item(item, p(10, 10)).is_err());
     assert_eq!(bytes(&w), before);
 }
+
+/// What: a heavy non-`NEEDS_JACKING` part asks for `LIFT` or strength, a crane
+/// or enough strength satisfies it, `NO_LIFT_REQ` skips it, and older waves
+/// skip it too. Why: `veh-workshop` `LIFT` requirement. How: spawn a custom
+/// vehicle with `engine_v8` (250 kg) and `storage_battery_removable`, check
+/// refusal, add `engine_crane` (`crane_small`), remove, reload, check old wave.
+#[test]
+fn heavy_non_jacking_part_requires_lift_or_strength() {
+    let recipes = data().recipe_catalog().unwrap();
+    let mut w = new();
+    let spawn_with_v8 = |w: &mut World<'static>| -> (u32, usize, usize) {
+        let (mut copy, id) = (5u16..20)
+            .flat_map(|x| (5u16..20).map(move |y| (x, y)))
+            .find_map(|(x, y)| {
+                let mut next = w.clone();
+                let id = next.spawn_vehicle("car", p(x, y), East, 0).ok()?;
+                let v = next.vehicle(id)?;
+                let eng = v
+                    .parts
+                    .iter()
+                    .find(|part| part.part.starts_with("engine_"))?;
+                let eng_at = v.position(eng.offset)?;
+                next.can_access_items(eng_at).then_some((next, id))
+            })
+            .expect("a car with its engine in reach");
+        let mut snap = serde_json::to_value(copy.snapshot().unwrap()).unwrap();
+        let parts = snap["vehicles"]["vehicles"][0]["parts"]
+            .as_array_mut()
+            .unwrap();
+        let eng = parts
+            .iter()
+            .position(|part| part["part"].as_str().unwrap().starts_with("engine_"))
+            .unwrap();
+        parts[eng]["part"] = json!("engine_v8");
+        let bat = parts.len();
+        parts.push(
+            json!({"part":"storage_battery_removable","offset":[0,0],"hp":100,"fuel":null,"charges":0}),
+        );
+        copy.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| Ok(floor()))
+            .unwrap();
+        *w = copy;
+        (id, eng, bat)
+    };
+    let (id, eng, bat) = spawn_with_v8(&mut w);
+    let remove = VehicleWork::Remove(eng);
+    let need = w.vehicle_jacking(id, &remove).unwrap();
+    assert!(need.lift && !need.met() && need.strength == 25, "{need:?}");
+    // `NO_LIFT_REQ` skips the lift requirement even for a heavy battery.
+    assert_eq!(w.vehicle_jacking(id, &VehicleWork::Remove(bat)), None);
+
+    drop_item(&mut w, "wrench");
+    let before = bytes(&w);
+    let err = w
+        .vehicle_work(id, remove.clone(), recipes, &mechanic())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("lift"), "{err}");
+    assert_eq!(bytes(&w), before);
+
+    // An `engine_crane` (`LIFT 7`) satisfies the requirement.
+    let player = w.player();
+    let placed = (-2i32..=2)
+        .flat_map(|dx| (-2i32..=2).map(move |dy| (dx, dy)))
+        .any(|(dx, dy)| {
+            let at = p(
+                (i32::from(player.x) + dx) as u16,
+                (i32::from(player.y) + dy) as u16,
+            );
+            w.spawn_vehicle("engine_crane", at, East, 0).is_ok()
+        });
+    assert!(placed, "no room for engine_crane");
+    let met = w.vehicle_jacking(id, &remove).unwrap();
+    assert!(met.lift && met.jack && met.met(), "{met:?}");
+    let w = resume(new(), &w);
+    assert!(w.vehicle_jacking(id, &remove).unwrap().met());
+
+    // Older wave has no `LIFT` requirement.
+    let mut o = old();
+    let (oid, oeng, _) = spawn_with_v8(&mut o);
+    assert_eq!(o.vehicle_jacking(oid, &VehicleWork::Remove(oeng)), None);
+}
+
+/// What: piloting a rideable mech grants its strength and jack/lift rating for
+/// both `NEEDS_JACKING` and `LIFT` parts. Why: `veh-workshop` ridden mech jack
+/// and strength. How: import a BN save with `mon_mech_lifter`, mount it, park a
+/// car with `engine_v8` and a wheel, verify `vehicle_jacking` and checkpoint.
+#[test]
+fn ridden_mech_provides_jack_lift_and_strength() {
+    let load_mech = || {
+        use std::{
+            fs,
+            sync::atomic::{AtomicUsize, Ordering},
+        };
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "crt-mech-jack-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+        let bat = json!({"typeid":"huge_atomic_battery_cell","contents":{"items":[{"typeid":"battery","charges":5000}]}});
+        let sav = json!({"turn":43200,"player":{
+            "name":"Pilot","abs_pos":[5,5,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+            "skills":{"mechanics":8},"stamina":8000},
+            "active_monsters":[{"typeid":"mon_mech_lifter","pos_abs":[6,5,0],"hp":150,"friendly":-1,
+                "battery_item":bat}]});
+        let path = dir.join("test.sav");
+        fs::write(&path, format!("# version 30\n{sav}")).unwrap();
+        let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_pavement",144]]}]);
+        fs::write(dir.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+        let save = crt_core::BnSave::load_world(&path, data()).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        save
+    };
+    let build = |save: &crt_core::BnSave| {
+        let mut w = save.build_nearby(data()).unwrap();
+        w.import_bn_save(save).unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_lifecycle(81).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+            .unwrap();
+        w.enable_vehicle_assembly().unwrap();
+        w.enable_mobility(0).unwrap();
+        w.enable_environment(save.calendar(), 9).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_hazard_fields().unwrap();
+        save.populate_nearby(&mut w).unwrap();
+        w.enable_web_fields().unwrap();
+        w.enable_resident_webs().unwrap();
+        w.enable_animal_mounts(175).unwrap();
+        w.enable_animal_care().unwrap();
+        w.enable_native_rescue_dogs().unwrap();
+        w.enable_native_animal_followers().unwrap();
+        w.enable_native_pet_leashes().unwrap();
+        save.apply_combat_conditions(&mut w).unwrap();
+        w.enable_mounted_travel().unwrap();
+        w.enable_native_mount_fear().unwrap();
+        w.enable_native_pet_orders().unwrap();
+        w.enable_native_pet_bags().unwrap();
+        w.enable_native_pet_storage().unwrap();
+        w.enable_native_pet_stairs().unwrap();
+        w.enable_native_mount_stairs().unwrap();
+        w.enable_native_pet_stash().unwrap();
+        w.enable_native_pet_stash_activity().unwrap();
+        w.enable_native_mounted_combat().unwrap();
+        if !w.ranged_enabled() {
+            w.enable_ranged().unwrap();
+        }
+        w.enable_native_pet_push().unwrap();
+        w.enable_native_companions().unwrap();
+        w
+    };
+    let save = load_mech();
+    let mut w = build(&save);
+    let here = w.player();
+    let (mut w_car, car) = (-4i32..=4)
+        .flat_map(|dx| (-4i32..=4).map(move |dy| (dx, dy)))
+        .find_map(|(dx, dy)| {
+            let at = p(
+                (i32::from(here.x) + dx) as u16,
+                (i32::from(here.y) + dy) as u16,
+            );
+            let mut next = w.clone();
+            let id = next.spawn_vehicle("car", at, East, 0).ok()?;
+            let v = next.vehicle(id)?;
+            let eng = v
+                .parts
+                .iter()
+                .find(|part| part.part.starts_with("engine_"))?;
+            let eng_at = v.position(eng.offset)?;
+            (eng_at.x.abs_diff(here.x).max(eng_at.y.abs_diff(here.y)) <= 4).then_some((next, id))
+        })
+        .expect("a car near the pilot");
+    std::mem::swap(&mut w, &mut w_car);
+    let wheel = w
+        .vehicle(car)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|part| {
+            data().vehicle_catalog().unwrap().parts()[&part.part]
+                .flags
+                .contains("NEEDS_JACKING")
+        })
+        .unwrap();
+    let engine = w
+        .vehicle(car)
+        .unwrap()
+        .parts
+        .iter()
+        .position(|part| part.part.starts_with("engine_"))
+        .unwrap();
+    let before_wheel = w.vehicle_jacking(car, &VehicleWork::Remove(wheel)).unwrap();
+    let before_eng = w
+        .vehicle_jacking(car, &VehicleWork::Remove(engine))
+        .unwrap();
+    assert!(!before_wheel.jack && before_wheel.available_strength == 8);
+    assert!(before_eng.lift && !before_eng.jack && before_eng.available_strength == 8);
+
+    w.mount_animal(East).unwrap();
+    assert!(w.piloting_mech());
+    let wheel_need = w.vehicle_jacking(car, &VehicleWork::Remove(wheel)).unwrap();
+    let eng_need = w
+        .vehicle_jacking(car, &VehicleWork::Remove(engine))
+        .unwrap();
+    assert!(wheel_need.jack && wheel_need.available_strength == 30 && wheel_need.met());
+    assert!(eng_need.lift && eng_need.jack && eng_need.available_strength == 30 && eng_need.met());
+
+    let snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let mut loaded = build(&save);
+    loaded
+        .restore_snapshot(
+            &serde_json::from_value(snap.clone()).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(loaded.snapshot().unwrap()).unwrap(),
+        snap
+    );
+    let eng_after = loaded
+        .vehicle_jacking(car, &VehicleWork::Remove(engine))
+        .unwrap();
+    assert!(eng_after.jack && eng_after.available_strength == 30 && eng_after.met());
+}
+
+/// What: unfolding a BN-imported `unfold_vehicle` item restores part damage
+/// from `folding_bicycle_parts` (both JSON `base.damaged` and legacy HP ints),
+/// survives save/reload, and stays disabled in older waves. Why: `veh-workshop`
+/// BN folded damage restoration. How: import two `folding_bicycle` items with
+/// `folding_bicycle_parts`, unfold both, verify HP, checkpoint, and check old wave.
+#[test]
+fn imported_unfold_item_restores_part_damage() {
+    let import = |parts_var: &str, wave: Wave| {
+        use std::{
+            fs,
+            sync::atomic::{AtomicUsize, Ordering},
+        };
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "crt-unfold-hp-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+        let bike =
+            json!({"typeid":"folding_bicycle","item_vars":{"folding_bicycle_parts":parts_var}});
+        let sav = json!({"turn":43200,"player":{
+            "name":"Rider","abs_pos":[5,5,0],"str_max":8,"dex_max":8,"int_max":8,"per_max":8,
+            "stamina":8000,"worn":[{"typeid":"backpack"}],"inv":[bike]}});
+        let path = dir.join("test.sav");
+        fs::write(&path, format!("# version 30\n{sav}")).unwrap();
+        let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_pavement",144]]}]);
+        fs::write(dir.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+        let mut save = crt_core::BnSave::load_world(&path, data()).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        if wave != Wave::CURRENT {
+            let mut record = serde_json::to_value(&save).unwrap();
+            record["wave"] = serde_json::to_value(wave).unwrap();
+            save = serde_json::from_value(record).unwrap();
+        }
+        let mut w = save.build_nearby(data()).unwrap();
+        w.import_bn_save(&save).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+            .unwrap();
+        w.enable_vehicle_assembly().unwrap();
+        (save, w)
+    };
+    let catalog = data().vehicle_catalog().unwrap();
+    let probe = new().spawn_vehicle("bicycle", p(10, 10), East, 0).unwrap();
+    let probe_w = {
+        let mut w = new();
+        w.spawn_vehicle("bicycle", p(10, 10), East, 0).unwrap();
+        w
+    };
+    let first_part = probe_w.vehicle(probe).unwrap().parts[0].part.clone();
+    let dur = catalog.parts()[&first_part].durability;
+    let json_var = json!([{"id": first_part, "base": {"damaged": 2000}}]).to_string();
+    let (save, mut w) = import(&json_var, Wave::CURRENT);
+    let item = w
+        .instances()
+        .find(|it| w.item_id(it.kind) == "folding_bicycle")
+        .unwrap()
+        .id;
+    let at = p(w.player().x, w.player().y + 1);
+    let (bike, _) = w.unfold_item(item, at).unwrap();
+    let hp = w.vehicle(bike).unwrap().parts[0].hp;
+    assert_eq!(
+        hp,
+        dur - dur / 2,
+        "expected half durability for damaged=2000"
+    );
+
+    let snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let mut loaded = import(&json_var, Wave::CURRENT).1;
+    let _ = save;
+    loaded
+        .restore_snapshot(
+            &serde_json::from_value(snap.clone()).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+    assert_eq!(loaded.vehicle(bike).unwrap().parts[0].hp, hp);
+
+    // Legacy space-separated HP format, clamped to durability.
+    let (_, mut legacy) = import("12 9999", Wave::CURRENT);
+    let item = legacy
+        .instances()
+        .find(|it| legacy.item_id(it.kind) == "folding_bicycle")
+        .unwrap()
+        .id;
+    let (lbike, _) = legacy
+        .unfold_item(item, p(legacy.player().x, legacy.player().y + 1))
+        .unwrap();
+    assert_eq!(legacy.vehicle(lbike).unwrap().parts[0].hp, 12);
+    let second_dur = catalog.parts()[&legacy.vehicle(lbike).unwrap().parts[1].part].durability;
+    assert_eq!(legacy.vehicle(lbike).unwrap().parts[1].hp, second_dur);
+
+    // Older wave disables unfold.
+    let (_, o) = import("12", Wave::of_release("0.209.0").unwrap());
+    let oitem = o
+        .instances()
+        .find(|it| o.item_id(it.kind) == "folding_bicycle")
+        .unwrap()
+        .id;
+    assert!(!o.unfolds_vehicle(oitem));
+}
