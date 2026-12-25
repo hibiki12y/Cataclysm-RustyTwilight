@@ -214,6 +214,7 @@ impl Fields {
             .and_then(|cell| cell.get_mut(&kind))
         {
             edit(cloud);
+            self.invalidate_fire();
         }
     }
 
@@ -223,6 +224,7 @@ impl Fields {
             if cell.is_empty() {
                 self.cells.remove(&tile);
             }
+            self.invalidate_fire();
         }
     }
 
@@ -242,6 +244,7 @@ impl Fields {
             .intensity
             .saturating_add(new.intensity)
             .min(rules(map, kind).levels());
+        self.invalidate_fire();
     }
 
     fn recent(&self) -> impl Iterator<Item = (u32, FieldKind, &Cloud)> + '_ {
@@ -310,6 +313,9 @@ impl Fields {
             });
             !cell.is_empty()
         });
+        if changed {
+            self.invalidate_fire();
+        }
         changed
     }
 
@@ -507,6 +513,7 @@ impl Fields {
             .entry(i)
             .or_default()
             .insert(FieldKind::Fire, fire);
+        self.invalidate_fire();
         fuel.is_some() || before.map_or(true, |c| c.intensity != fire.intensity)
     }
 
@@ -523,6 +530,9 @@ impl Fields {
         let changed = cell.len() != before;
         if cell.is_empty() {
             self.cells.remove(&i);
+        }
+        if changed {
+            self.invalidate_fire();
         }
         changed
     }

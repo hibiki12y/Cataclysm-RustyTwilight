@@ -171,10 +171,12 @@ impl Fields {
         if cell.is_empty() {
             self.cells.remove(&i);
         }
+        self.invalidate_fire();
     }
 
-    fn set(&mut self, i: u32, kind: FieldKind, cloud: Cloud) {
+    pub(in crate::world::environment) fn set(&mut self, i: u32, kind: FieldKind, cloud: Cloud) {
         self.cells.entry(i).or_default().insert(kind, cloud);
+        self.invalidate_fire();
     }
 
     /// `field::add_field` for the stacking type `duration`: more fire on a
@@ -228,6 +230,7 @@ impl Fields {
                 }
             }
         }
+        self.invalidate_fire();
     }
 
     /// BN `ignite_fuel_field`. Whether there was a flammable puddle. A new

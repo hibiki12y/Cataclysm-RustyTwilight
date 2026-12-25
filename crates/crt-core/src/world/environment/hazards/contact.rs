@@ -253,6 +253,7 @@ impl World<'_> {
         if row.is_empty() {
             e.here.cells.remove(&i);
         }
+        e.here.invalidate_fire();
         self.invalidate_visibility();
     }
 

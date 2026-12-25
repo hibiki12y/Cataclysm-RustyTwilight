@@ -148,6 +148,7 @@ impl<'a> Map<'a> {
             self.cells[index] = self
                 .reachable_door(cell, change)
                 .context("invalid door transition")?;
+            self.sync_passage(index);
             self.originals.insert(index, cell);
             previous = Some(index);
         }

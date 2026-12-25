@@ -8,7 +8,7 @@ use anyhow::{ensure, Context, Result};
 use super::{Batch, Item, Items, World};
 use crate::Point;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(in crate::world) struct Ground {
     pub(super) batches: BTreeMap<u64, Batch>,
     pub(super) stacks: HashMap<Point, Vec<(Item, u32)>>,

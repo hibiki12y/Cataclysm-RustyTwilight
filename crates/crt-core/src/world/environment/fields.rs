@@ -27,7 +27,7 @@ pub(in crate::world) enum Glow {
 #[serde(deny_unknown_fields)]
 pub(super) struct Cloud {
     pub(super) intensity: u8,
-    age: i64,
+    pub(in crate::world::environment) age: i64,
 }
 
 impl Cloud {
@@ -67,13 +67,66 @@ pub(super) struct Habits {
     pub(super) fuel: bool,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Fields {
     pub(super) cells: BTreeMap<u32, BTreeMap<FieldKind, Cloud>>,
+    /// Cached count of cells containing `FieldKind::Fire` for parked zones.
+    /// Recomputed when parking and after parked ticks; `None` while active or
+    /// right after deserializing.
+    fire_tiles: Option<u32>,
+}
+
+impl Serialize for Fields {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        self.cells.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Fields {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let cells = BTreeMap::<u32, BTreeMap<FieldKind, Cloud>>::deserialize(deserializer)?;
+        Ok(Self {
+            cells,
+            fire_tiles: None,
+        })
+    }
 }
 
 impl Fields {
+    pub(super) fn invalidate_fire(&mut self) {
+        self.fire_tiles = None;
+    }
+
+    pub(super) fn refresh_fire(&mut self) {
+        let count = self
+            .cells
+            .values()
+            .filter(|c| c.contains_key(&Fire))
+            .count() as u32;
+        self.fire_tiles = Some(count);
+    }
+
+    pub(super) fn has_fire_cached(&mut self) -> bool {
+        match self.fire_tiles {
+            Some(n) => n > 0,
+            None => {
+                self.refresh_fire();
+                self.fire_tiles.unwrap_or(0) > 0
+            }
+        }
+    }
+
+    pub(super) fn has_fire(&self) -> bool {
+        self.fire_tiles.map_or_else(
+            || self.cells.values().any(|c| c.contains_key(&Fire)),
+            |n| n > 0,
+        )
+    }
     pub(super) fn new(map: &Map<'_>, fuel: bool) -> Self {
         let mut fields = Self::default();
         for y in 0..map.height() {
@@ -153,7 +206,7 @@ impl Fields {
         self.stack(map, p, kind, Cloud { intensity, age: 0 });
     }
 
-    fn add(&mut self, i: u32, kind: FieldKind, intensity: u8) {
+    pub(super) fn add(&mut self, i: u32, kind: FieldKind, intensity: u8) {
         let cloud = self
             .cells
             .entry(i)
@@ -165,6 +218,7 @@ impl Fields {
             });
         cloud.intensity = (cloud.intensity + intensity).min(3);
         cloud.age = 0;
+        self.invalidate_fire();
     }
 
     pub(super) fn validate(&self, map: &Map<'_>, world: &World<'_>) -> Result<()> {
@@ -251,6 +305,9 @@ impl Fields {
             }
             !row.is_empty()
         });
+        if changed {
+            self.invalidate_fire();
+        }
         changed
     }
 
@@ -278,6 +335,9 @@ impl Fields {
             });
             !row.is_empty()
         });
+        if changed {
+            self.invalidate_fire();
+        }
         changed
     }
 
@@ -313,6 +373,9 @@ impl Fields {
             });
             !row.is_empty()
         });
+        if changed {
+            self.invalidate_fire();
+        }
         changed
     }
 
@@ -546,6 +609,7 @@ impl World<'_> {
             if cell.is_empty() {
                 e.here.cells.remove(&i);
             }
+            e.here.invalidate_fire();
         }
         let (intensity, age) = match fuel {
             0 => (1, 600),
@@ -571,6 +635,7 @@ impl World<'_> {
         };
         e.here.erase(old, Fire);
         e.here.cells.entry(new).or_default().insert(Fire, fire);
+        e.here.invalidate_fire();
         self.invalidate_visibility();
     }
 
@@ -688,6 +753,7 @@ impl World<'_> {
             !cell.is_empty()
         });
         if changed {
+            e.here.invalidate_fire();
             self.invalidate_visibility();
         }
     }
@@ -709,6 +775,7 @@ impl World<'_> {
                 if row.is_empty() {
                     e.here.cells.remove(&at);
                 }
+                e.here.invalidate_fire();
                 self.invalidate_visibility();
             }
         }
@@ -751,6 +818,7 @@ impl World<'_> {
             e.here.cells.remove(&at);
         }
         if cleared {
+            e.here.invalidate_fire();
             self.invalidate_visibility();
         }
         cleared
@@ -776,6 +844,7 @@ impl World<'_> {
     pub(in crate::world) fn clear_mission_fields(&mut self, p: Point) {
         if let Some(e) = &mut self.environment {
             e.here.cells.remove(&index(&self.map, p));
+            e.here.invalidate_fire();
             self.invalidate_visibility();
         }
     }
@@ -789,6 +858,7 @@ impl World<'_> {
                 if row.is_empty() {
                     e.here.cells.remove(&i);
                 }
+                e.here.invalidate_fire();
                 self.invalidate_visibility();
             }
         }
@@ -808,6 +878,7 @@ impl World<'_> {
                     if row.is_empty() {
                         e.here.cells.remove(&i);
                     }
+                    e.here.invalidate_fire();
                     self.invalidate_visibility();
                 }
             }
@@ -816,7 +887,9 @@ impl World<'_> {
 
     pub(in crate::world) fn reduce_fire(&mut self, p: Point) {
         let i = index(&self.map, p);
-        let cells = &mut self.environment.as_mut().expect("enabled").here.cells;
+        let here = &mut self.environment.as_mut().expect("enabled").here;
+        here.invalidate_fire();
+        let cells = &mut here.cells;
         let row = cells.get_mut(&i).expect("fire square");
         let cloud = row.get_mut(&Fire).expect("checked fire");
         cloud.intensity -= 1;

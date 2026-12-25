@@ -111,7 +111,7 @@ impl<'a> World<'a> {
             let (id, map) = (floors[depth].as_str(), maps[depth]);
             let d = distance(self.player, p);
             let light = self.senses.as_ref().map_or(100, |_| {
-                let lit = lights[depth].get_or_insert_with(|| field::lighting(map));
+                let lit = lights[depth].get_or_insert_with(|| field::lighting(map).0);
                 let cell = lit[index(map, p) as usize];
                 let sky = if self.level_of(id) < 0 { 0 } else { daylight };
                 let mut light = cell

@@ -525,52 +525,93 @@ impl<'a> World<'a> {
                 }
         };
         let width = usize::from(self.map.width());
+        let len = width * usize::from(self.map.height());
         let slot = |p: Point| usize::from(p.y) * width + usize::from(p.x);
-        let mut best = vec![u64::MAX; width * usize::from(self.map.height())];
-        let mut queue = BinaryHeap::new();
-        best[slot(goal)] = 0;
-        queue.push(Reverse((0, goal.y, goal.x)));
-        while let Some(Reverse((sum, y, x))) = queue.pop() {
-            let at = Point { x, y };
-            if sum > best[slot(at)] {
-                continue;
+        #[derive(Default)]
+        struct GaitScratch {
+            epoch: u32,
+            seen: Vec<u32>,
+            best: Vec<u64>,
+            queue: BinaryHeap<Reverse<(u64, u16, u16)>>,
+        }
+        thread_local! {
+            static GAIT_SCRATCH: std::cell::RefCell<GaitScratch> =
+                std::cell::RefCell::new(GaitScratch::default());
+        }
+        GAIT_SCRATCH.with(|cell| {
+            let mut scratch = cell.borrow_mut();
+            if scratch.seen.len() < len {
+                scratch.seen.resize(len, 0);
+                scratch.best.resize(len, u64::MAX);
             }
-            if at == origin {
-                break;
+            if scratch.epoch == u32::MAX {
+                scratch.seen.fill(0);
+                scratch.epoch = 1;
+            } else {
+                scratch.epoch += 1;
             }
-            for dir in Direction::ALL {
-                let Some(from) = at.neighbor(dir).filter(|&p| self.map.at(p).is_some()) else {
+            scratch.queue.clear();
+            let epoch = scratch.epoch;
+            let GaitScratch {
+                seen, best, queue, ..
+            } = &mut *scratch;
+            let goal_slot = slot(goal);
+            seen[goal_slot] = epoch;
+            best[goal_slot] = 0;
+            queue.push(Reverse((0, goal.y, goal.x)));
+            while let Some(Reverse((sum, y, x))) = queue.pop() {
+                let at = Point { x, y };
+                let at_slot = slot(at);
+                if seen[at_slot] != epoch || sum > best[at_slot] {
                     continue;
-                };
+                }
+                if at == origin {
+                    break;
+                }
                 let Some(extra) = enter(at) else {
                     continue;
                 };
-                let total = sum + step(from, at) + extra;
-                if total <= limit && total < best[slot(from)] {
-                    best[slot(from)] = total;
-                    queue.push(Reverse((total, from.y, from.x)));
+                for dir in Direction::ALL {
+                    let Some(from) = at.neighbor(dir).filter(|&p| self.map.at(p).is_some()) else {
+                        continue;
+                    };
+                    let total = sum + step(from, at) + extra;
+                    let from_slot = slot(from);
+                    let cur = if seen[from_slot] == epoch {
+                        best[from_slot]
+                    } else {
+                        u64::MAX
+                    };
+                    if total <= limit && total < cur {
+                        seen[from_slot] = epoch;
+                        best[from_slot] = total;
+                        queue.push(Reverse((total, from.y, from.x)));
+                    }
                 }
             }
-        }
-        if best[slot(origin)] == u64::MAX {
-            return None;
-        }
-        let mut way = Vec::new();
-        let mut at = origin;
-        while at != goal {
-            at = Direction::ALL
-                .into_iter()
-                .filter_map(|dir| at.neighbor(dir))
-                .find(|&next| {
-                    self.map.at(next).is_some()
-                        && best[slot(next)] != u64::MAX
-                        && enter(next).is_some_and(|extra| {
-                            best[slot(next)] + step(at, next) + extra == best[slot(at)]
-                        })
-                })?;
-            way.push(at);
-        }
-        Some(way)
+            let origin_slot = slot(origin);
+            if seen[origin_slot] != epoch || best[origin_slot] == u64::MAX {
+                return None;
+            }
+            let mut way = Vec::new();
+            let mut at = origin;
+            while at != goal {
+                let at_best = best[slot(at)];
+                at = Direction::ALL
+                    .into_iter()
+                    .filter_map(|dir| at.neighbor(dir))
+                    .find(|&next| {
+                        self.map.at(next).is_some()
+                            && seen[slot(next)] == epoch
+                            && best[slot(next)] != u64::MAX
+                            && enter(next).is_some_and(|extra| {
+                                best[slot(next)] + step(at, next) + extra == at_best
+                            })
+                    })?;
+                way.push(at);
+            }
+            Some(way)
+        })
     }
 
     /// What a fleeing monster gets away from. BN takes the nearest creature
@@ -662,8 +703,9 @@ impl<'a> World<'a> {
                 .route
                 .get_or_insert_with(Default::default);
             route.asked = false;
-            route.squares = way.clone().unwrap_or_default();
-            if way.is_some() {
+            let has_way = way.is_some();
+            route.squares = way.unwrap_or_default();
+            if has_way {
                 step = self.gait_choice(index, goal, now, *free);
             }
         }
@@ -1034,13 +1076,13 @@ impl<'a> World<'a> {
         if self.monsters_meet_vehicles() && self.vehicle_at(door).is_some() {
             let from = self.zombies[index].position;
             if self.use_vehicle_door(from, door, true) {
-                self.refresh_senses();
+                self.refresh_door_senses(door);
                 self.monster_sound(index, door, 50, now);
             }
             return;
         }
         if self.map.change_door(door, true) {
-            self.refresh_senses();
+            self.refresh_door_senses(door);
             self.monster_sound(index, door, 50, now);
         }
     }
