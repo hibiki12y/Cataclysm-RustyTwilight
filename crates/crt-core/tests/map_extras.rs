@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 
 use crt_core::{
     annotations::{Note, VehicleSource},
-    overmap::{Frontier, FrontierRegion, RegionCoord, SECTOR_SIZE},
+    overmap::{Frontier, FrontierRegion, LevelCoord, RegionCoord, SECTOR_SIZE},
     Calendar, Catalog,
     Direction::*,
     GeneratedMap, MapExtra, MapLibrary, Point, SpawnKind, Surroundings, Wave, World,
@@ -391,7 +391,7 @@ fn same(a: &FrontierRegion<'_>, b: &FrontierRegion<'_>) {
 /// The regions of world 42 that roll an update extra, and one with a mass grave.
 const FOUND: [(i32, i32, &str, &str); 3] = [
     (-9, 3, "hayfield_end", "mx_mass_grave"),
-    (13, -7, "house_gardener", "mx_collegekids"),
+    (13, -7, "house_02", "mx_collegekids"),
     (13, 6, "s_clothes_2", "mx_collegekids"),
 ];
 
@@ -441,13 +441,31 @@ fn regions_without_an_extra_are_the_same_map() {
             let plain = region(&off, coord);
             same(&plain, &region(&old, coord));
             let made = region(&new, coord);
+            let below = LevelCoord {
+                region: coord,
+                z: -1,
+            };
+            let has_tunnel = new.tunnel(below).is_some();
             // `W_MAPGEN_RULES` draws some ids from records that the older rules skip,
-            // and `LUA_CORE_EVENTS_OTHERS` places slime pits in current campaigns.
-            if made.map_id == "slimepit_down" {
+            // `LUA_CORE_EVENTS_OTHERS` places slime pits, and `W_MAPGEN_LEVELS`
+            // avoids cellars and adds sewer/cavern entrances above planned tunnels.
+            if made.map_id == "slimepit_down"
+                || (has_tunnel && maps.level_id(&plain.map_id, -1).is_some())
+            {
                 assert_eq!(made.seed, plain.seed);
             } else if made.extra.is_none() && !maps.redraws(data, &made.map_id) {
-                compared += 1;
-                same(&plain, &made);
+                if has_tunnel && made.modified.len() == plain.modified.len() + 1 {
+                    let at = *made.modified.last().unwrap();
+                    let id = made.generated.map.at(at).unwrap().terrain.id.as_str();
+                    assert!(
+                        matches!(id, "t_manhole_cover" | "t_slope_down"),
+                        "{coord:?}: {id}"
+                    );
+                    assert_eq!((&made.map_id, made.seed), (&plain.map_id, plain.seed));
+                } else {
+                    compared += 1;
+                    same(&plain, &made);
+                }
             } else {
                 assert_eq!((&made.map_id, made.seed), (&plain.map_id, plain.seed));
             }

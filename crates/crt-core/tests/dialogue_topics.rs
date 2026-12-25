@@ -251,7 +251,6 @@ const UNKNOWN_CONDITIONS: &[&str] = &[
     "npc_engagement_rule",
     "npc_override",
     "npc_rule",
-    "u_has_stolen_item",
     "u_male",
 ];
 
@@ -279,7 +278,6 @@ const UNKNOWN_EFFECTS: &[&str] = &[
     "do_read",
     "do_vehicle_deconstruct",
     "do_vehicle_repair",
-    "drop_stolen_item",
     "drop_weapon",
     "find_mount",
     "finish_mission",
@@ -298,7 +296,6 @@ const UNKNOWN_EFFECTS: &[&str] = &[
     "player_leaving",
     "player_weapon_away",
     "player_weapon_drop",
-    "remove_stolen_status",
     "reveal_stats",
     "set_npc_aim_rule",
     "set_npc_cbm_recharge_rule",

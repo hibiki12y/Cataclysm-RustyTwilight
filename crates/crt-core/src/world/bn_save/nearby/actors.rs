@@ -283,39 +283,51 @@ impl Nearby {
             for n in region.npcs {
                 let abs = field(&n, "abs_pos")?;
                 let id: i32 = field(&n, "id")?;
-                let attitude: i32 = field(&n, "attitude")?;
                 let Some((area, position)) = areas
                     .iter_mut()
                     .find_map(|area| area.saved_actor_position(abs).map(|pos| (area, pos)))
                 else {
-                    if distant && super::absent::wanted(journal, &n, id, attitude) {
-                        if let Some(health) = super::residents::profile::health(&n)? {
-                            residents.take(1)?;
-                            journal.contact(id, &n)?;
-                            let mut stock = BTreeMap::new();
-                            let state = ResidentState::read(&n, inventory, &mut stock, &health)?;
-                            areas[0].actors.absent.push(super::absent::Absent {
-                                abs,
-                                resident: Resident {
-                                    id,
-                                    position: Point { x: 0, y: 0 },
-                                    name: field(&n, "name")?,
-                                    class: field(&n, "myclass")?,
-                                    faction: field(&n, "my_fac")?,
-                                    chat: field(&n["chatbin"], "first_topic")?,
-                                    strength: field(&n, "str_max")?,
-                                    health: health.torso,
-                                    hostile: attitude == 10,
-                                    follows: attitude == 3,
-                                    stock,
-                                    state: Some(state),
-                                    job: None,
-                                },
-                            });
+                    if distant {
+                        let attitude: i32 = if n["attitude"].is_null() {
+                            if super::absent::wanted(journal, &n, id, 0) {
+                                field(&n, "attitude")?
+                            } else {
+                                continue;
+                            }
+                        } else {
+                            field(&n, "attitude")?
+                        };
+                        if super::absent::wanted(journal, &n, id, attitude) {
+                            if let Some(health) = super::residents::profile::health(&n)? {
+                                residents.take(1)?;
+                                journal.contact(id, &n)?;
+                                let mut stock = BTreeMap::new();
+                                let state =
+                                    ResidentState::read(&n, inventory, &mut stock, &health)?;
+                                areas[0].actors.absent.push(super::absent::Absent {
+                                    abs,
+                                    resident: Resident {
+                                        id,
+                                        position: Point { x: 0, y: 0 },
+                                        name: field(&n, "name")?,
+                                        class: field(&n, "myclass")?,
+                                        faction: field(&n, "my_fac")?,
+                                        chat: field(&n["chatbin"], "first_topic")?,
+                                        strength: field(&n, "str_max")?,
+                                        health: health.torso,
+                                        hostile: attitude == 10,
+                                        follows: attitude == 3,
+                                        stock,
+                                        state: Some(state),
+                                        job: None,
+                                    },
+                                });
+                            }
                         }
                     }
                     continue;
                 };
+                let attitude: i32 = field(&n, "attitude")?;
                 let Some(health) = super::residents::profile::health(&n)? else {
                     continue;
                 };

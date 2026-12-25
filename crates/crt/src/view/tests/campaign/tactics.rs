@@ -588,7 +588,7 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     session.key('$').unwrap();
     screens(&session, |lang, screen| {
         assert!(
-            screen.contains(lang.text("소유 your_followers", "Owner your_followers")),
+            screen.contains(lang.text("소유 Your Followers", "Owner Your Followers")),
             "{screen}"
         );
         assert!(screen.contains("Road bike"), "{screen}");
