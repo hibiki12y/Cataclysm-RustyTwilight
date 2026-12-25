@@ -434,6 +434,64 @@ mod tests {
         );
     }
 
+    /// What: tampered `mend_vehicle_fault` work records in checkpoints are
+    /// rejected on restore. Why: `MEND_FAULT`'s `Job::check` must validate
+    /// target, fault id, tool, answer, and notes. How: pause mending, tamper
+    /// each field in the snapshot JSON, and assert `restore_snapshot` fails.
+    #[test]
+    fn mending_checkpoint_rejects_tampered_order() {
+        let (mut w, id) = yard(Some(Wave::CURRENT));
+        set_fault(&mut w, id, "fault_engine_belt_drive");
+        w.enable_training(&crate::character::CharacterProfile::valley(
+            Survivor::new(data()),
+            0,
+        ))
+        .unwrap();
+        for _ in 0..20 {
+            w.practice("mechanics", 500, 4);
+        }
+        w.give_starting_item(data().item_kind("wrench").unwrap())
+            .unwrap();
+        w.give_starting_item(data().item_kind("drivebelt").unwrap())
+            .unwrap();
+        let order = crate::world::work::Order {
+            worker: crate::world::work::Worker::Survivor,
+            target: crate::world::work::Target::Square(Point { x: 2, y: 1 }),
+            pick: "fault_engine_belt_drive".into(),
+            tool: None,
+            answer: Default::default(),
+        };
+        w.start_work(super::super::mend::ID, order, 100).unwrap();
+        let base = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let cases: [(&str, serde_json::Value, serde_json::Value); 5] = [
+            ("pick", json!("fault_fake"), json!("bad pick")),
+            ("target", json!("here"), json!("bad target")),
+            ("tool", json!(99), json!("bad tool")),
+            ("answer", json!({"amount": 1}), json!("bad answer")),
+            ("notes", json!({"x": 1}), json!("bad notes")),
+        ];
+        for (field, bad, label) in cases {
+            let mut tampered = base.clone();
+            if field == "notes" {
+                tampered["features"]["work"]["work"][field] = bad;
+            } else {
+                tampered["features"]["work"]["work"]["order"][field] = bad;
+            }
+            let snap = serde_json::from_value(tampered).unwrap();
+            let (mut check, _) = yard(Some(Wave::CURRENT));
+            check
+                .enable_training(&crate::character::CharacterProfile::valley(
+                    Survivor::new(data()),
+                    0,
+                ))
+                .unwrap();
+            assert!(
+                check.restore_snapshot(&snap, |_| unreachable!()).is_err(),
+                "{label}"
+            );
+        }
+    }
+
     /// What: engine faults affect real `World` tow power/speed gain, fuel burn,
     /// and alternator charging, while staying hidden in older waves.
     /// Why: verify the gameplay impact of faults beyond helper unit checks.

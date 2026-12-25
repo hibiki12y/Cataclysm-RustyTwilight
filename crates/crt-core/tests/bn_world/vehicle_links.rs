@@ -357,6 +357,13 @@ fn a_patrolling_vehicle_goes_on_patrolling() {
     }
     assert_ne!(w.vehicle(1).unwrap().origin, start);
     resume(&save, &w);
+
+    // Closed gate (0.209.0) leaves the vehicle parked instead of patrolling.
+    let mut record = serde_json::to_value(&save).unwrap();
+    record["wave"] = serde_json::to_value(crt_core::Wave::of_release("0.209.0").unwrap()).unwrap();
+    let old_save: BnSave = serde_json::from_value(record).unwrap();
+    let old_w = game(&old_save);
+    assert_eq!(old_w.vehicle_autopilot_mode(1), AutopilotMode::Off);
 }
 
 /// What: a zone on a bicycle goes onto the rack with it and comes back. Why:
@@ -469,7 +476,7 @@ fn crew_assignment_prioritizes_seats_and_gates_older_campaigns() {
 
     // Older campaign disables crew assignment rules.
     let mut record = serde_json::to_value(&save).unwrap();
-    record["wave"] = json!(2);
+    record["wave"] = serde_json::to_value(crt_core::Wave::of_release("0.209.0").unwrap()).unwrap();
     let old_save: BnSave = serde_json::from_value(record).unwrap();
     let old_w = game(&old_save);
     assert!(old_w.crew_seats(1).is_empty());

@@ -176,17 +176,18 @@ impl World<'_> {
         };
         let data = fleet.data.clone();
         let items = self.map.catalog();
+        let raw = raw.trim_start();
         let hps: Vec<Option<u16>> = if raw.as_bytes().first().is_some_and(u8::is_ascii_digit) {
             raw.split_whitespace()
                 .filter_map(|tok| tok.parse::<i64>().ok())
-                .map(|hp| Some(hp.max(0) as u16))
+                .map(|hp| Some(hp.clamp(0, i64::from(u16::MAX)) as u16))
                 .collect()
         } else if let Ok(parts) = serde_json::from_str::<Vec<Value>>(raw) {
             parts
                 .into_iter()
                 .map(|src| {
                     if let Some(hp) = src.get("hp").and_then(Value::as_i64) {
-                        return Some(hp.max(0) as u16);
+                        return Some(hp.clamp(0, i64::from(u16::MAX)) as u16);
                     }
                     let damaged = src["base"]["damaged"].as_i64()?;
                     let part_id = src["id"].as_str()?;

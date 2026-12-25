@@ -571,8 +571,8 @@ fn imported_unfold_item_restores_part_damage() {
         .unwrap();
     assert_eq!(loaded.vehicle(bike).unwrap().parts[0].hp, hp);
 
-    // Legacy space-separated HP format, clamped to durability.
-    let (_, mut legacy) = import("12 9999", Wave::CURRENT);
+    // Legacy space-separated HP format with leading whitespace and > u16::MAX clamps to durability.
+    let (_, mut legacy) = import(" 65536 9999", Wave::CURRENT);
     let item = legacy
         .instances()
         .find(|it| legacy.item_id(it.kind) == "folding_bicycle")
@@ -581,9 +581,23 @@ fn imported_unfold_item_restores_part_damage() {
     let (lbike, _) = legacy
         .unfold_item(item, p(legacy.player().x, legacy.player().y + 1))
         .unwrap();
-    assert_eq!(legacy.vehicle(lbike).unwrap().parts[0].hp, 12);
+    let first_dur = catalog.parts()[&legacy.vehicle(lbike).unwrap().parts[0].part].durability;
+    assert_eq!(legacy.vehicle(lbike).unwrap().parts[0].hp, first_dur);
     let second_dur = catalog.parts()[&legacy.vehicle(lbike).unwrap().parts[1].part].durability;
     assert_eq!(legacy.vehicle(lbike).unwrap().parts[1].hp, second_dur);
+
+    // JSON object `hp > u16::MAX` also clamps to durability instead of wrapping to 0.
+    let huge_json = json!([{"id": first_part, "hp": 65536}]).to_string();
+    let (_, mut huge) = import(&huge_json, Wave::CURRENT);
+    let item = huge
+        .instances()
+        .find(|it| huge.item_id(it.kind) == "folding_bicycle")
+        .unwrap()
+        .id;
+    let (hbike, _) = huge
+        .unfold_item(item, p(huge.player().x, huge.player().y + 1))
+        .unwrap();
+    assert_eq!(huge.vehicle(hbike).unwrap().parts[0].hp, dur);
 
     // Older wave disables unfold.
     let (_, o) = import("12", Wave::of_release("0.209.0").unwrap());

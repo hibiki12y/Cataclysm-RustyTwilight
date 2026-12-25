@@ -324,6 +324,73 @@ fn a_pump_fills_the_tank_of_a_vehicle_in_reach() {
     assert_eq!(poured + spilled + left, 3_000);
 }
 
+/// What: if the vehicle drives out of reach mid-fill, the paused `gas_pump`
+/// job refuses to continue and leaves the pump fuel untouched. Why: `GAS_PUMP`
+/// takes 10 turns for a vehicle with `Interruption::Resume`, so `ready` must
+/// re-check target reach and fuel. How: start filling with budget 100, move
+/// the motorcycle away in the checkpoint, reload, and verify refusal.
+#[test]
+fn a_pump_stops_if_the_vehicle_moves_away_mid_fill() {
+    let park = || {
+        let map: MapSpec = serde_json::from_value(json!({
+            "rows": [".........", ".A.C.....", "..PT.....", ".........", "........."],
+            "fill_ter": "t_floor",
+            "terrain": {"A": "t_atm", "P": "t_gas_pump", "T": "t_gas_tank"},
+            "furniture": {"C": "f_aut_gas_console"},
+            "place_item": [{"item": "gasoline", "x": 3, "y": 2, "repeat": 40}],
+        }))
+        .unwrap();
+        let catalog = &data().0;
+        let map = map.build_populated(catalog, 1).unwrap();
+        let mut world = World::from_frontier(map, 1, Point { x: 2, y: 1 }).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(catalog)).unwrap();
+        let date = Calendar::new(0, 12, 14).unwrap();
+        world.enable_settlement(date).unwrap();
+        world
+            .enable_vehicles(catalog.vehicle_catalog().unwrap(), date)
+            .unwrap();
+        world
+    };
+    let mut world = park();
+    world
+        .spawn_vehicle("motorcycle", Point { x: 2, y: 0 }, Direction::East, 0)
+        .unwrap();
+    let pump = Point { x: 2, y: 2 };
+    let console = Point { x: 3, y: 1 };
+    card(&mut world, Point { x: 1, y: 1 }, 10_000);
+    run(&mut world, "pay_gas", console, "buy/1", Some(3));
+    let offer = offers(&world, "gas_pump", pump)
+        .into_iter()
+        .find(|o| o.order.pick.starts_with("veh/"))
+        .expect("the tank of the motorcycle is a row");
+    world.start_work("gas_pump", offer.order, 100).unwrap();
+    assert!(world.current_work().is_some());
+    let mut snap = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+    snap["vehicles"]["vehicles"][0]["origin"] = json!({"x": 6, "y": 4});
+    let mut moved = park();
+    moved
+        .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+        .unwrap();
+    let report = moved.continue_work(u32::MAX).unwrap();
+    assert!(
+        matches!(report.end, WorkEnd::Stopped(_)),
+        "{:?}",
+        report.end
+    );
+    assert_eq!(
+        moved
+            .vehicle(1)
+            .unwrap()
+            .parts
+            .iter()
+            .map(|p| p.charges)
+            .sum::<u32>(),
+        0
+    );
+    assert_eq!(units(&moved, "gasoline", Some(pump)), 3_000);
+}
+
 /// What: a campaign of the rules before this package offers none of these
 /// jobs and saves no account. Why: released saves replay unchanged. How: the
 /// released wave beside every machine.

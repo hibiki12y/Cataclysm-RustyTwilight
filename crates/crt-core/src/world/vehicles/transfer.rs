@@ -88,7 +88,11 @@ impl World<'_> {
         let data = self.map.catalog();
         let mut tanks = Vec::new();
         for v in self.vehicles() {
-            if v.zone != self.active_zone() || v.folded_item.is_some() || !self.nearby(v) {
+            if v.zone != self.active_zone()
+                || v.folded_item.is_some()
+                || v.systems.racked.is_some()
+                || !self.nearby(v)
+            {
                 continue;
             }
             for (part, p) in v.parts.iter().enumerate() {
@@ -125,10 +129,16 @@ impl World<'_> {
         let items = self.map.catalog();
         let tracked = self.tank_liquids_enabled();
         let incoming = TankLiquid::fresh(items, liquid, self.tank_turn());
-        let p = self
+        let v = self
             .vehicle(id)
-            .and_then(|v| v.parts.get(part))
-            .context("no such tank")?;
+            .filter(|v| {
+                v.zone == self.active_zone()
+                    && v.folded_item.is_none()
+                    && v.systems.racked.is_none()
+                    && self.nearby(v)
+            })
+            .context("vehicle out of reach")?;
+        let p = v.parts.get(part).context("no such tank")?;
         let taken = amount.min(p.room(items, &data.parts()[&p.part], liquid));
         ensure!(taken > 0, "no compatible tank space");
         let p = &mut self.vehicle_mut(id).parts[part];

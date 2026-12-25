@@ -11,7 +11,7 @@ use crate::{
     crafting::{Component, Consumption, Quality, Requirements},
     world::{
         gates,
-        work::{Choice, Finish, Job, Order, Plan, Target, Words, Work, Worker},
+        work::{Answer, Choice, Finish, Job, Order, Plan, Target, Words, Work, Worker},
     },
     Point, MOVES_PER_TURN,
 };
@@ -27,7 +27,7 @@ fn words(ko: &str, en: &str) -> Words {
 fn faulty_at(world: &World<'_>, square: Point) -> Vec<(u32, usize, &'static EngineFault)> {
     let mut found = Vec::new();
     for v in world.vehicles() {
-        if v.zone != world.active_zone() || v.folded_item.is_some() {
+        if v.zone != world.active_zone() || v.folded_item.is_some() || v.systems.racked.is_some() {
             continue;
         }
         for (index, part) in v.parts.iter().enumerate() {
@@ -148,6 +148,31 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> anyhow::Result<Finish> {
     })
 }
 
+fn verify_work(_world: &World<'_>, work: &Work) -> anyhow::Result<()> {
+    anyhow::ensure!(work.notes.is_null(), "unexpected notes of {}", work.job);
+    anyhow::ensure!(
+        matches!(work.order.target, Target::Square(_)),
+        "expected square target for {}",
+        work.job
+    );
+    anyhow::ensure!(
+        engine_fault(&work.order.pick).is_some(),
+        "unknown engine fault {}",
+        work.order.pick
+    );
+    anyhow::ensure!(
+        work.order.tool.is_none(),
+        "unexpected tool for {}",
+        work.job
+    );
+    anyhow::ensure!(
+        work.order.answer == Answer::None,
+        "unexpected answer for {}",
+        work.job
+    );
+    Ok(())
+}
+
 pub(in crate::world) const MEND_FAULT: Job = Job {
     id: ID,
     wave: gates::ITEMS_ENGINE_FAULTS,
@@ -157,5 +182,6 @@ pub(in crate::world) const MEND_FAULT: Job = Job {
     ready: |world, work| check(world, &work.order).map(drop),
     pace: |world, work| world.activity_pace("ACT_MEND_ITEM", work.order.worker),
     finish,
+    check: verify_work,
     ..Job::PLAIN
 };

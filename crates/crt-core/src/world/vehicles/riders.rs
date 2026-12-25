@@ -117,7 +117,12 @@ impl World<'_> {
             && self.npcs().any(|n| self.is_ally(n));
         // BN opens no work screen on a conjured vehicle.
         let worked = ready && !self.conjured_vehicle(vehicle);
-        let Some(v) = self.vehicle(vehicle).filter(|_| worked) else {
+        let Some(v) = self.vehicle(vehicle).filter(|v| {
+            worked
+                && v.zone == self.active_zone()
+                && v.folded_item.is_none()
+                && v.systems.racked.is_none()
+        }) else {
             return Vec::new();
         };
         let data = &self.fleet.as_ref().expect("enabled").data;

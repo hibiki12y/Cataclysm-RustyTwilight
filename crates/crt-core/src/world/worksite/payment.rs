@@ -850,6 +850,24 @@ pub(super) const GAS_PUMP: Job = Job {
         }
         plan(100)
     },
+    ready: |w, work| {
+        let at = pump(w, work.order.worker, &work.order.target)
+            .ok_or_else(|| words("주유기가 없습니다.", "There is no pump here."))?;
+        if w.loose_liquid_at(at).is_empty() {
+            return Err(words("고장입니다. (비었음)", "Out of order."));
+        }
+        if !tank_rows(w, at).iter().any(|t| t.0 == work.order.pick)
+            && !vessels(w, at)
+                .iter()
+                .any(|v| v.0.to_string() == work.order.pick)
+        {
+            return Err(words(
+                "연료를 담을 용기나 차량이 필요합니다.",
+                "You need a container or a vehicle.",
+            ));
+        }
+        Ok(())
+    },
     finish: |w: &mut World<'_>, work: &mut Work| {
         let at = pump(w, work.order.worker, &work.order.target).context("the pump is gone")?;
         done(w.dispense_gas(at, &work.order.pick, &mut work.rolls)?)

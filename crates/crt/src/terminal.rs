@@ -520,31 +520,28 @@ fn interact<'a>(
             && keyboard.actions.is_none()
             && slots.selected.is_none()
             && !too_small(size);
-        let event = match keyboard.ahead.take() {
-            Some(event) => event,
+        let cmd = match keyboard.ahead.take() {
             None if driving && !event::poll(TICK)? && !lost.load(Ordering::Relaxed) => {
-                let desk = Desk {
-                    slots: &mut slots,
-                    walk: &mut walk,
-                    storage: &mut *storage,
-                };
-                busy.store(true, Ordering::Relaxed);
-                let _paced = client::apply(Command::Stride {}, session, desk);
-                busy.store(false, Ordering::Relaxed);
-                continue;
+                Command::Stride {}
             }
-            None => match next_event(&lost)? {
-                Some(event) => event,
-                None => break,
-            },
-        };
-        let Event::Key(key) = event else {
-            continue;
-        };
-        let waited = ready.elapsed();
-        let next = |limit| event::poll(limit)?.then(event::read).transpose();
-        let Some(cmd) = keyboard.command(key, waited, next, session, view.language, size)? else {
-            continue;
+            event => {
+                let event = match event {
+                    Some(event) => event,
+                    None => match next_event(&lost)? {
+                        Some(event) => event,
+                        None => break,
+                    },
+                };
+                let Event::Key(key) = event else {
+                    continue;
+                };
+                let waited = ready.elapsed();
+                let next = |limit| event::poll(limit)?.then(event::read).transpose();
+                match keyboard.command(key, waited, next, session, view.language, size)? {
+                    Some(cmd) => cmd,
+                    None => continue,
+                }
+            }
         };
         // The next frame says that a key was refused. Replays report an error.
         let desk = Desk {
