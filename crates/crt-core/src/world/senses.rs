@@ -107,6 +107,7 @@ pub(super) struct Senses {
     // Transient, recomputed after loading or changing a door.
     lights: Arc<Vec<Light>>,
     light_emitters: Arc<Vec<(Point, u16)>>,
+    opaque: Option<Arc<crt_kernel::BitGrid256>>,
     // Once seen, the glyph cannot change until the next map rebuild.
     recorded: Vec<bool>,
     scent: Arc<Field>,
@@ -171,6 +172,7 @@ impl Senses {
             imported: notes::Imported::default(),
             lights: Arc::default(),
             light_emitters: Arc::default(),
+            opaque: None,
             recorded: Vec::new(),
             scent: Arc::default(),
             old_scent: Arc::default(),
@@ -207,8 +209,26 @@ impl Senses {
         self.observed = None;
         self.spill_at = None;
         let (lights, emitters) = field::lighting(map);
+        let opaque = if usize::from(map.width()) <= crt_kernel::BIT_GRID_SIDE
+            && usize::from(map.height()) <= crt_kernel::BIT_GRID_SIDE
+        {
+            let mut grid = crt_kernel::BitGrid256::new(map.width(), map.height());
+            let w = map.width();
+            for y in 0..map.height() {
+                let row = usize::from(y) * usize::from(w);
+                for x in 0..w {
+                    if !lights[row + usize::from(x)].transparent {
+                        grid.set(x, y, true);
+                    }
+                }
+            }
+            Some(Arc::new(grid))
+        } else {
+            None
+        };
         self.lights = Arc::new(lights);
         self.light_emitters = Arc::new(emitters);
+        self.opaque = opaque;
         self.recorded = vec![false; self.lights.len()];
         self.update_trail(map, player, now);
         self.here
@@ -248,6 +268,13 @@ impl Senses {
             map,
             door,
         );
+        if let Some(opaque) = self.opaque.as_mut() {
+            if let Some(cell) = map.at(door) {
+                if door.x < opaque.width && door.y < opaque.height {
+                    Arc::make_mut(opaque).set(door.x, door.y, !cell.transparent());
+                }
+            }
+        }
         self.recorded.fill(false);
         self.update_trail(map, player, now);
         self.here
@@ -278,8 +305,19 @@ impl Senses {
     }
 
     // Use the same rasterization and opaque-endpoint rule as Map::sees.
-    // The cached flag avoids two string lookups per intervening square.
+    // The cached bitplane / flag avoids string lookups per intervening square.
     fn unobstructed(&self, map: &Map<'_>, from: Point, to: Point) -> bool {
+        if let Some(opaque) = &self.opaque {
+            if opaque.width == map.width()
+                && opaque.height == map.height()
+                && from.x < opaque.width
+                && from.y < opaque.height
+                && to.x < opaque.width
+                && to.y < opaque.height
+            {
+                return crt_kernel::los_ray(opaque, [from.x, from.y], [to.x, to.y]);
+            }
+        }
         from.line_to(to)
             .all(|p| p == to || self.lights[index(map, p) as usize].transparent)
     }
@@ -1179,18 +1217,16 @@ impl World<'_> {
             sight,
             glowing_fields,
         };
-        for p in square(&self.map, self.player, VIEW) {
+        let vis_radius = VIEW
+            .min(pass.limit.unwrap_or(VIEW))
+            .min(if pass.shell { 2 } else { VIEW })
+            .min(if pass.sight.blinded { 1 } else { VIEW });
+        let env = self.environment.as_ref();
+        let fleet_sight = self.fleet.as_ref().map(|f| &f.sight);
+        let mark_seen = |s: &mut Senses, p: Point| {
             let i = index(&self.map, p);
-            if s.recorded[i as usize]
-                || !s.visible_with(
-                    &self.map,
-                    p,
-                    self.environment.as_ref(),
-                    self.fleet.as_ref().map(|f| &f.sight),
-                    &pass,
-                )
-            {
-                continue;
+            if s.recorded[i as usize] || !s.visible_with(&self.map, p, env, fleet_sight, &pass) {
+                return;
             }
             let cell = self.map.at(p).expect("visible tile");
             let symbol = cell
@@ -1200,6 +1236,38 @@ impl World<'_> {
                 .expect("terrain");
             s.here.memory.insert(i, symbol);
             s.recorded[i as usize] = true;
+        };
+        if let Some(opaque) = s.opaque.clone().filter(|o| {
+            self.player.x < o.width
+                && self.player.y < o.height
+                && o.width == self.map.width()
+                && o.height == self.map.height()
+        }) {
+            thread_local! {
+                static VIS_BUF: std::cell::RefCell<Box<crt_kernel::BitGrid256>> =
+                    std::cell::RefCell::new(Box::new(crt_kernel::BitGrid256::default()));
+            }
+            VIS_BUF.with(|buf| {
+                let mut vis = buf.borrow_mut();
+                vis.width = opaque.width;
+                vis.height = opaque.height;
+                crt_kernel::fov_bresenham_box(
+                    &opaque,
+                    [self.player.x, self.player.y],
+                    vis_radius,
+                    &mut vis,
+                );
+                for p in square(&self.map, self.player, vis_radius) {
+                    if !vis.get(p.x, p.y) {
+                        continue;
+                    }
+                    mark_seen(s, p);
+                }
+            });
+        } else {
+            for p in square(&self.map, self.player, vis_radius) {
+                mark_seen(s, p);
+            }
         }
         self.remember_openings();
     }

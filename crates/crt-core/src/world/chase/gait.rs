@@ -533,8 +533,107 @@ impl<'a> World<'a> {
                 }
         };
         let width = usize::from(self.map.width());
-        let len = width * usize::from(self.map.height());
+        let height = usize::from(self.map.height());
+        let len = width * height;
         let slot = |p: Point| usize::from(p.y) * width + usize::from(p.x);
+        if width > 0
+            && height > 0
+            && width <= crt_kernel::DIJKSTRA_MAX_W
+            && height <= crt_kernel::DIJKSTRA_MAX_H
+            && limit < u64::from(u32::MAX / 2)
+        {
+            struct KernelGaitScratch {
+                costs: Box<crt_kernel::DijkstraCostSoA>,
+                scratch: Box<crt_kernel::DijkstraScratchSoA>,
+            }
+            impl Default for KernelGaitScratch {
+                fn default() -> Self {
+                    Self {
+                        costs: Box::new(crt_kernel::DijkstraCostSoA::default()),
+                        scratch: Box::new(crt_kernel::DijkstraScratchSoA::default()),
+                    }
+                }
+            }
+            thread_local! {
+                static KERNEL_GAIT: std::cell::RefCell<KernelGaitScratch> =
+                    std::cell::RefCell::new(KernelGaitScratch::default());
+            }
+            let result = KERNEL_GAIT.with(|cell| {
+                let mut k = cell.borrow_mut();
+                let KernelGaitScratch { costs, scratch } = &mut *k;
+                costs.width = width as u16;
+                costs.height = height as u16;
+                for bx in 0..=(width + 1) {
+                    costs.enter_extra[0][bx] = u32::MAX;
+                    costs.move_cost[0][bx] = 0;
+                    costs.enter_extra[height + 1][bx] = u32::MAX;
+                    costs.move_cost[height + 1][bx] = 0;
+                }
+                for by in 1..=height {
+                    costs.enter_extra[by][0] = u32::MAX;
+                    costs.move_cost[by][0] = 0;
+                    costs.enter_extra[by][width + 1] = u32::MAX;
+                    costs.move_cost[by][width + 1] = 0;
+                }
+                let mut zero_cost = false;
+                for y in 0..height {
+                    for x in 0..width {
+                        let p = Point {
+                            x: x as u16,
+                            y: y as u16,
+                        };
+                        let mc = self.map.at(p).and_then(|c| c.move_cost()).unwrap_or(0);
+                        let extra = match enter(p) {
+                            Some(e) if e <= limit => e as u32,
+                            _ => u32::MAX,
+                        };
+                        if mc == 0 && p != goal && extra == 0 {
+                            zero_cost = true;
+                        }
+                        costs.enter_extra[y + 1][x + 1] = extra;
+                        costs.move_cost[y + 1][x + 1] = mc;
+                    }
+                }
+                if zero_cost {
+                    return None;
+                }
+                let reachable = crt_kernel::dijkstra_grid(
+                    costs,
+                    scratch,
+                    [origin.x + 1, origin.y + 1],
+                    [goal.x + 1, goal.y + 1],
+                    limit as u32,
+                );
+                if !reachable {
+                    return Some(None);
+                }
+                let mut way = Vec::new();
+                let mut at = origin;
+                while at != goal {
+                    let at_best =
+                        u64::from(scratch.best[usize::from(at.y) + 1][usize::from(at.x) + 1]);
+                    at = Direction::ALL
+                        .into_iter()
+                        .filter_map(|dir| at.neighbor(dir))
+                        .find(|&next| {
+                            self.map.at(next).is_some() && {
+                                let ny = usize::from(next.y) + 1;
+                                let nx = usize::from(next.x) + 1;
+                                let nb = scratch.best[ny][nx];
+                                let extra = costs.enter_extra[ny][nx];
+                                nb != u32::MAX
+                                    && extra != u32::MAX
+                                    && u64::from(nb) + step(at, next) + u64::from(extra) == at_best
+                            }
+                        })?;
+                    way.push(at);
+                }
+                Some(Some(way))
+            });
+            if let Some(found) = result {
+                return found;
+            }
+        }
         #[derive(Default)]
         struct GaitScratch {
             epoch: u32,
