@@ -19,6 +19,15 @@ fn checkout_with(records: &[Value]) -> Catalog {
     data
 }
 
+fn full_checkout_with(records: &[Value]) -> Catalog {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let mut data = Catalog::load(&root).unwrap();
+    if !records.is_empty() {
+        data.add_artifacts(records).unwrap();
+    }
+    data
+}
+
 fn minimal_catalog(extra: Value, artifacts: &[Value]) -> Catalog {
     let mut all = vec![
         json!({"type":"terrain","id":"t_flat_roof","name":"roof","symbol":".","move_cost":2}),
@@ -494,4 +503,245 @@ fn bn_save_rejects_artifacts_when_gate_closed() {
     value["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
     let closed: crt_core::BnSave = serde_json::from_value(value).unwrap();
     assert!(closed.validate().is_err());
+}
+
+/// Checks: `Active::Bugs` and `Active::Shadows` record their spawned creatures
+/// in `Lifecycle::births` so snapshot/restore succeeds cleanly.
+/// Why: `spawn_native_monster` previously bypassed birth records and caused
+/// `"unknown monster slot"` errors on reload.
+/// How: activate `Shadows` (31) and `Bugs` (12) artifacts in a lifecycle-enabled
+/// open-floor world, verify creatures spawned, and round-trip through snapshot.
+#[test]
+fn artifact_summons_and_shadows_record_births_and_round_trip() {
+    let records = vec![
+        tool_artifact("art_shadows", "Shadow Stone", &[31], 0, 0),
+        tool_artifact("art_bugs", "Swarm Stone", &[12], 0, 0),
+    ];
+    let data = checkout_with(&records);
+    let rows = vec!["............."; 13];
+    let map_spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows,
+        "fill_ter": "t_floor",
+        "terrain": {".": "t_floor"}
+    }))
+    .unwrap();
+    let make = || {
+        let mut w = World::new(map_spec.build(&data).unwrap(), Point { x: 6, y: 6 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(42);
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w
+    };
+    let mut w = make();
+    let shadows = pickup_here(&mut w, "art_shadows");
+    w.use_item(shadows, 0).unwrap();
+    assert!(
+        w.monsters().iter().any(|m| m.kind.id() == "mon_shadow"),
+        "expected spawned shadow"
+    );
+    for _ in 0..8 {
+        if w.monsters()
+            .iter()
+            .any(|m| matches!(m.kind.id(), "mon_fly" | "mon_bee" | "mon_wasp") && m.bn_friendly())
+        {
+            break;
+        }
+        let bugs = pickup_here(&mut w, "art_bugs");
+        w.use_item(bugs, 0).unwrap();
+    }
+    assert!(
+        w.monsters().iter().any(|m| {
+            matches!(m.kind.id(), "mon_fly" | "mon_bee" | "mon_wasp") && m.bn_friendly()
+        }),
+        "expected at least one friendly artifact bug"
+    );
+    let snap = w.snapshot().unwrap();
+    let mut resumed = make();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(resumed.monsters().len(), w.monsters().len());
+}
+
+/// Checks: `Active::Confused` respects `advanced_tactics_enabled()`, and
+/// `Active::Entrance` skips electronic monsters while charming a wild zombie
+/// with a bounded deadline that survives snapshot/restore.
+/// Why: `Confused` previously failed restore when advanced tactics were off,
+/// and `befriend()` wrote `u64::MAX`, which `validate_friendship` rejected.
+/// How: place a wild zombie and an eyebot, activate `Confused` (10) without
+/// advanced tactics and reload, then activate `Entrance` (11) and reload.
+#[test]
+fn artifact_confused_and_entrance_respect_gates_and_round_trip() {
+    let records = vec![
+        tool_artifact("art_confused", "Daze Stone", &[10], 0, 0),
+        tool_artifact("art_entrance", "Charm Stone", &[11], 0, 0),
+    ];
+    let data = full_checkout_with(&records);
+    let rows = vec!["........."; 9];
+    let map_spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows,
+        "fill_ter": "t_floor",
+        "terrain": {".": "t_floor"}
+    }))
+    .unwrap();
+    let make = || {
+        let mut w = World::new(map_spec.build(&data).unwrap(), Point { x: 4, y: 4 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(42);
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w.spawn_enemy(Point { x: 5, y: 4 }, crt_core::ZombieKind::Basic)
+            .unwrap();
+        w.spawn_monster(Point { x: 3, y: 4 }, "mon_eyebot").unwrap();
+        w
+    };
+    let mut w = make();
+
+    let confused = pickup_here(&mut w, "art_confused");
+    w.use_item(confused, 0).unwrap();
+    let snap = w.snapshot().unwrap();
+    let mut resumed = make();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+
+    // Try up to 4 Entrance stones so the HP roll deterministically charms the zombie.
+    let mut charmed = false;
+    for _ in 0..4 {
+        let entrance = pickup_here(&mut w, "art_entrance");
+        w.use_item(entrance, 0).unwrap();
+        if w.monsters()
+            .iter()
+            .find(|m| m.kind.id() == "mon_zombie")
+            .is_some_and(|m| {
+                w.temporary_friendship_moves(m)
+                    .is_some_and(|t| t <= 24 * 3600 * u64::from(MOVES_PER_TURN))
+            })
+        {
+            charmed = true;
+            break;
+        }
+    }
+    assert!(charmed, "expected wild zombie to be entranced");
+    assert!(
+        w.monsters()
+            .iter()
+            .find(|m| m.kind.id() == "mon_eyebot")
+            .is_some_and(|m| w.temporary_friendship_moves(m).is_none()),
+        "electronic robot must not be entranced"
+    );
+    let snap = w.snapshot().unwrap();
+    let mut resumed = make();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert!(resumed
+        .monsters()
+        .iter()
+        .find(|m| m.kind.id() == "mon_zombie")
+        .is_some_and(|m| {
+            resumed
+                .temporary_friendship_moves(m)
+                .is_some_and(|t| t <= 24 * 3600 * u64::from(MOVES_PER_TURN))
+        }));
+}
+
+/// Checks: `field_teleport` (`Active::Teleport`) unboards a boarded vehicle and
+/// releases an active vehicle grab before relocating the survivor, so saving
+/// and restoring succeeds cleanly.
+/// Why: leaving `boarded` or `vehicle_grab` set across a teleport previously
+/// broke `vehicles/save.rs` validation with `"invalid vehicle driver"`.
+/// How: test both a boarded `car` and a grabbed `shopping_cart`, activate
+/// `Teleport` (13), confirm the survivor moved and vehicle links cleared, and
+/// round-trip through snapshot/restore.
+#[test]
+fn artifact_teleport_unboards_vehicle_and_releases_grab_before_save() {
+    let records = vec![tool_artifact("art_tp", "Blink Stone", &[13], 0, 0)];
+    let data = checkout_with(&records);
+    let rows = vec!["........................."; 25];
+    let map_spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows,
+        "fill_ter": "t_floor",
+        "terrain": {".": "t_floor"}
+    }))
+    .unwrap();
+    let start = Point { x: 12, y: 12 };
+    let make = || {
+        let mut w = World::new(map_spec.build(&data).unwrap(), start).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(42);
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+            .unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w
+    };
+
+    // Case 1: boarded vehicle.
+    let mut w = make();
+    let tp = pickup_here(&mut w, "art_tp");
+    let car = w
+        .spawn_vehicle(
+            "bicycle",
+            Point { x: 13, y: 13 },
+            crt_core::Direction::East,
+            0,
+        )
+        .unwrap();
+    w.vehicle_action(car, crt_core::vehicles::VehicleAction::Board)
+        .unwrap();
+    assert!(w.boarded_vehicle().is_some());
+    let before = w.player();
+    w.use_item(tp, 0).unwrap();
+    assert_ne!(w.player(), before, "teleport should move survivor");
+    assert!(w.boarded_vehicle().is_none());
+    let snap = w.snapshot().unwrap();
+    let mut resumed = make();
+    resumed
+        .spawn_vehicle(
+            "bicycle",
+            Point { x: 13, y: 13 },
+            crt_core::Direction::East,
+            0,
+        )
+        .unwrap();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(resumed.player(), w.player());
+    assert!(resumed.boarded_vehicle().is_none());
+
+    // Case 2: grabbed shopping cart.
+    let mut w = make();
+    let tp = pickup_here(&mut w, "art_tp");
+    let cart = w
+        .spawn_vehicle(
+            "shopping_cart",
+            Point { x: 13, y: 12 },
+            crt_core::Direction::East,
+            0,
+        )
+        .unwrap();
+    w.grab_vehicle(cart, 0).unwrap();
+    assert!(w.vehicle_grab().is_some());
+    let before = w.player();
+    w.use_item(tp, 0).unwrap();
+    assert_ne!(w.player(), before, "teleport should move survivor");
+    assert!(w.vehicle_grab().is_none());
+    let snap = w.snapshot().unwrap();
+    let mut resumed = make();
+    resumed
+        .spawn_vehicle(
+            "shopping_cart",
+            Point { x: 13, y: 12 },
+            crt_core::Direction::East,
+            0,
+        )
+        .unwrap();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(resumed.player(), w.player());
+    assert!(resumed.vehicle_grab().is_none());
 }

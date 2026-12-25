@@ -159,6 +159,8 @@ static BIRTHS: &[&BirthCause] = &[
     &crate::world::tactics::uncanny::FLESH_TENDRIL_SPAWN,
     &crate::world::mutations::powers::SLIMESPRING,
     &crate::world::devices::CORRUPTED_FILE_SPAWN,
+    &crate::world::items::relics::ARTIFACT_SUMMON,
+    &crate::world::items::relics::ARTIFACT_SHADOW,
     &crate::world::tactics::swarm::SWARM_SPAWN,
     &crate::world::tactics::plants::GROW_VINE_BIRTH,
     &crate::world::tactics::fungi::FUNGAL_SPORE,

@@ -394,6 +394,7 @@ impl World<'_> {
             return;
         };
         self.release_mount();
+        self.leave_vehicle_on_teleport();
         self.player = to;
         self.running = false;
         self.reset_aim();

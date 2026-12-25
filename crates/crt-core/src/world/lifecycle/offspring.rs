@@ -60,7 +60,7 @@ pub(in crate::world) struct Offspring {
     /// The young of a pet: friendly with the permanent `pet` effect. The
     /// cause of the birth sets it, so a load finds it again.
     #[serde(skip)]
-    pub(super) pet: bool,
+    pub(in crate::world) pet: bool,
 }
 
 impl Offspring {

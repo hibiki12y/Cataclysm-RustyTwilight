@@ -135,3 +135,65 @@ fn a_trap_under_a_coasting_wheel_is_news_and_loads() {
         saved
     );
 }
+
+/// Checks: `field_teleport` on a coasting vehicle clears `coast`, unboards the
+/// survivor, stops the vehicle, and produces a snapshot that restores cleanly.
+/// Why: leaving `coast` set when `boarded` is cleared breaks `Coast::fits`
+/// during restore (`seats.rs`).
+/// How: start and drive a bicycle, release controls so it coasts, invoke
+/// `field_teleport`, verify `boarded`/`coast`/`speed`/`engine_on`, and reload.
+#[test]
+fn teleport_from_coasting_vehicle_clears_coast_and_restores() {
+    let data = crate::catalog::checkout::data();
+    let initial = || {
+        let rows = vec!["........................."; 25];
+        let spec: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({ "rows": rows, "fill_ter": "t_floor" }))
+                .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 12, y: 12 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.seed_combat(42);
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w.enable_senses(crate::Calendar::default()).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), crate::Calendar::default())
+            .unwrap();
+        w.spawn_vehicle("bicycle", Point { x: 13, y: 13 }, East, 0)
+            .unwrap();
+        w
+    };
+    let mut w = initial();
+    for action in [
+        Board,
+        Start,
+        Drive {
+            steer: 0,
+            throttle: 1,
+        },
+        Release,
+    ] {
+        w.vehicle_action(1, action).unwrap();
+    }
+    assert!(w.passenger_only() && w.vehicle(1).unwrap().systems.coast.is_some());
+    let before = w.player();
+    let mut rng = crate::random::Random(42);
+    w.field_teleport(
+        &mut rng,
+        w.elapsed_moves() / u64::from(crate::MOVES_PER_TURN),
+    );
+    assert_ne!(w.player(), before);
+    assert!(w.boarded_vehicle().is_none());
+    let v = w.vehicle(1).unwrap();
+    assert_eq!((v.speed, v.engine_on, v.systems.coast), (0, false, None));
+    let snap = w.snapshot().unwrap();
+    let mut restored = initial();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.player(), w.player());
+    assert!(restored.boarded_vehicle().is_none());
+    assert!(restored.vehicle(1).unwrap().systems.coast.is_none());
+}

@@ -374,6 +374,54 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Unboard the survivor, clear any vehicle grab and coast state, set down
+    /// passengers that cannot remain on an unboarded vehicle, and stop a
+    /// non-autopilot vehicle when a teleport moves the survivor off its square.
+    pub(in crate::world) fn leave_vehicle_on_teleport(&mut self) {
+        if let Some(v) = self.boarded_vehicle().cloned() {
+            let unattended_ok = self.in_wave(crate::world::gates::VEH_CRUISE)
+                && v.systems
+                    .autopilot
+                    .as_ref()
+                    .is_some_and(|a| a.controls_unattended());
+            let (data, passengers) = {
+                let fleet = self.fleet.as_mut().expect("aboard");
+                fleet.state.boarded = None;
+                fleet.state.passenger_only = false;
+                (
+                    fleet.data.clone(),
+                    std::mem::take(&mut fleet.state.passengers),
+                )
+            };
+            let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
+            let mut stop = !unattended_ok;
+            for (id, offset) in passengers {
+                if unattended_ok || !doors || v.tread(&data, offset).is_none() {
+                    let _ = self.set_down(&v, id, offset);
+                }
+                if unattended_ok || !doors {
+                    if let Some(n) = self.npc(id) {
+                        if n.zone == v.zone && v.mount_at(n.position).is_some() {
+                            stop = true;
+                        }
+                    }
+                }
+            }
+            if let Some(live) = self
+                .fleet
+                .as_mut()
+                .and_then(|f| f.state.vehicles.iter_mut().find(|other| other.id == v.id))
+            {
+                live.systems.coast = None;
+                if stop {
+                    live.speed = 0;
+                    live.engine_on = false;
+                }
+            }
+        }
+        self.release_vehicle_grab();
+    }
+
     /// The rider of a parked vehicle does `action` on foot. A refused action
     /// leaves him on board.
     pub(in crate::world) fn leave_seat(
