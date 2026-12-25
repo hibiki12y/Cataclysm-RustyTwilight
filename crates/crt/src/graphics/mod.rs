@@ -262,7 +262,12 @@ impl Client {
             audio.update(&self.prefs);
         }
         if let Err(err) = self.prefs.save(self.path.as_deref()) {
-            self.error = Some(err.to_string());
+            eprintln!("settings save error: {err:#}");
+            self.error = Some(
+                self.language
+                    .text("설정을 저장할 수 없습니다.", "Cannot save settings.")
+                    .into(),
+            );
         }
     }
 
@@ -497,9 +502,7 @@ impl Client {
             walk: &mut self.walk,
             storage,
         };
-        let reply = client::apply(cmd, game, desk);
-        // The window says it in its own line.
-        game.refused = None;
+        let reply = client::apply_window(cmd, game, desk);
         let mut silent = false;
         match &reply {
             Reply::Quit | Reply::Menu => return reply,
@@ -530,14 +533,26 @@ impl Client {
                     )
                     .into(),
                     (Refused::Slot, _) => {
-                        format!("{}  {}", tr("슬롯 오류", "Slot error"), refusal.detail)
+                        eprintln!("slot error: {:#}", refusal.detail);
+                        tr(
+                            "슬롯을 열거나 저장할 수 없습니다.",
+                            "Cannot open or save the slot.",
+                        )
+                        .into()
                     }
                     (Refused::NotNow | Refused::Text, language) => {
                         match refusal.detail.downcast_ref::<Said>() {
                             // The game has words for this one.
                             Some(Said(answer)) => answer.text(language).into(),
-                            None if language.korean() => "지금은 이 조작을 할 수 없습니다.".into(),
-                            None => refusal.detail.to_string(),
+                            None => {
+                                eprintln!("refused ({:?}): {:#}", refusal.kind, refusal.detail);
+                                language
+                                    .text(
+                                        "지금은 이 조작을 할 수 없습니다.",
+                                        "Cannot do that right now.",
+                                    )
+                                    .into()
+                            }
                         }
                     }
                 });
@@ -825,7 +840,6 @@ fn asset_root(data: &Path) -> Result<PathBuf> {
     [
         data.parent().and_then(Path::parent),
         data.parent(),
-        Some(Path::new(".")),
         Some(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))),
     ]
     .into_iter()
@@ -925,7 +939,13 @@ impl Window<'_, '_, '_> {
                         client.camera.motion = None;
                     }
                     Err(e) => {
-                        client.error = Some(e.to_string());
+                        eprintln!("tileset load error: {e:#}");
+                        client.error = Some(
+                            client
+                                .language
+                                .text("타일셋을 불러올 수 없습니다.", "Cannot load the tileset.")
+                                .into(),
+                        );
                         client.prefs.tiles = display.tileset;
                         client.persist();
                     }

@@ -242,7 +242,17 @@ impl Title {
                                 self.creator = Some(c);
                             }
                             Err(e) => {
-                                self.error = Some(e.to_string());
+                                eprintln!("character data load error: {e:#}");
+                                self.error = Some(
+                                    window
+                                        .client
+                                        .language
+                                        .text(
+                                            "캐릭터 데이터를 불러올 수 없습니다.",
+                                            "Cannot load character data.",
+                                        )
+                                        .into(),
+                                );
                                 continue;
                             }
                         }
@@ -281,7 +291,18 @@ impl Title {
                             let e = crate::compat::translate(e, window.client.language);
                             self.confirm_overwrite = false;
                             eprintln!("{e:#}");
-                            self.error = Some(e.to_string());
+                            let tr = |ko, en| window.client.language.text(ko, en);
+                            self.error = Some(
+                                if self.page == Page::Create {
+                                    tr("새 게임을 시작할 수 없습니다.", "Cannot start a new game.")
+                                } else {
+                                    tr(
+                                        "저장 파일을 불러올 수 없습니다.",
+                                        "Cannot load the save file.",
+                                    )
+                                }
+                                .into(),
+                            );
                         }
                     }
                 }
@@ -339,6 +360,16 @@ impl Title {
             paths.data,
             plan.as_ref().and_then(|p| p.root("MagicalNights")),
         )?;
+        if saved
+            .campaign_rules
+            .is_some_and(|r| r >= crate::mission::CampaignRules::SpellTraining)
+        {
+            saved.powers.load_teachers(
+                &mut data,
+                paths.data,
+                plan.as_ref().and_then(|p| p.root("MagicalNights")),
+            )?;
+        }
         crate::mod_notice::print(&data, &[], lang);
         let game = checkpoint::restore_authorized(saved, &data, Some(&maps), &[])?;
         window.client.slots.active = self.index;

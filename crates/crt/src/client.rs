@@ -309,6 +309,19 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
     }
 }
 
+/// Run [`apply`] for a graphical front end that renders [`Reply::Refused`]
+/// in its own status line, clearing the terminal refusal flag inside `client`.
+#[cfg(feature = "graphics")]
+pub(crate) fn apply_window<'a>(
+    cmd: Command,
+    game: &mut Session<'a>,
+    desk: Desk<'_, 'a, '_>,
+) -> Reply {
+    let reply = apply(cmd, game, desk);
+    game.refused = None;
+    reply
+}
+
 /// Let the screens say that the last command was refused. An older message must
 /// not read like its answer. A repeated rejected edit keeps the words about it.
 fn answer_refusal(game: &mut Session, before: Option<Notice>, submit: bool, kind: Refused) {
@@ -1474,9 +1487,37 @@ pub(crate) mod tests {
             ] {
                 assert!(!code.contains(call), "{name} calls {call}");
             }
-            if name == "terminal.rs" || name == "graphics/mod.rs" {
+            if name == "terminal.rs" {
                 assert_eq!(code.matches("client::apply(").count(), 1, "{name}");
+            } else if name == "graphics/mod.rs" {
+                assert_eq!(code.matches("client::apply_window(").count(), 1, "{name}");
+                assert_eq!(code.matches("client::apply(").count(), 0, "{name}");
             }
         }
+    }
+
+    /// `apply_window` routes window commands through `apply` and clears the
+    /// terminal refusal line inside `client` so `graphics` never mutates `Session`.
+    #[cfg(feature = "graphics")]
+    #[test]
+    fn apply_window_clears_terminal_refusal_flag() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let cmd = Command::Panel {
+            id: "nonexistent".into(),
+        };
+        let refused = table.with_storage(|slots, walk, storage| {
+            apply_window(
+                cmd,
+                &mut game,
+                Desk {
+                    slots,
+                    walk,
+                    storage,
+                },
+            )
+        });
+        assert!(matches!(refused, Reply::Refused(_)));
+        assert!(game.refused.is_none());
     }
 }
