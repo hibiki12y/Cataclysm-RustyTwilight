@@ -118,6 +118,7 @@ impl Filters {
                     } else {
                         def.flags.remove(name);
                     }
+                    def.sync_flag_bits();
                 }
                 if rule["special"] == "no_zombify" {
                     def.traits.remains.zombify_into = None;

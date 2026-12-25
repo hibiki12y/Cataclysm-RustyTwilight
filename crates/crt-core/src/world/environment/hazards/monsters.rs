@@ -57,9 +57,10 @@ impl World<'_> {
         else {
             return false;
         };
+        use crate::catalog::flags::MonSpecies;
         // BN serializes MF_AVOID_* as PATH_AVOID_*. Keep older campaigns'
         // movement rules and also honor individual flags on new companions.
-        let flag = |id: &str| def.flags.contains(id) || own && actor.has_monster_flag(id);
+        let flag = |id: &str| def.has_flag(id) || own && actor.has_monster_flag(id);
         let complex = flag("AVOID_DANGER_2") || own && flag("PATH_AVOID_DANGER_2");
         let simple = complex || flag("AVOID_DANGER_1") || own && flag("PATH_AVOID_DANGER_1");
         fields.any(|(kind, n)| match kind {
@@ -70,12 +71,14 @@ impl World<'_> {
             {
                 false
             }
-            FieldKind::FungalHaze => !flag("NO_BREATHE") && !def.species.contains("FUNGUS"),
-            FieldKind::FungicidalGas => def.species.contains("FUNGUS"),
+            FieldKind::FungalHaze => {
+                !flag("NO_BREATHE") && !def.species_bits.has(MonSpecies::FUNGUS)
+            }
+            FieldKind::FungicidalGas => def.species_bits.has(MonSpecies::FUNGUS),
             FieldKind::Smoke | FieldKind::ToxicGas | FieldKind::NuclearGas => !flag("NO_BREATHE"),
             FieldKind::Acid => !flag("ACIDPROOF") && !flag("FLIES"),
             FieldKind::InsecticidalGas => {
-                def.species.contains("INSECT") || def.species.contains("SPIDER")
+                def.species_bits.has(MonSpecies::INSECT) || def.species_bits.has(MonSpecies::SPIDER)
             }
             _ if kind.classic() => true,
             _ => {
@@ -97,7 +100,7 @@ impl World<'_> {
         let def = actor
             .definition
             .or_else(|| self.monster_definition(actor.kind));
-        let flag = |f: &str| def.is_some_and(|d| d.flags.contains(f));
+        let flag = |f: &str| def.is_some_and(|d| d.has_flag(f));
         let immune = |ty| def.is_some_and(|d| d.combat.immune(ty));
         let resist = |ty, amount: u16| {
             let armor = self

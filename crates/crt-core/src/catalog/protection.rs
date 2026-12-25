@@ -242,7 +242,7 @@ impl ArmorProfile {
                 .count();
         // A split item counts the parts of all portions, the mouth too.
         let covered_parts = stats.portion_count().map_or(single, usize::from);
-        let sturdy = def.flags.contains("STURDY");
+        let sturdy = def.has_flag("STURDY");
         Ok(Self {
             layer: ArmorLayer::read(&def.flags),
             covered_parts: covered_parts as u8,
@@ -250,8 +250,8 @@ impl ArmorProfile {
             guard_chip_resistance: chip_resistance(materials, true),
             max_damage,
             sturdy,
-            fragile: def.flags.contains("FRAGILE"),
-            unbreakable: def.flags.contains("UNBREAKABLE"),
+            fragile: def.has_flag("FRAGILE"),
+            unbreakable: def.has_flag("UNBREAKABLE"),
             thickness: stats.protection,
             physical: [
                 physical("bash", 0)?,

@@ -573,7 +573,7 @@ impl Items {
 }
 
 pub(super) fn has_flag(cell: Cell<'_>, flag: &str) -> bool {
-    cell.terrain.flags.contains(flag) || cell.furniture.is_some_and(|f| f.flags.contains(flag))
+    cell.terrain.has_flag(flag) || cell.furniture.is_some_and(|f| f.has_flag(flag))
 }
 
 impl World<'_> {

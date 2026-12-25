@@ -98,13 +98,13 @@ impl Coast {
 /// BN `coeff_rolling_drag` without the mass, which cancels out: the resistance
 /// of the working wheels, 50 without any.
 pub(super) fn rolling_factor(v: &Vehicle, data: &VehicleCatalog) -> f64 {
-    let (sum, wheels) = v
-        .working(data)
-        .filter(|(_, d)| d.flags.contains("WHEEL"))
-        .fold((0.0, 0_u32), |(sum, n), (_, d)| {
+    let (sum, wheels) = v.working(data).filter(|(_, d)| d.has_flag("WHEEL")).fold(
+        (0.0, 0_u32),
+        |(sum, n), (_, d)| {
             let resistance = d.extra.get::<f64>("rolling_resistance").ok().flatten();
             (sum + resistance.unwrap_or(1.0), n + 1)
-        });
+        },
+    );
     if wheels == 0 {
         50.0
     } else {
@@ -154,7 +154,7 @@ impl Vehicle {
     /// A person can be carried here: working BOARDABLE, nothing in the way.
     fn carries(&self, data: &VehicleCatalog, mount: [i16; 2]) -> bool {
         self.working(data)
-            .any(|(p, d)| p.offset == mount && d.flags.contains("BOARDABLE"))
+            .any(|(p, d)| p.offset == mount && d.has_flag("BOARDABLE"))
             && self.barrier(data, mount).is_none()
     }
 
@@ -167,9 +167,8 @@ impl Vehicle {
 
     /// Working SEAT and BOARDABLE, so that a follower can sit there.
     fn sits(&self, data: &VehicleCatalog, mount: [i16; 2]) -> bool {
-        self.working(data).any(|(p, d)| {
-            p.offset == mount && d.flags.contains("SEAT") && d.flags.contains("BOARDABLE")
-        })
+        self.working(data)
+            .any(|(p, d)| p.offset == mount && d.has_flag("SEAT") && d.has_flag("BOARDABLE"))
     }
 }
 

@@ -345,7 +345,7 @@ impl Vehicle {
         flag: &'a str,
     ) -> impl Iterator<Item = &'a VehiclePart> {
         self.working(data)
-            .filter(move |(_, d)| d.flags.contains(flag))
+            .filter(move |(_, d)| d.has_flag(flag))
             .map(|(p, _)| p)
     }
     /// Whether walls of this vehicle close the diagonal step between these two
@@ -362,10 +362,10 @@ impl Vehicle {
     }
     fn seat(&self, data: &VehicleCatalog) -> Option<Point> {
         self.working(data)
-            .filter(|(_, d)| d.flags.contains("BOARDABLE"))
+            .filter(|(_, d)| d.has_flag("BOARDABLE"))
             .filter_map(|(p, _)| {
                 self.working(data)
-                    .any(|(q, d)| q.offset == p.offset && d.flags.contains("CONTROLS"))
+                    .any(|(q, d)| q.offset == p.offset && d.has_flag("CONTROLS"))
                     .then(|| self.position(p.offset))
                     .flatten()
             })
@@ -376,7 +376,7 @@ impl Vehicle {
         self.parts
             .iter()
             .map(|p| &data.parts()[&p.part])
-            .filter(|d| d.flags.contains("CARGO"))
+            .filter(|d| d.has_flag("CARGO"))
             .fold(0_u64, |n, d| n.saturating_add(d.size_ml))
     }
 }
@@ -401,14 +401,14 @@ pub(crate) fn turned([x, y]: [i32; 2], facing: Direction) -> (i32, i32) {
 /// `World::rolling_cost`, where a system can answer first.
 pub(in crate::world) fn road(map: &Map<'_>, p: Point) -> bool {
     map.standing_cost(p).is_some()
-        && map.at(p).is_some_and(|c| {
-            !c.terrain.flags.contains("DEEP_WATER") && !c.terrain.flags.contains("NO_FLOOR")
-        })
+        && map
+            .at(p)
+            .is_some_and(|c| !c.terrain.has_flag("DEEP_WATER") && !c.terrain.has_flag("NO_FLOOR"))
 }
 /// A vehicle cannot drive on deep water, but BN can leave a boat there.
 fn afloat(map: &Map<'_>, p: Point) -> bool {
     map.resident(p)
-        .is_some_and(|c| c.terrain.flags.contains("DEEP_WATER"))
+        .is_some_and(|c| c.terrain.has_flag("DEEP_WATER"))
 }
 
 impl World<'_> {
@@ -435,7 +435,7 @@ impl World<'_> {
             // Mapgen breaks an engine outright unless its item can get a fault. Only the
             // engines that can are recorded, so data without faults keeps its number.
             for part in data.parts().values() {
-                if part.flags.contains("ENGINE")
+                if part.has_flag("ENGINE")
                     && items
                         .item_definition(&part.item)
                         .is_some_and(|i| !i.faults.is_empty())
@@ -517,7 +517,7 @@ impl World<'_> {
         self.fleet
             .as_ref()
             .and_then(|f| f.data.parts().get(id))
-            .is_some_and(|part| part.flags.contains(flag))
+            .is_some_and(|part| part.has_flag(flag))
     }
 
     /// The walls of one vehicle close the step, see [`Vehicle::closes`].
@@ -549,9 +549,7 @@ impl World<'_> {
     pub(super) fn vehicle_flag(&self, p: Point, flag: &str) -> bool {
         self.vehicle_at(p).is_some_and(|vehicle| {
             let data = &self.fleet.as_ref().expect("active vehicle").data;
-            vehicle
-                .working(data)
-                .any(|(_, def)| def.flags.contains(flag))
+            vehicle.working(data).any(|(_, def)| def.has_flag(flag))
         })
     }
 
@@ -576,7 +574,7 @@ impl World<'_> {
                     .data
                     .parts()
                     .get(&p.part)
-                    .is_some_and(|def| def.flags.contains("CONTROLS"))
+                    .is_some_and(|def| def.has_flag("CONTROLS"))
         })
     }
     pub(super) fn vehicle_in_zone(&self, zone: &str, p: Point) -> Option<&Vehicle> {
@@ -708,7 +706,7 @@ impl World<'_> {
     }
 }
 fn tank_capacity(items: &Catalog, def: &PartDefinition, fuel: &str) -> u32 {
-    if !def.flags.contains("FLUIDTANK") {
+    if !def.has_flag("FLUIDTANK") {
         return 0;
     }
     let Some(liquid) = items

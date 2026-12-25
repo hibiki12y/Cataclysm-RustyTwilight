@@ -376,6 +376,8 @@ pub struct ItemDefinition {
     pub cutting: i32,
     pub to_hit: i32,
     pub flags: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) flag_bits: super::flags::ItemFlags,
     pub techniques: BTreeSet<String>,
     #[serde(skip)]
     pub weapon_categories: BTreeSet<String>,
@@ -426,12 +428,24 @@ pub struct ItemDefinition {
 }
 
 impl ItemDefinition {
+    pub(crate) fn sync_flag_bits(&mut self) {
+        self.flag_bits = super::flags::ItemFlags::from_names(&self.flags);
+    }
+
+    #[inline]
+    pub(crate) fn has_flag(&self, flag: &str) -> bool {
+        match super::flags::ItemFlags::bit(flag) {
+            0 => self.flags.contains(flag),
+            mask => self.flag_bits.has(mask),
+        }
+    }
+
     /// BN accepts armor with usable storage, including clothes that
     /// the survivor equipment screen cannot fit on a body part.
     pub(crate) fn can_equip_pet_bag(&self) -> bool {
         self.storage_ml > 0
             && (matches!(self.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
-                || self.flags.contains("IS_ARMOR"))
+                || self.flag_bits.has(super::flags::ItemFlags::IS_ARMOR))
     }
 
     /// WBLOCK techniques work when wielded. The fallback bonus requires
@@ -443,7 +457,11 @@ impl ItemDefinition {
             6
         } else if self.techniques.contains("WBLOCK_1") {
             4
-        } else if worn && self.flags.contains("BLOCK_WHILE_WORN") {
+        } else if worn
+            && self
+                .flag_bits
+                .has(super::flags::ItemFlags::BLOCK_WHILE_WORN)
+        {
             2
         } else {
             0
@@ -452,11 +470,12 @@ impl ItemDefinition {
 
     /// Mass of the specified number of charges or discrete items in milligrams.
     pub fn weight_for(&self, count: u16) -> u64 {
-        if self.flags.contains("NO_DROP") {
+        use super::flags::ItemFlags;
+        if self.flag_bits.has(ItemFlags::NO_DROP) {
             return 0;
         }
         let mut mg = self.weight_mg.max(0) as u64;
-        if self.flags.contains("REDUCED_WEIGHT") {
+        if self.flag_bits.has(ItemFlags::REDUCED_WEIGHT) {
             mg = (u128::from(mg) * 3 / 4) as u64;
         }
         mg.saturating_mul(u64::from(count))
@@ -798,15 +817,15 @@ struct Loaded {
     rigid: Option<bool>,
     // Omitted ammo_type inherits the parent, an explicit list replaces it.
     battery_ammo: Option<bool>,
-    relic: Value,
-    passives: Vec<Value>,
-    recharges: Vec<Value>,
+    relic: Arc<Value>,
+    passives: Arc<Vec<Value>>,
+    recharges: Arc<Vec<Value>>,
     powered: bool,
     materials: BTreeSet<String>,
     max_damage: Option<u32>,
     min_damage: Option<i32>,
     // Armor, medicine and magazine fields resolved before final validation.
-    slot: Value,
+    slot: Arc<Value>,
     location: Location,
 }
 
@@ -1029,13 +1048,17 @@ impl Sources {
             };
             loaded.definition.max_damage = loaded.max_damage.unwrap_or(4);
             loaded.definition.finish_attacks()?;
+            loaded.definition.sync_flag_bits();
             catalog
                 .read_stats(item, &mut loaded, injuries)
                 .with_context(|| format!("{}: {id}", loaded.location))?;
             ensure!(
                 !loaded.has_volume
                     || loaded.definition.volume_ml > 0
-                    || !loaded.definition.flags.contains("DIGITAL"),
+                    || !loaded
+                        .definition
+                        .flag_bits
+                        .has(super::flags::ItemFlags::DIGITAL),
                 "{}: {id} digital item volume must be at least 1 ml",
                 loaded.location
             );
@@ -1050,8 +1073,8 @@ impl Sources {
                 )
                 .with_context(|| format!("{}: {id}", loaded.location))?;
             let def = &mut loaded.definition;
-            def.conductive = def.flags.contains("CONDUCTIVE")
-                || (!def.flags.contains("NONCONDUCTIVE")
+            def.conductive = def.flag_bits.has(super::flags::ItemFlags::CONDUCTIVE)
+                || (!def.flag_bits.has(super::flags::ItemFlags::NONCONDUCTIVE)
                     && loaded
                         .materials
                         .iter()
@@ -1345,12 +1368,19 @@ impl Sources {
             }
             catalog.kinds.insert(id, item);
             if !loaded.recharges.is_empty() {
-                catalog.recharges.insert(item, loaded.recharges);
+                catalog.recharges.insert(
+                    item,
+                    Arc::try_unwrap(loaded.recharges).unwrap_or_else(|a| (*a).clone()),
+                );
             }
             if !loaded.passives.is_empty() {
-                catalog
-                    .passives
-                    .insert(item, (loaded.passives, loaded.powered));
+                catalog.passives.insert(
+                    item,
+                    (
+                        Arc::try_unwrap(loaded.passives).unwrap_or_else(|a| (*a).clone()),
+                        loaded.powered,
+                    ),
+                );
             }
             catalog
                 .definitions
@@ -1426,7 +1456,7 @@ impl ItemCatalog {
                 def.battery = Some(BatteryStats {
                     capacity,
                     initial: initial as u32,
-                    rechargeable: def.flags.contains("RECHARGE"),
+                    rechargeable: def.flag_bits.has(super::flags::ItemFlags::RECHARGE),
                 });
             }
             _ => {}
@@ -1842,7 +1872,7 @@ impl Loaded {
                 if kind == "COMESTIBLE" {
                     // BandageStats requires an explicit (possibly inherited)
                     // charge count. Use the same resolved value as the pack.
-                    self.slot["charges"] = n.into();
+                    Arc::make_mut(&mut self.slot)["charges"] = n.into();
                 }
             }
             if let Some(n) = assigned(
@@ -1896,17 +1926,17 @@ impl Loaded {
                 let base = self.slot[key].as_i64().unwrap_or_default();
                 if let Some(n) = assigned(slot, key, base, weapon::volume_ml)? {
                     ensure!(n >= 0, "negative pet armor volume");
-                    self.slot[key] = n.into();
+                    Arc::make_mut(&mut self.slot)[key] = n.into();
                 }
             }
             if let Some(value) = slot.get("pet_bodytype") {
-                self.slot["pet_bodytype"] = value.clone();
+                Arc::make_mut(&mut self.slot)["pet_bodytype"] = value.clone();
             }
             if let Some(nested) = record.get("pet_armor_data") {
                 for key in ["material_thickness", "environmental_protection"] {
                     let base = self.slot[key].as_i64().unwrap_or_default();
                     if let Some(n) = assigned(nested, key, base, Value::as_i64)? {
-                        self.slot[key] = n.into();
+                        Arc::make_mut(&mut self.slot)[key] = n.into();
                     }
                 }
             }
@@ -1914,14 +1944,16 @@ impl Loaded {
         // relic::load appends to the effects that a child inherits.
         self.powered |= record.get("revert_to").is_some();
         if let Some(entries) = record["relic_data"]["recharge_scheme"].as_array() {
-            self.recharges = entries.clone();
+            self.recharges = Arc::new(entries.clone());
         }
-        let passives = &record["relic_data"]["passive_effects"];
-        self.passives
-            .extend(passives.as_array().into_iter().flatten().cloned());
+        if let Some(passives) = record["relic_data"]["passive_effects"].as_array() {
+            if !passives.is_empty() {
+                Arc::make_mut(&mut self.passives).extend(passives.iter().cloned());
+            }
+        }
         let slot_fields: &[&str] = if kind == "MAGAZINE" {
             if let Some(relic) = record.get("relic_data") {
-                self.relic = relic.clone();
+                self.relic = Arc::new(relic.clone());
             }
             if let Some(ammo) = record.get("ammo_type") {
                 self.battery_ammo = Some(
@@ -1947,7 +1979,7 @@ impl Loaded {
             }
             let base = self.slot[key].as_i64().unwrap_or_default();
             if let Some(n) = assigned(&record, key, base, Value::as_i64)? {
-                self.slot[key] = n.into();
+                Arc::make_mut(&mut self.slot)[key] = n.into();
             }
         }
         for key in [
@@ -1961,7 +1993,7 @@ impl Loaded {
             "stackable",
         ] {
             if let Some(value) = record.get(key) {
-                self.slot[key] = value.clone();
+                Arc::make_mut(&mut self.slot)[key] = value.clone();
             }
         }
         super::protection::inherit(&mut self.slot, &record)?;

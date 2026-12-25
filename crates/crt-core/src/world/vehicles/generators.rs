@@ -78,11 +78,11 @@ pub struct PowerSources {
 }
 
 fn burns(def: &PartDefinition) -> bool {
-    def.flags.contains("REACTOR")
+    def.has_flag("REACTOR")
 }
 
 fn perpetual(def: &PartDefinition) -> bool {
-    def.flags.contains("PERPETUAL") && def.epower > 0
+    def.has_flag("PERPETUAL") && def.epower > 0
 }
 
 fn is_on(part: &VehiclePart, def: &PartDefinition) -> bool {
@@ -191,9 +191,7 @@ fn weather_at(world: &World<'_>, second: u64) -> Option<crate::Weather> {
 }
 
 fn has_flag(v: &Vehicle, data: &VehicleCatalog, flag: &str) -> bool {
-    v.parts
-        .iter()
-        .any(|p| data.parts()[&p.part].flags.contains(flag))
+    v.parts.iter().any(|p| data.parts()[&p.part].has_flag(flag))
 }
 
 /// BN `open_windpower` halves the wind on the overmap terrain `forest` and
@@ -224,7 +222,7 @@ fn wind_watts(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog, second: u64
     }
     let (dx, dy) = windward(weather.wind_degrees);
     v.working(data)
-        .filter(|(_, d)| d.flags.contains("WIND_TURBINE"))
+        .filter(|(_, d)| d.has_flag("WIND_TURBINE"))
         .filter_map(|(p, d)| {
             let at = v.position(p.offset).filter(|&at| map.outdoors(at))?;
             let blocked =
@@ -253,7 +251,7 @@ fn wheel_watts(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog) -> u64 {
     }
     v.working(data)
         .filter(|(p, d)| {
-            d.flags.contains("WATER_WHEEL")
+            d.has_flag("WATER_WHEEL")
                 && v.position(p.offset)
                     .and_then(|at| map.at(at))
                     .is_some_and(|c| crate::world::items::has_flag(c, "CURRENT"))
@@ -365,7 +363,7 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
             let def = &data.parts()[&p.part];
             let at = v.position(p.offset)?;
             let open = world.zone_map(&v.zone)?.outdoors(at);
-            (p.hp > 0 && open && def.flags.contains("FUNNEL")).then_some((i, p.offset, def.size_ml))
+            (p.hp > 0 && open && def.has_flag("FUNNEL")).then_some((i, p.offset, def.size_ml))
         })
         .collect::<Vec<_>>();
     let weight = items.item_definition("water").map(|d| d.weight_for(1));
@@ -422,7 +420,7 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
             "invalid reactor fuel use"
         );
         ensure!(
-            state.rain == 0 || def.flags.contains("FUNNEL") && u64::from(state.rain) < MICRO,
+            state.rain == 0 || def.has_flag("FUNNEL") && u64::from(state.rain) < MICRO,
             "invalid collected rain"
         );
     }

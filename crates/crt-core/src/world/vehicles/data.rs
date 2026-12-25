@@ -156,6 +156,8 @@ pub struct PartDefinition {
     #[serde(skip)]
     pub(crate) rotor_diameter: u16,
     pub flags: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) flag_bits: catalog::flags::PartFlags,
     pub size_ml: u64,
     /// Included in the assembly rules fingerprint, separately from v31.
     #[serde(skip)]
@@ -348,6 +350,7 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
         item: row["item"].as_str().context("missing part item")?.into(),
         location: text(&row["location"]).into(),
         symbol: text(&row["symbol"]).chars().next().unwrap_or('#'),
+        flag_bits: catalog::flags::PartFlags::from_names(&flags),
         flags,
         size_ml,
         folded_ml,
@@ -362,6 +365,15 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
 }
 
 impl PartDefinition {
+    /// Check a vehicle part flag using the precomputed bitset for known hot flags.
+    #[inline]
+    pub(crate) fn has_flag(&self, flag: &str) -> bool {
+        match catalog::flags::PartFlags::bit(flag) {
+            0 => self.flags.contains(flag),
+            mask => self.flag_bits.has(mask),
+        }
+    }
+
     /// What the part takes away from a blow of this kind. Bash and bullet
     /// keep the numbers that campaigns with wheel hazards are bound to.
     /// Everything else follows BN `load_damage_map`.

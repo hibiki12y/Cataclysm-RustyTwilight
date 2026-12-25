@@ -171,9 +171,7 @@ impl Vehicle {
             .parts
             .iter()
             .map(|p| (p.hp > 0, &data.parts()[&p.part]))
-            .filter(|(working, d)| {
-                d.flags.contains("TRACKED") || *working && d.flags.contains("STEERABLE")
-            })
+            .filter(|(working, d)| d.has_flag("TRACKED") || *working && d.has_flag("STEERABLE"))
             .collect();
         let lone_hitch = matches!(&steering[..], [(_, d)] if d.fuels.iter().any(|f| f == "animal"));
         !lone_hitch && steering.iter().any(|&(working, _)| working)
@@ -200,16 +198,16 @@ impl World<'_> {
         };
         for (part, def) in v.working(data) {
             // BN `is_alternator_on`: only beside an engine that can run.
-            if def.flags.contains("ALTERNATOR")
+            if def.has_flag("ALTERNATOR")
                 && def.power < 0
                 && !v.belt_broken_at(data, part.offset)
                 && v.working(data).any(|(engine, d)| {
-                    engine.offset == part.offset && d.flags.contains("ENGINE") && fueled(d)
+                    engine.offset == part.offset && d.has_flag("ENGINE") && fueled(d)
                 })
             {
                 power += i64::from(def.power);
             }
-            if !def.flags.contains("ENGINE") || def.power <= 0 {
+            if !def.has_flag("ENGINE") || def.power <= 0 {
                 continue;
             }
             if !fueled(def) {
@@ -236,7 +234,7 @@ impl World<'_> {
             power += (watts as f64
                 * (floor + (1.0 - floor) * health)
                 * super::faults::power_factor(part)) as i64;
-            decaying += i64::from(!def.flags.contains("E_NO_POWER_DECAY"));
+            decaying += i64::from(!def.has_flag("E_NO_POWER_DECAY"));
         }
         power = power.max(0);
         if decaying > 1 {

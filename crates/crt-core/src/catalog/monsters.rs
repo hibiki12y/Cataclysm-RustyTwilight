@@ -2,7 +2,9 @@
 //! A derived monster copies the version of its parent available at load time.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::Serialize;
@@ -264,7 +266,11 @@ pub struct MonsterDefinition {
     pub default_faction: String,
     pub player_relation: FactionRelation,
     pub flags: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) flag_bits: super::flags::MonFlags,
     pub species: BTreeSet<String>,
+    #[serde(skip)]
+    pub(crate) species_bits: super::flags::MonSpecies,
     #[serde(skip)]
     pub categories: BTreeSet<String>,
     pub death_drops: Option<String>,
@@ -277,6 +283,19 @@ pub struct MonsterDefinition {
 }
 
 impl MonsterDefinition {
+    pub(crate) fn sync_flag_bits(&mut self) {
+        self.flag_bits = super::flags::MonFlags::from_names(&self.flags);
+        self.species_bits = super::flags::MonSpecies::from_names(&self.species);
+    }
+
+    #[inline]
+    pub(crate) fn has_flag(&self, flag: &str) -> bool {
+        match super::flags::MonFlags::bit(flag) {
+            0 => self.flags.contains(flag),
+            mask => self.flag_bits.has(mask),
+        }
+    }
+
     pub fn stats(&self) -> ZombieStats {
         ZombieStats {
             hp: self.hp,
@@ -333,7 +352,9 @@ impl MonsterDefinition {
             default_faction: String::new(),
             player_relation: FactionRelation::default(),
             flags: BTreeSet::new(),
+            flag_bits: super::flags::MonFlags::default(),
             species: BTreeSet::new(),
+            species_bits: super::flags::MonSpecies::default(),
             categories: BTreeSet::new(),
             death_drops: None,
             combat: MonsterCombat::default(),
@@ -541,13 +562,27 @@ pub(super) struct Sources {
     monsters: Factory,
     species: Factory,
     fixed: BTreeSet<ZombieKind<'static>>,
+    last_file: Option<Arc<Path>>,
+}
+
+/// Where a monster was defined. Only an error formats the path string.
+#[derive(Clone)]
+struct Location {
+    file: Arc<Path>,
+    index: usize,
+}
+
+impl fmt::Display for Location {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{} entry {}", self.file.display(), self.index)
+    }
 }
 
 struct Source {
     id: String,
     template: bool,
     parent: Option<String>,
-    location: String,
+    location: Location,
     record: Value,
 }
 
@@ -637,6 +672,14 @@ impl Sources {
             }
             &mut self.monsters
         };
+        let file = match &self.last_file {
+            Some(cached) if cached.as_ref() == file => Arc::clone(cached),
+            _ => {
+                let shared: Arc<Path> = file.into();
+                self.last_file = Some(Arc::clone(&shared));
+                shared
+            }
+        };
         factory.0.push(Source {
             id: id.to_owned(),
             template,
@@ -646,7 +689,7 @@ impl Sources {
                 .transpose()
                 .with_context(|| format!("{id} copy-from"))?
                 .map(str::to_owned),
-            location: format!("{} entry {index}", file.display()),
+            location: Location { file, index },
             record,
         });
         Ok(())
@@ -699,6 +742,7 @@ impl Sources {
             definition.id.clone_from(&id);
             definition.volume_ml = fields.combat.volume_ml as u64;
             definition.combat = fields.combat.finish(&definition.flags);
+            definition.sync_flag_bits();
             catalog.definitions.insert(id, definition);
         }
         let used = catalog.definitions.values();
@@ -822,6 +866,7 @@ impl super::Catalog {
             fields.remove("default_faction");
             fields.remove("harvest");
             def.apply(row)?;
+            def.sync_flag_bits();
             def.tactics.resolve_declared(&BTreeMap::new());
             id.clone_into(&mut def.id);
             self.monsters.later.insert(id.to_owned(), def);
@@ -884,6 +929,7 @@ impl super::Catalog {
                 if row.get("copy-from").is_some() {
                     def.apply(&row)?;
                 }
+                def.sync_flag_bits();
                 // A summoned creature has only attacks of C++ functions.
                 def.tactics.resolve_declared(&BTreeMap::new());
                 id.clone_into(&mut def.id);

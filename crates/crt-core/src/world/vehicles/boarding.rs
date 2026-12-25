@@ -15,9 +15,10 @@ impl Vehicle {
         self.parts.get(index).is_some_and(|p| {
             p.hp > 0
                 && self.position(p.offset) == Some(at)
-                && data.parts().get(&p.part).is_some_and(|d| {
-                    d.flags.contains("BOARDABLE") && (!passenger || d.flags.contains("SEAT"))
-                })
+                && data
+                    .parts()
+                    .get(&p.part)
+                    .is_some_and(|d| d.has_flag("BOARDABLE") && (!passenger || d.has_flag("SEAT")))
         })
     }
     /// A floor or doorway on which somebody stands who has no seat: the mount
@@ -28,11 +29,7 @@ impl Vehicle {
         };
         let has = |flag| {
             self.parts.iter().any(|p| {
-                p.offset == offset
-                    && data
-                        .parts()
-                        .get(&p.part)
-                        .is_some_and(|d| d.flags.contains(flag))
+                p.offset == offset && data.parts().get(&p.part).is_some_and(|d| d.has_flag(flag))
             })
         };
         self.parts
