@@ -328,6 +328,10 @@ fn change_moves(c: &mut Cx<'_, '_, '_>, change: i64) -> mlua::Result<()> {
             let m = &mut c.world.zombies[i];
             if change < 0 {
                 m.charge_moves(size);
+                m.timers.move_debt = m
+                    .timers
+                    .move_debt
+                    .min(crate::world::tactics::MAX_SCRIPT_MOVE_DEBT);
                 m.timers.script_owes = m.move_debt_hundredths() > 0;
             } else {
                 m.earn_moves(u64::from(size) * SCALE);

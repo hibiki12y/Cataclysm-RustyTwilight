@@ -1016,3 +1016,41 @@ end)
         w.lua_messages().collect::<Vec<_>>()
     );
 }
+
+/// What: verifies calling `monster:mod_moves(-1000000)` repeatedly clamps
+/// cumulative `move_debt` to `MAX_SCRIPT_MOVE_DEBT` so snapshots stay loadable.
+/// Why: per-call clamping alone lets 11+ calls exceed the restore ceiling.
+/// How: fires `on_monster_do_turn` calling `mod_moves(-1000000)` 12 times, checks
+/// the clamped debt, and round-trips through snapshot save/restore.
+#[test]
+fn repeated_mod_moves_clamps_to_max_debt_and_resumes() {
+    let script = r#"
+game.add_hook("on_monster_do_turn", function(p)
+    for _ = 1, 12 do
+        p.monster:mod_moves(-1000000)
+    end
+end)
+"#;
+    let (data, runtime, mut w) = catalog_with_runtime("debt_clamp", Wave::CURRENT, script);
+    w.spawn_monster(Point { x: 2, y: 1 }, "mon_api_zombie")
+        .unwrap();
+    let slot = w.zombies[0].spawn_index;
+    w.lua_monster_turn(slot, "mon_api_zombie");
+    assert_eq!(
+        w.zombies[0].move_debt_hundredths(),
+        crate::world::tactics::MAX_SCRIPT_MOVE_DEBT
+    );
+    let snap: crate::WorldSnapshot =
+        serde_json::from_str(&serde_json::to_string(&w.snapshot().unwrap()).unwrap()).unwrap();
+    let mut restored = fresh_world(data, Wave::CURRENT, &runtime);
+    restored
+        .spawn_monster(Point { x: 2, y: 1 }, "mon_api_zombie")
+        .unwrap();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!("single zone"))
+        .unwrap();
+    assert_eq!(
+        restored.zombies[0].move_debt_hundredths(),
+        crate::world::tactics::MAX_SCRIPT_MOVE_DEBT
+    );
+}

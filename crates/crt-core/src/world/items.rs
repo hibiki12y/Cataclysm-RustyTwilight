@@ -569,6 +569,7 @@ impl World<'_> {
             u16::MAX.into()
         }
     }
+    #[cfg(feature = "lua")]
     pub(in crate::world) fn at_quantity_limit(&self, kind: Item) -> bool {
         self.items
             .quantities

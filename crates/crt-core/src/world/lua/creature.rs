@@ -3,7 +3,9 @@
 use crate::mods::{CreatureEvent, Event, Stop};
 #[cfg(feature = "lua")]
 use crate::world::gates;
-use crate::world::{lua::Subject, World};
+#[cfg(feature = "lua")]
+use crate::world::lua::Subject;
+use crate::world::World;
 use crate::Point;
 
 impl World<'_> {

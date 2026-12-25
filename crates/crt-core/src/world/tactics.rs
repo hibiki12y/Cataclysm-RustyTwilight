@@ -54,6 +54,7 @@ pub(in crate::world) const MAX_SCRIPT_VALUES: usize = 64;
 pub(in crate::world) const MAX_SCRIPT_KEY_LEN: usize = 128;
 pub(in crate::world) const MAX_SCRIPT_VALUE_LEN: usize = 2048;
 /// Upper bound on moves a single script `mod_moves` call may charge.
+#[cfg(feature = "lua")]
 pub(in crate::world) const MAX_SCRIPT_MOVE_CHARGE: u64 = 1_000_000;
 /// Maximum total move debt (in hundredths) allowed on a `script_owes` monster.
 pub(in crate::world) const MAX_SCRIPT_MOVE_DEBT: u64 = 10_000_000 * (crate::MOVES_PER_TURN as u64);
