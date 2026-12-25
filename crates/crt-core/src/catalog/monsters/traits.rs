@@ -278,11 +278,12 @@ impl MonsterTraits {
 
 impl Catalog {
     /// Species, traits and declared attacks. Not part of any older hash.
-    /// Declared guns are left out: the gun rules have a hash of their own,
-    /// which binds only the campaigns that fire them.
+    /// Declared guns and future-wave summons (`later_monsters`) are left out:
+    /// the gun rules have a hash of their own, and adding a later-wave summon
+    /// must not change earlier save fingerprints.
     pub(crate) fn monster_traits_hash(&self) -> Result<u64> {
         let mut rules = Fingerprint::new();
-        for d in self.monster_definitions().chain(self.later_monsters()) {
+        for d in self.monster_definitions() {
             let attacks: Vec<_> = d
                 .tactics
                 .declared
@@ -469,5 +470,21 @@ mod tests {
             with.tactics_hash().unwrap(),
             without.tactics_hash().unwrap()
         );
+    }
+
+    /// What: adding a creature to `later_monsters` leaves `monster_traits_hash`
+    /// unchanged. Why: future-wave summons must not break older save
+    /// fingerprints. How: compare a catalog before and after inserting a
+    /// `monsters.later` entry.
+    #[test]
+    fn monster_traits_hash_ignores_later_monsters() {
+        let json =
+            r#"[{"type":"MONSTER","id":"base_m","name":"m","symbol":"m","hp":10,"speed":100}]"#;
+        let base = Catalog::from_json(json).unwrap();
+        let before = base.monster_traits_hash().unwrap();
+        let mut with_later = Catalog::from_json(json).unwrap();
+        let extra = base.monster_definition("base_m").unwrap().clone();
+        with_later.monsters.later.insert("future_m".into(), extra);
+        assert_eq!(with_later.monster_traits_hash().unwrap(), before);
     }
 }

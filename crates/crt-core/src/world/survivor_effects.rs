@@ -169,20 +169,27 @@ impl World<'_> {
         if list.is_empty() {
             return Ok(());
         }
+        let wave = self.wave();
         let data = self.map.catalog();
         let mut played = Vec::new();
         let mut dormant = Vec::new();
         for e in list {
+            let modifier = data
+                .modifier_rule(&e.id)
+                .filter(|r| wave.is_some_and(|w| w.reaches(r.wave)));
             ensure!(
                 Dormant::defined(data, &e.id)
                     && (e.permanent || !data.effect_type(&e.id).is_some_and(|k| k.permanent))
                     // A sap coating without combat rules stays here.
-                    && (e.permanent || e.id == "sap" || data.modifier_rule(&e.id).is_none()),
+                    && (e.permanent || e.id == "sap" || modifier.is_none()),
                 "invalid BN effect without behaviour {}",
                 e.id
             );
-            match data.effect_rule(&e.id) {
-                Some(rule) if !e.permanent && data.modifier_rule(&e.id).is_none() => {
+            match data
+                .effect_rule(&e.id)
+                .filter(|r| wave.is_some_and(|w| w.reaches(r.wave)))
+            {
+                Some(rule) if !e.permanent && modifier.is_none() => {
                     let seconds = match rule.max_duration {
                         0 => e.seconds,
                         most => e.seconds.min(most),
@@ -252,5 +259,37 @@ mod tests {
         ] {
             assert!(!Dormant::valid_list(std::slice::from_ref(&bad)), "{bad:?}");
         }
+    }
+
+    /// What: `keep_dormant` keeps a wave-3 effect (`hallu`) dormant on a
+    /// `0.209.0` world and plays it on `Wave::CURRENT`. Why: filtering
+    /// `effect_rule` by `in_wave(r.wave)` stops future playable effects from
+    /// altering earlier imported saves. How: load `data/json` and call
+    /// `keep_dormant` under both waves.
+    #[test]
+    fn keep_dormant_checks_rule_wave() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (data, _) = crate::Catalog::load_with_maps(&root).unwrap();
+        let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": ["."],
+            "terrain": { ".": "t_dirt" }
+        }))
+        .unwrap();
+        let make = |wave| {
+            let mut w =
+                World::new(spec.build(&data).unwrap(), crate::Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.native_modifiers = Some(std::sync::Arc::new(
+                crate::world::ailments::Schedule::imported(&data, 0, 0, Vec::new(), false),
+            ));
+            w
+        };
+        let list = [entry("hallu", "num_bp", 30, false)];
+        let mut old = make(crate::Wave::of_release("0.209.0").unwrap());
+        old.keep_dormant(&list).unwrap();
+        assert_eq!(old.native_modifiers.as_ref().unwrap().dormant.len(), 1);
+        let mut cur = make(crate::Wave::CURRENT);
+        cur.keep_dormant(&list).unwrap();
+        assert!(cur.native_modifiers.as_ref().unwrap().dormant.is_empty());
     }
 }

@@ -134,6 +134,33 @@ fn read_run(run: &[Value], data: &Catalog) -> Result<(Option<char>, usize)> {
 
 type Cells = BTreeMap<(i32, i32, i32), char>;
 
+fn read_submap_runs(
+    runs: &[Vec<Value>],
+    [x0, y0, z]: Abs,
+    data: &Catalog,
+    wanted: impl Fn(Abs) -> bool,
+    found: &mut Cells,
+) -> Result<()> {
+    let side = SUBMAP as usize;
+    let mut tile: usize = 0;
+    for run in runs {
+        let (symbol, count) = read_run(run, data)?;
+        let end = tile
+            .checked_add(count)
+            .filter(|&end| end <= side * side)
+            .context("invalid remembered tile count")?;
+        for at in tile..end {
+            let at = [x0 + (at % side) as i32, y0 + (at / side) as i32, z];
+            if let Some(symbol) = symbol.filter(|_| wanted(at)) {
+                found.insert(order(at), symbol);
+            }
+        }
+        tile = end;
+    }
+    ensure!(tile == side * side, "invalid remembered tile count");
+    Ok(())
+}
+
 /// One region file. The squares outside the imported floors are not kept.
 fn read_region(
     bytes: &[u8],
@@ -147,7 +174,6 @@ fn read_region(
         rows.len() == (REGION * REGION) as usize,
         "invalid memory region"
     );
-    let side = SUBMAP as usize;
     let wanted = |at: Abs| areas.iter().any(|area| area.local(at).is_some());
     let mut found = Cells::new();
     for (n, submap) in rows.into_iter().enumerate() {
@@ -162,19 +188,7 @@ fn read_region(
         if !touches {
             continue;
         }
-        let mut tile = 0;
-        for run in &runs {
-            let (symbol, count) = read_run(run, data)?;
-            ensure!(tile + count <= side * side, "invalid remembered tile count");
-            for at in tile..tile + count {
-                let at = [x0 + (at % side) as i32, y0 + (at / side) as i32, z];
-                if let Some(symbol) = symbol.filter(|_| wanted(at)) {
-                    found.insert(order(at), symbol);
-                }
-            }
-            tile += count;
-        }
-        ensure!(tile == side * side, "invalid remembered tile count");
+        read_submap_runs(&runs, [x0, y0, z], data, wanted, &mut found)?;
     }
     out.extend(found);
     Ok(())
@@ -454,5 +468,31 @@ impl BnSave {
             traps,
         };
         world.stage_memory(self.memory.notes.clone(), imported)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: a remembered `.mmr` run whose count overflows `tile + count` is
+    /// rejected with `Err`. Why: `usize::MAX` panicked in debug and wrapped in
+    /// release. How: feed runs `[1, u64::MAX]` to `read_submap_runs`.
+    #[test]
+    fn memory_run_count_overflow_is_rejected() {
+        let runs = vec![
+            vec![json!("t"), json!(0), json!(0), json!(0), json!(1)],
+            vec![json!("t"), json!(0), json!(0), json!(0), json!(u64::MAX)],
+        ];
+        let data = Catalog::from_json(
+            r#"[{"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2}]"#,
+        )
+        .unwrap();
+        let mut found = Cells::new();
+        let err = read_submap_runs(&runs, [0, 0, 0], &data, |_| false, &mut found).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid remembered tile count"),
+            "{err:#}"
+        );
     }
 }
