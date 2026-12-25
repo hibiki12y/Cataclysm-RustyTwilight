@@ -407,14 +407,16 @@ impl<'a> World<'a> {
         };
         #[cfg(feature = "lua")]
         next.lua_actor_event(crate::mods::Event::Monster(plan.monster, false))?;
-        next.lifecycle
-            .as_mut()
-            .expect("lifecycle")
-            .zones
-            .get_mut(zone)
-            .expect("source population")
-            .deployments
-            .push(birth);
+        std::sync::Arc::make_mut(
+            next.lifecycle
+                .as_mut()
+                .expect("lifecycle")
+                .zones
+                .get_mut(zone)
+                .expect("source population"),
+        )
+        .deployments
+        .push(birth);
         let row = next.zombies.partition_point(|m| m.spawn_index < slot);
         next.zombies.insert(row, actor);
         next.clear_action_feedback();
@@ -503,14 +505,16 @@ impl<'a> World<'a> {
         };
         #[cfg(feature = "lua")]
         next.lua_actor_event(crate::mods::Event::Monster(&def.id, false))?;
-        next.lifecycle
-            .as_mut()
-            .expect("lifecycle")
-            .zones
-            .get_mut(zone)
-            .expect("source population")
-            .deployments
-            .push(birth);
+        std::sync::Arc::make_mut(
+            next.lifecycle
+                .as_mut()
+                .expect("lifecycle")
+                .zones
+                .get_mut(zone)
+                .expect("source population"),
+        )
+        .deployments
+        .push(birth);
         let row = next.zombies.partition_point(|m| m.spawn_index < slot);
         next.zombies.insert(row, actor);
         next.clear_action_feedback();

@@ -636,7 +636,7 @@ impl World<'_> {
                         .values()
                         .any(|c| c.contains_key(&FieldKind::Fire))
         };
-        let away = e.parked.values().any(present);
+        let away = e.parked.values().any(|f| present(f));
         if seconds.is_empty() || !away && !present(&e.here) {
             return;
         }
@@ -707,7 +707,7 @@ impl World<'_> {
         let fuel = self.burns_fuel() && !self.in_wave(crate::gates::SM_PARKED_FIELDS);
         let e = self.environment.as_mut().expect("enabled");
         for (id, fields) in &mut e.parked {
-            fields.settle(&self.zones.parked[id].map, clock, fuel);
+            std::sync::Arc::make_mut(fields).settle(&self.zones.parked[id].map, clock, fuel);
         }
     }
 
@@ -767,7 +767,7 @@ impl World<'_> {
             return Ok(None);
         };
         let held: BTreeSet<_> = std::iter::once(&e.here)
-            .chain(e.parked.values())
+            .chain(e.parked.values().map(std::sync::Arc::as_ref))
             .flat_map(|fields| fields.cells.values())
             .flat_map(|cell| cell.keys().copied())
             .filter(|&kind| !self.older_field(kind))

@@ -738,14 +738,16 @@ fn horde_origin_monster_is_skipped_by_breeding_dates() {
             "born": 0,
         }))
         .unwrap();
-        w.lifecycle
-            .as_mut()
-            .unwrap()
-            .zones
-            .get_mut("valley")
-            .unwrap()
-            .visitors
-            .insert(slot, origin);
+        std::sync::Arc::make_mut(
+            w.lifecycle
+                .as_mut()
+                .unwrap()
+                .zones
+                .get_mut("valley")
+                .unwrap(),
+        )
+        .visitors
+        .insert(slot, origin);
         w
     };
     let mut w = horde_yard();

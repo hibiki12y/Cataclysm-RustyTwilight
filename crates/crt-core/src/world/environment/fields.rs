@@ -111,13 +111,13 @@ impl Fields {
         self.fire_tiles = Some(count);
     }
 
-    pub(super) fn has_fire_cached(&mut self) -> bool {
+    pub(super) fn has_fire_cached(&self) -> bool {
         match self.fire_tiles {
             Some(n) => n > 0,
-            None => {
-                self.refresh_fire();
-                self.fire_tiles.unwrap_or(0) > 0
-            }
+            None => self
+                .cells
+                .values()
+                .any(|row| row.contains_key(&FieldKind::Fire)),
         }
     }
 
@@ -489,7 +489,7 @@ impl Environment {
         let fields = if active {
             Some(&self.here)
         } else {
-            self.parked.get(id)
+            self.parked.get(id).map(std::sync::Arc::as_ref)
         };
         fields
             .and_then(|f| f.cells.get(&index(map, p)))

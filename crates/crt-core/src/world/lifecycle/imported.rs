@@ -438,7 +438,9 @@ impl World<'_> {
             if let Some(young) = self.raise_body(&body) {
                 let zone = self.active_zone().to_owned();
                 let zones = &mut self.lifecycle.as_mut().expect("body record").zones;
-                let list = &mut zones.get_mut(&zone).expect("body record").bodies;
+                let list =
+                    &mut std::sync::Arc::make_mut(zones.get_mut(&zone).expect("body record"))
+                        .bodies;
                 let record = &mut list[slot - SlotRange::Bodies.start()];
                 record.remains = None;
                 record.risen = Some(young);

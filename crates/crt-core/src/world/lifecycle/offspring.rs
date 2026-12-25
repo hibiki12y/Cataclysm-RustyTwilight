@@ -372,14 +372,16 @@ impl<'a> World<'a> {
             return;
         };
         let zone = self.zones.active.as_deref().unwrap_or("valley");
-        self.lifecycle
-            .as_mut()
-            .expect("lifecycle")
-            .zones
-            .get_mut(zone)
-            .expect("source zone")
-            .broods
-            .push(birth);
+        std::sync::Arc::make_mut(
+            self.lifecycle
+                .as_mut()
+                .expect("lifecycle")
+                .zones
+                .get_mut(zone)
+                .expect("source zone"),
+        )
+        .broods
+        .push(birth);
         for actor in actors {
             let at = self
                 .zombies

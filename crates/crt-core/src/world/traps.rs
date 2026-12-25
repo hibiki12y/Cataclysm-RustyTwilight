@@ -133,7 +133,8 @@ impl Area {
 pub(super) struct State {
     rules: u64,
     rolls: Random,
-    areas: BTreeMap<String, Area>,
+    #[serde(with = "crate::world::arc_map")]
+    areas: BTreeMap<String, std::sync::Arc<Area>>,
     last: Option<TrapEvent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     wheels: Option<wheels::WheelState>,
@@ -147,6 +148,14 @@ pub(super) struct State {
 }
 
 impl State {
+    #[cfg(test)]
+    pub(super) fn area_ptr(&self, zone: &str) -> usize {
+        std::sync::Arc::as_ptr(&self.areas[zone]) as usize
+    }
+    #[cfg(test)]
+    pub(super) fn is_preview(&self) -> bool {
+        self.preview
+    }
     pub(super) fn preview(&mut self) {
         self.preview = true;
     }
@@ -192,7 +201,7 @@ impl<'a> World<'a> {
                 .map(|id| {
                     (
                         id.to_owned(),
-                        Area::new(self.zone_map(id).expect("visited floor")),
+                        std::sync::Arc::new(Area::new(self.zone_map(id).expect("visited floor"))),
                     )
                 })
                 .collect(),
@@ -225,7 +234,7 @@ impl<'a> World<'a> {
             .collect::<Vec<_>>();
         for (zone, key, trap) in found {
             if let Some(area) = self.traps.as_mut().and_then(|s| s.areas.get_mut(&zone)) {
-                area.remember(key, trap);
+                std::sync::Arc::make_mut(area).remember(key, trap);
             }
         }
     }
@@ -286,16 +295,22 @@ impl<'a> World<'a> {
     }
 
     fn trap_area(&self) -> Option<&Area> {
-        self.traps.as_ref()?.areas.get(self.active_zone())
+        self.traps
+            .as_ref()?
+            .areas
+            .get(self.active_zone())
+            .map(std::sync::Arc::as_ref)
     }
     fn trap_area_mut(&mut self) -> &mut Area {
         let id = self.zones.active.as_deref().unwrap_or("valley");
-        self.traps
-            .as_mut()
-            .expect("enabled")
-            .areas
-            .get_mut(id)
-            .expect("loaded floor")
+        std::sync::Arc::make_mut(
+            self.traps
+                .as_mut()
+                .expect("enabled")
+                .areas
+                .get_mut(id)
+                .expect("loaded floor"),
+        )
     }
 
     /// An artifact or a relic eats the trap.
@@ -321,6 +336,7 @@ impl<'a> World<'a> {
         }
         let fresh = Area::new(self.zone_map(zone).expect("visited factory"));
         if let Some(current) = self.traps.as_mut().and_then(|s| s.areas.get_mut(zone)) {
+            let current = std::sync::Arc::make_mut(current);
             current.layout = fresh.layout;
             for (key, id) in fresh.placed {
                 current.placed.entry(key).or_insert(id);
@@ -341,7 +357,7 @@ impl<'a> World<'a> {
             state
                 .areas
                 .entry(id.to_owned())
-                .or_insert_with(|| Area::new(map));
+                .or_insert_with(|| std::sync::Arc::new(Area::new(map)));
         }
     }
 
@@ -351,7 +367,7 @@ impl<'a> World<'a> {
         state
             .areas
             .entry(id.into())
-            .or_insert_with(|| Area::new(&self.map));
+            .or_insert_with(|| std::sync::Arc::new(Area::new(&self.map)));
     }
 
     /// Only present what the player has discovered on this floor.

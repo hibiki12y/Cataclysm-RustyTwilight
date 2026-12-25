@@ -72,11 +72,12 @@ impl World<'_> {
         if rots {
             body.start_rot(now, rot_rate);
         }
-        let population = self
-            .lifecycle
-            .as_mut()
-            .and_then(|life| life.zones.get_mut(zone))
-            .expect("checked population");
+        let population = std::sync::Arc::make_mut(
+            self.lifecycle
+                .as_mut()
+                .and_then(|life| life.zones.get_mut(zone))
+                .expect("checked population"),
+        );
         population.births.push(birth);
         let fate = Fate {
             dead: true,

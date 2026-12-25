@@ -690,7 +690,11 @@ impl<'a> World<'a> {
             });
             *aged = clock.to;
         }
-        self.environment.as_mut()?.parked.get_mut(zone)
+        self.environment
+            .as_mut()?
+            .parked
+            .get_mut(zone)
+            .map(std::sync::Arc::make_mut)
     }
 
     fn rise(&mut self, clock: &Clock, p: Point, zone: &str, aged: &mut u64) {

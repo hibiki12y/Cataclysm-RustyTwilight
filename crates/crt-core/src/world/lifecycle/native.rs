@@ -95,13 +95,14 @@ impl World<'_> {
         #[cfg(feature = "lua")]
         let ask = self.in_wave(crate::world::gates::LUA_CREATURE_HOOKS);
         let mut lost = Vec::new();
-        let population = self
-            .lifecycle
-            .as_mut()
-            .expect("enabled")
-            .zones
-            .get_mut(&id)
-            .expect("current population");
+        let population = std::sync::Arc::make_mut(
+            self.lifecycle
+                .as_mut()
+                .expect("enabled")
+                .zones
+                .get_mut(&id)
+                .expect("current population"),
+        );
         for actor in &mut self.zombies {
             let Some(native) = actor.native.as_ref() else {
                 continue;
@@ -190,17 +191,19 @@ impl World<'_> {
             } else if let Some(body) = body {
                 Arc::make_mut(&mut self.zones.initial_losses).push(body);
             } else {
-                self.lifecycle
-                    .as_mut()
-                    .expect("enabled")
-                    .zones
-                    .get_mut(&id)
-                    .expect("current population")
-                    .changed
-                    .entry(slot)
-                    .or_default()
-                    .native_checks
-                    .push(at);
+                std::sync::Arc::make_mut(
+                    self.lifecycle
+                        .as_mut()
+                        .expect("enabled")
+                        .zones
+                        .get_mut(&id)
+                        .expect("current population"),
+                )
+                .changed
+                .entry(slot)
+                .or_default()
+                .native_checks
+                .push(at);
             }
         }
         blasts.resolve(self);

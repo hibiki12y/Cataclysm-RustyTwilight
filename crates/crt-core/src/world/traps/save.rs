@@ -135,15 +135,23 @@ impl World<'_> {
         let mut saved = self.traps.clone()?;
         for (id, area) in &mut saved.areas {
             let map = self.zone_map(id).expect("visited trap area");
-            area.defenders = self.defenders(id);
-            // Construction may have replaced an integral terrain trap.
-            area.known = std::mem::take(&mut area.known)
-                .into_iter()
-                .filter(|(key, name)| {
-                    area.active(map, point(map, *key))
-                        .is_some_and(|trap| trap.id == *name)
-                })
-                .collect();
+            let defenders = self.defenders(id);
+            let stale_known = area.known.iter().any(|(key, name)| {
+                area.active(map, point(map, *key))
+                    .map_or(true, |trap| trap.id != *name)
+            });
+            if area.defenders != defenders || stale_known {
+                let area = std::sync::Arc::make_mut(area);
+                area.defenders = defenders;
+                // Construction may have replaced an integral terrain trap.
+                area.known = std::mem::take(&mut area.known)
+                    .into_iter()
+                    .filter(|(key, name)| {
+                        area.active(map, point(map, *key))
+                            .is_some_and(|trap| trap.id == *name)
+                    })
+                    .collect();
+            }
         }
         Some(saved)
     }
@@ -185,7 +193,7 @@ impl World<'_> {
                         .all(|(_, p, _)| self.zone_map(id).is_some_and(|m| m.at(*p).is_some())),
                 "invalid manhack history"
             );
-            area.check(
+            std::sync::Arc::make_mut(area).check(
                 self.zone_map(id).context("unknown trap floor")?,
                 saved.wheels.is_some(),
                 self,

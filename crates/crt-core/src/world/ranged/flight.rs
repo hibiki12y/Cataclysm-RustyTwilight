@@ -1232,14 +1232,63 @@ impl World<'_> {
             .boarded_vehicle()
             .zip(self.npc(id))
             .is_some_and(|(v, n)| v.occupies(n.position));
-        if aboard {
-            let mut trial = self.clone();
-            trial.anger(id);
-            if trial.release_hostile_riders().is_err() {
-                return Err(Outcome::Blocked);
-            }
+        if aboard && !self.can_release_hostile_riders(id) {
+            return Err(Outcome::Blocked);
         }
         Ok(Some(id))
+    }
+
+    /// Pure read-only exit-square check matching `release_hostile_riders` when
+    /// `newly_hostile` turns hostile, avoiding a full `World::clone()`.
+    fn can_release_hostile_riders(&self, newly_hostile: u32) -> bool {
+        let Some(v) = self.boarded_vehicle() else {
+            return true;
+        };
+        let angers_new = self
+            .npc(newly_hostile)
+            .is_some_and(|n| n.alive() && !self.is_hallu_npc_id(n.id));
+        let seats = &self.fleet.as_ref().expect("aboard").state.passengers;
+        let angry: Vec<_> = seats
+            .iter()
+            .map(|(&id, &offset)| (id, offset))
+            .filter(|&(id, _)| {
+                (angers_new && id == newly_hostile) || self.npc(id).is_some_and(|n| n.hostile)
+            })
+            .collect();
+        let mut claimed = Vec::with_capacity(angry.len());
+        for (_, offset) in angry {
+            let from = v.position(offset).expect("registered seat");
+            let dest = v
+                .parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .flat_map(|at| {
+                    crate::Direction::ALL
+                        .into_iter()
+                        .filter_map(move |dir| at.neighbor(dir))
+                })
+                .filter(|&p| {
+                    super::super::vehicles::road(&self.map, p)
+                        && self.player != p
+                        && self.npc_at(p).is_none()
+                        && !self.zombies.iter().any(|z| z.position == p)
+                        && self.vehicle_at(p).is_none()
+                        && !claimed.contains(&p)
+                })
+                .min_by_key(|&p| {
+                    (
+                        self.distance_to(from, p),
+                        u32::from(from.x.abs_diff(p.x)) + u32::from(from.y.abs_diff(p.y)),
+                        p.y,
+                        p.x,
+                    )
+                });
+            let Some(dest) = dest else {
+                return false;
+            };
+            claimed.push(dest);
+        }
+        true
     }
 
     /// BN makes the target of a confirmed shot angry, hit or not.

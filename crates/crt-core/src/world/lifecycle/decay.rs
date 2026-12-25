@@ -4,6 +4,7 @@ use super::{Corpse, World, MOVES_PER_TURN};
 use crate::world::bn_save::NativeOptions;
 use crate::{fingerprint::Fingerprint, random::Random, MonsterDefinition, SpawnKind};
 use anyhow::{ensure, Context, Result};
+use std::collections::BTreeSet;
 
 const DAY: u64 = 24 * 3600;
 const SCALE: u128 = 3600 * MOVES_PER_TURN as u128;
@@ -231,6 +232,40 @@ impl World<'_> {
         let data = self.map.catalog();
         let zombify = self.zombify_corpses_enabled();
         for (zone, pop) in &mut state.zones {
+            if pop.rotting_fates.as_ref().is_some_and(BTreeSet::is_empty)
+                && pop
+                    .rotting_imported
+                    .as_ref()
+                    .is_some_and(BTreeSet::is_empty)
+            {
+                continue;
+            }
+            if std::sync::Arc::strong_count(pop) > 1 {
+                let has_rotting = pop.rotting_fates.as_ref().map_or_else(
+                    || {
+                        pop.changed.values().any(|fate| {
+                            fate.remains
+                                .as_ref()
+                                .is_some_and(|c| c.age_seconds.is_some())
+                        })
+                    },
+                    |set| !set.is_empty(),
+                ) || pop.rotting_imported.as_ref().map_or_else(
+                    || {
+                        pop.bodies.iter().any(|found| {
+                            found
+                                .remains
+                                .as_ref()
+                                .is_some_and(|c| c.age_seconds.is_some())
+                        })
+                    },
+                    |set| !set.is_empty(),
+                );
+                if !has_rotting {
+                    continue;
+                }
+            }
+            let pop = std::sync::Arc::make_mut(pop);
             let mut active_fates = pop.rotting_fates.take().unwrap_or_else(|| {
                 pop.changed
                     .iter()
@@ -337,19 +372,21 @@ mod tests {
             assert_eq!(pop.rotting_imported.as_ref(), Some(&BTreeSet::new()));
         }
         w.elapsed_moves = 11 * DAY * MOVES_PER_TURN as u64;
-        w.lifecycle
-            .as_mut()
-            .unwrap()
-            .zones
-            .get_mut("valley")
-            .unwrap()
-            .changed
-            .get_mut(&0)
-            .unwrap()
-            .remains
-            .as_mut()
-            .unwrap()
-            .revive_at = None;
+        std::sync::Arc::make_mut(
+            w.lifecycle
+                .as_mut()
+                .unwrap()
+                .zones
+                .get_mut("valley")
+                .unwrap(),
+        )
+        .changed
+        .get_mut(&0)
+        .unwrap()
+        .remains
+        .as_mut()
+        .unwrap()
+        .revive_at = None;
         w.advance_corpse_decay(0);
         {
             let pop = &w.lifecycle.as_ref().unwrap().zones["valley"];

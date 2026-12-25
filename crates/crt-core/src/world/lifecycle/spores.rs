@@ -92,13 +92,14 @@ impl<'a> World<'a> {
 
     pub(in crate::world) fn release_spores(&mut self) {
         let id = self.zones.active.as_deref().unwrap_or("valley");
-        let zone = self
-            .lifecycle
-            .as_mut()
-            .expect("fungal lifecycle")
-            .zones
-            .get_mut(id)
-            .expect("zone");
+        let zone = std::sync::Arc::make_mut(
+            self.lifecycle
+                .as_mut()
+                .expect("fungal lifecycle")
+                .zones
+                .get_mut(id)
+                .expect("zone"),
+        );
         zone.spores = Some(Release {
             at: self.elapsed_moves,
             center: self.player,
@@ -157,13 +158,14 @@ impl<'a> World<'a> {
         #[cfg(feature = "lua")]
         self.lua_actor_event(crate::mods::Event::Monster(ID, false))?;
         let id = self.zones.active.as_deref().unwrap_or("valley");
-        let zone = self
-            .lifecycle
-            .as_mut()
-            .expect("fungal lifecycle")
-            .zones
-            .get_mut(id)
-            .expect("zone");
+        let zone = std::sync::Arc::make_mut(
+            self.lifecycle
+                .as_mut()
+                .expect("fungal lifecycle")
+                .zones
+                .get_mut(id)
+                .expect("zone"),
+        );
         zone.spores.as_mut().expect("spore release").directions |= 1 << direction;
         self.zombies.insert(index, actor);
         if self.in_wave(crate::world::gates::COMBAT_FUNGAL_ATTACKS) {
