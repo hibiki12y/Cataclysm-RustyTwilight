@@ -1,6 +1,8 @@
 //! Disk policy for manual and automatic saves. The checkpoint module owns
 //! the format and validation. A backup is the last distinct, valid primary.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -9,7 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{ensure, Context, Result};
 use crt_core::{Catalog, MOVES_PER_TURN};
 
-use super::{encode, parse, read, Checkpoint, Revision, Session, FORMAT, LEGACY_FORMAT};
+use super::{
+    encode, hash_bytes, parse, read, Checkpoint, Revision, Session, FORMAT, LEGACY_FORMAT,
+};
 
 #[cfg(test)]
 mod tests;
@@ -182,20 +186,75 @@ impl Drop for Pending {
     }
 }
 
-/// Never rotate a damaged checkpoint into a good backup. A user may load
-/// a backup and explicitly save to another path without losing either file.
-fn existing(path: &Path) -> Result<Option<Vec<u8>>> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    hash: u64,
+    tutorial: Option<bool>,
+}
+
+impl Stamp {
+    fn of(bytes: &[u8], tutorial: Option<bool>) -> Self {
+        Self {
+            len: bytes.len() as u64,
+            hash: hash_bytes(bytes),
+            tutorial,
+        }
+    }
+
+    fn matches(self, len: u64, hash: u64) -> bool {
+        self.len == len && self.hash == hash
+    }
+}
+
+/// Skip full JSON re-parsing when the file matches a stamp already validated
+/// in this live session.
+fn existing_cached(
+    path: &Path,
+    cache: &mut BTreeMap<PathBuf, Stamp>,
+) -> Result<Option<(Vec<u8>, Stamp)>> {
     if !regular_file(path)? {
+        cache.remove(path);
         return Ok(None);
     }
     let bytes = read(path)?;
-    parse(&bytes).with_context(|| {
+    let len = bytes.len() as u64;
+    let hash = hash_bytes(&bytes);
+    if let Some(&stamp) = cache.get(path) {
+        if stamp.matches(len, hash) {
+            return Ok(Some((bytes, stamp)));
+        }
+    }
+    let parsed = parse(&bytes).with_context(|| {
         format!(
             "refusing to overwrite an unrelated or invalid save file {}",
             path.display()
         )
     })?;
-    Ok(Some(bytes))
+    let stamp = Stamp {
+        len,
+        hash,
+        tutorial: Some(parsed.tutorial),
+    };
+    cache.insert(path.to_path_buf(), stamp);
+    Ok(Some((bytes, stamp)))
+}
+
+fn check_kind_stamp(path: &Path, stamp: Stamp, session: &Session) -> Result<()> {
+    if let Some(saved_tutorial) = stamp.tutorial {
+        let tutorial = session.initial.tutorial().is_some();
+        ensure!(
+            saved_tutorial == tutorial,
+            "{} holds a {}. Choose another file",
+            path.display(),
+            if saved_tutorial {
+                "tutorial game"
+            } else {
+                "game that is not the tutorial"
+            }
+        );
+    }
+    Ok(())
 }
 
 pub struct Slot<'a> {
@@ -219,9 +278,13 @@ impl Slot<'_> {
 
     /// Probe both sibling paths before a terminal enters raw mode.
     pub fn check(&self) -> Result<()> {
+        self.check_cached(&mut BTreeMap::new())
+    }
+
+    fn check_cached(&self, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> {
         let backup = self.validate()?;
         for path in [self.path, &backup] {
-            existing(path)?;
+            existing_cached(path, cache)?;
             let (tmp, file) = Pending::create(path)?;
             drop(file);
             drop(tmp);
@@ -230,22 +293,46 @@ impl Slot<'_> {
     }
 
     pub fn save(&self, session: &Session) -> Result<()> {
+        self.save_cached(session, &mut BTreeMap::new())
+    }
+
+    fn save_cached(&self, session: &Session, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> {
         let backup = self.validate()?;
         let bytes = encode(self.data, session)?;
-        let previous = existing(self.path)?;
-        if previous.as_deref() == Some(bytes.as_slice()) {
+        let tutorial = session.initial.tutorial().is_some();
+        let next_stamp = Stamp::of(&bytes, Some(tutorial));
+        let previous = existing_cached(self.path, cache)?;
+        if previous.as_ref().map(|(old, _)| old.as_slice()) == Some(bytes.as_slice()) {
             // P followed by exit, or a shared manual and automatic path.
             return Ok(());
         }
-        if let Some(old) = &previous {
-            check_kind(self.path, old, session)?;
+        if let Some((old, stamp)) = &previous {
+            if stamp.tutorial.is_some() {
+                check_kind_stamp(self.path, *stamp, session)?;
+            } else {
+                check_kind(self.path, old, session)?;
+            }
         }
-        let previous_backup = existing(&backup)?;
+        let previous_backup = existing_cached(&backup, cache)?;
+        let prev_bytes = previous.as_ref().map(|(old, _)| old.as_slice());
+        let prev_bak_bytes = previous_backup.as_ref().map(|(old, _)| old.as_slice());
         let next = Pending::write(self.path, &bytes)?;
-        if let Some(old) = &previous {
-            Pending::write(&backup, old)?.publish(&backup, previous_backup.as_deref())?;
+        if let Some((old, old_stamp)) = &previous {
+            let written = Pending::write(&backup, old)?.publish(&backup, prev_bak_bytes);
+            if written.is_ok() {
+                cache.insert(backup.clone(), *old_stamp);
+            } else {
+                cache.remove(&backup);
+            }
+            written?;
         }
-        next.publish(self.path, previous.as_deref())
+        let published = next.publish(self.path, prev_bytes);
+        if published.is_ok() {
+            cache.insert(self.path.to_path_buf(), next_stamp);
+        } else {
+            cache.remove(self.path);
+        }
+        published
     }
 }
 
@@ -294,6 +381,7 @@ pub struct Autosave<'a> {
     slot: Option<Slot<'a>>,
     saved_at: u64,
     zone: String,
+    verified: RefCell<BTreeMap<PathBuf, Stamp>>,
 }
 
 impl<'a> Autosave<'a> {
@@ -311,24 +399,30 @@ impl<'a> Autosave<'a> {
             data: manual.data,
             data_dir: manual.data_dir,
         });
+        let mut verified = BTreeMap::new();
         if let Some(auto) = &slot {
             distinct_backups(manual.path, auto.path)?;
             if let Some(load) = load {
                 distinct_backups(load, auto.path)?;
             }
-            auto.check()
+            auto.check_cached(&mut verified)
                 .with_context(|| format!("checking autosave path {}", auto.path.display()))?;
         }
         // Refuse at the start, not when the game is over and must be saved.
         for slot in slot.iter().chain([manual]) {
-            if let Some(old) = existing(slot.path)? {
-                check_kind(slot.path, &old, session)?;
+            if let Some((old, stamp)) = existing_cached(slot.path, &mut verified)? {
+                if stamp.tutorial.is_some() {
+                    check_kind_stamp(slot.path, stamp, session)?;
+                } else {
+                    check_kind(slot.path, &old, session)?;
+                }
             }
         }
         Ok(Self {
             slot,
             saved_at: session.mission.world.elapsed_moves(),
             zone: session.mission.world.active_zone().to_owned(),
+            verified: RefCell::new(verified),
         })
     }
 
@@ -377,7 +471,7 @@ impl<'a> Autosave<'a> {
     /// Both interactive exits and successful headless replays pass here.
     pub fn save(&self, session: &Session) -> Result<()> {
         if let Some(slot) = &self.slot {
-            slot.save(session)
+            slot.save_cached(session, &mut self.verified.borrow_mut())
                 .with_context(|| format!("autosaving {}", slot.path.display()))?;
         }
         Ok(())

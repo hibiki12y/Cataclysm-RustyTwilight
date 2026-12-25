@@ -402,14 +402,20 @@ impl BnSave {
         Self::parse(&text, data).with_context(|| path.display().to_string())
     }
     pub fn parse(text: &str, data: &Catalog) -> Result<Self> {
-        let save = Self::parse_source(text, data, false)?;
+        let (save, _) = Self::parse_source(text, data, false)?;
         save.validate()?;
         Ok(save)
     }
 
     /// World imports validate in load_world, once the native inventory,
     /// cages and actor records can be checked against the loaded areas.
-    fn parse_source(text: &str, data: &Catalog, native_world: bool) -> Result<Self> {
+    /// Returns the already-migrated JSON root when `native_world` is true so
+    /// `load_world` never re-parses the full save body.
+    fn parse_source(
+        text: &str,
+        data: &Catalog,
+        native_world: bool,
+    ) -> Result<(Self, Option<Value>)> {
         if text.len() > LIMIT {
             return Err(Budget::new(ImportLimit::SaveBytes).exceeded().into());
         }
@@ -423,7 +429,12 @@ impl BnSave {
         let mut root: Value = serde_json::from_str(body)?;
         ensure!(root.is_object(), "BN save body must be a JSON object");
         version::save(&mut root, version)?;
-        let turn: u32 = serde_json::from_value(root["turn"].take()).context("invalid BN turn")?;
+        let turn: u32 = if native_world {
+            Deserialize::deserialize(&root["turn"])
+        } else {
+            serde_json::from_value(root["turn"].take())
+        }
+        .context("invalid BN turn")?;
         let missions = Some(Journal::read(&root, turn)?);
         // A world import reads them in load_world, once the map is known.
         let omitted = if native_world {
@@ -505,8 +516,12 @@ impl BnSave {
             .get("oxygen")
             .and_then(Value::as_i64)
             .unwrap_or(0);
-        let mut player: Player =
-            serde_json::from_value(root["player"].take()).context("invalid BN player")?;
+        let mut player: Player = if native_world {
+            Player::deserialize(&root["player"])
+        } else {
+            serde_json::from_value(root["player"].take())
+        }
+        .context("invalid BN player")?;
         ensure!(
             !player.name.trim().is_empty()
                 && player.name.len() <= 256
@@ -731,7 +746,7 @@ impl BnSave {
         {
             warnings.insert("Survival needs limited to CRT ranges.".into());
         }
-        Ok(Self {
+        let save = Self {
             artifacts: if wave.reaches(super::gates::ITEMS_RELIC_ACTIVE) {
                 data.artifact_records().to_vec()
             } else {
@@ -814,7 +829,8 @@ impl BnSave {
             sleep_deprivation: player.sleep_deprivation.clamp(0, 8640),
             stimulant: player.stim,
             warnings,
-        })
+        };
+        Ok((save, native_world.then_some(root)))
     }
 
     pub fn includes_robot_pulses(&self) -> bool {
@@ -1577,6 +1593,18 @@ impl World<'_> {
         save: &BnSave,
         extras: &[&str],
     ) -> Result<StartingEquipment> {
+        save.validate()?;
+        save.validate_expansion(self.map.catalog())?;
+        self.import_bn_unchecked_already_validated(save, extras)
+    }
+
+    /// Internal path for callers inside `world` that just validated `save` and
+    /// `save.validate_expansion(catalog)` with no intervening mutation.
+    pub(in crate::world) fn import_bn_unchecked_already_validated(
+        &mut self,
+        save: &BnSave,
+        extras: &[&str],
+    ) -> Result<StartingEquipment> {
         ensure!(
             self.elapsed_moves == 0
                 && self.visited_zones().count() == 1
@@ -1584,8 +1612,6 @@ impl World<'_> {
                 && self.injuries.is_none(),
             "BN import needs a fresh world"
         );
-        save.validate()?;
-        save.validate_expansion(self.map.catalog())?;
         let mut next = self.clone();
         next.adopt_wave(save)?;
         next.cataclysm = save.cataclysm;

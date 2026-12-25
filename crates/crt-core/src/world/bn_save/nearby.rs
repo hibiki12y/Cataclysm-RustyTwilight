@@ -450,22 +450,27 @@ impl Nearby {
                             serde_json::from_value(row[1].clone())?,
                         )?;
                         let stack_index = area.ground.len();
-                        let mut raw_items = row[2]
-                            .as_array()
-                            .context("invalid BN ground items")?
-                            .clone();
+                        let mut raw_items: std::borrow::Cow<'_, [Value]> =
+                            std::borrow::Cow::Borrowed(
+                                row[2]
+                                    .as_array()
+                                    .context("invalid BN ground items")?
+                                    .as_slice(),
+                            );
                         if inventory.traps_enabled {
-                            for it in &mut raw_items {
-                                if let Some(age) = inventory.set_trap_age(it) {
+                            for idx in 0..raw_items.len() {
+                                if let Some(age) = inventory.set_trap_age(&raw_items[idx]) {
                                     // CRT keeps the wait, not a running item.
-                                    it["active"] = false.into();
+                                    raw_items.to_mut()[idx]["active"] = false.into();
                                     area.fish_traps.push((pos, age));
                                 }
                             }
                         }
-                        if inventory.runs_enabled {
+                        if inventory.runs_enabled
+                            && raw_items.iter().any(|it| inventory.run_age(it).is_some())
+                        {
                             // CRT keeps the start of a run, not BN's marker.
-                            raw_items.retain(|it| match inventory.run_age(it) {
+                            raw_items.to_mut().retain(|it| match inventory.run_age(it) {
                                 Some(age) => {
                                     area.runs.push((pos, age));
                                     false
@@ -654,14 +659,12 @@ impl BnSave {
         std::fs::File::open(path)?
             .take(LIMIT as u64 + 1)
             .read_to_string(&mut text)?;
-        let mut save = Self::parse_source(&text, data, true)?;
+        let (mut save, body) = Self::parse_source(&text, data, true)?;
+        drop(text);
+        let body = body.context("missing BN save body")?;
         // A surviving practice record can restore the player's excess XP.
         // Keep the same warning from a clipped resident independent.
         let clipped = save.warnings.take(super::progress::CAPPED_SPELL_XP);
-        let mut body: Value =
-            serde_json::from_str(text.split_once('\n').context("missing BN header")?.1)?;
-        drop(text);
-        super::version::save(&mut body, save.version)?;
         source.version = save.version;
         ensure!(
             body.get("current_dimension_id").map_or(true, |id| id == ""),
@@ -851,12 +854,14 @@ impl BnSave {
         save.validate()?;
         save.validate_carried_animals(data)?;
         save.validate_expansion(data)?;
-        let mut preview = save.build_nearby(data)?;
+        save.validate_dropped_ammo(data)?;
+        save.validate_crops(data)?;
+        let mut preview = save.build_nearby_unchecked(data, 0)?;
         jobs.read(&mut save, activities::Stage::Map(&preview));
         // A live reading may coexist with an instructor in the backlog.
         // Reconstruct the initial character only once for both activities.
         if jobs.need_survivor() || save.native_lesson().is_some_and(|l| l.expert.is_some()) {
-            preview.import_bn_save(&save)?;
+            preview.import_bn_unchecked_already_validated(&save, &[])?;
             save.check_spell_lesson(&preview);
             jobs.read(&mut save, activities::Stage::Survivor(&preview));
         }
@@ -1015,6 +1020,10 @@ impl BnSave {
         self.validate_dropped_ammo(data)?;
         self.validate_expansion(data)?;
         self.validate_crops(data)?;
+        self.build_nearby_unchecked(data, seed)
+    }
+
+    fn build_nearby_unchecked<'a>(&self, data: &'a Catalog, seed: u64) -> Result<World<'a>> {
         let area = self.nearby.as_ref().context("no BN world")?;
         let at = area
             .local(self.position.context("no BN position")?)

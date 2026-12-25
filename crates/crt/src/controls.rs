@@ -309,6 +309,8 @@ fn pace_changes(commands: &str) -> usize {
 /// The terminal and headless replays share the same key-to-action mapping.
 pub struct Session<'a> {
     pub(crate) initial: Mission<'a>,
+    /// Cached `checkpoint::rules` hash for immutable `self.initial`.
+    pub(crate) initial_rules: std::sync::OnceLock<u64>,
     pub mission: Mission<'a>,
     pub mode: Mode,
     pub combat_page: usize,
@@ -388,6 +390,7 @@ impl<'a> Session<'a> {
         let now = mission.world.elapsed_moves();
         let mut session = Self {
             initial: mission.clone(),
+            initial_rules: std::sync::OnceLock::new(),
             mission,
             mode: Mode::Move,
             combat_page: 0,

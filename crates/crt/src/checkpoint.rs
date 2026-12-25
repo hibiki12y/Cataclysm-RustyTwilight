@@ -768,6 +768,112 @@ pub(crate) struct Checkpoint {
     pub(crate) compatibility: Option<crate::compat::Compatibility>,
 }
 
+#[derive(Serialize)]
+struct CheckpointRef<'a> {
+    format: &'a str,
+    version: &'a str,
+    seed: Option<u64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    campaign: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tutorial: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    campaign_rules: Option<crate::mission::CampaignRules>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    wandering_hordes: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    random_npcs: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hazard: Option<(crt_core::FieldKind, u8)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    site: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quest_giver: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quest_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sleeping: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    alarm_menu: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    character: Option<&'a crt_core::character::CharacterOptions>,
+    #[serde(skip_serializing_if = "is_zero")]
+    character_page: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    character_offset: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    crafting: Option<&'a crate::controls::CraftMenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    homestead: Option<&'a crate::controls::HomesteadMenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    community: Option<&'a crate::controls::CommunityMenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mobility: Option<&'a crate::controls::MobilityMenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vehicle: Option<&'a crate::controls::VehicleMenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tactics: Option<crate::controls::TacticsMenu>,
+    #[serde(skip_serializing_if = "powers_empty")]
+    powers: &'a crate::mission::PowerOptions,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    powers_menu: Option<crate::controls::PowersMenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    panel: Option<&'a crate::controls::PanelMenu>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    clock: Option<crate::mission::ClockStart>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guide_exit: Option<crt_core::Direction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guide_stair: Option<crt_core::Point>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encounter: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sector: Option<&'a str>,
+    survival: bool,
+    survivor: Option<Survivor>,
+    shelter_item: Option<&'a str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    water_kit: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    armor_kit: bool,
+    pickup: PickupMode,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weapon_wear: Option<WeaponWear>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    injury_start: Option<InjuryStart>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    combat: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    combat_page: usize,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    ranged: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ranged_kit: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aim: Option<AimCursor>,
+    actions: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    legacy_pickup: Option<u64>,
+    menu: &'a ItemMenu,
+    mode: Mode,
+    guide: bool,
+    rules: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    state: Option<&'a state::MissionState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compatibility: Option<&'a crate::compat::Compatibility>,
+}
+
+fn powers_empty(p: &&crate::mission::PowerOptions) -> bool {
+    p.is_empty()
+}
+
+pub(super) fn hash_bytes(bytes: &[u8]) -> u64 {
+    let mut hash = Fnv::default();
+    hash.update(bytes);
+    hash.0
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileContents {
@@ -844,7 +950,165 @@ impl std::io::Write for Bounded {
     }
 }
 
-/// The text of `value`, or `None` when it is longer than `max` bytes.
+/// Writes every byte to `out` while updating the FNV checksum in one pass.
+struct TeeWriter<W> {
+    out: W,
+    hash: Fnv,
+}
+
+impl<W: std::io::Write> std::io::Write for TeeWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.out.write(bytes)?;
+        self.hash.update(&bytes[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.out.flush()
+    }
+}
+
+fn push_bounded(out: &mut Vec<u8>, bytes: &[u8], max: usize) -> bool {
+    if bytes.len() > max.saturating_sub(out.len()) {
+        return false;
+    }
+    out.extend_from_slice(bytes);
+    true
+}
+
+fn push_indent(out: &mut Vec<u8>, indent: usize, max: usize) -> bool {
+    let spaces = indent.saturating_mul(2);
+    if 1usize.saturating_add(spaces) > max.saturating_sub(out.len()) {
+        return false;
+    }
+    out.push(b'\n');
+    out.resize(out.len() + spaces, b' ');
+    true
+}
+
+/// Format compact serde_json output identically to `serde_json::to_writer_pretty`,
+/// returning `None` if the formatted text would exceed `max` bytes.
+fn pretty_json(compact: &[u8], max: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(compact.len().min(max));
+    let mut indent = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut i = 0usize;
+    while i < compact.len() {
+        let b = compact[i];
+        if in_string {
+            if !push_bounded(&mut out, &[b], max) {
+                return None;
+            }
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        match b {
+            b'"' => {
+                in_string = true;
+                if !push_bounded(&mut out, b"\"", max) {
+                    return None;
+                }
+            }
+            b'{' => {
+                if compact.get(i + 1) == Some(&b'}') {
+                    if !push_bounded(&mut out, b"{}", max) {
+                        return None;
+                    }
+                    i += 2;
+                    continue;
+                }
+                indent += 1;
+                if !push_bounded(&mut out, b"{", max) || !push_indent(&mut out, indent, max) {
+                    return None;
+                }
+            }
+            b'[' => {
+                if compact.get(i + 1) == Some(&b']') {
+                    if !push_bounded(&mut out, b"[]", max) {
+                        return None;
+                    }
+                    i += 2;
+                    continue;
+                }
+                indent += 1;
+                if !push_bounded(&mut out, b"[", max) || !push_indent(&mut out, indent, max) {
+                    return None;
+                }
+            }
+            b'}' | b']' => {
+                indent = indent.checked_sub(1)?;
+                if !push_indent(&mut out, indent, max) || !push_bounded(&mut out, &[b], max) {
+                    return None;
+                }
+            }
+            b',' => {
+                if !push_bounded(&mut out, b",", max) || !push_indent(&mut out, indent, max) {
+                    return None;
+                }
+            }
+            b':' => {
+                if !push_bounded(&mut out, b": ", max) {
+                    return None;
+                }
+            }
+            _ => {
+                if !push_bounded(&mut out, &[b], max) {
+                    return None;
+                }
+            }
+        }
+        i += 1;
+    }
+    Some(out)
+}
+
+/// Serialize `game` once in compact form while computing its FNV checksum, then
+/// pretty-print if that fits within `pretty`, else return compact within `max`.
+fn encode_envelope(game: &impl Serialize, pretty: u64, max: u64) -> Result<Vec<u8>> {
+    let max_len = usize::try_from(max).unwrap_or(usize::MAX);
+    let pretty_len = usize::try_from(pretty).unwrap_or(usize::MAX);
+    let mut tee = TeeWriter {
+        out: Bounded {
+            bytes: Vec::new(),
+            max: max_len,
+            full: false,
+        },
+        hash: Fnv::default(),
+    };
+    let written = serde_json::to_writer(&mut tee, game);
+    if tee.out.full {
+        anyhow::bail!("save file too large");
+    }
+    written?;
+    let game_bytes = tee.out.bytes;
+    let checksum = tee.hash.0;
+    let suffix = format!(",\"checksum\":{checksum}}}");
+    let compact_len = 8usize
+        .saturating_add(game_bytes.len())
+        .saturating_add(suffix.len());
+    ensure!(compact_len <= max_len, "save file too large");
+    let mut compact = Vec::with_capacity(compact_len);
+    compact.extend_from_slice(b"{\"game\":");
+    compact.extend_from_slice(&game_bytes);
+    compact.extend_from_slice(suffix.as_bytes());
+    drop(game_bytes);
+    if let Some(formatted) = pretty_json(&compact, pretty_len) {
+        return Ok(formatted);
+    }
+    Ok(compact)
+}
+
+/// Pretty while that fits, else compact. The checksum covers the compact text
+/// of `game`, so white space does not matter.
+#[cfg(test)]
 fn bounded(value: &impl Serialize, max: u64, pretty: bool) -> Result<Option<Vec<u8>>> {
     let mut out = Bounded {
         bytes: Vec::new(),
@@ -863,8 +1127,7 @@ fn bounded(value: &impl Serialize, max: u64, pretty: bool) -> Result<Option<Vec<
     Ok(Some(out.bytes))
 }
 
-/// Pretty while that fits, else compact. The checksum covers the compact text
-/// of `game`, so white space does not matter.
+#[cfg(test)]
 fn file_text(value: &impl Serialize, pretty: u64, max: u64) -> Result<Vec<u8>> {
     if let Some(bytes) = bounded(value, pretty, true)? {
         return Ok(bytes);
@@ -1859,9 +2122,18 @@ pub fn restore_authorized<'a>(
 
 pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
     let (commands, committed) = session.recent_commands();
-    let game = Checkpoint {
-        format: FORMAT.to_owned(),
-        version: VERSION.to_owned(),
+    let initial_rules = if let Some(&cached) = session.initial_rules.get() {
+        cached
+    } else {
+        let computed = rules(data, &session.initial, Revision::of(VERSION)?)?;
+        let _ = session.initial_rules.set(computed);
+        computed
+    };
+    let default_powers = crate::mission::PowerOptions::default();
+    let state = state::MissionState::capture(session, committed)?;
+    let game = CheckpointRef {
+        format: FORMAT,
+        version: VERSION,
         seed: session.initial.seed(),
         campaign: session.initial.campaign.is_some(),
         tutorial: session.initial.tutorial().is_some(),
@@ -1874,46 +2146,45 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .initial
             .campaign
             .as_ref()
-            .and_then(|c| c.options.clone()),
+            .and_then(|c| c.options.as_ref()),
         character_page: session.character_page,
         character_offset: session.character_offset,
-        crafting: (session.mode == Mode::Crafting).then(|| session.crafting.clone()),
-        homestead: (session.mode == Mode::Homestead).then(|| session.homestead.clone()),
-        community: (session.mode == Mode::Community).then(|| session.community.clone()),
-        mobility: (session.mode == Mode::Mobility).then(|| session.mobility.clone()),
-        vehicle: (session.mode == Mode::Vehicle).then(|| session.vehicle.clone()),
+        crafting: (session.mode == Mode::Crafting).then_some(&session.crafting),
+        homestead: (session.mode == Mode::Homestead).then_some(&session.homestead),
+        community: (session.mode == Mode::Community).then_some(&session.community),
+        mobility: (session.mode == Mode::Mobility).then_some(&session.mobility),
+        vehicle: (session.mode == Mode::Vehicle).then_some(&session.vehicle),
         tactics: (session.mode == Mode::Tactics).then_some(session.tactics),
         powers_menu: (session.mode == Mode::Powers).then_some(session.powers),
-        panel: session.panel().cloned(),
+        panel: session.panel(),
         powers: session
             .initial
             .campaign
             .as_ref()
-            .map(|c| c.powers)
-            .unwrap_or_default(),
+            .map_or(&default_powers, |c| &c.powers),
         hazard: session.initial.campaign.as_ref().and_then(|c| c.hazard),
         quest_id: session
             .initial
             .campaign
             .as_ref()
-            .and_then(|c| c.quest_id.clone()),
+            .and_then(|c| c.quest_id.as_deref()),
         quest_giver: session
             .initial
             .campaign
             .as_ref()
-            .and_then(|c| c.quest_giver.clone()),
+            .and_then(|c| c.quest_giver.as_deref()),
         site: session
             .initial
             .campaign
             .as_ref()
             .filter(|c| c.start_site.is_none())
             .and_then(|c| c.building.as_ref())
-            .map(|b| b.id.clone()),
+            .map(|b| b.id.as_str()),
         clock: session.initial.campaign.as_ref().map(|c| c.clock_start),
         guide_exit: session.guide_exit,
         guide_stair: session.guide_stair,
-        encounter: session.initial.encounter.as_ref().map(|e| e.id.clone()),
-        sector: session.initial.sector_id().map(str::to_owned),
+        encounter: session.initial.encounter.as_ref().map(|e| e.id.as_str()),
+        sector: session.initial.sector_id(),
         survival: session.initial.survival,
         survivor: session.initial.world.survivor(),
         shelter_item: session
@@ -1921,7 +2192,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .valley
             .as_ref()
             .and_then(|v| v.shelter_item)
-            .map(|item| data.item_id(item).to_owned()),
+            .map(|item| data.item_id(item)),
         pickup: PickupMode::of(&session.initial.world),
         water_kit: session.initial.has_water_kit(),
         armor_kit: session.initial.has_armor_kit(),
@@ -1934,29 +2205,25 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         combat_page: session.combat_page,
         ranged: session.initial.world.ranged_enabled(),
         ranged_kit: if let Some(campaign) = &session.initial.campaign {
-            campaign.ranged_kit.clone()
+            campaign.ranged_kit.as_deref()
         } else {
             session
                 .initial
                 .world
                 .wielded_ranged()
-                .map(|gun| data.item_id(gun.weapon).to_owned())
+                .map(|gun| data.item_id(gun.weapon))
         },
         aim: session.aim,
-        actions: commands.to_owned(),
+        actions: commands,
         legacy_pickup: session.legacy_pickup,
-        menu: session.menu.clone(),
+        menu: &session.menu,
         mode: session.mode,
         guide: session.guide,
-        rules: rules(data, &session.initial, Revision::of(VERSION)?)?,
-        state: Some(state::MissionState::capture(session, committed)?),
-        compatibility: session.initial.compatibility.as_deref().cloned(),
+        rules: initial_rules,
+        state: Some(&state),
+        compatibility: session.initial.compatibility.as_deref(),
     };
-    let contents = FileContents {
-        checksum: checksum_of(&game)?,
-        game,
-    };
-    file_text(&contents, PRETTY_BYTES, MAX_BYTES)
+    encode_envelope(&game, PRETTY_BYTES, MAX_BYTES)
 }
 
 #[cfg(test)]
@@ -2133,5 +2400,78 @@ mod tests {
             other.replay(keys).unwrap();
             assert_eq!(crate::report(&other.mission), crate::report(&run.mission));
         }
+    }
+
+    /// What: `encode_envelope` and `pretty_json` match `serde_json` pretty and
+    /// compact output byte-for-byte, and `Session::initial_rules` caches the
+    /// immutable starting-rule hash across saves.
+    /// Why: single-pass streaming and caching must never alter saved bytes or
+    /// checksums.
+    /// How: compare `pretty_json` on tricky JSON strings/empties, compare
+    /// `encode_envelope` in both pretty and compact modes, and compare `encode`
+    /// on a live session before and after caching `initial_rules`.
+    #[test]
+    fn encode_envelope_and_rules_cache_match_serde_json_byte_for_byte() {
+        let tricky = serde_json::json!({
+            "empty_obj": {},
+            "empty_arr": [],
+            "text": "a\"b\\c\n{[],:}한글",
+            "nested": [1, {"k": [true, false, null, 42]}],
+        });
+        let compact = serde_json::to_vec(&tricky).unwrap();
+        let pretty = serde_json::to_vec_pretty(&tricky).unwrap();
+        assert_eq!(
+            pretty_json(&compact, usize::MAX).as_deref(),
+            Some(pretty.as_slice())
+        );
+        assert_eq!(pretty_json(&compact, pretty.len() - 1), None);
+
+        #[derive(Serialize)]
+        struct Envelope<'a, T> {
+            game: &'a T,
+            checksum: u64,
+        }
+        let sum = checksum_of(&tricky).unwrap();
+        let envelope = Envelope {
+            game: &tricky,
+            checksum: sum,
+        };
+        let expected_pretty = file_text(&envelope, PRETTY_BYTES, MAX_BYTES).unwrap();
+        assert_eq!(
+            encode_envelope(&tricky, PRETTY_BYTES, MAX_BYTES).unwrap(),
+            expected_pretty
+        );
+        let expected_compact = serde_json::to_vec(&envelope).unwrap();
+        assert_eq!(
+            encode_envelope(&tricky, 10, MAX_BYTES).unwrap(),
+            expected_compact
+        );
+
+        let data = crate::tests::catalog();
+        let mut session = Session::new(
+            Start {
+                seed: Some(42),
+                survivor: Some(Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, None)
+            .unwrap(),
+        );
+        assert!(session.initial_rules.get().is_none());
+        let first = encode(data, &session).unwrap();
+        let expected_rules = rules(data, &session.initial, Revision::of(VERSION).unwrap()).unwrap();
+        assert_eq!(session.initial_rules.get(), Some(&expected_rules));
+        let parsed: FileContents = serde_json::from_slice(&first).unwrap();
+        assert_eq!(parsed.checksum, checksum_of(&parsed.game).unwrap());
+        let reference = file_text(&parsed, PRETTY_BYTES, MAX_BYTES).unwrap();
+        assert_eq!(first, reference);
+        session.replay("5").unwrap();
+        let second = encode(data, &session).unwrap();
+        let parsed2: FileContents = serde_json::from_slice(&second).unwrap();
+        assert_eq!(parsed2.game.rules, expected_rules);
+        assert_eq!(
+            second,
+            file_text(&parsed2, PRETTY_BYTES, MAX_BYTES).unwrap()
+        );
     }
 }
