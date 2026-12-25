@@ -205,14 +205,17 @@ impl Actor {
             && source.kind.id() == "mon_dog_thing"
             && kind.id() == "mon_headless_dog_thing";
         ensure!(
-            !(self.timers.boss_form.is_some() && self.timers.dogthing),
+            usize::from(self.timers.boss_form.is_some())
+                + usize::from(self.timers.grown_form.is_some())
+                + usize::from(self.timers.dogthing)
+                <= 1,
             "invalid monster transformation"
         );
         let transformed = if let Some(target) = self.timers.boss_form.as_deref() {
             ensure!(
                 world.in_wave(crate::world::gates::COMBAT_BOSS_POWERS)
                     && matches!(target, "mon_zombie_dancer" | "mon_zombie_hulk")
-                    && source.definition.is_some_and(|def| {
+                    && world.monster_definition(source.kind).is_some_and(|def| {
                         def.species.contains("ZOMBIE") && def.id != "mon_zombie_jackson"
                     }),
                 "invalid boss transformation"
@@ -223,6 +226,23 @@ impl Actor {
             let mut next = source.clone();
             next.transform(def);
             next.timers.boss_form = Some(target.to_owned());
+            Some(next)
+        } else if let Some(target) = self.timers.grown_form.as_deref() {
+            let from = source.kind.id();
+            let fungal = world.in_wave(super::super::gates::COMBAT_FUNGAL_ATTACKS)
+                && ((from == "mon_fungaloid_young" && target == "mon_fungaloid")
+                    || (from == "mon_spore"
+                        && matches!(target, "mon_fungaloid_young" | "mon_fungaloid")));
+            let triffid = world.in_wave(super::super::gates::COMBAT_PLANT_ATTACKS)
+                && from == "mon_triffid_young"
+                && target == "mon_triffid";
+            ensure!(fungal || triffid, "invalid growth transformation");
+            let def = data
+                .monster_definition(target)
+                .context("unknown growth transformation")?;
+            let mut next = source.clone();
+            next.transform(def);
+            next.timers.grown_form = Some(target.to_owned());
             Some(next)
         } else if dogthing_morph {
             let def = data

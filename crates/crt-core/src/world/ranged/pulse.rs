@@ -27,7 +27,7 @@ impl Monster<'_> {
         }
     }
 
-    fn electronic(&self) -> bool {
+    pub(in crate::world) fn electronic(&self) -> bool {
         self.definition.is_some() && self.has_monster_flag("ELECTRONIC")
     }
 }

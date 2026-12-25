@@ -89,9 +89,18 @@ impl World<'_> {
         // A shove of a vehicle can leave a PUSH_VEH monster in debt.
         let shove = self.in_wave(crate::world::gates::COMBAT_MONSTER_VEHICLES)
             && self.gait_flag(m, "PUSH_VEH");
+        // A `mod_moves` spell can charge move debt onto any monster, up to
+        // `i32::MIN.unsigned_abs()` moves per spell.
+        let magic = self.in_wave(crate::world::gates::SM_SPELL_BODY) && self.magic.is_some();
+        let maximum = if magic {
+            maximum.max(u64::from(i32::MIN.unsigned_abs()) * SCALE)
+        } else {
+            maximum
+        };
         // Each uncanny dodge of a shot or of a contact costs moves.
         let can_owe = push
             || shove
+            || magic
             || self.owes_for_uncanny(m, self.monster_definition(m.kind))
             || debt
                 <= initial

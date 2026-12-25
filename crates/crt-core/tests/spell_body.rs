@@ -61,6 +61,23 @@ fn catalog() -> &'static Catalog {
         fs::create_dir_all(&dir).unwrap();
         let pack = serde_json::to_string(&json!([
             spell_row("test_moves", "mod_moves", &["hostile"], -200, 0, None),
+            spell_row("test_moves_pos", "mod_moves", &["hostile"], 150, 0, None),
+            spell_row(
+                "test_moves_min",
+                "mod_moves",
+                &["hostile"],
+                i32::MIN,
+                0,
+                None
+            ),
+            spell_row(
+                "test_charm_long",
+                "charm_monster",
+                &["hostile"],
+                100,
+                10_000_000,
+                None
+            ),
             spell_row(
                 "test_morale",
                 "morale",
@@ -113,6 +130,9 @@ fn world(wave: Wave) -> World<'static> {
         10,
         &[
             ("test_moves", 0),
+            ("test_moves_pos", 0),
+            ("test_moves_min", 0),
+            ("test_charm_long", 0),
             ("test_morale", 0),
             ("test_vomit", 0),
             ("test_flash", 0),
@@ -210,15 +230,23 @@ fn mod_moves_morale_vomit_and_flashbang_work() {
     w.enable_monster_tactics().unwrap();
     w.spawn_monster(FOE, "mon_zombie").unwrap();
     let before_json: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-    let credit_before = before_json["zones"][0]["actors"][0]["credit"]
+    let credit_before = before_json["zones"][0]["monsters"][0]["credit"]
         .as_u64()
         .unwrap_or(0);
+    assert_eq!(credit_before, 0);
     w.cast_spell("test_moves", FOE).unwrap();
     let after_json: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-    let credit_after = after_json["zones"][0]["actors"][0]["credit"]
+    let credit_after = after_json["zones"][0]["monsters"][0]["credit"]
         .as_u64()
         .unwrap_or(0);
-    assert_eq!(credit_after, credit_before.saturating_sub(200));
+    assert_eq!(credit_after, 0);
+    // Zombie speed is 70, and casting takes 1 move: 20_000 - 70 = 19_930.
+    assert_eq!(
+        after_json["zones"][0]["monsters"][0]["timers"]["pet_push_debt"]
+            .as_u64()
+            .unwrap_or(0),
+        19_930
+    );
     w.advance_time(MOVES_PER_TURN).unwrap();
     w.cast_spell("test_morale", HOME).unwrap();
     let stomach_before = w.needs().unwrap().stomach_kcal;
@@ -237,4 +265,89 @@ fn mutate_uses_existing_progression_rules() {
     assert_eq!(w.mutations().count(), 0);
     w.cast_spell("test_mutate", HOME).unwrap();
     assert!(w.mutations().count() > 0);
+}
+
+/// What: `mod_moves` scales by hundredths of a move, maintains the
+/// `debt == 0 || credit == 0` invariant, handles `i32::MIN` without overflow,
+/// and round-trips through snapshots. Why: audit P0-10 (`world/magic/rites/body.rs`).
+/// How: apply negative `-200`, save/restore, apply positive `+150`, check balance,
+/// then cast `i32::MIN`.
+#[test]
+fn mod_moves_scales_by_hundredths_and_preserves_debt_invariant() {
+    let make = || {
+        let mut w = world(Wave::CURRENT);
+        w.enable_monster_tactics().unwrap();
+        w.spawn_monster(FOE, "mon_zombie").unwrap();
+        w
+    };
+    let mut w = make();
+    w.cast_spell("test_moves", FOE).unwrap();
+    let snap = w.snapshot().unwrap();
+    let json_val: Value = serde_json::to_value(&snap).unwrap();
+    let actor = &json_val["zones"][0]["monsters"][0];
+    let debt = actor["timers"]["pet_push_debt"].as_u64().unwrap_or(0);
+    let credit = actor["credit"].as_u64().unwrap_or(0);
+    // Zombie speed is 70, and casting takes 1 move: 20_000 - 70 = 19_930.
+    let expected1 = 20_000_u64 - 70;
+    assert_eq!(credit, 0, "{actor}");
+    assert_eq!(debt, expected1, "{actor}");
+    let mut resumed = make();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+
+    resumed.cast_spell("test_moves_pos", FOE).unwrap();
+    let snap2 = resumed.snapshot().unwrap();
+    let json2: Value = serde_json::to_value(&snap2).unwrap();
+    let actor2 = &json2["zones"][0]["monsters"][0];
+    let debt2 = actor2["timers"]["pet_push_debt"].as_u64().unwrap_or(0);
+    let credit2 = actor2["credit"].as_u64().unwrap_or(0);
+    let expected2 = expected1 - 15_000 - 70;
+    assert_eq!(credit2, 0, "{actor2}");
+    assert_eq!(debt2, expected2, "{actor2}");
+    let mut resumed2 = make();
+    resumed2
+        .restore_snapshot(&snap2, |_| unreachable!())
+        .unwrap();
+
+    // Casting i32::MIN must not panic on `-power` and must round-trip cleanly.
+    resumed2.cast_spell("test_moves_min", FOE).unwrap();
+    let snap3 = resumed2.snapshot().unwrap();
+    let json3: Value = serde_json::to_value(&snap3).unwrap();
+    let actor3 = &json3["zones"][0]["monsters"][0];
+    assert_eq!(actor3["credit"].as_u64().unwrap_or(0), 0, "{actor3}");
+    assert_eq!(
+        actor3["timers"]["pet_push_debt"].as_u64().unwrap_or(0),
+        expected2 + u64::from(i32::MIN.unsigned_abs()) * u64::from(MOVES_PER_TURN) - 70,
+        "{actor3}"
+    );
+    make().restore_snapshot(&snap3, |_| unreachable!()).unwrap();
+}
+
+/// What: `charm_monster` skips electronic monsters, clamps durations above
+/// 24 hours, and always produces a loadable snapshot. Why: audit P0-11
+/// (`world/magic/rites/body.rs` vs `validate_friendship`). How: cast charm on
+/// `mon_eyebot` and cast an overlong charm on `mon_zombie`, restoring each
+/// snapshot.
+#[test]
+fn charm_monster_skips_invalid_targets_and_clamps_duration() {
+    let make = |kind: &str| {
+        let mut w = world(Wave::CURRENT);
+        w.enable_monster_tactics().unwrap();
+        w.spawn_monster(FOE, kind).unwrap();
+        w
+    };
+    let mut bot = make("mon_eyebot");
+    bot.cast_spell("test_charm", FOE).unwrap();
+    assert_ne!(bot.monsters()[0].attitude(HOME), MonsterAttitude::Friend);
+    let snap = bot.snapshot().unwrap();
+    make("mon_eyebot")
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+
+    let mut long = make("mon_zombie");
+    long.cast_spell("test_charm_long", FOE).unwrap();
+    assert_eq!(long.monsters()[0].attitude(HOME), MonsterAttitude::Friend);
+    let snap = long.snapshot().unwrap();
+    make("mon_zombie")
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
 }

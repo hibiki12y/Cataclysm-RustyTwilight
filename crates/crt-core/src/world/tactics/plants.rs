@@ -391,6 +391,7 @@ fn perform_triffid_growth(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) 
     let wave = world.wave;
     let actor = &mut world.zombies[index];
     actor.transform(def);
+    actor.timers.grown_form = Some("mon_triffid".to_owned());
     actor.restart_named_attacks(data, turn.now, wave);
     Performed::Yes
 }
@@ -556,5 +557,9 @@ mod tests {
         let plan = prepare_triffid_growth(&w, &turn).expect("plan");
         assert_eq!(perform_triffid_growth(&mut w, &turn, &plan), Performed::Yes);
         assert_eq!(w.zombies[0].kind.id(), "mon_triffid");
+        let snap = w.snapshot().unwrap();
+        let mut resumed = start(Point { x: 0, y: 0 }, &spawns);
+        resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(resumed.zombies[0].kind.id(), "mon_triffid");
     }
 }

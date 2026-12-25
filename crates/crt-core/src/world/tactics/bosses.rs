@@ -110,7 +110,11 @@ const DARKMAN_LINES: [AttackText; 7] = [
     AttackText::new("\"제발 그러지 마\"", "\"Please dont\""),
 ];
 
-fn free_adjacent(world: &World<'_>, center: Point) -> Option<Point> {
+fn free_adjacent(
+    world: &World<'_>,
+    center: Point,
+    def: Option<&crate::MonsterDefinition>,
+) -> Option<Point> {
     for dy in -1_i16..=1 {
         for dx in -1_i16..=1 {
             if dx == 0 && dy == 0 {
@@ -123,7 +127,7 @@ fn free_adjacent(world: &World<'_>, center: Point) -> Option<Point> {
                 continue;
             };
             let p = Point { x, y };
-            let passable = world.map.at(p).is_some_and(|c| c.move_cost().is_some());
+            let passable = world.can_monster_stand(def, p);
             let occupied = p == world.player
                 || world.zombies.iter().any(|m| m.position == p)
                 || world.npcs().any(|n| n.alive() && n.position == p);
@@ -209,8 +213,8 @@ fn prepare_darkman(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
     if !world.sees_survivor(actor, turn.now) {
         return None;
     }
-    world.map.catalog().monster_definition("mon_shadow")?;
-    let square = free_adjacent(world, actor.position)?;
+    let def = world.map.catalog().monster_definition("mon_shadow")?;
+    let square = free_adjacent(world, actor.position, Some(def))?;
     Some(Plan {
         cost: 10,
         target: None,
@@ -222,10 +226,11 @@ fn perform_darkman(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perfo
     let Some(index) = world.monster_index(turn.slot) else {
         return Performed::No;
     };
+    let def = world.map.catalog().monster_definition("mon_shadow");
     let pos = plan
         .square
-        .filter(|&p| world.map.at(p).is_some())
-        .or_else(|| free_adjacent(world, world.zombies[index].position));
+        .filter(|&p| world.can_monster_stand(def, p))
+        .or_else(|| free_adjacent(world, world.zombies[index].position, def));
     let Some(position) = pos else {
         return Performed::No;
     };
@@ -270,8 +275,8 @@ fn prepare_breathe(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
     if !able {
         return None;
     }
-    world.map.catalog().monster_definition("mon_breather")?;
-    let square = free_adjacent(world, actor.position)?;
+    let def = world.map.catalog().monster_definition("mon_breather")?;
+    let square = free_adjacent(world, actor.position, Some(def))?;
     Some(Plan {
         cost: 100,
         target: None,
@@ -283,10 +288,11 @@ fn perform_breathe(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perfo
     let Some(index) = world.monster_index(turn.slot) else {
         return Performed::No;
     };
+    let def = world.map.catalog().monster_definition("mon_breather");
     let pos = plan
         .square
-        .filter(|&p| world.map.at(p).is_some())
-        .or_else(|| free_adjacent(world, world.zombies[index].position));
+        .filter(|&p| world.can_monster_stand(def, p))
+        .or_else(|| free_adjacent(world, world.zombies[index].position, def));
     let Some(position) = pos else {
         return Performed::No;
     };
@@ -304,4 +310,108 @@ fn perform_breathe(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perfo
     };
     world.set_attack_wait(new_slot, "BREATHE", turn.now, u32::MAX);
     Performed::Yes
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{path::Path, sync::OnceLock};
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::{Catalog, MapSpec, Survivor, Wave, ZombieKind};
+
+    fn data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load(&root).unwrap()
+        })
+    }
+
+    /// What: `JACKSON` transforming a valley zombie (`definition == None`)
+    /// saves and restores cleanly. Why: audit P0-4 — `snapshot/actors.rs:212`
+    /// required `source.definition.is_some()`. How: spawn a valley
+    /// `ZombieKind::Basic` zombie beside Jackson, run `perform_jackson`, and
+    /// restore the snapshot onto a fresh copy.
+    #[test]
+    fn jackson_transforms_valley_zombie_and_restores_snapshot() {
+        let make = || {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": [".....", ".....", "....."],
+                "fill_ter": "t_floor"
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 1 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data())).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.spawn_zombie(
+                Point { x: 3, y: 1 },
+                crate::ZombieStats {
+                    hp: 80,
+                    speed: 70,
+                    vision_night: 4,
+                    melee_dice: 1,
+                    melee_dice_sides: 4,
+                    attack_cost: 100,
+                },
+            )
+            .unwrap();
+            w.spawn_monster(Point { x: 2, y: 1 }, "mon_zombie_jackson")
+                .unwrap();
+            w
+        };
+        let mut w = make();
+        assert_eq!(w.zombies[0].kind, ZombieKind::Basic);
+        assert!(w.zombies[0].definition.is_none());
+        let jackson_idx = w
+            .zombies
+            .iter()
+            .position(|m| m.kind.id() == "mon_zombie_jackson")
+            .unwrap();
+        let decl = w.zombies[jackson_idx].definition.unwrap().tactics.declared["JACKSON"].clone();
+        let turn = Turn {
+            slot: w.zombies[jackson_idx].spawn_index,
+            now: 0,
+            foe: None,
+            attack: &decl,
+        };
+        let plan = prepare_jackson(&w, &turn).unwrap();
+        perform_jackson(&mut w, &turn, &plan);
+        assert_eq!(w.zombies[0].kind.id(), "mon_zombie_dancer");
+        let snap = w.snapshot().unwrap();
+        let mut resumed = make();
+        resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(resumed.zombies[0].kind.id(), "mon_zombie_dancer");
+    }
+
+    /// What: `free_adjacent` skips deep water tiles for non-swimming spawns.
+    /// Why: audit P0-13 — spawned `mon_breather` cannot stand in `DEEP_WATER`,
+    /// and neither `mon_shadow` nor `mon_breather` can stand on vehicles. How:
+    /// surround center with `t_water_dp` and confirm `free_adjacent` returns
+    /// `None` for `mon_breather`.
+    #[test]
+    fn free_adjacent_skips_deep_water() {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["www", "w.w", "www"],
+            "fill_ter": "t_floor",
+            "terrain": {".": "t_floor", "w": "t_water_dp"},
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        assert_eq!(
+            free_adjacent(
+                &w,
+                Point { x: 1, y: 1 },
+                data().monster_definition("mon_breather"),
+            ),
+            None
+        );
+    }
 }

@@ -49,16 +49,18 @@ impl World<'_> {
                         Some(Occupant::Monster(index)) => {
                             let m = &mut self.zombies[index];
                             if power >= 0 {
-                                m.credit = m.credit.saturating_add(power as u64);
+                                let gain = u64::from(power as u32)
+                                    .saturating_mul(u64::from(MOVES_PER_TURN));
+                                m.earn_moves(gain);
                             } else {
-                                m.credit = m.credit.saturating_sub((-power) as u64);
+                                m.charge_moves(power.unsigned_abs());
                             }
                         }
                         Some(Occupant::Caster) => {
                             // Negative mod_moves spends turns; positive caster credit
                             // cannot rewind monotonic `elapsed_moves`.
                             if power < 0 {
-                                self.advance_time((-power) as u32)?;
+                                self.advance_time(power.unsigned_abs())?;
                             }
                         }
                         _ => {}
@@ -95,15 +97,33 @@ impl World<'_> {
                 );
             }
             Rite::Charm => {
+                const MAX_CHARM_SECONDS: u64 = 24 * 3600;
+                let clamped = duration_moves.min(MAX_CHARM_SECONDS * u64::from(MOVES_PER_TURN));
+                if clamped == 0 {
+                    return Ok(true);
+                }
                 for &at in cells {
                     if let Some(Occupant::Monster(index)) = self.occupant(at) {
                         let m = &mut self.zombies[index];
+                        let imported = m
+                            .native
+                            .as_ref()
+                            .and_then(|n| n.temporary_friendship)
+                            .is_some()
+                            || m.offspring.and_then(|o| o.truce()).is_some();
                         if m.hp > 0
                             && m.attitude(self.player) != MonsterAttitude::Friend
+                            && !m.bn_friendly()
+                            && !m.tamed_by_feeding()
+                            && !m.electronic()
+                            && m.summon.is_none()
+                            && m.mission_pet.is_none()
+                            && !imported
                             && i32::from(m.hp) <= power
                         {
+                            let end = self.elapsed_moves.saturating_add(clamped);
                             m.timers.friendly_until =
-                                Some(self.elapsed_moves.saturating_add(duration_moves));
+                                Some(m.timers.friendly_until.map_or(end, |old| old.max(end)));
                         }
                     }
                 }

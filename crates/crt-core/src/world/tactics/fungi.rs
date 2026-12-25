@@ -142,7 +142,7 @@ pub(in crate::world) fn fungalize_spot(
     let occupied = pos == world.player
         || world.zombies.iter().any(|m| m.hp > 0 && m.position == pos)
         || world.npcs().any(|n| n.alive() && n.position == pos);
-    let passable = world.map.standing_cost(pos).is_some();
+    let passable = world.can_monster_stand(world.map.catalog().monster_definition(SPORE_ID), pos);
 
     if pos == world.player {
         if !has_mycus_truce(world) && !world.has_mutation("M_IMMUNE") && rolls.below(10) == 0 {
@@ -333,6 +333,7 @@ fn perform_fungus_growth(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Pe
         return Performed::No;
     };
     world.zombies[idx].transform(def);
+    world.zombies[idx].timers.grown_form = Some(ADULT_ID.to_owned());
     Performed::No
 }
 
@@ -350,7 +351,7 @@ fn perform_fungus_sprout(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Pe
             || world.zombies.iter().any(|m| m.hp > 0 && m.position == p)
             || world.npcs().any(|n| n.alive() && n.position == p);
         if !occupied
-            && world.map.standing_cost(p).is_some()
+            && world.can_monster_stand(world.map.catalog().monster_definition(FUNGAL_WALL_ID), p)
             && world
                 .give_birth(
                     &FUNGAL_WALL,
@@ -391,7 +392,7 @@ fn perform_fungus_fortify(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> P
                 || world.zombies.iter().any(|m| m.hp > 0 && m.position == p)
                 || world.npcs().any(|n| n.alive() && n.position == p);
             if !occupied
-                && world.map.standing_cost(p).is_some()
+                && world.can_monster_stand(world.map.catalog().monster_definition(HEDGEROW_ID), p)
                 && world
                     .give_birth(
                         &FUNGAL_HEDGEROW,
@@ -438,8 +439,7 @@ fn perform_fungus_fortify(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> P
         .any(|m| m.hp > 0 && m.position == hit_pos)
         || world.npcs().any(|n| n.alive() && n.position == hit_pos);
     if !occupied
-        && world.map.at(hit_pos).is_some()
-        && world.map.standing_cost(hit_pos).is_some()
+        && world.can_monster_stand(world.map.catalog().monster_definition(TENDRIL_ID), hit_pos)
         && world.lifecycle_enabled()
         && world
             .give_birth(
@@ -479,6 +479,7 @@ fn perform_plant(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Performed 
         if let Some(young_def) = world.map.catalog().monster_definition(YOUNG_ID) {
             world.combat_state().rolls = rolls;
             world.zombies[idx].transform(young_def);
+            world.zombies[idx].timers.grown_form = Some(YOUNG_ID.to_owned());
             return Performed::No;
         }
     }
@@ -875,6 +876,11 @@ mod tests {
         let m = &w.zombies[w.monster_index(slot).unwrap()];
         assert_eq!(m.kind.id(), ADULT_ID);
         assert_eq!(m.definition.unwrap().id, ADULT_ID);
+        let snap = w.snapshot().unwrap();
+        let mut resumed = arena(Wave::CURRENT, layout.clone());
+        spawn(&mut resumed, "mon_fungaloid_young", Point { x: 5, y: 5 });
+        resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(resumed.zombies[0].kind.id(), ADULT_ID);
 
         // Plant removes the spore without triggering fungal_death spores.
         let mut w = arena(Wave::CURRENT, layout.clone());

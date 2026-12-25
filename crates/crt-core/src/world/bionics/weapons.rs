@@ -261,15 +261,15 @@ impl World<'_> {
 
         let mut pushed = 0_usize;
         for slot in victims {
-            let Some(pos) = self
+            let Some((pos, def)) = self
                 .zombies
                 .iter()
                 .find(|m| m.spawn_index == slot)
-                .map(|m| m.position)
+                .map(|m| (m.position, m.definition))
             else {
                 continue;
             };
-            let Some((to, left)) = self.pushed_to(origin, pos) else {
+            let Some((to, left)) = self.pushed_to(origin, pos, def) else {
                 continue;
             };
             if let Some(m) = self.zombies.iter_mut().find(|m| m.spawn_index == slot) {
@@ -300,7 +300,12 @@ impl World<'_> {
 
     /// Where the wave sends a body at `pos`, and the squares of force that
     /// are left when something stops it.
-    fn pushed_to(&self, origin: Point, pos: Point) -> Option<(Point, u16)> {
+    fn pushed_to(
+        &self,
+        origin: Point,
+        pos: Point,
+        def: Option<&crate::MonsterDefinition>,
+    ) -> Option<(Point, u16)> {
         let dx = (i32::from(pos.x) - i32::from(origin.x)).signum();
         let dy = (i32::from(pos.y) - i32::from(origin.y)).signum();
         if dx == 0 && dy == 0 {
@@ -313,10 +318,9 @@ impl World<'_> {
                 .zip(u16::try_from(i32::from(cur.y) + dy).ok())
                 .map(|(x, y)| Point { x, y })
                 .filter(|&next| {
-                    self.map.at(next).is_some_and(|c| c.move_cost().is_some())
+                    self.can_monster_stand(def, next)
                         && next != origin
                         && self.npc_at(next).is_none()
-                        && self.vehicle_at(next).is_none()
                         && !self.zombies.iter().any(|m| m.hp > 0 && m.position == next)
                 });
             let Some(next) = next else {
@@ -335,7 +339,7 @@ impl World<'_> {
         if self.vehicle_at(pos).is_some() {
             return false;
         }
-        let Some((to, left)) = self.pushed_to(origin, pos) else {
+        let Some((to, left)) = self.pushed_to(origin, pos, None) else {
             return false;
         };
         if to != pos {

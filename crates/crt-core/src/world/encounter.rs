@@ -21,6 +21,23 @@ impl MonsterDefinition {
     }
 }
 
+impl World<'_> {
+    /// Whether a monster of `def` can stand on `p` without overlapping a
+    /// vehicle, disallowed water depth, or an unsupported tile.
+    pub(in crate::world) fn can_monster_stand(
+        &self,
+        def: Option<&MonsterDefinition>,
+        p: Point,
+    ) -> bool {
+        let Some(cell) = self.map.at(p) else {
+            return false;
+        };
+        self.map.standing_cost(p).is_some()
+            && def.map_or(true, |d| d.allows_water_depth(cell))
+            && self.vehicle_at(p).is_none()
+    }
+}
+
 impl<'a> Monster<'a> {
     /// Construct a full-health actor without rolling equipment. Fixed
     /// valley creatures, summons and revivals all start without loot.
