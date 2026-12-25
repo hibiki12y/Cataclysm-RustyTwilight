@@ -213,4 +213,46 @@ fn imported_part_contents_ammo_is_visible_and_migrates_once() {
     assert!(reloaded2.vehicle(AT.vehicle).unwrap().parts[AT.part]
         .contents
         .is_empty());
+
+    // A smaller compatible magazine in `part.contents` clamps capacity to that
+    // magazine (no overfill), consumes the magazine entry on migration, and
+    // round-trips cleanly through `snapshot`/`restore_snapshot`.
+    let mut small = yard();
+    small.vehicle_mut(AT.vehicle).parts[AT.part]
+        .contents
+        .extend([
+            crate::vehicles::PartContent {
+                id: "stanag30".into(),
+                charges: 1,
+            },
+            crate::vehicles::PartContent {
+                id: "556".into(),
+                charges: 137,
+            },
+        ]);
+    let small_view = small.turret(AT).unwrap();
+    assert_eq!((small_view.rounds, small_view.capacity), (30, 30));
+    assert_eq!(small_view.ammo, data().item_kind("556"));
+    small.player = Point { x: 4, y: 4 };
+    small.unload_turret(AT).unwrap();
+    assert_eq!(small.turret(AT).unwrap().rounds, 0);
+    assert_eq!(
+        small.vehicle(AT.vehicle).unwrap().parts[AT.part].contents,
+        [crate::vehicles::PartContent {
+            id: "556".into(),
+            charges: 107
+        }]
+    );
+    let snap3 = small.snapshot().unwrap();
+    let mut reloaded3 = yard();
+    reloaded3
+        .restore_snapshot(&snap3, |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        reloaded3.vehicle(AT.vehicle).unwrap().parts[AT.part].contents,
+        [crate::vehicles::PartContent {
+            id: "556".into(),
+            charges: 107
+        }]
+    );
 }

@@ -334,10 +334,10 @@ fn imported_bn_ballistic_turrets_report_and_unload_loaded_rounds() {
     };
     let mut w = boot(&save);
     let expected = [
-        ("m249", "556", 137_u64, 200_u16),
-        ("mounted_m240", "762_51", 61, 200),
-        ("mounted_browning", "50bmg", 23, 100),
-        ("mounted_mk19", "40x53mm_m430a1", 7, 50),
+        ("m249", "belt223", "556", 137_u64, 200_u16),
+        ("mounted_m240", "belt308", "762_51", 61, 200),
+        ("mounted_browning", "belt50", "50bmg", 23, 100),
+        ("mounted_mk19", "belt40mm", "40x53mm_m430a1", 7, 50),
     ];
     let turrets = w.vehicle_turrets(1);
     assert_eq!(turrets.len(), expected.len());
@@ -346,7 +346,7 @@ fn imported_bn_ballistic_turrets_report_and_unload_loaded_rounds() {
     restored
         .restore_snapshot(&snap, |_| unreachable!())
         .unwrap();
-    for (&at, &(part_id, ammo_id, rounds, cap)) in turrets.iter().zip(&expected) {
+    for (&at, &(part_id, belt_id, ammo_id, rounds, cap)) in turrets.iter().zip(&expected) {
         let view = restored.turret(at).unwrap();
         assert_eq!(restored.vehicle(1).unwrap().parts[at.part].part, part_id);
         assert_eq!(view.ammo, data().item_kind(ammo_id), "{part_id}");
@@ -355,7 +355,7 @@ fn imported_bn_ballistic_turrets_report_and_unload_loaded_rounds() {
         assert_eq!(view.ready, None, "{part_id}");
 
         // Walk beside the turret on clear floor north of the cart and unload
-        // once so rounds migrate out of `part.contents` with zero duplication.
+        // once so rounds and belts migrate out of `part.contents` with zero duplication.
         let stand = Point {
             x: view.square.x,
             y: view.square.y - 1,
@@ -378,8 +378,9 @@ fn imported_bn_ballistic_turrets_report_and_unload_loaded_rounds() {
             w.vehicle(1).unwrap().parts[at.part]
                 .contents
                 .iter()
-                .all(|c| c.id != ammo_id),
-            "{part_id}"
+                .all(|c| c.id != ammo_id && c.id != belt_id),
+            "{part_id}: {:?}",
+            w.vehicle(1).unwrap().parts[at.part].contents
         );
     }
     let after = w.snapshot().unwrap();
