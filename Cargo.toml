@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/crt-core", "crates/crt"]
+members = ["crates/crt-core", "crates/crt", "crates/crt-kernel"]
 resolver = "2"
 
 [workspace.package]
@@ -27,4 +27,8 @@ lto = "off"
 
 # The game reads 27 MB of JSON at each start, and so does nearly every test.
 [profile.dev.package.serde_json]
+opt-level = 3
+
+# Keep zero-dependency SoA compute kernels at full speed even in dev/test builds.
+[profile.dev.package.crt-kernel]
 opt-level = 3
