@@ -436,9 +436,8 @@ impl BnSave {
             let p = &root["player"];
             let u = |k: &str| -> Result<u16> {
                 match p.get(k).and_then(Value::as_i64) {
-                    Some(n) => {
-                        u16::try_from(n.abs()).with_context(|| format!("invalid BN {k} {n}"))
-                    }
+                    Some(n) => u16::try_from(n.unsigned_abs())
+                        .with_context(|| format!("invalid BN {k} {n}")),
                     None => Ok(0),
                 }
             };
@@ -1742,5 +1741,31 @@ fn place_splints(
         };
         gear.shield_side = Some(side);
         taken.push((s.arm, side));
+    }
+}
+
+#[cfg(test)]
+mod batch_b1_tests {
+    use super::*;
+
+    /// What: `str_upgrade = i64::MIN` in a BN save returns `Err` without
+    /// panicking. Why: `i64::MIN.abs()` panicked in debug builds. How: parse a
+    /// minimal version-30 BN save with `str_upgrade: i64::MIN`.
+    #[test]
+    fn min_i64_stat_upgrade_is_rejected() {
+        let data = Catalog::from_json(
+            r#"[{"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2}]"#,
+        )
+        .unwrap();
+        let body = serde_json::json!({
+            "turn": 0,
+            "player": { "str_upgrade": i64::MIN }
+        });
+        let text = format!("# version 30\n{body}");
+        let err = BnSave::parse(&text, &data).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("invalid BN str_upgrade"),
+            "{err:#}"
+        );
     }
 }

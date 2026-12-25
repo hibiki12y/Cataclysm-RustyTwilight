@@ -252,7 +252,8 @@ impl SurvivorEffects {
                         p.nausea_seconds <= 900 && p.cough_suppress_seconds <= i32::MAX as u32
                     })
                     && (-200..=200).contains(&n.health)
-                    && n.health_fraction.map_or(true, |f| f.abs() < 10_000)
+                    && n.health_fraction
+                        .map_or(true, |f| f.unsigned_abs() < 10_000)
                     && n.foodpoison <= 86400
                     && n.timers.valid()
             })
@@ -294,5 +295,25 @@ impl Monster<'_> {
     pub fn native_blind_moves(&self, now: u64) -> u64 {
         let effects = self.native.as_ref().and_then(|m| m.effects);
         remaining(effects.map_or(0, |e| u32::from(e.blind)), now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: `health_fraction = Some(i32::MIN)` fails `SurvivorEffects::valid`.
+    /// Why: `i32::MIN.abs()` panics in debug and wraps negative in release.
+    /// How: call `valid(0)` on an imported effect state with `i32::MIN`.
+    #[test]
+    fn min_i32_health_fraction_is_rejected() {
+        let state = SurvivorEffects {
+            illness: Some(Illness {
+                health_fraction: Some(i32::MIN),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(!state.valid(0));
     }
 }

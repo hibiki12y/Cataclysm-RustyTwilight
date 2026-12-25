@@ -337,7 +337,11 @@ impl Nutrition {
             let material = self.materials.get(id);
             material.is_some_and(|m| m.edible != Some(true))
         });
-        let taste: i32 = def.flags.iter().filter_map(|f| self.tastes.get(f)).sum();
+        let taste: i32 = def
+            .flags
+            .iter()
+            .filter_map(|f| self.tastes.get(f).copied())
+            .fold(0, i32::saturating_add);
         let edible = def.materials.iter().all(|id| {
             let material = self.materials.get(id);
             material.is_some_and(|m| m.edible == Some(true))
@@ -356,5 +360,30 @@ impl Nutrition {
             allergens,
             inedible,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// What: summing large `taste_mod` flags saturates instead of overflowing.
+    /// Why: BN mods or crafted flags can combine multiple large taste mods.
+    /// How: add two `i32::MAX` taste flags and check `details.fun`.
+    #[test]
+    fn taste_mod_sum_saturates() {
+        let mut sources = Nutrition::default();
+        sources.add(&json!({"type": "json_flag", "id": "TASTE_A", "taste_mod": i32::MAX}));
+        sources.add(&json!({"type": "json_flag", "id": "TASTE_B", "taste_mod": i32::MAX}));
+        let mut def = ItemDefinition::default();
+        def.flags.insert("TASTE_A".into());
+        def.flags.insert("TASTE_B".into());
+        let slot = Slot {
+            present: true,
+            ..Slot::default()
+        };
+        let details = sources.details(&slot, &def).unwrap();
+        assert_eq!(details.fun, i32::MAX);
     }
 }

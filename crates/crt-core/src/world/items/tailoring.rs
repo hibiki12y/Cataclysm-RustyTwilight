@@ -288,6 +288,34 @@ impl World<'_> {
         None
     }
 
+    /// Fitted encumbrance that a tailoring action computes for `id`, including
+    /// split armor whose non-zero average can rise when a low portion drops to
+    /// zero.
+    pub fn tailoring_after(&self, id: u64, action: Adjustment) -> Option<u16> {
+        let kind = self.instance(id)?.kind;
+        let armor = self.armor_stats(kind)?;
+        let effective = self.garment_adjustments(id)?;
+        match action {
+            Adjustment::Refit => Some(
+                armor
+                    .map_encumbrance(|n| {
+                        self.garment_encumbrance(
+                            n,
+                            Alterations {
+                                fitted: true,
+                                ..effective
+                            },
+                        )
+                    })
+                    .encumbrance,
+            ),
+            Adjustment::Downsize | Adjustment::Upsize => {
+                Some(armor.map_encumbrance(fitted_encumbrance).encumbrance)
+            }
+            Adjustment::Reinforce => None,
+        }
+    }
+
     pub(in crate::world) fn garment_reinforced(&self, id: u64) -> bool {
         self.items
             .alterations
@@ -307,5 +335,61 @@ impl World<'_> {
             self.items.alterations.remove(&id);
         }
         wear - 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Point, Wave};
+    use serde_json::json;
+
+    /// What: `tailoring_after` returns the exact fitted average for split armor
+    /// even when refitting drops a small portion to zero and raises the non-zero
+    /// average. Why: `mission/crafting.rs` used to reject `t.after > t.encumbrance`.
+    /// How: fit a synthetic split garment with portions `[1, 100]` (avg `50` -> `90`).
+    #[test]
+    fn split_armor_refit_after_handles_rising_average() {
+        let raw = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"material","id":"cotton","name":"cotton","density":1,"specific_heat_liquid":1,"specific_heat_solid":1,"latent_heat":1,"bash_resist":1,"cut_resist":1,"bullet_resist":1,"elec_resist":1,"fire_resist":1,"chip_resist":1},
+            {
+                "type":"ARMOR",
+                "id":"split_odd",
+                "name":"split odd",
+                "material":["cotton"],
+                "volume":"1 L",
+                "weight":"100 g",
+                "material_thickness":1,
+                "flags":["VARSIZE"],
+                "armor_portion_data":[
+                    {"covers":["arm_l"],"coverage":100,"encumbrance":1},
+                    {"covers":["torso"],"coverage":100,"encumbrance":100}
+                ]
+            }
+        ]);
+        let dir = std::env::temp_dir().join("crt_b1_split_armor_refit");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("items.json"), raw.to_string()).unwrap();
+        let data = crate::Catalog::load_for_mission(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["."],"terrain":{".":"t_floor"}})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        let kind = data.item_kind("split_odd").unwrap();
+        let id = w.give_starting_item(kind).unwrap();
+        w.items.workshop = None;
+        w.enable_repair_outcomes(1).unwrap();
+        w.enable_tailoring_adjustments().unwrap();
+        let before = w.armor_instance_stats(id).unwrap().encumbrance;
+        let after = w.tailoring_after(id, Adjustment::Refit).unwrap();
+        assert_eq!(before, 50);
+        assert_eq!(after, 90);
+        assert!(after > before);
     }
 }

@@ -9,7 +9,7 @@ mod wrecks;
 
 use std::collections::BTreeMap;
 
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -169,7 +169,7 @@ struct GroupRow {
     #[serde(default)]
     chance: Option<i64>,
     #[serde(default)]
-    extras: BTreeMap<String, i64>,
+    extras: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -223,9 +223,13 @@ impl Extras {
                 group.chance = u32::try_from(chance.clamp(0, i64::from(u32::MAX)))?;
             }
             for (id, weight) in row.extras {
-                if !id.starts_with("//") {
-                    group.weights.insert(id, count("extra weight", weight)?);
+                if id.starts_with("//") {
+                    continue;
                 }
+                let weight = weight
+                    .as_i64()
+                    .with_context(|| format!("invalid extra weight for {id}"))?;
+                group.weights.insert(id, count("extra weight", weight)?);
             }
         }
         Ok(())
@@ -251,11 +255,11 @@ impl Extras {
             Some("update_mapgen") => Kind::Update(name()?),
             Some("map_extra_function") => {
                 let name = name()?;
-                ensure!(
-                    FUNCTIONS.iter().any(|f| f.name == name),
-                    "map extra {id}: unknown function {name}"
-                );
-                Kind::Function(name)
+                if FUNCTIONS.iter().any(|f| f.name == name) {
+                    Kind::Function(name)
+                } else {
+                    Kind::Nothing
+                }
             }
             Some(method) => bail!("map extra {id}: unknown method {method}"),
         };
@@ -522,5 +526,37 @@ mod tests {
             gates: [Some(Point { x: 0, y: 0 }); 4],
         };
         assert!(ran(around).is_some());
+    }
+
+    /// What: `"//"` comments inside `extras` are skipped and unknown
+    /// `map_extra_function` ids become `Kind::Nothing`. Why: BN data and mods
+    /// include string comments and custom functions that must not break load.
+    /// How: feed an overlay comment entry and an unknown function extra.
+    #[test]
+    fn comment_in_extras_and_unknown_function_do_not_fail() {
+        let mut extras = Extras::default();
+        region(&mut extras, 10);
+        let overlay = json!({
+            "regions": ["all"],
+            "map_extras": {
+                "g": { "extras": { "//": "note", "mx_b": 5 } }
+            }
+        });
+        extras.add_overlay(&overlay).unwrap();
+        assert_eq!(extras.groups["g"].weights.get("mx_b"), Some(&5));
+        assert!(!extras.groups["g"].weights.contains_key("//"));
+
+        let custom = json!({
+            "id": "mx_mod_custom",
+            "generator": {
+                "generator_method": "map_extra_function",
+                "generator_id": "mod_only_fn"
+            }
+        });
+        extras.add_kind(&custom).unwrap();
+        assert!(matches!(
+            extras.kinds.get("mx_mod_custom"),
+            Some(Kind::Nothing)
+        ));
     }
 }
