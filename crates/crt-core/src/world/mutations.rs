@@ -214,8 +214,7 @@ impl Mutations {
             .active
             .iter()
             .filter_map(|id| data.mutation(id))
-            .find_map(|m| m.body_size.as_deref())
-            == Some("TINY");
+            .any(|m| m.body_size.as_deref() == Some("TINY"));
         let traits = self
             .active
             .iter()

@@ -326,7 +326,7 @@ impl Items {
             .iter()
             .filter(|&(&kind, q)| q.carried > 0 && pred(kind))
             .map(|(_, q)| q.carried)
-            .sum()
+            .fold(0u32, u32::saturating_add)
     }
 
     pub(in crate::world) fn nested_children(&self, parent: u64) -> &[u64] {

@@ -365,7 +365,7 @@ impl World<'_> {
                 .max(self.armor_profile(kind).map_or(0, |a| a.max_damage))
         })
     }
-    fn keeps_components(&self, recipes: &RecipeCatalog, recipe: &Recipe) -> bool {
+    pub(super) fn keeps_components(&self, recipes: &RecipeCatalog, recipe: &Recipe) -> bool {
         recipes.reversible.contains(&recipe.id)
             && !recipe.flags.contains("NUTRIENT_OVERRIDE")
             && !recipe.requirements.components.is_empty()

@@ -259,12 +259,16 @@ impl World<'_> {
                 .get(id)
                 .with_context(|| format!("unknown recipe {id}"))?;
             let job = self.open_job(recipe, batch)?;
-            let moves = job.remaining_at(self.craft_rate());
             self.product_square()?;
-            self.check_requirements(recipes, &recipe.requirements, batch)?;
-            if !self.check_solid_delivery(recipe, batch)? {
-                self.clone().fabricate(recipes, id, batch, None)?;
-            }
+            let spent = self.check_requirements(recipes, &recipe.requirements, batch)?;
+            let needs_fallback = self.spent_may_affect_work(&spent)
+                || (self.items.workshop.is_some() && self.keeps_components(recipes, recipe))
+                || !self.check_solid_delivery(recipe, batch)?;
+            let moves = if needs_fallback {
+                self.clone().fabricate(recipes, id, batch, None)?.moves
+            } else {
+                job.remaining_at(self.craft_rate())
+            };
             return Ok(CraftAvailability {
                 owing: false,
                 moves,
@@ -290,18 +294,66 @@ impl World<'_> {
             bail!(stop.reason());
         }
         let (spent, owing, _tools) = self.start_payment(recipes, recipe, batch)?;
-        let parts = spent.components.iter().map(|c| (c.kind.as_str(), c.count));
-        let speed = self.speed_of_work(recipe, self.bulk(parts));
-        if let Some(stop) = speed.stop() {
-            bail!(stop.reason());
-        }
-        self.product_square()?;
-        if !self.check_solid_delivery(recipe, batch)? {
-            self.clone().preview_work(recipes, id, batch)?;
-        }
-        let left = u64::from(job.total) * MOVE;
-        let moves = u32::try_from(left.div_ceil(u64::from(speed.rate()))).unwrap_or(u32::MAX);
+        let needs_fallback = self.spent_may_affect_work(&spent)
+            || (self.items.workshop.is_some() && self.keeps_components(recipes, recipe))
+            || !self.check_solid_delivery(recipe, batch)?;
+        let moves = if needs_fallback {
+            self.clone().preview_work(recipes, id, batch)?.moves
+        } else {
+            let parts = spent.components.iter().map(|c| (c.kind.as_str(), c.count));
+            let speed = self.speed_of_work(recipe, self.bulk(parts));
+            if let Some(stop) = speed.stop() {
+                bail!(stop.reason());
+            }
+            self.product_square()?;
+            let left = u64::from(job.total) * MOVE;
+            u32::try_from(left.div_ceil(u64::from(speed.rate()))).unwrap_or(u32::MAX)
+        };
         Ok(CraftAvailability { owing, moves })
+    }
+
+    /// Whether consuming `spent` can alter `speed_of_work` (weight/light/gear/
+    /// running tools/relics/fixtures/implants) or hit fallible part/history
+    /// checks in `chosen_parts`/`check_parts`/`divide_parts`.
+    fn spent_may_affect_work(&self, spent: &Consumption) -> bool {
+        if spent.implant_j > 0 || !spent.fixtures.is_empty() {
+            return true;
+        }
+        let overburdened = self.survivor.is_some() && {
+            let load = self.load();
+            load.weight_mg > load.capacity_mg
+        };
+        let data = self.map.catalog();
+        for used in spent.components.iter().chain(&spent.tools) {
+            let Some((_, batch)) = self.items.batch(used.id) else {
+                return true;
+            };
+            let carried = batch.position.is_none();
+            if carried
+                && (overburdened
+                    || self.weapon_instance() == Some(used.id)
+                    || self.worn_armor_ids().any(|w| w == used.id))
+            {
+                return true;
+            }
+            if !data.relic_passives(batch.kind).is_empty()
+                || self.tool_running(used.id)
+                || self.items.native.get(used.id).is_some()
+                || self.items.provenance.contains_key(&used.id)
+                || self.items.alterations.contains_key(&used.id)
+                || batch.damage > 0
+                || batch.stored_charges.is_some()
+            {
+                return true;
+            }
+            if self
+                .item_definition(batch.kind)
+                .is_some_and(|def| def.flags.iter().any(|f| f.starts_with("LIGHT_")))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Returns `Ok(true)` when all outputs/byproducts are solid and fit within
@@ -393,8 +445,14 @@ impl World<'_> {
         if def.liquid {
             return Ok(false);
         }
+        if self.gun_mods_enabled && data.default_mods(kind).next().is_some() {
+            return Ok(false);
+        }
         if let Some(name) = container {
             let vessel = data.item_kind(name).context("unknown recipe container")?;
+            if self.gun_mods_enabled && data.default_mods(vessel).next().is_some() {
+                return Ok(false);
+            }
             let entry = added.entry(vessel).or_default();
             *entry = entry.checked_add(1).context("product quantity overflow")?;
             *added_ids = added_ids
