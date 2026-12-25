@@ -139,7 +139,9 @@ fn run_one(
     checked(super::clear_list(&log))?;
     let params = checked(lua.create_table())?;
     checked(build(&lua, &params))?;
-    let hooks: Table = checked(lua.named_registry_value(name))?;
+    let Some(hooks) = checked(registry::run_list(&lua, name))? else {
+        return checked(log.sequence_values().collect());
+    };
     let hooks = checked(
         hooks
             .sequence_values::<Function>()

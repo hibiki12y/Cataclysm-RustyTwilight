@@ -96,12 +96,7 @@ impl Program {
 struct Id(String);
 impl UserData for Id {}
 pub(in crate::catalog::mods::lua) fn install(lua: &Lua) -> mlua::Result<()> {
-    let game: Table = lua.globals().raw_get("game")?;
-    for (name, _, _) in GROUPS {
-        let t = lua.create_table()?;
-        lua.set_named_registry_value(name, t.clone())?;
-        game.raw_set(name, t)?;
-    }
+    install_tables(lua)?;
     for (name, allowed) in [
         ("BionicDataId", [GENERATOR, TASTE]),
         ("ItypeId", ["stick_long", "hat_hard"]),
@@ -555,6 +550,7 @@ mod tests {
             messages: std::collections::VecDeque::new(),
             last_weather: None,
             mapgen: std::sync::Arc::from([]),
+            heard_mask: 0,
         };
         assert!(session.has_general_callbacks());
         assert!(!session.has_callbacks());

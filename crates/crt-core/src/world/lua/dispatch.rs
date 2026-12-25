@@ -11,6 +11,59 @@ impl World<'_> {
             self.in_wave(wave)
         })
     }
+    /// O(1) check whether any active, wave-enabled mod listens to `name`.
+    #[inline]
+    pub(in crate::world) fn lua_hears(&self, name: &str) -> bool {
+        self.lua_session
+            .as_ref()
+            .is_some_and(|session| session.hears_name(name))
+    }
+    /// Ask two independent hooks sequentially on one shared `Bus` so each mod
+    /// spins up its VM and captures `Storage` at most once per step. On error,
+    /// rolls back the shared attempt and runs each hook independently so a
+    /// failing hook neither discards a sibling veto nor skips its sibling.
+    pub(in crate::world) fn lua_ask_pair_for(
+        &mut self,
+        subject: Subject,
+        first: Event<'_>,
+        second: Event<'_>,
+        stop: Stop,
+    ) -> bool {
+        let run_first = self.lua_session.as_ref().is_some_and(|s| s.accepts(first));
+        let run_second = self.lua_session.as_ref().is_some_and(|s| s.accepts(second));
+        if !run_first && !run_second {
+            return true;
+        }
+        let shared = self.lua_session.as_ref().is_some_and(|s| s.calls.shared());
+        if shared && run_first && run_second {
+            let attempt = self.lua_run(subject, |session, live| {
+                let result = session.ask_pair_live(first, second, stop, live);
+                if result.is_err() {
+                    if let Some(live) = live {
+                        live.fail();
+                    }
+                }
+                result
+            });
+            if let Some(Ok(allowed)) = attempt {
+                return allowed;
+            }
+        }
+        let mut ask_one = |event: Event<'_>| -> bool {
+            match self.lua_ask_for(subject, event, stop) {
+                Ok(reply) => reply.allowed,
+                Err(e) => {
+                    if let Some(session) = &mut self.lua_session {
+                        session.report_error(e);
+                    }
+                    true
+                }
+            }
+        };
+        let first_ok = !run_first || ask_one(first);
+        let second_ok = !run_second || ask_one(second);
+        first_ok && second_ok
+    }
     /// Ask the hooks for permission or values. Without a session or a hook
     /// the answer is the default: allowed, and nothing else.
     #[allow(dead_code)]

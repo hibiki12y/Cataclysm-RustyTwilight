@@ -81,6 +81,24 @@ fn known(name: &str) -> bool {
     super::HOOKS.iter().any(|hook| hook.name == name)
 }
 
+/// Bitmask for a known BN hook name, or `0` if unknown.
+#[inline]
+pub(super) fn hook_bit(name: &str) -> u128 {
+    super::HOOKS
+        .iter()
+        .position(|hook| hook.name == name)
+        .map_or(0, |index| 1_u128 << index)
+}
+
+/// The compiled priority-ordered function table for `name`, if any hook was built.
+#[inline]
+pub(in crate::catalog::mods::lua) fn run_list<'lua>(
+    lua: &'lua Lua,
+    name: &str,
+) -> mlua::Result<Option<Table<'lua>>> {
+    lua.named_registry_value(name)
+}
+
 /// The hooks of one campaign, fixed when its scripts start.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Calls {
@@ -111,7 +129,7 @@ impl Calls {
             live: in_wave(crate::world::gates::LUA_LIVE_API),
         }
     }
-    pub(super) fn shared(&self) -> bool {
+    pub(crate) fn shared(&self) -> bool {
         self.shared
     }
     pub(super) fn live(&self) -> bool {
@@ -143,29 +161,43 @@ pub(in crate::catalog::mods::lua) fn phase(script: &str) -> u8 {
     }
 }
 
-/// Make `crt.hooks`, its empty lists and `game.add_hook`. `game.hooks` is
-/// exposed only when `LUA_HOOK_BUS_REGISTRY` is open so older campaigns do not
-/// activate scripts guarded by `if game.hooks then`.
+/// Make `crt.hooks` (lazily allocating per-hook lists on access) and
+/// `game.add_hook`. `game.hooks` is exposed only when `LUA_HOOK_BUS_REGISTRY`
+/// is open so older campaigns do not activate scripts guarded by `if game.hooks then`.
 pub(in crate::catalog::mods::lua) fn install(
     lua: &Lua,
     game: &Table,
     expose_hooks: bool,
 ) -> mlua::Result<()> {
     let hooks = lua.create_table()?;
-    let entries = lua.create_table()?;
-    for hook in super::HOOKS {
-        hooks.raw_set(hook.name, lua.create_table()?)?;
-        entries.raw_set(hook.name, lua.create_table()?)?;
-        lua.set_named_registry_value(hook.name, lua.create_table()?)?;
-    }
+    let mt = lua.create_table()?;
+    mt.raw_set(
+        "__index",
+        lua.create_function(|lua, (table, key): (Table, Value)| {
+            let Value::String(name) = key else {
+                return Ok(Value::Nil);
+            };
+            let Ok(text) = name.to_str() else {
+                return Ok(Value::Nil);
+            };
+            if !known(text) {
+                return Ok(Value::Nil);
+            }
+            let list = lua.create_table()?;
+            table.raw_set(name, list.clone())?;
+            Ok(Value::Table(list))
+        })?,
+    )?;
+    hooks.set_metatable(Some(mt));
     lua.set_named_registry_value("crt.hooks", hooks.clone())?;
     lua.set_named_registry_value("crt.expose_hooks", expose_hooks)?;
     if expose_hooks {
         game.raw_set("hooks", hooks)?;
     }
     lua.set_named_registry_value("crt.game", game.clone())?;
-    lua.set_named_registry_value("crt.hook_entries", entries)?;
+    lua.set_named_registry_value("crt.hook_entries", lua.create_table()?)?;
     lua.set_named_registry_value("crt.hook_stamps", lua.create_table()?)?;
+    lua.set_named_registry_value("crt.hook_built", lua.create_table()?)?;
     lua.set_named_registry_value("crt.hook_phase", 0)?;
     game.raw_set("add_hook", lua.create_function(add)?)
 }
@@ -304,10 +336,28 @@ fn rebuild(lua: &Lua, name: &str, list: Option<Table<'_>>) -> mlua::Result<()> {
         }
     }
     found.sort_by_key(|entry| Reverse(entry.0));
-    // Fill the same table, because a caller may already hold it.
-    let run: Table = lua.named_registry_value(name)?;
-    clear_list(&run)?;
+    let built: Table = lua.named_registry_value("crt.hook_built")?;
     let entries: Table = lua.named_registry_value("crt.hook_entries")?;
+    if found.is_empty() {
+        if let Some(run) = run_list(lua, name)? {
+            clear_list(&run)?;
+        }
+        entries.raw_set(name, Value::Nil)?;
+        built.raw_set(name, Value::Nil)?;
+        return Ok(());
+    }
+    // Fill the same table, because a caller may already hold it.
+    let run = match run_list(lua, name)? {
+        Some(run) => {
+            clear_list(&run)?;
+            run
+        }
+        None => {
+            let run = lua.create_table()?;
+            lua.set_named_registry_value(name, run.clone())?;
+            run
+        }
+    };
     let described = lua.create_table()?;
     for (priority, mod_id, stamp, f) in found {
         run.raw_push(f)?;
@@ -317,10 +367,12 @@ fn rebuild(lua: &Lua, name: &str, list: Option<Table<'_>>) -> mlua::Result<()> {
         entry.raw_set("phase", stamp)?;
         described.raw_push(entry)?;
     }
+    built.raw_set(name, true)?;
     entries.raw_set(name, described)
 }
 
 /// Read `game.hooks` again, so that lists a script edited itself count.
+/// Only rebuilds hook names that were actually touched or previously built.
 pub(in crate::catalog::mods::lua) fn sync(lua: &Lua) -> mlua::Result<()> {
     let Some(game) = lua.named_registry_value::<Option<Table>>("crt.game")? else {
         return Ok(());
@@ -335,11 +387,16 @@ pub(in crate::catalog::mods::lua) fn sync(lua: &Lua) -> mlua::Result<()> {
         lua.named_registry_value::<Table>("crt.hooks")?
     };
     let mut unknown = BTreeSet::new();
+    let mut touched = BTreeSet::new();
     for pair in hooks.clone().pairs::<Value, Value>() {
         match pair?.0 {
-            Value::String(name) if known(name.to_str()?) => {}
             Value::String(name) => {
-                unknown.insert(name.to_string_lossy().into_owned());
+                let text = name.to_str()?;
+                if known(text) {
+                    touched.insert(text.to_owned());
+                } else {
+                    unknown.insert(name.to_string_lossy().into_owned());
+                }
             }
             key => {
                 unknown.insert(key.type_name().to_owned());
@@ -350,13 +407,26 @@ pub(in crate::catalog::mods::lua) fn sync(lua: &Lua) -> mlua::Result<()> {
     if let Some(name) = unknown.first() {
         return Err(unsupported(name));
     }
-    for hook in super::HOOKS {
-        let list = match hooks.raw_get::<_, Value>(hook.name)? {
+    let built: Table = lua.named_registry_value("crt.hook_built")?;
+    let stale = built
+        .clone()
+        .pairs::<String, bool>()
+        .filter_map(|pair| match pair {
+            Ok((name, _)) if !touched.contains(&name) => Some(Ok(name)),
+            Ok(_) => None,
+            Err(e) => Some(Err(e)),
+        })
+        .collect::<mlua::Result<Vec<_>>>()?;
+    for name in stale {
+        rebuild(lua, &name, None)?;
+    }
+    for name in touched {
+        let list = match hooks.raw_get::<_, Value>(name.as_str())? {
             Value::Table(list) => Some(list),
             Value::Nil => None,
-            _ => return Err(invalid(hook.name)),
+            _ => return Err(invalid(&name)),
         };
-        rebuild(lua, hook.name, list)?;
+        rebuild(lua, &name, list)?;
     }
     Ok(())
 }
@@ -364,7 +434,9 @@ pub(in crate::catalog::mods::lua) fn sync(lua: &Lua) -> mlua::Result<()> {
 /// The entries of one name, in the order of the list that callers run.
 pub(in crate::catalog::mods::lua) fn entries(lua: &Lua, name: &str) -> mlua::Result<Vec<Entry>> {
     let all: Table = lua.named_registry_value("crt.hook_entries")?;
-    let list: Table = all.raw_get(name)?;
+    let Some(list) = all.raw_get::<_, Option<Table>>(name)? else {
+        return Ok(vec![]);
+    };
     list.sequence_values::<Table>()
         .map(|entry| {
             let entry = entry?;
@@ -752,10 +824,11 @@ impl<'p> Bus<'p> {
                     checked(lua.set_named_registry_value(results_key, table))?;
                 }
                 // A hook that adds hooks does not change this run.
-                let list: Table = checked(lua.named_registry_value(name))?;
                 let fns = checked(lua.create_table())?;
-                for f in list.sequence_values::<Function>() {
-                    checked(fns.raw_push(checked(f)?))?;
+                if let Some(list) = checked(run_list(lua, name))? {
+                    for f in list.sequence_values::<Function>() {
+                        checked(fns.raw_push(checked(f)?))?;
+                    }
                 }
                 checked(lua.set_named_registry_value(fns_key, fns))?;
                 params
@@ -1001,6 +1074,85 @@ impl Session {
         }
         Ok(self.chain(event, stop, live)?.0)
     }
+    /// Run two independent events (e.g. `on_player_try_move` and
+    /// `on_character_try_move`) sequentially on one `Bus` so each mod starts
+    /// its VM and captures `Storage` at most once. Both run with their own `Stop`.
+    pub(crate) fn ask_pair_live(
+        &mut self,
+        first: Event<'_>,
+        second: Event<'_>,
+        stop: Stop,
+        live: Option<&dyn LiveWorld>,
+    ) -> Result<bool> {
+        let run_first = self.accepts(first);
+        let run_second = self.accepts(second);
+        if !run_first && !run_second {
+            return Ok(true);
+        }
+        if !(run_first && run_second) {
+            let event = if run_first { first } else { second };
+            return Ok(self.ask_live(event, stop, live)?.allowed);
+        }
+        if !self.calls.shared() {
+            let a = self.ask_live(first, stop, live)?.allowed;
+            let b = self.ask_live(second, stop, live)?.allowed;
+            return Ok(a && b);
+        }
+        let programs = self.programs.clone();
+        let has_character = self.storage.has_character();
+        let death = has_character
+            && (live.is_some()
+                || matches!(
+                    first,
+                    Event::Killed(..) | Event::NpcKilled | Event::Character(_)
+                )
+                || matches!(
+                    second,
+                    Event::Killed(..) | Event::NpcKilled | Event::Character(_)
+                ));
+        let mut host = Campaign {
+            event: first,
+            live,
+            storage: self.storage.clone(),
+            choice: match &self.menu {
+                Some(menu) => Some((menu.id.clone(), self.storage.choice()?.unwrap_or(-1))),
+                None => None,
+            },
+            death,
+            messages: vec![],
+            vehicles: BTreeMap::new(),
+        };
+        let mut bus = Bus::new(&programs);
+        let mut allowed = true;
+        for event in [first, second] {
+            host.event = event;
+            let label = format!("{:?}", event.names());
+            for &name in event.names() {
+                if !self.calls.hears(name) {
+                    continue;
+                }
+                let reply = bus.run(
+                    name,
+                    &label,
+                    stop,
+                    true,
+                    false,
+                    |p| !p.house_remote() && !p.civilians() && !p.rpg(),
+                    &mut host,
+                )?;
+                allowed = allowed && reply.allowed;
+            }
+        }
+        let out = bus.finish();
+        for (_, program, lua) in out.ran {
+            host.storage.capture(&program.id, &lua)?;
+        }
+        self.storage = host.storage;
+        for line in host.messages.into_iter().chain(out.log) {
+            self.message(line);
+        }
+        Ok(allowed)
+    }
     /// Hooks that mods registered and this campaign does not call, by mod.
     pub(crate) fn waiting(&self) -> Vec<(&str, Vec<&str>)> {
         self.programs
@@ -1226,5 +1378,122 @@ mod tests {
         map.raw_set("after", 42).unwrap();
         let seen: i64 = lua.load("return crt_ref.after").eval().unwrap();
         assert_eq!(seen, 42);
+    }
+
+    /// What: verifies lazy `game.hooks` tables only allocate accessed hooks,
+    /// rebuild cleared hooks when set back to `nil`, and reject unknown keys.
+    /// Why: `registry::install` previously allocated 204 tables eagerly and
+    /// rebuilt all 68 hooks on every VM sync.
+    /// How: inspects `game.hooks` raw keys before/after accessing `on_shoot`,
+    /// clears `on_shoot` to `nil` across `sync()`, and checks unknown rejection.
+    #[test]
+    fn lazy_hook_tables_sync_and_reject_unknown_keys() {
+        let lua = Lua::new();
+        let game = lua.create_table().unwrap();
+        install(&lua, &game, true).unwrap();
+        let hooks: Table = game.raw_get("hooks").unwrap();
+        assert!(hooks.clone().pairs::<Value, Value>().next().is_none());
+        lua.globals().raw_set("game", game.clone()).unwrap();
+        lua.load("table.insert(game.hooks.on_shoot, function() end)")
+            .exec()
+            .unwrap();
+        sync(&lua).unwrap();
+        assert_eq!(entries(&lua, "on_shoot").unwrap().len(), 1);
+        assert!(entries(&lua, "on_throw").unwrap().is_empty());
+
+        lua.load("game.hooks.on_shoot = nil").exec().unwrap();
+        sync(&lua).unwrap();
+        assert!(entries(&lua, "on_shoot").unwrap().is_empty());
+
+        assert!(lua
+            .load("table.insert(game.hooks.unknown, function() end)")
+            .exec()
+            .is_err());
+        lua.load("game.hooks.unknown = {function() end}")
+            .exec()
+            .unwrap();
+        assert!(sync(&lua).unwrap_err().to_string().contains("unknown"));
+    }
+
+    /// What: verifies `ask_pair_live` shares a single Lua VM across both
+    /// move hooks (`on_player_try_move` and `on_character_try_move`) and still
+    /// runs the second hook even when the first returns `false`.
+    /// Why: avoids spinning up two VMs and capturing `Storage` twice per move
+    /// while preserving BN's independent `Stop::Early` evaluation.
+    /// How: increments a VM-local counter in both hooks while returning `false`
+    /// from `on_player_try_move`, asserting `allowed == false` and count `2`.
+    #[test]
+    fn ask_pair_live_shares_one_vm_and_runs_both_stop_early() {
+        let mut program = Program {
+            id: "a".into(),
+            expose_hooks: true,
+            hooks: BTreeSet::new(),
+            entries: BTreeMap::new(),
+            iuse: BTreeSet::new(),
+            ai: BTreeSet::new(),
+            callbacks: BTreeSet::new(),
+            scripts: vec![(
+                "preload.lua",
+                r#"
+                local count = 0
+                local store = game.mod_storage[game.current_mod]
+                store.calls = 0
+                game.add_hook('on_player_try_move', function()
+                    count = count + 1
+                    store.calls = count
+                    gdebug.log_info('p')
+                    return false
+                end)
+                game.add_hook('on_character_try_move', function()
+                    count = count + 1
+                    store.calls = count
+                    gdebug.log_info('c')
+                    return true
+                end)
+                "#
+                .into(),
+            )],
+        };
+        let lua = program.start().unwrap();
+        program.register(&lua).unwrap();
+        let runtime = LuaRuntime {
+            catalog: 0,
+            hash: 0,
+            programs: vec![program],
+            startup_log: vec![],
+            skills: Vec::new().into(),
+            appearance: Vec::new().into(),
+            no_practice: false,
+        };
+        let mut s = Session::new(&runtime, Calls::new(true, |_| true))
+            .unwrap()
+            .unwrap();
+        let params = super::super::MoveParams {
+            is_player: true,
+            npc_name: None,
+            from: (0, 0, 0),
+            to: (1, 0, 0),
+            movement_mode: "walk",
+            via_ramp: false,
+            mounted: false,
+        };
+        let first = Event::Character(super::super::CharacterEvent::PlayerTryMove(params));
+        let second = Event::Character(super::super::CharacterEvent::CharacterTryMove(params));
+        assert!(!s.ask_pair_live(first, second, Stop::Early, None).unwrap());
+        assert_eq!(said(&s), ["a: p", "a: c"]);
+        let saved = serde_json::to_value(s.save(0).unwrap()).unwrap();
+        assert_eq!(saved["a"]["calls"]["integer"], 2);
+        assert!(s.hears_name("on_player_try_move"));
+        assert!(!s.hears_name("on_monster_spawn"));
+
+        let mut non_shared = Session::new(&runtime, Calls::new(false, |_| true))
+            .unwrap()
+            .unwrap();
+        assert!(!non_shared
+            .ask_pair_live(first, second, Stop::Early, None)
+            .unwrap());
+        assert_eq!(said(&non_shared), ["a: p", "a: c"]);
+        let non_shared_saved = serde_json::to_value(non_shared.save(0).unwrap()).unwrap();
+        assert_eq!(non_shared_saved["a"]["calls"]["integer"], 1);
     }
 }

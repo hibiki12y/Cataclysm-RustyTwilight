@@ -35,10 +35,13 @@ pub(super) fn line(s: String) -> Result<String> {
 }
 
 pub(in crate::catalog::mods::lua) fn prepare_ui(lua: &Lua) -> Result<()> {
-    let skills: Table = lua.named_registry_value("on_character_display_skill_action")?;
-    let info: Table = lua.named_registry_value("on_character_display_skill_info")?;
-    let start: Table = lua.named_registry_value("on_game_started")?;
-    if start.raw_len() > 0 {
+    let non_empty = |name: &str| -> Result<bool> {
+        Ok(super::registry::run_list(lua, name)?.is_some_and(|t| t.raw_len() > 0))
+    };
+    let has_skills = non_empty("on_character_display_skill_action")?;
+    let has_info = non_empty("on_character_display_skill_info")?;
+    let has_start = non_empty("on_game_started")?;
+    if has_start {
         super::dialogue::install(lua)?;
     }
     let actions: Table = lua.named_registry_value("crt.iuse")?;
@@ -46,10 +49,10 @@ pub(in crate::catalog::mods::lua) fn prepare_ui(lua: &Lua) -> Result<()> {
     if tablet {
         super::ebook::install_types(lua)?;
     }
-    if skills.raw_len() == 0
+    if !has_skills
         && !tablet
-        && info.raw_len() == 0
-        && start.raw_len() == 0
+        && !has_info
+        && !has_start
         && !actions.contains_key("teleporter_controller_use")?
         && !actions.contains_key(super::remote::ACTION)?
     {
@@ -88,7 +91,7 @@ pub(in crate::catalog::mods::lua) fn prepare_ui(lua: &Lua) -> Result<()> {
             lua.named_registry_value::<Table>("crt.ui")
         })?,
     )?;
-    if skills.raw_len() == 0 && info.raw_len() == 0 {
+    if !has_skills && !has_info {
         return Ok(());
     }
     let skill = lua.create_table()?;

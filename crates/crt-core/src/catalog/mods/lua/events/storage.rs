@@ -282,10 +282,28 @@ impl Storage {
         self.size_limit()
     }
     fn size_limit(&self) -> Result<()> {
-        ensure!(
-            serde_json::to_vec(&self)?.len() <= 256 * 1024,
-            "Lua storage limit exceeded"
-        );
+        const MAX_STORAGE_BYTES: usize = 256 * 1024;
+        struct ByteCounter(usize);
+        impl std::io::Write for ByteCounter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0 = self.0.saturating_add(buf.len());
+                if self.0 > MAX_STORAGE_BYTES {
+                    return Err(std::io::Error::other("Lua storage limit exceeded"));
+                }
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut counter = ByteCounter(0);
+        serde_json::to_writer(&mut counter, self).map_err(|e| {
+            if counter.0 > MAX_STORAGE_BYTES {
+                anyhow::anyhow!("Lua storage limit exceeded")
+            } else {
+                anyhow::Error::from(e)
+            }
+        })?;
         Ok(())
     }
     // '@' is not legal in a mod id. Creature values are shared by character
@@ -443,5 +461,42 @@ impl Storage {
             anyhow::bail!("missing RPG progress")
         };
         Ok(serde_json::from_str(saved)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: verifies `Storage::size_limit` accepts JSON encodings up to
+    /// `256 * 1024` bytes and rejects `256 * 1024 + 1` bytes using the
+    /// zero-allocation `ByteCounter` writer.
+    /// Why: guarantees exact parity with the previous `serde_json::to_vec`
+    /// length check without allocating the full JSON buffer per hook.
+    /// How: pads a single stored text field to hit the exact byte boundary and
+    /// one byte past it.
+    #[test]
+    fn storage_size_limit_matches_json_byte_count() {
+        let mut storage = Storage::default();
+        let mut fields = Fields::new();
+        fields.insert("a".into(), Stored::Text(String::new()));
+        storage.0.insert("m".into(), fields);
+        let base_len = serde_json::to_vec(&storage).unwrap().len();
+        let pad = 256 * 1024 - base_len;
+        storage
+            .0
+            .get_mut("m")
+            .unwrap()
+            .insert("a".into(), Stored::Text("x".repeat(pad)));
+        assert_eq!(serde_json::to_vec(&storage).unwrap().len(), 256 * 1024);
+        assert!(storage.size_limit().is_ok());
+
+        storage
+            .0
+            .get_mut("m")
+            .unwrap()
+            .insert("a".into(), Stored::Text("x".repeat(pad + 1)));
+        let err = storage.size_limit().unwrap_err();
+        assert!(err.to_string().contains("Lua storage limit exceeded"));
     }
 }
