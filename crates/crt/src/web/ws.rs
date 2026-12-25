@@ -31,8 +31,8 @@ pub(crate) enum ReadError {
     Protocol,
     /// Invalid UTF-8 in a text frame.
     InvalidUtf8,
-    /// Underlying read error (may be `TimedOut` / `WouldBlock`).
-    Io(io::Error),
+    /// Underlying read error.
+    Io,
 }
 
 /// Computes SHA-1 digest (FIPS 180-4) purely in safe Rust.
@@ -187,39 +187,58 @@ pub(crate) fn write_handshake(writer: &mut impl Write, client_key: &str) -> io::
     writer.flush()
 }
 
-fn read_exact_or_eof(reader: &mut impl Read, buf: &mut [u8]) -> Result<(), ReadError> {
+fn read_exact_buf(
+    reader: &mut impl Read,
+    buf: &mut [u8],
+    allow_eof_at_zero: bool,
+    should_stop: &impl Fn() -> bool,
+) -> Result<(), ReadError> {
     let mut filled = 0;
     while filled < buf.len() {
         match reader.read(&mut buf[filled..]) {
-            Ok(0) if filled == 0 => return Err(ReadError::Eof),
-            Ok(0) => {
-                return Err(ReadError::Io(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "truncated frame",
-                )))
-            }
+            Ok(0) if allow_eof_at_zero && filled == 0 => return Err(ReadError::Eof),
+            Ok(0) => return Err(ReadError::Io),
             Ok(n) => filled += n,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err) => return Err(ReadError::Io(err)),
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                if should_stop() {
+                    return Err(ReadError::Eof);
+                }
+                continue;
+            }
+            Err(_) => return Err(ReadError::Io),
         }
     }
     Ok(())
 }
 
-fn read_exact_bytes(reader: &mut impl Read, buf: &mut [u8]) -> Result<(), ReadError> {
-    reader.read_exact(buf).map_err(ReadError::Io)
-}
-
 /// Reads one masked client frame (assembling fragmented text messages up to
 /// `MAX_PAYLOAD`). Control frames interleaved inside a fragmented text message
 /// are returned directly.
+#[cfg(test)]
 pub(crate) fn read_frame(
     reader: &mut impl Read,
     pending_text: &mut Option<Vec<u8>>,
 ) -> Result<Frame, ReadError> {
+    read_frame_with(reader, pending_text, || false)
+}
+
+/// Like [`read_frame`], but retries across `WouldBlock`/`TimedOut` without
+/// losing partially read header, length, mask, or payload bytes until
+/// `should_stop` returns `true`.
+pub(crate) fn read_frame_with(
+    reader: &mut impl Read,
+    pending_text: &mut Option<Vec<u8>>,
+    should_stop: impl Fn() -> bool,
+) -> Result<Frame, ReadError> {
     loop {
         let mut head = [0u8; 2];
-        read_exact_or_eof(reader, &mut head)?;
+        read_exact_buf(reader, &mut head, true, &should_stop)?;
         let fin = (head[0] & 0x80) != 0;
         if (head[0] & 0x70) != 0 {
             return Err(ReadError::Protocol);
@@ -234,12 +253,12 @@ pub(crate) fn read_frame(
             0..=125 => u64::from(len7),
             126 => {
                 let mut ext = [0u8; 2];
-                read_exact_bytes(reader, &mut ext)?;
+                read_exact_buf(reader, &mut ext, false, &should_stop)?;
                 u64::from(u16::from_be_bytes(ext))
             }
             _ => {
                 let mut ext = [0u8; 8];
-                read_exact_bytes(reader, &mut ext)?;
+                read_exact_buf(reader, &mut ext, false, &should_stop)?;
                 let value = u64::from_be_bytes(ext);
                 if (value >> 63) != 0 {
                     return Err(ReadError::Protocol);
@@ -255,9 +274,9 @@ pub(crate) fn read_frame(
         }
         let len = len as usize;
         let mut mask = [0u8; 4];
-        read_exact_bytes(reader, &mut mask)?;
+        read_exact_buf(reader, &mut mask, false, &should_stop)?;
         let mut payload = vec![0u8; len];
-        read_exact_bytes(reader, &mut payload)?;
+        read_exact_buf(reader, &mut payload, false, &should_stop)?;
         for (i, byte) in payload.iter_mut().enumerate() {
             *byte ^= mask[i & 3];
         }

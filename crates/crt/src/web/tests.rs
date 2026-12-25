@@ -799,6 +799,195 @@ fn ws_snapshot_and_inspect_hide_unseen_objects() {
     });
 }
 
+/// Checks that `read_frame_with` keeps partial header, mask, and payload bytes
+/// across `TimedOut`/`WouldBlock` pauses, and that a live WebSocket command
+/// split across pauses longer than `WS_READ_TIMEOUT` (200 ms) decodes intact.
+#[test]
+fn ws_frame_survives_mid_frame_timeouts_and_fragmentation() {
+    struct ChunkedTimeoutReader<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+        timeout_next: bool,
+    }
+
+    impl Read for ChunkedTimeoutReader<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.pos >= self.bytes.len() {
+                return Ok(0);
+            }
+            if self.timeout_next {
+                self.timeout_next = false;
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "simulated pause",
+                ));
+            }
+            self.timeout_next = true;
+            buf[0] = self.bytes[self.pos];
+            self.pos += 1;
+            Ok(1)
+        }
+    }
+
+    let wire = masked_frame(
+        true,
+        0x01,
+        br#"{"type":"inspect","x":1,"y":2}"#,
+        [9, 8, 7, 6],
+    );
+    let mut reader = ChunkedTimeoutReader {
+        bytes: &wire,
+        pos: 0,
+        timeout_next: true,
+    };
+    let mut pending = None;
+    assert_eq!(
+        ws::read_frame_with(&mut reader, &mut pending, || false).unwrap(),
+        Frame::Text(r#"{"type":"inspect","x":1,"y":2}"#.into())
+    );
+
+    // Live loopback test with real >200 ms pauses inside header, mask, payload,
+    // and between fragments.
+    let dir = TempDir::new("slow-frame");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: false,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            serve_on(listener, &mut game, config, &mut storage, server_shutdown).unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+        let mut player = WsClient::connect(addr, "/ws?role=player").unwrap();
+        let welcome = player.recv_json();
+        let start_action = welcome["snapshot"]["action"].as_u64().unwrap();
+
+        let payload = br#"{"type":"command","command":{"cmd":"key","key":"5"}}"#;
+        let mid = payload.len() / 2;
+        let frag1 = masked_frame(false, 0x01, &payload[..mid], [0x12, 0x34, 0x56, 0x78]);
+        let frag2 = masked_frame(true, 0x00, &payload[mid..], [0x9a, 0xbc, 0xde, 0xf0]);
+        let pause = Duration::from_millis(260);
+        // Pause mid-header (after 1 byte), mid-mask (after 3 bytes), mid-payload, and between fragments.
+        for chunk in [&frag1[..1], &frag1[1..3], &frag1[3..10], &frag1[10..]] {
+            player.stream.write_all(chunk).unwrap();
+            player.stream.flush().unwrap();
+            thread::sleep(pause);
+        }
+        player.stream.write_all(&frag2[..2]).unwrap();
+        player.stream.flush().unwrap();
+        thread::sleep(pause);
+        player.stream.write_all(&frag2[2..]).unwrap();
+        player.stream.flush().unwrap();
+
+        let reply = player.recv_json();
+        assert_eq!(reply["type"], "snapshot");
+        assert_eq!(reply["reply"], "done");
+        assert!(reply["snapshot"]["action"].as_u64().unwrap() > start_action);
+
+        player.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
+        let _ = player.recv_json();
+        server.join().unwrap();
+    });
+}
+
+/// Checks that `MAX_CONNS` counts upgraded WebSocket connections, rejects the
+/// `(MAX_CONNS + 1)`-th request with `503 Service Unavailable`, and frees the
+/// slot once a watcher disconnects.
+#[test]
+fn ws_max_conns_caps_upgraded_sockets_and_reclaims_closed_slots() {
+    let dir = TempDir::new("max-conns");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: false,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            serve_on(listener, &mut game, config, &mut storage, server_shutdown).unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let mut watchers = Vec::with_capacity(super::MAX_CONNS);
+        for i in 0..super::MAX_CONNS {
+            let mut client = WsClient::connect(addr, "/ws?role=watch")
+                .unwrap_or_else(|err| panic!("watcher {i} failed: {err}"));
+            assert_eq!(client.recv_json()["role"], "watch");
+            watchers.push(client);
+        }
+
+        let err = WsClient::connect(addr, "/ws?role=watch").err().unwrap();
+        assert!(err.starts_with("HTTP/1.1 503 "), "expected 503, got: {err}");
+        let (status, _, _) = http_request(addr, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert!(
+            status.starts_with("HTTP/1.1 503 "),
+            "expected 503, got: {status}"
+        );
+
+        let mut dropped = watchers.pop().unwrap();
+        dropped.send_close();
+        drop(dropped);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut reclaimed = None;
+        while Instant::now() < deadline {
+            if let Ok(client) = WsClient::connect(addr, "/ws?role=watch") {
+                reclaimed = Some(client);
+                break;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let mut reclaimed = reclaimed.expect("closed watcher slot must be reclaimed");
+        assert_eq!(reclaimed.recv_json()["role"], "watch");
+        reclaimed.send_close();
+        for mut w in watchers {
+            w.send_close();
+        }
+        shutdown.store(true, Ordering::Release);
+        server.join().unwrap();
+    });
+}
+
 /// Guards the client boundary and determinism rules inside `crates/crt/src/web/`.
 #[test]
 fn web_module_respects_client_boundary_and_determinism() {
