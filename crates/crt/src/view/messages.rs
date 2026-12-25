@@ -235,6 +235,12 @@ fn events(session: &Session) -> Vec<Message> {
             if !matches!(attack.attacker, Combatant::Monster(_)) {
                 continue;
             }
+            if !world
+                .npc(id)
+                .is_some_and(|n| n.zone == world.active_zone() && world.can_see(n.position))
+            {
+                continue;
+            }
             let lost = dealt(attack);
             if lost > 0 {
                 news.extend(both(Tone::Warn, |view| {
@@ -608,8 +614,13 @@ fn time(game: &Mission, at: u64, language: Language) -> [String; 2] {
         let label = language.text("경과", "Elapsed");
         return [text.clone(), format!("{label} {text}")];
     };
+    let exact = game.world.shows_exact_time();
     let then = calendar.at(at);
-    let mut text = format!("{:02}:{:02}", then.hour, then.minute);
+    let mut text = if exact {
+        format!("{:02}:{:02}", then.hour, then.minute)
+    } else {
+        crt_core::World::approx_time_label(then, language.korean()).to_owned()
+    };
     if then.days != now.days {
         text = format!("{}{} {text}", then.day, language.text("일", "d"));
     }
@@ -617,7 +628,7 @@ fn time(game: &Mission, at: u64, language: Language) -> [String; 2] {
         language,
         color: false,
     };
-    let date = view.clock_title(then, false, "", WIDE);
+    let date = view.clock_title(then, exact, false, "", WIDE);
     [text, date.trim().to_owned()]
 }
 

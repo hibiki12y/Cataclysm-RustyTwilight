@@ -342,11 +342,14 @@ fn campaign_inventory_treatment_and_aim_have_no_deadline() {
 #[test]
 fn clock_and_wait_previews_fit_while_the_shelter_is_paused() {
     let mut game = campaign(None);
+    let exact = game.mission.world.shows_exact_time();
     screens(&game, |lang, screen| {
-        assert!(
-            screen.contains(lang.text("봄 16일 08:00:00 ~ 시간", "Spring 16 08:00:00 ~ Wait")),
-            "{screen}"
-        );
+        let wanted = if exact {
+            lang.text("봄 16일 08:00:00 ~ 시간", "Spring 16 08:00:00 ~ Wait")
+        } else {
+            lang.text("봄 16일 아침 ~ 시간", "Spring 16 Morning ~ Wait")
+        };
+        assert!(screen.contains(wanted), "{screen}");
     });
     let initial = frame(&game, Language::En);
     game.key('~').unwrap();
@@ -405,11 +408,14 @@ fn a_one_minute_wait_updates_the_hud_and_next_sunset() {
     let mut game = campaign(None);
     game.replay("~1").unwrap();
     assert_eq!(game.mission.world.elapsed_moves(), 6_000);
+    let exact = game.mission.world.shows_exact_time();
     screens(&game, |lang, screen| {
-        assert!(
-            screen.contains(lang.text("08:01:00 ~ 시간", "08:01:00 ~ Wait")),
-            "{screen}"
-        );
+        let wanted = if exact {
+            lang.text("08:01:00 ~ 시간", "08:01:00 ~ Wait")
+        } else {
+            lang.text("아침 ~ 시간", "Morning ~ Wait")
+        };
+        assert!(screen.contains(wanted), "{screen}");
     });
     game.key('~').unwrap();
     screens(&game, |lang, screen| {
@@ -423,7 +429,36 @@ fn a_one_minute_wait_updates_the_hud_and_next_sunset() {
         );
     });
     game.key('r').unwrap();
-    assert!(frame(&game, Language::En).contains("08:00:00 ~ Wait"));
+    let expected = if game.mission.world.shows_exact_time() {
+        "08:00:00 ~ Wait"
+    } else {
+        "Morning ~ Wait"
+    };
+    assert!(frame(&game, Language::En).contains(expected));
+}
+
+/// Without exact time permission, `clock_title` replaces `HH:MM:SS` with the
+/// approximate time-of-day label in both Korean and English.
+#[test]
+fn clock_title_hides_exact_time_when_not_exact() {
+    let game = campaign(None);
+    let now = game.mission.clock().unwrap();
+    let en = View {
+        language: Language::En,
+        color: false,
+    };
+    let ko = View {
+        language: Language::Ko,
+        color: false,
+    };
+    let approx_en = en.clock_title(now, false, true, "Seed 42", 80);
+    let exact_en = en.clock_title(now, true, true, "Seed 42", 80);
+    assert!(!approx_en.contains("08:00:00"), "{approx_en}");
+    assert!(approx_en.contains("Morning"), "{approx_en}");
+    assert!(exact_en.contains("08:00:00"), "{exact_en}");
+    let approx_ko = ko.clock_title(now, false, true, "시드 42", 80);
+    assert!(!approx_ko.contains("08:00:00"), "{approx_ko}");
+    assert!(approx_ko.contains("아침"), "{approx_ko}");
 }
 
 /// A diagonal step lasts 1.41 seconds. The display rounds down local
@@ -433,8 +468,14 @@ fn a_partial_turn_is_included_in_the_midnight_preview() {
     let mut game = campaign(None);
     game.replay("y~").unwrap();
     assert_eq!(game.mission.world.elapsed_moves(), 141);
+    let exact = game.mission.world.shows_exact_time();
     screens(&game, |lang, screen| {
-        assert!(screen.contains("08:00:01"), "{screen}");
+        let expected = if exact {
+            "08:00:01"
+        } else {
+            lang.text("아침", "Morning")
+        };
+        assert!(screen.contains(expected), "{screen}");
         let row = screen
             .lines()
             .find(|line| line.contains(lang.text("다음 자정", "Midnight")))

@@ -191,3 +191,68 @@ fn a_switched_on_turret_fires_by_itself() {
     assert!(again.mission.world.turret_auto_fire(turret));
     assert!(hurt(&again));
 }
+
+/// Auto-aim must skip a closer camouflaged monster hidden by `can_see_monster`
+/// and start the cursor on the visible target instead.
+#[test]
+fn turret_aim_skips_hidden_camouflage_monster() {
+    let (data, maps) = checkout();
+    let start = Start {
+        campaign: true,
+        ranged: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut initial = start.build(data, Some(maps)).unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":vec![".".repeat(40);40],"fill_ter":"t_pavement"}))
+            .unwrap();
+    let here = Point { x: 10, y: 10 };
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 8 }).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_training(initial.character().unwrap()).unwrap();
+    world
+        .enable_senses(crt_core::Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    world
+        .enable_vehicles(data.vehicle_catalog().unwrap(), initial.calendar().unwrap())
+        .unwrap();
+    let id = world
+        .spawn_vehicle("humvee", here, Direction::East, 100)
+        .unwrap();
+    for item in ["belt308", "762_51"] {
+        let kind = data.item_kind(item).unwrap();
+        world.give_starting_item(kind).unwrap();
+    }
+    world.vehicle_action(id, VehicleAction::Board).unwrap();
+    let turret_ref = world.vehicle_turrets(id)[0];
+    world.reload_turret(turret_ref).unwrap();
+    let turret_at = world.turret(turret_ref).unwrap().square;
+    let hidden = Point {
+        x: turret_at.x,
+        y: turret_at.y + 9,
+    };
+    let visible = Point {
+        x: turret_at.x,
+        y: turret_at.y + 12,
+    };
+    world
+        .spawn_monster(hidden, "mon_zombie_soldier_camo_2")
+        .unwrap();
+    world.spawn_monster(visible, "mon_zombie").unwrap();
+    assert!(world.can_see(hidden));
+    assert!(!world.can_see_monster(&world.monsters()[0]));
+    assert!(world.can_see_monster(&world.monsters()[1]));
+    initial.world = world;
+    let mut game = Session::new(initial);
+    let mut table = Table::new(&game);
+    table.done(open(), &mut game);
+    let row = rows(&game, Language::En)[0].id;
+    table.done(aim(row), &mut game);
+    assert_eq!(game.map_cursor().unwrap().at, visible);
+}

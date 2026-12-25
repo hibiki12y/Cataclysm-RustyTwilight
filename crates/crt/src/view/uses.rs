@@ -457,10 +457,9 @@ fn carrier_reason(language: Language, world: &World, it: &ItemUse, why: CarrierD
     let item = name(world, it.kind);
     let inside = world.carried_creature(it.item);
     // The creature that gave this answer, if it is still to be caught.
-    let near = world
-        .monsters()
-        .iter()
-        .find(|m| world.carrier_refusal(it.item, m.position) == Some(why));
+    let near = world.monsters().iter().find(|m| {
+        world.can_see_monster(m) && world.carrier_refusal(it.item, m.position) == Some(why)
+    });
     let creature = inside
         .or(near)
         .map_or_else(String::new, |m| world.creature_name(m));

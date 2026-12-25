@@ -115,12 +115,16 @@ pub(crate) fn orders_list(game: &Session, menu: &PanelMenu, language: Language) 
     for npc in &companions {
         let state = companion_state(language, npc, world);
         let where_text = if npc.zone == world.active_zone() {
-            let d = npc
-                .position
-                .x
-                .abs_diff(player.x)
-                .max(npc.position.y.abs_diff(player.y));
-            format!("{d}")
+            if world.can_see(npc.position) {
+                let d = npc
+                    .position
+                    .x
+                    .abs_diff(player.x)
+                    .max(npc.position.y.abs_diff(player.y));
+                format!("{d}")
+            } else {
+                tr("시야 밖", "Out of sight").to_owned()
+            }
         } else {
             npc.zone.clone()
         };

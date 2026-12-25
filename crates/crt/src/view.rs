@@ -1920,7 +1920,13 @@ impl View {
         };
         let subtitle = if let Some(now) = game.clock() {
             let can_wait = session.mode == Mode::Move && !game.phase.finished();
-            self.clock_title(now, can_wait, &subtitle, cols)
+            self.clock_title(
+                now,
+                game.world.shows_exact_time(),
+                can_wait,
+                &subtitle,
+                cols,
+            )
         } else {
             subtitle
         };

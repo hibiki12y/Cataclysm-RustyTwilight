@@ -215,6 +215,13 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
                 ),
                 AQUA,
             )?;
+        } else if let Some(approx) = &shown.hud.approx_clock {
+            let day = if client.language.korean() {
+                format!("{}일차", approx.day)
+            } else {
+                format!("DAY {:02}", approx.day)
+            };
+            self.text(397, 15, 240, 1, &format!("{day}   {}", approx.label), AQUA)?;
         }
         if let Some(seed) = shown.hud.seed {
             self.text(

@@ -243,7 +243,11 @@ impl<'a> World<'a> {
         let mut targets = Vec::new();
         let mut refusals = Vec::new();
         for at in self.adjacent_squares() {
-            let Some(m) = self.zombies.iter().find(|m| m.position == at) else {
+            let Some(m) = self
+                .zombies
+                .iter()
+                .find(|m| m.position == at && self.can_see_monster(m))
+            else {
                 continue;
             };
             match self.catch_refusal(item, m) {
@@ -277,7 +281,11 @@ impl<'a> World<'a> {
         let creature = self
             .adjacent_squares()
             .any(|p| p == at)
-            .then(|| self.zombies.iter().find(|m| m.position == at))
+            .then(|| {
+                self.zombies
+                    .iter()
+                    .find(|m| m.position == at && self.can_see_monster(m))
+            })
             .flatten();
         match (targets, creature) {
             (Err(why @ (CarrierDenial::Mounted | CarrierDenial::QuestCage)), _)

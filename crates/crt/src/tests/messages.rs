@@ -1268,3 +1268,75 @@ fn resident_hit_and_death_logged_once_only_in_current_wave() {
         "{old_en:?}"
     );
 }
+
+/// When a monster attacks or kills a resident behind an opaque wall while the
+/// monster itself is visible, the message log must not leak the unseen
+/// resident's name, damage or death.
+#[test]
+fn unseen_resident_attack_and_death_are_not_logged() {
+    let rows = json!([
+        {"type": "terrain", "id": "floor", "name": "floor", "symbol": ".", "move_cost": 2,
+            "flags": ["TRANSPARENT"]},
+        {"type": "terrain", "id": "wall", "name": "wall", "symbol": "#", "move_cost": 0},
+        {"type": "MONSTER_FACTION", "name": "", "by_mood": ""},
+        {"type": "MONSTER_FACTION", "name": "hunters", "by_mood": "human"},
+        {"type": "MONSTER", "id": "killer", "name": "killer", "default_faction": "hunters",
+            "hp": 200, "speed": 100, "attack_cost": 100, "aggression": 100, "morale": 100,
+            "vision_day": 40, "vision_night": 40, "melee_skill": 50, "melee_dice": 200,
+            "melee_dice_sides": 1, "flags": ["SEES"]},
+    ]);
+    let data = Box::leak(Box::new(
+        crt_core::Catalog::from_json(&rows.to_string()).unwrap(),
+    ));
+    let comm = crt_core::community::CommunityCatalog::from_json(
+        &json!([
+            {"type": "faction", "id": "human_fac", "name": "Humans",
+                "likes_u": 0, "respects_u": 0},
+            {"type": "npc_class", "id": "guard_class", "name": "Guard",
+                "job_description": "g", "bonus_dex": -8},
+            {"type": "npc", "id": "cook", "name_unique": "Cook", "class": "guard_class",
+                "faction": "human_fac"},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: crt_core::MapSpec = serde_json::from_value(json!({
+        "rows": [
+            "....#..",
+            "....#..",
+            "....#.."
+        ],
+        "fill_ter": "floor",
+        "terrain": {"#": "wall"}
+    }))
+    .unwrap();
+    let mut mission = game().mission;
+    let mut w =
+        crt_core::World::new(spec.build(data).unwrap(), crt_core::Point { x: 0, y: 1 }).unwrap();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.seed_combat(42);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_lifecycle(42).unwrap();
+    w.enable_community(&comm).unwrap();
+    w.enable_senses(crt_core::Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    let monster_at = crt_core::Point { x: 5, y: 1 };
+    let npc_at = crt_core::Point { x: 6, y: 1 };
+    w.spawn_monster(monster_at, "killer").unwrap();
+    w.spawn_npc("cook", npc_at).unwrap();
+    assert!(!w.can_see(npc_at));
+    mission.world = w;
+    let mut s = Session::new(mission);
+    let mut table = Table::new(&s);
+    for _ in 0..3 {
+        table.type_keys(".", &mut s);
+    }
+    let en = texts(&s, Language::En);
+    assert!(
+        !en.iter()
+            .any(|(t, _)| t.contains("Cook was hit") || t.contains("Cook died")),
+        "{en:?}"
+    );
+}

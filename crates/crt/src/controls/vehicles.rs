@@ -400,7 +400,11 @@ impl VehicleMenu {
                         || v.parts
                             .iter()
                             .filter_map(|part| v.position(part.offset))
-                            .any(|p| p.x.abs_diff(here.x) <= 1 && p.y.abs_diff(here.y) <= 1))
+                            .any(|p| {
+                                p.x.abs_diff(here.x) <= 1
+                                    && p.y.abs_diff(here.y) <= 1
+                                    && (!world.senses_enabled() || world.can_see(p))
+                            }))
             })
             .collect()
     }
