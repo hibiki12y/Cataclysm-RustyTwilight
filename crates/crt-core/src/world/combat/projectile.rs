@@ -847,7 +847,18 @@ impl World<'_> {
             if defender == Target::Player && self.combat_effects_enabled() {
                 self.inflict(CombatCondition::Blinded, now, 12);
             }
-            self.combat_state().record(report);
+            let witnessed = !self.faction_fights()
+                || !matches!(report.attacker, Combatant::Monster(_))
+                || matches!(defender, Target::Player)
+                || report.aimed_mount.is_some()
+                || (!self.asleep()
+                    && (!report.unseen_attacker
+                        || self
+                            .target_square(defender)
+                            .is_some_and(|p| !self.attacker_unseen(p))));
+            if witnessed {
+                self.combat_state().record(report);
+            }
             return None;
         }
         let (left_shot, left_units) = match &now_left {
@@ -1161,5 +1172,87 @@ mod tests {
             over += u32::from(report.trajectory.as_ref().unwrap().landing.x > aim.x);
         }
         assert!(over > 10, "{over}");
+    }
+
+    /// What: an unseen boomer spraying bile onto an unseen monster in
+    /// `projectile_contact` records no combat report, while a visible hit does.
+    /// Why: fixes `#312` #2 (`projectile.rs:860` bypassed `resolve_creature_damage`).
+    /// How: call `projectile_contact` with `Payload::Special { kind: Boomer, damage: 0 }`
+    /// and `Target::Monster(prey_slot)` behind an opaque wall vs in open sight.
+    #[test]
+    fn unseen_boomer_contact_records_no_report() {
+        let cat = crate::Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".",
+                    "flags":["TRANSPARENT"]},
+                {"type":"terrain","id":"t_wall","name":"wall","move_cost":0,"symbol":"#",
+                    "flags":["NOITEM"]},
+                {"type":"MONSTER","id":"boomer","hp":80,"speed":100,"aggression":100,"morale":100,
+                    "vision_day":20,"melee_dice":1,"melee_dice_sides":1,"flags":["SEES"],
+                    "special_attacks":[["BOOMER",1]]},
+                {"type":"MONSTER","id":"prey","hp":80,"speed":100,"aggression":-5,"morale":100,
+                    "vision_day":20,"melee_dice":1,"melee_dice_sides":1,"flags":["SEES"]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let build = |wall: bool| {
+            let mut rows = vec![".".repeat(12); 5];
+            if wall {
+                for row in &mut rows {
+                    row.replace_range(4..5, "#");
+                }
+            }
+            let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": rows,
+                "fill_ter": "t_dirt",
+                "terrain": { ".": "t_dirt", "#": "t_wall" }
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(&cat).unwrap(), Point { x: 1, y: 2 }).unwrap();
+            w.enable_wave(crate::Wave::CURRENT).unwrap();
+            w.set_survivor(crate::Survivor::new(&cat)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_ranged().unwrap();
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.enable_combat_effects().unwrap();
+            w.enable_lifecycle(42).unwrap();
+            w.seed_combat(42);
+            w.spawn_monster(Point { x: 6, y: 2 }, "boomer").unwrap();
+            w.spawn_monster(Point { x: 7, y: 2 }, "prey").unwrap();
+            let shot = Shot {
+                payload: Payload::Special {
+                    kind: Boomer,
+                    damage: 0,
+                },
+                origin: Point { x: 6, y: 2 },
+                aim: Point { x: 7, y: 2 },
+                range: 3,
+                delta: 0.0,
+                error: 0.0,
+                size: 1.0,
+                defender: Some(Target::Monster(1)),
+                retaliation: false,
+            };
+            let mut report = AttackReport::incoming(w.zombies[0].kind, 1000, 0);
+            report.source = AttackSource::Projectile;
+            report.result = HitResult::Hit;
+            report.defender = Combatant::Monster("prey".into());
+            report.unseen_attacker = w.attacker_unseen(shot.origin);
+            (w, shot, report)
+        };
+        let (mut hidden, shot, report) = build(true);
+        assert!(!hidden.can_see(Point { x: 6, y: 2 }) && !hidden.can_see(Point { x: 7, y: 2 }));
+        hidden.projectile_contact(&shot, report, Target::Monster(1), 0.0, 0, None);
+        assert!(hidden.combat_report().is_none(), "boomer hit leaked");
+
+        let (mut visible, shot, report) = build(false);
+        assert!(visible.can_see(Point { x: 6, y: 2 }) && visible.can_see(Point { x: 7, y: 2 }));
+        visible.projectile_contact(&shot, report, Target::Monster(1), 0.0, 0, None);
+        assert!(visible
+            .combat_report()
+            .is_some_and(|log| !log.attacks.is_empty()));
     }
 }

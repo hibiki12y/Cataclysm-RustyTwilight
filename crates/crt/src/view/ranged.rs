@@ -706,10 +706,13 @@ impl View {
         if let Some(text) = self.cover_message(game, thrown).filter(|_| !struck) {
             return Err(Cow::Owned(text));
         }
+        let impact = game.world.ranged_report().map(|r| r.impact);
         let (ko, en) = result_text_seen(attacks.into_iter(), graded, grazed, thrown, |a| {
             a.trajectory
                 .as_ref()
-                .map_or(true, |t| game.world.can_see(t.landing))
+                .map(|t| t.landing)
+                .or(impact)
+                .map_or(true, |p| game.world.can_see(p))
         });
         Ok(tr(ko, en))
     }
