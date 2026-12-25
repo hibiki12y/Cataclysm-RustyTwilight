@@ -1597,12 +1597,17 @@ mod keyboard_tests {
         table.with_storage(|_, _, storage| {
             for (language, text) in [
                 (Language::Ko, "지금은 이 조작을 할 수 없습니다."),
-                (Language::En, "restart has its own command"),
+                (Language::En, "Cannot do that right now."),
             ] {
                 client.language = language;
                 let reply = client.send(refused.clone(), &mut session, storage);
                 assert!(matches!(reply, Reply::Refused(_)));
                 assert_eq!(client.error.as_deref(), Some(text));
+                assert!(!client
+                    .error
+                    .as_deref()
+                    .unwrap()
+                    .contains("restart has its own command"));
             }
             assert!(matches!(
                 client.send(enter, &mut session, storage),

@@ -314,3 +314,55 @@ pub(in crate::graphics) fn a_failed_start_keeps_no_mod_names(
     );
     std::fs::remove_dir_all(temp).unwrap();
 }
+
+/// Resuming a `SpellTraining` checkpoint loads spell teachers alongside powers,
+/// and `title_error` preserves localized user notices while hiding raw paths.
+#[test]
+fn resume_loads_spell_teachers_and_keeps_localized_notices() {
+    let data_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (mut data, maps) = crate::compat::start_maps(&data_dir, None).unwrap();
+    let mission = crate::mission::Start {
+        campaign: true,
+        campaign_rules: crate::mission::CampaignRules::SpellTraining,
+        seed: Some(42),
+        survivor: Some(crt_core::Survivor::new(&data)),
+        ..Default::default()
+    }
+    .build(&data, Some(&maps))
+    .unwrap();
+    let bytes = crate::checkpoint::encode(&data, &Session::new(mission)).unwrap();
+    let temp = std::env::temp_dir().join(format!("crt-title-teachers-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(&temp).unwrap();
+    let slot_path = temp.join("slot.json");
+    std::fs::write(&slot_path, bytes).unwrap();
+    let mut saved = crate::checkpoint::load(&slot_path).unwrap();
+    let _ = std::fs::remove_dir_all(&temp);
+    saved.powers.magical_nights = true;
+    saved.powers.spell_progression = true;
+    saved.powers.arcana = true;
+    saved.powers.spell_effects = true;
+    assert!(!data.spell_teachers_enabled());
+    load_resume_powers(&saved, &mut data, &data_dir, None).unwrap();
+    assert!(data.spell_teachers_enabled());
+
+    let fallback = (
+        "저장 파일을 불러올 수 없습니다.",
+        "Cannot load the save file.",
+    );
+    let empty = anyhow::anyhow!("secret /tmp/slot.json").context(crate::controls::panels::Said(
+        crate::messages::Message::new(
+            crate::view::marks::Tone::Warn,
+            "빈 슬롯입니다.",
+            "Empty slot.",
+        ),
+    ));
+    assert_eq!(title_error(empty, Language::Ko, fallback), "빈 슬롯입니다.");
+    let raw = anyhow::anyhow!("No such file /home/user/secret.sav");
+    assert_eq!(
+        title_error(raw, Language::En, fallback),
+        "Cannot load the save file."
+    );
+    let notice = anyhow::Error::new(crate::compat::Notice::new("안내", "Notice text"));
+    assert_eq!(title_error(notice, Language::En, fallback), "Notice text");
+}

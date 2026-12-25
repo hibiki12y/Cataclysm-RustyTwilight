@@ -1475,6 +1475,7 @@ pub(crate) mod tests {
                 ".after_input(",
                 ".notice=Some",
                 ".question=",
+                ".refused=",
                 "slot.save(",
                 "manual.save(",
                 "autosave.save(",

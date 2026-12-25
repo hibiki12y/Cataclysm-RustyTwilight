@@ -1318,9 +1318,9 @@ fn unseen_resident_attack_and_death_are_not_logged() {
     .unwrap();
     let spec: crt_core::MapSpec = serde_json::from_value(json!({
         "rows": [
-            "....#..",
-            "....#..",
-            "....#.."
+            ".......",
+            "...#...",
+            "...#..."
         ],
         "fill_ter": "floor",
         "terrain": {"#": "wall"}
@@ -1338,17 +1338,19 @@ fn unseen_resident_attack_and_death_are_not_logged() {
     w.enable_community(&comm).unwrap();
     w.enable_senses(crt_core::Calendar::new(0, 12, 14).unwrap())
         .unwrap();
-    let monster_at = crt_core::Point { x: 5, y: 1 };
-    let npc_at = crt_core::Point { x: 6, y: 1 };
+    let monster_at = crt_core::Point { x: 3, y: 0 };
+    let npc_at = crt_core::Point { x: 4, y: 1 };
     w.spawn_monster(monster_at, "killer").unwrap();
-    w.spawn_npc("cook", npc_at).unwrap();
+    let cook_id = w.spawn_npc("cook", npc_at).unwrap();
+    assert!(w.can_see(monster_at));
     assert!(!w.can_see(npc_at));
     mission.world = w;
     let mut s = Session::new(mission);
     let mut table = Table::new(&s);
-    for _ in 0..3 {
+    for _ in 0..5 {
         table.type_keys(".", &mut s);
     }
+    assert!(!s.mission.world.npc(cook_id).unwrap().alive());
     let en = texts(&s, Language::En);
     assert!(
         !en.iter()

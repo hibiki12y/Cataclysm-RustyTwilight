@@ -461,6 +461,28 @@ fn clock_title_hides_exact_time_when_not_exact() {
     assert!(approx_ko.contains("아침"), "{approx_ko}");
 }
 
+/// `Snapshot::new` omits exact `hud.clock` (emitting `approx_clock` instead)
+/// when the survivor lacks a watch under `UI_CLOCK_ALARM`, and restores
+/// `hud.clock` (omitting `approx_clock`) once a watch is carried.
+#[test]
+fn snapshot_hud_clock_follows_shows_exact_time() {
+    let mut game = campaign(None);
+    let status = crate::client::status::Status::default();
+    let no_watch = crate::view::snapshot::Snapshot::new(&game, status.clone(), Language::En);
+    assert!(!game.mission.world.shows_exact_time());
+    assert!(no_watch.hud.clock.is_none());
+    let approx = no_watch.hud.approx_clock.expect("approx clock");
+    assert_eq!(approx.label, "Morning");
+
+    let (data, _) = populated_catalog();
+    let watch = data.item_kind("wristwatch").unwrap();
+    game.mission.world.give_starting_item(watch).unwrap();
+    assert!(game.mission.world.shows_exact_time());
+    let with_watch = crate::view::snapshot::Snapshot::new(&game, status, Language::En);
+    assert!(with_watch.hud.clock.is_some());
+    assert!(with_watch.hud.approx_clock.is_none());
+}
+
 /// A diagonal step lasts 1.41 seconds. The display rounds down local
 /// time but must deduct the entire partial turn from a wait to midnight.
 #[test]

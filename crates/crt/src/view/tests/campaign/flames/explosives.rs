@@ -149,69 +149,53 @@ fn a_death_by_a_blast_ends_the_warning_for_the_next_one() {
     });
 }
 
-/// Active explosives behind an opaque wall must not appear in `scene.marks`,
+/// Active explosives behind an opaque wall must not appear in `scene.marks`
+/// even when senses are disabled (where `known()` is true for every tile),
 /// matching `view/sight.rs` moving-object visibility rules.
 #[test]
 fn active_explosive_behind_wall_is_hidden_from_scene() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
-    let (mut data, maps) = crt_core::Catalog::load_with_maps(&root).unwrap();
-    data.enable_implant_rules();
-    let data: &'static crt_core::Catalog = Box::leak(Box::new(data));
-    let maps: &'static crt_core::MapLibrary = Box::leak(Box::new(maps));
-    let temp = std::env::temp_dir().join(format!("crt-blind-charge-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&temp);
-    std::fs::create_dir_all(temp.join("maps/0.0.0")).unwrap();
-    let stick = json!({"typeid":"dynamite_act","active":true,"charges":9,"turns_active":0});
-    let raw = json!({
-        "turn": 43200,
-        "player": {
-            "name": "Explorer",
-            "abs_pos": [4, 4, 0],
-            "str_max": 8,
-            "dex_max": 8,
-            "int_max": 8,
-            "per_max": 8,
-            "stamina": 8000,
-            "worn": [{"typeid": "backpack"}],
-            "inv": [stick],
-            "my_bionics": [
-                {"id": "bio_power_storage", "powered": false},
-                {"id": "bio_blindfold", "powered": false}
-            ],
-            "power_level": "90 kJ",
-            "max_power_level": "100 kJ"
-        }
-    });
-    std::fs::write(temp.join("test.sav"), format!("# version 30\n{raw}")).unwrap();
-    let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]);
-    std::fs::write(temp.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
-    let save = crt_core::BnSave::load_world(&temp.join("test.sav"), data);
-    let _ = std::fs::remove_dir_all(&temp);
-    let save = save.unwrap();
-    let mut mission = Start {
-        campaign: true,
-        seed: Some(42),
-        bn_import: Some(&save),
-        ..Start::default()
-    }
-    .prepare(data, Some(maps))
+    let (data, _) = populated_catalog();
+    let spec: crt_core::MapSpec = serde_json::from_value(json!({
+        "rows": [
+            "#######",
+            "#..#..#",
+            "#.+...#",
+            "#..#..#",
+            "#######"
+        ],
+        "fill_ter": "t_floor",
+        "terrain": {"#": "t_wall", "+": "t_door_c"}
+    }))
     .unwrap();
-    let setup = crate::compat::Options::default()
-        .setup(data, None, Some(save))
+    let player = Point { x: 1, y: 2 };
+    let mut world = World::new(spec.build(data).unwrap(), player).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    let grenade = world
+        .give_starting_item(data.item_kind("grenade").unwrap())
         .unwrap();
-    crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
-    mission.activate_start().unwrap();
-    let mut s = Session::new(mission);
-    let id = s.mission.world.active_explosives()[0].item.unwrap();
-    s.replay(&format!(";{id}@66.")).unwrap();
+    let mut s = Session::new(campaign(None).mission);
+    s.mission.world = world;
+    let status = crate::client::status::Status::default();
+    assert!(!s.mission.world.senses_enabled());
+    // Open the door, arm and throw the grenade through it, then close the door.
+    s.replay(&format!("od;{grenade}@dd.cd")).unwrap();
     let bomb = s.mission.world.active_explosives()[0].clone();
-    assert_ne!(bomb.position, s.mission.world.player());
-    s.mission.world.set_bionic("bio_blindfold", true).unwrap();
+    assert!(!s.mission.world.senses_enabled());
     assert!(!s.mission.world.can_see(bomb.position));
-    let snapshot = crate::view::snapshot::Snapshot::new(
-        &s,
-        crate::client::status::Status::default(),
-        Language::En,
+    let closed = crate::view::snapshot::Snapshot::new(&s, status.clone(), Language::En);
+    assert!(
+        !closed.scene.marks.iter().any(|m| m.at == bomb.position),
+        "marks leaked hidden explosive at {:?}: {:?}",
+        bomb.position,
+        closed.scene.marks
     );
-    assert!(!snapshot.scene.marks.iter().any(|m| m.at == bomb.position));
+    // Reopening the door makes the active explosive visible again.
+    s.replay("od").unwrap();
+    assert!(s.mission.world.can_see(bomb.position));
+    let opened = crate::view::snapshot::Snapshot::new(&s, status, Language::En);
+    assert!(opened.scene.marks.iter().any(|m| m.at == bomb.position));
 }
