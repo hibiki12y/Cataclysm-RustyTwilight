@@ -516,9 +516,6 @@ impl Fields {
     }
 }
 
-/// The items of the survivor's floor by the square they lie on, in id order.
-type Piles = std::collections::HashMap<Point, Vec<u64>>;
-
 impl<'a> World<'a> {
     /// Whether fire burns fuel by the rules of this game.
     pub(in crate::world) fn burns_fuel(&self) -> bool {
@@ -605,7 +602,6 @@ impl<'a> World<'a> {
         mut aged: Option<&mut u64>,
     ) -> bool {
         let mut changed = false;
-        let mut piles = None;
         for &i in held {
             let p = point(&self.map, i);
             let e = self.environment.as_mut().expect("enabled");
@@ -613,7 +609,7 @@ impl<'a> World<'a> {
                 continue;
             }
             if e.here.fire(i).is_some_and(|c| c.age != 0) && self.fire_alive(i) {
-                changed |= self.step_fire(clock, i, &mut piles, aged.as_deref_mut());
+                changed |= self.step_fire(clock, i, aged.as_deref_mut());
             }
             let second = Clock { rain: 0, ..*clock };
             let e = self.environment.as_mut().expect("enabled");
@@ -622,13 +618,7 @@ impl<'a> World<'a> {
         changed
     }
 
-    fn step_fire(
-        &mut self,
-        clock: &Clock,
-        i: u32,
-        piles: &mut Option<Piles>,
-        mut aged: Option<&mut u64>,
-    ) -> bool {
+    fn step_fire(&mut self, clock: &Clock, i: u32, mut aged: Option<&mut u64>) -> bool {
         let p = point(&self.map, i);
         let e = self.environment.as_mut().expect("enabled");
         let Some(level) = e.here.stoke(&self.map, i) else {
@@ -640,17 +630,8 @@ impl<'a> World<'a> {
         let mut rng = Random(rolls(clock.seed, clock.to, i, Fire).next() ^ 0x6675_656c);
         let mut fuel = 0;
         if !tile.sealed && !self.items_at(p).is_empty() {
-            let piles = piles.get_or_insert_with(|| {
-                let mut piles = Piles::new();
-                for item in self.instances() {
-                    if let Some(at) = item.position {
-                        piles.entry(at).or_default().push(item.id);
-                    }
-                }
-                piles
-            });
-            let pile = piles.get(&p).map_or(&[][..], Vec::as_slice);
-            fuel = self.burn_items(p, pile, (level, tile.contained), &mut rng);
+            let pile: Vec<u64> = self.ground_instances_at(p).map(|it| it.id).collect();
+            fuel = self.burn_items(p, &pile, (level, tile.contained), &mut rng);
         }
         if !tile.sealed {
             fuel += self.burn_corpses_at(p, (level, tile.contained), &mut rng);

@@ -456,11 +456,9 @@ mod tests {
                 .give_starting_item(w.map.catalog().item_kind("can_beans").unwrap())
                 .unwrap();
             w.nest(beans, can);
-            let outer = w.items.isolate(can);
-            outer.position = Some(HERE);
-            let kind = outer.kind;
+            let kind = w.items.isolate(can).kind;
+            w.items.move_batch_to(can, Some(HERE));
             w.items.quantities.get_mut(&kind).unwrap().carried -= 1;
-            w.items.add_ground(HERE, kind, 1);
             (can, beans)
         };
         let (old_can, old_beans) = setup(&mut old);

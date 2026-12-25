@@ -105,8 +105,9 @@ pub use uses::{BloodDraw, Inscription, ItemUse, TileMark, TowelOutcome, UseDenia
 pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
 pub(super) use zones::Ground;
+use zones::GroundTile;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
 
@@ -273,12 +274,14 @@ pub(super) struct Items {
     pub(super) expiring_filters: Vec<u64>,
     /// First instance id to batch. As items move, only their location changes.
     batches: BTreeMap<u64, Batch>,
+    /// Batch start ids with `position.is_none()`, kept in ascending id order.
+    pub(super) carried_batches: BTreeSet<u64>,
     /// Solid items inside other items.
     nested: nesting::Nests,
     pub(super) cargo: BTreeMap<u64, Batch>,
     pub(super) last_id: u64,
-    /// Cached totals for rendering each visible square.
-    ground: HashMap<Point, Vec<(Item, u32)>>,
+    /// Cached totals and sorted batch start ids for each occupied square.
+    ground: BTreeMap<Point, GroundTile>,
     /// Repeated mapgen placements can add thousands of batches of one kind.
     quantities: BTreeMap<Item, Quantities>,
     weapon: Option<u64>,
@@ -384,13 +387,150 @@ impl Items {
             let segment = |count| Batch { count, ..batch };
             if before > 0 {
                 self.batches.insert(first, segment(before));
+            } else {
+                self.unindex_batch(first, batch.position);
             }
             if after > 0 {
                 self.batches.insert(id + 1, segment(after));
+                self.index_batch(id + 1, batch.position);
             }
             self.batches.insert(id, segment(1));
+            self.index_batch(id, batch.position);
         }
         self.batches.get_mut(&id).expect("isolated item")
+    }
+
+    pub(super) fn index_batch(&mut self, id: u64, position: Option<Point>) {
+        match position {
+            Some(pos) => {
+                self.ground.entry(pos).or_default().batches.insert(id);
+            }
+            None => {
+                self.carried_batches.insert(id);
+            }
+        }
+    }
+
+    pub(super) fn unindex_batch(&mut self, id: u64, position: Option<Point>) {
+        match position {
+            Some(pos) => {
+                if let Some(tile) = self.ground.get_mut(&pos) {
+                    tile.batches.remove(&id);
+                    if tile.is_empty() {
+                        self.ground.remove(&pos);
+                    }
+                }
+            }
+            None => {
+                self.carried_batches.remove(&id);
+            }
+        }
+    }
+
+    /// Insert a new batch id into `batches` and update `ground` / `carried_batches`.
+    pub(super) fn insert_batch(&mut self, id: u64, batch: Batch) {
+        let previous = self.batches.insert(id, batch);
+        debug_assert!(previous.is_none(), "duplicate batch id {id}");
+        match batch.position {
+            Some(pos) => {
+                self.ground.entry(pos).or_default().insert_batch(
+                    id,
+                    batch.kind,
+                    u32::from(batch.count),
+                );
+            }
+            None => {
+                self.carried_batches.insert(id);
+            }
+        }
+    }
+
+    /// Remove a batch id from `batches` and update `ground` / `carried_batches`.
+    pub(super) fn remove_batch(&mut self, id: u64) -> Option<Batch> {
+        let batch = self.batches.remove(&id)?;
+        match batch.position {
+            Some(pos) => {
+                let tile = self.ground.get_mut(&pos).expect("occupied square");
+                tile.remove_batch(id, batch.kind, u32::from(batch.count));
+                if tile.is_empty() {
+                    self.ground.remove(&pos);
+                }
+            }
+            None => {
+                self.carried_batches.remove(&id);
+            }
+        }
+        Some(batch)
+    }
+
+    /// Move an existing batch id between ground squares and/or carried inventory.
+    pub(super) fn move_batch_to(&mut self, id: u64, to: Option<Point>) -> Option<Option<Point>> {
+        let batch = self.batches.get_mut(&id)?;
+        let from = batch.position;
+        if from == to {
+            return Some(from);
+        }
+        let (kind, count) = (batch.kind, u32::from(batch.count));
+        batch.position = to;
+        match from {
+            Some(pos) => {
+                let tile = self.ground.get_mut(&pos).expect("occupied square");
+                tile.remove_batch(id, kind, count);
+                if tile.is_empty() {
+                    self.ground.remove(&pos);
+                }
+            }
+            None => {
+                self.carried_batches.remove(&id);
+            }
+        }
+        match to {
+            Some(pos) => {
+                self.ground
+                    .entry(pos)
+                    .or_default()
+                    .insert_batch(id, kind, count);
+            }
+            None => {
+                self.carried_batches.insert(id);
+            }
+        }
+        Some(from)
+    }
+
+    pub(super) fn ground_batches(&self, pos: Point) -> impl Iterator<Item = (u64, Batch)> + '_ {
+        self.ground
+            .get(&pos)
+            .into_iter()
+            .flat_map(|tile| tile.batches.iter().map(|&id| (id, self.batches[&id])))
+    }
+
+    /// Assert that `carried_batches` and all `GroundTile::batches` partition
+    /// `self.batches`, and that each tile's stacks equal its batch sums.
+    #[cfg(test)]
+    pub(in crate::world) fn assert_partition(&self) {
+        let mut seen = BTreeSet::new();
+        for &id in &self.carried_batches {
+            let batch = self.batches.get(&id).expect("carried batch exists");
+            assert_eq!(batch.position, None, "carried batch {id} has position");
+            assert!(seen.insert(id), "duplicate batch {id}");
+        }
+        for (&pos, tile) in &self.ground {
+            assert!(!tile.is_empty(), "empty ground tile at {pos:?}");
+            let mut expected = Vec::new();
+            for &id in &tile.batches {
+                let batch = self.batches.get(&id).expect("ground batch exists");
+                assert_eq!(
+                    batch.position,
+                    Some(pos),
+                    "ground batch {id} position mismatch"
+                );
+                assert!(seen.insert(id), "duplicate batch {id}");
+                Self::add_to_stacks(&mut expected, batch.kind, u32::from(batch.count));
+            }
+            assert_eq!(tile.stacks, expected, "ground stacks mismatch at {pos:?}");
+        }
+        assert_eq!(seen.len(), self.batches.len(), "partition missed batches");
     }
 
     /// Totals include cargo and parked zones. Only stacks on this floor
@@ -405,8 +545,9 @@ impl Items {
         }
         self.ground
             .iter()
-            .filter_map(|(&at, stacks)| {
-                let power = stacks
+            .filter_map(|(&at, tile)| {
+                let power = tile
+                    .stacks
                     .iter()
                     .filter_map(|(kind, _)| kinds.get(kind))
                     .max()?;
@@ -427,7 +568,7 @@ impl Items {
     }
 
     fn add_ground(&mut self, pos: Point, item: Item, count: u32) {
-        Self::add_to_stacks(self.ground.entry(pos).or_default(), item, count);
+        self.ground.entry(pos).or_default().add_stack(item, count);
     }
 
     fn add_to_stacks(stacks: &mut Vec<(Item, u32)>, item: Item, count: u32) {
@@ -438,16 +579,10 @@ impl Items {
     }
 
     fn remove_ground(&mut self, pos: Point, item: Item, count: u32) {
-        let stacks = self.ground.get_mut(&pos).expect("occupied square");
-        let index = stacks
-            .binary_search_by_key(&item, |&(kind, _)| kind)
-            .expect("ground stack");
-        stacks[index].1 -= count;
-        if stacks[index].1 == 0 {
-            stacks.remove(index);
-            if stacks.is_empty() {
-                self.ground.remove(&pos);
-            }
+        let tile = self.ground.get_mut(&pos).expect("occupied square");
+        tile.remove_stack(item, count);
+        if tile.is_empty() {
+            self.ground.remove(&pos);
         }
     }
 
@@ -458,40 +593,34 @@ impl Items {
         leave: impl Fn(Item) -> bool,
         theirs: &BTreeSet<u64>,
     ) -> (Vec<(Item, u32)>, Vec<u64>) {
-        let Some(mut stacks) = self.ground.remove(&pos) else {
+        let Some(tile) = self.ground.remove(&pos) else {
             return Default::default();
         };
-        // Keep deployed equipment on its tile while collecting loose supplies.
-        stacks.retain(|&(kind, count)| {
-            if leave(kind) {
-                self.add_ground(pos, kind, count);
-                false
-            } else {
-                true
-            }
-        });
-        // Other people's things stay on the ground with their full batch count
-        // (multi-use items such as bandages store uses in `batch.count`).
-        let mut kept = Vec::new();
-        for &id in theirs {
-            let entry = self.batches.get(&id).map(|b| (b.kind, u32::from(b.count)));
-            if let Some((kind, count)) = entry.filter(|&(kind, _)| !leave(kind)) {
-                if let Some(stack) = stacks.iter_mut().find(|s| s.0 == kind) {
-                    stack.1 = stack.1.saturating_sub(count);
-                    kept.push((kind, count));
-                }
-            }
-        }
-        stacks.retain(|&(_, count)| count > 0);
-        for (kind, count) in kept {
-            self.add_ground(pos, kind, count);
-        }
+        let mut kept_batches = BTreeSet::new();
+        let mut kept_stacks = Vec::new();
+        let mut stacks = Vec::new();
         let mut ids = Vec::new();
-        for (&id, batch) in &mut self.batches {
-            if batch.position == Some(pos) && !leave(batch.kind) && !theirs.contains(&id) {
+        for id in tile.batches {
+            let batch = self.batches.get_mut(&id).expect("indexed ground batch");
+            debug_assert_eq!(batch.position, Some(pos));
+            if leave(batch.kind) || theirs.contains(&id) {
+                Self::add_to_stacks(&mut kept_stacks, batch.kind, u32::from(batch.count));
+                kept_batches.insert(id);
+            } else {
                 batch.position = None;
+                self.carried_batches.insert(id);
+                Self::add_to_stacks(&mut stacks, batch.kind, u32::from(batch.count));
                 ids.push(id);
             }
+        }
+        if !kept_batches.is_empty() {
+            self.ground.insert(
+                pos,
+                GroundTile {
+                    stacks: kept_stacks,
+                    batches: kept_batches,
+                },
+            );
         }
         for &(kind, count) in &stacks {
             self.quantities.get_mut(&kind).expect("placed item").carried += count;
@@ -533,6 +662,7 @@ impl Items {
         }
         if empty {
             self.batches.remove(&first);
+            self.unindex_batch(first, position);
             self.end_nested(first);
             self.forget(first);
         }
@@ -846,11 +976,9 @@ impl World<'_> {
             .add_total(item, u32::from(count), limit)
             .with_context(|| format!("too many {item:?} items"))?;
         let first = self.items.last_id + 1;
-        self.items.batches.insert(first, batch);
+        self.items.insert_batch(first, batch);
         self.items.last_id = last;
-        if let Some(pos) = position {
-            self.items.add_ground(pos, item, u32::from(count));
-        } else {
+        if position.is_none() {
             self.items
                 .quantities
                 .get_mut(&item)
@@ -863,19 +991,13 @@ impl World<'_> {
     /// Relocate a ground item batch to `to` without isolating, merging, or
     /// detaching nested contents. Preserves the exact batch id.
     pub(in crate::world) fn move_blast_item(&mut self, id: u64, to: Point) -> bool {
-        let Some(batch) = self.items.batches.get_mut(&id) else {
-            return false;
-        };
-        let Some(from) = batch.position else {
+        let Some(from) = self.items.batches.get(&id).and_then(|batch| batch.position) else {
             return false;
         };
         if from == to {
             return false;
         }
-        let (kind, count) = (batch.kind, u32::from(batch.count));
-        batch.position = Some(to);
-        self.items.remove_ground(from, kind, count);
-        self.items.add_ground(to, kind, count);
+        self.items.move_batch_to(id, Some(to));
         self.invalidate_visibility();
         true
     }
@@ -889,8 +1011,7 @@ impl World<'_> {
     /// tile. Loose liquids spill, and glass can break on impact.
     pub(super) fn clear_gate_items(&mut self, from: Point, to: Point) {
         let breakable = self
-            .instances()
-            .filter(|i| i.position == Some(from))
+            .ground_instances_at(from)
             .filter_map(|i| {
                 let def = self.item_definition(i.kind)?;
                 (def.liquid || def.materials.contains("glass")).then_some((i.id, def.liquid))
@@ -909,17 +1030,18 @@ impl World<'_> {
                 self.dismiss_item(id);
             }
         }
-        if let Some(stacks) = self.items.ground.remove(&from) {
-            for (item, count) in stacks {
-                self.items.add_ground(to, item, count);
+        if let Some(tile) = self.items.ground.remove(&from) {
+            let dest = self.items.ground.entry(to).or_default();
+            for (item, count) in tile.stacks {
+                dest.add_stack(item, count);
             }
-            for batch in self
-                .items
-                .batches
-                .values_mut()
-                .filter(|b| b.position == Some(from))
-            {
-                batch.position = Some(to);
+            for id in tile.batches {
+                self.items
+                    .batches
+                    .get_mut(&id)
+                    .expect("ground batch")
+                    .position = Some(to);
+                dest.batches.insert(id);
             }
             self.invalidate_visibility();
         }
@@ -927,7 +1049,10 @@ impl World<'_> {
 
     /// At most one stack per kind, in objective-first order regardless of placement order.
     pub fn items_at(&self, pos: Point) -> &[(Item, u32)] {
-        self.items.ground.get(&pos).map_or(&[], Vec::as_slice)
+        self.items
+            .ground
+            .get(&pos)
+            .map_or(&[], |tile| tile.stacks.as_slice())
     }
 
     /// The highest-priority item on the square, if any.
@@ -982,6 +1107,58 @@ impl World<'_> {
         })
     }
 
+    /// Batch start ids on `pos` in ascending physical id order.
+    pub fn ground_batches_at(&self, pos: Point) -> impl Iterator<Item = u64> + '_ {
+        self.items
+            .ground
+            .get(&pos)
+            .into_iter()
+            .flat_map(|tile| tile.batches.iter().copied())
+    }
+
+    /// Outer items on `pos` in exact ascending physical id order.
+    pub fn ground_instances_at(&self, pos: Point) -> impl Iterator<Item = ItemInstance> + '_ {
+        let items = &self.items;
+        self.ground_batches_at(pos).flat_map(move |first| {
+            let batch = items.batches[&first];
+            (0..batch.units()).map(move |index| {
+                let id = first + u64::from(index);
+                batch.instance(id, items.equipped(id))
+            })
+        })
+    }
+
+    /// Carried outer items followed by accessible ground items within reach.
+    pub(super) fn accessible_instances(
+        &self,
+        include_ground: bool,
+    ) -> impl Iterator<Item = ItemInstance> + '_ {
+        let items = &self.items;
+        let expand = move |first: u64| {
+            let batch = items.batches[&first];
+            (0..batch.units()).map(move |index| {
+                let id = first + u64::from(index);
+                batch.instance(id, items.equipped(id))
+            })
+        };
+        let carried = items.carried_batches.iter().copied().flat_map(expand);
+        let player = self.player;
+        let ground = include_ground
+            .then(|| {
+                std::iter::once(player)
+                    .chain(
+                        crate::Direction::ALL
+                            .into_iter()
+                            .filter_map(move |d| player.neighbor(d)),
+                    )
+                    .filter(move |&p| self.can_access_items(p))
+            })
+            .into_iter()
+            .flatten()
+            .flat_map(move |p| self.ground_instances_at(p));
+        carried.chain(ground)
+    }
+
     /// Carried totals including equipment, in the same order as the ground stacks.
     pub fn inventory(&self) -> impl Iterator<Item = (Item, u32)> + '_ {
         self.items
@@ -997,15 +1174,13 @@ impl World<'_> {
     }
 
     pub(super) fn put_creation_down(&mut self, id: u64) {
-        let batch = self.items.isolate(id);
-        let kind = batch.kind;
-        batch.position = Some(self.player);
+        let kind = self.items.isolate(id).kind;
+        self.items.move_batch_to(id, Some(self.player));
         self.items
             .quantities
             .get_mut(&kind)
             .expect("creation")
             .carried -= 1;
-        self.items.add_ground(self.player, kind, 1);
     }
 
     pub(super) fn conjured_kind(&self, id: u64) -> Option<Item> {
@@ -1067,19 +1242,7 @@ impl World<'_> {
             .find(|zone| zone.ground.batches.contains_key(&id))
         {
             let ground = &mut std::sync::Arc::make_mut(zone).ground;
-            let batch = ground.batches.remove(&id).expect("found conjuration");
-            let p = batch.position.expect("parked object");
-            let stack = ground.stacks.get_mut(&p).expect("parked stack");
-            let count = &mut stack
-                .iter_mut()
-                .find(|(item, _)| *item == batch.kind)
-                .expect("parked item")
-                .1;
-            *count -= 1;
-            stack.retain(|(_, n)| *n != 0);
-            if stack.is_empty() {
-                ground.stacks.remove(&p);
-            }
+            let batch = ground.remove_batch(id).expect("found conjuration");
             self.items
                 .quantities
                 .get_mut(&batch.kind)
@@ -1223,10 +1386,9 @@ impl World<'_> {
 
     pub(super) fn collect(&mut self, item: ItemInstance) {
         let id = item.id;
-        let pos = item.position.expect("item on the ground");
         let ItemInstance { kind, count, .. } = item;
-        self.items.isolate(id).position = None;
-        self.items.remove_ground(pos, kind, u32::from(count));
+        self.items.isolate(id);
+        self.items.move_batch_to(id, None);
         self.items
             .quantities
             .get_mut(&kind)
@@ -1315,7 +1477,7 @@ impl World<'_> {
             self.items.isolate(id).count -= count;
             self.items.last_id = new_id;
             self.items.native.divide(id, new_id);
-            self.items.batches.insert(
+            self.items.insert_batch(
                 new_id,
                 Batch {
                     kind,
@@ -1331,13 +1493,13 @@ impl World<'_> {
                 },
             );
         } else {
-            self.items.isolate(id).position = Some(position);
+            self.items.isolate(id);
+            self.items.move_batch_to(id, Some(position));
             if self.items.weapon == Some(id) {
                 self.items.equip_weapon(None);
             }
             self.items.worn.remove(id);
         }
-        self.items.add_ground(position, kind, u32::from(count));
         self.items
             .quantities
             .get_mut(&kind)
@@ -1818,13 +1980,7 @@ pub(in crate::world) struct Held {
 impl World<'_> {
     /// The ids on one square of the active floor, in placement order.
     pub(in crate::world) fn blast_item_ids(&self, p: Point) -> Vec<u64> {
-        if self.items_at(p).is_empty() {
-            return Vec::new();
-        }
-        self.instances()
-            .filter(|it| it.position == Some(p))
-            .map(|it| it.id)
-            .collect()
+        self.ground_instances_at(p).map(|it| it.id).collect()
     }
 
     /// Damage and its limit in BN thousandths. A reinforced garment is below
@@ -1950,8 +2106,7 @@ impl World<'_> {
             if stays(self, kind) {
                 if let Some(mut mag) = self.items.ammo.installed.remove(&id) {
                     mag.batch.position = Some(at);
-                    self.items.batches.insert(mag.id, mag.batch);
-                    self.items.add_ground(at, kind, 1);
+                    self.items.insert_batch(mag.id, mag.batch);
                 }
             }
         }
@@ -1971,8 +2126,7 @@ impl World<'_> {
                 self.items.ammo.mods.remove(&id);
             }
             removed.batch.position = Some(at);
-            self.items.batches.insert(removed.id, removed.batch);
-            self.items.add_ground(at, kind, 1);
+            self.items.insert_batch(removed.id, removed.batch);
         }
         if let Some(rounds) = held.rounds.filter(|l| stays(self, l.kind)) {
             self.items.ammo.loads.remove(&id);

@@ -505,8 +505,13 @@ impl World<'_> {
         };
         for id in rest {
             // The totals count uses, so they stay as they are.
-            if let Some(pack) = self.items.batches.remove(id) {
-                self.items.batches.get_mut(&first).expect("pack").count += pack.count;
+            if let Some(pack) = self.items.remove_batch(*id) {
+                let target = self.items.batches.get_mut(&first).expect("pack");
+                target.count += pack.count;
+                let (kind, pos) = (target.kind, target.position);
+                if let Some(p) = pos {
+                    self.items.add_ground(p, kind, u32::from(pack.count));
+                }
             }
         }
     }

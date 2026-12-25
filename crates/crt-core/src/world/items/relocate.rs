@@ -135,20 +135,16 @@ impl World<'_> {
     /// Move one ground item preserving its exact id, count and contents
     /// without merging or dropping (used by `bio_magnet`).
     pub(in crate::world) fn shift_ground_item(&mut self, id: u64, to: Point) {
-        let batch = self.items.isolate(id);
-        let (kind, count) = (batch.kind, batch.count.into());
-        let from = batch.position.replace(to).expect("item on the ground");
-        self.items.remove_ground(from, kind, count);
-        self.items.add_ground(to, kind, count);
+        self.items.isolate(id);
+        let from = self.items.move_batch_to(id, Some(to));
+        debug_assert!(matches!(from, Some(Some(_))), "item on the ground");
         self.invalidate_visibility();
     }
 
     fn move_on_ground(&mut self, id: u64, to: Point) -> Option<u64> {
-        let batch = self.items.isolate(id);
-        let (kind, count) = (batch.kind, batch.count.into());
-        let from = batch.position.replace(to).expect("item on the ground");
-        self.items.remove_ground(from, kind, count);
-        self.items.add_ground(to, kind, count);
+        self.items.isolate(id);
+        let from = self.items.move_batch_to(id, Some(to));
+        debug_assert!(matches!(from, Some(Some(_))), "item on the ground");
         self.invalidate_visibility();
         self.settle_at(id, to)
     }
@@ -273,16 +269,16 @@ impl World<'_> {
         // A pack of bandages counts its charges in the batch itself.
         let units = if kind == super::Item::Bandage {
             self.items.isolate(id).count -= count;
+            self.items.remove_ground(at, kind, u32::from(count));
             count
         } else {
             self.items.portions.insert(id, have - count);
             self.items.portions.insert(new, count);
             let quantity = self.items.quantities.entry(kind).or_default();
             quantity.total = quantity.total.saturating_add(1);
-            self.items.add_ground(at, kind, 1);
             1
         };
-        self.items.batches.insert(
+        self.items.insert_batch(
             new,
             super::Batch {
                 count: units,

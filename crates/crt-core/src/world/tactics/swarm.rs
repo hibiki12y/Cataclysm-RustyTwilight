@@ -512,18 +512,33 @@ pub(in crate::world) static ABSORB_MEAT: NamedAttack = NamedAttack {
             return Performed::No;
         };
         let center = world.zombies[i].position;
-        let found = world.instances().find_map(|it| {
-            let pos = it.position?;
-            if dist(center, pos) > 1 {
-                return None;
+        let mut found = None;
+        for dy in -1_i32..=1 {
+            for dx in -1_i32..=1 {
+                let (Ok(x), Ok(y)) = (
+                    u16::try_from(i32::from(center.x) + dx),
+                    u16::try_from(i32::from(center.y) + dy),
+                ) else {
+                    continue;
+                };
+                let pos = Point { x, y };
+                if dist(center, pos) > 1 || world.items_at(pos).is_empty() {
+                    continue;
+                }
+                for it in world.ground_instances_at(pos) {
+                    if found.is_some_and(|(id, _)| it.id >= id) {
+                        break;
+                    }
+                    let Some(def) = world.map().catalog().definition_for_item(it.kind) else {
+                        continue;
+                    };
+                    if def.materials.contains("flesh") || def.materials.contains("hflesh") {
+                        found = Some((it.id, def.volume_ml));
+                        break;
+                    }
+                }
             }
-            let def = world.map().catalog().definition_for_item(it.kind)?;
-            if def.materials.contains("flesh") || def.materials.contains("hflesh") {
-                Some((it.id, def.volume_ml))
-            } else {
-                None
-            }
-        });
+        }
         let Some((item_id, vol_ml)) = found else {
             return Performed::No;
         };
@@ -567,21 +582,31 @@ pub(in crate::world) static ANTQUEEN: NamedAttack = NamedAttack {
         } else {
             ANT_LARVA
         };
-        let egg_items: Vec<(u64, Point)> = world
-            .instances()
-            .filter_map(|it| {
-                let pos = it.position?;
-                if dist(center, pos) <= 2
-                    && pos != center
-                    && world.item_id(it.kind) == "ant_egg"
-                    && world.free_square(pos)
+        let mut egg_items: Vec<(u64, Point)> = Vec::new();
+        for dy in -2_i32..=2 {
+            for dx in -2_i32..=2 {
+                let (Ok(x), Ok(y)) = (
+                    u16::try_from(i32::from(center.x) + dx),
+                    u16::try_from(i32::from(center.y) + dy),
+                ) else {
+                    continue;
+                };
+                let pos = Point { x, y };
+                if dist(center, pos) > 2
+                    || pos == center
+                    || world.items_at(pos).is_empty()
+                    || !world.free_square(pos)
                 {
-                    Some((it.id, pos))
-                } else {
-                    None
+                    continue;
                 }
-            })
-            .collect();
+                for it in world.ground_instances_at(pos) {
+                    if world.item_id(it.kind) == "ant_egg" {
+                        egg_items.push((it.id, pos));
+                    }
+                }
+            }
+        }
+        egg_items.sort_unstable_by_key(|&(id, _)| id);
         if egg_items.is_empty() {
             if let Some(egg_kind) = world.map().catalog().item_kind("ant_egg") {
                 if center != world.player {

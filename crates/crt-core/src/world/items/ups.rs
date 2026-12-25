@@ -387,7 +387,7 @@ mod tests {
             .give_starting_item(d.item_kind("heavy_battery_cell").unwrap())
             .unwrap();
         w.items.isolate(cell_id).stored_charges = Some(charges);
-        let cell_batch = w.items.batches.remove(&cell_id).unwrap();
+        let cell_batch = w.items.remove_batch(cell_id).unwrap();
         w.items.nested.insert(ups_id, cell_id, cell_batch);
         ups_id
     }
@@ -516,7 +516,7 @@ mod tests {
             .give_starting_item(d.item_kind("heavy_battery_cell").unwrap())
             .unwrap();
         w.items.isolate(second).stored_charges = Some(40);
-        let batch = w.items.batches.remove(&second).unwrap();
+        let batch = w.items.remove_batch(second).unwrap();
         w.items.nested.insert(ups_id, second, batch);
         toggle_free(&mut w, ups_id);
         w.apply(Action::Wait);

@@ -41,10 +41,8 @@ impl World<'_> {
         ensure!(parent != child, "an item inside itself");
         self.items.isolate(parent);
         self.items.isolate(child);
-        let mut batch = self.items.batches.remove(&child).context("nested item")?;
-        let at = batch.position.take().context("nested item on the ground")?;
-        self.items
-            .remove_ground(at, batch.kind, u32::from(batch.count));
+        let mut batch = self.items.remove_batch(child).context("nested item")?;
+        batch.position.take().context("nested item on the ground")?;
         self.items.nested.insert(parent, child, batch);
         Ok(())
     }

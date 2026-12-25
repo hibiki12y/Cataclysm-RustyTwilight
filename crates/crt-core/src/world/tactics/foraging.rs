@@ -97,22 +97,21 @@ fn find_edible_food(world: &World<'_>, slot: usize) -> Option<u64> {
         if friendly && distance(world.player, p) <= 2 {
             continue;
         }
-        if let Some(item) = world
-            .instances()
-            .filter(|it| it.position == Some(p))
-            .find(|it| {
-                if is_protected_item(world, it.id) {
-                    return false;
-                }
-                let Some(details) = data.food_details(it.kind) else {
-                    return false;
-                };
-                if !matches!(details.category.as_str(), "FOOD" | "DRINK") || details.fun < -20 {
-                    return false;
-                }
-                own_egg.map_or(true, |egg| world.item_id(it.kind) != egg)
-            })
-        {
+        if world.items_at(p).is_empty() {
+            continue;
+        }
+        if let Some(item) = world.ground_instances_at(p).find(|it| {
+            if is_protected_item(world, it.id) {
+                return false;
+            }
+            let Some(details) = data.food_details(it.kind) else {
+                return false;
+            };
+            if !matches!(details.category.as_str(), "FOOD" | "DRINK") || details.fun < -20 {
+                return false;
+            }
+            own_egg.map_or(true, |egg| world.item_id(it.kind) != egg)
+        }) {
             return Some(item.id);
         }
     }
@@ -140,8 +139,8 @@ fn perform_crop(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Performed {
         if world.combat_state().rolls.below(4) == 0 {
             world.clear_crop(p);
             let loose: Vec<u64> = world
-                .instances()
-                .filter(|it| it.position == Some(p) && !is_protected_item(world, it.id))
+                .ground_instances_at(p)
+                .filter(|it| !is_protected_item(world, it.id))
                 .map(|it| it.id)
                 .collect();
             for id in loose {

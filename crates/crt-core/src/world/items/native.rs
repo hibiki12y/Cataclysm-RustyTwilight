@@ -293,8 +293,7 @@ impl World<'_> {
         for part in parts {
             let mut batch = part.batch;
             batch.position = Some(at);
-            self.items.add_ground(at, batch.kind, batch.count.into());
-            self.items.batches.insert(part.id, batch);
+            self.items.insert_batch(part.id, batch);
         }
         for load in rounds {
             self.drop_burn_product(at, load.ammo, u64::from(load.rounds), true);

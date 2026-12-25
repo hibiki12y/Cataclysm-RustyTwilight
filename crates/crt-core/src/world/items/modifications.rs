@@ -301,7 +301,7 @@ impl<'a> World<'a> {
             workshop.interrupt_maintenance(id);
         }
         let batch = *self.items.isolate(id);
-        self.items.batches.remove(&id);
+        self.items.remove_batch(id);
         self.items
             .quantities
             .get_mut(&batch.kind)
@@ -335,10 +335,8 @@ impl<'a> World<'a> {
                 self.items.ammo.mods.remove(&weapon);
             }
             part.batch.position = destination;
-            self.items.batches.insert(id, part.batch);
-            if let Some(pos) = destination {
-                self.items.add_ground(pos, kind, 1);
-            } else {
+            self.items.insert_batch(id, part.batch);
+            if destination.is_none() {
                 self.items
                     .quantities
                     .get_mut(&kind)

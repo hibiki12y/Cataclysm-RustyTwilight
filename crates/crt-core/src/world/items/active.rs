@@ -841,14 +841,11 @@ impl World<'_> {
             return;
         }
         batch.position = self.items.batch(id).and_then(|(_, b)| b.position);
-        match batch.position {
-            Some(p) => self.items.add_ground(p, batch.kind, 1),
-            None => {
-                let q = self.items.quantities.get_mut(&batch.kind).expect("cell");
-                q.carried += 1;
-            }
+        if batch.position.is_none() {
+            let q = self.items.quantities.get_mut(&batch.kind).expect("cell");
+            q.carried += 1;
         }
-        self.items.batches.insert(cell, batch);
+        self.items.insert_batch(cell, batch);
     }
 
     /// Whether running takes power from a detachable cell, with the mods of

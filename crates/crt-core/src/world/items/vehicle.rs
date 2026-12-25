@@ -73,12 +73,9 @@ impl World<'_> {
     pub(in crate::world) fn shelve(&mut self, id: u64) {
         let at = self.instance(id).and_then(|item| item.position);
         self.spill_bucket(id, at.unwrap_or(self.player));
-        let mut batch = *self.items.isolate(id);
-        self.items.batches.remove(&id);
-        if let Some(p) = batch.position.take() {
-            self.items
-                .remove_ground(p, batch.kind, u32::from(batch.count));
-        } else {
+        self.items.isolate(id);
+        let mut batch = self.items.remove_batch(id).expect("isolated batch");
+        if batch.position.take().is_none() {
             self.items
                 .quantities
                 .get_mut(&batch.kind)
@@ -174,11 +171,11 @@ impl World<'_> {
             .get_mut(&batch.kind)
             .context("unknown turret gun")?
             .carried += u32::from(batch.count);
-        self.items.batches.insert(id, batch);
+        self.items.insert_batch(id, batch);
         self.items.mounted = Some((id, batch.kind));
         let out = f(self);
         self.items.mounted = None;
-        let batch = self.items.batches.remove(&id).context("lost turret gun")?;
+        let batch = self.items.remove_batch(id).context("lost turret gun")?;
         self.items
             .quantities
             .get_mut(&batch.kind)
@@ -202,9 +199,7 @@ impl World<'_> {
     pub(in crate::world) fn retrieve_cargo(&mut self, id: u64) -> Result<()> {
         let mut batch = self.items.cargo.remove(&id).context("missing cargo")?;
         batch.position = Some(self.player);
-        self.items
-            .add_ground(self.player, batch.kind, u32::from(batch.count));
-        self.items.batches.insert(id, batch);
+        self.items.insert_batch(id, batch);
         ensure!(
             matches!(self.pickup(id), Outcome::PickedUp(_)),
             "cannot carry cargo"
@@ -334,8 +329,8 @@ impl World<'_> {
         for id in ids {
             let mut batch = self.items.cargo.remove(&id).expect("resident gear");
             batch.position = Some(position);
-            super::Items::add_to_stacks(
-                stacks.entry(position).or_default(),
+            stacks.entry(position).or_default().insert_batch(
+                id,
                 batch.kind,
                 u32::from(batch.count),
             );

@@ -322,8 +322,8 @@ impl World<'_> {
 
     /// Volume and item count already on a square, leaving out `moving`.
     pub(super) fn square_load(&self, at: Point, moving: &[u64]) -> (u64, usize) {
-        self.instances()
-            .filter(|it| it.position == Some(at) && !moving.contains(&it.id))
+        self.ground_instances_at(at)
+            .filter(|it| !moving.contains(&it.id))
             .fold((0, 0), |(volume, count), it| {
                 (volume + self.dimensions(it).1, count + 1)
             })
@@ -414,9 +414,8 @@ impl World<'_> {
         if !plain(self, id) {
             return None;
         }
-        let (into, total) = self.items.batches().find_map(|(first, b)| {
+        let (into, total) = self.items.ground_batches(at).find_map(|(first, b)| {
             (first != id
-                && b.position == Some(at)
                 && b.kind == new.kind
                 && b.units() == 1
                 && b.damage == new.damage
@@ -481,13 +480,10 @@ impl World<'_> {
         }
     }
 
-    fn move_ground(&mut self, origin: Point, at: Point, ids: &[u64]) {
+    fn move_ground(&mut self, _origin: Point, at: Point, ids: &[u64]) {
         for &id in ids {
-            let batch = self.items.isolate(id);
-            let (kind, count) = (batch.kind, batch.count);
-            batch.position = Some(at);
-            self.items.remove_ground(origin, kind, u32::from(count));
-            self.items.add_ground(at, kind, u32::from(count));
+            self.items.isolate(id);
+            self.items.move_batch_to(id, Some(at));
         }
         self.invalidate_visibility();
     }
@@ -585,11 +581,9 @@ impl World<'_> {
         }
         for &id in ids {
             self.items.isolate(id);
-            let Some(mut batch) = self.items.batches.remove(&id) else {
+            let Some(mut batch) = self.items.remove_batch(id) else {
                 continue;
             };
-            self.items
-                .remove_ground(origin, batch.kind, u32::from(batch.count));
             batch.position = Some(origin);
             let zone = std::sync::Arc::make_mut(
                 self.zones
@@ -597,9 +591,7 @@ impl World<'_> {
                     .get_mut(&below_id)
                     .expect("checked lower zone"),
             );
-            let pile = zone.ground.stacks.entry(origin).or_default();
-            super::Items::add_to_stacks(pile, batch.kind, u32::from(batch.count));
-            zone.ground.batches.insert(id, batch);
+            zone.ground.insert_batch(id, batch);
         }
         self.invalidate_visibility();
         true
@@ -608,11 +600,7 @@ impl World<'_> {
     /// BN moves what lies on a finished construction site to another square,
     /// running `item::on_drop` there. Returns the squares where things lie.
     pub(in crate::world) fn shift_pile(&mut self, from: Point, to: Point) -> Vec<Point> {
-        let mut ids: Vec<u64> = self
-            .instances()
-            .filter(|it| it.position == Some(from))
-            .map(|it| it.id)
-            .collect();
+        let mut ids: Vec<u64> = self.ground_instances_at(from).map(|it| it.id).collect();
         ids.sort_unstable();
         let mut ends = Vec::new();
         for id in ids {
@@ -671,12 +659,9 @@ impl World<'_> {
     }
 
     /// Put one physical item on another square, without any limit.
-    fn move_loose(&mut self, id: u64, from: Point, to: Point) {
-        let batch = self.items.isolate(id);
-        let (kind, count) = (batch.kind, batch.count);
-        batch.position = Some(to);
-        self.items.remove_ground(from, kind, count.into());
-        self.items.add_ground(to, kind, count.into());
+    fn move_loose(&mut self, id: u64, _from: Point, to: Point) {
+        self.items.isolate(id);
+        self.items.move_batch_to(id, Some(to));
         self.invalidate_visibility();
     }
 

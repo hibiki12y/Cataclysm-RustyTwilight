@@ -561,7 +561,7 @@ impl World<'_> {
 
     pub(in crate::world) fn install_magazine(&mut self, weapon: u64, id: u64) {
         let batch = *self.items.isolate(id);
-        self.items.batches.remove(&id);
+        self.items.remove_batch(id);
         self.items
             .quantities
             .get_mut(&batch.kind)
@@ -642,9 +642,7 @@ impl World<'_> {
         let magazine = self.items.ammo.installed.remove(&weapon);
         if let Some(mut part) = magazine {
             part.batch.position = place;
-            self.items.batches.insert(part.id, part.batch);
-            self.items
-                .add_ground(place.expect("a square"), part.batch.kind, 1);
+            self.items.insert_batch(part.id, part.batch);
         }
         if let Some(load) = rounds {
             let id = self
@@ -675,10 +673,8 @@ impl World<'_> {
                 .1;
             self.items.ammo.installed.remove(&weapon);
             mag.batch.position = position;
-            self.items.batches.insert(mag.id, mag.batch);
-            if let Some(pos) = position {
-                self.items.add_ground(pos, kind, 1);
-            } else {
+            self.items.insert_batch(mag.id, mag.batch);
+            if position.is_none() {
                 self.items
                     .quantities
                     .get_mut(&kind)
@@ -803,10 +799,8 @@ impl World<'_> {
                 .remove(&weapon)
                 .expect("installed magazine");
             installed.batch.position = position;
-            self.items.batches.insert(id, installed.batch);
-            if let Some(pos) = position {
-                self.items.add_ground(pos, mag, 1);
-            } else {
+            self.items.insert_batch(id, installed.batch);
+            if position.is_none() {
                 self.items
                     .quantities
                     .get_mut(&mag)

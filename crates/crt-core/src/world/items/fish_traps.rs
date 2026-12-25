@@ -48,26 +48,8 @@ impl World<'_> {
         let Some(floor) = self.zones.parked.get_mut(zone) else {
             return;
         };
-        let batches = &mut std::sync::Arc::make_mut(floor).ground.batches;
-        let Some((&first, &batch)) = batches.range(..=id).next_back() else {
-            return;
-        };
-        // As `Items::isolate`, so that the other items of the stack keep theirs.
-        let before = (id - first) as u16;
-        if before >= batch.units() {
-            return;
+        if let Some(batch) = std::sync::Arc::make_mut(floor).ground.isolate(id) {
+            batch.stored_charges = Some(charges);
         }
-        let after = batch.units() - before - 1;
-        let segment = |count| Batch { count, ..batch };
-        if batch.units() > 1 {
-            if before > 0 {
-                batches.insert(first, segment(before));
-            }
-            if after > 0 {
-                batches.insert(id + 1, segment(after));
-            }
-            batches.insert(id, segment(1));
-        }
-        batches.get_mut(&id).expect("isolated item").stored_charges = Some(charges);
     }
 }

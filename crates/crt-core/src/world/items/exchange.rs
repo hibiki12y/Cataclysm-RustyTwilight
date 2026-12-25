@@ -69,7 +69,7 @@ impl World<'_> {
         self.items.attack = None;
         for id in outfit.ids() {
             let batch = *self.items.isolate(id);
-            self.items.batches.remove(&id);
+            self.items.remove_batch(id);
             let quantities = self.items.quantities.get_mut(&batch.kind);
             quantities.expect("item").carried -= u32::from(batch.count);
             self.items.cargo.insert(id, batch);
@@ -84,7 +84,7 @@ impl World<'_> {
             let batch = self.items.cargo.remove(&id).context("missing gear")?;
             let quantities = self.items.quantities.get_mut(&batch.kind);
             quantities.context("missing gear kind")?.carried += u32::from(batch.count);
-            self.items.batches.insert(id, batch);
+            self.items.insert_batch(id, batch);
         }
         if let Some(id) = outfit.weapon {
             let kind = self.instance(id).context("missing weapon")?.kind;

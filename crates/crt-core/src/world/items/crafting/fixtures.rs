@@ -94,8 +94,8 @@ impl<'a> World<'a> {
             })
         };
         let mut stacks: Vec<_> = self
-            .instances()
-            .filter(|it| it.position == Some(at) && burns(it.kind))
+            .ground_instances_at(at)
+            .filter(|it| burns(it.kind))
             .filter(|it| self.foreign_item(it.id).is_none())
             .map(|it| (it.id, self.pack_charges(it.id).map_or(1, u32::from)))
             .collect();
@@ -344,12 +344,9 @@ impl<'a> World<'a> {
     fn fuel_sources(&self, at: Point, fuel: &str) -> Vec<(u64, u32)> {
         let ground = GROUND_FUELS.contains(&fuel);
         let mut sources: Vec<_> = self
-            .instances()
+            .accessible_instances(ground)
             .filter(|it| self.item_id(it.kind) == fuel && self.foreign_item(it.id).is_none())
-            .filter(|it| match it.position {
-                None => true,
-                Some(p) => ground && p != at && self.can_access_items(p),
-            })
+            .filter(|it| it.position != Some(at))
             .map(|it| {
                 let place = it.position.map(|p| (p.y, p.x));
                 (place, it.id, self.pack_charges(it.id).map_or(1, u32::from))
@@ -382,8 +379,7 @@ impl<'a> World<'a> {
             .and_then(|f| f.max_volume_ml)
             .unwrap_or(DEFAULT_MAX_ML);
         let used = self
-            .instances()
-            .filter(|it| it.position == Some(at))
+            .ground_instances_at(at)
             .fold(0_u64, |sum, it| sum.saturating_add(self.dimensions(it).1));
         let room = u128::from(max.saturating_sub(used)) * u128::from(def.stack_size.max(1))
             / u128::from(def.volume_ml.max(1) as u64);
@@ -418,10 +414,9 @@ impl<'a> World<'a> {
     fn stack_fuel(&mut self, at: Point, kind: Item, mut charges: u32) -> Result<()> {
         let existing: Vec<u64> = self
             .items
-            .batches()
+            .ground_batches(at)
             .filter(|(id, b)| {
-                b.position == Some(at)
-                    && b.kind == kind
+                b.kind == kind
                     && b.units() == 1
                     && b.damage == 0
                     && self.item_owner(*id).is_none()
@@ -452,8 +447,8 @@ impl<'a> World<'a> {
     pub(in crate::world) fn fuel_stacks(&self, at: Point) -> Vec<(u64, &'a str, u32)> {
         let fuels = self.furniture_fuels(at);
         let mut stacks: Vec<_> = self
-            .instances()
-            .filter(|it| it.position == Some(at) && self.foreign_item(it.id).is_none())
+            .ground_instances_at(at)
+            .filter(|it| self.foreign_item(it.id).is_none())
             .filter_map(|it| {
                 let fuel = fuels.iter().find(|f| **f == self.item_id(it.kind))?;
                 Some((it.id, *fuel, self.pack_charges(it.id).map_or(1, u32::from)))

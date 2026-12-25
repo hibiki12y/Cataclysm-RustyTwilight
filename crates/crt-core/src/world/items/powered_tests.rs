@@ -43,7 +43,7 @@ fn ups(w: &mut World<'static>, charges: u32) -> u64 {
     let device = give(w, "UPS_off");
     let cell = give(w, "heavy_battery_cell");
     w.items.isolate(cell).stored_charges = Some(charges);
-    let batch = w.items.batches.remove(&cell).unwrap();
+    let batch = w.items.remove_batch(cell).unwrap();
     w.items.nested.insert(device, cell, batch);
     device
 }

@@ -202,9 +202,7 @@ impl World<'_> {
             );
         }
         self.items.isolate(id);
-        self.items.remove_ground(pos, kind, 1);
-        let batch = self.items.batches.get_mut(&id).context("missing item")?;
-        batch.position = None;
+        let _ = (pos, self.items.move_batch_to(id, None));
         self.items.quantities.entry(kind).or_default().carried += 1;
         Ok(())
     }

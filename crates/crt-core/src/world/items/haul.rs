@@ -170,10 +170,9 @@ impl World<'_> {
 
     /// The loose items of a square that a haul takes along.
     pub(in crate::world) fn haulable_at(&self, p: Point) -> Vec<u64> {
-        self.instances()
+        self.ground_instances_at(p)
             .filter(|it| {
-                it.position == Some(p)
-                    && !self.stays_on_floor(it.kind, p)
+                !self.stays_on_floor(it.kind, p)
                     && self.foreign_item(it.id).is_none()
                     && !self.item_definition(it.kind).is_some_and(|d| d.liquid)
             })
@@ -316,11 +315,8 @@ impl World<'_> {
             }
             let cost = self.haul_cost(id);
             let speed = self.speed();
-            let batch = self.items.isolate(id);
-            let (kind, count) = (batch.kind, batch.count.into());
-            batch.position = Some(self.player);
-            self.items.remove_ground(old, kind, count);
-            self.items.add_ground(self.player, kind, count);
+            self.items.isolate(id);
+            self.items.move_batch_to(id, Some(self.player));
             self.invalidate_visibility();
             self.settle_hauled(id);
             if !self.pay_haul(cost, speed, &mut credit) {
@@ -349,22 +345,20 @@ impl World<'_> {
         let Some(floor) = self.zones.parked.get(&trail.zone) else {
             return;
         };
-        let pile = floor
-            .ground
-            .stacks
-            .get(&trail.at)
-            .cloned()
-            .unwrap_or_default();
-        let mut ids: Vec<u64> = floor
-            .ground
+        let Some(tile) = floor.ground.stacks.get(&trail.at) else {
+            self.stop_haul();
+            return;
+        };
+        let mut ids: Vec<u64> = tile
             .batches
             .iter()
-            .filter(|(_, b)| {
-                b.position == Some(trail.at)
-                    && !self.deployed_in(b.kind, &pile)
-                    && !self.item_definition(b.kind).is_some_and(|d| d.liquid)
+            .filter_map(|&first| {
+                let b = floor.ground.batches[&first];
+                (!self.deployed_in(b.kind, &tile.stacks)
+                    && !self.item_definition(b.kind).is_some_and(|d| d.liquid))
+                .then_some((first, b))
             })
-            .flat_map(|(&first, b)| (0..u64::from(b.units())).map(move |n| first + n))
+            .flat_map(|(first, b)| (0..u64::from(b.units())).map(move |n| first + n))
             .collect();
         if ids.is_empty() {
             self.stop_haul();
@@ -416,6 +410,7 @@ impl World<'_> {
         let floor = self.zones.parked.get_mut(&trail.zone).expect("found floor");
         let ground = &mut std::sync::Arc::make_mut(floor).ground;
         let mut taken = batch;
+        let tile = ground.stacks.get_mut(&trail.at).expect("parked stack");
         if batch.units() > 1 {
             let before = (id - first) as u16;
             let after = batch.count - before - 1;
@@ -423,28 +418,24 @@ impl World<'_> {
             ground.batches.remove(&first);
             if before > 0 {
                 ground.batches.insert(first, segment(before));
+            } else {
+                tile.batches.remove(&first);
             }
             if after > 0 {
                 ground.batches.insert(id + 1, segment(after));
+                tile.batches.insert(id + 1);
             }
             taken = segment(1);
         } else {
             ground.batches.remove(&first);
+            tile.batches.remove(&first);
         }
-        let stack = ground.stacks.get_mut(&trail.at).expect("parked stack");
-        let row = stack
-            .iter_mut()
-            .find(|(kind, _)| *kind == taken.kind)
-            .expect("parked kind");
-        row.1 -= u32::from(taken.count);
-        stack.retain(|(_, count)| *count != 0);
-        if stack.is_empty() {
+        tile.remove_stack(taken.kind, u32::from(taken.count));
+        if tile.is_empty() {
             ground.stacks.remove(&trail.at);
         }
         taken.position = Some(self.player);
-        self.items
-            .add_ground(self.player, taken.kind, taken.count.into());
-        self.items.batches.insert(id, taken);
+        self.items.insert_batch(id, taken);
         self.invalidate_visibility();
         true
     }

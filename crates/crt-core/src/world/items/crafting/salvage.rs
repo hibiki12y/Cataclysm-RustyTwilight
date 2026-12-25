@@ -522,10 +522,8 @@ impl World<'_> {
                 .unwrap_or(Some(square));
             let part_kind = part.batch.kind;
             part.batch.position = position;
-            self.items.batches.insert(part_id, part.batch);
-            if let Some(pos) = position {
-                self.items.add_ground(pos, part_kind, 1);
-            } else {
+            self.items.insert_batch(part_id, part.batch);
+            if position.is_none() {
                 self.items
                     .quantities
                     .get_mut(&part_kind)
