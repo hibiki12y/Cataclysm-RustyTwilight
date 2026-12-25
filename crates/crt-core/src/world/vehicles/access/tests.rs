@@ -453,3 +453,73 @@ fn a_resident_keeps_a_door_open() {
     assert_eq!(w.elapsed_moves(), before);
     assert_eq!(w.vehicle_door(DOOR), Some(true));
 }
+
+/// What: `VehicleSight` refreshes immediately when `lock_vehicles` breaks a
+/// `SECURITY` + `OBSTACLE` + `OPAQUE` part and when `init_door_fittings` opens
+/// a door. Why: stale `VehTile` masks previously hid broken/opened parts from
+/// `foothold`, `vehicle_obstacle`, and `vehicle_opaque`.
+#[test]
+fn sight_refreshes_after_door_fittings_and_lock_vehicles() {
+    let mut w = world(None);
+    park(&mut w);
+    let data = w.fleet.as_ref().unwrap().data.clone();
+    let mut opened = false;
+    for seed in 0..64u64 {
+        let mut rolls = crate::random::Random(seed);
+        let mut trial = w.clone();
+        trial
+            .vehicle_mut(1)
+            .init_door_fittings(&data, false, &mut rolls);
+        if trial.vehicle_door(DOOR) == Some(true) {
+            trial.refresh_vehicle_sight();
+            assert!(!trial.vehicle_obstacle(DOOR));
+            assert!(trial.foothold(DOOR).is_some());
+            opened = true;
+            break;
+        }
+    }
+    assert!(opened, "expected at least one seed to open a vehicle door");
+
+    let sec_vdata = VehicleCatalog::from_json(
+        &json!([
+            {"type":"vehicle_part","id":"frame","item":"steel_chunk","location":"structure",
+                "symbol":"#","durability":100,"flags":[]},
+            {"type":"vehicle_part","id":"sec_wall","item":"steel_chunk","location":"armor",
+                "symbol":"X","durability":100,"flags":["SECURITY","OBSTACLE","OPAQUE"]},
+            {"type":"vehicle","id":"box","name":"box","parts":[
+                {"x":0,"y":0,"parts":["frame","sec_wall"]}
+            ]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: crate::MapSpec = serde_json::from_value(json!({
+        "rows": vec![".".repeat(12); 12],
+        "fill_ter": "t_pavement",
+    }))
+    .unwrap();
+    let mut alarm_w = World::new(spec.build(catalog()).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    alarm_w.enable_wave(Wave::CURRENT).unwrap();
+    alarm_w.set_survivor(Survivor::new(catalog())).unwrap();
+    alarm_w
+        .enable_vehicles(&sec_vdata, Calendar::default())
+        .unwrap();
+    let at = Point { x: 6, y: 6 };
+    let v_id = alarm_w.spawn_vehicle("box", at, East, 0).unwrap();
+    assert!(alarm_w.vehicle_obstacle(at));
+    assert!(alarm_w.vehicle_opaque(at));
+    assert_eq!(alarm_w.foothold(at), None);
+    let mut broke = false;
+    for seed in 0..64u64 {
+        let mut trial = alarm_w.clone();
+        trial.lock_vehicles(&[(v_id, -1)], seed);
+        if trial.vehicle(v_id).unwrap().parts.iter().any(|p| p.hp == 0) {
+            assert!(!trial.vehicle_obstacle(at));
+            assert!(!trial.vehicle_opaque(at));
+            assert_eq!(trial.foothold(at), Some(8));
+            broke = true;
+            break;
+        }
+    }
+    assert!(broke, "expected lock_vehicles to break SECURITY part");
+}

@@ -481,6 +481,7 @@ impl World<'_> {
             hook.systems.tow_hook = true;
             v.parts.push(hook);
         }
+        self.refresh_vehicle_sight();
         let pull = self
             .vehicle(option.other)
             .and_then(Vehicle::pulled_by)

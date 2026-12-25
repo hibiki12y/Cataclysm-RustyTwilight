@@ -756,3 +756,61 @@ fn a_refused_drop_keeps_the_mark() {
     assert!(!world.drop_carried(Worker::Survivor, at(8, 1)));
     assert_eq!(world.mark_on(hammer), Some(SURVIVOR_MARK));
 }
+
+/// What: `supply_squares` matches the full-map scan even when a disabled
+/// `LOOT*` zone covers the top of a tile. Why: `loot_zone_at` counts disabled
+/// zones, and `LootZone::contains` uses unclipped border checks (`clipped = false`).
+#[test]
+fn supply_squares_includes_disabled_loot_zones_and_matches_full_scan() {
+    let mut world = hall();
+    let food = world
+        .add_loot_zone("LOOT_FOOD", at(3, 1), at(5, 1))
+        .unwrap();
+    let off = world
+        .add_loot_zone("LOOT_DUMP", at(4, 1), at(6, 1))
+        .unwrap();
+    world.enable_loot_zone(off, false).unwrap();
+    assert!(world.loot_zone(food).unwrap().enabled());
+    assert!(!world.loot_zone(off).unwrap().enabled());
+
+    let got = world.supply_squares(Worker::Survivor);
+    let mut want: Vec<Point> = (0..world.map().height())
+        .flat_map(|y| (0..world.map().width()).map(move |x| Point { x, y }))
+        .filter(|&p| {
+            u32::from(super::chebyshev(at(1, 1), p)) <= super::rules::RANGE
+                && world.map().faction_owner(p).is_none()
+        })
+        .filter(|&p| {
+            world.zone_square(p).is_some_and(|sq| {
+                world
+                    .loot_zone_at(&sq)
+                    .is_some_and(|z| z.kind().starts_with("LOOT"))
+            })
+        })
+        .collect();
+    want.sort_by_key(|&p| (world.distance_to(at(1, 1), p), p.y, p.x));
+    assert_eq!(got, want);
+    assert!(
+        got.contains(&at(6, 1)),
+        "disabled LOOT_DUMP tile must be included"
+    );
+}
+
+/// What: `multiple::plot_seed` ignores a `FARM_PLOT` zone defined on a
+/// different map/area even when its `[x, y, z]` coordinates overlap. Why:
+/// `zone.covers` only checks coordinates, unlike `loot_zone_squares`.
+#[test]
+fn plot_seed_ignores_overlapping_farm_plot_on_other_map() {
+    let mut world = hall();
+    let id = world
+        .add_loot_zone("FARM_PLOT", at(3, 1), at(3, 1))
+        .unwrap();
+    let opts = world.plot_options("seed_lettuce").unwrap();
+    world.set_loot_zone_options(id, opts).unwrap();
+    assert_eq!(
+        super::multiple::plot_seed(&world, at(3, 1)).as_deref(),
+        Some("seed_lettuce")
+    );
+    world.set_zone_map_for_test(id, Some("other_map".to_owned()));
+    assert_eq!(super::multiple::plot_seed(&world, at(3, 1)), None);
+}

@@ -502,6 +502,13 @@ impl World<'_> {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(in crate::world) fn set_zone_map_for_test(&mut self, id: u64, map: Option<String>) {
+        if let Some(z) = self.loot_zones.zones.iter_mut().find(|z| z.id == id) {
+            z.map = map;
+        }
+    }
+
     /// Change places with the next zone of the player in this direction.
     /// False if there is none.
     pub fn move_loot_zone(&mut self, id: u64, up: bool) -> Result<bool> {

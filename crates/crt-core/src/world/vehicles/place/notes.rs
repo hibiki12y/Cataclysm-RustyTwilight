@@ -179,6 +179,7 @@ impl World<'_> {
             } else if let Some(status) = status {
                 req_locks.push((v.id, status));
             }
+            v.sync_part_ids(&fleet.data);
             fleet.state.vehicles.push(v);
         }
         self.stock_turrets(made, seed)?;

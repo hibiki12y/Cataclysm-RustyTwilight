@@ -391,6 +391,7 @@ impl World<'_> {
             .state
             .populated
             .insert(zone);
+        self.refresh_vehicle_sight();
         Ok(ids)
     }
 

@@ -104,7 +104,7 @@ impl World<'_> {
     }
 
     /// Squares whose top zone is a loot zone, nearest to the worker first.
-    fn supply_squares(&self, worker: Worker) -> Vec<Point> {
+    pub(super) fn supply_squares(&self, worker: Worker) -> Vec<Point> {
         let (Some(at), Some(origin)) = (
             self.place_of(worker),
             self.zone_square(Point { x: 0, y: 0 }),
@@ -120,10 +120,7 @@ impl World<'_> {
         let max_gy = origin.at[1].saturating_add(i32::from(at.y).saturating_add(reach).min(max_y));
         let mut seen = std::collections::BTreeSet::new();
         for zone in self.loot_zones() {
-            if !zone.enabled()
-                || zone.map() != origin.map.as_deref()
-                || !zone.kinds().any(|k| k.starts_with("LOOT"))
-            {
+            if zone.map() != origin.map.as_deref() || !zone.kind().starts_with("LOOT") {
                 continue;
             }
             let [low, high] = zone.corners();
@@ -136,7 +133,7 @@ impl World<'_> {
             let y1 = high[1].min(max_gy);
             for gy in y0..=y1 {
                 for gx in x0..=x1 {
-                    if !zone.covers([gx, gy, origin.at[2]], true) {
+                    if !zone.covers([gx, gy, origin.at[2]], false) {
                         continue;
                     }
                     let (Ok(x), Ok(y)) = (

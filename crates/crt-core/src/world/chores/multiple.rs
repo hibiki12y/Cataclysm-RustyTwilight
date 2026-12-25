@@ -101,7 +101,11 @@ pub(super) fn plot_seed(world: &World<'_>, at: Point) -> Option<String> {
     let square = world.zone_square(at)?;
     let zones: Vec<_> = world.loot_zones().collect();
     zones.into_iter().rev().find_map(|zone| {
-        if zone.kind() != "FARM_PLOT" || !zone.enabled() || !zone.covers(square.at, true) {
+        if zone.kind() != "FARM_PLOT"
+            || !zone.enabled()
+            || zone.map() != square.map.as_deref()
+            || !zone.covers(square.at, true)
+        {
             return None;
         }
         match zone.options() {

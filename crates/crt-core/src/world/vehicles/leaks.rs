@@ -226,6 +226,7 @@ impl World<'_> {
         v.parts[part].hp = 0;
         v.parts[part].charges = 0;
         v.parts[part].liquid = None;
+        self.refresh_vehicle_sight();
         let stats = ExplosionStats {
             damage: power,
             radius: blast_radius(power),
