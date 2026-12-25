@@ -189,6 +189,20 @@ fn a_save_cannot_change_who_arrived() {
         assert!(load(&save.to_string()).is_err(), "{path} {key}");
     }
     assert!(load(&save.to_string()).is_ok());
+
+    // Zero density can never produce an arrival, even if a save forges one.
+    let mut zero_w = fresh(0.0, true);
+    zero_w.enable_mission_events(None).unwrap();
+    zero_w.enable_mission_standing(7).unwrap();
+    zero_w.start_random_npcs(true, 7).unwrap();
+    let mut zero_save = save;
+    zero_save["community"]["random"]["density"] = json!(0);
+    assert!(zero_w
+        .restore_snapshot(
+            &serde_json::from_value(zero_save).unwrap(),
+            |_| unreachable!()
+        )
+        .is_err());
 }
 
 /// Games from before this rule keep their turns and cannot turn it on.

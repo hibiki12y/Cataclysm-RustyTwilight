@@ -286,8 +286,8 @@ impl World<'_> {
             return;
         };
         let birth_seed = Random(seed ^ BIRTH_TAG ^ hour).next();
-        let community = self.community.as_mut().expect("checked");
-        let before = community.data.clone();
+        let mut next = self.clone();
+        let community = next.community.as_mut().expect("checked");
         let birth = Birth {
             npc: community.state.npcs.len() as u32 + 1,
             seed: birth_seed,
@@ -300,14 +300,11 @@ impl World<'_> {
         let id = format!("{TEMPLATE}{}", birth.npc);
         let faction = community.data.templates()[&id].faction.clone();
         let standing = Reputation::from(&community.data.factions()[&faction]);
-        community.state.factions.insert(faction.clone(), standing);
-        if self.spawn_npc_on(&id, at, birth_seed, zone).is_err() {
-            let community = self.community.as_mut().expect("checked");
-            community.data = before;
-            community.state.factions.remove(&faction);
+        community.state.factions.insert(faction, standing);
+        if next.spawn_npc_on(&id, at, birth_seed, zone).is_err() {
             return;
         }
-        let community = self.community.as_mut().expect("checked");
+        let community = next.community.as_mut().expect("checked");
         community
             .state
             .random
@@ -315,6 +312,7 @@ impl World<'_> {
             .expect("checked")
             .born
             .push(birth);
+        *self = next;
     }
 
     /// BN places them far around the player on the ground. Here that is a
@@ -357,6 +355,10 @@ impl World<'_> {
             start.is_some_and(|s| s.born.is_empty()
                 && (s.density, s.seed, s.chosen) == (rules.density, rules.seed, rules.chosen)),
             "random resident rules changed"
+        );
+        ensure!(
+            rules.density > 0 || rules.born.is_empty(),
+            "invalid random resident"
         );
         let first = community.state.npcs.len() as u32 + 1;
         let data = Arc::make_mut(&mut community.data.0);

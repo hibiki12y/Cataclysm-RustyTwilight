@@ -60,6 +60,7 @@ impl NativeOptions {
             && self.construction <= 1000
             && self.crafting <= 1000
             && self.eternal.map_or(true, |season| season < 4)
+            && self.random_npcs.map_or(true, |d| d <= 100_000)
     }
 
     /// Read the settings of `worldoptions.json` over the options of the data

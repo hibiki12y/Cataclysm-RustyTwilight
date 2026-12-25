@@ -744,7 +744,9 @@ impl Journal {
                 self.native_carriers
                     && clock.valid(self.turn, self.start)
                     && (save.in_wave(crate::world::gates::B_WORLD_OPTIONS)
-                        || clock.options.is_default()),
+                        || clock.options.is_default())
+                    && (save.in_wave(crate::world::gates::NPC_RANDOM)
+                        || clock.options.random_npcs.is_none()),
                 "invalid BN evolution rules or baseline"
             );
         }

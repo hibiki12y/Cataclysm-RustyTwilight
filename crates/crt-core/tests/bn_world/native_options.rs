@@ -213,4 +213,26 @@ fn random_residents_follow_the_world_options() {
     assert!(!save.warnings().iter().any(|w| w.contains("NPC_")));
     world.start_random_npcs(false, 1).unwrap();
     assert!(world.random_npcs_enabled() && !world.random_npcs_chosen());
+
+    // Out-of-range NPC_DENSITY fails import.
+    for bad in ["-1.00", "101.00"] {
+        let f = Files::new();
+        actors(&f, json!([]));
+        write_options(
+            &f,
+            json!([row("RANDOM_NPC", "true"), row("NPC_DENSITY", bad)]),
+        );
+        assert!(f.load().is_err(), "{bad}");
+    }
+
+    // Tampered random_npcs > 100_000 and closed-gate 0.209.0 saves fail validate().
+    let mut forged: Value = serde_json::to_value(&save).unwrap();
+    forged["missions"]["evolution"]["options"]["random_npcs"] = json!(100_001);
+    let parsed: crt_core::BnSave = serde_json::from_value(forged).unwrap();
+    assert!(parsed.validate().is_err());
+
+    let mut closed: Value = serde_json::to_value(&save).unwrap();
+    closed["wave"] = json!(crt_core::Wave::of_release("0.209.0").unwrap());
+    let parsed: crt_core::BnSave = serde_json::from_value(closed).unwrap();
+    assert!(parsed.validate().is_err());
 }
