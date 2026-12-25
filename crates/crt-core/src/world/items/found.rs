@@ -98,6 +98,27 @@ impl Put {
     }
 }
 
+/// Stackable non-liquid materials (such as `paper`) that mapgen can draw with
+/// hundreds of charges. Packing them into one stack per placement keeps large
+/// sites like `office_tower_hiddenlab` from exploding into tens of thousands
+/// of single-sheet objects, matching BN `item::count_by_charges`.
+pub(super) fn is_charge_stackable(data: &Catalog, kind: Item) -> bool {
+    data.definition_for_item(kind).is_some_and(|d| {
+        d.stackable
+            && d.count_by_charges
+            && !d.liquid
+            && data.weapon_stats(kind).is_none()
+            && data.armor_stats(kind).is_none()
+            && data.food_stats(kind).is_none()
+            && d.tool_capacity == 0
+            && d.battery.is_none()
+            && !matches!(
+                d.id.as_str(),
+                "money_bundle" | "FMCNote" | "RobofacCoin" | "FlatCoin" | "coin_quarter"
+            )
+    })
+}
+
 fn is_liquid(data: &Catalog, item: &FoundPiece) -> bool {
     data.item_definition(&item.id)
         .is_some_and(|def| def.liquid && def.count_by_charges)
@@ -345,7 +366,9 @@ impl World<'_> {
         starting: bool,
     ) -> Result<()> {
         let data = self.map.catalog();
-        let guns = campaign.map_or(self.gun_wear, |w| w.gun_wear);
+        let rules = campaign.unwrap_or(self);
+        let guns = rules.gun_wear;
+        let stack_materials = rules.in_wave(crate::world::gates::W_MAPGEN_RULES);
         let mut placed = Vec::new();
         for found in all {
             let Some(state) = &found.state else {
@@ -375,13 +398,14 @@ impl World<'_> {
                 for _ in 0..copies {
                     for put in &puts {
                         let reuse = raw.filter(|_| put.base && !pack);
-                        let ids = match reuse.filter(|&id| self.keep_found(id, put)) {
-                            Some(id) => {
-                                raw = None;
-                                vec![id]
-                            }
-                            None => self.put_found(at, put)?,
-                        };
+                        let ids =
+                            match reuse.filter(|&id| self.keep_found(id, put, stack_materials)) {
+                                Some(id) => {
+                                    raw = None;
+                                    vec![id]
+                                }
+                                None => self.put_found_with(at, put, stack_materials)?,
+                            };
                         let Some(&id) = ids.first() else { continue };
                         let kind = self.items.batch(id).expect("found item").1.kind;
                         let damage = put.damage * campaign.unwrap_or(self).damage_unit(kind);
@@ -402,13 +426,13 @@ impl World<'_> {
                 }
             }
         }
-        self.join_stacks(&placed);
+        self.join_stacks(&placed, stack_materials);
         Ok(())
     }
 
     /// Give the placed object its charges, so that it keeps its id. False if
     /// it needs a vessel or more than one pack.
-    fn keep_found(&mut self, id: u64, put: &Put) -> bool {
+    fn keep_found(&mut self, id: u64, put: &Put, stack_materials: bool) -> bool {
         let kind = self.items.batch(id).expect("placed item").1.kind;
         let data = self.map.catalog();
         if put.gear.container.is_some() || put.gear.id != data.item_id(kind) {
@@ -428,7 +452,10 @@ impl World<'_> {
         if !def.count_by_charges || charges == full {
             return true;
         }
-        if charges > full && data.ammo_stats(kind).is_none() {
+        if charges > full
+            && data.ammo_stats(kind).is_none()
+            && !(stack_materials && is_charge_stackable(data, kind))
+        {
             return false;
         }
         self.items.isolate(id);
@@ -437,8 +464,13 @@ impl World<'_> {
     }
 
     pub(super) fn put_found(&mut self, at: Point, put: &Put) -> Result<Vec<u64>> {
+        let stack_materials = self.in_wave(crate::world::gates::W_MAPGEN_RULES);
+        self.put_found_with(at, put, stack_materials)
+    }
+
+    fn put_found_with(&mut self, at: Point, put: &Put, stack_materials: bool) -> Result<Vec<u64>> {
         if !put.loose {
-            return self.place_bn_stack(at, std::slice::from_ref(&put.gear));
+            return self.place_found_stack(at, std::slice::from_ref(&put.gear), stack_materials);
         }
         let data = self.map.catalog();
         let kind = data.item_kind(&put.gear.id).context("missing liquid")?;
@@ -450,9 +482,9 @@ impl World<'_> {
     }
 
     /// map::add_item_or_charges merges equal stacks on a square. CRT keeps a
-    /// pile of rounds in one object, and other stacks in full packs with at
-    /// most one opened pack.
-    fn join_stacks(&mut self, ids: &[u64]) {
+    /// pile of rounds (and stackable materials under `W_MAPGEN_RULES`) in one
+    /// object, and other stacks in full packs with at most one opened pack.
+    fn join_stacks(&mut self, ids: &[u64], stack_materials: bool) {
         let data = self.map.catalog();
         let mut stacks = BTreeMap::<_, Vec<u64>>::new();
         for &id in ids {
@@ -475,7 +507,9 @@ impl World<'_> {
             let full = data
                 .definition_for_item(kind)
                 .map_or(1, |def| def.default_charges);
-            let most = if data.ammo_stats(kind).is_some() {
+            let most = if data.ammo_stats(kind).is_some()
+                || (stack_materials && is_charge_stackable(data, kind))
+            {
                 u16::MAX
             } else {
                 full

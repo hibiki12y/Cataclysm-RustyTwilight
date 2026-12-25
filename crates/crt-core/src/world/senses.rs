@@ -1175,6 +1175,9 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn observe(&mut self) {
+        if self.senses.is_none() {
+            return;
+        }
         self.update_passage_light();
         let sky = self.ambient_light();
         let sight = self.sight();

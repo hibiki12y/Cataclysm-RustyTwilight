@@ -993,7 +993,10 @@ impl World<'_> {
                                 .is_some_and(|s| rounds <= s.portions))
                         || (batch.kind != Item::Bandage
                             && data.definition_for_item(batch.kind).is_some_and(|d| {
-                                d.count_by_charges && rounds <= d.default_charges
+                                d.count_by_charges
+                                    && (rounds <= d.default_charges
+                                        || (self.in_wave(gates::W_MAPGEN_RULES)
+                                            && super::found::is_charge_stackable(data, batch.kind)))
                             })))
                     && rec.magazine.is_none()
                     && rec.load.is_none(),
