@@ -50,6 +50,8 @@ fn data() -> &'static (Catalog, CommunityCatalog) {
             coat("coat_b", 1000, 1000, 500, 10, &[]),
             coat("locked_coat", 500, 500, 500, 10, &["NO_TAKEOFF"]),
             coat("pack", 20000, 100, 100, 0, &[]),
+            coat("suit_frame", 0, 500, 500, 10, &["POWERARMOR_EXO"]),
+            coat("suit_part", 0, 500, 500, 0, &["POWERARMOR_MOD"]),
             {"type":"MONSTER","id":"ogre","name":"ogre","hp":40,"speed":100,"attack_cost":100,
                 "aggression":100,"vision_night":9,"diff":40,"flags":["SEES","IMMOBILE"]},
             {"type":"MONSTER","id":"cub","name":"cub","hp":40,"speed":100,"attack_cost":100,
@@ -674,4 +676,34 @@ fn refused_handover_of_burning_item_leaves_equipped_state_untouched() {
     let inst = w.instance(item).unwrap();
     assert!(inst.equipped);
     assert!(inst.position.is_none());
+}
+
+/// What: a resident puts on and takes off power armor by BN's rules. Why: BN
+/// asks `can_wear` and `can_takeoff` of anyone. How: a part needs the frame
+/// first, and the frame stays while the part hangs on it.
+#[test]
+fn a_resident_wears_power_armor_in_order() {
+    let (mut w, id) = camp(Wave::CURRENT);
+    w.npc_mut(id).position = at(1, 1);
+    let pack_kind = w.map.catalog().item_kind("pack").unwrap();
+    let pack = w.give_starting_item(pack_kind).unwrap();
+    assert!(matches!(
+        w.apply(Action::ToggleInstance(pack)),
+        crate::Outcome::Worn(_)
+    ));
+    let part = carry_item(&mut w, "suit_part");
+    assert_eq!(
+        w.give_companion(id, part, Handover::Wear),
+        Err(KitRefusal::CannotWear(crate::WearDenial::NeedsExoskeleton))
+    );
+    let frame = carry_item(&mut w, "suit_frame");
+    w.give_companion(id, frame, Handover::Wear).unwrap();
+    w.give_companion(id, part, Handover::Wear).unwrap();
+    assert_eq!(
+        w.take_from_companion(id, frame),
+        Err(KitRefusal::CannotWear(crate::WearDenial::ComponentsWorn))
+    );
+    let mut w = round_trip(&w);
+    w.take_from_companion(id, part).unwrap();
+    w.take_from_companion(id, frame).unwrap();
 }

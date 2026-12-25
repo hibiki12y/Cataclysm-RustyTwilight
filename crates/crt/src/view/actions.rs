@@ -369,6 +369,13 @@ impl Language {
                     actions.push(('f', tr("따르기", "Pour")));
                 }
                 actions.extend([('t', tr("정렬", "Sort")), ('/', tr("검색", "Search"))]);
+                if carried
+                    && world.in_wave(crt_core::gates::UI_PICKUP_RULES)
+                    && !mission.phase.finished()
+                    && selected.is_some()
+                {
+                    actions.push(('o', tr("즐겨찾기", "Favorite")));
+                }
                 if world.item_letters_enabled() {
                     if carried && !mission.phase.finished() {
                         actions.push(('=', tr("글자 지정", "Set letter")));

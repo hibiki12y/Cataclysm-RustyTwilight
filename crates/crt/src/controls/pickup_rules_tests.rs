@@ -126,3 +126,46 @@ fn an_old_campaign_has_no_rule_list() {
     assert!(game.open_panel(PANEL.id).is_err());
     assert!(game.lists().all(|def| def.id != PANEL.id));
 }
+
+/// A rule made from a carried item shows its name in the player's language
+/// and takes only that type. The inventory marks a favourite with a star. Both
+/// stay over a save and replay.
+#[test]
+fn a_rule_from_an_item_and_a_favorite_from_the_inventory() {
+    let start = || game(CampaignRules::default(), &["rock"]);
+    let (mut game, ids) = start();
+    let rock = ids[0];
+    let mut table = Table::new(&game);
+    send(
+        &mut table,
+        json!({"cmd": "panel", "id": "pickup-rules"}),
+        &mut game,
+    );
+    send(&mut table, choose(0, FROM_ITEM), &mut game);
+    check_frames(&game, |language| {
+        vec![language.text("규칙에 넣을 물품", "Item for a rule").into()]
+    });
+    send(&mut table, choose(ITEM_ROWS + rock, '.'), &mut game);
+    let rules = game.mission.world.pickup_rules();
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].pattern, "rock");
+
+    send(&mut table, json!({"cmd": "back"}), &mut game);
+    send(&mut table, json!({"cmd": "back"}), &mut game);
+    game.key(';').unwrap();
+    for ch in rock.to_string().chars() {
+        game.key(ch).unwrap();
+    }
+    check_frames(&game, |language| {
+        vec![language.text("즐겨찾기", "Favorite").into()]
+    });
+    game.key('o').unwrap();
+    assert!(game.mission.world.item_favorite(rock));
+
+    let copy = reload(&game);
+    assert_same(&game, &copy, "saved with a favourite");
+    assert!(copy.mission.world.item_favorite(rock));
+    let (mut again, _) = start();
+    again.replay(game.commands()).unwrap();
+    assert!(again.mission.world.item_favorite(rock));
+}

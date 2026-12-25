@@ -283,9 +283,18 @@ impl View {
     /// The note on an item, to stand behind its name.
     pub(super) fn note(&self, world: &World, id: u64) -> String {
         let note = world.item_state(id).and_then(|s| s.note());
-        note.and_then(written).map_or_else(String::new, |text| {
+        let mut told = note.and_then(written).map_or_else(String::new, |text| {
             format!("   {}: {text}", self.language.text("메모", "Note"))
-        })
+        });
+        if let Some(tint) = world.item_tint(id) {
+            // An imported colour that is no name of ours is not told.
+            let colors = crate::controls::gadget_uses::COLORS;
+            if let Some(&(en, ko)) = colors.iter().find(|&&(en, _)| en == tint) {
+                let paint = self.language.text("칠", "Paint");
+                told += &format!("   {paint}: {}", self.language.text(ko, en));
+            }
+        }
+        told
     }
 
     /// The conjured items that vanished and the tools that went out after

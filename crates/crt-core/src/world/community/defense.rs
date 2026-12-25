@@ -177,8 +177,16 @@ impl World<'_> {
             npc.gear
                 .iter()
                 .flat_map(|gear| &gear.worn)
-                .filter_map(|&worn| self.armor_stats(self.cargo_item(worn)?.kind))
-                .map(|armor| armor.encumbrance_on(part))
+                .filter_map(|&worn| {
+                    let armor = self.armor_stats(self.cargo_item(worn)?.kind)?;
+                    let part = armor.encumbrance_on(part);
+                    let sewn = self.clothing_mod_stats(worn).encumbrance.round() as i32;
+                    Some(if part == 0 {
+                        0
+                    } else {
+                        part.saturating_add_signed(sewn)
+                    })
+                })
                 .sum::<u32>()
         };
         let mut agility = rules::Agility {

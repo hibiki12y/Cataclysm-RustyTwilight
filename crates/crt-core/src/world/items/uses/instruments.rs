@@ -343,6 +343,10 @@ mod tests {
     fn radglove_requires_worn_and_powered_and_reports_radiation() {
         let mut w = world(Some(Wave::CURRENT));
         w.enable_radiation(25).unwrap();
+        let cell = w
+            .place_single_by_id(Point { x: 1, y: 0 }, "light_minus_battery_cell")
+            .unwrap();
+        w.set_initial_charge(cell, 10).unwrap();
         let monitor = give(&mut w, "rad_monitor");
         assert!(w.radglove_reading(monitor).is_err());
         let slot = w
@@ -363,7 +367,10 @@ mod tests {
         // only accepts for shields; verify the full powered readout when worn.
         if matches!(w.apply(Action::ToggleInstance(monitor)), Outcome::Worn(_)) {
             assert!(w.radglove_reading(monitor).is_err());
-            give(&mut w, "light_minus_battery_cell");
+            assert!(matches!(
+                w.apply(Action::Pickup(cell)),
+                Outcome::PickedUp(_)
+            ));
             assert_eq!(w.radglove_reading(monitor).unwrap(), 25);
             let report = w.use_item(monitor, slot).unwrap();
             assert_eq!(report.moves, 0);

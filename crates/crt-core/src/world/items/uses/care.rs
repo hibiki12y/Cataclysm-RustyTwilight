@@ -55,9 +55,10 @@ impl<'a> World<'a> {
         let item = self.instance(id)?;
         let def = self.item_definition(item.kind)?;
         match action {
-            // BN gives a soiled towel the WET flag too.
+            // BN gives a soiled towel the WET flag until its next turn.
             "TOWEL" => (def.flags.contains("WET")
-                || matches!(&*def.id, "towel_wet" | "towel_soiled"))
+                || def.id == "towel_wet"
+                || def.id == "towel_soiled" && self.item_counter(id).is_some())
             .then_some(UseDenial::TooWet),
             "DIVE_TANK" if !self.worn_armor_ids().any(|worn| worn == id) => {
                 Some(UseDenial::NotWorn)

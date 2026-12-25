@@ -5,14 +5,14 @@ use crt_core::{gates, GearDenial, Item, World};
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
 use crate::{
     controls::{
-        gear::{entry_item, entry_row, Choice, Verb},
+        gear::{entry_item, entry_row, Choice, Verb, COUNT},
         uses::PANEL,
         PanelMenu, Session,
     },
     messages::Message,
 };
 
-pub(super) fn kind_name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
+pub(crate) fn kind_name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
     let def = world.item_definition(kind);
     def.map_or_else(|| world.item_id(kind), |def| language.item_name(def))
 }
@@ -305,7 +305,7 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
             ];
             choices.push((choice, cells));
         }
-        for it in carried() {
+        for it in world.instances() {
             if world.bandolier_room(host, it.id).is_err() {
                 continue;
             }
@@ -318,7 +318,10 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
             let cells = [
                 tr("채우기", "Store").to_owned(),
                 kind_name(language, world, it.kind).to_owned(),
-                format!("×{}", world.item_units(it.id)),
+                match it.position {
+                    Some(_) => format!("×{} {}", world.item_units(it.id), tr("바닥", "floor")),
+                    None => format!("×{}", world.item_units(it.id)),
+                },
             ];
             choices.push((choice, cells));
         }
@@ -339,5 +342,8 @@ pub(crate) fn page(game: &Session, key: u64, menu: &PanelMenu, language: Languag
         .filter_map(|(at, (choice, cells))| row(language, world, menu, choice, cells, at == 0))
         .collect();
     list.action('.', tr("실행", "Do it"));
+    if world.bandolier_spec(host).is_some() {
+        list.action(COUNT, tr("수량", "Count"));
+    }
     list
 }

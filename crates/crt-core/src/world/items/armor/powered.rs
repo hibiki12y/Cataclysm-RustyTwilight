@@ -35,6 +35,8 @@ pub enum WearDenial {
     OnlyOne,
     /// Other components still hang on the exoskeleton.
     ComponentsWorn,
+    /// Shoes are on, and this would go over or under them.
+    Footwear,
 }
 
 /// The body parts, both hands, both feet and the mouth.
@@ -70,27 +72,79 @@ impl World<'_> {
             .is_some_and(|d| d.flags.contains(flag))
     }
 
-    fn power_piece(&self, item: Item) -> bool {
+    pub(in crate::world) fn power_piece(&self, item: Item) -> bool {
         [EXO, EXTERNAL, PLATING, MOD]
             .iter()
             .any(|flag| self.gear_flag(item, flag))
     }
 
-    fn worn_gear(&self) -> impl Iterator<Item = (Item, [bool; PARTS])> + '_ {
-        self.worn_armor_ids().filter_map(|id| {
-            let kind = self.instance(id)?.kind;
-            Some((kind, cover(self.armor_stats(kind)?)))
-        })
+    /// BN `Character::is_wearing_shoes` for one of the worn garments: whether
+    /// it is footwear on a foot that the new item also covers, and stays on.
+    fn shoe_in_the_way(&self, old: Item, kind: Item, new: ArmorStats) -> bool {
+        const NOT_SHOES: [&str; 5] = ["BELTED", "PERSONAL", "AURA", "SEMITANGIBLE", "SKINTIGHT"];
+        let Some(on) = self.armor_stats(old) else {
+            return false;
+        };
+        !NOT_SHOES.iter().any(|flag| self.gear_flag(old, flag))
+            && [Side::Left, Side::Right]
+                .into_iter()
+                .any(|side| on.covers_foot(side) && new.covers_foot(side))
+            // CRT takes the old pair off by itself on a change of clothes.
+            && !self.garments_clash(old, kind, new)
+    }
+
+    fn shoes_refuse(&self, kind: Item, worn: &[Item]) -> bool {
+        let goes_over = self.gear_flag(kind, "OVERSIZE") && self.gear_flag(kind, "OUTER");
+        let free = [
+            "SKINTIGHT",
+            "BELTED",
+            "PERSONAL",
+            "AURA",
+            "SEMITANGIBLE",
+            PLATING,
+        ];
+        !goes_over
+            && !free.iter().any(|flag| self.gear_flag(kind, flag))
+            && self
+                .armor_stats(kind)
+                .is_some_and(|new| worn.iter().any(|&old| self.shoe_in_the_way(old, kind, new)))
     }
 
     /// BN `Character::can_wear`, its part about power armor.
     pub(in crate::world) fn wear_denial_of(&self, kind: Item) -> Option<WearDenial> {
+        let worn: Vec<_> = self
+            .worn_armor_ids()
+            .filter_map(|id| Some(self.instance(id)?.kind))
+            .collect();
+        self.wear_denial_over(kind, &worn)
+    }
+
+    /// The same for anyone who wears `worn`.
+    pub(in crate::world) fn wear_denial_over(
+        &self,
+        kind: Item,
+        worn: &[Item],
+    ) -> Option<WearDenial> {
         use WearDenial as No;
+        // BN `MAX_WORN_PER_TYPE`, for pieces that no layer rule limits.
+        if self.worn_plainly(kind) {
+            let same = worn.iter().filter(|&&old| old == kind).count();
+            if same >= MOST_OF_A_TYPE || same > 0 && self.gear_flag(kind, "ONLY_ONE") {
+                return Some(No::OnlyOne);
+            }
+        }
         if !self.in_wave(gates::ITEMS_POWER_ARMOR) {
             return None;
         }
+        if self.gear_flag(kind, "EXOSUIT") && worn.iter().any(|&old| self.gear_flag(old, "EXOSUIT"))
+        {
+            return Some(No::SecondExoskeleton);
+        }
         let new = cover(self.armor_stats(kind)?);
-        let worn: Vec<_> = self.worn_gear().collect();
+        let worn: Vec<_> = worn
+            .iter()
+            .filter_map(|&old| Some((old, cover(self.armor_stats(old)?))))
+            .collect();
         let has = |item, flag| self.gear_flag(item, flag);
         let exo = worn.iter().any(|&(old, _)| has(old, EXO));
         let armored = exo
@@ -101,7 +155,11 @@ impl World<'_> {
             let blocked = armored
                 && !has(kind, "POWERARMOR_COMPATIBLE")
                 && worn.iter().any(|&(_, parts)| meet(parts, new));
-            return blocked.then_some(No::UnderPowerArmor);
+            if blocked {
+                return Some(No::UnderPowerArmor);
+            }
+            let olds: Vec<_> = worn.iter().map(|&(old, _)| old).collect();
+            return self.shoes_refuse(kind, &olds).then_some(No::Footwear);
         }
         for &(old, parts) in &worn {
             if meet(parts, new) && !has(old, "POWERARMOR_COMPATIBLE") && !self.power_piece(old) {
@@ -144,6 +202,10 @@ impl World<'_> {
                 }
             }
         }
+        let olds: Vec<_> = worn.iter().map(|&(old, _)| old).collect();
+        if self.shoes_refuse(kind, &olds) {
+            return Some(No::Footwear);
+        }
         let same = worn.iter().filter(|&&(old, _)| old == kind).count();
         (same >= MOST_OF_A_TYPE || same > 0 && has(kind, "ONLY_ONE")).then_some(No::OnlyOne)
     }
@@ -155,18 +217,25 @@ impl World<'_> {
         if !it.equipped {
             return self.wear_denial_of(it.kind);
         }
-        if !self.in_wave(gates::ITEMS_POWER_ARMOR) || !self.gear_flag(it.kind, EXO) {
-            return None;
-        }
-        let depends = self.worn_armor_ids().any(|other| {
-            other != id
-                && self.instance(other).is_some_and(|o| {
-                    [EXTERNAL, PLATING, MOD]
-                        .iter()
-                        .any(|flag| self.gear_flag(o.kind, flag))
-                })
-        });
-        depends.then_some(WearDenial::ComponentsWorn)
+        let others = self.worn_armor_ids().filter(|&other| other != id);
+        let others = others.filter_map(|other| Some(self.instance(other)?.kind));
+        self.holds_components(it.kind, others)
+            .then_some(WearDenial::ComponentsWorn)
+    }
+
+    /// Whether `kind` is an exoskeleton that some of `others` hang on.
+    pub(in crate::world) fn holds_components(
+        &self,
+        kind: Item,
+        mut others: impl Iterator<Item = Item>,
+    ) -> bool {
+        self.in_wave(gates::ITEMS_POWER_ARMOR)
+            && self.gear_flag(kind, EXO)
+            && others.any(|other| {
+                [EXTERNAL, PLATING, MOD]
+                    .iter()
+                    .any(|flag| self.gear_flag(other, flag))
+            })
     }
 
     /// Whether a running item of this type draws on the interface or a UPS

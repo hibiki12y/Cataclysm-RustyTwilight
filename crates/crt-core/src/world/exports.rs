@@ -278,6 +278,7 @@ pub use super::tactics::AttackSupport;
 pub use super::tactics::AttackText;
 pub use super::tactics::CombatCondition;
 pub use super::tactics::NamedClock;
+pub use super::tactics::{ArrestAnswer, ArrestOutcome};
 pub use super::timed_events::TimedEvent;
 pub use super::timed_events::TimedEventKind;
 pub use super::timed_events::TimedEventNotice;

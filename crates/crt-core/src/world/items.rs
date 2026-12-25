@@ -1677,6 +1677,7 @@ impl World<'_> {
                 .catalog()
                 .combat_armor_stats(item)
                 .or_else(|| self.split_armor(item).map(|split| split.stats))
+                .or_else(|| self.plain_armor(item).map(|plain| plain.0))
         } else {
             self.map.catalog().armor_stats(item)
         }

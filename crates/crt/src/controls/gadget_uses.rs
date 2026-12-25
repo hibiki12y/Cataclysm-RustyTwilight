@@ -34,8 +34,10 @@ const PAYLOAD_LIMIT: u64 = 1 << 32;
 /// BN `string_input_popup` of an inscription.
 const TEXT_LIMIT: usize = 128;
 
+/// Rows of the paint page whose colour is for the items on the square.
+const ON_ITEMS: u64 = 7;
 /// Colours that a painting tool offers.
-const COLORS: &[(&str, &str)] = &[
+pub(crate) const COLORS: &[(&str, &str)] = &[
     ("red", "빨강"),
     ("orange", "주황"),
     ("yellow", "노랑"),
@@ -295,6 +297,18 @@ fn ladder(game: &mut Session, tool: u64, at: Point) -> Result<Step> {
 
 fn paint(game: &mut Session, tool: u64, at: Point, color: &str) -> Result<Step> {
     let world = &mut game.mission.world;
+    // The brush takes the paint off the things on the square as well.
+    let painted = world
+        .paintable_items(at)
+        .iter()
+        .any(|&id| world.item_tint(id).is_some());
+    if color.is_empty() && painted {
+        world.paint_items(tool, at, "")?;
+        if !world.tile_mark(at).is_some_and(|mark| mark.paint.is_some()) {
+            good(game, "칠을 벗겨 냈습니다.", "You strip the paint.");
+            return Ok(Step::Then(After::Map));
+        }
+    }
     if color.is_empty() && !world.tile_mark(at).is_some_and(|mark| mark.paint.is_some()) {
         return refused(
             "거기에는 지울 칠이 없습니다.",
@@ -367,8 +381,15 @@ fn on_page(game: &mut Session, key: Key, deed: &Deed) -> Result<Step> {
         (Page::Paint, Deed::Act('.')) => match key.color.checked_sub(1) {
             None => Ok(ink_text(&game.mission.world, square(key.payload))),
             Some(color) => {
+                let at = square(key.payload);
+                if let Some(color) = color.checked_sub(ON_ITEMS) {
+                    let (color, _) = COLORS.get(color as usize).context("no such colour")?;
+                    game.mission.world.paint_items(tool, at, color)?;
+                    good(game, "물건을 칠했습니다.", "You paint the items.");
+                    return Ok(Step::Then(After::Map));
+                }
                 let (color, _) = COLORS.get(color as usize).context("no such colour")?;
-                paint(game, tool, square(key.payload), color)
+                paint(game, tool, at, color)
             }
         },
         (Page::Ink | Page::Paint, Deed::Text { field, text }) if field == "ink" => {
@@ -530,7 +551,23 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
                     tr("바닥을 이 색으로 칠합니다.", "Paint the floor this colour."),
                 )
             });
-            write.into_iter().chain(colors).collect()
+            let things = !world.paintable_items(square(key.payload)).is_empty();
+            let on_items = COLORS
+                .iter()
+                .zip(ON_ITEMS + 1..)
+                .filter(|_| things)
+                .filter_map(|(&(en, ko), color)| {
+                    entry(
+                        key.payload,
+                        color,
+                        [tr("물건 칠하기", "Paint items"), tr(ko, en), String::new()],
+                        tr(
+                            "이 칸의 물건을 이 색으로 칠합니다.",
+                            "Paint the items there this colour.",
+                        ),
+                    )
+                });
+            write.into_iter().chain(colors).chain(on_items).collect()
         }
         Page::Items => carried()
             .filter_map(|it| {

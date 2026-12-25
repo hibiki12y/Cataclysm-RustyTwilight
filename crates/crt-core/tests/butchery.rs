@@ -709,3 +709,32 @@ fn the_blood_draw_kit_draws_from_the_body_on_the_square() {
         }
     }
 }
+
+/// What: the acid blood of a body damages the kit one time in three, as BN
+/// `inc_damage(DT_ACID)`. Why: the kit came out unharmed. How: draw from an
+/// acidic zombie in many games until both ends are seen.
+#[test]
+fn acidic_blood_damages_the_kit() {
+    let mut seen = [false; 2];
+    for seed in 0..60 {
+        let hands = Hands { seed, ..PLAIN };
+        let (mut w, _) = with_body(&hands, &["vacutainer"], "mon_zombie_acidic");
+        // Seed `wear_rolls` so each loop checks a distinct acid-damage roll.
+        w.seed_combat(seed);
+        let kit = w
+            .instances()
+            .find(|it| w.item_id(it.kind) == "vacutainer")
+            .unwrap()
+            .id;
+        w.apply(Action::Step(Direction::East));
+        let drawn = w.draw_blood(kit, true).unwrap();
+        assert!(drawn.acid);
+        let hurt = drawn.damaged || drawn.melted;
+        assert_eq!(w.instance(kit).is_none(), drawn.melted);
+        seen[usize::from(hurt)] = true;
+        if seen == [true; 2] {
+            return;
+        }
+    }
+    panic!("{seen:?}");
+}

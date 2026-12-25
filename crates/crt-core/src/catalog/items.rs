@@ -511,6 +511,9 @@ pub(super) struct ItemCatalog {
     extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     blockers: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     sense_gear: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
+    /// What no table above can wear. A campaign asks
+    /// [`crate::World::armor_stats`], which knows its rule wave.
+    plain: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     pub(super) blades: BTreeMap<Item, (WeaponStats, DurabilityStats)>,
     pub(super) bandage: Option<BandageStats>,
     pub(super) battery_capacity: Option<u16>,
@@ -530,6 +533,10 @@ impl Catalog {
 
     pub(crate) fn sense_gear(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
         self.items.sense_gear.get(&item).copied()
+    }
+
+    pub(crate) fn plain_gear(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
+        self.items.plain.get(&item).copied()
     }
 
     pub(crate) fn filter_hood(&self, item: Item) -> Option<(ArmorStats, ArmorProfile, u16)> {
@@ -633,6 +640,9 @@ impl Catalog {
             }
             // Legacy standalone books were registered as generic items only.
             if equipment {
+                if let Some(piece) = extra.plain.remove(&old) {
+                    self.items.plain.insert(key, piece);
+                }
                 if let Some(piece) = extra.sense_gear.remove(&old) {
                     self.items.sense_gear.insert(key, piece);
                 }
@@ -1154,6 +1164,18 @@ impl Sources {
                             loaded.max_damage.unwrap_or(4),
                         ) {
                             catalog.extremities.insert(item, (stats, profile));
+                        }
+                    }
+                }
+                if armor.is_none() && !catalog.split.contains_key(&item) {
+                    if let Some(stats) = ArmorStats::plain(def, &loaded.slot)
+                        .with_context(|| format!("{}: {id}", loaded.location))?
+                    {
+                        let max = loaded.max_damage.unwrap_or(4);
+                        if let Ok(profile) =
+                            ArmorProfile::read(stats, def, &loaded.slot, &cloth, max)
+                        {
+                            catalog.plain.insert(item, (stats, profile));
                         }
                     }
                 }

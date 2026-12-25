@@ -1,4 +1,5 @@
 pub(crate) mod alarm;
+mod arrest;
 mod artifacts;
 mod bionic_powers;
 mod body;
@@ -435,6 +436,8 @@ impl<'a> Session<'a> {
             let opened = session.open_panel("sleep-question");
             debug_assert!(opened.is_ok(), "the question of sleep is a panel");
         }
+        let opened = session.arrest_order();
+        debug_assert!(opened.is_ok(), "the order of arrest is a panel");
         session
     }
 
@@ -960,6 +963,7 @@ impl<'a> Session<'a> {
         self.mission.world.minirose_dead_mans_switch();
         self.teach();
         self.tell_theft();
+        self.arrest_order()?;
         self.remember();
         self.leave_memorial();
         Ok(slept)
@@ -1002,6 +1006,9 @@ impl<'a> Session<'a> {
         }
         if self.autodrive_takes(key) {
             return self.autodrive_key(key);
+        }
+        if self.mode == Mode::Move && key != 'r' && self.mission.world.arrest_question().is_some() {
+            return self.arrest_order();
         }
         if let Some(def) = panels::bound_to(key).filter(|_| self.mode == Mode::Move) {
             return self.open_panel(def.id);

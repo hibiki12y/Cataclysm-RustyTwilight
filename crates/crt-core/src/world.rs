@@ -1000,6 +1000,7 @@ impl<'a> World<'a> {
                         moves
                     };
                 }
+                cost = self.dive_tank_change_moves(id).unwrap_or(cost);
                 self.toggle_instance(id)
             }
             Action::SetShieldSide(id, side) => {

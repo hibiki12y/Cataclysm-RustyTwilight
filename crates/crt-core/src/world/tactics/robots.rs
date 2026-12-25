@@ -4,7 +4,7 @@
 //! Each rule is registered in `named/table.rs` and gated strictly on
 //! `gates::ROBOT_LAW`. Friendly robots never target the player.
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -51,16 +51,180 @@ impl Memory for SearchlightState {
 pub(in crate::world) struct LawState {
     pub warnings: u8,
     pub cuffed: bool,
+    /// A riot robot has ordered the survivor to be cuffed and waits.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asked: bool,
+    /// Feigning death is among the answers to that order.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub feign: bool,
+    /// A feigned fit holds the robot off until this time.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub calm_until: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+/// The answers to the order of a riot robot (BN `mattack::riotbot`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ArrestAnswer {
+    Allow,
+    Resist,
+    FeignDeath,
+}
+
+/// What came of an answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ArrestOutcome {
+    Cuffed,
+    SlippedOut,
+    Gassed,
+    /// The robot took the fit for a real one and backed off.
+    Fooled,
+    /// The fit fooled nobody, and the robot sprayed tear gas.
+    SeenThrough,
+}
+
+impl World<'_> {
+    /// The riot robot that waits for an answer, by its slot, and whether
+    /// feigning death is one of the answers.
+    fn arresting_robot(&self) -> Option<(usize, LawState)> {
+        self.zombies.iter().find_map(|actor| {
+            let state = actor.recall::<LawState>("RIOTBOT")?;
+            state.asked.then_some((actor.spawn_index, state))
+        })
+    }
+
+    /// Whether a riot robot waits for an answer. The value tells whether
+    /// feigning death is offered.
+    pub fn arrest_question(&self) -> Option<bool> {
+        if self.hp == 0 {
+            return None;
+        }
+        self.arresting_robot().map(|(_, state)| state.feign)
+    }
+
+    /// Answer the order to be cuffed. BN asks it in a menu that cannot be
+    /// closed, during the turn of the robot.
+    pub fn answer_arrest(&mut self, answer: ArrestAnswer) -> Result<ArrestOutcome> {
+        ensure!(
+            self.hp > 0 && self.combat_enabled(),
+            "cannot answer arrest right now"
+        );
+        let (slot, mut state) = self.arresting_robot().context("no robot asks")?;
+        ensure!(
+            answer != ArrestAnswer::FeignDeath || state.feign,
+            "no such answer"
+        );
+        state.asked = false;
+        state.feign = false;
+        let mut outcome = ArrestOutcome::Gassed;
+        let mut moves = 0;
+        match answer {
+            ArrestAnswer::Allow => {
+                outcome = self.put_on_cuffs()?;
+                if outcome == ArrestOutcome::Cuffed {
+                    state.cuffed = true;
+                    moves = 300;
+                }
+            }
+            ArrestAnswer::FeignDeath => {
+                let base = self.training().map_or(8, |t| t.stats.intelligence);
+                let wits = i32::from(self.effective_intelligence(base)) - 10;
+                if wits > 1 && self.combat_state().rolls.below(wits as u64) != 0 {
+                    outcome = ArrestOutcome::Fooled;
+                    // BN leaves anger of -0 to -50, which creeps back.
+                    let calm = 20 + self.combat_state().rolls.below(51);
+                    state.calm_until = self.elapsed_moves + calm * SECOND;
+                } else {
+                    outcome = ArrestOutcome::SeenThrough;
+                    moves = 100;
+                }
+            }
+            ArrestAnswer::Resist => {}
+        }
+        if matches!(outcome, ArrestOutcome::Gassed | ArrestOutcome::SeenThrough) {
+            self.spray_tear_gas(slot);
+        }
+        self.set_attack_memory(slot, "RIOTBOT", Some(&state));
+        if moves > 0 {
+            self.work(self.elapsed_cost(moves))?;
+        }
+        Ok(outcome)
+    }
+
+    /// Cuffs into the hands, unless quick hands or the uncanny dodge slip out.
+    fn put_on_cuffs(&mut self) -> Result<ArrestOutcome> {
+        let kind = self
+            .map
+            .catalog()
+            .item_kind("e_handcuffs")
+            .context("no handcuffs in this data")?;
+        let cuffs = self.insert_items(kind, 1, None)?;
+        let now = self.elapsed_moves;
+        let uncanny = self.uncanny_evade(now);
+        // BN: a dexterity above 13, and one chance in (dex - 11) to fail.
+        let dexterity = self.survivor.map_or(8, |s| u64::from(s.dexterity));
+        let deft = dexterity > 13 && self.combat_state().rolls.below(dexterity - 11) != 0;
+        if uncanny || deft {
+            return Ok(ArrestOutcome::SlippedOut);
+        }
+        self.items.equip_weapon(Some(cuffs));
+        let charge = self.tool_capacity(cuffs);
+        // Without the rules of the combat tools the cuffs are inert.
+        let _ = self.activate_ehandcuffs(cuffs, charge);
+        Ok(ArrestOutcome::Cuffed)
+    }
+
+    fn spray_tear_gas(&mut self, slot: usize) {
+        let Some(index) = self.monster_index(slot) else {
+            return;
+        };
+        let pos = self.zombies[index].position;
+        for dy in -2..=2_i32 {
+            for dx in -2..=2_i32 {
+                let x = u16::try_from(i32::from(pos.x) + dx);
+                let y = u16::try_from(i32::from(pos.y) + dy);
+                let (Ok(x), Ok(y)) = (x, y) else { continue };
+                let dest = Point { x, y };
+                if self.map.standing_cost(dest).is_some() && self.sees(pos, dest) {
+                    let intensity = 1 + self.combat_state().rolls.below(3) as u8;
+                    let _ = self.place_field(dest, "fd_tear_gas", intensity);
+                }
+            }
+        }
+    }
 }
 
 impl Memory for LawState {
     fn validate(
         &self,
-        _world: &World<'_>,
+        world: &World<'_>,
         _map: &Map<'_>,
-        _actor: &Monster<'_>,
-        _now: u64,
+        actor: &Monster<'_>,
+        now: u64,
     ) -> Result<()> {
+        if self.asked || self.feign || self.calm_until != 0 {
+            ensure!(
+                world.in_wave(gates::MISC_SURFACE_TOOLS),
+                "riotbot arrest state requires misc-surface-tools wave"
+            );
+            ensure!(
+                actor
+                    .definition
+                    .is_some_and(|def| def.tactics.declared.contains_key("RIOTBOT")),
+                "arrest state belongs only to RIOTBOT"
+            );
+            ensure!(
+                !self.feign || self.asked,
+                "feign flag requires pending arrest question"
+            );
+            ensure!(
+                self.calm_until <= now.saturating_add(70 * SECOND),
+                "invalid riotbot calm_until timestamp"
+            );
+        }
         Ok(())
     }
 }
@@ -249,6 +413,11 @@ fn perform_riotbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perf
         .recall::<LawState>("RIOTBOT")
         .unwrap_or_default();
     state.cuffed = cuffed;
+    // Uncuffed and unanswered or fooled, the robot does nothing more.
+    if state.asked || turn.now < state.calm_until {
+        world.set_attack_memory(turn.slot, "RIOTBOT", Some(&state));
+        return Performed::Yes;
+    }
     if turn.now % (60 * SECOND) == 0 && world.environment.is_some() {
         let w = i32::from(world.map.width());
         let h = i32::from(world.map.height());
@@ -286,6 +455,19 @@ fn perform_riotbot(world: &mut World<'_>, turn: &Turn<'_>, _plan: &Plan) -> Perf
         world.noise(pos, 70, turn.now);
         // BN 1-in-10 arrest check after scanning.
         if world.combat_state().rolls.below(10) == 0 {
+            if world.in_wave(gates::MISC_SURFACE_TOOLS) {
+                let base = world.training().map_or(8, |t| t.stats.intelligence);
+                let int = u64::from(world.effective_intelligence(base));
+                // BN offers the trick above 12, at 11 and 12 by chance.
+                state.feign =
+                    int > 12 || int > 10 && world.combat_state().rolls.below(int - 8) != 0;
+                state.asked = true;
+                world.set_attack_memory(turn.slot, "RIOTBOT", Some(&state));
+                return Performed::Saying(AttackText::new(
+                    "손을 내밀어 수갑을 받으십시오.",
+                    "Present your hands and be cuffed.",
+                ));
+            }
             if let Some(kind) = world.map.catalog().item_kind("e_handcuffs") {
                 if let Ok(cuffs) = world.insert_items(kind, 1, None) {
                     world.items.equip_weapon(Some(cuffs));
@@ -672,6 +854,9 @@ mod tests {
         for _ in 0..40 {
             let plan = prepare_riotbot(&w, &turn).expect("plan");
             perform_riotbot(&mut w, &turn, &plan);
+            if w.arrest_question().is_some() {
+                w.answer_arrest(ArrestAnswer::Allow).unwrap();
+            }
             if player_cuffed(&w) {
                 cuffed = true;
                 break;
@@ -734,5 +919,110 @@ mod tests {
             .unwrap()
             .reaches(gates::ROBOT_LAW));
         let _ = w;
+    }
+
+    /// What: `answer_arrest` rejects dead/uninitialized callers and clears both
+    /// `asked` and `feign`, while `LawState::validate` rejects closed-gate,
+    /// non-`RIOTBOT`, dangling-`feign`, and overlong `calm_until` records. Why:
+    /// stale or tampered arrest memory must not survive restore. How: answer a
+    /// pending question, then mutate saved `memory` fields and restore.
+    #[test]
+    fn law_state_validates_arrest_flags_and_clears_feign() {
+        let riot_spawns = [("mon_riotbot", Point { x: 1, y: 2 })];
+        let mut w = start(Point { x: 0, y: 2 }, &riot_spawns);
+        let slot = w.zombies[0].spawn_index;
+        let pending = LawState {
+            warnings: 1,
+            cuffed: false,
+            asked: true,
+            feign: true,
+            calm_until: 0,
+        };
+        w.set_attack_memory(slot, "RIOTBOT", Some(&pending));
+        let mut dead = w.clone();
+        dead.hp = 0;
+        assert!(dead.answer_arrest(ArrestAnswer::Resist).is_err());
+
+        assert_eq!(
+            w.answer_arrest(ArrestAnswer::Resist).unwrap(),
+            ArrestOutcome::Gassed
+        );
+        let after = w.zombies[0].recall::<LawState>("RIOTBOT").unwrap();
+        assert!(!after.asked && !after.feign);
+
+        let restore_mut = |base: &World<'static>,
+                           spawns: &[(&str, Point)],
+                           wave: Wave,
+                           mem: &str,
+                           state: Value| {
+            let mut snap: Value = serde_json::to_value(base.snapshot().unwrap()).unwrap();
+            snap["wave"] = serde_json::to_value(wave).unwrap();
+            snap["zones"][0]["monsters"][0]["timers"] = json!({
+                "ready": {},
+                "holding_until": 0,
+                "state": { "attacks": { mem: { "ready_at": 0, "memory": state } } }
+            });
+            let mut into = bare(Point { x: 0, y: 2 }, spawns);
+            into.enable_wave(wave).unwrap();
+            into.enable_injuries().unwrap();
+            into.enable_combat().unwrap();
+            into.enable_environment(Calendar::default(), 42).unwrap();
+            into.enable_senses(Calendar::default()).unwrap();
+            into.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| {
+                Ok(bare(Point { x: 0, y: 2 }, spawns))
+            })
+        };
+
+        // Valid current-wave calm_until at the exact 70s cap restores cleanly.
+        assert!(restore_mut(
+            &w,
+            &riot_spawns,
+            Wave::CURRENT,
+            "RIOTBOT",
+            json!({"warnings": 1, "cuffed": false, "calm_until": 70 * SECOND}),
+        )
+        .is_ok());
+
+        // Overlong calm_until (> now + 70s) is rejected.
+        assert!(restore_mut(
+            &w,
+            &riot_spawns,
+            Wave::CURRENT,
+            "RIOTBOT",
+            json!({"warnings": 1, "cuffed": false, "calm_until": 70 * SECOND + 1}),
+        )
+        .is_err());
+
+        // Dangling feign without asked is rejected.
+        assert!(restore_mut(
+            &w,
+            &riot_spawns,
+            Wave::CURRENT,
+            "RIOTBOT",
+            json!({"warnings": 1, "cuffed": false, "asked": false, "feign": true}),
+        )
+        .is_err());
+
+        // Closed-gate save rejects arrest fields.
+        assert!(restore_mut(
+            &w,
+            &riot_spawns,
+            Wave::of_release("0.209.0").unwrap(),
+            "RIOTBOT",
+            json!({"warnings": 1, "cuffed": false, "asked": true}),
+        )
+        .is_err());
+
+        // COPBOT shares LawState but must reject RIOTBOT arrest fields.
+        let cop_spawns = [("mon_copbot", Point { x: 1, y: 2 })];
+        let cop = start(Point { x: 0, y: 2 }, &cop_spawns);
+        assert!(restore_mut(
+            &cop,
+            &cop_spawns,
+            Wave::CURRENT,
+            "COPBOT",
+            json!({"warnings": 1, "cuffed": false, "asked": true}),
+        )
+        .is_err());
     }
 }

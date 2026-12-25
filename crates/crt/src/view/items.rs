@@ -339,7 +339,9 @@ impl View {
             let (weight, volume) = world.dimensions(*it);
             let name = self.instance_name(&session.mission, *it);
             let letter = world.item_letter(it.id).unwrap_or(' ');
-            let prefix = format!("{marker}{letter}#{:<3} ", it.id);
+            // BN puts a star before a favourite.
+            let star = if world.item_favorite(it.id) { '*' } else { ' ' };
+            let prefix = format!("{marker}{letter}#{:<3}{star}", it.id);
             let quantity = self.item_quantity(&session.mission, *it);
             let detail = format!(" {quantity}   {location}  {}g  {volume}ml", grams(weight));
             let detail = if prefix.width() + name.width() + detail.width() > width {
@@ -1083,15 +1085,29 @@ impl View {
             && world.ranged_enabled()
             && selected.is_some_and(|it| world.can_throw(it.id))
         {
-            tr(
-                "W/S 선택   숫자 번호 입력   * 수량   @ 투척",
-                "W/S select   Type item ID   * count   @ throw",
-            )
+            if world.in_wave(crt_core::gates::UI_PICKUP_RULES) {
+                tr(
+                    "W/S 선택   숫자 입력   * 수량   @ 투척   O 즐겨찾기",
+                    "W/S select   ID   * count   @ throw   O Favorite",
+                )
+            } else {
+                tr(
+                    "W/S 선택   숫자 번호 입력   * 수량   @ 투척",
+                    "W/S select   Type item ID   * count   @ throw",
+                )
+            }
         } else if !nearby {
-            tr(
-                "W/S 선택   숫자 번호 입력   * 수량   +/- 조절",
-                "W/S select   Type item ID   * count   +/- adjust",
-            )
+            if world.in_wave(crt_core::gates::UI_PICKUP_RULES) {
+                tr(
+                    "W/S 선택   숫자 입력   * 수량   +/-   O 즐겨찾기",
+                    "W/S select   ID   * count   +/-   O Favorite",
+                )
+            } else {
+                tr(
+                    "W/S 선택   숫자 번호 입력   * 수량   +/- 조절",
+                    "W/S select   Type item ID   * count   +/- adjust",
+                )
+            }
         } else if world.dangerous_pickups() {
             tr(
                 "위험한 운반 허용  ·  무게 한도의 4배까지",

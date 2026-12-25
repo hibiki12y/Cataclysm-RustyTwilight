@@ -8,7 +8,7 @@ use super::{gear_denial::GearDenial, holsters::SewSpec, World};
 use crate::catalog::{ClothingMod, ClothingModType, DamageType};
 use crate::crafting::{Component, Requirements};
 use crate::world::gates;
-use crate::{ItemDefinition, Point};
+use crate::{BodyPart, ItemDefinition, Point};
 use anyhow::Result;
 
 /// Aggregated BN `clothing_mod` adjustments for one garment.
@@ -85,7 +85,8 @@ impl World<'_> {
         if mods.is_empty() {
             return out;
         }
-        let Some(item) = self.instance(id) else {
+        // A resident's clothes lie in the store of held items.
+        let Some(item) = self.instance(id).or_else(|| self.cargo_item(id)) else {
             return out;
         };
         let Some(def) = self.item_definition(item.kind) else {
@@ -115,6 +116,26 @@ impl World<'_> {
     pub(in crate::world) fn garment_warmth(&self, id: u64, def: &ItemDefinition) -> i16 {
         let extra = self.clothing_mod_stats(id).warmth;
         (f32::from(def.warmth) + extra) as i16
+    }
+
+    /// What the mods of the bedding on `at` add to BN `floor_item_warmth`.
+    pub(in crate::world) fn bedding_mod_warmth(&self, at: Point) -> i64 {
+        if !self.in_wave(gates::ITEMS_CLOTHING_MODS) {
+            return 0;
+        }
+        self.instances()
+            .filter(|it| it.position == Some(at))
+            .filter_map(|it| {
+                let def = self.item_definition(it.kind)?;
+                let stats = self.armor_stats(it.kind)?;
+                let covers = [BodyPart::Torso, BodyPart::LegL, BodyPart::LegR]
+                    .into_iter()
+                    .any(|part| stats.covers_on(part, None));
+                let warmth = |w: i16| 60 * i64::from(w) * def.volume_ml / 2500;
+                (covers && def.volume_ml > 250)
+                    .then(|| warmth(self.garment_warmth(it.id, def)) - warmth(def.warmth))
+            })
+            .sum()
     }
 
     /// BN `item::get_storage`: a mod counts in quarters of a litre.
@@ -394,7 +415,8 @@ impl World<'_> {
     }
 
     /// BN `item::inc_damage` on the garment. True if that destroyed it.
-    fn sewing_damage(&mut self, id: u64) -> Result<bool> {
+    /// One level of damage, or the end of an item past its last one.
+    pub(in crate::world) fn sewing_damage(&mut self, id: u64) -> Result<bool> {
         let kind = self.instance(id).ok_or(GearDenial::Gone)?.kind;
         let before = self.item_damage(id);
         if self.garment_reinforced(id) {

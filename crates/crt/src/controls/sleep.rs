@@ -133,6 +133,12 @@ fn line(news: &BodyNews) -> Option<Message> {
         Some(false) => return warn("알람이 울립니다.", "Your alarm is going off."),
         None => {}
     }
+    if news.slept_through {
+        return warn(
+            "알람이 울리는 동안 계속 잔 것 같습니다.",
+            "It looks like you've slept through the alarm…",
+        );
+    }
     if news.early {
         return warn(
             "알람보다 먼저 깬 것 같습니다.",

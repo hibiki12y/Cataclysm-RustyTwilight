@@ -158,7 +158,8 @@ impl Inventory<'_> {
             } else {
                 let def = row.def;
                 let can_run = crate::world::items::active::is_tool(def)
-                    && crate::world::items::active::cannot_run(def, &def.tool_cells).is_none()
+                    && (crate::world::items::active::cannot_run(def, &def.tool_cells).is_none()
+                        || self.suits_enabled && crate::world::items::active::suit_runs(def))
                     && crate::world::items::active::left_running(data, row.id);
                 if counter > 0 {
                     let state = gear.native.get_or_insert_with(Default::default);

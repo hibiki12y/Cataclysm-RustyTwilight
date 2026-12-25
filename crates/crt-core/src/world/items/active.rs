@@ -119,8 +119,25 @@ impl World<'_> {
     pub(in crate::world) fn refused_run(&self, def: &ItemDefinition) -> Option<ToolEffect> {
         let music =
             self.in_wave(gates::SM_RECREATION) && crate::world::recreation::plays_music(def);
-        cannot_run(def, self.cells_of(def)).filter(|_| !music)
+        // An exo-suit fills its own charges from a UPS (`recharge_from_ups`).
+        let exosuit = self.in_wave(gates::ITEMS_POWER_ARMOR) && is_exosuit(def);
+        cannot_run(def, self.cells_of(def))
+            .filter(|&why| !music && !(exosuit && why == ToolEffect::Ups))
     }
+}
+
+fn is_exosuit(def: &ItemDefinition) -> bool {
+    def.id.starts_with("exosuit_")
+}
+
+/// Whether a BN item of this type keeps running as a suit or a part of one,
+/// which the rules of power armor feed.
+pub(in crate::world) fn suit_runs(def: &ItemDefinition) -> bool {
+    let part = def
+        .flags
+        .iter()
+        .any(|f| f.starts_with("POWERARMOR_") && f != "POWERARMOR_COMPATIBLE");
+    is_exosuit(def) || part && def.tool_capacity == 0
 }
 
 /// Whether some switch of the catalog leaves the type `id` running.

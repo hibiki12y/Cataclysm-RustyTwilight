@@ -97,10 +97,31 @@ pub(crate) fn owns(row: u64) -> bool {
     (TAG..END).contains(&row) || entry_item(row).is_some()
 }
 
+/// The action that asks for a number of rounds, as BN's left and right keys
+/// set it in the reload list.
+pub(crate) const COUNT: char = 'n';
+const ROUNDS: &str = "rounds";
+
 pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    if !matches!(deed, Deed::Act('.')) {
-        bail!("no such action");
-    }
+    let load = Choice::read(row).filter(|choice| choice.verb == Verb::Load);
+    let count = match deed {
+        Deed::Act('.') => u16::MAX,
+        Deed::Act(COUNT) if load.is_some() => {
+            return Ok(Step::Text {
+                field: ROUNDS,
+                label: ("넣을 발수", "Rounds to store"),
+                text: String::new(),
+                limit: 5,
+            });
+        }
+        Deed::Text { field, text } if field == ROUNDS && load.is_some() => text
+            .trim()
+            .parse()
+            .ok()
+            .filter(|&n| n > 0)
+            .context("give a number of rounds")?,
+        _ => bail!("no such action"),
+    };
     if entry_item(row).is_some() {
         return Ok(Step::Page(row));
     }
@@ -123,7 +144,7 @@ pub(crate) fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> 
     let moves = match verb {
         Verb::Draw => world.draw_holstered(host, other)?,
         Verb::Store => world.holster_item(host, other)?,
-        Verb::Load => world.load_bandolier(host, other, u16::MAX)?,
+        Verb::Load => world.load_bandolier(host, other, count)?,
         Verb::Unload => world.unload_bandolier(host)?,
         _ => bail!("no such row"),
     };
@@ -172,3 +193,7 @@ mod sewing_tests;
 #[cfg(test)]
 #[path = "gear_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "gear_reload_tests.rs"]
+mod reload_tests;

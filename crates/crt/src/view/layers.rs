@@ -12,6 +12,10 @@ use super::{
 pub(crate) fn wear_denial_words(why: WearDenial) -> (&'static str, &'static str) {
     use WearDenial as No;
     match why {
+        No::Footwear => (
+            "이미 신발을 신고 있습니다.",
+            "You're already wearing footwear!",
+        ),
         No::OverGear => (
             "다른 장비 위에는 파워 아머를 입을 수 없습니다.",
             "Can't wear power armor over other gear.",

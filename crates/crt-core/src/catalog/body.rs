@@ -537,6 +537,71 @@ impl ArmorStats {
         }))
     }
 
+    /// Every other garment that BN lets a person wear: a holster on "either"
+    /// leg, a belt with no coverage, a ring that covers nothing. A sided name
+    /// is the left limb, as for power armor. Armor plates, mounted pieces,
+    /// splints and pet armor keep their own rules.
+    pub(super) fn plain(def: &ItemDefinition, record: &Value) -> Result<Option<Self>> {
+        let special = def.flags.iter().any(|flag| {
+            matches!(flag.as_str(), "ARMOR_PLATE" | "SPLINT" | "IS_PET_ARMOR")
+                || flag.starts_with("POWERARMOR_") && flag != "POWERARMOR_COMPATIBLE"
+        });
+        if special
+            || !matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR")
+            || record.get("consumed_slots").is_some()
+        {
+            return Ok(None);
+        }
+        let mut portions = match record.get("armor_portion_data") {
+            Some(portions) => portions.clone(),
+            None => {
+                let mut one = serde_json::Map::new();
+                if let Some(covers) = record.get("covers") {
+                    one.insert("covers".into(), covers.clone());
+                }
+                if let Some(coverage) = record.get("coverage") {
+                    one.insert("coverage".into(), coverage.clone());
+                }
+                let empty = record.get("encumbrance").and_then(Value::as_u64);
+                let empty = empty.unwrap_or(0);
+                let full = record.get("max_encumbrance").and_then(Value::as_u64);
+                one.insert(
+                    "encumbrance".into(),
+                    serde_json::json!([empty, full.unwrap_or(empty)]),
+                );
+                Value::Array(vec![one.into()])
+            }
+        };
+        let mut covered = false;
+        for portion in portions.as_array_mut().into_iter().flatten() {
+            let Some(covers) = portion.get("covers") else {
+                continue;
+            };
+            let Ok(names) = string_set(covers) else {
+                return Ok(None);
+            };
+            covered |= !names.is_empty();
+            let names: Vec<_> = names
+                .into_iter()
+                .map(|name| match name.to_lowercase().strip_suffix("_either") {
+                    Some(limb) => format!("{limb}_l"),
+                    None => name,
+                })
+                .collect();
+            portion["covers"] = serde_json::to_value(names)?;
+        }
+        if covered {
+            return Self::from_portions(record, &portions);
+        }
+        let number = |key| record.get(key).and_then(Value::as_u64).unwrap_or(0);
+        let small = |n: u64| u16::try_from(n).unwrap_or(u16::MAX);
+        Ok(Some(Self {
+            protection: small(number("material_thickness")),
+            encumbrance: small(number("encumbrance")),
+            ..Self::badge()
+        }))
+    }
+
     /// Power armor frames, plating, externals and mods. They may cover hands,
     /// feet and mouth, which are contacts like those of a sealed suit. BN's
     /// sided `arm_either` and `leg_either` are the left limb here.
