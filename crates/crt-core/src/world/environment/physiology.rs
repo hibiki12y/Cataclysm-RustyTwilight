@@ -471,7 +471,17 @@ impl World<'_> {
         let acid = !indoors && w.acidic && !gear.waterproof;
         self.environmental_damage(cause, illness);
         if !regional && temp < 3500 {
+            let before = self.damage_taken;
             self.environmental_damage(EnvironmentalHarm::Cold, 1 + (3500 - temp) as u16 / 100);
+            if self.damage_taken > before {
+                let news = crate::world::WorldNews::ColdHarm {
+                    part: BodyPart::Torso,
+                    frostbite: false,
+                };
+                if !self.has_news(&news) {
+                    self.tell_news(news);
+                }
+            }
         }
         if !regional && temp > 4000 {
             self.environmental_damage(EnvironmentalHarm::Heat, 1 + (temp - 4000) as u16 / 100);

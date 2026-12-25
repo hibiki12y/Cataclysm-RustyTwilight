@@ -2,7 +2,7 @@
 
 use crt_core::{Catalog, FieldLine, FieldNews, HalluNews, ShotEffect, WorldNews};
 
-use super::marks::Tone;
+use super::{marks::Tone, Language};
 use crate::messages::Message;
 
 pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
@@ -58,6 +58,27 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
         }
         WorldNews::Field(news) => field(news),
         WorldNews::Wail => Message::new(Tone::Danger, "찢어지는 비명 소리!", "A piercing wail!"),
+        WorldNews::ColdHarm { part, frostbite } => {
+            let ko_part = Language::Ko.body_part(*part);
+            let en_part = Language::En.body_part(*part);
+            if *frostbite {
+                Message::new(
+                    Tone::Danger,
+                    &format!("동상 경고! 추위로 {ko_part} 부위가 손상되고 있습니다!"),
+                    &format!("Frostbite warning! Cold is damaging your {en_part}!"),
+                )
+            } else {
+                Message::new(
+                    Tone::Danger,
+                    &format!("저체온증 경고! 추위로 {ko_part} 부위가 손상되고 있습니다!"),
+                    &format!("Hypothermia warning! Cold is damaging your {en_part}!"),
+                )
+            }
+        }
+        WorldNews::FishingGrade(grade) => {
+            let words = crt_core::fishing_grade_words(*grade);
+            Message::new(Tone::Plain, &words.ko, &words.en)
+        }
     };
     Some(message)
 }

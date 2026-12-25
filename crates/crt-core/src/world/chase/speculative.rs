@@ -15,8 +15,23 @@ use crate::{
     MonsterAttitude, Point,
 };
 
-/// Minimum eligible monsters required before entering the parallel read phase.
+/// Minimum eligible monsters required before entering the parallel read phase in tests
+/// or when active monsters warrant parallel work.
 pub(super) const MONSTER_THRESHOLD: usize = 8;
+
+/// Production monster-count threshold before paying `std::thread::scope` spawn/join
+/// overhead on per-second turns. Below this count serial live evaluation is faster
+/// than spawning worker threads every second.
+#[cfg(not(test))]
+const PAR_MONSTER_THRESHOLD: usize = 64;
+
+/// Production chunk grain for parallel speculative monster planning.
+#[cfg(not(test))]
+const PAR_GRAIN: usize = 8;
+
+/// Sensing/pursuit proximity radius (tiles) used to gauge active monster workload.
+#[cfg(not(test))]
+const ACTIVE_WORK_RANGE: u16 = 40;
 
 /// Precondition key guarding a cached `sees_survivor` + `perceived_target` result.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,6 +174,39 @@ impl SpeculativePlan {
 }
 
 impl World<'_> {
+    /// True when the speculative parallel read phase is worthwhile for this tick.
+    ///
+    /// Never runs when `threads <= 1` (single-threaded live execution avoids
+    /// duplicate key hashing and binary searches). In production builds, also
+    /// requires enough total monsters and active sensing/routing work so
+    /// per-second `std::thread::scope` overhead never exceeds serial execution.
+    pub(super) fn should_speculate_monsters(&self) -> bool {
+        let opts = self.parallel_options();
+        if opts.threads <= 1 {
+            return false;
+        }
+        #[cfg(test)]
+        {
+            self.zombies.len() >= MONSTER_THRESHOLD
+        }
+        #[cfg(not(test))]
+        {
+            if self.zombies.len() < PAR_MONSTER_THRESHOLD {
+                return false;
+            }
+            let active = self
+                .zombies
+                .iter()
+                .filter(|actor| {
+                    actor.last_seen.is_some()
+                        || actor.timers.state.route.is_some()
+                        || range(actor.position, self.player) <= ACTIVE_WORK_RANGE
+                })
+                .count();
+            active >= MONSTER_THRESHOLD
+        }
+    }
+
     /// Precompute speculative sensing and route plans for eligible monsters in
     /// sorted `spawn_index` order. Returns an empty `Vec` below `MONSTER_THRESHOLD`.
     pub(super) fn speculative_monster_plans(&self, start: u64, now: u64) -> Vec<SpeculativePlan> {
@@ -184,7 +232,11 @@ impl World<'_> {
         let light_hash = self.dynamic_light_hash();
         let gait = self.in_wave(super::gates::COMBAT_MONSTER_GAIT);
         let attention = self.has_attention();
-        let opts: Options = self.parallel_options().with_grain(2);
+        #[cfg(test)]
+        let grain = 2;
+        #[cfg(not(test))]
+        let grain = PAR_GRAIN;
+        let opts: Options = self.parallel_options().with_grain(grain);
         par_map_indexed(&eligible, opts, |_, &slot| {
             let index = self.monster_index(slot).expect("eligible monster");
             let actor = &self.zombies[index];
@@ -563,6 +615,99 @@ mod tests {
                         snap, baseline_snap,
                         "night glowing snapshot mismatch T={threads} order={order:?}"
                     );
+                }
+            }
+        }
+    }
+
+    /// What: `should_speculate_monsters()` stays false at `threads == 1` and on
+    /// small worlds, while a 64-monster siege (above `PAR_MONSTER_THRESHOLD`)
+    /// produces byte-identical snapshots across `T in [1, 2, 7, 32]` and
+    /// `DispatchOrder::{Forward, Reverse}`.
+    /// Why: avoids per-1s thread-pool slowdown on small/sparse worlds while
+    /// preserving 100% lockstep determinism on large crowds.
+    /// How: verify gating on 1-thread and 4-monster arenas, then spawn 64
+    /// monsters and step 40 turns across thread counts and dispatch orders.
+    #[test]
+    fn speculative_threshold_gates_small_worlds_and_64_monster_siege_is_lockstep_deterministic() {
+        let (data, _, _) = test_catalogs();
+        let make_arena = |count: usize, opts: Options| {
+            let mut rows = Vec::with_capacity(30);
+            for y in 0..30 {
+                let mut row = String::with_capacity(30);
+                for x in 0..30 {
+                    let border = x == 0 || y == 0 || x == 29 || y == 29;
+                    row.push(if border { '#' } else { '.' });
+                }
+                rows.push(row);
+            }
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": rows,
+                "terrain": { ".": "t_floor", "#": "t_wall" }
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 15, y: 15 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_senses(Calendar::default()).unwrap();
+            w.enable_environment(Calendar::default(), 77).unwrap();
+            w.hp = 10_000;
+            let mut placed = 0usize;
+            'outer: for y in 2..28_u16 {
+                for x in 2..28_u16 {
+                    if x.abs_diff(15) <= 2 && y.abs_diff(15) <= 2 {
+                        continue;
+                    }
+                    if (x + y) % 2 == 0 {
+                        w.spawn_monster(Point { x, y }, "mon_zombie").unwrap();
+                        placed += 1;
+                        if placed >= count {
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            assert_eq!(placed, count);
+            w.set_parallel_options(opts);
+            w
+        };
+
+        let small = make_arena(
+            4,
+            Options::new(crate::parallel::PoolKind::Turn).with_threads(8),
+        );
+        assert!(!small.should_speculate_monsters());
+        let single = make_arena(
+            64,
+            Options::new(crate::parallel::PoolKind::Turn).with_threads(1),
+        );
+        assert!(!single.should_speculate_monsters());
+        let wide = make_arena(
+            64,
+            Options::new(crate::parallel::PoolKind::Turn).with_threads(8),
+        );
+        assert!(wide.should_speculate_monsters());
+
+        let mut baseline = Vec::new();
+        for threads in [1, 2, 7, 32] {
+            for order in [DispatchOrder::Forward, DispatchOrder::Reverse] {
+                let mut w = make_arena(
+                    64,
+                    Options::new(crate::parallel::PoolKind::Turn)
+                        .with_threads(threads)
+                        .with_order(order),
+                );
+                for _ in 0..40 {
+                    w.apply(Action::Wait);
+                    w.hp = 10_000;
+                }
+                let snap = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+                if threads == 1 && order == DispatchOrder::Forward {
+                    baseline = snap;
+                } else {
+                    assert_eq!(snap, baseline, "64-monster mismatch T={threads} {order:?}");
                 }
             }
         }

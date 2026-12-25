@@ -72,11 +72,25 @@ pub(super) const FISH: Job = Job {
     plan: rod_plan,
     ready: rod_ready,
     pace: |world, work| world.activity_pace("ACT_FISH", work.order.worker),
+    start: rod_start,
     turn: rod_turn,
     finish: rod_finish,
     check: rod_check,
-    ..Job::PLAIN
 };
+
+/// Why a carried fishing rod cannot be cast right now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FishingDenial {
+    Mounted,
+    Blind,
+    NoWater,
+    TooSmall,
+}
+
+/// Water fish-grade observation (`grade` in `1..=5`), matching BN `iuse::fishing_rod`.
+pub fn fishing_grade_words(grade: u8) -> Words {
+    grade_words(grade)
+}
 
 pub(super) const SET_TRAP: Job = Job {
     id: "set_fish_trap",
@@ -179,10 +193,39 @@ fn grade_words(grade: u8) -> Words {
 impl World<'_> {
     /// A catch needs the records of bodies and of creature deaths, and fish.
     /// The data of a mission without spawn groups has none.
-    fn fishing_enabled(&self) -> bool {
+    pub(in crate::world) fn fishing_enabled(&self) -> bool {
         self.in_wave(gates::ANIMAL_FISHING)
             && self.death_blasts_enabled()
             && !species(self.map().catalog()).is_empty()
+    }
+
+    /// Best adjacent fishable water tile for a survivor's fishing rod, returning
+    /// `(square, grade, grade_words)` or why casting is refused.
+    pub fn fishing_rod_spot(&self) -> Result<(Point, u8, Words), FishingDenial> {
+        if self.is_riding() {
+            return Err(FishingDenial::Mounted);
+        }
+        if self.eyes_fail() {
+            return Err(FishingDenial::Blind);
+        }
+        if !self.fishing_enabled() {
+            return Err(FishingDenial::NoWater);
+        }
+        let water: Vec<Point> = Self::casting_squares(self.player)
+            .filter(|&p| fishable(self.map(), p))
+            .collect();
+        let Some(&at) = water
+            .iter()
+            .find(|&&p| grade_at(self.map(), p) > 0)
+            .or(water.first())
+        else {
+            return Err(FishingDenial::NoWater);
+        };
+        let grade = grade_at(self.map(), at);
+        if grade == 0 {
+            return Err(FishingDenial::TooSmall);
+        }
+        Ok((at, grade, grade_words(grade)))
     }
 
     fn has_action(&self, kind: Item, action: &str) -> bool {
@@ -404,6 +447,18 @@ fn fish_on(world: &mut World<'_>, work: &mut Work, moves: u32, last: bool) -> Re
     Ok(Flow::Go)
 }
 
+fn rod_start(world: &mut World<'_>, work: &mut Work) -> Result<()> {
+    if work.order.worker == Worker::Survivor {
+        if let Some(water) = square(&work.order.target) {
+            let grade = grade_at(world.map(), water);
+            if grade > 0 {
+                world.tell_news(super::WorldNews::FishingGrade(grade));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn rod_turn(world: &mut World<'_>, work: &mut Work) -> Result<Flow> {
     fish_on(world, work, 100, false)
 }
@@ -429,7 +484,13 @@ fn rod_finish(world: &mut World<'_>, work: &mut Work) -> Result<super::work::Fin
                 format!("낚은 것: {names}"),
                 format!("You caught: {names}."),
             ));
+        } else {
+            said.push(Words::new(
+                "아무것도 낚지 못했습니다.",
+                "You didn't catch anything.",
+            ));
         }
+        said.push(grade_words(notes.grade));
     }
     Ok(super::work::Finish { said, next: None })
 }

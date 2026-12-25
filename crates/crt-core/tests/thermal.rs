@@ -323,3 +323,61 @@ fn swimming_soaks_immediately_and_a_nearby_fire_drives_off_water() {
     assert_eq!(body(&control, Torso).wetness, 95);
     assert!(body(&recovering, Torso).centi_c > body(&control, Torso).centi_c);
 }
+
+/// What: cold HP damage emits `WorldNews::ColdHarm` (hypothermia for whole-body
+/// exposure and frostbite on frozen extremities) and emits nothing when warm.
+/// Why: P1-8 survival UX requires explicit hypothermia/frostbite warning logs
+/// whenever cold deals HP damage.
+/// How: advance in `-40C` weather for both `regional = false` and `true` until
+/// HP drops, inspect `take_news()`, and verify mild `19C` weather stays silent.
+#[test]
+fn cold_damage_emits_hypothermia_and_frostbite_world_news() {
+    let mild = climate(19, false, 80);
+    let mut warm = world(&mild, "..", true);
+    warm.advance_time(30 * MIN).unwrap();
+    assert!(warm
+        .take_news()
+        .into_iter()
+        .all(|n| !matches!(n, crt_core::WorldNews::ColdHarm { .. })));
+
+    let cold = climate(-40, false, 80);
+    let mut whole = world(&cold, "..", false);
+    let mut saw_hypothermia = false;
+    for _ in 0..180 {
+        whole.advance_time(MIN).unwrap();
+        let news = whole.take_news();
+        if whole.damage_taken() > 0 {
+            saw_hypothermia = news.iter().any(|n| {
+                matches!(
+                    n,
+                    crt_core::WorldNews::ColdHarm {
+                        part: crt_core::BodyPart::Torso,
+                        frostbite: false
+                    }
+                )
+            });
+            break;
+        }
+    }
+    assert!(saw_hypothermia, "expected hypothermia ColdHarm news");
+
+    let mut regional = world(&cold, "..", true);
+    let mut saw_frostbite = false;
+    for _ in 0..180 {
+        regional.advance_time(MIN).unwrap();
+        let news = regional.take_news();
+        if regional.damage_taken() > 0 {
+            saw_frostbite = news.iter().any(|n| {
+                matches!(
+                    n,
+                    crt_core::WorldNews::ColdHarm {
+                        frostbite: true,
+                        ..
+                    }
+                )
+            });
+            break;
+        }
+    }
+    assert!(saw_frostbite, "expected frostbite ColdHarm news");
+}

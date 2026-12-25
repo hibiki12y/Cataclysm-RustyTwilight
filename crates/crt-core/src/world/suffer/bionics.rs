@@ -132,7 +132,7 @@ pub(super) const GLOWY: Suffering = rule(
 /// BN lets any `formication` scratch, not only the one of a faulty implant.
 pub(super) const SCRATCH: Suffering = rule(
     "formication",
-    |w| w.ailments_enabled() && w.injuries().is_some(),
+    |w| w.ailments_enabled() && w.injuries().is_some() && w.has_modifier_span("formication"),
     |w, second, mut rolls| {
         if !w.native_modifier_active_at("formication", second) || w.narcotized() {
             return;

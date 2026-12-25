@@ -34,7 +34,7 @@ const RULES: &[Suffering] = &[
     Suffering {
         name: "datura",
         wave: super::gates::SM_MARLOSS,
-        applies: |w| w.ailments_enabled(),
+        applies: |w| w.ailments_enabled() && w.has_modifier_span("datura"),
         act: |w, second, rolls| w.datura_second(second, rolls),
     },
     // The implants, in the order of BN.
@@ -100,8 +100,20 @@ pub(super) fn stream(seed: u64, name: &str, second: u64) -> Random {
 }
 
 impl World<'_> {
+    /// True when any `suffer` rule could actually mutate world state on the
+    /// next second (used to safely coalesce uneventful ticks and skip inert loops).
+    pub(in crate::world) fn has_active_suffer(&self) -> bool {
+        self.environment.is_some()
+            && RULES
+                .iter()
+                .any(|rule| self.in_wave(rule.wave) && (rule.applies)(self))
+    }
+
     /// Run the rules for every second since `start`.
     pub(super) fn suffer(&mut self, start: u64) {
+        if start / SECOND >= self.elapsed_moves / SECOND || !self.has_active_suffer() {
+            return;
+        }
         self.suffer_from(RULES, start);
     }
 

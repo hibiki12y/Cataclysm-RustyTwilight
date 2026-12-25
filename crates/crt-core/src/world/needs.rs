@@ -19,6 +19,7 @@ pub enum NeedDeath {
     Starvation,
     Dehydration,
     Overdose,
+    Sepsis,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -192,7 +193,8 @@ impl Needs {
             self.healthy_kcal == CAPACITY
                 && self.sleep.is_empty()
                 && self.sleep_data.is_none()
-                && !self.slept_through,
+                && !self.slept_through
+                && self.death != Some(NeedDeath::Sepsis),
             "invalid survival needs of a resident"
         );
         self.validate_patient(hp, false, false, 0)
@@ -205,6 +207,10 @@ impl Needs {
         parasites: bool,
         elapsed: u64,
     ) -> Result<()> {
+        ensure!(
+            self.death != Some(NeedDeath::Sepsis),
+            "invalid cause of death"
+        );
         self.validate_patient_with(hp, disease, parasites, elapsed, false)
     }
 
@@ -243,8 +249,9 @@ impl Needs {
             "invalid survival needs"
         );
         if let Some(death) = self.death {
-            let valid =
-                self.fatal() == Some(death) || death == NeedDeath::Overdose && drug_overdose;
+            let valid = self.fatal() == Some(death)
+                || death == NeedDeath::Overdose && drug_overdose
+                || death == NeedDeath::Sepsis;
             ensure!(hp == 0 && valid, "invalid cause of death");
         }
         Ok(())
@@ -523,7 +530,7 @@ impl World<'_> {
         if self.needs.is_none() && self.community.is_none() {
             return moves;
         }
-        let period = if self.sleep_slices()
+        let period = if self.sleep_needs_single_second()
             || self.smoking().is_some()
             || self.needs().is_some_and(Needs::needs_symptom_checks)
             || self.fungal_symptoms_at(self.elapsed_moves / u64::from(MOVES_PER_TURN))
@@ -536,6 +543,7 @@ impl World<'_> {
             TICK
         };
         let step = moves.min(period - (self.elapsed_moves % u64::from(period)) as u32);
+        let step = self.until_sleep_event(step);
         // An alarm rings on its second and not at the next tick.
         self.until_alarm()
             .map_or(step, |left| u64::from(step).min(left) as u32)
@@ -592,7 +600,7 @@ impl World<'_> {
         // Each second in BN's order, so that a long action and many short
         // ones give the same result.
         let end = self.elapsed_moves;
-        let step = if self.sleep_slices() {
+        let step = if self.sleep_needs_single_second() {
             u64::from(MOVES_PER_TURN)
         } else {
             u64::from(TICK)

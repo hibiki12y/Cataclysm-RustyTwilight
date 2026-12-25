@@ -143,8 +143,13 @@ impl World<'_> {
             } else {
                 Default::default()
             };
-            // Precompute speculative sensing & routing over `&self` before committing in spawn order.
-            let speculative = self.speculative_monster_plans(start, now);
+            // Precompute speculative sensing & routing over `&self` only when parallel
+            // dispatch is active and worthwhile, then commit sequentially in spawn order.
+            let speculative = if self.should_speculate_monsters() {
+                self.speculative_monster_plans(start, now)
+            } else {
+                Vec::new()
+            };
             // A counterattack can kill the actor, shifting its successor left.
             let mut index = 0;
             while index < self.zombies.len() {

@@ -645,6 +645,23 @@ impl World<'_> {
         })
     }
 
+    /// True when the player's square receives sky light and the calendar's
+    /// solar light curve changes before the next minute boundary (dawn/dusk).
+    pub(super) fn sky_light_ramps_this_minute(&self) -> bool {
+        if self.elevation() < 0 || self.map.at(self.player).is_none() {
+            return false;
+        }
+        let Some(s) = &self.senses else {
+            return false;
+        };
+        if s.lights[index(&self.map, self.player) as usize].sky == 0 {
+            return false;
+        }
+        let minute = 60 * u64::from(MOVES_PER_TURN);
+        let next_min = (self.elapsed_moves / minute + 1) * minute;
+        s.calendar.at(self.elapsed_moves).light.to_bits() != s.calendar.at(next_min).light.to_bits()
+    }
+
     pub fn light_at(&self, p: Point) -> u8 {
         if self.map.at(p).is_none() {
             return 0;

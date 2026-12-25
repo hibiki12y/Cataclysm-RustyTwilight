@@ -80,6 +80,9 @@ pub(crate) fn news(session: &Session, passed: bool, fresh: bool) -> Vec<Message>
             news.extend(both(Tone::Danger, |view| {
                 let who = if bleeding(game) {
                     view.language.text("출혈", "Bleeding")
+                } else if game.world.environmental_harm() == Some(crt_core::EnvironmentalHarm::Cold)
+                {
+                    view.language.text("저체온증", "Hypothermia")
                 } else {
                     view.language.text("피격", "You")
                 };

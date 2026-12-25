@@ -1,8 +1,8 @@
 //! The use menu as list data, and what the game says after a use.
 use crt_core::{
     CareReport, CarrierDenial, CarrierOutcome, CarrierReport, CombatToolOutcome, CombatToolReport,
-    Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule, World,
-    CAMERA_WIPE_SLOT,
+    FishingDenial, Item, ItemUse, ToolEffect, Transform, UseAction, UseDenial, UseReport, UseRule,
+    World, CAMERA_WIPE_SLOT,
 };
 
 use super::{marks::Tone, panels::ListPanel, panels::PanelRow, seconds, Language};
@@ -34,6 +34,7 @@ const LABELS: &[(&str, &str)] = &[
     ("Electronic handcuffs", "전자 수갑"),
     ("Expand", "펼치기"),
     ("Feed it to a person", "사람에게 먹이기"),
+    ("Fish", "낚시하기"),
     ("Extend", "늘이기"),
     ("Extinguish", "불 끄기"),
     ("Heal", "치료"),
@@ -305,6 +306,16 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
     }
     if it.action.action == "CAPTURE_MONSTER_ACT" {
         return carrier_preview(language, world, it.item);
+    }
+    if it.action.action == "FISH_ROD" {
+        if let Ok((_, _, words)) = world.fishing_rod_spot() {
+            return format!(
+                "{}   {}",
+                language.text(&words.ko, &words.en),
+                tr("최대 5시간", "up to 5h")
+            );
+        }
+        return String::new();
     }
     if world.incendiaries_enabled() {
         match it.action.action.as_str() {
@@ -707,6 +718,24 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
         UseDenial::Dose(denial) => {
             return super::needs::dose_denial_words(language, world, it.kind, *denial);
         }
+        UseDenial::Fishing(why) => match why {
+            FishingDenial::Mounted => (
+                "탈것에서 내린 뒤에 낚시할 수 있습니다.".to_owned(),
+                "You can't fish while mounted.".to_owned(),
+            ),
+            FishingDenial::Blind => (
+                "앞이 보이지 않아 낚시할 수 없습니다.".to_owned(),
+                "You cannot fish while you are blind.".to_owned(),
+            ),
+            FishingDenial::NoWater => (
+                "여기서는 낚시할 수 없습니다.".to_owned(),
+                "You can't fish there!".to_owned(),
+            ),
+            FishingDenial::TooSmall => (
+                "물이 너무 좁아 아무것도 잡히지 않을 것입니다.".to_owned(),
+                "You doubt you will catch anything here, best look elsewhere.".to_owned(),
+            ),
+        },
     };
     language.text(&ko, &en).to_owned()
 }

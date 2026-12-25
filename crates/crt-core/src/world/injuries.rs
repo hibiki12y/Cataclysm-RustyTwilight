@@ -352,6 +352,22 @@ impl Injuries {
             })
     }
 
+    /// Effects that can deal damage, worsen wounds, or kill on any single second.
+    pub(super) fn has_urgent_effects(&self) -> bool {
+        self.parts
+            .iter()
+            .any(|p| p.bleeding > 0 || p.wound_seconds > 0)
+    }
+
+    /// True when an untreated infection crossed 24h and zeroed every body part.
+    pub(super) fn sepsis_fatal(&self) -> bool {
+        self.parts.iter().all(|p| p.hp == 0)
+            && self
+                .parts
+                .iter()
+                .any(|p| p.infected && p.wound_seconds > DAY)
+    }
+
     fn vital_health(&self) -> u16 {
         let percent = |part| {
             let p = self.part(part);
@@ -1058,6 +1074,33 @@ impl World<'_> {
         done
     }
 
+    /// Cap coalesced waits/sleeps at the next 5-minute regeneration boundary
+    /// when non-urgent injury effects (pain decay, bandages, disinfection, or
+    /// natural rot) are present.
+    fn until_injury_tick(&self, moves: u32) -> u32 {
+        #[cfg(feature = "lua")]
+        if self
+            .lua_rpg()
+            .is_some_and(|r| r.damaged_soul_until.is_some())
+        {
+            let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
+            return moves.min(MOVES_PER_TURN - partial as u32);
+        }
+        let needs_regen = self.injuries.as_ref().is_some_and(Injuries::has_effects)
+            || self.mutation_healing() < 0.;
+        if !needs_regen {
+            return moves;
+        }
+        let period = u64::from(REGEN_INTERVAL) * u64::from(MOVES_PER_TURN);
+        let offset = if self.dressing_care().is_some() {
+            (self.effect_epoch() * u64::from(MOVES_PER_TURN)).saturating_add(self.elapsed_moves)
+        } else {
+            self.elapsed_moves
+        };
+        let step = (period - offset % period) as u32;
+        moves.min(step)
+    }
+
     /// Let `moves` pass in slices. Only wounds, traps and falls that happen
     /// here interrupt: the caller clears or keeps the feedback of before.
     fn spend(
@@ -1090,7 +1133,10 @@ impl World<'_> {
                 && !self.has_pursuits()
                 && !self.has_active_npcs()
                 && self.active_explosives().is_empty()
-                && !self.injuries.as_ref().is_some_and(Injuries::has_effects)
+                && !self
+                    .injuries
+                    .as_ref()
+                    .is_some_and(Injuries::has_urgent_effects)
                 && !self.vehicles_sounding()
                 && !(rooted_act && self.rooted_due())
             {
@@ -1101,6 +1147,7 @@ impl World<'_> {
             };
             let slice = self.until_condition_tick(slice);
             let slice = self.until_needs_tick(slice);
+            let slice = self.until_injury_tick(slice);
             let slice = self.until_feature(slice);
             let slice = self.until_light_tick(slice);
             let slice = self.until_tool_tick(slice);
@@ -1284,7 +1331,14 @@ impl World<'_> {
                 break;
             }
         }
+        let sepsis = injuries.sepsis_fatal();
         let bled = std::mem::take(&mut care.bled);
+        drop(care);
+        if sepsis {
+            if let Some(needs) = &mut self.needs {
+                needs.death.get_or_insert(super::NeedDeath::Sepsis);
+            }
+        }
         for event in happened {
             self.happened(event);
         }

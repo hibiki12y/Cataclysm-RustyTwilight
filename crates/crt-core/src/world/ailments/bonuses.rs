@@ -42,6 +42,13 @@ impl World<'_> {
         self.active_modifier(id, second, true)
     }
 
+    /// True when the native modifier schedule currently holds any span for `id`.
+    pub(in crate::world) fn has_modifier_span(&self, id: &str) -> bool {
+        self.native_modifiers
+            .as_ref()
+            .is_some_and(|s| s.spans.iter().any(|span| span.id == id))
+    }
+
     fn active_modifier(&self, id: &str, second: u64, whole_body: bool) -> bool {
         self.native_modifiers.as_ref().is_some_and(|s| {
             s.spans.iter().any(|span| {
