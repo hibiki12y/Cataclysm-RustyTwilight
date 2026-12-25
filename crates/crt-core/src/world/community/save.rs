@@ -158,6 +158,7 @@ impl World<'_> {
                         && n.quest.is_none()
                         && n.other_quests.is_empty()
                         && n.native_contact.is_none()
+                        && n.script_values.is_empty()
                         && (low..=high).contains(&n.strength)
                         && n.hp <= n.max_hp()
                         && map.at(n.position).is_some()

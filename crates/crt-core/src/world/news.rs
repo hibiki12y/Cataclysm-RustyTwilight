@@ -117,10 +117,6 @@ pub enum HalluNews {
 }
 
 impl World<'_> {
-    pub(in crate::world) fn has_news(&self, news: &WorldNews) -> bool {
-        self.news.contains(news)
-    }
-
     pub(in crate::world) fn drop_news(&mut self, news: &WorldNews) {
         self.news.retain(|line| line != news);
     }

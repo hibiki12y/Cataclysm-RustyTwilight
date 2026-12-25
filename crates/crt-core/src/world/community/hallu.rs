@@ -126,6 +126,7 @@ impl World<'_> {
                 }),
                 ..Features::default()
             },
+            script_values: BTreeMap::new(),
         };
         self.community
             .as_mut()
