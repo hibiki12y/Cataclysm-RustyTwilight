@@ -990,3 +990,70 @@ fn a_covered_trap_leaves_the_mark_on_its_square() {
     game.move_cursor(Point { x: x + 5, y }).unwrap();
     check(&game, &[(car, '▒'), (body, '▒'), (exit, '▒'), (free, '_')]);
 }
+
+/// What: parallel row-strip `Scene::new_with_options` across `T in [1, 2, 7, 32]`
+/// produces byte-identical JSON to single-threaded projection on a `120x120` map.
+/// Why: `[SAFE-PARALLEL-4]` must preserve exact cell order, links, and `Ids`
+/// interning order without putting world references inside `scene.rs`.
+/// How: build a `120x120` map with walls, a bicycle, and senses enabled, then
+/// compare serialized `Scene` JSON across thread counts.
+#[test]
+fn parallel_scene_projection_matches_single_thread_byte_for_byte() {
+    use crate::view::sight::Seen;
+    use crt_core::{
+        parallel::{Options, PoolKind},
+        Calendar,
+    };
+
+    let data = crate::tests::catalog();
+    let mut rows = vec![".".repeat(120); 120];
+    rows[58] = format!("{}###{}", ".".repeat(58), ".".repeat(59));
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows,
+        "fill_ter": "t_dirt",
+        "terrain": {".": "t_dirt", "#": "t_wall"}
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 60, y: 60 }).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_senses(Calendar::default()).unwrap();
+    world
+        .enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+        .unwrap();
+    world
+        .spawn_vehicle("bicycle", Point { x: 61, y: 60 }, Direction::South, 0)
+        .unwrap();
+    let game = Session::new(Mission {
+        compatibility: None,
+        campaign: None,
+        injury_start: None,
+        sector: None,
+        sector_battery: None,
+        world,
+        encounter: None,
+        valley: Some(Valley {
+            region: Overmap::new(u64::MAX),
+            solution: vec![],
+            avoid_pickup: None,
+            cache: None,
+            shelter_item: None,
+            kit: crate::mission::ShelterKit::Standard,
+        }),
+        survival: true,
+        battery: Point { x: 61, y: 60 },
+        relay: Point { x: 62, y: 60 },
+        limit: 10_000,
+        phase: Phase::FindBattery,
+        last: None,
+        diary: Default::default(),
+    });
+    let base = {
+        let opts = Options::new(PoolKind::Turn).with_threads(1);
+        serde_json::to_vec(&Scene::new_with_options(Seen::new(&game), opts)).unwrap()
+    };
+    for threads in [2, 7, 32] {
+        let opts = Options::new(PoolKind::Turn).with_threads(threads);
+        let got = serde_json::to_vec(&Scene::new_with_options(Seen::new(&game), opts)).unwrap();
+        assert_eq!(got, base, "threads={threads}");
+    }
+}

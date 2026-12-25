@@ -350,6 +350,24 @@ impl Nearby {
         starting: bool,
         terminals_enabled: bool,
     ) -> Result<Option<Self>> {
+        Self::read_with_options(
+            source,
+            player,
+            inventory,
+            starting,
+            terminals_enabled,
+            crate::parallel::Options::new(crate::parallel::PoolKind::Batch),
+        )
+    }
+
+    fn read_with_options(
+        source: &mut Source,
+        player: Abs,
+        inventory: &mut Inventory<'_>,
+        starting: bool,
+        terminals_enabled: bool,
+        opts: crate::parallel::Options,
+    ) -> Result<Option<Self>> {
         let [ox, oy, z] = origin(player)?;
         let mut area = Self {
             origin: [ox, oy, z],
@@ -368,6 +386,7 @@ impl Nearby {
         let mut conditions = Conditions::default();
         let mut extras = extras::Extras::default();
         let mut tiles = vec![];
+        let mut coords = Vec::with_capacity(25);
         for y in oy / 24..oy / 24 + 5 {
             for x in ox / 24..ox / 24 + 5 {
                 let path = format!(
@@ -375,150 +394,184 @@ impl Nearby {
                     x.div_euclid(32),
                     y.div_euclid(32)
                 );
-                let Some(bytes) = source.read(&path)? else {
-                    continue;
-                };
-                let rows: Vec<Value> = serde_json::from_slice(&bytes)
-                    .with_context(|| format!("invalid BN map {path}"))?;
-                ensure!((1..=4).contains(&rows.len()), "invalid BN submap group");
-                let mut raw = Vec::with_capacity(rows.len());
-                for mut row in rows {
-                    let own = row["version"]
-                        .as_i64()
-                        .context("missing BN submap version")?;
-                    let own = super::version::check(own, "submap")?;
-                    super::version::submap(&mut row, source.version, own, inventory.data)?;
-                    raw.push(
-                        Raw::deserialize(row).with_context(|| format!("invalid BN map {path}"))?,
-                    );
+                if let Some(raw) = source
+                    .fetch_map_raw(&path)
+                    .with_context(|| format!("reading BN world record {path}"))?
+                {
+                    coords.push((x, y, raw));
                 }
-                for mut sm in raw {
-                    let [sx, sy, sz] = sm.coordinates;
-                    ensure!(
-                        [sx.div_euclid(2), sy.div_euclid(2), sz] == [x, y, z],
-                        "BN submap coordinates mismatch"
-                    );
-                    let at = area
-                        .local([sx * 12, sy * 12, z])
-                        .context("BN submap outside import")?;
-                    conditions.read_submap(
+            }
+        }
+        let max_map = limits::MAX_MAP_RECORD;
+        let save_version = source.version;
+        let data = inventory.data;
+        let decoded = crate::parallel::par_map_indexed(&coords, opts, |_, &(x, y, ref raw)| {
+            let decoded = raw
+                .decode(max_map)
+                .with_context(|| format!("reading BN world record {}", raw.path))?;
+            let (bytes_len, valid, parsed) = match decoded {
+                source::RawDecoded::TooLarge => return Ok((x, y, raw.path.clone(), None)),
+                source::RawDecoded::Bytes { bytes, valid } => {
+                    let parsed = if valid.is_ok() {
+                        (|| -> Result<Vec<Raw>> {
+                            let rows: Vec<Value> = serde_json::from_slice(&bytes)
+                                .with_context(|| format!("invalid BN map {}", raw.path))?;
+                            ensure!((1..=4).contains(&rows.len()), "invalid BN submap group");
+                            let mut out = Vec::with_capacity(rows.len());
+                            for mut row in rows {
+                                let own = row["version"]
+                                    .as_i64()
+                                    .context("missing BN submap version")?;
+                                let own = super::version::check(own, "submap")?;
+                                super::version::submap(&mut row, save_version, own, data)?;
+                                out.push(
+                                    Raw::deserialize(row)
+                                        .with_context(|| format!("invalid BN map {}", raw.path))?,
+                                );
+                            }
+                            Ok(out)
+                        })()
+                    } else {
+                        Ok(Vec::new())
+                    };
+                    (bytes.len(), valid, parsed)
+                }
+            };
+            Ok::<_, anyhow::Error>((x, y, raw.path.clone(), Some((bytes_len, valid, parsed))))
+        });
+        for item in decoded {
+            let (x, y, path, slot) = item?;
+            let Some((bytes_len, valid, parsed)) = slot else {
+                return Err(source.limit_error(max_map))
+                    .with_context(|| format!("reading BN world record {path}"));
+            };
+            source
+                .charge_bytes(bytes_len, max_map)
+                .with_context(|| format!("reading BN world record {path}"))?;
+            valid.with_context(|| format!("reading BN world record {path}"))?;
+            let raw = parsed?;
+            for mut sm in raw {
+                let [sx, sy, sz] = sm.coordinates;
+                ensure!(
+                    [sx.div_euclid(2), sy.div_euclid(2), sz] == [x, y, z],
+                    "BN submap coordinates mismatch"
+                );
+                let at = area
+                    .local([sx * 12, sy * 12, z])
+                    .context("BN submap outside import")?;
+                conditions.read_submap(
+                    at,
+                    &sm.fields,
+                    &sm.active_furniture,
+                    sm.version,
+                    &mut tiles,
+                    inventory,
+                )?;
+                extras.read_submap(at, sz, sm.extras, inventory)?;
+                ensure!(sm.items.len() % 3 == 0, "truncated BN stack");
+                extras.add_crops(crops::take_seeds(
+                    at,
+                    &mut sm.furniture,
+                    &mut sm.items,
+                    inventory,
+                )?);
+                let terrain = sm
+                    .terrain
+                    .into_iter()
+                    .map(|run| match run {
+                        Run::Single(id) => (id, 1),
+                        Run::Repeated(id, n) => (id, n),
+                    })
+                    .collect();
+                let consoles = consoles::read(&sm.computers, terminals_enabled)?;
+                area.chunks.push(Chunk {
+                    sky: None,
+                    consoles,
+                    at,
+                    terrain,
+                    temperature: sm.temperature,
+                    radiation: sm.radiation,
+                    furniture: sm.furniture,
+                    traps: sm.traps,
+                });
+                // Also neighbors that are rejected later keep these.
+                inventory.read.take(sm.spawns.len())?;
+                area.queue_spawns(at, sm.spawns)?;
+                for vehicle in sm.vehicles {
+                    inventory.read.take(1 + vehicle.part_count())?;
+                    area.fleet.push(vehicle.parse(at, inventory)?);
+                }
+                for row in sm.items.chunks_exact(3) {
+                    let pos = offset(
                         at,
-                        &sm.fields,
-                        &sm.active_furniture,
-                        sm.version,
-                        &mut tiles,
-                        inventory,
+                        serde_json::from_value(row[0].clone())?,
+                        serde_json::from_value(row[1].clone())?,
                     )?;
-                    extras.read_submap(at, sz, sm.extras, inventory)?;
-                    ensure!(sm.items.len() % 3 == 0, "truncated BN stack");
-                    extras.add_crops(crops::take_seeds(
-                        at,
-                        &mut sm.furniture,
-                        &mut sm.items,
-                        inventory,
-                    )?);
-                    let terrain = sm
-                        .terrain
-                        .into_iter()
-                        .map(|run| match run {
-                            Run::Single(id) => (id, 1),
-                            Run::Repeated(id, n) => (id, n),
+                    let stack_index = area.ground.len();
+                    let mut raw_items: std::borrow::Cow<'_, [Value]> = std::borrow::Cow::Borrowed(
+                        row[2]
+                            .as_array()
+                            .context("invalid BN ground items")?
+                            .as_slice(),
+                    );
+                    if inventory.traps_enabled {
+                        for idx in 0..raw_items.len() {
+                            if let Some(age) = inventory.set_trap_age(&raw_items[idx]) {
+                                // CRT keeps the wait, not a running item.
+                                raw_items.to_mut()[idx]["active"] = false.into();
+                                area.fish_traps.push((pos, age));
+                            }
+                        }
+                    }
+                    if inventory.runs_enabled
+                        && raw_items.iter().any(|it| inventory.run_age(it).is_some())
+                    {
+                        // CRT keeps the start of a run, not BN's marker.
+                        raw_items.to_mut().retain(|it| match inventory.run_age(it) {
+                            Some(age) => {
+                                area.runs.push((pos, age));
+                                false
+                            }
+                            None => true,
+                        });
+                    }
+                    if starting {
+                        for (place, it) in raw_items.iter().enumerate() {
+                            if let Some(id) = it.get("id").and_then(activities::safe_ref) {
+                                area.references
+                                    .entry(id)
+                                    .and_modify(|slot| *slot = None)
+                                    .or_insert(Some(activities::Lying {
+                                        pile: stack_index,
+                                        place,
+                                    }));
+                            }
+                        }
+                    }
+                    let stack = raw_items
+                        .iter()
+                        .enumerate()
+                        .map(|(item_index, it)| {
+                            let start = inventory.carried.len();
+                            let item =
+                                inventory.in_ground_slot(0, stack_index, item_index, |inv| {
+                                    inv.item(it, None, 0)
+                                })?;
+                            for entry in inventory.carried.drain(start..) {
+                                let super::CarrierPlace::Ground { stack, path, .. } = entry.place
+                                else {
+                                    anyhow::bail!("unexpected profile carrier in BN ground");
+                                };
+                                area.carried.push(super::cages::LocalCarrier {
+                                    stack,
+                                    path,
+                                    animal: entry.animal,
+                                });
+                            }
+                            Ok(item)
                         })
-                        .collect();
-                    let consoles = consoles::read(&sm.computers, terminals_enabled)?;
-                    area.chunks.push(Chunk {
-                        sky: None,
-                        consoles,
-                        at,
-                        terrain,
-                        temperature: sm.temperature,
-                        radiation: sm.radiation,
-                        furniture: sm.furniture,
-                        traps: sm.traps,
-                    });
-                    // Also neighbors that are rejected later keep these.
-                    inventory.read.take(sm.spawns.len())?;
-                    area.queue_spawns(at, sm.spawns)?;
-                    for vehicle in sm.vehicles {
-                        inventory.read.take(1 + vehicle.part_count())?;
-                        area.fleet.push(vehicle.parse(at, inventory)?);
-                    }
-                    for row in sm.items.chunks_exact(3) {
-                        let pos = offset(
-                            at,
-                            serde_json::from_value(row[0].clone())?,
-                            serde_json::from_value(row[1].clone())?,
-                        )?;
-                        let stack_index = area.ground.len();
-                        let mut raw_items: std::borrow::Cow<'_, [Value]> =
-                            std::borrow::Cow::Borrowed(
-                                row[2]
-                                    .as_array()
-                                    .context("invalid BN ground items")?
-                                    .as_slice(),
-                            );
-                        if inventory.traps_enabled {
-                            for idx in 0..raw_items.len() {
-                                if let Some(age) = inventory.set_trap_age(&raw_items[idx]) {
-                                    // CRT keeps the wait, not a running item.
-                                    raw_items.to_mut()[idx]["active"] = false.into();
-                                    area.fish_traps.push((pos, age));
-                                }
-                            }
-                        }
-                        if inventory.runs_enabled
-                            && raw_items.iter().any(|it| inventory.run_age(it).is_some())
-                        {
-                            // CRT keeps the start of a run, not BN's marker.
-                            raw_items.to_mut().retain(|it| match inventory.run_age(it) {
-                                Some(age) => {
-                                    area.runs.push((pos, age));
-                                    false
-                                }
-                                None => true,
-                            });
-                        }
-                        if starting {
-                            for (place, it) in raw_items.iter().enumerate() {
-                                if let Some(id) = it.get("id").and_then(activities::safe_ref) {
-                                    area.references
-                                        .entry(id)
-                                        .and_modify(|slot| *slot = None)
-                                        .or_insert(Some(activities::Lying {
-                                            pile: stack_index,
-                                            place,
-                                        }));
-                                }
-                            }
-                        }
-                        let stack = raw_items
-                            .iter()
-                            .enumerate()
-                            .map(|(item_index, it)| {
-                                let start = inventory.carried.len();
-                                let item = inventory.in_ground_slot(
-                                    0,
-                                    stack_index,
-                                    item_index,
-                                    |inv| inv.item(it, None, 0),
-                                )?;
-                                for entry in inventory.carried.drain(start..) {
-                                    let super::CarrierPlace::Ground { stack, path, .. } =
-                                        entry.place
-                                    else {
-                                        anyhow::bail!("unexpected profile carrier in BN ground");
-                                    };
-                                    area.carried.push(super::cages::LocalCarrier {
-                                        stack,
-                                        path,
-                                        animal: entry.animal,
-                                    });
-                                }
-                                Ok(item)
-                            })
-                            .collect::<Result<_>>()?;
-                        area.ground.push((pos, stack));
-                    }
+                        .collect::<Result<_>>()?;
+                    area.ground.push((pos, stack));
                 }
             }
         }
@@ -654,6 +707,20 @@ impl BnSave {
 
     /// Load connected saved neighborhoods without writing to BN.
     pub fn load_world(path: &Path, data: &Catalog) -> Result<Self> {
+        Self::load_world_with_options(
+            path,
+            data,
+            crate::parallel::Options::new(crate::parallel::PoolKind::Batch),
+        )
+    }
+
+    /// Like [`Self::load_world`], with explicit parallel worker options.
+    #[doc(hidden)]
+    pub fn load_world_with_options(
+        path: &Path,
+        data: &Catalog,
+        opts: crate::parallel::Options,
+    ) -> Result<Self> {
         let mut source = Source::open(path)?;
         let mut text = String::new();
         std::fs::File::open(path)?
@@ -740,8 +807,15 @@ impl BnSave {
         let terminals_enabled = save
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_TERMINALS));
-        let mut area = Nearby::read(&mut source, player, &mut inventory, true, terminals_enabled)?
-            .context("missing BN starting floor")?;
+        let mut area = Nearby::read_with_options(
+            &mut source,
+            player,
+            &mut inventory,
+            true,
+            terminals_enabled,
+            opts,
+        )?
+        .context("missing BN starting floor")?;
         // What BN never saved is drawn later from the overmap, which the import keeps.
         let mut atlas = save
             .wave

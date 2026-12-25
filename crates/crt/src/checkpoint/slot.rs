@@ -377,11 +377,83 @@ fn distinct_backups(left: &Path, right: &Path) -> Result<()> {
     Ok(())
 }
 
+struct WriteJob {
+    path: PathBuf,
+    backup: PathBuf,
+    bytes: Vec<u8>,
+    stamp: Stamp,
+    tutorial: bool,
+}
+
+struct AsyncWriter {
+    tx: std::sync::mpsc::SyncSender<WriteJob>,
+    rx: std::sync::mpsc::Receiver<Result<()>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+    outstanding: bool,
+}
+
+fn write_job(job: WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> {
+    let previous = existing_cached(&job.path, cache)?;
+    if previous.as_ref().map(|(old, _)| old.as_slice()) == Some(job.bytes.as_slice()) {
+        return Ok(());
+    }
+    if let Some((_, stamp)) = &previous {
+        if let Some(saved_tutorial) = stamp.tutorial {
+            ensure!(
+                saved_tutorial == job.tutorial,
+                "{} holds a {}. Choose another file",
+                job.path.display(),
+                if saved_tutorial {
+                    "tutorial game"
+                } else {
+                    "game that is not the tutorial"
+                }
+            );
+        }
+    }
+    let previous_backup = existing_cached(&job.backup, cache)?;
+    let prev_bytes = previous.as_ref().map(|(old, _)| old.as_slice());
+    let prev_bak_bytes = previous_backup.as_ref().map(|(old, _)| old.as_slice());
+    let next = Pending::write(&job.path, &job.bytes)?;
+    if let Some((old, old_stamp)) = &previous {
+        let written = Pending::write(&job.backup, old)?.publish(&job.backup, prev_bak_bytes);
+        if written.is_ok() {
+            cache.insert(job.backup.clone(), *old_stamp);
+        } else {
+            cache.remove(&job.backup);
+        }
+        written?;
+    }
+    let published = next.publish(&job.path, prev_bytes);
+    if published.is_ok() {
+        cache.insert(job.path, job.stamp);
+    } else {
+        cache.remove(&job.path);
+    }
+    published
+}
+
 pub struct Autosave<'a> {
     slot: Option<Slot<'a>>,
     saved_at: u64,
     zone: String,
-    verified: RefCell<BTreeMap<PathBuf, Stamp>>,
+    verified: std::sync::Arc<std::sync::Mutex<BTreeMap<PathBuf, Stamp>>>,
+    writer: RefCell<Option<AsyncWriter>>,
+}
+
+impl Drop for Autosave<'_> {
+    fn drop(&mut self) {
+        if let Some(mut writer) = self.writer.borrow_mut().take() {
+            if writer.outstanding {
+                let _ = writer.rx.recv();
+                writer.outstanding = false;
+            }
+            drop(writer.tx);
+            if let Some(handle) = writer.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
 }
 
 impl<'a> Autosave<'a> {
@@ -422,8 +494,77 @@ impl<'a> Autosave<'a> {
             slot,
             saved_at: session.mission.world.elapsed_moves(),
             zone: session.mission.world.active_zone().to_owned(),
-            verified: RefCell::new(verified),
+            verified: std::sync::Arc::new(std::sync::Mutex::new(verified)),
+            writer: RefCell::new(None),
         })
+    }
+
+    /// Join any in-flight background autosave and surface its error.
+    pub fn flush(&self) -> Result<()> {
+        let mut guard = self.writer.borrow_mut();
+        if let Some(writer) = guard.as_mut() {
+            if writer.outstanding {
+                writer.outstanding = false;
+                writer
+                    .rx
+                    .recv()
+                    .map_err(|_| anyhow::anyhow!("autosave worker exited"))??;
+            }
+        }
+        Ok(())
+    }
+
+    fn save_background(&self, session: &Session) -> Result<()> {
+        let Some(slot) = &self.slot else {
+            return Ok(());
+        };
+        self.flush()?;
+        let backup = slot.validate()?;
+        let bytes = encode(slot.data, session)?;
+        let tutorial = session.initial.tutorial().is_some();
+        let stamp = Stamp::of(&bytes, Some(tutorial));
+        let job = WriteJob {
+            path: slot.path.to_path_buf(),
+            backup,
+            bytes,
+            stamp,
+            tutorial,
+        };
+        let mut guard = self.writer.borrow_mut();
+        if guard.is_none() {
+            let (tx, rx_job) = std::sync::mpsc::sync_channel::<WriteJob>(1);
+            let (tx_done, rx) = std::sync::mpsc::sync_channel::<Result<()>>(1);
+            let cache = std::sync::Arc::clone(&self.verified);
+            let handle = std::thread::Builder::new()
+                .name("crt-autosave".into())
+                .spawn(move || {
+                    while let Ok(job) = rx_job.recv() {
+                        let res = {
+                            let mut guard = cache
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            write_job(job, &mut guard)
+                        };
+                        if tx_done.send(res).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .context("spawning autosave worker")?;
+            *guard = Some(AsyncWriter {
+                tx,
+                rx,
+                handle: Some(handle),
+                outstanding: false,
+            });
+        }
+        let writer = guard.as_mut().expect("initialized");
+        writer
+            .tx
+            .send(job)
+            .map_err(|_| anyhow::anyhow!("autosave worker exited"))?;
+        writer.outstanding = true;
+        Ok(())
     }
 
     /// An alternate slot must never overwrite an autosave or
@@ -461,7 +602,15 @@ impl<'a> Autosave<'a> {
         } else if self.zone != zone
             || now.saturating_sub(self.saved_at) >= u64::from(MOVES_PER_TURN) * 60
         {
-            self.save(session)?;
+            if !cfg!(test)
+                && crt_core::parallel::ParallelConfig::current()
+                    .threads_for(crt_core::parallel::PoolKind::Turn)
+                    > 1
+            {
+                self.save_background(session)?;
+            } else {
+                self.save(session)?;
+            }
             self.saved_at = now;
             zone.clone_into(&mut self.zone);
         }
@@ -470,8 +619,13 @@ impl<'a> Autosave<'a> {
 
     /// Both interactive exits and successful headless replays pass here.
     pub fn save(&self, session: &Session) -> Result<()> {
+        self.flush()?;
         if let Some(slot) = &self.slot {
-            slot.save_cached(session, &mut self.verified.borrow_mut())
+            let mut cache = self
+                .verified
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slot.save_cached(session, &mut cache)
                 .with_context(|| format!("autosaving {}", slot.path.display()))?;
         }
         Ok(())

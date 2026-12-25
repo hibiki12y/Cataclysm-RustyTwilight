@@ -4,16 +4,20 @@
 //! Terrain, furniture and marks follow `known`: with senses on, a square has
 //! to be in sight. Anything that moves or can be picked up follows `sees`,
 //! also in a game without senses, where the whole terrain is known.
-use std::{cell::RefCell, collections::BTreeMap};
+use std::collections::BTreeMap;
 
-use crt_core::{vehicles::Vehicle, Direction, Gaze, Item, Point, World};
+use crt_core::{
+    parallel::{par_map_range, Options, PoolKind},
+    vehicles::Vehicle,
+    Direction, Gaze, Item, Point, World,
+};
 
 use super::{
     campaign,
     flames::on_fire,
     marks::{Mark, Shape, Tone},
     scene::{
-        Avatar, Body, Cell, Contents, Creature, Field, Id, Ids, Part, Resident, Sprite, Trap,
+        Avatar, Body, Cell, Contents, Creature, Field, Ids, Part, Resident, Sprite, Trap,
         VehicleTile,
     },
     weather::field_look,
@@ -21,12 +25,125 @@ use super::{
 };
 use crate::controls::Session;
 
+const PARALLEL_CELL_THRESHOLD: usize = 4_096;
+const STRIP_ROWS: usize = 8;
+
 pub(super) const SIDES: [Direction; 4] = [
     Direction::North,
     Direction::East,
     Direction::South,
     Direction::West,
 ];
+
+/// Thread-safe tile snapshot holding borrowed BN ids before row-major interning.
+pub(super) enum RawCell<'a> {
+    Memory {
+        at: Point,
+        glyph: char,
+    },
+    Shown {
+        at: Point,
+        terrain: RawSprite<'a>,
+        furniture: Option<RawSprite<'a>>,
+        contents: Option<RawContents<'a>>,
+    },
+}
+
+pub(super) struct RawSprite<'a> {
+    id: &'a str,
+    glyph: char,
+    links: u8,
+}
+
+pub(super) struct RawContents<'a> {
+    vehicle: Option<RawVehicleTile<'a>>,
+    item: Option<&'a str>,
+    more_items: bool,
+    trap: Option<RawTrap<'a>>,
+    field: Option<RawField<'a>>,
+}
+
+struct RawVehicleTile<'a> {
+    facing: Direction,
+    parts: Vec<(&'a str, bool, bool)>,
+    origin: bool,
+}
+
+struct RawTrap<'a> {
+    id: &'a str,
+    glyph: char,
+    dangerous: bool,
+}
+
+struct RawField<'a> {
+    id: &'a str,
+    fallback: Option<&'a str>,
+    glyph: char,
+    tone: Tone,
+    level: u8,
+    links: u8,
+}
+
+impl RawCell<'_> {
+    /// Intern ids in the exact declaration order of `Scene`/`Contents`.
+    pub(super) fn intern(self, ids: &mut Ids) -> Cell {
+        match self {
+            Self::Memory { at, glyph } => Cell::Memory { at, glyph },
+            Self::Shown {
+                at,
+                terrain,
+                furniture,
+                contents,
+            } => Cell::Shown {
+                at,
+                terrain: Sprite {
+                    id: ids.id(terrain.id),
+                    glyph: terrain.glyph,
+                    links: terrain.links,
+                },
+                furniture: furniture.map(|f| Sprite {
+                    id: ids.id(f.id),
+                    glyph: f.glyph,
+                    links: f.links,
+                }),
+                contents: contents.map(|c| {
+                    // Preserve original interning order: vehicle parts before item/trap/field.
+                    let vehicle = c.vehicle.map(|v| VehicleTile {
+                        facing: v.facing,
+                        parts: v
+                            .parts
+                            .into_iter()
+                            .map(|(id, broken, open)| Part {
+                                id: ids.id(id),
+                                broken,
+                                open,
+                            })
+                            .collect(),
+                        origin: v.origin,
+                    });
+                    Contents {
+                        item: c.item.map(|id| ids.id(id)),
+                        more_items: c.more_items,
+                        trap: c.trap.map(|t| Trap {
+                            id: ids.id(t.id),
+                            glyph: t.glyph,
+                            dangerous: t.dangerous,
+                        }),
+                        field: c.field.map(|f| Field {
+                            id: ids.id(f.id),
+                            fallback: f.fallback.map(|id| ids.id(id)),
+                            glyph: f.glyph,
+                            tone: f.tone,
+                            level: f.level,
+                            links: f.links,
+                        }),
+                        vehicle,
+                    }
+                }),
+            },
+        }
+    }
+}
 
 pub(super) struct Seen<'s, 'a> {
     game: &'s Session<'a>,
@@ -37,7 +154,6 @@ pub(super) struct Seen<'s, 'a> {
     vehicles: BTreeMap<(u16, u16), (&'s Vehicle, Vec<usize>)>,
     /// The eyes, at the corner after a peek.
     gaze: Gaze<'s, 'a>,
-    ids: RefCell<Ids>,
 }
 
 impl<'s, 'a> Seen<'s, 'a> {
@@ -45,8 +161,10 @@ impl<'s, 'a> Seen<'s, 'a> {
         let world = &game.mission.world;
         let (width, height) = (world.map().width(), world.map().height());
         let gaze = world.gaze();
+        let total = usize::from(width) * usize::from(height);
+        let opts = Options::new(PoolKind::Turn);
         let sight = if world.senses_enabled() {
-            let mut grid = vec![false; usize::from(width) * usize::from(height)];
+            let mut grid = vec![false; total];
             if width > 0 && height > 0 {
                 let from = gaze.from();
                 let radius = gaze.max_sight_range();
@@ -54,14 +172,40 @@ impl<'s, 'a> Seen<'s, 'a> {
                 let max_x = from.x.saturating_add(radius).min(width - 1);
                 let min_y = from.y.saturating_sub(radius);
                 let max_y = from.y.saturating_add(radius).min(height - 1);
-                for y in min_y..=max_y {
-                    let row = usize::from(y) * usize::from(width);
-                    for x in min_x..=max_x {
-                        grid[row + usize::from(x)] = gaze.sees(Point { x, y });
+                let span_y = usize::from(max_y - min_y) + 1;
+                if total >= PARALLEL_CELL_THRESHOLD && opts.threads > 1 {
+                    let rows = par_map_range(span_y, opts.with_grain(STRIP_ROWS), |offset| {
+                        let y = min_y + offset as u16;
+                        (min_x..=max_x)
+                            .map(|x| gaze.sees(Point { x, y }))
+                            .collect::<Vec<_>>()
+                    });
+                    for (offset, row_vals) in rows.into_iter().enumerate() {
+                        let row = usize::from(min_y + offset as u16) * usize::from(width);
+                        for (dx, seen) in row_vals.into_iter().enumerate() {
+                            grid[row + usize::from(min_x) + dx] = seen;
+                        }
+                    }
+                } else {
+                    for y in min_y..=max_y {
+                        let row = usize::from(y) * usize::from(width);
+                        for x in min_x..=max_x {
+                            grid[row + usize::from(x)] = gaze.sees(Point { x, y });
+                        }
                     }
                 }
             }
             grid
+        } else if total >= PARALLEL_CELL_THRESHOLD && opts.threads > 1 {
+            par_map_range(usize::from(height), opts.with_grain(STRIP_ROWS), |y| {
+                let y = y as u16;
+                (0..width)
+                    .map(|x| gaze.sees(Point { x, y }))
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .collect()
         } else {
             (0..height)
                 .flat_map(|y| (0..width).map(move |x| Point { x, y }))
@@ -88,7 +232,6 @@ impl<'s, 'a> Seen<'s, 'a> {
             sight,
             vehicles,
             gaze,
-            ids: RefCell::default(),
         }
     }
 
@@ -115,18 +258,6 @@ impl<'s, 'a> Seen<'s, 'a> {
 
     fn known(&self, at: Point) -> bool {
         !self.world().senses_enabled() || self.sees(at)
-    }
-
-    pub(super) fn id(&self, name: &str) -> Id {
-        self.ids.borrow_mut().id(name)
-    }
-
-    pub(super) fn item(&self, item: Item) -> Id {
-        self.id(self.world().item_id(item))
-    }
-
-    pub fn into_ids(self) -> Ids {
-        self.ids.into_inner()
     }
 
     pub fn size(&self) -> (u16, u16) {
@@ -157,23 +288,45 @@ impl<'s, 'a> Seen<'s, 'a> {
             .fold(0, |mask, (bit, _)| mask | 1 << bit)
     }
 
-    pub fn cell(&self, at: Point) -> Option<Cell> {
+    /// Project all cells row-by-row, optionally across row strips.
+    pub(super) fn raw_cells(&self, opts: Options) -> Vec<RawCell<'_>> {
+        let (width, height) = self.size();
+        let total = usize::from(width) * usize::from(height);
+        if total >= PARALLEL_CELL_THRESHOLD && opts.threads > 1 {
+            par_map_range(usize::from(height), opts.with_grain(STRIP_ROWS), |y| {
+                let y = y as u16;
+                (0..width)
+                    .filter_map(|x| self.raw_cell(Point { x, y }))
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .collect()
+        } else {
+            (0..height)
+                .flat_map(|y| (0..width).map(move |x| Point { x, y }))
+                .filter_map(|at| self.raw_cell(at))
+                .collect()
+        }
+    }
+
+    fn raw_cell(&self, at: Point) -> Option<RawCell<'_>> {
         let map = self.world().map();
         let cell = map.at(at)?;
         if !self.known(at) {
             let glyph = self.world().remembered(at)?;
-            return Some(Cell::Memory { at, glyph });
+            return Some(RawCell::Memory { at, glyph });
         }
-        let terrain = Sprite {
-            id: self.id(&cell.terrain.id),
+        let terrain = RawSprite {
+            id: &cell.terrain.id,
             glyph: cell.terrain.symbol,
             links: self.links(at, |dir, next| {
                 map.at(next)
                     .is_some_and(|c| c.terrain.id == cell.terrain.id || map.connects(at, dir))
             }),
         };
-        let furniture = cell.furniture.map(|def| Sprite {
-            id: self.id(&def.id),
+        let furniture = cell.furniture.map(|def| RawSprite {
+            id: &def.id,
             glyph: def.symbol,
             links: self.links(at, |_, next| {
                 map.at(next)
@@ -181,15 +334,15 @@ impl<'s, 'a> Seen<'s, 'a> {
                     .is_some_and(|f| f.id == def.id)
             }),
         });
-        Some(Cell::Shown {
+        Some(RawCell::Shown {
             at,
             terrain,
             furniture,
-            contents: self.sees(at).then(|| self.contents(at)),
+            contents: self.sees(at).then(|| self.raw_contents(at)),
         })
     }
 
-    pub(super) fn vehicle_tile(&self, v: &Vehicle, at: Point) -> VehicleTile {
+    pub(super) fn vehicle_tile(&self, v: &Vehicle, at: Point, ids: &mut Ids) -> VehicleTile {
         VehicleTile {
             facing: v.facing,
             parts: v
@@ -197,7 +350,7 @@ impl<'s, 'a> Seen<'s, 'a> {
                 .iter()
                 .filter(|part| v.position(part.offset) == Some(at))
                 .map(|part| Part {
-                    id: self.id(&part.part),
+                    id: ids.id(&part.part),
                     broken: part.hp == 0,
                     open: part.systems.is_open(),
                 })
@@ -206,22 +359,18 @@ impl<'s, 'a> Seen<'s, 'a> {
         }
     }
 
-    fn contents(&self, at: Point) -> Contents {
+    fn raw_contents(&self, at: Point) -> RawContents<'_> {
         let world = self.world();
         let vehicle = self
             .vehicles
             .get(&(at.y, at.x))
-            .map(|(v, indices)| VehicleTile {
+            .map(|(v, indices)| RawVehicleTile {
                 facing: v.facing,
                 parts: indices
                     .iter()
                     .map(|&idx| {
                         let part = &v.parts[idx];
-                        Part {
-                            id: self.id(&part.part),
-                            broken: part.hp == 0,
-                            open: part.systems.is_open(),
-                        }
+                        (part.part.as_str(), part.hp == 0, part.systems.is_open())
                     })
                     .collect(),
                 origin: at == v.origin,
@@ -238,29 +387,29 @@ impl<'s, 'a> Seen<'s, 'a> {
         } else {
             &[]
         };
-        Contents {
-            item: items.first().map(|&(item, _)| self.item(item)),
+        RawContents {
+            item: items.first().map(|&(item, _)| world.item_id(item)),
             more_items: items.len() > 1,
             trap: self
                 .gaze
                 .known_trap(at)
                 .filter(|_| vehicle.is_none())
-                .map(|trap| Trap {
-                    id: self.id(&trap.id),
+                .map(|trap| RawTrap {
+                    id: &trap.id,
                     glyph: trap.symbol,
                     dangerous: self.gaze.dangerous_trap(at),
                 }),
-            field: self.field(at),
+            field: self.raw_field(at),
             vehicle,
         }
     }
 
-    fn field(&self, at: Point) -> Option<Field> {
+    fn raw_field(&self, at: Point) -> Option<RawField<'_>> {
         let (kind, level) = self.world().shown_field(at)?;
         let look = field_look(kind);
-        Some(Field {
-            id: self.id(look.id),
-            fallback: look.fallback.map(|id| self.id(id)),
+        Some(RawField {
+            id: look.id,
+            fallback: look.fallback,
             glyph: look.glyph,
             tone: look.tone,
             level,
@@ -274,13 +423,13 @@ impl<'s, 'a> Seen<'s, 'a> {
         })
     }
 
-    pub fn bodies(&self) -> impl Iterator<Item = Body> + '_ {
+    pub fn bodies<'b>(&'b self, ids: &'b mut Ids) -> impl Iterator<Item = Body> + 'b {
         let corpses = self.world().corpses();
         let shown =
             corpses.filter(|c| self.sees(c.position) && self.gaze.can_look_into(c.position));
         shown.map(|c| Body {
             at: c.position,
-            id: self.id(&c.monster),
+            id: ids.id(&c.monster),
             rises: c.revive_at.is_some() && !c.pulped,
         })
     }
@@ -296,7 +445,7 @@ impl<'s, 'a> Seen<'s, 'a> {
             })
     }
 
-    pub fn monsters(&self) -> impl Iterator<Item = Creature> + '_ {
+    pub fn monsters<'b>(&'b self, ids: &'b mut Ids) -> impl Iterator<Item = Creature> + 'b {
         let view = View {
             language: Language::default(),
             color: false,
@@ -307,13 +456,13 @@ impl<'s, 'a> Seen<'s, 'a> {
             .filter(|m| self.gaze.sees_creature(m))
             .map(move |m| Creature {
                 at: m.position,
-                id: self.id(m.kind.id()),
+                id: ids.id(m.kind.id()),
                 glyph: view.enemy(&self.game.mission, m.kind).0,
                 burning: on_fire(self.world(), m),
             })
     }
 
-    pub fn avatar(&self) -> Avatar {
+    pub fn avatar(&self, ids: &mut Ids) -> Avatar {
         let world = self.world();
         Avatar {
             at: world.player(),
@@ -325,9 +474,9 @@ impl<'s, 'a> Seen<'s, 'a> {
             worn: world
                 .worn_armor_ids()
                 .filter_map(|id| world.instance(id))
-                .map(|it| self.item(it.kind))
+                .map(|it| ids.id(world.item_id(it.kind)))
                 .collect(),
-            wielded: world.weapon().map(|item| self.item(item)),
+            wielded: world.weapon().map(|item| ids.id(world.item_id(item))),
         }
     }
 

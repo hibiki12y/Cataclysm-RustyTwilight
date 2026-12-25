@@ -169,11 +169,11 @@ fn autosave_stamp_cache_still_rejects_external_tampering() {
     assert_eq!(fs::read(&backup).unwrap(), first);
     assert_eq!(second, encode(data, &game).unwrap());
     assert_eq!(
-        auto.verified.borrow().get(&path).copied(),
+        auto.verified.lock().unwrap().get(&path).copied(),
         Some(Stamp::of(&second, Some(false)))
     );
     assert_eq!(
-        auto.verified.borrow().get(&backup).copied(),
+        auto.verified.lock().unwrap().get(&backup).copied(),
         Some(Stamp::of(&first, Some(false)))
     );
 
@@ -192,4 +192,52 @@ fn autosave_stamp_cache_still_rejects_external_tampering() {
     fs::write(&path, &bad_primary).unwrap();
     assert!(auto.save(&game).is_err());
     assert_eq!(fs::read(&path).unwrap(), bad_primary);
+}
+
+/// What: background autosave writes off the calling thread, rotates `.bak`,
+/// and surfaces write failures via `flush()`. Why: `[SAFE-PARALLEL-5]` must
+/// keep save integrity and error visibility identical to synchronous writes.
+/// How: queue two `save_background` writes, flush, corrupt backup, queue a
+/// third write, and verify `flush()` reports the failure without clobbering it.
+#[test]
+fn async_autosave_writes_rotates_and_flushes_errors() {
+    let tmp = Sandbox::new();
+    let path = tmp.0.join("auto");
+    let backup = tmp.0.join("auto.bak");
+    let data = crate::tests::catalog();
+    let manual = Slot {
+        path: &tmp.0.join("manual"),
+        data_dir: &tmp.0,
+        data,
+    };
+    let mut game = Session::new(
+        Start {
+            seed: Some(11),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    let auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
+    auto.save_background(&game).unwrap();
+    auto.flush().unwrap();
+    let first = fs::read(&path).unwrap();
+    assert_eq!(first, encode(data, &game).unwrap());
+
+    game.replay("5").unwrap();
+    auto.save_background(&game).unwrap();
+    auto.flush().unwrap();
+    let second = fs::read(&path).unwrap();
+    assert_eq!(fs::read(&backup).unwrap(), first);
+    assert_eq!(second, encode(data, &game).unwrap());
+
+    let mut bad_bak = first;
+    bad_bak[0] = b'X';
+    fs::write(&backup, &bad_bak).unwrap();
+    game.replay("5").unwrap();
+    auto.save_background(&game).unwrap();
+    assert!(auto.flush().is_err());
+    assert_eq!(fs::read(&backup).unwrap(), bad_bak);
+    assert_eq!(fs::read(&path).unwrap(), second);
 }

@@ -450,9 +450,17 @@ impl<'a> Campaign<'a> {
         Ok((world, region.map_id))
     }
 
-    /// Mapgen places the monsters before selecting an entrance. On restore
-    /// any entrance gives the same actors. The snapshot supplies the player.
-    pub(crate) fn restore_region(&mut self, data: &'a Catalog, id: &str) -> Result<World<'a>> {
+    /// Whether this campaign wraps an imported BN world rather than generated maps.
+    pub(crate) fn is_imported(&self) -> bool {
+        self.imported
+    }
+
+    /// Pure half of [`Self::restore_region`] suitable for parallel mapgen.
+    pub(crate) fn prepare_restore_region(
+        &self,
+        data: &'a Catalog,
+        id: &str,
+    ) -> Result<(World<'a>, Option<(RegionCoord, String)>)> {
         ensure!(!self.imported, "BN neighborhood has no generated regions");
         if self.rules >= CampaignRules::Levels {
             if let Some(stairs) = self.stairs().filter(|s| {
@@ -460,26 +468,50 @@ impl<'a> Campaign<'a> {
                     && s.is_lab()
                     && SiteStairs::lab_depth(id).is_some()
             }) {
-                return stairs.generate_lab_floor(data, self.maps, id);
+                return stairs
+                    .generate_lab_floor(data, self.maps, id)
+                    .map(|w| (w, None));
             }
             if id == SiteStairs::ZONE {
                 return self
                     .stairs()
                     .context("unexpected lower starting area")?
-                    .generate(data, self.maps);
+                    .generate(data, self.maps)
+                    .map(|w| (w, None));
             }
             let level = LevelCoord::from_zone_id(id).context("invalid campaign zone")?;
             if level.z != 0 {
                 if let Some(building) = self.building_at(level.region) {
-                    return building.fresh(level.z);
+                    return building.fresh(level.z).map(|w| (w, None));
                 }
-                return Ok(self.plan.generate_level(data, self.maps, level)?.world);
+                return Ok((
+                    self.plan.generate_level(data, self.maps, level)?.world,
+                    None,
+                ));
             }
         }
         let coord = RegionCoord::from_zone_id(id).context("noncanonical region id")?;
         let (world, name) = self.generate(data, coord, Direction::South)?;
-        ensure!(self.names.insert(coord, name).is_none(), "duplicate region");
+        Ok((world, Some((coord, name))))
+    }
+
+    /// Commit a region built by [`Self::prepare_restore_region`].
+    pub(crate) fn commit_restore_region(
+        &mut self,
+        prepared: (World<'a>, Option<(RegionCoord, String)>),
+    ) -> Result<World<'a>> {
+        let (world, name) = prepared;
+        if let Some((coord, name)) = name {
+            ensure!(self.names.insert(coord, name).is_none(), "duplicate region");
+        }
         Ok(world)
+    }
+
+    /// Mapgen places the monsters before selecting an entrance. On restore
+    /// any entrance gives the same actors. The snapshot supplies the player.
+    pub(crate) fn restore_region(&mut self, data: &'a Catalog, id: &str) -> Result<World<'a>> {
+        let prepared = self.prepare_restore_region(data, id)?;
+        self.commit_restore_region(prepared)
     }
 
     /// Saved roads may loop. All visited surface maps and tunnel floors must be
