@@ -1,0 +1,1179 @@
+/**
+ * Crisp pixel-art HTML5 Canvas2D map renderer for CRT.
+ *
+ * Projection, viewport picking, painter's order, overlays, and layer order
+ * match crates/crt/src/graphics/projection.rs and terrain.rs:
+ *   below (dimmed, if present) -> memory -> shown ground terrain -> furniture
+ *   -> VehicleTile -> floor items (+ badge on more_items) -> traps -> fields
+ *   -> Body (rises indicator) -> Resident (hostile tint) -> Creature (burning)
+ *   -> Avatar (player_male/female + worn + wielded) -> Status.route -> Mark
+ *   -> hover/focus reticle.
+ */
+
+import { variant, vehicleRotation } from './atlas.js';
+import { ZOOMS } from './protocol.js';
+
+const PALETTE = Object.freeze({
+  bg: '#0c1216',
+  unseenOdd: '#0f161a',
+  memoryFill: '#202a30',
+  memoryGlyph: '#70858f',
+  fallbackGround: '#394343',
+  white: '#e7ede8',
+  amber: '#ffb969',
+  aqua: '#6fdac9',
+  red: '#fc7665',
+  muted: '#99aeb7',
+});
+
+/**
+ * Maps a Mark Tone string to CSS RGB/hex.
+ * @param {string} tone
+ * @returns {string}
+ */
+export function toneColor(tone) {
+  switch (tone) {
+    case 'good':
+      return PALETTE.aqua;
+    case 'warn':
+      return PALETTE.amber;
+    case 'danger':
+      return PALETTE.red;
+    case 'muted':
+      return PALETTE.muted;
+    default:
+      return PALETTE.white;
+  }
+}
+
+/**
+ * @param {string} hex
+ * @param {number} alpha
+ * @returns {string}
+ */
+function hexRgba(hex, alpha) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = (n >> 16) & 0xff;
+  const g = (n >> 8) & 0xff;
+  const b = n & 0xff;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+/**
+ * Euclidean division matching Rust i32::div_euclid for positive divisor.
+ * @param {number} a
+ * @param {number} b
+ * @returns {number}
+ */
+function divEuclid(a, b) {
+  return Math.floor(a / b);
+}
+
+/**
+ * BN player_to_screen basis matching graphics/projection.rs.
+ * @param {'square' | 'isometric'} projection
+ * @param {number} width
+ * @param {number} x
+ * @param {number} y
+ * @returns {[number, number]}
+ */
+export function projectionOffset(projection, width, x, y) {
+  if (projection === 'isometric') {
+    return [Math.trunc(((x + y) * width) / 2), Math.trunc(((y - x) * width) / 4)];
+  }
+  return [x * width, y * width];
+}
+
+/**
+ * @param {'square' | 'isometric'} projection
+ * @param {number} x
+ * @param {number} y
+ * @returns {[number, number]}
+ */
+export function unproject(projection, x, y) {
+  if (projection === 'isometric') {
+    return [x - 2 * y, x + 2 * y];
+  }
+  return [x, y];
+}
+
+/**
+ * Preserves screen-relative camera pan when switching between square and iso.
+ * @param {'square' | 'isometric'} from
+ * @param {[number, number]} pan
+ * @param {number} width
+ * @param {'square' | 'isometric'} to
+ * @param {number} nextWidth
+ * @returns {[number, number]}
+ */
+export function reprojectPan(from, pan, width, to, nextWidth) {
+  const [ux, uy] = unproject(from, pan[0], pan[1]);
+  const [nx, ny] = projectionOffset(to, nextWidth, ux, uy);
+  const round = (n) => Math.max(-65536, Math.min(65536, divEuclid(n + Math.trunc(width / 2), width)));
+  return [round(nx), round(ny)];
+}
+
+/**
+ * Exact isometric/square viewport transform matching graphics/projection.rs.
+ */
+export class Viewport {
+  /**
+   * @param {{
+   *   projection: 'square' | 'isometric',
+   *   focus: { x: number, y: number },
+   *   width: number,
+   *   rect: { x: number, y: number, w: number, h: number },
+   *   pan?: [number, number],
+   *   motion?: [number, number],
+   *   fixed?: boolean,
+   * }} opts
+   */
+  constructor(opts) {
+    this.projection = opts.projection;
+    this.width = opts.width;
+    this.rect = opts.rect;
+    this.motion = opts.motion ?? [0, 0];
+    const cx = opts.rect.x + Math.trunc(opts.rect.w / 2);
+    const cy = opts.rect.y + Math.trunc(opts.rect.h / 2);
+    const [fx, fy] = projectionOffset(opts.projection, opts.width, opts.focus.x, opts.focus.y);
+    const pan = opts.pan ?? [0, 0];
+    const drift = opts.fixed ? [0, 0] : this.motion;
+    this.originX = cx - fx + pan[0] + drift[0];
+    this.originY = cy - fy + pan[1] + drift[1];
+  }
+
+  /**
+   * @param {{ x: number, y: number }} pos
+   * @returns {{ x: number, y: number, w: number, h: number }}
+   */
+  square(pos) {
+    const [ox, oy] = projectionOffset(this.projection, this.width, pos.x, pos.y);
+    const h = this.projection === 'isometric' ? Math.trunc(this.width / 2) : this.width;
+    return {
+      x: this.originX + ox - Math.trunc(this.width / 2),
+      y: this.originY + oy - Math.trunc(h / 2),
+      w: this.width,
+      h,
+    };
+  }
+
+  /**
+   * @param {number} px
+   * @param {number} py
+   * @returns {[number, number]}
+   */
+  local(px, py) {
+    const [ux, uy] = unproject(this.projection, px - this.originX, py - this.originY);
+    const half = Math.trunc(this.width / 2);
+    return [divEuclid(ux + half, this.width), divEuclid(uy + half, this.width)];
+  }
+
+  /**
+   * @param {number} px
+   * @param {number} py
+   * @returns {{ x: number, y: number } | null}
+   */
+  pick(px, py) {
+    const r = this.rect;
+    if (px < r.x || px >= r.x + r.w || py < r.y || py >= r.y + r.h) {
+      return null;
+    }
+    const [x, y] = this.local(px, py);
+    if (x < 0 || y < 0 || x > 65535 || y > 65535) {
+      return null;
+    }
+    return { x, y };
+  }
+
+  /**
+   * Returns bounding tile coordinates intersecting the padded viewport clip rect.
+   * @param {number} mapWidth
+   * @param {number} mapHeight
+   * @param {number} margin
+   * @returns {Array<{ x: number, y: number }>}
+   */
+  visible(mapWidth, mapHeight, margin) {
+    const left = this.rect.x - margin;
+    const top = this.rect.y - margin;
+    const right = this.rect.x + this.rect.w + margin;
+    const bottom = this.rect.y + this.rect.h + margin;
+    const corners = [
+      this.local(left, top),
+      this.local(left, bottom),
+      this.local(right, top),
+      this.local(right, bottom),
+    ];
+    let minX = corners[0][0];
+    let maxX = corners[0][0];
+    let minY = corners[0][1];
+    let maxY = corners[0][1];
+    for (let i = 1; i < corners.length; i += 1) {
+      const [cx, cy] = corners[i];
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+    }
+    const x0 = Math.max(0, Math.min(mapWidth, minX));
+    const x1 = Math.max(0, Math.min(mapWidth, maxX + 1));
+    const y0 = Math.max(0, Math.min(mapHeight, minY));
+    const y1 = Math.max(0, Math.min(mapHeight, maxY + 1));
+    const out = [];
+    for (let y = y0; y < y1; y += 1) {
+      for (let x = x0; x < x1; x += 1) {
+        const sq = this.square({ x, y });
+        if (sq.x < right && sq.x + sq.w > left && sq.y < bottom && sq.y + sq.h > top) {
+          out.push({ x, y });
+        }
+      }
+    }
+    return out;
+  }
+}
+
+const ARROW_RING = Object.freeze(['↑', '↗', '→', '↘', '↓', '↙', '←', '↖']);
+const DIR_STEP = Object.freeze({
+  north: 0,
+  north_east: 1,
+  east: 2,
+  south_east: 3,
+  south: 4,
+  south_west: 5,
+  west: 6,
+  north_west: 7,
+});
+
+/**
+ * Matches graphics/terrain.rs arrow(to, projection).
+ * @param {string} to
+ * @param {'square' | 'isometric'} projection
+ * @returns {string}
+ */
+export function directionArrow(to, projection) {
+  const step = DIR_STEP[to] ?? 0;
+  const turn = projection === 'isometric' ? 7 : 0;
+  return ARROW_RING[(step + turn) % 8];
+}
+
+/**
+ * Computes BN open-view shading alpha for a lower floor tile, matching
+ * graphics/terrain.rs below(): Color::RGBA(12, 24, 40, 70 + 20 * depth.min(4)).
+ * @param {number} depth
+ * @returns {number} alpha in 0..1
+ */
+export function belowShadeAlpha(depth) {
+  const clamped = Math.min(4, Math.max(0, Math.trunc(depth ?? 0)));
+  return (70 + 20 * clamped) / 255;
+}
+
+/**
+ * Builds the painter-order layer list matching graphics/terrain.rs terrain().
+ * `below` sits immediately after `ground` so it is never painted over by
+ * t_open_air/fallback ground, and isometric sorts keep ground -> below ->
+ * objects -> actors order within each checkerboard cell.
+ * @param {any} scene
+ * @param {Array<{ x: number, y: number }>} visiblePositions
+ * @param {Viewport} view
+ * @param {[number, number]} motion
+ * @param {(r: { x: number, y: number, w: number, h: number }) => boolean} inBounds
+ * @param {Map<number, any>} cellMap
+ * @param {Map<number, any> | null} belowMap
+ */
+export function buildRenderLayers(scene, visiblePositions, view, motion, inBounds, cellMap, belowMap) {
+  /** @type {Array<{ sortY: number, sortX: number, order: number, pos: any, dst: any, kind: string, data: any }>} */
+  const layers = [];
+  /** @type {Array<{ sortY: number, sortX: number, order: number, pos: any, dst: any, kind: string, data: any }>} */
+  const objects = [];
+  let seq = 0;
+
+  for (const pos of visiblePositions) {
+    const dst = view.square(pos);
+    const key = (pos.y << 16) | pos.x;
+    const cell = cellMap.get(key) ?? null;
+    layers.push({
+      sortY: dst.y + dst.h,
+      sortX: dst.x,
+      order: seq++,
+      pos,
+      dst,
+      kind: 'ground',
+      data: cell,
+    });
+    const belowCell = belowMap ? belowMap.get(key) : null;
+    if (belowCell) {
+      layers.push({
+        sortY: dst.y + dst.h,
+        sortX: dst.x,
+        order: seq++,
+        pos,
+        dst,
+        kind: 'below',
+        data: belowCell,
+      });
+    }
+    if (cell && cell.seen === 'shown' && (cell.furniture || cell.contents)) {
+      objects.push({
+        sortY: dst.y + dst.h,
+        sortX: dst.x,
+        order: seq++,
+        pos,
+        dst,
+        kind: 'objects',
+        data: cell,
+      });
+    }
+  }
+
+  for (const obj of objects) {
+    obj.order = seq++;
+    layers.push(obj);
+  }
+  for (const body of scene.bodies ?? []) {
+    const dst = view.square(body.at);
+    if (inBounds(dst)) {
+      layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: body.at, dst, kind: 'body', data: body });
+    }
+  }
+  for (const npc of scene.npcs ?? []) {
+    const dst = view.square(npc.at);
+    if (inBounds(dst)) {
+      layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: npc.at, dst, kind: 'npc', data: npc });
+    }
+  }
+  for (const monster of scene.monsters ?? []) {
+    const dst = view.square(monster.at);
+    if (inBounds(dst)) {
+      layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: monster.at, dst, kind: 'monster', data: monster });
+    }
+  }
+
+  const playerDst = view.square(scene.player.at);
+  playerDst.x -= motion[0];
+  playerDst.y -= motion[1];
+  layers.push({
+    sortY: playerDst.y + playerDst.h,
+    sortX: playerDst.x,
+    order: seq++,
+    pos: scene.player.at,
+    dst: playerDst,
+    kind: 'player',
+    data: scene.player,
+  });
+
+  if (view.projection === 'isometric') {
+    layers.sort((a, b) => {
+      if (a.sortY !== b.sortY) return a.sortY - b.sortY;
+      if (a.sortX !== b.sortX) return a.sortX - b.sortX;
+      return a.order - b.order;
+    });
+  }
+
+  return { layers, playerDst };
+}
+
+/**
+ * Builds a fast coordinate-keyed lookup map for cells in one Scene.
+ * @param {Array<any>} cells
+ * @returns {Map<number, any>}
+ */
+function indexCells(cells) {
+  const map = new Map();
+  if (!Array.isArray(cells)) {
+    return map;
+  }
+  for (const cell of cells) {
+    if (cell?.at) {
+      map.set((cell.at.y << 16) | cell.at.x, cell);
+    }
+  }
+  return map;
+}
+
+/**
+ * Renders the game Scene on an HTML5 Canvas2D element with crisp pixel art.
+ */
+export class MapRenderer {
+  /**
+   * @param {HTMLCanvasElement} canvas
+   */
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { alpha: false });
+    /** @type {import('./atlas.js').TileAtlas | null} */
+    this.atlas = null;
+    /** @type {Viewport | null} */
+    this.viewport = null;
+    this.mapSize = { width: 0, height: 0 };
+    this.logicalWidth = 800;
+    this.logicalHeight = 600;
+    this.dpr = 1;
+
+    // Camera state owned by the front end.
+    this.zone = '';
+    /** @type {{ x: number, y: number } | null} */
+    this.anchor = null;
+    /** @type {[number, number]} */
+    this.pan = [0, 0];
+    /** @type {{ start: number, dx: number, dy: number } | null} */
+    this.motion = null;
+    /** @type {{ x: number, y: number } | null} */
+    this.lastFocus = null;
+    /** @type {{ x: number, y: number } | null} */
+    this.hovered = null;
+    /** @type {{ width: number, height: number, cellsRef: any, map: Map<number, any> } | null} */
+    this.cellCache = null;
+    /** @type {{ ref: any, map: Map<number, any> } | null} */
+    this.belowCache = null;
+  }
+
+  /**
+   * @param {import('./atlas.js').TileAtlas} nextAtlas
+   * @param {number} zoomIndex
+   */
+  setAtlas(nextAtlas, zoomIndex) {
+    const zoom = ZOOMS[zoomIndex] ?? ZOOMS[4];
+    if (this.atlas && this.atlas.projection !== nextAtlas.projection) {
+      this.pan = reprojectPan(this.atlas.projection, this.pan, zoom, nextAtlas.projection, zoom);
+    }
+    this.atlas = nextAtlas;
+  }
+
+  centerCamera() {
+    this.pan = [0, 0];
+    this.anchor = this.lastFocus ? { ...this.lastFocus } : null;
+  }
+
+  /**
+   * Updates camera tracking when focus or zone changes.
+   * @param {any} scene
+   * @param {boolean} fixedCamera
+   * @param {number} nowMs
+   */
+  trackCamera(scene, fixedCamera, nowMs) {
+    if (!scene) {
+      return;
+    }
+    const target = scene.focus ?? scene.player.at;
+    if (this.zone !== scene.zone) {
+      this.zone = scene.zone;
+      this.pan = [0, 0];
+      this.anchor = { ...target };
+      this.lastFocus = { ...target };
+      this.motion = null;
+      return;
+    }
+    if (!this.lastFocus) {
+      this.lastFocus = { ...target };
+      if (fixedCamera && !this.anchor) {
+        this.anchor = { ...target };
+      }
+      return;
+    }
+    const dx = target.x - this.lastFocus.x;
+    const dy = target.y - this.lastFocus.y;
+    if (dx !== 0 || dy !== 0) {
+      if (fixedCamera) {
+        if (!this.anchor) {
+          this.anchor = { ...this.lastFocus };
+        }
+      } else {
+        this.pan = [0, 0];
+      }
+      if (Math.max(Math.abs(dx), Math.abs(dy)) <= 2) {
+        this.motion = { start: nowMs, dx, dy };
+      } else {
+        this.motion = null;
+      }
+      this.lastFocus = { ...target };
+    }
+  }
+
+  /**
+   * @param {'square' | 'isometric'} projection
+   * @param {number} zoom
+   * @param {number} nowMs
+   * @returns {{ offset: [number, number], active: boolean }}
+   */
+  motionOffset(projection, zoom, nowMs) {
+    if (!this.motion) {
+      return { offset: [0, 0], active: false };
+    }
+    const progress = Math.min(1, (nowMs - this.motion.start) / 135);
+    if (progress >= 1) {
+      this.motion = null;
+      return { offset: [0, 0], active: false };
+    }
+    const [dx, dy] = projectionOffset(projection, zoom, this.motion.dx, this.motion.dy);
+    const left = (1 - progress) * (1 - progress);
+    return {
+      offset: [Math.round(dx * left), Math.round(dy * left)],
+      active: true,
+    };
+  }
+
+  /**
+   * Resizes backing buffer to match CSS container cleanly at device DPR.
+   */
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(1, Math.floor(rect.width));
+    const h = Math.max(1, Math.floor(rect.height));
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+    if (
+      w !== this.logicalWidth ||
+      h !== this.logicalHeight ||
+      dpr !== this.dpr ||
+      this.canvas.width !== Math.round(w * dpr) ||
+      this.canvas.height !== Math.round(h * dpr)
+    ) {
+      this.logicalWidth = w;
+      this.logicalHeight = h;
+      this.dpr = dpr;
+      this.canvas.width = Math.round(w * dpr);
+      this.canvas.height = Math.round(h * dpr);
+    }
+  }
+
+  /**
+   * Converts DOM client coordinates into map tile coordinates using the last drawn viewport.
+   * @param {number} clientX
+   * @param {number} clientY
+   * @returns {{ x: number, y: number } | null}
+   */
+  pickClient(clientX, clientY) {
+    if (!this.viewport) {
+      return null;
+    }
+    const rect = this.canvas.getBoundingClientRect();
+    const px = Math.floor(clientX - rect.left);
+    const py = Math.floor(clientY - rect.top);
+    const picked = this.viewport.pick(px, py);
+    if (!picked || picked.x >= this.mapSize.width || picked.y >= this.mapSize.height) {
+      return null;
+    }
+    return picked;
+  }
+
+  /**
+   * @param {any} scene
+   * @param {number} id
+   * @returns {string}
+   */
+  idName(scene, id) {
+    return scene.ids[id] ?? '';
+  }
+
+  /**
+   * @param {{ x: number, y: number, w: number, h: number }} r
+   * @param {string} color
+   */
+  fillGround(r, color) {
+    const ctx = this.ctx;
+    ctx.fillStyle = color;
+    if (!this.atlas || this.atlas.projection === 'square') {
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      return;
+    }
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, r.y);
+    ctx.lineTo(r.x + r.w, cy);
+    ctx.lineTo(cx, r.y + r.h);
+    ctx.lineTo(r.x, cy);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /**
+   * @param {{ x: number, y: number, w: number, h: number }} r
+   * @param {string} color
+   * @param {number} [lineWidth=1]
+   */
+  strokeOutline(r, color, lineWidth = 1) {
+    const ctx = this.ctx;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    if (!this.atlas || this.atlas.projection === 'square') {
+      ctx.strokeRect(r.x + 0.5, r.y + 0.5, Math.max(0, r.w - 1), Math.max(0, r.h - 1));
+      return;
+    }
+    const cx = r.x + r.w / 2;
+    const cy = r.y + r.h / 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, r.y + 0.5);
+    ctx.lineTo(r.x + r.w - 0.5, cy);
+    ctx.lineTo(cx, r.y + r.h - 0.5);
+    ctx.lineTo(r.x + 0.5, cy);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  /**
+   * Corner brackets matching graphics/terrain.rs brackets().
+   * @param {{ x: number, y: number, w: number, h: number }} r
+   * @param {string} color
+   */
+  drawBrackets(r, color) {
+    if (this.atlas?.projection === 'isometric') {
+      this.strokeOutline(r, color, 2);
+      return;
+    }
+    const ctx = this.ctx;
+    ctx.fillStyle = color;
+    const len = Math.max(5, Math.floor(r.w / 4));
+    const t = 2;
+    // Top-left
+    ctx.fillRect(r.x, r.y, len, t);
+    ctx.fillRect(r.x, r.y, t, len);
+    // Top-right
+    ctx.fillRect(r.x + r.w - len, r.y, len, t);
+    ctx.fillRect(r.x + r.w - t, r.y, t, len);
+    // Bottom-left
+    ctx.fillRect(r.x, r.y + r.h - t, len, t);
+    ctx.fillRect(r.x, r.y + r.h - len, t, len);
+    // Bottom-right
+    ctx.fillRect(r.x + r.w - len, r.y + r.h - t, len, t);
+    ctx.fillRect(r.x + r.w - t, r.y + r.h - len, t, len);
+  }
+
+  /**
+   * @param {{ x: number, y: number, w: number, h: number }} r
+   * @param {string} text
+   * @param {string} color
+   * @param {number} [scale=0.55]
+   */
+  drawCenteredText(r, text, color, scale = 0.55) {
+    if (!text) {
+      return;
+    }
+    const ctx = this.ctx;
+    const px = Math.max(10, Math.round(Math.min(r.w, Math.max(r.h, r.w * 0.65)) * scale));
+    ctx.fillStyle = color;
+    ctx.font = `700 ${px}px "JetBrains Mono", "Noto Sans Mono CJK KR", "Unifont", monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, Math.round(r.x + r.w / 2), Math.round(r.y + r.h / 2 + 1));
+  }
+
+  /**
+   * @param {any} scene
+   * @param {{ id: number, glyph: string, links?: number }} sprite
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {{ x: number, y: number }} pos
+   * @returns {boolean}
+   */
+  drawSpriteObj(scene, sprite, dst, pos) {
+    if (!this.atlas) {
+      return false;
+    }
+    const id = this.idName(scene, sprite.id);
+    const links = this.atlas.connected(id) ? (sprite.links ?? 0) : 0;
+    return this.atlas.draw(this.ctx, id, dst, variant(pos), links);
+  }
+
+  /**
+   * Draws an ASCII symbol via fallback.png or canvas text.
+   * @param {string} glyph
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {string} [color=PALETTE.white]
+   */
+  drawSymbol(glyph, dst, color = PALETTE.white) {
+    if (this.atlas && this.atlas.drawGlyph(this.ctx, glyph, dst)) {
+      return;
+    }
+    this.drawCenteredText(dst, glyph, color, 0.55);
+  }
+
+  /**
+   * @param {string} sex
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {number} seed
+   */
+  drawUnderlayers(sex, dst, seed) {
+    if (!this.atlas) {
+      return;
+    }
+    const groups = [
+      ['worn_undershirt', 'worn_tshirt'],
+      ['worn_shorts', 'worn_pants', 'worn_jeans'],
+      ['mutation_hair_brown_short'],
+    ];
+    for (const choices of groups) {
+      for (const layer of choices) {
+        if (
+          this.atlas.draw(this.ctx, `overlay_${sex}_${layer}`, dst, seed, 0) ||
+          this.atlas.draw(this.ctx, `overlay_${layer}`, dst, seed, 0)
+        ) {
+          break;
+        }
+      }
+    }
+  }
+
+  /**
+   * @param {any} scene
+   * @param {any} cell
+   * @param {{ x: number, y: number }} pos
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawGround(scene, cell, pos, dst) {
+    if (!cell) {
+      if (((pos.x ^ pos.y) & 1) === 1) {
+        this.fillGround(dst, PALETTE.unseenOdd);
+      }
+      return;
+    }
+    if (cell.seen === 'memory') {
+      this.fillGround(dst, PALETTE.memoryFill);
+      this.drawCenteredText(dst, cell.glyph, PALETTE.memoryGlyph, 0.5);
+      return;
+    }
+    if (!this.drawSpriteObj(scene, cell.terrain, dst, pos)) {
+      this.fillGround(dst, PALETTE.fallbackGround);
+      this.drawSymbol(cell.terrain.glyph, dst, PALETTE.white);
+    }
+  }
+
+  /**
+   * @param {any} scene
+   * @param {{ x: number, y: number }} pos
+   * @param {any} vehicle
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawVehicle(scene, pos, vehicle, dst) {
+    const rotation = vehicleRotation(vehicle.facing);
+    const seed = variant(pos);
+    let drew = false;
+    if (this.atlas && Array.isArray(vehicle.parts)) {
+      for (const part of vehicle.parts) {
+        const id = `vp_${this.idName(scene, part.id)}`;
+        const state = part.open ? 'open' : part.broken ? 'broken' : '';
+        drew = this.atlas.drawOriented(this.ctx, id, dst, seed, state, rotation) || drew;
+      }
+    }
+    if (!drew) {
+      this.drawCenteredText(dst, 'V', PALETTE.aqua, 0.6);
+    }
+    if (vehicle.origin) {
+      this.drawBrackets(dst, PALETTE.aqua);
+    }
+  }
+
+  /**
+   * @param {any} scene
+   * @param {{ x: number, y: number }} pos
+   * @param {any} field
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawField(scene, pos, field, dst) {
+    const color = toneColor(field.tone);
+    const seed = variant(pos);
+    const ids = [this.idName(scene, field.id)];
+    if (field.fallback !== undefined && field.fallback !== null) {
+      ids.push(this.idName(scene, field.fallback));
+    }
+    const connected = this.atlas ? ids.some((id) => this.atlas.connected(id)) : false;
+    const links = connected ? (field.links ?? 0) : 0;
+    let drawn = false;
+    if (this.atlas) {
+      for (const id of ids) {
+        if (id && this.atlas.draw(this.ctx, id, dst, seed, links)) {
+          drawn = true;
+          break;
+        }
+      }
+    }
+    if (!drawn) {
+      this.drawCenteredText(dst, field.glyph, color, 0.65);
+    }
+    this.ctx.fillStyle = color;
+    const level = Math.min(3, Math.max(0, field.level ?? 0));
+    for (let i = 0; i < level; i += 1) {
+      this.ctx.fillRect(dst.x + 2 + i * 5, dst.y + 2, 3, 3);
+    }
+  }
+
+  /**
+   * @param {any} scene
+   * @param {{ x: number, y: number }} pos
+   * @param {any} contents
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawContents(scene, pos, contents, dst) {
+    const seed = variant(pos);
+    if (contents.vehicle) {
+      this.drawVehicle(scene, pos, contents.vehicle, dst);
+    }
+    if (contents.item !== undefined && contents.item !== null) {
+      const id = this.idName(scene, contents.item);
+      if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, seed, 0)) {
+        this.drawCenteredText(dst, '*', PALETTE.aqua, 0.65);
+      }
+      const ctx = this.ctx;
+      const barW = contents.more_items ? 9 : 5;
+      ctx.fillStyle = PALETTE.aqua;
+      ctx.fillRect(dst.x + dst.w - 11, dst.y + dst.h - 6, barW, 3);
+      if (contents.more_items) {
+        const bx = dst.x + dst.w - 10;
+        const by = dst.y + 2;
+        ctx.fillStyle = 'rgba(12, 18, 22, 0.85)';
+        ctx.fillRect(bx - 1, by - 1, 10, 10);
+        ctx.fillStyle = PALETTE.aqua;
+        ctx.fillRect(bx + 3, by + 1, 2, 6);
+        ctx.fillRect(bx + 1, by + 3, 6, 2);
+      }
+    }
+    if (contents.trap) {
+      const trap = contents.trap;
+      const color = trap.dangerous ? PALETTE.red : PALETTE.amber;
+      const id = this.idName(scene, trap.id);
+      if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, seed, 0)) {
+        this.drawCenteredText(dst, trap.glyph, color, 0.65);
+      }
+      if (trap.dangerous) {
+        this.drawBrackets(dst, PALETTE.red);
+      }
+    }
+    if (contents.field) {
+      this.drawField(scene, pos, contents.field, dst);
+    }
+  }
+
+  /**
+   * @param {{ x: number, y: number }} pos
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawFlame(pos, dst) {
+    const seed = variant(pos);
+    const half = Math.max(8, Math.floor(dst.w / 2));
+    const corner = { x: dst.x + dst.w - half, y: dst.y, w: half, h: half };
+    if (
+      !this.atlas ||
+      (!this.atlas.draw(this.ctx, 'overlay_effect_onfire', dst, seed, 0) &&
+        !this.atlas.draw(this.ctx, 'fd_fire', corner, seed, 0))
+    ) {
+      this.drawCenteredText(corner, '▲', PALETTE.amber, 0.7);
+    }
+  }
+
+  /**
+   * @param {any} scene
+   * @param {any} avatar
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawAvatar(scene, avatar, dst) {
+    const sex = avatar.female ? 'female' : 'male';
+    if (!this.atlas || !this.atlas.draw(this.ctx, `player_${sex}`, dst, 0, 0)) {
+      this.drawCenteredText(dst, '@', PALETTE.amber, 0.7);
+      return;
+    }
+    this.drawUnderlayers(sex, dst, 0);
+    if (Array.isArray(avatar.worn)) {
+      for (const wornId of avatar.worn) {
+        const name = this.idName(scene, wornId);
+        if (!name) continue;
+        this.atlas.draw(this.ctx, `overlay_${sex}_worn_${name}`, dst, 0, 0) ||
+          this.atlas.draw(this.ctx, `overlay_worn_${name}`, dst, 0, 0);
+      }
+    }
+    if (avatar.wielded !== undefined && avatar.wielded !== null) {
+      const name = this.idName(scene, avatar.wielded);
+      if (name) {
+        this.atlas.draw(this.ctx, `overlay_${sex}_wielded_${name}`, dst, 0, 0) ||
+          this.atlas.draw(this.ctx, `overlay_wielded_${name}`, dst, 0, 0);
+      }
+    }
+  }
+
+  /**
+   * @param {Viewport} view
+   * @param {Array<any>} marks
+   */
+  drawMarks(view, marks) {
+    const ctx = this.ctx;
+    const panel = view.rect;
+    for (const mark of marks) {
+      const r = view.square(mark.at);
+      if (
+        r.x >= panel.x + panel.w ||
+        r.x + r.w <= panel.x ||
+        r.y >= panel.y + panel.h ||
+        r.y + r.h <= panel.y
+      ) {
+        continue;
+      }
+      const color = toneColor(mark.tone);
+      let glyph = mark.glyph ?? null;
+      const shape = mark.shape;
+      if (shape && typeof shape === 'object') {
+        if ('dot' in shape) {
+          const size = Math.max(2, shape.dot?.size ?? 6);
+          const half = Math.trunc(size / 2);
+          ctx.fillStyle = color;
+          ctx.fillRect(
+            Math.round(r.x + r.w / 2 - half),
+            Math.round(r.y + r.h / 2 - half),
+            size,
+            size,
+          );
+        } else if ('arrow' in shape) {
+          this.fillGround(r, 'rgba(10, 36, 42, 0.63)');
+          if (!glyph) {
+            glyph = directionArrow(shape.arrow.to, view.projection);
+          }
+        }
+      } else if (shape === 'frame') {
+        this.drawBrackets(r, color);
+      } else if (shape === 'fill') {
+        this.fillGround(r, hexRgba(color, 0.27));
+      }
+      if (glyph) {
+        this.drawCenteredText(r, glyph, color, 0.62);
+      }
+    }
+  }
+
+  /**
+   * @param {any} scene
+   * @param {any} body
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawBody(scene, body, dst) {
+    const id = `corpse_${this.idName(scene, body.id)}`;
+    if (
+      !this.atlas ||
+      (!this.atlas.draw(this.ctx, id, dst, 0, 0) &&
+        !this.atlas.draw(this.ctx, 'corpse', dst, 0, 0))
+    ) {
+      this.drawCenteredText(dst, '%', PALETTE.amber, 0.58);
+    }
+    if (body.rises) {
+      this.ctx.fillStyle = PALETTE.amber;
+      this.ctx.fillRect(dst.x + 2, dst.y + dst.h - 4, 8, 3);
+    }
+  }
+
+  /**
+   * @param {any} npc
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawNpc(npc, dst) {
+    const color = npc.hostile ? PALETTE.red : PALETTE.aqua;
+    if (!this.atlas || !this.atlas.draw(this.ctx, 'npc_male', dst, npc.seed, 0)) {
+      this.drawCenteredText(dst, '@', color, 0.65);
+    } else {
+      this.drawUnderlayers('male', dst, npc.seed);
+    }
+    if (npc.hostile) {
+      this.fillGround(dst, 'rgba(252, 118, 101, 0.2)');
+    }
+    this.drawBrackets(dst, color);
+  }
+
+  /**
+   * @param {any} scene
+   * @param {{ x: number, y: number }} pos
+   * @param {any} monster
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawMonster(scene, pos, monster, dst) {
+    const id = this.idName(scene, monster.id);
+    if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, 0, 0)) {
+      this.drawCenteredText(dst, monster.glyph || 'Z', PALETTE.red, 0.65);
+    }
+    this.ctx.fillStyle = PALETTE.red;
+    this.ctx.fillRect(Math.round(dst.x + dst.w / 2 - 6), dst.y + dst.h - 3, 12, 3);
+    if (monster.burning) {
+      this.drawFlame(pos, dst);
+    }
+  }
+
+  /**
+   * Renders a lower-floor Below tile in place of open air, shaded by depth.
+   * Matches graphics/terrain.rs below().
+   * @param {any} scene
+   * @param {any} below
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawBelow(scene, below, dst) {
+    const pos = below.at;
+    for (const sprite of [below.terrain, below.furniture]) {
+      if (!sprite) continue;
+      if (!this.drawSpriteObj(scene, sprite, dst, pos)) {
+        this.drawSymbol(sprite.glyph, dst, PALETTE.white);
+      }
+    }
+    if (below.vehicle || below.item != null) {
+      this.drawContents(
+        scene,
+        pos,
+        {
+          vehicle: below.vehicle,
+          item: below.item,
+          more_items: Boolean(below.more_items),
+        },
+        dst,
+      );
+    }
+    if (below.body) {
+      this.drawBody(scene, below.body, dst);
+    }
+    if (below.npc) {
+      this.drawNpc(below.npc, dst);
+    }
+    if (below.monster) {
+      this.drawMonster(scene, pos, below.monster, dst);
+    }
+    const alpha = belowShadeAlpha(below.depth);
+    this.fillGround(dst, `rgba(12, 24, 40, ${alpha.toFixed(4)})`);
+  }
+
+  /**
+   * Renders one complete frame. Returns true if camera easing needs another frame.
+   * @param {any} snapshot
+   * @param {{ zoomIndex: number, fixedCamera: boolean, nowMs?: number }} opts
+   * @returns {boolean}
+   */
+  render(snapshot, opts) {
+    this.resize();
+    const ctx = this.ctx;
+    if (!ctx) {
+      return false;
+    }
+    const nowMs = opts.nowMs ?? performance.now();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = PALETTE.bg;
+    ctx.fillRect(0, 0, this.logicalWidth, this.logicalHeight);
+
+    const scene = snapshot?.scene;
+    if (!scene) {
+      this.viewport = null;
+      return false;
+    }
+
+    const projection = this.atlas?.projection ?? 'square';
+    const zoom = ZOOMS[opts.zoomIndex] ?? ZOOMS[4];
+    this.trackCamera(scene, opts.fixedCamera, nowMs);
+    const { offset: motion, active: animating } = this.motionOffset(projection, zoom, nowMs);
+    const focus = opts.fixedCamera
+      ? (this.anchor ?? scene.player.at)
+      : (scene.focus ?? scene.player.at);
+
+    const rect = { x: 0, y: 0, w: this.logicalWidth, h: this.logicalHeight };
+    const view = new Viewport({
+      projection,
+      focus,
+      width: zoom,
+      rect,
+      pan: this.pan,
+      motion,
+      fixed: opts.fixedCamera,
+    });
+    this.viewport = view;
+    this.mapSize = { width: scene.width, height: scene.height };
+
+    if (!this.cellCache || this.cellCache.cellsRef !== scene.cells) {
+      this.cellCache = {
+        width: scene.width,
+        height: scene.height,
+        cellsRef: scene.cells,
+        map: indexCells(scene.cells),
+      };
+    }
+    const cellMap = this.cellCache.map;
+
+    let belowMap = null;
+    if (Array.isArray(scene.below) && scene.below.length > 0) {
+      if (!this.belowCache || this.belowCache.ref !== scene.below) {
+        this.belowCache = { ref: scene.below, map: indexCells(scene.below) };
+      }
+      belowMap = this.belowCache.map;
+    }
+
+    const margin = this.atlas ? this.atlas.margin(zoom) : zoom;
+    const minX = -margin;
+    const minY = -margin;
+    const maxX = rect.w + margin;
+    const maxY = rect.h + margin;
+    const inBounds = (r) => r.x < maxX && r.x + r.w > minX && r.y < maxY && r.y + r.h > minY;
+
+    const visiblePositions = view.visible(scene.width, scene.height, margin);
+    const { layers, playerDst } = buildRenderLayers(
+      scene,
+      visiblePositions,
+      view,
+      motion,
+      inBounds,
+      cellMap,
+      belowMap,
+    );
+
+    for (const item of layers) {
+      const { pos, dst, kind, data } = item;
+      switch (kind) {
+        case 'below':
+          this.drawBelow(scene, data, dst);
+          break;
+        case 'ground':
+          this.drawGround(scene, data, pos, dst);
+          break;
+        case 'objects':
+          if (data.furniture && !this.drawSpriteObj(scene, data.furniture, dst, pos)) {
+            this.drawSymbol(data.furniture.glyph, dst, PALETTE.white);
+          }
+          if (data.contents) {
+            this.drawContents(scene, pos, data.contents, dst);
+          }
+          break;
+        case 'body':
+          this.drawBody(scene, data, dst);
+          break;
+        case 'npc':
+          this.drawNpc(data, dst);
+          break;
+        case 'monster':
+          this.drawMonster(scene, pos, data, dst);
+          break;
+        case 'player':
+          this.drawAvatar(scene, data, dst);
+          break;
+      }
+    }
+
+    this.drawBrackets(playerDst, PALETTE.amber);
+
+    // Status.route preview hides the first `guided` suggested-route marks.
+    const route = snapshot.status?.route;
+    let marks = Array.isArray(scene.marks) ? scene.marks : [];
+    if (route && Array.isArray(route.steps)) {
+      const guided = typeof scene.guided === 'number' ? scene.guided : 0;
+      marks = marks.slice(guided);
+      for (const step of route.steps) {
+        const sr = view.square(step);
+        if (sr.x < rect.w && sr.x + sr.w > 0 && sr.y < rect.h && sr.y + sr.h > 0) {
+          ctx.fillStyle = PALETTE.aqua;
+          ctx.fillRect(Math.round(sr.x + sr.w / 2 - 4), Math.round(sr.y + sr.h / 2 - 4), 8, 8);
+          if (route.target && step.x === route.target.x && step.y === route.target.y) {
+            this.drawBrackets(sr, PALETTE.amber);
+          }
+        }
+      }
+    }
+
+    this.drawMarks(view, marks);
+
+    if (
+      this.hovered &&
+      snapshot.map &&
+      !snapshot.question &&
+      !snapshot.lesson &&
+      snapshot.status?.slots?.selected == null
+    ) {
+      this.strokeOutline(view.square(this.hovered), PALETTE.white, 1.5);
+    }
+
+    return animating;
+  }
+}

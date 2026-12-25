@@ -45,7 +45,10 @@ pub(super) struct Magic {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     allies: BTreeMap<u32, Vec<SpellStatus>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[cfg(not(test))]
     creations: BTreeMap<u64, SpellStatus>,
+    #[cfg(test)]
+    pub(in crate::world) creations: BTreeMap<u64, SpellStatus>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     terrain: BTreeMap<String, Vec<terrain::Alteration>>,
     /// The gate that the current translocation goes to.

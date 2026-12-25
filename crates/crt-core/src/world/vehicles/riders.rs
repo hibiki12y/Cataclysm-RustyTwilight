@@ -36,7 +36,12 @@ impl World<'_> {
             .clone();
         seats.retain(|(offset, _)| !assignments.values().any(|taken| taken == offset));
         let rides = |n: &&crate::community::Npc| {
-            n.alive() && !n.hostile && n.webbed == 0 && n.zone == v.zone && n.duty == Duty::Follow
+            n.alive()
+                && !n.hostile
+                && n.webbed == 0
+                && n.zone == v.zone
+                && n.duty == Duty::Follow
+                && !self.companion_is_asleep(n.id)
         };
         // A follower who has walked onto a spare seat keeps it. Nobody else
         // sits down on a seat where somebody stands.
@@ -183,9 +188,11 @@ impl World<'_> {
             .passengers
             .clone();
         for (id, offset) in seats {
+            let seat = v.position(offset).expect("registered passenger seat");
             let n = self.npc_mut(id);
             n.zone.clone_from(&v.zone);
-            n.position = v.position(offset).expect("registered passenger seat");
+            n.position = seat;
+            self.clear_orders_for_seat(id, seat);
         }
     }
 
@@ -262,7 +269,9 @@ impl World<'_> {
 
     pub(super) fn set_down(&mut self, v: &Vehicle, id: u32, offset: [i16; 2]) -> Result<()> {
         let from = v.position(offset).expect("registered seat");
-        self.npc_mut(id).position = self.exit_square(v, from)?;
+        let dest = self.exit_square(v, from)?;
+        self.npc_mut(id).position = dest;
+        self.clear_orders_for_seat(id, dest);
         self.enter_resident_web(id);
         Ok(())
     }

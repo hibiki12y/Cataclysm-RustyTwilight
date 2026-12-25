@@ -1229,3 +1229,89 @@ fn every_status_of_a_spell_has_a_korean_name() {
         assert!(!name.is_ascii(), "{id}: {name}");
     }
 }
+
+/// Targeting a tile containing a camouflaged monster hidden by
+/// `can_see_monster` must show "Ground"/"지면" rather than the creature name.
+#[test]
+fn spell_and_barb_details_hide_camouflaged_monster() {
+    let mut mission = lab(
+        Some(crt_core::Wave::CURRENT),
+        &[],
+        &[("magic_missile", 1)],
+        true,
+        false,
+    );
+    let data = mission.world.map().catalog();
+    let base = Survivor::new(data);
+    let mut profile = crt_core::character::CharacterProfile::valley(base, 15);
+    profile.stats.perception = 1;
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": vec![".".repeat(24); 24],
+        "fill_ter": "t_pavement"
+    }))
+    .unwrap();
+    let mut spell_world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 10 }).unwrap();
+    spell_world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    spell_world.set_survivor(base).unwrap();
+    spell_world.enable_training(&profile).unwrap();
+    spell_world.enable_injuries().unwrap();
+    spell_world.enable_combat().unwrap();
+    spell_world.enable_needs().unwrap();
+    spell_world.enable_lifecycle(42).unwrap();
+    spell_world
+        .enable_magic(20, &[("magic_missile", 1)])
+        .unwrap();
+    spell_world
+        .enable_senses(crt_core::Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    let target = Point { x: 13, y: 10 };
+    spell_world
+        .spawn_monster(target, "mon_zombie_soldier_camo_2")
+        .unwrap();
+    assert!(spell_world.can_see(target));
+    assert!(!spell_world.can_see_monster(&spell_world.monsters()[0]));
+    mission.world = spell_world;
+    let mut s = Session::new(mission);
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    s.powers.page = PowersPage::Spells;
+    s.powers.aim = Some(target);
+    let spells_screen = view.powers_panel(&s, 80, 24).join("\n");
+    assert!(
+        !spells_screen.contains("camouflaged hunter zombie"),
+        "{spells_screen}"
+    );
+    assert!(spells_screen.contains("Ground"), "{spells_screen}");
+    let mut barb_world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 10 }).unwrap();
+    barb_world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    barb_world.set_survivor(base).unwrap();
+    barb_world.enable_training(&profile).unwrap();
+    barb_world.enable_injuries().unwrap();
+    barb_world.enable_combat().unwrap();
+    barb_world.enable_needs().unwrap();
+    barb_world.enable_lifecycle(42).unwrap();
+    barb_world.enable_mutations(&["BARBS"]).unwrap();
+    barb_world.enable_mutation_progression().unwrap();
+    barb_world.enable_mutation_powers().unwrap();
+    barb_world
+        .enable_senses(crt_core::Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    barb_world
+        .spawn_monster(target, "mon_zombie_soldier_camo_2")
+        .unwrap();
+    assert!(barb_world.can_see(target));
+    assert!(!barb_world.can_see_monster(&barb_world.monsters()[0]));
+    assert!(barb_world.split_powers().any(|id| id == "BARBS"));
+    s.mission.world = barb_world;
+    s.powers.page = PowersPage::Abilities;
+    s.powers.index = 0;
+    s.powers.aim = Some(target);
+    let body_screen = view.powers_panel(&s, 80, 24).join("\n");
+    assert!(
+        !body_screen.contains("camouflaged hunter zombie"),
+        "{body_screen}"
+    );
+    assert!(body_screen.contains("Ground"), "{body_screen}");
+}

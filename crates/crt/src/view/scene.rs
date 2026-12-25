@@ -77,6 +77,7 @@ pub(crate) enum Cell {
 }
 
 impl Cell {
+    #[cfg(any(test, feature = "graphics"))]
     pub fn at(&self) -> Point {
         match *self {
             Self::Memory { at, .. } | Self::Shown { at, .. } => at,
@@ -244,10 +245,12 @@ impl Scene {
         }
     }
 
+    #[cfg(any(test, feature = "graphics"))]
     pub fn id(&self, id: Id) -> &str {
         &self.ids[usize::from(id.0)]
     }
 
+    #[cfg(feature = "graphics")]
     pub fn below(&self, at: Point) -> Option<&Below> {
         let index = self
             .below
@@ -255,6 +258,7 @@ impl Scene {
         index.ok().map(|i| &self.below[i])
     }
 
+    #[cfg(any(test, feature = "graphics"))]
     pub fn cell(&self, at: Point) -> Option<&Cell> {
         let index = self
             .cells

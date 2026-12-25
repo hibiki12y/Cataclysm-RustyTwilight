@@ -170,7 +170,8 @@ impl Inventory<'_> {
                             def.name
                         ));
                     }
-                } else if row.active && can_run {
+                }
+                if row.active && can_run {
                     let state = gear.native.get_or_insert_with(Default::default);
                     let used = if def.turns_per_charge > 0 {
                         let ticks = row
@@ -188,7 +189,7 @@ impl Inventory<'_> {
                     if def.tool_capacity > 0 && gear.charges.is_none() {
                         gear.charges = Some(0);
                     }
-                } else if row.active {
+                } else if row.active && counter <= 0 {
                     self.warnings.insert(format!(
                         "The {} has no active rule in this game; its state was preserved.",
                         def.name

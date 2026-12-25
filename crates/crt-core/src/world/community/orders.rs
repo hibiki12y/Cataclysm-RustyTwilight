@@ -230,7 +230,7 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn companion_is_asleep(&self, id: u32) -> bool {
+    pub(in crate::world) fn companion_is_asleep(&self, id: u32) -> bool {
         matches!(
             self.npc(id)
                 .and_then(|n| n.features.orders.as_ref())
@@ -286,6 +286,22 @@ impl World<'_> {
     pub(super) fn wake_resident(&mut self, id: u32) {
         if self.orders_enabled() {
             self.set_order_rest(id, None);
+        }
+    }
+
+    /// Clear rest state (passengers cannot sleep via companion orders) and a
+    /// matching Follow destination when placing an NPC onto a vehicle seat.
+    pub(in crate::world) fn clear_orders_for_seat(&mut self, id: u32, seat: Point) {
+        if !self.orders_enabled() {
+            return;
+        }
+        self.set_order_rest(id, None);
+        if self
+            .npc(id)
+            .and_then(|n| n.features.orders.as_ref())
+            .is_some_and(|o| o.place == Some(seat))
+        {
+            self.set_order_place(id, None);
         }
     }
 

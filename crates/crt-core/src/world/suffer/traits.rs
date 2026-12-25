@@ -19,14 +19,12 @@ pub(in crate::world) enum FireSource {
     Bionic,
 }
 
-/// Sight cap for `PER_SLIME` when acting under slime perception distortion.
-#[allow(dead_code)]
-pub(in crate::world) const PER_SLIME_SIGHT_LIMIT: u16 = 30;
+/// Sight cap for `PER_SLIME` (BN `src/character.cpp:2121`: `sight_max = 6`).
+pub(in crate::world) const PER_SLIME_SIGHT_LIMIT: u16 = 6;
 
-/// Random hearing multiplier for `PER_SLIME` (0.5x..=1.5x).
-#[allow(dead_code)]
+/// Random hearing multiplier for `PER_SLIME` (BN `src/character.cpp:12397`: `rng(1, 2)`).
 pub(in crate::world) fn per_slime_hearing_mult(rng: &mut Random) -> f32 {
-    0.5 + (rng.below(101) as f32) / 100.0
+    1.0 + rng.below(2) as f32
 }
 
 const fn rule(
@@ -350,7 +348,9 @@ impl World<'_> {
                 if let Some(n) = &mut self.needs {
                     n.sleeping = false;
                 }
-                self.spell_pain(-2);
+                if !self.has_mutation("NOPAIN") {
+                    self.spell_pain(-2);
+                }
                 if let Some(s) = &mut self.survivor {
                     s.stamina = s.stamina.saturating_sub(500);
                 }
@@ -471,10 +471,15 @@ mod tests {
             );
         }
         let mut rng = Random(7);
+        let (mut ones, mut twos) = (0usize, 0usize);
         for _ in 0..1000 {
-            let m = per_slime_hearing_mult(&mut rng);
-            assert!((0.5..=1.5).contains(&m));
+            match per_slime_hearing_mult(&mut rng) {
+                1.0 => ones += 1,
+                2.0 => twos += 1,
+                m => panic!("unexpected PER_SLIME hearing multiplier: {m}"),
+            }
         }
+        assert!(ones > 0 && twos > 0, "ones={ones}, twos={twos}");
     }
 
     /// What: `record_fire_started` awards BN's exact pyromania morale per

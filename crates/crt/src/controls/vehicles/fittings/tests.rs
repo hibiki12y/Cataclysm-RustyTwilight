@@ -415,7 +415,7 @@ fn a_worn_belt_is_mended_from_the_list() {
     let before = game.mission.world.elapsed_moves();
     choose(&mut game, "Worn drive belt");
     let faults = game.mission.world.vehicle_part_faults(car, engine);
-    assert!(faults.is_none_or(|f| f.is_empty()));
+    assert!(faults.map_or(true, |f| f.is_empty()));
     assert!(game.mission.world.elapsed_moves() > before);
     settled(&game);
 }

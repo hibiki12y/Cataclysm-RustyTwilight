@@ -19,14 +19,12 @@ pub(crate) struct Mark {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Shape {
     /// A small square in the middle, in canvas pixels.
-    #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))] // Vehicles, for now.
     Dot { size: u8 },
     /// The corners or the outline of the square.
     Frame,
     /// A transparent tint over the whole square.
     Fill,
     /// A way off the map. A client turns the sign with its own projection.
-    #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
     Arrow { to: Direction },
 }
 

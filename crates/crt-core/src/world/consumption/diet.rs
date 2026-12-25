@@ -44,6 +44,8 @@ pub(super) struct Dish<'a> {
     pub item: &'a str,
     pub flags: &'a BTreeSet<String>,
     pub details: &'a FoodDetails,
+    /// Cooking-skill enjoyment override saved on the item instance, if any.
+    pub cooked_fun: Option<i32>,
     pub stats: FoodStats,
     /// Rot divided by the shelf life, 0 for food that keeps.
     pub rot: f64,
@@ -172,7 +174,7 @@ fn nutr(kcal: i32) -> i32 {
 /// the same type in the last two days.
 pub(super) fn taste(dish: &Dish<'_>, eater: &Eater<'_>, eaten: usize) -> Taste {
     let has = eater.has;
-    let mut fun = dish.details.fun as f32;
+    let mut fun = dish.cooked_fun.unwrap_or(dish.details.fun) as f32;
     let liked =
         dish.flag("LUPINE") && has("THRESH_LUPINE") || dish.flag("FELINE") && has("THRESH_FELINE");
     if liked && fun < 0.0 {
@@ -457,6 +459,7 @@ mod tests {
             item: "apple",
             flags: &none,
             details: &apple,
+            cooked_fun: None,
             stats: stats(),
             rot: 0.0,
             rotten: false,
@@ -508,6 +511,7 @@ mod tests {
             item: "honeycomb",
             flags: &none,
             details: &honey,
+            cooked_fun: None,
             stats: stats(),
             rot: 0.0,
             rotten: false,

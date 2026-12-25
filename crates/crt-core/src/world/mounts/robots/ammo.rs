@@ -239,8 +239,12 @@ impl World<'_> {
         let mut loaded = BTreeMap::<String, u32>::new();
         for (slot, &capacity) in &def.starting_ammo {
             let variants = self.map.catalog().ammo_slot_items(def, slot);
-            let mut room =
-                capacity.saturating_sub(variants.iter().filter_map(|id| loaded.get(id)).sum());
+            let mut room = capacity.saturating_sub(
+                variants
+                    .iter()
+                    .filter_map(|id| loaded.get(id).copied())
+                    .fold(0u32, u32::saturating_add),
+            );
             for id in variants {
                 if room == 0 {
                     break;
@@ -275,7 +279,7 @@ impl World<'_> {
                         })
                     })
                     .collect();
-                let loaded = ammo.iter().map(|a| a.count).sum();
+                let loaded = ammo.iter().map(|a| a.count).fold(0u32, u32::saturating_add);
                 // A tie keeps the slot id, otherwise the first highest count.
                 let mut shown: Option<&RobotAmmo> = None;
                 for a in &ammo {
@@ -289,7 +293,11 @@ impl World<'_> {
                     .iter()
                     .filter(|id| data.item_definition(id).is_some())
                     .filter_map(|id| {
-                        let count = self.carried_ammo(id).iter().map(|&(_, n)| n).sum::<u32>();
+                        let count = self
+                            .carried_ammo(id)
+                            .iter()
+                            .map(|&(_, n)| n)
+                            .fold(0u32, u32::saturating_add);
                         (count > 0).then(|| RobotAmmo {
                             id: id.clone(),
                             count,
@@ -585,5 +593,65 @@ impl World<'_> {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Point, Survivor, Wave};
+    use serde_json::json;
+
+    /// What: `reload_slots` sums carried ammo with saturating arithmetic.
+    /// Why: audit-world flagged `.sum::<u32>()` at line 292 against 32-bit
+    /// imported stack counts under `B_IMPORT_LIMITS`.
+    /// How: carry two `9mmfmj` packs next to a `mon_turret_light` and verify
+    /// `reload_slots` reports their combined carried count cleanly.
+    #[test]
+    fn robot_carried_ammo_sum_uses_saturating_fold() {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...","...","..."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_lifecycle(7).unwrap();
+        let kind = data.item_kind("9mmfmj").unwrap();
+        let a = w.give_starting_item(kind).unwrap();
+        let b = w.give_starting_item(kind).unwrap();
+        let expected = u32::from(w.pack_charges(a).unwrap())
+            .saturating_add(u32::from(w.pack_charges(b).unwrap()));
+        w.spawn_monster(Point { x: 2, y: 1 }, "mon_turret_light")
+            .unwrap();
+        let m = w.zombies.last().unwrap().clone();
+        let slots = w.reload_slots(&m);
+        let slot = slots
+            .iter()
+            .find(|s| s.carried.iter().any(|c| c.id == "9mmfmj"))
+            .unwrap();
+        let count = slot
+            .carried
+            .iter()
+            .find(|c| c.id == "9mmfmj")
+            .map(|c| c.count);
+        assert_eq!(count, Some(expected));
+
+        // Verify `loaded` also saturates at `u32::MAX` when two compatible
+        // ammo entries exceed `u32::MAX`.
+        let mut ammo = BTreeMap::new();
+        ammo.insert("9mmfmj".to_owned(), u32::MAX - 1);
+        ammo.insert("9mm".to_owned(), 10);
+        w.zombies.last_mut().unwrap().set_ammunition(ammo);
+        let m = w.zombies.last().unwrap().clone();
+        let sat = w.reload_slots(&m);
+        assert_eq!(
+            sat.iter().find(|s| s.slot == slot.slot).unwrap().loaded,
+            u32::MAX
+        );
     }
 }

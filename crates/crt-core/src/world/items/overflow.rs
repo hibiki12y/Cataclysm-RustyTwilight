@@ -617,15 +617,47 @@ impl World<'_> {
         let mut ends = Vec::new();
         for id in ids {
             self.move_loose(id, from, to);
-            let square = self.arrival_square(to, id);
             // BN loses an item that fits nowhere, a folded vehicle too. CRT
-            // numbers vehicles by their place in the list and cannot remove
-            // one, so the package stays with the survivor.
-            if square.is_none() && self.folded_dimensions(id).is_some() {
-                self.move_loose(id, to, self.player);
-                ends.push(self.player);
+            // tracks folded vehicles, quest cat cages and occupied carriers by
+            // physical id and cannot discard them without breaking the save.
+            let keep = std::iter::once(id)
+                .chain(self.items.nested.descendants(id))
+                .any(|item| {
+                    self.folded_dimensions(item).is_some()
+                        || self.occupied_carrier(item)
+                        || self.carried_creature(item).is_some()
+                });
+            if keep {
+                let liquid = self
+                    .instance(id)
+                    .and_then(|it| self.item_definition(it.kind))
+                    .is_some_and(|d| d.liquid);
+                let fits = |p, c, ring| self.accepts(c, p, &[id], liquid, ring);
+                let dest = if self
+                    .map
+                    .at(to)
+                    .is_some_and(|c| self.drop_effect(c, id).is_none() && fits(to, c, false))
+                {
+                    Some(to)
+                } else {
+                    overflow_squares(to).find(|&p| {
+                        self.overflow_route(to, p)
+                            && self.map.resident(p).is_some_and(|c| {
+                                !has_flag(c, "NOITEM")
+                                    && !has_flag(c, "SEALED")
+                                    && self.drop_effect(c, id).is_none()
+                                    && fits(p, c, true)
+                            })
+                    })
+                };
+                let target = dest.unwrap_or(self.player);
+                if target != to {
+                    self.move_loose(id, to, target);
+                }
+                ends.push(target);
                 continue;
             }
+            let square = self.arrival_square(to, id);
             if square.is_some_and(|at| self.dropped_away(at, id)) {
                 self.discard(id);
                 continue;

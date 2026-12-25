@@ -60,6 +60,57 @@ struct Title {
     previous: (Page, usize),
 }
 
+fn load_resume_powers(
+    saved: &checkpoint::Checkpoint,
+    data: &mut Catalog,
+    data_dir: &Path,
+    plan: Option<&ModPlan>,
+) -> Result<()> {
+    let root = plan.and_then(|p| p.root("MagicalNights"));
+    saved.powers.load(data, data_dir, root)?;
+    if saved
+        .campaign_rules
+        .is_some_and(|r| r >= crate::mission::CampaignRules::SpellTraining)
+    {
+        saved.powers.load_teachers(data, data_dir, root)?;
+    }
+    Ok(())
+}
+
+fn title_error(
+    error: anyhow::Error,
+    lang: crate::view::Language,
+    fallback: (&str, &str),
+) -> String {
+    if let Some(crate::controls::panels::Said(msg)) =
+        error.downcast_ref::<crate::controls::panels::Said>()
+    {
+        return msg.text(lang).into();
+    }
+    if let Some(notice) = error.downcast_ref::<crate::compat::Notice>() {
+        return notice.text(lang).into();
+    }
+    if error.is::<crt_core::mods::ScriptsChanged>() {
+        return lang
+            .text(
+                "저장한 뒤에 모드의 스크립트가 바뀌었습니다. 저장할 때와 같은 모드 파일이 필요합니다",
+                "The mod scripts changed after this save was written. The original mod files are required.",
+            )
+            .into();
+    }
+    if let Some(block) = error.downcast_ref::<crt_core::TakedownBlock>() {
+        return crate::view::takedown_block_text(*block, lang).to_owned();
+    }
+    if error.is::<crt_core::SaveFault>()
+        || error.is::<crt_core::LimitExceeded>()
+        || error.is::<crt_core::OptionMisfit>()
+        || error.is::<crt_core::AbilityOutOfRange>()
+    {
+        return crate::compat::translate(error, lang).to_string();
+    }
+    lang.text(fallback.0, fallback.1).into()
+}
+
 /// Only preparation errors can return to the menu. Propagate errors from
 /// play or the final save to the caller just like direct campaign launches.
 struct Played(Result<()>);
@@ -245,7 +296,17 @@ impl Title {
                                 self.creator = Some(c);
                             }
                             Err(e) => {
-                                self.error = Some(e.to_string());
+                                eprintln!("character data load error: {e:#}");
+                                self.error = Some(
+                                    window
+                                        .client
+                                        .language
+                                        .text(
+                                            "캐릭터 데이터를 불러올 수 없습니다.",
+                                            "Cannot load character data.",
+                                        )
+                                        .into(),
+                                );
                                 continue;
                             }
                         }
@@ -291,10 +352,17 @@ impl Title {
                     match result {
                         Ok(Played(exit)) => return exit,
                         Err(e) => {
-                            let e = crate::compat::translate(e, window.client.language);
                             self.confirm_overwrite = false;
                             eprintln!("{e:#}");
-                            self.error = Some(e.to_string());
+                            let fallback = if self.page == Page::Create {
+                                ("새 게임을 시작할 수 없습니다.", "Cannot start a new game.")
+                            } else {
+                                (
+                                    "저장 파일을 불러올 수 없습니다.",
+                                    "Cannot load the save file.",
+                                )
+                            };
+                            self.error = Some(title_error(e, window.client.language, fallback));
                         }
                     }
                 }
@@ -330,18 +398,21 @@ impl Title {
     fn resume(&self, window: &mut Window, paths: &Paths) -> Result<Played> {
         let path = &window.client.slots.paths[self.index];
         let lang = window.client.language;
-        let saved = checkpoint::load(path).with_context(|| {
-            if path.exists() {
-                lang.text(
+        let saved = checkpoint::load(path).map_err(|err| {
+            let notice = if path.exists() {
+                crate::controls::panels::Said(crate::messages::Message::new(
+                    crate::view::marks::Tone::Danger,
                     "저장 파일 또는 백업을 불러올 수 없습니다.",
                     "Cannot read the save or its backup.",
-                )
+                ))
             } else {
-                lang.text(
+                crate::controls::panels::Said(crate::messages::Message::new(
+                    crate::view::marks::Tone::Warn,
                     "빈 슬롯입니다. 다른 저장 파일을 선택하세요.",
                     "Empty slot. Choose a saved game.",
-                )
-            }
+                ))
+            };
+            err.context(notice)
         })?;
         let options = crate::compat::Options::default();
         // A saved title slot can select its JSON layers. Lua campaigns
@@ -362,11 +433,7 @@ impl Title {
         }
         let (mut data, maps) = crate::compat::start_maps(paths.data, plan.as_ref())?;
         options.add_artifacts(&mut data, Some(&saved))?;
-        saved.powers.load(
-            &mut data,
-            paths.data,
-            plan.as_ref().and_then(|p| p.root("MagicalNights")),
-        )?;
+        load_resume_powers(&saved, &mut data, paths.data, plan.as_ref())?;
         crate::mod_notice::print(&data, &[], lang);
         let game = checkpoint::restore_authorized(saved, &data, Some(&maps), &[])?;
         window.client.slots.active = self.index;

@@ -153,7 +153,7 @@ fn sites<'g, 'a>(
     Direction::ALL.into_iter().filter_map(move |dir| {
         let at = world.player().neighbor(dir)?;
         let creature = world.monsters().iter().find(|m| m.position == at)?;
-        world.can_see(at).then_some(Site {
+        world.can_see_monster(creature).then_some(Site {
             game,
             creature,
             dir,
@@ -286,4 +286,58 @@ mod tests {
     const FIRST: u64 = 6_564_079_926_225_812;
     const LAST: u64 = 6_380_972_985_350_619;
     const AMMO: u64 = 18_172_532_758_009_157_856;
+
+    /// Adjacent creatures hidden from sight must not be listed in mobility
+    /// animal actions.
+    #[test]
+    fn sites_excludes_unseen_adjacent_monster() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (mut data, maps) = crt_core::Catalog::load_with_maps(&root).unwrap();
+        data.enable_implant_rules();
+        let data: &'static crt_core::Catalog = Box::leak(Box::new(data));
+        let maps: &'static crt_core::MapLibrary = Box::leak(Box::new(maps));
+        let temp = std::env::temp_dir().join(format!("crt-blind-actions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join("maps/0.0.0")).unwrap();
+        let raw = serde_json::json!({
+            "turn": 43200,
+            "player": {
+                "name": "Explorer",
+                "abs_pos": [4, 4, 0],
+                "str_max": 8,
+                "dex_max": 8,
+                "int_max": 8,
+                "per_max": 8,
+                "stamina": 8000,
+                "my_bionics": [
+                    {"id": "bio_power_storage", "powered": false},
+                    {"id": "bio_blindfold", "powered": false}
+                ],
+                "power_level": "90 kJ",
+                "max_power_level": "100 kJ"
+            },
+            "active_monsters": [
+                {"typeid": "mon_dog", "pos_abs": [5, 4, 0], "hp": 20, "friendly": -1}
+            ]
+        });
+        std::fs::write(temp.join("test.sav"), format!("# version 30\n{raw}")).unwrap();
+        let map =
+            serde_json::json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]);
+        std::fs::write(temp.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+        let save = crt_core::BnSave::load_world(&temp.join("test.sav"), data);
+        let _ = std::fs::remove_dir_all(&temp);
+        let save = save.unwrap();
+        let mut mission = crate::mission::Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        let at = mission.world.monsters()[0].position;
+        mission.world.set_bionic("bio_blindfold", true).unwrap();
+        assert!(!mission.world.can_see(at));
+        assert!(sites(&mission, Language::En).next().is_none());
+    }
 }

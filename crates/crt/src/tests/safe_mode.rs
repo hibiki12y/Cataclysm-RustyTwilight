@@ -305,3 +305,47 @@ fn safe_mode_ignores_by_spawn_index_not_vector_offset() {
         .iter()
         .any(|entry| entry.index == second_spawn));
 }
+
+/// A camouflaged monster on a visible tile that `can_see_monster` hides must
+/// not trigger safe mode or block movement.
+#[test]
+fn safe_mode_ignores_hidden_camouflage_monster_on_visible_tile() {
+    let mut session = new_game();
+    let (data, _) = checkout();
+    let base = crt_core::Survivor::new(data);
+    let spec: crt_core::MapSpec = serde_json::from_value(json!({
+        "rows": vec![".".repeat(15); 15],
+        "fill_ter": "t_floor",
+    }))
+    .unwrap();
+    let mut world = crt_core::World::new(spec.build(data).unwrap(), Point { x: 7, y: 7 }).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.set_survivor(base).unwrap();
+    let mut profile = crt_core::character::CharacterProfile::valley(base, 15);
+    profile.stats.perception = 1;
+    world.enable_training(&profile).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_lifecycle(42).unwrap();
+    world
+        .enable_senses(crt_core::Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    world
+        .spawn_monster(
+            Point {
+                x: world.player().x + 2,
+                y: world.player().y,
+            },
+            "mon_zombie_soldier_camo_2",
+        )
+        .unwrap();
+    let m = &world.monsters()[0];
+    assert!(world.can_see(m.position));
+    assert!(!world.can_see_monster(m));
+    session.mission.world = world;
+    session.safe_mode.enabled = true;
+    let before = session.mission.world.elapsed_moves();
+    session.key('d').unwrap();
+    assert!(session.safe_mode.ignored.is_empty());
+    assert!(session.mission.world.elapsed_moves() > before);
+}

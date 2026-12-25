@@ -125,7 +125,8 @@ fn carrier(game: &mut Session, item: u64, slot: usize, deed: &Deed) -> Result<St
             let player = world.player();
             let beside = world.monsters().iter().filter(|m| {
                 let at = m.position;
-                at.x.abs_diff(player.x).max(at.y.abs_diff(player.y)) == 1
+                world.can_see_monster(m)
+                    && at.x.abs_diff(player.x).max(at.y.abs_diff(player.y)) == 1
             });
             if world.carried_creature(item).is_none() && beside.count() == 1 {
                 targets[0].at
@@ -1052,5 +1053,80 @@ mod tests {
             serde_json::to_value(copy.mission.world.snapshot().unwrap()).unwrap(),
             serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
         );
+    }
+
+    /// Blindfolded carrier preview and auto-capture ignore unseen adjacent
+    /// creatures so names and directions never leak through fog of war.
+    #[test]
+    fn carrier_preview_and_auto_capture_ignore_unseen_creatures() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (mut data, maps) = crt_core::Catalog::load_with_maps(&root).unwrap();
+        data.enable_implant_rules();
+        let data: &'static crt_core::Catalog = Box::leak(Box::new(data));
+        let maps: &'static crt_core::MapLibrary = Box::leak(Box::new(maps));
+        let temp = std::env::temp_dir().join(format!("crt-blind-carrier-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        std::fs::create_dir_all(temp.join("maps/0.0.0")).unwrap();
+        let raw = serde_json::json!({
+            "turn": 43200,
+            "player": {
+                "name": "Explorer",
+                "abs_pos": [4, 4, 0],
+                "str_max": 8,
+                "dex_max": 8,
+                "int_max": 8,
+                "per_max": 8,
+                "stamina": 8000,
+                "worn": [{"typeid": "backpack"}],
+                "inv": [{"typeid": "pet_carrier"}],
+                "my_bionics": [
+                    {"id": "bio_power_storage", "powered": false},
+                    {"id": "bio_blindfold", "powered": false}
+                ],
+                "power_level": "90 kJ",
+                "max_power_level": "100 kJ"
+            },
+            "active_monsters": [
+                {"typeid": "mon_cat", "pos_abs": [5, 4, 0], "hp": 10}
+            ]
+        });
+        std::fs::write(temp.join("test.sav"), format!("# version 30\n{raw}")).unwrap();
+        let map =
+            serde_json::json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]);
+        std::fs::write(temp.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+        let save = crt_core::BnSave::load_world(&temp.join("test.sav"), data);
+        let _ = std::fs::remove_dir_all(&temp);
+        let save = save.unwrap();
+        let mut mission = crate::mission::Start {
+            campaign: true,
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        }
+        .prepare(data, Some(maps))
+        .unwrap();
+        let setup = crate::compat::Options::default()
+            .setup(data, None, Some(save))
+            .unwrap();
+        crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
+        mission.activate_start().unwrap();
+        let at = mission.world.monsters()[0].position;
+        assert!(mission
+            .world
+            .item_uses()
+            .iter()
+            .any(|u| mission.world.item_id(u.kind) == "pet_carrier"));
+        mission.world.set_bionic("bio_blindfold", true).unwrap();
+        assert!(!mission.world.can_see(at));
+        let mut game = Session::new(mission);
+        let found = game
+            .mission
+            .world
+            .item_uses()
+            .into_iter()
+            .find(|u| game.mission.world.item_id(u.kind) == "pet_carrier")
+            .unwrap();
+        let (item, slot) = (found.item, found.slot);
+        assert!(carrier(&mut game, item, slot, &Deed::Act('.')).is_err());
     }
 }

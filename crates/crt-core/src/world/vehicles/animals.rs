@@ -154,7 +154,11 @@ impl<'a> World<'a> {
         let mut targets = Vec::new();
         let mut refusals = Vec::new();
         for at in self.adjacent_squares() {
-            let Some(m) = self.zombies.iter().find(|m| m.position == at) else {
+            let Some(m) = self
+                .zombies
+                .iter()
+                .find(|m| m.position == at && self.can_see_monster(m))
+            else {
                 continue;
             };
             if self.creature_size_of(m) > max_size {

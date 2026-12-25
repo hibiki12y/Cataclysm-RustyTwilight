@@ -280,6 +280,17 @@ impl World<'_> {
         }
         Ok(())
     }
+    /// Drop conjuration entries whose physical item was destroyed immediately
+    /// (for example by a 0-delay trap blast) without advancing durations.
+    pub(in crate::world) fn prune_lost_conjurations(&mut self) {
+        let Some(state) = self.magic.as_mut() else {
+            return;
+        };
+        let mut created = std::mem::take(&mut state.creations);
+        created.retain(|&id, _| self.conjured_kind(id).is_some());
+        self.magic.as_mut().expect("magic").creations = created;
+    }
+
     pub(super) fn expire_conjurations(&mut self, turns: u64) {
         let seconds = turns.min(u64::from(u32::MAX)) as u32;
         let before = (self.elapsed_moves / u64::from(MOVES_PER_TURN)).saturating_sub(turns);

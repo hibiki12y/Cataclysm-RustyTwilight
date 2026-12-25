@@ -1343,7 +1343,7 @@ impl View {
                     } else {
                         w.monsters()
                             .iter()
-                            .find(|m| m.position == p)
+                            .find(|m| m.position == p && w.can_see_monster(m))
                             .map_or(tr("지면", "Ground"), |m| self.live_monster(game, m).2)
                     };
                     for (idx, (spell, level)) in PowersMenu::spells(w).enumerate() {

@@ -837,9 +837,8 @@ impl Subsystem for Terminals {
                 "a command without a password was opened"
             );
             ensure!(
-                entry
-                    .blocked_until
-                    .map_or(true, |until| until <= world.elapsed_moves + LOCKOUT),
+                entry.blocked_until.map_or(true, |until| until
+                    <= world.elapsed_moves.saturating_add(LOCKOUT)),
                 "a terminal is blocked for too long"
             );
         }
@@ -863,5 +862,40 @@ mod tests {
         assert_eq!(seed + 1, note_seed("lab", Some(3), p(11, 7), 1));
         assert_ne!(seed, note_seed("mine", Some(3), p(11, 7), 0));
         assert_ne!(seed, note_seed("lab", Some(4), p(11, 7), 0));
+    }
+
+    /// What: terminal lockout validation uses saturating addition so a large
+    /// `elapsed_moves` cannot overflow `elapsed_moves + LOCKOUT`.
+    /// Why: unchecked addition panics in debug and wraps in release.
+    /// How: attach a real console to a world at `elapsed_moves = u64::MAX - 10`
+    /// and validate a `Terminals` record with `blocked_until = Some(u64::MAX)`.
+    #[test]
+    fn console_lockout_validation_saturates_at_u64_max() {
+        let data = crate::catalog::checkout::data();
+        let spec: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        let record = Console {
+            name: "term".into(),
+            security: 1,
+            ..Console::default()
+        };
+        let fp = record.fingerprint();
+        w.map.annotations.push_for_test(
+            Point { x: 0, y: 0 },
+            crate::annotations::Note::Console(std::sync::Arc::new(record)),
+        );
+        w.elapsed_moves = u64::MAX - 10;
+        let terminals = Terminals(vec![Changed {
+            zone: w.active_zone().to_owned(),
+            at: Point { x: 0, y: 0 },
+            record: fp,
+            security: None,
+            alerts: 0,
+            blocked_until: Some(u64::MAX),
+            opened: BTreeSet::new(),
+            spent: BTreeSet::new(),
+        }]);
+        terminals.validate(&w, &w).unwrap();
     }
 }

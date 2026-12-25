@@ -1545,3 +1545,34 @@ fn tutorial_cli_launches_and_rejects_incompatible_flags() {
         assert!(!run(args).status.success(), "{args:?}");
     }
 }
+
+/// Non-TTY `Command::Play` prints one frame without overwriting existing
+/// `--save` or `--autosave` files.
+#[test]
+fn non_tty_play_does_not_overwrite_save_or_autosave() {
+    let dir = std::env::temp_dir().join(format!("crt-cli-nontty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = dir.join("save.json");
+    let auto = dir.join("auto.json");
+    let save_arg = save.to_str().unwrap();
+    let auto_arg = auto.to_str().unwrap();
+    let _ = success(&[
+        "--seed",
+        "42",
+        "--replay",
+        "d",
+        "--save",
+        save_arg,
+        "--autosave",
+        auto_arg,
+    ]);
+    let save_bytes = std::fs::read(&save).unwrap();
+    let auto_bytes = std::fs::read(&auto).unwrap();
+
+    let out = success(&["--seed", "99", "--save", save_arg, "--autosave", auto_arg]);
+    assert!(!out.is_empty());
+    assert_eq!(std::fs::read(&save).unwrap(), save_bytes);
+    assert_eq!(std::fs::read(&auto).unwrap(), auto_bytes);
+    let _ = std::fs::remove_dir_all(&dir);
+}

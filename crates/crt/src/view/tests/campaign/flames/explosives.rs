@@ -148,3 +148,54 @@ fn a_death_by_a_blast_ends_the_warning_for_the_next_one() {
         );
     });
 }
+
+/// Active explosives behind an opaque wall must not appear in `scene.marks`
+/// even when senses are disabled (where `known()` is true for every tile),
+/// matching `view/sight.rs` moving-object visibility rules.
+#[test]
+fn active_explosive_behind_wall_is_hidden_from_scene() {
+    let (data, _) = populated_catalog();
+    let spec: crt_core::MapSpec = serde_json::from_value(json!({
+        "rows": [
+            "#######",
+            "#..#..#",
+            "#.+...#",
+            "#..#..#",
+            "#######"
+        ],
+        "fill_ter": "t_floor",
+        "terrain": {"#": "t_wall", "+": "t_door_c"}
+    }))
+    .unwrap();
+    let player = Point { x: 1, y: 2 };
+    let mut world = World::new(spec.build(data).unwrap(), player).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_ranged().unwrap();
+    let grenade = world
+        .give_starting_item(data.item_kind("grenade").unwrap())
+        .unwrap();
+    let mut s = Session::new(campaign(None).mission);
+    s.mission.world = world;
+    let status = crate::client::status::Status::default();
+    assert!(!s.mission.world.senses_enabled());
+    // Open the door, arm and throw the grenade through it, then close the door.
+    s.replay(&format!("od;{grenade}@dd.cd")).unwrap();
+    let bomb = s.mission.world.active_explosives()[0].clone();
+    assert!(!s.mission.world.senses_enabled());
+    assert!(!s.mission.world.can_see(bomb.position));
+    let closed = crate::view::snapshot::Snapshot::new(&s, status.clone(), Language::En);
+    assert!(
+        !closed.scene.marks.iter().any(|m| m.at == bomb.position),
+        "marks leaked hidden explosive at {:?}: {:?}",
+        bomb.position,
+        closed.scene.marks
+    );
+    // Reopening the door makes the active explosive visible again.
+    s.replay("od").unwrap();
+    assert!(s.mission.world.can_see(bomb.position));
+    let opened = crate::view::snapshot::Snapshot::new(&s, status, Language::En);
+    assert!(opened.scene.marks.iter().any(|m| m.at == bomb.position));
+}

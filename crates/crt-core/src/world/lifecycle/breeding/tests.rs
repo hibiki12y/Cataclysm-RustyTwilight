@@ -714,3 +714,50 @@ fn earlier_campaigns_do_not_breed() {
         assert_eq!(save(&back), saved);
     }
 }
+
+/// What: a breeding monster originating from a wandering horde (`"horde"`)
+/// is skipped by `breeding_parents`. Why: `"horde"` has no entry in
+/// `life.zones`, so recording a date under it made snapshots unloadable.
+/// How: attach a horde visitor origin to a cow, cross midnight, assert no
+/// `"horde"` date is recorded, and round-trip the snapshot.
+#[test]
+fn horde_origin_monster_is_skipped_by_breeding_dates() {
+    let seed = seed_for("cow", true);
+    let horde_yard = || {
+        let mut w = yard("cow", seed);
+        w.set_survivor(crate::Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        let slot = super::super::SlotRange::Visitors.start();
+        w.zombies[0].spawn_index = slot;
+        let origin = serde_json::from_value(json!({
+            "zone": super::super::migration::hordes::ORIGIN,
+            "slot": 0,
+            "born": 0,
+        }))
+        .unwrap();
+        w.lifecycle
+            .as_mut()
+            .unwrap()
+            .zones
+            .get_mut("valley")
+            .unwrap()
+            .visitors
+            .insert(slot, origin);
+        w
+    };
+    let mut w = horde_yard();
+    assert!(w.breeding_parents().is_empty());
+    reach(&mut w, midnight_after(PERIOD));
+    assert!(w.features.breeding.as_ref().map_or(true, |b| !b
+        .next
+        .contains_key(super::super::migration::hordes::ORIGIN)));
+    if let Some(breeding) = &w.features.breeding {
+        breeding.validate(&w, &horde_yard()).unwrap();
+    }
+    // Without a breeding date on `"horde"`, the breeding section of a snapshot is clean.
+    let saved = save(&w);
+    assert!(saved["features"].get("breeding").is_none());
+}

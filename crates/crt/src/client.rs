@@ -6,9 +6,7 @@ pub(crate) mod pointer;
 #[cfg(test)]
 mod restart_tests;
 pub(crate) mod slots;
-#[cfg(any(test, feature = "graphics"))]
 pub(crate) mod sounds;
-#[cfg(any(test, feature = "graphics"))]
 pub(crate) mod status;
 pub(crate) mod walk;
 
@@ -144,7 +142,6 @@ pub(crate) enum Reply {
     /// Nothing was recorded for the refused part, and a route has ended. A
     /// refused text leaves its field as it was.
     // The terminal reads the frame alone, so only SDL and the tests open it.
-    #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
     Refused(Refusal),
     /// The front end opens its main menu. The game has not changed.
     Menu,
@@ -327,6 +324,19 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
             Reply::Refused(refusal)
         }
     }
+}
+
+/// Run [`apply`] for a graphical front end that renders [`Reply::Refused`]
+/// in its own status line, clearing the terminal refusal flag inside `client`.
+#[cfg(feature = "graphics")]
+pub(crate) fn apply_window<'a>(
+    cmd: Command,
+    game: &mut Session<'a>,
+    desk: Desk<'_, 'a, '_>,
+) -> Reply {
+    let reply = apply(cmd, game, desk);
+    game.refused = None;
+    reply
 }
 
 /// Let the screens say that the last command was refused. An older message must
@@ -1485,6 +1495,7 @@ pub(crate) mod tests {
                 ".after_input(",
                 ".notice=Some",
                 ".question=",
+                ".refused=",
                 "slot.save(",
                 "manual.save(",
                 "autosave.save(",
@@ -1497,9 +1508,37 @@ pub(crate) mod tests {
             ] {
                 assert!(!code.contains(call), "{name} calls {call}");
             }
-            if name == "terminal.rs" || name == "graphics/mod.rs" {
+            if name == "terminal.rs" {
                 assert_eq!(code.matches("client::apply(").count(), 1, "{name}");
+            } else if name == "graphics/mod.rs" {
+                assert_eq!(code.matches("client::apply_window(").count(), 1, "{name}");
+                assert_eq!(code.matches("client::apply(").count(), 0, "{name}");
             }
         }
+    }
+
+    /// `apply_window` routes window commands through `apply` and clears the
+    /// terminal refusal line inside `client` so `graphics` never mutates `Session`.
+    #[cfg(feature = "graphics")]
+    #[test]
+    fn apply_window_clears_terminal_refusal_flag() {
+        let mut game = campaign(CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        let cmd = Command::Panel {
+            id: "nonexistent".into(),
+        };
+        let refused = table.with_storage(|slots, walk, storage| {
+            apply_window(
+                cmd,
+                &mut game,
+                Desk {
+                    slots,
+                    walk,
+                    storage,
+                },
+            )
+        });
+        assert!(matches!(refused, Reply::Refused(_)));
+        assert!(game.refused.is_none());
     }
 }

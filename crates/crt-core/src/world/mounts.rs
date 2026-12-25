@@ -524,6 +524,7 @@ impl<'a> World<'a> {
         ensure!(
             self.map.step_cost(self.player, p, self.distance).is_some()
                 && !self.deep(p)
+                && self.vehicle_at(p).is_none()
                 && self.can_see(p),
             "animal out of reach"
         );

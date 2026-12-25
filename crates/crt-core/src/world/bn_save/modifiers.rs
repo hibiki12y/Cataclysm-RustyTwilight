@@ -104,7 +104,8 @@ impl Modifiers {
                 && self
                     .symptoms
                     .map_or(true, |s| (-200..=200).contains(&s.health_target)
-                        && s.target_fraction.map_or(true, |n| n.abs() < 10_000))
+                        && s.target_fraction
+                            .map_or(true, |n| n.unsigned_abs() < 10_000))
                 && self.entries.len() <= BODY.len() * crate::catalog::status::IDS.len(),
             "invalid BN modifier epoch or count"
         );
@@ -184,5 +185,28 @@ impl Modifiers {
         }
         world.native_modifiers = Some(schedule.into());
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: `target_fraction = Some(i32::MIN)` fails validation cleanly.
+    /// Why: `i32::MIN.abs()` panics in debug and wraps negative in release.
+    /// How: validate a modifier snapshot with `target_fraction: Some(i32::MIN)`.
+    #[test]
+    fn min_i32_target_fraction_is_rejected() {
+        let saved = Modifiers {
+            turn: 0,
+            entries: Vec::new(),
+            rules: 0,
+            symptoms: Some(Baseline {
+                painkiller: 0,
+                health_target: 0,
+                target_fraction: Some(i32::MIN),
+            }),
+        };
+        assert!(saved.validate(0, false).is_err());
     }
 }

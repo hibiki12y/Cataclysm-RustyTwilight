@@ -1,0 +1,442 @@
+//! Minimal HTTP/1.1 static file server with strict allowlisting and
+//! canonicalized path containment.
+
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    io::{self, BufRead, Read, Write},
+    path::{Path, PathBuf},
+};
+
+/// Default tileset advertised to browser clients.
+pub(crate) const DEFAULT_TILESET: &str = "MSX++UnDeadPeopleEdition";
+
+/// Exact allowlist of the 9 shipped BN tilesets (matches `graphics/settings.rs`).
+pub(crate) const TILESETS: [&str; 9] = [
+    "UltimateCataclysm",
+    "RetroDaysTileset",
+    "RetroDays+Tileset",
+    "HitButton_iso",
+    "HoderTileset",
+    "ChestHole16Tileset",
+    "BrownLikeBears",
+    "MSX++UnDeadPeopleEdition",
+    "ASCIITileset",
+];
+
+/// Maximum accepted HTTP request head size in bytes.
+const MAX_HEADER_BYTES: usize = 16 * 1024;
+/// Maximum number of accepted HTTP header lines.
+const MAX_HEADERS: usize = 64;
+/// Maximum accepted single request line size in bytes.
+const MAX_REQUEST_LINE: usize = 4096;
+
+/// Parsed HTTP/1.x request head.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Request {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub headers: BTreeMap<String, String>,
+}
+
+impl Request {
+    /// Returns a lowercased header value if present.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).map(String::as_str)
+    }
+
+    /// Returns whether a comma-separated header contains `token` (case-insensitive).
+    pub fn header_has_token(&self, name: &str, token: &str) -> bool {
+        self.header(name).is_some_and(|val| {
+            val.split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case(token))
+        })
+    }
+}
+
+/// Canonicalized root directories permitted for static serving.
+#[derive(Clone, Debug)]
+pub(crate) struct StaticRoots {
+    pub web: Option<PathBuf>,
+    pub gfx: Option<PathBuf>,
+    pub sound: Option<PathBuf>,
+}
+
+impl StaticRoots {
+    /// Constructs roots by canonicalizing any existing directories.
+    pub fn new(web: Option<&Path>, gfx: Option<&Path>, sound: Option<&Path>) -> Self {
+        let canon = |path: Option<&Path>| {
+            path.filter(|p| p.is_dir())
+                .and_then(|p| fs::canonicalize(p).ok())
+        };
+        Self {
+            web: canon(web),
+            gfx: canon(gfx),
+            sound: canon(sound),
+        }
+    }
+
+    /// Derives `crates/crt/web`, `gfx`, and `data/sound` relative to the repo
+    /// root discovered above `data_dir`.
+    pub fn from_data_dir(data_dir: &Path) -> Self {
+        let direct = data_dir.ancestors().find(|a| a.join("gfx").is_dir());
+        let canon = if direct.is_none() {
+            fs::canonicalize(data_dir).ok()
+        } else {
+            None
+        };
+        let root = direct.or_else(|| {
+            canon
+                .as_deref()
+                .and_then(|p| p.ancestors().find(|a| a.join("gfx").is_dir()))
+        });
+        let Some(root) = root else {
+            return Self::new(None, None, None);
+        };
+        let web = root.join("crates/crt/web");
+        let gfx = root.join("gfx");
+        let sound = root.join("data/sound");
+        Self::new(Some(&web), Some(&gfx), Some(&sound))
+    }
+}
+
+/// Result of resolving a static asset path.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Asset {
+    File {
+        path: PathBuf,
+        mime: &'static str,
+        cache: &'static str,
+    },
+    Error(u16, &'static str),
+}
+
+fn has_bad_chars(text: &str) -> bool {
+    text.bytes().any(|b| b < 0x20 || b == 0x7f)
+}
+
+fn read_bounded_line(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<String>> {
+    let mut bytes = Vec::new();
+    let read = (&mut *reader)
+        .take((limit + 1) as u64)
+        .read_until(b'\n', &mut bytes)?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if bytes.len() > limit {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "header line too long",
+        ));
+    }
+    if bytes.ends_with(b"\n") {
+        bytes.pop();
+    }
+    if bytes.ends_with(b"\r") {
+        bytes.pop();
+    }
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-utf8 header line"))
+}
+
+/// Parses an HTTP/1.x request head with bounded line/header limits.
+/// Returns `Ok(None)` on clean EOF before any bytes.
+pub(crate) fn parse_request(
+    reader: &mut impl BufRead,
+) -> Result<Option<Request>, (u16, &'static str)> {
+    let Some(first) = read_bounded_line(reader, MAX_REQUEST_LINE).map_err(|e| {
+        if e.kind() == io::ErrorKind::InvalidData {
+            (400, "Bad Request")
+        } else {
+            (408, "Request Timeout")
+        }
+    })?
+    else {
+        return Ok(None);
+    };
+    if first.is_empty() || has_bad_chars(&first) {
+        return Err((400, "Bad Request"));
+    }
+    let mut parts = first.split(' ');
+    let (Some(method), Some(target), Some(version), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err((400, "Bad Request"));
+    };
+    if method.is_empty() || target.is_empty() || !matches!(version, "HTTP/1.1" | "HTTP/1.0") {
+        return Err((400, "Bad Request"));
+    }
+    if !target.starts_with('/') {
+        return Err((400, "Bad Request"));
+    }
+    let (path, query) = match target.split_once('?') {
+        Some((p, q)) => (p.to_owned(), q.to_owned()),
+        None => (target.to_owned(), String::new()),
+    };
+
+    let mut total = first.len();
+    let mut headers: BTreeMap<String, String> = BTreeMap::new();
+    for _ in 0..=MAX_HEADERS {
+        let line = read_bounded_line(reader, MAX_HEADER_BYTES).map_err(|e| {
+            if e.kind() == io::ErrorKind::InvalidData {
+                (400, "Bad Request")
+            } else {
+                (408, "Request Timeout")
+            }
+        })?;
+        let Some(line) = line else {
+            return Err((400, "Bad Request"));
+        };
+        if line.is_empty() {
+            return Ok(Some(Request {
+                method: method.to_owned(),
+                path,
+                query,
+                headers,
+            }));
+        }
+        total = total.saturating_add(line.len());
+        if total > MAX_HEADER_BYTES || headers.len() >= MAX_HEADERS || has_bad_chars(&line) {
+            return Err((431, "Request Header Fields Too Large"));
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            return Err((400, "Bad Request"));
+        };
+        let key = name.trim().to_ascii_lowercase();
+        if key.is_empty() || key.bytes().any(|b| !b.is_ascii_graphic() || b == b':') {
+            return Err((400, "Bad Request"));
+        }
+        let val = value.trim();
+        headers
+            .entry(key)
+            .and_modify(|existing| {
+                existing.push_str(", ");
+                existing.push_str(val);
+            })
+            .or_insert_with(|| val.to_owned());
+    }
+    Err((431, "Request Header Fields Too Large"))
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// Percent-decodes a URL path while keeping literal `+` intact (required for
+/// `MSX++UnDeadPeopleEdition` and `RetroDays+Tileset`). Rejects `%00`, malformed
+/// escapes, control characters, and invalid UTF-8.
+pub(crate) fn percent_decode(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = if bytes[i] == b'%' {
+            let hi = hex_value(*bytes.get(i + 1)?)?;
+            let lo = hex_value(*bytes.get(i + 2)?)?;
+            i += 3;
+            (hi << 4) | lo
+        } else {
+            i += 1;
+            bytes[i - 1]
+        };
+        if byte < 0x20 || byte == 0x7f {
+            return None;
+        }
+        out.push(byte);
+    }
+    String::from_utf8(out).ok()
+}
+
+fn safe_pack_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !has_bad_chars(name)
+}
+
+fn canonical_contained_file(root: &Path, segments: &[&str], cache: &'static str) -> Asset {
+    let mut candidate = root.to_path_buf();
+    for seg in segments {
+        candidate.push(seg);
+    }
+    let resolved = match fs::canonicalize(&candidate) {
+        Ok(path) => path,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Asset::Error(404, "Not Found"),
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+            return Asset::Error(403, "Forbidden")
+        }
+        Err(_) => return Asset::Error(404, "Not Found"),
+    };
+    if !resolved.starts_with(root) {
+        return Asset::Error(403, "Forbidden");
+    }
+    if !resolved.is_file() {
+        return Asset::Error(403, "Forbidden");
+    }
+    let mime = mime_type(&resolved);
+    Asset::File {
+        path: resolved,
+        mime,
+        cache,
+    }
+}
+
+/// Resolves a URL path strictly against the three allowlisted static roots.
+pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
+    let Some(decoded) = percent_decode(raw_path) else {
+        return Asset::Error(400, "Bad Request");
+    };
+    if !decoded.starts_with('/') || decoded.contains('\\') {
+        return Asset::Error(403, "Forbidden");
+    }
+    let rest = &decoded[1..];
+    if rest.is_empty() {
+        let Some(web_root) = roots.web.as_deref() else {
+            return Asset::Error(404, "Not Found");
+        };
+        return canonical_contained_file(web_root, &["index.html"], "no-cache");
+    }
+    let segments: Vec<&str> = rest.split('/').collect();
+    if segments
+        .iter()
+        .any(|seg| seg.is_empty() || matches!(*seg, "." | ".."))
+    {
+        return Asset::Error(403, "Forbidden");
+    }
+    match segments[0] {
+        "gfx" => {
+            if segments.len() < 3 {
+                return Asset::Error(403, "Forbidden");
+            }
+            let tileset = segments[1];
+            if !TILESETS.contains(&tileset) {
+                return Asset::Error(403, "Forbidden");
+            }
+            let Some(gfx_root) = roots.gfx.as_deref() else {
+                return Asset::Error(404, "Not Found");
+            };
+            let tileset_root = match fs::canonicalize(gfx_root.join(tileset)) {
+                Ok(path) if path.starts_with(gfx_root) && path.is_dir() => path,
+                Ok(_) => return Asset::Error(403, "Forbidden"),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    return Asset::Error(404, "Not Found")
+                }
+                Err(_) => return Asset::Error(403, "Forbidden"),
+            };
+            canonical_contained_file(&tileset_root, &segments[2..], "public, max-age=300")
+        }
+        "sound" => {
+            if segments.len() < 3 {
+                return Asset::Error(403, "Forbidden");
+            }
+            let pack = segments[1];
+            if !safe_pack_name(pack) {
+                return Asset::Error(403, "Forbidden");
+            }
+            let Some(sound_root) = roots.sound.as_deref() else {
+                return Asset::Error(404, "Not Found");
+            };
+            let pack_root = match fs::canonicalize(sound_root.join(pack)) {
+                Ok(path) if path.starts_with(sound_root) && path.is_dir() => path,
+                Ok(_) => return Asset::Error(403, "Forbidden"),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                    return Asset::Error(404, "Not Found")
+                }
+                Err(_) => return Asset::Error(403, "Forbidden"),
+            };
+            canonical_contained_file(&pack_root, &segments[2..], "public, max-age=300")
+        }
+        _ => {
+            let Some(web_root) = roots.web.as_deref() else {
+                return Asset::Error(404, "Not Found");
+            };
+            canonical_contained_file(web_root, &segments, "no-cache")
+        }
+    }
+}
+
+/// Returns the MIME type for a served static asset path.
+pub(crate) fn mime_type(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    match ext.as_deref() {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("json") => "application/json; charset=utf-8",
+        Some("png") => "image/png",
+        Some("txt") => "text/plain; charset=utf-8",
+        Some("ogg") => "audio/ogg",
+        Some("wav") => "audio/wav",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Writes an HTTP error response without exposing internal details or paths.
+pub(crate) fn write_error(
+    writer: &mut impl Write,
+    status: u16,
+    reason: &str,
+    extra_headers: &str,
+) -> io::Result<()> {
+    let body = format!("{status} {reason}\n");
+    write!(
+        writer,
+        "HTTP/1.1 {status} {reason}\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\
+         Content-Length: {}\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Connection: close\r\n\
+         {extra_headers}\r\n\
+         {body}",
+        body.len()
+    )?;
+    writer.flush()
+}
+
+/// Serves a GET or HEAD request for a static asset.
+pub(crate) fn serve_static(
+    writer: &mut impl Write,
+    method: &str,
+    raw_path: &str,
+    roots: &StaticRoots,
+) -> io::Result<()> {
+    if !matches!(method, "GET" | "HEAD") {
+        return write_error(writer, 405, "Method Not Allowed", "Allow: GET, HEAD\r\n");
+    }
+    let (path, mime, cache) = match resolve(roots, raw_path) {
+        Asset::File { path, mime, cache } => (path, mime, cache),
+        Asset::Error(status, reason) => return write_error(writer, status, reason, ""),
+    };
+    let mut file = match File::open(&path) {
+        Ok(file) => file,
+        Err(_) => return write_error(writer, 404, "Not Found", ""),
+    };
+    let len = match file.metadata() {
+        Ok(meta) if meta.is_file() => meta.len(),
+        _ => return write_error(writer, 404, "Not Found", ""),
+    };
+    write!(
+        writer,
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: {mime}\r\n\
+         Content-Length: {len}\r\n\
+         Cache-Control: {cache}\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Connection: close\r\n\r\n"
+    )?;
+    if method == "GET" {
+        io::copy(&mut file, writer)?;
+    }
+    writer.flush()
+}

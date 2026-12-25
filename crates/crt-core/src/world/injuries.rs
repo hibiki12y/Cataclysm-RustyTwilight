@@ -765,7 +765,9 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn spell_pain(&mut self, relief: i64) {
-        let h = self.injuries.as_mut().expect("magic injuries");
+        let Some(h) = self.injuries.as_mut() else {
+            return;
+        };
         h.pain = (i64::from(h.pain) - relief).clamp(0, i64::from(u16::MAX)) as u16;
     }
 

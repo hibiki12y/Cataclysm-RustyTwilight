@@ -9,6 +9,38 @@ use serde::{Deserialize, Serialize};
 use super::super::{carriers::Occupant, items::snapshot::Record, zones::Zone, Monster, World};
 use crate::{fingerprint::Fingerprint, map::MapDelta, Catalog, Point, ZombieKind, MOVES_PER_TURN};
 
+/// Follow up to eight single-target `EVOLVE_KILL_STRIKE` upgrades from `source`
+/// to confirm `target` is reachable without accepting arbitrary species swaps.
+fn valid_evolve_target(
+    data: &Catalog,
+    source: Option<&crate::MonsterDefinition>,
+    target: &str,
+) -> bool {
+    let mut current = source;
+    for _ in 0..8 {
+        let Some(def) = current else {
+            return false;
+        };
+        if !def.tactics.declared.contains_key("EVOLVE_KILL_STRIKE") {
+            return false;
+        }
+        let Some(next_id) = def
+            .life
+            .upgrade
+            .as_ref()
+            .filter(|u| !u.group)
+            .map(|u| u.target.as_str())
+        else {
+            return false;
+        };
+        if next_id == target {
+            return true;
+        }
+        current = data.monster_definition(next_id);
+    }
+    false
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Kind {
@@ -204,10 +236,10 @@ impl Actor {
             && world.in_wave(super::super::gates::COMBAT_UNCANNY_ATTACKS)
             && source.kind.id() == "mon_dog_thing"
             && kind.id() == "mon_headless_dog_thing";
-        ensure!(
-            !(self.timers.boss_form.is_some() && self.timers.dogthing),
-            "invalid monster transformation"
-        );
+        let transforms = usize::from(self.timers.boss_form.is_some())
+            + usize::from(self.timers.dogthing)
+            + usize::from(self.timers.evolved_form.is_some());
+        ensure!(transforms <= 1, "invalid monster transformation");
         let transformed = if let Some(target) = self.timers.boss_form.as_deref() {
             ensure!(
                 world.in_wave(crate::world::gates::COMBAT_BOSS_POWERS)
@@ -223,6 +255,19 @@ impl Actor {
             let mut next = source.clone();
             next.transform(def);
             next.timers.boss_form = Some(target.to_owned());
+            Some(next)
+        } else if let Some(target) = self.timers.evolved_form.as_deref() {
+            ensure!(
+                world.in_wave(crate::world::gates::COMBAT_SUPPORT_ATTACKS)
+                    && valid_evolve_target(data, source.definition, target),
+                "invalid evolved transformation"
+            );
+            let def = data
+                .monster_definition(target)
+                .context("unknown evolved transformation")?;
+            let mut next = source.clone();
+            next.transform(def);
+            next.timers.evolved_form = Some(target.to_owned());
             Some(next)
         } else if dogthing_morph {
             let def = data

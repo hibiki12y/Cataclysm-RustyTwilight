@@ -2,11 +2,8 @@
 //! map data of `Scene`, the letters of the terminal and the look list.
 use std::collections::BTreeMap;
 
-use crt_core::Opening;
-#[cfg(any(test, feature = "graphics"))]
-use crt_core::Point;
+use crt_core::{Opening, Point};
 
-#[cfg(any(test, feature = "graphics"))]
 use super::{
     flames::on_fire,
     scene::{Below, Body, Creature, Resident, Sprite},
@@ -81,7 +78,6 @@ impl View {
     }
 }
 
-#[cfg(any(test, feature = "graphics"))]
 impl Seen<'_, '_> {
     /// The floor below as data, row by row.
     pub(super) fn below(&self) -> Vec<Below> {

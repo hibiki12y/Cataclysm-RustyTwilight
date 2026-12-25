@@ -250,6 +250,18 @@ pub(in crate::world) fn rule(
     def: &MonsterDefinition,
     attack: &AttackDeclaration,
 ) -> Option<&'static NamedAttack> {
+    rule_in_wave(data, def, attack, None)
+}
+
+/// The first matching rule that is active in `wave` (or in any wave when
+/// `wave` is `None`). Filtering before `.find` keeps a future-wave rule placed
+/// earlier in `NAMED` from shadowing an older wave's rule.
+pub(in crate::world) fn rule_in_wave(
+    data: &Catalog,
+    def: &MonsterDefinition,
+    attack: &AttackDeclaration,
+    wave: Option<Wave>,
+) -> Option<&'static NamedAttack> {
     // A gun that CRT cannot shoot is left to a rule of its own.
     if !matches!(
         built_in(data, def, attack),
@@ -262,7 +274,7 @@ pub(in crate::world) fn rule(
             Handles::Id(id) => attack.id == id,
             Handles::Actor(actor) => attack.actor.as_deref() == Some(actor),
         };
-        fits && (rule.accepts)(data, def, attack)
+        wave.map_or(true, |w| w.reaches(rule.wave)) && fits && (rule.accepts)(data, def, attack)
     })
 }
 
@@ -426,7 +438,7 @@ impl Monster<'_> {
             return;
         };
         for (id, attack) in &def.tactics.declared {
-            let Some(rule) = rule(data, def, attack).filter(|r| wave.reaches(r.wave)) else {
+            let Some(rule) = rule_in_wave(data, def, attack, Some(wave)) else {
                 continue;
             };
             let wait = u64::from(longest_wait(rule, attack)) * SECOND;
@@ -458,8 +470,9 @@ impl<'a> World<'a> {
         id: &str,
     ) -> Option<(&'static NamedAttack, &'a AttackDeclaration)> {
         let attack = def.tactics.declared.get(id)?;
-        let rule = rule(self.map.catalog(), def, attack)?;
-        self.in_wave(rule.wave).then_some((rule, attack))
+        let wave = self.wave()?;
+        let rule = rule_in_wave(self.map.catalog(), def, attack, Some(wave))?;
+        Some((rule, attack))
     }
 
     /// The monster, if it is alive and has this attack.
@@ -1367,5 +1380,23 @@ pub(super) mod tests {
             .restore_snapshot(&other, |_| unreachable!())
             .unwrap_err();
         assert!(format!("{error:#}").contains("monster traits or named attacks changed"));
+    }
+
+    /// What: `rule_in_wave` skips rules whose gate the wave has not reached.
+    /// Why: filtering before `.find` keeps a future-wave rule from shadowing
+    /// an earlier wave's rule. How: query a real wave-3 `NAMED` attack under
+    /// `0.209.0` and under `Wave::CURRENT`.
+    #[test]
+    fn rule_in_wave_filters_before_matching() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let (data, _) = Catalog::load_with_maps(&root).unwrap();
+        let (def, attack) = data
+            .monster_definitions()
+            .flat_map(|d| d.tactics.declared.values().map(move |a| (d, a)))
+            .find(|(d, a)| rule(&data, d, a).is_some())
+            .expect("at least one named attack");
+        let old = Wave::of_release("0.209.0").unwrap();
+        assert!(rule_in_wave(&data, def, attack, Some(old)).is_none());
+        assert!(rule_in_wave(&data, def, attack, Some(Wave::CURRENT)).is_some());
     }
 }

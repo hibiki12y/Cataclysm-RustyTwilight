@@ -192,6 +192,14 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) boss_form: Option<String>,
+    /// Evolution target applied by `EVOLVE_KILL_STRIKE` so snapshots
+    /// validate and restore evolved monsters.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) evolved_form: Option<String>,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -360,6 +368,7 @@ impl Timers {
             && self.sheared_until.is_none()
             && !self.work_tie
             && self.mech.is_none()
+            && self.evolved_form.is_none()
             && self.allegiance.is_none()
             && self.friendly_until.is_none()
             && !self.thrall

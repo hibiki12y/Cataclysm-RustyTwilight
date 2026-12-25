@@ -160,10 +160,25 @@ fn footprint_clear(world: &World<'_>, v: &Vehicle, origin: Point, facing: Direct
         if world.vehicle_at(p).is_some_and(|other| other.id != v.id) {
             return false;
         }
-        if world.zombies.iter().any(|m| m.hp > 0 && m.position == p) {
+        let stowaway = |m: &crate::Monster<'_>| {
+            world.monsters_meet_vehicles()
+                && world.ridden_slot() != Some(m.spawn_index)
+                && v.mount_at(m.position).is_some()
+                && world.mount_has(m.position, "BOARDABLE")
+                && m.attitude(world.player) != MonsterAttitude::Attack
+        };
+        if world
+            .zombies
+            .iter()
+            .any(|m| m.hp > 0 && m.position == p && !stowaway(m))
+        {
             return false;
         }
-        if world.npcs().any(|n| n.alive() && n.position == p) {
+        let aboard = world.boarded_vehicle().is_some_and(|b| b.id == v.id);
+        if world
+            .npcs()
+            .any(|n| n.alive() && n.position == p && !(aboard && world.is_vehicle_passenger(n.id)))
+        {
             return false;
         }
     }
@@ -340,6 +355,7 @@ impl World<'_> {
         destination: Point,
     ) -> Result<()> {
         ensure!(self.autodrive_enabled(), "autodrive disabled");
+        ensure!(self.hp > 0, "driver dead");
         let zone = zone.into();
         ensure!(!zone.is_empty(), "empty autodrive zone");
         let v = self.vehicle(id).context("unknown vehicle")?.clone();
@@ -347,8 +363,18 @@ impl World<'_> {
             self.boarded_vehicle().map(|b| b.id) == Some(id),
             "board the vehicle first"
         );
+        ensure!(!self.passenger_only(), "take the wheel first");
+        ensure!(!self.controls_locked(&v), "controls locked");
         ensure!(v.engine_on, "start the engine first");
         let data = self.fleet.as_ref().expect("enabled").data.clone();
+        let hazards = self.vehicle_hazards_enabled();
+        let watercraft = self.in_wave(crate::world::gates::VEH_WATERCRAFT)
+            && self.is_watercraft_ready(&v, &data);
+        ensure!(
+            !hazards || watercraft || v.rolling_limit(&data, self.map.catalog()) > 0,
+            "vehicle has insufficient wheel support"
+        );
+        self.tow_limited_speed(v.id, v.speed, 1)?;
         ensure!(v.source(&data, 2).is_some(), "no power or fuel");
         if zone == self.active_zone() && v.origin != destination {
             ensure!(
@@ -427,6 +453,40 @@ impl World<'_> {
         action: AutodriveAction,
     ) -> Result<Option<AutodriveStop>> {
         let data = self.fleet.as_ref().expect("enabled").data.clone();
+        let hazards = self.vehicle_hazards_enabled();
+        let watercraft = self.in_wave(crate::world::gates::VEH_WATERCRAFT)
+            && self.is_watercraft_ready(&v, &data);
+        if hazards && !watercraft && v.rolling_limit(&data, self.map.catalog()) == 0 {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
+        }
+        if !matches!(action, AutodriveAction::Forward)
+            && !watercraft
+            && !v.working(&data).any(|(_, d)| d.flags.contains("STEERABLE"))
+        {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
+        }
+        if matches!(action, AutodriveAction::Forward)
+            && self.tow_limited_speed(v.id, v.speed, 1).is_err()
+        {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::Blocked)));
+        }
+        let before = v.clone();
+        let departure = self.player;
+        let mut next = self.clone();
+        let mut report = super::VehicleReport::default();
+        next.hold_blows();
+        next.hold_crew(true);
+        // Release UNMOUNT_ON_MOVE cables before the first turn or step.
+        report.produced.extend(next.shed_vehicle_cables(v.id));
+        let systems = next.systems();
+        systems.depart(
+            &mut next,
+            &mut v,
+            &mut super::systems::Ride {
+                data: &data,
+                report: &mut report,
+            },
+        )?;
         let cost = match action {
             AutodriveAction::TurnLeft => {
                 let h = (heading_index(v.facing) + 7) % 8;
@@ -440,24 +500,65 @@ impl World<'_> {
             }
             AutodriveAction::Forward => {
                 let next_pos = v.origin.neighbor(v.facing).context("path left map")?;
-                let tile_cost = self.rolling_cost(&v, &self.map, next_pos).unwrap_or(2);
+                let tile_cost = next.rolling_cost(&v, &next.map, next_pos).unwrap_or(2);
                 v.origin = next_pos;
                 v.speed = 1;
                 tile_cost
             }
         };
-        let Some(source) = v.source(&data, cost) else {
-            return Ok(Some(self.stop_autodrive(id, AutodriveStop::NoPower)));
+        let stop = next.sweep_wheels(&mut v, &data, super::hazards::Sweep::Local(&before))?;
+        let exploded = next.wheel_hit().is_some_and(|hit| hit.exploded);
+        let step = if matches!(action, AutodriveAction::Forward) {
+            if let Some(at) = next.crew_square(&v, &data) {
+                next.tear_web(at);
+            }
+            next.tear_passenger_webs(&v);
+            super::systems::Step::Square
+        } else {
+            super::systems::Step::Turn
         };
-        let mut next = self.clone();
-        v.run_engine(&mut next, &data, source)?;
-        let seat = v.seat(&data).context("no working driver's seat")?;
-        next.player = seat;
+        systems.step(
+            &mut next,
+            &mut v,
+            &mut super::systems::Ride {
+                data: &data,
+                report: &mut report,
+            },
+            step,
+        )?;
+        let source = v.source(&data, cost);
+        if source.is_none() && !exploded {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::NoPower)));
+        }
+        if let Some(source) = source {
+            if !(exploded && !v.engine_on) {
+                v.run_engine(&mut next, &data, source)?;
+            }
+        }
+        if !exploded {
+            let seat = next
+                .crew_square(&v, &data)
+                .context("no working driver's seat")?;
+            next.player = seat;
+        }
+        systems.arrive(
+            &mut next,
+            &mut v,
+            &mut super::systems::Ride {
+                data: &data,
+                report: &mut report,
+            },
+        )?;
+        next.hold_crew(false);
+        next.clear_wheel_hit();
         let broken = next.commit_ride(v);
+        if next.player != departure {
+            next.rider_scent(departure);
+        }
         let load = next.load();
         next.advance_clock(Outcome::Waited, MOVES_PER_TURN, MOVES_PER_TURN, load);
         *self = next;
-        if !broken.is_empty() {
+        if stop || exploded || !broken.is_empty() {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Collision)));
         }
         Ok(None)
@@ -474,6 +575,8 @@ impl World<'_> {
             self.boarded_vehicle().map(|b| b.id) == Some(id),
             "board the vehicle first"
         );
+        ensure!(!self.passenger_only(), "take the wheel first");
+        ensure!(!self.controls_locked(&v), "controls locked");
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let Some(auto) = v.systems.autodrive.clone() else {
             return Ok(None);
@@ -528,6 +631,8 @@ impl World<'_> {
             self.boarded_vehicle().map(|b| b.id) == Some(id),
             "board the vehicle first"
         );
+        ensure!(!self.passenger_only(), "take the wheel first");
+        ensure!(!self.controls_locked(&v), "controls locked");
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let Some(auto) = v.systems.autodrive.clone() else {
             return Ok(None);
@@ -603,5 +708,45 @@ impl World<'_> {
             }
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, Catalog, MapSpec, Survivor, Wave};
+    use serde_json::json;
+    use std::path::Path;
+
+    /// What: a driver whose controls are locked (`NativePassenger.locked`)
+    /// cannot start or step autodrive. Why: `audit-world` P0-2 / `#253`.
+    /// How: board and start a car, mark `native_passenger.locked = true`, and
+    /// assert `start_autodrive` and `step_autodrive` both refuse.
+    #[test]
+    fn locked_controls_refuse_autodrive() {
+        let data =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows": vec![".".repeat(24); 24], "fill_ter": "t_pavement"}),
+        )
+        .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 6, y: 8 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        let cal = Calendar::new(0, 12, 14).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), cal)
+            .unwrap();
+        let id = w
+            .spawn_vehicle("car", Point { x: 8, y: 10 }, Direction::East, 100)
+            .unwrap();
+        w.vehicle_action(id, VehicleAction::Board).unwrap();
+        w.vehicle_action(id, VehicleAction::Start).unwrap();
+        w.fleet.as_mut().unwrap().native_passenger = Some(super::super::NativePassenger {
+            vehicle: id,
+            position: w.player,
+            locked: true,
+        });
+        assert!(w.start_autodrive(id, Point { x: 16, y: 10 }).is_err());
+        assert!(w.step_autodrive(id).is_err());
     }
 }

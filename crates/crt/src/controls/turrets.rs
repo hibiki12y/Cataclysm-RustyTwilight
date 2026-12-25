@@ -198,12 +198,12 @@ fn choose(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             let foe = world
                 .monsters()
                 .iter()
+                .filter(|monster| world.can_see_monster(monster))
                 .map(|monster| monster.position)
                 .filter(|&at| {
-                    world.can_see(at)
-                        && turrets
-                            .iter()
-                            .any(|&turret| world.turret_preview(turret, at).is_ok())
+                    turrets
+                        .iter()
+                        .any(|&turret| world.turret_preview(turret, at).is_ok())
                 })
                 .min_by_key(|at| (at.x.abs_diff(from.x).max(at.y.abs_diff(from.y)), at.y, at.x));
             Ok(Step::Square {

@@ -133,7 +133,8 @@ impl Session<'_> {
 
     /// Whether the list of this id has a text now.
     pub(in crate::controls) fn paged(&self, id: &str) -> bool {
-        id == TALK.id && self.mission.world.talking_to().is_some()
+        (id == TALK.id && self.mission.world.talking_to().is_some())
+            || (id == crate::view::diary::ID && !self.mission.diary.is_empty())
     }
 
     /// The screen that follows the talk. Without it the map stays.

@@ -133,6 +133,71 @@ fn deployment_does_not_probe_hidden_traps() {
     reload(&w, initial);
 }
 
+/// What: triggering a 0-delay hidden trap during `deploy_trap` settles any
+/// killed resident (including active quest state) and prunes dangling
+/// conjurations before returning.
+/// Why: otherwise a dead resident with an active quest or a destroyed conjured
+/// item makes the save unloadable (`community/save.rs:261`, `arcana.rs:336`).
+/// How: enable community, spawn a 1-HP resident on the buried landmine with an
+/// active quest, insert a conjuration entry for a missing item id, deploy onto
+/// the mine, and verify the resident is dead, the conjuration is pruned, and
+/// `reload` succeeds.
+#[test]
+fn deployment_zero_delay_trap_settles_dead_resident_and_conjuration() {
+    let people = crate::community::CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"camp","name":"camp","likes_u":2,"respects_u":1},
+            {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+            {"type":"npc","id":"friend","name_suffix":"friend","class":"helper","faction":"camp","mission_offered":"m_test"},
+            {"type":"mission_definition","id":"m_test","name":{"str":"Test"},"goal":"MGOAL_FIND_ITEM","item":"rock","count":1,"difficulty":1,"value":100,"origins":["ORIGIN_SECONDARY"]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let setup = || {
+        let mut w = level("t_floor", "tr_landmine_buried");
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w = prepare(armed(w), 40);
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.enable_magic(10, &[]).unwrap();
+        w.enable_community(&people).unwrap();
+        w
+    };
+    let base = setup();
+    let mut w = setup();
+    let npc = w.spawn_npc("friend", EAST).unwrap();
+    w.npc_mut(npc).hp = 1;
+    w.npc_mut(npc).quest = Some(crate::community::Quest {
+        native_uid: None,
+        followup_of: None,
+        id: "m_test".into(),
+        status: crate::community::QuestStatus::Active,
+        kills: 0,
+        deadline: None,
+        accepted_at: Some(0),
+        evidence: None,
+    });
+    let id = give(&mut w, "board_trap");
+    w.magic.as_mut().unwrap().creations.insert(
+        999_999,
+        crate::world::magic::SpellStatus {
+            spell: "none".into(),
+            level: 0,
+            intensity: 1,
+            seconds: 10,
+        },
+    );
+    assert_eq!(w.deploy_trap(EAST, id, false).unwrap(), None);
+    assert_eq!(w.elapsed_moves(), 0);
+    assert!(!w.npc(npc).unwrap().alive());
+    assert_eq!(
+        w.npc(npc).unwrap().quest.as_ref().unwrap().status,
+        crate::community::QuestStatus::Failed
+    );
+    assert!(w.magic.as_ref().unwrap().creations.is_empty());
+    reload(&w, base);
+}
+
 /// A shovel on the ground cannot authorize burial. Carried DIG 3 offers a
 /// separate paid variant only where BN defines a digging result.
 #[test]

@@ -20,6 +20,7 @@ mod terminal;
 mod tests;
 mod translate;
 mod view;
+mod web;
 
 use std::collections::hash_map::RandomState;
 use std::env;
@@ -531,6 +532,7 @@ fn main() -> Result<()> {
 fn run() -> Result<()> {
     let mut command = Command::Play;
     let mut graphics = false;
+    let mut web_addr: Option<String> = None;
     #[cfg(feature = "graphics")]
     let mut title = true;
     let mut tutorial = false;
@@ -570,7 +572,7 @@ fn run() -> Result<()> {
     let mut load_path = None;
     let mut save_path = None;
     let mut autosave_path = None;
-    let mut args = env::args_os().skip(1);
+    let mut args = env::args_os().skip(1).peekable();
     while let Some(arg) = args.next() {
         tutorial_alone &= matches!(
             arg.to_str(),
@@ -595,9 +597,28 @@ fn run() -> Result<()> {
         let selected = match arg.to_str() {
             Some("-h" | "--help") => {
                 println!("{NAME}\n\n{HELP}");
+                println!("  --web [HOST:PORT]  Serve the pure-Rust HTTP/WebSocket web client (default {}).", web::DEFAULT_ADDR);
                 #[cfg(feature = "graphics")]
                 println!("  --graphics       Open the SDL title screen. Add --campaign or --load PATH to play directly.\n                   F1 settings, F2 language, F3 save slots, F4 more actions.\n                   Click a distant tile twice to walk. Right-click or Esc stops.\n                   Click adjacent people or vehicles. Right-click items or a known trap to inspect.");
                 return Ok(());
+            }
+            Some("--web") => {
+                ensure!(web_addr.is_none(), "--web can only be used once");
+                let next_addr = args
+                    .peek()
+                    .and_then(|v| v.to_str())
+                    .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                    .map(str::to_owned);
+                let addr = if let Some(addr) = next_addr {
+                    let _ = args.next();
+                    addr
+                } else {
+                    web::DEFAULT_ADDR.to_owned()
+                };
+                addr.parse::<std::net::SocketAddr>()
+                    .with_context(|| format!("--web requires HOST:PORT, got {addr:?}"))?;
+                web_addr = Some(addr);
+                continue;
             }
             Some("-V" | "--version") => {
                 println!("{NAME} {}", env!("CARGO_PKG_VERSION"));
@@ -1177,6 +1198,14 @@ fn run() -> Result<()> {
     ensure!(
         !graphics || matches!(command, Command::Play),
         "--graphics requires interactive play"
+    );
+    ensure!(
+        web_addr.is_none() || matches!(command, Command::Play),
+        "--web requires interactive play"
+    );
+    ensure!(
+        !(graphics && web_addr.is_some()),
+        "choose either --web or --graphics"
     );
     ensure!(
         spawns.is_none() || matches!(command, Command::Mapgen(_)),
@@ -1951,6 +1980,13 @@ fn run() -> Result<()> {
                     mods_dir.as_deref(),
                 )?;
             }
+            if web_addr.is_some() {
+                web::protect_slots(
+                    manual_path,
+                    compatibility.import.as_deref(),
+                    mods_dir.as_deref(),
+                )?;
+            }
             #[cfg(feature = "graphics")]
             if graphics {
                 graphics::protect_slots(
@@ -2059,7 +2095,8 @@ fn run() -> Result<()> {
             };
             #[cfg(feature = "lua")]
             mod_notice::print_hooks(&session.mission.world.lua_waiting_hooks(), language);
-            let interactive = graphics || (matches!(command, Command::Play) && at_terminal);
+            let interactive =
+                graphics || web_addr.is_some() || (matches!(command, Command::Play) && at_terminal);
             let slot = checkpoint::Slot {
                 path: manual_path,
                 data_dir: &data_dir,
@@ -2071,13 +2108,13 @@ fn run() -> Result<()> {
                 load_path.as_deref(),
                 &session,
             )?;
+            if save_path.is_some() {
+                slot.check()
+                    .with_context(|| format!("checking save path {}", slot.path.display()))?;
+            }
             // A game that ends with an error of the terminal is saved first.
             let mut ended = Ok(());
             if interactive {
-                if save_path.is_some() {
-                    slot.check()
-                        .with_context(|| format!("checking save path {}", slot.path.display()))?;
-                }
                 let mut storage = client::slots::Storage {
                     manual: &slot,
                     autosave: &mut autosave,
@@ -2092,7 +2129,15 @@ fn run() -> Result<()> {
                         .and_then(|p| p.parent())
                         .filter(|p| !p.as_os_str().is_empty()),
                 );
-                if graphics {
+                if let Some(addr) = web_addr.as_deref() {
+                    let config = web::WebConfig {
+                        roots: web::StaticRoots::from_data_dir(&data_dir),
+                        languages: Languages::new(&data_dir, plan.as_ref()),
+                        locale,
+                        save_on_exit: save_path.is_some(),
+                    };
+                    web::serve(addr, &mut session, config, &mut storage)?;
+                } else if graphics {
                     #[cfg(feature = "graphics")]
                     graphics::play(
                         &mut session,
@@ -2117,11 +2162,13 @@ fn run() -> Result<()> {
                     "demo did not reach the relay"
                 );
             }
-            if save_path.is_some() {
-                slot.save(&session)
-                    .with_context(|| format!("saving {}", slot.path.display()))?;
+            if interactive || !matches!(command, Command::Play) {
+                if save_path.is_some() {
+                    slot.save(&session)
+                        .with_context(|| format!("saving {}", slot.path.display()))?;
+                }
+                autosave.save(&session)?;
             }
-            autosave.save(&session)?;
             ended?;
             if matches!(command, Command::Replay(_)) {
                 let mut state = report(&session.mission);

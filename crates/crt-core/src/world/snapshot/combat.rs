@@ -407,6 +407,16 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
             HitResult::Dodge => (0..attack.dodge_roll).contains(&attack.attack_roll),
             HitResult::Hit | HitResult::Critical => attack.attack_roll >= attack.dodge_roll,
         };
+    // `FLESH_TENDRIL` flings residents via `World::hurl` with a melee trajectory.
+    let tendril = world.in_wave(gates::COMBAT_UNCANNY_ATTACKS)
+        && plain
+        && attack.source == AttackSource::Melee
+        && attack
+            .trajectory
+            .as_ref()
+            .is_some_and(|t| t.gun.is_none() && t.aim.is_none())
+        && attack.part.is_none()
+        && attack.result == HitResult::Hit;
     let shooting = world.in_wave(crate::gates::NPC_COMBAT_SHOOTING);
     match (&attack.attacker, &attack.defender) {
         (Player | Monster(_), Player | Monster(_)) => true,
@@ -434,6 +444,7 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         (Monster(_), Resident(_)) => {
             melee
                 || shot
+                || tendril
                 || !defends && blow && attack.part.is_none()
                 // A shot at a rider, see the check of the mount.
                 || lined
@@ -539,6 +550,8 @@ fn validate_path(
             world.monster_guns_enabled() && trail.aim.is_some()
         } else {
             world.native_companion_actions_enabled()
+                || world.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS)
+                    && def.tactics.declared.contains_key("FLESH_TENDRIL")
                 || world.traces_on_foot()
                     && [crate::SpecialAttack::Acid, crate::SpecialAttack::Boomer]
                         .into_iter()
@@ -686,23 +699,27 @@ fn validate_path(
         );
     } else {
         let range = usize::from(def.melee_dice) * usize::from(def.melee_dice_sides) * 3 / 10;
+        let hydraulic_ok = def.rideable_mech()
+            && def
+                .tactics
+                .timing(crate::SpecialAttack::Smash, true, true)
+                .is_some()
+            && matches!(attack.defender, Combatant::Monster(_))
+            && trail.path.len() <= range
+            && crate::Direction::ALL.into_iter().any(|dir| {
+                std::iter::once(&trail.origin)
+                    .chain(&trail.path)
+                    .zip(&trail.path)
+                    .all(|(&p, &q)| p.neighbor(dir) == Some(q))
+            });
+        let tendril_ok = world.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS)
+            && def.tactics.declared.contains_key("FLESH_TENDRIL")
+            && trail.path.len() <= 4;
         ensure!(
             attack.source == AttackSource::Melee
-                && def.rideable_mech()
-                && def
-                    .tactics
-                    .timing(crate::SpecialAttack::Smash, true, true)
-                    .is_some()
                 && attack.result == HitResult::Hit
-                && matches!(attack.defender, Combatant::Monster(_))
                 && attack.aimed_mount.is_none()
-                && trail.path.len() <= range
-                && crate::Direction::ALL
-                    .into_iter()
-                    .any(|dir| std::iter::once(&trail.origin)
-                        .chain(&trail.path)
-                        .zip(&trail.path)
-                        .all(|(&p, &q)| p.neighbor(dir) == Some(q))),
+                && (hydraulic_ok || tendril_ok),
             "invalid hydraulic path"
         );
     }

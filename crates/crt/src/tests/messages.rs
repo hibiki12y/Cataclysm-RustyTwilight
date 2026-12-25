@@ -162,14 +162,27 @@ fn past_messages_are_read_and_searched() {
     let before = encode(&game);
     table.type_keys("\\", &mut game);
     assert_eq!(game.panel().unwrap().id, ID);
+    let exact = game.mission.world.shows_exact_time();
     let clock = game.mission.clock().unwrap();
-    let time = format!("{:02}:{:02}", clock.hour, clock.minute);
     let titles = ["메시지 기록", "메시지 기록", "Message log", "Message log"];
     let newest = ["천장이", "천장이", "The roof", "The roof"];
-    for (frame, (title, text)) in frames(&game).iter().zip(titles.into_iter().zip(newest)) {
+    for (i, (frame, (title, text))) in frames(&game)
+        .iter()
+        .zip(titles.into_iter().zip(newest))
+        .enumerate()
+    {
+        let ko = i < 2;
+        let time = if exact {
+            format!("{:02}:{:02}", clock.hour, clock.minute)
+        } else {
+            crt_core::World::approx_time_label(clock, ko).to_owned()
+        };
         assert!(frame.contains(title), "{frame}");
         let row = frame.lines().find(|line| line.contains(text)).unwrap();
         assert!(row.contains(&time), "{row}");
+        if !exact {
+            assert!(!row.contains("08:00"), "{row}");
+        }
         assert!(
             !frame.contains(" 0번") && !frame.contains("News 0!"),
             "{frame}"
@@ -184,13 +197,16 @@ fn past_messages_are_read_and_searched() {
     }
     assert!(has(&game, "소식 0번", "News 0!") && !has(&game, "천장이", "The roof"));
 
-    for (word, ko, en) in [
+    let mut searches = vec![
         ("식 17", "소식 17번", "News 17!"),
         ("NEWS 23", "소식 23번", "News 23!"),
-        ("08:00:17", "소식 16번", "News 16!"),
         ("위험", "천장이", "The roof"),
         ("bad", "천장이", "The roof"),
-    ] {
+    ];
+    if exact {
+        searches.push(("08:00:17", "소식 16번", "News 16!"));
+    }
+    for (word, ko, en) in searches {
         table.type_keys("/", &mut game);
         table.done(Command::Text { text: word.into() }, &mut game);
         table.press(Input::Enter, &mut game);
@@ -1266,5 +1282,79 @@ fn resident_hit_and_death_logged_once_only_in_current_wave() {
             .iter()
             .any(|(t, _)| t.contains("Cook was hit") || t.contains("Cook died")),
         "{old_en:?}"
+    );
+}
+
+/// When a monster attacks or kills a resident behind an opaque wall while the
+/// monster itself is visible, the message log must not leak the unseen
+/// resident's name, damage or death.
+#[test]
+fn unseen_resident_attack_and_death_are_not_logged() {
+    let rows = json!([
+        {"type": "terrain", "id": "floor", "name": "floor", "symbol": ".", "move_cost": 2,
+            "flags": ["TRANSPARENT"]},
+        {"type": "terrain", "id": "wall", "name": "wall", "symbol": "#", "move_cost": 0},
+        {"type": "MONSTER_FACTION", "name": "", "by_mood": ""},
+        {"type": "MONSTER_FACTION", "name": "hunters", "by_mood": "human"},
+        {"type": "MONSTER", "id": "killer", "name": "killer", "default_faction": "hunters",
+            "hp": 200, "speed": 100, "attack_cost": 100, "aggression": 100, "morale": 100,
+            "vision_day": 40, "vision_night": 40, "melee_skill": 50, "melee_dice": 200,
+            "melee_dice_sides": 1, "flags": ["SEES"]},
+    ]);
+    let data = Box::leak(Box::new(
+        crt_core::Catalog::from_json(&rows.to_string()).unwrap(),
+    ));
+    let comm = crt_core::community::CommunityCatalog::from_json(
+        &json!([
+            {"type": "faction", "id": "human_fac", "name": "Humans",
+                "likes_u": 0, "respects_u": 0},
+            {"type": "npc_class", "id": "guard_class", "name": "Guard",
+                "job_description": "g", "bonus_dex": -8},
+            {"type": "npc", "id": "cook", "name_unique": "Cook", "class": "guard_class",
+                "faction": "human_fac"},
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: crt_core::MapSpec = serde_json::from_value(json!({
+        "rows": [
+            ".......",
+            "...#...",
+            "...#..."
+        ],
+        "fill_ter": "floor",
+        "terrain": {"#": "wall"}
+    }))
+    .unwrap();
+    let mut mission = game().mission;
+    let mut w =
+        crt_core::World::new(spec.build(data).unwrap(), crt_core::Point { x: 0, y: 1 }).unwrap();
+    w.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.seed_combat(42);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_lifecycle(42).unwrap();
+    w.enable_community(&comm).unwrap();
+    w.enable_senses(crt_core::Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    let monster_at = crt_core::Point { x: 3, y: 0 };
+    let npc_at = crt_core::Point { x: 4, y: 1 };
+    w.spawn_monster(monster_at, "killer").unwrap();
+    let cook_id = w.spawn_npc("cook", npc_at).unwrap();
+    assert!(w.can_see(monster_at));
+    assert!(!w.can_see(npc_at));
+    mission.world = w;
+    let mut s = Session::new(mission);
+    let mut table = Table::new(&s);
+    for _ in 0..5 {
+        table.type_keys(".", &mut s);
+    }
+    assert!(!s.mission.world.npc(cook_id).unwrap().alive());
+    let en = texts(&s, Language::En);
+    assert!(
+        !en.iter()
+            .any(|(t, _)| t.contains("Cook was hit") || t.contains("Cook died")),
+        "{en:?}"
     );
 }

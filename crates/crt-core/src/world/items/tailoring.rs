@@ -288,6 +288,47 @@ impl World<'_> {
         None
     }
 
+    /// Whether `after` is a valid post-tailoring encumbrance for a garment of
+    /// `kind_id`, including split armor whose non-zero average can rise when
+    /// a low portion drops to zero (even if destroyed or resized later).
+    pub fn valid_tailoring_after(
+        &self,
+        kind_id: &str,
+        action: Adjustment,
+        before: u16,
+        after: u16,
+    ) -> bool {
+        if after <= before {
+            return true;
+        }
+        let Some(armor) = self
+            .map
+            .catalog()
+            .item_kind(kind_id)
+            .and_then(|kind| self.armor_stats(kind))
+        else {
+            return false;
+        };
+        match action {
+            Adjustment::Refit => [1_u16, 2, 3].into_iter().any(|m| {
+                armor.map_encumbrance(|n| n.saturating_mul(m)).encumbrance == before
+                    && armor
+                        .map_encumbrance(|n| fitted_encumbrance(n).saturating_mul(m))
+                        .encumbrance
+                        == after
+            }),
+            Adjustment::Downsize | Adjustment::Upsize => {
+                [2_u16, 3].into_iter().any(|m| {
+                    armor
+                        .map_encumbrance(|n| fitted_encumbrance(n).saturating_mul(m))
+                        .encumbrance
+                        == before
+                }) && armor.map_encumbrance(fitted_encumbrance).encumbrance == after
+            }
+            Adjustment::Reinforce => false,
+        }
+    }
+
     pub(in crate::world) fn garment_reinforced(&self, id: u64) -> bool {
         self.items
             .alterations
@@ -307,5 +348,52 @@ impl World<'_> {
             self.items.alterations.remove(&id);
         }
         wear - 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Point, Wave};
+    use serde_json::json;
+
+    /// What: `valid_tailoring_after` accepts the exact fitted average for split
+    /// armor even when refitting drops a small portion to zero and raises the
+    /// non-zero average, across size multipliers `1..=3`, and rejects wrong values.
+    /// Why: `mission/crafting.rs` used to reject `t.after > t.encumbrance` and
+    /// later broke if an item was destroyed or resized. How: validate a
+    /// synthetic split garment with portions `[1, 100]` (`50 -> 90`, `100 -> 180`).
+    #[test]
+    fn split_armor_refit_after_handles_rising_average() {
+        let raw = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"material","id":"cotton","name":"cotton","density":1,"specific_heat_liquid":1,"specific_heat_solid":1,"latent_heat":1,"bash_resist":1,"cut_resist":1,"bullet_resist":1,"elec_resist":1,"fire_resist":1,"chip_resist":1},
+            {
+                "type":"ARMOR",
+                "id":"split_odd",
+                "name":"split odd",
+                "material":["cotton"],
+                "volume":"1 L",
+                "weight":"100 g",
+                "material_thickness":1,
+                "flags":["VARSIZE"],
+                "armor_portion_data":[
+                    {"covers":["arm_l"],"coverage":100,"encumbrance":1},
+                    {"covers":["torso"],"coverage":100,"encumbrance":100}
+                ]
+            }
+        ]);
+        let data = crate::Catalog::from_json(&raw.to_string()).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["."],"terrain":{".":"t_floor"}})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(&data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        assert!(w.valid_tailoring_after("split_odd", Adjustment::Refit, 50, 90));
+        assert!(w.valid_tailoring_after("split_odd", Adjustment::Refit, 101, 180));
+        assert!(!w.valid_tailoring_after("split_odd", Adjustment::Refit, 50, 91));
+        assert!(!w.valid_tailoring_after("split_odd", Adjustment::Reinforce, 50, 90));
     }
 }
