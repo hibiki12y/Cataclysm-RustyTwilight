@@ -52,6 +52,7 @@ impl World<'_> {
             "community rule mismatch"
         );
         let Some(saved) = saved else { return Ok(()) };
+        self.restore_random_npcs(saved)?;
         let community = self.community.as_ref().expect("enabled");
         let data = &community.data;
         saved.validate_rescues()?;

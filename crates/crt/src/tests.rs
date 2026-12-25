@@ -800,6 +800,7 @@ mod lua_tables;
 mod open_view;
 mod pickup;
 mod pouring;
+mod random_npcs;
 mod ranged_routes;
 pub(crate) mod traps;
 mod tunnels;

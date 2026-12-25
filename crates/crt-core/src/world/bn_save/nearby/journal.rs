@@ -575,6 +575,14 @@ impl Journal {
                 season,
             )?;
             clock.options = options;
+            let mut notices = notices;
+            if save.in_wave(crate::world::gates::NPC_RANDOM) {
+                clock.options.random_npcs = super::super::NativeOptions::random_npcs(
+                    data.options(),
+                    world_options.as_deref(),
+                )?;
+                notices.retain(|n| !n.contains(" RANDOM_NPC ") && !n.contains(" NPC_DENSITY "));
+            }
             warnings.extend(notices);
             if save.in_wave(crate::world::gates::SM_EXERCISE) {
                 clock.options.rust = super::super::NativeOptions::skill_rust(
@@ -737,7 +745,9 @@ impl Journal {
                 self.native_carriers
                     && clock.valid(self.turn, self.start)
                     && (save.in_wave(crate::world::gates::B_WORLD_OPTIONS)
-                        || clock.options.is_default()),
+                        || clock.options.is_default())
+                    && (save.in_wave(crate::world::gates::NPC_RANDOM)
+                        || clock.options.random_npcs.is_none()),
                 "invalid BN evolution rules or baseline"
             );
         }

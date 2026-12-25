@@ -155,6 +155,8 @@ pub struct Start<'s> {
     pub campaign: bool,
     pub campaign_rules: CampaignRules,
     pub wandering_hordes: bool,
+    /// BN's `RANDOM_NPC`, off unless chosen.
+    pub random_npcs: bool,
     pub powers: PowerOptions,
     pub site: Option<&'s str>,
     pub quest_giver: Option<&'s str>,
@@ -207,6 +209,13 @@ impl Start<'_> {
                     && self.campaign_rules >= CampaignRules::Hordes
                     && !self.bn_import.is_some_and(|s| s.has_world()),
             "wandering hordes require a new frontier campaign"
+        );
+        ensure!(
+            !self.random_npcs
+                || self.campaign
+                    && self.campaign_rules >= CampaignRules::Community
+                    && !self.bn_import.is_some_and(|s| s.has_world()),
+            "random survivors require a new campaign"
         );
         ensure!(
             self.character.is_none()
@@ -965,6 +974,9 @@ impl Start<'_> {
             }
             if self.wandering_hordes {
                 game.world.enable_hordes()?;
+            }
+            if self.campaign_rules >= CampaignRules::Community {
+                game.world.start_random_npcs(self.random_npcs, seed)?;
             }
             if self.campaign_rules >= CampaignRules::Traps {
                 if game.campaign.as_ref().is_some_and(Campaign::starts_away) || self.tutorial {

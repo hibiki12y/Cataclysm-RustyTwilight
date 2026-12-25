@@ -240,7 +240,7 @@ impl Title {
             }
             Page::Create => {
                 for (i, field) in Field::ALL.into_iter().enumerate() {
-                    let y = 117 + 63 * i as i32;
+                    let y = 117 + 57 * i as i32;
                     let selected = i == self.index;
                     let value =
                         self.draft
@@ -255,21 +255,21 @@ impl Title {
                     )?;
                     self.button(
                         d,
-                        Rect::new(236, y, 54, 54),
+                        Rect::new(236, y, 54, 50),
                         "‹",
                         Action::Adjust(i, -1),
                         false,
                     )?;
                     self.button(
                         d,
-                        Rect::new(297, y, 385, 54),
+                        Rect::new(297, y, 385, 50),
                         &value,
                         Action::Focus(i),
                         selected,
                     )?;
                     self.button(
                         d,
-                        Rect::new(689, y, 54, 54),
+                        Rect::new(689, y, 54, 50),
                         "›",
                         Action::Adjust(i, 1),
                         false,
