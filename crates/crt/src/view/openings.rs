@@ -80,7 +80,7 @@ impl View {
 
 impl Seen<'_, '_> {
     /// The floor below as data, row by row.
-    pub(super) fn below(&self) -> Vec<Below> {
+    pub(super) fn below(&self, ids: &mut super::scene::Ids) -> Vec<Below> {
         let squares = by_square(self.gaze().openings());
         let view = View {
             language: Language::default(),
@@ -102,24 +102,27 @@ impl Seen<'_, '_> {
                     at: o.at,
                     depth: o.depth,
                     terrain: Sprite {
-                        id: self.id(&o.cell.terrain.id),
+                        id: ids.id(&o.cell.terrain.id),
                         glyph: o.cell.terrain.symbol,
                         links,
                     },
                     furniture: o.cell.furniture.map(|f| Sprite {
-                        id: self.id(&f.id),
+                        id: ids.id(&f.id),
                         glyph: f.symbol,
                         links: 0,
                     }),
                     vehicle: o
                         .vehicle
                         .and_then(|id| self.world().vehicle(id))
-                        .map(|v| self.vehicle_tile(v, o.at)),
-                    item: o.items.first().map(|&(item, _)| self.item(item)),
+                        .map(|v| self.vehicle_tile(v, o.at, ids)),
+                    item: o
+                        .items
+                        .first()
+                        .map(|&(item, _)| ids.id(self.world().item_id(item))),
                     more_items: o.items.len() > 1,
                     body: o.corpses.first().map(|(monster, rises)| Body {
                         at: o.at,
-                        id: self.id(monster),
+                        id: ids.id(monster),
                         rises: *rises,
                     }),
                     npc: o.resident.as_ref().map(|n| Resident {
@@ -129,7 +132,7 @@ impl Seen<'_, '_> {
                     }),
                     monster: o.monster.as_ref().map(|m| Creature {
                         at: o.at,
-                        id: self.id(m.kind.id()),
+                        id: ids.id(m.kind.id()),
                         glyph: view.enemy(self.mission(), m.kind).0,
                         burning: on_fire(self.world(), m),
                     }),

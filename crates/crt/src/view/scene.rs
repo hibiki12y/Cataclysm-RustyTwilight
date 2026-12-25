@@ -214,16 +214,25 @@ pub(crate) struct Avatar {
 
 impl Scene {
     pub(super) fn new(seen: Seen) -> Self {
+        Self::new_with_options(
+            seen,
+            crt_core::parallel::Options::new(crt_core::parallel::PoolKind::Turn),
+        )
+    }
+
+    pub(super) fn new_with_options(seen: Seen, opts: crt_core::parallel::Options) -> Self {
         let (width, height) = seen.size();
-        let cells = (0..height)
-            .flat_map(|y| (0..width).map(move |x| Point { x, y }))
-            .filter_map(|at| seen.cell(at))
+        let mut ids = Ids::default();
+        let cells = seen
+            .raw_cells(opts)
+            .into_iter()
+            .map(|raw| raw.intern(&mut ids))
             .collect();
-        let bodies = seen.bodies().collect();
+        let bodies = seen.bodies(&mut ids).collect();
         let npcs = seen.npcs().collect();
-        let monsters = seen.monsters().collect();
-        let below = seen.below();
-        let player = seen.avatar();
+        let monsters = seen.monsters(&mut ids).collect();
+        let below = seen.below(&mut ids);
+        let player = seen.avatar(&mut ids);
         let mut marks = seen.route();
         let guided = marks.len();
         marks.extend(seen.marks());
@@ -241,7 +250,7 @@ impl Scene {
             marks,
             guided,
             focus: seen.focus(),
-            ids: seen.into_ids().list,
+            ids: ids.list,
         }
     }
 

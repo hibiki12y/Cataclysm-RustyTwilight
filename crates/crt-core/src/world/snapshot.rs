@@ -467,6 +467,28 @@ impl<'a> World<'a> {
         s: &WorldSnapshot,
         mut load_zone: impl FnMut(&str) -> Result<Self>,
     ) -> Result<()> {
+        self.restore_snapshot_parallel(
+            s,
+            crate::parallel::Options::new(crate::parallel::PoolKind::Batch).with_threads(1),
+            |_| Ok(()),
+            |id, ()| load_zone(id),
+        )
+    }
+
+    /// Like [`Self::restore_snapshot`], regenerating pristine zone maps in
+    /// parallel via `Sync` `prepare_zone` and committing in exact `s.zones` order.
+    pub fn restore_snapshot_parallel<R, P, A>(
+        &mut self,
+        s: &WorldSnapshot,
+        opts: crate::parallel::Options,
+        prepare_zone: P,
+        mut apply_zone: A,
+    ) -> Result<()>
+    where
+        R: Send,
+        P: Fn(&str) -> Result<R> + Sync,
+        A: FnMut(&str, R) -> Result<Self>,
+    {
         let native = self.map.native.is_some();
         ensure!(
             self.elapsed_moves == 0
@@ -572,10 +594,22 @@ impl<'a> World<'a> {
         let mut tiles = 0usize;
         let mut generated = 0usize;
         let mut alive = 0usize;
-        // Each map generator is called exactly once. Resolve transfers only
-        // after the total tile budget and all native spawn tables are known.
+        // Each map generator is called exactly once. Prepare pure zone builds
+        // in parallel, then fold sequentially in exact `s.zones` order so tile
+        // budgets, error precedence, and native spawn tables stay identical.
+        let prepared = if !native && s.zones.len() > 1 && opts.threads > 1 {
+            Some(crate::parallel::par_map_indexed(
+                &s.zones,
+                opts,
+                |_, area| (area.id != "valley").then(|| prepare_zone(&area.id)),
+            ))
+        } else {
+            None
+        };
+        let mut prepared = prepared.into_iter().flatten();
         let mut generated_zones = std::collections::BTreeMap::new();
         for area in &s.zones {
+            let slot = prepared.next().flatten();
             let initial = if native {
                 self.native_source(&area.id)?
             } else if let Some(made) = next.bare_floor_world(&area.id)? {
@@ -583,13 +617,17 @@ impl<'a> World<'a> {
             } else if area.id == "valley" {
                 self.clone()
             } else {
+                let pre = match slot {
+                    Some(res) => res?,
+                    None => prepare_zone(&area.id)?,
+                };
                 #[cfg(not(feature = "lua"))]
                 {
-                    load_zone(&area.id)?
+                    apply_zone(&area.id, pre)?
                 }
                 #[cfg(feature = "lua")]
                 {
-                    let mut initial = load_zone(&area.id)?;
+                    let mut initial = apply_zone(&area.id, pre)?;
                     next.prepare_civilians(
                         &mut initial,
                         &area.id,
@@ -1048,5 +1086,92 @@ impl<'a> World<'a> {
             None
         };
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod parallel_tests {
+    use super::*;
+    use crate::{
+        parallel::{DispatchOrder, Options, PoolKind},
+        MapSpec, Point, Wave,
+    };
+    use serde_json::json;
+
+    /// What: `restore_snapshot_parallel` matches single-threaded restore bytes
+    /// and returns the lowest-index zone error under `T in [1, 2, 7, 32]` and
+    /// `DispatchOrder::Reverse`. Why: `[SAFE-PARALLEL-3]` regenerates zones
+    /// concurrently before committing in `s.zones` order. How: build a 5-zone
+    /// snapshot, restore across all thread/order pairs, and inject two faults.
+    #[test]
+    fn restore_snapshot_parallel_matches_single_thread_and_preserves_error_order() {
+        let data = crate::catalog::checkout::data();
+        let make_floor = || {
+            let spec: MapSpec = serde_json::from_value(
+                json!({"rows": [".....", ".....", "....."], "fill_ter": "t_dirt"}),
+            )
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 2, y: 1 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w
+        };
+        let mut world = make_floor();
+        for id in ["z1", "z2", "z3", "z4"] {
+            world.enter_zone(id, Some(make_floor())).unwrap();
+        }
+        let snap = world.snapshot().unwrap();
+        let run = |opts: Options| {
+            let mut into = make_floor();
+            into.restore_snapshot_parallel(
+                &snap,
+                opts,
+                |id| {
+                    assert_ne!(id, "valley", "prepare_zone must not run for valley");
+                    Ok((id.to_owned(), make_floor()))
+                },
+                |id, (prep_id, floor)| {
+                    assert_eq!(prep_id, id, "zone slot shifted");
+                    Ok(floor)
+                },
+            )
+            .unwrap();
+            serde_json::to_vec(&into.snapshot().unwrap()).unwrap()
+        };
+        let base = run(Options::new(PoolKind::Batch).with_threads(1));
+        for threads in [2, 7, 32] {
+            for order in [DispatchOrder::Forward, DispatchOrder::Reverse] {
+                let opts = Options::new(PoolKind::Batch)
+                    .with_threads(threads)
+                    .with_order(order);
+                assert_eq!(run(opts), base, "threads={threads} order={order:?}");
+            }
+        }
+
+        let err_run = |opts: Options| {
+            let mut into = make_floor();
+            into.restore_snapshot_parallel(
+                &snap,
+                opts,
+                |id| {
+                    if id == "z2" || id == "z4" {
+                        anyhow::bail!("zone fault {id}");
+                    }
+                    Ok(make_floor())
+                },
+                |_, floor| Ok(floor),
+            )
+            .unwrap_err()
+            .to_string()
+        };
+        let base_err = err_run(Options::new(PoolKind::Batch).with_threads(1));
+        assert_eq!(base_err, "zone fault z2");
+        for threads in [2, 7, 32] {
+            for order in [DispatchOrder::Forward, DispatchOrder::Reverse] {
+                let opts = Options::new(PoolKind::Batch)
+                    .with_threads(threads)
+                    .with_order(order);
+                assert_eq!(err_run(opts), base_err, "threads={threads} order={order:?}");
+            }
+        }
     }
 }

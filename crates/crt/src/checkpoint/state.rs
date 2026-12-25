@@ -194,11 +194,47 @@ impl MissionState {
         }
         game.redraw_native_areas(&self.world)?;
         let tutorial = initial.tutorial().is_some();
+        let opts = crt_core::parallel::Options::new(crt_core::parallel::PoolKind::Batch);
+        let prepared_campaign = match game
+            .campaign
+            .as_ref()
+            .filter(|c| !tutorial && !c.is_imported())
+        {
+            Some(campaign) => {
+                let ids: Vec<_> = self
+                    .world
+                    .visited_zones()
+                    .filter(|&id| id != "valley")
+                    .collect();
+                if ids.len() > 1 && opts.threads > 1 {
+                    let results = crt_core::parallel::par_map_indexed(&ids, opts, |_, &id| {
+                        campaign.prepare_restore_region(data, id)
+                    });
+                    let mut map: std::collections::BTreeMap<&str, std::collections::VecDeque<_>> =
+                        std::collections::BTreeMap::new();
+                    for (&id, res) in ids.iter().zip(results) {
+                        map.entry(id).or_default().push_back(res);
+                    }
+                    Some(map)
+                } else {
+                    None
+                }
+            }
+            None => None,
+        };
+        let mut prepared_campaign = prepared_campaign;
         game.world.restore_snapshot(&self.world, |id| {
             if tutorial {
                 return initial.tutorial_floor(data, id);
             }
             if let Some(campaign) = &mut game.campaign {
+                if let Some(res) = prepared_campaign
+                    .as_mut()
+                    .and_then(|m| m.get_mut(id))
+                    .and_then(std::collections::VecDeque::pop_front)
+                {
+                    return campaign.commit_restore_region(res?);
+                }
                 return campaign.restore_region(data, id);
             }
             ensure!(initial.sector_id() == Some(id), "unknown saved zone {id}");

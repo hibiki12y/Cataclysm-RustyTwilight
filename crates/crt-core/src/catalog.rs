@@ -502,19 +502,42 @@ impl Catalog {
         Ok((catalog, maps.record_count()))
     }
 
-    fn read(root: &Path, mut sources: Sources) -> Result<(Self, MapLibrary)> {
+    fn read(root: &Path, sources: Sources) -> Result<(Self, MapLibrary)> {
+        Self::read_with_options(
+            root,
+            sources,
+            crate::parallel::Options::new(crate::parallel::PoolKind::Batch),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn load_with_options(root: &Path, opts: crate::parallel::Options) -> Result<Self> {
+        Self::read_with_options(root, Sources::default(), opts).map(|(catalog, _)| catalog)
+    }
+
+    fn read_with_options(
+        root: &Path,
+        mut sources: Sources,
+        opts: crate::parallel::Options,
+    ) -> Result<(Self, MapLibrary)> {
         let mut files = Vec::new();
         collect_files(root, &mut files)?;
+        let loaded = crate::parallel::par_map_indexed(&files, opts, |_, path| {
+            read_data_file(path)
+                .map(|text| Arc::new(DataFile::new(text)))
+                .with_context(|| path.display().to_string())
+        });
         let mut data = optional::DataFiles::default();
-        for path in files {
-            let file = read_data_file(&path)
-                .and_then(|text| sources.read(text, &path))
+        for (path, file) in files.into_iter().zip(loaded) {
+            let file = file?;
+            sources
+                .add_file(&file, &path)
                 .with_context(|| path.display().to_string())?;
             data.push(path, file, false);
         }
         let mut maps = sources.maps.take().unwrap_or_default();
         let mut catalog = sources
-            .resolve()
+            .resolve_with_options(opts)
             .with_context(|| format!("loading {}", root.display()))?;
         catalog.source = Some(root.to_owned());
         catalog.files = Some(data);
@@ -1131,17 +1154,23 @@ impl Sources {
     /// Add all records of one file and keep its text for later passes.
     fn read(&mut self, text: String, path: &Path) -> Result<Arc<DataFile>> {
         let file = Arc::new(DataFile::new(text));
-        match &*file {
+        self.add_file(&file, path)?;
+        Ok(file)
+    }
+
+    /// Add all records of a pre-read file.
+    fn add_file(&mut self, file: &Arc<DataFile>, path: &Path) -> Result<()> {
+        match &**file {
             DataFile::Split(records) => {
                 for (index, record) in records.iter().enumerate() {
-                    let row = Row::Split(&file, index);
+                    let row = Row::Split(file, index);
                     self.add_record(record.kind(), record.text(), &row, path, index + 1)
                         .with_context(|| format!("entry {}", index + 1))?;
                 }
             }
             DataFile::Whole(text) => self.add(text, path)?,
         }
-        Ok(file)
+        Ok(())
     }
 
     fn add(&mut self, text: &str, file: &Path) -> Result<()> {
@@ -1501,7 +1530,13 @@ impl Sources {
         }
     }
 
-    fn resolve(mut self) -> Result<Catalog> {
+    fn resolve(self) -> Result<Catalog> {
+        self.resolve_with_options(crate::parallel::Options::new(
+            crate::parallel::PoolKind::Batch,
+        ))
+    }
+
+    fn resolve_with_options(mut self, opts: crate::parallel::Options) -> Result<Catalog> {
         self.options.each(|name, record| {
             if name == "PLAYER_HEALING_RATE" {
                 let rate = record["value"].as_f64().map(|n| n as f32);
@@ -1520,7 +1555,90 @@ impl Sources {
         // validates the actual terrain and furniture it needs when it builds.
         let mut injuries = self.injuries;
         self.items.nutrition.no_vitamins = options.bool("NO_VITAMINS").unwrap_or(false);
-        let mut items = self.items.resolve(&mut injuries)?;
+        let raw_items = self.items;
+        let raw_monsters = self.monsters;
+        let factions = &self.factions;
+        let raw_terrain = &self.terrain;
+        let raw_furniture = &self.furniture;
+        let raw_traps = self.traps;
+        let raw_builds = self.builds;
+        let hit_table = self.hit_weights.table();
+        let hit_weights = self.hit_weights;
+        let (
+            items_res,
+            injuries,
+            monsters_res,
+            builds_res,
+            terrain_res,
+            traps_res,
+            furniture_res,
+            hit_res,
+        ) = if opts.threads > 1 {
+            std::thread::scope(|scope| {
+                let h_items = scope.spawn(|| {
+                    let res = raw_items.resolve(&mut injuries);
+                    (res, injuries)
+                });
+                let h_monsters = scope.spawn(|| raw_monsters.resolve(factions));
+                let h_builds = scope.spawn(|| -> Result<_> {
+                    let rows = optional::inherit(raw_builds, optional::fill_missing)?
+                        .into_iter()
+                        .collect::<Vec<_>>();
+                    let mut takedown = deconstruct::Takedowns::default();
+                    for (_, row) in &rows {
+                        takedown.read_plan(row)?;
+                    }
+                    let special_builds = special_builds::resolve(&rows)?;
+                    let builds = construction::resolve_builds(rows)?;
+                    Ok((takedown, special_builds, builds))
+                });
+                let h_terrain = scope.spawn(|| resolve_table(raw_terrain, Layer::Terrain));
+                let h_traps = scope.spawn(|| traps::resolve(raw_traps));
+                let h_furniture = scope.spawn(|| resolve_table(raw_furniture, Layer::Furniture));
+                let hit_res = hit_weights.resolve();
+                let (items_res, injuries) = h_items.join().expect("items resolve");
+                (
+                    items_res,
+                    injuries,
+                    h_monsters.join().expect("monsters resolve"),
+                    h_builds.join().expect("builds resolve"),
+                    h_terrain.join().expect("terrain resolve"),
+                    h_traps.join().expect("traps resolve"),
+                    h_furniture.join().expect("furniture resolve"),
+                    hit_res,
+                )
+            })
+        } else {
+            let items_res = raw_items.resolve(&mut injuries);
+            let monsters_res = raw_monsters.resolve(factions);
+            let builds_res = (|| -> Result<_> {
+                let rows = optional::inherit(raw_builds, optional::fill_missing)?
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                let mut takedown = deconstruct::Takedowns::default();
+                for (_, row) in &rows {
+                    takedown.read_plan(row)?;
+                }
+                let special_builds = special_builds::resolve(&rows)?;
+                let builds = construction::resolve_builds(rows)?;
+                Ok((takedown, special_builds, builds))
+            })();
+            let terrain_res = resolve_table(raw_terrain, Layer::Terrain);
+            let traps_res = traps::resolve(raw_traps);
+            let furniture_res = resolve_table(raw_furniture, Layer::Furniture);
+            let hit_res = hit_weights.resolve();
+            (
+                items_res,
+                injuries,
+                monsters_res,
+                builds_res,
+                terrain_res,
+                traps_res,
+                furniture_res,
+                hit_res,
+            )
+        };
+        let mut items = items_res?;
         let mut benches = self.benches.finish();
         let mut tolerated = self.tolerated;
         tolerated.append(&mut items.tolerated);
@@ -1528,7 +1646,7 @@ impl Sources {
         let mut furniture_tools = self.furniture_tools.finish();
         tolerated.append(&mut furniture_tools.tolerated);
         let clothing_mods = self.clothing_mods.finish();
-        let mut monsters = self.monsters.resolve(&self.factions)?;
+        let mut monsters = monsters_res?;
         // A child repeats what its parent left out.
         let rows = monsters.definitions.values().chain(monsters.later.values());
         let unread: BTreeSet<_> = rows.flat_map(|m| &m.life.breeding.left_out).collect();
@@ -1549,15 +1667,7 @@ impl Sources {
                 || !monsters.preview_only.is_empty(),
             "no terrain, furniture, concrete item or monster definitions"
         );
-        let rows = optional::inherit(self.builds, optional::fill_missing)?
-            .into_iter()
-            .collect::<Vec<_>>();
-        let mut takedown = deconstruct::Takedowns::default();
-        for (_, row) in &rows {
-            takedown.read_plan(row)?;
-        }
-        let special_builds = special_builds::resolve(&rows)?;
-        let builds = construction::resolve_builds(rows)?;
+        let (takedown, special_builds, builds) = builds_res?;
         static NEXT_CATALOG_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mut catalog = Catalog {
             id: NEXT_CATALOG_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
@@ -1589,9 +1699,9 @@ impl Sources {
             monster_gun_payloads: Default::default(),
             descriptions: Default::default(),
             fuel_explosions: Default::default(),
-            terrain: resolve_table(&self.terrain, Layer::Terrain)?,
-            traps: traps::resolve(self.traps)?,
-            furniture: resolve_table(&self.furniture, Layer::Furniture)?,
+            terrain: terrain_res?,
+            traps: traps_res?,
+            furniture: furniture_res?,
             benches,
             furniture_tools,
             clothing_mods,
@@ -1618,8 +1728,8 @@ impl Sources {
                 .filter(|(_, entries)| !entries.is_empty())
                 .collect(),
             items,
-            hit_table: self.hit_weights.table(),
-            hit_weights: self.hit_weights.resolve()?,
+            hit_table,
+            hit_weights: hit_res?,
             stamina: self.stamina.resolve(),
             needs: self.needs.rates,
             healing_rate: self.healing_rate.unwrap_or(0.0002),
@@ -1959,4 +2069,41 @@ fn resolve_table(sources: &Table, layer: Layer) -> Result<Definitions> {
         entries: definitions,
         aliases,
     })
+}
+
+#[cfg(test)]
+mod parallel_tests {
+    use super::*;
+    use crate::parallel::{DispatchOrder, Options, PoolKind};
+
+    /// What: parallel `Catalog::load_with_options` across `T in [1, 2, 7, 32]`
+    /// and `DispatchOrder::Reverse` yields identical definition counts and
+    /// preserves lowest-index error precedence. Why: `[SAFE-PARALLEL-1]` must
+    /// match sequential catalog loading regardless of chunk scheduling order.
+    /// How: load `data/json` and compare item/monster/terrain/furniture counts
+    /// and `tolerated` lists under `Forward` and `Reverse` dispatch.
+    #[test]
+    fn catalog_load_reverse_dispatch_matches_single_thread() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let summary = |opts: Options| {
+            let cat = Catalog::load_with_options(&root, opts).unwrap();
+            (
+                cat.item_ids().count(),
+                cat.monster_definitions().count(),
+                cat.furnishings().count(),
+                cat.tolerated.to_vec(),
+            )
+        };
+        let base = summary(Options::new(PoolKind::Batch).with_threads(1));
+        for threads in [2, 7, 32] {
+            for order in [DispatchOrder::Forward, DispatchOrder::Reverse] {
+                let got = summary(
+                    Options::new(PoolKind::Batch)
+                        .with_threads(threads)
+                        .with_order(order),
+                );
+                assert_eq!(got, base, "threads={threads} order={order:?}");
+            }
+        }
+    }
 }

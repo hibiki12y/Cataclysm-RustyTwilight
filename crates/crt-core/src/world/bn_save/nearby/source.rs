@@ -46,7 +46,143 @@ pub(super) struct Source {
     player_db: Option<rusqlite::Connection>,
 }
 
+pub(super) struct RawRecord {
+    file: Option<PathBuf>,
+    blob: Option<Vec<u8>>,
+    zlib: bool,
+    too_large: bool,
+}
+
+pub(super) enum RawDecoded {
+    Bytes { bytes: Vec<u8>, valid: Result<()> },
+    TooLarge,
+}
+
+impl RawRecord {
+    /// Decompress and run `check_values` off the SQLite thread.
+    pub(super) fn decode(&self, max: usize) -> Result<RawDecoded> {
+        if self.too_large {
+            return Ok(RawDecoded::TooLarge);
+        }
+        let bytes = if let Some(data) = &self.blob {
+            if self.zlib {
+                #[cfg(feature = "bn-sqlite")]
+                {
+                    use miniz_oxide::inflate::TINFLStatus;
+                    match miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(data, max) {
+                        Ok(bytes) => bytes,
+                        Err(e) if e.status == TINFLStatus::HasMoreOutput => {
+                            return Ok(RawDecoded::TooLarge);
+                        }
+                        Err(_) => anyhow::bail!("invalid or oversized zlib record"),
+                    }
+                }
+                #[cfg(not(feature = "bn-sqlite"))]
+                {
+                    anyhow::bail!("unsupported BN compression");
+                }
+            } else {
+                data.clone()
+            }
+        } else if let Some(file) = &self.file {
+            let mut bytes = Vec::new();
+            fs::File::open(file)?
+                .take(max as u64 + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() > max {
+                return Ok(RawDecoded::TooLarge);
+            }
+            bytes
+        } else {
+            return Ok(RawDecoded::Bytes {
+                bytes: Vec::new(),
+                valid: Ok(()),
+            });
+        };
+        let valid = check_values(&bytes).map_err(Into::into);
+        Ok(RawDecoded::Bytes { bytes, valid })
+    }
+}
+
 impl Source {
+    /// Fetch raw record metadata or compressed SQLite blob without inflating.
+    pub(super) fn fetch_map_raw(&self, path: &str) -> Result<Option<RawRecord>> {
+        #[cfg(feature = "bn-sqlite")]
+        if let Some(db) = self.db.as_ref() {
+            let max = MAX_MAP_RECORD;
+            let mut query = db.prepare(
+                "SELECT compression, length(data), CASE WHEN length(data) <= ?2 THEN data END FROM files WHERE path=?1 LIMIT 2",
+            )?;
+            let mut rows = query.query(rusqlite::params![path, max])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let compression: Option<String> = row.get(0)?;
+            if row.get::<_, usize>(1)? > max {
+                return Ok(Some(RawRecord {
+                    file: None,
+                    blob: None,
+                    zlib: false,
+                    too_large: true,
+                }));
+            }
+            let blob = row.get_ref(2)?.as_blob()?.to_vec();
+            let zlib = match compression.as_deref() {
+                None => false,
+                Some("zlib") => true,
+                _ => anyhow::bail!("unsupported BN compression"),
+            };
+            ensure!(rows.next()?.is_none(), "duplicate BN record");
+            return Ok(Some(RawRecord {
+                file: None,
+                blob: Some(blob),
+                zlib,
+                too_large: false,
+            }));
+        }
+        let Some(file) = regular(&self.root, path)? else {
+            return Ok(None);
+        };
+        Ok(Some(RawRecord {
+            file: Some(file),
+            blob: None,
+            zlib: false,
+            too_large: false,
+        }))
+    }
+
+    pub(super) fn charge_bytes(&mut self, len: usize, max: usize) -> Result<()> {
+        let limit = self.remaining.min(max);
+        if len > limit {
+            let (kind, cap) = if limit < max {
+                (ImportLimit::TotalBytes, MAX_TOTAL)
+            } else {
+                (ImportLimit::RecordBytes, max)
+            };
+            return Err(LimitExceeded {
+                limit: kind,
+                max: cap as u64,
+            }
+            .into());
+        }
+        self.remaining -= len;
+        Ok(())
+    }
+
+    pub(super) fn limit_error(&self, max: usize) -> anyhow::Error {
+        let limit = self.remaining.min(max);
+        let (kind, cap) = if limit < max {
+            (ImportLimit::TotalBytes, MAX_TOTAL)
+        } else {
+            (ImportLimit::RecordBytes, max)
+        };
+        LimitExceeded {
+            limit: kind,
+            max: cap as u64,
+        }
+        .into()
+    }
+
     pub(super) fn open(save: &Path) -> Result<Self> {
         ensure!(
             save.symlink_metadata()?.is_file(),

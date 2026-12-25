@@ -4,6 +4,8 @@
 
 #[path = "../bn_save.rs"]
 mod bn_save;
+#[path = "../determinism_parallel.rs"]
+mod determinism_parallel;
 #[path = "../migration.rs"]
 mod migration;
 #[path = "../modded_rows.rs"]

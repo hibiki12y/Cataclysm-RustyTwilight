@@ -103,6 +103,7 @@ impl Slots {
             return Ok(false);
         }
         self.pending = None;
+        storage.autosave.flush()?;
         match action {
             Action::Write => {
                 Slot {
@@ -197,7 +198,8 @@ mod tests {
         game.key('5').unwrap();
         storage.autosave.after_input(&game).unwrap();
         assert!(auto_path.is_file());
-        std::fs::remove_dir_all(root).unwrap();
+        drop(autosave);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// Store a real Lua campaign, then try reading it in two sessions with

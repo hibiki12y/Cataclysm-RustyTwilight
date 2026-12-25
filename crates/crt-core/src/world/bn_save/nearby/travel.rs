@@ -80,6 +80,7 @@ impl Candidate {
         [x, y, z]: Abs,
         inv: &mut Inventory,
         terminals_enabled: bool,
+        opts: crate::parallel::Options,
     ) -> Result<Option<Self>> {
         let mut warnings = BTreeSet::new();
         let mut probe = Inventory {
@@ -109,12 +110,13 @@ impl Candidate {
             carrier_path: Vec::new(),
             carried: Vec::new(),
         };
-        let area = Nearby::read(
+        let area = Nearby::read_with_options(
             source,
             [x + 48, y + 48, z],
             &mut probe,
             false,
             terminals_enabled,
+            opts,
         )?;
         // What was read stays in memory until the search ends.
         inv.read = probe.read;
@@ -160,6 +162,7 @@ impl Nearby {
         inv: &mut Inventory,
         terminals_enabled: bool,
         atlas: Option<&mut Atlas>,
+        opts: crate::parallel::Options,
     ) -> Result<Vec<Self>> {
         let links = self
             .map(inv.data, true)?
@@ -190,7 +193,7 @@ impl Nearby {
                 break;
             }
             if let std::collections::btree_map::Entry::Vacant(slot) = candidates.entry(to) {
-                slot.insert(Candidate::read(source, to, inv, terminals_enabled)?);
+                slot.insert(Candidate::read(source, to, inv, terminals_enabled, opts)?);
             }
             let Some(candidate) = &candidates[&to] else {
                 if side < 2 && !draws {

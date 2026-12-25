@@ -169,11 +169,11 @@ fn autosave_stamp_cache_still_rejects_external_tampering() {
     assert_eq!(fs::read(&backup).unwrap(), first);
     assert_eq!(second, encode(data, &game).unwrap());
     assert_eq!(
-        auto.verified.borrow().get(&path).copied(),
+        auto.verified.lock().unwrap().get(&path).copied(),
         Some(Stamp::of(&second, Some(false)))
     );
     assert_eq!(
-        auto.verified.borrow().get(&backup).copied(),
+        auto.verified.lock().unwrap().get(&backup).copied(),
         Some(Stamp::of(&first, Some(false)))
     );
 
@@ -192,4 +192,109 @@ fn autosave_stamp_cache_still_rejects_external_tampering() {
     fs::write(&path, &bad_primary).unwrap();
     assert!(auto.save(&game).is_err());
     assert_eq!(fs::read(&path).unwrap(), bad_primary);
+}
+
+/// What: background autosave writes off the calling thread, rotates `.bak`,
+/// and surfaces write failures via `flush()`. Why: `[SAFE-PARALLEL-5]` must
+/// keep save integrity and error visibility identical to synchronous writes.
+/// How: queue two `save_background` writes, flush, corrupt backup, queue a
+/// third write, and verify `flush()` reports the failure without clobbering it.
+#[test]
+fn async_autosave_writes_rotates_and_flushes_errors() {
+    let tmp = Sandbox::new();
+    let path = tmp.0.join("auto");
+    let backup = tmp.0.join("auto.bak");
+    let data = crate::tests::catalog();
+    let manual = Slot {
+        path: &tmp.0.join("manual"),
+        data_dir: &tmp.0,
+        data,
+    };
+    let mut game = Session::new(
+        Start {
+            seed: Some(11),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    let auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
+    auto.save_background(&game).unwrap();
+    auto.flush().unwrap();
+    let first = fs::read(&path).unwrap();
+    assert_eq!(first, encode(data, &game).unwrap());
+
+    game.replay("5").unwrap();
+    auto.save_background(&game).unwrap();
+    auto.flush().unwrap();
+    let second = fs::read(&path).unwrap();
+    assert_eq!(fs::read(&backup).unwrap(), first);
+    assert_eq!(second, encode(data, &game).unwrap());
+
+    let mut bad_bak = first;
+    bad_bak[0] = b'X';
+    fs::write(&backup, &bad_bak).unwrap();
+    game.replay("5").unwrap();
+    auto.save_background(&game).unwrap();
+    assert!(auto.flush().is_err());
+    assert_eq!(fs::read(&backup).unwrap(), bad_bak);
+    assert_eq!(fs::read(&path).unwrap(), second);
+}
+
+/// What: a failed background autosave surfaces through `after_input()` and sets
+/// `retry_needed` so the very next turn retries without waiting 60 turns.
+/// Why: `[SAFE-PARALLEL-5]` must preserve `Reply::Unsaved` and retry overdue
+/// saves. How: prime `auto` via `save_background`, corrupt `.bak`, queue a
+/// background write, poll `after_input()` until it reports the error, repair
+/// `.bak`, advance 1 turn, and confirm `after_input()` writes immediately.
+#[test]
+fn async_autosave_failure_surfaces_and_retries_via_after_input() {
+    let tmp = Sandbox::new();
+    let path = tmp.0.join("auto");
+    let backup = tmp.0.join("auto.bak");
+    let data = crate::tests::catalog();
+    let manual = Slot {
+        path: &tmp.0.join("manual"),
+        data_dir: &tmp.0,
+        data,
+    };
+    let mut game = Session::new(
+        Start {
+            seed: Some(13),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    let mut auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
+    game.replay("5").unwrap();
+    auto.save_background(&game).unwrap();
+    auto.flush().unwrap();
+    let first = fs::read(&path).unwrap();
+
+    let mut bad_bak = first.clone();
+    bad_bak[0] = b'X';
+    fs::write(&backup, &bad_bak).unwrap();
+    game.replay("5").unwrap();
+    auto.save_background(&game).unwrap();
+
+    let mut saw_err = false;
+    for _ in 0..1000 {
+        if auto.after_input(&game).is_err() {
+            saw_err = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(saw_err, "background autosave failure was never surfaced");
+    assert!(auto.retry_needed);
+    assert_eq!(fs::read(&path).unwrap(), first);
+
+    fs::remove_file(&backup).unwrap();
+    game.replay("5").unwrap();
+    auto.after_input(&game).unwrap();
+    assert!(!auto.retry_needed);
+    assert_eq!(fs::read(&path).unwrap(), encode(data, &game).unwrap());
 }

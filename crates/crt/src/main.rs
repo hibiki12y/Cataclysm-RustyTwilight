@@ -2179,6 +2179,7 @@ fn run() -> Result<()> {
                 );
             }
             if interactive || !matches!(command, Command::Play) {
+                autosave.flush()?;
                 if save_path.is_some() {
                     slot.save(&session)
                         .with_context(|| format!("saving {}", slot.path.display()))?;
