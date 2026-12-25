@@ -114,7 +114,7 @@ fn a_missing_or_corrupt_primary_loads_its_valid_backup_read_only() {
 #[test]
 fn unsupported_revisions_do_not_fall_back_to_older_backups() {
     let crt = Sandbox::new("furniture_and_terrain");
-    crt.success(&["--save", AUTO]);
+    let _ = crt.replay(&["--replay", "", "--save", AUTO]);
     let primary = crt.dir.join(AUTO);
     let backup = crt.dir.join(BAK);
     let before = fs::read(&primary).unwrap();
@@ -141,7 +141,7 @@ fn unsupported_revisions_do_not_fall_back_to_older_backups() {
 #[test]
 fn invalid_targets_and_backup_aliases_do_not_replace_files() {
     let crt = Sandbox::new("furniture_and_terrain");
-    crt.success(&["--autosave", AUTO]);
+    let _ = crt.replay(&["--replay", "", "--autosave", AUTO]);
     let primary = crt.dir.join(AUTO);
     let backup = crt.dir.join(BAK);
     let before = fs::read(&primary).unwrap();
@@ -202,7 +202,7 @@ fn autosave_cannot_pollute_the_data_root_or_redirect_to_a_backup() {
 fn symlinks_are_rejected_on_both_sides_of_backup_rotation() {
     use std::os::unix::fs::symlink;
     let crt = Sandbox::new("furniture_and_terrain");
-    crt.success(&["--save", SAVE]);
+    let _ = crt.replay(&["--replay", "", "--save", SAVE]);
     let original = fs::read(crt.dir.join(SAVE)).unwrap();
     let primary = crt.dir.join(AUTO);
     let backup = crt.dir.join(BAK);

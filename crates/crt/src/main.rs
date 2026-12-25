@@ -2092,13 +2092,13 @@ fn run() -> Result<()> {
                 load_path.as_deref(),
                 &session,
             )?;
+            if save_path.is_some() {
+                slot.check()
+                    .with_context(|| format!("checking save path {}", slot.path.display()))?;
+            }
             // A game that ends with an error of the terminal is saved first.
             let mut ended = Ok(());
             if interactive {
-                if save_path.is_some() {
-                    slot.check()
-                        .with_context(|| format!("checking save path {}", slot.path.display()))?;
-                }
                 let mut storage = client::slots::Storage {
                     manual: &slot,
                     autosave: &mut autosave,

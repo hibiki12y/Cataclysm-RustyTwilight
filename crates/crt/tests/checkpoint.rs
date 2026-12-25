@@ -1005,7 +1005,8 @@ fn relay_resume_can_transmit_or_restart() {
 fn redirected_play_round_trips_a_peaceful_valley() {
     let crt = Sandbox::new("");
     let seed = u64::MAX.to_string();
-    let before = crt.success(&["--seed", &seed, "--save", SAVE]);
+    let before = crt.success(&["--seed", &seed]);
+    let _ = crt.replay(&["--seed", &seed, "--replay", "", "--save", SAVE]);
     let title = before.lines().next().unwrap();
     assert!(title.split_whitespace().any(|field| field == seed));
     assert!(title.contains("F1"));
@@ -1020,7 +1021,7 @@ fn redirected_play_round_trips_a_peaceful_valley() {
 #[test]
 fn invalid_commands_leave_the_checkpoint_untouched() {
     let crt = Sandbox::new("furniture_and_terrain");
-    crt.success(&["--save", SAVE]);
+    let _ = crt.replay(&["--replay", "", "--save", SAVE]);
     let path = crt.dir.join(SAVE);
     let original = fs::read(&path).unwrap();
     for args in [
@@ -1056,7 +1057,7 @@ fn saves_cannot_pollute_the_catalog() {
     assert!(!crt.data.join("nested/slot.json").exists());
     crt.reject(&["--save", "tiles/nested/slot.jsonc"]);
     assert!(!crt.data.join("nested/slot.jsonc").exists());
-    crt.success(&["--save", "tiles/../slot.json"]);
+    let _ = crt.replay(&["--replay", "", "--save", "tiles/../slot.json"]);
     crt.success(&["--load", "slot.json"]);
 }
 
@@ -1065,7 +1066,7 @@ fn saves_cannot_pollute_the_catalog() {
 fn damaged_and_foreign_files_are_protected() {
     let crt = Sandbox::new("furniture_and_terrain");
     crt.reject(&["--load", SAVE]);
-    crt.success(&["--save", SAVE]);
+    let _ = crt.replay(&["--replay", "", "--save", SAVE]);
     let path = crt.dir.join(SAVE);
     let original = fs::read(&path).unwrap();
     let mut changed: Value = serde_json::from_slice(&original).unwrap();
@@ -1087,7 +1088,7 @@ fn damaged_and_foreign_files_are_protected() {
 #[test]
 fn previous_versions_are_neither_loaded_nor_overwritten() {
     let crt = Sandbox::new("furniture_and_terrain");
-    crt.success(&["--save", SAVE]);
+    let _ = crt.replay(&["--replay", "", "--save", SAVE]);
     let path = crt.dir.join(SAVE);
     let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     for version in [
@@ -1121,7 +1122,7 @@ fn changed_stamina_settings_invalidate_checkpoints() {
         {"type":"EXTERNAL_OPTION", "name":"MIN_MOVE_COST", "stype":"int", "value":20}
     ]);
     fs::write(&path, rules.to_string()).unwrap();
-    crt.success(&["--save", SAVE]);
+    let _ = crt.replay(&["--replay", "", "--save", SAVE]);
     for index in 0..rules.as_array().unwrap().len() {
         let mut changed = rules.clone();
         changed[index]["value"] = json!(25);
@@ -1151,7 +1152,7 @@ fn combat_data_changes_invalidate_saves() {
         {"type":"GENERIC", "id":"2h_flail_wood", "bashing":30, "weight":"1600 g", "volume":"1850 ml", "flags":["REACH_ATTACK"]}
     ]);
     fs::write(&path, records.to_string()).unwrap();
-    crt.success(&["--save", SAVE]);
+    let _ = crt.replay(&["--replay", "", "--save", SAVE]);
     for (index, field) in [
         (0, "bashing"),
         (0, "weight"),
@@ -1209,7 +1210,7 @@ fn changing_anatomy_invalidates_saved_actions() {
         serde_json::to_vec(&records).unwrap()
     };
     fs::write(&file, parts(10)).unwrap();
-    crt.success(&["--save", SAVE]);
+    let _ = crt.replay(&["--replay", "", "--save", SAVE]);
     fs::write(&file, parts(11)).unwrap();
     let out = crt.run(&["--load", SAVE]);
     assert!(!out.status.success());
@@ -1222,7 +1223,7 @@ fn changing_anatomy_invalidates_saved_actions() {
 #[test]
 fn incompatible_data_cannot_resume_a_checkpoint() {
     let mut crt = Sandbox::new("furniture_and_terrain");
-    crt.success(&["--save", SAVE]);
+    let _ = crt.replay(&["--replay", "", "--save", SAVE]);
     crt.data.pop();
     let out = crt.run(&["--load", SAVE]);
     assert!(!out.status.success() && out.stdout.is_empty());
@@ -1673,8 +1674,9 @@ fn legacy_pickup_shows_the_original_failure_until_the_shield_is_retried() {
         "checksum":3473999125480109789_u64
     });
     fs::write(crt.dir.join(SAVE), old.to_string()).unwrap();
-    let upgraded = crt.success(&["--load", SAVE, "--lang", "en", "--save", SAVE]);
-    assert!(upgraded.contains("Not enough storage space."), "{upgraded}");
+    let shown = crt.success(&["--load", SAVE, "--lang", "en"]);
+    assert!(shown.contains("Not enough storage space."), "{shown}");
+    let _ = crt.replay(&["--load", SAVE, "--replay", "", "--save", SAVE]);
     let saved: Value = serde_json::from_slice(&fs::read(crt.dir.join(SAVE)).unwrap()).unwrap();
     assert_eq!(saved["game"]["version"], env!("CARGO_PKG_VERSION"));
     let resumed = crt.success(&["--load", SAVE, "--lang", "ko"]);
