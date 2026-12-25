@@ -164,6 +164,11 @@ export function renderHud(els, state, handlers) {
     const pad = (n) => String(n).padStart(2, '0');
     const day = lang === 'ko' ? `${c.day}일차` : `D${pad(c.day)}`;
     els.hudClock.textContent = `${day} ${pad(c.hour)}:${pad(c.minute)}:${pad(c.second)}`;
+  } else if (hud?.approx_clock) {
+    const a = hud.approx_clock;
+    const pad = (n) => String(n).padStart(2, '0');
+    const day = lang === 'ko' ? `${a.day}일차` : `D${pad(a.day)}`;
+    els.hudClock.textContent = `${day} ${a.label}`;
   } else {
     els.hudClock.textContent = '—';
   }

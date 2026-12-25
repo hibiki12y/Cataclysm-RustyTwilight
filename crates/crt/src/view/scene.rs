@@ -250,7 +250,7 @@ impl Scene {
         &self.ids[usize::from(id.0)]
     }
 
-    #[cfg(any(test, feature = "graphics"))]
+    #[cfg(feature = "graphics")]
     pub fn below(&self, at: Point) -> Option<&Below> {
         let index = self
             .below

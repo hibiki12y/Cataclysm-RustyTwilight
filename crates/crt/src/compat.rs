@@ -511,7 +511,7 @@ fn activate_inner(
     restoring: bool,
 ) -> Result<()> {
     #[cfg(not(feature = "lua"))]
-    let _ = restoring;
+    let _ = (maps, restoring);
     #[cfg(feature = "lua")]
     if let Some(maps) = maps {
         maps.attach_mapgen(None, None);
