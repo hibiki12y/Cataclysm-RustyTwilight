@@ -597,11 +597,11 @@ impl<'a> World<'a> {
         // Each map generator is called exactly once. Prepare pure zone builds
         // in parallel, then fold sequentially in exact `s.zones` order so tile
         // budgets, error precedence, and native spawn tables stay identical.
-        let prepared = if s.zones.len() > 1 && opts.threads > 1 {
+        let prepared = if !native && s.zones.len() > 1 && opts.threads > 1 {
             Some(crate::parallel::par_map_indexed(
                 &s.zones,
                 opts,
-                |_, area| prepare_zone(&area.id),
+                |_, area| (area.id != "valley").then(|| prepare_zone(&area.id)),
             ))
         } else {
             None
@@ -609,6 +609,7 @@ impl<'a> World<'a> {
         let mut prepared = prepared.into_iter().flatten();
         let mut generated_zones = std::collections::BTreeMap::new();
         for area in &s.zones {
+            let slot = prepared.next().flatten();
             let initial = if native {
                 self.native_source(&area.id)?
             } else if let Some(made) = next.bare_floor_world(&area.id)? {
@@ -616,7 +617,7 @@ impl<'a> World<'a> {
             } else if area.id == "valley" {
                 self.clone()
             } else {
-                let pre = match prepared.next() {
+                let pre = match slot {
                     Some(res) => res?,
                     None => prepare_zone(&area.id)?,
                 };
@@ -1124,8 +1125,14 @@ mod parallel_tests {
             into.restore_snapshot_parallel(
                 &snap,
                 opts,
-                |id| Ok((id.to_owned(), make_floor())),
-                |_, (_, floor)| Ok(floor),
+                |id| {
+                    assert_ne!(id, "valley", "prepare_zone must not run for valley");
+                    Ok((id.to_owned(), make_floor()))
+                },
+                |id, (prep_id, floor)| {
+                    assert_eq!(prep_id, id, "zone slot shifted");
+                    Ok(floor)
+                },
             )
             .unwrap();
             serde_json::to_vec(&into.snapshot().unwrap()).unwrap()

@@ -47,7 +47,6 @@ pub(super) struct Source {
 }
 
 pub(super) struct RawRecord {
-    pub(super) path: String,
     file: Option<PathBuf>,
     blob: Option<Vec<u8>>,
     zlib: bool,
@@ -119,32 +118,32 @@ impl Source {
                 return Ok(None);
             };
             let compression: Option<String> = row.get(0)?;
-            let too_large = row.get::<_, usize>(1)? > max;
-            let (blob, zlib) = if too_large {
-                (None, false)
-            } else {
-                let data = row.get_ref(2)?.as_blob()?;
-                let zlib = match compression.as_deref() {
-                    None => false,
-                    Some("zlib") => true,
-                    _ => anyhow::bail!("unsupported BN compression"),
-                };
-                (Some(data.to_vec()), zlib)
+            if row.get::<_, usize>(1)? > max {
+                return Ok(Some(RawRecord {
+                    file: None,
+                    blob: None,
+                    zlib: false,
+                    too_large: true,
+                }));
+            }
+            let blob = row.get_ref(2)?.as_blob()?.to_vec();
+            let zlib = match compression.as_deref() {
+                None => false,
+                Some("zlib") => true,
+                _ => anyhow::bail!("unsupported BN compression"),
             };
             ensure!(rows.next()?.is_none(), "duplicate BN record");
             return Ok(Some(RawRecord {
-                path: path.to_owned(),
                 file: None,
-                blob,
+                blob: Some(blob),
                 zlib,
-                too_large,
+                too_large: false,
             }));
         }
         let Some(file) = regular(&self.root, path)? else {
             return Ok(None);
         };
         Ok(Some(RawRecord {
-            path: path.to_owned(),
             file: Some(file),
             blob: None,
             zlib: false,

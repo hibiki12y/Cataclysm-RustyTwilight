@@ -210,9 +210,10 @@ impl MissionState {
                     let results = crt_core::parallel::par_map_indexed(&ids, opts, |_, &id| {
                         campaign.prepare_restore_region(data, id)
                     });
-                    let mut map = std::collections::BTreeMap::new();
+                    let mut map: std::collections::BTreeMap<&str, std::collections::VecDeque<_>> =
+                        std::collections::BTreeMap::new();
                     for (&id, res) in ids.iter().zip(results) {
-                        map.insert(id, res);
+                        map.entry(id).or_default().push_back(res);
                     }
                     Some(map)
                 } else {
@@ -227,7 +228,11 @@ impl MissionState {
                 return initial.tutorial_floor(data, id);
             }
             if let Some(campaign) = &mut game.campaign {
-                if let Some(res) = prepared_campaign.as_mut().and_then(|m| m.remove(id)) {
+                if let Some(res) = prepared_campaign
+                    .as_mut()
+                    .and_then(|m| m.get_mut(id))
+                    .and_then(std::collections::VecDeque::pop_front)
+                {
                     return campaign.commit_restore_region(res?);
                 }
                 return campaign.restore_region(data, id);

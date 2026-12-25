@@ -158,11 +158,14 @@ pub(super) struct Seen<'s, 'a> {
 
 impl<'s, 'a> Seen<'s, 'a> {
     pub fn new(game: &'s Session<'a>) -> Self {
+        Self::new_with_options(game, Options::new(PoolKind::Turn))
+    }
+
+    pub(super) fn new_with_options(game: &'s Session<'a>, opts: Options) -> Self {
         let world = &game.mission.world;
         let (width, height) = (world.map().width(), world.map().height());
         let gaze = world.gaze();
         let total = usize::from(width) * usize::from(height);
-        let opts = Options::new(PoolKind::Turn);
         let sight = if world.senses_enabled() {
             let mut grid = vec![false; total];
             if width > 0 && height > 0 {

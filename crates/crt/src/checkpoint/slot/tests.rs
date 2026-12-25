@@ -241,3 +241,60 @@ fn async_autosave_writes_rotates_and_flushes_errors() {
     assert_eq!(fs::read(&backup).unwrap(), bad_bak);
     assert_eq!(fs::read(&path).unwrap(), second);
 }
+
+/// What: a failed background autosave surfaces through `after_input()` and sets
+/// `retry_needed` so the very next turn retries without waiting 60 turns.
+/// Why: `[SAFE-PARALLEL-5]` must preserve `Reply::Unsaved` and retry overdue
+/// saves. How: prime `auto` via `save_background`, corrupt `.bak`, queue a
+/// background write, poll `after_input()` until it reports the error, repair
+/// `.bak`, advance 1 turn, and confirm `after_input()` writes immediately.
+#[test]
+fn async_autosave_failure_surfaces_and_retries_via_after_input() {
+    let tmp = Sandbox::new();
+    let path = tmp.0.join("auto");
+    let backup = tmp.0.join("auto.bak");
+    let data = crate::tests::catalog();
+    let manual = Slot {
+        path: &tmp.0.join("manual"),
+        data_dir: &tmp.0,
+        data,
+    };
+    let mut game = Session::new(
+        Start {
+            seed: Some(13),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    let mut auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
+    game.replay("5").unwrap();
+    auto.save_background(&game).unwrap();
+    auto.flush().unwrap();
+    let first = fs::read(&path).unwrap();
+
+    let mut bad_bak = first.clone();
+    bad_bak[0] = b'X';
+    fs::write(&backup, &bad_bak).unwrap();
+    game.replay("5").unwrap();
+    auto.save_background(&game).unwrap();
+
+    let mut saw_err = false;
+    for _ in 0..1000 {
+        if auto.after_input(&game).is_err() {
+            saw_err = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(saw_err, "background autosave failure was never surfaced");
+    assert!(auto.retry_needed);
+    assert_eq!(fs::read(&path).unwrap(), first);
+
+    fs::remove_file(&backup).unwrap();
+    game.replay("5").unwrap();
+    auto.after_input(&game).unwrap();
+    assert!(!auto.retry_needed);
+    assert_eq!(fs::read(&path).unwrap(), encode(data, &game).unwrap());
+}

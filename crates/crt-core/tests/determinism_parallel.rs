@@ -90,6 +90,7 @@ fn catalog_load_is_bit_identical_across_threads_and_preserves_lowest_error() {
     .unwrap();
     fs::write(tmp.0.join("01_bad_first.json"), "{broken_first").unwrap();
     fs::write(tmp.0.join("02_bad_second.json"), "{broken_second").unwrap();
+    fs::write(tmp.0.join("03_bad_utf8.json"), [0xff, 0xfe]).unwrap();
     let base_err =
         Catalog::load_with_options(&tmp.0, Options::new(PoolKind::Batch).with_threads(1))
             .unwrap_err()

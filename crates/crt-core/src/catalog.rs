@@ -519,13 +519,14 @@ impl Catalog {
     ) -> Result<(Self, MapLibrary)> {
         let mut files = Vec::new();
         collect_files(root, &mut files)?;
-        let loaded = crate::parallel::par_try_map_indexed(&files, opts, |_, path| {
+        let loaded = crate::parallel::par_map_indexed(&files, opts, |_, path| {
             read_data_file(path)
                 .map(|text| Arc::new(DataFile::new(text)))
                 .with_context(|| path.display().to_string())
-        })?;
+        });
         let mut data = optional::DataFiles::default();
         for (path, file) in files.into_iter().zip(loaded) {
+            let file = file?;
             sources
                 .add_file(&file, &path)
                 .with_context(|| path.display().to_string())?;

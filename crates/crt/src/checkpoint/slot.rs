@@ -437,6 +437,7 @@ pub struct Autosave<'a> {
     slot: Option<Slot<'a>>,
     saved_at: u64,
     zone: String,
+    retry_needed: bool,
     verified: std::sync::Arc<std::sync::Mutex<BTreeMap<PathBuf, Stamp>>>,
     writer: RefCell<Option<AsyncWriter>>,
 }
@@ -494,6 +495,7 @@ impl<'a> Autosave<'a> {
             slot,
             saved_at: session.mission.world.elapsed_moves(),
             zone: session.mission.world.active_zone().to_owned(),
+            retry_needed: false,
             verified: std::sync::Arc::new(std::sync::Mutex::new(verified)),
             writer: RefCell::new(None),
         })
@@ -583,7 +585,38 @@ impl<'a> Autosave<'a> {
         Ok(())
     }
 
+    fn poll_background(&mut self) -> Result<()> {
+        let outcome = {
+            let mut guard = self.writer.borrow_mut();
+            if let Some(writer) = guard.as_mut() {
+                if writer.outstanding {
+                    match writer.rx.try_recv() {
+                        Ok(res) => {
+                            writer.outstanding = false;
+                            Some(res)
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                            writer.outstanding = false;
+                            Some(Err(anyhow::anyhow!("autosave worker exited")))
+                        }
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(Err(err)) = outcome {
+            self.retry_needed = true;
+            return Err(err);
+        }
+        Ok(())
+    }
+
     pub(crate) fn reset_interval(&mut self, game: &Session) {
+        self.retry_needed = false;
         self.saved_at = game.mission.world.elapsed_moves();
         game.mission.world.active_zone().clone_into(&mut self.zone);
     }
@@ -597,20 +630,30 @@ impl<'a> Autosave<'a> {
         let now = session.mission.world.elapsed_moves();
         let zone = session.mission.world.active_zone();
         if now == 0 {
+            self.retry_needed = false;
             self.saved_at = 0;
             zone.clone_into(&mut self.zone);
-        } else if self.zone != zone
+            return Ok(());
+        }
+        self.poll_background()?;
+        if self.retry_needed
+            || self.zone != zone
             || now.saturating_sub(self.saved_at) >= u64::from(MOVES_PER_TURN) * 60
         {
-            if !cfg!(test)
+            let saved = if !cfg!(test)
                 && crt_core::parallel::ParallelConfig::current()
                     .threads_for(crt_core::parallel::PoolKind::Turn)
                     > 1
             {
-                self.save_background(session)?;
+                self.save_background(session)
             } else {
-                self.save(session)?;
+                self.save(session)
+            };
+            if let Err(err) = saved {
+                self.retry_needed = true;
+                return Err(err);
             }
+            self.retry_needed = false;
             self.saved_at = now;
             zone.clone_into(&mut self.zone);
         }

@@ -343,23 +343,6 @@ impl Nearby {
         Ok(())
     }
 
-    fn read(
-        source: &mut Source,
-        player: Abs,
-        inventory: &mut Inventory<'_>,
-        starting: bool,
-        terminals_enabled: bool,
-    ) -> Result<Option<Self>> {
-        Self::read_with_options(
-            source,
-            player,
-            inventory,
-            starting,
-            terminals_enabled,
-            crate::parallel::Options::new(crate::parallel::PoolKind::Batch),
-        )
-    }
-
     fn read_with_options(
         source: &mut Source,
         player: Abs,
@@ -386,7 +369,7 @@ impl Nearby {
         let mut conditions = Conditions::default();
         let mut extras = extras::Extras::default();
         let mut tiles = vec![];
-        let mut coords = Vec::with_capacity(25);
+        let mut fetched = Vec::with_capacity(25);
         for y in oy / 24..oy / 24 + 5 {
             for x in ox / 24..ox / 24 + 5 {
                 let path = format!(
@@ -394,28 +377,27 @@ impl Nearby {
                     x.div_euclid(32),
                     y.div_euclid(32)
                 );
-                if let Some(raw) = source
-                    .fetch_map_raw(&path)
-                    .with_context(|| format!("reading BN world record {path}"))?
-                {
-                    coords.push((x, y, raw));
-                }
+                let raw = source.fetch_map_raw(&path);
+                fetched.push((x, y, path, raw));
             }
         }
         let max_map = limits::MAX_MAP_RECORD;
         let save_version = source.version;
         let data = inventory.data;
-        let decoded = crate::parallel::par_map_indexed(&coords, opts, |_, &(x, y, ref raw)| {
+        let decoded = crate::parallel::par_map_indexed(&fetched, opts, |_, (_, _, path, raw)| {
+            let Ok(Some(ref raw)) = *raw else {
+                return Ok::<_, anyhow::Error>(None);
+            };
             let decoded = raw
                 .decode(max_map)
-                .with_context(|| format!("reading BN world record {}", raw.path))?;
-            let (bytes_len, valid, parsed) = match decoded {
-                source::RawDecoded::TooLarge => return Ok((x, y, raw.path.clone(), None)),
+                .with_context(|| format!("reading BN world record {path}"))?;
+            let slot = match decoded {
+                source::RawDecoded::TooLarge => None,
                 source::RawDecoded::Bytes { bytes, valid } => {
                     let parsed = if valid.is_ok() {
                         (|| -> Result<Vec<Raw>> {
                             let rows: Vec<Value> = serde_json::from_slice(&bytes)
-                                .with_context(|| format!("invalid BN map {}", raw.path))?;
+                                .with_context(|| format!("invalid BN map {path}"))?;
                             ensure!((1..=4).contains(&rows.len()), "invalid BN submap group");
                             let mut out = Vec::with_capacity(rows.len());
                             for mut row in rows {
@@ -426,7 +408,7 @@ impl Nearby {
                                 super::version::submap(&mut row, save_version, own, data)?;
                                 out.push(
                                     Raw::deserialize(row)
-                                        .with_context(|| format!("invalid BN map {}", raw.path))?,
+                                        .with_context(|| format!("invalid BN map {path}"))?,
                                 );
                             }
                             Ok(out)
@@ -434,13 +416,21 @@ impl Nearby {
                     } else {
                         Ok(Vec::new())
                     };
-                    (bytes.len(), valid, parsed)
+                    Some((bytes.len(), valid, parsed))
                 }
             };
-            Ok::<_, anyhow::Error>((x, y, raw.path.clone(), Some((bytes_len, valid, parsed))))
+            Ok(Some(slot))
         });
-        for item in decoded {
-            let (x, y, path, slot) = item?;
+        for ((x, y, path, fetch_res), item) in fetched.into_iter().zip(decoded) {
+            if fetch_res
+                .with_context(|| format!("reading BN world record {path}"))?
+                .is_none()
+            {
+                continue;
+            }
+            let Some(slot) = item? else {
+                continue;
+            };
             let Some((bytes_len, valid, parsed)) = slot else {
                 return Err(source.limit_error(max_map))
                     .with_context(|| format!("reading BN world record {path}"));
@@ -826,6 +816,7 @@ impl BnSave {
             &mut inventory,
             terminals_enabled,
             atlas.as_mut(),
+            opts,
         )?;
         for (zone, current) in std::iter::once(&mut area).chain(&mut floors).enumerate() {
             for entry in current.carried.drain(..) {

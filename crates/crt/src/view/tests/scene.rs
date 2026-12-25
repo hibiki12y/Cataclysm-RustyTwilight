@@ -1049,11 +1049,19 @@ fn parallel_scene_projection_matches_single_thread_byte_for_byte() {
     });
     let base = {
         let opts = Options::new(PoolKind::Turn).with_threads(1);
-        serde_json::to_vec(&Scene::new_with_options(Seen::new(&game), opts)).unwrap()
+        serde_json::to_vec(&Scene::new_with_options(
+            Seen::new_with_options(&game, opts),
+            opts,
+        ))
+        .unwrap()
     };
     for threads in [2, 7, 32] {
         let opts = Options::new(PoolKind::Turn).with_threads(threads);
-        let got = serde_json::to_vec(&Scene::new_with_options(Seen::new(&game), opts)).unwrap();
+        let got = serde_json::to_vec(&Scene::new_with_options(
+            Seen::new_with_options(&game, opts),
+            opts,
+        ))
+        .unwrap();
         assert_eq!(got, base, "threads={threads}");
     }
 }
