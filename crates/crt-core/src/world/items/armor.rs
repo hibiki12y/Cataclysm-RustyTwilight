@@ -131,7 +131,11 @@ impl World<'_> {
             }
         }
         if self.thermoregulation_enabled() && self.combat_enabled() {
-            if let Some((_, profile)) = self.map.catalog().extremity_gear(item) {
+            if let Some((_, profile)) = self.map.catalog().extremity_gear(item).or_else(|| {
+                self.in_wave(gates::ITEMS_POWER_ARMOR)
+                    .then(|| self.map.catalog().compatible_extremity_gear(item))
+                    .flatten()
+            }) {
                 return Some(profile);
             }
         }

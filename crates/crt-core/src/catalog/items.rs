@@ -509,6 +509,7 @@ pub(super) struct ItemCatalog {
     pub(super) split: BTreeMap<Item, super::SplitArmor>,
     pub(super) powered: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
+    compatible_extremities: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     blockers: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     sense_gear: BTreeMap<Item, (ArmorStats, ArmorProfile)>,
     /// What no table above can wear. A campaign asks
@@ -561,6 +562,13 @@ impl Catalog {
 
     pub(crate) fn extremity_gear(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
         self.items.extremities.get(&item).copied()
+    }
+
+    pub(crate) fn compatible_extremity_gear(
+        &self,
+        item: Item,
+    ) -> Option<(ArmorStats, ArmorProfile)> {
+        self.items.compatible_extremities.get(&item).copied()
     }
 
     /// Load standalone physical spellbooks after the optional spell catalog.
@@ -651,6 +659,9 @@ impl Catalog {
                 }
                 if let Some(piece) = extra.extremities.remove(&old) {
                     self.items.extremities.insert(key, piece);
+                }
+                if let Some(piece) = extra.compatible_extremities.remove(&old) {
+                    self.items.compatible_extremities.insert(key, piece);
                 }
                 if let Some(stats) = extra.weapons.remove(&old) {
                     self.items.weapons.insert(key, stats);
@@ -1164,6 +1175,19 @@ impl Sources {
                             loaded.max_damage.unwrap_or(4),
                         ) {
                             catalog.extremities.insert(item, (stats, profile));
+                        }
+                    } else if let Some(stats) = ArmorStats::compatible_extremity(def, &loaded.slot)
+                    {
+                        if let Ok(profile) = ArmorProfile::read(
+                            stats,
+                            def,
+                            &loaded.slot,
+                            &cloth,
+                            loaded.max_damage.unwrap_or(4),
+                        ) {
+                            catalog
+                                .compatible_extremities
+                                .insert(item, (stats, profile));
                         }
                     }
                 }

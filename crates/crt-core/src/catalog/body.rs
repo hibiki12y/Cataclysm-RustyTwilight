@@ -783,11 +783,28 @@ impl ArmorStats {
     /// Extra footwear and handwear for the body climate model. Footwear
     /// occupies a layer, without granting protection to the entire leg.
     pub(super) fn extremity(def: &ItemDefinition, record: &Value) -> Option<Self> {
+        Self::extremity_with(def, record, false)
+    }
+
+    /// `POWERARMOR_COMPATIBLE` footwear and handwear, kept separate from
+    /// `extremities` so legacy `thermal_hash` / `bile_hash` stay identical.
+    pub(super) fn compatible_extremity(def: &ItemDefinition, record: &Value) -> Option<Self> {
+        def.flags
+            .contains("POWERARMOR_COMPATIBLE")
+            .then(|| Self::extremity_with(def, record, true))
+            .flatten()
+    }
+
+    fn extremity_with(
+        def: &ItemDefinition,
+        record: &Value,
+        allow_compatible: bool,
+    ) -> Option<Self> {
         if def.kind != "ARMOR"
             || record.get("armor_portion_data").is_some()
             || record.get("consumed_slots").is_some()
             || def.flags.iter().any(|f| {
-                f.starts_with("POWERARMOR_") && f != "POWERARMOR_COMPATIBLE"
+                f.starts_with("POWERARMOR_") && !(allow_compatible && f == "POWERARMOR_COMPATIBLE")
                     || f == "BLOCK_WHILE_WORN"
             })
         {

@@ -799,7 +799,7 @@ impl World<'_> {
             }
             (job.start)(&mut trial, &mut work)?;
         }
-        let ending = if trial.hp == 0 {
+        let ending = if trial.hp == 0 || work.zone != trial.active_zone() {
             Ending::dropped(WorkEnd::Disturbed)
         } else if job.interruption != Interruption::Ignore && trial.hurt_since(watch) {
             Ending::disturbed()

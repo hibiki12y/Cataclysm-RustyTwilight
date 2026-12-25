@@ -100,15 +100,22 @@ fn parse_scaled(text: &str, units: &[(&str, f64)]) -> Option<i64> {
     for &(unit, scale) in units {
         if let Some(num) = text.strip_suffix(unit) {
             let value = num.trim().parse::<f64>().ok()?;
-            return value.is_finite().then_some((value * scale).round() as i64);
+            return (value.is_finite() && value >= 0.0).then_some((value * scale).round() as i64);
         }
     }
     None
 }
 
+fn bandolier_space(capacity: u32, stored: u32, avail: u32) -> Result<u32, GearDenial> {
+    match capacity.min(u32::from(u16::MAX)).saturating_sub(stored) {
+        0 => Err(GearDenial::Full),
+        room => Ok(room.min(avail)),
+    }
+}
+
 fn parse_volume_ml(v: &Value) -> i64 {
     if let Some(ml) = crate::catalog::volume_ml(v) {
-        return ml;
+        return ml.max(0);
     }
     v.as_str()
         .and_then(|s| parse_scaled(s, &[("ml", 1.0), ("L", 1000.0), ("l", 1000.0)]))
@@ -117,7 +124,7 @@ fn parse_volume_ml(v: &Value) -> i64 {
 
 fn parse_weight_mg(v: &Value) -> i64 {
     if let Some(mg) = crate::catalog::mass_mg(v) {
-        return mg;
+        return mg.max(0);
     }
     v.as_str()
         .and_then(|s| parse_scaled(s, &[("mg", 1.0), ("kg", 1_000_000.0), ("g", 1000.0)]))
@@ -617,12 +624,7 @@ impl<'a> World<'a> {
             }
             None => 0,
         };
-        match spec.capacity.saturating_sub(stored) {
-            0 => Err(GearDenial::Full),
-            room => Ok(room
-                .min(self.item_units(ammo))
-                .min(u32::from(u16::MAX).saturating_sub(stored))),
-        }
+        bandolier_space(spec.capacity, stored, self.item_units(ammo))
     }
 
     /// BN `bandolier_actor::reload`: up to `qty` rounds of `ammo` go into the
@@ -969,6 +971,22 @@ mod tests {
         assert_eq!(parse_volume_ml(&serde_json::json!("1.5 L")), 1500);
         assert_eq!(parse_volume_ml(&serde_json::json!("2 l")), 2000);
         assert_eq!(parse_weight_mg(&serde_json::json!("0.5 kg")), 500_000);
+        assert_eq!(parse_volume_ml(&serde_json::json!("-500 ml")), 0);
+        assert_eq!(parse_weight_mg(&serde_json::json!("-1 kg")), 0);
+
+        let over_u16 = u32::from(u16::MAX) + 100;
+        assert_eq!(
+            bandolier_space(over_u16, u32::from(u16::MAX), 10),
+            Err(GearDenial::Full)
+        );
+        assert_eq!(
+            bandolier_space(over_u16, u32::from(u16::MAX) + 5, 10),
+            Err(GearDenial::Full)
+        );
+        assert_eq!(
+            bandolier_space(over_u16, u32::from(u16::MAX) - 3, 10),
+            Ok(3)
+        );
 
         let mut w = world(true);
         let quiver = give(&mut w, "quiver");
@@ -977,8 +995,6 @@ mod tests {
         w.load_bandolier(quiver, arrow, 1).unwrap();
         let (pack, _) = w.bandolier_load(quiver).unwrap();
         w.items.portions.insert(pack, u16::MAX);
-        // Simulate an imported oversized count (> u16::MAX) by nesting a second
-        // arrow batch inside the same bandolier so bandolier_load sums past u16::MAX.
         let (_, batch) = w.items.batch(extra).unwrap();
         let extra_id = w.items.last_id + 1;
         w.items.last_id = extra_id;

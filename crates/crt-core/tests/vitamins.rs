@@ -468,11 +468,13 @@ fn roots_draw_minerals_from_soil() {
     assert!(state(&old).get("vitamins").is_none());
 }
 
-/// What: `ROOTS3` still draws minerals through `SKINTIGHT` footwraps, while
-/// shoes block it. Why: BN `src/suffer.cpp:1181` uses `is_wearing_shoes`, which
-/// ignores `SKINTIGHT` (`src/character.cpp:10703-10729`). How: wear `footrags`
-/// versus `sneakers` on plowable soil across a wait long enough for `ROOTS3`'s
-/// 1/576 tick.
+/// What: `ROOTS3` still draws minerals through `SKINTIGHT` footwraps and
+/// `POWERARMOR_COMPATIBLE` socks, while shoes block it, and `0.209.0` leaves
+/// `POWERARMOR_COMPATIBLE` extremities out of `extremity_gear`. Why: BN
+/// `src/suffer.cpp:1181` uses `is_wearing_shoes`, which ignores `SKINTIGHT`
+/// (`src/character.cpp:10703-10729`), and legacy `thermal_hash`/`bile_hash`
+/// must remain unchanged. How: compare `footrags`, `socks`, and `sneakers` on
+/// `Wave::CURRENT`, and check `socks` and `gloves_liner` on `0.209.0`.
 #[test]
 fn roots3_allows_socks_and_stops_for_shoes() {
     let run = |wear: &str, seed: u64| {
@@ -511,8 +513,35 @@ fn roots3_allows_socks_and_stops_for_shoes() {
         w.advance_wait(12 * 60 * MINUTE).unwrap();
         stored(&w, "levels", "iron")
     };
-    let (wraps, shoes) = (run("footrags", 0), run("sneakers", 0));
+    let (wraps, socks, shoes) = (run("footrags", 0), run("socks", 0), run("sneakers", 0));
     assert!(wraps > shoes, "footrags {wraps}, sneakers {shoes}");
+    assert!(socks > shoes, "socks {socks}, sneakers {shoes}");
+
+    // POWERARMOR_COMPATIBLE extremities apply only on current waves and stay
+    // absent on 0.209.0 (leaving legacy thermal_hash/bile_hash unchanged).
+    let check_wave = |wave| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".....", ".....", ".....", ".....", "....."],
+            "fill_ter": "t_dirt"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 0)
+            .unwrap();
+        w.enable_thermoregulation().unwrap();
+        let s = data().item_kind("socks").unwrap();
+        let g = data().item_kind("gloves_liner").unwrap();
+        (w.armor_stats(s).is_some(), w.armor_stats(g).is_some())
+    };
+    assert_eq!(check_wave(Wave::CURRENT), (true, true));
+    assert_eq!(
+        check_wave(Wave::of_release("0.209.0").unwrap()),
+        (false, false)
+    );
 }
 
 /// What: eating a food with saved crafting components sums component vitamins

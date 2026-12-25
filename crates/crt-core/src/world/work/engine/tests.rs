@@ -1097,4 +1097,29 @@ fn paused_work_clears_on_death_rejects_long_pick_and_aborts_floor_change() {
     let report = w3.start_work(FLOOR_SHIFT.id, probe(""), 500).unwrap();
     assert_eq!(report.end, WorkEnd::Disturbed);
     assert!(w3.current_work().is_none());
+
+    // An instant job whose `start` changes zones aborts without running `finish`.
+    const INSTANT_SHIFT: Job = Job {
+        id: "sample_instant_shift",
+        wave: gates::F_SITE_WORK,
+        name: ("즉시 이동", "Instant shift"),
+        choices: |_, _, _| vec![Choice::default()],
+        plan: |_, _| {
+            Ok(Plan {
+                moves: 0,
+                note: None,
+            })
+        },
+        start: |world, _| {
+            world.zones.active = Some("other_floor".to_owned());
+            Ok(())
+        },
+        finish: |_, _| bail!("finish must not run on wrong floor"),
+        ..Job::PLAIN
+    };
+    let mut w4 = yard();
+    SAMPLES.with(|rows| rows.set(&[&INSTANT_SHIFT]));
+    let instant_report = w4.start_work(INSTANT_SHIFT.id, probe(""), 100).unwrap();
+    assert_eq!(instant_report.end, WorkEnd::Disturbed);
+    assert!(w4.current_work().is_none());
 }

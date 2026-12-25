@@ -123,14 +123,6 @@ const NAMES: &[Names] = &[
         ],
     ),
     ("motor_seizure", &[("발작", "Seizure")]),
-    (
-        "mutating",
-        &[
-            ("꿈틀거리는 피부", "Crawling skin"),
-            ("꿈틀거리는 살", "Crawling flesh"),
-            ("뒤틀리는 살", "Twisting flesh"),
-        ],
-    ),
     ("onfire", &[("불붙음", "On Fire")]),
     ("panacea", &[("만병통치약", "Panacea")]),
     (
