@@ -261,11 +261,18 @@ where
     let threads = opts.effective_threads();
     let total_chunks = items.len().div_ceil(grain);
     if threads == 1 || total_chunks == 1 {
+        if matches!(opts.order, DispatchOrder::Forward) {
+            return items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| f(i, item))
+                .collect();
+        }
         let mut out: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
         for seq in 0..total_chunks {
             let chunk_id = opts.order.map_chunk(seq, total_chunks);
             let start = chunk_id * grain;
-            let end = (start + grain).min(items.len());
+            let end = start.saturating_add(grain).min(items.len());
             for (idx, item) in items[start..end].iter().enumerate() {
                 out[start + idx] = Some(f(start + idx, item));
             }
@@ -276,7 +283,7 @@ where
     let slots: Vec<Mutex<Option<Vec<R>>>> = (0..total_chunks).map(|_| Mutex::new(None)).collect();
     run_scoped(threads, total_chunks, opts.order, |chunk_id| {
         let start = chunk_id * grain;
-        let end = (start + grain).min(items.len());
+        let end = start.saturating_add(grain).min(items.len());
         let mut local = Vec::with_capacity(end - start);
         for (offset, item) in items[start..end].iter().enumerate() {
             local.push(f(start + offset, item));
@@ -321,11 +328,14 @@ where
     let threads = opts.effective_threads();
     let total_chunks = len.div_ceil(grain);
     if threads == 1 || total_chunks == 1 {
+        if matches!(opts.order, DispatchOrder::Forward) {
+            return (0..len).map(f).collect();
+        }
         let mut out: Vec<Option<R>> = (0..len).map(|_| None).collect();
         for seq in 0..total_chunks {
             let chunk_id = opts.order.map_chunk(seq, total_chunks);
             let start = chunk_id * grain;
-            let end = (start + grain).min(len);
+            let end = start.saturating_add(grain).min(len);
             for (idx, slot) in out[start..end].iter_mut().enumerate() {
                 *slot = Some(f(start + idx));
             }
@@ -336,7 +346,7 @@ where
     let slots: Vec<Mutex<Option<Vec<R>>>> = (0..total_chunks).map(|_| Mutex::new(None)).collect();
     run_scoped(threads, total_chunks, opts.order, |chunk_id| {
         let start = chunk_id * grain;
-        let end = (start + grain).min(len);
+        let end = start.saturating_add(grain).min(len);
         let mut local = Vec::with_capacity(end - start);
         for idx in start..end {
             local.push(f(idx));
@@ -372,6 +382,12 @@ where
     let threads = opts.effective_threads();
     let total_chunks = data.len().div_ceil(grain);
     if threads == 1 || total_chunks == 1 {
+        if matches!(opts.order, DispatchOrder::Forward) {
+            for (chunk_id, slice) in data.chunks_mut(grain).enumerate() {
+                f(chunk_id * grain, slice);
+            }
+            return;
+        }
         let mut chunks: Vec<(usize, &mut [T])> = data
             .chunks_mut(grain)
             .enumerate()
@@ -489,13 +505,29 @@ impl<'scope> PoolShared<'scope> {
         }
         // Drop the caller's epoch handle before marking completion so `'scope` borrows
         // held inside `epoch.run` are released before `dispatch` returns.
-        drop(epoch);
+        if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(epoch))) {
+            self.record_panic(usize::MAX, payload);
+        }
         if let Some((chunk_id, payload)) = first_panic {
             self.record_panic(chunk_id, payload);
         }
     }
 
     fn worker_loop(&self) {
+        struct WorkerDone<'a, 'scope>(&'a PoolShared<'scope>);
+        impl Drop for WorkerDone<'_, '_> {
+            fn drop(&mut self) {
+                let mut state = lock_unpoisoned(&self.0.state);
+                if thread::panicking() {
+                    state.stop = true;
+                }
+                state.active_workers = state.active_workers.saturating_sub(1);
+                if state.active_workers == 0 {
+                    self.0.cv_done.notify_all();
+                }
+            }
+        }
+
         let mut seen_epoch = 0_u64;
         loop {
             let epoch = {
@@ -519,12 +551,8 @@ impl<'scope> PoolShared<'scope> {
                 }
             };
             seen_epoch = epoch.id;
+            let _done = WorkerDone(self);
             self.run_epoch(epoch);
-            let mut state = lock_unpoisoned(&self.state);
-            state.active_workers = state.active_workers.saturating_sub(1);
-            if state.active_workers == 0 {
-                self.cv_done.notify_all();
-            }
         }
     }
 }
@@ -541,9 +569,9 @@ pub struct SessionPool<'scope> {
 
 impl<'scope> SessionPool<'scope> {
     /// Open a pool sized by `ParallelConfig::current().threads_for(PoolKind::Turn)`.
-    pub fn with_turn_pool<R, F>(body: F) -> R
+    pub fn with_turn_pool<'env, R, F>(body: F) -> R
     where
-        F: FnOnce(&mut SessionPool<'_>) -> R,
+        F: FnOnce(&mut SessionPool<'env>) -> R,
     {
         let threads = ParallelConfig::current().threads_for(PoolKind::Turn);
         Self::with_threads(threads, body)
@@ -551,9 +579,9 @@ impl<'scope> SessionPool<'scope> {
 
     /// Open a pool with an explicit thread count clamped to `1..=MAX_THREADS`.
     /// Passing `1` spawns zero background worker threads.
-    pub fn with_threads<R, F>(threads: usize, body: F) -> R
+    pub fn with_threads<'env, R, F>(threads: usize, body: F) -> R
     where
-        F: FnOnce(&mut SessionPool<'_>) -> R,
+        F: FnOnce(&mut SessionPool<'env>) -> R,
     {
         let threads = threads.clamp(1, MAX_THREADS);
         if threads == 1 {
@@ -595,9 +623,10 @@ impl<'scope> SessionPool<'scope> {
     /// Dispatch `total_chunks` indexed tasks across the reusable workers and wait for
     /// all workers to drop their references before returning.
     ///
+    /// Taking `&mut self` prevents concurrent or re-entrant dispatches statically.
     /// If any task panics, the panic from the lowest failing chunk index is resumed
     /// on the calling thread after all workers finish the epoch.
-    pub fn dispatch<F>(&self, total_chunks: usize, order: DispatchOrder, task: F)
+    pub fn dispatch<F>(&mut self, total_chunks: usize, order: DispatchOrder, task: F)
     where
         F: Fn(usize) + Send + Sync + 'scope,
     {
@@ -633,7 +662,7 @@ impl<'scope> SessionPool<'scope> {
             epoch
         };
         shared.run_epoch(epoch);
-        let panic = {
+        let (leftover, panic) = {
             let mut state = lock_unpoisoned(&shared.state);
             while state.active_workers > 0 {
                 state = shared
@@ -641,9 +670,9 @@ impl<'scope> SessionPool<'scope> {
                     .wait(state)
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
             }
-            state.epoch = None;
-            state.panic.take()
+            (state.epoch.take(), state.panic.take())
         };
+        drop(leftover);
         if let Some((_, payload)) = panic {
             resume_unwind(payload);
         }
@@ -651,7 +680,7 @@ impl<'scope> SessionPool<'scope> {
 
     /// Map an `Arc`-shared slice into ordered results using the reusable worker threads.
     pub fn par_map_indexed<T, R, F>(
-        &self,
+        &mut self,
         items: Arc<[T]>,
         grain: usize,
         order: DispatchOrder,
@@ -668,11 +697,18 @@ impl<'scope> SessionPool<'scope> {
         let grain = grain.max(1);
         let total_chunks = items.len().div_ceil(grain);
         if self.threads == 1 || total_chunks == 1 {
+            if matches!(order, DispatchOrder::Forward) {
+                return items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| f(i, item))
+                    .collect();
+            }
             let mut out: Vec<Option<R>> = (0..items.len()).map(|_| None).collect();
             for seq in 0..total_chunks {
                 let chunk_id = order.map_chunk(seq, total_chunks);
                 let start = chunk_id * grain;
-                let end = (start + grain).min(items.len());
+                let end = start.saturating_add(grain).min(items.len());
                 for (offset, item) in items[start..end].iter().enumerate() {
                     out[start + offset] = Some(f(start + offset, item));
                 }
@@ -685,7 +721,7 @@ impl<'scope> SessionPool<'scope> {
         let task_items = Arc::clone(&items);
         self.dispatch(total_chunks, order, move |chunk_id| {
             let start = chunk_id * grain;
-            let end = (start + grain).min(task_items.len());
+            let end = start.saturating_add(grain).min(task_items.len());
             let mut local = Vec::with_capacity(end - start);
             for (offset, item) in task_items[start..end].iter().enumerate() {
                 local.push(f(start + offset, item));
@@ -717,7 +753,7 @@ impl<'scope> SessionPool<'scope> {
 
     /// Fallible variant of [`SessionPool::par_map_indexed`] preserving lowest-index errors.
     pub fn par_try_map_indexed<T, R, E, F>(
-        &self,
+        &mut self,
         items: Arc<[T]>,
         grain: usize,
         order: DispatchOrder,
@@ -994,6 +1030,56 @@ mod tests {
                     if chunk == 5 || chunk == 11 {
                         panic!("chunk {chunk}");
                     }
+                });
+            });
+        });
+        assert!(caught.is_err());
+    }
+
+    /// Verify `SessionPool` accepts non-`'static` stack borrows (matching `&'a Catalog`)
+    /// and never deadlocks if a captured value's `Drop` panics on a worker thread.
+    /// Why: higher-ranked lifetimes block borrowing `World`/`Catalog` data, and an
+    /// uncaught `Epoch` drop panic would strand `cv_done` forever. How: borrow a local
+    /// `String` and `Arc<[&str]>` into `with_threads`, then drop a panicking guard in `dispatch`.
+    #[test]
+    fn session_pool_borrows_non_static_data_and_survives_drop_panic() {
+        let salt = String::from("stack-salt");
+        let labels = ["alpha", "beta", "gamma", "delta", "epsilon"];
+        let items: Arc<[&str]> = Arc::from(labels.as_slice());
+        let hits = Mutex::new(Vec::new());
+        SessionPool::with_threads(4, |pool| {
+            let mapped = pool.par_map_indexed(
+                Arc::clone(&items),
+                2,
+                DispatchOrder::Reverse,
+                |idx, &label| format!("{}:{idx}:{label}", salt.as_str()),
+            );
+            let expected: Vec<String> = labels
+                .iter()
+                .enumerate()
+                .map(|(idx, label)| format!("stack-salt:{idx}:{label}"))
+                .collect();
+            assert_eq!(mapped, expected);
+
+            let salt_ref = salt.as_str();
+            let hits_ref = &hits;
+            pool.dispatch(6, DispatchOrder::Reverse, move |chunk| {
+                lock_unpoisoned(hits_ref).push((chunk, salt_ref.len()));
+            });
+            assert_eq!(lock_unpoisoned(&hits).len(), 6);
+        });
+
+        struct PanicOnDrop;
+        impl Drop for PanicOnDrop {
+            fn drop(&mut self) {
+                panic!("drop boom");
+            }
+        }
+        let caught = catch_unwind(|| {
+            SessionPool::with_threads(3, |pool| {
+                let guard = PanicOnDrop;
+                pool.dispatch(6, DispatchOrder::Forward, move |chunk| {
+                    let _ = (&guard, chunk);
                 });
             });
         });
