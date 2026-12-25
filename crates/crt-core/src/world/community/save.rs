@@ -100,11 +100,63 @@ impl World<'_> {
         let mut recipes = std::collections::BTreeSet::new();
         let mut kills = 0_u64;
         for (i, n) in saved.npcs.iter().enumerate() {
+            let map = self.zone_map(&n.zone).context("unknown NPC zone")?;
+            let start = community.state.npcs.get(i);
+            if n.template == super::hallu::HALLU_NPC_TEMPLATE {
+                let class = data
+                    .classes()
+                    .get(super::hallu::HALLU_CLASS)
+                    .context("unknown NC_HALLU class")?;
+                let [low, high] = class
+                    .strength
+                    .map(|v| (8 + i32::from(v)).clamp(1, 40) as u16);
+                let case = Case {
+                    world: self,
+                    saved,
+                    npc: n,
+                    start,
+                };
+                ensure!(
+                    self.in_wave(super::super::gates::COMBAT_HALLUCINATIONS)
+                        && start.is_none()
+                        && n.id as usize == i + 1
+                        && n.name == class.name
+                        && !n.hostile
+                        && n.gear.is_none()
+                        && n.stock.is_empty()
+                        && n.credit == 0
+                        && n.debt == 0
+                        && n.kills == 0
+                        && n.quest.is_none()
+                        && n.other_quests.is_empty()
+                        && n.native_contact.is_none()
+                        && (low..=high).contains(&n.strength)
+                        && n.hp <= n.max_hp()
+                        && map.at(n.position).is_some()
+                        && (!n.alive() || map.standing_cost(n.position).is_some()),
+                    "invalid hallucination resident"
+                );
+                case.check()?;
+                if n.alive() {
+                    let actors = if n.zone == self.active_zone() {
+                        ensure!(n.position != self.player, "NPC on player");
+                        self.monsters()
+                    } else {
+                        &self.zones.parked[&n.zone].monsters
+                    };
+                    ensure!(
+                        occupied.insert((&n.zone, n.position))
+                            && !actors.iter().any(|a| a.position == n.position),
+                        "NPC on occupied square"
+                    );
+                }
+                starting_factions.push(n.faction.as_str());
+                continue;
+            }
             let template = data
                 .templates()
                 .get(&n.template)
                 .context("unknown NPC template")?;
-            let map = self.zone_map(&n.zone).context("unknown NPC zone")?;
             let guard_home =
                 hub.filter(|_| i >= community.state.npcs.len() && saved.recruited(n.id));
             let initial = saved.initial_faction(template, guard_home.unwrap_or(map));
@@ -112,7 +164,6 @@ impl World<'_> {
             let [low, high] = data.classes()[&template.class]
                 .strength
                 .map(|v| (8 + i32::from(v)).clamp(1, 40) as u16);
-            let start = community.state.npcs.get(i);
             let case = Case {
                 world: self,
                 saved,

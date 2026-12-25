@@ -59,6 +59,9 @@ pub(crate) struct Snapshot {
     pub trap: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vehicle: Option<String>,
+    /// BN `visuals` screen distortion is active.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub visuals: bool,
     /// Sound cues heard during `action`. A front end plays them only when
     /// `action` is strictly greater than the last action it played.
     pub heard: Heard,
@@ -241,6 +244,7 @@ impl Snapshot {
             blast_toll: view.toll_line(&game.mission, 95),
             trap: view.trap_feedback(&game.mission, 95),
             vehicle: view.vehicle_feedback(&game.mission, 95),
+            visuals: game.mission.world.visuals_active(),
             heard: heard_for(game),
         }
     }

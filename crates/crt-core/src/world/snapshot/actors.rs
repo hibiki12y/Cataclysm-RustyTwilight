@@ -258,7 +258,7 @@ impl Actor {
             .at(self.position)
             .context("monster outside zone")?;
         // A creature of a BN save can stand inside the rock of the temple.
-        let entombed = initial.in_wave(crate::world::gates::COMBAT_TEMPLE_TRAPS)
+        let entombed = world.in_wave(crate::world::gates::COMBAT_TEMPLE_TRAPS)
             && crate::world::traps::temple_rock(cell);
         ensure!(
             carried
@@ -638,6 +638,7 @@ impl<'a> World<'a> {
         self.validate_allegiance(restored)?;
         self.validate_thrall(restored)?;
         self.validate_struck(restored, now)?;
+        self.validate_marked(restored, now)?;
         self.validate_robot_ammo(restored)
     }
 }

@@ -114,7 +114,10 @@ impl World<'_> {
     /// BN `add_effect` on a resident: another dose adds its time, and each
     /// dose of paralysis also raises the intensity.
     pub(in crate::world) fn afflict_resident(&mut self, id: u32, kind: ResidentAil, seconds: u32) {
-        if seconds == 0 || !self.npc(id).is_some_and(Npc::alive) {
+        if seconds == 0
+            || !self.in_wave(gates::SM_FIELD_CONTACT)
+            || !self.npc(id).is_some_and(Npc::alive)
+        {
             return;
         }
         let now = self.elapsed_moves;
@@ -139,7 +142,12 @@ impl World<'_> {
     /// One roll for a resident in one second, apart from all other dice.
     fn ail_rolls(&self, id: u32, second: u64, kind: ResidentAil) -> Random {
         let actor = u64::from(id) << 8 | kind as u64;
-        self.field_rolls(second, FieldKind::Smoke, !actor)
+        if self.environment.is_some() {
+            self.field_rolls(second, FieldKind::Smoke, !actor)
+        } else {
+            let mut rng = Random(self.combat.0 ^ 0x6169_6c73_5f72_6e67 ^ kind as u64);
+            Random(Random(rng.next() ^ second).next() ^ !actor)
+        }
     }
 
     /// Poison wounds in each second that passed, then ended effects go.
@@ -148,22 +156,20 @@ impl World<'_> {
             return;
         };
         let rows = rows.clone();
-        if self.environment.is_some() {
-            for second in since / SECOND + 1..=self.elapsed_moves / SECOND {
-                // BN hurt_chance and hurt_min to hurt_max.
-                for (kind, odds, high) in [
-                    (ResidentAil::Poison, 90, 1),
-                    (ResidentAil::BadPoison, 60, 2),
-                ] {
-                    if !self.npc(id).is_some_and(Npc::alive) {
-                        break;
-                    }
-                    if rows.get(&kind).is_some_and(|r| r.until >= second * SECOND) {
-                        let mut rng = self.ail_rolls(id, second, kind);
-                        if rng.below(odds) == 0 {
-                            let harm = 1 + rng.below(high) as u16;
-                            self.hurt_npc(id, harm);
-                        }
+        for second in since / SECOND + 1..=self.elapsed_moves / SECOND {
+            // BN hurt_chance and hurt_min to hurt_max.
+            for (kind, odds, high) in [
+                (ResidentAil::Poison, 90, 1),
+                (ResidentAil::BadPoison, 60, 2),
+            ] {
+                if !self.npc(id).is_some_and(Npc::alive) {
+                    break;
+                }
+                if rows.get(&kind).is_some_and(|r| r.until >= second * SECOND) {
+                    let mut rng = self.ail_rolls(id, second, kind);
+                    if rng.below(odds) == 0 {
+                        let harm = 1 + rng.below(high) as u16;
+                        self.hurt_npc(id, harm);
                     }
                 }
             }
@@ -196,7 +202,6 @@ impl World<'_> {
         if !self
             .npc(id)
             .is_some_and(|n| n.ail(ResidentAil::Stunned, now).is_some())
-            || self.environment.is_none()
         {
             return step;
         }

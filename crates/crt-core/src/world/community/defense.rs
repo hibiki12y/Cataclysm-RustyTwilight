@@ -297,6 +297,12 @@ impl World<'_> {
         witnessed: bool,
         now: u64,
     ) -> u16 {
+        if self.vanish_hallu_npc(id) {
+            if witnessed {
+                self.record_blow(report);
+            }
+            return 0;
+        }
         let part = report.part.expect("struck part");
         report.damage = self.resident_guard(id, part, swings);
         let lost = self.wound(id, &mut report, savage, now);

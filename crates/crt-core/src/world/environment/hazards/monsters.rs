@@ -11,6 +11,8 @@ struct Contact {
     haze: u16,
     /// Seconds of fire. Zero still sets the creature alight.
     ignition: Option<u16>,
+    /// Seconds of acid corrosion (BN `map_field.cpp:645-652`).
+    corrode: Option<u16>,
     fungicide: u16,
 }
 
@@ -116,7 +118,18 @@ impl World<'_> {
             let mut rng = self.field_rolls(second, kind, 1 + actor.spawn_index as u64);
             match kind {
                 FieldKind::Acid if !fly && !immune(DamageType::Acid) => {
-                    hit.damage += resist(DamageType::Acid, roll(&mut rng, n, n * 3));
+                    let dealt = resist(DamageType::Acid, roll(&mut rng, n, n * 3));
+                    hit.damage += dealt;
+                    if dealt > 0
+                        && self.in_wave(crate::world::gates::SM_FIELD_CONTACT)
+                        && self.in_wave(crate::world::gates::COMBAT_CONDITIONS)
+                        && self.combat_enabled()
+                    {
+                        let secs = roll(&mut rng, dealt / 2, dealt * 2);
+                        if secs > 0 {
+                            hit.corrode = Some(hit.corrode.unwrap_or(0).max(secs));
+                        }
+                    }
                 }
                 FieldKind::Electricity if !immune(DamageType::Electric) => {
                     hit.damage += resist(DamageType::Electric, roll(&mut rng, 1, n * 3));
@@ -237,8 +250,18 @@ impl World<'_> {
             let damage = u32::from(contact.damage);
             match self.apply_monster_hit(i, damage, self.field_credit()) {
                 crate::Outcome::Blocked => self.zombies[i].timers.burning_until = previous,
-                crate::Outcome::Hit if contact.moves > 0 => {
-                    penalties.insert(slot, contact.moves);
+                crate::Outcome::Hit => {
+                    if let Some(secs) = contact.corrode {
+                        let _ = self.afflict_monster(
+                            slot,
+                            crate::MonsterCondition::Corroding,
+                            u32::from(secs),
+                            1,
+                        );
+                    }
+                    if contact.moves > 0 {
+                        penalties.insert(slot, contact.moves);
+                    }
                 }
                 _ => {}
             }

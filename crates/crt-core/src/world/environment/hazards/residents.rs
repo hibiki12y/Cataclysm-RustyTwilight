@@ -5,7 +5,7 @@
 //! abilities of the survivor feel (hallucinations, deafness, relaxing gas and
 //! the pain of a sting) has nothing to act on.
 
-use super::contact::{acts, sap_seconds, slip_odds};
+use super::contact::{classic_handled, effect_seconds, effect_triggers, sap_seconds, slip_odds};
 use super::{penetrates, roll, Random};
 use crate::world::{community::ResidentAil, gates, CombatCondition};
 use crate::{BodyPart, DamageType, FieldKind, FieldLine, FieldNews, Point, World, WorldNews};
@@ -23,8 +23,11 @@ impl World<'_> {
             return Vec::new();
         }
         self.npcs()
-            .filter(|n| n.alive() && self.npc_at(n.position).is_some_and(|m| m.id == n.id))
-            .filter(|n| self.fields_at(n.position).any(|(kind, _)| acts(kind)))
+            .filter(|n| n.alive() && n.zone == self.active_zone())
+            .filter(|n| {
+                self.fields_at(n.position)
+                    .any(|(kind, _)| self.field_acts(kind))
+            })
             .map(|n| (n.id, n.position))
             .collect()
     }
@@ -36,13 +39,13 @@ impl World<'_> {
     /// The newer fields on every resident, for one second.
     pub(super) fn resident_field_contact(&mut self, second: u64) {
         for (id, at) in self.residents_in_fields() {
-            if self.vehicle_at(at).is_some() && self.vehicle_mount_flag(at, "NOFIELDS") {
+            if self.npc_in_vehicle(id) && self.vehicle_mount_flag(at, "NOFIELDS") {
                 continue;
             }
             let kinds: Vec<_> = self
                 .fields_at(at)
                 .map(|(kind, _)| kind)
-                .filter(|&kind| acts(kind))
+                .filter(|&kind| self.field_acts(kind))
                 .collect();
             for kind in kinds {
                 let level = self.field_at(at, kind);
@@ -119,7 +122,8 @@ impl World<'_> {
     fn resident_contact(&mut self, second: u64, id: u32, at: Point, kind: FieldKind, level: u8) {
         let mut rng: Random = self.field_rolls(second, kind, DICE | u64::from(id));
         let n = u16::from(level);
-        let riding = self.vehicle_at(at).is_some();
+        let riding = self.npc_in_vehicle(id);
+        let inside = self.inside_at(at);
         match kind {
             Sap if !riding => self.consume_field(at, Sap, 1),
             Sludge if !riding => {
@@ -128,10 +132,14 @@ impl World<'_> {
             }
             TearGas => {
                 let eyes = self.resident_seal(id, BodyPart::Eyes);
-                if (level > 1 || rng.below(3) != 0) && penetrates(&mut rng, 5, eyes) {
+                if (level > 1 || rng.below(3) != 0)
+                    && (!inside || rng.below(3) == 0)
+                    && penetrates(&mut rng, 5, eyes)
+                {
                     self.afflict_resident(id, ResidentAil::TearGas, 20);
                 }
-                if level > 1 && penetrates(&mut rng, 2 * n, eyes) {
+                if level > 1 && (!inside || rng.below(3) == 0) && penetrates(&mut rng, 2 * n, eyes)
+                {
                     self.soil_resident(id, CombatCondition::Blinded);
                 }
             }
@@ -146,7 +154,7 @@ impl World<'_> {
                     self.soil_resident(id, CombatCondition::Blinded);
                 }
             }
-            FlameBurst => {
+            FlameBurst if !inside => {
                 self.tell_contact(id, at, FieldLine::Torched);
                 for (part, low, high) in [
                     (BodyPart::LegL, 2, 6),
@@ -168,20 +176,78 @@ impl World<'_> {
                 let harm = roll(&mut rng, low, high);
                 self.hurt_npc(id, harm);
             }
-            InsecticidalGas => {
+            InsecticidalGas if !inside => {
                 let mouth = self.resident_mouth_seal(id);
                 if penetrates(&mut rng, 5, mouth) {
                     self.afflict_resident(id, ResidentAil::Poison, u32::from(level) * 10);
                 }
             }
-            PollenTriffid => {
+            _ => {}
+        }
+        let rules = &self.map.catalog().climate.fields[&kind];
+        if rules.effects_loaded {
+            let rows = rules
+                .effects
+                .get(usize::from(level.saturating_sub(1)))
+                .cloned()
+                .unwrap_or_default();
+            for fx in rows {
+                if !self.npc(id).is_some_and(|n| n.alive()) {
+                    break;
+                }
+                if fx.effect_id == "downed" || classic_handled(kind, &fx.effect_id) {
+                    continue;
+                }
+                if !effect_triggers(&fx, riding, inside, &mut rng) {
+                    continue;
+                }
+                if fx.is_environmental {
+                    let resist = match fx.body_part.as_deref() {
+                        Some("mouth") => self.resident_mouth_seal(id),
+                        Some("eyes") => self.resident_seal(id, BodyPart::Eyes),
+                        _ => 0,
+                    };
+                    if !penetrates(&mut rng, fx.intensity, resist) {
+                        continue;
+                    }
+                }
+                let seconds = effect_seconds(&fx, &mut rng);
+                match fx.effect_id.as_str() {
+                    "sap" => {
+                        self.afflict_resident(id, ResidentAil::Sap, seconds);
+                        if let Some(line) = FieldLine::sticks(kind) {
+                            self.tell_contact(id, at, line);
+                        }
+                    }
+                    "poison" => self.afflict_resident(id, ResidentAil::Poison, seconds),
+                    "badpoison" => self.afflict_resident(id, ResidentAil::BadPoison, seconds),
+                    "paralyzepoison" => self.afflict_resident(id, ResidentAil::Paralyzed, seconds),
+                    "teargas" => self.afflict_resident(id, ResidentAil::TearGas, seconds),
+                    "tpollen" => self.afflict_resident(id, ResidentAil::Pollen, seconds),
+                    "migo_atmosphere" => self.afflict_resident(id, ResidentAil::Migo, seconds),
+                    "blind" => self.soil_resident(id, CombatCondition::Blinded),
+                    "stunned" => self.afflict_resident(id, ResidentAil::Stunned, seconds),
+                    _ => {}
+                }
+            }
+            return;
+        }
+        let sap = sap_seconds(kind, level);
+        if sap > 0 && !riding && self.npc(id).is_some_and(|n| n.alive()) {
+            self.afflict_resident(id, ResidentAil::Sap, sap);
+            if let Some(line) = FieldLine::sticks(kind) {
+                self.tell_contact(id, at, line);
+            }
+        }
+        match kind {
+            PollenTriffid if !inside => {
                 let (strength, seconds) = if level == 1 { (2, 120) } else { (5, 180) };
                 let mouth = self.resident_mouth_seal(id);
                 if mouth < 15 && penetrates(&mut rng, strength, mouth) {
                     self.afflict_resident(id, ResidentAil::Pollen, seconds);
                 }
             }
-            MigoAtmosphere => {
+            MigoAtmosphere if !(level == 1 && inside) => {
                 let (strength, low, high) = match level {
                     1 => (1, 5, 10),
                     2 => (2, 10, 25),
@@ -193,17 +259,7 @@ impl World<'_> {
                     self.afflict_resident(id, ResidentAil::Migo, seconds);
                 }
             }
-            Fatigue if !riding && rng.below(3) < u64::from(level) => {
-                self.hurt_npc(id, n);
-            }
             _ => {}
-        }
-        let sap = sap_seconds(kind, level);
-        if sap > 0 && !riding && self.npc(id).is_some_and(|n| n.alive()) {
-            self.afflict_resident(id, ResidentAil::Sap, sap);
-            if let Some(line) = FieldLine::sticks(kind) {
-                self.tell_contact(id, at, line);
-            }
         }
     }
 
@@ -215,16 +271,36 @@ impl World<'_> {
         let Some(at) = self.npc(id).filter(|n| n.alive()).map(|n| n.position) else {
             return;
         };
-        if self.vehicle_at(at).is_some() {
+        if self.npc_in_vehicle(id) {
             return;
         }
         let spills: Vec<_> = self
             .fields_at(at)
-            .filter_map(|(kind, _)| slip_odds(kind).map(|odds| (kind, odds)))
+            .filter_map(|(kind, level)| {
+                let rules = &self.map.catalog().climate.fields[&kind];
+                if rules.effects_loaded {
+                    let row = rules
+                        .effects
+                        .get(usize::from(level.saturating_sub(1)))?
+                        .iter()
+                        .find(|fx| fx.effect_id == "downed")?;
+                    Some((
+                        kind,
+                        row.chance_outside_vehicle.max(1) as u64,
+                        Some(row.clone()),
+                    ))
+                } else {
+                    slip_odds(kind).map(|odds| (kind, odds, None))
+                }
+            })
             .collect();
-        for (kind, odds) in spills {
+        for (kind, odds, row) in spills {
             let mut rng = self.field_rolls(self.elapsed_moves, kind, DICE | u64::from(id));
-            if rng.below(odds) == 0 {
+            let tripped = match row {
+                Some(fx) => effect_triggers(&fx, false, false, &mut rng),
+                None => rng.below(odds) == 0,
+            };
+            if tripped {
                 self.afflict_resident(id, ResidentAil::Downed, 2);
                 if let Some(line) = FieldLine::slips(kind) {
                     self.tell_contact(id, at, line);

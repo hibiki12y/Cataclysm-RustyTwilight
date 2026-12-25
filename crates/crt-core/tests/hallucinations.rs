@@ -313,3 +313,84 @@ fn hallucination_slot_does_not_collide_after_initial_kill() {
         1
     );
 }
+
+/// What: during the `hallu` peak window, `hallu_peak()` is true, `perception()`
+/// drops by `-2` on top of `visuals` (`-4`) and `lsd`'s `stim: 20` (`+2`), so
+/// `8 + 2 - 4 = 6` drops to `4`, and `visuals_active()` tracks BN `effect_visuals`.
+/// Why: matches BN `eff_fun_hallu` peak symptoms (`player_hardcoded_effects.cpp:290-303`).
+/// How: consume `lsd`, compare `perception()` right before peak with peak.
+#[test]
+fn hallucination_peak_applies_stat_penalties_and_visuals_flag() {
+    let (mut w, tab) = lounge_with(7, Wave::CURRENT);
+    assert!(!w.hallu_peak());
+    assert!(!w.visuals_active());
+    assert!(matches!(
+        w.apply(Action::Consume(tab)),
+        Outcome::Consumed(_)
+    ));
+    let mut pre_peak_per = w.perception();
+    let mut saw_peak = false;
+    for _ in 0..1000 {
+        w.apply(Action::Wait);
+        if !w.hallu_peak() {
+            pre_peak_per = w.perception();
+        } else {
+            assert!(w.visuals_active());
+            assert_eq!(pre_peak_per, 6, "8 base + 2 stim - 4 visuals");
+            assert_eq!(w.perception(), 4, "6 pre-peak - 2 hallu peak");
+            saw_peak = true;
+            break;
+        }
+    }
+    assert!(saw_peak, "expected hallu peak window");
+}
+
+/// What: an `NC_HALLU` hallucination NPC persists across snapshot/restore, is
+/// rejected in `0.209.0`, and vanishes without drops or kill credit on
+/// interaction, strike, or when `hallu` ends. Why: matches BN `game.cpp:7813-7831`
+/// and `npcmove.cpp:2351,3761,4099`. How: spawn via `spawn_hallucination_npc`
+/// and verify all three vanish paths plus restore parity.
+#[test]
+fn hallucination_npc_persists_and_vanishes_on_interact_and_expiry() {
+    let data = checkout();
+    let setup = |wave: Wave| {
+        let mut w = world(Some(wave));
+        let cal = Calendar::default();
+        w.enable_senses(cal).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_environment(cal, 1).unwrap();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        w
+    };
+    let mut w = setup(Wave::CURRENT);
+    let id = w.spawn_hallucination_npc(Point { x: 1, y: 0 }).unwrap();
+    assert!(w.is_hallu_npc(id));
+    let snap = w.snapshot().unwrap();
+    let mut restored = setup(Wave::CURRENT);
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert!(restored.is_hallu_npc(id));
+
+    let mut old = setup(Wave::of_release("0.209.0").unwrap());
+    assert!(old.spawn_hallucination_npc(Point { x: 1, y: 0 }).is_err());
+    assert!(old.restore_snapshot(&snap, |_| unreachable!()).is_err());
+
+    // Vanishes on interaction with zero loot dropped.
+    let items_before = restored.instances().count();
+    restored
+        .interact_npc(id, crt_core::community::NpcAction::Talk)
+        .unwrap();
+    assert!(!restored.npc(id).unwrap().alive());
+    assert_eq!(restored.instances().count(), items_before);
+
+    // Vanishes on expiry when survivor has no active `hallu` effect.
+    let mut exp = setup(Wave::CURRENT);
+    let eid = exp.spawn_hallucination_npc(Point { x: 1, y: 0 }).unwrap();
+    exp.apply(Action::Wait);
+    assert!(!exp.npc(eid).unwrap().alive());
+    assert_eq!(exp.kills(), 0);
+}

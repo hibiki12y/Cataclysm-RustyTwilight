@@ -11,8 +11,7 @@ use std::collections::BTreeMap;
 use super::duration;
 use crate::{fingerprint::Fingerprint, Calendar, Catalog};
 pub use fields::FieldKind;
-use fields::Nature;
-pub(crate) use fields::Threat;
+pub(crate) use fields::{FieldEffect, Nature, Threat};
 pub use forecast::Weather;
 
 #[derive(Clone, Debug, Serialize)]
@@ -43,6 +42,10 @@ pub(crate) struct FieldRules {
     pub light: Vec<u8>,
     pub radiation: Vec<u16>,
     pub burns: Vec<(u16, u16)>,
+    #[serde(skip)]
+    pub effects: Vec<Vec<FieldEffect>>,
+    #[serde(skip)]
+    pub effects_loaded: bool,
 }
 
 impl FieldRules {
@@ -116,6 +119,8 @@ impl FieldRules {
             } else {
                 vec![(0, 0); 3]
             },
+            effects: vec![Vec::new(); 3],
+            effects_loaded: false,
         }
     }
 
@@ -237,6 +242,14 @@ impl FieldRules {
                     self.burns[i].0 <= self.burns[i].1,
                     "invalid radiation damage"
                 );
+                if let Some(list) = level.get("effects") {
+                    let list = list.as_array().context("invalid field effects")?;
+                    self.effects_loaded = true;
+                    self.effects[i] = list
+                        .iter()
+                        .map(FieldEffect::read)
+                        .collect::<Result<Vec<_>>>()?;
+                }
             }
         }
         Ok(())

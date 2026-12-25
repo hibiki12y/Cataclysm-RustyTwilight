@@ -15,12 +15,13 @@ use super::super::super::{
     news::WorldNews,
     World,
 };
-use crate::{random::Random, FieldKind, Point};
+use crate::{random::Random, DamageType, DamageUnit, FieldKind, Point};
 use anyhow::{ensure, Result};
 
 /// BN `mut_quills` (`data/json/items/gun/bio.json`).
 const BARB_RANGE: u16 = 4;
-const BARB_DAMAGE: u32 = 6;
+const BARB_DAMAGE: u16 = 6;
+const BARB_DISPERSION: u16 = 600;
 const BARB_KCAL: i32 = 60;
 const BARB_NOISE: u8 = 5;
 
@@ -82,11 +83,12 @@ impl World<'_> {
         target != self.player
             && self.map.at(target).is_some()
             && distance(self.player, target) <= BARB_RANGE
-            && self.map.sees(self.player, target)
+            && self.sees(self.player, target)
     }
 
-    /// BN `BARBS`: fire one quill at `target` within range 4 for 6 pierce
-    /// damage. Spends 60 kcal, emits volume-5 noise, and advances 100 moves.
+    /// BN `BARBS` (`mut_quills`): shotgun skill, range 4, bullet 6, dispersion
+    /// 600, loudness 5. Spends 60 kcal, rolls dispersion against target size,
+    /// mitigates bullet damage with monster armor, and advances 100 moves.
     /// Refuses out-of-range targets without spending kcal.
     pub fn fire_barbs(&mut self, target: Point) -> Result<bool> {
         ensure!(
@@ -102,11 +104,62 @@ impl World<'_> {
                 return Ok(false);
             }
         }
-        self.noise(self.player, BARB_NOISE, self.elapsed_moves);
+        let gun = self
+            .map
+            .catalog()
+            .item_kind("mut_quills")
+            .and_then(|k| self.map.catalog().gun_stats(k));
+        let noise = gun
+            .map(|g| g.loudness.clamp(0, u8::MAX as i32) as u8)
+            .unwrap_or(BARB_NOISE);
+        let dispersion = gun
+            .map(|g| g.gun_dispersion(None))
+            .unwrap_or(BARB_DISPERSION);
+        self.noise(self.player, noise, self.elapsed_moves);
         self.tell_news(WorldNews::Barbs);
         let hit = if let Some(index) = self.zombies.iter().position(|m| m.position == target) {
-            self.apply_monster_hit(index, BARB_DAMAGE, KillCredit::Survivor);
-            true
+            let dist = f64::from(distance(self.player, target));
+            let shotgun = self.skill("shotgun");
+            let dex = self.spell_survivor().map_or(8, |s| s.dexterity);
+            let spread = f64::from(dispersion) * (1.0 - f64::from(shotgun.min(10)) * 0.05)
+                + f64::from(20_u8.saturating_sub(dex)) * 5.0;
+            let mut rng = if self.combat_enabled() {
+                self.combat_state().rolls
+            } else {
+                Random(self.elapsed_moves ^ 0x6261_7262_735f_676e)
+            };
+            let delta = (crate::world::ranged::flight::normal_dispersion(spread, &mut rng) / 60.0)
+                .to_radians();
+            if self.combat_enabled() {
+                self.combat_state().rolls = rng;
+            }
+            let error = (2.0 * (1.0 - delta.cos())).sqrt() * dist;
+            let size = self.zombies[index]
+                .definition
+                .or_else(|| self.monster_definition(self.zombies[index].kind))
+                .map_or(0.65, |d| match d.creature_size() {
+                    crate::catalog::CreatureSize::Tiny => 0.35,
+                    crate::catalog::CreatureSize::Small => 0.5,
+                    crate::catalog::CreatureSize::Medium => 0.65,
+                    crate::catalog::CreatureSize::Large => 0.85,
+                    crate::catalog::CreatureSize::Huge => 1.0,
+                });
+            if error < size {
+                let mut unit = DamageUnit {
+                    kind: DamageType::Bullet,
+                    amount: BARB_DAMAGE,
+                    penetration: 0,
+                };
+                if let Some(defenses) = self.monster_defenses(&self.zombies[index]) {
+                    unit.mitigate(defenses.resistance(DamageType::Bullet));
+                }
+                if unit.amount > 0 {
+                    self.apply_monster_hit(index, u32::from(unit.amount), KillCredit::Survivor);
+                }
+                true
+            } else {
+                false
+            }
         } else {
             false
         };

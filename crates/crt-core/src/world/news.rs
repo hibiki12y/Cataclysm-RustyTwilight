@@ -110,6 +110,8 @@ pub enum HalluNews {
     Normal,
     /// The upset stomach on the way up.
     Sick,
+    /// One of BN's four NPC hallucination speech lines (`0..4`).
+    NpcSay(u8),
 }
 
 impl World<'_> {

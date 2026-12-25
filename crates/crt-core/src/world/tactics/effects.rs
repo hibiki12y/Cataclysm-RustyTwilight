@@ -161,6 +161,18 @@ impl CombatEffects {
                                 0
                             },
                         )
+                        .max(
+                            if world.in_wave(super::super::gates::COMBAT_DISABLING_AMMO) {
+                                match kind {
+                                    // `TANGLE` downs for 1s and stuns 3..=8s; `LARGE_BEANBAG` stuns up to 16s.
+                                    Dazed => 16,
+                                    Downed => 1,
+                                    _ => 0,
+                                }
+                            } else {
+                                0
+                            },
+                        )
                         .max(if spasms { kind.spasm_seconds() } else { 0 }),
                 ) * SECOND
             };

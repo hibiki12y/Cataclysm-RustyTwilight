@@ -116,6 +116,8 @@ impl Bionics {
                     || minirose::in_rules(&b.id, wave)
                     || defense::supported_in_wave(&b.id, wave)
                     || interface_in_wave(&b.id, wave)
+                    || ((b.drone_cam || b.drone_cam_active)
+                        && wave.is_some_and(|w| w.reaches(gates::ROBOT_SOCIAL)))
                     || (id == "bio_fingerhack"
                         && wave.is_some_and(|w| w.reaches(crate::world::gates::W_HACKING)))
                     || if surgical {
@@ -169,6 +171,9 @@ impl Bionics {
                     || minirose::in_rules(&b.id, wave)
                     || defense::switch_in_wave(&b.id, wave)
                     || interface_in_wave(&b.id, wave)
+                    || (b.drone_cam_active
+                        && b.flags.contains("BIONIC_TOGGLED")
+                        && wave.is_some_and(|w| w.reaches(gates::ROBOT_SOCIAL)))
                     || if surgical {
                         data.surgical_switch(b)
                             || b.taste_blocker()
@@ -430,7 +435,10 @@ impl<'a> World<'a> {
                 && (weapons::switch_in_wave(&b.id, self.wave())
                     || minirose::in_rules(&b.id, self.wave())
                     || defense::switch_in_wave(&b.id, self.wave())
-                    || interface_in_wave(&b.id, self.wave())))
+                    || interface_in_wave(&b.id, self.wave())
+                    || (b.drone_cam_active
+                        && b.flags.contains("BIONIC_TOGGLED")
+                        && self.in_wave(gates::ROBOT_SOCIAL))))
     }
     #[cfg(feature = "lua")]
     pub(super) fn install_test_bionic(&mut self, id: &str) -> Result<()> {

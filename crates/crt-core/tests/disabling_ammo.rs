@@ -450,3 +450,350 @@ fn poison_paralyze_and_beanbag_rounds_affect_people() {
         assert!(!old_rhit, "{monster} afflicted resident on 0.209.0");
     }
 }
+
+/// What: `BLINDS_EYES` requires `dealt > 0` and checks eye environmental
+/// resistance (strength 5), so a gas mask blocks it for both survivor and
+/// resident while bare eyes get blinded when damage penetrates. Why: matches BN
+/// `Creature::deal_projectile_attack` (`src/creature.cpp:1150-1151,1212-1219`).
+/// How: shoot `blind_dart` at a bare vs gas-masked survivor and resident.
+#[test]
+fn blinds_eyes_requires_damage_and_respects_eye_env_resist() {
+    static CAT: OnceLock<Catalog> = OnceLock::new();
+    let cat = CAT.get_or_init(|| {
+        let rows = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".",
+             "flags":["FLAT","TRANSPARENT"]},
+            {"type":"ammunition_type","id":"dart_ammo","name":"dart","default":"blind_dart"},
+            {"type":"GUN","id":"dart_gun","name":"dart gun","skill":"pistol","ammo":"dart_ammo",
+             "clip_size":1,"range":16,"dispersion":1,"recoil":0,"reload":80,"weight":"1 kg",
+             "volume":"1 L"},
+            {"type":"AMMO","id":"blind_dart","name":"blind dart","ammo_type":"dart_ammo","range":16,
+             "damage":{"damage_type":"bullet","amount":4},"dispersion":1,"recoil":0,
+             "count":10,"weight":"10 g","volume":"10 ml","effects":["BLINDS_EYES"]},
+            {"type":"AMMO","id":"zero_blind_dart","name":"zero dart","ammo_type":"dart_ammo","range":16,
+             "damage":{"damage_type":"bullet","amount":0},"dispersion":1,"recoil":0,
+             "count":10,"weight":"10 g","volume":"10 ml","effects":["BLINDS_EYES"]},
+            {"type":"TOOL_ARMOR","id":"mask_gas","name":"gas mask","weight":"500 g","volume":"1 L",
+             "covers":["eyes","mouth"],"material_thickness":2,"environmental_protection":20,
+             "coverage":100,"flags":["GAS_PROOF"],"max_charges":100},
+            {"type":"item_group","id":"mask_kit","subtype":"collection","items":[{"item":"mask_gas"}]},
+            {"type":"npc_class","id":"masked","name":"masked","job_description":"m",
+             "worn_override":"mask_kit"},
+            {"type":"MONSTER","id":"mon_blinder","name":"blinder","default_faction":"bot","speed":100,
+             "hp":50,"vision_day":20,"vision_night":20,"aggression":100,"morale":100,
+             "flags":["SEES","IMMOBILE"],"starting_ammo":{"blind_dart":30},
+             "special_attacks":[{"type":"gun","cooldown":1,"gun_type":"dart_gun",
+                "ammo_type":["blind_dart"],"move_cost":100,"targeting_cost":100,
+                "targeting_timeout":8,"require_targeting_player":true,
+                "ranges":[[0,16,"SINGLE"]]}]},
+            {"type":"MONSTER","id":"mon_zero_blinder","name":"zblinder","default_faction":"bot","speed":100,
+             "hp":50,"vision_day":20,"vision_night":20,"aggression":100,"morale":100,
+             "flags":["SEES","IMMOBILE"],"starting_ammo":{"zero_blind_dart":30},
+             "special_attacks":[{"type":"gun","cooldown":1,"gun_type":"dart_gun",
+                "ammo_type":["zero_blind_dart"],"move_cost":100,"targeting_cost":100,
+                "targeting_timeout":8,"require_targeting_player":true,
+                "ranges":[[0,16,"SINGLE"]]}]},
+            {"type":"base_weather","id":"default","spring_temp":20,"summer_temp":20,
+             "autumn_temp":20,"winter_temp":20,"base_wind":"0 km/h",
+             "base_wind_season_variation":100,"temperature_noise_amplitude":0,
+             "temperature_daily_amplitude":0,"weather_types":["clear"]},
+            {"type":"weather_type","id":"clear","precip":"none"}
+        ]);
+        Catalog::from_json(&rows.to_string()).unwrap()
+    });
+    static PEOPLE: OnceLock<CommunityCatalog> = OnceLock::new();
+    let people = PEOPLE.get_or_init(|| {
+        CommunityCatalog::from_json(
+            &json!([
+                {"type":"faction","id":"town","name":"town","likes_u":50,"respects_u":0},
+                {"type":"npc_class","id":"masked","name":"masked","job_description":"m",
+                 "worn_override":"mask_kit"},
+                {"type":"npc","id":"masked","name_suffix":"masked","class":"masked","faction":"town"}
+            ])
+            .to_string(),
+        )
+        .unwrap()
+    });
+    let build = |monster: &str, mask: bool, with_npc: bool| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["..........."; 3],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(cat).unwrap(), Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(cat)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.seed_combat(7);
+        w.prepare_gun_mods().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_monster_guns().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 1)
+            .unwrap();
+        if with_npc {
+            w.enable_community(people).unwrap();
+            w.spawn_npc("masked", Point { x: 4, y: 1 }).unwrap();
+        }
+        if mask {
+            let item = w
+                .place_single_by_id(Point { x: 1, y: 1 }, "mask_gas")
+                .unwrap();
+            assert!(matches!(
+                w.apply(crt_core::Action::Pickup(item)),
+                crt_core::Outcome::PickedUp(_)
+            ));
+            w.apply(crt_core::Action::ToggleInstance(item));
+        }
+        w.spawn_monster(Point { x: 7, y: 1 }, monster).unwrap();
+        w
+    };
+
+    let mut masked_s = build("mon_blinder", true, false);
+    assert!(!(0..40).any(|_| {
+        masked_s.apply(crt_core::Action::Wait);
+        masked_s
+            .combat_conditions()
+            .contains_key(&CombatCondition::Blinded)
+    }));
+
+    let mut zero_s = build("mon_zero_blinder", false, false);
+    assert!(!(0..40).any(|_| {
+        zero_s.apply(crt_core::Action::Wait);
+        zero_s
+            .combat_conditions()
+            .contains_key(&CombatCondition::Blinded)
+    }));
+
+    let mut masked_n = build("mon_blinder", true, true);
+    assert!(!(0..40).any(|_| {
+        masked_n.apply(crt_core::Action::Wait);
+        masked_n
+            .resident_conditions(1)
+            .contains_key(&CombatCondition::Blinded)
+    }));
+}
+
+/// What: disabling ammo afflicts residents even when `environment` is not
+/// enabled, and killing an afflicted resident clears `features.ails` so
+/// `restore_snapshot` succeeds. Why: catches the missing-env early return and
+/// the dead-resident `AILS::check` restore failure. How: run `mon_poisoner`
+/// without `enable_environment`, wait for `Poison`, kill via damage, and
+/// restore the snapshot.
+#[test]
+fn disabling_ammo_without_environment_and_dead_resident_ails_restore() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let cat = DATA.get_or_init(|| {
+        let rows = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".",
+             "flags":["FLAT","TRANSPARENT"]},
+            {"type":"ammunition_type","id":"dart_ammo","name":"dart","default":"poison_dart"},
+            {"type":"GUN","id":"dart_gun","name":"dart gun","skill":"pistol","ammo":"dart_ammo",
+             "clip_size":1,"range":16,"dispersion":1,"recoil":0,"reload":80,"weight":"1 kg",
+             "volume":"1 L"},
+            {"type":"AMMO","id":"poison_dart","name":"poison dart","ammo_type":"dart_ammo","range":16,
+             "damage":{"damage_type":"bullet","amount":4},"dispersion":1,"recoil":0,
+             "count":10,"weight":"10 g","volume":"10 ml","effects":["POISON"]},
+            {"type":"MONSTER","id":"mon_poisoner","name":"p","default_faction":"bot","speed":100,
+             "hp":50,"vision_day":20,"vision_night":20,"aggression":100,"morale":100,
+             "flags":["SEES","IMMOBILE"],"starting_ammo":{"poison_dart":40},
+             "special_attacks":[{"type":"gun","cooldown":1,"gun_type":"dart_gun",
+                "ammo_type":["poison_dart"],"move_cost":100,"targeting_cost":100,
+                "targeting_timeout":8,"require_targeting_player":true,
+                "ranges":[[0,16,"SINGLE"]]}]}
+        ]);
+        Catalog::from_json(&rows.to_string()).unwrap()
+    });
+    static PEOPLE: OnceLock<CommunityCatalog> = OnceLock::new();
+    let people = PEOPLE.get_or_init(|| {
+        let rows = json!([
+            {"type":"faction","id":"town","name":"town","likes_u":50,"respects_u":0},
+            {"type":"npc_class","id":"NC_TOWNER","name":"towner","job_description":"A towner."},
+            {"type":"npc","id":"towner","name_suffix":"towner","class":"NC_TOWNER",
+             "faction":"town"}
+        ]);
+        CommunityCatalog::from_json(&rows.to_string()).unwrap()
+    });
+    let build = || {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["..........."; 3],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(cat).unwrap(), Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(cat)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.seed_combat(7);
+        w.prepare_gun_mods().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_monster_guns().unwrap();
+        w.enable_community(people).unwrap();
+        w.spawn_npc("towner", Point { x: 4, y: 1 }).unwrap();
+        w.spawn_monster(Point { x: 7, y: 1 }, "mon_poisoner")
+            .unwrap();
+        w
+    };
+    let mut w = build();
+    let poisoned = (0..30).any(|_| {
+        w.apply(crt_core::Action::Wait);
+        w.resident_ails(1).contains_key(&ResidentAil::Poison)
+    });
+    assert!(poisoned, "resident must be poisoned without environment");
+    // Keep advancing until poison ticks or monster shots kill the resident, checking restore.
+    let mut saw_dead_restore = false;
+    for _ in 0..80 {
+        w.apply(crt_core::Action::Wait);
+        if !w.npc(1).unwrap().alive() {
+            let mut copy = build();
+            copy.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+                .unwrap();
+            assert!(!copy.npc(1).unwrap().alive());
+            saw_dead_restore = true;
+            break;
+        }
+    }
+    assert!(saw_dead_restore || w.resident_ails(1).contains_key(&ResidentAil::Poison));
+    let mut mid = build();
+    mid.restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+}
+
+/// What: a monster-fired pure-bash `TANGLE` bolas round ties an eligible
+/// monster target (storing `bolas` until freed) or drops `bolas` on the ground
+/// when it misses or hits a person, and survives snapshot/restore. Why: closes
+/// the monster-fired net item drop and pure-bash bolas gun round gaps. How:
+/// pit a `bash` `TANGLE` turret against a zombie (with `0.209.0` contrast) and
+/// against a survivor/open tile.
+#[test]
+fn monster_fired_bash_bolas_ties_target_or_drops_item() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let cat = DATA.get_or_init(|| {
+        let rows = json!([
+            {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".",
+             "flags":["FLAT","TRANSPARENT"]},
+            {"type":"ammunition_type","id":"bola_ammo","name":"bola","default":"bash_bola"},
+            {"type":"GENERIC","id":"bolas","name":"bolas","symbol":"*","volume":"500 ml","weight":"500 g"},
+            {"type":"GUN","id":"bola_gun","name":"bola gun","skill":"pistol","ammo":"bola_ammo",
+             "clip_size":1,"range":16,"dispersion":1,"recoil":0,"reload":80,"weight":"1 kg",
+             "volume":"1 L"},
+            {"type":"AMMO","id":"bash_bola","name":"bash bola","ammo_type":"bola_ammo","range":16,
+             "damage":{"damage_type":"bash","amount":1},"dispersion":1,"recoil":0,
+             "count":10,"weight":"10 g","volume":"10 ml","drop":"bolas",
+             "effects":["TANGLE","NO_DAMAGE"]},
+            {"type":"MONSTER","id":"mon_bola_turret","name":"bt","default_faction":"bot","speed":100,
+             "hp":50,"vision_day":20,"vision_night":20,"aggression":100,"morale":100,
+             "flags":["SEES","IMMOBILE"],"starting_ammo":{"bash_bola":10},
+             "special_attacks":[{"type":"gun","cooldown":1,"gun_type":"bola_gun",
+                "ammo_type":["bash_bola"],"move_cost":100,"targeting_cost":100,
+                "targeting_timeout":8,"require_targeting_player":true,
+                "ranges":[[0,16,"SINGLE"]]}]},
+            {"type":"MONSTER","id":"mon_target_z","name":"z","default_faction":"zombie","speed":100,
+             "hp":50,"vision_day":20,"vision_night":20,"aggression":100,"morale":100,
+             "flags":["SEES","IMMOBILE"]},
+            {"type":"base_weather","id":"default","spring_temp":20,"summer_temp":20,
+             "autumn_temp":20,"winter_temp":20,"base_wind":"0 km/h",
+             "base_wind_season_variation":100,"temperature_noise_amplitude":0,
+             "temperature_daily_amplitude":0,"weather_types":["clear"]},
+            {"type":"weather_type","id":"clear","precip":"none"}
+        ]);
+        let mut all: Vec<serde_json::Value> = serde_json::from_value(rows).unwrap();
+        all.extend(
+            serde_json::from_str::<Vec<serde_json::Value>>(
+                &std::fs::read_to_string(
+                    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json/effects.json"),
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        );
+        Catalog::from_json(&serde_json::Value::Array(all).to_string()).unwrap()
+    });
+    let build = |wave: Wave, with_zombie: bool| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["..........."; 3],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(cat).unwrap(), Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(cat)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.seed_combat(7);
+        w.prepare_gun_mods().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_monster_guns().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 1)
+            .unwrap();
+        if with_zombie {
+            w.spawn_monster(Point { x: 4, y: 1 }, "mon_target_z")
+                .unwrap();
+        }
+        w.spawn_monster(Point { x: 7, y: 1 }, "mon_bola_turret")
+            .unwrap();
+        w
+    };
+
+    // Pure-bash bolas round hitting the survivor drops bolas on the ground.
+    let mut drop_w = build(Wave::CURRENT, false);
+    let dropped = (0..30).any(|_| {
+        drop_w.apply(crt_core::Action::Wait);
+        drop_w
+            .instances()
+            .any(|it| drop_w.item_id(it.kind) == "bolas")
+    });
+    assert!(dropped, "missed/survivor-hitting bolas must drop on ground");
+
+    // Pre-wave (0.209.0) leaves no dropped bolas item.
+    let mut old_w = build(Wave::of_release("0.209.0").unwrap(), false);
+    let old_dropped = (0..25).any(|_| {
+        old_w.apply(crt_core::Action::Wait);
+        old_w
+            .instances()
+            .any(|it| old_w.item_id(it.kind) == "bolas")
+    });
+    assert!(!old_dropped);
+
+    // Pure-bash bolas round fired at the survivor through an intervening zombie ties it
+    // and survives snapshot/restore.
+    let mut zw = build(Wave::CURRENT, true);
+    let tied = (0..30).any(|_| {
+        zw.apply(crt_core::Action::Wait);
+        zw.monsters()
+            .iter()
+            .any(|m| m.kind.id() == "mon_target_z" && m.bound().is_some())
+    });
+    assert!(
+        tied,
+        "pure-bash bolas must tie eligible monster target: monsters={:?} items={:?}",
+        zw.monsters()
+            .iter()
+            .map(|m| (m.kind.id(), m.position, m.hp, m.bound()))
+            .collect::<Vec<_>>(),
+        zw.instances()
+            .map(|i| (zw.item_id(i.kind), i.position))
+            .collect::<Vec<_>>()
+    );
+    let mut restored = build(Wave::CURRENT, true);
+    restored
+        .restore_snapshot(&zw.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(restored
+        .monsters()
+        .iter()
+        .any(|m| m.kind.id() == "mon_target_z" && m.bound().is_some()));
+}

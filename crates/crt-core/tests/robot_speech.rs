@@ -450,3 +450,107 @@ fn friendly_eyebot_marks_targets_for_drone_cam() {
         assert!(!old.can_see_monster(z));
     }
 }
+
+/// What: restoring a snapshot with tampered `marked_until` (either beyond
+/// `now + 30s` or on `0.209.0`) is rejected. Why: prevents permanent wallhack
+/// snapshots or pre-wave state leaks. How: mark a zombie in a plain world,
+/// tamper `marked_until` in the serialized JSON, and assert `restore_snapshot`
+/// returns `Err`.
+#[test]
+fn marked_until_restore_rejects_tamper_and_pre_wave() {
+    let mut w = yard(&OPEN_ROWS, Point { x: 2, y: 1 }, Wave::CURRENT);
+    w.spawn_monster(Point { x: 5, y: 1 }, "parrot_bot").unwrap();
+    let mut raw = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    raw["zones"][0]["monsters"][0]["timers"] = json!({
+        "ready": {},
+        "holding_until": 0,
+        "marked_until": 999_999_999u64
+    });
+    let too_far = serde_json::from_value(raw.clone()).unwrap();
+    let mut fresh = yard(&OPEN_ROWS, Point { x: 2, y: 1 }, Wave::CURRENT);
+    fresh
+        .spawn_monster(Point { x: 5, y: 1 }, "parrot_bot")
+        .unwrap();
+    assert!(fresh
+        .restore_snapshot(&too_far, |_| unreachable!())
+        .is_err());
+
+    raw["zones"][0]["monsters"][0]["timers"]["marked_until"] = json!(1500u64);
+    let mut old_raw = raw;
+    older::rewind(&mut old_raw, "0.209.0");
+    let old_snap = serde_json::from_value(old_raw).unwrap();
+    let mut old_world = yard(
+        &OPEN_ROWS,
+        Point { x: 2, y: 1 },
+        Wave::of_release("0.209.0").unwrap(),
+    );
+    old_world
+        .spawn_monster(Point { x: 5, y: 1 }, "parrot_bot")
+        .unwrap();
+    assert!(old_world
+        .restore_snapshot(&old_snap, |_| unreachable!())
+        .is_err());
+}
+
+/// What: an `ACTIVE`-conditioned `DRONE_CAM` bionic grants marked vision only
+/// while switched on, whereas passive `bio_infolink` grants it without
+/// activation. Why: matches BN `bio_enchantments` condition gating. How: build
+/// a small catalog overriding `bio_infrared` with `conditions: ["ACTIVE"]` +
+/// `DRONE_CAM` and testing `bio_infolink` passively, mark a monster behind a
+/// wall via a valid snapshot, toggle power on/off, and assert `can_see_monster`.
+#[test]
+fn active_drone_cam_bionic_requires_active_state() {
+    let cat = Catalog::from_json(
+        &json!([
+            {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".",
+                "flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"t_wall","name":"wall","move_cost":0,"symbol":"#",
+                "flags":["NOITEM"]},
+            {"type":"MONSTER","id":"mon_z","hp":40,"speed":100,"aggression":100,"morale":100,
+                "melee_dice":1,"melee_dice_sides":1,"flags":["SEES"],"vision_day":20},
+            {"type":"bionic","id":"bio_power_storage","name":"Power","capacity":"100 kJ"},
+            {"type":"bionic","id":"bio_infolink","name":"Infolink",
+                "bio_enchantments":[{"special_vision":["DRONE_CAM"]}]},
+            {"type":"bionic","id":"bio_infrared","name":"Active Cam","act_cost":"1 kJ",
+                "react_cost":"1 kJ","flags":["BIONIC_TOGGLED"],
+                "bio_enchantments":[{"conditions":["ACTIVE"],"special_vision":["DRONE_CAM"]}]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": [".....", "..#..", "....."],
+        "fill_ter": "t_floor",
+        "terrain": { ".": "t_floor", "#": "t_wall" }
+    }))
+    .unwrap();
+    let mark = |bionics: &[&str], power: u64| {
+        let mut w = World::new(spec.build(&cat).unwrap(), Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&cat)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.enable_bionics(bionics, power).unwrap();
+        w.spawn_monster(Point { x: 4, y: 1 }, "mon_z").unwrap();
+        let mut raw = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        raw["zones"][0]["monsters"][0]["timers"] = json!({
+            "ready": {},
+            "holding_until": 0,
+            "marked_until": 1500u64
+        });
+        let snap = serde_json::from_value(raw).unwrap();
+        w.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        w
+    };
+
+    let passive = mark(&["bio_infolink"], 0);
+    assert!(passive.can_see_monster(&passive.monsters()[0]));
+
+    let mut active = mark(&["bio_power_storage", "bio_infrared"], 50_000);
+    assert!(!active.can_see_monster(&active.monsters()[0]));
+    active.set_bionic("bio_infrared", true).unwrap();
+    assert!(active.can_see_monster(&active.monsters()[0]));
+    active.set_bionic("bio_infrared", false).unwrap();
+    assert!(!active.can_see_monster(&active.monsters()[0]));
+}

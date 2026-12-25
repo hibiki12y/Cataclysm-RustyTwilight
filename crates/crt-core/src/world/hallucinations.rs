@@ -205,7 +205,8 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Tick BN `eff_fun_hallu` spawning for the current second: any species
+    /// Tick BN `eff_fun_hallu` spawning for the current second: with 1/100
+    /// chance an `NC_HALLU` NPC (`game.cpp:7813-7831`), otherwise any species
     /// without `NOT_HALLUCINATION`, within ten squares of the survivor.
     fn tick_hallucinations(&mut self, remaining_s: u64, total_s: u64, rng: &mut Random) {
         if !hallu_spawn_due(remaining_s, total_s, rng) {
@@ -219,6 +220,10 @@ impl<'a> World<'a> {
         ) else {
             return;
         };
+        let at = Point { x, y };
+        if rng.below(100) == 0 && self.spawn_hallucination_npc(at).is_ok() {
+            return;
+        }
         let catalog = self.map.catalog();
         let possible = || {
             catalog
@@ -232,7 +237,44 @@ impl<'a> World<'a> {
         let Some(kind) = possible().nth(rng.below(count) as usize) else {
             return;
         };
-        let _ = self.spawn_hallucination(&kind.id, Point { x, y });
+        let _ = self.spawn_hallucination(&kind.id, at);
+    }
+
+    /// Whether the survivor is in the peak window of `hallu` (`0.3 * total <
+    /// rem < 0.8 * total`).
+    pub fn hallu_peak(&self) -> bool {
+        self.hallu_peak_modifier_at(self.elapsed_moves).is_some()
+    }
+
+    /// Whether BN's `visuals` screen effect is active on the survivor.
+    pub fn visuals_active(&self) -> bool {
+        self.native_modifier_active("visuals")
+    }
+
+    /// BN `eff_fun_hallu` peak stat penalties (`player_hardcoded_effects.cpp:290-303`):
+    /// `per -2, int -1, dex -2, str -1`.
+    pub(in crate::world) fn hallu_peak_modifier_at(
+        &self,
+        moves: u64,
+    ) -> Option<super::ailments::NativeModifier<'static>> {
+        if !self.in_wave(gates::COMBAT_HALLUCINATIONS) {
+            return None;
+        }
+        let (remaining, total) = self.effect_window("hallu", moves / u64::from(MOVES_PER_TURN))?;
+        (remaining > total * 3 / 10 && remaining < total * 8 / 10).then_some(
+            super::ailments::NativeModifier {
+                id: "hallu",
+                part: "num_bp",
+                remaining_moves: 0,
+                intensity: 1,
+                resisted: false,
+                strength: -1,
+                dexterity: -2,
+                perception: -2,
+                intelligence: -1,
+                speed: 0,
+            },
+        )
     }
 
     /// The turn of a hallucination: it walks up to the survivor and strikes

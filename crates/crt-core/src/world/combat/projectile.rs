@@ -543,6 +543,7 @@ impl World<'_> {
         now: u64,
     ) -> Point {
         let kind = shot.special();
+        let held = self.bound_monsters();
         let mounted = self
             .ridden_animal()
             .is_some_and(|m| shot.defender == Some(Target::Monster(m.spawn_index)));
@@ -807,7 +808,7 @@ impl World<'_> {
         if kind == Some(Acid) && self.hazard_fields_enabled() {
             self.acid_splash(landing);
         }
-        self.finish_gun_payload(shot, landing);
+        self.finish_gun_payload(shot, landing, held);
         landing
     }
 
@@ -969,6 +970,30 @@ impl World<'_> {
             };
             if let Some(origin) = origin {
                 self.monster_hit_reaction(slot, origin, dealt, true, now);
+            }
+            if let Payload::Bullet { round, .. } = shot.payload {
+                if self.in_wave(gates::COMBAT_GUN_PAYLOADS)
+                    && self.in_wave(gates::COMBAT_DISABLING_AMMO)
+                    && self.in_wave(gates::COMBAT_CONDITIONS)
+                    && round.shot.flight.disabling.any()
+                {
+                    let drop = self.round_drop(round);
+                    let mut effects = round.shot.flight.disabling.ids();
+                    if drop.is_none() {
+                        effects.remove("TANGLE");
+                    }
+                    let applied = self.apply_disabling_ammo_effects(
+                        slot,
+                        crate::DisablingAmmoHit {
+                            effects: &effects,
+                            damage_dealt: dealt,
+                            critical,
+                            head_shot: part == BodyPart::Head,
+                            drop_item: drop.as_deref(),
+                        },
+                    );
+                    debug_assert!(applied.is_ok(), "{applied:?}");
+                }
             }
             return Some(passed);
         }

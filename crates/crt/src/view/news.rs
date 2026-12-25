@@ -234,5 +234,27 @@ fn hallu(phase: HalluNews) -> (Tone, &'static str, &'static str) {
             "속이 메스껍습니다.",
             "You feel sick to your stomach.",
         ),
+        HalluNews::NpcSay(pick) => match pick % 4 {
+            0 => (
+                Tone::Warn,
+                "\"이제 슬슬 올라오는 것 같은데.\"",
+                "\"I think it's starting to kick in.\"",
+            ),
+            1 => (
+                Tone::Warn,
+                "\"맙소사, 대체 무슨 일이야?\"",
+                "\"Oh God, what's happening?\"",
+            ),
+            2 => (
+                Tone::Warn,
+                "\"그렇지… 전부 프랙털이었어!\"",
+                "\"Of course… it's all fractals!\"",
+            ),
+            _ => (
+                Tone::Warn,
+                "\"어? 방금 그거 뭐였어?\"",
+                "\"Huh?  What was that?\"",
+            ),
+        },
     }
 }

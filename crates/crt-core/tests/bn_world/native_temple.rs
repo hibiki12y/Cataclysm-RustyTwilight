@@ -57,4 +57,18 @@ fn non_temple_rock_and_closed_gate_reject_entombed_monster() {
         old_world.restore_snapshot(&old_snap, |_| unreachable!())
     });
     assert!(old_imported.is_err(), "0.209.0 must reject entombed zombie");
+
+    // Restoring a 0.209.0 snapshot into a Wave::CURRENT initial world must still reject it.
+    let current_base_rejects = temple_save
+        .build_nearby(data())
+        .and_then(|mut current_world| {
+            current_world.import_bn_save(&temple_save)?;
+            current_world
+                .enable_vehicles(data().vehicle_catalog().unwrap(), temple_save.calendar())?;
+            current_world.restore_snapshot(&old_snap, |_| unreachable!())
+        });
+    assert!(
+        current_base_rejects.is_err(),
+        "0.209.0 snapshot must be rejected even with Wave::CURRENT initial world"
+    );
 }

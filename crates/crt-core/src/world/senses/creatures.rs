@@ -101,7 +101,9 @@ impl World<'_> {
                     || (0..batch.units())
                         .flat_map(|n| self.item_passives(first + u64::from(n)))
                         .any(|p| p.drone_cam))
-        }) || self.installed_bionics().any(|(b, _)| b.drone_cam)
+        }) || self
+            .installed_bionics()
+            .any(|(b, _)| b.drone_cam || b.drone_cam_active && self.bionic_active(&b.id))
     }
 }
 

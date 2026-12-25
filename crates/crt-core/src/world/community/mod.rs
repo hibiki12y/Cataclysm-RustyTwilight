@@ -36,6 +36,7 @@ pub use events::{
 };
 mod factory;
 mod farm;
+mod hallu;
 pub use factory::MerchantCamp;
 mod features;
 mod fetched;
@@ -114,6 +115,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Everything residents do, in the order in which it takes their turn.
 const FEATURES: &[features::Feature] = &[
+    hallu::HALLU,
     ails::AILS,
     turns::NEEDS,
     orders::ORDERS,
@@ -231,6 +233,8 @@ pub struct NativeContact {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Features {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hallu: Option<hallu::Hallu>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ails: Option<ails::Ails>,
     #[serde(skip_serializing_if = "Option::is_none")]

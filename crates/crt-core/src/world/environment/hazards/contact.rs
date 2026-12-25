@@ -7,6 +7,7 @@
 //! creature, so a long action and many short ones give the same result.
 
 use super::{part_id, penetrates, roll, Random};
+use crate::catalog::FieldEffect;
 use crate::world::{environment::index, gates, CombatCondition, MonsterCondition};
 use crate::{
     DamageType, Dose, EnvironmentalHarm, FieldKind, FieldLine, Point, ThermalPart, World,
@@ -67,6 +68,50 @@ pub(super) fn sap_seconds(kind: FieldKind, level: u8) -> u32 {
     }
 }
 
+/// Whether BN `map::creature_in_field` allows `fx` under the vehicle and roll
+/// checks (`immune_*`, `chance_*`).
+pub(super) fn effect_triggers(
+    fx: &FieldEffect,
+    riding: bool,
+    inside: bool,
+    rng: &mut Random,
+) -> bool {
+    if riding && fx.immune_in_vehicle
+        || inside && fx.immune_inside_vehicle
+        || !inside && fx.immune_outside_vehicle
+    {
+        return false;
+    }
+    if riding && fx.chance_in_vehicle > 1 && rng.below(u64::from(fx.chance_in_vehicle)) != 0 {
+        return false;
+    }
+    if inside && fx.chance_inside_vehicle > 1 && rng.below(u64::from(fx.chance_inside_vehicle)) != 0
+    {
+        return false;
+    }
+    if !inside
+        && fx.chance_outside_vehicle > 1
+        && rng.below(u64::from(fx.chance_outside_vehicle)) != 0
+    {
+        return false;
+    }
+    true
+}
+
+/// Duration drawn uniformly from `[min_seconds, max_seconds]`.
+pub(super) fn effect_seconds(fx: &FieldEffect, rng: &mut Random) -> u32 {
+    if fx.max_seconds <= fx.min_seconds {
+        fx.min_seconds
+    } else {
+        fx.min_seconds + rng.below(u64::from(fx.max_seconds - fx.min_seconds) + 1) as u32
+    }
+}
+
+/// Classic field effects already resolved by `physiology.rs` and `monsters.rs`.
+pub(super) fn classic_handled(kind: FieldKind, id: &str) -> bool {
+    kind == Smoke && id == "smoke" || kind == ToxicGas && matches!(id, "poison" | "badpoison")
+}
+
 /// What the newer fields take from a monster in one second.
 #[derive(Default)]
 pub(super) struct Exposure {
@@ -81,10 +126,17 @@ impl World<'_> {
         self.in_wave(gates::SM_FIELD_CONTACT) && self.hazard_fields_enabled()
     }
 
+    /// True if `kind` runs either hardcoded contact or JSON `effects` rows.
+    pub(super) fn field_acts(&self, kind: FieldKind) -> bool {
+        acts(kind) || self.map.catalog().climate.fields[&kind].has_effects()
+    }
+
     /// Whether the survivor's square needs a look every second.
     pub(in crate::world) fn field_contact_due(&self) -> bool {
         self.field_contact_rules()
-            && (self.fields_at(self.player).any(|(kind, _)| acts(kind))
+            && (self
+                .fields_at(self.player)
+                .any(|(kind, _)| self.field_acts(kind))
                 || self.resident_fields_due())
     }
 
@@ -93,13 +145,34 @@ impl World<'_> {
         if !self.field_contact_rules() || self.in_vehicle() || self.hp == 0 {
             return;
         }
+        let inside = self.inside_vehicle();
         let spills: Vec<_> = self
             .fields_at(self.player)
-            .filter_map(|(kind, _)| slip_odds(kind).map(|odds| (kind, odds)))
+            .filter_map(|(kind, level)| {
+                let rules = &self.map.catalog().climate.fields[&kind];
+                if rules.effects_loaded {
+                    let row = rules
+                        .effects
+                        .get(usize::from(level.saturating_sub(1)))?
+                        .iter()
+                        .find(|fx| fx.effect_id == "downed")?;
+                    Some((
+                        kind,
+                        row.chance_outside_vehicle.max(1) as u64,
+                        Some(row.clone()),
+                    ))
+                } else {
+                    slip_odds(kind).map(|odds| (kind, odds, None))
+                }
+            })
             .collect();
-        for (kind, odds) in spills {
+        for (kind, odds, row) in spills {
             let mut rng = self.field_rolls(self.elapsed_moves, kind, 0);
-            if rng.below(odds) != 0 || self.holds_footing() {
+            let tripped = match row {
+                Some(fx) => effect_triggers(&fx, false, inside, &mut rng),
+                None => rng.below(odds) == 0,
+            };
+            if !tripped || self.holds_footing() {
                 continue;
             }
             if let Some(line) = FieldLine::slips(kind) {
@@ -200,7 +273,7 @@ impl World<'_> {
         let kinds: Vec<_> = self
             .fields_at(at)
             .map(|(kind, _)| kind)
-            .filter(|&kind| acts(kind))
+            .filter(|&kind| self.field_acts(kind))
             .collect();
         for &kind in &kinds {
             let level = self.field_at(at, kind);
@@ -417,8 +490,50 @@ impl World<'_> {
         let mut rng = self.field_rolls(second, kind, u64::MAX - 1);
         let riding = self.in_vehicle();
         let inside = self.inside_vehicle();
-        let (mouth, _, _) = self.breathing_guard();
+        let (mouth, eyes, _) = self.breathing_guard();
         let n = u16::from(level);
+        let rules = &self.map.catalog().climate.fields[&kind];
+        if rules.effects_loaded {
+            let rows = rules
+                .effects
+                .get(usize::from(level.saturating_sub(1)))
+                .cloned()
+                .unwrap_or_default();
+            for fx in rows {
+                if fx.effect_id == "downed" || classic_handled(kind, &fx.effect_id) {
+                    continue;
+                }
+                if !effect_triggers(&fx, riding, inside, &mut rng) {
+                    continue;
+                }
+                if fx.is_environmental {
+                    let resist = match fx.body_part.as_deref() {
+                        Some("mouth") => mouth,
+                        Some("eyes") => eyes,
+                        _ => 0,
+                    };
+                    if !penetrates(&mut rng, fx.intensity, resist) {
+                        continue;
+                    }
+                }
+                if fx.effect_id == "onfire" && self.hazard_immune(DamageType::Heat) {
+                    continue;
+                }
+                let seconds = effect_seconds(&fx, &mut rng);
+                self.field_dose(&fx.effect_id, seconds, fx.body_part.as_deref(), second);
+                match fx.effect_id.as_str() {
+                    "sap" => {
+                        if let Some(line) = FieldLine::sticks(kind) {
+                            self.tell_field(line, None);
+                        }
+                    }
+                    "deaf" if kind == PhysicalStatic => self.tell_field(FieldLine::Static, None),
+                    "tpollen" => self.tell_field(FieldLine::Pollen, None),
+                    _ => {}
+                }
+            }
+            return;
+        }
         let sap = sap_seconds(kind, level);
         if sap > 0 && !riding {
             self.field_dose("sap", sap, Some("torso"), second);
@@ -513,11 +628,22 @@ impl World<'_> {
         let kinds: Vec<_> = self
             .fields_at(at)
             .map(|(kind, _)| kind)
-            .filter(|&kind| acts(kind) || slip_odds(kind).is_some())
+            .filter(|&kind| self.field_acts(kind) || slip_odds(kind).is_some())
             .collect();
         let now = second * SECOND;
-        let (mut stun, mut blind, mut deaf, mut sap, mut down, mut jump) =
-            (0u64, 0u32, 0u32, 0u64, false, false);
+        let inside = self.inside_at(at);
+        let (
+            mut stun,
+            mut blind,
+            mut deaf,
+            mut sap,
+            mut down,
+            mut jump,
+            mut corrode,
+            mut poison,
+            mut bad_poison,
+            mut paralyze,
+        ) = (0u64, 0u32, 0u32, 0u64, false, false, 0u32, 0u32, 0u32, 0u32);
         for kind in kinds {
             let mut level = self.field_at(at, kind);
             let mut rng = self.field_rolls(second, kind, 1 + slot as u64);
@@ -599,17 +725,50 @@ impl World<'_> {
                 continue;
             }
             // The `effects` rows reach a buried monster too.
-            sap += u64::from(sap_seconds(kind, level));
-            match kind {
-                PhysicalStatic if !signal_proof => {
-                    deaf = deaf.max(u32::from(roll(&mut rng, 60, 180)));
+            let rules = &self.map.catalog().climate.fields[&kind];
+            if rules.effects_loaded {
+                let immune_mon = def.is_some_and(|d| rules.nature.immune_monsters.contains(&d.id));
+                if !immune_mon {
+                    let rows = rules
+                        .effects
+                        .get(usize::from(level.saturating_sub(1)))
+                        .cloned()
+                        .unwrap_or_default();
+                    for fx in rows {
+                        if classic_handled(kind, &fx.effect_id)
+                            || !effect_triggers(&fx, riding, inside, &mut rng)
+                        {
+                            continue;
+                        }
+                        let secs = effect_seconds(&fx, &mut rng);
+                        match fx.effect_id.as_str() {
+                            "sap" => sap += u64::from(secs),
+                            "downed" => down |= !no_slip,
+                            "stunned" => stun = stun.max(u64::from(secs)),
+                            "blind" => blind = blind.max(secs),
+                            "deaf" => deaf = deaf.max(secs),
+                            "onfire" if burns => out.ignition = out.ignition.max(Some(secs as u16)),
+                            "corroding" => corrode = corrode.max(secs),
+                            "poison" => poison = poison.max(secs),
+                            "badpoison" => bad_poison = bad_poison.max(secs),
+                            "paralyzepoison" => paralyze = paralyze.max(secs),
+                            _ => {}
+                        }
+                    }
                 }
-                Plasma if burns => {
-                    out.ignition = out.ignition.max(Some(4 * n));
-                }
-                _ => {
-                    if let Some(odds) = slip_odds(kind) {
-                        down |= !no_slip && rng.below(odds) == 0;
+            } else {
+                sap += u64::from(sap_seconds(kind, level));
+                match kind {
+                    PhysicalStatic if !signal_proof => {
+                        deaf = deaf.max(u32::from(roll(&mut rng, 60, 180)));
+                    }
+                    Plasma if burns => {
+                        out.ignition = out.ignition.max(Some(4 * n));
+                    }
+                    _ => {
+                        if let Some(odds) = slip_odds(kind) {
+                            down |= !no_slip && rng.below(odds) == 0;
+                        }
                     }
                 }
             }
@@ -633,6 +792,10 @@ impl World<'_> {
         for (kind, seconds) in [
             (MonsterCondition::Blind, blind),
             (MonsterCondition::Deaf, deaf),
+            (MonsterCondition::Corroding, corrode),
+            (MonsterCondition::Poisoned, poison),
+            (MonsterCondition::BadlyPoisoned, bad_poison),
+            (MonsterCondition::Paralyzed, paralyze),
         ] {
             // A monster that cannot see or hear refuses its state.
             if seconds > 0 && self.in_wave(gates::COMBAT_CONDITIONS) && self.combat_enabled() {

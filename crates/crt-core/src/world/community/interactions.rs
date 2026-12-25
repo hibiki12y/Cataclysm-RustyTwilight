@@ -354,6 +354,12 @@ impl World<'_> {
         action: NpcAction,
     ) -> Result<NpcReport> {
         self.check_npc_range(id, action == NpcAction::Talk && index == 0)?;
+        if self.vanish_hallu_npc(id) {
+            return Ok(NpcReport {
+                id,
+                ..NpcReport::default()
+            });
+        }
         let settles = matches!(
             action,
             NpcAction::Accept

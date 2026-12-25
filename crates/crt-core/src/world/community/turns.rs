@@ -343,6 +343,9 @@ impl World<'_> {
         report: &mut AttackReport,
         impact: Impact<'_>,
     ) -> u16 {
+        if self.vanish_hallu_npc(id) {
+            return 0;
+        }
         match report.part {
             Some(part)
                 if report.source == AttackSource::Projectile
@@ -392,6 +395,9 @@ impl World<'_> {
     /// Lost health without a report, such as from hunger. New attacks use
     /// [`World::hit_resident`].
     pub(in crate::world) fn hurt_npc(&mut self, id: u32, damage: u16) {
+        if self.vanish_hallu_npc(id) {
+            return;
+        }
         self.pain_of_loss(id, damage);
         self.hurt_part(id, BodyPart::Torso, damage);
     }

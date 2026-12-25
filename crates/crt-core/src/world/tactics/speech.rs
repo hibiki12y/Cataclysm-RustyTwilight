@@ -226,7 +226,7 @@ impl World<'_> {
             .or_else(|| self.monster_definition(actor.kind))
             .is_some_and(|d| d.flags.contains("POLICE_EYEBOT"));
         let sees = distance(actor.position, self.player) <= EYEBOT_RANGE
-            && self.map.sees(actor.position, self.player);
+            && self.sees(actor.position, self.player);
         if !police || !sees {
             return None;
         }
@@ -252,7 +252,7 @@ impl World<'_> {
                     && !is_friendly(m)
                     && m.attitude(self.player) == MonsterAttitude::Attack
                     && distance(at, m.position) <= MARK_RANGE
-                    && self.map.sees(at, m.position)
+                    && self.sees(at, m.position)
             })
             .collect();
         for i in foes {

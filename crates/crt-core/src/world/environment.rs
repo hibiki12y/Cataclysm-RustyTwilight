@@ -5,6 +5,7 @@ mod emit;
 mod fields;
 pub(in crate::world) use fields::roll_remainder;
 mod hazards;
+pub(in crate::world) use hazards::penetrates;
 pub use hazards::FungalInfection;
 mod parked;
 mod physiology;

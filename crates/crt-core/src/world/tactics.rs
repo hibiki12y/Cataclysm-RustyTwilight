@@ -600,6 +600,16 @@ impl<'a> World<'a> {
         );
         Ok(())
     }
+
+    pub(in crate::world) fn validate_marked(&self, restored: &Monster<'_>, now: u64) -> Result<()> {
+        let marked = restored.timers.marked_until;
+        ensure!(
+            marked == 0
+                || self.in_wave(gates::ROBOT_SOCIAL) && marked <= now.saturating_add(30 * SECOND),
+            "invalid drone mark"
+        );
+        Ok(())
+    }
     pub fn last_special_attacker(&self) -> Option<&str> {
         self.tactics.as_ref()?.last_attacker.as_deref()
     }

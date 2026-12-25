@@ -204,3 +204,40 @@ fn older_wave_keeps_spawn_powers_inactive() {
     assert!(w.mutation_spores().is_err());
     assert!(w.mutation_provenance().is_err());
 }
+
+/// What: `BARBS` uses `mut_quills` dispersion and monster ballistic armor
+/// mitigation so armored robots block its 6-bullet quill while unarmored blobs
+/// take damage, and snapshot/restore keeps the result identical. Why: matches
+/// BN `mut_quills` (`data/json/items/gun/bio.json`). How: shoot adjacent
+/// `mon_player_blob` vs `mon_secubot`, and verify `restore_snapshot` parity.
+#[test]
+fn barbs_applies_armor_mitigation_and_resumes_cleanly() {
+    let rows = vec!["........................."; 15];
+    let mut w = arena(&rows, Point { x: 8, y: 7 }, &["BARBS"], Wave::CURRENT);
+    w.spawn_monster(Point { x: 9, y: 7 }, "mon_player_blob")
+        .unwrap();
+    let blob_hp = w.monsters()[0].hp;
+    assert!(w.fire_barbs(Point { x: 9, y: 7 }).unwrap());
+    assert!(w.monsters()[0].hp < blob_hp);
+
+    let mut armored = arena(&rows, Point { x: 8, y: 7 }, &["BARBS"], Wave::CURRENT);
+    armored
+        .spawn_monster(Point { x: 9, y: 7 }, "mon_secubot")
+        .unwrap();
+    let bot_hp = armored.monsters()[0].hp;
+    let hit = armored.fire_barbs(Point { x: 9, y: 7 }).unwrap();
+    assert!(hit);
+    assert_eq!(
+        armored.monsters()[0].hp,
+        bot_hp,
+        "secubot ballistic armor must absorb the 6-bullet quill"
+    );
+
+    let snap = armored.snapshot().unwrap();
+    let mut resumed = arena(&rows, Point { x: 8, y: 7 }, &["BARBS"], Wave::CURRENT);
+    resumed
+        .spawn_monster(Point { x: 9, y: 7 }, "mon_secubot")
+        .unwrap();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(resumed.monsters()[0].hp, armored.monsters()[0].hp);
+}

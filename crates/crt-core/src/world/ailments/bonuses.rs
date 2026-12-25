@@ -154,6 +154,10 @@ impl World<'_> {
             penalty.hit += extra(hit);
             penalty.dodge += extra(dodge);
         }
+        // BN `eff_fun_hallu`: "Dancing fractals distract you." (miss reason 2).
+        if self.hallu_peak_modifier_at(now).is_some() {
+            penalty.hit += 2.0;
+        }
         penalty
     }
 
@@ -200,6 +204,7 @@ impl World<'_> {
             .chain(self.relief_modifier())
             .chain(self.stimulation_modifiers())
             .chain(self.deprivation())
+            .chain(self.hallu_peak_modifier_at(self.elapsed_moves))
             .map(attribute)
             .map(i64::from)
             .sum::<i64>()

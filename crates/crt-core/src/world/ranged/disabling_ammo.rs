@@ -76,7 +76,7 @@ pub fn binding_for_item(item_id: &str) -> Binding {
 }
 
 impl World<'_> {
-    pub(super) fn bound_monsters(&self) -> usize {
+    pub(in crate::world) fn bound_monsters(&self) -> usize {
         self.zombies.iter().filter(|m| m.bound().is_some()).count()
     }
 
@@ -123,6 +123,14 @@ impl World<'_> {
         debug_assert!(applied.is_ok(), "{applied:?}");
     }
 
+    fn disable_roll(&mut self, upper: u64) -> u64 {
+        if self.ranged.is_some() {
+            self.ranged_state().rolls.below(upper)
+        } else {
+            self.combat_state().rolls.below(upper)
+        }
+    }
+
     /// Apply BN disabling ammo effects (`PARALYZEPOISON`, `POISON`,
     /// `BLINDS_EYES`, `BEANBAG`, `LARGE_BEANBAG`, `TANGLE`) to monster `slot`.
     /// No-op when `gates::COMBAT_DISABLING_AMMO` is disabled.
@@ -155,9 +163,7 @@ impl World<'_> {
 
         // BLINDS_EYES: requires head/eyes hit AND damage > 0.
         if hit.effects.contains("BLINDS_EYES") && hit.head_shot && hit.damage_dealt > 0 {
-            let mut rolls = self.ranged_state().rolls;
-            let secs = 3 + rolls.below(8) as u32; // rng(3, 10)
-            self.ranged_state().rolls = rolls;
+            let secs = 3 + self.disable_roll(8) as u32; // rng(3, 10)
             let _ = self.afflict_monster(slot, MonsterCondition::Blind, secs, 1)?;
         }
 
@@ -182,9 +188,7 @@ impl World<'_> {
             if strength > 0 {
                 let min_s = strength / 2;
                 let span = u64::from(strength - min_s) + 1;
-                let mut rolls = self.ranged_state().rolls;
-                let secs = min_s + rolls.below(span) as u32;
-                self.ranged_state().rolls = rolls;
+                let secs = min_s + self.disable_roll(span) as u32;
                 let until = self
                     .elapsed_moves
                     .saturating_add(u64::from(secs) * u64::from(MOVES_PER_TURN));
@@ -204,6 +208,15 @@ impl World<'_> {
                 self.armor_stats(item)?.covers(part).then_some(())?;
                 let wear = self.armor_damage(id).unwrap_or(0);
                 Some(self.armor_profile(item)?.environmental_protection(wear))
+            })
+            .fold(0u16, u16::saturating_add)
+    }
+
+    fn resident_env_guard(&self, id: u32, part: BodyPart) -> u16 {
+        self.garments_over(id, part)
+            .into_iter()
+            .map(|(worn, _, profile)| {
+                profile.environmental_protection(self.cargo_damage(worn).unwrap_or(0))
             })
             .fold(0u16, u16::saturating_add)
     }
@@ -231,7 +244,7 @@ impl World<'_> {
         let guard = self.survivor_env_guard(part);
         let head = matches!(part, BodyPart::Head | BodyPart::Eyes);
         let now = self.elapsed_moves;
-        if tags.blinds && head {
+        if tags.blinds && head && dealt > 0 {
             let eyes = self
                 .environmental_protection()
                 .map_or_else(|| self.survivor_env_guard(BodyPart::Eyes), |p| p.eyes);
@@ -240,7 +253,9 @@ impl World<'_> {
             } else {
                 1 + self.combat_state().rolls.below(3)
             };
-            self.inflict(CombatCondition::Blinded, now, blind as u16);
+            if crate::world::environment::penetrates(&mut self.combat_state().rolls, 5, eyes) {
+                self.inflict(CombatCondition::Blinded, now, blind as u16);
+            }
         }
         let through = dealt > guard;
         if tags.paralyze && through {
@@ -295,7 +310,6 @@ impl World<'_> {
     ) {
         if !tags.any()
             || !self.disables()
-            || self.environment.is_none()
             || !self
                 .npc(id)
                 .is_some_and(crate::world::community::Npc::alive)
@@ -307,15 +321,12 @@ impl World<'_> {
             let stun = 3 + self.combat_state().rolls.below(6) as u32;
             self.afflict_resident(id, ResidentAil::Stunned, stun);
         }
-        let guard = self
-            .garments_over(id, part)
-            .into_iter()
-            .map(|(worn, _, profile)| {
-                profile.environmental_protection(self.cargo_damage(worn).unwrap_or(0))
-            })
-            .fold(0u16, u16::saturating_add);
-        if tags.blinds && matches!(part, BodyPart::Head | BodyPart::Eyes) {
-            self.soil_resident(id, CombatCondition::Blinded);
+        let guard = self.resident_env_guard(id, part);
+        if tags.blinds && matches!(part, BodyPart::Head | BodyPart::Eyes) && dealt > 0 {
+            let eyes = self.resident_env_guard(id, BodyPart::Eyes);
+            if crate::world::environment::penetrates(&mut self.combat_state().rolls, 5, eyes) {
+                self.soil_resident(id, CombatCondition::Blinded);
+            }
         }
         let through = dealt > guard;
         if tags.paralyze && through {
