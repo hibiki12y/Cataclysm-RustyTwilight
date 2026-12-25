@@ -223,11 +223,24 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         return Ok(());
     };
     ensure!(
-        stand.skills.len() <= 4096
+        stand.dexterity <= 100
+            && stand.skills.len() <= 4096
             && stand.skills.values().all(|&level| level <= 10)
             && stand.styles.len() <= 4096,
         "invalid record of an exchanged body"
     );
+    if let Some(body) = &stand.body {
+        body.survivor.validate_with_max(u32::MAX)?;
+    }
+    if let Some(profile) = case.npc.profile() {
+        for a in &profile.afflictions {
+            ensure!(
+                case.world.map.catalog().effect_kind(&a.id).is_some(),
+                "unknown resident effect {}",
+                a.id
+            );
+        }
+    }
     Ok(())
 }
 
@@ -236,14 +249,26 @@ impl Subsystem for Control {
         gates::NPC_DIRECT_CONTROL
     }
 
-    fn validate(&self, world: &World<'_>, _initial: &World<'_>) -> Result<()> {
+    fn validate(&self, world: &World<'_>, initial: &World<'_>) -> Result<()> {
         ensure!(
             world.npc(self.slot).is_some_and(Npc::exchanged)
                 && self.original.id == self.slot
                 && self.placed.id == self.slot,
             "no record of the left body"
         );
-        self.own.survivor.validate_with_max(u32::MAX)
+        ensure!(
+            self.own.base_speed == initial.base_speed
+                && self.given.base_speed == initial.base_speed,
+            "changed BN base speed in control state"
+        );
+        let max_id = world.items.last_id;
+        ensure!(
+            self.own.outfit.ids().all(|id| id > 0 && id <= max_id)
+                && self.given.outfit.ids().all(|id| id > 0 && id <= max_id),
+            "invalid outfit item id in control state"
+        );
+        self.own.survivor.validate_with_max(u32::MAX)?;
+        self.given.survivor.validate_with_max(u32::MAX)
     }
 }
 
@@ -300,6 +325,22 @@ impl World<'_> {
             || !self.commands_heard_by(super::Order::Guard).contains(&id)
         {
             return Err(Unheard);
+        }
+        // Switching from companion B to C returns through the left body A first,
+        // so A must be in this zone and free when alive.
+        if !back {
+            if let Some(old_npc) = self
+                .left_body()
+                .and_then(|old| self.npc(old))
+                .filter(|n| n.alive())
+            {
+                if old_npc.zone != self.active_zone() {
+                    return Err(Unheard);
+                }
+                if old_npc.webbed > 0 || self.is_vehicle_passenger(old_npc.id) {
+                    return Err(NotFree);
+                }
+            }
         }
         if self.is_riding()
             || self.boarded_vehicle().is_some()
@@ -758,7 +799,13 @@ impl World<'_> {
             .clone();
         let own = self.capture_body()?;
         self.stow_outfit();
-        let given = self.body_of(&original, &own)?;
+        let mut given = self.body_of(&original, &own)?;
+        // With BN `NO_NPC_FOOD`, food, water, fatigue, sleep debt and vitamins
+        // stay with the controller so swapping gives no free food or rest.
+        let no_npc_food = !self.map.catalog().resident_food();
+        if no_npc_food {
+            keep_controller_needs(&mut given, &own);
+        }
         self.wear_body(&given, true)?;
         self.put_on_outfit(&given.outfit)?;
         // As the world now holds it, so that an unchanged value compares equal.
@@ -766,6 +813,9 @@ impl World<'_> {
 
         let mut placed = original.clone();
         self.project(&mut placed, &own);
+        if no_npc_food {
+            sated_npc_needs(&mut placed);
+        }
         placed.name = LEFT_BODY.into();
         placed.position = self.player;
         placed.duty = Duty::Follow;
@@ -792,6 +842,8 @@ impl World<'_> {
             placed: Box::new(placed),
             given: Box::new(given),
         }));
+        self.invalidate_visibility();
+        self.observe();
         Ok(())
     }
 
@@ -813,6 +865,7 @@ impl World<'_> {
             .ok_or_else(|| anyhow::anyhow!("nobody"))?
             .clone();
         let current = self.capture_body()?;
+        let no_npc_food = !self.map.catalog().resident_food();
 
         // The companion: the record that stayed with this slot, with the
         // body as the player leaves it.
@@ -837,22 +890,92 @@ impl World<'_> {
             self.project(&mut back, &current);
             back.features.stand = Some(self.stand_of(&current, true));
         }
+        if no_npc_food {
+            sated_npc_needs(&mut back);
+        }
 
         // The survivor: the old body as it was, with what happened to it.
         let mut body = (*own).clone();
         self.absorb(&mut body, &left, Some(&placed));
+        if no_npc_food {
+            keep_controller_needs(&mut body, &current);
+        }
         self.stow_outfit();
         self.wear_body(&body, true)?;
         self.put_on_outfit(&body.outfit)?;
         self.player = left.position;
         *self.npc_mut(slot) = back;
+        self.invalidate_visibility();
+        self.observe();
         Ok(())
     }
+}
+
+fn keep_controller_needs(dest: &mut Body, controller: &Body) {
+    dest.needs.stored_kcal = controller.needs.stored_kcal;
+    dest.needs.healthy_kcal = controller.needs.healthy_kcal;
+    dest.needs.stomach_kcal = controller.needs.stomach_kcal;
+    dest.needs.hunger = controller.needs.hunger;
+    dest.needs.thirst = controller.needs.thirst;
+    dest.needs.fatigue = controller.needs.fatigue;
+    dest.needs.sleep_deprivation = controller.needs.sleep_deprivation;
+    dest.vitamins.clone_from(&controller.vitamins);
+}
+
+fn sated_npc_needs(npc: &mut Npc) {
+    npc.needs.stored_kcal = npc.needs.healthy_kcal.saturating_sub(100);
+    npc.needs.stomach_kcal = 0;
+    npc.needs.hunger = 0;
+    npc.needs.thirst = 0;
+    npc.needs.fatigue = 0;
+    npc.needs.sleep_deprivation = 0;
 }
 
 impl super::super::features::Features {
     /// The speed that a save must hold while control is elsewhere.
     pub(in crate::world) fn handed_speed(&self) -> Option<u16> {
         self.control.as_ref().and_then(|c| c.given.base_speed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Point, Wave};
+    use serde_json::json;
+
+    /// Switching directly from companion B to C is refused when the living
+    /// left body A is in another zone (`Unheard`) or trapped in webs
+    /// (`NotFree`).
+    #[test]
+    fn switching_to_a_third_body_requires_a_free_same_zone_left_body() {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["......", "......", "......"],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        let b = w
+            .spawn_npc("survivor_camper", Point { x: 2, y: 1 })
+            .unwrap();
+        let c = w
+            .spawn_npc("survivor_camper", Point { x: 1, y: 2 })
+            .unwrap();
+        w.interact_npc(b, super::super::NpcAction::Follow).unwrap();
+        w.interact_npc(c, super::super::NpcAction::Follow).unwrap();
+
+        w.control_npc(b).unwrap();
+        w.npc_mut(b).zone = "other".into();
+        assert_eq!(w.control_npc(c), Err(ControlRefusal::Unheard));
+        w.npc_mut(b).zone = w.active_zone().to_owned();
+        w.npc_mut(b).webbed = 1;
+        assert_eq!(w.control_npc(c), Err(ControlRefusal::NotFree));
     }
 }

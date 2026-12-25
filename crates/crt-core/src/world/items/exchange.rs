@@ -44,13 +44,11 @@ impl World<'_> {
         let carried = self
             .items
             .batches()
-            .filter(|(id, b)| {
-                b.position.is_none()
-                    && weapon != Some(*id)
-                    && !worn.contains(id)
-                    && !splints.iter().any(|s| s.0 == *id)
+            .filter(|(_, b)| b.position.is_none())
+            .flat_map(|(first, b)| (0..u64::from(b.units())).map(move |n| first + n))
+            .filter(|id| {
+                weapon != Some(*id) && !worn.contains(id) && !splints.iter().any(|s| s.0 == *id)
             })
-            .map(|(id, _)| id)
             .collect();
         Outfit {
             weapon,

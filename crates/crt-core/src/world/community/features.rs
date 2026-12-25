@@ -103,12 +103,16 @@ impl Case<'_, '_> {
                 "resident state {name} needs the rules of wave {wave}"
             );
         }
-        // A body that was controlled no longer follows from the start.
-        if self.npc.features.stand.is_some() {
-            return Ok(());
-        }
+        // A body that was controlled no longer follows the start profile, and
+        // the currently left body clears its shop restock state. Structural
+        // checks for stand and all other features still run.
+        let exchanged = self.npc.features.stand.is_some();
+        let left = self.world.left_body() == Some(self.npc.id);
         FEATURES
             .iter()
+            .filter(|feature| {
+                !exchanged || (feature.name != "profile" && (!left || feature.name != "restock"))
+            })
             .filter_map(|feature| feature.check)
             .try_for_each(|check| check(self))
     }

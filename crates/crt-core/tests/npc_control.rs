@@ -207,3 +207,215 @@ fn a_refused_handover_changes_nothing() {
     old.interact_npc(id, NpcAction::Follow).unwrap();
     assert_eq!(old.control_npc(id), Err(ControlRefusal::Unavailable));
 }
+
+/// Multi-unit discrete stacks stay completely with the body that carried them:
+/// taking control of a companion must not split or leak extra units into the
+/// companion's inventory, and returning restores all units to the survivor.
+#[test]
+fn multi_unit_stack_stays_with_its_owner() {
+    let mut w = blank(Wave::CURRENT);
+    let rag = data().item_kind("rag").unwrap();
+    for _ in 0..3 {
+        w.give_starting_item(rag).unwrap();
+    }
+    let id = w.spawn_npc("survivor_camper", p(2, 1)).unwrap();
+    w.interact_npc(id, NpcAction::Follow).unwrap();
+    let count_rags = |w: &World<'_>| {
+        w.instances()
+            .filter(|i| i.position.is_none() && i.kind == rag)
+            .map(|i| u32::from(i.count))
+            .sum::<u32>()
+    };
+    assert_eq!(count_rags(&w), 3);
+
+    w.control_npc(id).unwrap();
+    assert_eq!(count_rags(&w), 0, "no rag may leak to the companion");
+    let left_rags = w
+        .npc(id)
+        .unwrap()
+        .gear
+        .as_ref()
+        .map_or(0, |g| g.carried.len());
+    assert_eq!(left_rags, 3, "all three rags stay on the left body");
+    let mut w = resume(&w);
+
+    w.control_npc(id).unwrap();
+    assert_eq!(count_rags(&w), 3, "all three rags return to the survivor");
+    resume(&w);
+}
+
+/// Tampered `stand` and `control` fields (skill level, dexterity, `base_speed`,
+/// `given.survivor`, and outfit item IDs) are rejected on snapshot restore.
+#[test]
+fn tampered_stand_and_control_fields_are_rejected() {
+    let (mut w, id) = party();
+    w.control_npc(id).unwrap();
+    let base: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let idx = (id - 1) as usize;
+    let stand_skills = format!("/community/npcs/{idx}/features/stand/skills");
+    let stand = format!("/community/npcs/{idx}/features/stand");
+    let mutations: [(&str, &str, Value); 6] = [
+        (&stand_skills, "cooking", json!(11)),
+        (&stand, "dexterity", json!(101)),
+        ("/features/control/own", "base_speed", json!(999)),
+        ("/features/control/given", "base_speed", json!(999)),
+        ("/features/control/given/survivor", "strength", json!(0)),
+        ("/features/control/own/outfit", "carried", json!([999_999])),
+    ];
+    for (path, key, value) in mutations {
+        let mut tampered = base.clone();
+        tampered
+            .pointer_mut(path)
+            .unwrap()
+            .as_object_mut()
+            .unwrap()
+            .insert(key.into(), value);
+        let mut fresh = blank(Wave::CURRENT);
+        let parsed = serde_json::from_value(tampered);
+        let ok = parsed.is_ok()
+            && fresh
+                .restore_snapshot(&parsed.unwrap(), |_| unreachable!())
+                .is_ok();
+        assert!(!ok, "expected rejection for {path}.{key}");
+    }
+}
+
+/// Switching directly from companion B to companion C returns through A's
+/// slot cleanly when A is alive in the same zone and free.
+#[test]
+fn switching_between_same_zone_companions_restores_the_first() {
+    let (mut w, b) = party();
+    let c = w.spawn_npc("survivor_camper", p(1, 2)).unwrap();
+    w.interact_npc(c, NpcAction::Follow).unwrap();
+    let a_pos = w.player();
+    let b_pos = w.npc(b).unwrap().position;
+    let c_pos = w.npc(c).unwrap().position;
+    let b_name = w.npc(b).unwrap().name.clone();
+
+    w.control_npc(b).unwrap();
+    assert_eq!(w.left_body(), Some(b));
+    assert_eq!(w.player(), b_pos);
+
+    w.control_npc(c).unwrap();
+    assert_eq!(w.left_body(), Some(c));
+    assert_eq!(w.player(), c_pos);
+    assert_eq!(w.npc(b).unwrap().name, b_name);
+    assert_eq!(w.npc(b).unwrap().position, b_pos);
+    assert_eq!(w.npc(c).unwrap().position, a_pos);
+    resume(&w);
+}
+
+/// Visibility caches refresh immediately upon body swap (zero turns elapsed),
+/// matching BN `avatar::control_npc` resetting light and map visibility.
+#[test]
+fn visibility_refreshes_immediately_after_swap() {
+    let data = data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": [
+            ".......",
+            ".......",
+            ".......",
+            "###.###",
+            "......."
+        ],
+        "fill_ter": "t_grass",
+        "terrain": {"#": "t_wall"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), p(2, 4)).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.seed_combat(42);
+    let profile = profile();
+    w.set_survivor(profile.survivor(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.equip_profile(&profile).unwrap();
+    w.enable_training(&profile).unwrap();
+    w.enable_martial_arts(2, &[]).unwrap();
+    w.enable_mutations(&[]).unwrap();
+    w.enable_senses(crt_core::Calendar::new(0, 12, 30).unwrap())
+        .unwrap();
+    w.enable_community(data.community_catalog().unwrap())
+        .unwrap();
+    let id = w.spawn_npc("survivor_camper", p(3, 4)).unwrap();
+    w.interact_npc(id, NpcAction::Follow).unwrap();
+    assert!(w.can_see(p(2, 4)) && !w.can_see(p(3, 0)));
+
+    w.control_npc(id).unwrap();
+    assert!(w.can_see(p(3, 0)));
+
+    w.control_npc(id).unwrap();
+    assert!(w.can_see(p(2, 4)) && !w.can_see(p(3, 0)));
+}
+
+/// With BN `NO_NPC_FOOD`, food, water, fatigue, and sleep debt stay with the
+/// controller across swaps while the left body is reset to sated values.
+#[test]
+fn no_npc_food_keeps_controller_needs_across_swap() {
+    let things = Catalog::from_json(
+        &json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"EXTERNAL_OPTION","name":"NO_NPC_FOOD","stype":"bool","value":true}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let comm = crt_core::community::CommunityCatalog::from_json(
+        &json!([
+            {"type":"faction","id":"no_faction","name":"none","likes_u":0,"respects_u":0},
+            {"type":"npc_class","id":"NC_PLAIN","name":"plain","job_description":"plain"},
+            {"type":"npc","id":"buddy","name_unique":"Buddy","class":"NC_PLAIN","faction":"no_faction"}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["......", "......", "......"],
+        "fill_ter": "t_floor"
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(&things).unwrap(), p(1, 1)).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(&things)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_community(&comm).unwrap();
+    let id = w.spawn_npc("buddy", p(2, 1)).unwrap();
+    w.interact_npc(id, NpcAction::Follow).unwrap();
+    let mut snap: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let healthy = snap["needs"]["healthy_kcal"].as_i64().unwrap();
+    let stomach = snap["needs"]["stomach_kcal"].as_i64().unwrap();
+    let target_kcal = healthy / 2;
+    snap["needs"]["stored_kcal"] = json!(target_kcal);
+    snap["needs"]["hunger"] = json!((healthy - target_kcal - stomach).max(0));
+    snap["needs"]["thirst"] = json!(350);
+    snap["needs"]["fatigue"] = json!(420);
+    snap["needs"]["sleep_deprivation"] = json!(180);
+    let fresh = World::new(spec.build(&things).unwrap(), p(1, 1)).unwrap();
+    let mut w = fresh;
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(&things)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_community(&comm).unwrap();
+    w.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+        .unwrap();
+
+    w.control_npc(id).unwrap();
+    let needs = w.needs().unwrap();
+    assert_eq!(i64::from(needs.stored_kcal), target_kcal);
+    assert_eq!(needs.thirst, 350);
+    assert_eq!(needs.fatigue, 420);
+    assert_eq!(needs.sleep_deprivation, 180);
+    let left_needs = &w.npc(id).unwrap().needs;
+    assert_eq!(left_needs.thirst, 0);
+    assert_eq!(left_needs.fatigue, 0);
+    assert_eq!(left_needs.sleep_deprivation, 0);
+
+    w.control_npc(id).unwrap();
+    let needs = w.needs().unwrap();
+    assert_eq!(i64::from(needs.stored_kcal), target_kcal);
+    assert_eq!(needs.thirst, 350);
+    assert_eq!(needs.fatigue, 420);
+    assert_eq!(needs.sleep_deprivation, 180);
+}
