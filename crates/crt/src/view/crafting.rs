@@ -605,13 +605,13 @@ impl View {
             let missing = self
                 .language
                 .amounts(missing.iter().map(|(id, count)| (id, *count)));
-            let availability = match world.craft_preview(catalog, &recipe.id, batch) {
+            let availability = match world.craft_availability(catalog, &recipe.id, batch) {
                 Ok(_) if !missing.is_empty() => self.paint(
                     MINT,
                     line(&format!("{} {missing}", tr("보충할 재료", "Will add"))),
                 ),
-                Ok(_) => {
-                    let mut text = if world.craft_instalments(catalog, &recipe.id, batch) {
+                Ok(avail) => {
+                    let mut text = if avail.owing {
                         tr("충전량을 5%마다 나눠 씀", "Charges paid per 5%")
                     } else {
                         tr("제작 가능", "Ready to craft")

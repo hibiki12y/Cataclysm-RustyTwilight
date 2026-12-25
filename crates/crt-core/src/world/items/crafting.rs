@@ -255,7 +255,7 @@ impl World<'_> {
         if let Some(step) =
             budget.filter(|&n| n < moves || interruptible || self.ingredient_age_enabled())
         {
-            self.craft_preview(recipes, id, batch)?;
+            self.craft_availability(recipes, id, batch)?;
             let before = self.elapsed_moves;
             if interruptible {
                 self.advance_tending_activity(step.min(moves))?;

@@ -129,8 +129,8 @@ impl World<'_> {
             .item_definition(kind)
             .and_then(|def| def.container)
             .is_some_and(|slot| !slot.rigid);
-        for child in self.nested(id).filter(|child| child.depth == 1) {
-            let Some((weight, volume)) = self.nested_dimensions(child.id) else {
+        for &child_id in self.items.nested_children(id) {
+            let Some((weight, volume)) = self.nested_dimensions(child_id) else {
                 continue;
             };
             size.0 = size.0.saturating_add(weight);
@@ -285,5 +285,82 @@ impl World<'_> {
     pub fn can_store(&self, kind: Item, count: u16, dangerous: bool) -> bool {
         let (weight, volume) = self.batch_dimensions(kind, count, None);
         self.survivor.is_none() || self.load().can_store(weight, volume, dangerous)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, MapSpec, Point, Survivor, Wave};
+    use serde_json::json;
+
+    /// What: direct `children(id)` traversal in `add_contents` matches a naive
+    /// recursive `nested(id).filter(|c| c.depth == 1)` walk across 3 nesting
+    /// levels for both rigid and flexible containers.
+    /// Why: `[SAFE-2]` eliminates `O(L * N)` `Nests::tree()` `Vec` allocations.
+    /// How: nest `inner` (with a `rock`) inside `mid` inside `outer` and assert
+    /// exact weight and volume agreement between both implementations.
+    #[test]
+    fn add_contents_direct_children_matches_tree_traversal() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"CONTAINER","id":"flex_outer","name":"sack","weight":"100 g","volume":"500 ml","contains":"5 L","seals":true,"rigid":false},
+                {"type":"CONTAINER","id":"rigid_mid","name":"box","weight":"200 g","volume":"2 L","contains":"2 L","seals":true,"rigid":true},
+                {"type":"CONTAINER","id":"flex_inner","name":"pouch","weight":"50 g","volume":"100 ml","contains":"1 L","seals":true,"rigid":false},
+                {"type":"GENERIC","id":"rock","name":"rock","weight":"300 g","volume":"250 ml"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"floor"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        let outer = w
+            .give_starting_item(data.item_kind("flex_outer").unwrap())
+            .unwrap();
+        let mid = w
+            .give_starting_item(data.item_kind("rigid_mid").unwrap())
+            .unwrap();
+        let inner = w
+            .give_starting_item(data.item_kind("flex_inner").unwrap())
+            .unwrap();
+        let rock = w
+            .give_starting_item(data.item_kind("rock").unwrap())
+            .unwrap();
+        w.put_in(rock, inner).unwrap();
+        w.put_in(inner, mid).unwrap();
+        w.put_in(mid, outer).unwrap();
+
+        fn naive(w: &World<'_>, id: u64) -> (u64, u64) {
+            let it = w
+                .instance(id)
+                .map(|i| (i.kind, i.count, w.contents(id)))
+                .unwrap_or_else(|| {
+                    let b = w.items.nested_batch(id).unwrap();
+                    (b.kind, b.count, b.contents)
+                });
+            let mut size = w.batch_dimensions(it.0, it.1, it.2);
+            let flexible = w
+                .item_definition(it.0)
+                .and_then(|d| d.container)
+                .is_some_and(|c| !c.rigid);
+            for child in w.nested(id).filter(|c| c.depth == 1) {
+                let (cw, cv) = naive(w, child.id);
+                size.0 += cw;
+                if flexible {
+                    size.1 += cv;
+                }
+            }
+            size
+        }
+
+        let got = w.load();
+        let expected = naive(&w, outer);
+        assert_eq!((got.weight_mg, got.volume_ml), expected);
+        // `rigid_mid` hides `inner` + `rock` volume, while `flex_outer` adds `rigid_mid` volume.
+        assert_eq!(expected, (650_000, 2_500));
     }
 }

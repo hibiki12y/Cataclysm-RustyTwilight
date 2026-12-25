@@ -360,13 +360,41 @@ impl World<'_> {
             })
     }
 
+    fn covers_site(
+        &self,
+        armor: &ArmorStats,
+        kind: Item,
+        side: Option<Side>,
+        site: BodySite,
+    ) -> bool {
+        use BodySite as Site;
+        match site {
+            Site::Torso => armor.covers_on(BodyPart::Torso, side),
+            Site::Head => armor.covers_on(BodyPart::Head, side),
+            Site::Eyes => armor.covers_on(BodyPart::Eyes, side),
+            Site::ArmL => armor.covers_on(BodyPart::ArmL, side),
+            Site::ArmR => armor.covers_on(BodyPart::ArmR, side),
+            Site::LegL => armor.covers_on(BodyPart::LegL, side),
+            Site::LegR => armor.covers_on(BodyPart::LegR, side),
+            Site::HandL => armor.covers_hand(Side::Left, side) || armor.suit_contact[0],
+            Site::HandR => armor.covers_hand(Side::Right, side) || armor.suit_contact[0],
+            Site::FootL => armor.covers_foot(Side::Left) || armor.suit_contact[1],
+            Site::FootR => armor.covers_foot(Side::Right) || armor.suit_contact[1],
+            Site::Mouth => armor.covers_mouth() || self.respirator(kind).is_some(),
+        }
+    }
+
     /// The burden of one worn copy on one of the twelve parts, or `None` if
     /// the copy does not cover it.
     fn site_cover(&self, id: u64, site: BodySite) -> Option<u32> {
         use BodySite as Site;
         let kind = self.instance(id)?.kind;
-        let armor = self.armor_instance_stats(id)?;
+        let base = self.armor_stats(kind)?;
         let side = self.shield_side();
+        if !self.covers_site(&base, kind, side, site) {
+            return None;
+        }
+        let armor = self.armor_instance_stats(id)?;
         let whole = u32::from(armor.encumbrance);
         let main = |part| {
             armor

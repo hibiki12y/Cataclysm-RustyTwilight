@@ -897,3 +897,115 @@ fn impossible_jobs_are_refused() {
         state.as_object_mut().unwrap().remove("unfinished_craft");
     });
 }
+
+/// What: read-only `craft_availability` matches `craft_preview` (success,
+/// failure, and `moves`) and `craft_instalments` (`owing`) across solid,
+/// missing-material, dark-cellar, unfinished, and pre-wave-2 worlds.
+/// Why: `[SAFE-6]` replaces `World::clone()` + duplicate planner runs in UI
+/// crafting previews without altering any availability or instalment result.
+/// How: assert identical `Ok`/`Err`, `moves`, and `owing` across fixtures.
+#[test]
+fn craft_availability_matches_preview_and_instalments() {
+    let check = |w: &World<'_>, id: &str, batch: u16| {
+        let preview = w.craft_preview(recipes(), id, batch);
+        let avail = w.craft_availability(recipes(), id, batch);
+        assert_eq!(avail.is_ok(), preview.is_ok(), "{id} batch={batch}");
+        if let (Ok(a), Ok(p)) = (avail, preview) {
+            assert_eq!(a.moves, p.moves, "{id} moves");
+            assert_eq!(
+                a.owing,
+                w.craft_instalments(recipes(), id, batch),
+                "{id} owing"
+            );
+        }
+    };
+
+    // Wave 2+: ready, missing, dark cellar, and in-progress unfinished craft.
+    let mut ready = Room::default().stocked();
+    check(&ready, "box", 1);
+    check(&ready, "box_fine", 1);
+    check(&ready, "box", 2);
+    ready.craft_for(recipes(), "box", 1, 100).unwrap();
+    check(&ready, "box", 1);
+
+    let dark = Room {
+        hour: 0,
+        floor: "t_cellar",
+        ..Room::default()
+    }
+    .stocked();
+    check(&dark, "box_fine", 1);
+    check(&dark, "box_easy", 1);
+
+    // Pre-wave-2 path.
+    let legacy = Room {
+        wave: None,
+        ..Room::default()
+    }
+    .stocked();
+    check(&legacy, "box", 1);
+    check(&legacy, "box", 2);
+
+    // (a) Overburdened survivor consuming a carried heavy component (`anvil`).
+    let mut heavy = Room::default().empty();
+    let anvil = pack().item_kind("anvil").unwrap();
+    heavy.give_starting_item(anvil).unwrap();
+    let h_prev = heavy.craft_preview(recipes(), "box_heavy", 1).unwrap();
+    let h_avail = heavy.craft_availability(recipes(), "box_heavy", 1).unwrap();
+    assert_eq!(h_avail.moves, h_prev.moves);
+
+    // (b) Consuming the sole light item (`glow`) in a dark cellar fails both,
+    // and (c) a factory-modded gun output falls back cleanly.
+    let extra_rows = json!([
+        {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT","FLAT"]},
+        {"type":"terrain","id":"t_cellar","name":"cellar","symbol":".","move_cost":2,"roof":"t_floor","flags":["TRANSPARENT","FLAT"]},
+        {"type":"GENERIC","id":"glow","weight":"1 g","volume":"1 ml","flags":["LIGHT_6"]},
+        {"type":"GENERIC","id":"box","weight":"1 g","volume":"1 ml"},
+        {"type":"GUNMOD","id":"sight","name":"sight","weight":"10 g","volume":"10 ml","location":"sights","mod_targets":["rifle"]},
+        {"type":"GUN","id":"carbine","name":"carbine","weight":"2 kg","volume":"2 L","skill":"rifle","built_in_mods":["sight"]},
+        {"type":"recipe","result":"box","id_suffix":"dark_glow","time":"1 m","skill_used":"fabrication","difficulty":3,
+            "flags":["BLIND_IMPOSSIBLE"],"components":[[["glow",1]]]},
+        {"type":"recipe","result":"carbine","time":"1 m","components":[[["box",1]]]}
+    ]);
+    let dir = std::env::temp_dir().join(format!("crt-avail-edge-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("edge.json");
+    std::fs::write(&file, extra_rows.to_string()).unwrap();
+    let extra = Catalog::load_for_mission(&dir).unwrap();
+    let extra_recipes = extra.recipe_catalog().unwrap();
+    std::fs::remove_file(file).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_cellar"})).unwrap();
+    let mut edge = World::new(spec.build(&extra).unwrap(), pos(0)).unwrap();
+    edge.set_survivor(Survivor::new(&extra)).unwrap();
+    edge.enable_senses(Calendar::new(0, 0, 30).unwrap())
+        .unwrap();
+    edge.enable_passive_lights().unwrap();
+    edge.prepare_gun_mods().unwrap();
+    edge.enable_wave(Wave::CURRENT).unwrap();
+    edge.place_item_by_id(pos(1), "glow", 1).unwrap();
+    edge.place_item_by_id(pos(1), "box", 1).unwrap();
+    assert!(edge
+        .craft_preview(extra_recipes, "box_dark_glow", 1)
+        .is_err());
+    assert!(edge
+        .craft_availability(extra_recipes, "box_dark_glow", 1)
+        .is_err());
+    let gun_prev = edge.craft_preview(extra_recipes, "carbine", 1);
+    let gun_avail = edge.craft_availability(extra_recipes, "carbine", 1);
+    assert_eq!(gun_avail.is_ok(), gun_prev.is_ok());
+    if let (Ok(a), Ok(p)) = (gun_avail, gun_prev) {
+        assert_eq!(a.moves, p.moves);
+    }
+
+    // (d) Reversible workshop recipe matches preview and availability.
+    // `Room::default().stocked()` already calls `enable_repair_outcomes(7)`.
+    let ws = Room::default().stocked();
+    let ws_prev = ws.craft_preview(recipes(), "box", 1);
+    let ws_avail = ws.craft_availability(recipes(), "box", 1);
+    assert_eq!(ws_avail.is_ok(), ws_prev.is_ok());
+    if let (Ok(a), Ok(p)) = (ws_avail, ws_prev) {
+        assert_eq!(a.moves, p.moves);
+    }
+}

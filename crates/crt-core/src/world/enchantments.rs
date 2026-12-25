@@ -172,17 +172,47 @@ impl World<'_> {
             .filter(move |passive| self.relic_applies(id, passive))
     }
 
+    /// Visit carried outer instances of items having any passive matching
+    /// `keep`, stopping early once `visit` returns `true` or every carried
+    /// unit counted in `Items::quantities` has been visited.
+    fn visit_carried_relics(
+        &self,
+        keep: impl Fn(&Passive) -> bool,
+        mut visit: impl FnMut(u64) -> bool,
+    ) -> bool {
+        let data = self.map.catalog();
+        let mut remaining = self
+            .items
+            .carried_quantity_sum(|kind| data.relic_passives(kind).iter().any(&keep));
+        if remaining == 0 {
+            return false;
+        }
+        for (first, batch) in self.items.batches() {
+            if batch.position.is_some() || !data.relic_passives(batch.kind).iter().any(&keep) {
+                continue;
+            }
+            for n in 0..batch.units() {
+                if visit(first + u64::from(n)) {
+                    return true;
+                }
+            }
+            remaining = remaining.saturating_sub(u32::from(batch.count));
+            if remaining == 0 {
+                break;
+            }
+        }
+        false
+    }
+
     /// Whether a carried device with an active effect shows warmth.
     pub(super) fn relic_infrared(&self) -> bool {
-        let data = self.map.catalog();
-        self.items
-            .batches()
-            .filter(|(_, batch)| {
-                batch.position.is_none()
-                    && data.relic_passives(batch.kind).iter().any(|p| p.infrared)
-            })
-            .flat_map(|(first, batch)| (0..batch.units()).map(move |n| first + u64::from(n)))
-            .any(|id| self.item_passives(id).any(|p| p.infrared))
+        if !self.relics_count() {
+            return false;
+        }
+        self.visit_carried_relics(
+            |p| p.infrared,
+            |id| self.item_passives(id).any(|p| p.infrared),
+        )
     }
 
     /// The sum over everything carried, worn and wielded. Copies stack.
@@ -191,18 +221,15 @@ impl World<'_> {
         if !self.relics_count() {
             return sum;
         }
-        let data = self.map.catalog();
-        // Look at whole stacks first. Stats are asked for often.
-        let carried = self.items.batches().filter(|(_, batch)| {
-            batch.position.is_none() && !data.relic_passives(batch.kind).is_empty()
-        });
-        let ids = carried
-            .flat_map(|(first, batch)| (0..batch.units()).map(move |n| first + u64::from(n)));
-        for id in ids {
-            for passive in self.item_passives(id) {
-                sum.merge(&passive.values);
-            }
-        }
+        self.visit_carried_relics(
+            |_| true,
+            |id| {
+                for passive in self.item_passives(id) {
+                    sum.merge(&passive.values);
+                }
+                false
+            },
+        );
         sum
     }
 

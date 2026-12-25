@@ -68,8 +68,14 @@ impl World<'_> {
     /// BN treats only TINY as a different clothing size. SMALL is still
     /// human-sized for this calculation. Fit precedes the size penalty.
     pub(in crate::world) fn tiny_wearer(&self) -> bool {
-        self.garment_sizing_enabled()
-            && self.mutations().find_map(|m| m.body_size.as_deref()) == Some("TINY")
+        if !self.garment_sizing_enabled() {
+            return false;
+        }
+        let cached = self.mutations.as_ref().is_some_and(|s| s.is_tiny());
+        if !cached && self.mission_rewards().is_none() {
+            return false;
+        }
+        self.mutations().find_map(|m| m.body_size.as_deref()) == Some("TINY")
     }
 
     fn garment_encumbrance(&self, base: u16, a: Alterations) -> u16 {
@@ -110,7 +116,12 @@ impl World<'_> {
         stats = self.with_burden(id, stats);
         if self.tailoring_enabled() {
             let adjustments = self.garment_adjustments(id)?;
-            stats = stats.map_encumbrance(|n| self.garment_encumbrance(n, adjustments));
+            let scale = self.size_multiplier(adjustments);
+            let fitted = adjustments.fitted;
+            stats = stats.map_encumbrance(|n| {
+                let base = if fitted { fitted_encumbrance(n) } else { n };
+                base.saturating_mul(scale)
+            });
         }
         if self.in_wave(crate::world::gates::ITEMS_CLOTHING_MODS) {
             let extra = self.clothing_mod_stats(id).encumbrance.round() as i32;

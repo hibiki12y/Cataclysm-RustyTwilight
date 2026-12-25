@@ -12,21 +12,6 @@ impl World<'_> {
         self.relics_count() && self.in_wave(gates::ITEMS_RELIC_PASSIVE_GRANTS)
     }
 
-    fn active_relic_ids(&self) -> Vec<u64> {
-        let data = self.map.catalog();
-        self.items
-            .batches()
-            .filter(|(_, batch)| {
-                batch.position.is_none()
-                    && data
-                        .relic_passives(batch.kind)
-                        .iter()
-                        .any(|p| !p.mutations.is_empty() || !p.effects.is_empty())
-            })
-            .flat_map(|(first, batch)| (0..batch.units()).map(move |n| first + u64::from(n)))
-            .collect()
-    }
-
     /// Mutations granted by currently active relics (empty before
     /// `gates::ITEMS_RELIC_PASSIVE_GRANTS`).
     pub fn relic_granted_mutations(&self) -> BTreeSet<String> {
@@ -34,11 +19,15 @@ impl World<'_> {
         if !self.relic_grants_enabled() {
             return out;
         }
-        for id in self.active_relic_ids() {
-            for passive in self.item_passives(id) {
-                out.extend(passive.mutations.iter().cloned());
-            }
-        }
+        self.visit_carried_relics(
+            |p| !p.mutations.is_empty(),
+            |id| {
+                for passive in self.item_passives(id) {
+                    out.extend(passive.mutations.iter().cloned());
+                }
+                false
+            },
+        );
         out
     }
 
@@ -47,9 +36,10 @@ impl World<'_> {
         if !self.relic_grants_enabled() {
             return false;
         }
-        self.active_relic_ids()
-            .into_iter()
-            .any(|item| self.item_passives(item).any(|p| p.mutations.contains(id)))
+        self.visit_carried_relics(
+            |p| p.mutations.contains(id),
+            |item| self.item_passives(item).any(|p| p.mutations.contains(id)),
+        )
     }
 
     /// Status effects (`effect` -> max `intensity`) granted by currently
@@ -59,21 +49,32 @@ impl World<'_> {
         if !self.relic_grants_enabled() {
             return out;
         }
-        for id in self.active_relic_ids() {
-            for passive in self.item_passives(id) {
-                for (effect, &intensity) in &passive.effects {
-                    out.entry(effect.clone())
-                        .and_modify(|v| *v = (*v).max(intensity))
-                        .or_insert(intensity);
+        self.visit_carried_relics(
+            |p| !p.effects.is_empty(),
+            |id| {
+                for passive in self.item_passives(id) {
+                    for (effect, &intensity) in &passive.effects {
+                        out.entry(effect.clone())
+                            .and_modify(|v| *v = (*v).max(intensity))
+                            .or_insert(intensity);
+                    }
                 }
-            }
-        }
+                false
+            },
+        );
         out
     }
 
     /// Intensity of status effect `id` if currently granted by an active relic.
     pub fn relic_effect_intensity(&self, id: &str) -> Option<i32> {
         self.relic_granted_effects().get(id).copied()
+    }
+
+    #[cfg(test)]
+    fn carried_quantity_sum_for_test(&self) -> u32 {
+        let data = self.map.catalog();
+        self.items
+            .carried_quantity_sum(|kind| !data.relic_passives(kind).is_empty())
     }
 }
 
@@ -165,5 +166,49 @@ mod tests {
         old.give_starting_item(charm).unwrap();
         assert!(!old.has_mutation("EAGLEEYED"));
         assert_eq!(old.relic_effect_intensity("invisibility"), None);
+    }
+
+    /// What: `has_mutation`, `mutations`, and `visit_carried_relics` stay
+    /// exact when ground relics lie on the floor, when a stack of relics is
+    /// carried, and when a carried relic overlaps a survivor's active trait.
+    /// Why: `[SAFE-1]` skips `batches()` scans via `Items::quantities` and
+    /// checks `s.active` before calling `relic_has_mutation`.
+    /// How: place a ground relic (must stay inactive), then carry a relic
+    /// alongside a matching base mutation and verify both `has_mutation` and
+    /// `relic_granted_mutations` match before and after dropping.
+    #[test]
+    fn carried_relic_index_ignores_ground_relics_and_matches_mutations() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2},
+                {"type":"mutation","id":"EAGLEEYED","name":"Eagle Eyes","speed_modifier":1.0},
+                {"type":"GENERIC","id":"charm","name":"charm","weight":"100 g","volume":"100 ml",
+                 "relic_data":{"passive_effects":[
+                    {"conditions":["HELD"],
+                     "mutations":["EAGLEEYED"],
+                     "ench_effects":[{"effect":"invisibility","intensity":2}]}]}}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let charm = data.item_kind("charm").unwrap();
+        let mut w = world_with(&data, Wave::CURRENT);
+        w.enable_mutations(&["EAGLEEYED"]).unwrap();
+        w.place_item(Point { x: 1, y: 0 }, charm, 3).unwrap();
+        assert_eq!(w.carried_quantity_sum_for_test(), 0);
+        assert!(w.has_mutation("EAGLEEYED"));
+        assert!(!w.relic_has_mutation("EAGLEEYED"));
+        assert_eq!(w.mutations().count(), 1);
+        assert_eq!(w.relic_effect_intensity("invisibility"), None);
+
+        let id = w.give_starting_item(charm).unwrap();
+        assert_eq!(w.carried_quantity_sum_for_test(), 1);
+        assert!(w.relic_has_mutation("EAGLEEYED"));
+        assert_eq!(w.relic_effect_intensity("invisibility"), Some(2));
+        w.drop_item(id, 1, Point { x: 0, y: 0 });
+        assert_eq!(w.carried_quantity_sum_for_test(), 0);
+        assert!(w.has_mutation("EAGLEEYED"));
+        assert!(!w.relic_has_mutation("EAGLEEYED"));
+        assert_eq!(w.relic_effect_intensity("invisibility"), None);
     }
 }

@@ -263,6 +263,12 @@ fn a_prepaid_craft_does_not_ask_the_grid_again() {
 #[test]
 fn a_craft_that_cannot_pay_at_once_pays_each_twentieth() {
     let mut w = room(Wave::CURRENT, 39);
+    let avail = w.craft_availability(recipes(), "box", 1).unwrap();
+    assert!(avail.owing);
+    assert_eq!(
+        avail.moves,
+        w.craft_preview(recipes(), "box", 1).unwrap().moves
+    );
     assert!(w.craft_instalments(recipes(), "box", 1));
     let first = w.craft_for(recipes(), "box", 1, 1000).unwrap();
     assert_eq!(first.consumption.charges(), 2 + 3 * 2);

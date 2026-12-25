@@ -318,6 +318,26 @@ impl Items {
         self.batches.iter().map(|(&first, &batch)| (first, batch))
     }
 
+    /// Sum of carried outer counts across item kinds satisfying `pred`.
+    /// Uses `quantities` so callers skip scanning all zone batches when none
+    /// are carried, while staying in sync with direct `holsters.rs` moves.
+    pub(in crate::world) fn carried_quantity_sum(&self, pred: impl Fn(Item) -> bool) -> u32 {
+        self.quantities
+            .iter()
+            .filter(|&(&kind, q)| q.carried > 0 && pred(kind))
+            .map(|(_, q)| q.carried)
+            .fold(0u32, u32::saturating_add)
+    }
+
+    pub(in crate::world) fn nested_children(&self, parent: u64) -> &[u64] {
+        self.nested.children(parent)
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn nested_batch(&self, id: u64) -> Option<&Batch> {
+        self.nested.get(id)
+    }
+
     pub(in crate::world) fn batch(&self, id: u64) -> Option<(u64, Batch)> {
         let (&first, &batch) = self.batches.range(..=id).next_back()?;
         (id - first < u64::from(batch.units())).then_some((first, batch))
