@@ -5,7 +5,9 @@ use std::{
     collections::BTreeMap,
     fs::{self, File},
     io::{self, BufRead, Read, Write},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 /// Default tileset advertised to browser clients.
@@ -30,6 +32,15 @@ const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
 /// Maximum accepted single request line size in bytes.
 const MAX_REQUEST_LINE: usize = 4096;
+/// Maximum number of parent directories walked when discovering repo roots.
+const MAX_ROOT_ANCESTORS: usize = 6;
+/// Browser hardening headers emitted on every static and error HTTP response.
+const SECURITY_HEADERS: &str = "\
+    X-Content-Type-Options: nosniff\r\n\
+    X-Frame-Options: DENY\r\n\
+    Referrer-Policy: no-referrer\r\n\
+    Cross-Origin-Resource-Policy: same-origin\r\n\
+    Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\n";
 
 /// Parsed HTTP/1.x request head.
 #[derive(Debug, PartialEq, Eq)]
@@ -37,6 +48,7 @@ pub(crate) struct Request {
     pub method: String,
     pub path: String,
     pub query: String,
+    pub version: String,
     pub headers: BTreeMap<String, String>,
 }
 
@@ -78,18 +90,27 @@ impl StaticRoots {
     }
 
     /// Derives `crates/crt/web`, `gfx`, and `data/sound` relative to the repo
-    /// root discovered above `data_dir`.
+    /// root discovered within a bounded ancestor walk above `data_dir`.
     pub fn from_data_dir(data_dir: &Path) -> Self {
-        let direct = data_dir.ancestors().find(|a| a.join("gfx").is_dir());
+        let is_repo_root = |a: &Path| {
+            a.join("gfx").is_dir()
+                && (a.join("data/json").is_dir() || a.join("crates/crt/web").is_dir())
+        };
+        let direct = data_dir
+            .ancestors()
+            .take(MAX_ROOT_ANCESTORS)
+            .find(|a| is_repo_root(a));
         let canon = if direct.is_none() {
             fs::canonicalize(data_dir).ok()
         } else {
             None
         };
         let root = direct.or_else(|| {
-            canon
-                .as_deref()
-                .and_then(|p| p.ancestors().find(|a| a.join("gfx").is_dir()))
+            canon.as_deref().and_then(|p| {
+                p.ancestors()
+                    .take(MAX_ROOT_ANCESTORS)
+                    .find(|a| is_repo_root(a))
+            })
         });
         let Some(root) = root else {
             return Self::new(None, None, None);
@@ -116,43 +137,229 @@ fn has_bad_chars(text: &str) -> bool {
     text.bytes().any(|b| b < 0x20 || b == 0x7f)
 }
 
-fn read_bounded_line(reader: &mut impl BufRead, limit: usize) -> io::Result<Option<String>> {
-    let mut bytes = Vec::new();
-    let read = (&mut *reader)
-        .take((limit + 1) as u64)
-        .read_until(b'\n', &mut bytes)?;
-    if read == 0 {
-        return Ok(None);
+/// RFC 9110 §5.6.2 HTTP token character (`tchar`).
+fn is_tchar(b: u8) -> bool {
+    matches!(
+        b,
+        b'!' | b'#'
+            | b'$'
+            | b'%'
+            | b'&'
+            | b'\''
+            | b'*'
+            | b'+'
+            | b'-'
+            | b'.'
+            | b'^'
+            | b'_'
+            | b'`'
+            | b'|'
+            | b'~'
+            | b'0'..=b'9'
+            | b'A'..=b'Z'
+            | b'a'..=b'z'
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HostTarget {
+    Localhost,
+    Ip(IpAddr),
+}
+
+fn parse_port(raw: &str) -> Option<u16> {
+    if raw.is_empty() || raw.starts_with('0') || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
+    let port: u16 = raw.parse().ok()?;
+    if port == 0 {
+        return None;
+    }
+    Some(port)
+}
+
+fn parse_host_header(raw: &str) -> Option<(HostTarget, Option<u16>)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || !trimmed.bytes().all(|b| b.is_ascii_graphic())
+        || trimmed
+            .bytes()
+            .any(|b| matches!(b, b'/' | b'\\' | b'?' | b'#' | b'@' | b','))
+    {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let close = rest.find(']')?;
+        let ipv6: Ipv6Addr = rest.get(..close)?.parse().ok()?;
+        let after = rest.get(close + 1..)?;
+        let port = if after.is_empty() {
+            None
+        } else {
+            Some(parse_port(after.strip_prefix(':')?)?)
+        };
+        return Some((HostTarget::Ip(IpAddr::V6(ipv6)), port));
+    }
+    let (host_part, port_part) = if let Some((h, p_str)) = trimmed.split_once(':') {
+        (h, Some(parse_port(p_str)?))
+    } else {
+        (trimmed, None)
+    };
+    if host_part.contains(']') {
+        return None;
+    }
+    if host_part.eq_ignore_ascii_case("localhost") {
+        Some((HostTarget::Localhost, port_part))
+    } else if let Ok(ipv4) = host_part.parse::<Ipv4Addr>() {
+        Some((HostTarget::Ip(IpAddr::V4(ipv4)), port_part))
+    } else {
+        None
+    }
+}
+
+/// Validates an HTTP `Host` (or WebSocket `Origin` authority) against the
+/// listener's bound `SocketAddr` to block DNS rebinding and cross-port attacks.
+pub(crate) fn is_allowed_host(raw_host: &str, local_addr: SocketAddr) -> bool {
+    let Some((target, port)) = parse_host_header(raw_host) else {
+        return false;
+    };
+    let bound_ip = local_addr.ip();
+    if bound_ip.is_loopback() {
+        if let Some(p) = port {
+            if p != local_addr.port() {
+                return false;
+            }
+        }
+        match target {
+            HostTarget::Localhost => true,
+            HostTarget::Ip(ip) => {
+                ip == IpAddr::V4(Ipv4Addr::LOCALHOST)
+                    || ip == IpAddr::V6(Ipv6Addr::LOCALHOST)
+                    || ip == bound_ip
+            }
+        }
+    } else {
+        let port_ok = match port {
+            Some(p) => p == local_addr.port(),
+            None => local_addr.port() == 80,
+        };
+        if !port_ok {
+            return false;
+        }
+        if bound_ip.is_unspecified() {
+            // Only `localhost` or literal IPs reach here; DNS names fail `parse_host_header`.
+            true
+        } else {
+            matches!(target, HostTarget::Ip(ip) if ip == bound_ip)
+        }
+    }
+}
+
+fn read_bounded_line(
+    reader: &mut impl BufRead,
+    limit: usize,
+    deadline: Option<Instant>,
+    set_timeout: &mut impl FnMut(Duration),
+) -> io::Result<Option<String>> {
+    let mut bytes = Vec::new();
+    let max_with_crlf = limit.saturating_add(2);
+    loop {
+        if let Some(deadline) = deadline {
+            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "header deadline"));
+            };
+            if rem.is_zero() {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "header deadline"));
+            }
+            set_timeout(rem);
+        }
+        let available = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        if available.is_empty() {
+            if bytes.is_empty() {
+                return Ok(None);
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "truncated header line",
+            ));
+        }
+        if let Some(nl) = available.iter().position(|&b| b == b'\n') {
+            let take = nl + 1;
+            if bytes.len().saturating_add(take) > max_with_crlf {
+                reader.consume(take);
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "header line too long",
+                ));
+            }
+            bytes.extend_from_slice(&available[..take]);
+            reader.consume(take);
+            break;
+        }
+        let avail_len = available.len();
+        if bytes.len().saturating_add(avail_len) > max_with_crlf {
+            reader.consume(avail_len);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "header line too long",
+            ));
+        }
+        bytes.extend_from_slice(available);
+        reader.consume(avail_len);
+    }
+    if !bytes.ends_with(b"\r\n") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "malformed CRLF line ending",
+        ));
+    }
+    bytes.truncate(bytes.len() - 2);
     if bytes.len() > limit {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "header line too long",
         ));
     }
-    if bytes.ends_with(b"\n") {
-        bytes.pop();
-    }
-    if bytes.ends_with(b"\r") {
-        bytes.pop();
-    }
     String::from_utf8(bytes)
         .map(Some)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "non-utf8 header line"))
 }
 
+fn is_singleton_header(key: &str) -> bool {
+    matches!(
+        key,
+        "host" | "content-length" | "origin" | "sec-websocket-key" | "sec-websocket-version"
+    )
+}
+
 /// Parses an HTTP/1.x request head with bounded line/header limits.
 /// Returns `Ok(None)` on clean EOF before any bytes.
+#[cfg(test)]
 pub(crate) fn parse_request(
     reader: &mut impl BufRead,
 ) -> Result<Option<Request>, (u16, &'static str)> {
-    let Some(first) = read_bounded_line(reader, MAX_REQUEST_LINE).map_err(|e| {
-        if e.kind() == io::ErrorKind::InvalidData {
-            (400, "Bad Request")
-        } else {
-            (408, "Request Timeout")
-        }
-    })?
+    parse_request_with_deadline(reader, None, |_| {})
+}
+
+/// Parses an HTTP/1.x request head under a total wall-clock `deadline`,
+/// updating the underlying socket timeout via `set_timeout` on every read to
+/// defeat single-line and multi-line Slowloris drips.
+pub(crate) fn parse_request_with_deadline(
+    reader: &mut impl BufRead,
+    deadline: Option<Instant>,
+    mut set_timeout: impl FnMut(Duration),
+) -> Result<Option<Request>, (u16, &'static str)> {
+    let Some(first) = read_bounded_line(reader, MAX_REQUEST_LINE, deadline, &mut set_timeout)
+        .map_err(|e| {
+            if e.kind() == io::ErrorKind::InvalidData {
+                (400, "Bad Request")
+            } else {
+                (408, "Request Timeout")
+            }
+        })?
     else {
         return Ok(None);
     };
@@ -165,10 +372,14 @@ pub(crate) fn parse_request(
     else {
         return Err((400, "Bad Request"));
     };
-    if method.is_empty() || target.is_empty() || !matches!(version, "HTTP/1.1" | "HTTP/1.0") {
-        return Err((400, "Bad Request"));
-    }
-    if !target.starts_with('/') {
+    if method.is_empty()
+        || !method.bytes().all(is_tchar)
+        || target.is_empty()
+        || !target.starts_with('/')
+        || !target.bytes().all(|b| b.is_ascii_graphic())
+        || target.contains('#')
+        || !matches!(version, "HTTP/1.1" | "HTTP/1.0")
+    {
         return Err((400, "Bad Request"));
     }
     let (path, query) = match target.split_once('?') {
@@ -179,13 +390,14 @@ pub(crate) fn parse_request(
     let mut total = first.len();
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
     for _ in 0..=MAX_HEADERS {
-        let line = read_bounded_line(reader, MAX_HEADER_BYTES).map_err(|e| {
-            if e.kind() == io::ErrorKind::InvalidData {
-                (400, "Bad Request")
-            } else {
-                (408, "Request Timeout")
-            }
-        })?;
+        let line = read_bounded_line(reader, MAX_HEADER_BYTES, deadline, &mut set_timeout)
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::InvalidData {
+                    (400, "Bad Request")
+                } else {
+                    (408, "Request Timeout")
+                }
+            })?;
         let Some(line) = line else {
             return Err((400, "Bad Request"));
         };
@@ -194,21 +406,35 @@ pub(crate) fn parse_request(
                 method: method.to_owned(),
                 path,
                 query,
+                version: version.to_owned(),
                 headers,
             }));
         }
         total = total.saturating_add(line.len());
-        if total > MAX_HEADER_BYTES || headers.len() >= MAX_HEADERS || has_bad_chars(&line) {
+        if total > MAX_HEADER_BYTES || headers.len() >= MAX_HEADERS {
             return Err((431, "Request Header Fields Too Large"));
+        }
+        if has_bad_chars(&line) {
+            return Err((400, "Bad Request"));
         }
         let Some((name, value)) = line.split_once(':') else {
             return Err((400, "Bad Request"));
         };
-        let key = name.trim().to_ascii_lowercase();
-        if key.is_empty() || key.bytes().any(|b| !b.is_ascii_graphic() || b == b':') {
+        // Reject obs-fold (leading SP/HTAB), whitespace before `:`, and non-tchar names.
+        if name.is_empty() || !name.bytes().all(is_tchar) {
             return Err((400, "Bad Request"));
         }
+        let key = name.to_ascii_lowercase();
         let val = value.trim();
+        if key == "transfer-encoding" {
+            return Err((400, "Bad Request"));
+        }
+        if key == "content-length" && val != "0" {
+            return Err((400, "Bad Request"));
+        }
+        if is_singleton_header(&key) && headers.contains_key(&key) {
+            return Err((400, "Bad Request"));
+        }
         headers
             .entry(key)
             .and_modify(|existing| {
@@ -307,11 +533,12 @@ pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
     let segments: Vec<&str> = rest.split('/').collect();
     if segments
         .iter()
-        .any(|seg| seg.is_empty() || matches!(*seg, "." | ".."))
+        .any(|seg| seg.is_empty() || seg.starts_with('.') || seg.contains(':'))
     {
         return Asset::Error(403, "Forbidden");
     }
     match segments[0] {
+        "tests" => Asset::Error(403, "Forbidden"),
         "gfx" => {
             if segments.len() < 3 {
                 return Asset::Error(403, "Forbidden");
@@ -355,6 +582,12 @@ pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
             canonical_contained_file(&pack_root, &segments[2..], "public, max-age=300")
         }
         _ => {
+            if segments.iter().any(|seg| {
+                let lower = seg.to_ascii_lowercase();
+                lower.ends_with(".test.mjs") || lower.ends_with(".test.js")
+            }) {
+                return Asset::Error(403, "Forbidden");
+            }
             let Some(web_root) = roots.web.as_deref() else {
                 return Asset::Error(404, "Not Found");
             };
@@ -395,7 +628,8 @@ pub(crate) fn write_error(
         "HTTP/1.1 {status} {reason}\r\n\
          Content-Type: text/plain; charset=utf-8\r\n\
          Content-Length: {}\r\n\
-         X-Content-Type-Options: nosniff\r\n\
+         Cache-Control: no-store\r\n\
+         {SECURITY_HEADERS}\
          Connection: close\r\n\
          {extra_headers}\r\n\
          {body}",
@@ -418,7 +652,7 @@ pub(crate) fn serve_static(
         Asset::File { path, mime, cache } => (path, mime, cache),
         Asset::Error(status, reason) => return write_error(writer, status, reason, ""),
     };
-    let mut file = match File::open(&path) {
+    let file = match File::open(path) {
         Ok(file) => file,
         Err(_) => return write_error(writer, 404, "Not Found", ""),
     };
@@ -432,11 +666,12 @@ pub(crate) fn serve_static(
          Content-Type: {mime}\r\n\
          Content-Length: {len}\r\n\
          Cache-Control: {cache}\r\n\
-         X-Content-Type-Options: nosniff\r\n\
+         {SECURITY_HEADERS}\
          Connection: close\r\n\r\n"
     )?;
     if method == "GET" {
-        io::copy(&mut file, writer)?;
+        let mut bounded = file.take(len);
+        io::copy(&mut bounded, writer)?;
     }
     writer.flush()
 }

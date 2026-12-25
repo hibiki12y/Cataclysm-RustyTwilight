@@ -211,18 +211,22 @@ impl Stamp {
 /// in this live session.
 fn existing_cached(
     path: &Path,
-    cache: &mut BTreeMap<PathBuf, Stamp>,
+    mut cache: Option<&mut BTreeMap<PathBuf, Stamp>>,
 ) -> Result<Option<(Vec<u8>, Stamp)>> {
     if !regular_file(path)? {
-        cache.remove(path);
+        if let Some(map) = cache.as_deref_mut() {
+            map.remove(path);
+        }
         return Ok(None);
     }
     let bytes = read(path)?;
     let len = bytes.len() as u64;
     let hash = hash_bytes(&bytes);
-    if let Some(&stamp) = cache.get(path) {
-        if stamp.matches(len, hash) {
-            return Ok(Some((bytes, stamp)));
+    if let Some(map) = cache.as_deref() {
+        if let Some(&stamp) = map.get(path) {
+            if stamp.matches(len, hash) {
+                return Ok(Some((bytes, stamp)));
+            }
         }
     }
     let parsed = parse(&bytes).with_context(|| {
@@ -236,7 +240,9 @@ fn existing_cached(
         hash,
         tutorial: Some(parsed.tutorial),
     };
-    cache.insert(path.to_path_buf(), stamp);
+    if let Some(map) = cache {
+        map.insert(path.to_path_buf(), stamp);
+    }
     Ok(Some((bytes, stamp)))
 }
 
@@ -278,13 +284,13 @@ impl Slot<'_> {
 
     /// Probe both sibling paths before a terminal enters raw mode.
     pub fn check(&self) -> Result<()> {
-        self.check_cached(&mut BTreeMap::new())
+        self.check_cached(None)
     }
 
-    fn check_cached(&self, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> {
+    fn check_cached(&self, mut cache: Option<&mut BTreeMap<PathBuf, Stamp>>) -> Result<()> {
         let backup = self.validate()?;
         for path in [self.path, &backup] {
-            existing_cached(path, cache)?;
+            existing_cached(path, cache.as_deref_mut())?;
             let (tmp, file) = Pending::create(path)?;
             drop(file);
             drop(tmp);
@@ -293,15 +299,19 @@ impl Slot<'_> {
     }
 
     pub fn save(&self, session: &Session) -> Result<()> {
-        self.save_cached(session, &mut BTreeMap::new())
+        self.save_cached(session, None)
     }
 
-    fn save_cached(&self, session: &Session, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> {
+    fn save_cached(
+        &self,
+        session: &Session,
+        mut cache: Option<&mut BTreeMap<PathBuf, Stamp>>,
+    ) -> Result<()> {
         let backup = self.validate()?;
         let bytes = encode(self.data, session)?;
         let tutorial = session.initial.tutorial().is_some();
         let next_stamp = Stamp::of(&bytes, Some(tutorial));
-        let previous = existing_cached(self.path, cache)?;
+        let previous = existing_cached(self.path, cache.as_deref_mut())?;
         if previous.as_ref().map(|(old, _)| old.as_slice()) == Some(bytes.as_slice()) {
             // P followed by exit, or a shared manual and automatic path.
             return Ok(());
@@ -313,24 +323,28 @@ impl Slot<'_> {
                 check_kind(self.path, old, session)?;
             }
         }
-        let previous_backup = existing_cached(&backup, cache)?;
+        let previous_backup = existing_cached(&backup, cache.as_deref_mut())?;
         let prev_bytes = previous.as_ref().map(|(old, _)| old.as_slice());
         let prev_bak_bytes = previous_backup.as_ref().map(|(old, _)| old.as_slice());
         let next = Pending::write(self.path, &bytes)?;
         if let Some((old, old_stamp)) = &previous {
             let written = Pending::write(&backup, old)?.publish(&backup, prev_bak_bytes);
-            if written.is_ok() {
-                cache.insert(backup.clone(), *old_stamp);
-            } else {
-                cache.remove(&backup);
+            if let Some(map) = cache.as_deref_mut() {
+                if written.is_ok() {
+                    map.insert(backup.clone(), *old_stamp);
+                } else {
+                    map.remove(&backup);
+                }
             }
             written?;
         }
         let published = next.publish(self.path, prev_bytes);
-        if published.is_ok() {
-            cache.insert(self.path.to_path_buf(), next_stamp);
-        } else {
-            cache.remove(self.path);
+        if let Some(map) = cache {
+            if published.is_ok() {
+                map.insert(self.path.to_path_buf(), next_stamp);
+            } else {
+                map.remove(self.path);
+            }
         }
         published
     }
@@ -393,7 +407,7 @@ struct AsyncWriter {
 }
 
 fn write_job(job: WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> {
-    let previous = existing_cached(&job.path, cache)?;
+    let previous = existing_cached(&job.path, Some(cache))?;
     if previous.as_ref().map(|(old, _)| old.as_slice()) == Some(job.bytes.as_slice()) {
         return Ok(());
     }
@@ -411,7 +425,7 @@ fn write_job(job: WriteJob, cache: &mut BTreeMap<PathBuf, Stamp>) -> Result<()> 
             );
         }
     }
-    let previous_backup = existing_cached(&job.backup, cache)?;
+    let previous_backup = existing_cached(&job.backup, Some(cache))?;
     let prev_bytes = previous.as_ref().map(|(old, _)| old.as_slice());
     let prev_bak_bytes = previous_backup.as_ref().map(|(old, _)| old.as_slice());
     let next = Pending::write(&job.path, &job.bytes)?;
@@ -478,12 +492,12 @@ impl<'a> Autosave<'a> {
             if let Some(load) = load {
                 distinct_backups(load, auto.path)?;
             }
-            auto.check_cached(&mut verified)
+            auto.check_cached(Some(&mut verified))
                 .with_context(|| format!("checking autosave path {}", auto.path.display()))?;
         }
         // Refuse at the start, not when the game is over and must be saved.
         for slot in slot.iter().chain([manual]) {
-            if let Some((old, stamp)) = existing_cached(slot.path, &mut verified)? {
+            if let Some((old, stamp)) = existing_cached(slot.path, Some(&mut verified))? {
                 if stamp.tutorial.is_some() {
                     check_kind_stamp(slot.path, stamp, session)?;
                 } else {
@@ -504,14 +518,33 @@ impl<'a> Autosave<'a> {
     /// Join any in-flight background autosave and surface its error.
     pub fn flush(&self) -> Result<()> {
         let mut guard = self.writer.borrow_mut();
-        if let Some(writer) = guard.as_mut() {
+        let mut exited = false;
+        let outcome = if let Some(writer) = guard.as_mut() {
             if writer.outstanding {
                 writer.outstanding = false;
-                writer
-                    .rx
-                    .recv()
-                    .map_err(|_| anyhow::anyhow!("autosave worker exited"))??;
+                match writer.rx.recv() {
+                    Ok(res) => Some(res),
+                    Err(_) => {
+                        exited = true;
+                        Some(Err(anyhow::anyhow!("autosave worker exited")))
+                    }
+                }
+            } else {
+                None
             }
+        } else {
+            None
+        };
+        if exited {
+            if let Some(mut writer) = guard.take() {
+                drop(writer.tx);
+                if let Some(handle) = writer.handle.take() {
+                    let _ = handle.join();
+                }
+            }
+        }
+        if let Some(res) = outcome {
+            res?;
         }
         Ok(())
     }
@@ -560,13 +593,25 @@ impl<'a> Autosave<'a> {
                 outstanding: false,
             });
         }
-        let writer = guard.as_mut().expect("initialized");
-        writer
-            .tx
-            .send(job)
-            .map_err(|_| anyhow::anyhow!("autosave worker exited"))?;
-        writer.outstanding = true;
-        Ok(())
+        let sent = {
+            let writer = guard.as_mut().expect("initialized");
+            match writer.tx.send(job) {
+                Ok(()) => {
+                    writer.outstanding = true;
+                    Ok(())
+                }
+                Err(_) => Err(anyhow::anyhow!("autosave worker exited")),
+            }
+        };
+        if sent.is_err() {
+            if let Some(mut writer) = guard.take() {
+                drop(writer.tx);
+                if let Some(handle) = writer.handle.take() {
+                    let _ = handle.join();
+                }
+            }
+        }
+        sent
     }
 
     /// An alternate slot must never overwrite an autosave or
@@ -588,7 +633,8 @@ impl<'a> Autosave<'a> {
     fn poll_background(&mut self) -> Result<()> {
         let outcome = {
             let mut guard = self.writer.borrow_mut();
-            if let Some(writer) = guard.as_mut() {
+            let mut exited = false;
+            let res = if let Some(writer) = guard.as_mut() {
                 if writer.outstanding {
                     match writer.rx.try_recv() {
                         Ok(res) => {
@@ -598,6 +644,7 @@ impl<'a> Autosave<'a> {
                         Err(std::sync::mpsc::TryRecvError::Empty) => None,
                         Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                             writer.outstanding = false;
+                            exited = true;
                             Some(Err(anyhow::anyhow!("autosave worker exited")))
                         }
                     }
@@ -606,7 +653,16 @@ impl<'a> Autosave<'a> {
                 }
             } else {
                 None
+            };
+            if exited {
+                if let Some(mut writer) = guard.take() {
+                    drop(writer.tx);
+                    if let Some(handle) = writer.handle.take() {
+                        let _ = handle.join();
+                    }
+                }
             }
+            res
         };
         if let Some(Err(err)) = outcome {
             self.retry_needed = true;
@@ -623,8 +679,13 @@ impl<'a> Autosave<'a> {
 
     /// Called after live input only. A fresh run starts a new interval. A
     /// rejected crossing and free cursor movement cannot advance the clock.
+    /// Never overwrites a living checkpoint once the survivor is dead.
     pub fn after_input(&mut self, session: &Session) -> Result<()> {
         if self.slot.is_none() {
+            return Ok(());
+        }
+        if session.mission.phase == crate::mission::Phase::Dead {
+            self.poll_background()?;
             return Ok(());
         }
         let now = session.mission.world.elapsed_moves();
@@ -660,6 +721,18 @@ impl<'a> Autosave<'a> {
         Ok(())
     }
 
+    /// Saves an arbitrary manual or alternate slot while reusing this
+    /// session's verified `(len, hash)` stamp cache instead of re-parsing
+    /// previously validated files from disk.
+    pub(crate) fn save_slot(&self, slot: &Slot<'_>, session: &Session) -> Result<()> {
+        self.flush()?;
+        let mut cache = self
+            .verified
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        slot.save_cached(session, Some(&mut cache))
+    }
+
     /// Both interactive exits and successful headless replays pass here.
     pub fn save(&self, session: &Session) -> Result<()> {
         self.flush()?;
@@ -668,7 +741,7 @@ impl<'a> Autosave<'a> {
                 .verified
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            slot.save_cached(session, &mut cache)
+            slot.save_cached(session, Some(&mut cache))
                 .with_context(|| format!("autosaving {}", slot.path.display()))?;
         }
         Ok(())

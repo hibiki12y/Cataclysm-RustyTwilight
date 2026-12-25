@@ -1,15 +1,34 @@
 //! Pure-Rust RFC 6455 WebSocket handshake (SHA-1 + Base64) and frame codec.
 
-use std::io::{self, Read, Write};
+#[cfg(test)]
+use std::io::Write;
+use std::{
+    io::{self, Read},
+    net::SocketAddr,
+    time::{Duration, Instant},
+};
 
-use super::http::Request;
+use super::http::{self, Request};
 
 /// Maximum incoming WebSocket message size (64 KiB).
 pub(crate) const MAX_PAYLOAD: usize = 64 * 1024;
+/// Maximum number of fragments permitted for a single fragmented text message.
+pub(crate) const MAX_FRAGMENTS: usize = 64;
+/// Default wall-clock budget for completing an in-progress frame or fragmented
+/// message once its first byte has arrived.
+pub(crate) const WS_MESSAGE_DEADLINE: Duration = Duration::from_secs(15);
 /// RFC 6455 WebSocket GUID appended to `Sec-WebSocket-Key`.
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 /// Base64 encoding alphabet.
 const B64_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// In-progress fragmented text message tracked across interleaved control frames.
+#[derive(Debug)]
+pub(crate) struct PendingText {
+    buf: Vec<u8>,
+    fragments: usize,
+    started: Instant,
+}
 
 /// Decoded WebSocket frame from a client.
 #[derive(Debug, PartialEq, Eq)]
@@ -25,13 +44,15 @@ pub(crate) enum Frame {
 pub(crate) enum ReadError {
     /// Clean EOF at a frame boundary.
     Eof,
-    /// Incoming frame or fragmented message exceeded `MAX_PAYLOAD`.
+    /// Incoming frame or fragmented message exceeded `MAX_PAYLOAD` or `MAX_FRAGMENTS`.
     TooLarge,
-    /// Malformed frame, unmasked client frame, or unsupported opcode.
+    /// Malformed frame, unmasked client frame, or invalid opcode/close payload.
     Protocol,
-    /// Invalid UTF-8 in a text frame.
+    /// Unsupported data opcode (RFC 6455 close code 1003, e.g. binary frame).
+    Unsupported,
+    /// Invalid UTF-8 in a text or close-reason frame.
     InvalidUtf8,
-    /// Underlying read error.
+    /// Underlying read error or mid-frame/fragment deadline expiry.
     Io,
 }
 
@@ -128,22 +149,66 @@ pub(crate) fn accept_key(client_key: &str) -> String {
     base64_encode(&sha1(combined.as_bytes()))
 }
 
-fn origin_matches_host(origin: &str, host: &str) -> bool {
-    let rest = if origin.len() >= 7 && origin[..7].eq_ignore_ascii_case("http://") {
-        &origin[7..]
-    } else if origin.len() >= 8 && origin[..8].eq_ignore_ascii_case("https://") {
-        &origin[8..]
-    } else {
-        return false;
-    };
-    let authority = rest.split('/').next().unwrap_or("");
-    !authority.is_empty() && authority.eq_ignore_ascii_case(host.trim())
+fn strip_origin_scheme(origin: &str) -> Option<&str> {
+    if !origin.is_ascii() {
+        return None;
+    }
+    if let Some(prefix) = origin.get(..7) {
+        if prefix.eq_ignore_ascii_case("http://") {
+            return origin.get(7..);
+        }
+    }
+    if let Some(prefix) = origin.get(..8) {
+        if prefix.eq_ignore_ascii_case("https://") {
+            return origin.get(8..);
+        }
+    }
+    None
 }
 
-/// Validates RFC 6455 HTTP upgrade headers and returns the client key.
-pub(crate) fn validate_upgrade(req: &Request) -> Result<String, (u16, &'static str)> {
+/// Validates RFC 6455 §4.1/§4.2.1 `Sec-WebSocket-Key`: a 16-byte nonce encoded
+/// as 24 Base64 characters (`[A-Za-z0-9+/]{21}[AQgw]==`).
+fn is_valid_ws_key(key: &str) -> bool {
+    let b = key.as_bytes();
+    if b.len() != 24 || b[22] != b'=' || b[23] != b'=' {
+        return false;
+    }
+    let is_b64 = |c: u8| c.is_ascii_alphanumeric() || c == b'+' || c == b'/';
+    b[..21].iter().copied().all(is_b64) && matches!(b[21], b'A' | b'Q' | b'g' | b'w')
+}
+
+fn origin_matches_host(origin: &str, host: &str, local_addr: SocketAddr) -> bool {
+    let Some(authority) = strip_origin_scheme(origin) else {
+        return false;
+    };
+    if authority.is_empty()
+        || !authority.bytes().all(|b| b.is_ascii_graphic())
+        || authority
+            .bytes()
+            .any(|b| matches!(b, b'/' | b'\\' | b'?' | b'#' | b'@' | b','))
+    {
+        return false;
+    }
+    authority.eq_ignore_ascii_case(host.trim()) && http::is_allowed_host(authority, local_addr)
+}
+
+/// Validates RFC 6455 HTTP upgrade headers, strict `Host` allowlist, and
+/// mandatory same-origin `Origin` header, returning the client key.
+pub(crate) fn validate_upgrade(
+    req: &Request,
+    local_addr: SocketAddr,
+) -> Result<String, (u16, &'static str)> {
     if req.method != "GET" {
         return Err((405, "Method Not Allowed"));
+    }
+    if req.version != "HTTP/1.1" {
+        return Err((400, "Bad Request"));
+    }
+    let Some(host) = req.header("host").map(str::trim) else {
+        return Err((400, "Bad Request"));
+    };
+    if !http::is_allowed_host(host, local_addr) {
+        return Err((403, "Forbidden"));
     }
     if !req
         .header("upgrade")
@@ -160,45 +225,76 @@ pub(crate) fn validate_upgrade(req: &Request) -> Result<String, (u16, &'static s
     let Some(key) = req.header("sec-websocket-key").map(str::trim) else {
         return Err((400, "Bad Request"));
     };
-    if key.is_empty() || key.len() > 128 || !key.bytes().all(|b| b.is_ascii_graphic()) {
+    if !is_valid_ws_key(key) {
         return Err((400, "Bad Request"));
     }
-    if let Some(origin) = req.header("origin").map(str::trim) {
-        let Some(host) = req.header("host") else {
-            return Err((403, "Forbidden"));
-        };
-        if !origin_matches_host(origin, host) {
-            return Err((403, "Forbidden"));
-        }
+    let Some(origin) = req.header("origin").map(str::trim) else {
+        return Err((403, "Forbidden"));
+    };
+    if !origin_matches_host(origin, host, local_addr) {
+        return Err((403, "Forbidden"));
     }
     Ok(key.to_owned())
 }
 
-/// Writes the HTTP 101 Switching Protocols handshake reply.
-pub(crate) fn write_handshake(writer: &mut impl Write, client_key: &str) -> io::Result<()> {
+/// Encodes the HTTP 101 Switching Protocols handshake reply bytes.
+pub(crate) fn encode_handshake(client_key: &str) -> Vec<u8> {
     let accept = accept_key(client_key);
-    write!(
-        writer,
+    format!(
         "HTTP/1.1 101 Switching Protocols\r\n\
          Upgrade: websocket\r\n\
          Connection: Upgrade\r\n\
          Sec-WebSocket-Accept: {accept}\r\n\r\n"
-    )?;
+    )
+    .into_bytes()
+}
+
+/// Writes the HTTP 101 Switching Protocols handshake reply.
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn write_handshake(writer: &mut impl Write, client_key: &str) -> io::Result<()> {
+    writer.write_all(&encode_handshake(client_key))?;
     writer.flush()
+}
+
+fn validate_close_payload(payload: &[u8]) -> Result<(), ReadError> {
+    match payload.len() {
+        0 => Ok(()),
+        1 => Err(ReadError::Protocol),
+        _ => {
+            let code = u16::from_be_bytes([payload[0], payload[1]]);
+            if !matches!(code, 1000..=1003 | 1007..=1011 | 3000..=4999) {
+                return Err(ReadError::Protocol);
+            }
+            std::str::from_utf8(&payload[2..])
+                .map(|_| ())
+                .map_err(|_| ReadError::InvalidUtf8)
+        }
+    }
 }
 
 fn read_exact_buf(
     reader: &mut impl Read,
     buf: &mut [u8],
     allow_eof_at_zero: bool,
+    deadline: &mut Option<Instant>,
+    message_budget: Duration,
     should_stop: &impl Fn() -> bool,
 ) -> Result<(), ReadError> {
     let mut filled = 0;
     while filled < buf.len() {
+        if should_stop() {
+            return Err(ReadError::Eof);
+        }
         match reader.read(&mut buf[filled..]) {
             Ok(0) if allow_eof_at_zero && filled == 0 => return Err(ReadError::Eof),
             Ok(0) => return Err(ReadError::Io),
-            Ok(n) => filled += n,
+            Ok(n) => {
+                filled += n;
+                if deadline.is_none() {
+                    *deadline = Some(Instant::now() + message_budget);
+                }
+            }
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             Err(err)
                 if matches!(
@@ -209,6 +305,9 @@ fn read_exact_buf(
                 if should_stop() {
                     return Err(ReadError::Eof);
                 }
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    return Err(ReadError::Io);
+                }
                 continue;
             }
             Err(_) => return Err(ReadError::Io),
@@ -218,27 +317,53 @@ fn read_exact_buf(
 }
 
 /// Reads one masked client frame (assembling fragmented text messages up to
-/// `MAX_PAYLOAD`). Control frames interleaved inside a fragmented text message
-/// are returned directly.
+/// `MAX_PAYLOAD` and `MAX_FRAGMENTS`). Control frames interleaved inside a
+/// fragmented text message are returned directly.
 #[cfg(test)]
 pub(crate) fn read_frame(
     reader: &mut impl Read,
-    pending_text: &mut Option<Vec<u8>>,
+    pending_text: &mut Option<PendingText>,
 ) -> Result<Frame, ReadError> {
     read_frame_with(reader, pending_text, || false)
 }
 
 /// Like [`read_frame`], but retries across `WouldBlock`/`TimedOut` without
 /// losing partially read header, length, mask, or payload bytes until
-/// `should_stop` returns `true`.
+/// `should_stop` returns `true` or the in-progress message deadline elapses.
+#[cfg(test)]
 pub(crate) fn read_frame_with(
     reader: &mut impl Read,
-    pending_text: &mut Option<Vec<u8>>,
+    pending_text: &mut Option<PendingText>,
+    should_stop: impl Fn() -> bool,
+) -> Result<Frame, ReadError> {
+    read_frame_with_deadline(reader, pending_text, WS_MESSAGE_DEADLINE, should_stop)
+}
+
+/// Configurable-deadline variant of [`read_frame_with`].
+pub(crate) fn read_frame_with_deadline(
+    reader: &mut impl Read,
+    pending_text: &mut Option<PendingText>,
+    message_budget: Duration,
     should_stop: impl Fn() -> bool,
 ) -> Result<Frame, ReadError> {
     loop {
+        if should_stop() {
+            return Err(ReadError::Eof);
+        }
+        let mut deadline = pending_text.as_ref().map(|p| p.started + message_budget);
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            *pending_text = None;
+            return Err(ReadError::Io);
+        }
         let mut head = [0u8; 2];
-        read_exact_buf(reader, &mut head, true, &should_stop)?;
+        read_exact_buf(
+            reader,
+            &mut head,
+            true,
+            &mut deadline,
+            message_budget,
+            &should_stop,
+        )?;
         let fin = (head[0] & 0x80) != 0;
         if (head[0] & 0x70) != 0 {
             return Err(ReadError::Protocol);
@@ -253,14 +378,32 @@ pub(crate) fn read_frame_with(
             0..=125 => u64::from(len7),
             126 => {
                 let mut ext = [0u8; 2];
-                read_exact_buf(reader, &mut ext, false, &should_stop)?;
-                u64::from(u16::from_be_bytes(ext))
+                read_exact_buf(
+                    reader,
+                    &mut ext,
+                    false,
+                    &mut deadline,
+                    message_budget,
+                    &should_stop,
+                )?;
+                let value = u64::from(u16::from_be_bytes(ext));
+                if value < 126 {
+                    return Err(ReadError::Protocol);
+                }
+                value
             }
             _ => {
                 let mut ext = [0u8; 8];
-                read_exact_buf(reader, &mut ext, false, &should_stop)?;
+                read_exact_buf(
+                    reader,
+                    &mut ext,
+                    false,
+                    &mut deadline,
+                    message_budget,
+                    &should_stop,
+                )?;
                 let value = u64::from_be_bytes(ext);
-                if (value >> 63) != 0 {
+                if (value >> 63) != 0 || value <= u64::from(u16::MAX) {
                     return Err(ReadError::Protocol);
                 }
                 value
@@ -274,14 +417,31 @@ pub(crate) fn read_frame_with(
         }
         let len = len as usize;
         let mut mask = [0u8; 4];
-        read_exact_buf(reader, &mut mask, false, &should_stop)?;
+        read_exact_buf(
+            reader,
+            &mut mask,
+            false,
+            &mut deadline,
+            message_budget,
+            &should_stop,
+        )?;
         let mut payload = vec![0u8; len];
-        read_exact_buf(reader, &mut payload, false, &should_stop)?;
+        read_exact_buf(
+            reader,
+            &mut payload,
+            false,
+            &mut deadline,
+            message_budget,
+            &should_stop,
+        )?;
         for (i, byte) in payload.iter_mut().enumerate() {
             *byte ^= mask[i & 3];
         }
         match opcode {
-            0x08 => return Ok(Frame::Close),
+            0x08 => {
+                validate_close_payload(&payload)?;
+                return Ok(Frame::Close);
+            }
             0x09 => return Ok(Frame::Ping(payload)),
             0x0a => return Ok(Frame::Pong(payload)),
             0x01 => {
@@ -292,57 +452,83 @@ pub(crate) fn read_frame_with(
                     let text = String::from_utf8(payload).map_err(|_| ReadError::InvalidUtf8)?;
                     return Ok(Frame::Text(text));
                 }
-                *pending_text = Some(payload);
+                *pending_text = Some(PendingText {
+                    buf: payload,
+                    fragments: 1,
+                    started: Instant::now(),
+                });
             }
             0x00 => {
-                let Some(buf) = pending_text.as_mut() else {
+                let Some(state) = pending_text.as_mut() else {
                     return Err(ReadError::Protocol);
                 };
-                if buf.len().saturating_add(payload.len()) > MAX_PAYLOAD {
+                state.fragments = state.fragments.saturating_add(1);
+                if state.fragments > MAX_FRAGMENTS {
                     *pending_text = None;
                     return Err(ReadError::TooLarge);
                 }
-                buf.extend_from_slice(&payload);
+                if state.buf.len().saturating_add(payload.len()) > MAX_PAYLOAD {
+                    *pending_text = None;
+                    return Err(ReadError::TooLarge);
+                }
+                state.buf.extend_from_slice(&payload);
                 if fin {
-                    let bytes = pending_text.take().expect("pending text buffer");
-                    let text = String::from_utf8(bytes).map_err(|_| ReadError::InvalidUtf8)?;
+                    let state = pending_text.take().expect("pending text buffer");
+                    let text = String::from_utf8(state.buf).map_err(|_| ReadError::InvalidUtf8)?;
                     return Ok(Frame::Text(text));
                 }
             }
+            0x02 if pending_text.is_none() => return Err(ReadError::Unsupported),
             _ => return Err(ReadError::Protocol),
         }
     }
 }
 
-/// Writes an unmasked server-to-client frame per RFC 6455.
+/// Encodes an unmasked server-to-client frame per RFC 6455 into a byte vector.
 /// Outgoing snapshot frames are not limited to `MAX_PAYLOAD`.
-pub(crate) fn write_frame(writer: &mut impl Write, opcode: u8, payload: &[u8]) -> io::Result<()> {
-    let mut header = Vec::with_capacity(10);
-    header.push(0x80 | (opcode & 0x0f));
+pub(crate) fn encode_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(10 + payload.len());
+    out.push(0x80 | (opcode & 0x0f));
     let len = payload.len();
     if len <= 125 {
-        header.push(len as u8);
+        out.push(len as u8);
     } else if len <= u16::MAX as usize {
-        header.push(126);
-        header.extend_from_slice(&(len as u16).to_be_bytes());
+        out.push(126);
+        out.extend_from_slice(&(len as u16).to_be_bytes());
     } else {
-        header.push(127);
-        header.extend_from_slice(&(len as u64).to_be_bytes());
+        out.push(127);
+        out.extend_from_slice(&(len as u64).to_be_bytes());
     }
-    writer.write_all(&header)?;
-    writer.write_all(payload)?;
+    out.extend_from_slice(payload);
+    out
+}
+
+pub(crate) fn encode_text(text: &str) -> Vec<u8> {
+    encode_frame(0x01, text.as_bytes())
+}
+
+pub(crate) fn encode_ping() -> Vec<u8> {
+    encode_frame(0x09, b"")
+}
+
+pub(crate) fn encode_pong(payload: &[u8]) -> Vec<u8> {
+    let len = payload.len().min(125);
+    encode_frame(0x0a, &payload[..len])
+}
+
+pub(crate) fn encode_close(code: u16) -> Vec<u8> {
+    encode_frame(0x08, &code.to_be_bytes())
+}
+
+/// Writes an unmasked server-to-client frame per RFC 6455.
+/// Outgoing snapshot frames are not limited to `MAX_PAYLOAD`.
+#[cfg(test)]
+pub(crate) fn write_frame(writer: &mut impl Write, opcode: u8, payload: &[u8]) -> io::Result<()> {
+    writer.write_all(&encode_frame(opcode, payload))?;
     writer.flush()
 }
 
+#[cfg(test)]
 pub(crate) fn write_text(writer: &mut impl Write, text: &str) -> io::Result<()> {
     write_frame(writer, 0x01, text.as_bytes())
-}
-
-pub(crate) fn write_pong(writer: &mut impl Write, payload: &[u8]) -> io::Result<()> {
-    let len = payload.len().min(125);
-    write_frame(writer, 0x0a, &payload[..len])
-}
-
-pub(crate) fn write_close(writer: &mut impl Write, code: u16) -> io::Result<()> {
-    write_frame(writer, 0x08, &code.to_be_bytes())
 }

@@ -208,6 +208,95 @@ fn cell_at(cell: &Cell) -> Point {
     }
 }
 
+enum WireHud<'a> {
+    Borrowed(&'a Hud),
+    Redacted(Box<Hud>),
+}
+
+impl Serialize for WireHud<'_> {
+    fn serialize<S: ser::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Borrowed(hud) => hud.serialize(serializer),
+            Self::Redacted(hud) => hud.serialize(serializer),
+        }
+    }
+}
+
+enum WireScreen<'a> {
+    Borrowed(&'a Screen),
+    Redacted(Box<Screen>),
+}
+
+impl Serialize for WireScreen<'_> {
+    fn serialize<S: ser::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Borrowed(screen) => screen.serialize(serializer),
+            Self::Redacted(screen) => screen.serialize(serializer),
+        }
+    }
+}
+
+fn line_has_seed(line: &[crate::view::screen::Span], tokens: &[String]) -> bool {
+    line.iter()
+        .any(|span| tokens.iter().any(|tok| span.text.contains(tok.as_str())))
+}
+
+fn scrub_line(line: &mut [crate::view::screen::Span], padded: &[String], bare: &[String]) {
+    for span in line {
+        for pat in padded {
+            if span.text.contains(pat.as_str()) {
+                span.text = span.text.replace(pat.as_str(), "");
+            }
+        }
+        for pat in bare {
+            if span.text.contains(pat.as_str()) {
+                span.text = span.text.replace(pat.as_str(), "");
+            }
+        }
+    }
+}
+
+fn redact_screen(screen: &Screen, seed: u64, language: Language) -> WireScreen<'_> {
+    let localized = language.text("시드", "Seed");
+    let labels = [localized, "Seed", "시드"];
+    let bare: Vec<String> = labels
+        .iter()
+        .map(|label| format!("{label} {seed}"))
+        .collect();
+    let has_any = line_has_seed(&screen.title, &bare)
+        || screen
+            .objective
+            .as_deref()
+            .is_some_and(|l| line_has_seed(l, &bare))
+        || screen
+            .notice
+            .as_deref()
+            .is_some_and(|l| line_has_seed(l, &bare))
+        || screen
+            .body
+            .iter()
+            .any(|row| line_has_seed(&row.line, &bare));
+    if !has_any {
+        return WireScreen::Borrowed(screen);
+    }
+    let padded: Vec<String> = labels
+        .iter()
+        .map(|label| format!("   {label} {seed}"))
+        .collect();
+    let mut redacted = screen.clone();
+    scrub_line(&mut redacted.title, &padded, &bare);
+    if let Some(obj) = &mut redacted.objective {
+        scrub_line(obj, &padded, &bare);
+    }
+    if let Some(notice) = &mut redacted.notice {
+        scrub_line(notice, &padded, &bare);
+    }
+    for row in &mut redacted.body {
+        scrub_line(&mut row.line, &padded, &bare);
+    }
+    WireScreen::Redacted(Box::new(redacted))
+}
+
 /// Wire snapshot matching `view::snapshot::Snapshot` JSON fields, with `scene`
 /// encoded either as a full snapshot or as a per-connection incremental delta.
 #[derive(Serialize)]
@@ -223,9 +312,9 @@ pub(super) struct WireSnapshot<'a> {
     map: bool,
     editing: bool,
     scrollable: bool,
-    screen: &'a Screen,
+    screen: WireScreen<'a>,
     scene: WireScene<'a>,
-    hud: &'a Hud,
+    hud: WireHud<'a>,
     actions: &'a [ActionItem],
     navigation: &'a [ActionItem],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -246,7 +335,7 @@ pub(super) struct WireSnapshot<'a> {
 }
 
 impl<'a> WireSnapshot<'a> {
-    fn from_snapshot(snapshot: &'a Snapshot, scene: WireScene<'a>) -> Self {
+    fn from_snapshot(snapshot: &'a Snapshot, scene: WireScene<'a>, redact_seed: bool) -> Self {
         let Snapshot {
             language,
             mode,
@@ -271,6 +360,20 @@ impl<'a> WireSnapshot<'a> {
             visuals,
             heard,
         } = snapshot;
+        let (wire_hud, wire_screen) = if redact_seed {
+            if let Some(seed) = hud.seed {
+                let mut clean_hud = hud.clone();
+                clean_hud.seed = None;
+                (
+                    WireHud::Redacted(Box::new(clean_hud)),
+                    redact_screen(screen, seed, *language),
+                )
+            } else {
+                (WireHud::Borrowed(hud), WireScreen::Borrowed(screen))
+            }
+        } else {
+            (WireHud::Borrowed(hud), WireScreen::Borrowed(screen))
+        };
         Self {
             language: *language,
             mode: *mode,
@@ -281,9 +384,9 @@ impl<'a> WireSnapshot<'a> {
             map: *map,
             editing: *editing,
             scrollable: *scrollable,
-            screen,
+            screen: wire_screen,
             scene,
-            hud,
+            hud: wire_hud,
             actions,
             navigation,
             list,
@@ -685,8 +788,20 @@ impl SceneEncoder {
         }
     }
 
-    /// Encodes `snapshot` for this connection, updating internal baseline state.
+    /// Encodes `snapshot` for a `Player` connection, updating internal baseline
+    /// state and preserving all fields verbatim.
+    #[cfg(test)]
     pub(super) fn encode<'a>(&mut self, snapshot: &'a Snapshot) -> WireSnapshot<'a> {
+        self.encode_for_role(snapshot, false)
+    }
+
+    /// Encodes `snapshot` for this connection, redacting world/PRNG seed data
+    /// when `redact_seed` is `true` (`?role=watch` spectators).
+    pub(super) fn encode_for_role<'a>(
+        &mut self,
+        snapshot: &'a Snapshot,
+        redact_seed: bool,
+    ) -> WireSnapshot<'a> {
         let scene = &snapshot.scene;
         let total = usize::from(scene.width).checked_mul(usize::from(scene.height));
         let same_frame = self.has_state
@@ -700,12 +815,12 @@ impl SceneEncoder {
         if same_frame {
             if let Some(delta_scene) = self.try_encode_delta(scene, snapshot.action, total.unwrap())
             {
-                return WireSnapshot::from_snapshot(snapshot, delta_scene);
+                return WireSnapshot::from_snapshot(snapshot, delta_scene, redact_seed);
             }
         }
 
         let full_scene = self.encode_full(scene, snapshot.action, total);
-        WireSnapshot::from_snapshot(snapshot, full_scene)
+        WireSnapshot::from_snapshot(snapshot, full_scene, redact_seed)
     }
 
     fn try_encode_delta<'a>(
