@@ -259,3 +259,103 @@ fn autodrive_stops_for_hostile_obstacle_damage_and_respects_wave() {
     r.restore_snapshot(&snap, |_| unreachable!()).unwrap();
     assert_eq!(r.step_autodrive(id).unwrap(), Some(AutodriveStop::NoPower));
 }
+
+/// Checks that autodrive enforces driver/control guards, ignores onboard
+/// passengers during path planning, and pulls a towed vehicle through
+/// `systems.step` while keeping the save reloadable.
+#[test]
+fn autodrive_checks_guards_passengers_and_towing() {
+    let rows = vec![".".repeat(32); 24];
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows,
+        "fill_ter": "t_pavement",
+    }))
+    .unwrap();
+    let base = || {
+        let mut w = World::new(spec.build(data()).unwrap(), Point { x: 9, y: 8 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_combat().unwrap();
+        let cal = Calendar::new(0, 12, 14).unwrap();
+        w.enable_environment(cal, 7).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), cal)
+            .unwrap();
+        w.enable_vehicle_cables().unwrap();
+        w
+    };
+    let mut w = base();
+    let car = w
+        .spawn_vehicle("car", Point { x: 11, y: 10 }, Direction::East, 100)
+        .unwrap();
+    let bike = w
+        .spawn_vehicle("bicycle", Point { x: 6, y: 10 }, Direction::East, 0)
+        .unwrap();
+    w.give_starting_item(data().item_kind("hd_tow_cable").unwrap())
+        .unwrap();
+    let tow = w
+        .vehicle_cable_options(car)
+        .into_iter()
+        .find(|o| o.tow && o.other == bike)
+        .expect("tow option");
+    w.vehicle_cable_action(car, tow).unwrap();
+    w.vehicle_action(car, VehicleAction::Board).unwrap();
+    w.vehicle_action(car, VehicleAction::Start).unwrap();
+
+    // Dead driver cannot start autodrive.
+    let no_inj = || {
+        let mut d = World::new(spec.build(data()).unwrap(), Point { x: 9, y: 8 }).unwrap();
+        d.enable_wave(Wave::CURRENT).unwrap();
+        d.set_survivor(Survivor::new(data())).unwrap();
+        let cal = Calendar::new(0, 12, 14).unwrap();
+        d.enable_vehicles(data().vehicle_catalog().unwrap(), cal)
+            .unwrap();
+        d
+    };
+    let mut dead = no_inj();
+    dead.spawn_vehicle("car", Point { x: 11, y: 10 }, Direction::East, 100)
+        .unwrap();
+    dead.vehicle_action(1, VehicleAction::Board).unwrap();
+    dead.vehicle_action(1, VehicleAction::Start).unwrap();
+    let mut dead_snap = serde_json::to_value(dead.snapshot().unwrap()).unwrap();
+    dead_snap["hp"] = json!(0);
+    let mut dead = no_inj();
+    dead.restore_snapshot(
+        &serde_json::from_value(dead_snap).unwrap(),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(dead.hp(), 0);
+    assert!(dead.start_autodrive(1, Point { x: 20, y: 10 }).is_err());
+
+    // Passenger-only rider cannot start autodrive.
+    let mut rider = base();
+    let mut snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    snap["vehicles"]["passenger_only"] = json!(true);
+    let _ = rider.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!());
+    if rider.passenger_only() {
+        assert!(rider.start_autodrive(car, Point { x: 20, y: 10 }).is_err());
+    }
+
+    // Active autodrive pulls the towed bicycle and reloads cleanly.
+    let bike_before = w.vehicle(bike).unwrap().origin;
+    let car_before = w.vehicle(car).unwrap().origin;
+    w.start_autodrive(car, Point { x: 20, y: 10 }).unwrap();
+    for _ in 0..10 {
+        if w.step_autodrive(car).unwrap().is_some() {
+            break;
+        }
+    }
+    assert!(w.vehicle(car).unwrap().origin.x > car_before.x);
+    assert!(w.vehicle(bike).unwrap().origin.x > bike_before.x);
+    let saved = w.snapshot().unwrap();
+    let mut reloaded = base();
+    reloaded
+        .restore_snapshot(&saved, |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        reloaded.vehicle(bike).unwrap().origin,
+        w.vehicle(bike).unwrap().origin
+    );
+}

@@ -160,10 +160,18 @@ fn footprint_clear(world: &World<'_>, v: &Vehicle, origin: Point, facing: Direct
         if world.vehicle_at(p).is_some_and(|other| other.id != v.id) {
             return false;
         }
-        if world.zombies.iter().any(|m| m.hp > 0 && m.position == p) {
+        if world
+            .zombies
+            .iter()
+            .any(|m| m.hp > 0 && m.position == p && !world.is_stowaway(m.spawn_index))
+        {
             return false;
         }
-        if world.npcs().any(|n| n.alive() && n.position == p) {
+        let aboard = world.boarded_vehicle().is_some_and(|b| b.id == v.id);
+        if world
+            .npcs()
+            .any(|n| n.alive() && n.position == p && !(aboard && world.is_vehicle_passenger(n.id)))
+        {
             return false;
         }
     }
@@ -340,6 +348,7 @@ impl World<'_> {
         destination: Point,
     ) -> Result<()> {
         ensure!(self.autodrive_enabled(), "autodrive disabled");
+        ensure!(self.hp > 0, "driver dead");
         let zone = zone.into();
         ensure!(!zone.is_empty(), "empty autodrive zone");
         let v = self.vehicle(id).context("unknown vehicle")?.clone();
@@ -347,6 +356,8 @@ impl World<'_> {
             self.boarded_vehicle().map(|b| b.id) == Some(id),
             "board the vehicle first"
         );
+        ensure!(!self.passenger_only(), "take the wheel first");
+        ensure!(!self.controls_locked(&v), "controls locked");
         ensure!(v.engine_on, "start the engine first");
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         ensure!(v.source(&data, 2).is_some(), "no power or fuel");
@@ -427,6 +438,23 @@ impl World<'_> {
         action: AutodriveAction,
     ) -> Result<Option<AutodriveStop>> {
         let data = self.fleet.as_ref().expect("enabled").data.clone();
+        let before = v.clone();
+        let departure = self.player;
+        let mut next = self.clone();
+        let mut report = super::VehicleReport::default();
+        next.hold_blows();
+        next.hold_crew(true);
+        // Release UNMOUNT_ON_MOVE cables before the first turn or step.
+        report.produced.extend(next.shed_vehicle_cables(v.id));
+        let systems = next.systems();
+        systems.depart(
+            &mut next,
+            &mut v,
+            &mut super::systems::Ride {
+                data: &data,
+                report: &mut report,
+            },
+        )?;
         let cost = match action {
             AutodriveAction::TurnLeft => {
                 let h = (heading_index(v.facing) + 7) % 8;
@@ -440,24 +468,64 @@ impl World<'_> {
             }
             AutodriveAction::Forward => {
                 let next_pos = v.origin.neighbor(v.facing).context("path left map")?;
-                let tile_cost = self.rolling_cost(&v, &self.map, next_pos).unwrap_or(2);
+                let tile_cost = next.rolling_cost(&v, &next.map, next_pos).unwrap_or(2);
                 v.origin = next_pos;
                 v.speed = 1;
                 tile_cost
             }
         };
-        let Some(source) = v.source(&data, cost) else {
-            return Ok(Some(self.stop_autodrive(id, AutodriveStop::NoPower)));
+        let stop = next.sweep_wheels(&mut v, &data, super::hazards::Sweep::Local(&before))?;
+        let exploded = next.wheel_hit().is_some_and(|hit| hit.exploded);
+        let step = if matches!(action, AutodriveAction::Forward) {
+            if let Some(at) = next.crew_square(&v, &data) {
+                next.tear_web(at);
+            }
+            next.tear_passenger_webs(&v);
+            super::systems::Step::Square
+        } else {
+            super::systems::Step::Turn
         };
-        let mut next = self.clone();
-        v.run_engine(&mut next, &data, source)?;
-        let seat = v.seat(&data).context("no working driver's seat")?;
-        next.player = seat;
+        systems.step(
+            &mut next,
+            &mut v,
+            &mut super::systems::Ride {
+                data: &data,
+                report: &mut report,
+            },
+            step,
+        )?;
+        let source = v.source(&data, cost);
+        if source.is_none() && !exploded {
+            return Ok(Some(self.stop_autodrive(id, AutodriveStop::NoPower)));
+        }
+        if let Some(source) = source {
+            if !(exploded && !v.engine_on) {
+                v.run_engine(&mut next, &data, source)?;
+            }
+        }
+        if !exploded {
+            let seat = v.seat(&data).context("no working driver's seat")?;
+            next.player = seat;
+        }
+        next.carry_stowaways(&v);
+        systems.arrive(
+            &mut next,
+            &mut v,
+            &mut super::systems::Ride {
+                data: &data,
+                report: &mut report,
+            },
+        )?;
+        next.hold_crew(false);
+        next.clear_wheel_hit();
         let broken = next.commit_ride(v);
+        if next.player != departure {
+            next.rider_scent(departure);
+        }
         let load = next.load();
         next.advance_clock(Outcome::Waited, MOVES_PER_TURN, MOVES_PER_TURN, load);
         *self = next;
-        if !broken.is_empty() {
+        if stop || exploded || !broken.is_empty() {
             return Ok(Some(self.stop_autodrive(id, AutodriveStop::Collision)));
         }
         Ok(None)
@@ -474,6 +542,8 @@ impl World<'_> {
             self.boarded_vehicle().map(|b| b.id) == Some(id),
             "board the vehicle first"
         );
+        ensure!(!self.passenger_only(), "take the wheel first");
+        ensure!(!self.controls_locked(&v), "controls locked");
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let Some(auto) = v.systems.autodrive.clone() else {
             return Ok(None);
@@ -528,6 +598,8 @@ impl World<'_> {
             self.boarded_vehicle().map(|b| b.id) == Some(id),
             "board the vehicle first"
         );
+        ensure!(!self.passenger_only(), "take the wheel first");
+        ensure!(!self.controls_locked(&v), "controls locked");
         let data = self.fleet.as_ref().expect("enabled").data.clone();
         let Some(auto) = v.systems.autodrive.clone() else {
             return Ok(None);
