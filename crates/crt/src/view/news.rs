@@ -42,6 +42,11 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             "집중했지만 주위가 막혀 새 슬라임을 낳지 못했습니다!",
             "You focus, but are too hemmed in to birth a new slimespring!",
         ),
+        WorldNews::OpenGround(id) => Message::new(
+            Tone::Warn,
+            &format!("그릴 수 없는 지형 {id}: 트인 땅입니다."),
+            &format!("Cannot draw {id}: open ground instead."),
+        ),
         WorldNews::Barbs => Message::new(
             Tone::Plain,
             "가시를 쏘아 보냅니다.",

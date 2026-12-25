@@ -539,11 +539,15 @@ impl<'a> World<'a> {
         let Some(settlement) = &mut self.settlement else {
             return;
         };
+        let native_grid = settlement.networks.as_ref().is_some_and(|n| !n.is_local());
         let id = self.zones.active.as_deref().unwrap_or("valley");
-        settlement
-            .zones
-            .entry(id.to_owned())
-            .or_insert_with(|| Site::scan(&self.map));
+        settlement.zones.entry(id.to_owned()).or_insert_with(|| {
+            let mut site = Site::scan(&self.map);
+            if native_grid {
+                site.banks = Some(site.initial_banks(&self.map));
+            }
+            site
+        });
         // Food-temperature campaigns already ticked parked devices.
         self.tick_site(if self.food_temperature_enabled() {
             self.elapsed_moves

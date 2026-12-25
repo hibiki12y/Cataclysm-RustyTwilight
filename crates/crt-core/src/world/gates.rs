@@ -41,6 +41,7 @@ pub const B_SEALED_CANS: u16 = OPEN; // B06
 pub const B_SURVIVOR_EFFECTS: u16 = OPEN; // B08
 pub const B_TAINTED_FOOD: u16 = OPEN; // B05
 pub const B_TERMINALS: u16 = OPEN; // B18
+pub const B_UNSAVED_AREAS: u16 = OPEN; // B13
 pub const B_VEHICLE_CONTENTS: u16 = OPEN; // B09
 pub const B_VEHICLE_LINKS: u16 = OPEN; // B09
 pub const B_VEHICLE_PARTS: u16 = OPEN; // B09

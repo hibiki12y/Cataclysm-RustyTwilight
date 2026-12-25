@@ -253,7 +253,7 @@ pub(crate) struct Annotations(Arc<Vec<Annotation>>);
 
 impl Annotations {
     /// Move every note, or drop it where `to` gives no square.
-    pub(super) fn relocate(mut self, to: impl Fn(Point) -> Option<Point>) -> Self {
+    pub(crate) fn relocate(mut self, to: impl Fn(Point) -> Option<Point>) -> Self {
         if !self.0.is_empty() {
             relocate(Arc::make_mut(&mut self.0), 0, to);
         }
@@ -364,7 +364,7 @@ impl Map<'_> {
 
     /// Add the notes of a room whose tiles are already here. They win over older ones, and
     /// notes that the room has built over go away.
-    pub(super) fn annotate(&mut self, origin: Point, room: Annotations) {
+    pub(crate) fn annotate(&mut self, origin: Point, room: Annotations) {
         if room.0.is_empty() && self.annotations.0.is_empty() {
             return;
         }

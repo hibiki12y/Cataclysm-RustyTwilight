@@ -24,6 +24,8 @@ pub enum WorldNews {
     SlimeHemmed,
     /// The survivor flung quills.
     Barbs,
+    /// Ground that BN never saved, of a terrain that CRT cannot draw (its BN id).
+    OpenGround(String),
 }
 
 /// The lines of BN's `eff_fun_hallu`.
@@ -40,6 +42,14 @@ pub enum HalluNews {
 }
 
 impl World<'_> {
+    pub(in crate::world) fn has_news(&self, news: &WorldNews) -> bool {
+        self.news.contains(news)
+    }
+
+    pub(in crate::world) fn drop_news(&mut self, news: &WorldNews) {
+        self.news.retain(|line| line != news);
+    }
+
     pub(in crate::world) fn tell_news(&mut self, news: WorldNews) {
         if self.news.len() < MOST {
             self.news.push(news);
@@ -48,6 +58,12 @@ impl World<'_> {
 
     /// Hand over what happened since the last call, oldest first.
     pub fn take_news(&mut self) -> Vec<WorldNews> {
-        std::mem::take(&mut self.news)
+        let news = std::mem::take(&mut self.news);
+        for line in &news {
+            if let WorldNews::OpenGround(id) = line {
+                self.told_open_ground(id);
+            }
+        }
+        news
     }
 }

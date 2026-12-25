@@ -185,6 +185,7 @@ impl MissionState {
             );
         }
         let game = &mut session.mission;
+        game.redraw_native_areas(&self.world)?;
         game.world.restore_snapshot(&self.world, |id| {
             if let Some(campaign) = &mut game.campaign {
                 return campaign.restore_region(data, id);

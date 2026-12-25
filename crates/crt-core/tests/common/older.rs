@@ -62,6 +62,10 @@ pub fn rewind(import: &mut Value, release: &str) {
     let complete = fields.remove("wave").is_some();
     // Wave 2 began to keep the start of the cataclysm.
     fields.remove("cataclysm");
+    // Wave 3 began to keep the overmap for the ground that BN never saved.
+    if minor < 210 {
+        fields.remove("atlas");
+    }
     // Wave 3 began to keep the calorie limit and the sleep state.
     if minor < 210 {
         for name in ["kcal_limit", "next_try", "cough_until"] {

@@ -80,6 +80,8 @@ mod native_explosives;
 mod native_factions;
 #[path = "bn_world/native_forage.rs"]
 mod native_forage;
+#[path = "bn_world/native_generation.rs"]
+mod native_generation;
 #[path = "bn_world/native_hordes.rs"]
 mod native_hordes;
 #[path = "bn_world/native_items.rs"]

@@ -190,6 +190,7 @@ impl Nearby {
         hordes: bool,
         keep_hallucinations: bool,
         mut fluids: Option<&mut super::fluids::Grids>,
+        mut atlas: Option<&mut super::Atlas>,
     ) -> Result<crate::world::settlement::Wiring> {
         let start = self.origin;
         let mut areas = std::iter::once(self)
@@ -216,6 +217,9 @@ impl Nearby {
             read_archive([mx, my], region.monster_map, &areas, &mut archived)?;
             if hordes {
                 super::hordes::read(region.monster_groups, &mut areas)?;
+            }
+            if let Some(atlas) = atlas.as_deref_mut() {
+                atlas.read([mx, my], &region.layers)?;
             }
             for city in region.cities {
                 journal.city([mx, my], [city.x, city.y], city.size)?;

@@ -56,6 +56,7 @@ use nearby::{check_values, Budget};
 pub(super) use nearby::{choose_spawn, Boarding, Journal, MAX_AREAS, MAX_NEW_OBJECTS};
 pub use nearby::{ImportLimit, LimitExceeded};
 pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
+pub(super) use nearby::{Unsaved, UnsavedState};
 mod options;
 pub(in crate::world) mod progress;
 pub(super) mod underwater;
@@ -140,6 +141,13 @@ pub struct BnSave {
     fluids: Option<super::settlement::NativeFluids>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     floors: Option<Vec<nearby::Nearby>>,
+    /// The overmap terrain of the imported world, for the ground that BN never saved.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    atlas: Option<Box<nearby::Atlas>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     actors: Option<actors::Actors>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -724,6 +732,7 @@ impl BnSave {
             statistics,
             loot_zones: LootZones::default(),
             memory: nearby::Memory::default(),
+            atlas: None,
             vitamins,
             caged_animals: native_world.then_some(cages),
             carried_animals,

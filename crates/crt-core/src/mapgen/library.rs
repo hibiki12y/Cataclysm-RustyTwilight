@@ -181,7 +181,7 @@ impl MapLibrary {
     }
 
     /// Whether the maps of the new rules were loaded. They come with the start maps.
-    pub(crate) fn has_rules(&self) -> bool {
+    pub fn has_rules(&self) -> bool {
         self.rules.is_some()
     }
 

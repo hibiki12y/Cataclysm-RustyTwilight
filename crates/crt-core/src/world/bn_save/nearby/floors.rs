@@ -344,7 +344,13 @@ impl BnSave {
             .get(&((p.y / 24 * 5 + p.x / 24) as u8))
             .map(String::as_str)
     }
-    pub(super) fn populate_floors(&self, w: &mut World<'_>) -> Result<()> {
+    /// With `drawing`, the ground that BN never saved is drawn on the parked floors.
+    pub(super) fn populate_floors(
+        &self,
+        w: &mut World<'_>,
+        drawing: Option<&super::generate::Drawing<'_>>,
+        unsupported: &mut std::collections::BTreeSet<String>,
+    ) -> Result<()> {
         let start = self.nearby.as_ref().context("no BN world")?;
         ensure!(
             w.elapsed_moves() == 0
@@ -376,7 +382,10 @@ impl BnSave {
             coolers.extend(area.materialize_cables(w, &mut fleet[begin..])?);
             links.extend(area.fleet.iter().map(|car| (begin, car.links.clone())));
             if idx > 0 {
-                let other = area.parked(w.map.catalog(), &fleet[begin..], self, idx, &id)?;
+                let mut other = area.parked(w.map.catalog(), &fleet[begin..], self, idx, &id)?;
+                if let Some(drawing) = drawing {
+                    unsupported.extend(drawing.fill(&mut other, area)?);
+                }
                 // No arrival square is specified. Importing the zone neither
                 // discovers a staircase nor creates a monster pursuit.
                 w.change_zone(&id, Some(other), None)?;

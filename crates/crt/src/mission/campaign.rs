@@ -558,6 +558,14 @@ impl Mission<'_> {
                 .is_some_and(|c| c.rules >= crate::mission::CampaignRules::StairGuide)
     }
 
+    /// The areas of an imported world that were drawn during play.
+    pub(crate) fn redraw_native_areas(&mut self, saved: &crt_core::WorldSnapshot) -> Result<()> {
+        match self.campaign.as_ref().filter(|c| c.imported) {
+            Some(c) => self.world.redraw_native_areas(saved, c.maps),
+            None => Ok(()),
+        }
+    }
+
     pub fn levels_enabled(&self) -> bool {
         self.campaign
             .as_ref()
@@ -571,7 +579,7 @@ impl Mission<'_> {
         if c.imported {
             return c.rules >= CampaignRules::NativeFloors
                 && !self.phase.finished()
-                && self.world.can_travel_native(dir);
+                && (self.world.can_travel_native(dir) || self.world.can_draw_native_floor(dir));
         }
         if !self.levels_enabled()
             || self.world.boarded_vehicle().is_some()
@@ -686,6 +694,7 @@ impl Mission<'_> {
         let c = self.campaign.as_ref().context("no campaign")?;
         let before = self.world.elapsed_moves();
         if c.imported {
+            self.world.draw_native_floor(c.maps, dir)?;
             self.world.travel_native(dir)?;
         } else if let Some(stairs) = c.stairs().filter(|s| s.matches_vertical(&self.world, dir)) {
             stairs.travel(&mut self.world)?;
@@ -898,12 +907,15 @@ impl Mission<'_> {
         // registered. A failed placement must leave the old gate intact.
         let mut next = self.clone();
         if let Some(campaign) = next.campaign.as_ref().filter(|c| c.imported) {
+            // Ground that BN never saved is drawn once the survivor sets out for it.
+            next.world.draw_native_neighbor(campaign.maps, dir)?;
             let before = next.world.elapsed_moves();
             if campaign.rules >= CampaignRules::NativeTransport && next.world.is_riding() {
                 next.world.ride_native_horizontal(dir)?;
             } else {
                 next.world.travel_native_horizontal(dir)?;
             }
+            next.populate_residents()?;
             next.clear_work_reports();
             next.last = Some((Outcome::Moved, next.world.elapsed_moves() - before));
             if next.world.hp() == 0 {

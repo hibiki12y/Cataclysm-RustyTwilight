@@ -370,6 +370,51 @@ impl<'a> Map<'a> {
         self.install_annotations(origin, site);
     }
 
+    /// Lay the squares of a section that BN never saved under a native map. `keep` takes
+    /// a square of this map and refuses those that the saved ground holds.
+    pub(crate) fn paste_unsaved(
+        &mut self,
+        origin: Point,
+        section: &Self,
+        keep: impl Fn(Point) -> bool,
+    ) {
+        let at = |p: Point| Point {
+            x: p.x + origin.x,
+            y: p.y + origin.y,
+        };
+        let squares = (0..section.height)
+            .flat_map(|y| (0..section.width).map(move |x| Point { x, y }))
+            .filter(|&p| keep(at(p)));
+        for p in squares {
+            let i = self.index(at(p)).expect("section inside the map");
+            self.cells[i] = section.cells[section.index(p).expect("section square")];
+            if let Some(&level) = section.blood.get(&(p.y, p.x)) {
+                self.mark_blood(at(p), level);
+            }
+        }
+        for (p, strength) in section.irradiated_squares() {
+            if keep(at(p)) {
+                self.radiation.set(at(p), strength);
+            }
+        }
+        self.initial_traps.extend(
+            section
+                .initial_traps
+                .iter()
+                .filter(|t| keep(at(t.position)))
+                .map(|t| t.offset(origin)),
+        );
+        self.initial_fields.extend(
+            section
+                .initial_fields
+                .iter()
+                .filter(|f| keep(at(f.position)))
+                .map(|f| f.offset(origin)),
+        );
+        let notes = section.annotations.clone();
+        self.annotate(origin, notes.relocate(|p| keep(at(p)).then_some(p)));
+    }
+
     pub fn width(&self) -> u16 {
         self.width
     }

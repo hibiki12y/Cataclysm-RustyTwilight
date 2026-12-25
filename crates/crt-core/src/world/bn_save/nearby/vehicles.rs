@@ -327,6 +327,11 @@ impl RawVehicle {
     }
 }
 impl Parked {
+    /// Whether a square is within `reach` of the mount of this vehicle.
+    pub(super) fn within(&self, p: Point, reach: u16) -> bool {
+        p.x.abs_diff(self.origin.x).max(p.y.abs_diff(self.origin.y)) <= reach
+    }
+
     /// BN saved it standing still with the engine off.
     pub(super) fn parked(&self) -> bool {
         !self.motion.engine_on && self.motion.velocity == 0
