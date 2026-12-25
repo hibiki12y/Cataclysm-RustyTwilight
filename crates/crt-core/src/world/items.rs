@@ -1076,6 +1076,10 @@ impl World<'_> {
         self.items.portions.insert(id, charges);
     }
 
+    pub(in crate::world) fn set_cargo_charges(&mut self, id: u64, charges: u16) {
+        self.items.portions.insert(id, charges);
+    }
+
     pub(super) fn spend_portion(&mut self, id: u64) {
         let count = self.pack_charges(id).unwrap_or(1);
         self.items.isolate(id);

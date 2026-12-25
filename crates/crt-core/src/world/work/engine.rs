@@ -567,12 +567,11 @@ impl World<'_> {
                 Stat::Perception => self.perception(),
             })
         };
-        let skill = |id: &str| {
-            if survivor {
-                i32::from(self.skill(id))
-            } else {
-                0
-            }
+        let resident_id = resident.map(|(id, _)| id);
+        let skill = |id: &str| match resident_id {
+            None => i32::from(self.skill(id)),
+            Some(npc) if self.in_wave(gates::NPC_WORK) => i32::from(self.resident_skill(npc, id)),
+            Some(_) => 0,
         };
         let quality = |id: &str| {
             held.iter()

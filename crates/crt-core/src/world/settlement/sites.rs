@@ -83,7 +83,7 @@ impl<'a> World<'a> {
         (self.site_work(zone, p) != Some(Work::Gone)).then_some(site)
     }
 
-    pub(super) fn has_live_site(&self, zone: &str, p: Point) -> bool {
+    pub(in crate::world) fn has_live_site(&self, zone: &str, p: Point) -> bool {
         self.saved_site(zone, p).is_some()
     }
 
@@ -93,6 +93,88 @@ impl<'a> World<'a> {
             .native
             .as_ref()
             .is_some_and(|floor| !floor.sites.is_empty())
+    }
+
+    /// Live unfinished construction squares on the active floor within
+    /// `range` of `from`.
+    pub(in crate::world) fn live_site_points(&self, from: Point, range: u32) -> Vec<Point> {
+        let Some(floor) = self.map.native.as_ref() else {
+            return Vec::new();
+        };
+        let zone = self.active_zone();
+        floor
+            .sites
+            .iter()
+            .map(|(p, _)| *p)
+            .filter(|&p| {
+                u32::from(p.x.abs_diff(from.x).max(p.y.abs_diff(from.y))) <= range
+                    && self.has_live_site(zone, p)
+            })
+            .collect()
+    }
+
+    /// Moves remaining for an unfinished construction seen from `stand`.
+    /// Err distinguishes dark, skill, and blocked states for blueprint chores.
+    pub(in crate::world) fn site_work_left(
+        &self,
+        p: Point,
+        stand: Point,
+        skills: &BTreeMap<String, u8>,
+        resident: bool,
+    ) -> Result<u32, &'static str> {
+        let site = self.saved_site(self.active_zone(), p).ok_or("blocked")?;
+        let plan = self.site_plan(site).ok_or("blocked")?;
+        if self.traps_enabled() && self.active_trap(p).is_none() {
+            return Err("blocked");
+        }
+        if !self.site_free(p) || self.harmful_field(p) {
+            return Err("blocked");
+        }
+        if !resident && self.standing_at(stand).check_site_light(site).is_err() {
+            return Err("dark");
+        }
+        if !plan
+            .skills
+            .iter()
+            .all(|(skill, &level)| skills.get(skill).copied().unwrap_or(0) >= level)
+        {
+            return Err("skill");
+        }
+        let left = self.site_left(p, site, plan);
+        let rate = if resident {
+            100_u64
+        } else {
+            u64::from(self.construction_rate())
+        };
+        Ok(match left.div_ceil(rate) as u32 {
+            0 => MOVES_PER_TURN,
+            n => n,
+        })
+    }
+
+    /// Complete an unfinished construction whose time a chore has already
+    /// paid. Returns `Ok(false)` if the site is no longer clear or free.
+    pub(in crate::world) fn finish_site_now(&mut self, p: Point) -> Result<bool> {
+        let Some(site) = self.saved_site(self.active_zone(), p) else {
+            return Ok(false);
+        };
+        let Some(plan) = self.site_plan(site) else {
+            return Ok(false);
+        };
+        if !self.work_site_clear(p) || !self.site_free(p) {
+            return Ok(false);
+        }
+        let mut next = self.clone();
+        let cell = next.map.at(p).context("outside the map")?;
+        let cell = next.built_cell(plan, cell)?;
+        next.clear_site_marker(p);
+        next.record_site(p, Work::Gone);
+        next.finish_build(p, plan, cell)?;
+        if next.current_build().is_some_and(|job| job.target == p) {
+            next.cancel_build();
+        }
+        *self = next;
+        Ok(true)
     }
 
     /// Whether the construction at `p` was finished or taken down.

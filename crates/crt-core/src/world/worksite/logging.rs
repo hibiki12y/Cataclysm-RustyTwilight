@@ -161,7 +161,11 @@ fn hand(world: &World<'_>, worker: Worker) -> Hand {
             Hand {
                 strength: npc.map_or(8, |n| i32::from(n.strength) + spell),
                 dexterity: 8,
-                fabrication: 0,
+                fabrication: if world.in_wave(gates::NPC_WORK) {
+                    world.resident_skill(id, "fabrication")
+                } else {
+                    0
+                },
                 at: npc.map_or(world.player, |n| n.position),
             }
         }

@@ -211,6 +211,9 @@ impl World<'_> {
     fn angler_survival(&self, worker: Worker) -> u8 {
         match worker {
             Worker::Survivor => self.skill("survival"),
+            Worker::Resident(id) if self.in_wave(gates::NPC_WORK) => {
+                self.resident_skill(id, "survival")
+            }
             Worker::Resident(_) => 0,
         }
     }

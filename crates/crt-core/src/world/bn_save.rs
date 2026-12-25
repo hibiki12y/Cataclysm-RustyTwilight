@@ -260,6 +260,12 @@ pub struct BnSave {
         skip_serializing_if = "Option::is_none"
     )]
     body_task: Option<nearby::BodyTask>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    multi_task: Option<nearby::MultiTask>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     native_records: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -765,6 +771,7 @@ impl BnSave {
             animal_work: None,
             item_task: None,
             body_task: None,
+            multi_task: None,
             native_inventory: true,
             native_records: false,
             native_provision: false,

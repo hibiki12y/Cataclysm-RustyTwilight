@@ -121,7 +121,7 @@ impl World<'_> {
         self.worked_moves(self.build_total(moves))
     }
     /// The moves of a whole project after CONSTRUCTION_SCALING.
-    pub(super) fn build_total(&self, moves: u32) -> u32 {
+    pub(in crate::world) fn build_total(&self, moves: u32) -> u32 {
         self.world_options().construction_moves(moves)
     }
     fn worked_moves(&self, total: u32) -> u32 {
@@ -278,6 +278,34 @@ impl World<'_> {
         next.consume_requirements(recipes, &needs, 1)?;
         next.finish_build(p, plan, cell)?;
         // A job that was paused on this square has nothing left to do.
+        if next.current_build().is_some_and(|job| job.target == p) {
+            next.cancel_build();
+        }
+        #[cfg(feature = "lua")]
+        next.lua_on_construction_complete(p, id);
+        *self = next;
+        Ok(())
+    }
+
+    /// The same as [`Self::construct_now`] for a resident standing at `stand`,
+    /// spending only `ids` so the survivor's pack is never touched.
+    pub(in crate::world) fn construct_by_resident(
+        &mut self,
+        p: Point,
+        stand: Point,
+        id: &str,
+        skills: &BTreeMap<String, u8>,
+        npc: u32,
+        ids: &[u64],
+    ) -> Result<()> {
+        let mut next = self.clone();
+        let probe = next.standing_at(stand);
+        let (plan, cell) = probe.blueprint(p, id, skills, Stage::Finish)?;
+        let recipes = next.map.catalog().recipe_catalog().ok();
+        let recipes = recipes.context("missing recipes")?;
+        let needs = recipes.resolve(&plan.requirements)?;
+        next.consume_from_ids(recipes, &needs, npc, ids)?;
+        next.finish_build(p, plan, cell)?;
         if next.current_build().is_some_and(|job| job.target == p) {
             next.cancel_build();
         }

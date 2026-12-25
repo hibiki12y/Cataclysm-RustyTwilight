@@ -569,6 +569,99 @@ impl World<'_> {
         Ok(planner.search(0, Plan::default())?.is_some())
     }
 
+    /// Consume `requirements` strictly from `ids` (ground stacks, deduplicated
+    /// by batch head, resident-carried cargo components when `npc` owns them,
+    /// and non-consumed cargo tools), without touching survivor inventory or
+    /// implants.
+    pub(in crate::world) fn consume_from_ids(
+        &mut self,
+        recipes: &RecipeCatalog,
+        requirements: &Requirements,
+        npc: u32,
+        ids: &[u64],
+    ) -> Result<Consumption> {
+        let carried_by_npc: BTreeSet<u64> = self
+            .npc(npc)
+            .and_then(|n| n.gear.as_ref())
+            .map_or_else(BTreeSet::new, |g| g.carried.iter().copied().collect());
+        let mut seen = BTreeSet::new();
+        let mut stock = Vec::new();
+        for &id in ids {
+            if !seen.insert(id) {
+                continue;
+            }
+            if let Some((_, batch)) = self.items.batch(id) {
+                self.push_source(id, batch, &mut stock);
+            } else if let Some(&batch) = self.items.cargo.get(&id) {
+                let start = stock.len();
+                self.push_source(id, batch, &mut stock);
+                if let Some(entry) = stock.get_mut(start) {
+                    if !carried_by_npc.contains(&id) {
+                        entry.component = false;
+                        entry.available = 1;
+                    }
+                    entry.fuel = 0;
+                    entry.cells = None;
+                }
+                stock.truncate(start + 1);
+            }
+        }
+        stock.sort_by_key(|s| (s.fuel, s.id));
+        let mut planner = Planner {
+            recipes,
+            stock,
+            requirements,
+            batch: 1,
+            budget: 65_536,
+            nearby_fire: false,
+            implants: Vec::new(),
+            implant_j: 0,
+            fixtures: Vec::new(),
+        };
+        let plan = planner
+            .search(0, Plan::default())?
+            .context("missing requirements")?;
+        let mut usage = plan.report;
+        let mut ground = Vec::new();
+        let mut cargo_spent = Vec::new();
+        for spent in usage.components.drain(..) {
+            if spent.holder.is_none() && self.items.cargo.contains_key(&spent.id) {
+                cargo_spent.push(spent);
+            } else {
+                ground.push(spent);
+            }
+        }
+        usage.components = ground;
+        self.apply_consumption(&usage);
+        for spent in cargo_spent {
+            let count = spent.count as u16;
+            let Some(item) = self.cargo_item(spent.id) else {
+                continue;
+            };
+            let kind = item.kind;
+            let remaining = self
+                .pack_charges_for(item)
+                .unwrap_or(1)
+                .saturating_sub(count);
+            if kind == crate::world::Item::Bandage {
+                let mut alive = true;
+                for _ in 0..count {
+                    alive = self.consume_cargo_portion(spent.id);
+                }
+                if !alive {
+                    self.drop_spent_gear(npc, spent.id);
+                }
+            } else if remaining == 0 {
+                if !self.consume_cargo_portion(spent.id) {
+                    self.drop_spent_gear(npc, spent.id);
+                }
+            } else {
+                self.items.portions.insert(spent.id, remaining);
+            }
+        }
+        Ok(usage)
+    }
+
     /// Use the same reach and sealed-storage checks as manual pickup.
     pub fn check_requirements(
         &self,

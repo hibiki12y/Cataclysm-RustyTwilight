@@ -136,7 +136,9 @@ impl World<'_> {
             return TileAction::Skip(SkipReason::Blocked);
         }
         let wanted = multiple::plot_seed(self, at);
-        if let Some((seed_id, req_flag)) = multiple::find_carried_seed(self, wanted.as_deref()) {
+        if let Some((seed_id, req_flag)) =
+            multiple::find_carried_seed(self, worker, wanted.as_deref())
+        {
             if cell.terrain.flags.contains(&req_flag) {
                 if self.weather().map_or(true, |w| w.temperature_c >= 10.) {
                     return TileAction::Sow { seed: seed_id };
@@ -208,10 +210,44 @@ impl World<'_> {
     }
 }
 
-fn fresh(world: &World<'_>) -> Farming {
+impl World<'_> {
+    /// The farming steps of the chore for either worker.
+    fn farm_harvest(&mut self, worker: Worker, at: Point) -> bool {
+        match worker {
+            Worker::Survivor => self.harvest(at, self.skill("survival")).is_ok(),
+            Worker::Resident(id) => {
+                let level = self.resident_skill(id, "survival");
+                self.work_site_clear(at) && self.reap(at, level).is_ok()
+            }
+        }
+    }
+
+    fn farm_till(&mut self, worker: Worker, at: Point) -> bool {
+        match worker {
+            Worker::Survivor => matches!(self.till_now(at), Ok(true)),
+            Worker::Resident(_) => {
+                self.work_site_clear(at)
+                    && self.map().at(at).is_some_and(|c| {
+                        c.terrain.flags.contains("PLOWABLE") && c.furniture.is_none()
+                    })
+                    && self.items_at(at).is_empty()
+                    && self.lay_terrain(at, "t_dirtmound").is_ok()
+            }
+        }
+    }
+
+    fn farm_sow(&mut self, worker: Worker, at: Point, seed: u64) -> bool {
+        match worker {
+            Worker::Survivor => matches!(self.sow_now(at, seed), Ok(true)),
+            Worker::Resident(id) => matches!(self.sow_from_gear(id, at, seed), Ok(true)),
+        }
+    }
+}
+
+fn fresh(world: &World<'_>, worker: Worker) -> Farming {
     Farming {
-        rest: multiple::zone_squares(world, ZONE, multiple::PLOT_RANGE),
-        run: world.running,
+        rest: multiple::zone_squares(world, worker, ZONE, multiple::PLOT_RANGE),
+        run: worker == Worker::Survivor && world.running,
         ..Farming::default()
     }
 }
@@ -228,12 +264,12 @@ fn new_skip_lines(notes: &mut Farming) -> Vec<Words> {
 
 fn choices(world: &World<'_>, worker: Worker, target: &Target) -> Vec<Choice> {
     if !world.in_wave(gates::UI_MULTI_WORK_FARM)
-        || worker != Worker::Survivor
+        || (worker != Worker::Survivor && !world.in_wave(gates::NPC_WORK))
         || *target != Target::Here
     {
         return Vec::new();
     }
-    if multiple::zone_squares(world, ZONE, multiple::PLOT_RANGE).is_empty() {
+    if multiple::zone_squares(world, worker, ZONE, multiple::PLOT_RANGE).is_empty() {
         return Vec::new();
     }
     vec![Choice::default()]
@@ -249,7 +285,7 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
     if let Some(why) = world.hindered(order.worker) {
         return Err(why);
     }
-    let mut notes = fresh(world);
+    let mut notes = fresh(world, order.worker);
     if notes.rest.is_empty() {
         return Err(Words::new(
             "근처에 밭 구역이 없습니다.",
@@ -277,7 +313,7 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
 }
 
 fn start(world: &mut World<'_>, work: &mut Work) -> Result<()> {
-    let mut notes = fresh(world);
+    let mut notes = fresh(world, work.order.worker);
     let moves = world
         .next_farming(work.order.worker, &mut notes)
         .context("no farm work")?;
@@ -313,7 +349,7 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
             let done = world
                 .place_of(worker)
                 .is_some_and(|here| chebyshev(here, at) <= 1)
-                && world.harvest(at, world.skill("survival")).is_ok();
+                && world.farm_harvest(worker, at);
             if done {
                 notes.harvested = notes.harvested.saturating_add(1);
             } else {
@@ -327,7 +363,7 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
             let done = world
                 .place_of(worker)
                 .is_some_and(|here| chebyshev(here, at) <= 1)
-                && matches!(world.till_now(at), Ok(true));
+                && world.farm_till(worker, at);
             if done {
                 notes.tilled = notes.tilled.saturating_add(1);
             } else {
@@ -341,7 +377,7 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
             let done = world
                 .place_of(worker)
                 .is_some_and(|here| chebyshev(here, at) <= 1)
-                && matches!(world.sow_now(at, seed), Ok(true));
+                && world.farm_sow(worker, at, seed);
             if done {
                 notes.sown = notes.sown.saturating_add(1);
             } else {
@@ -380,6 +416,10 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
 
 fn check(world: &World<'_>, work: &Work) -> Result<()> {
     ensure!(work.order.target == Target::Here, "farming has no target");
+    ensure!(
+        work.order.worker == Worker::Survivor || world.in_wave(gates::NPC_WORK),
+        "resident cannot farm plots in this save"
+    );
     let notes: Farming = serde_json::from_value(work.notes.clone())?;
     let map = world
         .zone_map(&work.zone)
@@ -455,7 +495,7 @@ mod tests {
     #[test]
     fn missing_tool_skips_and_reports_once() {
         let w = yard(Some(Wave::CURRENT));
-        let mut notes = fresh(&w);
+        let mut notes = fresh(&w, Worker::Survivor);
         assert_eq!(notes.rest.len(), 2);
         let mut copy = w.clone();
         assert!(copy.next_farming(Worker::Survivor, &mut notes).is_none());
@@ -545,6 +585,19 @@ mod tests {
         });
         bad.notes = serde_json::to_value(&restored).unwrap();
         assert!(check(&w, &bad).is_err());
+
+        // Earlier release refuses a resident worker on `farm_plots`.
+        let old_w = yard(Wave::of_release("0.209.0"));
+        let resident_order = Order {
+            worker: Worker::Resident(1),
+            target: Target::Here,
+            pick: String::new(),
+            tool: None,
+            answer: Default::default(),
+        };
+        let mut resident_work = Work::new(&w, &FARM, resident_order, &Default::default());
+        resident_work.notes = serde_json::to_value(Farming::default()).unwrap();
+        assert!(check(&old_w, &resident_work).is_err());
 
         // A stale Harvest on a tile with no crop must skip `Blocked` and pop the square.
         let mut stale = Farming {

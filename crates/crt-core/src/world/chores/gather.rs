@@ -15,8 +15,13 @@ use std::collections::BTreeSet;
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{chebyshev, multiple, told, Approach};
+use super::{
+    chebyshev,
+    fetch::{Bring, Errand, Haul, Supply},
+    multiple, told, Approach,
+};
 use crate::{
+    crafting::{Component, Quality, Requirements},
     world::{
         gates,
         items::has_flag,
@@ -43,10 +48,12 @@ const WAYS: u64 = 9;
 const FINE_VISION: f32 = 4.;
 const MOST_REASONS: usize = 32;
 const MOST_REASON: usize = 512;
+const FETCH_LIMIT: u16 = 32;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Kind {
     Butcher,
+    Dissect,
     Mine,
     Trees,
     Planks,
@@ -54,8 +61,9 @@ enum Kind {
 }
 
 impl Kind {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Butcher,
+        Self::Dissect,
         Self::Mine,
         Self::Trees,
         Self::Planks,
@@ -64,7 +72,7 @@ impl Kind {
 
     fn zone(self) -> &'static str {
         match self {
-            Self::Butcher => "LOOT_CORPSE",
+            Self::Butcher | Self::Dissect => "LOOT_CORPSE",
             Self::Mine => "MINING",
             Self::Trees => "CHOP_TREES",
             Self::Planks => "LOOT_WOOD",
@@ -76,6 +84,7 @@ impl Kind {
     fn singles(self) -> &'static [&'static str] {
         match self {
             Self::Butcher => &["butcher_full"],
+            Self::Dissect => &["dissect"],
             Self::Mine => &[],
             Self::Trees => &["chop_tree", "chop_logs"],
             Self::Planks => &["chop_planks"],
@@ -86,6 +95,7 @@ impl Kind {
     fn job(self) -> &'static Job {
         match self {
             Self::Butcher => &BUTCHER,
+            Self::Dissect => &DISSECT,
             Self::Mine => &MINE,
             Self::Trees => &TREES,
             Self::Planks => &PLANKS,
@@ -123,6 +133,12 @@ pub(in crate::world) const BUTCHER: Job = gather_job!(
     "구역의 시체 해체",
     "Butcher corpses in zones"
 );
+pub(in crate::world) const DISSECT: Job = gather_job!(
+    "multi_dissect",
+    Dissect,
+    "구역의 시체 해부",
+    "Dissect corpses in zones"
+);
 pub(in crate::world) const MINE: Job =
     gather_job!("multi_mine", Mine, "채광 구역 파기", "Mine zones");
 pub(in crate::world) const TREES: Job = gather_job!(
@@ -146,6 +162,7 @@ enum Deed {
     Step(Point),
     Open(Point),
     Held,
+    Fetch(Haul),
     /// The single action at `at`, with its own record.
     Single {
         at: Point,
@@ -179,11 +196,17 @@ struct Gathering {
     reported: BTreeSet<(String, String)>,
     #[serde(default, skip_serializing_if = "is_zero")]
     done: u32,
+    #[serde(default, skip_serializing_if = "is_zero_u16")]
+    fetches: u16,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     run: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_zero_u16(n: &u16) -> bool {
     *n == 0
 }
 
@@ -223,6 +246,10 @@ fn no_tool(kind: Kind) -> Words {
             "해체 도구가 없어 건너뛰었습니다.",
             "Skipped corpses: no butchering tool.",
         ),
+        Kind::Dissect => (
+            "해부 도구가 없어 건너뛰었습니다.",
+            "Skipped corpses: no dissecting tool.",
+        ),
         Kind::Mine => (
             "채광 도구가 없어 건너뛰었습니다.",
             "Skipped rock: no digging tool.",
@@ -246,37 +273,49 @@ fn too_dark() -> Words {
 
 impl World<'_> {
     /// The carried item with the most of `quality`, BN `best_quality_item`.
-    fn best_quality(&self, quality: &str) -> Option<u64> {
+    fn best_quality(&self, worker: Worker, quality: &str) -> Option<u64> {
         let recipes = self.map().catalog().recipe_catalog().ok()?;
-        self.instances()
-            .filter(|item| item.position.is_none())
-            .filter_map(|item| {
-                let level = recipes.quality(self.item_id(item.kind), quality)?;
-                (level >= 1).then_some((level, std::cmp::Reverse(item.id)))
+        self.gather_items(worker)
+            .into_iter()
+            .filter_map(|(id, kind)| {
+                let level = recipes.quality(self.item_id(kind), quality)?;
+                (level >= 1).then_some((level, std::cmp::Reverse(id)))
             })
             .max()
             .map(|(_, id)| id.0)
     }
 
-    fn carried_rod(&self) -> Option<u64> {
-        self.instances()
-            .filter(|item| item.position.is_none())
-            .filter(|item| {
-                self.item_definition(item.kind).is_some_and(|def| {
+    /// Everything the worker has, worn and wielded too.
+    fn gather_items(&self, worker: Worker) -> Vec<(u64, crate::Item)> {
+        match worker {
+            Worker::Survivor => self
+                .instances()
+                .filter(|item| item.position.is_none())
+                .map(|item| (item.id, item.kind))
+                .collect(),
+            Worker::Resident(_) => self.carried_by(worker),
+        }
+    }
+
+    fn carried_rod(&self, worker: Worker) -> Option<u64> {
+        self.gather_items(worker)
+            .into_iter()
+            .filter(|&(_, kind)| {
+                self.item_definition(kind).is_some_and(|def| {
                     def.use_actions.contains("FISH_ROD")
                         || def.uses.values().any(|used| used.action == "FISH_ROD")
                 })
             })
-            .map(|item| item.id)
+            .map(|(id, _)| id)
             .min()
     }
 
     /// The tool of BN's `mine_activity`: a charged jackhammer, else a pick.
-    fn mining_tool(&self) -> Option<(u64, bool)> {
+    fn mining_tool(&self, worker: Worker) -> Option<(u64, bool)> {
         let carried = || {
-            self.instances()
-                .filter(|item| item.position.is_none())
-                .filter_map(|item| Some((item.id, self.item_definition(item.kind)?)))
+            self.gather_items(worker)
+                .into_iter()
+                .filter_map(|(id, kind)| Some((id, self.item_definition(kind)?)))
         };
         let hammer = |def: &crate::catalog::ItemDefinition| {
             def.use_actions.contains("JACKHAMMER")
@@ -329,64 +368,145 @@ impl World<'_> {
             .min()
     }
 
+    /// Requirements for fetching the tool of `kind` from loot zones (`Bring::Hand`).
+    fn tool_requirements(&self, kind: Kind) -> Requirements {
+        let qual = |id: &str| Requirements {
+            components: Vec::new(),
+            tools: Vec::new(),
+            qualities: vec![vec![Quality {
+                id: id.into(),
+                level: 1,
+                amount: 1,
+            }]],
+        };
+        match kind {
+            Kind::Butcher => qual("BUTCHER"),
+            Kind::Dissect => qual("CUT_FINE"),
+            Kind::Trees | Kind::Planks => qual("AXE"),
+            Kind::Fish => qual("FISHING"),
+            Kind::Mine => {
+                let mut tools = Vec::new();
+                for def in self.map().catalog().item_definitions() {
+                    let is_jackhammer = def.use_actions.contains("JACKHAMMER")
+                        || def.uses.values().any(|used| used.action == "JACKHAMMER");
+                    if is_jackhammer {
+                        let count = i32::try_from(def.charges_per_use.max(1)).unwrap_or(i32::MAX);
+                        tools.push(Component {
+                            id: def.id.clone(),
+                            count,
+                            recoverable: false,
+                        });
+                    } else if def.flags.contains("DIG_TOOL") {
+                        tools.push(Component {
+                            id: def.id.clone(),
+                            count: -1,
+                            recoverable: false,
+                        });
+                    }
+                }
+                tools.sort_by(|a, b| a.id.cmp(&b.id));
+                Requirements {
+                    components: Vec::new(),
+                    tools: vec![tools],
+                    qualities: Vec::new(),
+                }
+            }
+        }
+    }
+
+    fn tool_haul(&self, kind: Kind, worker: Worker) -> Option<Haul> {
+        let stand = self.place_of(worker)?;
+        let needs = self.tool_requirements(kind);
+        match self.supply(&Errand {
+            worker,
+            needs: &needs,
+            stand,
+            bring: Bring::Hand,
+        }) {
+            Supply::Fetch(haul) => Some(haul),
+            Supply::Ready | Supply::Missing(_) => None,
+        }
+    }
+
     /// Whether `at` has work of this kind: not at all, or not with what the
-    /// survivor has, with the reason.
-    fn gatherable(&self, kind: Kind, at: Point) -> Option<Result<(), Words>> {
+    /// worker has, with the reason.
+    fn gatherable(
+        &self,
+        kind: Kind,
+        worker: Worker,
+        at: Point,
+    ) -> Option<Result<(), (bool, Words)>> {
         let cell = self.map().at(at)?;
         let (there, tool) = match kind {
             Kind::Butcher => (
                 !self.bodies_on(at).is_empty(),
-                multiple::has_quality(self, Worker::Survivor, "BUTCHER", 1)
-                    || self.mutation_modifiers().butchering_quality > 0,
+                multiple::has_quality(self, worker, "BUTCHER", 1)
+                    || worker == Worker::Survivor
+                        && self.mutation_modifiers().butchering_quality > 0,
             ),
-            Kind::Mine => (has_flag(cell, "MINEABLE"), self.mining_tool().is_some()),
+            Kind::Dissect => (
+                !self.bodies_on(at).is_empty(),
+                multiple::has_quality(self, worker, "CUT_FINE", 1),
+            ),
+            Kind::Mine => (
+                has_flag(cell, "MINEABLE"),
+                self.mining_tool(worker).is_some(),
+            ),
             Kind::Trees => (
                 has_flag(cell, "TREE") || matches!(cell.terrain.id.as_str(), "t_trunk" | "t_stump"),
-                self.best_quality("AXE").is_some(),
+                self.best_quality(worker, "AXE").is_some(),
             ),
             Kind::Planks => (
                 self.logs_on(at).is_some(),
-                self.best_quality("AXE").is_some(),
+                self.best_quality(worker, "AXE").is_some(),
             ),
             Kind::Fish => (
                 has_flag(cell, "DEEP_WATER") && has_flag(cell, "FISHABLE"),
-                self.carried_rod().is_some(),
+                self.carried_rod(worker).is_some(),
             ),
         };
         if !there {
             return None;
         }
         Some(if !tool {
-            Err(no_tool(kind))
-        } else if self.fine_vision() > FINE_VISION {
-            Err(too_dark())
+            Err((true, no_tool(kind)))
+        } else if worker == Worker::Survivor && self.fine_vision() > FINE_VISION {
+            Err((false, too_dark()))
         } else if kind == Kind::Mine && self.vehicle_at(at).is_some() {
-            Err(Words::new(
-                "차량이 있는 칸은 팔 수 없습니다.",
-                "There is a vehicle in the way.",
+            Err((
+                false,
+                Words::new(
+                    "차량이 있는 칸은 팔 수 없습니다.",
+                    "There is a vehicle in the way.",
+                ),
             ))
         } else {
             Ok(())
         })
     }
 
-    /// The single action at `at`, now that the survivor stands beside it.
-    fn single(&mut self, kind: Kind, at: Point) -> Result<(Deed, u32), Words> {
+    /// The single action at `at`, now that the worker stands beside it.
+    fn single(&mut self, kind: Kind, worker: Worker, at: Point) -> Result<(Deed, u32), Words> {
         if kind == Kind::Mine {
-            return self.mining_blow(at);
+            return self.mining_blow(worker, at);
         }
         let gone = || Words::new("할 일이 없습니다.", "There is nothing to do here.");
         let order = |target, pick: String, tool| Order {
-            worker: Worker::Survivor,
+            worker,
             target,
             pick,
             tool,
             answer: Answer::None,
         };
         let (id, order) = match kind {
-            Kind::Butcher => {
+            Kind::Butcher | Kind::Dissect => {
+                let job_id = if kind == Kind::Dissect {
+                    "dissect"
+                } else {
+                    "butcher_full"
+                };
                 let mut refusal = None;
-                let job = Job::named("butcher_full").ok_or_else(gone)?;
+                let job = Job::named(job_id).ok_or_else(gone)?;
                 let found = self.bodies_on(at).into_iter().find_map(|(slot, died)| {
                     let order = order(Target::Corpse(slot), died.to_string(), None);
                     match (job.plan)(self, &order) {
@@ -404,17 +524,17 @@ impl World<'_> {
             }
             Kind::Trees => {
                 let standing = self.map().at(at).is_some_and(|c| has_flag(c, "TREE"));
-                let tool = self.best_quality("AXE");
+                let tool = self.best_quality(worker, "AXE");
                 let id = if standing { "chop_tree" } else { "chop_logs" };
                 (id, order(Target::Square(at), String::new(), tool))
             }
             Kind::Planks => {
                 let log = self.logs_on(at).ok_or_else(gone)?;
-                let tool = self.best_quality("AXE");
+                let tool = self.best_quality(worker, "AXE");
                 ("chop_planks", order(Target::Item(log), String::new(), tool))
             }
             Kind::Fish => {
-                let tool = self.carried_rod();
+                let tool = self.carried_rod(worker);
                 ("fish", order(Target::Square(at), String::new(), tool))
             }
             Kind::Mine => return Err(gone()),
@@ -451,12 +571,15 @@ impl World<'_> {
     }
 
     /// The time of BN's `mine_activity`.
-    fn mining_blow(&self, at: Point) -> Result<(Deed, u32), Words> {
-        let (tool, powered) = self.mining_tool().ok_or_else(|| no_tool(Kind::Mine))?;
-        let strength = self
-            .spell_survivor()
-            .map_or(8, |s| u32::from(s.strength))
-            .min(MAX_STAT);
+    fn mining_blow(&self, worker: Worker, at: Point) -> Result<(Deed, u32), Words> {
+        let (tool, powered) = self
+            .mining_tool(worker)
+            .ok_or_else(|| no_tool(Kind::Mine))?;
+        let strength = match worker {
+            Worker::Survivor => self.spell_survivor().map_or(8, |s| u32::from(s.strength)),
+            Worker::Resident(id) => self.npc(id).map_or(8, |n| u32::from(n.strength)),
+        }
+        .min(MAX_STAT);
         let (base, each) = if powered {
             (HAMMER_MOVES, HAMMER_PER_STRENGTH)
         } else {
@@ -480,6 +603,7 @@ impl World<'_> {
     /// BN `pickaxe_finish` and `jackhammer_finish`.
     fn mine_through(
         &mut self,
+        worker: Worker,
         at: Point,
         tool: u64,
         total: u32,
@@ -506,6 +630,10 @@ impl World<'_> {
         } else {
             self.batter_down(at, 999, 25, rolls);
         }
+        // A resident's hunger and breath are not the survivor's.
+        if worker != Worker::Survivor {
+            return;
+        }
         let mut exertion = total;
         if self.has_mutation("STOCKY_TROGLO") {
             exertion /= 2;
@@ -527,35 +655,75 @@ impl World<'_> {
     }
 
     /// The nearest square of the zones with work, after the present goal.
-    fn next_goal(&self, kind: Kind, notes: &mut Gathering) -> Option<Point> {
-        let at = self.player;
-        let mut squares = multiple::zone_squares(self, kind.zone(), multiple::PLOT_RANGE);
+    /// Also returns a tool haul when the worker lacks the tool but one lies in a loot zone.
+    fn next_goal(
+        &self,
+        kind: Kind,
+        worker: Worker,
+        notes: &mut Gathering,
+    ) -> Option<Result<Point, Haul>> {
+        let at = self.place_of(worker)?;
+        let mut squares = multiple::zone_squares(self, worker, kind.zone(), multiple::PLOT_RANGE);
         squares.sort_by_key(|&p| (Some(p) != notes.goal, self.distance_to(at, p), p.y, p.x));
         for square in squares {
             if notes.bad.contains(&square) {
                 continue;
             }
-            match self.gatherable(kind, square) {
+            match self.gatherable(kind, worker, square) {
                 None => {}
-                Some(Err(why)) => notes.skip(why),
-                Some(Ok(())) => return Some(square),
+                Some(Err((true, why))) => {
+                    if notes.fetches < FETCH_LIMIT {
+                        if let Some(haul) = self.tool_haul(kind, worker) {
+                            return Some(Err(haul));
+                        }
+                    }
+                    notes.skip(why);
+                }
+                Some(Err((false, why))) => notes.skip(why),
+                Some(Ok(())) => return Some(Ok(square)),
             }
         }
         None
     }
 
     /// The next step or action, with its moves. None when nothing is left.
-    fn zone_gather(&mut self, kind: Kind, notes: &mut Gathering) -> Option<u32> {
+    fn zone_gather(&mut self, kind: Kind, worker: Worker, notes: &mut Gathering) -> Option<u32> {
         loop {
-            let goal = self.next_goal(kind, notes)?;
+            let goal = match self.next_goal(kind, worker, notes)? {
+                Ok(goal) => goal,
+                Err(haul) => {
+                    let Some(stand) = self.stand_for(worker, haul.from) else {
+                        notes.skip(no_tool(kind));
+                        return None;
+                    };
+                    match self.approach(worker, stand, notes.run) {
+                        Approach::There => {
+                            notes.act = Some(Deed::Fetch(haul));
+                            return Some(self.haul_moves(&haul).max(1));
+                        }
+                        Approach::Go(super::Act::Step(p), cost) => {
+                            notes.act = Some(Deed::Step(p));
+                            return Some(cost);
+                        }
+                        Approach::Go(super::Act::Open(p), cost) => {
+                            notes.act = Some(Deed::Open(p));
+                            return Some(cost);
+                        }
+                        Approach::Go(..) | Approach::Blocked => {
+                            notes.skip(no_tool(kind));
+                            return None;
+                        }
+                    }
+                }
+            };
             notes.goal = Some(goal);
-            let Some(stand) = self.stand_for(Worker::Survivor, goal) else {
+            let Some(stand) = self.stand_for(worker, goal) else {
                 notes.skip(unreachable());
                 notes.give_up(goal);
                 continue;
             };
-            match self.approach(Worker::Survivor, stand, notes.run) {
-                Approach::There => match self.single(kind, goal) {
+            match self.approach(worker, stand, notes.run) {
+                Approach::There => match self.single(kind, worker, goal) {
                     Ok((deed, moves)) => {
                         notes.act = Some(deed);
                         return Some(moves);
@@ -583,11 +751,11 @@ impl World<'_> {
 
     /// Whether the single action can no longer happen where the survivor is:
     /// then the work walks back or looks for other work.
-    fn lost(&self, at: Point, work: &Work) -> bool {
-        let tool_gone = work.order.tool.is_some_and(|id| {
-            self.instance(id)
-                .map_or(true, |item| item.position.is_some())
-        });
+    fn lost(&self, worker: Worker, at: Point, work: &Work) -> bool {
+        let tool_gone = work
+            .order
+            .tool
+            .is_some_and(|id| !self.gather_items(worker).iter().any(|&(own, _)| own == id));
         let target_gone = match work.order.target {
             Target::Corpse(slot) => !self
                 .bodies_on(at)
@@ -595,7 +763,10 @@ impl World<'_> {
                 .any(|&(found, died)| found == slot && died.to_string() == work.order.pick),
             _ => false,
         };
-        chebyshev(self.player, at) > 1 || tool_gone || target_gone
+        self.place_of(worker)
+            .map_or(true, |here| chebyshev(here, at) > 1)
+            || tool_gone
+            || target_gone
     }
 }
 
@@ -636,7 +807,8 @@ fn which_way() -> Words {
 fn open(world: &World<'_>, kind: Kind) -> bool {
     world.in_wave(gates::UI_MULTI_WORK_GATHER)
         && world.settlement_enabled()
-        && (kind != Kind::Butcher || world.butchery_methods_enabled())
+        && (!matches!(kind, Kind::Butcher | Kind::Dissect) || world.butchery_methods_enabled())
+        && (kind != Kind::Dissect || world.in_wave(gates::ITEMS_DISSECTION))
         && kind
             .singles()
             .iter()
@@ -644,7 +816,11 @@ fn open(world: &World<'_>, kind: Kind) -> bool {
 }
 
 fn choices(world: &World<'_>, worker: Worker, target: &Target, kind: Kind) -> Vec<Choice> {
-    if worker != Worker::Survivor || *target != Target::Here || !open(world, kind) {
+    if (worker != Worker::Survivor
+        && !(matches!(kind, Kind::Mine | Kind::Planks) && world.in_wave(gates::NPC_WORK)))
+        || *target != Target::Here
+        || !open(world, kind)
+    {
         return Vec::new();
     }
     if asks_way(world, kind) {
@@ -654,7 +830,7 @@ fn choices(world: &World<'_>, worker: Worker, target: &Target, kind: Kind) -> Ve
             ..Choice::default()
         }];
     }
-    if multiple::zone_squares(world, kind.zone(), multiple::PLOT_RANGE).is_empty() {
+    if multiple::zone_squares(world, worker, kind.zone(), multiple::PLOT_RANGE).is_empty() {
         return Vec::new();
     }
     vec![Choice::default()]
@@ -677,11 +853,11 @@ fn plan(world: &World<'_>, order: &Order, kind: Kind) -> Result<Plan, Words> {
         return Err(why);
     }
     let mut notes = Gathering {
-        run: world.running,
+        run: world.running && order.worker == Worker::Survivor,
         ..Gathering::default()
     };
     let mut scratch = world.clone();
-    let Some(moves) = scratch.zone_gather(kind, &mut notes) else {
+    let Some(moves) = scratch.zone_gather(kind, order.worker, &mut notes) else {
         let first = notes.lines().into_iter().next();
         return Err(first.unwrap_or_else(|| {
             Words::new(
@@ -695,11 +871,11 @@ fn plan(world: &World<'_>, order: &Order, kind: Kind) -> Result<Plan, Words> {
 
 fn start(world: &mut World<'_>, work: &mut Work, kind: Kind) -> Result<()> {
     let mut notes = Gathering {
-        run: world.running,
+        run: world.running && work.order.worker == Worker::Survivor,
         ..Gathering::default()
     };
     work.total = world
-        .zone_gather(kind, &mut notes)
+        .zone_gather(kind, work.order.worker, &mut notes)
         .context("nothing to gather")?;
     work.notes = serde_json::to_value(notes)?;
     Ok(())
@@ -712,7 +888,7 @@ fn ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
     let Ok(Some(Deed::Single { at, work: inner })) = notes_of(work).map(|n| n.act) else {
         return Ok(());
     };
-    if world.lost(at, &inner) {
+    if world.lost(work.order.worker, at, &inner) {
         return Ok(());
     }
     let job = Job::named(&inner.job).ok_or_else(unreachable)?;
@@ -742,7 +918,7 @@ fn turn(world: &mut World<'_>, work: &mut Work) -> Result<Flow> {
     let flow = match &mut notes.act {
         Some(Deed::Single { at, work: inner }) => {
             let at = *at;
-            if world.lost(at, inner) {
+            if world.lost(work.order.worker, at, inner) {
                 notes.act = None;
                 Flow::Done
             } else {
@@ -801,8 +977,17 @@ fn finish(world: &mut World<'_>, work: &mut Work, kind: Kind) -> Result<Finish> 
             world.take_step(worker, super::Act::Open(p), work.total, &mut notes.run)?;
         }
         Some(Deed::Held) | None => {}
+        Some(Deed::Fetch(haul)) => {
+            notes.fetches = notes.fetches.saturating_add(1);
+            if world.bring(worker, &haul)?.is_none() || notes.fetches >= FETCH_LIMIT {
+                notes.skip(no_tool(kind));
+                if let Some(goal) = notes.goal {
+                    notes.give_up(goal);
+                }
+            }
+        }
         Some(Deed::Single { at, work: inner }) => {
-            if !world.lost(at, &inner) {
+            if !world.lost(worker, at, &inner) {
                 let job = Job::named(&inner.job).context("unknown single action")?;
                 let mut now = synced(work, &inner);
                 now.worked = now.total;
@@ -814,31 +999,41 @@ fn finish(world: &mut World<'_>, work: &mut Work, kind: Kind) -> Result<Finish> 
             }
         }
         Some(Deed::Mine { at, tool, .. }) => {
-            let here = chebyshev(world.player, at) <= 1
-                && world.instance(tool).is_some_and(|i| i.position.is_none())
+            let here = world
+                .place_of(worker)
+                .is_some_and(|p| chebyshev(p, at) <= 1)
+                && world.gather_items(worker).iter().any(|&(id, _)| id == tool)
                 && world.map().at(at).is_some_and(|c| has_flag(c, "MINEABLE"));
             if here {
                 let mut rolls = work.rolls;
-                world.mine_through(at, tool, work.total, &mut rolls);
+                world.mine_through(worker, at, tool, work.total, &mut rolls);
                 work.rolls = rolls;
                 notes.done = notes.done.saturating_add(1);
-                said.push(Words::new("다 팠습니다.", "You finish digging."));
+                said.push(told(
+                    world,
+                    worker,
+                    Words::new("다 팠습니다.", "You finish digging."),
+                ));
                 if world.map().at(at).is_some_and(|c| has_flag(c, "MINEABLE")) {
                     notes.give_up(at);
                 }
             }
         }
     }
-    let next = if world.hp > 0 {
-        world.zone_gather(kind, &mut notes)
+    let next = if world.place_of(worker).is_some() {
+        world.zone_gather(kind, worker, &mut notes)
     } else {
         None
     };
     said.extend(notes.lines().into_iter().map(|w| told(world, worker, w)));
     if next.is_none() {
-        said.push(Words::new(
-            format!("구역 작업을 마쳤습니다 ({}회).", notes.done),
-            format!("Finished the zone work (actions: {}).", notes.done),
+        said.push(told(
+            world,
+            worker,
+            Words::new(
+                format!("구역 작업을 마쳤습니다 ({}회).", notes.done),
+                format!("Finished the zone work (actions: {}).", notes.done),
+            ),
         ));
     } else {
         work.notes = serde_json::to_value(notes)?;
@@ -852,6 +1047,12 @@ fn check(world: &World<'_>, work: &Work, kind: Kind) -> Result<()> {
         "zone work has no target"
     );
     ensure!(Kind::of(&work.job) == Some(kind), "unexpected zone work");
+    ensure!(open(world, kind), "zone work is unavailable in this save");
+    ensure!(
+        work.order.worker == Worker::Survivor
+            || (matches!(kind, Kind::Mine | Kind::Planks) && world.in_wave(gates::NPC_WORK)),
+        "resident cannot run this zone work"
+    );
     let notes = notes_of(work)?;
     let map = world
         .zone_map(&work.zone)
@@ -861,6 +1062,7 @@ fn check(world: &World<'_>, work: &Work, kind: Kind) -> Result<()> {
         notes.goal.into_iter().all(inside) && notes.bad.iter().copied().all(inside),
         "invalid zone work squares"
     );
+    ensure!(notes.fetches <= FETCH_LIMIT, "too many tool fetches");
     ensure!(
         [&notes.skipped, &notes.reported].into_iter().all(|set| {
             set.len() <= MOST_REASONS
@@ -873,6 +1075,13 @@ fn check(world: &World<'_>, work: &Work, kind: Kind) -> Result<()> {
     let mut tree = false;
     match &notes.act {
         None | Some(Deed::Held) => {}
+        Some(Deed::Fetch(haul)) => ensure!(
+            haul.count > 0
+                && haul.to.is_none()
+                && inside(haul.from)
+                && (1..=world.items.last_id).contains(&haul.item),
+            "invalid tool fetch"
+        ),
         Some(Deed::Step(p) | Deed::Open(p)) => ensure!(inside(*p), "invalid step"),
         Some(Deed::Mine { at, tool, .. }) => ensure!(
             kind == Kind::Mine && inside(*at) && (1..=world.items.last_id).contains(tool),

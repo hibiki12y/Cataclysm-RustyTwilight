@@ -336,7 +336,11 @@ pub(super) const SURVIVAL: Feature = Feature {
     wave: gates::NPC_SURVIVAL,
     check: Some(check),
     gear: repeat_gear,
-    busy: |w, npc| w.in_wave(gates::NPC_SURVIVAL) && w.resident_plan(npc).is_some(),
+    busy: |w, npc| {
+        w.in_wave(gates::NPC_SURVIVAL)
+            && !(w.in_wave(gates::NPC_WORK) && npc.features.labor.is_some())
+            && w.resident_plan(npc).is_some()
+    },
     act: |w, actor| w.look_after(actor),
     ..Feature::NONE
 };
@@ -988,6 +992,14 @@ impl<'a> World<'a> {
         }
         let &Actor { id, at, .. } = actor;
         let npc = self.npc(id).expect("resident");
+        if self.in_wave(gates::NPC_WORK) && npc.features.labor.is_some() {
+            self.community
+                .as_mut()
+                .expect("enabled")
+                .errands
+                .remove(&id);
+            return None;
+        }
         let Some(plan) = self.resident_plan(npc) else {
             self.community
                 .as_mut()
@@ -1128,28 +1140,49 @@ impl<'a> World<'a> {
                 }
             }
             &Supply::Held(item) => {
-                if self.spend_stored(item, food) {
-                    return;
-                }
-                let npc = self.npc_mut(id);
-                if let Some(gear) = &mut npc.gear {
-                    gear.weapon = gear.weapon.filter(|&i| i != item);
-                    gear.worn.retain(|&i| i != item);
-                    gear.carried.retain(|&i| i != item);
-                    if gear.ids().next().is_none() {
-                        npc.gear = None;
-                    }
-                }
-                let state = self.state_mut(id);
-                match state.found.iter().position(|&i| i == item) {
-                    Some(index) => {
-                        state.found.remove(index);
-                    }
-                    None => {
-                        state.spent.insert(item);
-                    }
+                if !self.spend_stored(item, food) {
+                    self.drop_spent_gear(id, item);
                 }
             }
+        }
+    }
+
+    /// Take an item that no longer exists out of the resident's gear, and
+    /// update the feature that owns it so save/restore stays consistent.
+    pub(in crate::world) fn drop_spent_gear(&mut self, id: u32, item: u64) {
+        if self.take_fetched(id, item) {
+            return;
+        }
+        let in_found = self
+            .npc(id)
+            .and_then(|n| n.features.survival.as_ref())
+            .is_some_and(|s| s.found.contains(&item));
+        let in_kit_got = self
+            .npc(id)
+            .and_then(|n| n.features.kit.as_ref())
+            .is_some_and(|k| k.got.contains(&item));
+        let npc = self.npc_mut(id);
+        if let Some(gear) = &mut npc.gear {
+            gear.weapon = gear.weapon.filter(|&i| i != item);
+            gear.worn.retain(|&i| i != item);
+            gear.carried.retain(|&i| i != item);
+            if gear.ids().next().is_none() {
+                npc.gear = None;
+            }
+        }
+        if in_found {
+            let state = self.state_mut(id);
+            state.found.retain(|&i| i != item);
+            self.tidy(id);
+        } else if in_kit_got {
+            if let Some(kit) = &mut self.npc_mut(id).features.kit {
+                kit.lose(item, false);
+                if kit.is_empty() {
+                    self.npc_mut(id).features.kit = None;
+                }
+            }
+        } else {
+            self.state_mut(id).spent.insert(item);
         }
     }
 

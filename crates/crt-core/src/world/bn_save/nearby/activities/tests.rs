@@ -142,6 +142,14 @@ fn every_row_names_real_types() {
         "ACT_QUARTER",
         "ACT_DISMEMBER",
         "ACT_BUILD",
+        "ACT_MULTIPLE_BUTCHER",
+        "ACT_MULTIPLE_DISSECT",
+        "ACT_MULTIPLE_CHOP_PLANKS",
+        "ACT_MULTIPLE_CHOP_TREES",
+        "ACT_MULTIPLE_CONSTRUCTION",
+        "ACT_MULTIPLE_FARM",
+        "ACT_MULTIPLE_FISH",
+        "ACT_MULTIPLE_MINE",
     ] {
         assert!(ids.contains(id), "{id}");
     }

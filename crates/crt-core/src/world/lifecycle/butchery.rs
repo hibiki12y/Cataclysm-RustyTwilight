@@ -215,28 +215,34 @@ impl World<'_> {
     }
 
     /// The squares within [`RANGE`], without a look at walls, as BN.
-    fn workshop(&self) -> impl Iterator<Item = Point> {
-        let at = self.player;
+    fn workshop(at: Point) -> impl Iterator<Item = Point> {
         let around = |n: u16| n.saturating_sub(RANGE)..=n.saturating_add(RANGE);
         around(at.x).flat_map(move |x| around(at.y).map(move |y| Point { x, y }))
     }
 
     /// A place to hang a large body and a flat surface for its parts.
     pub(super) fn can_hang_and_lay(&self) -> Result<(), Words> {
+        let held = |flag: &str| self.item_flag_in_reach(flag);
+        self.hang_and_lay_at(self.player, &held)
+    }
+
+    /// The same as [`World::can_hang_and_lay`] around `at`, where `held` tells
+    /// whether the butcher has an item with a flag.
+    fn hang_and_lay_at(&self, at: Point, held: &dyn Fn(&str) -> bool) -> Result<(), Words> {
         let terrain_or_furniture = |flag: &str| {
-            self.workshop().any(|p| {
+            Self::workshop(at).any(|p| {
                 self.map
                     .at(p)
                     .is_some_and(|c| crate::world::items::has_flag(c, flag))
             })
         };
-        let rack = self.workshop().any(|p| {
+        let rack = Self::workshop(at).any(|p| {
             self.map
                 .at(p)
                 .is_some_and(|c| c.furniture.is_some_and(|f| f.flags.contains("BUTCHER_EQ")))
                 || self.vehicle_mount_flag(p, "BUTCHER_EQ")
-        }) || self.item_flag_in_reach("BUTCHER_RACK");
-        let rope = self.item_flag_in_reach("BUTCHERY_ROPE");
+        }) || held("BUTCHER_RACK");
+        let rope = held("BUTCHERY_ROPE");
         if !(rack || rope && terrain_or_furniture("TREE")) {
             return Err(if rope {
                 words(
@@ -252,8 +258,8 @@ impl World<'_> {
         }
         // BN asks only the vehicle under the survivor, anywhere in it.
         if terrain_or_furniture("FLAT_SURF")
-            || self.vehicle_flag(self.player, "FLAT_SURF")
-            || self.item_flag_in_reach("FLAT_SURFACE")
+            || self.vehicle_flag(at, "FLAT_SURF")
+            || held("FLAT_SURFACE")
         {
             Ok(())
         } else {
@@ -262,6 +268,139 @@ impl World<'_> {
                 "You need a table or a flat surface nearby.",
             ))
         }
+    }
+
+    /// The quality of a resident's best butchering tool, BN `has_quality`.
+    fn resident_quality(&self, npc: u32, quality: &str) -> Option<i16> {
+        let recipes = self.map.catalog().recipe_catalog().ok()?;
+        self.carried_by(Worker::Resident(npc))
+            .into_iter()
+            .filter_map(|(_, kind)| recipes.quality(self.item_id(kind), quality))
+            .max()
+            .filter(|&level| level >= 1)
+    }
+
+    fn resident_pace_moves(&self, npc: u32, activity: &str, raw: u32) -> u32 {
+        let rate = match self.activity_pace(activity, Worker::Resident(npc)) {
+            crate::world::work::Pace::Fixed(r) | crate::world::work::Pace::Worker(r) => {
+                u64::from(r.max(1))
+            }
+        };
+        (u64::from(raw) * 100).div_ceil(rate) as u32
+    }
+
+    /// The moves of BN's full butchery by a resident beside the body, the
+    /// only way a resident butchers. None without a tool or the place a big
+    /// body needs.
+    pub(in crate::world) fn resident_cut_moves(&self, npc: u32, slot: usize) -> Option<u32> {
+        if !self.butchery_methods_enabled() {
+            return None;
+        }
+        self.resident_quality(npc, "BUTCHER")?;
+        let at = self.npc(npc)?.position;
+        let body = self.corpses().find(|c| c.slot == slot)?;
+        if at
+            .x
+            .abs_diff(body.position.x)
+            .max(at.y.abs_diff(body.position.y))
+            > 1
+        {
+            return None;
+        }
+        let def = self.species(body)?;
+        if def.size_rank() >= 2 {
+            let held = |flag: &str| {
+                self.carried_by(Worker::Resident(npc))
+                    .into_iter()
+                    .any(|(_, kind)| {
+                        self.item_definition(kind)
+                            .is_some_and(|d| d.flags.contains(flag))
+                    })
+            };
+            self.hang_and_lay_at(at, &held).ok()?;
+        }
+        let raw = raw_moves(def.size_rank(), Method::Full, &body.carved);
+        Some(self.resident_pace_moves(npc, "ACT_BUTCHER_FULL", raw))
+    }
+
+    /// BN's `butcher_finish` for a resident, placing drops at the corpse.
+    pub(in crate::world) fn resident_cut(&mut self, npc: u32, slot: usize) -> Result<()> {
+        let body = self
+            .corpses()
+            .find(|c| c.slot == slot)
+            .context("no body")?
+            .clone();
+        let def = self
+            .map
+            .catalog()
+            .monster_definition(&body.monster)
+            .context("unknown species")?;
+        let mut hands = Hands {
+            survival: self.resident_skill(npc, "survival"),
+            quality: self.resident_quality(npc, "BUTCHER"),
+            dexterity: 8,
+        };
+        let mut rolls = self.lifecycle_rolls(slot, body.died_at, b"butchery");
+        if hands.care(&mut rolls) <= -15 && rolls.below(2) == 0 {
+            self.mess(body.position, def, &mut rolls);
+            return self.use_up(slot);
+        }
+        let carved = body.carved.clone();
+        let size = def.size_rank();
+        let mut cut = |part, n, rolls: &mut _| share(Method::Full, size, &carved, part, n, rolls);
+        self.take_products_at(body.position, &body, &mut hands, &mut cut, &mut rolls)?;
+        self.use_up(slot)
+    }
+
+    /// The moves of BN's dissection by a resident beside the body.
+    pub(in crate::world) fn resident_dissect_moves(&self, npc: u32, slot: usize) -> Option<u32> {
+        const DISSECT_BASE: [u32; 5] = [15_000, 30_000, 45_000, 60_000, 180_000];
+        if !self.butchery_methods_enabled() || !self.in_wave(gates::ITEMS_DISSECTION) {
+            return None;
+        }
+        self.resident_quality(npc, "CUT_FINE")?;
+        let at = self.npc(npc)?.position;
+        let body = self.corpses().find(|c| c.slot == slot)?;
+        if at
+            .x
+            .abs_diff(body.position.x)
+            .max(at.y.abs_diff(body.position.y))
+            > 1
+        {
+            return None;
+        }
+        let def = self.species(body)?;
+        if def.size_rank() >= 2 {
+            let held = |flag: &str| {
+                self.carried_by(Worker::Resident(npc))
+                    .into_iter()
+                    .any(|(_, kind)| {
+                        self.item_definition(kind)
+                            .is_some_and(|d| d.flags.contains(flag))
+                    })
+            };
+            self.hang_and_lay_at(at, &held).ok()?;
+        }
+        let raw = DISSECT_BASE[usize::from(def.size_rank().min(4))];
+        Some(self.resident_pace_moves(npc, "ACT_DISSECT", raw))
+    }
+
+    /// Finish BN's dissection for a resident, placing bionics at the corpse.
+    pub(in crate::world) fn resident_dissect(&mut self, npc: u32, slot: usize) -> Result<()> {
+        let body = self
+            .corpses()
+            .find(|c| c.slot == slot)
+            .context("no body")?
+            .clone();
+        let fine = i32::from(self.resident_quality(npc, "CUT_FINE").unwrap_or(0));
+        let firstaid = i32::from(self.resident_skill(npc, "firstaid"));
+        let electronics = i32::from(self.resident_skill(npc, "electronics"));
+        let raw_roll = fine + (firstaid + electronics) / 2;
+        let dmg = i32::from(super::yields::damage_level(body.damage.into()));
+        let roll = (raw_roll - dmg).max(1);
+        let mut rolls = self.lifecycle_rolls(slot, body.died_at, b"dissection");
+        self.take_bionics_at(body.position, &body, roll, &mut rolls)?;
+        self.use_up(slot)
     }
 
     /// Whether the body itself still allows the method.

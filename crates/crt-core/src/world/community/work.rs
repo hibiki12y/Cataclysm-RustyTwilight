@@ -11,56 +11,102 @@ use super::features::{Actor, Feature, Turn};
 use super::{Duty, World};
 use crate::{
     world::{
-        chores::{sorting::SORT, Approach},
+        chores::{
+            build::BUILD,
+            farm::FARM,
+            gather::{MINE, PLANKS},
+            sorting::SORT,
+            Approach,
+        },
         gates,
-        work::{Order, Target, Work, WorkEnd, Worker},
+        work::{Job, Order, Target, Work, WorkEnd, Worker},
         ZoneSearch, YOUR_FOLLOWERS,
     },
-    Point, MOVES_PER_TURN,
+    Point,
 };
 
 /// `ACTIVITY_SEARCH_DISTANCE` of BN.
 const RANGE: u32 = 60;
-/// The time of the survivor's plot work.
-const TILL_MOVES: u32 = 300 * MOVES_PER_TURN;
+/// Far more than the raw moves of any body.
+const MOST_CUT: u32 = 100_000_000;
 
 /// What a companion can be asked to do.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LaborKind {
     Sort,
+    /// Farming: harvest, till and sow, BN's `do_farming`.
     Till,
     ChopTrees,
+    ChopPlanks,
     Fish,
+    Mine,
+    Butcher,
+    Dissect,
+    Build,
 }
 
 impl LaborKind {
-    pub const ALL: [Self; 4] = [Self::Sort, Self::Till, Self::ChopTrees, Self::Fish];
+    pub const ALL: [Self; 9] = [
+        Self::Sort,
+        Self::Till,
+        Self::ChopTrees,
+        Self::ChopPlanks,
+        Self::Fish,
+        Self::Mine,
+        Self::Butcher,
+        Self::Dissect,
+        Self::Build,
+    ];
+
+    /// The zone job that does this work from where the resident stands.
+    fn chore(self) -> Option<&'static Job> {
+        match self {
+            Self::Sort => Some(&SORT),
+            Self::Till => Some(&FARM),
+            Self::ChopPlanks => Some(&PLANKS),
+            Self::Mine => Some(&MINE),
+            Self::Build => Some(&BUILD),
+            Self::ChopTrees | Self::Fish | Self::Butcher | Self::Dissect => None,
+        }
+    }
 
     fn zone(self) -> &'static str {
         match self {
             Self::Sort => "LOOT_UNSORTED",
             Self::Till => "FARM_PLOT",
             Self::ChopTrees => "CHOP_TREES",
+            Self::ChopPlanks => "LOOT_WOOD",
             Self::Fish => "FISHING_SPOT",
+            Self::Mine => "MINING",
+            Self::Butcher | Self::Dissect => "LOOT_CORPSE",
+            Self::Build => "CONSTRUCTION_BLUEPRINT",
         }
     }
 
     fn jobs(self) -> &'static [&'static str] {
         match self {
             Self::Sort => &["sort_loot"],
-            Self::Till => &[],
+            Self::Till => &["farm_plots"],
             Self::ChopTrees => &["chop_tree", "chop_logs"],
+            Self::ChopPlanks => &["multi_chop_planks"],
             Self::Fish => &["fish"],
+            Self::Mine => &["multi_mine"],
+            Self::Butcher | Self::Dissect => &[],
+            Self::Build => &["build_blueprint"],
         }
     }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Tilling {
+struct Cut {
     at: Point,
+    slot: usize,
+    died: u64,
     left: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    dissect: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -74,7 +120,7 @@ pub(super) struct Labor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     job: Option<Box<Work>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    till: Option<Tilling>,
+    cut: Option<Cut>,
     /// Squares that could not be worked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skipped: Vec<Point>,
@@ -92,15 +138,35 @@ pub(super) const LABOR: Feature = Feature {
             .zone_map(&labor.zone)
             .context("work of a resident on an unknown floor")?;
         ensure!(
+            labor.job.is_none() || labor.cut.is_none(),
+            "conflicting resident work state"
+        );
+        ensure!(
+            match labor.kind {
+                LaborKind::Butcher => world.butchery_methods_enabled(),
+                LaborKind::Dissect => {
+                    world.butchery_methods_enabled() && world.in_wave(gates::ITEMS_DISSECTION)
+                }
+                _ => true,
+            },
+            "unavailable resident labor"
+        );
+        ensure!(
             labor.skipped.iter().all(|&p| map.at(p).is_some()),
             "invalid skipped squares"
         );
-        if let Some(till) = labor.till {
+        if let Some(cut) = labor.cut {
+            let matches_kind = if cut.dissect {
+                labor.kind == LaborKind::Dissect
+            } else {
+                labor.kind == LaborKind::Butcher
+            };
             ensure!(
-                labor.kind == LaborKind::Till
-                    && map.at(till.at).is_some()
-                    && (1..=TILL_MOVES).contains(&till.left),
-                "invalid tilling of a resident"
+                matches_kind
+                    && map.at(cut.at).is_some()
+                    && cut.died <= world.elapsed_moves
+                    && (1..=MOST_CUT).contains(&cut.left),
+                "invalid butchering of a resident"
             );
         }
         if let Some(work) = &labor.job {
@@ -144,8 +210,25 @@ impl World<'_> {
                 n.alive() && n.zone == self.active_zone() && self.resident_labor(id) != Some(kind)
             })
             && match kind {
-                LaborKind::Sort => self.sort_order(id).is_some(),
-                _ => self.labor_tool(id, kind) && !self.labor_squares(id, kind).is_empty(),
+                LaborKind::Sort
+                | LaborKind::Till
+                | LaborKind::ChopPlanks
+                | LaborKind::Mine
+                | LaborKind::Build => self.chore_order(id, kind).is_some(),
+                LaborKind::ChopTrees | LaborKind::Fish => {
+                    self.labor_tool(id, kind) && !self.labor_squares(id, kind).is_empty()
+                }
+                LaborKind::Butcher => {
+                    self.butchery_methods_enabled()
+                        && self.labor_tool(id, kind)
+                        && !self.labor_squares(id, kind).is_empty()
+                }
+                LaborKind::Dissect => {
+                    self.butchery_methods_enabled()
+                        && self.in_wave(gates::ITEMS_DISSECTION)
+                        && self.labor_tool(id, kind)
+                        && !self.labor_squares(id, kind).is_empty()
+                }
             }
     }
 
@@ -160,7 +243,7 @@ impl World<'_> {
             previous,
             zone,
             job: None,
-            till: None,
+            cut: None,
             skipped: Vec::new(),
         });
         Ok(())
@@ -199,8 +282,13 @@ impl World<'_> {
                         .is_some_and(|level| level >= 1)
                 };
                 match kind {
-                    LaborKind::Sort => true,
-                    LaborKind::Till => quality("DIG"),
+                    LaborKind::Sort
+                    | LaborKind::Till
+                    | LaborKind::ChopPlanks
+                    | LaborKind::Mine
+                    | LaborKind::Build => true,
+                    LaborKind::Butcher => quality("BUTCHER"),
+                    LaborKind::Dissect => quality("CUT_FINE"),
                     LaborKind::ChopTrees => quality("AXE"),
                     LaborKind::Fish => self.item_definition(item.kind).is_some_and(|def| {
                         def.use_actions.contains("FISH_ROD")
@@ -216,12 +304,13 @@ impl World<'_> {
             return false;
         };
         match kind {
-            LaborKind::Sort => true,
-            LaborKind::Till => {
-                cell.terrain.flags.contains("PLOWABLE")
-                    && cell.furniture.is_none()
-                    && self.crop_at(at).is_none()
-                    && self.items_at(at).is_empty()
+            LaborKind::Sort
+            | LaborKind::Till
+            | LaborKind::ChopPlanks
+            | LaborKind::Mine
+            | LaborKind::Build => true,
+            LaborKind::Butcher | LaborKind::Dissect => {
+                self.corpses().any(|body| body.position == at)
             }
             LaborKind::ChopTrees => {
                 cell.terrain.flags.contains("TREE")
@@ -264,7 +353,8 @@ impl World<'_> {
         squares
     }
 
-    fn sort_order(&self, id: u32) -> Option<(Order, crate::world::work::Plan)> {
+    fn chore_order(&self, id: u32, kind: LaborKind) -> Option<(Order, crate::world::work::Plan)> {
+        let job = kind.chore()?;
         let order = Order {
             worker: Worker::Resident(id),
             target: Target::Here,
@@ -272,10 +362,10 @@ impl World<'_> {
             tool: None,
             answer: Default::default(),
         };
-        if !self.in_wave(SORT.wave) {
+        if !self.in_wave(job.wave) || (job.choices)(self, order.worker, &order.target).is_empty() {
             return None;
         }
-        let plan = (SORT.plan)(self, &order).ok()?;
+        let plan = (job.plan)(self, &order).ok()?;
         Some((order, plan))
     }
 
@@ -310,15 +400,21 @@ impl World<'_> {
         }
         let moves = npc.moves;
         if let Some(mut work) = labor.job.take() {
-            let sorting = labor.kind == LaborKind::Sort;
+            let zoned = labor.kind.chore().is_some();
             match self.carry_on(&mut work, moves) {
                 Ok(report) => {
                     let npc = self.npc_mut(id);
                     npc.moves = npc.moves.saturating_sub(report.moves);
                     match report.end {
                         WorkEnd::Spent => labor.job = Some(work),
-                        WorkEnd::Finished if !sorting => {}
-                        _ if !sorting => {
+                        WorkEnd::Finished if !zoned => {
+                            if labor.kind == LaborKind::Fish {
+                                if let Target::Square(p) = work.order.target {
+                                    labor.skipped.push(p);
+                                }
+                            }
+                        }
+                        _ if !zoned => {
                             if let Target::Square(p) = work.order.target {
                                 labor.skipped.push(p);
                             }
@@ -338,31 +434,43 @@ impl World<'_> {
                     self.npc_mut(id).moves = 0;
                 }
             }
-        } else if let Some(mut till) = labor.till {
-            if actor.at.x.abs_diff(till.at.x) > 1
-                || actor.at.y.abs_diff(till.at.y) > 1
-                || !self.labor_wanted(labor.kind, till.at)
-                || !self.labor_tool(id, labor.kind)
-            {
-                labor.till = None;
+        } else if let Some(mut cut) = labor.cut {
+            let lies = self
+                .corpses()
+                .any(|b| b.slot == cut.slot && b.died_at == cut.died && b.position == cut.at);
+            let possible = if cut.dissect {
+                self.resident_dissect_moves(id, cut.slot).is_some()
             } else {
-                let spent = moves.min(till.left);
-                till.left -= spent;
+                self.resident_cut_moves(id, cut.slot).is_some()
+            };
+            if actor.at.x.abs_diff(cut.at.x) > 1
+                || actor.at.y.abs_diff(cut.at.y) > 1
+                || !lies
+                || !possible
+            {
+                labor.cut = None;
+            } else {
+                let spent = moves.min(cut.left);
+                cut.left -= spent;
                 self.npc_mut(id).moves -= spent;
-                labor.till = Some(till);
-                if till.left == 0 {
-                    labor.till = None;
-                    // `till_now` is the survivor's and wants them beside.
-                    if !self.work_site_clear(till.at)
-                        || self.lay_terrain(till.at, "t_dirtmound").is_err()
-                    {
-                        labor.skipped.push(till.at);
+                labor.cut = Some(cut);
+                if cut.left == 0 {
+                    labor.cut = None;
+                    let mut next = self.clone();
+                    let result = if cut.dissect {
+                        next.resident_dissect(id, cut.slot)
+                    } else {
+                        next.resident_cut(id, cut.slot)
+                    };
+                    match result {
+                        Ok(()) => *self = next,
+                        Err(_) => labor.skipped.push(cut.at),
                     }
                 }
             }
-        } else if labor.kind == LaborKind::Sort {
-            let work = self.sort_order(id).and_then(|(order, plan)| {
-                let work = Box::new(Work::new(self, &SORT, order, &plan));
+        } else if let Some(chore) = labor.kind.chore() {
+            let work = self.chore_order(id, labor.kind).and_then(|(order, plan)| {
+                let work = Box::new(Work::new(self, chore, order, &plan));
                 self.start_labor_job(work)
             });
             let Some(work) = work else {
@@ -395,11 +503,29 @@ impl World<'_> {
         };
         match self.approach(worker, stand, false) {
             Approach::There => {
-                if labor.kind == LaborKind::Till {
-                    labor.till = Some(Tilling {
-                        at: target,
-                        left: TILL_MOVES,
-                    });
+                if matches!(labor.kind, LaborKind::Butcher | LaborKind::Dissect) {
+                    let dissect = labor.kind == LaborKind::Dissect;
+                    let cut = self
+                        .corpses()
+                        .filter(|body| body.position == target)
+                        .find_map(|body| {
+                            let left = if dissect {
+                                self.resident_dissect_moves(id, body.slot)?
+                            } else {
+                                self.resident_cut_moves(id, body.slot)?
+                            };
+                            Some(Cut {
+                                at: target,
+                                slot: body.slot,
+                                died: body.died_at,
+                                left: left.clamp(1, MOST_CUT),
+                                dissect,
+                            })
+                        });
+                    match cut {
+                        Some(cut) => labor.cut = Some(cut),
+                        None => labor.skipped.push(target),
+                    }
                     return;
                 }
                 let work = self

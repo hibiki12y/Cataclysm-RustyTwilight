@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     chebyshev,
     fetch::{Bring, Errand, Haul, Supply},
-    told, Approach,
+    multiple, told, Approach,
 };
 use crate::{
     crafting::Requirements,
@@ -98,6 +98,8 @@ enum BuildAct {
     Held,
     Haul(Haul),
     Build(String),
+    ResumeSite,
+    Deconstruct(String),
 }
 
 /// The square in work and where the worker stands for it. The materials are
@@ -150,18 +152,34 @@ impl Building {
     }
 }
 
+/// What a marked square or live unfinished site asks for.
+enum SquareKind {
+    Unfinished,
+    Blueprint(String),
+}
+
 /// What can be done for one square from one stand.
 enum SquareWork {
     Done,
     Fetch(Haul),
     Build(String, u32),
+    ResumeSite(u32),
+    Deconstruct(String, u32),
     Skip(SkipReason, Option<Words>),
 }
 
-/// The marked squares within `range` of the survivor and the group that each
-/// asks for.
-fn blueprint_squares(world: &World<'_>, range: u32) -> BTreeMap<(u16, u16), String> {
+/// Blueprint squares and live unfinished sites within `range` of `worker`,
+/// excluding `CONSTRUCTION_IGNORE`. Unfinished sites take priority as in BN.
+fn work_squares(world: &World<'_>, worker: Worker, range: u32) -> BTreeMap<(u16, u16), SquareKind> {
     let mut found = BTreeMap::new();
+    let Some(here) = world.place_of(worker) else {
+        return found;
+    };
+    let ignored = |p: Point| {
+        world
+            .zone_square(p)
+            .is_some_and(|sq| world.has_loot_zone(IGNORE, &sq, YOUR_FOLLOWERS))
+    };
     for zone in world.loot_zones() {
         let ZoneOptions::Blueprint { group, .. } = zone.options() else {
             continue;
@@ -170,12 +188,14 @@ fn blueprint_squares(world: &World<'_>, range: u32) -> BTreeMap<(u16, u16), Stri
             continue;
         }
         for p in world.loot_zone_squares(zone) {
-            let ignored = world
-                .zone_square(p)
-                .is_some_and(|sq| world.has_loot_zone(IGNORE, &sq, YOUR_FOLLOWERS));
-            if !ignored && u32::from(chebyshev(world.player, p)) <= range {
-                found.insert((p.y, p.x), group.clone());
+            if !ignored(p) && u32::from(chebyshev(here, p)) <= range {
+                found.insert((p.y, p.x), SquareKind::Blueprint(group.clone()));
             }
+        }
+    }
+    for p in world.live_site_points(here, range) {
+        if !ignored(p) {
+            found.insert((p.y, p.x), SquareKind::Unfinished);
         }
     }
     found
@@ -217,12 +237,104 @@ impl World<'_> {
             || plan.post_furniture.as_deref() == Some(furniture)
     }
 
+    fn build_duration(&self, worker: Worker, moves: u32) -> u32 {
+        if worker == Worker::Survivor {
+            self.construction_time(moves)
+        } else {
+            self.build_total(moves)
+        }
+    }
+
+    /// Evaluate a deconstruction blueprint group (`deconstruct_furniture`, etc.)
+    /// against `data.takedowns()`.
+    fn takedown_work(
+        &self,
+        worker: Worker,
+        site: Site,
+        group: &str,
+        busy: &[Point],
+    ) -> Option<SquareWork> {
+        if !self.in_wave(gates::ITEMS_DECONSTRUCTION_TAKE_APART) {
+            return None;
+        }
+        let data = self.map().catalog();
+        let members: Vec<_> = data.takedowns().filter(|t| t.group == group).collect();
+        if members.is_empty() {
+            return None;
+        }
+        let recipes = data.recipe_catalog().ok()?;
+        let at = site.target;
+        if self.harmful_field(at) {
+            return Some(SquareWork::Skip(SkipReason::Blocked, None));
+        }
+        let probe = self.standing_at(site.stand);
+        let check_light = worker == Worker::Survivor;
+        let mut fit = Vec::new();
+        let mut reason = SkipReason::Blocked;
+        for plan in members {
+            let skills: BTreeMap<_, _> = plan
+                .skills
+                .keys()
+                .map(|s| (s.clone(), multiple::worker_skill(self, worker, s)))
+                .collect();
+            if plan.skills.iter().any(|(s, &level)| skills[s] < level) {
+                reason = SkipReason::Skill;
+                continue;
+            }
+            match probe.takedown_fit_at(at, &plan.id, &skills, check_light) {
+                Ok(true) => fit.push(plan),
+                Ok(false) => reason = SkipReason::Dark,
+                Err(_) => {}
+            }
+        }
+        if fit.is_empty() {
+            return Some(SquareWork::Skip(reason, None));
+        }
+        let drop = probe.drop_spot(worker, site.stand, busy);
+        let supply = |plan: &crate::Takedown| {
+            let needs = recipes.resolve(&plan.requirements).ok()?;
+            Some(self.supply(&Errand {
+                worker,
+                needs: &needs,
+                stand: site.stand,
+                bring: Bring::Beside(drop.unwrap_or(site.stand)),
+            }))
+        };
+        if let Some(plan) = fit
+            .iter()
+            .find(|p| matches!(supply(p), Some(Supply::Ready)))
+        {
+            return Some(SquareWork::Deconstruct(
+                plan.id.clone(),
+                self.build_duration(worker, plan.duration_moves),
+            ));
+        }
+        let mut lacking = None;
+        for plan in fit.iter().rev() {
+            match supply(plan) {
+                Some(Supply::Fetch(haul)) if drop.is_some() => {
+                    return Some(SquareWork::Fetch(haul));
+                }
+                Some(Supply::Missing(words)) => {
+                    lacking.get_or_insert(words);
+                }
+                _ => {}
+            }
+        }
+        Some(SquareWork::Skip(SkipReason::Materials, lacking))
+    }
+
     /// The next thing to do for one square. The steps of the group are tried
     /// from the shortest chain of work, and a step that does not fit the
     /// square leads to the steps that make what it starts from.
     fn square_work(&self, worker: Worker, site: Site, group: &str, busy: &[Point]) -> SquareWork {
         let at = site.target;
         let roots = self.last_steps(group);
+        if roots.is_empty() {
+            return self
+                .takedown_work(worker, site, group, busy)
+                .unwrap_or(SquareWork::Skip(SkipReason::Blocked, None));
+        }
         if roots.iter().any(|plan| self.stands(plan, at)) {
             return SquareWork::Done;
         }
@@ -257,13 +369,18 @@ impl World<'_> {
             let skills: BTreeMap<_, _> = plan
                 .skills
                 .keys()
-                .map(|s| (s.clone(), self.skill(s)))
+                .map(|s| (s.clone(), multiple::worker_skill(self, worker, s)))
                 .collect();
             if plan.skills.iter().any(|(s, &level)| skills[s] < level) {
                 reason = SkipReason::Skill;
                 continue;
             }
-            match probe.blueprint_fit(at, id, &skills) {
+            let fitted = if worker == Worker::Survivor {
+                probe.blueprint_fit(at, id, &skills)
+            } else {
+                probe.blueprint_fit(at, id, &skills).map(|_| true)
+            };
+            match fitted {
                 Ok(true) => {
                     fit.push(plan);
                     continue;
@@ -307,7 +424,10 @@ impl World<'_> {
             .iter()
             .find(|p| matches!(supply(p), Some(Supply::Ready)))
         {
-            return SquareWork::Build(plan.id.clone(), self.construction_time(plan.duration_moves));
+            return SquareWork::Build(
+                plan.id.clone(),
+                self.build_duration(worker, plan.duration_moves),
+            );
         }
         let mut lacking = None;
         for plan in fit.iter().rev() {
@@ -333,10 +453,10 @@ impl World<'_> {
         beside
     }
 
-    /// Choose the next paid stretch: a step, a haul or a construction.
+    /// Choose the next paid stretch: a step, a haul, a resume, a takedown, or a construction.
     fn next_building(&mut self, worker: Worker, notes: &mut Building) -> Option<u32> {
         // A walk for materials must not drop a square that was chosen.
-        let squares = blueprint_squares(self, u32::MAX);
+        let squares = work_squares(self, worker, u32::MAX);
         let busy: Vec<Point> = squares.keys().map(|&(y, x)| Point { x, y }).collect();
         loop {
             let from = self.place_of(worker)?;
@@ -363,11 +483,37 @@ impl World<'_> {
                     site
                 }
             };
-            let Some(group) = squares.get(&(site.target.y, site.target.x)) else {
-                notes.leave(site.target);
-                continue;
+            let work = match squares.get(&(site.target.y, site.target.x)) {
+                None => {
+                    notes.leave(site.target);
+                    continue;
+                }
+                Some(SquareKind::Unfinished) => {
+                    let skills: BTreeMap<_, _> = self
+                        .build_site(site.target)
+                        .and_then(|s| s.plan)
+                        .and_then(|id| self.map().catalog().construction(id))
+                        .map(|p| {
+                            p.skills
+                                .keys()
+                                .map(|k| (k.clone(), multiple::worker_skill(self, worker, k)))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    match self.site_work_left(
+                        site.target,
+                        site.stand,
+                        &skills,
+                        worker != Worker::Survivor,
+                    ) {
+                        Ok(moves) => SquareWork::ResumeSite(moves),
+                        Err("dark") => SquareWork::Skip(SkipReason::Dark, None),
+                        Err("skill") => SquareWork::Skip(SkipReason::Skill, None),
+                        Err(_) => SquareWork::Skip(SkipReason::Blocked, None),
+                    }
+                }
+                Some(SquareKind::Blueprint(group)) => self.square_work(worker, site, group, &busy),
             };
-            let work = self.square_work(worker, site, group, &busy);
             let (goal, act, moves) = match work {
                 SquareWork::Done => {
                     notes.leave(site.target);
@@ -389,10 +535,17 @@ impl World<'_> {
                     (goal, BuildAct::Haul(haul), moves)
                 }
                 SquareWork::Build(id, moves) => (site.stand, BuildAct::Build(id), moves),
+                SquareWork::ResumeSite(moves) => (site.stand, BuildAct::ResumeSite, moves),
+                SquareWork::Deconstruct(id, moves) => {
+                    (site.stand, BuildAct::Deconstruct(id), moves)
+                }
             };
             match self.approach(worker, goal, notes.run) {
                 Approach::There => {
-                    if matches!(act, BuildAct::Build(_)) {
+                    if matches!(
+                        act,
+                        BuildAct::Build(_) | BuildAct::ResumeSite | BuildAct::Deconstruct(_)
+                    ) {
                         self.noise(site.target, 72, self.elapsed_moves);
                     }
                     notes.act = Some(act);
@@ -414,13 +567,13 @@ impl World<'_> {
     }
 }
 
-fn fresh(world: &World<'_>) -> Building {
+fn fresh(world: &World<'_>, worker: Worker) -> Building {
     Building {
-        rest: blueprint_squares(world, super::rules::RANGE)
+        rest: work_squares(world, worker, super::rules::RANGE)
             .keys()
             .map(|&(y, x)| Point { x, y })
             .collect(),
-        run: world.running,
+        run: worker == Worker::Survivor && world.running,
         ..Building::default()
     }
 }
@@ -437,9 +590,9 @@ fn new_skip_lines(notes: &mut Building) -> Vec<Words> {
 
 fn choices(world: &World<'_>, worker: Worker, target: &Target) -> Vec<Choice> {
     if !world.in_wave(gates::UI_MULTI_WORK_BUILD)
-        || worker != Worker::Survivor
+        || (worker != Worker::Survivor && !world.in_wave(gates::NPC_WORK))
         || *target != Target::Here
-        || blueprint_squares(world, super::rules::RANGE).is_empty()
+        || work_squares(world, worker, super::rules::RANGE).is_empty()
     {
         return Vec::new();
     }
@@ -456,7 +609,7 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
     if let Some(why) = world.hindered(order.worker) {
         return Err(why);
     }
-    let mut notes = fresh(world);
+    let mut notes = fresh(world, order.worker);
     if notes.rest.is_empty() {
         return Err(Words::new(
             "근처에 청사진 구역이 없습니다.",
@@ -480,7 +633,7 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
 }
 
 fn start(world: &mut World<'_>, work: &mut Work) -> Result<()> {
-    let mut notes = fresh(world);
+    let mut notes = fresh(world, work.order.worker);
     let moves = world
         .next_building(work.order.worker, &mut notes)
         .context("nothing to build")?;
@@ -494,19 +647,64 @@ fn ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
 }
 
 /// Build the step on the square in work. False if it can no longer be done.
-fn build(world: &mut World<'_>, worker: Worker, target: Point, id: &str) -> bool {
+fn build(world: &mut World<'_>, worker: Worker, target: Point, stand: Point, id: &str) -> bool {
     let Some(plan) = world.map().catalog().construction(id) else {
         return false;
     };
     let skills = plan
         .skills
         .keys()
-        .map(|s| (s.clone(), world.skill(s)))
+        .map(|s| (s.clone(), multiple::worker_skill(world, worker, s)))
         .collect();
     let beside = world
         .place_of(worker)
         .is_some_and(|here| chebyshev(here, target) == 1);
-    beside && world.construct_now(target, id, &skills).is_ok()
+    if !beside {
+        return false;
+    }
+    match worker {
+        Worker::Survivor => world.construct_now(target, id, &skills).is_ok(),
+        Worker::Resident(npc) => {
+            let ids = multiple::resident_item_ids(world, npc, stand);
+            world
+                .construct_by_resident(target, stand, id, &skills, npc, &ids)
+                .is_ok()
+        }
+    }
+}
+
+fn deconstruct(
+    world: &mut World<'_>,
+    worker: Worker,
+    target: Point,
+    stand: Point,
+    id: &str,
+) -> bool {
+    let Some(plan) = world.map().catalog().takedown(id) else {
+        return false;
+    };
+    let skills = plan
+        .skills
+        .keys()
+        .map(|s| (s.clone(), multiple::worker_skill(world, worker, s)))
+        .collect();
+    let beside = world
+        .place_of(worker)
+        .is_some_and(|here| chebyshev(here, target) == 1);
+    if !beside {
+        return false;
+    }
+    match worker {
+        Worker::Survivor => world
+            .take_apart_now(target, id, stand, &skills, None)
+            .is_ok(),
+        Worker::Resident(npc) => {
+            let ids = multiple::resident_item_ids(world, npc, stand);
+            world
+                .take_apart_now(target, id, stand, &skills, Some((npc, &ids)))
+                .is_ok()
+        }
+    }
 }
 
 fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
@@ -539,10 +737,45 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
         }
         Some(BuildAct::Build(id)) => {
             if let Some(site) = notes.site {
-                if build(world, worker, site.target, &id) {
+                if build(world, worker, site.target, site.stand, &id) {
                     notes.built = notes.built.saturating_add(1);
                     // The square may want a further step, and others may
                     // now be possible.
+                    notes.site = None;
+                    notes.rest.append(&mut notes.passed);
+                    notes.rest.sort_unstable_by_key(|p| (p.y, p.x));
+                    notes.rest.dedup();
+                    if notes.built >= BUILD_LIMIT {
+                        notes.rest.clear();
+                    }
+                } else {
+                    notes.skip(site.target, SkipReason::Blocked);
+                }
+            }
+        }
+        Some(BuildAct::ResumeSite) => {
+            if let Some(site) = notes.site {
+                let beside = world
+                    .place_of(worker)
+                    .is_some_and(|here| chebyshev(here, site.target) == 1);
+                if beside && matches!(world.finish_site_now(site.target), Ok(true)) {
+                    notes.built = notes.built.saturating_add(1);
+                    notes.site = None;
+                    notes.rest.append(&mut notes.passed);
+                    notes.rest.sort_unstable_by_key(|p| (p.y, p.x));
+                    notes.rest.dedup();
+                    if notes.built >= BUILD_LIMIT {
+                        notes.rest.clear();
+                    }
+                } else {
+                    notes.skip(site.target, SkipReason::Blocked);
+                }
+            }
+        }
+        Some(BuildAct::Deconstruct(id)) => {
+            if let Some(site) = notes.site {
+                if deconstruct(world, worker, site.target, site.stand, &id) {
+                    notes.built = notes.built.saturating_add(1);
                     notes.site = None;
                     notes.rest.append(&mut notes.passed);
                     notes.rest.sort_unstable_by_key(|p| (p.y, p.x));
@@ -580,6 +813,10 @@ fn check(world: &World<'_>, work: &Work) -> Result<()> {
     ensure!(
         work.order.target == Target::Here,
         "blueprint building has no target"
+    );
+    ensure!(
+        work.order.worker == Worker::Survivor || world.in_wave(gates::NPC_WORK),
+        "resident cannot build blueprints in this save"
     );
     let notes: Building = serde_json::from_value(work.notes.clone())?;
     let map = world
@@ -621,6 +858,22 @@ fn check(world: &World<'_>, work: &Work) -> Result<()> {
             ensure!(
                 notes.site.is_some() && map.catalog().construction(&id).is_some(),
                 "invalid building step"
+            );
+        }
+        Some(BuildAct::ResumeSite) => {
+            ensure!(
+                notes
+                    .site
+                    .is_some_and(|site| world.has_live_site(&work.zone, site.target)),
+                "invalid unfinished building site"
+            );
+        }
+        Some(BuildAct::Deconstruct(id)) => {
+            ensure!(
+                world.in_wave(gates::ITEMS_DECONSTRUCTION_TAKE_APART)
+                    && notes.site.is_some()
+                    && map.catalog().takedown(&id).is_some(),
+                "invalid deconstruction step"
             );
         }
     }
@@ -887,5 +1140,65 @@ mod tests {
         notes.act = Some(BuildAct::Step(at(99, 0)));
         work.notes = serde_json::to_value(notes).unwrap();
         assert!(check(&world, &work).is_err());
+    }
+
+    /// What: a `deconstruct_simple_furniture` blueprint takes apart an
+    /// `EASY_DECONSTRUCT` workbench and survives a save mid-job. Why:
+    /// `ui-multi-work-build` deconstruction blueprints. How: place
+    /// `f_workbench` on `(3, 1)` under the blueprint zone, run in chunks with
+    /// reload, and verify the furniture is gone and `workbench` dropped.
+    #[test]
+    fn a_deconstruction_blueprint_takes_apart_furniture() {
+        let setup = |wave| {
+            let mut world = bare(wave);
+            let mut cell = world.map().at(at(3, 1)).unwrap();
+            cell.furniture = Some(data().furniture("f_workbench").unwrap());
+            world.edit_site(at(3, 1), cell);
+            let zone = world.add_loot_zone(ZONE, at(3, 1), at(3, 1)).unwrap();
+            let options = data()
+                .loot_catalog()
+                .unwrap()
+                .blueprint("deconstruct_simple_furniture")
+                .unwrap()
+                .options(Default::default());
+            world.set_loot_zone_options(zone, options).unwrap();
+            world
+        };
+        let mut calm = setup(Some(Wave::CURRENT));
+        let report = start_job(&mut calm, u32::MAX).unwrap();
+        assert_eq!(report.end, WorkEnd::Finished, "{:?}", report.said);
+        assert!(furniture(&calm, at(3, 1)).is_none());
+        assert!(calm
+            .instances()
+            .any(|it| calm.item_id(it.kind) == "workbench"));
+
+        let mut world = setup(Some(Wave::CURRENT));
+        let first = start_job(&mut world, 500).unwrap();
+        assert_eq!(first.end, WorkEnd::Spent);
+        let save: WorldSnapshot = serde_json::from_value(state(&world)).unwrap();
+        let mut loaded = bare(Some(Wave::CURRENT));
+        loaded
+            .restore_snapshot(&save, |_| Ok(bare(Some(Wave::CURRENT))))
+            .unwrap();
+        assert_eq!(state(&loaded), state(&world));
+        let rest = loaded.continue_work(u32::MAX).unwrap();
+        assert_eq!(rest.end, WorkEnd::Finished);
+        assert!(furniture(&loaded, at(3, 1)).is_none());
+        assert_eq!(state(&loaded), state(&calm));
+
+        // Earlier release without deconstruction take-apart rejects it.
+        let old_wave = Wave::of_release("0.209.0");
+        let mut old_world = setup(old_wave);
+        let before = state(&old_world);
+        assert!(start_job(&mut old_world, u32::MAX).is_err());
+        assert_eq!(state(&old_world), before);
+        let mut work = Work::new(&world, &BUILD, order(), &Default::default());
+        start(&mut world, &mut work).unwrap();
+        let mut notes: Building = serde_json::from_value(work.notes.clone()).unwrap();
+        notes.act = Some(BuildAct::Deconstruct("deconstruct_simple_furniture".into()));
+        work.notes = serde_json::to_value(notes).unwrap();
+        assert!(check(&old_world, &work).is_err());
+        work.order.worker = Worker::Resident(1);
+        assert!(check(&old_world, &work).is_err());
     }
 }

@@ -6,7 +6,7 @@ mod craft;
 #[cfg(test)]
 mod tests;
 mod work;
-pub(in crate::world::bn_save) use work::{safe_ref, BodyTask, ItemTask, Lying};
+pub(in crate::world::bn_save) use work::{safe_ref, BodyTask, ItemTask, Lying, MultiTask};
 
 use super::{BnSave, Catalog, World};
 use anyhow::Result;
@@ -124,6 +124,24 @@ static ROWS: &[Row] = &[
         ids: &["ACT_BUILD"],
         paused: true,
         read: Reader::Records(work::read_site),
+    },
+    Row {
+        ids: &[
+            "ACT_MULTIPLE_BUTCHER",
+            "ACT_MULTIPLE_DISSECT",
+            "ACT_MULTIPLE_CHOP_PLANKS",
+            "ACT_MULTIPLE_CHOP_TREES",
+            "ACT_MULTIPLE_CONSTRUCTION",
+            "ACT_MULTIPLE_FARM",
+            "ACT_MULTIPLE_MINE",
+        ],
+        paused: false,
+        read: Reader::Records(work::read_multi),
+    },
+    Row {
+        ids: &["ACT_MULTIPLE_FISH"],
+        paused: true,
+        read: Reader::Records(work::read_multi),
     },
 ];
 

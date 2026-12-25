@@ -5,7 +5,7 @@ use super::{index, point, Site, World, SECOND};
 use crate::catalog::{Definition, Seed};
 use crate::world::gates;
 use crate::Point;
-use crate::{Calendar, Catalog, Map, MOVES_PER_TURN};
+use crate::{Calendar, Catalog, Cell, Item, Map, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -282,7 +282,7 @@ impl Site {
     }
 }
 
-impl World<'_> {
+impl<'a> World<'a> {
     pub fn crop_at(&self, p: Point) -> Option<&Crop> {
         self.map.at(p)?;
         self.site()?.crops.get(&index(&self.map, p))
@@ -333,21 +333,44 @@ impl World<'_> {
     /// Sow `id` at `p` immediately after a job has already paid the move cost.
     /// Returns `Ok(true)` only when the seed was actually planted.
     pub(in crate::world) fn sow_now(&mut self, p: Point, id: u64) -> Result<bool> {
-        ensure!(
-            self.weather().map_or(true, |w| w.temperature_c >= 10.),
-            "too cold to plant"
-        );
-        let mut cell = self.work_square(p)?;
-        let data = self.map.catalog();
+        let cell = self.work_square(p)?;
         let item = self
             .instance(id)
             .filter(|it| it.position.is_none() && !it.equipped)
             .context("expected a carried seed")?;
-        let def = data
-            .definition_for_item(item.kind)
-            .context("unknown seed")?;
+        if self.hp == 0 || !self.work_site_clear(p) {
+            return Ok(false);
+        }
+        self.plant_seed(p, cell, id, item.kind)?;
+        self.spend_portion(id);
+        Ok(true)
+    }
+
+    /// The same as [`World::sow_now`] with a seed that a resident carries.
+    pub(in crate::world) fn sow_from_gear(&mut self, npc: u32, p: Point, id: u64) -> Result<bool> {
+        let cell = self.map.at(p).context("outside the map")?;
+        let item = self.cargo_item(id).context("expected a carried seed")?;
+        if !self.work_site_clear(p) {
+            return Ok(false);
+        }
+        self.plant_seed(p, cell, id, item.kind)?;
+        let count = self.pack_charges_for(item).unwrap_or(1);
+        if count > 1 {
+            self.set_cargo_charges(id, count - 1);
+        } else if !self.consume_cargo_portion(id) {
+            self.drop_spent_gear(npc, id);
+        }
+        Ok(true)
+    }
+
+    fn plant_seed(&mut self, p: Point, mut cell: Cell<'a>, id: u64, kind: Item) -> Result<()> {
+        ensure!(
+            self.weather().map_or(true, |w| w.temperature_c >= 10.),
+            "too cold to plant"
+        );
+        let data = self.map.catalog();
+        let def = data.definition_for_item(kind).context("unknown seed")?;
         let seed = def.seed.as_ref().context("item is not a seed")?;
-        let kind = item.kind;
         ensure!(
             cell.furniture.is_none()
                 && self.items_at(p).is_empty()
@@ -369,23 +392,19 @@ impl World<'_> {
             cell.terrain = data.terrain("t_dirt").context("missing dirt")?;
         }
         cell.furniture = data.furniture(CropStage::Seed.furniture());
-        if self.hp > 0 && self.work_site_clear(p) {
-            let taint = self.seed_taint(id, kind);
-            self.spend_portion(id);
-            let i = index(&self.map, p);
-            let crop = Crop {
-                seed: def.id.clone(),
-                planted_at: self.elapsed_moves,
-                stage: CropStage::Seed,
-                before: None,
-                taint,
-                fertilizer: None,
-            };
-            self.site_mut().crops.insert(i, crop);
-            self.edit_site(p, cell);
-            return Ok(true);
-        }
-        Ok(false)
+        let taint = self.seed_taint(id, kind);
+        let i = index(&self.map, p);
+        let crop = Crop {
+            seed: def.id.clone(),
+            planted_at: self.elapsed_moves,
+            stage: CropStage::Seed,
+            before: None,
+            taint,
+            fertilizer: None,
+        };
+        self.site_mut().crops.insert(i, crop);
+        self.edit_site(p, cell);
+        Ok(())
     }
 
     pub fn sow(&mut self, p: Point, id: u64) -> Result<()> {
@@ -465,7 +484,17 @@ impl World<'_> {
     /// Return physical ids of the fruit, seed and byproducts. Preparation
     /// on a copy makes a missing harvest definition or failed placement free.
     pub fn harvest(&mut self, p: Point, survival: u8) -> Result<Vec<u64>> {
-        let mut cell = self.work_square(p)?;
+        self.work_square(p)?;
+        let mut next = self.clone();
+        let out = next.reap(p, survival)?;
+        next.work(10 * MOVES_PER_TURN)?;
+        *self = next;
+        Ok(out)
+    }
+
+    /// The harvest of the crop at `p`, without reach or time.
+    pub(in crate::world) fn reap(&mut self, p: Point, survival: u8) -> Result<Vec<u64>> {
+        let mut cell = self.map.at(p).context("outside the map")?;
         let crop = self
             .crop_at(p)
             .filter(|c| c.stage == CropStage::Harvest)
@@ -534,7 +563,6 @@ impl World<'_> {
         next.site_mut().crops.remove(&i);
         cell.furniture = left;
         next.edit_site(p, cell);
-        next.work(10 * MOVES_PER_TURN)?;
         *self = next;
         Ok(out)
     }
