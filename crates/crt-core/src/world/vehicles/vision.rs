@@ -165,6 +165,7 @@ impl World<'_> {
             }
         }
         self.fleet.as_mut().expect("enabled").sight = sight;
+        self.bump_topology_epoch();
         self.invalidate_visibility();
     }
 

@@ -144,6 +144,7 @@ fn thousandths(value: f32) -> i32 {
 }
 
 /// What a resident or the survivor fights with.
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Fighter {
     body: Survivor,
     perception: u8,
@@ -153,6 +154,45 @@ struct Fighter {
     torso: u32,
     hands: u32,
     restricted: bool,
+}
+
+/// Precondition key guarding a speculatively computed resident `Fighter` + `Own`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CombatSpecKey {
+    topology: (u64, u64),
+    sight_epoch: u64,
+    player: Point,
+    hp: u16,
+    elapsed_moves: u64,
+    position: Point,
+    npc_hp: u16,
+    strength: u16,
+    bonus_strength: u16,
+    dexterity: i32,
+    bravery: i32,
+    weapon_id: Option<u64>,
+    weapon_damage: Option<u32>,
+    weapon_rounds: Option<u16>,
+    body_hash: u64,
+    worn_hash: u64,
+    carried_hash: u64,
+}
+
+/// Speculatively computed resident combat inputs (`[SAFE-PARALLEL-6]`).
+#[derive(Clone, Debug)]
+pub(super) struct CombatSpec {
+    key: CombatSpecKey,
+    fighter: Fighter,
+    own_and_melee: (threat::Own, f64),
+}
+
+fn hash_u64_iter(values: impl Iterator<Item = u64>) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for v in values {
+        hash ^= v;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }
 
 /// An item and its wear, or bare hands.
@@ -736,7 +776,88 @@ impl World<'_> {
 
     /// npc::assess_danger: judge the floor, remember the threats, maybe lose
     /// heart. Returns the foe and its danger.
+    fn combat_spec_key(&self, id: u32) -> Option<CombatSpecKey> {
+        #[cfg(feature = "lua")]
+        if self.lua_session.is_some() {
+            return None;
+        }
+        let npc = self.npc(id)?;
+        let gear = npc.gear.as_ref();
+        let wid = gear.and_then(|g| g.weapon);
+        let carried = gear.map_or(&[][..], |g| g.carried.as_slice());
+        let weapon_damage = wid.and_then(|w| self.cargo_damage(w));
+        let weapon_rounds = wid
+            .filter(|_| self.resident_guns())
+            .map(|w| self.cargo_gun_rounds(w, carried, true));
+        let body_hash =
+            match npc.profile().and_then(|p| p.parts.as_ref()) {
+                None => u64::from(npc.hp),
+                Some(parts) => hash_u64_iter(parts.iter().flat_map(|(part, pool)| {
+                    [part as u64, u64::from(pool.hp), u64::from(pool.max)]
+                })),
+            };
+        let worn_hash = hash_u64_iter(gear.into_iter().flat_map(|g| g.worn.iter().copied()));
+        let carried_hash = hash_u64_iter(carried.iter().copied());
+        Some(CombatSpecKey {
+            topology: self.topology_epoch_pair(),
+            sight_epoch: self.sight_epoch(),
+            player: self.player,
+            hp: self.hp,
+            elapsed_moves: self.elapsed_moves,
+            position: npc.position,
+            npc_hp: npc.hp,
+            strength: npc.strength,
+            bonus_strength: self.companion_bonuses(id).1,
+            dexterity: self.resident_dexterity(id),
+            bravery: self.bravery_of(id),
+            weapon_id: wid,
+            weapon_damage,
+            weapon_rounds,
+            body_hash,
+            worn_hash,
+            carried_hash,
+        })
+    }
+
+    /// Precompute pure `&World` `Fighter`, melee `weapon_value`, and `gun_value`
+    /// inputs when resident `id` sees a threat (`[SAFE-PARALLEL-6]`).
+    pub(super) fn speculate_combat(&self, id: u32) -> Option<CombatSpec> {
+        if !self.resident_combat() {
+            return None;
+        }
+        let npc = self.npc(id)?;
+        let at = npc.position;
+        let hostile = npc.hostile;
+        let foe_seen = hostile && self.hp > 0 && self.resident_sees(id, self.player);
+        let sees_monster = self.zombies.iter().any(|z| {
+            !z.is_hallucination()
+                && z.attitude(at) == MonsterAttitude::Attack
+                && self.distance_to(at, z.position) <= AWARENESS
+                && self.resident_sees(id, z.position)
+        });
+        if !foe_seen && !sees_monster {
+            return None;
+        }
+        let key = self.combat_spec_key(id)?;
+        let fighter = self.fighter(id);
+        let own_and_melee = self.own_numbers_and_melee(id, &fighter);
+        Some(CombatSpec {
+            key,
+            fighter,
+            own_and_melee,
+        })
+    }
+
+    #[cfg(test)]
     fn assess_resident(&mut self, id: u32) -> Option<(Target, f32)> {
+        self.assess_resident_with(id, None)
+    }
+
+    fn assess_resident_with(
+        &mut self,
+        id: u32,
+        spec: Option<&CombatSpec>,
+    ) -> Option<(Target, f32)> {
         let now = self.elapsed_moves;
         let npc = self.npc(id).expect("registered NPC");
         let at = npc.position;
@@ -772,9 +893,30 @@ impl World<'_> {
             map: None,
         };
         let mut own = None;
-        let fighter = (!monsters.is_empty() || foe_seen).then(|| self.fighter(id));
+        let matched = (!monsters.is_empty() || foe_seen)
+            .then(|| spec.filter(|s| self.combat_spec_key(id).as_ref() == Some(&s.key)))
+            .flatten();
+        let fighter = if !monsters.is_empty() || foe_seen {
+            Some(match matched {
+                Some(s) => {
+                    #[cfg(test)]
+                    debug_assert_eq!(s.fighter, self.fighter(id));
+                    s.fighter
+                }
+                None => self.fighter(id),
+            })
+        } else {
+            None
+        };
         if let Some(fighter) = &fighter {
-            let (numbers, value) = self.own_numbers_and_melee(id, fighter);
+            let (numbers, value) = match matched {
+                Some(s) => {
+                    #[cfg(test)]
+                    debug_assert_eq!(s.own_and_melee, self.own_numbers_and_melee(id, fighter));
+                    s.own_and_melee
+                }
+                None => self.own_numbers_and_melee(id, fighter),
+            };
             own = Some(numbers);
             let friends = self.friends_of(id);
             let rules = self.npc(id).expect("registered NPC").rules().into_owned();
@@ -926,7 +1068,15 @@ impl World<'_> {
 
     /// One turn of a resident: judge before every action, as BN does, while
     /// moves are left.
-    fn combat_turn(&mut self, &Actor { id, .. }: &Actor) -> Option<Turn> {
+    fn combat_turn(&mut self, actor: &Actor) -> Option<Turn> {
+        self.combat_turn_with(actor, None)
+    }
+
+    pub(super) fn combat_turn_with(
+        &mut self,
+        &Actor { id, .. }: &Actor,
+        spec: Option<&CombatSpec>,
+    ) -> Option<Turn> {
         if !self.resident_combat() {
             return None;
         }
@@ -945,7 +1095,8 @@ impl World<'_> {
             {
                 break;
             }
-            match self.combat_action(id) {
+            let round_spec = if rounds == 0 { spec } else { None };
+            match self.combat_action_with(id, round_spec) {
                 Step::Murder => return Some(Turn::Murder),
                 Step::Acted => acted = true,
                 Step::Idle => {
@@ -963,8 +1114,8 @@ impl World<'_> {
         acted.then_some(Turn::Done)
     }
 
-    fn combat_action(&mut self, id: u32) -> Step {
-        let target = self.assess_resident(id);
+    fn combat_action_with(&mut self, id: u32, spec: Option<&CombatSpec>) -> Step {
+        let target = self.assess_resident_with(id, spec);
         let now = self.elapsed_moves;
         let npc = self.npc(id).expect("registered NPC");
         let at = npc.position;

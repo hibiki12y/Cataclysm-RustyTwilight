@@ -185,10 +185,12 @@ impl<'a> Map<'a> {
     pub(super) fn sync_passage(&mut self, index: usize) {
         let next = cell_passage(self.catalog, self.elevation, self.cells[index]);
         self.passages.sync(index, next);
+        self.topology_epoch = self.topology_epoch.wrapping_add(1);
     }
 
     pub(super) fn rebuild_passages(&mut self) {
         self.passages = PassageCache::new(self.catalog, &self.cells, self.elevation);
+        self.topology_epoch = self.topology_epoch.wrapping_add(1);
     }
 
     /// Apply the same door and terrain checks to short searches for

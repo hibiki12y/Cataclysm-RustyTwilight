@@ -600,7 +600,9 @@ impl World<'_> {
         let s = self.senses.as_mut().expect("senses enabled");
         s.light_on = !s.light_on;
         s.battery_moves = reserve;
-        Ok(if s.light_on {
+        let light_on = s.light_on;
+        self.bump_sight_epoch();
+        Ok(if light_on {
             Outcome::LightOn
         } else {
             Outcome::LightOff
@@ -608,11 +610,16 @@ impl World<'_> {
     }
 
     pub(super) fn spend_lamp_power(&mut self, elapsed: u32) {
+        let mut turned_off = false;
         if let Some(s) = &mut self.senses {
             if s.light_on {
                 s.battery_moves = s.battery_moves.saturating_sub(elapsed);
                 s.light_on = s.battery_moves > 0;
+                turned_off = !s.light_on;
             }
+        }
+        if turned_off {
+            self.bump_sight_epoch();
         }
     }
 
@@ -923,7 +930,9 @@ impl World<'_> {
             maker: maker.clone(),
             field: Arc::clone(&field),
         });
-        if s.layered && volume > passages::STAIR_LOSS {
+        let layered = s.layered;
+        self.bump_sound_epoch();
+        if layered && volume > passages::STAIR_LOSS {
             self.pass_sound(&field, at, maker.as_deref());
         }
         if volume >= 110 {
@@ -1081,6 +1090,7 @@ impl World<'_> {
     pub(super) fn refresh_senses(&mut self) {
         if let Some(s) = &mut self.senses {
             s.rebuild(&self.map, self.player, self.elapsed_moves);
+            self.bump_sight_epoch();
             self.observe();
         }
     }
@@ -1088,6 +1098,7 @@ impl World<'_> {
     pub(super) fn refresh_door_senses(&mut self, door: Point) {
         if let Some(s) = &mut self.senses {
             s.update_door(&self.map, door, self.player, self.elapsed_moves);
+            self.bump_sight_epoch();
             self.observe();
         }
     }
@@ -1109,6 +1120,7 @@ impl World<'_> {
             s.here = Arc::try_unwrap(previous).unwrap_or_else(|shared| (*shared).clone());
         }
         s.rebuild(&self.map, self.player, self.elapsed_moves);
+        self.bump_sight_epoch();
         self.observe();
     }
 
@@ -1141,9 +1153,11 @@ impl World<'_> {
             s.recorded.fill(false);
             s.observed = None;
         }
+        self.bump_sight_epoch();
         self.observe();
     }
     pub(in crate::world) fn invalidate_visibility(&mut self) {
+        self.bump_sight_epoch();
         if let Some(s) = &mut self.senses {
             s.observed = None;
         }
@@ -1469,8 +1483,109 @@ impl World<'_> {
         false
     }
 
+    pub(in crate::world) fn scent_timestamp(&self) -> u64 {
+        self.senses.as_ref().map_or(0, |s| s.scent_at)
+    }
+
+    /// Exact hash of dynamic lighting inputs snapshotted by [`World::sight_pass`].
+    /// Keeps speculative `SightKey` valid across moving, dying, or newly ignited
+    /// glowing creatures, glowing residents, player `GOO_GLOW`, lit tools, and
+    /// passive light sources without allocating in the common dark case.
+    pub(in crate::world) fn dynamic_light_hash(&self) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mix = |h: &mut u64, v: u64| {
+            *h ^= v;
+            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        mix(&mut hash, self.elapsed_moves);
+        mix(&mut hash, u64::from(self.ambient_light()));
+        mix(&mut hash, u64::from(self.implant_light()));
+        mix(&mut hash, u64::from(self.mutation_light()));
+        mix(&mut hash, u64::from(self.conjured_light()));
+        mix(&mut hash, u64::from(self.goo_light()));
+        mix(&mut hash, u64::from(self.artifact_light()));
+        mix(&mut hash, self.field_glow() as u64);
+        let (held, lit) = self.tool_lights();
+        mix(&mut hash, u64::from(held));
+        mix(&mut hash, lit.len() as u64);
+        for (p, power) in lit {
+            mix(
+                &mut hash,
+                (u64::from(p.y) << 32) | (u64::from(p.x) << 16) | u64::from(power),
+            );
+        }
+        if let Some(passive) = self
+            .senses
+            .as_ref()
+            .and_then(|s| s.passive.as_ref())
+            .map(|lights| lights.sources(self))
+        {
+            mix(&mut hash, u64::from(passive.carried));
+            mix(&mut hash, passive.ground.len() as u64);
+            for (p, power) in passive.ground {
+                mix(
+                    &mut hash,
+                    (u64::from(p.y) << 32) | (u64::from(p.x) << 16) | u64::from(power),
+                );
+            }
+        }
+        for (p, power) in self.glowing_residents() {
+            mix(
+                &mut hash,
+                (u64::from(p.y) << 32) | (u64::from(p.x) << 16) | u64::from(power),
+            );
+        }
+        if self.in_wave(crate::world::gates::COMBAT_STEALTH_AND_GLOW) {
+            let data = self.map.catalog();
+            let now = self.elapsed_moves;
+            for m in &self.zombies {
+                if m.hp == 0 {
+                    continue;
+                }
+                let species_glow = m
+                    .definition
+                    .or_else(|| data.monster_definition(m.kind.id()))
+                    .map_or(0, |d| d.traits.glow);
+                let fire_glow = if m.burning_until() > now {
+                    creatures::BURNING_GLOW
+                } else {
+                    0
+                };
+                let power = species_glow.max(fire_glow);
+                if power > 0 {
+                    mix(
+                        &mut hash,
+                        (u64::from(m.position.y) << 32)
+                            | (u64::from(m.position.x) << 16)
+                            | u64::from(power),
+                    );
+                }
+            }
+        }
+        hash
+    }
+
+    pub(super) fn sees_survivor_with_pass(
+        &self,
+        actor: &Monster<'_>,
+        target: Point,
+        pass: &SightPass,
+        now: u64,
+    ) -> bool {
+        self.sees_survivor_with(actor, target, Some(pass), now)
+    }
+
     pub(super) fn perceived_target(&self, actor: &Monster<'_>, now: u64) -> Option<Point> {
-        if self.sees_survivor(actor, now) {
+        self.perceived_target_with_seen(actor, now, self.sees_survivor(actor, now))
+    }
+
+    pub(super) fn perceived_target_with_seen(
+        &self,
+        actor: &Monster<'_>,
+        now: u64,
+        sees_player: bool,
+    ) -> Option<Point> {
+        if sees_player {
             return Some(self.player);
         }
         let pos = actor.position;

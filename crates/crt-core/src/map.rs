@@ -168,6 +168,8 @@ pub struct Map<'a> {
     daylit: std::collections::BTreeSet<(u16, u16)>,
     /// Tiles as they were before the first terrain spell still in force.
     altered: std::collections::BTreeMap<usize, Cell<'a>>,
+    /// Monotonic counter bumped whenever cells or passages mutate. Transient (not serialized).
+    topology_epoch: u64,
 }
 
 impl<'a> Map<'a> {
@@ -214,7 +216,12 @@ impl<'a> Map<'a> {
             originals: Default::default(),
             daylit: Default::default(),
             altered: Default::default(),
+            topology_epoch: 0,
         }
+    }
+
+    pub(crate) fn topology_epoch(&self) -> u64 {
+        self.topology_epoch
     }
 
     /// Put a hand-drawn floor one level under the ground, where it is dark.
@@ -292,10 +299,13 @@ impl<'a> Map<'a> {
     }
 
     pub(crate) fn open_sky(&mut self, p: Point, open: bool) {
-        if open {
-            self.daylit.insert((p.x, p.y));
+        let changed = if open {
+            self.daylit.insert((p.x, p.y))
         } else {
-            self.daylit.remove(&(p.x, p.y));
+            self.daylit.remove(&(p.x, p.y))
+        };
+        if changed {
+            self.topology_epoch = self.topology_epoch.wrapping_add(1);
         }
     }
 

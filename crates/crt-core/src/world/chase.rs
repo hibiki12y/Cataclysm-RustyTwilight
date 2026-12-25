@@ -2,6 +2,7 @@
 
 pub(super) mod gait;
 mod residents;
+mod speculative;
 pub(super) mod targets;
 mod vehicles;
 
@@ -142,6 +143,8 @@ impl World<'_> {
             } else {
                 Default::default()
             };
+            // Precompute speculative sensing & routing over `&self` before committing in spawn order.
+            let speculative = self.speculative_monster_plans(start, now);
             // A counterattack can kill the actor, shifting its successor left.
             let mut index = 0;
             while index < self.zombies.len() {
@@ -213,7 +216,11 @@ impl World<'_> {
                     }
                     // It has one turn in each second, and an immobile one none.
                     if !tied || new_turn && speed > 0 && self.bound_turn(index, now) {
-                        self.act(index, now);
+                        let plan = speculative
+                            .binary_search_by_key(&slot, |p| p.slot)
+                            .ok()
+                            .map(|i| &speculative[i]);
+                        self.act_with_plan(index, now, plan);
                         // A slimespring can push this monster along.
                         self.split_slimes();
                     } else if new_turn {
@@ -253,7 +260,16 @@ impl World<'_> {
         }
     }
 
-    pub(super) fn act(&mut self, mut index: usize, now: u64) {
+    pub(super) fn act(&mut self, index: usize, now: u64) {
+        self.act_with_plan(index, now, None);
+    }
+
+    fn act_with_plan(
+        &mut self,
+        mut index: usize,
+        now: u64,
+        speculative: Option<&speculative::SpeculativePlan>,
+    ) {
         let slot = self.zombies[index].spawn_index;
         if self.zombies[index].is_hallucination() {
             return self.phantom_act(slot, now);
@@ -261,11 +277,14 @@ impl World<'_> {
         let gait = self.in_wave(gates::COMBAT_MONSTER_GAIT);
         // Doors opened by this monster in this act.
         let mut opened = 0;
+        let mut first_iter = true;
         while self
             .zombies
             .get(index)
             .is_some_and(|m| m.spawn_index == slot)
         {
+            let plan = if first_iter { speculative } else { None };
+            first_iter = false;
             if self.hp == 0 {
                 return;
             }
@@ -392,15 +411,25 @@ impl World<'_> {
                     .is_some_and(|def| def.combat.melee_damage.iter().any(|unit| unit.amount > 0));
             let rally = self.zombies[index].rally_destination(now);
             let wander = self.wander_goal(index);
-            let clue = self
-                .perceived_target(&self.zombies[index], now)
-                .or_else(|| self.pack_target(index, now));
+            let mut cached_sees = None;
+            let clue = match plan.and_then(|p| p.sight_for(self, index, now)) {
+                Some((sees, perceived)) => {
+                    #[cfg(test)]
+                    debug_assert_eq!(sees, self.sees_survivor(&self.zombies[index], now));
+                    #[cfg(test)]
+                    debug_assert_eq!(perceived, self.perceived_target(&self.zombies[index], now));
+                    cached_sees = Some(sees);
+                    perceived
+                }
+                None => self.perceived_target(&self.zombies[index], now),
+            }
+            .or_else(|| self.pack_target(index, now));
             let aim_mount = self.targets_mount(index, now);
             let clue = if gait
                 && !aim_mount
                 && self.zombies[index].attitude(self.player) == MonsterAttitude::Flee
             {
-                self.flight_source(index, clue, now)
+                self.flight_source_with(index, clue, now, cached_sees)
             } else {
                 clue
             };
@@ -559,7 +588,15 @@ impl World<'_> {
             } else if gait {
                 let flee = attitude == MonsterAttitude::Flee;
                 let seen = clue == Some(self.player) && !flee;
-                if !self.gait_act(index, target, seen, flee, now, &mut opened) {
+                if !self.gait_act_with_plan(
+                    index,
+                    target,
+                    seen,
+                    flee,
+                    now,
+                    &mut opened,
+                    plan.and_then(speculative::SpeculativePlan::route_plan),
+                ) {
                     return;
                 }
             } else {
