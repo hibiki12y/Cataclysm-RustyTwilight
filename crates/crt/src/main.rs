@@ -2089,6 +2089,7 @@ fn run() -> Result<()> {
                         }
                     }
                     let mut session = Session::new(game);
+                    session.set_export_language(language);
                     session.teach();
                     session
                 }

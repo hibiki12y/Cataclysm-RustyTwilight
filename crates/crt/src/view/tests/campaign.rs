@@ -330,8 +330,13 @@ fn campaign_inventory_treatment_and_aim_have_no_deadline() {
     for keys in ["i", "if", "f*"] {
         game.replay(keys).unwrap();
         screens(&game, |lang, screen| {
-            assert!(screen.contains(lang.text("경과", "Elapsed")), "{screen}");
-            assert!(screen.contains(&seconds(elapsed)), "{screen}");
+            let exact = game.mission.world.shows_exact_time();
+            if exact {
+                assert!(screen.contains(lang.text("경과", "Elapsed")), "{screen}");
+                assert!(screen.contains(&seconds(elapsed)), "{screen}");
+            } else {
+                assert!(!screen.contains(lang.text("경과", "Elapsed")), "{screen}");
+            }
         });
         assert_eq!(game.mission.world.elapsed_moves(), elapsed);
     }
@@ -354,18 +359,24 @@ fn clock_and_wait_previews_fit_while_the_shelter_is_paused() {
     let initial = frame(&game, Language::En);
     game.key('~').unwrap();
     screens(&game, |lang, screen| {
+        let exact = game.mission.world.shows_exact_time();
         for (ko, en) in [
             ("시간과 대기", "TIME & WAIT"),
             ("일시 정지", "PAUSED"),
             ("1년   봄 16일", "Year 1   Spring 16"),
-            ("일출 05:30", "Sunrise 05:30"),
-            ("일몰 20:00", "Sunset 20:00"),
             ("보름달", "Full moon"),
             ("주변 광량 112.50", "Ambient light 112.50"),
             ("태양광 112.50", "Sunlight 112.50"),
             ("~ / Esc 취소", "~ / Esc back"),
         ] {
             assert!(screen.contains(lang.text(ko, en)), "{screen}");
+        }
+        if exact {
+            assert!(screen.contains(lang.text("일출 05:30", "Sunrise 05:30")));
+            assert!(screen.contains(lang.text("일몰 20:00", "Sunset 20:00")));
+        } else {
+            assert!(!screen.contains("05:30"), "{screen}");
+            assert!(!screen.contains("20:00"), "{screen}");
         }
         let exact = game.mission.world.shows_exact_time();
         for (key, time, ko_approx, en_approx) in [
@@ -423,10 +434,19 @@ fn a_one_minute_wait_updates_the_hud_and_next_sunset() {
             .lines()
             .find(|line| line.contains(lang.text("다음 일몰", "Next sunset")))
             .unwrap();
-        assert!(
-            sunset.contains("11:59:00") && sunset.contains(lang.text("해질녘", "Dusk")),
-            "{sunset}"
-        );
+        if exact {
+            assert!(
+                sunset.contains("11:59:00") && sunset.contains(lang.text("해질녘", "Dusk")),
+                "{sunset}"
+            );
+        } else {
+            assert!(
+                !sunset.contains("11:59:00")
+                    && sunset.contains(lang.text("시각 미정", "Approx."))
+                    && sunset.contains(lang.text("해질녘", "Dusk")),
+                "{sunset}"
+            );
+        }
     });
     game.key('r').unwrap();
     let expected = if game.mission.world.shows_exact_time() {
@@ -502,10 +522,19 @@ fn a_partial_turn_is_included_in_the_midnight_preview() {
             .lines()
             .find(|line| line.contains(lang.text("다음 자정", "Midnight")))
             .unwrap();
-        assert!(
-            row.contains("15:59:58.59") && row.contains(lang.text("밤", "Night")),
-            "{row}"
-        );
+        if exact {
+            assert!(
+                row.contains("15:59:58.59") && row.contains(lang.text("밤", "Night")),
+                "{row}"
+            );
+        } else {
+            assert!(
+                !row.contains("15:59:58")
+                    && row.contains(lang.text("시각 미정", "Approx."))
+                    && row.contains(lang.text("밤", "Night")),
+                "{row}"
+            );
+        }
     });
 }
 
@@ -676,4 +705,238 @@ fn a_large_imported_world_reopens_from_its_checkpoint() {
     let next = crate::checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
     assert_eq!(hammers(&next), 20_000);
     assert_eq!(crate::checkpoint::encode(data, &next).unwrap(), bytes);
+}
+
+/// Checks: remembered wall tiles keep horizontal box-drawing connectors (`─`) between
+/// out-of-FOV walls (and between visible and remembered walls), while solid rock (`#`)
+/// never gets a horizontal connector, and underground maps keep the sidebar anchored
+/// at the right edge without outdoor weather badges.
+/// Why: guards against `B-05` dashed FoW walls, `BUG-18` `#─#` rock connectors, and
+/// `B-12` Z-1 sidebar shift / underground `# Drizzle`.
+/// How: build a campaign with a wooden wall row and rock row, turn senses on, move out
+/// of sight, verify rendered wall connectors; then render a 24x24 `Z-1` floor with
+/// rain active and verify right-aligned sidebar and hidden outdoor weather badge.
+#[test]
+fn remembered_walls_keep_connectors_and_underground_keeps_layout() {
+    let mut game = campaign(None);
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    // Step south into the shelter doorway so the north shelter wall stays remembered.
+    game.replay("sssss").unwrap();
+    let frame_out = view.frame(&game, 100, 32);
+    let wall_row = frame_out
+        .lines()
+        .find(|line| line.contains('┌'))
+        .unwrap_or_else(|| panic!("expected shelter wall box:\n{frame_out}"));
+    assert!(
+        wall_row.contains("──"),
+        "expected continuous wall connector in FoW:\n{wall_row}"
+    );
+    assert!(
+        !wall_row.contains("#─#"),
+        "rock must not draw wall connectors:\n{wall_row}"
+    );
+
+    // Underground weather hint is hidden while keeping elevation in the header.
+    let (data, maps) = populated_catalog();
+    let world = &game.mission.world;
+    assert!(view.weather_hint(world, 40).is_some() || world.weather().is_none());
+    let underground = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let mut s = Session::new(underground);
+    // Check 24x24 basement padding and underground weather hiding on a real sewer floor.
+    let plan = crt_core::overmap::Frontier::new(42).with_wave(Some(crt_core::Wave::CURRENT));
+    let sewer_coord = (-9..=9)
+        .flat_map(|y| (-9..=9).map(move |x| crt_core::overmap::RegionCoord::new(x, y)))
+        .map(|region| crt_core::overmap::LevelCoord { region, z: -1 })
+        .find(|&c| {
+            matches!(
+                plan.tunnel(c),
+                Some(crt_core::overmap::Tunnel::Sewer { .. })
+            )
+        })
+        .unwrap();
+    let mut sewer = plan.generate_level(data, maps, sewer_coord).unwrap();
+    sewer.world.set_survivor(Survivor::new(data)).unwrap();
+    s.mission.world = sewer.world;
+    assert_eq!(s.mission.world.elevation(), -1);
+    assert!(
+        view.weather_hint(&s.mission.world, 40).is_none(),
+        "outdoor weather must stay hidden underground"
+    );
+    let frame_sub = view.frame(&s, 100, 32);
+    let sidebar_line = frame_sub
+        .lines()
+        .find(|line| line.contains("kcal") || line.contains("@ "))
+        .unwrap_or_else(|| panic!("missing sidebar line:\n{frame_sub}"));
+    let col = sidebar_line.find('@').unwrap_or(0);
+    assert!(
+        col >= 60,
+        "expected sidebar anchored on the right edge (got col {col}):\n{sidebar_line}"
+    );
+    assert!(
+        !frame_sub.contains("#─#"),
+        "underground rock must not draw wall connectors:\n{frame_sub}"
+    );
+}
+
+/// Checks: `Nearby work (')` never offers `Light a fire` (`start_fire`) on solid walls
+/// (`t_wall`) and never offers `Salvage` (`cut_up`) on wielded or worn equipment, while
+/// `World::nearby_offers()` retains equipped salvage for direct BN-parity salvage.
+/// Why: guards against `B-11` where `'` listed impossible wall fires and self-destructive
+/// salvage of equipped gear.
+/// How: place matches, firewood, a knife, a worn jacket, and a wielded bat inside the
+/// shelter next to `t_wall`, then inspect both `nearby_menu_offers()` and `nearby_offers()`.
+#[test]
+fn nearby_work_hides_wall_fires_and_equipped_salvage() {
+    use crt_core::{work::Target, Action};
+
+    let mut game = campaign(None);
+    let (width, height) = {
+        let map = game.mission.world.map();
+        (map.width(), map.height())
+    };
+    let origin = game.mission.world.player();
+    let wall_spot = (0..height)
+        .flat_map(|y| (0..width).map(move |x| Point { x, y }))
+        .filter(|&p| {
+            game.mission.world.map().at(p).is_some_and(|c| {
+                c.terrain.cost > 0 && c.move_cost().is_some() && c.furniture.is_none()
+            }) && Direction::ALL.into_iter().any(|d| {
+                p.neighbor(d).is_some_and(|q| {
+                    game.mission
+                        .world
+                        .map()
+                        .at(q)
+                        .is_some_and(|c| c.terrain.id == "t_wall" && c.move_cost().is_none())
+                })
+            }) && game.mission.world.walking_route(p).is_some()
+        })
+        .min_by_key(|&p| p.x.abs_diff(origin.x) + p.y.abs_diff(origin.y))
+        .expect("walkable shelter tile next to t_wall");
+    if let Some(route) = game.mission.world.walking_route(wall_spot) {
+        for dir in route.steps {
+            game.mission.world.apply(Action::Step(dir));
+        }
+    }
+    let here = game.mission.world.player();
+    assert!(Direction::ALL.into_iter().any(|d| {
+        here.neighbor(d).is_some_and(|q| {
+            game.mission
+                .world
+                .map()
+                .at(q)
+                .is_some_and(|c| c.terrain.id == "t_wall" && c.move_cost().is_none())
+        })
+    }));
+    let extra_floor = Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d).map(|q| (d, q)))
+        .find(|&(_, q)| {
+            game.mission.world.map().at(q).is_some_and(|c| {
+                c.terrain.cost > 0 && c.move_cost().is_some() && c.furniture.is_none()
+            }) && game
+                .mission
+                .world
+                .monsters()
+                .iter()
+                .all(|m| m.position != q)
+                && game
+                    .mission
+                    .world
+                    .npcs()
+                    .all(|n| !n.alive() || n.position != q)
+        })
+        .expect("walkable neighbor");
+    let step_out = extra_floor.0;
+    let extra_pos = extra_floor.1;
+    // Step onto `extra_pos` briefly so we can drop test gear on `here`, then step back.
+    let outcome = game.mission.world.apply(Action::Step(step_out));
+    assert_ne!(
+        game.mission.world.player(),
+        here,
+        "expected step_out {step_out:?} to leave {here:?}: {outcome:?}"
+    );
+    for id in ["matches", "stick", "knife_butcher"] {
+        game.mission.world.place_single_by_id(here, id).unwrap();
+    }
+    let jacket = game
+        .mission
+        .world
+        .place_single_by_id(here, "jacket_leather")
+        .unwrap();
+    let bat = game.mission.world.place_single_by_id(here, "bat").unwrap();
+    let back_step = game
+        .mission
+        .world
+        .walking_route(here)
+        .expect("route back to wall spot")
+        .steps[0];
+    game.mission.world.apply(Action::Step(back_step));
+    assert_eq!(game.mission.world.player(), here);
+    game.mission
+        .world
+        .place_single_by_id(extra_pos, "stick")
+        .unwrap();
+    let pick_jacket = game.mission.world.apply(Action::Pickup(jacket));
+    assert!(
+        game.mission
+            .world
+            .instance(jacket)
+            .is_some_and(|it| it.position.is_none()),
+        "failed to pick up jacket {jacket}: {pick_jacket:?}"
+    );
+    if !game.mission.world.instance(jacket).unwrap().equipped {
+        assert!(matches!(
+            game.mission.world.apply(Action::ToggleInstance(jacket)),
+            Outcome::Worn(_)
+        ));
+    }
+    let pick_bat = game.mission.world.apply(Action::Pickup(bat));
+    assert!(
+        game.mission
+            .world
+            .instance(bat)
+            .is_some_and(|it| it.position.is_none()),
+        "failed to pick up bat {bat}: {pick_bat:?}"
+    );
+    if game.mission.world.weapon_instance() != Some(bat) {
+        game.mission.world.apply(Action::ToggleInstance(bat));
+    }
+    assert!(game.mission.world.instance(jacket).unwrap().equipped);
+    assert_eq!(game.mission.world.weapon_instance(), Some(bat));
+
+    let shown = crate::controls::homestead::work::nearby_menu_offers(&game.mission.world);
+    assert!(
+        shown.iter().all(|o| {
+            !(o.job.id == "start_fire"
+                && matches!(
+                    o.order.target,
+                    Target::Square(p)
+                        if game.mission.world.map().at(p).is_some_and(|c| c.move_cost().is_none())
+                ))
+        }),
+        "must not offer start_fire on solid walls"
+    );
+    assert!(
+        shown.iter().all(|o| {
+            !(o.job.id == "cut_up"
+                && matches!(o.order.target, Target::Item(id) if id == bat || id == jacket))
+        }),
+        "must not offer cut_up on equipped gear in Nearby work"
+    );
+    let raw = game.mission.world.nearby_offers();
+    assert!(
+        raw.iter()
+            .any(|o| o.job.id == "cut_up" && o.order.target == Target::Item(bat)),
+        "World::nearby_offers retains BN salvage offer"
+    );
 }

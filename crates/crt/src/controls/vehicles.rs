@@ -969,7 +969,7 @@ impl Session<'_> {
         menu.refused = None;
         if menu.editing {
             match key {
-                '.' | '/' => menu.editing = false,
+                '.' | '/' | '\u{1b}' => menu.editing = false,
                 '\u{8}' => {
                     menu.part.pop();
                 }
@@ -980,6 +980,14 @@ impl Session<'_> {
         }
         if key == '$' {
             self.cancel();
+            return Ok(());
+        }
+        if key == '\u{1b}' {
+            if self.vehicle.input != Drive {
+                self.vehicle.select(Drive);
+            } else {
+                self.cancel();
+            }
             return Ok(());
         }
         ensure!(!self.mission.phase.finished(), "cannot drive after death");

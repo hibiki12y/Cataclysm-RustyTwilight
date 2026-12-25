@@ -134,6 +134,26 @@ impl SiteStart {
 }
 
 impl SiteCatalog {
+    fn non_surface_candidate(&self, id: &str) -> bool {
+        if matches!(id, "subway" | "sewer") {
+            return true;
+        }
+        let mut saw_ground = false;
+        let mut saw_other = false;
+        for floors in self.plans.values() {
+            for (&z, floor) in floors {
+                if floor.cells.values().any(|part| part.map == id) {
+                    if z == 0 {
+                        saw_ground = true;
+                    } else {
+                        saw_other = true;
+                    }
+                }
+            }
+        }
+        saw_other && !saw_ground
+    }
+
     /// Compose the initial valley without starting the clock or visiting another zone.
     /// For a disconnected lower floor, try its actual column before an outdoor fallback.
     pub fn prepare_start(
@@ -145,7 +165,20 @@ impl SiteCatalog {
         candidates: &[String],
     ) -> Result<SiteStart> {
         let mut surface = world.clone();
-        let mut site = surface.start_at_location(region, maps, location, candidates)?;
+        let surface_candidates: Vec<String> = candidates
+            .iter()
+            .filter(|id| !self.non_surface_candidate(id))
+            .cloned()
+            .collect();
+        let mut site = if surface_candidates.is_empty() {
+            StartSite {
+                map: "shelter".into(),
+                position: surface.player(),
+                fallback: true,
+            }
+        } else {
+            surface.start_at_location(region, maps, location, &surface_candidates)?
+        };
         if site.fallback {
             for lower in candidates {
                 for floors in self.plans.values() {

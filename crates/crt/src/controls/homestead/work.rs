@@ -203,6 +203,22 @@ impl Session<'_> {
     }
 }
 
+/// Offers shown in `Nearby work (')`: hides salvaging equipped gear so players
+/// do not cut up worn armor or a wielded weapon from the default work list.
+pub(crate) fn nearby_menu_offers(world: &World) -> Vec<Offer> {
+    world
+        .nearby_offers()
+        .into_iter()
+        .filter(|offer| {
+            !(offer.job.id == "cut_up"
+                && matches!(
+                    offer.order.target,
+                    Target::Item(id) if world.instance(id).is_some_and(|it| it.equipped)
+                ))
+        })
+        .collect()
+}
+
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let offers = game.mission.world.nearby_offers();
     let work = game.mission.world.current_work().cloned();

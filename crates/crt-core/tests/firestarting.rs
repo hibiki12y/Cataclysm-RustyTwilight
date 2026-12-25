@@ -859,3 +859,43 @@ fn the_quickest_tool_is_chosen_by_world_time() {
         assert_eq!(w.elapsed_moves(), expected, "{heavy}");
     }
 }
+
+/// Checks: `LIGHT.choices` still offers `start_fire` on `FIRE_CONTAINER` kilns
+/// whose `move_cost()` is `None`, while refusing solid walls (`t_wall_wood`).
+/// Why: guards against `B-11` over-filtering charcoal kilns (`f_kiln_empty`).
+/// How: place matches and a stick on a kiln (`f_kiln_empty`) and adjacent to a
+/// wood wall, then inspect `World::nearby_offers()`.
+#[test]
+fn start_fire_allows_kilns_and_refuses_walls() {
+    let mut kiln = build(&Site {
+        furniture: Some("f_kiln_empty"),
+        ..Site::default()
+    });
+    carry(&mut kiln, "matches");
+    lie(&mut kiln, HERE, "stick");
+    assert!(
+        kiln.nearby_offers()
+            .iter()
+            .any(|o| o.job.id == "start_fire" && o.order.target == Target::Square(HERE)),
+        "f_kiln_empty should still accept start_fire"
+    );
+
+    let mut walled = build(&Site {
+        pen: true,
+        ..Site::default()
+    });
+    carry(&mut walled, "matches");
+    lie(&mut walled, HERE, "stick");
+    let wall = Point { x: 4, y: 3 };
+    assert!(walled
+        .map()
+        .at(wall)
+        .is_some_and(|c| c.move_cost().is_none()));
+    assert!(
+        walled
+            .nearby_offers()
+            .iter()
+            .all(|o| !(o.job.id == "start_fire" && o.order.target == Target::Square(wall))),
+        "t_wall_wood must not accept start_fire"
+    );
+}

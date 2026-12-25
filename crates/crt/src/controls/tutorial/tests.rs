@@ -533,3 +533,72 @@ fn restart_requeues_opening_lessons_and_checkpoint_rejects_unknown_lesson() {
         "unexpected error: {err:#}"
     );
 }
+
+/// Checks: tutorial cards use English compass labels when rendered in English (even if
+/// queued before language switch), tutorial hides campaign `(0,0)` exits and blocks `m`
+/// overmap, shows `Z+0`/`Z-1` elevation, and omits the dark-basement lesson while the
+/// flashlight is already turned on.
+/// Why: guards against `BUG-09` and `BUG-10` tutorial regressions.
+/// How: inspect `MOVE` card in English, check `view::campaign::exits`, `m` key refusal,
+/// header elevation, and `observed()` in the basement with `light_on()` enabled.
+#[test]
+fn tutorial_hides_campaign_exits_tracks_elevation_and_respects_lamp_and_lang() {
+    let mut game = new_tutorial();
+    game.lessons.clear();
+    let keys = game.lesson_keys();
+    game.lessons.push_back((&text::MOVE, keys));
+    let en = text::card(&game, Language::En).unwrap();
+    assert!(
+        !en.text.contains("북"),
+        "unexpected Korean compass: {}",
+        en.text
+    );
+    assert!(
+        en.text.contains("N "),
+        "expected English compass: {}",
+        en.text
+    );
+
+    assert!(game.key('m').is_err());
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    game.lessons.clear();
+    let ground = view.frame(&game, 80, 24);
+    assert!(ground.contains("Z+0"), "{ground}");
+    assert!(!ground.contains("North exit"), "{ground}");
+    assert!(!ground.contains("M map"), "{ground}");
+
+    // Walk to the stairs, turn on the built-in lamp, and descend: no dark lesson.
+    let down = crate::view::actions::STAIR_KEYS[0];
+    while game.mission.world.player() != crate::mission::tutorial::STAIRS {
+        let here = game.mission.world.player();
+        let next = game
+            .mission
+            .world
+            .walking_route(crate::mission::tutorial::STAIRS)
+            .expect("route to stairs")
+            .steps[0];
+        let step = crate::controls::step_key(next);
+        let dest = here.neighbor(next).expect("route step in bounds");
+        let target = game.mission.world.map().at(dest).unwrap();
+        if target.terrain.id == "t_door_c" {
+            game.replay(&format!("o{step}")).unwrap();
+        }
+        game.replay(&step.to_string()).unwrap();
+    }
+    if !game.mission.world.light_on() {
+        game.key('^').unwrap();
+    }
+    assert!(game.mission.world.light_on());
+    game.replay(&down.to_string()).unwrap();
+    assert!(game.mission.in_basement());
+    let found = game.observed();
+    assert!(
+        !found
+            .iter()
+            .any(|l| matches!(l.id, "DARK" | "DARK_NO_FLASH")),
+        "dark basement lesson should not fire while lamp is on"
+    );
+}

@@ -1,6 +1,6 @@
 //! Six main health pools share one set of keys with replay. Eyes use head HP.
 
-use crt_core::{BodyPart, Item, UseRule, World, MOVES_PER_TURN};
+use crt_core::{BodyPart, Item, Point, UseRule, World, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
@@ -82,7 +82,11 @@ impl View {
     }
 
     pub(super) fn paused_clock(&self, game: &Mission) -> String {
-        let (label, moves) = if game.encounter.is_some() || game.campaign.is_some() {
+        let campaign_like = game.encounter.is_some() || game.campaign.is_some();
+        if campaign_like && !game.world.shows_exact_time() {
+            return format!("  {}", self.health(game));
+        }
+        let (label, moves) = if campaign_like {
             (
                 self.language.text("경과", "Elapsed"),
                 game.world.elapsed_moves(),
@@ -147,6 +151,8 @@ impl View {
                 step(false),
                 tr("달리기", "Run"),
             )),
+        ];
+        lines.extend([
             rule.clone(),
             self.paint(
                 DIM,
@@ -163,7 +169,7 @@ impl View {
                     ],
                 ),
             ),
-        ];
+        ]);
         for (key, part) in treatment_choices() {
             let state = injuries.part(part);
             let marker = if recommended == Some(part) { '>' } else { ' ' };
@@ -306,14 +312,38 @@ impl View {
             tr("치료가 필요한 부위가 없습니다.", "No part needs treatment.").to_owned()
         };
         lines.push(self.paint(AMBER, line(&hint)));
-        lines.push(line(if count == 0 {
-            tr("붕대가 없습니다.", "No bandages left.")
-        } else {
-            tr(
-                "치료하는 동안 공격받을 수 있습니다.",
-                "Enemies can attack during treatment.",
+        let near = |p: Point| p.x.abs_diff(here.x).max(p.y.abs_diff(here.y)) <= 2;
+        let hostile_near = world.monsters().iter().any(|m| {
+            near(m.position)
+                && world.can_see_monster(m)
+                && m.attitude(here) == crt_core::MonsterAttitude::Attack
+        }) || world.npcs().any(|n| {
+            n.alive()
+                && n.hostile
+                && n.zone == world.active_zone()
+                && near(n.position)
+                && world.can_see(n.position)
+        });
+        // Reuse the existing bottom warning slot so 56x21 never overflows,
+        // and keep the empty-bandage prompt intact when `count == 0`.
+        lines.push(if hostile_near && count > 0 {
+            self.paint(
+                DANGER,
+                line(tr(
+                    "경고: 적 근접! 치료 중 공격받을 수 있습니다.",
+                    "Warning: hostile nearby! Attack risk if treating.",
+                )),
             )
-        }));
+        } else {
+            line(if count == 0 {
+                tr("붕대가 없습니다.", "No bandages left.")
+            } else {
+                tr(
+                    "치료하는 동안 공격받을 수 있습니다.",
+                    "Enemies can attack during treatment.",
+                )
+            })
+        });
         lines.push(line(tr(
             "1~6 부위 선택   F / Esc 취소",
             "1-6 treat a part   F / Esc cancel",

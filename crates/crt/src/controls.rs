@@ -25,7 +25,7 @@ pub(crate) mod gear;
 pub(crate) mod gear_testing;
 #[cfg(test)]
 mod gun_power_tests;
-mod homestead;
+pub(crate) mod homestead;
 pub use homestead::{
     BuildNews, BuildRow, HomesteadInput, HomesteadMenu, HomesteadReport, TakedownNote,
 };
@@ -58,7 +58,7 @@ pub(crate) mod toolmods;
 pub(crate) mod transfer;
 pub(crate) mod translocator;
 mod turrets;
-mod tutorial;
+pub(crate) mod tutorial;
 pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod vehicles;
@@ -1281,7 +1281,7 @@ impl<'a> Session<'a> {
                 self.act(key, Action::ToggleRun);
                 return Ok(());
             }
-            'm' if self.mission.valley.is_some() => {
+            'm' if self.mission.valley.is_some() && self.mission.tutorial().is_none() => {
                 self.mode = if self.mode == Mode::Overmap {
                     Mode::Move
                 } else {

@@ -6,7 +6,7 @@ mod machine_tests;
 #[cfg(test)]
 mod plumbing_tests;
 mod takedown;
-pub(super) mod work;
+pub(crate) mod work;
 pub use takedown::{BuildRow, TakedownNote};
 
 use anyhow::{bail, ensure, Context, Result};

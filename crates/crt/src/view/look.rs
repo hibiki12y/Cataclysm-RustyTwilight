@@ -1037,8 +1037,9 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             } else {
                 let n = crt_core::look_distance(from, at);
                 let way = direction_name(language, crt_core::look_bearing(from, at));
+                let unit = if n == 1 { "square" } else { "squares" };
                 language
-                    .text(&format!("{way} {n}칸"), &format!("{n} squares {way}"))
+                    .text(&format!("{way} {n}칸"), &format!("{n} {unit} {way}"))
                     .to_owned()
             };
             let mut list = ListPanel::new(PANEL.id, format!("{title}{corner}"));
@@ -1182,5 +1183,50 @@ mod tests {
         assert!(en(1, -7200, 0).contains("looks solid"));
         // Two and a half hours are half a step between whole hours.
         assert!(en(1, -7200, 5).ends_with("for about less than 3 hours."));
+    }
+
+    /// Checks: opening Look around with `` ` `` returns straight to the map on `Esc`
+    /// (both from the cursor and from a square detail page opened from the cursor),
+    /// formats distance `1` as singular `"1 square"`, and clears the stale title when
+    /// pressing `l` (`Other square`).
+    /// Why: guards against `B-08` and `BUG-13` look-around modal-stack bugs.
+    /// How: drive `client::apply` with `` ` ``, `Right`, `Enter`, `l`, and `Esc`.
+    #[test]
+    fn look_cursor_escape_returns_to_map_and_uses_singular_square() {
+        use crate::client::{tests::Table, Command, Input};
+        use crate::controls::Mode;
+        let mut game =
+            crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        let mut table = Table::new(&game);
+        table.done(Command::Key { key: '`' }, &mut game);
+        assert_eq!(game.mode, Mode::Panel);
+        assert!(game.map_cursor().is_some());
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Move);
+
+        table.done(Command::Key { key: '`' }, &mut game);
+        table.press(Input::Right, &mut game);
+        table.press(Input::Enter, &mut game);
+        let panel = list(&game, game.panel().unwrap(), Language::En);
+        assert!(
+            panel.title.starts_with("1 square E"),
+            "expected singular square title: {}",
+            panel.title
+        );
+        let before_commands = game.commands().to_owned();
+        table.done(Command::Key { key: 'l' }, &mut game);
+        assert_eq!(game.commands(), before_commands);
+        assert!(game.map_cursor().is_some());
+        assert!(game.panel().unwrap().pages.is_empty());
+        let cursor_panel = list(&game, game.panel().unwrap(), Language::En);
+        assert_eq!(cursor_panel.title, "Look around");
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Move);
+
+        table.done(Command::Key { key: '`' }, &mut game);
+        table.press(Input::Right, &mut game);
+        table.press(Input::Enter, &mut game);
+        table.press(Input::Esc, &mut game);
+        assert_eq!(game.mode, Mode::Move);
     }
 }

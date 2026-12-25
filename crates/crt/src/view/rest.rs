@@ -160,14 +160,18 @@ impl View {
                     self.language.daylight(now)
                 )),
             ),
-            line(&format!(
-                "{} {}   {} {}   {}",
-                tr("일출", "Sunrise"),
-                sun_time(now.sunrise_minutes),
-                tr("일몰", "Sunset"),
-                sun_time(now.sunset_minutes),
-                self.language.moon(now.moon_phase)
-            )),
+            if game.world.shows_exact_time() {
+                line(&format!(
+                    "{} {}   {} {}   {}",
+                    tr("일출", "Sunrise"),
+                    sun_time(now.sunrise_minutes),
+                    tr("일몰", "Sunset"),
+                    sun_time(now.sunset_minutes),
+                    self.language.moon(now.moon_phase)
+                ))
+            } else {
+                line(self.language.moon(now.moon_phase))
+            },
             if session.sleeping && game.world.sleep_rules() {
                 self.paint(WATER, line(&self.bed_line(&game.world)))
             } else {
@@ -244,16 +248,24 @@ impl View {
             } else {
                 format!(" +{days}{}", tr("일", "d"))
             };
-            let end_text = if game.world.shows_exact_time() {
+            let exact = game.world.shows_exact_time();
+            let span = if !exact && matches!(key, '4' | '5' | '6') {
+                let approx = tr("시각 미정", "Approx.");
+                format!(
+                    "{approx}{}",
+                    " ".repeat(15usize.saturating_sub(approx.width()))
+                )
+            } else {
+                format!("{:<15}", duration(moves))
+            };
+            let end_text = if exact {
                 wall_time(end)
             } else {
                 crt_core::World::approx_time_label(end, self.language.korean()).to_owned()
             };
             rows.push(format!(
-                "  {}   {label}{gap}{:<15}{}{}",
+                "  {}   {label}{gap}{span}{end_text}{}",
                 self.paint(MINT, key),
-                duration(moves),
-                end_text,
                 self.paint(AMBER, extra)
             ));
         }

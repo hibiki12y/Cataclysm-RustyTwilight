@@ -330,7 +330,12 @@ impl View {
 
     pub(super) fn ranged_keys(&self, game: &Mission) -> [String; 2] {
         let tr = |ko, en| self.language.text(ko, en);
-        let first = if game.stair_guide_enabled() {
+        let first = if game.tutorial().is_some() || game.encounter.is_some() {
+            tr(
+                " WASD 이동·공격 O/C 문 / 공격 . 대기 I 소지품 F 치료",
+                " WASD move/hit O/C door / reach . wait I bag F treat",
+            )
+        } else if game.stair_guide_enabled() {
             tr(
                 " WASD O/C 문 / 공격 . 대기 M 지도 G 계단 I 가방 F 치료",
                 " WASD O/C door / hit . wait M map G stairs I bag F heal",
@@ -339,11 +344,6 @@ impl View {
             tr(
                 " WASD O/C 문 / 공격 . 대기 M 지도 G 출구 I 가방 F 치료",
                 " WASD O/C door / reach . wait M map G exit I bag F treat",
-            )
-        } else if game.encounter.is_some() {
-            tr(
-                " WASD 이동·공격 O/C 문 / 공격 . 대기 I 소지품 F 치료",
-                " WASD move/hit O/C door / reach . wait I bag F treat",
             )
         } else {
             tr(
@@ -1137,12 +1137,14 @@ impl View {
             rows.push(self.paint(DIM, tr("보이지 않음", "Out of sight")));
         }
         rows.push(self.health(game));
-        let (clock, moves) = if game.encounter.is_some() || game.campaign.is_some() {
-            (tr("경과", "Elapsed"), world.elapsed_moves())
-        } else {
-            (tr("남은 시간", "Time left"), game.remaining())
-        };
-        rows.push(label(&format!("{clock} {}s", seconds(moves))));
+        if game.in_sector() || world.shows_exact_time() {
+            let (clock, moves) = if game.encounter.is_some() || game.campaign.is_some() {
+                (tr("경과", "Elapsed"), world.elapsed_moves())
+            } else {
+                (tr("남은 시간", "Time left"), game.remaining())
+            };
+            rows.push(label(&format!("{clock} {}s", seconds(moves))));
+        }
         rows
     }
 

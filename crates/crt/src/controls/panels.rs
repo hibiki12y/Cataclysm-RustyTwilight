@@ -104,6 +104,10 @@ pub(crate) enum Step {
     ChangedSquare {
         from: Point,
     },
+    /// Clear stacked pages and search, then open the map cursor without recording.
+    ResetSquare {
+        from: Point,
+    },
 }
 
 impl Step {
@@ -380,7 +384,10 @@ impl Session<'_> {
                     && plain_text(text, *limit),
                 "invalid text field {field}"
             ),
-            Step::Square { from } | Step::Area { from } | Step::ChangedSquare { from } => ensure!(
+            Step::Square { from }
+            | Step::Area { from }
+            | Step::ChangedSquare { from }
+            | Step::ResetSquare { from } => ensure!(
                 self.mission.world.map().at(*from).is_some(),
                 "the cursor starts outside the map"
             ),
@@ -399,7 +406,7 @@ impl Session<'_> {
             anchor: None,
         };
         // The line on screen is another one now.
-        if step.changed() || matches!(step, Step::Page(_)) {
+        if step.changed() || matches!(step, Step::Page(_) | Step::ResetSquare { .. }) {
             self.panel.read = 0;
         }
         match step {
@@ -426,7 +433,7 @@ impl Session<'_> {
                 self.panel.pages.push(Page { key, row });
                 self.panel.filter.clear();
             }
-            Step::ChangedSquare { from } => {
+            Step::ChangedSquare { from } | Step::ResetSquare { from } => {
                 self.panel.pages.clear();
                 self.panel.row = None;
                 self.panel.filter.clear();
@@ -582,7 +589,7 @@ impl Session<'_> {
         );
         self.panel.row = chosen.or(self.panel.row.filter(|_| !pending));
         let changed = step == Step::Changed;
-        if matches!(step, Step::ChangedSquare { .. }) {
+        if matches!(step, Step::ChangedSquare { .. } | Step::ResetSquare { .. }) {
             self.follow(step);
             return;
         }
@@ -667,6 +674,13 @@ impl Session<'_> {
         }
         match key {
             '\u{1b}' => match self.panel.pages.pop() {
+                Some(page)
+                    if self.panel.id == "look"
+                        && page.row == NO_ROW
+                        && self.panel.pages.is_empty() =>
+                {
+                    self.cancel();
+                }
                 Some(page) => {
                     self.panel.row = Some(page.row).filter(|&row| row != NO_ROW);
                     self.panel.filter.clear();
@@ -783,7 +797,13 @@ impl Session<'_> {
             return Ok(());
         }
         match (key, anchor) {
+            ('\u{1b}', _) if self.panel.id == "look" && self.panel.pages.is_empty() => {
+                self.cancel();
+            }
             ('\u{1b}', _) => self.panel.cursor = None,
+            ('v', None) if self.panel.id == "look" && self.panel.pages.is_empty() => {
+                self.panel.cursor = None;
+            }
             ('.', None) if area => {
                 self.panel.cursor = Some(MapCursor {
                     anchor: Some(at),

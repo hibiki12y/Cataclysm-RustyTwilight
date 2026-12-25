@@ -49,7 +49,7 @@ fn atlas(game: &Mission, coord: RegionCoord) -> Option<char> {
 /// Query the four boundaries once per view. The map can contain hundreds
 /// of visible tiles, but only the gate at each boundary permits crossing.
 pub(super) fn exits(game: &Mission) -> Vec<Exit> {
-    if game.campaign.is_none() {
+    if game.campaign.is_none() || game.tutorial().is_some() {
         return Vec::new();
     }
     SIDES
@@ -125,7 +125,7 @@ impl View {
             self.language.region(kind),
             address(game.region_coord())
         );
-        if game.levels_enabled() {
+        if game.levels_enabled() || game.tutorial().is_some() {
             title.push_str(&format!("  Z{:+}", game.world.elevation()));
         }
         if kind != RegionKind::Valley {
@@ -211,7 +211,7 @@ impl View {
                 } else {
                     lines.push(tr("G 계단 선택  M 지도", "G stairs  M map").into());
                 }
-            } else {
+            } else if game.tutorial().is_none() {
                 lines.push(tr("M 지역 지도", "M map").into());
             }
             return lines;

@@ -452,3 +452,60 @@ fn nearby_excludes_vehicle_behind_opaque_walls() {
     assert!(!mission.world.can_see(cart_at));
     assert!(VehicleMenu::nearby(&mission.world).is_empty());
 }
+
+/// Checks: pressing physical `Esc` inside a vehicle submenu (e.g. `$-` Liquid tanks)
+/// returns to the `$` Drive view first, and a second `Esc` closes the vehicle panel.
+/// Why: guards against `BUG-14` where `Esc` exited the entire `$` panel immediately.
+/// How: enter `$`, switch to `-`, send `Input::Esc` through `client::apply` twice,
+/// verifying mode and `vehicle.input` after each press.
+#[test]
+fn vehicle_submenu_esc_returns_to_drive_before_exiting() {
+    let (data, maps) = crate::client::tests::checkout();
+    let mut mission = crate::mission::Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(crt_core::Survivor::new(data)),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let at = Direction::ALL
+        .into_iter()
+        .filter_map(|d| mission.world.player().neighbor(d))
+        .find(|&p| {
+            mission
+                .world
+                .map()
+                .at(p)
+                .is_some_and(|c| c.move_cost().is_some() && c.furniture.is_none())
+        })
+        .expect("open neighbor for shopping_cart");
+    mission
+        .world
+        .spawn_vehicle("shopping_cart", at, Direction::East, 0)
+        .unwrap();
+    let mut game = Session::new(mission);
+    game.key('$').unwrap();
+    assert_eq!(game.mode, Mode::Vehicle);
+    game.key('-').unwrap();
+    assert_eq!(game.vehicle.input, VehicleInput::Tanks);
+
+    let mut table = crate::client::tests::Table::new(&game);
+    table.press(crate::client::Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Vehicle);
+    assert_eq!(game.vehicle.input, VehicleInput::Drive);
+
+    game.key('i').unwrap();
+    game.key('/').unwrap();
+    assert!(game.vehicle.editing);
+    table.press(crate::client::Input::Esc, &mut game);
+    assert!(!game.vehicle.editing);
+    assert_eq!(game.mode, Mode::Vehicle);
+    assert_eq!(game.vehicle.input, VehicleInput::Install);
+    table.press(crate::client::Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Vehicle);
+    assert_eq!(game.vehicle.input, VehicleInput::Drive);
+
+    table.press(crate::client::Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Move);
+}

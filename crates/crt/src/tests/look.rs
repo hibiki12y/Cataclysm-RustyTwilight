@@ -237,11 +237,12 @@ fn a_peek_is_paid_once_saved_and_replayed() {
     assert_eq!(replayed.mission.world.peeked(), Some(corner));
     assert_eq!(replayed.mission.world.elapsed_moves(), before + cost);
 
-    // Closing the cursor keeps the corner. The next action ends it.
+    // Closing the cursor-opened square page returns straight to the map.
+    // The peek stays until the next action ends it.
     let mut table = Table::new(&copy);
     press(&mut table, json!("esc"), &mut copy);
+    assert_eq!(copy.mode, crate::controls::Mode::Move);
     assert_eq!(copy.mission.world.peeked(), Some(corner));
-    press(&mut table, json!("esc"), &mut copy);
     press(&mut table, json!({ "char": "." }), &mut copy);
     assert_eq!(copy.mission.world.peeked(), None);
 }
@@ -274,7 +275,7 @@ fn an_older_campaign_looks_but_does_not_peek() {
     let actions = crate::view::look::list(&game, &named, Language::En).actions;
     assert!(actions.iter().all(|a| a.key != Some('e')));
     press(&mut table, json!("esc"), &mut game);
-    press(&mut table, json!("esc"), &mut game);
+    assert_eq!(game.mode, crate::controls::Mode::Move);
     let saved = encode(&game);
     assert!(game.replay(&format!("{{look:{row}:e}}")).is_err());
     assert_eq!(encode(&game), saved);
@@ -302,10 +303,14 @@ fn two_items_are_compared_side_by_side() {
     let (crowbar, bat) = (id_of(&game, "crowbar"), id_of(&game, "bat"));
     let mut table = Table::new(&game);
     open(&mut table, &mut game);
-    // The list opens on the map. A square opens its page above the list.
+    // Closing a cursor-opened square page returns to the map.
     let here = game.mission.world.player();
     look_at(&mut table, here, &mut game);
     send(&mut table, json!({"cmd": "back"}), &mut game);
+    assert_eq!(game.mode, crate::controls::Mode::Move);
+    // Reopening and pressing `v` opens the surroundings list, which offers `i`.
+    open(&mut table, &mut game);
+    press(&mut table, json!({"char": "v"}), &mut game);
     choose(&mut table, 0, 'i', &mut game);
     choose(&mut table, Key::Compare(crowbar).id(), '.', &mut game);
     choose(&mut table, Key::Compare(bat).id(), '.', &mut game);
@@ -614,6 +619,9 @@ fn a_vehicle_row_leads_to_the_part_in_view() {
     open(&mut table, &mut game);
     press(&mut table, json!("enter"), &mut game);
     send(&mut table, json!({"cmd": "back"}), &mut game);
+    assert_eq!(game.mode, crate::controls::Mode::Move);
+    open(&mut table, &mut game);
+    press(&mut table, json!({"char": "v"}), &mut game);
     choose(&mut table, row, 'm', &mut game);
     let cursor = game.map_cursor().map(|c| c.at);
     assert_eq!(cursor, Some(seen));
