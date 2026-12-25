@@ -182,6 +182,136 @@ impl World<'_> {
         }
     }
 
+    /// Single-unit ground vessels in `zone` holding liquid within Chebyshev
+    /// distance `reach` of `center` (active or parked).
+    pub(in crate::world) fn ground_liquid_vessels(
+        &self,
+        zone: &str,
+        center: crate::Point,
+        reach: u16,
+    ) -> Vec<(u64, super::Batch)> {
+        let near = |p: crate::Point| p.x.abs_diff(center.x).max(p.y.abs_diff(center.y)) <= reach;
+        if zone == self.active_zone() {
+            self.items
+                .batches
+                .iter()
+                .filter_map(|(&id, &b)| {
+                    (b.units() == 1 && b.contents.is_some() && b.position.is_some_and(near))
+                        .then_some((id, b))
+                })
+                .collect()
+        } else {
+            self.zones.parked.get(zone).map_or_else(Vec::new, |parked| {
+                parked
+                    .ground
+                    .batches
+                    .iter()
+                    .filter_map(|(&id, &b)| {
+                        (b.units() == 1 && b.contents.is_some() && b.position.is_some_and(near))
+                            .then_some((id, b))
+                    })
+                    .collect()
+            })
+        }
+    }
+
+    /// Drink one portion from a liquid-filled ground vessel in `zone` (active
+    /// or parked), unsealing factory containers and keeping food clocks &
+    /// per-kind totals consistent across save/restore. Refuses to drink through
+    /// a factory seal when the container cannot be unsealed.
+    pub(in crate::world) fn drink_from_ground_vessel(
+        &mut self,
+        zone: &str,
+        id: u64,
+        food: super::FoodState,
+    ) -> bool {
+        let active = zone == self.active_zone();
+        let Some(batch) = (if active {
+            self.items.batch(id).map(|(_, b)| b)
+        } else {
+            self.zones
+                .parked
+                .get(zone)
+                .and_then(|parked| parked.ground.batches.get(&id).copied())
+        }) else {
+            return false;
+        };
+        if batch.units() != 1 {
+            return false;
+        }
+        let Some(mut stack) = batch.contents.filter(|l| l.charges > 0) else {
+            return false;
+        };
+        let Some(pos) = batch.position else {
+            return false;
+        };
+        // Unseal a factory-sealed container on first sip if kind totals allow;
+        // never drink through an unopenable factory seal.
+        let def = self.item_definition(batch.kind);
+        let needs_unseal = def.is_some_and(|d| d.unseals_into.is_some());
+        let unseal = def
+            .filter(|_| self.items.nested.children(id).is_empty())
+            .and_then(|d| {
+                let opened = d
+                    .unseals_into
+                    .as_deref()
+                    .and_then(|name| self.map.catalog().item_kind(name))?;
+                (self.items.quantities.get(&opened).map_or(0, |q| q.total) < self.quantity_limit())
+                    .then_some((opened, d.preserves))
+            });
+        if needs_unseal && unseal.is_none() {
+            return false;
+        }
+        if active {
+            self.remove_portion(id, food);
+            return true;
+        }
+        if let Some(clock) = &mut self.items.food_clock {
+            clock.flush_zone(zone);
+        }
+        let now = self.elapsed_moves;
+        let zone_mut = std::sync::Arc::make_mut(
+            self.zones
+                .parked
+                .get_mut(zone)
+                .expect("checked parked zone"),
+        );
+        let Some(vessel) = zone_mut.ground.isolate(id) else {
+            return false;
+        };
+        if let Some((opened, preserved)) = unseal {
+            vessel.kind = opened;
+            if preserved {
+                vessel.born_at += i128::from(now);
+            }
+        }
+        stack.charges -= 1;
+        if stack.charges == 0 {
+            vessel.contents = None;
+            vessel.born_at = 0;
+            vessel.rot_delta = 0;
+        } else {
+            vessel.contents = Some(stack);
+        }
+        if let Some((opened, _)) = unseal {
+            let tile = zone_mut.ground.stacks.get_mut(&pos).expect("parked tile");
+            tile.remove_stack(batch.kind, 1);
+            tile.add_stack(opened, 1);
+            self.items
+                .quantities
+                .get_mut(&batch.kind)
+                .expect("existing parked vessel")
+                .total -= 1;
+            self.items.quantities.entry(opened).or_default().total += 1;
+        }
+        if stack.charges == 0 {
+            if let Some(clock) = &mut self.items.food_clock {
+                clock.forget_parked(zone, id);
+            }
+        }
+        true
+    }
+
     pub fn contents(&self, container: u64) -> Option<LiquidStack> {
         self.items.batch(container)?.1.contents
     }
@@ -753,5 +883,53 @@ mod tests {
             Outcome::NotContainer
         );
         assert!(old.contents(old_bottle).is_none());
+    }
+
+    /// What: `drink_from_ground_vessel` refuses to drink through a factory seal
+    /// when the container cannot be unsealed (quantity cap reached or nested
+    /// child present), leaving vessel kind and liquid charges untouched.
+    /// Why: drinking without unsealing would bypass factory seals or leave an
+    /// empty preserving container.
+    /// How: park a factory-sealed `can_drink` filled with `water_clean`, test
+    /// refusal under both quantity-cap and nested-child conditions, then lift
+    /// both and verify unsealing succeeds.
+    #[test]
+    fn drink_from_ground_vessel_refuses_unopenable_factory_seal() {
+        let mut w = with_water(start(Wave::CURRENT));
+        let water = w.map.catalog().item_kind("water_clean").unwrap();
+        let can = w.place_single_by_id(AT, "can_drink").unwrap();
+        w.place_factory_drink(can, water, 1, false).unwrap();
+        let opened = w.map.catalog().item_kind("can_drink_unsealed").unwrap();
+        let other_map = start(Wave::CURRENT);
+        w.enter_zone("away", Some(other_map)).unwrap();
+
+        let batch = *w.zones.parked["valley"].ground.batches.get(&can).unwrap();
+        let food = w.ground_vessel_food("valley", can, batch).unwrap();
+
+        // 1. Quantity cap on opened container refuses without mutation.
+        let cap = w.quantity_limit();
+        w.items.quantities.entry(opened).or_default().total = cap;
+        assert!(!w.drink_from_ground_vessel("valley", can, food));
+        let after_cap = *w.zones.parked["valley"].ground.batches.get(&can).unwrap();
+        assert_eq!(w.item_id(after_cap.kind), "can_drink");
+        assert_eq!(after_cap.contents.unwrap().charges, 1);
+        w.items.quantities.get_mut(&opened).unwrap().total = 0;
+
+        // 2. Non-empty nested child refuses without mutation.
+        let rock = w.place_single_by_id(AT, "rock").unwrap();
+        let mut rock_batch = w.items.remove_batch(rock).unwrap();
+        rock_batch.position = None;
+        w.items.nested.insert(can, rock, rock_batch);
+        assert!(!w.drink_from_ground_vessel("valley", can, food));
+        let after_nest = *w.zones.parked["valley"].ground.batches.get(&can).unwrap();
+        assert_eq!(w.item_id(after_nest.kind), "can_drink");
+        assert_eq!(after_nest.contents.unwrap().charges, 1);
+        w.items.nested.remove(rock);
+
+        // 3. Once unsealable, drinking succeeds and transitions to `can_drink_unsealed`.
+        assert!(w.drink_from_ground_vessel("valley", can, food));
+        let done = *w.zones.parked["valley"].ground.batches.get(&can).unwrap();
+        assert_eq!(w.item_id(done.kind), "can_drink_unsealed");
+        assert!(done.contents.is_none());
     }
 }

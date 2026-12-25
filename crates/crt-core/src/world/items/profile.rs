@@ -29,6 +29,9 @@ struct Outfit {
     /// Pack stackable non-liquid materials (such as `paper`) up to `u16::MAX`
     /// charges per stack during mapgen settlement under `W_MAPGEN_RULES`.
     stack_materials: bool,
+    /// Keep non-liquid solids nested inside factory-sealed preserving containers
+    /// (`B_SEALED_CANS`) even outside BN save imports.
+    seal_solids: bool,
     carrier_zone: String,
     carrier_path: Vec<usize>,
     carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
@@ -101,6 +104,7 @@ impl World<'_> {
             issued: StartingEquipment::default(),
             basins: false,
             stack_materials: false,
+            seal_solids: next.in_wave(gates::B_SEALED_CANS),
             carrier_zone: if carrier_targets.is_empty() {
                 String::new()
             } else {
@@ -152,12 +156,14 @@ impl World<'_> {
         origin: Point,
         stack: &[StartingItem],
         stack_materials: bool,
+        seal_solids: bool,
     ) -> Result<Vec<u64>> {
         self.place_bn_ground_with(
             origin,
             stack,
             false,
             stack_materials,
+            seal_solids,
             "",
             std::collections::BTreeMap::new(),
         )
@@ -182,15 +188,26 @@ impl World<'_> {
         zone: &str,
         carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
     ) -> Result<Vec<u64>> {
-        self.place_bn_ground_with(origin, stack, basins, false, zone, carrier_targets)
+        let seal_solids = self.in_wave(gates::B_SEALED_CANS);
+        self.place_bn_ground_with(
+            origin,
+            stack,
+            basins,
+            false,
+            seal_solids,
+            zone,
+            carrier_targets,
+        )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn place_bn_ground_with(
         &mut self,
         origin: Point,
         stack: &[StartingItem],
         basins: bool,
         stack_materials: bool,
+        seal_solids: bool,
         zone: &str,
         carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
     ) -> Result<Vec<u64>> {
@@ -201,6 +218,7 @@ impl World<'_> {
             issued: StartingEquipment::default(),
             basins,
             stack_materials,
+            seal_solids,
             carrier_zone: if carrier_targets.is_empty() {
                 String::new()
             } else {
@@ -1039,8 +1057,9 @@ impl Outfit {
         let inner = data
             .item_definition(&row.id)
             .context("missing nested item")?;
-        if world.items.native_inventory
-            && world.in_wave(gates::ITEMS_NESTED_STORAGE_IMPORT)
+        let sealed_can = self.seal_solids && super::found::seals_solids(def);
+        if ((world.items.native_inventory && world.in_wave(gates::ITEMS_NESTED_STORAGE_IMPORT))
+            || sealed_can)
             && super::nesting::stays_inside(def, inner, row)
         {
             // These include what already left a holder further down.
@@ -1048,6 +1067,11 @@ impl Outfit {
                 if world.bound_outside(own.item.id) {
                     self.candidates.push(own);
                 } else {
+                    // Preserved solids store age relative to zero until the seal
+                    // breaks (`thaw_batch` adds `elapsed_moves` on unsealing).
+                    if sealed_can && row.rot_seconds.is_none() {
+                        world.items.isolate(own.item.id).born_at = 0;
+                    }
                     world.nest_starting_item(holder, own.item.id)?;
                 }
             }

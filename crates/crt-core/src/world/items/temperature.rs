@@ -141,6 +141,17 @@ impl FoodClock {
         total
     }
 
+    pub(super) fn flush_zone(&mut self, zone: &str) {
+        if let Some(cache) = self.parked_cache.get_mut(zone) {
+            cache.flush_into(&mut self.parked);
+        }
+    }
+
+    pub(super) fn forget_parked(&mut self, zone: &str, id: u64) {
+        self.flush_zone(zone);
+        self.parked.remove(&id);
+    }
+
     fn flush_parked(&mut self) {
         if !self.any_pending_moves {
             return;

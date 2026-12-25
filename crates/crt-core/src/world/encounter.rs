@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 impl MonsterDefinition {
     /// Apply the water restrictions from monster::will_move_to to a passable tile.
-    pub(super) fn allows_water_depth(&self, cell: Cell<'_>) -> bool {
+    pub(crate) fn allows_water_depth(&self, cell: Cell<'_>) -> bool {
         let aquatic = self.flags.contains("AQUATIC");
         if aquatic && !has_flag(cell, "SWIMMABLE") {
             return false;

@@ -127,6 +127,33 @@ impl World<'_> {
         )
     }
 
+    /// Evaluate liquid food state for a ground vessel in `zone` (active or
+    /// parked), incorporating any deferred parked-zone rot delta.
+    pub(in crate::world) fn ground_vessel_food(
+        &self,
+        zone: &str,
+        id: u64,
+        mut batch: super::Batch,
+    ) -> Option<FoodState> {
+        if zone != self.active_zone() {
+            if let Some(clock) = &self.items.food_clock {
+                batch.rot_delta += clock.pending(id);
+            }
+        }
+        self.food_in_batch(
+            id,
+            batch,
+            |paused| {
+                if self.weather().is_some() {
+                    self.food_temperature_at(zone, batch.position, paused)
+                } else {
+                    super::FoodStorage::Ambient.at(20., paused)
+                }
+            },
+            false,
+        )
+    }
+
     pub(in crate::world) fn cargo_food(
         &self,
         id: u64,

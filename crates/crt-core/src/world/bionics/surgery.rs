@@ -100,6 +100,18 @@ impl Operations {
         self.history.iter().any(|r| module(&r.id))
     }
 
+    /// Clear per-body operation state when constructing a blank body for direct control.
+    pub(super) fn reset_for_body(&mut self) {
+        self.history.clear();
+        self.sterilized.clear();
+        self.narcosis = false;
+    }
+
+    /// Start a fresh surgery history segment when re-entering an already-exchanged body.
+    pub(super) fn clear_history(&mut self) {
+        self.history.clear();
+    }
+
     pub(super) fn new(world: &World, intelligence: u8) -> Result<Self> {
         Ok(Self {
             rules: world.map.catalog().surgery_hash()?,

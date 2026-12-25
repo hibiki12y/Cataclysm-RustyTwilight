@@ -78,8 +78,59 @@ impl Bionics {
         next.filtered = false;
         next.sign = None;
         next.defense = None;
+        if let Some(devices) = &mut next.devices {
+            *devices = Default::default();
+        }
+        if let Some(surgery) = &mut next.surgery {
+            surgery.reset_for_body();
+        }
         next.validate(data)?;
         Ok(next)
+    }
+
+    /// Start a clean surgery history segment on top of `self.installed` when
+    /// resuming control of an already-exchanged body.
+    pub(in crate::world) fn reset_history_for_body(&mut self) {
+        if let Some(surgery) = &mut self.surgery {
+            surgery.clear_history();
+        }
+    }
+
+    /// Validate a body's stored bionics record in direct-control snapshots
+    /// against the campaign's initial bionic rules.
+    pub(in crate::world) fn validate_control_body(
+        &self,
+        data: &Catalog,
+        game: &Self,
+        check_start: bool,
+    ) -> Result<()> {
+        ensure!(
+            self.rules == game.rules
+                && self.support == game.support
+                && self.devices.is_some() == game.devices.is_some()
+                && self.surgery.is_some() == game.surgery.is_some(),
+            "changed implant rules in control state"
+        );
+        let mut copy = self.clone();
+        copy.refresh(data, game)?;
+        if let Some(devices) = &copy.devices {
+            devices.validate(data, &copy)?;
+            if check_start {
+                ensure!(
+                    game.devices
+                        .as_ref()
+                        .is_some_and(|start| devices.same_reserves(start)),
+                    "unearned implant fuel in control state"
+                );
+            }
+        }
+        if check_start {
+            ensure!(
+                copy.installed == game.installed && copy.power <= game.power,
+                "unearned implant or energy in control state"
+            );
+        }
+        Ok(())
     }
 
     /// Restore what a save leaves out, from the record of the running game.

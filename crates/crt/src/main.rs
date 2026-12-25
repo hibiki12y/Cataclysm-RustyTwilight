@@ -1477,6 +1477,7 @@ fn run() -> Result<()> {
         campaign_rules: rules.unwrap_or_default(),
         wandering_hordes,
         random_npcs,
+        frontier_spawns: None,
         powers,
         hazard,
         site: site.as_deref(),

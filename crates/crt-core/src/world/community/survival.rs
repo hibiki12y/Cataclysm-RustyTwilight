@@ -1521,6 +1521,85 @@ impl World<'_> {
         best.1
     }
 
+    /// Nearby clean potable water vessel on the ground of `npc.zone` (active or
+    /// parked) so posted shelter allies can drink during off-zone catch-up.
+    fn nearby_water(
+        &self,
+        npc: &Npc,
+    ) -> Option<(
+        u64,
+        crate::world::consumption::Serving,
+        crate::world::items::FoodState,
+    )> {
+        struct Candidate {
+            key: (bool, u16, u64),
+            id: u64,
+            serving: crate::world::consumption::Serving,
+            food: crate::world::items::FoodState,
+        }
+        const REACH: u16 = 4;
+        let map = self.zone_map(&npc.zone)?;
+        let candidates = self.ground_liquid_vessels(&npc.zone, npc.position, REACH);
+        let mut best: Option<Candidate> = None;
+        for (id, batch) in candidates {
+            let Some(pos) = batch.position else {
+                continue;
+            };
+            let dist = distance(npc.position, pos);
+            if dist > REACH {
+                continue;
+            }
+            if map.faction_owner(pos).is_some_and(|f| f != npc.faction)
+                || self
+                    .item_owner(id)
+                    .is_some_and(|owner| owner != npc.faction)
+                || map
+                    .at(pos)
+                    .is_some_and(|cell| super::super::items::has_flag(cell, "SEALED"))
+            {
+                continue;
+            }
+            let Some(liquid) = batch.contents.filter(|l| l.charges > 0 && l.poison == 0) else {
+                continue;
+            };
+            let Some(food) = self.ground_vessel_food(&npc.zone, id, batch) else {
+                continue;
+            };
+            if food.stats.quench <= 0
+                || food.stats.healthy < 0
+                || food.stats.parasites > 0
+                || food.freshness == Freshness::Rotten
+            {
+                continue;
+            }
+            let serving = crate::world::consumption::Serving {
+                item: Some(id),
+                kind: food.kind,
+                stats: food.stats,
+                freshness: food.freshness,
+                age_seconds: food.age_seconds,
+                poison: 0,
+                marks: liquid.marks,
+            };
+            if self.refuses(npc, &serving) {
+                continue;
+            }
+            let sealed = self
+                .item_definition(batch.kind)
+                .is_some_and(|d| d.unseals_into.is_some());
+            let key = (sealed, dist, id);
+            if best.as_ref().map_or(true, |b| key < b.key) {
+                best = Some(Candidate {
+                    key,
+                    id,
+                    serving,
+                    food,
+                });
+            }
+        }
+        best.map(|c| (c.id, c.serving, c.food))
+    }
+
     /// Eat while hungry or thirsty. Far from danger the limits are higher.
     fn dine(&mut self, id: u32) {
         let rates = self.map.catalog().needs_rates();
@@ -1529,17 +1608,39 @@ impl World<'_> {
             let needs = &npc.needs;
             let cap = needs.healthy_kcal;
             let held = needs.stored_kcal + needs.stomach_kcal;
-            let wants = if self.threatened(npc) {
-                needs.thirst > 480 || held < cap / 4 * 3
+            let thirsty = if self.threatened(npc) {
+                needs.thirst > 480
             } else {
-                needs.thirst > 120 || held < cap / 20 * 19
+                needs.thirst > 120
             };
-            if !wants {
+            let hungry = if self.threatened(npc) {
+                held < cap / 4 * 3
+            } else {
+                held < cap / 20 * 19
+            };
+            if !thirsty && !hungry {
                 return;
             }
-            let Some((supply, serving, food)) = self.best_meal(npc) else {
-                // BN feeds those who follow nobody.
-                if !self.player_ally(npc) {
+            let at = npc.position;
+            let ally = self.player_ally(npc);
+            let meal = self.best_meal(npc);
+            if thirsty && ally && !meal.as_ref().is_some_and(|(_, s, _)| s.stats.quench > 0) {
+                let nearby = self
+                    .nearby_water(npc)
+                    .map(|(vessel, serving, food)| (npc.zone.clone(), vessel, serving, food));
+                if let Some((zone, vessel, serving, food)) = nearby {
+                    if self.drink_from_ground_vessel(&zone, vessel, food) {
+                        let npc = self.npc_mut(id);
+                        npc.needs.ingest(serving.stats, false, rates);
+                        npc.moves = npc.moves.saturating_sub(MEAL_MOVES);
+                        self.tell(id, at, Deed::Eats { item: serving.kind });
+                        continue;
+                    }
+                }
+            }
+            let Some((supply, serving, food)) = meal else {
+                if !ally {
+                    // BN feeds those who follow nobody.
                     let needs = &mut self.npc_mut(id).needs;
                     needs.stored_kcal = cap;
                     needs.thirst = 0;
@@ -1547,7 +1648,6 @@ impl World<'_> {
                 }
                 return;
             };
-            let at = npc.position;
             self.spend_supply(id, &supply, food);
             let npc = self.npc_mut(id);
             npc.needs.ingest(serving.stats, false, rates);

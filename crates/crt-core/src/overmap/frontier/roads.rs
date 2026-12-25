@@ -147,6 +147,7 @@ pub(super) fn connect(
     generated: &mut GeneratedMap,
     gates: [Option<Point>; 4],
     roads: [bool; 4],
+    preserve_notes: bool,
 ) -> Result<Vec<Point>> {
     let map = &generated.map;
     ensure!(
@@ -203,8 +204,31 @@ pub(super) fn connect(
     }
     let section_seed = generated.map.section_seed;
     let section = generated.map.section.take();
-    generated.map = Map::from_cells(catalog, SECTOR_SIZE, SECTOR_SIZE, cells);
-    generated.map.section = section;
-    generated.map.section_seed = section_seed;
+    let mut next = Map::from_cells(catalog, SECTOR_SIZE, SECTOR_SIZE, cells);
+    next.section = section;
+    next.section_seed = section_seed;
+    if preserve_notes {
+        // Keep road-connected frontier vehicle & sign annotations while
+        // excluding vehicles near gates or on newly paved roadbed tiles so
+        // frontier vehicles never block region entrances (`DLG-01`).
+        next.annotations = std::mem::take(&mut generated.map.annotations).retain(|entry| {
+            if !matches!(entry.note, crate::annotations::Note::Vehicle(_)) {
+                return true;
+            }
+            let at = entry.position;
+            !paint[index(at)]
+                && gates
+                    .into_iter()
+                    .flatten()
+                    .all(|g| at.x.abs_diff(g.x).max(at.y.abs_diff(g.y)) > 4)
+        });
+        next.initial_traps = std::mem::take(&mut generated.map.initial_traps);
+        next.initial_fields = std::mem::take(&mut generated.map.initial_fields);
+        next.radiation = std::mem::take(&mut generated.map.radiation);
+        for (p, level) in generated.map.blood_stains() {
+            next.mark_blood(p, level);
+        }
+    }
+    generated.map = next;
     Ok(modified)
 }

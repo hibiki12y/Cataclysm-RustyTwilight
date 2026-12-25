@@ -2,8 +2,9 @@
 //! crafting and abandoned gear must retain their original ammunition and dirt.
 //!
 //! From wave 2 every item of a map also gets the damage, charges, packaging
-//! and amount that BN would give it, see [`crate::mapgen::FoundState`]. CRT
-//! has no nested solids yet, so they lie beside their package.
+//! and amount that BN would give it, see [`crate::mapgen::FoundState`]. From
+//! `B_SEALED_CANS` preserving unsealable containers keep their solid contents
+//! nested inside so canned food stays fresh until opened.
 use std::collections::BTreeMap;
 
 use super::{
@@ -124,12 +125,69 @@ fn is_liquid(data: &Catalog, item: &FoundPiece) -> bool {
         .is_some_and(|def| def.liquid && def.count_by_charges)
 }
 
+/// Whether a container preserves solid contents behind a one-way factory seal
+/// (`can_medium`, `can_food`, `jar_glass_sealed`, `plastic_bag_vac`, etc.).
+pub(in crate::world) fn seals_solids(def: &crate::ItemDefinition) -> bool {
+    !def.count_by_charges
+        && def.preserves
+        && def.unseals_into.is_some()
+        && def.container.is_some_and(|slot| !slot.seals)
+}
+
+fn sealed_solid_child<'a>(
+    data: &'a Catalog,
+    content: &FoundPiece,
+) -> Option<(&'a crate::ItemDefinition, StartingItem)> {
+    if is_liquid(data, content) || content.damage > 0 || !content.guns.is_empty() {
+        return None;
+    }
+    let def = data.item_definition(&content.id)?;
+    let mut gear = StartingItem {
+        id: content.id.clone(),
+        count: 1,
+        charges: content.charges.map(|n| n.min(u32::from(u16::MAX))),
+        ..Default::default()
+    };
+    if !content.inside.is_empty() {
+        if !seals_solids(def) {
+            return None;
+        }
+        for inner in &content.inside {
+            if !data.spawn_enabled(crate::SpawnKind::Item, &inner.id) {
+                continue;
+            }
+            let (idef, child) = sealed_solid_child(data, inner)?;
+            if !super::nesting::stays_inside(def, idef, &child) {
+                return None;
+            }
+            gear.contents.push(child);
+        }
+        if gear.contents.is_empty() {
+            return None;
+        }
+    }
+    Some((def, gear))
+}
+
 /// List the item, its packages and its contents as separate objects. Only a
 /// liquid stays inside a vessel.
+#[cfg(test)]
 pub(super) fn separate(
     data: &Catalog,
     item: &FoundPiece,
     vessel: Option<&str>,
+    out: &mut Vec<Put>,
+) {
+    separate_with(data, item, vessel, false, out);
+}
+
+/// Like [`separate`], and when `seal_solids` is true keeps non-liquid solids
+/// nested inside factory-sealed preserving containers (`B_SEALED_CANS`).
+pub(super) fn separate_with(
+    data: &Catalog,
+    item: &FoundPiece,
+    vessel: Option<&str>,
+    seal_solids: bool,
     out: &mut Vec<Put>,
 ) {
     if !data.spawn_enabled(crate::SpawnKind::Item, &item.id) {
@@ -160,6 +218,32 @@ pub(super) fn separate(
             }
         }
     }
+    if seal_solids && !item.inside.is_empty() {
+        if let Some(def) = data.item_definition(&item.id).filter(|d| seals_solids(d)) {
+            let mut children = Vec::new();
+            let mut all_fit = true;
+            for content in &item.inside {
+                if !data.spawn_enabled(crate::SpawnKind::Item, &content.id) {
+                    continue;
+                }
+                match sealed_solid_child(data, content) {
+                    Some((cdef, child)) if super::nesting::stays_inside(def, cdef, &child) => {
+                        children.push(child);
+                    }
+                    _ => {
+                        all_fit = false;
+                        break;
+                    }
+                }
+            }
+            if all_fit && !children.is_empty() {
+                let mut put = Put::new(item);
+                put.gear.contents = children;
+                out.push(put);
+                return;
+            }
+        }
+    }
     let mut put = Put::new(item);
     // Taking the contents out breaks a factory seal.
     let opened = data
@@ -171,7 +255,7 @@ pub(super) fn separate(
     }
     out.push(put);
     for content in &item.inside {
-        separate(data, content, Some(&item.id), out);
+        separate_with(data, content, Some(&item.id), seal_solids, out);
     }
 }
 
@@ -223,8 +307,9 @@ impl World<'_> {
     /// Put one created item with its packages and contents on a square, outside of the found
     /// items of a map. One list of ids for each object that lies there.
     pub(in crate::world) fn put_piece(&mut self, at: Point, piece: &FoundPiece) -> Vec<Vec<u64>> {
+        let seal_solids = self.in_wave(crate::world::gates::B_SEALED_CANS);
         let mut puts = Vec::new();
-        separate(self.map.catalog(), piece, None, &mut puts);
+        separate_with(self.map.catalog(), piece, None, seal_solids, &mut puts);
         let mut placed = Vec::new();
         for put in puts {
             let Ok(ids) = self.put_found(at, &put) else {
@@ -369,6 +454,7 @@ impl World<'_> {
         let rules = campaign.unwrap_or(self);
         let guns = rules.gun_wear;
         let stack_materials = rules.in_wave(crate::world::gates::W_MAPGEN_RULES);
+        let seal_solids = rules.in_wave(crate::world::gates::B_SEALED_CANS);
         let mut placed = Vec::new();
         for found in all {
             let Some(state) = &found.state else {
@@ -393,19 +479,20 @@ impl World<'_> {
                 let mut item = state.unpack(data, data.item_id(batch.kind), &mut rng)?;
                 let copies = state.rate.apply(data, &mut item, &mut rng);
                 let mut puts = Vec::new();
-                separate(data, &item, None, &mut puts);
+                separate_with(data, &item, None, seal_solids, &mut puts);
                 let mut raw = Some(id);
                 for _ in 0..copies {
                     for put in &puts {
                         let reuse = raw.filter(|_| put.base && !pack);
-                        let ids =
-                            match reuse.filter(|&id| self.keep_found(id, put, stack_materials)) {
-                                Some(id) => {
-                                    raw = None;
-                                    vec![id]
-                                }
-                                None => self.put_found_with(at, put, stack_materials)?,
-                            };
+                        let ids = match reuse
+                            .filter(|&id| self.keep_found(id, put, stack_materials))
+                        {
+                            Some(id) => {
+                                raw = None;
+                                vec![id]
+                            }
+                            None => self.put_found_with(at, put, stack_materials, seal_solids)?,
+                        };
                         let Some(&id) = ids.first() else { continue };
                         let kind = self.items.batch(id).expect("found item").1.kind;
                         let damage = put.damage * campaign.unwrap_or(self).damage_unit(kind);
@@ -435,7 +522,10 @@ impl World<'_> {
     fn keep_found(&mut self, id: u64, put: &Put, stack_materials: bool) -> bool {
         let kind = self.items.batch(id).expect("placed item").1.kind;
         let data = self.map.catalog();
-        if put.gear.container.is_some() || put.gear.id != data.item_id(kind) {
+        if put.gear.container.is_some()
+            || !put.gear.contents.is_empty()
+            || put.gear.id != data.item_id(kind)
+        {
             return false;
         }
         let Some(charges) = put.gear.charges else {
@@ -465,12 +555,24 @@ impl World<'_> {
 
     pub(super) fn put_found(&mut self, at: Point, put: &Put) -> Result<Vec<u64>> {
         let stack_materials = self.in_wave(crate::world::gates::W_MAPGEN_RULES);
-        self.put_found_with(at, put, stack_materials)
+        let seal_solids = self.in_wave(crate::world::gates::B_SEALED_CANS);
+        self.put_found_with(at, put, stack_materials, seal_solids)
     }
 
-    fn put_found_with(&mut self, at: Point, put: &Put, stack_materials: bool) -> Result<Vec<u64>> {
+    fn put_found_with(
+        &mut self,
+        at: Point,
+        put: &Put,
+        stack_materials: bool,
+        seal_solids: bool,
+    ) -> Result<Vec<u64>> {
         if !put.loose {
-            return self.place_found_stack(at, std::slice::from_ref(&put.gear), stack_materials);
+            return self.place_found_stack(
+                at,
+                std::slice::from_ref(&put.gear),
+                stack_materials,
+                seal_solids,
+            );
         }
         let data = self.map.catalog();
         let kind = data.item_kind(&put.gear.id).context("missing liquid")?;

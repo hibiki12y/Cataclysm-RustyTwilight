@@ -538,3 +538,82 @@ fn invalid_stair_links_and_remote_clocks_are_rejected() {
         assert_eq!(saved(&base), before);
     }
 }
+
+/// Current-wave surface crossings tighten border pursuit radius to 8 tiles
+/// and cap multi-zone surface drift at 2 regions from origin, while `0.209.0`
+/// retains the legacy 24-tile pursuit radius.
+#[test]
+fn surface_pursuit_tightens_range_and_caps_multi_zone_chain_drift() {
+    let row = ".".repeat(24);
+    let make = |wave: crt_core::Wave, monsters: &[(u16, &str)]| {
+        let mut w = fresh(&row, 23);
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor {
+            strength: 20,
+            dexterity: 20,
+            melee: 10,
+            ..Survivor::new(catalog())
+        })
+        .unwrap();
+        w.enable_injuries().unwrap();
+        w.seed_combat(42);
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_lifecycle(51).unwrap();
+        w.enable_advanced_tactics().unwrap();
+        for &(x, name) in monsters {
+            w.spawn_monster(p(x), name).unwrap();
+        }
+        w
+    };
+    let open = || fresh(&row, 0);
+
+    // Distance 5 pursues, distance 13 does not on Wave::CURRENT.
+    let mut cur = make(crt_core::Wave::CURRENT, &[(18, "hunter"), (10, "hunter")]);
+    cur.enter_zone_at("frontier/1/0", Some(open()), p(0))
+        .unwrap();
+    assert_eq!(cur.approaching_monsters(), 1);
+    cur.apply(Action::Step(East));
+    cur.advance_time(900).unwrap();
+    assert_eq!(cur.monsters().len(), 1);
+    assert_eq!(cur.monster_origin(&cur.monsters()[0]), ("valley", 0));
+
+    // Walk to the east edge of frontier/1/0 and pull the migrant into frontier/2/0 (drift 2).
+    while cur.player().x < 23 {
+        assert_eq!(cur.apply(Action::Step(East)), Outcome::Moved);
+    }
+    while cur.monsters()[0].position.x < 17 {
+        cur.apply(Action::Wait);
+    }
+    cur.enter_zone_at("frontier/2/0", Some(open()), p(0))
+        .unwrap();
+    assert_eq!(cur.approaching_monsters(), 1);
+    cur.apply(Action::Step(East));
+    cur.advance_time(1200).unwrap();
+    assert_eq!(cur.monsters().len(), 1);
+    assert_eq!(cur.monster_origin(&cur.monsters()[0]), ("valley", 0));
+
+    // A third surface hop (`frontier/2/0 -> frontier/3/0`, drift 3 > 2) is capped.
+    while cur.player().x < 23 {
+        assert_eq!(cur.apply(Action::Step(East)), Outcome::Moved);
+    }
+    while cur.monsters()[0].position.x < 17 {
+        cur.apply(Action::Wait);
+    }
+    cur.enter_zone_at("frontier/3/0", Some(open()), p(0))
+        .unwrap();
+    assert_eq!(
+        cur.approaching_monsters(),
+        0,
+        "surface pursuit must not chain past 2 regions from origin"
+    );
+
+    // Pre-wave 0.209.0 retains the legacy 24-tile pursuit radius.
+    let mut old = make(
+        crt_core::Wave::of_release("0.209.0").unwrap(),
+        &[(10, "hunter")],
+    );
+    old.enter_zone_at("frontier/1/0", Some(open()), p(0))
+        .unwrap();
+    assert_eq!(old.approaching_monsters(), 1);
+}
