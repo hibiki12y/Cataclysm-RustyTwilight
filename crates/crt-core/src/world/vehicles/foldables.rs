@@ -141,6 +141,7 @@ impl World<'_> {
             );
             let id = v.id;
             *next.vehicle_mut(id) = v;
+            next.refresh_vehicle_sight();
             id
         } else {
             let fuel = if rule.full_battery { 100 } else { 0 };

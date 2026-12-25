@@ -250,16 +250,21 @@ impl World<'_> {
         probe
     }
 
-    /// Whether `id` could be started on `p` now, materials aside. False means
-    /// that only the light is lacking.
-    pub(in crate::world) fn blueprint_fit(
+    /// Check whether `id` can start on `p` when standing at `stand`, without
+    /// cloning `World` for light checks.
+    pub(in crate::world) fn blueprint_start_fit(
         &self,
+        stand: Point,
         p: Point,
         id: &str,
         skills: &BTreeMap<String, u8>,
-    ) -> Result<bool> {
-        let (plan, _) = self.blueprint(p, id, skills, Stage::Start)?;
-        Ok(self.check_build_light(plan, Stage::Start).is_ok())
+    ) -> Result<&crate::Construction> {
+        let (plan, _) = self.blueprint_from(stand, p, id, skills, Stage::Start)?;
+        Ok(plan)
+    }
+
+    pub(in crate::world) fn build_start_light(&self, plan: &crate::Construction) -> bool {
+        self.check_build_light(plan, Stage::Start).is_ok()
     }
 
     /// The end of a construction whose time a chore has already paid. An

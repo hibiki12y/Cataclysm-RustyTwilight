@@ -234,7 +234,7 @@ impl LootZone {
     /// like get_covered_points, which cuts a circle at the edge of its
     /// rectangle before it looks for the border. zone_data::has_inside does
     /// not, so the border of an oval has fewer squares there.
-    fn covers(&self, at: [i32; 3], clipped: bool) -> bool {
+    pub(in crate::world) fn covers(&self, at: [i32; 3], clipped: bool) -> bool {
         use BlueprintLayout::*;
         if !self.within(at) {
             return false;

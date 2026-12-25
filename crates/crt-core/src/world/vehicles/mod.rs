@@ -123,10 +123,24 @@ pub struct PartContent {
     pub charges: u32,
 }
 
+/// Transient catalog index for `VehiclePart::part`; ignored by serde and equality.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PartCache(pub(crate) Option<u16>);
+
+impl PartialEq for PartCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for PartCache {}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct VehiclePart {
     pub part: String,
+    #[serde(skip)]
+    pub part_id: PartCache,
     pub offset: [i16; 2],
     pub hp: u16,
     pub fuel: Option<String>,
@@ -245,6 +259,7 @@ impl VehiclePart {
     pub(super) fn new(part: impl Into<String>, offset: [i16; 2], hp: u16) -> Self {
         Self {
             part: part.into(),
+            part_id: PartCache::default(),
             offset,
             hp,
             fuel: None,
@@ -329,6 +344,11 @@ impl Vehicle {
             .map(|p| u64::from(p.charges))
             .sum()
     }
+    pub(super) fn sync_part_ids(&mut self, data: &VehicleCatalog) {
+        for part in &mut self.parts {
+            part.part_id = PartCache(data.part_id(&part.part));
+        }
+    }
     fn working<'a>(
         &'a self,
         data: &'a VehicleCatalog,
@@ -336,7 +356,7 @@ impl Vehicle {
         self.parts
             .iter()
             .filter(|p| p.hp > 0)
-            .map(|p| (p, &data.parts()[&p.part]))
+            .map(|p| (p, data.part_def(p)))
     }
     /// The working parts with a flag.
     fn flagged<'a>(
@@ -361,22 +381,29 @@ impl Vehicle {
             && self.walls(data, b)
     }
     fn seat(&self, data: &VehicleCatalog) -> Option<Point> {
-        self.working(data)
-            .filter(|(_, d)| d.has_flag("BOARDABLE"))
-            .filter_map(|(p, _)| {
-                self.working(data)
-                    .any(|(q, d)| q.offset == p.offset && d.has_flag("CONTROLS"))
-                    .then(|| self.position(p.offset))
-                    .flatten()
-            })
-            .next()
+        use crate::catalog::flags::PartFlags;
+        let mut boardables = Vec::new();
+        let mut controls = BTreeSet::new();
+        for (p, d) in self.working(data) {
+            if d.flag_bits.has(PartFlags::BOARDABLE) {
+                boardables.push(p.offset);
+            }
+            if d.flag_bits.has(PartFlags::CONTROLS) {
+                controls.insert(p.offset);
+            }
+        }
+        boardables
+            .into_iter()
+            .find(|off| controls.contains(off))
+            .and_then(|off| self.position(off))
     }
     fn storage(&self, data: &VehicleCatalog) -> u64 {
+        use crate::catalog::flags::PartFlags;
         // A damaged cargo compartment can still be unloaded.
         self.parts
             .iter()
-            .map(|p| &data.parts()[&p.part])
-            .filter(|d| d.has_flag("CARGO"))
+            .map(|p| data.part_def(p))
+            .filter(|d| d.flag_bits.has(PartFlags::CARGO))
             .fold(0_u64, |n, d| n.saturating_add(d.size_ml))
     }
 }
@@ -522,20 +549,48 @@ impl World<'_> {
 
     /// The walls of one vehicle close the step, see [`Vehicle::closes`].
     pub(super) fn vehicle_closes(&self, walls: [Point; 2], step: [Point; 2]) -> bool {
-        self.vehicle_at(walls[0]).is_some_and(|vehicle| {
-            let data = &self.fleet.as_ref().expect("active vehicle").data;
-            vehicle.closes(data, walls, step)
-        })
+        let Some(fleet) = &self.fleet else {
+            return false;
+        };
+        if !fleet.sight.has_overlap {
+            let (Some(ta), Some(tb)) =
+                (fleet.sight.tile_at(walls[0]), fleet.sight.tile_at(walls[1]))
+            else {
+                return false;
+            };
+            if ta.vehicle_id != tb.vehicle_id {
+                return false;
+            }
+            let (a, b) = (ta.mount, tb.mount);
+            return a[0].abs_diff(b[0]) + a[1].abs_diff(b[1]) == 1
+                && (ta.mask & vision::TILE_SLANT_WALL != 0)
+                && (tb.mask & vision::TILE_SLANT_WALL != 0)
+                && step.iter().any(|&p| {
+                    fleet
+                        .sight
+                        .tile_at(p)
+                        .is_some_and(|t| t.vehicle_id == ta.vehicle_id)
+                });
+        }
+        self.vehicle_at(walls[0])
+            .is_some_and(|vehicle| vehicle.closes(&fleet.data, walls, step))
     }
     /// A closed door or another part that blocks. An open door does not.
     pub(super) fn vehicle_obstacle(&self, p: Point) -> bool {
-        self.vehicle_at(p).is_some_and(|v| {
-            let data = &self.fleet.as_ref().expect("active vehicle").data;
-            v.mount_at(p)
-                .is_some_and(|offset| v.barrier(data, offset).is_some())
+        self.fleet.as_ref().is_some_and(|f| {
+            f.sight
+                .tile_at(p)
+                .is_some_and(|t| t.mask & vision::TILE_BARRIER != 0)
         })
     }
     pub(super) fn vehicle_mount_flag(&self, p: Point, flag: &str) -> bool {
+        if flag == "BOARDABLE" {
+            return self.fleet.as_ref().is_some_and(|f| {
+                f.sight
+                    .tile_at(p)
+                    .is_some_and(|t| t.mask & vision::TILE_BOARDABLE != 0)
+            });
+        }
         self.vehicle_at(p).is_some_and(|vehicle| {
             let data = &self.fleet.as_ref().expect("active vehicle").data;
             vehicle
@@ -554,7 +609,8 @@ impl World<'_> {
     }
 
     pub fn vehicle_at(&self, p: Point) -> Option<&Vehicle> {
-        self.vehicle_in_zone(self.active_zone(), p)
+        let id = self.fleet.as_ref()?.sight.tile_at(p)?.vehicle_id;
+        self.vehicle(id)
     }
     #[cfg(test)]
     pub(in crate::world) fn set_vehicle_speed(&mut self, id: u32, speed: i8) {
@@ -578,6 +634,9 @@ impl World<'_> {
         })
     }
     pub(super) fn vehicle_in_zone(&self, zone: &str, p: Point) -> Option<&Vehicle> {
+        if zone == self.active_zone() {
+            return self.vehicle_at(p);
+        }
         self.vehicles().find(|v| v.zone == zone && v.occupies(p))
     }
     /// BN allows an avatar to sit in a vehicle without taking the controls.
@@ -691,6 +750,7 @@ impl World<'_> {
                 u64::from(tank_capacity(self.map.catalog(), def, fuel)) * u64::from(fuel_pct) / 100
             });
             vehicle.parts.push(VehiclePart {
+                part_id: PartCache(fleet.data.part_id(&mount.part)),
                 fuel: fuel.map(str::to_owned),
                 charges: charges as u32,
                 liquid: fuel
@@ -837,6 +897,7 @@ impl World<'_> {
             }
             *self.vehicle_mut(id) = replacement;
         }
+        self.refresh_vehicle_sight();
         Ok(())
     }
 }

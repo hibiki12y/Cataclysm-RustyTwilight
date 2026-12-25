@@ -532,6 +532,7 @@ mod tests {
         let hp = fleet.data.parts()["yoke_harness"].durability;
         v.parts.push(VehiclePart {
             part: "yoke_harness".into(),
+            part_id: Default::default(),
             offset: [1, 0],
             hp,
             fuel: None,
@@ -622,6 +623,7 @@ mod tests {
             .unwrap();
         v_mut.parts.push(VehiclePart {
             part: "yoke_harness".into(),
+            part_id: Default::default(),
             offset: [2, 0],
             hp,
             fuel: None,
@@ -656,6 +658,7 @@ mod tests {
             .unwrap();
         v2.parts.push(VehiclePart {
             part: "yoke_harness".into(),
+            part_id: Default::default(),
             offset: [1, 0],
             hp,
             fuel: None,

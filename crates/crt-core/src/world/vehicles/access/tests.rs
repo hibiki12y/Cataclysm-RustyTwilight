@@ -308,6 +308,7 @@ fn cover_follows_the_last_part_and_needs_nothing_to_board() {
             .rposition(|p| p.offset == [0, 0])
             .unwrap();
         w.vehicle_mut(1).parts[last].hp = 0;
+        w.refresh_vehicle_sight();
         assert!(!w.under_vehicle_cover());
         assert!(!w.inside_vehicle());
     }
@@ -378,6 +379,7 @@ fn a_slanted_wall_keeps_food_and_blows_apart() {
         &[(0, 0, board), (1, 0, board), (1, 1, &["f", "seat"])],
     );
     w.vehicle_mut(1).facing = crate::Direction::SouthEast;
+    w.refresh_vehicle_sight();
     let (near, far) = (Point { x: 10, y: 11 }, Point { x: 11, y: 10 });
     assert!(w.vehicle_wall(near, far));
     let friend = people(&mut w);

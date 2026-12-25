@@ -151,6 +151,24 @@ impl World<'_> {
     ) -> impl Iterator<Item = ZoneSquare> + 'w {
         let from = search.from;
         let reach = i32::try_from(search.range).unwrap_or(i32::MAX);
+        // Evaluate each LOOT_CUSTOM filter once per `(zone, item)` instead of
+        // re-parsing strings on every covered tile.
+        let custom_takes: std::collections::BTreeMap<u64, bool> = item
+            .map(|item| {
+                self.loot_zones()
+                    .filter(|zone| {
+                        zone.map == from.map && zone.kinds().any(|own| own == "LOOT_CUSTOM")
+                    })
+                    .map(|zone| {
+                        let takes = match zone.options() {
+                            ZoneOptions::Filter(filter) => self.filter_matches(filter, item),
+                            _ => true,
+                        };
+                        (zone.id, takes)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let zones = self.loot_zones().filter(move |zone| {
             zone.enabled && zone.map == from.map && zone.kinds().any(|own| own == kind)
         });
@@ -177,23 +195,13 @@ impl World<'_> {
             })
             .filter(move |square| search.reach.map_or(true, |reach| reach(square)))
             .filter(move |square| {
-                item.map_or(true, |item| {
-                    !self.has_loot_zone("LOOT_CUSTOM", square, YOUR_FOLLOWERS)
-                        || self.filter_takes(square, item)
-                })
+                item.is_none()
+                    || !self.has_loot_zone("LOOT_CUSTOM", square, YOUR_FOLLOWERS)
+                    || match self.loot_zone_of("LOOT_CUSTOM", square) {
+                        Some(zone) => custom_takes.get(&zone.id).copied().unwrap_or(true),
+                        None => false,
+                    }
             })
-    }
-
-    /// The filter of the first LOOT_CUSTOM zone on the square.
-    fn filter_takes(&self, square: &ZoneSquare, item: &LootItem) -> bool {
-        match self
-            .loot_zone_of("LOOT_CUSTOM", square)
-            .map(LootZone::options)
-        {
-            Some(ZoneOptions::Filter(filter)) => self.filter_matches(filter, item),
-            // A zone for categories has no filter that could refuse.
-            zone => zone.is_some(),
-        }
     }
 
     /// The kind of zone in reach that an item belongs to: a filter that

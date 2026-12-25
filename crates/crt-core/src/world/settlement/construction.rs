@@ -52,7 +52,18 @@ impl<'a> World<'a> {
         skills: &BTreeMap<String, u8>,
         stage: Stage,
     ) -> Result<(&'a Construction, Cell<'a>)> {
-        let mut cell = self.work_square(p)?;
+        self.blueprint_from(self.player, p, id, skills, stage)
+    }
+
+    pub(super) fn blueprint_from(
+        &self,
+        stand: Point,
+        p: Point,
+        id: &str,
+        skills: &BTreeMap<String, u8>,
+        stage: Stage,
+    ) -> Result<(&'a Construction, Cell<'a>)> {
+        let mut cell = self.work_square_from(stand, p)?;
         ensure!(self.build_site(p).is_none(), "unfinished construction here");
         let plan = self
             .build_order_plan(id)

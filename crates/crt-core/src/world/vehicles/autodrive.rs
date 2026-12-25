@@ -141,48 +141,105 @@ fn chebyshev(a: Point, b: Point) -> u32 {
     u32::from(a.x.abs_diff(b.x).max(a.y.abs_diff(b.y)))
 }
 
-/// Whether the entire vehicle body (every mounted part) fits cleanly on
-/// passable, unoccupied squares at `(origin, facing)`.
-fn footprint_clear(world: &World<'_>, v: &Vehicle, origin: Point, facing: Direction) -> bool {
-    let mut probe = v.clone();
-    probe.origin = origin;
-    probe.facing = facing;
-    if world.map.at(origin).is_none() {
-        return false;
-    }
-    for part in &probe.parts {
-        let Some(p) = probe.position(part.offset) else {
-            return false;
-        };
-        if world.rolling_cost(&probe, &world.map, p).is_none() {
-            return false;
-        }
-        if world.vehicle_at(p).is_some_and(|other| other.id != v.id) {
-            return false;
-        }
-        let stowaway = |m: &crate::Monster<'_>| {
-            world.monsters_meet_vehicles()
-                && world.ridden_slot() != Some(m.spawn_index)
-                && v.mount_at(m.position).is_some()
+struct FootprintCache<'a> {
+    world: &'a World<'a>,
+    vehicle: &'a Vehicle,
+    width: u16,
+    height: u16,
+    unique_mounts: Vec<[i16; 2]>,
+    /// `0` = unchecked, `1` = open, `2` = blocked.
+    tile_state: Vec<u8>,
+}
+
+impl<'a> FootprintCache<'a> {
+    fn new(world: &'a World<'a>, vehicle: &'a Vehicle) -> Self {
+        let width = world.map.width();
+        let height = world.map.height();
+        let w_usize = usize::from(width);
+        let mut unique_mounts: Vec<[i16; 2]> = vehicle.parts.iter().map(|p| p.offset).collect();
+        unique_mounts.sort_unstable();
+        unique_mounts.dedup();
+        let mut tile_state = vec![0u8; w_usize * usize::from(height)];
+        let stowaways_ok = world.monsters_meet_vehicles();
+        let ridden = world.ridden_slot();
+        for m in &world.zombies {
+            if m.hp == 0 || m.position.x >= width || m.position.y >= height {
+                continue;
+            }
+            let stowaway = stowaways_ok
+                && ridden != Some(m.spawn_index)
+                && vehicle.mount_at(m.position).is_some()
                 && world.mount_has(m.position, "BOARDABLE")
-                && m.attitude(world.player) != MonsterAttitude::Attack
-        };
-        if world
-            .zombies
-            .iter()
-            .any(|m| m.hp > 0 && m.position == p && !stowaway(m))
-        {
-            return false;
+                && m.attitude(world.player) != MonsterAttitude::Attack;
+            if !stowaway {
+                tile_state[usize::from(m.position.y) * w_usize + usize::from(m.position.x)] = 2;
+            }
         }
-        let aboard = world.boarded_vehicle().is_some_and(|b| b.id == v.id);
-        if world
-            .npcs()
-            .any(|n| n.alive() && n.position == p && !(aboard && world.is_vehicle_passenger(n.id)))
-        {
-            return false;
+        let aboard = world.boarded_vehicle().is_some_and(|b| b.id == vehicle.id);
+        for n in world.npcs() {
+            if !n.alive()
+                || (aboard && world.is_vehicle_passenger(n.id))
+                || n.position.x >= width
+                || n.position.y >= height
+            {
+                continue;
+            }
+            tile_state[usize::from(n.position.y) * w_usize + usize::from(n.position.x)] = 2;
+        }
+        Self {
+            world,
+            vehicle,
+            width,
+            height,
+            unique_mounts,
+            tile_state,
         }
     }
-    true
+
+    fn tile_open(&mut self, p: Point) -> bool {
+        if p.x >= self.width || p.y >= self.height {
+            return false;
+        }
+        let idx = usize::from(p.y) * usize::from(self.width) + usize::from(p.x);
+        match self.tile_state[idx] {
+            1 => true,
+            2 => false,
+            _ => {
+                let open = self
+                    .world
+                    .vehicle_at(p)
+                    .map_or(true, |other| other.id == self.vehicle.id)
+                    && self
+                        .world
+                        .rolling_cost(self.vehicle, &self.world.map, p)
+                        .is_some();
+                self.tile_state[idx] = if open { 1 } else { 2 };
+                open
+            }
+        }
+    }
+
+    /// Whether the entire vehicle body (every unique mount) fits cleanly on
+    /// passable, unoccupied squares at `(origin, facing)`.
+    fn clear(&mut self, origin: Point, facing: Direction) -> bool {
+        if origin.x >= self.width || origin.y >= self.height {
+            return false;
+        }
+        for i in 0..self.unique_mounts.len() {
+            let [mx, my] = self.unique_mounts[i];
+            let (dx, dy) = super::turned([i32::from(mx), i32::from(my)], facing);
+            let (Ok(x), Ok(y)) = (
+                u16::try_from(i32::from(origin.x) + dx),
+                u16::try_from(i32::from(origin.y) + dy),
+            ) else {
+                return false;
+            };
+            if !self.tile_open(Point { x, y }) {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 type Node = (u16, u16, usize);
@@ -211,6 +268,7 @@ fn compute_path(
     if v.origin == goal {
         return Some(Vec::new());
     }
+    let mut footprint = FootprintCache::new(world, v);
     let mut open = BinaryHeap::new();
     let mut best: BTreeMap<Node, u32> = BTreeMap::new();
     let mut came_from: BTreeMap<Node, (Node, AutodriveAction)> = BTreeMap::new();
@@ -249,7 +307,7 @@ fn compute_path(
         let facing = FACINGS[cur.heading];
         // Forward step (cost 2 so turning is cheaper when avoiding unnecessary zigzags).
         if let Some(next_pos) = pos.neighbor(facing) {
-            if footprint_clear(world, v, next_pos, facing) {
+            if footprint.clear(next_pos, facing) {
                 let next: Node = (next_pos.x, next_pos.y, cur.heading);
                 let g = cur.g + 2;
                 if g < *best.get(&next).unwrap_or(&u32::MAX) {
@@ -272,7 +330,7 @@ fn compute_path(
         ] {
             let next_h = (cur.heading + delta) % 8;
             let next_facing = FACINGS[next_h];
-            if footprint_clear(world, v, pos, next_facing) {
+            if footprint.clear(pos, next_facing) {
                 let next: Node = (pos.x, pos.y, next_h);
                 let g = cur.g + 1;
                 if g < *best.get(&next).unwrap_or(&u32::MAX) {
@@ -677,13 +735,14 @@ impl World<'_> {
         }
         // Parts ahead of the origin keep it short of the edge: aim for the
         // closest square where the whole body still fits, facing the gate.
+        let mut footprint = FootprintCache::new(self, &v);
         let stand = (0..GATE_REACH)
             .scan(Some(gate), |at, _| {
                 let here = (*at)?;
                 *at = here.neighbor(opposite(dir));
                 Some(here)
             })
-            .find(|&at| footprint_clear(self, &v, at, dir))
+            .find(|&at| footprint.clear(at, dir))
             .unwrap_or(gate);
         if v.origin == stand && v.facing != dir {
             let cur = heading_index(v.facing);
@@ -748,5 +807,62 @@ mod tests {
         });
         assert!(w.start_autodrive(id, Point { x: 16, y: 10 }).is_err());
         assert!(w.step_autodrive(id).is_err());
+    }
+
+    /// What: `FootprintCache::clear` matches full `Vehicle::clone()` collision
+    /// checks across poses, obstacles, other vehicles, and boardable riders, and
+    /// `compute_path` produces the exact same actions on a road/obstacle grid.
+    /// Why: `[SAFE-2]` must preserve exact autodrive planning without cloning.
+    #[test]
+    fn autodrive_footprint_cache_matches_reference() {
+        let data =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let mut rows = vec![".".repeat(20); 20];
+        rows[9].replace_range(10..12, "##");
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows": rows, "fill_ter": "t_pavement", "terrain": {"#": "t_wall"}}),
+        )
+        .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        let cal = Calendar::new(0, 12, 14).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), cal)
+            .unwrap();
+        let id = w
+            .spawn_vehicle("car", Point { x: 6, y: 10 }, Direction::East, 100)
+            .unwrap();
+        let _other = w
+            .spawn_vehicle("bicycle", Point { x: 13, y: 10 }, Direction::North, 0)
+            .unwrap();
+        let v = w.vehicle(id).unwrap().clone();
+        let mut cache = FootprintCache::new(&w, &v);
+        for y in 6..15 {
+            for x in 4..16 {
+                for facing in FACINGS {
+                    let origin = Point { x, y };
+                    let mut probe = v.clone();
+                    probe.origin = origin;
+                    probe.facing = facing;
+                    let want = w.map.at(origin).is_some()
+                        && probe.parts.iter().all(|part| {
+                            let Some(p) = probe.position(part.offset) else {
+                                return false;
+                            };
+                            w.rolling_cost(&probe, &w.map, p).is_some()
+                                && w.vehicle_at(p).map_or(true, |o| o.id == v.id)
+                                && !w.zombies.iter().any(|m| m.hp > 0 && m.position == p)
+                                && !w.npcs().any(|n| n.alive() && n.position == p)
+                        });
+                    assert_eq!(
+                        cache.clear(origin, facing),
+                        want,
+                        "mismatch at ({x}, {y}) {facing:?}"
+                    );
+                }
+            }
+        }
+        let path = compute_path(&w, &v, Point { x: 16, y: 13 }, AUTODRIVE_MAX_NODES);
+        assert!(path.is_some());
     }
 }

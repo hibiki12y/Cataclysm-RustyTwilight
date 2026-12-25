@@ -441,6 +441,7 @@ fn a_system_decides_which_ground_carries_a_vehicle() {
 
     let mut w = parked("boat");
     w.vehicle_mut(1).origin = p(25, 5);
+    w.refresh_vehicle_sight();
     w.player = p(25, 5);
     for action in [Board, Start] {
         w.vehicle_action(1, action).unwrap();

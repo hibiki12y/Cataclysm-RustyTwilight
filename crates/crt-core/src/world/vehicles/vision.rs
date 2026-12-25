@@ -1,13 +1,26 @@
-//! Opaque panels and active lamps are derived from working mounts. Cache
-//! them per zone so the map renderer only scans the small set of lights.
-
-use std::collections::HashSet;
+//! Opaque panels, active lamps, and active-zone tile occupancy are derived
+//! from working mounts. Cache them per zone so movement, combat, LOS, and the
+//! map renderer use O(1) lookups instead of scanning the fleet.
 
 use super::{
     lamps::{self, Beam, Spread},
     World,
 };
-use crate::{Map, Point};
+use crate::{catalog::flags::PartFlags, Map, Point};
+
+pub(super) const TILE_OPAQUE: u8 = 1 << 0;
+pub(super) const TILE_BARRIER: u8 = 1 << 1;
+pub(super) const TILE_AISLE: u8 = 1 << 2;
+pub(super) const TILE_SLANT_WALL: u8 = 1 << 3;
+pub(super) const TILE_BOARDABLE: u8 = 1 << 4;
+pub(super) const TILE_COVERED: u8 = 1 << 5;
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct VehTile {
+    pub(super) vehicle_id: u32,
+    pub(super) mount: [i16; 2],
+    pub(super) mask: u8,
+}
 
 #[derive(Clone, Debug)]
 struct Lamp {
@@ -19,16 +32,31 @@ struct Lamp {
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct VehicleSight {
-    opaque: HashSet<Point>,
+    width: u16,
+    height: u16,
+    has_opaque: bool,
+    pub(super) has_overlap: bool,
+    tiles: Vec<Option<VehTile>>,
     lamps: Vec<Lamp>,
 }
 
 impl VehicleSight {
+    #[inline]
+    pub(super) fn tile_at(&self, p: Point) -> Option<VehTile> {
+        if p.x >= self.width || p.y >= self.height {
+            return None;
+        }
+        let idx = usize::from(p.y) * usize::from(self.width) + usize::from(p.x);
+        self.tiles.get(idx).copied().flatten()
+    }
+
+    #[inline]
+    fn opaque_at(&self, p: Point) -> bool {
+        self.tile_at(p).is_some_and(|t| t.mask & TILE_OPAQUE != 0)
+    }
+
     pub(in crate::world) fn clear(&self, from: Point, to: Point) -> bool {
-        self.opaque.is_empty()
-            || from
-                .line_to(to)
-                .all(|p| p == to || !self.opaque.contains(&p))
+        !self.has_opaque || from.line_to(to).all(|p| p == to || !self.opaque_at(p))
     }
 
     pub(in crate::world) fn illuminates(&self, map: &Map, p: Point) -> bool {
@@ -46,21 +74,75 @@ impl World<'_> {
     pub(in crate::world) fn refresh_vehicle_sight(&mut self) {
         let Some(fleet) = &self.fleet else { return };
         let each = self.in_wave(crate::world::gates::B_VEHICLE_PARTS);
-        let mut sight = VehicleSight::default();
-        for v in self.vehicles().filter(|v| v.zone == self.active_zone()) {
+        let width = self.map.width();
+        let height = self.map.height();
+        let mut sight = VehicleSight {
+            width,
+            height,
+            has_opaque: false,
+            has_overlap: false,
+            tiles: vec![None; usize::from(width) * usize::from(height)],
+            lamps: Vec::new(),
+        };
+        let data = &fleet.data;
+        let active = self.active_zone();
+        for v in self.vehicles().filter(|v| v.zone == active) {
             let lit = v.lights_on && self.vehicle_supplied(&fleet.state, v);
             let heading = Point { x: 1, y: 1 }.neighbor(v.facing).expect("neighbor");
-            sight.opaque.extend(
-                (0..v.parts.len())
-                    .filter(|&i| v.hides(&fleet.data, i))
-                    .filter_map(|i| v.position(v.parts[i].offset)),
-            );
-            for (part, def) in v.working(&fleet.data) {
+            for (i, part) in v.parts.iter().enumerate() {
                 let Some(at) = v.position(part.offset) else {
                     continue;
                 };
-                let wired =
-                    lit && def.epower < 0 && def.flags.iter().any(|f| f.ends_with("_LIGHT"));
+                let hides = v.hides(data, i);
+                if at.x < width && at.y < height {
+                    let idx = usize::from(at.y) * usize::from(width) + usize::from(at.x);
+                    match &mut sight.tiles[idx] {
+                        None => {
+                            let mount = part.offset;
+                            let mut mask = 0u8;
+                            if hides {
+                                mask |= TILE_OPAQUE;
+                                sight.has_opaque = true;
+                            }
+                            if v.barrier(data, mount).is_some() {
+                                mask |= TILE_BARRIER;
+                            }
+                            if v.aisle(data, mount) == 2 {
+                                mask |= TILE_AISLE;
+                            }
+                            if v.walls(data, mount) {
+                                mask |= TILE_SLANT_WALL;
+                            }
+                            if v.working(data).any(|(q, d)| {
+                                q.offset == mount && d.flag_bits.has(PartFlags::BOARDABLE)
+                            }) {
+                                mask |= TILE_BOARDABLE;
+                            }
+                            if self.compute_vehicle_cover(v, at) {
+                                mask |= TILE_COVERED;
+                            }
+                            sight.tiles[idx] = Some(VehTile {
+                                vehicle_id: v.id,
+                                mount,
+                                mask,
+                            });
+                        }
+                        Some(existing) => {
+                            if existing.vehicle_id != v.id {
+                                sight.has_overlap = true;
+                            }
+                            if hides {
+                                existing.mask |= TILE_OPAQUE;
+                                sight.has_opaque = true;
+                            }
+                        }
+                    }
+                }
+                if part.hp == 0 {
+                    continue;
+                }
+                let def = data.part_def(part);
+                let wired = lit && def.epower < 0 && def.flag_bits.has(PartFlags::ANY_LIGHT);
                 if wired || part.systems.lit.is_some() {
                     sight.lamps.push(Lamp {
                         at,
@@ -71,7 +153,7 @@ impl World<'_> {
                         } else {
                             Beam {
                                 reach: 12,
-                                spread: if def.flags.contains("CIRCLE_LIGHT") {
+                                spread: if def.flag_bits.has(PartFlags::CIRCLE_LIGHT) {
                                     Spread::Circle
                                 } else {
                                     Spread::Quarter
@@ -87,9 +169,7 @@ impl World<'_> {
     }
 
     pub fn vehicle_opaque(&self, p: Point) -> bool {
-        self.fleet
-            .as_ref()
-            .is_some_and(|f| f.sight.opaque.contains(&p))
+        self.fleet.as_ref().is_some_and(|f| f.sight.opaque_at(p))
     }
 
     pub fn sees(&self, from: Point, to: Point) -> bool {

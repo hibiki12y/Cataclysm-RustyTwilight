@@ -583,6 +583,7 @@ fn a_reach_weapon_cannot_strike_through_a_vehicle_wall() {
     w.spawn_vehicle("wall", Point { x: 2, y: 2 }, crate::Direction::East, 0)
         .unwrap();
     w.vehicle_mut(1).facing = crate::Direction::SouthEast;
+    w.refresh_vehicle_sight();
     let (near, far) = (Point { x: 2, y: 3 }, Point { x: 3, y: 2 });
     assert!(w.vehicle_wall(near, far));
     assert!(!w.clear_reach(near, far, true));

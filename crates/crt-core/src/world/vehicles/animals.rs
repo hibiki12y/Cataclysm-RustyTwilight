@@ -399,6 +399,7 @@ mod tests {
         // Move the vehicle and survivor to a new zone and release the occupant there.
         w.enter_zone("elsewhere", Some(yard())).unwrap();
         w.vehicle_mut(veh).zone = "elsewhere".to_owned();
+        w.refresh_vehicle_sight();
         assert!(w.vehicle_animal(veh, stall).is_some());
         let released = w.use_vehicle_carrier(veh, stall, FREE).unwrap();
         assert_eq!(released.outcome, CarrierOutcome::Released);

@@ -629,11 +629,65 @@ impl Construction {
 }
 
 impl Catalog {
+    pub(super) fn index_constructions(&mut self) {
+        self.builds_by_group.clear();
+        self.builds_by_post_terrain.clear();
+        self.builds_by_post_furniture.clear();
+        for (id, plan) in &self.builds {
+            if plan.rules.group.is_empty() {
+                continue;
+            }
+            self.builds_by_group
+                .entry(plan.rules.group.clone())
+                .or_default()
+                .push(id.clone());
+            if let Some(ter) = &plan.post_terrain {
+                self.builds_by_post_terrain
+                    .entry(ter.clone())
+                    .or_default()
+                    .push(id.clone());
+            }
+            if let Some(furn) = &plan.post_furniture {
+                self.builds_by_post_furniture
+                    .entry(furn.clone())
+                    .or_default()
+                    .push(id.clone());
+            }
+        }
+    }
+
     pub fn construction(&self, id: &str) -> Option<&Construction> {
         self.builds.get(id)
     }
     pub fn constructions(&self) -> impl Iterator<Item = &Construction> {
         self.builds.values()
+    }
+    pub(crate) fn constructions_in_group(
+        &self,
+        group: &str,
+    ) -> impl Iterator<Item = &Construction> {
+        self.builds_by_group
+            .get(group)
+            .into_iter()
+            .flat_map(|ids| ids.iter().filter_map(|id| self.builds.get(id)))
+    }
+    pub(crate) fn constructions_with_post_terrain(
+        &self,
+        terrain: &str,
+    ) -> impl Iterator<Item = &Construction> {
+        self.builds_by_post_terrain
+            .get(terrain)
+            .into_iter()
+            .flat_map(|ids| ids.iter().filter_map(|id| self.builds.get(id)))
+    }
+    pub(crate) fn constructions_with_post_furniture(
+        &self,
+        furniture: &str,
+    ) -> impl Iterator<Item = &Construction> {
+        self.builds_by_post_furniture
+            .get(furniture)
+            .into_iter()
+            .flat_map(|ids| ids.iter().filter_map(|id| self.builds.get(id)))
     }
 }
 

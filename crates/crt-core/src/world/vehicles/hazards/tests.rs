@@ -460,6 +460,7 @@ fn trap_proof_is_local_and_requires_a_working_part() {
             [1, 0],
             if active { def.durability } else { 0 },
         ));
+        w.refresh_vehicle_sight();
         start(&mut w);
         drive(&mut w, 1);
         assert_eq!(w.wheel_hit().is_none(), active);
@@ -565,6 +566,7 @@ fn a_roof_and_four_sides_change_fire_and_gas_contact() {
                 .find(|part| part.offset == [0, 0] && part.part == "roof")
                 .unwrap()
                 .hp = 0;
+            w.refresh_vehicle_sight();
             assert_eq!(w.field_exposure(Fire), 1);
             assert_eq!(w.field_exposure(Smoke), 2);
             assert_eq!(w.field_exposure(Acid), 0);

@@ -7,13 +7,12 @@
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::chebyshev;
 use crate::{
     crafting::{RecipeCatalog, Requirements},
     world::{
         items::{has_flag, Spot},
         work::{Words, Worker},
-        World, ZoneSquare,
+        World,
     },
     Direction, ItemInstance, Outcome, Point,
 };
@@ -106,16 +105,56 @@ impl World<'_> {
 
     /// Squares whose top zone is a loot zone, nearest to the worker first.
     fn supply_squares(&self, worker: Worker) -> Vec<Point> {
-        let Some(at) = self.place_of(worker) else {
+        let (Some(at), Some(origin)) = (
+            self.place_of(worker),
+            self.zone_square(Point { x: 0, y: 0 }),
+        ) else {
             return Vec::new();
         };
-        let square_of = |p: Point| -> Option<ZoneSquare> { self.zone_square(p) };
-        let mut squares: Vec<Point> = (0..self.map().height())
-            .flat_map(|y| (0..self.map().width()).map(move |x| Point { x, y }))
-            .filter(|&p| u32::from(chebyshev(at, p)) <= super::rules::RANGE)
-            .filter(|&p| self.map().faction_owner(p).is_none())
+        let reach = i32::try_from(super::rules::RANGE).unwrap_or(i32::MAX);
+        let max_x = i32::from(self.map().width()).saturating_sub(1);
+        let max_y = i32::from(self.map().height()).saturating_sub(1);
+        let min_gx = origin.at[0].saturating_add(i32::from(at.x).saturating_sub(reach));
+        let max_gx = origin.at[0].saturating_add(i32::from(at.x).saturating_add(reach).min(max_x));
+        let min_gy = origin.at[1].saturating_add(i32::from(at.y).saturating_sub(reach));
+        let max_gy = origin.at[1].saturating_add(i32::from(at.y).saturating_add(reach).min(max_y));
+        let mut seen = std::collections::BTreeSet::new();
+        for zone in self.loot_zones() {
+            if !zone.enabled()
+                || zone.map() != origin.map.as_deref()
+                || !zone.kinds().any(|k| k.starts_with("LOOT"))
+            {
+                continue;
+            }
+            let [low, high] = zone.corners();
+            if origin.at[2] < low[2] || origin.at[2] > high[2] {
+                continue;
+            }
+            let x0 = low[0].max(min_gx).max(origin.at[0]);
+            let x1 = high[0].min(max_gx);
+            let y0 = low[1].max(min_gy).max(origin.at[1]);
+            let y1 = high[1].min(max_gy);
+            for gy in y0..=y1 {
+                for gx in x0..=x1 {
+                    if !zone.covers([gx, gy, origin.at[2]], true) {
+                        continue;
+                    }
+                    let (Ok(x), Ok(y)) = (
+                        u16::try_from(gx - origin.at[0]),
+                        u16::try_from(gy - origin.at[1]),
+                    ) else {
+                        continue;
+                    };
+                    seen.insert((y, x));
+                }
+            }
+        }
+        let mut squares: Vec<Point> = seen
+            .into_iter()
+            .map(|(y, x)| Point { x, y })
+            .filter(|&p| self.map().at(p).is_some() && self.map().faction_owner(p).is_none())
             .filter(|&p| {
-                square_of(p).is_some_and(|square| {
+                self.zone_square(p).is_some_and(|square| {
                     self.loot_zone_at(&square)
                         .is_some_and(|zone| zone.kind().starts_with("LOOT"))
                         && !(worker != Worker::Survivor

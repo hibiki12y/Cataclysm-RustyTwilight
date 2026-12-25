@@ -461,6 +461,10 @@ impl World<'_> {
             .context("invalid tow cable")?
             .durability;
         self.store_cargo(option.item)?;
+        let hook_id = self
+            .fleet
+            .as_ref()
+            .and_then(|f| f.data.part_id(&option.cable));
         for (end, mount) in [(id, pair.local), (option.other, pair.remote)] {
             let v = self.vehicle_mut(end);
             // A broken hook of the same kind would share the new one's slot.
@@ -473,6 +477,7 @@ impl World<'_> {
                 v.parts.remove(stub);
             }
             let mut hook = VehiclePart::new(option.cable.clone(), mount, hp);
+            hook.part_id = super::PartCache(hook_id);
             hook.systems.tow_hook = true;
             v.parts.push(hook);
         }
