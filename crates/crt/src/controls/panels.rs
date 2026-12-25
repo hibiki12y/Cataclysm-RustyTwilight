@@ -602,7 +602,7 @@ impl Session<'_> {
     }
 
     /// The part that live play and a replay share.
-    fn perform(&mut self, def: &PanelDef, row: u64, deed: Deed) -> Result<Step> {
+    pub(super) fn perform(&mut self, def: &PanelDef, row: u64, deed: Deed) -> Result<Step> {
         ensure!(deed.valid(), "invalid choice");
         if let Deed::Square(a) | Deed::Area(a, _) = deed {
             let b = if let Deed::Area(_, b) = deed { b } else { a };

@@ -711,6 +711,44 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
     language.text(&ko, &en).to_owned()
 }
 
+/// Localized warning when a carried remedy cannot be applied from `F` or `;`.
+pub(crate) fn remedy_denial_message(world: &World, kind: Item, denial: &UseDenial) -> Message {
+    let words = |language: Language| {
+        let item = name(world, kind);
+        let (ko, en) = match denial {
+            UseDenial::NoPartHelped => (
+                "이 물품이 도움이 될 부위가 없습니다.".to_owned(),
+                "No limb would benefit from it.".to_owned(),
+            ),
+            UseDenial::Underwater => (
+                "물속에서는 사용할 수 없습니다.".to_owned(),
+                "This item cannot be used while underwater.".to_owned(),
+            ),
+            UseDenial::Mounted => (
+                "타고 있는 동안에는 할 수 없습니다.".to_owned(),
+                "You cannot do that while mounted.".to_owned(),
+            ),
+            UseDenial::Incompatible => (
+                "이 몸에는 맞지 않는 치료품입니다.".to_owned(),
+                "It does not work on your body.".to_owned(),
+            ),
+            UseDenial::NeedsCharges(n) => (
+                format!("충전량이 {n} 이상 필요합니다."),
+                format!(
+                    "Needs at least {n} charge{}.",
+                    if *n == 1 { "" } else { "s" }
+                ),
+            ),
+            _ => (
+                format!("{item}: 지금은 사용할 수 없습니다."),
+                format!("Cannot use the {item} right now."),
+            ),
+        };
+        language.text(&ko, &en).to_owned()
+    };
+    Message::new(Tone::Warn, &words(Language::Ko), &words(Language::En))
+}
+
 /// BN's own message in English, and what happened in Korean.
 /// What the toggle of the use menu did, with BN's words.
 pub(crate) fn ups_toggled(world: &World, item: Item, on: bool) -> Message {

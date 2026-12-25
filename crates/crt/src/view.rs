@@ -2194,7 +2194,7 @@ impl View {
         } else if session.mode == Mode::Rest {
             lines.extend(self.rest_panel(session, cols));
         } else if session.mode == Mode::Treat {
-            lines.extend(self.treatment_panel(game, cols));
+            lines.extend(self.treatment_panel(session, cols));
         } else if let Some(rows) = self.list_rows(session, cols, rows) {
             lines.extend(rows.iter().map(|row| self.painted(&row.line)));
             lines.push(self.list_keys(session));

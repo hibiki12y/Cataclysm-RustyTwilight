@@ -752,6 +752,172 @@ impl<'a> World<'a> {
             .or_else(|| self.bandage_use(Item::Bandage))
     }
 
+    fn is_disinfectant_heal(heal: &Heal) -> bool {
+        heal.disinfect.any() || heal.bite.ppm > 0
+    }
+
+    /// True if `rule` is a `UseRule::Heal` action that disinfects or cleans bites.
+    pub fn remedy_disinfects(&self, rule: &UseRule) -> bool {
+        matches!(rule, UseRule::Heal(heal) if Self::is_disinfectant_heal(heal))
+    }
+
+    fn disinfectant_use(&self, kind: Item) -> Option<(usize, &'a UseAction)> {
+        let def = self.item_definition(kind)?;
+        if def.flags.contains("CANT_HEAL_EVERYONE")
+            || def.tool_capacity > 0
+            || !def.tool_cells.is_empty()
+        {
+            return None;
+        }
+        self.uses_of(kind)?.values().enumerate().find(
+            |(_, a)| matches!(&a.rule, UseRule::Heal(heal) if Self::is_disinfectant_heal(heal)),
+        )
+    }
+
+    fn carried_disinfectants(&self) -> Vec<(u64, usize, Item, &'a UseAction, u32)> {
+        let mut found = Vec::new();
+        for it in self.instances() {
+            if it.position.is_some() {
+                continue;
+            }
+            if let Some((slot, action)) = self.disinfectant_use(it.kind) {
+                let charges = u32::from(self.pack_charges(it.id).unwrap_or(it.count));
+                if charges > 0 {
+                    found.push((it.id, slot, it.kind, action, charges));
+                }
+            }
+            if let Some(liquid) = self.contents(it.id) {
+                if liquid.charges > 0 {
+                    if let Some((slot, action)) = self.disinfectant_use(liquid.kind) {
+                        found.push((
+                            it.id,
+                            LIQUID_SLOT + slot,
+                            liquid.kind,
+                            action,
+                            u32::from(liquid.charges),
+                        ));
+                    }
+                }
+            }
+        }
+        found
+    }
+
+    /// Total carried disinfectant doses usable from the wound treatment menu
+    /// (both solid packs and liquids inside carried vessels). Gated on
+    /// `ITEMS_RECIPE_LEARNING` so `0.209.0` keeps legacy behavior.
+    pub fn disinfectant_count(&self) -> u32 {
+        if !self.allows_remedy_bandages() {
+            return 0;
+        }
+        self.carried_disinfectants()
+            .into_iter()
+            .fold(0_u32, |total, (_, _, _, _, charges)| {
+                total.saturating_add(charges)
+            })
+    }
+
+    /// Select the strongest carried disinfectant `(item_id, slot, kind, action)`
+    /// for wound treatment (`LIQUID_SLOT + slot` for liquids in a carried
+    /// vessel), ranked deterministically by bite cure chance, disinfect power,
+    /// item id, and physical instance id.
+    pub fn disinfectant_choice(&self) -> Option<(u64, usize, Item, &'a UseAction)> {
+        if !self.allows_remedy_bandages() {
+            return None;
+        }
+        let level = self.skill("firstaid");
+        self.carried_disinfectants()
+            .into_iter()
+            .filter_map(|(id, slot, kind, action, _)| {
+                let UseRule::Heal(heal) = &action.rule else {
+                    return None;
+                };
+                let score = (
+                    heal.bite.ppm,
+                    heal.disinfect.at(level),
+                    std::cmp::Reverse(self.item_id(kind)),
+                    std::cmp::Reverse(id),
+                );
+                Some((score, id, slot, kind, action))
+            })
+            .max_by_key(|&(score, ..)| score)
+            .map(|(_, id, slot, kind, action)| (id, slot, kind, action))
+    }
+
+    /// Carried `UseRule::Heal` action directly attached to item `id` (solid
+    /// remedy or liquid inside carried vessel `id`) when `id` is not edible.
+    /// Gated on `ITEMS_RECIPE_LEARNING` so `0.209.0` keeps legacy `!` behavior.
+    pub fn carried_remedy_use(&self, id: u64) -> Option<(usize, Item, &'a UseAction)> {
+        if !self.allows_remedy_bandages() || self.food(id).is_some() {
+            return None;
+        }
+        let it = self.instance(id)?;
+        if it.position.is_some() {
+            return None;
+        }
+        let own = self
+            .uses_of(it.kind)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(slot, (_, action))| (slot, it.kind, action));
+        let liquid = self.contents(id).into_iter().flat_map(|c| {
+            self.uses_of(c.kind)
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .map(move |(slot, (_, action))| (LIQUID_SLOT + slot, c.kind, action))
+        });
+        own.chain(liquid)
+            .find(|&(_, _, action)| matches!(action.rule, UseRule::Heal(_)))
+    }
+
+    /// Why a carried remedy `(id, slot)` cannot be applied right now, if any.
+    pub fn carried_remedy_denial(&self, id: u64, slot: usize) -> Option<UseDenial> {
+        let (kind, action) = self.use_action(id, slot)?;
+        self.remedy_denial(id, kind, action).err()
+    }
+
+    /// Elapsed move cost to apply a `UseRule::Heal` item of type `kind`.
+    pub fn remedy_elapsed_cost(&self, kind: Item, action: &UseAction) -> Option<u32> {
+        let UseRule::Heal(rule) = &action.rule else {
+            return None;
+        };
+        let def = self.item_definition(kind)?;
+        let extra = if def.kind == "COMESTIBLE" {
+            MEDICINE_MOVES
+        } else {
+            0
+        };
+        Some(self.elapsed_cost(rule.moves.saturating_add(extra)))
+    }
+
+    /// Immediate HP a `UseRule::Heal` remedy restores on `part` at the
+    /// survivor's current first-aid skill.
+    pub fn remedy_healing(&self, action: &UseAction, part: BodyPart) -> u16 {
+        let UseRule::Heal(rule) = &action.rule else {
+            return 0;
+        };
+        let Some(state) = self.injuries.as_ref().map(|h| h.part(part)) else {
+            return 0;
+        };
+        if state.hp == 0 {
+            return 0;
+        }
+        let level = self.skill("firstaid");
+        let value = match part.main() {
+            BodyPart::Head => rule.head,
+            BodyPart::Torso => rule.torso,
+            _ => rule.limb,
+        }
+        .at(level);
+        if value <= 0 {
+            return 0;
+        }
+        let gain = value.min(i32::from(u16::MAX)) as u16;
+        state.max_hp.saturating_sub(state.hp).min(gain)
+    }
+
     /// The integrated tools: one row for each action of the fake item of an
     /// installed bionic with BIONIC_TOOLS. BN takes no power for them,
     /// because the spawned tool has no charges of its own.

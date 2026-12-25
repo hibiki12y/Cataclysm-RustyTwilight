@@ -546,9 +546,20 @@ impl Language {
                     .chain(self.alarm_entry(world))
                     .collect()
             }
-            Mode::Treat => crate::controls::treatment_choices()
-                .map(|(key, part)| (key, self.body_part(part)))
-                .collect(),
+            Mode::Treat => {
+                let mut actions: Vec<_> = crate::controls::treatment_choices()
+                    .map(|(key, part)| (key, self.body_part(part)))
+                    .collect();
+                if world.disinfectant_count() > 0 {
+                    let label = if game.treat_disinfect {
+                        tr("붕대로 전환", "Bandages")
+                    } else {
+                        tr("소독품 전환", "Disinfect")
+                    };
+                    actions.push(('d', label));
+                }
+                actions
+            }
             Mode::Weather => [
                 (Scan::Ground, 'g', tr("지면 측정", "Scan ground")),
                 (Scan::Body, 's', tr("몸 측정", "Scan body")),

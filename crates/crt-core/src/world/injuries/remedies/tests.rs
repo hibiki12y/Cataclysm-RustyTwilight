@@ -268,3 +268,131 @@ fn a_forbidden_splint_is_not_restored() {
         "{refused:#}"
     );
 }
+
+/// Checks: `disinfectant_count`, `disinfectant_choice`, `carried_remedy_use`,
+/// and `carried_remedy_denial` find both liquid disinfectants inside carried
+/// vessels (`LIQUID_SLOT`) and solid disinfectants, rank stronger disinfectants
+/// ahead of weaker ones, leave edible water bottles alone, and stay disabled
+/// in closed-wave `0.209.0` games.
+/// Why: guards against `LPB-04` where carried `antiseptic` could not be applied
+/// from `F` or `;` and against regressing `0.209.0` saves/replays.
+/// How: give a `Wave::CURRENT` survivor bottled `saline`, bottled
+/// `disinfectant`, solid `bfipowder`, and bottled `water`; inspect counts,
+/// choice ranking, remedy slots, snapshot round-trip after applying to a bite,
+/// and compare against a `0.209.0` world with bottled `disinfectant`.
+#[test]
+fn carried_disinfectants_rank_apply_and_respect_wave_gate() {
+    let data = crate::catalog::checkout::data();
+    let spec: MapSpec =
+        serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_needs().unwrap();
+
+    let saline = world
+        .give_starting_item(data.item_kind("saline").unwrap())
+        .unwrap();
+    let water_bottle = world
+        .give_starting_item(data.item_kind("bottle_plastic").unwrap())
+        .unwrap();
+    world
+        .fill_empty_vessel(water_bottle, data.item_kind("water_clean").unwrap(), 2)
+        .unwrap();
+    assert!(world.carried_remedy_use(water_bottle).is_none());
+    let (saline_slot, saline_kind, _) = world.carried_remedy_use(saline).unwrap();
+    assert!(saline_slot < super::LIQUID_SLOT);
+    assert_eq!(world.item_id(saline_kind), "saline");
+    assert_eq!(world.disinfectant_count(), 5);
+    assert_eq!(
+        world.carried_remedy_denial(saline, saline_slot),
+        Some(UseDenial::NoPartHelped)
+    );
+
+    let bottle = world
+        .give_starting_item(data.item_kind("bottle_plastic").unwrap())
+        .unwrap();
+    world
+        .fill_empty_vessel(bottle, data.item_kind("disinfectant").unwrap(), 10)
+        .unwrap();
+    let direct = world
+        .give_starting_item(data.item_kind("disinfectant").unwrap())
+        .unwrap();
+    let powder = world
+        .give_starting_item(data.item_kind("bfipowder").unwrap())
+        .unwrap();
+    assert_eq!(world.disinfectant_count(), 5 + 10 + 10 + 4);
+    let (chosen_id, chosen_slot, chosen_kind, chosen_action) = world.disinfectant_choice().unwrap();
+    // Both `bfipowder` and `disinfectant` have 95% bite cure & disinfect 4;
+    // lexicographical tie-break selects `bfipowder` first.
+    assert_eq!(chosen_id, powder);
+    assert!(chosen_slot < super::LIQUID_SLOT);
+    assert_eq!(world.item_id(chosen_kind), "bfipowder");
+    assert!(world
+        .remedy_elapsed_cost(chosen_kind, chosen_action)
+        .is_some_and(|c| c >= 350));
+
+    let (direct_slot, direct_kind, _) = world.carried_remedy_use(direct).unwrap();
+    assert!(direct_slot < super::LIQUID_SLOT);
+    assert_eq!(world.item_id(direct_kind), "disinfectant");
+
+    let (liq_slot, liq_kind, liq_action) = world.carried_remedy_use(bottle).unwrap();
+    assert!(liq_slot >= super::LIQUID_SLOT);
+    assert_eq!(world.item_id(liq_kind), "disinfectant");
+    assert_eq!(world.remedy_healing(liq_action, BodyPart::ArmL), 0);
+
+    world
+        .injure_with(BodyPart::ArmL, 8, crate::InjuryKind::Bite)
+        .unwrap();
+    assert!(world.carried_remedy_denial(bottle, liq_slot).is_none());
+    let report = world
+        .use_item_on(bottle, liq_slot, Some(BodyPart::ArmL))
+        .unwrap();
+    assert!(report.care.is_some_and(|c| c.disinfect > 0));
+    assert_eq!(world.contents(bottle).unwrap().charges, 9);
+    assert!(
+        world
+            .injuries()
+            .unwrap()
+            .part(BodyPart::ArmL)
+            .disinfected_seconds
+            > 0
+    );
+
+    let snap = world.snapshot().unwrap();
+    let mut restored = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    restored.enable_wave(Wave::CURRENT).unwrap();
+    restored.set_survivor(Survivor::new(data)).unwrap();
+    restored.enable_injuries().unwrap();
+    restored.enable_needs().unwrap();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.disinfectant_count(), world.disinfectant_count());
+    assert_eq!(
+        restored
+            .injuries()
+            .unwrap()
+            .part(BodyPart::ArmL)
+            .disinfected_seconds,
+        world
+            .injuries()
+            .unwrap()
+            .part(BodyPart::ArmL)
+            .disinfected_seconds
+    );
+
+    let mut old = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    old.enable_wave(Wave::of_release("0.209.0").unwrap())
+        .unwrap();
+    old.set_survivor(Survivor::new(data)).unwrap();
+    old.enable_injuries().unwrap();
+    old.enable_needs().unwrap();
+    let old_bottle = old
+        .give_starting_item(data.item_kind("disinfectant").unwrap())
+        .unwrap();
+    assert_eq!(old.disinfectant_count(), 0);
+    assert!(old.disinfectant_choice().is_none());
+    assert!(old.carried_remedy_use(old_bottle).is_none());
+}

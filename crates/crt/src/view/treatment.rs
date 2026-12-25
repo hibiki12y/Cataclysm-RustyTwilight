@@ -4,7 +4,7 @@ use crt_core::{BodyPart, Point, UseRule, World, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
-use crate::controls::treatment_choices;
+use crate::controls::{treatment_choices, Session};
 use crate::mission::Mission;
 
 /// Pad before colorizing so that Korean headings align with the same rows
@@ -100,7 +100,8 @@ impl View {
         format!("  {}    {label} {}s", self.health(game), seconds(moves))
     }
 
-    pub(super) fn treatment_panel(&self, game: &Mission, cols: u16) -> Vec<String> {
+    pub(super) fn treatment_panel(&self, session: &Session, cols: u16) -> Vec<String> {
+        let game = &session.mission;
         let world = &game.world;
         let injuries = world
             .injuries()
@@ -110,15 +111,22 @@ impl View {
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(67))));
         let count = world.bandage_count();
+        let d_count = world.disinfectant_count();
+        let disinfect = session.treat_disinfect && d_count > 0;
+        let disinfectant = world.disinfectant_choice();
         let here = world.player();
         // The bandages of the use menu, in games that play BN's remedies.
         let bandages = world
             .treats_wounds()
             .then(|| world.bandage_action())
             .flatten();
-        let recommended = match bandages {
-            Some(action) => world.remedy_choice(&action.rule),
-            None => injuries.treatment_target(),
+        let recommended = if disinfect {
+            disinfectant.and_then(|(_, _, _, action)| world.remedy_choice(&action.rule))
+        } else {
+            match bandages {
+                Some(action) => world.remedy_choice(&action.rule),
+                None => injuries.treatment_target(),
+            }
         };
         let step = |running| {
             let moves = world.movement_cost(MOVES_PER_TURN, false, running);
@@ -132,14 +140,25 @@ impl View {
         let mut lines = vec![
             self.paint(
                 RUST,
-                line(&format!(
-                    "{}  @{},{}   {} × {count}   {}",
-                    tr("부위별 치료", "TREAT WOUNDS"),
-                    here.x,
-                    here.y,
-                    tr("붕대", "Bandages"),
-                    tr("일시 정지", "PAUSED")
-                )),
+                line(&if disinfect {
+                    format!(
+                        "{}  @{},{}   {} × {d_count}   {}",
+                        tr("부위별 소독", "DISINFECT WOUNDS"),
+                        here.x,
+                        here.y,
+                        tr("소독", "Disinf."),
+                        tr("일시 정지", "PAUSED")
+                    )
+                } else {
+                    format!(
+                        "{}  @{},{}   {} × {count}   {}",
+                        tr("부위별 치료", "TREAT WOUNDS"),
+                        here.x,
+                        here.y,
+                        tr("붕대", "Bandages"),
+                        tr("일시 정지", "PAUSED")
+                    )
+                }),
             ),
             line(&format!(
                 "{} {}   {} {}   {} {}s   {} {running}",
@@ -212,7 +231,29 @@ impl View {
             lines.push(self.paint(color, row));
         }
         lines.push(rule);
-        if let Some(UseRule::Heal(heal)) = bandages.map(|action| &action.rule) {
+        if let Some((_, _, kind, action)) = disinfectant.filter(|_| disinfect) {
+            if let UseRule::Heal(heal) = &action.rule {
+                let cost = world.remedy_elapsed_cost(kind, action).unwrap_or_default();
+                lines.push(self.paint(
+                    WATER,
+                    line(&format!(
+                        "{} {}s   {} {}%   {} {}",
+                        tr("치료 시간", "Time"),
+                        seconds(u64::from(cost)),
+                        tr("교상 치료", "Cure bite"),
+                        heal.bite.ppm / 10_000,
+                        tr("소독 강도", "Level"),
+                        heal.disinfect.at(world.skill("firstaid"))
+                    )),
+                ));
+                lines.push(self.paint(MINT, line(&self.dressing_line(world, recommended))));
+                lines.push(line(&format!(
+                    "{}: {}",
+                    tr("소독품", "Remedy"),
+                    self.item(game, kind).1
+                )));
+            }
+        } else if let Some(UseRule::Heal(heal)) = bandages.map(|action| &action.rule) {
             let cost = world.treatment_cost().unwrap_or_default();
             lines.push(self.paint(
                 WATER,
@@ -286,7 +327,11 @@ impl View {
             }
         }
         let hint = if let Some(part) = recommended {
-            let healing = world.treatment_healing(part);
+            let healing = if disinfect {
+                disinfectant.map_or(0, |(_, _, _, action)| world.remedy_healing(action, part))
+            } else {
+                world.treatment_healing(part)
+            };
             let state = injuries.part(part);
             let mut hint = format!(
                 "> {} {}   {} +{healing} HP",
@@ -308,6 +353,12 @@ impl View {
                 }
             }
             hint
+        } else if disinfect {
+            tr(
+                "소독이 필요한 부위가 없습니다.",
+                "No part needs disinfection.",
+            )
+            .to_owned()
         } else {
             tr("치료가 필요한 부위가 없습니다.", "No part needs treatment.").to_owned()
         };
@@ -324,9 +375,10 @@ impl View {
                 && near(n.position)
                 && world.can_see(n.position)
         });
+        let active_count = if disinfect { d_count } else { count };
         // Reuse the existing bottom warning slot so 56x21 never overflows,
         // and keep the empty-bandage prompt intact when `count == 0`.
-        lines.push(if hostile_near && count > 0 {
+        lines.push(if hostile_near && active_count > 0 {
             self.paint(
                 DANGER,
                 line(tr(
@@ -335,7 +387,12 @@ impl View {
                 )),
             )
         } else {
-            line(if count == 0 {
+            line(if active_count == 0 && !disinfect && d_count > 0 {
+                tr(
+                    "붕대가 없습니다. D 키로 소독품을 쓰세요.",
+                    "No bandages left. Press D to disinfect.",
+                )
+            } else if active_count == 0 {
                 tr("붕대가 없습니다.", "No bandages left.")
             } else {
                 tr(
@@ -344,10 +401,24 @@ impl View {
                 )
             })
         });
-        lines.push(line(tr(
-            "1~6 부위 선택   F / Esc 취소",
-            "1-6 treat a part   F / Esc cancel",
-        )));
+        let controls = if d_count > 0 {
+            if disinfect {
+                let ko = format!("1~6 소독  D 붕대×{count}  F / Esc 취소");
+                let en = format!("1-6 disinfect  D wrap×{count}  F / Esc cancel");
+                self.language.text(&ko, &en).to_owned()
+            } else {
+                let ko = format!("1~6 치료  D 소독×{d_count}  F / Esc 취소");
+                let en = format!("1-6 treat  D disinf.×{d_count}  F / Esc cancel");
+                self.language.text(&ko, &en).to_owned()
+            }
+        } else {
+            tr(
+                "1~6 부위 선택   F / Esc 취소",
+                "1-6 treat a part   F / Esc cancel",
+            )
+            .to_owned()
+        };
+        lines.push(line(&controls));
         lines.push(line(tr(
             "P 저장   R 재시작   Q 종료",
             "P save   R restart   Q quit",

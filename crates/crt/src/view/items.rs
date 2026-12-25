@@ -1047,6 +1047,35 @@ impl View {
                     "Z dismantle   Recovered parts land here.",
                 )
             }
+        } else if let Some((id, slot, kind, action)) =
+            selected.filter(|_| show_gear_hint).and_then(|it| {
+                let (slot, kind, action) = world.carried_remedy_use(it.id)?;
+                Some((it.id, slot, kind, action))
+            })
+        {
+            source = match world.carried_remedy_denial(id, slot) {
+                None => {
+                    let verb = if world.remedy_disinfects(&action.rule) {
+                        tr("소독", "Disinfect")
+                    } else {
+                        tr("치료", "Apply")
+                    };
+                    let time = world
+                        .remedy_elapsed_cost(kind, action)
+                        .map_or_else(String::new, |m| format!("  {}s", seconds(u64::from(m))));
+                    match world.remedy_choice(&action.rule) {
+                        Some(part) => {
+                            format!("! {verb} {}{time}", self.language.body_part(part))
+                        }
+                        None => format!("! {verb}{time}"),
+                    }
+                }
+                Some(denial) => {
+                    let msg = super::uses::remedy_denial_message(world, kind, &denial);
+                    format!("! {}", msg.text(self.language))
+                }
+            };
+            &source
         } else if show_gear_hint && gear == Some(Outcome::HandsBusy) {
             if selected.is_some_and(|it| world.weapon_stats(it.kind).is_some()) {
                 tr(
