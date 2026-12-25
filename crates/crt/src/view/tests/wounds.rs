@@ -355,3 +355,110 @@ fn treatment_panel_warns_when_hostile_is_nearby() {
         }
     }
 }
+
+/// Checks: `f` (`TREAT WOUNDS`) recognizes carried `bandages_makeshift`,
+/// displays its charge count and healing stats, applies it to a wounded limb,
+/// and consumes only one charge (`LP-BUG-05`).
+/// Why: crafted makeshift bandages were previously invisible in `f`.
+/// How: give an injured `Wave::CURRENT` survivor only `bandages_makeshift`,
+/// verify Korean and English frames show `× 3` and `75%`, treat `LegL` (`5`),
+/// confirm remaining charges drop to `2`, and verify snapshot round-trip.
+#[test]
+fn makeshift_bandage_works_in_treatment_menu_and_consumes_one_charge() {
+    let (data, maps) = populated_catalog();
+    let mut game = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    game.world
+        .injure_with(BodyPart::LegL, 18, InjuryKind::Cut)
+        .unwrap();
+    let makeshift = game
+        .world
+        .map()
+        .catalog()
+        .item_kind("bandages_makeshift")
+        .unwrap();
+    let id = game.world.give_starting_item(makeshift).unwrap();
+    assert_eq!(game.world.pack_charges(id), Some(3));
+    let mut session = Session::new(game);
+    session.key('f').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&session, lang, 80, 24);
+        assert!(
+            screen.contains(lang.text("붕대 × 3", "Bandages × 3")),
+            "{screen}"
+        );
+        assert!(screen.contains("75%"), "{screen}");
+    }
+    session.key('5').unwrap();
+    assert!(
+        session
+            .mission
+            .world
+            .injuries()
+            .unwrap()
+            .part(BodyPart::LegL)
+            .bandaged
+    );
+    assert_eq!(session.mission.world.pack_charges(id), Some(2));
+    assert_eq!(session.mission.world.bandage_count(), 2);
+}
+
+/// Checks: plain crafting rags are never counted or used as bandages in `f`,
+/// and closed-wave `0.209.0` campaigns keep selecting only `Item::Bandage`.
+/// Why: guards against `rag` (`bandage_power == 0, bleed == 0.5`) hijacking
+/// wound treatment and against breaking released `0.209.0` saves/replays.
+/// How: test a `Wave::CURRENT` survivor carrying only `rag`, and a `0.209.0`
+/// world carrying only `bandages_makeshift`.
+#[test]
+fn plain_rag_ignored_and_closed_wave_keeps_legacy_bandage_rule() {
+    let (data, maps) = populated_catalog();
+    let mut game = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    game.world
+        .injure_with(BodyPart::LegL, 18, InjuryKind::Cut)
+        .unwrap();
+    let rag = game.world.map().catalog().item_kind("rag").unwrap();
+    game.world.give_starting_item(rag).unwrap();
+    assert_eq!(game.world.bandage_count(), 0);
+    let mut session = Session::new(game);
+    session.key('f').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&session, lang, 80, 24);
+        assert!(
+            screen.contains(lang.text("붕대 × 0", "Bandages × 0")),
+            "{screen}"
+        );
+    }
+    session.key('5').unwrap();
+    assert_eq!(session.mission.last, Some((Outcome::NoBandage, 0)));
+
+    let spec: crt_core::MapSpec =
+        serde_json::from_value(serde_json::json!({"rows":[".."],"fill_ter":"t_floor"})).unwrap();
+    let mut old = crt_core::World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+    old.enable_wave(crt_core::Wave::of_release("0.209.0").unwrap())
+        .unwrap();
+    old.set_survivor(Survivor::new(data)).unwrap();
+    old.enable_injuries().unwrap();
+    old.enable_combat().unwrap();
+    old.injure_with(BodyPart::LegL, 18, InjuryKind::Cut)
+        .unwrap();
+    let makeshift = data.item_kind("bandages_makeshift").unwrap();
+    old.give_starting_item(makeshift).unwrap();
+    assert_eq!(old.bandage_count(), 0);
+    assert_eq!(
+        old.apply(crt_core::Action::Treat(BodyPart::LegL)),
+        Outcome::NoBandage
+    );
+}

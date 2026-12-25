@@ -481,6 +481,8 @@ impl World<'_> {
             self.fit_products(&report.produced);
             self.fit_products(&report.byproducts);
         }
+        self.stow_crafted(&report.produced, container.is_some());
+        self.stow_crafted(&report.byproducts, false);
         report.completed = true;
         #[cfg(feature = "lua")]
         {
@@ -501,6 +503,30 @@ impl World<'_> {
             );
         }
         Ok(())
+    }
+
+    /// BN `Character::i_add_or_drop`: place newly crafted solid products into
+    /// carried storage when weight and volume allow, otherwise keep them on
+    /// the destination square.
+    fn stow_crafted(&mut self, ids: &[u64], contained: bool) {
+        if contained
+            || self.survivor.is_none()
+            || !self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING)
+        {
+            return;
+        }
+        for &id in ids {
+            let Some(item) = self.instance(id).filter(|it| it.position.is_some()) else {
+                continue;
+            };
+            if self.item_definition(item.kind).is_some_and(|d| d.liquid) {
+                continue;
+            }
+            let (weight, volume) = self.dimensions(item);
+            if self.load().can_store(weight, volume, false) {
+                self.collect(item);
+            }
+        }
     }
 
     pub(in crate::world) fn make_product(
@@ -583,6 +609,60 @@ impl World<'_> {
         Ok(())
     }
 
+    fn carried_product_room(
+        &self,
+        vessel: crate::ItemInstance,
+        kind: Item,
+        limit: u16,
+        before: crate::Load,
+    ) -> u16 {
+        if limit == 0 || vessel.position.is_some() || !self.limited_inventory() {
+            return limit;
+        }
+        let cur_load = self.load();
+        let current = self.contents(vessel.id).map_or(0, |s| s.charges);
+        let (cur_w, cur_v) = self.dimensions(vessel);
+        let fits = |n| {
+            let prospective = LiquidStack {
+                id: 0,
+                kind,
+                charges: current + n,
+                poison: 0,
+                marks: Default::default(),
+            };
+            let (new_w, new_v) =
+                self.physical_dimensions(vessel.id, vessel.kind, vessel.count, Some(prospective));
+            let after_w = cur_load
+                .weight_mg
+                .saturating_sub(cur_w)
+                .saturating_add(new_w);
+            let after_v = if vessel.equipped {
+                cur_load.volume_ml
+            } else {
+                cur_load
+                    .volume_ml
+                    .saturating_sub(cur_v)
+                    .saturating_add(new_v)
+            };
+            (after_w <= before.weight_mg
+                || before.can_lift(after_w - before.weight_mg, self.dangerous_pickups))
+                && after_v <= before.volume_ml.max(cur_load.storage_ml)
+        };
+        if fits(limit) {
+            return limit;
+        }
+        let (mut low, mut high) = (0u16, limit);
+        while low < high {
+            let mid = low + (high - low).div_ceil(2);
+            if fits(mid) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        low
+    }
+
     fn fill_product(
         &mut self,
         kind: Item,
@@ -591,16 +671,31 @@ impl World<'_> {
         out: &mut Vec<u64>,
     ) -> Result<()> {
         let before = self.load();
+        let prefer_carried = self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING);
         let mut candidates: Vec<_> = self
             .instances()
             .filter(|it| {
                 self.usable_here(it.id, it.position) && self.remaining_charges(it.id, kind) > 0
             })
             .collect();
-        candidates.sort_by_key(|it| (it.position.is_none(), self.contents(it.id).is_none(), it.id));
+        if prefer_carried {
+            candidates
+                .sort_by_key(|it| (self.contents(it.id).is_none(), it.position.is_some(), it.id));
+        } else {
+            candidates
+                .sort_by_key(|it| (it.position.is_none(), self.contents(it.id).is_none(), it.id));
+        }
         for vessel in candidates {
             let id = vessel.id;
-            let n = left.min(self.remaining_charges(id, kind));
+            let room = left.min(self.remaining_charges(id, kind));
+            let n = if prefer_carried {
+                self.carried_product_room(vessel, kind, room, before)
+            } else {
+                room
+            };
+            if n == 0 {
+                continue;
+            }
             out.push(self.add_aged_liquid(id, kind, n, age)?);
             left -= n;
             if left == 0 {

@@ -64,6 +64,15 @@ impl World<'_> {
         })
     }
 
+    /// Survivor-attributed kills for display. Falls back to `world.kills()`
+    /// before statistics events exist so legacy campaigns stay unchanged.
+    pub fn survivor_kills(&self) -> u64 {
+        self.statistics().map_or_else(
+            || u64::from(self.kills),
+            |stats| stats.kills().map(|(_, n)| n).sum(),
+        )
+    }
+
     /// Seconds since the cataclysm, as on BN's gravestone.
     pub fn seconds_survived(&self) -> u64 {
         let before = self.statistics().map_or(0, |s| s.survived_before);

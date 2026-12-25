@@ -533,6 +533,217 @@ fn study_a_chapter_and_recover_book_paper() {
     assert_eq!(pages, 80);
 }
 
+/// What: boiling raw water with a remainder fills an empty carried vessel
+/// before empty floor vessels, fails cleanly when no vessel fits, and solid
+/// crafts enter a carried bag when space allows (`LP-BUG-02`, `LP-BUG-05`).
+/// Why: multi-day crafting must never bury boiled water on the ground or drop
+/// fresh food and bandages at the player's feet despite ample free storage.
+/// How: carry a raw-water bottle (2 charges), empty canteen, empty bottle,
+/// duffelbag, and place an empty bottle on the floor; boil 1 clean water,
+/// check `water_clean` lands in the carried canteen while source keeps 1 raw
+/// charge; also craft `bandages_makeshift` into the bag and verify snapshot
+/// round-trip.
+#[test]
+fn water_clean_prefers_carried_vessel_and_solid_crafts_stow_in_bag() {
+    let (data, recipes) = data();
+    let water = data.item_kind("water").unwrap();
+    let clean = data.item_kind("water_clean").unwrap();
+    let setup = |wave: crt_core::Wave| {
+        let mut w = fresh(data, "t_floor");
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(crt_core::Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        let bag_kind = data.item_kind("duffelbag").unwrap();
+        let bag = w.give_starting_item(bag_kind).unwrap();
+        (w, bag, bag_kind)
+    };
+
+    let (mut w, bag, bag_kind) = setup(crt_core::Wave::CURRENT);
+    let source = w.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    w.place_liquid(source, water, 2).unwrap();
+    let canteen = w
+        .give_starting_item(data.item_kind("canteen").unwrap())
+        .unwrap();
+    let carried_empty = w
+        .give_starting_item(data.item_kind("bottle_plastic").unwrap())
+        .unwrap();
+    assert_eq!(
+        w.apply(Action::ToggleInstance(bag)),
+        Outcome::Worn(bag_kind)
+    );
+    assert!(matches!(
+        w.apply(Action::Pickup(source)),
+        Outcome::PickedUp(_)
+    ));
+    let ground_empty = w.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    w.place_single_by_id(pos(1), "pan").unwrap();
+    let hotplate = w.place_single_by_id(pos(1), "hotplate").unwrap();
+    let cell = w.place_single_by_id(pos(1), "medium_battery_cell").unwrap();
+    assert!(matches!(
+        w.apply(Action::Pickup(cell)),
+        Outcome::PickedUp(_)
+    ));
+    w.set_charger(pos(1)).unwrap();
+    assert_eq!(
+        w.apply(Action::Charge {
+            id: cell,
+            amount: 10
+        }),
+        Outcome::Charged(10)
+    );
+    assert!(hotplate > 0);
+    let report = w.craft(recipes, "water_clean", 1).unwrap();
+    assert!(report.completed);
+    assert_eq!(
+        w.contents(source).map(|s| (s.kind, s.charges)),
+        Some((water, 1))
+    );
+    assert_eq!(
+        w.contents(canteen).map(|s| (s.kind, s.charges)),
+        Some((clean, 1))
+    );
+    assert!(w.contents(carried_empty).is_none());
+    assert!(w.contents(ground_empty).is_none());
+
+    // Without any empty vessel, crafting refuses cleanly without draining source water.
+    let (mut full, full_bag, full_bag_kind) = setup(crt_core::Wave::CURRENT);
+    let only = full.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    full.place_liquid(only, water, 2).unwrap();
+    assert_eq!(
+        full.apply(Action::ToggleInstance(full_bag)),
+        Outcome::Worn(full_bag_kind)
+    );
+    assert!(matches!(
+        full.apply(Action::Pickup(only)),
+        Outcome::PickedUp(_)
+    ));
+    full.place_single_by_id(pos(1), "pan").unwrap();
+    full.place_single_by_id(pos(1), "hotplate").unwrap();
+    let full_cell = full
+        .place_single_by_id(pos(1), "medium_battery_cell")
+        .unwrap();
+    assert!(matches!(
+        full.apply(Action::Pickup(full_cell)),
+        Outcome::PickedUp(_)
+    ));
+    full.set_charger(pos(1)).unwrap();
+    full.apply(Action::Charge {
+        id: full_cell,
+        amount: 10,
+    });
+    let before = bytes(&full);
+    assert!(full.craft(recipes, "water_clean", 1).is_err());
+    assert_eq!(bytes(&full), before);
+
+    // Crafted solid items enter carried storage when space allows.
+    w.place_item_by_id(pos(1), "rag", 3).unwrap();
+    let made = w.craft(recipes, "bandages_makeshift", 1).unwrap();
+    assert!(made.completed);
+    let bandage = made.produced[0];
+    assert_eq!(w.instance(bandage).unwrap().position, None);
+    let mut loaded = fresh(data, "t_floor");
+    loaded.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    loaded.set_survivor(crt_core::Survivor::new(data)).unwrap();
+    loaded.enable_injuries().unwrap();
+    loaded.enable_combat().unwrap();
+    loaded.enable_needs().unwrap();
+    loaded.set_charger(pos(1)).unwrap();
+    loaded
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(bytes(&loaded), bytes(&w));
+    assert_eq!(loaded.instance(bandage).unwrap().position, None);
+
+    // Closed-wave (0.209.0) campaigns keep crafting output on the floor.
+    let (mut old, old_bag, old_bag_kind) = setup(crt_core::Wave::of_release("0.209.0").unwrap());
+    assert_eq!(
+        old.apply(Action::ToggleInstance(old_bag)),
+        Outcome::Worn(old_bag_kind)
+    );
+    old.place_item_by_id(pos(1), "rag", 1).unwrap();
+    let old_made = old.craft(recipes, "bandages_makeshift", 1).unwrap();
+    assert_eq!(
+        old.instance(old_made.produced[0]).unwrap().position,
+        Some(pos(0))
+    );
+
+    // Closed-wave (0.209.0) campaigns also keep ground-first liquid vessel order.
+    let (mut old2, old2_bag, old2_bag_kind) = setup(crt_core::Wave::of_release("0.209.0").unwrap());
+    let old_carried = old2
+        .give_starting_item(data.item_kind("canteen").unwrap())
+        .unwrap();
+    assert_eq!(
+        old2.apply(Action::ToggleInstance(old2_bag)),
+        Outcome::Worn(old2_bag_kind)
+    );
+    let old_src = old2.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    old2.place_liquid(old_src, water, 2).unwrap();
+    let old_ground = old2.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    old2.place_single_by_id(pos(1), "pan").unwrap();
+    old2.place_single_by_id(pos(1), "hotplate").unwrap();
+    let old_cell = old2
+        .place_single_by_id(pos(1), "medium_battery_cell")
+        .unwrap();
+    assert!(matches!(
+        old2.apply(Action::Pickup(old_cell)),
+        Outcome::PickedUp(_)
+    ));
+    old2.set_charger(pos(1)).unwrap();
+    old2.apply(Action::Charge {
+        id: old_cell,
+        amount: 10,
+    });
+    assert!(old2.craft(recipes, "water_clean", 1).unwrap().completed);
+    assert_eq!(
+        old2.contents(old_ground).map(|s| (s.kind, s.charges)),
+        Some((clean, 1))
+    );
+    assert!(old2.contents(old_carried).is_none());
+
+    // An overburdened survivor falls back to an empty ground vessel instead of failing.
+    let (mut heavy, hbag, hbag_kind) = setup(crt_core::Wave::CURRENT);
+    heavy.set_manual_pickup(true);
+    let h_canteen = heavy
+        .give_starting_item(data.item_kind("canteen").unwrap())
+        .unwrap();
+    assert_eq!(
+        heavy.apply(Action::ToggleInstance(hbag)),
+        Outcome::Worn(hbag_kind)
+    );
+    let h_cell = heavy
+        .place_single_by_id(pos(1), "medium_battery_cell")
+        .unwrap();
+    assert!(matches!(
+        heavy.apply(Action::Pickup(h_cell)),
+        Outcome::PickedUp(_)
+    ));
+    heavy.set_charger(pos(1)).unwrap();
+    heavy.apply(Action::Charge {
+        id: h_cell,
+        amount: 10,
+    });
+    while heavy.load().can_lift(250_000, false) {
+        let piece = heavy.place_single_by_id(pos(1), "rock").unwrap();
+        if !matches!(heavy.apply(Action::Pickup(piece)), Outcome::PickedUp(_)) {
+            break;
+        }
+    }
+    assert!(!heavy.load().can_lift(250_000, false));
+    let h_src = heavy.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    heavy.place_liquid(h_src, water, 2).unwrap();
+    let h_ground = heavy.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    heavy.place_single_by_id(pos(1), "pan").unwrap();
+    heavy.place_single_by_id(pos(1), "hotplate").unwrap();
+    assert!(heavy.craft(recipes, "water_clean", 1).unwrap().completed);
+    assert!(heavy.contents(h_canteen).is_none());
+    assert_eq!(
+        heavy.contents(h_ground).map(|s| (s.kind, s.charges)),
+        Some((clean, 1))
+    );
+}
+
 #[path = "crafting/workshop.rs"]
 mod workshop;
 

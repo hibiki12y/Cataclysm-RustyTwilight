@@ -621,10 +621,7 @@ impl<'a> World<'a> {
         if self.injuries.is_none() {
             return Err(Outcome::Blocked);
         }
-        if self.count(Item::Bandage) == 0 {
-            return Err(Outcome::NoBandage);
-        }
-        let action = self.bandage_action().ok_or(Outcome::NoBandage)?;
+        let (kind, action) = self.bandage_choice().ok_or(Outcome::NoBandage)?;
         let UseRule::Heal(rule) = &action.rule else {
             return Err(Outcome::NoBandage);
         };
@@ -641,7 +638,17 @@ impl<'a> World<'a> {
         let report = self.apply_heal(rule, part);
         self.healed = report.gained;
         self.last_treated = Some(part);
-        self.consume(Item::Bandage);
+        if kind == Item::Bandage {
+            self.consume(Item::Bandage);
+        } else {
+            let id = self
+                .instances()
+                .filter(|it| it.position.is_none() && it.kind == kind && !it.equipped)
+                .map(|it| it.id)
+                .last()
+                .ok_or(Outcome::NoBandage)?;
+            self.consume_material(id, 1);
+        }
         Ok(rule.moves.saturating_add(MEDICINE_MOVES))
     }
 
@@ -669,10 +676,80 @@ impl<'a> World<'a> {
         Some((f64::from(rate) * care.factor * care.mending_of(part, state)).round() as u32)
     }
 
-    /// The `heal` action of the bandages.
+    fn is_bandage_heal(heal: &Heal) -> bool {
+        heal.bandage.any() && heal.leaves.is_none()
+    }
+
+    fn allows_remedy_bandages(&self) -> bool {
+        self.treats_wounds() && self.in_wave(gates::ITEMS_RECIPE_LEARNING)
+    }
+
+    fn bandage_use(&self, kind: Item) -> Option<&'a UseAction> {
+        let def = self.item_definition(kind)?;
+        if kind != Item::Bandage
+            && (def.liquid || def.tool_capacity > 0 || !def.tool_cells.is_empty())
+        {
+            return None;
+        }
+        self.uses_of(kind)?.values().find(|a| {
+            matches!(&a.rule, UseRule::Heal(heal) if kind == Item::Bandage || Self::is_bandage_heal(heal))
+        })
+    }
+
+    /// Total carried bandage charges usable from the wound treatment menu.
+    /// Legacy campaigns before `ITEMS_RECIPE_LEARNING` keep counting `Item::Bandage` alone.
+    pub fn bandage_count(&self) -> u32 {
+        let mut total = self.count(Item::Bandage);
+        if !self.allows_remedy_bandages() {
+            return total;
+        }
+        for it in self.instances() {
+            if it.position.is_some() || it.equipped || it.kind == Item::Bandage {
+                continue;
+            }
+            if self.bandage_use(it.kind).is_some() {
+                total = total.saturating_add(u32::from(self.pack_charges(it.id).unwrap_or(1)));
+            }
+        }
+        total
+    }
+
+    /// Select the carried bandage for `Action::Treat`: keep `Item::Bandage`
+    /// first for replay compatibility, then pick the strongest carried remedy
+    /// that bandages (excluding plain rags and byproduct-leaving mod items).
+    fn bandage_choice(&self) -> Option<(Item, &'a UseAction)> {
+        if self.count(Item::Bandage) > 0 {
+            return self
+                .bandage_use(Item::Bandage)
+                .map(|action| (Item::Bandage, action));
+        }
+        if !self.allows_remedy_bandages() {
+            return None;
+        }
+        let level = self.skill("firstaid");
+        self.instances()
+            .filter(|it| it.position.is_none() && !it.equipped && it.kind != Item::Bandage)
+            .filter_map(|it| {
+                let action = self.bandage_use(it.kind)?;
+                let UseRule::Heal(heal) = &action.rule else {
+                    return None;
+                };
+                let score = (
+                    heal.bandage.at(level),
+                    heal.bleed.ppm,
+                    std::cmp::Reverse(self.item_id(it.kind)),
+                );
+                Some((score, it.kind, action))
+            })
+            .max_by_key(|&(score, _, _)| score)
+            .map(|(_, kind, action)| (kind, action))
+    }
+
+    /// The `heal` action of the selected bandage (or `Item::Bandage` when empty).
     pub fn bandage_action(&self) -> Option<&'a UseAction> {
-        let mut uses = self.uses_of(Item::Bandage)?.values();
-        uses.find(|a| matches!(a.rule, UseRule::Heal(_)))
+        self.bandage_choice()
+            .map(|(_, action)| action)
+            .or_else(|| self.bandage_use(Item::Bandage))
     }
 
     /// The integrated tools: one row for each action of the fake item of an

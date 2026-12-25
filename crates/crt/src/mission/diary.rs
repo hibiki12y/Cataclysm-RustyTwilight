@@ -137,7 +137,7 @@ impl Diary {
                 }
             }
         }
-        let total_kills = world.kills();
+        let total_kills = u32::try_from(world.survivor_kills()).unwrap_or(u32::MAX);
         self.pages.push(DiaryPage {
             id,
             moves: world.elapsed_moves(),

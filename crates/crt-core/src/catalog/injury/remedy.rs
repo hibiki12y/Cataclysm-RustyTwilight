@@ -48,7 +48,7 @@ impl Strength {
         })
     }
 
-    fn any(self) -> bool {
+    pub(crate) fn any(self) -> bool {
         self.0.iter().any(|&n| n != 0)
     }
 }

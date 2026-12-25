@@ -235,7 +235,7 @@ impl View {
             "{}  {} {}",
             self.paint(color, health),
             self.language.text("처치", "Kills"),
-            game.world.kills()
+            game.world.survivor_kills()
         )
     }
 
