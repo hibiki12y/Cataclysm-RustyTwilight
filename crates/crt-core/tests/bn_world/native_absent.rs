@@ -664,6 +664,11 @@ fn placed_distant_follower_rejects_unexchanged_strength_change() {
     }
     w.draw_native_neighbor(maps, Direction::West).unwrap();
     w.travel_native_horizontal(Direction::West).unwrap();
+    let maya_id = w.npcs().find(|n| n.name == "Maya").expect("Maya").id;
+    assert_eq!(
+        w.control_npc(maya_id),
+        Err(crt_core::community::ControlRefusal::Effects)
+    );
     let mut forged: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     forged["community"]["npcs"][0]["strength"] = json!(12);
     let parsed: crt_core::WorldSnapshot = serde_json::from_value(forged).unwrap();

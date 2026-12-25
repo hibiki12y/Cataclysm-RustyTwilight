@@ -103,8 +103,18 @@ impl World<'_> {
         for &(id, limb) in &outfit.splints {
             self.items.worn = self.items.worn.splinted_with(id, limb);
         }
-        self.items.worn.set_order(outfit.layer_order.clone());
-        self.items.attack = outfit.attack.clone();
+        let worn_ids: Vec<u64> = self.worn_armor_ids().collect();
+        let order: Vec<u64> = outfit
+            .layer_order
+            .iter()
+            .copied()
+            .filter(|id| worn_ids.contains(id))
+            .collect();
+        self.items.worn.set_order(order);
+        self.items.attack = outfit
+            .attack
+            .clone()
+            .filter(|key| self.weapon_attacks().any(|a| a.id == *key));
         if let (Some(side), Some(shield)) = (outfit.shield_side, self.shield_instance()) {
             self.set_shield_side(shield, side);
         }

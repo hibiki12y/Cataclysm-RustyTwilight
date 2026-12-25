@@ -896,13 +896,12 @@ impl World<'_> {
         }
         back.position = self.player;
         back.kills = original.kills + left.kills.saturating_sub(placed.kills);
-        if !same(&current, &given) {
+        let changed_body = !same(&current, &given);
+        if changed_body {
             self.project(&mut back, &current);
             back.features.stand = Some(self.stand_of(&current, true));
         }
-        if back.gear != original.gear {
-            back.features.combat = None;
-        }
+        let stale_combat = changed_body || back.gear != original.gear;
         if no_npc_food {
             sated_npc_needs(&mut back);
         }
@@ -918,6 +917,24 @@ impl World<'_> {
         self.put_on_outfit(&body.outfit)?;
         self.player = left.position;
         *self.npc_mut(slot) = back;
+        // Clear combat if body/gear changed or if magazine/gunner invariants
+        // no longer hold after player control (e.g. unloading a spent mag).
+        let invalid_combat = self.community.as_ref().is_some_and(|c| {
+            let npc = &c.state.npcs[slot as usize - 1];
+            npc.features.combat.is_some()
+                && super::combat::COMBAT.check.is_some_and(|check| {
+                    check(&Case {
+                        world: self,
+                        saved: &c.state,
+                        npc,
+                        start: None,
+                    })
+                    .is_err()
+                })
+        });
+        if stale_combat || invalid_combat {
+            self.npc_mut(slot).features.combat = None;
+        }
         self.prune_expired_ails(slot);
         self.wear_off_bile(slot);
         self.invalidate_visibility();
@@ -1111,17 +1128,39 @@ mod tests {
             .is_none());
         w.control_npc(id).unwrap();
 
-        // `put_on_outfit` rejects a second `ONLY_ONE` garment.
+        // `put_on_outfit` rejects a second `ONLY_ONE` garment and filters stale
+        // `layer_order` / `attack` entries so snapshots still restore cleanly.
         let wore = w.apply(crate::Action::ToggleInstance(p1));
         assert!(matches!(wore, crate::Outcome::Worn(_)), "{wore:?}");
         assert_eq!(w.worn_armor_ids().count(), 1);
         let mut outfit = w.stow_outfit();
         outfit.carried.retain(|&x| x != p2);
         outfit.worn.push(p2);
+        outfit.layer_order = vec![p1, p2];
+        outfit.attack = Some("nonexistent_attack".into());
         w.put_on_outfit(&outfit).unwrap();
         let worn: Vec<u64> = w.worn_armor_ids().collect();
-        assert_eq!(worn.len(), 1);
+        assert_eq!(worn, vec![p1]);
         assert!(w.instance(p2).is_some_and(|it| !it.equipped));
+        let snap = w.snapshot().unwrap();
+        let mut fresh = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        fresh.enable_wave(Wave::CURRENT).unwrap();
+        fresh.set_survivor(Survivor::new(data)).unwrap();
+        fresh.enable_injuries().unwrap();
+        fresh.enable_combat().unwrap();
+        fresh.enable_needs().unwrap();
+        fresh
+            .enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        let fid = fresh
+            .spawn_npc("survivor_camper", Point { x: 2, y: 1 })
+            .unwrap();
+        assert_eq!(fid, id);
+        let _ = fresh.give_starting_item(data.item_kind("backpack_hiking").unwrap());
+        let _ = fresh.give_starting_item(data.item_kind("backpack_hiking").unwrap());
+        let _ = fresh.give_starting_item(data.item_kind("survivor_hairtrimmer").unwrap());
+        let _ = fresh.give_starting_item(data.item_kind("e_handcuffs").unwrap());
+        fresh.restore_snapshot(&snap, |_| unreachable!()).unwrap();
 
         // Active work job refuses control (`Busy`).
         w.start_work(
