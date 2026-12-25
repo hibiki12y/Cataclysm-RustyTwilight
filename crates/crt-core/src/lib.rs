@@ -11,6 +11,7 @@ mod geometry;
 mod map;
 mod mapgen;
 pub mod overmap;
+pub mod parallel;
 mod random;
 #[cfg(debug_assertions)]
 #[doc(hidden)]
