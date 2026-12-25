@@ -39,7 +39,7 @@ impl World<'_> {
             "target is out of range"
         );
         ensure!(
-            self.map.sees(self.player, target),
+            self.sees(self.player, target),
             "target is not in line of sight"
         );
         let profile = self.spell_survivor().context("no survivor")?;
@@ -162,9 +162,13 @@ impl World<'_> {
                 .iter()
                 .filter(|m| m.hp > 0)
                 .map(|m| m.position)
-                .chain(self.npcs().filter(|n| n.hp > 0).map(|n| n.position))
+                .chain(
+                    self.npcs()
+                        .filter(|n| n.hp > 0 && n.zone == self.active_zone())
+                        .map(|n| n.position),
+                )
                 .filter(|&p| p != self.player && !reached.contains(&p))
-                .filter(|&p| self.distance_to(from, p) <= BOUNCE_RANGE && self.map.sees(from, p))
+                .filter(|&p| self.distance_to(from, p) <= BOUNCE_RANGE && self.sees(from, p))
                 .min_by_key(|&p| (self.distance_to(from, p), p.y, p.x));
             let Some(next) = next else {
                 break;

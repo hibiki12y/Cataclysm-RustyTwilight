@@ -681,7 +681,7 @@ impl<'a> World<'a> {
                 .style
                 .as_ref()
                 .map_or(true, |s| saved.known.contains(s)
-                    || self.combat_bionics() && CQB_STYLES.contains(&s.as_str())),
+                    || self.cqb_styles_open() && CQB_STYLES.contains(&s.as_str())),
             "unknown style"
         );
         for (id, counter) in [(&saved.attack, false), (&saved.last_counter, true)] {

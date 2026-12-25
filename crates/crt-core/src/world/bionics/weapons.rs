@@ -114,7 +114,9 @@ impl World<'_> {
         // Every refusal of the shot comes before it changes anything.
         let (hits, moves) = self.fire_implant_gun(id, target)?;
         self.pay_activation(id)?;
-        self.advance_activity(moves)?;
+        if self.hp > 0 {
+            self.advance_activity(moves)?;
+        }
         Ok(BionicShot {
             power_spent_j: cost,
             hits,
@@ -248,7 +250,11 @@ impl World<'_> {
         victims.sort_unstable();
         let mut people: Vec<u32> = self
             .npcs()
-            .filter(|n| n.alive() && chebyshev(n.position, origin) <= SHOCKWAVE_RADIUS)
+            .filter(|n| {
+                n.alive()
+                    && n.zone == self.active_zone()
+                    && chebyshev(n.position, origin) <= SHOCKWAVE_RADIUS
+            })
             .map(|n| n.id)
             .collect();
         people.sort_unstable();
@@ -339,9 +345,7 @@ impl World<'_> {
         if left > 0 {
             self.anger(id);
             for part in SLAMMED {
-                if self.combat_state().rolls.below(2) != 0
-                    || !self.npc(id).is_some_and(|n| n.alive())
-                {
+                if self.implant_roll(2) != 0 || !self.npc(id).is_some_and(|n| n.alive()) {
                     continue;
                 }
                 let units = [DamageUnit {

@@ -594,6 +594,16 @@ fn bio_cqb_offers_styles_and_drops_them_on_power_off() {
         Some("style_karate")
     );
 
+    // Tampered snapshot with `bio_cqb` inactive must reject unlearned CQB style.
+    let mut tampered = serde_json::to_value(&snap).unwrap();
+    tampered["bionics"]["active"] = json!([]);
+    let tampered: crt_core::WorldSnapshot = serde_json::from_value(tampered).unwrap();
+    let mut check = arena(Wave::CURRENT, &rows, &kit, 200_000);
+    check.enable_martial_arts(0, &[]).unwrap();
+    assert!(check
+        .restore_snapshot(&tampered, |_| unreachable!())
+        .is_err());
+
     restored.set_bionic("bio_cqb", false).unwrap();
     assert!(restored.martial_style().is_none());
 
@@ -660,4 +670,68 @@ fn shockwave_pushes_and_hurts_residents_against_a_wall() {
     w.use_bionic("bio_shockwave", None).unwrap();
     assert!(w.npc(id).map_or(true, |n| n.hp < before
         || n.position != Point { x: 4, y: 2 }));
+}
+
+/// What: `bio_shockwave` and `bio_chain_lightning` ignore residents on other
+/// zones even at matching `(x, y)`. Why: `World::npcs` iterates all zones.
+/// How: spawn a resident at `(4, 2)` in the initial zone, travel to `"other"`,
+/// place a monster at `(4, 2)`, fire both implants, and verify the off-zone
+/// resident is untouched.
+#[test]
+fn shockwave_and_bounce_ignore_off_zone_residents() {
+    static PEOPLE: OnceLock<crt_core::community::CommunityCatalog> = OnceLock::new();
+    let people = PEOPLE.get_or_init(|| {
+        let rows = json!([
+            {"type":"faction","id":"town","name":"town","likes_u":50,"respects_u":0},
+            {"type":"npc_class","id":"NC_TOWNER","name":"towner","job_description":"A towner."},
+            {"type":"npc","id":"towner","name_suffix":"towner","class":"NC_TOWNER","faction":"town"}
+        ]);
+        crt_core::community::CommunityCatalog::from_json(&rows.to_string()).unwrap()
+    });
+    let d = full_data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["#######", "#.....#", "#.....#", "#.....#", "#######"],
+        "fill_ter": "t_floor",
+        "terrain": {"#": "t_wall", ".": "t_floor"},
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(d).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(d)).unwrap();
+    w.seed_combat(42);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+    w.enable_environment(Calendar::new(0, 12, 30).unwrap(), 7)
+        .unwrap();
+    w.enable_bionics(
+        &[
+            "bio_power_storage_mkII",
+            "bio_power_storage_mkII",
+            "bio_shockwave",
+            "bio_chain_lightning",
+        ],
+        400_000,
+    )
+    .unwrap();
+    w.enable_community(people).unwrap();
+    let id = w.spawn_npc("towner", Point { x: 4, y: 2 }).unwrap();
+    let before_hp = w.npc(id).unwrap().hp;
+    let before_pos = w.npc(id).unwrap().position;
+
+    let mut other = World::new(spec.build(d).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    other
+        .spawn_monster(Point { x: 4, y: 2 }, "mon_zombie_tough")
+        .unwrap();
+    w.enter_zone_at("other", Some(other), Point { x: 2, y: 2 })
+        .unwrap();
+    assert_ne!(w.npc(id).unwrap().zone, w.active_zone());
+
+    w.use_bionic("bio_shockwave", None).unwrap();
+    w.use_bionic("bio_chain_lightning", Some(Point { x: 4, y: 2 }))
+        .unwrap();
+    let after = w.npc(id).unwrap();
+    assert_eq!(after.hp, before_hp);
+    assert_eq!(after.position, before_pos);
 }
