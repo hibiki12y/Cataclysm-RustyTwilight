@@ -748,7 +748,10 @@ impl World<'_> {
             }
         });
         let units = &units[..if hit.cut > 0 { 2 } else { 1 }];
-        let report = AttackReport::landed(throw.by.clone(), Combatant::Resident(id));
+        let mut report = AttackReport::landed(throw.by.clone(), Combatant::Resident(id));
+        if self.residents_defend() {
+            report.part = Some(BodyPart::Torso);
+        }
         self.hit_resident(id, report, Impact::ordinary(units));
     }
 

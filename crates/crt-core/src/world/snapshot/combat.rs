@@ -407,6 +407,16 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
             HitResult::Dodge => (0..attack.dodge_roll).contains(&attack.attack_roll),
             HitResult::Hit | HitResult::Critical => attack.attack_roll >= attack.dodge_roll,
         };
+    // `FLESH_TENDRIL` flings residents via `World::hurl` with a melee trajectory.
+    let tendril = world.in_wave(gates::COMBAT_UNCANNY_ATTACKS)
+        && plain
+        && attack.source == AttackSource::Melee
+        && attack
+            .trajectory
+            .as_ref()
+            .is_some_and(|t| t.gun.is_none() && t.aim.is_none())
+        && attack.part.is_none()
+        && attack.result == HitResult::Hit;
     let shooting = world.in_wave(crate::gates::NPC_COMBAT_SHOOTING);
     match (&attack.attacker, &attack.defender) {
         (Player | Monster(_), Player | Monster(_)) => true,
@@ -434,6 +444,7 @@ fn possible_pair(world: &World<'_>, attack: &AttackReport) -> bool {
         (Monster(_), Resident(_)) => {
             melee
                 || shot
+                || tendril
                 || !defends && blow && attack.part.is_none()
                 // A shot at a rider, see the check of the mount.
                 || lined

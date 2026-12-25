@@ -509,7 +509,7 @@ impl World<'_> {
             if let Some(&pull_to) = line.len().checked_sub(2).and_then(|i| line.get(i)) {
                 if pull_to != origin && self.tile_empty(pull_to) {
                     let pulled = match target {
-                        Target::Player if self.boarded_vehicle().is_none() => {
+                        Target::Player if self.boarded_vehicle().is_none() && !self.is_riding() => {
                             self.player = pull_to;
                             true
                         }
@@ -518,10 +518,20 @@ impl World<'_> {
                             .filter(|&i| {
                                 !self.zombies[i].has_monster_flag("IMMOBILE")
                                     && self.ridden_index() != Some(i)
+                                    && self.zombies[i].definition.is_some_and(|d| {
+                                        self.map
+                                            .at(pull_to)
+                                            .is_some_and(|c| d.allows_water_depth(c))
+                                    })
                             })
                             .map(|i| self.zombies[i].position = pull_to)
                             .is_some(),
-                        Target::Resident(id) if self.npc(id).is_some() => {
+                        Target::Resident(id)
+                            if self
+                                .npc(id)
+                                .is_some_and(|n| n.alive() && n.zone == self.active_zone())
+                                && !self.is_vehicle_passenger(id) =>
+                        {
                             self.npc_mut(id).position = pull_to;
                             true
                         }
@@ -756,6 +766,172 @@ mod tests {
                 unreachable!()
             })
             .is_err());
+    }
+
+    /// What: `FLESH_TENDRIL` targeting a resident round-trips snapshots, and
+    /// pull skips mounted players and land monsters over `DEEP_WATER`. Why:
+    /// `possible_pair` previously rejected monster-vs-resident fling paths, and
+    /// pulling a mounted player or land monster onto deep water broke snapshot
+    /// invariants. How: execute `perform_flesh_tendril` against a resident, a
+    /// player mounted on a tamed horse, and a zombie across `t_water_dp`.
+    #[test]
+    fn flesh_tendril_resident_round_trips_and_pull_guards_hold() {
+        // 1. Resident pull-before-fling round-trip + pre-wave rejection.
+        let community = crate::community::CommunityCatalog::from_json(
+            &json!([
+                {"type":"npc_class","id":"bystander","name":"bystander","job_description":"test"},
+                {"type":"faction","id":"test_faction","name":"test","likes_u":0,"respects_u":0,"trusts_u":0,"known_by_u":true,"size":10,"power":10,"food_supply":{"rations":0},"wealth":0,"currency":"USD"},
+                {"type":"npc","id":"bystander","name_suffix":"bystander","class":"bystander","faction":"test_faction"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let make_npc_world = |wave: Wave| {
+            let mut w = arena_in(&["............"], Point { x: 0, y: 0 }, wave);
+            w.enable_community(&community).unwrap();
+            w.spawn_monster(Point { x: 3, y: 0 }, "mon_zombie_crushed_giant")
+                .unwrap();
+            let npc_id = w.spawn_npc("bystander", Point { x: 6, y: 0 }).unwrap();
+            (w, npc_id)
+        };
+        let (initial, npc_id) = make_npc_world(Wave::CURRENT);
+        let mut w = initial.clone();
+        let tslot = w.zombies[0].spawn_index;
+        let tattack = &w.zombies[0].definition.unwrap().tactics.declared["FLESH_TENDRIL"];
+        let tturn = Turn {
+            slot: tslot,
+            now: 100,
+            foe: Some(Target::Resident(npc_id)),
+            attack: tattack,
+        };
+        let tplan = (FLESH_TENDRIL.prepare)(&w, &tturn).expect("resident tendril dist 3");
+        assert_eq!(w.perform_flesh_tendril(&tturn, &tplan), Performed::Yes);
+        assert_eq!(w.npc(npc_id).unwrap().position, Point { x: 8, y: 0 });
+        let report = w.combat_state().report.as_ref().unwrap();
+        assert_eq!(report.attacks[0].defender, Combatant::Resident(npc_id));
+        assert_eq!(
+            report.attacks[0].trajectory.as_ref().unwrap().origin,
+            Point { x: 4, y: 0 }
+        );
+        let snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let mut back = initial;
+        back.restore_snapshot(
+            &serde_json::from_value(snap.clone()).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(
+            back.npc(npc_id).unwrap().position,
+            w.npc(npc_id).unwrap().position
+        );
+
+        let (mut old_w, _) = make_npc_world(Wave::of_release("0.209.0").unwrap());
+        let mut old_snap = snap;
+        old_snap["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+        assert!(old_w
+            .restore_snapshot(&serde_json::from_value(old_snap).unwrap(), |_| {
+                unreachable!()
+            })
+            .is_err());
+
+        // 2. Mounted player stays on mount (not pulled away).
+        let mounted_initial = {
+            let mut m = arena(&["............"], Point { x: 6, y: 0 });
+            m.enable_mobility(0).unwrap();
+            m.enable_thermoregulation().unwrap();
+            m.enable_hazard_fields().unwrap();
+            m.enable_web_fields().unwrap();
+            m.enable_animal_mounts(175).unwrap();
+            m.enable_animal_care().unwrap();
+            m.spawn_monster(Point { x: 3, y: 0 }, "mon_zombie_crushed_giant")
+                .unwrap();
+            m.spawn_monster(Point { x: 7, y: 0 }, "mon_horse").unwrap();
+            m
+        };
+        let mut mounted = mounted_initial.clone();
+        mounted.elapsed_moves = 100;
+        mounted.zombies[1].position = Point { x: 6, y: 0 };
+        let horse_slot = mounted.zombies[1].spawn_index;
+        mounted.zombies[1].timers.care = Some(
+            serde_json::from_value(json!({
+                "fed_until": 86_400 * u64::from(crate::MOVES_PER_TURN),
+                "tack": null,
+                "tack_removed": false,
+            }))
+            .unwrap(),
+        );
+        let mut mv = serde_json::to_value(mounted.mounts.unwrap()).unwrap();
+        mv["slot"] = json!(horse_slot);
+        mounted.mounts = Some(serde_json::from_value(mv).unwrap());
+        let mslot = mounted.zombies[0].spawn_index;
+        let mattack = &mounted.zombies[0].definition.unwrap().tactics.declared["FLESH_TENDRIL"];
+        let mturn = Turn {
+            slot: mslot,
+            now: 100,
+            foe: Some(Target::Player),
+            attack: mattack,
+        };
+        let mplan = (FLESH_TENDRIL.prepare)(&mounted, &mturn).expect("mounted tendril dist 3");
+        assert_eq!(
+            mounted.perform_flesh_tendril(&mturn, &mplan),
+            Performed::Yes
+        );
+        assert_eq!(mounted.player, Point { x: 6, y: 0 });
+        assert_eq!(mounted.zombies[1].position, Point { x: 6, y: 0 });
+        let msnap = serde_json::to_value(mounted.snapshot().unwrap()).unwrap();
+        let mut mback = mounted_initial;
+        mback
+            .restore_snapshot(&serde_json::from_value(msnap).unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(mback.player, Point { x: 6, y: 0 });
+
+        // 3. Land monster is not pulled onto DEEP_WATER.
+        let water_initial = {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": ["....~..#...."],
+                "fill_ter": "t_grass",
+                "terrain": { "#": "t_wall", "~": "t_water_dp" }
+            }))
+            .unwrap();
+            let mut zw = World::new(spec.build(data()).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            zw.enable_wave(Wave::CURRENT).unwrap();
+            zw.seed_combat(42);
+            zw.set_survivor(Survivor::new(data())).unwrap();
+            zw.enable_injuries().unwrap();
+            zw.enable_combat().unwrap();
+            zw.enable_monster_tactics().unwrap();
+            zw.enable_advanced_tactics().unwrap();
+            zw.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+                .unwrap();
+            zw.spawn_monster(Point { x: 3, y: 0 }, "mon_zombie_crushed_giant")
+                .unwrap();
+            zw.spawn_monster(Point { x: 6, y: 0 }, "mon_zombie")
+                .unwrap();
+            zw
+        };
+        let mut water = water_initial.clone();
+        let wslot = water.zombies[0].spawn_index;
+        let zslot = water.zombies[1].spawn_index;
+        let wattack = &water.zombies[0].definition.unwrap().tactics.declared["FLESH_TENDRIL"];
+        let wturn = Turn {
+            slot: wslot,
+            now: 100,
+            foe: Some(Target::Monster(zslot)),
+            attack: wattack,
+        };
+        let wplan = (FLESH_TENDRIL.prepare)(&water, &wturn).expect("water tendril dist 3");
+        assert_eq!(water.perform_flesh_tendril(&wturn, &wplan), Performed::Yes);
+        let zidx = water.monster_index(zslot).unwrap();
+        assert_eq!(water.zombies[zidx].position, Point { x: 6, y: 0 });
+        let wsnap = serde_json::to_value(water.snapshot().unwrap()).unwrap();
+        let mut wback = water_initial;
+        wback
+            .restore_snapshot(&serde_json::from_value(wsnap).unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(
+            wback.zombies[wback.monster_index(zslot).unwrap()].position,
+            Point { x: 6, y: 0 }
+        );
     }
 
     /// What: `STRETCH_BITE` damages on a clear line and stuns self 6s on a wall.

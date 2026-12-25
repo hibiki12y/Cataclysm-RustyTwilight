@@ -334,6 +334,7 @@ impl Timers {
             && self.sheared_until.is_none()
             && !self.work_tie
             && self.mech.is_none()
+            && self.evolved_form.is_none()
             && self.allegiance.is_none()
             && self.friendly_until.is_none()
             && !self.thrall
