@@ -381,7 +381,8 @@ fn save_load_hooks_restore_typed_storage_in_place() {
 }
 
 /// A save hook may compute a value without changing the live game. Failed
-/// serialization of recursive tables is reported instead of silently dropping them.
+/// serialization of recursive tables is rejected for that mod while snapshot
+/// saving still completes with the last committed valid storage.
 #[test]
 fn save_hook_is_atomic_and_rejects_unsupported_values() {
     let fixture = Fixture::new();
@@ -403,7 +404,8 @@ fn save_hook_is_atomic_and_rejects_unsupported_values() {
     other
         .enable_lua(&data.start_lua(&["test"]).unwrap())
         .unwrap();
-    assert!(other.snapshot().is_err());
+    let save = serde_json::to_value(other.snapshot().unwrap()).unwrap();
+    assert_eq!(save["lua_storage"]["test"]["counter"]["integer"], 5);
     assert_eq!(other.elapsed_moves(), 0);
 }
 

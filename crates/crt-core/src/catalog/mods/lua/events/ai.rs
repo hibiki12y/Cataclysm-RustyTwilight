@@ -396,7 +396,7 @@ impl Session {
         let lua = p.start()?;
         self.storage.apply(&p.id, &lua)?;
         let log: Table = checked(lua.named_registry_value("crt.log"))?;
-        checked(log.clear())?;
+        checked(super::clear_list(&log))?;
         let actor = checked(run(&lua, def, turn))?;
         actor.turn.state.validate(&def.lua_ai, actor.turn.now)?;
         let mut messages = checked(log.sequence_values::<String>().collect::<Result<Vec<_>>>())?;

@@ -136,7 +136,7 @@ fn run_one(
     let lua = program.start()?;
     storage.apply(&program.id, &lua)?;
     let log: Table = checked(lua.named_registry_value("crt.log"))?;
-    checked(log.clear())?;
+    checked(super::clear_list(&log))?;
     let params = checked(lua.create_table())?;
     checked(build(&lua, &params))?;
     let hooks: Table = checked(lua.named_registry_value(name))?;

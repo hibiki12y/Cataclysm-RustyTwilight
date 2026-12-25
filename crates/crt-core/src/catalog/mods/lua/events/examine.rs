@@ -144,7 +144,7 @@ impl Session {
             let lua = p.start()?;
             storage.apply(&p.id, &lua)?;
             let log: Table = checked(lua.named_registry_value("crt.log"))?;
-            checked(log.clear())?;
+            checked(super::clear_list(&log))?;
             let params = checked(make_params(&lua, monster))?;
             for f in checked(callbacks(&lua, hook))? {
                 let res: Value =
@@ -237,7 +237,7 @@ impl Session {
             let lua = p.start()?;
             storage.apply(&p.id, &lua)?;
             let log: Table = checked(lua.named_registry_value("crt.log"))?;
-            checked(log.clear())?;
+            checked(super::clear_list(&log))?;
             let params = checked(make_params(&lua, monster))?;
             checked(params.raw_set("entry", entry))?;
             for f in checked(callbacks(&lua, hook))? {

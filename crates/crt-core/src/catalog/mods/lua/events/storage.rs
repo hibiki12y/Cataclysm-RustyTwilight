@@ -337,7 +337,7 @@ impl Storage {
     fn apply_table(&self, id: &str, lua: &Lua, key: &str) -> Result<()> {
         let table: Table = checked(lua.named_registry_value(key))?;
         // Mutate the table in place so module-local references stay valid.
-        checked(table.clear())?;
+        checked(super::clear_table(&table))?;
         for (key, value) in self.0.get(id).context("missing Lua storage")? {
             checked(match value {
                 Stored::Networks(_) | Stored::Rates(_) => {

@@ -99,7 +99,7 @@ fn a_waiting_hook_starts_and_is_named() {
         "test",
         "main.lua",
         "game.add_hook('on_throw', function() error('called') end)
-         table.insert(game.hooks.on_shoot, function() error('called') end)",
+         game.add_hook('on_shoot', function() error('called') end)",
     );
     let data = f.data();
     let mut w = world(&data, None);
@@ -174,9 +174,10 @@ fn hooks_run_by_priority_and_keep_ties() {
     let data = f.data();
     let expected =
         ["p10", "p5a", "p5b", "legacy", "plain", "m3"].map(|text| format!("test: {text}"));
-    for wave in [None, Some(Wave::CURRENT)] {
-        assert_eq!(spawn_messages(&data, &["test"], wave), expected);
-    }
+    assert_eq!(
+        spawn_messages(&data, &["test"], Some(Wave::CURRENT)),
+        expected
+    );
 }
 
 /// Two mods with priorities and two names for one spawn.
@@ -547,4 +548,120 @@ fn priorities_survive_a_reload() {
     assert!(fresh(&changed)
         .restore_snapshot(&save, |_| unreachable!())
         .is_err());
+}
+
+/// What: verifies `game.hooks` is `nil` when `LUA_HOOK_BUS_REGISTRY` is closed
+/// (`0.209.0`) and a table when open (`Wave::CURRENT`), while `game.add_hook`
+/// still works on closed-gate campaigns.
+/// Why: prevents mods guarded by `if game.hooks then` from activating on older
+/// saves and breaking save compatibility.
+/// How: loads a guarded `on_monster_spawn` script and an `on_game_load` probe
+/// under both `0.209.0` and `Wave::CURRENT`.
+#[test]
+fn game_hooks_is_gated_on_lua_hook_bus_registry() {
+    let f = Fixture::new();
+    f.script(
+        "test",
+        "main.lua",
+        r#"
+        if game.hooks then
+            table.insert(game.hooks.on_monster_spawn, function()
+                gdebug.log_info('exposed')
+            end)
+        end
+    "#,
+    );
+    f.script(
+        "other",
+        "main.lua",
+        "game.add_hook('on_game_load', function() gdebug.log_info('hooks:' .. type(game.hooks)) end)",
+    );
+    let data = f.data();
+    let old = Wave::of_release("0.209.0").unwrap();
+    assert_eq!(
+        spawn_messages(&data, &["test"], Some(old)),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        spawn_messages(&data, &["test"], Some(Wave::CURRENT)),
+        ["test: exposed"]
+    );
+    let mut old_w = world(&data, Some(old));
+    old_w
+        .enable_lua(&data.start_lua(&["test"]).unwrap())
+        .unwrap();
+    let old_snap = serde_json::to_value(old_w.snapshot().unwrap()).unwrap();
+    assert!(old_snap["lua_storage"].is_null());
+
+    let rt = data.start_lua(&["other"]).unwrap();
+    let mut probe = world(&data, Some(old));
+    probe.enable_lua(&rt).unwrap();
+    let snap = probe.snapshot().unwrap();
+    let mut loaded = world(&data, Some(old));
+    loaded.enable_lua(&rt).unwrap();
+    loaded.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(messages(&loaded), ["other: hooks:nil"]);
+}
+
+/// What: verifies `on_game_save` and `on_game_load` isolate Lua errors per hook
+/// and per mod on both closed-gate (`0.209.0`) and shared-bus (`Wave::CURRENT`)
+/// campaigns.
+/// Why: BN logs save/load hook failures and finishes saving/loading instead of
+/// aborting progress or refusing valid saves.
+/// How: pairs a failing mod (`test`) that mutates storage before throwing with
+/// a healthy mod (`other`), checking snapshot save/restore completes, `test`
+/// retains its last committed storage, `other` commits, and load logs the error.
+#[test]
+fn save_and_load_hooks_isolate_errors_per_hook_and_mod() {
+    let f = Fixture::new();
+    f.script(
+        "test",
+        "main.lua",
+        r#"
+        local store = game.mod_storage[game.current_mod]
+        store.val = 1
+        game.add_hook('on_game_save', {priority = 10, fn = function()
+            store.val = 99
+            error('save boom')
+        end})
+        game.add_hook('on_game_load', {priority = 10, fn = function()
+            store.val = 77
+            error('load boom')
+        end})
+    "#,
+    );
+    f.script(
+        "other",
+        "main.lua",
+        r#"
+        local store = game.mod_storage[game.current_mod]
+        store.saved = 0
+        store.loaded = 0
+        game.add_hook('on_game_save', function() store.saved = 2 end)
+        game.add_hook('on_game_load', function()
+            store.loaded = 3
+            gdebug.log_info('other loaded')
+        end)
+    "#,
+    );
+    let data = f.data();
+    let rt = data.start_lua(&["test", "other"]).unwrap();
+    for wave in [Wave::of_release("0.209.0").unwrap(), Wave::CURRENT] {
+        let mut w = world(&data, Some(wave));
+        w.enable_lua(&rt).unwrap();
+        let snap = w.snapshot().unwrap();
+        let json = serde_json::to_value(&snap).unwrap();
+        assert_eq!(json["lua_storage"]["test"]["val"]["integer"], 1);
+        assert_eq!(json["lua_storage"]["other"]["saved"]["integer"], 2);
+
+        let mut loaded = world(&data, Some(wave));
+        loaded.enable_lua(&rt).unwrap();
+        loaded.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        let msgs = messages(&loaded);
+        assert!(msgs.iter().any(|m| m.contains("load boom")), "{msgs:?}");
+        assert!(msgs.iter().any(|m| m == "other: other loaded"), "{msgs:?}");
+        let resaved = serde_json::to_value(loaded.snapshot().unwrap()).unwrap();
+        assert_eq!(resaved["lua_storage"]["test"]["val"]["integer"], 1);
+        assert_eq!(resaved["lua_storage"]["other"]["loaded"]["integer"], 3);
+    }
 }

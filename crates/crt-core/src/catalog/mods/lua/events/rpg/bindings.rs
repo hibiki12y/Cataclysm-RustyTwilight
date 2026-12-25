@@ -433,7 +433,7 @@ pub(super) fn avatar(
     has: bool,
 ) -> Result<()> {
     let log: Table = lua.named_registry_value("crt.log")?;
-    log.clear()?;
+    super::super::clear_list(&log)?;
     lua.set_named_registry_value(
         "crt.avatar",
         Player {

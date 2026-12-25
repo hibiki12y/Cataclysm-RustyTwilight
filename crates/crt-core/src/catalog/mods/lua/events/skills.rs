@@ -172,7 +172,7 @@ struct Output {
 }
 fn call(lua: &Lua, ids: &[String], training: &Training, id: &str, confirm: bool) -> Result<Output> {
     let log: Table = lua.named_registry_value("crt.log")?;
-    log.clear()?;
+    super::clear_list(&log)?;
     let levels = lua.create_table_from(ids.iter().map(|k| (k.as_str(), training.level(k))))?;
     lua.set_named_registry_value("crt.skills", levels)?;
     lua.set_named_registry_value("crt.confirm", false)?;
