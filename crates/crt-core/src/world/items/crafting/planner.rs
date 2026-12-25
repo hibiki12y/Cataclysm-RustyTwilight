@@ -604,7 +604,7 @@ impl World<'_> {
 
     fn push_nested_source<'s>(&'s self, id: u64, placed: Batch, stock: &mut Vec<Source<'s>>) {
         let name = self.item_id(placed.kind);
-        let spoiled = self.nested_item_rotten(placed);
+        let spoiled = self.nested_item_rotten(id, placed);
         let loaded = self.items.ammo.loads.contains_key(&id)
             || self.items.ammo.has_attachments(id)
             || self.tool_running(id);

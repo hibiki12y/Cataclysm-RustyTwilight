@@ -265,6 +265,14 @@ impl Annotations {
         self
     }
 
+    /// Keep only notes matching `keep`.
+    pub(crate) fn retain(mut self, keep: impl Fn(&Annotation) -> bool) -> Self {
+        if !self.0.is_empty() {
+            Arc::make_mut(&mut self.0).retain(keep);
+        }
+        self
+    }
+
     /// Turn a whole section clockwise. Its vehicles turn with it.
     pub(super) fn turn(self, size: Size, turns: u16) -> Self {
         let mut turned = self.relocate(|p| Some(rotate(p, size, turns)));

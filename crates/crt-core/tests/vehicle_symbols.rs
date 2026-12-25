@@ -1418,3 +1418,76 @@ fn vehicles_below_a_chunk_do_not_crowd_out_writing() {
     let w = world(&d, "m", Wave::of_release("0.209.0"), 1);
     assert!(w.map().graffiti_at(p(13, 13)).is_some());
 }
+
+/// Multi-section specials like `Rest_Area` salt per-note vehicle RNG across
+/// `(seed, zone, section, note_index, at)` so duplicate prototypes in sibling
+/// sections never clone identical damage and battery (`LPB-05`).
+#[test]
+fn rest_area_multi_section_vehicles_roll_distinct_damage_and_battery() {
+    use crt_core::overmap::SiteCatalog;
+    use std::path::Path;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+    let sites = SiteCatalog::load(&root).unwrap();
+    let vehicles = data.vehicle_catalog().unwrap();
+
+    let mut checked = 0usize;
+    let mut distinct_pairs = 0usize;
+    for seed in [2026_u64, 42, 7, 99, 314] {
+        let floor = sites
+            .build_floor(&data, &maps, "Rest_Area", 0, seed)
+            .unwrap();
+        let make = || {
+            let mut w = World::from_sector(
+                crt_core::GeneratedMap {
+                    map: floor.generated.map.clone(),
+                    spawns: floor.generated.spawns.clone(),
+                },
+                seed,
+            )
+            .unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.enable_vehicles(vehicles, Calendar::default()).unwrap();
+            w
+        };
+        let mut w = make();
+        w.populate_vehicle_sections(Some(&floor.sections), seed)
+            .unwrap();
+        let list: Vec<&Vehicle> = all(&w);
+        if list.len() < 2 {
+            continue;
+        }
+        checked += 1;
+        // No two distinct vehicles in the same Rest_Area may have identical
+        // (prototype, battery_j, part HPs) clones.
+        for i in 0..list.len() {
+            for j in (i + 1)..list.len() {
+                let a = list[i];
+                let b = list[j];
+                let hps = |v: &Vehicle| v.parts.iter().map(|pt| pt.hp).collect::<Vec<_>>();
+                if a.prototype == b.prototype {
+                    assert!(
+                        a.battery_j != b.battery_j || hps(a) != hps(b),
+                        "seed {seed}: duplicate {} cloned identical battery ({}) and part HPs",
+                        a.prototype,
+                        a.battery_j
+                    );
+                    distinct_pairs += 1;
+                }
+            }
+        }
+        // Snapshot round-trip must preserve the exact populated fleet.
+        let snap = bytes(&w);
+        let mut restored = make();
+        restored
+            .restore_snapshot(&serde_json::from_slice(&snap).unwrap(), |_| unreachable!())
+            .unwrap();
+        assert_eq!(bytes(&restored), snap);
+    }
+    assert!(
+        checked > 0,
+        "expected Rest_Area to spawn vehicles across sampled seeds"
+    );
+    let _ = distinct_pairs;
+}

@@ -874,3 +874,164 @@ fn mission_events_end_only_temporary_following() {
         );
     }
 }
+
+/// A posted `Duty::Guard` shelter ally beside clean water on the floor drinks
+/// from that nearby water during multi-day off-zone catch-up instead of dying
+/// of dehydration, and the updated vessel state round-trips through snapshots.
+#[test]
+fn posted_guard_drinks_nearby_clean_water_off_zone_without_dehydrating() {
+    use crt_core::{Calendar, Survivor, Wave};
+    let (data, _, catalog) = checkout();
+    let make = || {
+        let mut w = blank(data);
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        let cal = Calendar::new(0, 12, 14).unwrap();
+        w.enable_environment(cal, 42).unwrap();
+        w.enable_food_temperature().unwrap();
+        w.enable_community(catalog).unwrap();
+        w.enable_mission_events(None).unwrap();
+        w
+    };
+    let mut w = make();
+    let id = w.spawn_npc("survivor_camper", p(1)).unwrap();
+    w.interact_npc(id, NpcAction::Follow).unwrap();
+    w.interact_npc(id, NpcAction::Guard).unwrap();
+    // Place a closer foreign-faction jug at p(2) on unowned ground and a
+    // player-owned jug at p(4): the guard must skip the foreign bottle and
+    // drink only from the unowned/player jug.
+    let water = data.item_kind("water_clean").unwrap();
+    let foreign_jug = w.place_single_by_id(p(2), "jug_plastic").unwrap();
+    w.place_liquid(foreign_jug, water, 15).unwrap();
+    w.set_item_owner(foreign_jug, Some("free_merchants"))
+        .unwrap();
+    let jug = w.place_single_by_id(p(4), "jug_plastic").unwrap();
+    w.place_liquid(jug, water, 15).unwrap();
+    let start_charges = w.contents(jug).unwrap().charges;
+
+    // Descend off-zone with clean water & non-perishable rations for the player,
+    // and pass 7 days with a mid-span save/restore.
+    w.enter_zone("level/0/0/-1", Some(blank(data))).unwrap();
+    let jugs: Vec<u64> = (0..4)
+        .map(|_| {
+            let id = w.place_single_by_id(p(1), "jug_plastic").unwrap();
+            w.place_liquid(id, water, 15).unwrap();
+            id
+        })
+        .collect();
+    let rations: Vec<u64> = (0..4)
+        .map(|_| w.place_single_by_id(p(1), "pemmican").unwrap())
+        .collect();
+    let pass_day = |world: &mut World<'_>| {
+        world.advance_time(24 * HOUR).unwrap();
+        for _ in 0..7 {
+            if let Some(&drink) = jugs.iter().find(|&&id| world.contents(id).is_some()) {
+                world.apply(Action::Consume(drink));
+            }
+        }
+        for _ in 0..3 {
+            if let Some(&food) = rations.iter().find(|&&id| world.instance(id).is_some()) {
+                world.apply(Action::Consume(food));
+            }
+        }
+    };
+    for _ in 0..3 {
+        pass_day(&mut w);
+    }
+    let mut restored = make();
+    restored
+        .restore_snapshot(&serde_json::from_slice(&bytes(&w)).unwrap(), |_| {
+            Ok(blank(data))
+        })
+        .unwrap();
+    assert_eq!(bytes(&restored), bytes(&w));
+    for _ in 0..4 {
+        pass_day(&mut restored);
+    }
+    restored.enter_zone("valley", None).unwrap();
+
+    let ally = restored.npc(id).unwrap();
+    assert!(ally.alive(), "posted guard beside clean water must survive");
+    assert!(
+        ally.needs.thirst < 600,
+        "ally should stay hydrated (thirst={})",
+        ally.needs.thirst
+    );
+    assert_eq!(
+        restored.contents(foreign_jug).unwrap().charges,
+        15,
+        "guard must never drink from a foreign faction's water bottle"
+    );
+    let end_charges = restored.contents(jug).map_or(0, |l| l.charges);
+    assert!(
+        end_charges < start_charges,
+        "guard should drink from the nearby jug ({end_charges} vs {start_charges})"
+    );
+    let mut verify = make();
+    verify
+        .restore_snapshot(&serde_json::from_slice(&bytes(&restored)).unwrap(), |_| {
+            Ok(blank(data))
+        })
+        .unwrap();
+    assert_eq!(bytes(&verify), bytes(&restored));
+}
+
+/// Following companions cross Z-level stairs reliably even when trailing up to
+/// four tiles behind in a tight stairwell.
+#[test]
+fn follower_climbs_z_stairs_from_four_tiles_away_in_tight_stairwell() {
+    use crt_core::{Survivor, Wave};
+    let (data, _, catalog) = checkout();
+    let surface_spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["..........", ".>...s....", ".........."],
+        "fill_ter": "t_floor",
+        "terrain": {">": "t_stairs_down", "s": "t_shrub"}
+    }))
+    .unwrap();
+    let basement_spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["####", "#<.#", "#..#", "####"],
+        "fill_ter": "t_floor",
+        "terrain": {"#": "t_wall", "<": "t_stairs_up"}
+    }))
+    .unwrap();
+    let make = || {
+        let mut w = World::new(surface_spec.build(data).unwrap(), Point { x: 4, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_community(catalog).unwrap();
+        w
+    };
+    let basement = || World::new(basement_spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+
+    let mut w = make();
+    // Recruit adjacent at (5, 1), then walk three tiles west to the stairs so
+    // the follower lags 3-4 tiles behind across the shrub.
+    let id = w
+        .spawn_npc("survivor_camper", Point { x: 5, y: 1 })
+        .unwrap();
+    w.interact_npc(id, NpcAction::Follow).unwrap();
+    for _ in 0..3 {
+        assert_eq!(w.apply(Action::Step(West)), Outcome::Moved);
+    }
+    assert_eq!(w.player(), Point { x: 1, y: 1 });
+    let gap = w.npc(id).unwrap().position.x.abs_diff(w.player().x);
+    assert!(
+        (3..=4).contains(&gap),
+        "expected follower 3..=4 tiles behind, got {gap}"
+    );
+    w.enter_zone_at("level/0/0/-1", Some(basement()), Point { x: 1, y: 1 })
+        .unwrap();
+    let ally = w.npc(id).unwrap();
+    assert_eq!(ally.zone, "level/0/0/-1");
+    assert_ne!(ally.position, w.player());
+    assert!(w.map().standing_cost(ally.position).is_some());
+
+    let mut copy = make();
+    copy.restore_snapshot(&serde_json::from_slice(&bytes(&w)).unwrap(), |_| {
+        Ok(basement())
+    })
+    .unwrap();
+    assert_eq!(bytes(&copy), bytes(&w));
+}

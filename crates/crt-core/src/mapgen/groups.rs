@@ -378,7 +378,7 @@ impl MonsterGroups {
 
     /// Draw once at one spawn point. A subgroup's pack rolls its children independently.
     /// A leaf's pack is one result with several creatures and can overspend the budget.
-    pub(super) fn draw_pack(
+    pub(crate) fn draw_pack(
         &self,
         id: &str,
         position: Point,

@@ -588,4 +588,179 @@ mod tests {
             .restore_snapshot(&tampered, |_| unreachable!())
             .is_err());
     }
+
+    /// Checks that non-liquid canned solid death drops (`can_beans` in `can_medium`)
+    /// remain sealed and fresh past Week 2 on `Wave::CURRENT`, unseal fresh into
+    /// `can_medium_unsealed`, and then rot normally — while `0.209.0` leaves them unsealed.
+    #[test]
+    fn canned_solid_death_drop_stays_sealed_past_week_two_and_unseals_fresh() {
+        let data = catalog(vec![
+            json!({
+                "type": "CONTAINER",
+                "id": "can_medium",
+                "name": {"str": "medium tin can"},
+                "symbol": ")",
+                "weight": "50 g",
+                "volume": "500 ml",
+                "contains": "500 ml",
+                "watertight": true,
+                "seals": false,
+                "preserves": true,
+                "unseals_into": "can_medium_unsealed"
+            }),
+            json!({
+                "type": "CONTAINER",
+                "id": "can_medium_unsealed",
+                "name": {"str": "medium tin can (opened)"},
+                "symbol": ")",
+                "weight": "50 g",
+                "volume": "500 ml",
+                "contains": "500 ml",
+                "watertight": true,
+                "seals": false,
+                "preserves": false
+            }),
+            json!({
+                "type": "COMESTIBLE",
+                "id": "can_beans",
+                "name": {"str": "pork and beans"},
+                "symbol": "%",
+                "comestible_type": "FOOD",
+                "calories": 300,
+                "weight": "100 g",
+                "volume": "250 ml",
+                "charges": 2,
+                "container": "can_medium",
+                "spoils_in": "2 days"
+            }),
+            json!({
+                "type": "COMESTIBLE",
+                "id": "ration",
+                "name": {"str": "survival ration"},
+                "symbol": "%",
+                "comestible_type": "FOOD",
+                "calories": 500,
+                "quench": 100,
+                "weight": "50 g",
+                "volume": "50 ml",
+                "flags": ["NO_BLOAT"],
+                "spoils_in": 0
+            }),
+            json!({
+                "type": "item_group",
+                "id": "canned_drops",
+                "subtype": "collection",
+                "entries": [{"item": "can_beans"}]
+            }),
+            json!({
+                "type": "MONSTER",
+                "id": "pantry_foe",
+                "name": "pantry foe",
+                "symbol": "z",
+                "hp": 10,
+                "speed": 100,
+                "vision_night": 3,
+                "default_faction": "zombie",
+                "melee_dice": 1,
+                "melee_dice_sides": 2,
+                "death_drops": "canned_drops"
+            }),
+            json!({
+                "type": "base_weather",
+                "id": "default",
+                "spring_temp": 18,
+                "summer_temp": 18,
+                "autumn_temp": 18,
+                "winter_temp": 18,
+                "base_wind": "0 km/h",
+                "base_wind_season_variation": 100,
+                "temperature_noise_amplitude": 0,
+                "temperature_daily_amplitude": 0,
+                "weather_types": ["clear"]
+            }),
+            json!({"type": "weather_type", "id": "clear", "precip": "none"}),
+        ]);
+        let setup = |wave: Wave| {
+            let mut w = yard(&data, wave);
+            w.enable_needs().unwrap();
+            let cal = crate::Calendar::new(0, 12, 14).unwrap();
+            w.enable_environment(cal, 7).unwrap();
+            w.enable_food_temperature().unwrap();
+            w.spawn_monster(FOE, "pantry_foe").unwrap();
+            w
+        };
+        let day = 86_400 * crate::MOVES_PER_TURN;
+
+        let pantry_tile = Point { x: 1, y: 2 };
+        let pass_days = |w: &mut World<'_>, days: u32| {
+            for _ in 0..days {
+                w.advance_time(day).unwrap();
+                while w
+                    .needs()
+                    .is_some_and(|n| n.thirst > 80 || n.stored_kcal < n.healthy_kcal - 1500)
+                {
+                    let ration = w.place_single_by_id(pantry_tile, "ration").unwrap();
+                    let out = w.apply(crate::Action::ConsumeAnyway(ration));
+                    assert!(
+                        matches!(out, crate::Outcome::Consumed(_)),
+                        "expected ration consumed, got {out:?}"
+                    );
+                }
+            }
+        };
+        let mut cur = setup(Wave::CURRENT);
+        let initial = cur.clone();
+        assert!(cur.kill_monster(0));
+        let can_id = cur
+            .instances()
+            .find(|it| cur.item_id(it.kind) == "can_medium")
+            .expect("sealed can_medium dropped")
+            .id;
+        assert_eq!(cur.nested(can_id).count(), 1);
+        pass_days(&mut cur, 20);
+        let snap = cur.snapshot().unwrap();
+        let mut restored = initial;
+        restored
+            .restore_snapshot(&snap, |_| unreachable!())
+            .unwrap();
+        assert_eq!(restored.nested(can_id).count(), 1);
+        let beans_id = restored.nested(can_id).next().unwrap().id;
+        assert_eq!(
+            restored.item_id(restored.nested(can_id).next().unwrap().kind),
+            "can_beans"
+        );
+        // Empty/unseal the can on Day 20: beans must start fresh, not rotten!
+        restored.empty_container(can_id).unwrap();
+        assert_eq!(
+            restored.item_id(restored.instance(can_id).unwrap().kind),
+            "can_medium_unsealed"
+        );
+        let fresh = restored.food(beans_id).unwrap();
+        assert!(
+            fresh.age_seconds <= 10,
+            "unsealed beans on Day 20 should start fresh, got age_seconds={}",
+            fresh.age_seconds
+        );
+        assert_eq!(fresh.freshness, crate::Freshness::Fresh);
+        // After unsealing, the 2-day shelf life ages and rots normally.
+        pass_days(&mut restored, 3);
+        assert_eq!(
+            restored.food(beans_id).unwrap().freshness,
+            crate::Freshness::Rotten
+        );
+
+        // Pre-wave 0.209.0 does not seal solid cans.
+        let mut old = setup(Wave::of_release("0.209.0").unwrap());
+        assert!(old.kill_monster(0));
+        let loose_beans = old
+            .instances()
+            .find(|it| old.item_id(it.kind) == "can_beans")
+            .expect("loose can_beans on 0.209.0")
+            .id;
+        pass_days(&mut old, 3);
+        assert_eq!(
+            old.food(loose_beans).unwrap().freshness,
+            crate::Freshness::Rotten
+        );
+    }
 }

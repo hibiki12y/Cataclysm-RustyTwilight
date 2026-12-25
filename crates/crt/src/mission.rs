@@ -157,6 +157,10 @@ pub struct Start<'s> {
     pub wandering_hordes: bool,
     /// BN's `RANDOM_NPC`, off unless chosen.
     pub random_npcs: bool,
+    /// Opt-in outer frontier wildlife/city spawns and safe road-connected
+    /// vehicle preservation. `None` enables on new `Wave::CURRENT` campaigns
+    /// while restored saves pass their persisted `Some(bool)`.
+    pub frontier_spawns: Option<bool>,
     pub powers: PowerOptions,
     pub site: Option<&'s str>,
     pub quest_giver: Option<&'s str>,
@@ -190,6 +194,14 @@ impl Start<'_> {
             && self.campaign_rules >= CampaignRules::FungalInfection
     }
 
+    fn resolved_frontier_spawns(self) -> bool {
+        self.frontier_spawns.unwrap_or_else(|| {
+            self.campaign
+                && !self.tutorial
+                && crt_core::overmap::Frontier::supports_frontier_spawns(self.campaign_rules.wave())
+        })
+    }
+
     pub fn build<'a>(self, data: &'a Catalog, maps: Option<&'a MapLibrary>) -> Result<Mission<'a>> {
         let mut mission = self.prepare(data, maps)?;
         mission.activate_start()?;
@@ -203,6 +215,15 @@ impl Start<'_> {
         data: &'a Catalog,
         maps: Option<&'a MapLibrary>,
     ) -> Result<Mission<'a>> {
+        ensure!(
+            self.frontier_spawns != Some(true)
+                || (self.campaign
+                    && !self.tutorial
+                    && crt_core::overmap::Frontier::supports_frontier_spawns(
+                        self.campaign_rules.wave(),
+                    )),
+            "frontier spawns require current wave campaign rules"
+        );
         ensure!(
             !self.wandering_hordes
                 || self.campaign
@@ -566,6 +587,7 @@ impl Start<'_> {
                 self.campaign_rules,
                 // A hand-drawn house has no road out of its first map.
                 nearby.is_some() || self.tutorial,
+                self.resolved_frontier_spawns(),
             )?);
             let campaign = game.campaign.as_mut().expect("new campaign");
             campaign.start_site = start_site;

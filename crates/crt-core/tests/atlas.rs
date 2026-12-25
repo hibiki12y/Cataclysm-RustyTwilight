@@ -171,7 +171,7 @@ fn a_shown_region_is_what_the_walk_finds() {
     for x in -6..=6 {
         for y in -6..=6 {
             let coord = RegionCoord::new(x, y);
-            let answers = lists.each_ref().map(|t| plan.shows(data, maps, coord, t));
+            let answers = [0, 1, 2].map(|i| plan.shows(data, maps, coord, &lists[i]));
             if coord == RegionCoord::VALLEY {
                 assert_eq!(answers, [false; 3]);
                 continue;

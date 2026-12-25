@@ -1,7 +1,9 @@
 //! Make one drawn piece of vehicle cargo as physical objects, load it as
 //! `vehicle::place_spawn_items` does and put it into its compartment. What
 //! does not fit is destroyed, as `vehicle::add_item` destroys it.
-use super::{ammunition::Load, found::separate, Item, World};
+#[cfg(test)]
+use super::found::separate;
+use super::{ammunition::Load, Item, World};
 use crate::{
     crafting::Alterations, mapgen::FoundPiece, random::Random, Catalog, GunStats, SpawnKind,
 };
@@ -69,7 +71,13 @@ impl World<'_> {
             return Ok(vec![]);
         }
         let mut puts = Vec::new();
-        separate(data, &piece, None, &mut puts);
+        super::found::separate_with(
+            data,
+            &piece,
+            None,
+            self.in_wave(crate::world::gates::B_SEALED_CANS),
+            &mut puts,
+        );
         // CRT cannot nest solids: the contents go in first, then the package.
         if puts.len() > 1 {
             puts.rotate_left(1);

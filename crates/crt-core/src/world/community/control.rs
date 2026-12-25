@@ -278,7 +278,17 @@ impl Subsystem for Control {
             "invalid outfit item id in control state"
         );
         self.own.survivor.validate_with_max(u32::MAX)?;
-        self.given.survivor.validate_with_max(u32::MAX)
+        self.given.survivor.validate_with_max(u32::MAX)?;
+        let data = world.map.catalog();
+        match (&self.own.bionics, &self.given.bionics, &initial.bionics) {
+            (Some(own), Some(given), Some(game)) => {
+                own.validate_control_body(data, game, world.elapsed_moves == 0)?;
+                given.validate_control_body(data, game, false)?;
+            }
+            (None, None, None) => {}
+            _ => anyhow::bail!("changed bionic rules in control state"),
+        }
+        Ok(())
     }
 }
 
@@ -421,10 +431,6 @@ impl World<'_> {
         }) {
             return Err(Implants);
         }
-        // The old body must be able to keep the survivor's implants.
-        if !back && self.installed_bionics().next().is_some() {
-            return Err(Implants);
-        }
         Ok(())
     }
 
@@ -545,6 +551,9 @@ impl World<'_> {
     fn body_of(&self, npc: &Npc, own: &Body) -> Result<Body> {
         if let Some(mut kept) = npc.features.stand.as_ref().and_then(|s| s.body.clone()) {
             self.absorb(&mut kept, npc, None);
+            if let Some(bionics) = &mut kept.bionics {
+                bionics.reset_history_for_body();
+            }
             return Ok(*kept);
         }
         let data = self.map.catalog();

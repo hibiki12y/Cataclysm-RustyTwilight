@@ -300,6 +300,7 @@ pub struct Campaign<'a> {
     pub(crate) clock_start: super::ClockStart,
     pub(super) maps: &'a MapLibrary,
     plan: Frontier,
+    pub(crate) frontier_spawns: bool,
     gates: [Point; 4],
     pub(super) imported: bool,
     names: BTreeMap<RegionCoord, String>,
@@ -313,8 +314,11 @@ impl<'a> Campaign<'a> {
         clock_start: super::ClockStart,
         rules: CampaignRules,
         imported: bool,
+        frontier_spawns: bool,
     ) -> Result<Self> {
-        let plan = Frontier::new(seed).with_wave(rules.wave());
+        let plan = Frontier::new(seed)
+            .with_wave(rules.wave())
+            .with_frontier_spawns(frontier_spawns);
         let mut gates = [Point { x: 0, y: 0 }; 4];
         if !imported {
             for (gate, dir) in gates.iter_mut().zip(SIDES) {
@@ -352,6 +356,7 @@ impl<'a> Campaign<'a> {
             clock_start,
             maps,
             plan,
+            frontier_spawns,
             gates,
             names: BTreeMap::from([(
                 RegionCoord::VALLEY,

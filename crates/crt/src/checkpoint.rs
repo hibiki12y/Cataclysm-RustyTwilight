@@ -683,6 +683,8 @@ pub(crate) struct Checkpoint {
     wandering_hordes: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     random_npcs: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    frontier_spawns: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -788,6 +790,8 @@ struct CheckpointRef<'a> {
     wandering_hordes: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     random_npcs: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    frontier_spawns: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1411,6 +1415,15 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 .is_some_and(|r| r >= crate::mission::CampaignRules::Community),
         "invalid random survivor setting"
     );
+    ensure!(
+        !game.frontier_spawns
+            || (game.campaign
+                && !game.tutorial
+                && crt_core::overmap::Frontier::supports_frontier_spawns(
+                    game.campaign_rules.and_then(|r| r.wave()),
+                )),
+        "invalid frontier spawns setting"
+    );
     if let Some(rules) = game.campaign_rules {
         ensure!(
             Revision::introducing(rules) <= revision,
@@ -1952,6 +1965,7 @@ pub fn restore_authorized<'a>(
         tutorial: saved.tutorial,
         wandering_hordes: saved.wandering_hordes,
         random_npcs: saved.random_npcs,
+        frontier_spawns: Some(saved.frontier_spawns),
         powers: saved.powers,
         character: saved.character.as_ref(),
         campaign_rules: saved
@@ -2160,6 +2174,11 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         campaign_rules: session.initial.campaign.as_ref().map(|c| c.rules),
         wandering_hordes: session.initial.world.hordes_enabled(),
         random_npcs: session.initial.world.random_npcs_chosen(),
+        frontier_spawns: session
+            .initial
+            .campaign
+            .as_ref()
+            .is_some_and(|c| c.frontier_spawns),
         sleeping: session.sleeping,
         alarm_menu: session.alarm_menu,
         treat_disinfect: session.treat_disinfect,
@@ -2506,6 +2525,76 @@ mod tests {
         assert_eq!(
             second,
             file_text(&parsed2, PRETTY_BYTES, MAX_BYTES).unwrap()
+        );
+    }
+
+    /// New `Wave::CURRENT` campaigns persist `frontier_spawns: true`, while
+    /// pre-flag `0.210.0` saves omitting the field restore with `false` so
+    /// visited frontier zones regenerate identically; forging `true` on older
+    /// waves or non-campaign saves is rejected.
+    #[test]
+    fn frontier_spawns_opt_in_flag_preserves_legacy_saves_and_round_trips() {
+        let (data, maps) = crate::client::tests::checkout();
+        let make = |rules: CampaignRules, frontier_spawns: Option<bool>| {
+            Session::new(
+                Start {
+                    campaign: true,
+                    campaign_rules: rules,
+                    frontier_spawns,
+                    seed: Some(42),
+                    survivor: Some(Survivor::new(data)),
+                    ..Default::default()
+                }
+                .build(data, Some(maps))
+                .unwrap(),
+            )
+        };
+
+        // 1. New Wave::CURRENT campaign sets frontier_spawns = true and round-trips.
+        let fresh = make(CampaignRules::default(), None);
+        assert!(fresh.mission.campaign.as_ref().unwrap().frontier_spawns);
+        let bytes = encode(data, &fresh).unwrap();
+        assert!(
+            String::from_utf8_lossy(&bytes).contains("\"frontier_spawns\":true")
+                || String::from_utf8_lossy(&bytes).contains("\"frontier_spawns\": true")
+        );
+        let restored = restore_authorized(parse(&bytes).unwrap(), data, Some(maps), &[]).unwrap();
+        assert!(restored.mission.campaign.as_ref().unwrap().frontier_spawns);
+
+        // 2. Pre-flag 0.210.0 save (omitting frontier_spawns) restores with false and omits on re-save.
+        let legacy = make(CampaignRules::default(), Some(false));
+        assert!(!legacy.mission.campaign.as_ref().unwrap().frontier_spawns);
+        let legacy_bytes = encode(data, &legacy).unwrap();
+        assert!(!String::from_utf8_lossy(&legacy_bytes).contains("frontier_spawns"));
+        let restored_legacy =
+            restore_authorized(parse(&legacy_bytes).unwrap(), data, Some(maps), &[]).unwrap();
+        assert!(
+            !restored_legacy
+                .mission
+                .campaign
+                .as_ref()
+                .unwrap()
+                .frontier_spawns
+        );
+
+        // 3. Forging frontier_spawns: true on a 0.209.0 save is rejected by parse.
+        let old = make(
+            CampaignRules::Wave(Wave::of_release("0.209.0").unwrap()),
+            None,
+        );
+        assert!(!old.mission.campaign.as_ref().unwrap().frontier_spawns);
+        let old_bytes = encode(data, &old).unwrap();
+        let mut raw: serde_json::Value = serde_json::from_slice(&old_bytes).unwrap();
+        raw["game"]["frontier_spawns"] = serde_json::json!(true);
+        let forged_game: Checkpoint = serde_json::from_value(raw["game"].clone()).unwrap();
+        raw["checksum"] = serde_json::json!(checksum_of(&forged_game).unwrap());
+        let forged_bytes = serde_json::to_vec(&raw).unwrap();
+        assert_eq!(
+            parse(&forged_bytes)
+                .err()
+                .expect("forged frontier_spawns must be rejected")
+                .to_string(),
+            "invalid frontier spawns setting"
         );
     }
 }

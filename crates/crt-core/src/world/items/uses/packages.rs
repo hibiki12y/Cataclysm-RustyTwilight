@@ -8,7 +8,8 @@ use crate::{
     crafting::Alterations,
     random::Random,
     world::{
-        items::{ammunition::Load, found::separate, Item},
+        gates,
+        items::{ammunition::Load, found::separate_with, Item},
         World,
     },
 };
@@ -33,9 +34,10 @@ impl<'a> World<'a> {
         let pieces = data.cargo_group(&rule.group, &mut rng).ok()?;
 
         let mut next = self.clone();
+        let seal_solids = self.in_wave(gates::B_SEALED_CANS);
         let mut puts = Vec::new();
         for piece in &pieces {
-            separate(data, piece, None, &mut puts);
+            separate_with(data, piece, None, seal_solids, &mut puts);
         }
         let mut stack = Vec::new();
         let mut last_armor: Option<(Item, bool)> = None;

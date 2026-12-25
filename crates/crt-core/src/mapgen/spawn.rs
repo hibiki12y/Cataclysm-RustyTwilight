@@ -48,8 +48,8 @@ impl Spawn {
 
 /// A record may repeat a rule at every square. Bound the work even for empty groups
 /// or failed chance rolls that never add a placement to the output.
-pub(super) struct SpawnRolls {
-    pub(super) spawns: Vec<Spawn>,
+pub(crate) struct SpawnRolls {
+    pub(crate) spawns: Vec<Spawn>,
     attempts: u16,
     pub(super) group_budget: usize,
 }

@@ -5,6 +5,7 @@ mod bridges;
 mod manholes;
 mod reveal;
 pub(super) mod roads;
+mod spawns;
 
 pub use bridges::BridgePart;
 pub use reveal::{any_target, OterMatch, TerrainTarget};
@@ -189,16 +190,43 @@ pub struct Frontier {
     seed: u64,
     /// The rules of the game. None gives the maps of games without them.
     wave: Option<Wave>,
+    /// Opt-in flag enabling outer frontier wildlife/city spawns and safe
+    /// road-connected vehicle preservation without breaking pre-flag `0.210.0`
+    /// saves that regenerate visited frontier zones on restore.
+    frontier_spawns: bool,
 }
 
 impl Frontier {
     pub const fn new(seed: u64) -> Self {
-        Self { seed, wave: None }
+        Self {
+            seed,
+            wave: None,
+            frontier_spawns: false,
+        }
     }
 
     /// The rules decide whether a new region rolls a map extra.
     pub const fn with_wave(self, wave: Option<Wave>) -> Self {
         Self { wave, ..self }
+    }
+
+    /// Enable opt-in outer frontier wildlife/city spawns and safe road-connected
+    /// vehicle note preservation for new `Wave::CURRENT` campaigns.
+    pub const fn with_frontier_spawns(self, frontier_spawns: bool) -> Self {
+        Self {
+            frontier_spawns,
+            ..self
+        }
+    }
+
+    pub const fn frontier_spawns(&self) -> bool {
+        self.frontier_spawns
+    }
+
+    /// Whether campaigns on `wave` may opt into outer frontier wildlife/city
+    /// spawns and road-connected vehicle preservation.
+    pub fn supports_frontier_spawns(wave: Option<Wave>) -> bool {
+        wave.is_some_and(|w| w.reaches(gates::W_MAPGEN_RULES))
     }
 
     pub(super) fn reaches(&self, number: u16) -> bool {
@@ -390,10 +418,11 @@ impl Frontier {
             let attempt = || -> Result<_> {
                 let mut generated = self.site_map(catalog, maps, coord, id)?;
                 let gates = SIDES.map(|d| self.gate(coord, d));
+                let preserve_notes = self.frontier_spawns && self.reaches(gates::W_MAPGEN_VEHICLES);
                 // BN's bridgehead brings its own road to the edge.
                 let modified = match bridge {
                     Some(_) => Vec::new(),
-                    None => roads::connect(&mut generated, gates, roads)?,
+                    None => roads::connect(&mut generated, gates, roads, preserve_notes)?,
                 };
                 let first = gates.into_iter().flatten().next().context("no entrances")?;
                 // Check actual placements, including stack overflow and pack
@@ -451,7 +480,8 @@ impl Frontier {
             return Ok(region);
         }
         let region = self.add_extra(catalog, maps, region)?;
-        self.add_entrance(catalog, maps, region)
+        let region = self.add_entrance(catalog, maps, region)?;
+        Ok(self.add_frontier_spawns(catalog, region))
     }
 
     /// What a function extra may ask about the neighbors of a region.

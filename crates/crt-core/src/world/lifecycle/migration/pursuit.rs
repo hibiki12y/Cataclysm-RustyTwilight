@@ -2,13 +2,13 @@
 //! for actual steps to the exit and wait when the other end is occupied.
 use super::{ensure, Context, Deserialize, Lifecycle, Monster, Result, Serialize, World};
 use crate::{
-    overmap::{LevelCoord, Vertical},
-    world::zones::Zone,
+    overmap::{LevelCoord, RegionCoord, Vertical},
+    world::{gates, zones::Zone},
     Direction, Map, MonsterAttitude, Point, MOVES_PER_TURN,
 };
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap},
+    collections::{BTreeMap, BinaryHeap},
     sync::Arc,
 };
 
@@ -16,6 +16,12 @@ const SECOND: u64 = MOVES_PER_TURN as u64;
 const MAX_TICKS: u64 = 60;
 const MAX_PACK: usize = 32;
 const RANGE: u16 = 24;
+/// Tighter exit pursuit radius on `24×24` frontier surface crossings under
+/// `B_MONSTER_PURSUIT` so distant monsters across the map do not chain exits.
+const SURFACE_RANGE: u16 = 8;
+/// Maximum Chebyshev region drift from a monster's home surface region across
+/// chained border crossings under `B_MONSTER_PURSUIT`.
+const MAX_SURFACE_DRIFT: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -136,6 +142,40 @@ impl<'a> World<'a> {
             .is_some_and(|s| !s.pursuits.is_empty())
     }
 
+    /// Active pursuit radius for crossing from `from` into `to`.
+    /// Wave-gated on `B_MONSTER_PURSUIT` so pre-wave replays retain `RANGE`.
+    fn pursuit_range(&self, from: &str, to: &str) -> u16 {
+        if self.in_wave(gates::B_MONSTER_PURSUIT)
+            && RegionCoord::from_zone_id(from).is_some()
+            && RegionCoord::from_zone_id(to).is_some()
+        {
+            SURFACE_RANGE
+        } else {
+            RANGE
+        }
+    }
+
+    /// Cap surface border-crossing drift so a monster cannot daisy-chain
+    /// indefinitely across empty frontier zones far from its origin region.
+    fn within_surface_drift(&self, from: &str, to: &str, actor: &Monster<'_>) -> bool {
+        if !self.in_wave(gates::B_MONSTER_PURSUIT) {
+            return true;
+        }
+        let (Some(_), Some(dest)) = (
+            RegionCoord::from_zone_id(from),
+            RegionCoord::from_zone_id(to),
+        ) else {
+            return true;
+        };
+        let (home, _) = self.monster_origin(actor);
+        if let Some(origin) = RegionCoord::from_zone_id(home) {
+            let drift = origin.x.abs_diff(dest.x).max(origin.y.abs_diff(dest.y));
+            drift <= MAX_SURFACE_DRIFT
+        } else {
+            true
+        }
+    }
+
     pub(in crate::world) fn departing_pursuit(
         &mut self,
         id: &str,
@@ -156,6 +196,8 @@ impl<'a> World<'a> {
         };
         let from = self.active_zone();
         let now = self.elapsed_moves;
+        let range = self.pursuit_range(from, id);
+        let strict_surface = range == SURFACE_RANGE;
         let mut chase = Pursuit {
             to: id.to_owned(),
             exit,
@@ -171,14 +213,19 @@ impl<'a> World<'a> {
             if actor.summon.is_some()
                 || field_target(&self.map, actor.spawn_index)
                 || !mobile(actor, exit)
-                || gap(actor.position, exit) > RANGE
+                || gap(actor.position, exit) > range
+                || !self.within_surface_drift(from, id, actor)
             {
                 continue;
             }
             let target = self
                 .perceived_target(actor, now)
                 .or_else(|| self.pack_target(i, now))
-                .or_else(|| actor.rally_destination(now))
+                .or_else(|| {
+                    (!strict_surface)
+                        .then(|| actor.rally_destination(now))
+                        .flatten()
+                })
                 .or_else(|| {
                     actor
                         .last_seen
@@ -214,6 +261,7 @@ impl<'a> World<'a> {
                 .context("unknown inactive pursuit source")?;
             let dst = self.zone_map(&chase.to).context("unknown pursuit target")?;
             let started = chase.heard_at.unwrap_or(src.paused_at);
+            let range = self.pursuit_range(from, &chase.to);
             ensure!(
                 started >= src.paused_at
                     && (chase.heard_at.is_none()
@@ -238,7 +286,7 @@ impl<'a> World<'a> {
                 ensure!(
                     !field_target(&src.map, *slot)
                         && mobile(m, chase.exit)
-                        && gap(m.position, chase.exit) <= RANGE
+                        && gap(m.position, chase.exit) <= range
                         && (chase.heard_at.is_none()
                             || m.definition
                                 .or_else(|| self.monster_definition(m.kind))
@@ -326,7 +374,9 @@ impl<'a> World<'a> {
         let speed = self.travel_speed(m, since, m.stats.speed);
         src.monsters[i].earn_moves(u64::from(speed) * SECOND);
         loop {
-            let Some((next, cost)) = self.approach_exit(from, src, i, chase.exit) else {
+            let range = self.pursuit_range(from, &chase.to);
+            let Some((next, cost)) = self.approach_exit_within(from, src, i, chase.exit, range)
+            else {
                 src.monsters[i].credit = 0;
                 return true;
             };
@@ -405,12 +455,23 @@ impl<'a> World<'a> {
         index: usize,
         exit: Point,
     ) -> Option<(Point, u32)> {
+        self.approach_exit_within(id, src, index, exit, RANGE)
+    }
+
+    fn approach_exit_within(
+        &self,
+        id: &str,
+        src: &Zone<'_>,
+        index: usize,
+        exit: Point,
+        range: u16,
+    ) -> Option<(Point, u32)> {
         let actor = &src.monsters[index];
         let start = actor.position;
         let mut heap = BinaryHeap::from([Reverse((
             0u32, 0u32, start.y, start.x, start.y, start.x, 0u32,
         ))]);
-        let mut best = HashMap::from([(start, 0u32)]);
+        let mut best = BTreeMap::from([(start, 0u32)]);
         while let Some(Reverse((_, cost, y, x, fy, fx, first))) = heap.pop() {
             let p = Point { x, y };
             if best[&p] != cost {
@@ -429,7 +490,7 @@ impl<'a> World<'a> {
                 let Some(price) = cost.checked_add(step) else {
                     continue;
                 };
-                if gap(q, exit) > RANGE
+                if gap(q, exit) > range
                     || best.get(&q).is_some_and(|&v| v <= price)
                     || (q == src.player && q != exit)
                     || !habitat(&src.map, actor, q)

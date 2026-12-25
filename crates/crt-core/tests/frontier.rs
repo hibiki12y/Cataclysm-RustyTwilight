@@ -429,3 +429,149 @@ fn frontier_snapshot_recreates_sites_by_coordinate() {
     }
     assert_eq!(bytes(&live), bytes(&loaded));
 }
+
+/// Current-wave frontier generation populates outer wilderness and city sites
+/// with real BN wildlife and zombies and preserves safe non-gate vehicle
+/// annotations on road-connected tiles, while `0.209.0` stays identical to
+/// legacy generation.
+#[test]
+fn current_wave_frontier_populates_outer_wildlife_city_spawns_and_safe_vehicles() {
+    use crt_core::{annotations::Note, SpawnKind, Wave};
+    static FULL: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+    let (data, maps) = FULL.get_or_init(|| {
+        Catalog::load_with_start_maps(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap()
+    });
+    let gen = |plan: &Frontier, coord: RegionCoord| {
+        plan.generate(data, maps, coord)
+            .unwrap_or_else(|e| panic!("{coord:?}: {e:#}"))
+    };
+    let legacy = Frontier::new(2026);
+    let old = Frontier::new(2026).with_wave(Wave::of_release("0.209.0"));
+    let pre_flag = Frontier::new(2026).with_wave(Some(Wave::CURRENT));
+    let current = Frontier::new(2026)
+        .with_wave(Some(Wave::CURRENT))
+        .with_frontier_spawns(true);
+
+    let mut wildlife_regions = 0usize;
+    let mut city_regions = 0usize;
+    let mut vehicle_regions = 0usize;
+    for y in -2..=2 {
+        for x in 15..=20 {
+            let coord = RegionCoord::new(x, y);
+            let base = gen(&legacy, coord);
+            let prev = gen(&old, coord);
+            assert_eq!(prev.map_id, base.map_id);
+            assert_eq!(prev.seed, base.seed);
+            assert_eq!(prev.generated.spawns, base.generated.spawns);
+
+            let site = gen(&current, coord);
+            let pre_site = gen(&pre_flag, coord);
+            assert_eq!(pre_site.map_id, site.map_id);
+            assert_eq!(pre_site.seed, site.seed);
+            if !pre_site.modified.is_empty() {
+                assert!(
+                    pre_site
+                        .generated
+                        .map
+                        .annotations()
+                        .all(|a| !matches!(a.note, Note::Vehicle(_))),
+                    "pre-flag 0.210.0 frontier must keep legacy road-connected stripping"
+                );
+            }
+            let gates: Vec<Point> = SIDES
+                .into_iter()
+                .filter_map(|d| current.exit(coord, &site.generated.map, d))
+                .collect();
+            if gates.is_empty() {
+                continue;
+            }
+            let monsters: Vec<&str> = site
+                .generated
+                .spawns
+                .iter()
+                .filter(|s| s.kind == SpawnKind::Monster)
+                .map(|s| s.id.as_str())
+                .collect();
+            let world =
+                World::from_frontier(copy_generated(&site.generated), site.seed, gates[0]).unwrap();
+            assert_eq!(world.unplaced_monsters(), 0, "{coord:?}");
+            for &gate in &gates {
+                assert!(
+                    world.monsters().iter().all(|m| m.position != gate),
+                    "spawn blocked gate at {coord:?}"
+                );
+            }
+            if site.kind == RegionKind::Wilderness
+                && monsters.iter().any(|id| !id.starts_with("mon_zombie"))
+            {
+                wildlife_regions += 1;
+            }
+            if site.kind == RegionKind::City && !monsters.is_empty() {
+                city_regions += 1;
+            }
+            if !site.modified.is_empty() {
+                let vehicles: Vec<Point> = site
+                    .generated
+                    .map
+                    .annotations()
+                    .filter_map(|a| matches!(a.note, Note::Vehicle(_)).then_some(a.position))
+                    .collect();
+                for at in &vehicles {
+                    assert!(!site.modified.contains(at), "{coord:?} vehicle on roadbed");
+                    assert!(
+                        gates
+                            .iter()
+                            .all(|g| at.x.abs_diff(g.x).max(at.y.abs_diff(g.y)) > 4),
+                        "{coord:?} vehicle too close to gate"
+                    );
+                }
+                if !vehicles.is_empty() {
+                    vehicle_regions += 1;
+                }
+            }
+        }
+    }
+    assert!(
+        wildlife_regions > 0,
+        "expected outer wilderness wildlife spawns"
+    );
+    assert!(city_regions > 0, "expected outer city monster spawns");
+    // Also check a road-connected Rest_Area / parking tile carries safe vehicle notes.
+    let mut found_road_vehicles = vehicle_regions > 0;
+    if !found_road_vehicles {
+        for seed in [42, 2026] {
+            let cur = Frontier::new(seed)
+                .with_wave(Some(Wave::CURRENT))
+                .with_frontier_spawns(true);
+            for y in -4..=4 {
+                for x in -4..=4 {
+                    if x == 0 && y == 0 {
+                        continue;
+                    }
+                    let coord = RegionCoord::new(x, y);
+                    let site = gen(&cur, coord);
+                    if !site.modified.is_empty()
+                        && site
+                            .generated
+                            .map
+                            .annotations()
+                            .any(|a| matches!(a.note, Note::Vehicle(_)))
+                    {
+                        found_road_vehicles = true;
+                        break;
+                    }
+                }
+                if found_road_vehicles {
+                    break;
+                }
+            }
+        }
+    }
+    assert!(
+        found_road_vehicles,
+        "expected road-connected frontier vehicle notes preserved under W_MAPGEN_VEHICLES"
+    );
+}

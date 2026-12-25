@@ -518,5 +518,59 @@ fn individual_switches_keep_group_behavior_and_validate_the_mount() {
     assert_eq!(old.vehicle(1).unwrap().cooling_parts.len(), 2);
 }
 
+/// An off-zone `rv` with its minifridge and lights running drains battery all
+/// the way to blackout symmetrically with an off-zone `lux_rv` charging via
+/// solar panels across multi-day waits and snapshot reloads.
+#[test]
+fn off_zone_rv_appliances_drain_to_blackout_symmetrically_with_lux_rv_solar() {
+    let mut w = game(true);
+    w.spawn_vehicle("rv", p(16, 10), East, 50).unwrap();
+    w.spawn_vehicle("lux_rv", p(28, 10), East, 50).unwrap();
+    // Cap initial battery so `rv` (425 W fridge+lights) drains progressively
+    // past 2 hours (~3.06 MJ) and hits blackout cleanly before 24 hours, while
+    // `lux_rv` has plenty of headroom to charge via solar panels.
+    let mut s = state(&w);
+    s["vehicles"]["vehicles"][0]["battery_j"] = json!(5_000_000);
+    s["vehicles"]["vehicles"][1]["battery_j"] = json!(500_000);
+    let mut w = game(true);
+    restore(&mut w, s).unwrap();
+    act(&mut w, ToggleCooling(Fridge));
+    act(&mut w, ToggleLights);
+    assert!(!w.vehicle(1).unwrap().cooling_parts.is_empty());
+    assert!(w.vehicle(1).unwrap().lights_on);
+    let start_rv = w.vehicle(1).unwrap().battery_j;
+    let start_lux = w.vehicle(2).unwrap().battery_j;
+    assert!(start_rv < 5_000_000);
+
+    let mut active = w.clone();
+    let hour = 360_000_u32;
+    active.advance_time(24 * hour).unwrap();
+
+    // Park both vehicles off-zone in "valley" while player waits in "frontier/1/0".
+    w.enter_zone("frontier/1/0", Some(map())).unwrap();
+    w.advance_time(2 * hour).unwrap();
+    let mid_rv = w.vehicle(1).unwrap().battery_j;
+    assert!(
+        mid_rv > 0 && mid_rv < start_rv,
+        "off-zone rv must drain progressively ({mid_rv} vs {start_rv})"
+    );
+    let mut w = resume(&w);
+    w.advance_time(22 * hour).unwrap();
+    let mut w = resume(&w);
+    w.enter_zone("valley", None).unwrap();
+
+    assert_eq!(w.vehicle(1), active.vehicle(1));
+    assert_eq!(w.vehicle(2), active.vehicle(2));
+    assert_eq!(w.vehicle(1).unwrap().battery_j, 0);
+    assert!(w.vehicle(1).unwrap().cooling_parts.is_empty());
+    assert!(!w.vehicle(1).unwrap().lights_on);
+    assert!(
+        w.vehicle(2).unwrap().battery_j > start_lux,
+        "off-zone lux_rv must solar-charge ({} vs {start_lux})",
+        w.vehicle(2).unwrap().battery_j
+    );
+    resume(&w);
+}
+
 #[path = "vehicle_refrigeration/network.rs"]
 mod network;

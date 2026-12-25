@@ -31,7 +31,7 @@ mod region;
 mod scripted;
 mod sites;
 mod slimepit;
-mod spawn;
+pub(crate) mod spawn;
 pub(crate) mod spawn_rates;
 mod start;
 mod tunnels;

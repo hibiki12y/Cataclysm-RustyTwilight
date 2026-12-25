@@ -438,3 +438,148 @@ fn corpse_decay_uses_its_own_location_and_keeps_fractional_rot() {
         );
     }
 }
+
+/// Non-liquid canned solids (`can_corn`, `can_beans`, `can_tomato`,
+/// `can_chowder`) spawned by mapgen stay sealed inside their preserving tin
+/// cans and remain fresh past Week 2 on `Wave::CURRENT`, unseal fresh into
+/// `*_unsealed` cans, and stay unsealed on `0.209.0`.
+#[test]
+fn mapgen_canned_solids_stay_sealed_past_week_two_on_current_wave_and_unsealed_on_0_209_0() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+    let content = json!([
+        {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".","flags":["FLAT","TRANSPARENT"]},
+        {"type":"base_weather","id":"default","spring_temp":18,"summer_temp":18,"autumn_temp":18,"winter_temp":18,
+         "base_wind":"0 km/h","base_wind_season_variation":100,"temperature_noise_amplitude":0,"temperature_daily_amplitude":0,"weather_types":["clear"]},
+        {"type":"weather_type","id":"clear","precip":"none"},
+        {"type":"CONTAINER","id":"can_food","name":{"str":"tin can"},"symbol":")","weight":"50 g","volume":"250 ml","contains":"250 ml","watertight":true,"seals":false,"preserves":true,"unseals_into":"can_food_unsealed"},
+        {"type":"CONTAINER","id":"can_food_unsealed","copy-from":"can_food","preserves":false,"unseals_into":null},
+        {"type":"CONTAINER","id":"can_medium","copy-from":"can_food","volume":"500 ml","contains":"500 ml","unseals_into":"can_medium_unsealed"},
+        {"type":"CONTAINER","id":"can_medium_unsealed","copy-from":"can_medium","preserves":false,"unseals_into":null},
+        {"type":"COMESTIBLE","id":"can_corn","name":{"str":"canned corn"},"symbol":"%","comestible_type":"FOOD","calories":200,"weight":"100 g","volume":"250 ml","charges":2,"container":"can_medium","spoils_in":"2 days"},
+        {"type":"COMESTIBLE","id":"can_beans","copy-from":"can_corn","name":{"str":"pork and beans"},"spoils_in":"2 days"},
+        {"type":"COMESTIBLE","id":"can_tomato","copy-from":"can_corn","name":{"str":"canned tomatoes"},"container":"can_food","spoils_in":"3 days"},
+        {"type":"COMESTIBLE","id":"can_chowder","copy-from":"can_corn","name":{"str":"clam chowder"},"spoils_in":"1 day"},
+        {"type":"COMESTIBLE","id":"ration","name":{"str":"survival ration"},"symbol":"%","comestible_type":"FOOD","calories":500,"quench":100,"weight":"50 g","volume":"50 ml","flags":["NO_BLOAT"],"spoils_in":0},
+        {"type":"mapgen","method":"json","om_terrain":"pantry","object":{
+            "fill_ter":"t_floor",
+            "rows":vec![".".repeat(24);24],
+            "place_item":[
+                {"item":"can_corn","x":2,"y":1,"chance":100},
+                {"item":"can_beans","x":2,"y":1,"chance":100},
+                {"item":"can_tomato","x":2,"y":1,"chance":100},
+                {"item":"can_chowder","x":2,"y":1,"chance":100}
+            ]
+        }}
+    ]);
+    let root = std::env::temp_dir().join(format!(
+        "crt-sealed-cans-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("pantry.json"), content.to_string()).unwrap();
+    let (data, maps) = Catalog::load_with_start_maps(&root).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+
+    let make = |wave: crt_core::Wave| {
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["....."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), p(0)).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_needs().unwrap();
+        let cal = Calendar::new(0, 12, 14).unwrap();
+        w.enable_environment(cal, 42).unwrap();
+        w.enable_food_temperature().unwrap();
+        w
+    };
+    let pantry = || {
+        let generated = maps.build_populated(&data, "pantry", 42).unwrap();
+        World::from_frontier(generated, 42, Point { x: 1, y: 1 }).unwrap()
+    };
+
+    let ration_spot = Point { x: 1, y: 2 };
+    let pass_days = |w: &mut World<'_>, days: u32| {
+        for _ in 0..days {
+            w.advance_time(24 * HOUR).unwrap();
+            while w
+                .needs()
+                .is_some_and(|n| n.thirst > 80 || n.stored_kcal < n.healthy_kcal - 1500)
+            {
+                let ration = w.place_single_by_id(ration_spot, "ration").unwrap();
+                let out = w.apply(crt_core::Action::ConsumeAnyway(ration));
+                assert!(
+                    matches!(out, Outcome::Consumed(_)),
+                    "expected ration consumed, got {out:?}"
+                );
+            }
+        }
+    };
+    // Wave::CURRENT: all four canned solids stay sealed and fresh past Week 2.
+    let mut cur = make(crt_core::Wave::CURRENT);
+    cur.enter_zone_at("frontier/1/0", Some(pantry()), Point { x: 1, y: 1 })
+        .unwrap();
+    let cans: Vec<u64> = cur
+        .instances()
+        .filter(|it| matches!(cur.item_id(it.kind), "can_medium" | "can_food"))
+        .map(|it| it.id)
+        .collect();
+    assert_eq!(cans.len(), 4, "all four canned solids must spawn sealed");
+    pass_days(&mut cur, 20);
+    let mut reloaded = make(crt_core::Wave::CURRENT);
+    reloaded
+        .restore_snapshot(&cur.snapshot().unwrap(), |_| Ok(pantry()))
+        .unwrap();
+    assert_eq!(save(&reloaded), save(&cur));
+    for can in cans {
+        let child = reloaded
+            .nested(can)
+            .next()
+            .expect("canned solid stays nested across Week 2 and reload");
+        let child_id = child.id;
+        reloaded.empty_container(can).unwrap();
+        assert!(matches!(
+            reloaded.item_id(reloaded.instance(can).unwrap().kind),
+            "can_medium_unsealed" | "can_food_unsealed"
+        ));
+        let opened = reloaded.food(child_id).unwrap();
+        assert!(
+            opened.age_seconds <= 10,
+            "unsealed can on Day 20 should start fresh, got age_seconds={}",
+            opened.age_seconds
+        );
+        assert_eq!(opened.freshness, Freshness::Fresh);
+    }
+    // After unsealing on Day 20, all four rot within 4 days.
+    pass_days(&mut reloaded, 4);
+    for name in ["can_corn", "can_beans", "can_tomato", "can_chowder"] {
+        let item = reloaded
+            .instances()
+            .find(|it| reloaded.item_id(it.kind) == name)
+            .unwrap();
+        assert_eq!(
+            reloaded.food(item.id).unwrap().freshness,
+            Freshness::Rotten,
+            "{name} should rot after unsealing"
+        );
+    }
+
+    // 0.209.0 closed wave: canned solids spawn unsealed and rot past shelf life.
+    let mut old = make(crt_core::Wave::of_release("0.209.0").unwrap());
+    old.enter_zone_at("frontier/1/0", Some(pantry()), Point { x: 1, y: 1 })
+        .unwrap();
+    assert!(
+        old.instances()
+            .all(|it| !matches!(old.item_id(it.kind), "can_medium" | "can_food")),
+        "0.209.0 must keep canned solids unsealed"
+    );
+    pass_days(&mut old, 4);
+    for name in ["can_corn", "can_beans", "can_tomato", "can_chowder"] {
+        let item = old
+            .instances()
+            .find(|it| old.item_id(it.kind) == name)
+            .unwrap();
+        assert_eq!(old.food(item.id).unwrap().freshness, Freshness::Rotten);
+    }
+}

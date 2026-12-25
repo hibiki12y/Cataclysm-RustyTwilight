@@ -50,9 +50,9 @@ impl World<'_> {
     }
 
     /// Whether a nested item (or the liquid inside it) has spoiled.
-    pub(in crate::world::items) fn nested_item_rotten(&self, batch: Batch) -> bool {
+    pub(in crate::world::items) fn nested_item_rotten(&self, id: u64, batch: Batch) -> bool {
         let kind = batch.contents.map_or(batch.kind, |liquid| liquid.kind);
-        let clock = if batch.preserved(self) {
+        let clock = if batch.preserved(self) || self.in_preserving_container(id) {
             0
         } else {
             self.elapsed_moves
@@ -248,16 +248,16 @@ impl World<'_> {
                 .unwrap_or(1);
             total = total.saturating_add(unit_price(outer_def, count, outer.damage, false));
         }
-        let add_liquid = |batch: Batch, sum: &mut i64| {
+        let add_liquid = |item_id: u64, batch: Batch, sum: &mut i64| {
             if let Some(liquid) = batch.contents {
-                if !self.nested_item_rotten(batch) {
+                if !self.nested_item_rotten(item_id, batch) {
                     if let Some(def) = self.item_definition(liquid.kind) {
                         *sum = sum.saturating_add(unit_price(def, liquid.charges, 0, true));
                     }
                 }
             }
         };
-        add_liquid(outer, &mut total);
+        add_liquid(id, outer, &mut total);
         for child in self.items.nested.descendants(id) {
             let Some(&batch) = self.items.nested.get(child) else {
                 continue;
@@ -265,14 +265,14 @@ impl World<'_> {
             let Some(def) = self.item_definition(batch.kind) else {
                 continue;
             };
-            let child_rotten = batch.contents.is_none() && self.nested_item_rotten(batch);
+            let child_rotten = batch.contents.is_none() && self.nested_item_rotten(child, batch);
             if !child_rotten {
                 let count = self
                     .pack_charges_for(batch.instance(child, false))
                     .unwrap_or(1);
                 total = total.saturating_add(unit_price(def, count, batch.damage, false));
             }
-            add_liquid(batch, &mut total);
+            add_liquid(child, batch, &mut total);
         }
         let cents = i32::try_from(total.max(0)).ok()?;
         (cents > 0).then_some(cents)

@@ -107,6 +107,7 @@ impl World<'_> {
         for draft in &mut lot {
             self.stock_draft(draft, seed, None)?;
         }
+        let mut note_index: u64 = 0;
         for (number, (section, requests)) in sections.iter().enumerate() {
             let here = |nested: bool| {
                 notes
@@ -114,7 +115,8 @@ impl World<'_> {
                     .filter(move |(at, n)| inside(section, *at) && n.nested == nested)
             };
             for (at, note) in here(false) {
-                self.settle_note(*at, note, seed, &mut lot)?;
+                self.settle_note(*at, note, seed, number as u64, note_index, &mut lot)?;
+                note_index += 1;
             }
             for (index, request) in requests.iter().enumerate() {
                 let Ok(v) = self.instantiate_vehicle(
@@ -148,12 +150,14 @@ impl World<'_> {
                 self.settle_among_monsters(v, &mut lot, &mut rolls);
             }
             for (at, note) in here(true) {
-                self.settle_note(*at, note, seed, &mut lot)?;
+                self.settle_note(*at, note, seed, number as u64, note_index, &mut lot)?;
+                note_index += 1;
             }
         }
         for (at, note) in &notes {
             if !sections.iter().any(|(section, _)| inside(section, *at)) {
-                self.settle_note(*at, note, seed, &mut lot)?;
+                self.settle_note(*at, note, seed, sections.len() as u64, note_index, &mut lot)?;
+                note_index += 1;
             }
         }
         if self.in_wave(crate::world::gates::W_EXTRAS_WRECKS) {
@@ -217,17 +221,41 @@ impl World<'_> {
     }
 
     /// Make the vehicle of one note, if its chance says so.
+    /// Salt the per-note seed by `(seed, zone, section, note_index, at)` so
+    /// multi-section specials like `Rest_Area` do not clone identical damage
+    /// and battery across sections (`LPB-05`).
     fn settle_note(
         &mut self,
         at: Point,
         note: &VehicleNote,
         seed: u64,
+        section_number: u64,
+        note_index: u64,
         lot: &mut Vec<Draft>,
     ) -> Result<()> {
-        let mut rolls = Random(note.seed ^ NOTE_STREAM);
+        let mut salt = crate::fingerprint::Fingerprint::new();
+        salt.record(&(
+            seed,
+            self.active_zone(),
+            section_number,
+            note_index,
+            at.x,
+            at.y,
+            note.seed,
+        ))?;
+        let note_seed = salt.finish();
+        // Keep section-0 chance/model rolls on `note.seed ^ NOTE_STREAM` so
+        // single-section mapgen fixtures retain their exact prototype selection,
+        // while salting multi-section slots (`section_number > 0`) and all
+        // damage/battery/fault/reactor rolls by `(seed, zone, section, index, at)`.
+        let mut choice_rolls = if section_number == 0 {
+            Random(note.seed ^ NOTE_STREAM)
+        } else {
+            Random(note_seed ^ NOTE_STREAM)
+        };
         // BN's roll against `chance / 100` in whole percent. At 0 it never passes.
         let chance = vehicle_chance(self.map.catalog(), note.chance);
-        if rolls.below(100) >= u64::from(chance) {
+        if choice_rolls.below(100) >= u64::from(chance) {
             return Ok(());
         }
         let data = self.fleet.as_ref().expect("enabled").data.clone();
@@ -236,10 +264,11 @@ impl World<'_> {
                 let choices =
                     Weighted::from_counts(group.iter().map(|(name, n)| (name.as_str(), *n)))
                         .map_err(anyhow::Error::msg)?;
-                *choices.pick(&mut rolls)
+                *choices.pick(&mut choice_rolls)
             }
             None => &note.vehicle,
         };
+        let mut rolls = Random(note_seed ^ NOTE_STREAM);
         let condition = Condition::roll(note.fuel, note.status, &mut rolls);
         let facing = FACINGS[((note.rotation.rem_euclid(360) + 22) / 45) as usize % 8];
         // An unknown model places nothing.
@@ -252,13 +281,13 @@ impl World<'_> {
         v.locked = Some(condition.locked);
         if self.in_wave(crate::world::gates::ITEMS_ENGINE_FAULTS) {
             if let Some(destroyed) = condition.engine_wear() {
-                let mut rolls = Random(note.seed ^ FAULT_STREAM);
+                let mut rolls = Random(note_seed ^ FAULT_STREAM);
                 v.add_engine_faults(destroyed, &data, items, &mut rolls);
             }
         }
         if self.generators_enabled() {
             // Its own stream, so that the rest of the vehicle stays as it was.
-            let mut rolls = Random(note.seed ^ REACTOR_STREAM);
+            let mut rolls = Random(note_seed ^ REACTOR_STREAM);
             fill_reactors(&mut v.vehicle, condition.fuel, &data, items, &mut rolls);
         }
         if self.fleet.as_ref().expect("enabled").state.tank_liquids {

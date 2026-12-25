@@ -436,3 +436,96 @@ fn no_npc_food_keeps_controller_needs_across_swap() {
     assert_eq!(needs.fatigue, 420);
     assert_eq!(needs.sleep_deprivation, 180);
 }
+
+/// A survivor with installed CBMs can hand over control to a companion and
+/// return with every implant, power balance, and active toggle intact, while
+/// an extended bionic weapon still refuses handover until retracted.
+#[test]
+fn bionic_survivor_takes_and_returns_body_preserving_implants() {
+    static BIONIC_DATA: OnceLock<Catalog> = OnceLock::new();
+    let bdata = BIONIC_DATA.get_or_init(|| {
+        let mut c =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        c.enable_implant_rules();
+        c
+    });
+    let make_bionic = || {
+        let row = ".".repeat(24);
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [row, row, row, row, row],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(bdata).unwrap(), p(1, 1)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(42);
+        let prof = profile();
+        w.set_survivor(prof.survivor(bdata)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.equip_profile(&prof).unwrap();
+        w.enable_training(&prof).unwrap();
+        w.enable_martial_arts(2, &[]).unwrap();
+        w.enable_mutations(&[]).unwrap();
+        w.enable_community(bdata.community_catalog().unwrap())
+            .unwrap();
+        w.enable_environment(crt_core::Calendar::new(0, 12, 14).unwrap(), 42)
+            .unwrap();
+        w.enable_surgery(
+            &["bio_power_storage", "bio_flashlight", "bio_blade"],
+            50_000,
+            20,
+        )
+        .unwrap();
+        w
+    };
+    let mut w = make_bionic();
+    let b = w.spawn_npc("survivor_camper", p(2, 1)).unwrap();
+    w.interact_npc(b, NpcAction::Follow).unwrap();
+    let c = w.spawn_npc("survivor_camper", p(1, 2)).unwrap();
+    w.interact_npc(c, NpcAction::Follow).unwrap();
+
+    // Extended implant weapon must still be retracted before handover.
+    w.set_bionic("bio_blade", true).unwrap();
+    assert!(w.implant_weapon().is_some());
+    let locked = saved(&w);
+    assert_eq!(w.control_npc(b), Err(ControlRefusal::Implants));
+    assert_eq!(saved(&w), locked);
+
+    // Retract blade, switch on flashlight, and hand over control cleanly.
+    w.set_bionic("bio_blade", false).unwrap();
+    w.set_bionic("bio_flashlight", true).unwrap();
+    assert!(w.bionic_active("bio_flashlight"));
+    let power_before = w.bionic_power_j();
+    let cap_before = w.bionic_capacity_j();
+
+    w.control_npc(b).unwrap();
+    assert_eq!(w.left_body(), Some(b));
+    assert_eq!(w.bionic_capacity_j(), 0);
+    assert!(!w.has_bionic("bio_flashlight"));
+    assert!(!w.has_bionic("bio_power_storage"));
+
+    // Snapshot round-trip and wait in companion B's body.
+    let mut w = resume_into(&w, make_bionic());
+    for _ in 0..5 {
+        assert!(matches!(w.apply(Action::Wait), Outcome::Waited));
+    }
+
+    // Direct jump B -> C preserves A's stored bionics and keeps C clean.
+    w.control_npc(c).unwrap();
+    assert_eq!(w.left_body(), Some(c));
+    assert_eq!(w.bionic_capacity_j(), 0);
+    let mut w = resume_into(&w, make_bionic());
+
+    // Return to A restores every implant, power balance, and active toggle.
+    w.control_npc(c).unwrap();
+    assert_eq!(w.left_body(), None);
+    assert!(w.has_bionic("bio_power_storage"));
+    assert!(w.has_bionic("bio_flashlight"));
+    assert!(w.has_bionic("bio_blade"));
+    assert!(w.bionic_active("bio_flashlight"));
+    assert_eq!(w.bionic_capacity_j(), cap_before);
+    assert_eq!(w.bionic_power_j(), power_before);
+    resume_into(&w, make_bionic());
+}

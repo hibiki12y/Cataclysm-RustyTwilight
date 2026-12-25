@@ -449,6 +449,11 @@ impl World<'_> {
                 self.set_order_rest(id, None);
             }
         }
+        let stairs = self.in_wave(super::super::gates::NPC_SURVIVAL)
+            && crate::overmap::LevelCoord::from_zone_id(old)
+                .zip(crate::overmap::LevelCoord::from_zone_id(self.active_zone()))
+                .is_some_and(|(a, b)| a.region == b.region && a.z != b.z);
+        let max_gap = if stairs { 4 } else { 2 };
         let followers: Vec<_> = self
             .npcs()
             .filter(|n| n.alive() && n.zone == old && n.duty == Duty::Follow)
@@ -461,8 +466,15 @@ impl World<'_> {
             let landing = (!busy
                 && webbed == 0
                 && self.boarded_vehicle().is_none()
-                && distance(at, departure) <= 2)
-                .then(|| self.near_free(self.player, 1))
+                && distance(at, departure) <= max_gap)
+                .then(|| {
+                    self.near_free(self.player, 1).or_else(|| {
+                        stairs.then(|| {
+                            self.near_free(self.player, 2)
+                                .or_else(|| self.near_free(self.player, 3))
+                        })?
+                    })
+                })
                 .flatten();
             if let Some(point) = landing {
                 let zone = self.active_zone().to_owned();
