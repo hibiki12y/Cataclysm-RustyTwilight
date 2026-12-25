@@ -36,7 +36,7 @@ impl World<'_> {
         let data = self.map.catalog();
         let wet = self
             .instance(id)
-            .is_some_and(|it| self.item_id(it.kind) == "towel_wet");
+            .is_some_and(|it| matches!(self.item_id(it.kind), "towel_wet" | "towel_soiled"));
         if let Some(dry) = data.item_kind("towel").filter(|_| wet) {
             self.retype(id, dry);
         }

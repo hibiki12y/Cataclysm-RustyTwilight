@@ -21,6 +21,8 @@ const LADDER_MOVES: u32 = 5 * MOVES_PER_TURN;
 const LADDER_FURN: &str = "f_ladder";
 const LABEL_VAR: &str = "item_label";
 const NOTE_VAR: &str = "item_note";
+/// BN `TINT_COLOR_VAR_NAME`, the paint on an item.
+const TINT_VAR: &str = "tint_color";
 /// BN iuse_paint_stuff_do_paint for one square.
 const PAINT_MOVES: u32 = 30;
 const MAX_MARK_LEN: usize = 256;
@@ -358,6 +360,73 @@ impl World<'_> {
             .surface_marks
             .change(&zone, at, |mark| mark.paint = paint);
         self.mark_time(PAINT_MOVES)
+    }
+
+    /// The colour that an item is painted in.
+    pub fn item_tint(&self, id: u64) -> Option<&str> {
+        self.item_state(id)?.vars.get(TINT_VAR).map(String::as_str)
+    }
+
+    /// The items on `at` that paint sticks to (BN `item_painter::can_paint`):
+    /// solid things that are no food.
+    pub fn paintable_items(&self, at: Point) -> Vec<u64> {
+        self.instances()
+            .filter(|it| it.position == Some(at))
+            .filter(|it| {
+                self.item_definition(it.kind).is_some_and(|def| {
+                    !def.liquid && def.kind != "COMESTIBLE" && !def.flags.contains("NO_PAINT")
+                })
+            })
+            .map(|it| it.id)
+            .collect()
+    }
+
+    /// Paint the items on an adjacent square, as BN's painting of items. Each
+    /// unit takes the charges and 30 moves; an empty colour strips the paint.
+    /// The paint stops where the charges end. Returns how many it changed.
+    pub fn paint_items(&mut self, tool_id: u64, at: Point, color: &str) -> Result<usize> {
+        self.check_surface_wave()?;
+        self.check_adjacent_tile(at)?;
+        ensure!(
+            self.has_carried_tool_action(tool_id, "paint_stuff"),
+            "item cannot be used to paint"
+        );
+        let color = color.trim();
+        ensure!(
+            color.is_empty() == self.paint_strips_only(tool_id),
+            "this tool cannot do that"
+        );
+        ensure!(
+            color.is_empty() || valid_mark_text(color),
+            "invalid paint color"
+        );
+        let mut next = self.clone();
+        let mut changed = 0;
+        for id in next.paintable_items(at) {
+            if next.item_tint(id) == Some(color).filter(|c| !c.is_empty())
+                || color.is_empty() && next.item_tint(id).is_none()
+            {
+                continue;
+            }
+            let units = next.instance(id).map_or(1, |it| it.count);
+            let mut paid = next.clone();
+            if (0..units).any(|_| paid.pay_mark(tool_id).is_err()) {
+                break;
+            }
+            paid.update_item_state(id, |state| {
+                if color.is_empty() {
+                    state.vars.remove(TINT_VAR);
+                } else {
+                    state.vars.insert(TINT_VAR.to_owned(), color.to_owned());
+                }
+            })?;
+            next = paid;
+            changed += 1;
+        }
+        ensure!(changed > 0, "there is nothing to paint");
+        next.mark_time(changed as u32 * PAINT_MOVES)?;
+        *self = next;
+        Ok(changed)
     }
 
     /// Read any saved inscription/paint mark on `at`.

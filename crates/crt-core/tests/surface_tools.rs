@@ -188,6 +188,13 @@ fn towel_cleans_slimed_converts_and_restores() {
         resumed.item_id(resumed.instance(towel).unwrap().kind),
         "towel_soiled"
     );
+    // BN gives it the WET flag with no time left: it is clean on the next turn.
+    assert_eq!(resumed.use_towel(towel).unwrap(), TowelOutcome::AlreadyWet);
+    resumed.apply(crt_core::Action::Wait);
+    assert_eq!(
+        resumed.item_id(resumed.instance(towel).unwrap().kind),
+        "towel"
+    );
 }
 
 /// BLOOD_DRAW fills the test tube of the kit with the survivor's own blood, as

@@ -404,6 +404,88 @@ fn a_radio_mod_and_a_button_of_the_remote_control() {
     replayed(&game, start().0);
 }
 
+/// The artificial womb of the cloning vat takes a radio mod, so a signal of
+/// the remote control releases what grows in it.
+#[test]
+fn a_signal_releases_the_creature_of_a_womb_with_a_radio_mod() {
+    let start = || {
+        let (data, maps) = checkout();
+        // `ROBOT_DEPLOY` runs in native-imported campaigns with nearby map
+        // data, where `mission.rs` enables `native_robot_items`.
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "crt-womb-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(dir.join("maps/0.0.0")).unwrap();
+        let raw = json!({"turn": 43200, "player": {
+            "name": "Tester", "abs_pos": [5, 5, 0],
+            "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+            "stamina": 8000, "worn": [{"typeid": "backpack"}]
+        }});
+        let path = dir.join("test.sav");
+        std::fs::write(&path, format!("# version 30\n{raw}")).unwrap();
+        let overmap = json!({"layers": vec![json!([["field", 32400]]); 21]});
+        std::fs::write(dir.join("o.0.0"), format!("# version 30\n{overmap}")).unwrap();
+        let map = json!([{"version": 30, "coordinates": [0, 0, 0], "terrain": [["t_floor", 144]]}]);
+        std::fs::write(dir.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+        let save = crt_core::BnSave::load_world(&path, data);
+        std::fs::remove_dir_all(dir).unwrap();
+        let save = save.unwrap();
+        let start = Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(42),
+            bn_import: Some(&save),
+            ..Default::default()
+        };
+        let mut mission = start.prepare(data, Some(maps)).unwrap();
+        let setup = crate::compat::Options::default()
+            .setup(data, None, Some(save))
+            .unwrap();
+        crate::compat::activate(&mut mission, data, setup, &[]).unwrap();
+        mission.activate_start().unwrap();
+        let mut session = Session::new(mission);
+        let ids: Vec<u64> = ["radio_mod", "embryo", "radiocontrol"]
+            .into_iter()
+            .map(|id| give(&mut session, id))
+            .collect();
+        cell(&mut session, "light_battery_cell", 50);
+        session
+            .mission
+            .world
+            .update_item_state(ids[1], |state| {
+                state
+                    .vars
+                    .insert("place_monster_override".into(), "mon_dog".into());
+            })
+            .unwrap();
+        (session, ids)
+    };
+    let (mut game, ids) = start();
+    let [radio, womb, remote] = ids[..] else {
+        unreachable!()
+    };
+    let before = game.mission.world.zombies().len();
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    let row = row_of(&game, radio, "RADIO_MOD");
+    act(&mut table, &mut game, row, '.');
+    let target = page_row(&game, "artificial womb");
+    act(&mut table, &mut game, target, '2');
+    let mut game = reload(&game);
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    let row = row_of(&game, remote, "RADIOCONTROL");
+    act(&mut table, &mut game, row, SELECT);
+    act(&mut table, &mut game, row, '2');
+    assert!(game.mission.world.instance(womb).is_none());
+    assert_eq!(game.mission.world.zombies().len(), before + 1);
+    assert_same(&game, &reload(&game), "released");
+    replayed(&game, start().0);
+}
+
 /// An RC car is switched on, set down and taken under control. The movement
 /// keys then move the car and not the survivor, also after a save, until the
 /// control stops.
@@ -489,6 +571,30 @@ fn a_bomb_goes_onto_the_rc_car_and_off_again() {
     replayed(&game, start().0);
 }
 
+/// Resisting the order brings tear gas instead of cuffs.
+#[test]
+fn resisting_a_riot_robot_brings_tear_gas() {
+    let (mut game, _) = game(&[]);
+    let (at, _) = neighbour(&game, |world, at| {
+        world.spawn_monster(at, "mon_riotbot").is_ok()
+    });
+    game.mission.world.spawn_monster(at, "mon_riotbot").unwrap();
+    let mut table = Table::new(&game);
+    for _ in 0..200 {
+        if game.mission.world.arrest_question().is_some() {
+            break;
+        }
+        keys(&mut table, &mut game, ".");
+    }
+    assert!(game.mission.world.arrest_question().is_some());
+    game.pick("arrest-order", 2, '.').unwrap();
+    assert!(game.mission.world.arrest_question().is_none());
+    assert!(game.mission.world.cuffs_locked().is_none());
+    let here = game.mission.world.player();
+    assert!(game.mission.world.field_at(here, FieldKind::TearGas) > 0);
+    check_frames(&game, said("최루 가스", "sprays tear gas"));
+}
+
 /// A riot robot cuffs an unarmed survivor in waited turns. The cuffs cannot be
 /// dropped or swapped, shock on a step, say so when used, and survive a save.
 #[test]
@@ -504,14 +610,26 @@ fn a_riot_robot_puts_on_live_handcuffs() {
     let (mut game, baton) = start();
     let mut table = Table::new(&game);
     for _ in 0..200 {
-        if game.mission.world.cuffs_locked().is_some() {
+        if game.mission.world.arrest_question().is_some() {
             break;
         }
         keys(&mut table, &mut game, ".");
     }
+    // The order waits over a save, and Enter allows the arrest.
+    check_frames(&game, said("수갑을 받으라고", "orders you to be cuffed"));
+    let saved = game.mission.world.snapshot().unwrap();
+    let mut loaded = start().0;
+    loaded
+        .mission
+        .world
+        .restore_snapshot(&saved, |_| unreachable!())
+        .unwrap();
+    assert!(loaded.mission.world.arrest_question().is_some());
+    keys(&mut table, &mut game, ".");
     let cuffs = game.mission.world.cuffs_locked().expect("cuffed");
     let remaining = game.mission.world.cuffs_state(cuffs).unwrap().remaining;
-    assert!(remaining >= 2998, "{remaining}");
+    // Accepting the arrest spends 300 moves (3 s), leaving 2997 of 3000.
+    assert!(remaining >= 2997, "{remaining}");
     assert_eq!(
         game.mission.world.gear_change(baton),
         crt_core::Outcome::HandsBusy
@@ -558,4 +676,37 @@ fn a_riot_robot_puts_on_live_handcuffs() {
         game.mission.world.gear_change(cuffs),
         crt_core::Outcome::Stowed(_)
     ));
+}
+
+/// The same can paints the things on a square, one charge and 30 moves each,
+/// and the inventory tells the colour. It stays over a save and a replay.
+#[test]
+fn a_spray_can_paints_the_things_on_a_square() {
+    let start = || {
+        let (mut game, ids) = game(&["spray_can"]);
+        let (at, way) = beside(&game.mission.world);
+        let world = &mut game.mission.world;
+        let crowbar = world.place_single_by_id(at, "crowbar").unwrap();
+        (game, ids[0], crowbar, way)
+    };
+    let (mut game, can, crowbar, way) = start();
+    let mut table = Table::new(&game);
+    open(&mut table, &mut game);
+    let row = row_of(&game, can, "paint_stuff");
+    act(&mut table, &mut game, row, SELECT);
+    act(&mut table, &mut game, row, '.');
+    keys(&mut table, &mut game, &format!("{way}."));
+    check_frames(&game, said("물건 칠하기", "Paint items"));
+    let listed = current(&game, Language::En).unwrap();
+    let blue = listed
+        .rows
+        .iter()
+        .find(|r| r.cells[0] == "Paint items" && r.cells[1] == "blue")
+        .unwrap()
+        .id;
+    act(&mut table, &mut game, blue, '.');
+    assert_eq!(game.mission.world.item_tint(crowbar), Some("blue"));
+    check_frames(&game, said("물건을 칠했습니다", "You paint the items."));
+    assert_same(&game, &reload(&game), "painted things");
+    replayed(&game, start().0);
 }

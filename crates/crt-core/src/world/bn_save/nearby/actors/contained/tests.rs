@@ -26,6 +26,7 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
             vehicle_contents_enabled: false,
             active_tools_enabled: false,
             emitters_enabled: false,
+            suits_enabled: false,
             tailoring_enabled: false,
             import_state: false,
             traps_enabled: false,

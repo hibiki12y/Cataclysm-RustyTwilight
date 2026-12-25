@@ -27,6 +27,10 @@ fn world(wave: Option<Wave>) -> World<'static> {
 }
 
 fn import_items(w: &mut World<'static>, inv: Value) {
+    import_person(w, inv, json!({}));
+}
+
+fn import_person(w: &mut World<'static>, inv: Value, more: Value) {
     let mut root = json!({
         "turn": 0,
         "player": {
@@ -43,6 +47,9 @@ fn import_items(w: &mut World<'static>, inv: Value) {
     });
     for part in BodyPart::MAIN {
         root["player"]["body"][part.id()] = json!({"hp_cur": 84, "hp_max": 84});
+    }
+    for (key, value) in more.as_object().unwrap() {
+        root["player"][key] = value.clone();
     }
     let save = BnSave::parse(&format!("# version 30\n{root}"), data()).unwrap();
     w.import_bn_save(&save).unwrap();
@@ -133,4 +140,39 @@ fn sleeping_survivor_wakes_on_alarm() {
     }
     assert_eq!(w.alarm_at(), None);
     assert!(!w.needs.as_ref().unwrap().sleeping);
+}
+
+/// What: an alarm that a deaf sleeper cannot hear rings again after ten
+/// minutes, over a save, and the waking says that it was slept through. Why:
+/// BN snoozes instead of dropping the alarm without a word. How: sleep past
+/// the alarm with the DEAF trait, resume, then wake.
+#[test]
+fn a_deaf_sleeper_sleeps_through_and_hears_of_it() {
+    let deaf = || {
+        let mut w = world(Some(Wave::CURRENT));
+        let traits = json!({"mutations": {"DEAF": {}}});
+        import_person(&mut w, json!([{"typeid": "wristwatch"}]), traits);
+        assert!(w.is_deaf());
+        w
+    };
+    let mut w = deaf();
+    w.set_alarm(1).unwrap();
+    w.needs.as_mut().unwrap().sleeping = true;
+    let hour = 3_600 * MOVES_PER_TURN;
+    while w.elapsed_moves() < u64::from(hour) {
+        let left = u64::from(hour) - w.elapsed_moves();
+        w.advance_time(left as u32).unwrap();
+    }
+    let snoozed = u64::from(hour) + u64::from(hour) / 6;
+    assert_eq!(w.alarm_at(), Some(snoozed));
+    assert!(w.needs.as_ref().unwrap().sleeping);
+
+    let mut resumed = deaf();
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    resumed.drop_alarm_on_waking();
+    let news = resumed.take_body_news();
+    assert!(news.slept_through && !news.early, "{news:?}");
+    assert_eq!(resumed.alarm_at(), None);
 }

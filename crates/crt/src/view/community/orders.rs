@@ -287,6 +287,10 @@ pub(crate) fn gear_refusal(refusal: KitRefusal) -> (String, String) {
             format!("No space ({free_ml} ml left)"),
         ),
         KitRefusal::TooHeavy => ("너무 무겁다".into(), "Too heavy".into()),
+        KitRefusal::CannotWear(why) => {
+            let (ko, en) = crate::view::layers::wear_denial_words(why);
+            (ko.into(), en.into())
+        }
         KitRefusal::HeldFast => ("손에서 뗄 수 없다".into(), "It cannot be let go".into()),
         KitRefusal::Asleep => ("자고 있다".into(), "Asleep".into()),
         KitRefusal::OutOfReach => ("손이 닿지 않는다".into(), "Out of reach".into()),

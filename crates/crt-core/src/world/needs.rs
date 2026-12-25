@@ -75,6 +75,10 @@ pub struct Needs {
     /// Saved exclusively at `WorldSnapshot::alarm_at`.
     #[serde(skip)]
     pub(super) alarm_at: Option<u64>,
+    /// The alarm rang for a sleeper who could not hear it (BN
+    /// `slept_through_alarm`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) slept_through: bool,
 }
 
 /// What a tick of the sleep rules adds to the old ones.
@@ -122,6 +126,7 @@ impl Needs {
             sleeping: false,
             live: Default::default(),
             alarm_at: None,
+            slept_through: false,
         }
     }
 

@@ -353,3 +353,45 @@ fn an_older_campaign_does_not_change() {
     assert_eq!(w.wear_denial(shirt), None);
     resume(&w);
 }
+
+/// What: the three exo-suits go on, switch on, draw a carried UPS while they
+/// run and go off without it, over a save. Why: they are no power armor, so
+/// the UPS rules carry them. How: wear, switch on, wait, resume, drop the UPS.
+#[test]
+fn exosuits_run_from_a_ups() {
+    for id in ["exosuit_military", "exosuit_survivor", "exosuit_industrial"] {
+        let mut w = current();
+        let ups = take(&mut w, "adv_UPS_off");
+        let charge = w.available_ups_charges();
+        let suit = wear(&mut w, id);
+        assert!(switch(&mut w, suit), "{id}");
+        assert_eq!(name(&w, suit), format!("{id}_on"));
+        wait(&mut w, 600);
+        assert_eq!(name(&w, suit), format!("{id}_on"));
+        let left = w.available_ups_charges();
+        assert!(left < charge, "{id}: {left}/{charge}");
+        let mut w = resume(&w);
+        w.apply(Action::Drop {
+            id: ups,
+            count: 1,
+            position: SUPPLIES,
+        });
+        w.advance_time(2_100 * 100).unwrap();
+        assert_eq!(name(&w, suit), id, "{id} without power");
+    }
+}
+
+/// What: a suit that covers the feet does not go on over shoes, unless it is
+/// made to (`OVERSIZE` and `OUTER`, or `BELTED`). Why: BN `can_wear` refuses a
+/// second pair of footwear. How: put boots on and try two exo-suits.
+#[test]
+fn a_suit_does_not_go_over_shoes() {
+    let mut w = current();
+    wear(&mut w, "boots");
+    assert_eq!(
+        refused(&mut w, "exosuit_survivor"),
+        Some(WearDenial::Footwear)
+    );
+    wear(&mut w, "exosuit_military");
+    wear(&mut w, "socks");
+}

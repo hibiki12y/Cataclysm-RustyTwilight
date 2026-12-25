@@ -14,6 +14,7 @@ use crate::{gates, ClockReading, Wake, MOVES_PER_TURN};
 /// BN plays the ring of an alarm clock at this volume.
 const ALARM_VOLUME: u8 = 70;
 const HOUR_MOVES: u64 = 3_600 * MOVES_PER_TURN as u64;
+const SNOOZE_MOVES: u64 = HOUR_MOVES / 6;
 const MAX_ALARM_HOURS: u8 = 24;
 
 impl World<'_> {
@@ -136,6 +137,7 @@ impl World<'_> {
     pub fn clear_alarm(&mut self) {
         if let Some(needs) = &mut self.needs {
             needs.alarm_at = None;
+            needs.slept_through = false;
         }
     }
 
@@ -167,6 +169,13 @@ impl World<'_> {
         }
         let asleep = self.needs().is_some_and(|n| n.sleeping);
         let in_bed = self.in_sleep_state();
+        // BN snoozes for ten minutes when the sleeper did not wake.
+        if asleep && self.is_deaf() && !self.has_internal_alarm_clock() {
+            let needs = self.needs.as_mut().expect("an alarm needs needs");
+            needs.alarm_at = needs.alarm_at.map(|at| at + SNOOZE_MOVES);
+            needs.slept_through = true;
+            return;
+        }
         if !self.check_alarm() || !in_bed && !self.has_alarm_clock() {
             return;
         }
@@ -190,9 +199,11 @@ impl World<'_> {
     /// BN removes the alarm of a survivor who wakes before it.
     pub(in crate::world) fn drop_alarm_on_waking(&mut self) {
         if self.alarm_at().is_some() {
+            let slept = self.needs.as_ref().is_some_and(|n| n.slept_through);
             self.clear_alarm();
             if let Some(needs) = &mut self.needs {
-                needs.live.early = true;
+                needs.live.slept_through = slept;
+                needs.live.early = !slept;
             }
         }
     }

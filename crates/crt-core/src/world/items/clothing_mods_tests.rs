@@ -213,3 +213,19 @@ fn mods_are_saved_and_validated() {
     // No furniture here supplies `sew_advanced`.
     assert!(!w.furn_sew_advanced_available(Point { x: 0, y: 0 }));
 }
+
+/// What: fur sewn into a blanket warms the sleeper who lies on it. Why: BN
+/// `floor_item_warmth` asks each item for its warmth with its mods. How: the
+/// warmth of the bedding with and without the mod.
+#[test]
+fn a_modded_blanket_on_the_floor_is_warmer() {
+    let mut w = yard(Some(Wave::CURRENT));
+    let at = Point { x: 1, y: 0 };
+    let blanket = w.place_single_by_id(at, "blanket").unwrap();
+    assert_eq!(w.bedding_mod_warmth(at), 0);
+    w.update_item_state(blanket, |s| {
+        s.clothing_mods.insert("furred".into());
+    })
+    .unwrap();
+    assert!(w.bedding_mod_warmth(at) > 0);
+}

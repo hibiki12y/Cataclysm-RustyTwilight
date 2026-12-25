@@ -138,7 +138,8 @@ impl World<'_> {
             amount: (swing.amount * swing.multiplier.min(1.0)) as u16,
             penetration: 0,
         };
-        swing.stop(u32::from(profile.resistance(swing.kind, damage)));
+        let base = profile.resistance(swing.kind, damage);
+        swing.stop(u32::from(self.modded_resistance(worn, swing.kind, base)));
         self.wear_resident(id, worn, profile, incoming);
     }
 
@@ -167,7 +168,8 @@ impl World<'_> {
                     continue;
                 }
                 let incoming = unit;
-                let resistance = u32::from(profile.resistance(unit.kind, damage));
+                let base = profile.resistance(unit.kind, damage);
+                let resistance = u32::from(self.modded_resistance(worn, unit.kind, base));
                 absorb(&mut unit, resistance, percent);
                 if defends {
                     self.wear_resident(id, worn, profile, incoming);

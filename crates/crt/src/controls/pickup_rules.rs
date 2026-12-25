@@ -8,6 +8,7 @@ use super::{
     PanelMenu, Session,
 };
 use crate::view::{
+    gear::kind_name,
     panels::{ListPanel, PanelRow},
     Language,
 };
@@ -16,6 +17,12 @@ const ADD: char = 'a';
 const TOGGLE: char = 't';
 const MODE: char = 'm';
 const DELETE: char = 'x';
+/// Opens the page of items, as BN adds a rule from the item itself. A name
+/// in Korean matches no data, so this is how a rule gets the id of a type.
+const FROM_ITEM: char = 'i';
+const ITEMS_PAGE: u64 = 1;
+/// Row ids of the item page start here, above every rule.
+const ITEM_ROWS: u64 = 1 << 32;
 /// The text field of a new pattern.
 const FIELD: &str = "pattern";
 /// Bytes of one pattern, as the core accepts them.
@@ -45,15 +52,46 @@ fn rule_badge(rule: &PickupRule) -> &'static str {
 }
 
 /// Toggle the favourite mark on physical item `id`.
-#[allow(dead_code)]
 pub(crate) fn toggle_favorite(world: &mut World<'_>, id: u64) -> anyhow::Result<()> {
     let next = !world.item_favorite(id);
     world.set_item_favorite(id, next)
 }
 
-fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+/// The types in the bag and on the own square, one row each.
+fn items(game: &Session, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
-    let rules = game.mission.world.pickup_rules();
+    let world = &game.mission.world;
+    let mut list = ListPanel::new(PANEL.id, tr("규칙에 넣을 물품", "Item for a rule"));
+    let mut seen = std::collections::BTreeSet::new();
+    let near = world.player();
+    for it in world.instances() {
+        if it.position.is_some_and(|at| at != near) || !seen.insert(world.item_id(it.kind)) {
+            continue;
+        }
+        let name = kind_name(language, world, it.kind).to_owned();
+        let mut row = PanelRow::new(ITEM_ROWS + it.id, [name, String::new(), String::new()]);
+        row.detail = world.item_id(it.kind).to_owned();
+        list.rows.push(row);
+    }
+    list.action('.', tr("추가", "Add"));
+    list
+}
+
+fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
+    let tr = |ko, en| language.text(ko, en);
+    if menu.pages.last().is_some_and(|page| page.key == ITEMS_PAGE) {
+        return items(game, language);
+    }
+    let world = &game.mission.world;
+    let rules = world.pickup_rules();
+    // A rule of one type shows the name of the type.
+    let shown = |pattern: &str| {
+        let kind = world.map().catalog().item_kind(pattern);
+        kind.map_or_else(
+            || pattern.to_owned(),
+            |kind| kind_name(language, world, kind).to_owned(),
+        )
+    };
     let title = if rules.iter().any(|rule| rule.enabled) {
         tr(
             "자동 줍기: 포함 규칙만 줍습니다",
@@ -79,7 +117,7 @@ fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
             };
             let cells = [
                 rule_badge(rule).to_owned(),
-                rule.pattern.clone(),
+                shown(&rule.pattern),
                 kind.to_owned(),
             ];
             let mut row = PanelRow::new(id, cells);
@@ -92,6 +130,7 @@ fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
         })
         .collect();
     list.whole_action(ADD, tr("추가 (*, ?)", "Add (*, ?)"));
+    list.whole_action(FROM_ITEM, tr("물품에서", "From item"));
     if !rules.is_empty() {
         list.action(TOGGLE, tr("켜기/끄기", "On/off"));
         list.action(MODE, tr("포함/제외", "In/out"));
@@ -106,7 +145,19 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         .checked_sub(1)
         .and_then(|at| usize::try_from(at).ok())
         .filter(|&at| at < world.pickup_rules().len());
+    if let Some(item) = row.checked_sub(ITEM_ROWS) {
+        ensure!(matches!(deed, Deed::Act('.')), "no such action");
+        let kind = world.instance(item).context("no such item")?.kind;
+        let pattern = world.item_id(kind).to_owned();
+        world.add_pickup_rule(PickupRule {
+            pattern,
+            exclude: false,
+            enabled: true,
+        })?;
+        return Ok(Step::Changed);
+    }
     match deed {
+        Deed::Act(FROM_ITEM) => Ok(Step::Page(ITEMS_PAGE)),
         Deed::Act(ADD) => Ok(Step::Text {
             field: FIELD,
             label: ("물품 이름 (*, ?)", "Item name (*, ?)"),

@@ -762,6 +762,13 @@ impl Session<'_> {
                     _ => n.saturating_sub(1).clamp(1, it.count),
                 });
             }
+            // BN marks a favourite in the item menu of the inventory.
+            ('o', None) if carried && world.in_wave(crt_core::gates::UI_PICKUP_RULES) => {
+                ensure!(!self.mission.phase.finished(), "cannot mark after death");
+                let id = selected()?.id;
+                super::pickup_rules::toggle_favorite(&mut self.mission.world, id)?;
+                self.record_item_work(id, "o");
+            }
             ('[' | ']', None)
                 if carried && self.mission.survival && !self.mission.phase.finished() =>
             {

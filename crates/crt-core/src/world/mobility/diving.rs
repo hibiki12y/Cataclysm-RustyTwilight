@@ -3,7 +3,7 @@
 
 use super::World;
 use crate::world::gates;
-use crate::{ArmorStats, Item, Outcome, MOVES_PER_TURN};
+use crate::{ArmorLayer, ArmorStats, Item, Outcome, MOVES_PER_TURN};
 
 /// Summary of what an `OXYGEN_BOTTLE` breath did (BN `iuse::oxygen_bottle`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,6 +55,7 @@ impl World<'_> {
                     .catalog()
                     .combat_armor_stats(off_kind)
                     .or_else(|| self.map.catalog().armor_stats(off_kind))
+                    .or_else(|| self.map.catalog().plain_gear(off_kind).map(|(s, _)| s))
                 {
                     return Some(stats);
                 }
@@ -64,7 +65,30 @@ impl World<'_> {
             .catalog()
             .combat_armor_stats(item)
             .or_else(|| self.map.catalog().armor_stats(item))
+            .or_else(|| self.map.catalog().plain_gear(item).map(|(s, _)| s))
             .or_else(|| Some(ArmorStats::badge()))
+    }
+
+    /// The raw moves to take off (250) or to put on a diving tank (BN
+    /// `Character::takeoff` and `item_wear_cost`), so that changing to a full
+    /// one takes its time under water.
+    pub(in crate::world) fn dive_tank_change_moves(&self, id: u64) -> Option<u32> {
+        let it = self.instance(id)?;
+        self.dive_tank_armor(it.kind)?;
+        if self.worn_armor_ids().any(|worn| worn == id) {
+            return Some(250);
+        }
+        let layer = self.armor_profile(it.kind).map(|p| p.layer);
+        let factor = match layer {
+            Some(ArmorLayer::Underwear) => 1.5,
+            Some(ArmorLayer::Waist | ArmorLayer::Outer) => 1. / 1.5,
+            Some(ArmorLayer::Belted) => 0.5,
+            _ => 1.,
+        };
+        let bulk = self
+            .dive_tank_armor(it.kind)
+            .map_or(1., |a| (f64::from(a.encumbrance) / 10.).max(1.));
+        Some((f64::from(self.handling_moves(it)) * factor * bulk) as u32)
     }
 
     /// Whether a worn `DIVE_TANK` has its regulator on.

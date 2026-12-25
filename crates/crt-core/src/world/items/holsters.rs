@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::gear_denial::GearDenial;
 use crate::{
     world::{gates, World},
-    ItemInstance, Outcome, Side,
+    Item, ItemInstance, Outcome, Side,
 };
 
 /// BN `INVENTORY_HANDLING_PENALTY` when drawing from an unworn holster.
@@ -531,6 +531,52 @@ impl<'a> World<'a> {
         Some((first, rounds))
     }
 
+    /// The stored pack that a gun can reload from: the first of a carried or
+    /// worn bandolier that `accepts` takes.
+    pub(super) fn bandolier_source(
+        &self,
+        accepts: impl Fn(Item, u64) -> bool,
+    ) -> Option<(u64, u64, Item, u16)> {
+        if !self.in_wave(gates::ITEMS_HOLSTERS) {
+            return None;
+        }
+        let specs = self.holster_specs()?;
+        for (id, batch) in self.items.batches() {
+            if batch.position.is_some() || !specs.bandoliers.contains_key(self.item_id(batch.kind))
+            {
+                continue;
+            }
+            for &pack in self.items.nested.children(id) {
+                let Some(held) = self.items.nested.get(pack) else {
+                    continue;
+                };
+                let rounds = u16::try_from(self.item_units_loose(pack)).unwrap_or(u16::MAX);
+                if rounds > 0 && accepts(held.kind, pack) {
+                    return Some((id, pack, held.kind, rounds));
+                }
+            }
+        }
+        None
+    }
+
+    /// Take `count` rounds from a pack that a bandolier holds.
+    pub(super) fn spend_stored_rounds(&mut self, pack: u64, count: u16) {
+        let left = self.item_units_loose(pack).saturating_sub(u32::from(count));
+        match u16::try_from(left) {
+            Ok(0) | Err(_) => self.items.end_one_nested(pack),
+            Ok(left) => {
+                self.items.portions.insert(pack, left);
+            }
+        }
+    }
+
+    /// BN `Character::item_handling_cost` of a draw from a bandolier.
+    pub(super) fn bandolier_draw_cost(&self, bandolier: u64, pack: u64) -> Option<u32> {
+        let spec = self.bandolier_spec(bandolier)?;
+        let batch = self.items.nested.get(pack)?;
+        Some(self.gear_handling(batch.instance(pack, false), spec.draw_cost, false))
+    }
+
     fn item_units_loose(&self, id: u64) -> u32 {
         let Some(batch) = self.items.nested.get(id) else {
             return 0;
@@ -546,7 +592,10 @@ impl<'a> World<'a> {
             .bandolier_spec(bandolier)
             .ok_or(GearDenial::NotBandolier)?;
         let inst = self.instance(ammo).ok_or(GearDenial::Gone)?;
-        if inst.position.is_some() {
+        // BN `nearby`: the bag, the own square and the ones beside it.
+        let far =
+            |at: crate::Point| at.x.abs_diff(self.player.x) > 1 || at.y.abs_diff(self.player.y) > 1;
+        if inst.position.is_some_and(far) {
             return Err(GearDenial::NotCarried);
         }
         if self.items.equipped(ammo) {
@@ -655,39 +704,6 @@ impl<'a> World<'a> {
         }
         *self = next;
         Ok(0)
-    }
-
-    /// Find matching carried ammo stored in any bandolier for reload.
-    pub fn bandolier_ammo_for(&self, ammo_types: &BTreeSet<String>) -> Option<(u64, u64, u16)> {
-        if !self.in_wave(gates::ITEMS_HOLSTERS) {
-            return None;
-        }
-        for (bid, batch) in self.items.batches() {
-            if batch.position.is_some() {
-                continue;
-            }
-            if self.bandolier_spec(bid).is_none() {
-                continue;
-            }
-            let mut first_id = None;
-            let mut total: u16 = 0;
-            for &cid in self.items.nested.children(bid) {
-                let Some(cb) = self.items.nested.get(cid) else {
-                    continue;
-                };
-                if let Some(stats) = self.map.catalog().ammo_stats(cb.kind) {
-                    if ammo_types.contains(&stats.ammo_type) && cb.count > 0 {
-                        first_id.get_or_insert(cid);
-                        let rounds = u16::try_from(self.item_units_loose(cid)).unwrap_or(u16::MAX);
-                        total = total.saturating_add(rounds);
-                    }
-                }
-            }
-            if let Some(cid) = first_id {
-                return Some((bid, cid, total));
-            }
-        }
-        None
     }
 }
 
@@ -810,12 +826,13 @@ mod tests {
         let bullets = give(&mut w, "9mm");
         assert!(w.load_bandolier(quiver, bullets, 1).is_err());
         let _ = w.load_bandolier(quiver, arrows, 1).unwrap();
-        let types: BTreeSet<String> = ["arrow".to_owned()].into();
-        let found = w.bandolier_ammo_for(&types).expect("ammo in quiver");
+        let arrow = w.item_definition(w.instance(arrows).unwrap().kind);
+        assert!(arrow.is_some());
+        let found = w.bandolier_source(|_, _| true).expect("ammo in quiver");
         assert_eq!(found.0, quiver);
-        assert_eq!(found.2, 1);
+        assert_eq!(found.3, 1);
         w.unload_bandolier(quiver).unwrap();
-        assert!(w.bandolier_ammo_for(&types).is_none());
+        assert!(w.bandolier_source(|_, _| true).is_none());
     }
 
     /// Before `ITEMS_HOLSTERS`, holster and bandolier operations refuse.
@@ -885,9 +902,8 @@ mod tests {
         let arrow2 = w.give_starting_item(kind).unwrap();
         w.load_bandolier(quiver, arrow1, 1).unwrap();
         w.load_bandolier(quiver, arrow2, 1).unwrap();
-        let types: BTreeSet<String> = ["arrow".to_owned()].into();
-        let found = w.bandolier_ammo_for(&types).expect("merged arrows");
-        assert_eq!(found.2, 2);
+        let found = w.bandolier_source(|_, _| true).expect("merged arrows");
+        assert_eq!(found.3, 2);
 
         let mut restored = fresh;
         let snap = w.snapshot().unwrap();
@@ -895,8 +911,8 @@ mod tests {
             .restore_snapshot(&snap, |_| unreachable!())
             .unwrap();
         let found_after = restored
-            .bandolier_ammo_for(&types)
+            .bandolier_source(|_, _| true)
             .expect("restored arrows");
-        assert_eq!(found_after.2, 2);
+        assert_eq!(found_after.3, 2);
     }
 }

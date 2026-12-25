@@ -166,6 +166,8 @@ pub(crate) struct Live {
     pub(super) rang: Option<bool>,
     /// A sleep ended before its alarm.
     pub(super) early: bool,
+    /// A sleep ended after an alarm that nobody heard.
+    pub(super) slept_through: bool,
     pub(super) yawned: bool,
     pub(super) drowsy: Option<u8>,
     pub(super) hungry: Option<u8>,
@@ -191,6 +193,8 @@ pub struct BodyNews {
     pub rang: Option<bool>,
     /// The survivor woke before the alarm, which is gone now.
     pub early: bool,
+    /// The alarm rang unheard before the survivor woke.
+    pub slept_through: bool,
 }
 
 impl World<'_> {
@@ -213,6 +217,7 @@ impl World<'_> {
                 asked: std::mem::take(&mut n.live.asked),
                 rang: n.live.rang.take(),
                 early: std::mem::take(&mut n.live.early),
+                slept_through: std::mem::take(&mut n.live.slept_through),
             })
     }
 
@@ -1011,7 +1016,8 @@ impl World<'_> {
                 (covers && def.volume_ml > 250)
                     .then(|| 60 * i64::from(def.warmth) * def.volume_ml / 2500 * i64::from(count))
             })
-            .sum();
+            .sum::<i64>()
+            + self.bedding_mod_warmth(self.player);
         let fur: i32 = self
             .mutations()
             .map(|m| m.traits.values.bodytemp_sleep)

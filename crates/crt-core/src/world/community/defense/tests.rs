@@ -596,3 +596,28 @@ fn a_monster_without_melee_dice_spends_no_dodge() {
     assert_eq!(npc.hp, full);
     assert!(npc.features.defense.is_none());
 }
+
+/// What: padding sewn into a resident's jacket stops more of a blow, and only
+/// where the rules of sewing hold. Why: the clothes of a resident kept their
+/// mods but fought without them. How: the same blow with and without padding.
+#[test]
+fn sewn_padding_protects_a_resident_too() {
+    let blocked = |wave, padded: bool| {
+        let mut w = yard(Some(wave), &["fencing_jacket"]);
+        if padded {
+            let worn = w.npc(1).unwrap().gear.as_ref().unwrap().worn[0];
+            w.update_item_state(worn, |s| {
+                s.clothing_mods.insert("leather_padded".into());
+            })
+            .unwrap();
+        }
+        blow(
+            &mut w,
+            BodyPart::Torso,
+            &[swing(DamageType::Bash, 30.0)],
+            false,
+        );
+        w.combat_report().unwrap().attacks.last().unwrap().damage[0].blocked
+    };
+    assert!(blocked(Wave::CURRENT, true) > blocked(Wave::CURRENT, false));
+}

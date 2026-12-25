@@ -292,6 +292,13 @@ impl World<'_> {
         magazine: Option<Item>,
         current: Option<Item>,
     ) -> Option<(u64, Load)> {
+        // BN offers the pack that is quickest to draw first.
+        let stored = self.bandolier_source(|kind, _| {
+            current.map_or(true, |ammo| ammo == kind) && self.accepts_round(gun, magazine, kind)
+        });
+        if let Some((_, pack, ammo, rounds)) = stored {
+            return Some((pack, Load { ammo, rounds }));
+        }
         self.items.batches().find_map(|(id, batch)| {
             if batch.position.is_some()
                 || current.is_some_and(|ammo| ammo != batch.kind)
@@ -486,7 +493,12 @@ impl World<'_> {
             } else {
                 gun.reload_cost(strength, h)
             };
-            cost = (100 + h).saturating_add(reload);
+            // A round in a bandolier takes the draw of that bandolier.
+            let stored = self.bandolier_source(|_, held| held == pack);
+            let obtain = stored
+                .and_then(|(host, ..)| self.bandolier_draw_cost(host, pack))
+                .unwrap_or(100 + h);
+            cost = obtain.saturating_add(reload);
             if current.magazine_id.is_some() {
                 cost = cost.saturating_add(100);
             }
@@ -535,6 +547,9 @@ impl World<'_> {
     }
 
     pub(super) fn spend_loose(&mut self, id: u64, count: u16) {
+        if self.items.nested.get(id).is_some() {
+            return self.spend_stored_rounds(id, count);
+        }
         let left = self.loose_rounds(id).expect("source pack") - count;
         self.items.isolate(id);
         if left == 0 {

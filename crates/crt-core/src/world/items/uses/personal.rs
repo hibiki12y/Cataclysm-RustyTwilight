@@ -28,6 +28,10 @@ pub struct BloodDraw {
     pub acid: bool,
     /// The body has no more.
     pub drained: bool,
+    /// Acidic blood damaged the kit.
+    pub damaged: bool,
+    /// Acidic blood destroyed the kit, and nothing was kept.
+    pub melted: bool,
 }
 
 /// Outcome of using a towel (`src/iuse.cpp:5236`).
@@ -77,6 +81,9 @@ impl World<'_> {
         if mult > 0 {
             if let Some(soiled) = next.map.catalog().item_kind("towel_soiled") {
                 next.retype(id, soiled);
+                // BN flags it WET with no time left, so it is clean again
+                // on the next turn (`item::process_wet`).
+                next.set_item_counter(id, Some(1));
             }
             next.work(next.elapsed_cost(TOWEL_BASE_MOVES * mult))?;
             *self = next;
@@ -115,7 +122,7 @@ impl World<'_> {
             "the kit cannot be used now"
         );
         let mut next = self.clone();
-        let (item, report) = if from_corpse {
+        let (item, mut report) = if from_corpse {
             let slot = next
                 .bleedable_body()
                 .context("no body here with blood left")?;
@@ -124,6 +131,8 @@ impl World<'_> {
                 from_corpse: true,
                 acid: drawn.acid,
                 drained: drawn.drained,
+                damaged: false,
+                melted: false,
             };
             let item = if drawn.acid {
                 ACID_ID.to_owned()
@@ -143,6 +152,8 @@ impl World<'_> {
                 from_corpse: false,
                 acid: false,
                 drained: false,
+                damaged: false,
+                melted: false,
             };
             (BLOOD_ID.to_owned(), report)
         };
@@ -151,7 +162,14 @@ impl World<'_> {
             .catalog()
             .item_kind(&item)
             .context("missing blood item")?;
-        next.fill_empty_vessel(tool_id, blood, 1)?;
+        // BN: one time in three the acid damages the kit (`inc_damage`).
+        if report.acid && next.wear_rolls.below(3) == 0 {
+            report.melted = next.sewing_damage(tool_id)?;
+            report.damaged = !report.melted;
+        }
+        if !report.melted {
+            next.fill_empty_vessel(tool_id, blood, 1)?;
+        }
         next.work(next.elapsed_cost(BLOOD_DRAW_MOVES))?;
         *self = next;
         Ok(report)

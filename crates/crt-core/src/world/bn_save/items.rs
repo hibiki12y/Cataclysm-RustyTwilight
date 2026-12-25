@@ -57,6 +57,8 @@ pub(super) struct Inventory<'a> {
     pub(super) active_tools_enabled: bool,
     /// Whether `gates::ITEMS_RUNNING_EFFECTS` lets an armed canister go on.
     pub(super) emitters_enabled: bool,
+    /// Worn suits that ran in BN keep running.
+    pub(super) suits_enabled: bool,
     /// Whether `gates::ITEMS_CLOTHING_MODS` keeps the mods sewn into a garment.
     pub(super) tailoring_enabled: bool,
     /// Whether `gates::ANIMAL_FISHING` goes on with the set fish traps.

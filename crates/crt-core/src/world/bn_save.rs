@@ -615,6 +615,7 @@ impl BnSave {
                 && wave.reaches(super::gates::B_VEHICLE_CONTENTS),
             active_tools_enabled: native_world && wave.reaches(super::gates::B_ACTIVE_TOOLS),
             emitters_enabled: native_world && wave.reaches(super::gates::ITEMS_RUNNING_EFFECTS),
+            suits_enabled: native_world && wave.reaches(super::gates::ITEMS_POWER_ARMOR),
             tailoring_enabled: native_world && wave.reaches(super::gates::ITEMS_CLOTHING_MODS),
             import_state: native_world && wave.reaches(super::gates::ITEMS_IMPORT_STATE),
             traps_enabled: false,

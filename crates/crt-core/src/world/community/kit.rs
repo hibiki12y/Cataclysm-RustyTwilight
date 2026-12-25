@@ -4,7 +4,7 @@
 use super::super::gates;
 use super::features::{Case, Feature};
 use super::{Npc, NpcGear, World};
-use crate::{Item, Outcome, MOVES_PER_TURN};
+use crate::{Item, Outcome, WearDenial, MOVES_PER_TURN};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
@@ -95,11 +95,18 @@ pub enum KitRefusal {
     Dangerous,
     Temporary,
     NoWeapon,
-    WeakerWeapon { new: i32, held: i32 },
+    WeakerWeapon {
+        new: i32,
+        held: i32,
+    },
     NotClothing,
-    NoRoom { free_ml: u64 },
+    NoRoom {
+        free_ml: u64,
+    },
     TooHeavy,
     HeldFast,
+    /// A rule of BN `can_wear` or `can_takeoff`.
+    CannotWear(WearDenial),
 }
 
 pub(super) const KIT: Feature = Feature {
@@ -302,6 +309,16 @@ impl World<'_> {
                 let worn_ids = npc.gear.as_ref().map(|g| g.worn.as_slice()).unwrap_or(&[]);
                 let mut new_storage = self.item_definition(it.kind).map_or(0u64, |d| d.storage_ml);
                 let mut displaced_vol = 0u64;
+                if self.in_wave(gates::ITEMS_POWER_ARMOR) {
+                    let staying: Vec<_> = worn_ids
+                        .iter()
+                        .filter_map(|&old| Some(self.cargo_item(old)?.kind))
+                        .filter(|&old| !self.garments_clash(old, it.kind, stats))
+                        .collect();
+                    if let Some(why) = self.wear_denial_over(it.kind, &staying) {
+                        return Err(KitRefusal::CannotWear(why));
+                    }
+                }
                 for &old_id in worn_ids {
                     let Some(old_item) = self.cargo_item(old_id) else {
                         continue;
@@ -407,6 +424,25 @@ impl World<'_> {
             return Ok(());
         }
         if gear.worn.contains(&item) {
+            // BN `can_takeoff`: an exoskeleton stays while parts hang on it.
+            let kind = |id| Some(self.cargo_item(id)?.kind);
+            let others = gear.worn.iter().filter(|&&other| other != item);
+            if kind(item)
+                .is_some_and(|k| self.holds_components(k, others.filter_map(|&other| kind(other))))
+            {
+                return Err(KitRefusal::CannotWear(WearDenial::ComponentsWorn));
+            }
+            // BN `can_takeoff`: power armor comes off once nothing hangs on it.
+            if self.in_wave(gates::ITEMS_POWER_ARMOR)
+                && kind(item).is_some_and(|k| {
+                    self.power_piece(k)
+                        && !self
+                            .item_definition(k)
+                            .is_some_and(|d| d.flags.contains("NO_TAKEOFF"))
+                })
+            {
+                return Ok(());
+            }
             return Err(KitRefusal::CannotLetGo);
         }
         if gear.weapon == Some(item) {
@@ -429,6 +465,24 @@ impl World<'_> {
     ) -> std::result::Result<(), KitRefusal> {
         self.companion_can_take(id, item)?;
         let was_weapon = self.resident(id).gear.as_ref().and_then(|g| g.weapon) == Some(item);
+        let was_worn = self
+            .resident(id)
+            .gear
+            .as_ref()
+            .is_some_and(|g| g.worn.contains(&item));
+        let worn_left = was_worn.then(|| {
+            self.resident(id)
+                .gear
+                .as_ref()
+                .map(|g| {
+                    g.worn
+                        .iter()
+                        .copied()
+                        .filter(|&other| other != item)
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        });
         let zone = self.active_zone().to_owned();
         let took_found = self.take_survival_found(id, item);
         let npc = self.npc_mut(id);
@@ -436,6 +490,9 @@ impl World<'_> {
             let kit = npc.features.kit.get_or_insert_with(Kit::default);
             if !kit.got.remove(&item) {
                 kit.gone.insert(item);
+            }
+            if let Some(worn) = worn_left {
+                kit.worn = Some(worn);
             }
             if kit.is_empty() {
                 npc.features.kit = None;

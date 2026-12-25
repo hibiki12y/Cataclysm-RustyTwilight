@@ -149,6 +149,22 @@ impl World<'_> {
             .catalog()
             .armor_profile(item)
             .or_else(|| self.split_armor(item).map(|split| split.profile))
+            .or_else(|| self.plain_armor(item).map(|plain| plain.1))
+    }
+
+    /// A garment that only the general rule of BN can wear.
+    pub(super) fn plain_armor(&self, item: Item) -> Option<(ArmorStats, ArmorProfile)> {
+        if !self.in_wave(gates::ITEMS_HOLSTERS) || !self.combat_enabled() {
+            return None;
+        }
+        self.map.catalog().plain_gear(item)
+    }
+
+    /// Whether the general rule is the one that wears `item`. BN lets such a
+    /// garment go over or under anything.
+    pub(in crate::world) fn worn_plainly(&self, item: Item) -> bool {
+        self.plain_armor(item)
+            .is_some_and(|(plain, _)| self.armor_stats(item) == Some(plain))
     }
 
     /// Armor with different values per body part. This does not ask for
@@ -492,6 +508,10 @@ impl World<'_> {
         // Power armor never takes the place of another garment. Its own
         // rules refuse a piece that does not fit.
         if self.powered_armor(old).is_some() || self.powered_armor(new).is_some() {
+            return false;
+        }
+        // BN refuses no layer. These pieces never push another off.
+        if self.worn_plainly(old) || self.worn_plainly(new) {
             return false;
         }
         if old == new {

@@ -215,3 +215,39 @@ fn earlier_wave_rejects_counter_snapshot() {
         .restore_snapshot(&snapshot, |_| unreachable!())
         .is_err());
 }
+
+/// Checks that a suit that ran in BN keeps running: power armor that a carried
+/// UPS feeds and an exo-suit with its own charges. Worn items of a BN-shaped
+/// save are imported, saved and resumed, and then take power over a minute.
+#[test]
+fn a_running_suit_of_bn_stays_on() {
+    for suit in ["power_armor_exo_1_on", "exosuit_military_on"] {
+        let files = native_column();
+        edit_native(&files, "test.sav", |s| {
+            s["active_monsters"] = json!([]);
+            s["player"]["worn"] = json!([
+                {"typeid": "backpack"},
+                {"typeid": suit, "active": true, "charges": 100}
+            ]);
+            if suit.starts_with("power") {
+                s["player"]["worn"][1]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("charges");
+            }
+            s["player"]["inv"] = json!([{"typeid": "adv_UPS_off", "charges": 500}]);
+        });
+        let save = files.load().unwrap();
+        let w = layered(&save);
+        let id = one(&w, suit);
+        assert!(w.tool_running(id), "{suit}: {:?}", save.warnings());
+        let mut w = resume(&save, &w);
+        let power = |w: &World| w.available_ups_charges() + w.tool_charges(id).unwrap_or_default();
+        let before = power(&w);
+        for _ in 0..60 {
+            assert_eq!(w.apply(Action::Wait), Outcome::Waited);
+        }
+        assert!(w.tool_running(id), "{suit}");
+        assert!(power(&w) < before, "{suit}: {} of {before}", power(&w));
+    }
+}

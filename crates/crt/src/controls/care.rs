@@ -88,6 +88,16 @@ fn feed(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
 
 fn blood(drawn: BloodDraw) -> Message {
     let (tone, ko, en) = match drawn {
+        BloodDraw { melted: true, .. } => (
+            Tone::Warn,
+            "산성 피가 채혈 도구를 녹여 망가뜨렸습니다!",
+            "…but acidic blood melts the kit, destroying it!",
+        ),
+        BloodDraw { damaged: true, .. } => (
+            Tone::Warn,
+            "산성 피가 채혈 도구를 손상했습니다!",
+            "…but acidic blood damages the kit!",
+        ),
         BloodDraw { acid: true, .. } => (
             Tone::Warn,
             "산성 피를 뽑았습니다.",
