@@ -311,9 +311,57 @@ impl World<'_> {
         self.walking_route_avoiding(to, None)
     }
 
+    /// Precompute all loop-invariant modifiers of [`Self::movement_cost`] so
+    /// A* edge relaxation pays only per-edge arithmetic.
+    fn movement_pricer(&self, running: bool, speed: u32) -> impl Fn(u32, bool) -> u32 + '_ {
+        let riding = self.riding_cost_params();
+        let has_survivor = self.survivor.is_some();
+        let circular = self.distance == Distance::Circular;
+        let rules = self.map.catalog().stamina_rules();
+        let injuries = self.injuries.as_ref();
+        let mut modifiers = if riding.is_none() && has_survivor {
+            self.mutation_effects()
+        } else {
+            crate::MutationEffects::default()
+        };
+        if riding.is_none() && has_survivor {
+            modifiers.movecost_modifier *= self.servo_rate(running) * self.wing_rate();
+        }
+        let burden = if riding.is_none() && has_survivor {
+            self.stride_burden()
+        } else {
+            0.0
+        };
+        let posture = self.posture().cost();
+        move |base: u32, diagonal: bool| {
+            let moves = if let Some((excess, mount_speed)) = riding {
+                Self::riding_moves(base, excess, mount_speed)
+            } else if !has_survivor {
+                base
+            } else {
+                rules
+                    .adjusted_cost(
+                        base,
+                        diagonal && circular,
+                        running,
+                        injuries,
+                        modifiers,
+                        burden,
+                    )
+                    .saturating_mul(posture)
+            };
+            elapsed_at_speed(moves, speed)
+        }
+    }
+
     /// Omit a square from the search without changing terrain, supplies or
     /// monster movement. The player can always walk off the starting square.
     pub fn walking_route_avoiding(&self, to: Point, avoid: Option<Point>) -> Option<Route> {
+        /// Deterministic upper bound on expanded A* states per search pass,
+        /// larger than every generated single-level map (up to 240×240 = 57,600)
+        /// while bounding pathological or unreachable searches.
+        const MAX_EXPANSIONS: usize = 65_536;
+
         if self.webbed() > 0 || self.mount_webbed() > 0 || self.knocked_down() {
             return None;
         }
@@ -324,25 +372,32 @@ impl World<'_> {
         }
         let doors = self.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
         let decks = self.vehicle_decks(crate::world::vehicles::Walker::Player);
+        let open_cost = elapsed_at_speed(MOVES_PER_TURN, speed);
+        let latches = self.in_wave(crate::world::gates::W_LOCKS);
+        let adjust = self.movement_pricer(false, speed);
+        let static_avoid: Vec<Point> = avoid
+            .into_iter()
+            .chain(self.ramps_in_the_way(to))
+            .chain(self.occupied_mounts().filter(|_| !doors))
+            .chain(
+                self.known_traps()
+                    .map(|(p, _)| p)
+                    .filter(|&p| self.trap_on_the_way(p)),
+            )
+            .collect();
+        let map_cells = usize::from(self.map.width()) * usize::from(self.map.height());
+        let budget = Some(map_cells.saturating_mul(2).min(MAX_EXPANSIONS));
         let find = |water: &[Point]| {
-            self.map.route_with(
+            self.map.route_with_budget(
                 self.player,
                 to,
                 self.distance,
-                elapsed_at_speed(MOVES_PER_TURN, speed),
-                avoid
-                    .into_iter()
-                    .chain(water.iter().copied())
-                    .chain(self.ramps_in_the_way(to))
-                    .chain(self.occupied_mounts().filter(|_| !doors))
-                    .chain(
-                        self.known_traps()
-                            .map(|(p, _)| p)
-                            .filter(|&p| self.trap_on_the_way(p)),
-                    ),
-                self.in_wave(crate::world::gates::W_LOCKS),
-                |base, diagonal| elapsed_at_speed(self.movement_cost(base, diagonal, false), speed),
+                open_cost,
+                static_avoid.iter().copied().chain(water.iter().copied()),
+                latches,
+                &adjust,
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
+                budget,
             )
         };
         // A chase or a wet clothing penalty can exhaust the breath
@@ -358,7 +413,11 @@ impl World<'_> {
                 .flat_map(|y| (0..self.map.width()).map(move |x| Point { x, y }))
                 .filter(|p| self.deep(*p))
                 .collect();
-            find(&water).or_else(|| find(&[]))
+            if water.is_empty() {
+                find(&[])
+            } else {
+                find(&water).or_else(|| find(&[]))
+            }
         } else {
             find(&[])
         }?;
@@ -399,5 +458,97 @@ impl World<'_> {
             route.moves = trial.elapsed_moves() - self.elapsed_moves();
         }
         Some(route)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::checkout::data,
+        overmap::{Frontier, Overmap, RegionCoord, Site},
+        Calendar, Direction, Posture, Wave,
+    };
+
+    /// What: hoisted `movement_pricer` matches `movement_cost` bit-for-bit across
+    /// stances, speeds, and leg encumbrance, and Evac Shelter routes to East and
+    /// South exits (both normal and sinking-swimmer across the river) stay fast.
+    /// Why: guards `[LPB-01]` against A* edge-pricing regressions and river hangs.
+    /// How: compares pricer output across a parameter grid, then plans East/South
+    /// routes on Dusk Valley seed 42 before and after overloading into sinking load.
+    #[test]
+    fn movement_pricer_matches_movement_cost_and_evac_routes_stay_fast() {
+        let catalog = data();
+        let region = Overmap::new(42);
+        let shelter = region.landmark(Site::Shelter).expect("evac shelter");
+        let mut world = World::new(region.generate_layered(catalog).unwrap(), shelter).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(catalog)).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_mobility(0).unwrap();
+        world.enable_needs().unwrap();
+        let calendar = Calendar::default();
+        world.enable_settlement(calendar).unwrap();
+        world.enable_senses(calendar).unwrap();
+        world.enable_environment(calendar, 42).unwrap();
+
+        for posture in [Posture::Standing, Posture::Crouching, Posture::Prone] {
+            world.set_posture(posture).unwrap();
+            for running in [false, true] {
+                for speed in [50u32, 100, 125] {
+                    let pricer = world.movement_pricer(running, speed);
+                    for base in [100u32, 141, 200, 350] {
+                        for diagonal in [false, true] {
+                            let want = elapsed_at_speed(
+                                world.movement_cost(base, diagonal, running),
+                                speed,
+                            );
+                            assert_eq!(
+                                pricer(base, diagonal),
+                                want,
+                                "mismatch for posture={posture:?} running={running} speed={speed} base={base} diag={diagonal}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        world.set_posture(Posture::Standing).unwrap();
+
+        let frontier = Frontier::new(42);
+        let east = frontier
+            .exit(RegionCoord::VALLEY, world.map(), Direction::East)
+            .expect("east exit");
+        let south = frontier
+            .exit(RegionCoord::VALLEY, world.map(), Direction::South)
+            .expect("south exit");
+
+        let t0 = std::time::Instant::now();
+        let east_route = world.walking_route(east).expect("east exit reachable");
+        let south_route = world.walking_route(south).expect("south exit reachable");
+        let normal_ms = t0.elapsed().as_millis();
+        assert!(!east_route.steps.is_empty() && !south_route.steps.is_empty());
+        assert!(
+            normal_ms < 1_000,
+            "Evac Shelter East+South routing regressed to {normal_ms} ms"
+        );
+
+        // Overload survivor past sinking threshold (swim_cost >= 500) so avoid_water
+        // triggers both the dry search and deep-water river crossing check.
+        let anvil = catalog.item_kind("anvil").expect("anvil item");
+        world.give_starting_item(anvil).unwrap();
+        assert!(
+            world.swim_cost().is_some_and(|c| c >= 500),
+            "expected sinking swim_cost >= 500, got {:?}",
+            world.swim_cost()
+        );
+        let t1 = std::time::Instant::now();
+        let _heavy_east = world.walking_route(east).expect("heavy east reachable");
+        let _heavy_south = world.walking_route(south);
+        let heavy_ms = t1.elapsed().as_millis();
+        assert!(
+            heavy_ms < 1_000,
+            "Sinking-swimmer Evac Shelter East+South routing regressed to {heavy_ms} ms"
+        );
     }
 }

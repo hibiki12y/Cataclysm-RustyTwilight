@@ -354,3 +354,135 @@ fn a_house_basement_is_not_the_shelter() {
     stairs.travel(&mut restored).unwrap();
     restored.validate_site_zones(Some(stairs)).unwrap();
 }
+
+/// What: settling `office_tower_hiddenlab` under `Wave::CURRENT` packs stackable
+/// `paper` piles into one object per stack (preserving all sheets and snapshot
+/// round-trip), while closed-gate `0.209.0` preserves legacy single-sheet stacks
+/// and rejects tampered snapshots with `loose > default_charges` on `paper`.
+/// Why: guards `[LPB-02]` against `office_tower_hiddenlab`'s 38k-item explosion
+/// and verifies strict `W_MAPGEN_RULES` wave gating.
+/// How: builds and enters `office_tower_hiddenlab` z=0 in `Wave::CURRENT`, checks
+/// counts/sheets/snapshot parity, then verifies a synthetic `paper` spawn under
+/// `Wave::of_release("0.209.0")`.
+#[test]
+fn office_tower_hiddenlab_packs_stackable_paper_and_gates_legacy_wave() {
+    use crt_core::{Calendar, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    let (data, maps, sites, _) = checkout();
+    let region = Overmap::new(42);
+    let home = region.landmark(Site::Shelter).unwrap();
+    let new_campaign = |wave: Wave| {
+        let mut w = World::new(region.generate(data).unwrap(), home).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w
+    };
+
+    let floor = sites
+        .build_floor(data, maps, "office_tower_hiddenlab", 0, 42)
+        .unwrap();
+    let mut w = new_campaign(Wave::CURRENT);
+    w.enter_zone(
+        "office_tower_hiddenlab:z0",
+        Some(World::from_sector(floor.generated, 42).unwrap()),
+    )
+    .unwrap();
+
+    let total_instances = w.instances().count();
+    let paper_stacks: Vec<(u64, u16)> = w
+        .instances()
+        .filter(|it| w.item_id(it.kind) == "paper")
+        .map(|it| (it.id, w.pack_charges(it.id).unwrap_or(1)))
+        .collect();
+    let total_sheets: u64 = paper_stacks.iter().map(|&(_, n)| u64::from(n)).sum();
+    let max_stack = paper_stacks.iter().map(|&(_, n)| n).max().unwrap_or(0);
+    assert!(
+        total_instances < 3_000,
+        "expected compact instance count, got {total_instances}"
+    );
+    assert!(
+        !paper_stacks.is_empty() && paper_stacks.len() <= 200,
+        "expected stacked paper piles, got {}",
+        paper_stacks.len()
+    );
+    assert!(
+        total_sheets >= 10_000 && max_stack >= 100,
+        "expected preserved paper sheets (total={total_sheets}, max_stack={max_stack})"
+    );
+
+    // Mid-state save/resume round-trip preserves exact stacked paper counts and snapshot bytes.
+    let snap = w.snapshot().unwrap();
+    let mut reloaded = new_campaign(Wave::CURRENT);
+    reloaded
+        .restore_snapshot(&snap, |zone| {
+            assert_eq!(zone, "office_tower_hiddenlab:z0");
+            let regen = sites
+                .build_floor(data, maps, "office_tower_hiddenlab", 0, 42)
+                .unwrap();
+            World::from_sector(regen.generated, 42)
+        })
+        .unwrap();
+    assert_eq!(
+        serde_json::to_vec(&snap).unwrap(),
+        serde_json::to_vec(&reloaded.snapshot().unwrap()).unwrap()
+    );
+
+    // Closed-gate `0.209.0` keeps legacy 1-sheet paper stacks and rejects loose > 1.
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["...", "...", "..."],
+        "fill_ter": "t_floor",
+        "place_items": [{
+            "item": [{"item": "paper", "charges": [25, 25], "prob": 100}],
+            "x": 2,
+            "y": 1,
+            "chance": 100
+        }]
+    }))
+    .unwrap();
+    let gen_paper = || {
+        let g = spec.build_populated(data, 7).unwrap();
+        World::from_sector(g, 7)
+    };
+    let legacy_wave = Wave::of_release("0.209.0").unwrap();
+    let mut current = new_campaign(Wave::CURRENT);
+    current
+        .enter_zone("paper_room", Some(gen_paper().unwrap()))
+        .unwrap();
+    let cur_papers: Vec<u16> = current
+        .instances()
+        .filter(|it| current.item_id(it.kind) == "paper")
+        .map(|it| current.pack_charges(it.id).unwrap_or(1))
+        .collect();
+    assert_eq!(cur_papers, vec![25]);
+
+    let mut legacy = new_campaign(legacy_wave);
+    legacy
+        .enter_zone("paper_room", Some(gen_paper().unwrap()))
+        .unwrap();
+    let old_papers: Vec<u16> = legacy
+        .instances()
+        .filter(|it| legacy.item_id(it.kind) == "paper")
+        .map(|it| legacy.pack_charges(it.id).unwrap_or(1))
+        .collect();
+    assert_eq!(old_papers.len(), 25);
+    assert!(old_papers.iter().all(|&n| n == 1));
+
+    // Tampered 0.209.0 snapshot with loose=25 on paper must be rejected.
+    let mut bad: serde_json::Value = serde_json::to_value(legacy.snapshot().unwrap()).unwrap();
+    let first_paper = bad["zones"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .flat_map(|zone| zone["ground"].as_array_mut().unwrap().iter_mut())
+        .find(|row| row["object"]["kind"] == "paper")
+        .expect("paper row in legacy snapshot");
+    first_paper["loose"] = json!(25);
+    let bad_snap = serde_json::from_value(bad).unwrap();
+    let mut check_old = new_campaign(legacy_wave);
+    assert!(check_old
+        .restore_snapshot(&bad_snap, |_| gen_paper())
+        .is_err());
+}

@@ -26,6 +26,9 @@ struct Outfit {
     /// A BN basin such as a bathtub, a toilet or a gas pump keeps loose
     /// liquid without a vessel.
     basins: bool,
+    /// Pack stackable non-liquid materials (such as `paper`) up to `u16::MAX`
+    /// charges per stack during mapgen settlement under `W_MAPGEN_RULES`.
+    stack_materials: bool,
     carrier_zone: String,
     carrier_path: Vec<usize>,
     carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
@@ -97,6 +100,7 @@ impl World<'_> {
             candidates: Vec::new(),
             issued: StartingEquipment::default(),
             basins: false,
+            stack_materials: false,
             carrier_zone: if carrier_targets.is_empty() {
                 String::new()
             } else {
@@ -143,6 +147,22 @@ impl World<'_> {
         self.place_bn_ground(origin, stack, false)
     }
 
+    pub(super) fn place_found_stack(
+        &mut self,
+        origin: Point,
+        stack: &[StartingItem],
+        stack_materials: bool,
+    ) -> Result<Vec<u64>> {
+        self.place_bn_ground_with(
+            origin,
+            stack,
+            false,
+            stack_materials,
+            "",
+            std::collections::BTreeMap::new(),
+        )
+    }
+
     /// With `basins`, loose liquid saved in a `LIQUIDCONT` square stays loose.
     /// Otherwise it is packaged in the liquid's default container.
     pub(in crate::world) fn place_bn_ground(
@@ -162,12 +182,25 @@ impl World<'_> {
         zone: &str,
         carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
     ) -> Result<Vec<u64>> {
+        self.place_bn_ground_with(origin, stack, basins, false, zone, carrier_targets)
+    }
+
+    fn place_bn_ground_with(
+        &mut self,
+        origin: Point,
+        stack: &[StartingItem],
+        basins: bool,
+        stack_materials: bool,
+        zone: &str,
+        carrier_targets: std::collections::BTreeMap<Vec<usize>, usize>,
+    ) -> Result<Vec<u64>> {
         ensure!(self.map.at(origin).is_some(), "BN stack outside the map");
         let mut outfit = Outfit {
             origin,
             candidates: vec![],
             issued: StartingEquipment::default(),
             basins,
+            stack_materials,
             carrier_zone: if carrier_targets.is_empty() {
                 String::new()
             } else {
@@ -886,7 +919,11 @@ impl Outfit {
                 let mut left = uses;
                 ensure!(left > 0, "empty starting pack");
                 let mut pack = id;
-                let max = pack_size(data, kind);
+                let max = if self.stack_materials && super::found::is_charge_stackable(data, kind) {
+                    u16::MAX
+                } else {
+                    pack_size(data, kind)
+                };
                 while left > 0 {
                     let n = u16::try_from(left).map_or(max, |n| n.min(max));
                     if n != def.default_charges {

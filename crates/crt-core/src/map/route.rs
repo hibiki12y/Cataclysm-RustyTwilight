@@ -110,21 +110,34 @@ impl PassageCache {
         Arc::make_mut(&mut self.entries)[index] = next;
     }
 
-    fn min_with(&self, overrides: &BTreeMap<usize, Option<Passage>>) -> Option<u16> {
-        let mut removed: BTreeMap<u16, u32> = BTreeMap::new();
+    fn min_with_overrides(&self, indices: &[usize], values: &[Option<Passage>]) -> Option<u16> {
+        if indices.is_empty() {
+            return self.costs.keys().next().copied();
+        }
+        let mut removed: Vec<(u16, u32)> = Vec::new();
         let mut added_min: Option<u16> = None;
-        for (&index, &next) in overrides {
+        for &index in indices {
             if let Some(old) = self.entries[index].filter(|p| p.cost > 0) {
-                *removed.entry(old.cost).or_insert(0) += 1;
+                if let Some(entry) = removed.iter_mut().find(|(cost, _)| *cost == old.cost) {
+                    entry.1 += 1;
+                } else {
+                    removed.push((old.cost, 1));
+                }
             }
-            if let Some(p) = next.filter(|p| p.cost > 0) {
+            if let Some(p) = values[index].filter(|p| p.cost > 0) {
                 added_min = Some(added_min.map_or(p.cost, |cur| cur.min(p.cost)));
             }
         }
         let base_min = self
             .costs
             .iter()
-            .find(|(cost, &count)| count > removed.get(*cost).copied().unwrap_or(0))
+            .find(|&(&cost, &count)| {
+                let dropped = removed
+                    .iter()
+                    .find(|(c, _)| *c == cost)
+                    .map_or(0, |&(_, n)| n);
+                count > dropped
+            })
             .map(|(&cost, _)| cost);
         match (base_min, added_min) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -142,15 +155,21 @@ struct RouteScratch {
     previous: Vec<Option<(usize, Direction)>>,
     opened: Vec<bool>,
     queue: BinaryHeap<Reverse<(u64, u64, usize)>>,
+    override_epoch: u32,
+    override_seen: Vec<u32>,
+    override_val: Vec<Option<Passage>>,
+    override_indices: Vec<usize>,
 }
 
 impl RouteScratch {
-    fn prepare(&mut self, len: usize) -> u32 {
+    fn prepare(&mut self, len: usize) -> (u32, u32) {
         if self.seen.len() < len {
             self.seen.resize(len, 0);
             self.costs.resize(len, u64::MAX);
             self.previous.resize(len, None);
             self.opened.resize(len, false);
+            self.override_seen.resize(len, 0);
+            self.override_val.resize(len, None);
         }
         if self.epoch == u32::MAX {
             self.seen.fill(0);
@@ -158,8 +177,23 @@ impl RouteScratch {
         } else {
             self.epoch += 1;
         }
+        if self.override_epoch == u32::MAX {
+            self.override_seen.fill(0);
+            self.override_epoch = 1;
+        } else {
+            self.override_epoch += 1;
+        }
+        self.override_indices.clear();
         self.queue.clear();
-        self.epoch
+        (self.epoch, self.override_epoch)
+    }
+
+    fn set_override(&mut self, ov_epoch: u32, index: usize, value: Option<Passage>) {
+        if self.override_seen[index] != ov_epoch {
+            self.override_seen[index] = ov_epoch;
+            self.override_indices.push(index);
+        }
+        self.override_val[index] = value;
     }
 }
 
@@ -268,70 +302,111 @@ impl<'a> Map<'a> {
         avoid: impl IntoIterator<Item = Point>,
         latches: bool,
         adjust: impl Fn(u32, bool) -> u32,
+        decks_and_wall: (&BTreeMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
+    ) -> Option<Route> {
+        self.route_with_budget(
+            from,
+            to,
+            distance,
+            open_cost,
+            avoid,
+            latches,
+            adjust,
+            decks_and_wall,
+            None,
+        )
+    }
+
+    /// Like [`Self::route_with`], stopping deterministically after `max_expansions`
+    /// expanded states (excluding the target itself) so unreachable queries remain
+    /// bounded in CPU time.
+    #[allow(clippy::too_many_arguments)] // Each caller has its own costs.
+    pub(crate) fn route_with_budget(
+        &self,
+        from: Point,
+        to: Point,
+        distance: Distance,
+        open_cost: u32,
+        avoid: impl IntoIterator<Item = Point>,
+        latches: bool,
+        adjust: impl Fn(u32, bool) -> u32,
         (decks, wall): (&BTreeMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
+        max_expansions: Option<usize>,
     ) -> Option<Route> {
         let origin = self.index(from)?;
         let target = self.index(to)?;
         if !decks.contains_key(&from) {
             self.walk_cost(self.cells[origin])?;
         }
-        let mut overrides: BTreeMap<usize, Option<Passage>> = BTreeMap::new();
-        // A vehicle square replaces the ground below it. A blocked one under
-        // the walker costs nothing to leave.
-        for (&at, deck) in decks {
-            let Some(index) = self.index(at) else {
-                continue;
-            };
-            let cost = deck.cost.filter(|_| !(deck.shut && index == origin));
-            let value = match cost {
-                Some(cost) => Some(Passage { cost, opens: false }),
-                None if index == origin => Some(Passage {
-                    cost: 0,
-                    opens: false,
-                }),
-                None => None,
-            };
-            overrides.insert(index, value);
-        }
-        // What the caller avoids stays shut, also on a vehicle square.
-        for index in avoid
-            .into_iter()
-            .filter_map(|pos| self.index(pos))
-            .filter(|i| *i != origin)
-        {
-            overrides.insert(index, None);
-        }
         let base = &self.passages.entries;
-        let passable_at = |i: usize| overrides.get(&i).copied().unwrap_or(base[i]);
-        passable_at(target)?;
-        // Even the unobstructed route must pay the cheapest tile cost on every step.
-        let min = self.passages.min_with(&overrides)?;
-        let step_cost =
-            |start, end, diagonal| adjust(distance.cost(start, end, diagonal), diagonal);
-        let diagonal = u64::from(step_cost(min, min, true));
-        let straight = u64::from(step_cost(min, min, false));
-        let estimate = |p: Point| {
-            let (dx, dy) = (p.x.abs_diff(to.x), p.y.abs_diff(to.y));
-            u64::from(dx.min(dy)) * diagonal + u64::from(dx.abs_diff(dy)) * straight
-        };
         let width = usize::from(self.width);
         let len = self.cells.len();
+        let has_decks = !decks.is_empty();
         ROUTE_SCRATCH.with(|cell| {
             let mut scratch = cell.borrow_mut();
-            let epoch = scratch.prepare(len);
+            let (epoch, ov_epoch) = scratch.prepare(len);
+            // A vehicle square replaces the ground below it. A blocked one under
+            // the walker costs nothing to leave.
+            for (&at, deck) in decks {
+                let Some(index) = self.index(at) else {
+                    continue;
+                };
+                let cost = deck.cost.filter(|_| !(deck.shut && index == origin));
+                let value = match cost {
+                    Some(cost) => Some(Passage { cost, opens: false }),
+                    None if index == origin => Some(Passage {
+                        cost: 0,
+                        opens: false,
+                    }),
+                    None => None,
+                };
+                scratch.set_override(ov_epoch, index, value);
+            }
+            // What the caller avoids stays shut, also on a vehicle square.
+            for index in avoid
+                .into_iter()
+                .filter_map(|pos| self.index(pos))
+                .filter(|i| *i != origin)
+            {
+                scratch.set_override(ov_epoch, index, None);
+            }
             let RouteScratch {
                 seen,
                 costs,
                 previous,
                 opened,
                 queue,
+                override_seen,
+                override_val,
+                override_indices,
                 ..
             } = &mut *scratch;
+            let passable_at = |i: usize| {
+                if override_seen[i] == ov_epoch {
+                    override_val[i]
+                } else {
+                    base[i]
+                }
+            };
+            passable_at(target)?;
+            // Even the unobstructed route must pay the cheapest tile cost on every step.
+            let min = self
+                .passages
+                .min_with_overrides(override_indices, override_val)?;
+            let step_cost =
+                |start, end, diagonal| adjust(distance.cost(start, end, diagonal), diagonal);
+            let diagonal = u64::from(step_cost(min, min, true));
+            let straight = u64::from(step_cost(min, min, false));
+            let estimate = |p: Point| {
+                let (dx, dy) = (p.x.abs_diff(to.x), p.y.abs_diff(to.y));
+                u64::from(dx.min(dy)) * diagonal + u64::from(dx.abs_diff(dy)) * straight
+            };
             seen[origin] = epoch;
             costs[origin] = 0;
             previous[origin] = None;
             opened[origin] = false;
             queue.push(Reverse((estimate(from), 0, origin)));
+            let mut expanded = 0usize;
             while let Some(Reverse((_, spent, current))) = queue.pop() {
                 if seen[current] != epoch || spent != costs[current] {
                     continue;
@@ -354,7 +429,7 @@ impl<'a> Map<'a> {
                         let end = passable_at(at)?;
                         let diagonal = next.x != before.x && next.y != before.y;
                         moves += u64::from(step_cost(start.cost, end.cost, diagonal));
-                        let deck = decks.get(&next);
+                        let deck = if has_decks { decks.get(&next) } else { None };
                         // An earlier step can have opened this door as well.
                         let opens = end.opens || opened[at] && !open.contains(&(next_index as u32));
                         if opens {
@@ -376,6 +451,12 @@ impl<'a> Map<'a> {
                         squares,
                         moves,
                     });
+                }
+                if let Some(limit) = max_expansions {
+                    if expanded >= limit {
+                        return None;
+                    }
+                    expanded += 1;
                 }
                 let pos = Point {
                     x: (current % width) as u16,
@@ -401,13 +482,17 @@ impl<'a> Map<'a> {
                     }
                     let step = step_cost(start.cost, end.cost, diagonal);
                     let mut opens = false;
-                    if let Some(deck) = decks.get(&next) {
-                        let parent = decks.get(&pos);
-                        if !(opened[current] && parent.is_some_and(|p| p.leaves.contains(&next))) {
-                            let outside = parent.map_or(true, |p| p.vehicle != deck.vehicle);
-                            opens = deck.opens[usize::from(outside)];
-                            if deck.shut && !opens {
-                                continue;
+                    if has_decks {
+                        if let Some(deck) = decks.get(&next) {
+                            let parent = decks.get(&pos);
+                            if !(opened[current]
+                                && parent.is_some_and(|p| p.leaves.contains(&next)))
+                            {
+                                let outside = parent.map_or(true, |p| p.vehicle != deck.vehicle);
+                                opens = deck.opens[usize::from(outside)];
+                                if deck.shut && !opens {
+                                    continue;
+                                }
                             }
                         }
                     }
@@ -730,5 +815,148 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// What: `route_with_budget` enforces deterministic node-expansion limits,
+    /// matches `route_with` once the budget suffices, handles `from == to` at
+    /// zero budget, and isolates `ROUTE_SCRATCH` override epochs across calls.
+    /// Why: guards `[LPB-01]` bounded-search determinism and O(1) overrides.
+    /// How: runs a corridor map across caps `0..=20`, then alternates distinct
+    /// `avoid` sets to prove stale overrides never leak into later queries.
+    #[test]
+    fn route_with_budget_caps_expansions_deterministically() {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [
+                "............",
+                ".##########.",
+                "............",
+            ],
+            "fill_ter": "t_floor",
+            "terrain": { "#": "t_wall" }
+        }))
+        .unwrap();
+        let map = spec.build(data()).unwrap();
+        let empty = BTreeMap::new();
+        let wall = |_: Point, _: Point| false;
+        let start = Point { x: 0, y: 0 };
+        let goal = Point { x: 11, y: 2 };
+
+        let exact = map
+            .route_with(
+                start,
+                goal,
+                Distance::Circular,
+                MOVES_PER_TURN,
+                [],
+                false,
+                |b, _| b,
+                (&empty, &wall),
+            )
+            .expect("unbounded route");
+        // Reaching start == goal needs zero expansions.
+        let trivial = map
+            .route_with_budget(
+                start,
+                start,
+                Distance::Circular,
+                MOVES_PER_TURN,
+                [],
+                false,
+                |b, _| b,
+                (&empty, &wall),
+                Some(0),
+            )
+            .expect("zero-step route at zero budget");
+        assert!(trivial.steps.is_empty());
+        // Zero and tight budgets fail deterministically before reaching goal.
+        for cap in [0usize, 1, 5] {
+            assert_eq!(
+                map.route_with_budget(
+                    start,
+                    goal,
+                    Distance::Circular,
+                    MOVES_PER_TURN,
+                    [],
+                    false,
+                    |b, _| b,
+                    (&empty, &wall),
+                    Some(cap),
+                ),
+                None,
+                "cap {cap} should stop before reaching goal"
+            );
+        }
+        // Sufficient budget returns the exact same route deterministically.
+        let bounded = map
+            .route_with_budget(
+                start,
+                goal,
+                Distance::Circular,
+                MOVES_PER_TURN,
+                [],
+                false,
+                |b, _| b,
+                (&empty, &wall),
+                Some(64),
+            )
+            .expect("bounded route");
+        assert_eq!(bounded, exact);
+
+        // Alternating avoid sets must not leak stale override entries across calls.
+        let block_east = [Point { x: 11, y: 1 }];
+        let block_west = [Point { x: 0, y: 1 }];
+        let via_west = map
+            .route_with(
+                start,
+                goal,
+                Distance::Circular,
+                MOVES_PER_TURN,
+                block_east,
+                false,
+                |b, _| b,
+                (&empty, &wall),
+            )
+            .expect("west detour");
+        let via_east = map
+            .route_with(
+                start,
+                goal,
+                Distance::Circular,
+                MOVES_PER_TURN,
+                block_west,
+                false,
+                |b, _| b,
+                (&empty, &wall),
+            )
+            .expect("east detour");
+        assert!(via_west.squares.contains(&Point { x: 0, y: 1 }));
+        assert!(via_east.squares.contains(&Point { x: 11, y: 1 }));
+        assert_eq!(
+            map.route_with(
+                start,
+                goal,
+                Distance::Circular,
+                MOVES_PER_TURN,
+                [Point { x: 0, y: 1 }, Point { x: 11, y: 1 }],
+                false,
+                |b, _| b,
+                (&empty, &wall),
+            ),
+            None
+        );
+        // Subsequent unobstructed call sees neither prior avoid block.
+        assert_eq!(
+            map.route_with(
+                start,
+                goal,
+                Distance::Circular,
+                MOVES_PER_TURN,
+                [],
+                false,
+                |b, _| b,
+                (&empty, &wall),
+            ),
+            Some(exact)
+        );
     }
 }

@@ -467,19 +467,26 @@ impl<'a> World<'a> {
         body.saturating_add(self.animal_gear_weight(m))
     }
 
-    /// BN game::walk_move charges ceil(terrain × 100 / speed + excess / 5kg).
-    pub(super) fn riding_cost(&self, base: u32) -> Option<u32> {
+    pub(super) fn riding_cost_params(&self) -> Option<(u64, u128)> {
         let m = self.ridden_animal()?;
         let excess = self
             .riding_weight(m)
             .saturating_sub(m.definition?.capacity());
         let speed = u128::from(self.riding_speed()?.max(1));
+        Some((excess, speed))
+    }
+
+    pub(super) fn riding_moves(base: u32, excess: u64, speed: u128) -> u32 {
         let numerator = u128::from(base) * 100 * 5_000_000 + u128::from(excess) * speed;
-        Some(
-            numerator
-                .div_ceil(speed * 5_000_000)
-                .min(u128::from(u32::MAX)) as u32,
-        )
+        numerator
+            .div_ceil(speed * 5_000_000)
+            .min(u128::from(u32::MAX)) as u32
+    }
+
+    /// BN game::walk_move charges ceil(terrain × 100 / speed + excess / 5kg).
+    pub(super) fn riding_cost(&self, base: u32) -> Option<u32> {
+        let (excess, speed) = self.riding_cost_params()?;
+        Some(Self::riding_moves(base, excess, speed))
     }
 
     pub(super) fn can_ride_to(&self, p: Point) -> bool {
