@@ -84,16 +84,18 @@ const DRAW: &str = r#"
     game.mapgen_functions["b_cave"] = function(data, map)
         if map.is_ot_match("road", data:east(), 1) then map:rotate(1) end
         map:set_ter_at(PointOmtMs.new(0, gapi.rng(0, 2)), TerId.new("t_floor"):int_id())
+        map:destroy(PointOmtMs.new(0, 0))
+        map:place_npc(PointOmtMs.new(1, 1))
         gapi.add_msg("x")
         math.floor(1.5)
     end
     game.mapgen_functions["a_pit"] = function() end
 "#;
 
-/// What: each mapgen function is named, and each API that it calls and CRT
-/// lacks, but not what CRT has or what is only a comment or a string.
+/// What: each API call that a mapgen function makes and CRT still lacks is
+/// named, while implemented bindings, comments, and strings stay quiet.
 /// Why: the player must learn which part of a mod does nothing.
-/// How: a mod with two functions and no hook. Read the messages.
+/// How: a mod with implemented and missing calls and no hook. Read the messages.
 #[test]
 fn missing_mapgen_api_is_named() {
     let f = Fixture::new(DRAW, "");
@@ -101,11 +103,7 @@ fn missing_mapgen_api_is_named() {
     let w = start(&data, Some(Wave::CURRENT), &["test"]);
     assert_eq!(
         messages(&w),
-        [
-            "Lua: test: CRT does not run these mapgen functions: a_pit, b_cave",
-            "Lua: test: mapgen API that CRT lacks: PointOmtMs.new, TerId.new, data:east, \
-             gapi.rng, map.is_ot_match, map:rotate, map:set_ter_at",
-        ]
+        ["Lua: test: mapgen API that CRT lacks: map:destroy, map:place_npc"]
     );
 }
 
@@ -164,7 +162,7 @@ fn a_resumed_campaign_names_the_functions_once() {
     let mut w = start(&data, Some(Wave::CURRENT), &["test"]);
     w.advance_time(10_000).unwrap();
     let said = messages(&w);
-    assert_eq!(said.len(), 3);
+    assert_eq!(said.len(), 2);
     let save = w.snapshot().unwrap();
     let mut copy = start(&data, Some(Wave::CURRENT), &["test"]);
     copy.restore_snapshot(&save, |_| unreachable!()).unwrap();

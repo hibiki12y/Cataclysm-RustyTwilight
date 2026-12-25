@@ -43,6 +43,12 @@ impl MapLibrary {
         seed: u64,
         entrances: &[Point],
     ) -> Result<GeneratedMap<'a>> {
+        // A mod may have its own `slimepit` function. A failed one leaves ours.
+        #[cfg(feature = "lua")]
+        if let Some(Ok(drawn)) = self.scripted_for(data, "slimepit_down", seed, &Default::default())
+        {
+            return Ok(drawn);
+        }
         let place = SlimePit {
             down: true,
             surface: true,
@@ -54,10 +60,7 @@ impl MapLibrary {
     }
 
     /// The `slimepit` floor under that region.
-    pub(crate) fn slime_pit_floor<'a>(
-        data: &'a Catalog,
-        seed: u64,
-    ) -> Result<GeneratedMap<'a>> {
+    pub(crate) fn slime_pit_floor<'a>(data: &'a Catalog, seed: u64) -> Result<GeneratedMap<'a>> {
         let place = SlimePit {
             down: false,
             surface: false,

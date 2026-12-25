@@ -47,10 +47,10 @@ enum State {
 }
 
 #[derive(Default, Debug)]
-pub(super) struct Index {
+pub(in crate::mapgen) struct Index {
     extra: Vec<Extra>,
     sections: BTreeMap<String, Vec<Section>>,
-    pub(super) nested: nested::Library,
+    pub(in crate::mapgen) nested: nested::Library,
 }
 
 impl Repair {
@@ -207,7 +207,7 @@ impl Index {
     }
 
     /// The weighted variants of an id. The list is empty for an unknown id.
-    pub(super) fn variants<'a>(
+    pub(in crate::mapgen) fn variants<'a>(
         &'a self,
         catalog: &'a Catalog,
         id: &str,

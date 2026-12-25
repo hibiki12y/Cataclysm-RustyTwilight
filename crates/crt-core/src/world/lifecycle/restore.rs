@@ -169,12 +169,14 @@ impl World<'_> {
                 !f.evolved || !actor.native.as_ref().is_some_and(|m| m.evolution.is_some()),
                 "mixed evolution clocks"
             );
+            let lua_hooks = self.in_wave(gates::LUA_CREATURE_HOOKS);
             f.restore_native(
                 actor,
                 initial.map.catalog(),
                 s.native_evolution,
                 now,
                 (home, original),
+                lua_hooks,
             )?;
             let data = initial.map.catalog();
             // A fish of a trap died before the birth that records it.
@@ -208,6 +210,22 @@ impl World<'_> {
                 );
             }
             let mut could_revive = false;
+            ensure!(
+                f.native_checks.is_empty()
+                    || f.forms.keys().all(|&stage| stage < f.native_checks.len()),
+                "invalid evolution redirect"
+            );
+            if f.native_checks.is_empty() {
+                let total = if advanced {
+                    f.stages.len()
+                } else {
+                    usize::from(f.evolved)
+                };
+                ensure!(
+                    (f.forms.is_empty() || lua_hooks) && f.forms.keys().all(|&stage| stage < total),
+                    "invalid evolution redirect"
+                );
+            }
             for (index, recorded) in f.stages.iter().copied().map(Some).chain(legacy).enumerate() {
                 history.advance(self, actor, data, index, due)?;
                 if let Some(turn) = f.fungus.filter(|t| usize::from(t.stage) == index) {
@@ -228,6 +246,12 @@ impl World<'_> {
                     due <= lifetime / DAY && recorded.map_or(true, |day| day == due),
                     "premature evolution"
                 );
+                let def = match f.forms.get(&index) {
+                    Some(name) => data
+                        .monster_definition(name)
+                        .context("unknown redirected monster")?,
+                    None => def,
+                };
                 actor.transform(def);
             }
             let upgrades = f.upgrades();

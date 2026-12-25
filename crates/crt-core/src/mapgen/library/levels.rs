@@ -88,6 +88,10 @@ impl MapLibrary {
         id: &str,
         seed: u64,
     ) -> Result<(GeneratedMap<'a>, bool)> {
+        #[cfg(feature = "lua")]
+        if let Some(Ok(drawn)) = self.scripted_for(data, id, seed, &Default::default()) {
+            return Ok((drawn, false));
+        }
         if id == "slimepit" {
             return Ok((Self::slime_pit_floor(data, seed)?, false));
         }

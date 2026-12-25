@@ -1693,7 +1693,13 @@ pub fn restore_authorized<'a>(
         ranged_kit: saved.ranged_kit.as_deref(),
     }
     .prepare(data, maps)?;
-    crate::compat::activate(&mut mission, data, saved.compatibility.clone(), approved)?;
+    crate::compat::activate_with_maps(
+        &mut mission,
+        data,
+        saved.compatibility.clone(),
+        approved,
+        maps,
+    )?;
     let surface = mission
         .campaign
         .as_ref()

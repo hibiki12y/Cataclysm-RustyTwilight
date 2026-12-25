@@ -43,7 +43,7 @@ impl Record {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Section {
+pub(super) struct Section {
     record: usize,
     origin: Point,
 }
@@ -54,8 +54,8 @@ struct Section {
 #[derive(Debug, Default)]
 pub struct MapLibrary {
     records: Vec<Record>,
-    sections: BTreeMap<String, Vec<(Section, u32)>>,
-    extended: Index,
+    pub(super) sections: BTreeMap<String, Vec<(Section, u32)>>,
+    pub(super) extended: Index,
     starts: Option<Index>,
     /// The same records as `starts`, read with the new rules.
     rules: Option<Index>,
@@ -67,6 +67,12 @@ pub struct MapLibrary {
     levels: levels::Levels,
     collapsed: BTreeMap<i8, (Targets, Value)>,
     pub(super) extras: extras::Extras,
+    /// The `"method": "lua"` records: function and weight for each id.
+    #[cfg(feature = "lua")]
+    pub(super) lua_records: BTreeMap<String, Vec<(String, u32)>>,
+    /// The functions of the approved mods, once a campaign allows them.
+    #[cfg(feature = "lua")]
+    pub(super) scripts: std::sync::Mutex<Option<std::sync::Arc<super::scripted::Scripts>>>,
 }
 
 impl MapLibrary {
@@ -96,6 +102,10 @@ impl MapLibrary {
 
     /// Whether `build` can generate this id.
     pub fn has_map(&self, catalog: &Catalog, id: &str) -> bool {
+        #[cfg(feature = "lua")]
+        if self.has_script_map(id) {
+            return true;
+        }
         self.sections.contains_key(id) || self.extended.variants(catalog, id).next().is_some()
     }
 
@@ -222,6 +232,10 @@ impl MapLibrary {
         around: &super::Neighbors,
         turns: u16,
     ) -> Result<GeneratedMap<'a>> {
+        #[cfg(feature = "lua")]
+        if let Some(drawn) = self.scripted_for(catalog, id, seed, around) {
+            return drawn;
+        }
         let index = self.rules.as_ref().context("start map index not loaded")?;
         if turns % 4 == 0 && !self.redraws(catalog, id) {
             return self.build_populated(catalog, id, seed);
@@ -330,6 +344,10 @@ impl MapLibrary {
         seed: u64,
         special: bool,
     ) -> Result<(GeneratedMap<'a>, u16)> {
+        #[cfg(feature = "lua")]
+        if let Some(drawn) = self.scripted_for(catalog, id, seed, &Default::default()) {
+            return Ok((drawn?, 0));
+        }
         let index = self.starts.as_ref().context("start map index not loaded")?;
         let mut variants: Vec<_> = index.variants(catalog, id).collect();
         if variants.is_empty() && special {
@@ -376,6 +394,10 @@ impl MapLibrary {
         id: &str,
         seed: u64,
     ) -> Result<GeneratedMap<'a>> {
+        #[cfg(feature = "lua")]
+        if let Some(drawn) = self.scripted_for(catalog, id, seed, &Default::default()) {
+            return drawn;
+        }
         let strict = self.sections.get(id);
         let variants = strict.map_or_else(
             || self.extended.variants(catalog, id).collect(),
@@ -468,6 +490,10 @@ impl MapLibrary {
                     self.lab_methods.insert(id.to_owned());
                 }
             }
+        }
+        #[cfg(feature = "lua")]
+        if entry["method"] == "lua" && entry["disabled"] != true {
+            self.add_script_record(&entry);
         }
         if entry["method"] != "json" || entry["disabled"] == true {
             return Ok(());
@@ -736,6 +762,10 @@ impl MapLibrary {
         id: &str,
         seed: u64,
     ) -> Result<GeneratedMap<'a>> {
+        #[cfg(feature = "lua")]
+        if let Some(drawn) = self.scripted_for(data, id, seed, &Default::default()) {
+            return drawn;
+        }
         if self.lab_method(id) {
             return super::sites::lab::underground(data, self, id, seed);
         }

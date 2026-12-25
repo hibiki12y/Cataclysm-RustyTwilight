@@ -3,14 +3,18 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use crt_core::overmap::{Frontier, LevelCoord, Overmap, RegionCoord, RegionKind, Vertical, SECTOR_SIZE};
+use crt_core::overmap::{
+    Frontier, LevelCoord, Overmap, RegionCoord, RegionKind, Vertical, SECTOR_SIZE,
+};
 use crt_core::{Catalog, GeneratedMap, MapLibrary, Point, Wave, World};
 
 fn checkout() -> &'static (Catalog, MapLibrary) {
     static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
     DATA.get_or_init(|| {
-        Catalog::load_with_start_maps(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
-            .unwrap()
+        Catalog::load_with_start_maps(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap()
     })
 }
 
@@ -47,10 +51,15 @@ fn a_slime_pit_region_leads_down_and_up() {
         w.enable_wave(Wave::CURRENT).unwrap();
         w
     };
-    let surface = || World::from_sector(GeneratedMap {
-        map: region.generated.map.clone(),
-        spawns: region.generated.spawns.clone(),
-    }, region.seed);
+    let surface = || {
+        World::from_sector(
+            GeneratedMap {
+                map: region.generated.map.clone(),
+                spawns: region.generated.spawns.clone(),
+            },
+            region.seed,
+        )
+    };
     let mut world = home();
     let dest = surface().unwrap();
     world

@@ -143,4 +143,20 @@ mod tests {
             assert_eq!(game.mission.phase.finished(), answer == 2);
         }
     }
+
+    /// What: a survivor who dies in a list still sets off an armed switch.
+    /// How: arm it, take the last hit point and press a key of a list.
+    #[test]
+    fn a_death_outside_an_action_fires_the_switch() {
+        let mut game = implanted();
+        game.mission.world.set_bionic("bio_minirose", true).unwrap();
+        game.mission
+            .world
+            .injure(crt_core::BodyPart::Torso, 1000)
+            .unwrap();
+        assert_eq!(game.mission.world.hp(), 0);
+        assert!(game.mission.world.has_bionic("bio_minirose"));
+        game.key('i').unwrap();
+        assert!(!game.mission.world.has_bionic("bio_minirose"));
+    }
 }

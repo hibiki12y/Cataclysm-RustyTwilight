@@ -36,6 +36,13 @@ impl World<'_> {
             .iter()
             .flat_map(|s| s.messages().iter().map(String::as_str))
     }
+    /// Add a Lua diagnostic line (such as a failed mapgen function) if a
+    /// session is active.
+    pub fn add_lua_notice(&mut self, text: String) {
+        if let Some(session) = &mut self.lua_session {
+            session.notice(text);
+        }
+    }
     pub(super) fn start_lua_session(&mut self, runtime: &LuaRuntime) -> Result<()> {
         let Some(session) = Session::new(runtime, self.lua_calls())? else {
             return Ok(());
@@ -64,8 +71,12 @@ impl World<'_> {
         next.lua_session = Some(session);
         next.start_callback_kit()?;
         next.start_rpg()?;
+        let imported = next.lua_import.is_some();
         next.settle_lua_import();
         next.lua_trait_baseline();
+        if !imported {
+            next.lua_gain_starting_traits();
+        }
         next.lua_actors(false)?;
         let ids = next
             .vehicles()

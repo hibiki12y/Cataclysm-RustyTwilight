@@ -37,6 +37,8 @@ impl Mods {
                  "flags":["IMMOBILE"]},
                 {"type":"MONSTER","id":"kit","name":"kit","symbol":"k","hp":10,"speed":0,
                  "flags":["IMMOBILE"],"upgrades":{"age_grow":1,"into":"adult"}},
+                {"type":"MONSTER","id":"other","name":"other","symbol":"o","hp":30,"speed":0,
+                 "flags":["IMMOBILE"]},
                 {"type":"mutation","id":"GLOWER","name":"glower","points":1,"description":"x",
                  "active":true,"lumination":[["torso",20]]}
             ])
@@ -223,6 +225,68 @@ fn a_refused_monster_does_not_evolve() {
         assert_eq!(kinds, [expected]);
         assert_eq!(!said(&w).is_empty(), !script.is_empty(), "{:?}", said(&w));
     }
+}
+
+const EVOLVE_OTHER: &str = r#"
+game.add_hook("on_monster_try_evolve", function(p)
+    return { into = MonsterTypeId.new("other") }
+end)
+"#;
+
+/// What: a hook may name the form that the monster takes, and save/restore
+/// keeps that form. How: the script names a third monster while the young one
+/// grows up, then the world is saved and restored.
+#[test]
+fn a_hook_names_the_new_form() {
+    let mods = Mods::new(EVOLVE_OTHER);
+    let data = mods.data();
+    let fresh = || {
+        let mut w = world(&data, Some(Wave::CURRENT));
+        w.enable_lifecycle(51).unwrap();
+        w.spawn_monster(Point { x: 2, y: 0 }, "kit").unwrap();
+        w.enable_lua(&data.start_lua(&["tables"]).unwrap()).unwrap();
+        w
+    };
+    let mut w = fresh();
+    w.advance_time(25 * 3600 * MOVES_PER_TURN).unwrap();
+    let kinds: Vec<_> = w.monsters().iter().map(|m| m.kind.id()).collect();
+    assert_eq!(kinds, ["other"]);
+    let saved = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+    let mut copy = fresh();
+    copy.restore_snapshot(&serde_json::from_slice(&saved).unwrap(), |_| unreachable!())
+        .unwrap();
+    let kinds: Vec<_> = copy.monsters().iter().map(|m| m.kind.id()).collect();
+    assert_eq!(kinds, ["other"]);
+    assert_eq!(
+        serde_json::to_vec(&copy.snapshot().unwrap()).unwrap(),
+        saved
+    );
+}
+
+/// What: the traits that a new survivor starts with reach `on_gain` once. How:
+/// hold the trait before the script starts, then reload and wait.
+#[test]
+fn starting_traits_reach_the_mod() {
+    let mods = Mods::new(POWER);
+    let data = mods.data();
+    let holder = || {
+        let mut w = world(&data, Some(Wave::CURRENT));
+        w.enable_mutations(&["GLOWER"]).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_mutation_progression().unwrap();
+        w.enable_mutation_powers().unwrap();
+        w.enable_lua(&data.start_lua(&["tables"]).unwrap()).unwrap();
+        w
+    };
+    let w = holder();
+    assert_eq!(said(&w), ["tables: gain GLOWER true"]);
+    let saved = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+    let mut copy = holder();
+    copy.restore_snapshot(&serde_json::from_slice(&saved).unwrap(), |_| unreachable!())
+        .unwrap();
+    let told = said(&copy).len();
+    copy.apply(Action::Wait);
+    assert_eq!(said(&copy).len(), told, "{:?}", said(&copy));
 }
 
 /// What: a game of a released wave calls no table entry. How: cast with the

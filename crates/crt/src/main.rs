@@ -1980,8 +1980,14 @@ fn run() -> Result<()> {
                         }
                     }
                     let setup = compatibility.setup(&data, plan.as_ref(), imported)?;
-                    compat::activate(&mut game, &data, setup, approved)?;
+                    compat::activate_with_maps(&mut game, &data, setup, approved, maps)?;
                     game.activate_start()?;
+                    #[cfg(feature = "lua")]
+                    if let Some(maps) = maps {
+                        for line in maps.take_mapgen_notices() {
+                            game.world.add_lua_notice(line);
+                        }
+                    }
                     Session::new(game)
                 }
             };

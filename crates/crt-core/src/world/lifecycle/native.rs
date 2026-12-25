@@ -4,7 +4,7 @@
 use super::{Fate, Monster, World, MAX_STAGES, MOVES_PER_TURN};
 use crate::Wave;
 use crate::{fingerprint::Fingerprint, world::bn_save::NativeEvolution, Catalog};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::sync::Arc;
 
 /// Which attacks a new form starts anew.
@@ -130,12 +130,20 @@ impl World<'_> {
             }
             // A refused upgrade stays due. The placement of an import is not
             // asked: a restored world rebuilds it without scripts.
+            #[allow(unused_mut)]
+            let mut redirected: Option<String> = None;
             #[cfg(feature = "lua")]
             if at > 0 && next.kind.id() != actor.kind.id() {
                 let (from, into) = (actor.kind.id(), next.kind.id());
                 let session = lua_session.as_mut().filter(|_| ask);
-                if !crate::world::lua_creature_evolve(session, from, from, into) {
+                let Some(named) = crate::world::lua_creature_evolve(session, from, from, into)
+                else {
                     continue;
+                };
+                let data = self.map.catalog();
+                if let Some(def) = data.monster_definition(&named).filter(|d| d.id != into) {
+                    next.transform(def);
+                    redirected = Some(def.id.clone());
                 }
             }
             if next.hp == 0 {
@@ -144,12 +152,11 @@ impl World<'_> {
             }
             *actor = next;
             if at > 0 {
-                population
-                    .changed
-                    .entry(slot)
-                    .or_default()
-                    .native_checks
-                    .push(at);
+                let fate = population.changed.entry(slot).or_default();
+                if let Some(name) = redirected {
+                    fate.forms.insert(fate.native_checks.len(), name);
+                }
+                fate.native_checks.push(at);
             }
         }
         #[cfg(feature = "lua")]
@@ -232,6 +239,7 @@ impl Fate {
         clock: Option<NativeEvolution>,
         at: u64,
         origin: (&str, usize),
+        lua_hooks: bool,
     ) -> Result<()> {
         if self.native_checks.is_empty() {
             return Ok(());
@@ -246,7 +254,12 @@ impl Fate {
                     .windows(2)
                     .all(|times| times[0] < times[1])
                 && self.native_checks.last().is_some_and(|&t| t <= last)
-                && !self.evolved,
+                && !self.evolved
+                && (self.forms.is_empty() || lua_hooks)
+                && self
+                    .forms
+                    .keys()
+                    .all(|&stage| stage < self.native_checks.len()),
             "invalid native evolution history"
         );
         let key = identity(origin.0, origin.1);
@@ -255,7 +268,7 @@ impl Fate {
             projectiles: false,
             wave: None,
         };
-        for &when in &self.native_checks {
+        for (index, &when) in self.native_checks.iter().enumerate() {
             ensure!(
                 when >= u64::from(MOVES_PER_TURN),
                 "invalid initial BN evolution"
@@ -264,6 +277,12 @@ impl Fate {
                 actor.age_native(data, clock, when, key, replay),
                 "invalid native evolution time"
             );
+            if let Some(name) = self.forms.get(&index) {
+                let def = data
+                    .monster_definition(name)
+                    .context("unknown redirected monster")?;
+                actor.transform(def);
+            }
         }
         Ok(())
     }
@@ -385,5 +404,55 @@ mod tests {
             pushed += usize::from(pup.position != PUP);
         }
         assert!(pushed > 0);
+    }
+
+    /// What: a BN-imported monster's evolution calls `on_monster_try_evolve`:
+    /// returning false leaves it unchanged, and returning `{ into = "boomer" }`
+    /// transforms it and survives save/restore.
+    /// Why: native evolution uses a separate clock from CRT's own evolution.
+    /// How: run `advance_native` with a refusal hook and a redirect hook, then
+    /// round-trip the redirected world through `snapshot` and `restore_snapshot`.
+    #[cfg(feature = "lua")]
+    #[test]
+    fn a_native_evolution_hook_refuses_and_redirects() {
+        use crate::mods::{Calls, Session};
+        let clock: NativeEvolution = serde_json::from_value(json!({
+            "turn":0,"calendar_start":0,"day_offset":0,"factor":100,"max_iters":5,
+            "always_evolve":true,"animal_scaling":0,"season_days":14
+        }))
+        .unwrap();
+        let make = |script: &str| {
+            let mut w = yard(1);
+            w.wave = Some(Wave::CURRENT);
+            w.zombies.truncate(1);
+            w.zombies[0].hp = 20;
+            w.zombies[0].loot.clear();
+            w.lifecycle.as_mut().unwrap().native_evolution = Some(clock);
+            w.lua_session = Session::for_test("t", script, Calls::new(true, |_| true));
+            w
+        };
+        let mut refused =
+            make("game.add_hook('on_monster_try_evolve', function() return false end)");
+        refused.advance_native(clock, 100, true);
+        assert_eq!(refused.zombies[0].kind.id(), "pup");
+
+        let redirect =
+            "game.add_hook('on_monster_try_evolve', function() return { into = MonsterTypeId.new('boomer') } end)";
+        let mut w = make(redirect);
+        w.elapsed_moves = 100;
+        w.advance_native(clock, 100, true);
+        assert_eq!(w.zombies[0].kind.id(), "boomer");
+        let saved = w.snapshot().unwrap();
+        let mut copy = make(redirect);
+        copy.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+        assert_eq!(copy.zombies[0].kind.id(), "boomer");
+        assert_eq!(
+            serde_json::to_vec(&copy.snapshot().unwrap()).unwrap(),
+            serde_json::to_vec(&saved).unwrap()
+        );
+
+        let mut old = make(redirect);
+        old.wave = Wave::of_release("0.209.0");
+        assert!(old.restore_snapshot(&saved, |_| unreachable!()).is_err());
     }
 }

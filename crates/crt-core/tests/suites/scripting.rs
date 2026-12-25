@@ -27,6 +27,8 @@ mod lua_hooks;
 mod lua_item_use;
 #[path = "../lua_mapgen.rs"]
 mod lua_mapgen;
+#[path = "../lua_mapgen_run.rs"]
+mod lua_mapgen_run;
 #[path = "../lua_progress.rs"]
 mod lua_progress;
 #[path = "../lua_remote.rs"]
