@@ -349,6 +349,11 @@ const RULES: &[Rule] = &[
         wave: gates::ITEMS_RUNNING_EFFECTS,
         label: "Arm grenade",
     },
+    Rule {
+        action: "FISH_ROD",
+        wave: gates::ANIMAL_FISHING,
+        label: "Fish",
+    },
 ];
 
 /// One line of the use menu.
@@ -420,6 +425,8 @@ pub enum UseDenial {
     TooDark,
     /// This map showed all that it has.
     NothingNew,
+    /// A fishing rod cannot be cast here.
+    Fishing(crate::world::FishingDenial),
 }
 
 /// What a use did to the item.
@@ -449,6 +456,7 @@ impl<'a> World<'a> {
             rule.action == action.action
                 && self.in_wave(rule.wave)
                 && (rule.action != carriers::CAPTURE || self.carriers_possible())
+                && (rule.action != "FISH_ROD" || self.fishing_enabled())
         })
     }
 
@@ -648,6 +656,12 @@ impl<'a> World<'a> {
                         denial
                     } else if combat_tools::combat_tool_needs_square(&action.action) {
                         self.combat_tool_denial(item, action)
+                    } else if action.action == "FISH_ROD" {
+                        if self.is_riding() {
+                            Some(UseDenial::Mounted)
+                        } else {
+                            self.fishing_rod_spot().err().map(UseDenial::Fishing)
+                        }
                     } else if matches!(
                         action.action.as_str(),
                         "PLAY_GAME"

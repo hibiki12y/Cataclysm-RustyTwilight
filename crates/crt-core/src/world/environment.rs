@@ -279,7 +279,13 @@ impl World<'_> {
                 let e = self.environment.as_mut().expect("enabled");
                 let changed = e.here.age_hazards(&self.map, seconds, fuel);
                 for (id, fields) in &mut e.parked {
-                    Arc::make_mut(fields).age_hazards(&self.zones.parked[id].map, seconds, fuel);
+                    if !fields.cells.is_empty() {
+                        Arc::make_mut(fields).age_hazards(
+                            &self.zones.parked[id].map,
+                            seconds,
+                            fuel,
+                        );
+                    }
                 }
                 if changed {
                     self.invalidate_visibility();
@@ -290,7 +296,9 @@ impl World<'_> {
                 let e = self.environment.as_mut().expect("enabled");
                 let changed = e.here.age_electricity(life, seconds);
                 for fields in e.parked.values_mut() {
-                    Arc::make_mut(fields).age_electricity(life, seconds);
+                    if !fields.cells.is_empty() {
+                        Arc::make_mut(fields).age_electricity(life, seconds);
+                    }
                 }
                 if changed {
                     self.invalidate_visibility();

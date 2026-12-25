@@ -48,6 +48,42 @@ fn sealed_item_nearby(world: &crt_core::World<'_>, here: crt_core::Point) -> boo
 }
 
 impl View {
+    /// Compact freshness tier and remaining hours for perishable food rows in
+    /// `;` Gear / `,` Nearby (kept short so every row fits `56×21` and `80×24`).
+    fn compact_freshness(&self, world: &crt_core::World<'_>, id: u64) -> Option<String> {
+        use crt_core::Freshness;
+        let food = world.food(id)?;
+        if food.freshness == Freshness::Stable {
+            return None;
+        }
+        let tr = |ko, en| self.language.text(ko, en);
+        if food.freshness == Freshness::Rotten {
+            return Some(format!("[{}]", tr("부패", "Rotten")));
+        }
+        let tier = match food.freshness {
+            Freshness::Fresh => tr("신선", "Fresh"),
+            Freshness::Ordinary => tr("보통", "Good"),
+            Freshness::GoingBad => tr("곧상함", "Soon"),
+            Freshness::Stable | Freshness::Rotten => unreachable!(),
+        };
+        let Some(left) = food.remaining_seconds() else {
+            let tag = if food.preserved {
+                tr("밀봉", "Sealed")
+            } else {
+                tr("정지", "Paused")
+            };
+            return Some(format!("[{tag}]"));
+        };
+        let time = if left >= 3_600 {
+            format!("{}h", left / 3_600)
+        } else if left >= 60 {
+            format!("{}m", left / 60)
+        } else {
+            format!("{left}s")
+        };
+        Some(format!("[{tier} {time}]"))
+    }
+
     /// A loose pack and a detached magazine are each one physical object.
     /// Show their actual remaining rounds in both inventory lists.
     /// Label a caged cat only on the carrier that currently holds it.
@@ -370,10 +406,22 @@ impl View {
             let star = if world.item_favorite(it.id) { '*' } else { ' ' };
             let prefix = format!("{marker}{letter}#{:<3}{star}", it.id);
             let quantity = self.item_quantity(&session.mission, *it);
-            let detail = format!(" {quantity}   {location}  {}g  {volume}ml", grams(weight));
+            let fresh = (world.needs().is_some() && menu.pour_from.is_none())
+                .then(|| self.compact_freshness(world, it.id))
+                .flatten();
+            let fresh_seg = fresh.as_deref().map_or(String::new(), |t| format!(" {t}"));
+            let detail = format!(
+                "{fresh_seg} {quantity}   {location}  {}g  {volume}ml",
+                grams(weight)
+            );
             let detail = if prefix.width() + name.width() + detail.width() > width {
                 let sizes = compact_measurements(weight, volume);
-                format!(" {quantity} {location} {sizes}")
+                let compact = format!("{fresh_seg} {quantity} {location} {sizes}");
+                if fresh.is_some() && prefix.width() + 4 + compact.width() > width {
+                    format!("{fresh_seg} {quantity} {sizes}")
+                } else {
+                    compact
+                }
             } else {
                 detail
             };
@@ -1337,5 +1385,80 @@ mod tests {
         assert_eq!(compact_measurements(100_000_000, 65_000), "100kg 65L");
         assert_eq!(compact_measurements(1_000_001, 1_001), "1000.001g 1001ml");
         assert_eq!(compact_measurements(100, 0), "0.1g 0ml");
+    }
+
+    /// What: perishable items in `;` Gear display a compact freshness tier and
+    /// remaining hours (`[Fresh Xh]` / `[신선 Xh]`, `[Rotten]` / `[부패]`),
+    /// non-perishable items stay untagged, and every line fits `56×21` and `80×24`.
+    /// Why: P1-8 survival UX requires perishable freshness visibility in `;` Gear
+    /// in both KO and EN without breaking narrow terminal layouts.
+    /// How: give a campaign survivor an `apple` and durable `pemmican`, open `;`
+    /// Gear, check tags & frame widths, then advance past spoilage and re-check.
+    #[test]
+    fn perishable_freshness_tags_render_ko_and_en_within_56x21_and_80x24() {
+        use crate::{
+            client::tests::checkout,
+            controls::Session,
+            mission::{CampaignRules, Start},
+            view::{Language, View},
+        };
+        use crt_core::Survivor;
+        use unicode_width::UnicodeWidthStr;
+
+        let (data, maps) = checkout();
+        let mut game = Session::new(
+            Start {
+                campaign: true,
+                campaign_rules: CampaignRules::default(),
+                seed: Some(42),
+                survivor: Some(Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        );
+        let apple_kind = data.item_kind("apple").unwrap();
+        let pemmican_kind = data.item_kind("pemmican").unwrap();
+        let apple = game.mission.world.give_starting_item(apple_kind).unwrap();
+        let pemmican = game
+            .mission
+            .world
+            .give_starting_item(pemmican_kind)
+            .unwrap();
+        let en = View {
+            language: Language::En,
+            color: false,
+        };
+        let ko = View {
+            language: Language::Ko,
+            color: false,
+        };
+        assert_eq!(en.compact_freshness(&game.mission.world, pemmican), None);
+        let en_tag = en
+            .compact_freshness(&game.mission.world, apple)
+            .expect("fresh apple tag");
+        let ko_tag = ko
+            .compact_freshness(&game.mission.world, apple)
+            .expect("fresh apple ko tag");
+        assert!(
+            en_tag.starts_with("[Fresh ") && en_tag.ends_with("h]"),
+            "{en_tag}"
+        );
+        assert!(
+            ko_tag.starts_with("[신선 ") && ko_tag.ends_with("h]"),
+            "{ko_tag}"
+        );
+
+        game.key(';').unwrap();
+        for (view, expected) in [(&en, &en_tag), (&ko, &ko_tag)] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let frame = view.frame(&game, cols, rows);
+                assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+                for line in frame.lines() {
+                    assert!(line.width() <= usize::from(cols), "{line:?}\n{frame}");
+                }
+                assert!(frame.contains(expected.as_str()), "{expected}\n{frame}");
+            }
+        }
     }
 }

@@ -3,7 +3,7 @@
 //! them after each recorded action, so none of them is part of a save.
 
 use super::World;
-use crate::FieldKind;
+use crate::{BodyPart, FieldKind};
 
 /// Lines that nobody takes, as in a test of the rules, stop here.
 const MOST: usize = 128;
@@ -33,6 +33,10 @@ pub enum WorldNews {
     Wail,
     /// A field touched the survivor or a resident that they see.
     Field(FieldNews),
+    /// Hypothermia or frostbite dealt HP damage to a body part.
+    ColdHarm { part: BodyPart, frostbite: bool },
+    /// Initial water fish-grade observation when casting a fishing rod.
+    FishingGrade(u8),
 }
 
 /// One line of BN `map::player_in_field` or `map::creature_in_field`.

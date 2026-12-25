@@ -336,3 +336,44 @@ fn memorial_shows_calendar_date_and_death_notice() {
         );
     }
 }
+
+/// What: a fatal 24h sepsis death sets `NeedDeath::Sepsis` and records the
+/// sepsis cause in both English and Korean memorial text.
+/// Why: P1-8 survival UX requires fatal sepsis to record its cause instead of
+/// falling back to a generic fatal wound.
+/// How: infect a campaign survivor's arm via deep bites past 24h, advance to
+/// death, and check `memorial::text` in both languages.
+#[test]
+fn sepsis_death_records_cause_in_memorial_ko_and_en() {
+    use crt_core::{BodyPart, InjuryKind, NeedDeath};
+
+    let (data, maps) = checkout();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    let w = &mut game.mission.world;
+    for _ in 0..10 {
+        w.injure_with(BodyPart::ArmR, 1, InjuryKind::Bite).unwrap();
+    }
+    w.advance_time(100).unwrap();
+    for _ in 0..58 {
+        w.injure_with(BodyPart::ArmR, 1, InjuryKind::Bite).unwrap();
+    }
+    w.advance_time(100).unwrap();
+    assert_eq!(w.hp(), 0);
+    assert_eq!(w.needs().unwrap().death, Some(NeedDeath::Sepsis));
+    game.mission.phase = Phase::Dead;
+
+    let en = memorial::text(&game, Language::En);
+    assert!(en.contains("Died of sepsis (infection)."), "{en}");
+    let ko = memorial::text(&game, Language::Ko);
+    assert!(ko.contains("패혈증(감염)으로 사망했습니다."), "{ko}");
+}

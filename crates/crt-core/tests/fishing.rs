@@ -726,3 +726,104 @@ fn a_trap_catches_while_the_survivor_is_away() {
     assert_eq!(away.tool_charges(trap), Some(0));
     back(&away);
 }
+
+/// What: `fishing_rod_basic` is exposed in `item_uses()` (gated on
+/// `ANIMAL_FISHING`), denies casting away from water or on small ponds,
+/// reports `grade_words` via `WorldNews::FishingGrade` on cast start, and
+/// emits catch or explicit miss feedback + `grade_words` on finish.
+/// Why: P1-8 survival UX requires fishing rod use-item exposure and clear
+/// water-grade and catch/miss feedback.
+/// How: check `item_uses()` on dry land, 99-tile pond, 100-tile lake, and
+/// 0.209.0 wave, then run a grade-1 basic-rod session and verify news + `said`.
+#[test]
+fn fishing_rod_use_item_reports_grade_and_miss_or_catch() {
+    use crt_core::{FishingDenial, UseDenial, WorldNews};
+
+    // Dry land: offered with FishingDenial::NoWater.
+    let dry_rows = vec!["...".to_owned(); 3];
+    let dry = Setup {
+        rows: &dry_rows,
+        items: &["fishing_rod_basic"],
+        ..Setup::default()
+    }
+    .build();
+    let rod_use = dry
+        .item_uses()
+        .into_iter()
+        .find(|u| u.action.action == "FISH_ROD")
+        .expect("fishing_rod_basic must appear in item_uses()");
+    assert_eq!(
+        rod_use.denial,
+        Some(UseDenial::Fishing(FishingDenial::NoWater))
+    );
+
+    // 99-tile pond: denied with FishingDenial::TooSmall.
+    let mut small_rows = lake(10, 10);
+    small_rows[9].replace_range(10..11, ".");
+    let small = Setup {
+        rows: &small_rows,
+        items: &["fishing_rod_basic"],
+        ..Setup::default()
+    }
+    .build();
+    let small_use = small
+        .item_uses()
+        .into_iter()
+        .find(|u| u.action.action == "FISH_ROD")
+        .unwrap();
+    assert_eq!(
+        small_use.denial,
+        Some(UseDenial::Fishing(FishingDenial::TooSmall))
+    );
+
+    // Earlier release wave (0.209.0): hidden from item_uses().
+    let old_rows = lake(10, 10);
+    let old = Setup {
+        rows: &old_rows,
+        rules: Wave::of_release("0.209.0").unwrap(),
+        items: &["fishing_rod_basic"],
+        ..Setup::default()
+    }
+    .build();
+    assert!(old
+        .item_uses()
+        .into_iter()
+        .all(|u| u.action.action != "FISH_ROD"));
+
+    // 100-tile lake (grade 1): allowed, emits FishingGrade(1) + finish catch/miss + grade words.
+    let lake_rows = lake(10, 10);
+    let mut w = Setup {
+        rows: &lake_rows,
+        survival: 0,
+        items: &["fishing_rod_basic"],
+        ..Setup::default()
+    }
+    .build();
+    let use_row = w
+        .item_uses()
+        .into_iter()
+        .find(|u| u.action.action == "FISH_ROD")
+        .unwrap();
+    assert_eq!(use_row.denial, None);
+    let (spot, grade, words) = w.fishing_rod_spot().unwrap();
+    assert_eq!(grade, 1);
+    assert_eq!(words, crt_core::fishing_grade_words(1));
+    let report = w
+        .start_work("fish", order(&w, "fish", spot), u32::MAX)
+        .unwrap();
+    assert_eq!(report.end, WorkEnd::Finished);
+    assert!(
+        w.take_news()
+            .into_iter()
+            .any(|n| n == WorldNews::FishingGrade(1)),
+        "cast start must emit FishingGrade(1)"
+    );
+    assert_eq!(report.said[0].en, "You finish fishing.");
+    if bodies(&w).is_empty() {
+        assert_eq!(report.said[1].en, "You didn't catch anything.");
+        assert_eq!(report.said[1].ko, "아무것도 낚지 못했습니다.");
+    } else {
+        assert!(report.said[1].en.starts_with("You caught: "));
+    }
+    assert_eq!(report.said[2], words);
+}

@@ -20,7 +20,7 @@ use crate::{random::Random, Point, MOVES_PER_TURN};
 pub(in crate::world) const TRIP: Suffering = Suffering {
     name: "hallu",
     wave: gates::COMBAT_HALLUCINATIONS,
-    applies: |w| w.native_modifiers.is_some(),
+    applies: |w| w.has_modifier_span("hallu"),
     act: |w, second, rolls| w.trip_second(second, rolls),
 };
 

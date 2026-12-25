@@ -93,6 +93,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     if action.action == "deploy_tent" {
         return put_up(game, item, deed);
     }
+    if action.action == "FISH_ROD" {
+        return fish(game, item, deed);
+    }
     if recreation::takes(&action.action) {
         return recreation::choose(game, item, &action.action, deed);
     }
@@ -257,6 +260,25 @@ fn deploy_refusal(reason: &str) -> Message {
         ),
     };
     Message::new(Tone::Plain, ko, en)
+}
+
+/// Cast a carried fishing rod into the best adjacent fishable water square.
+fn fish(game: &mut Session, item: u64, deed: &Deed) -> Result<Step> {
+    use crt_core::work::{Answer, Order, Target, Worker};
+    anyhow::ensure!(matches!(deed, Deed::Act('.')), "no such action");
+    let (at, _, _) = game
+        .mission
+        .world
+        .fishing_rod_spot()
+        .map_err(|_| anyhow::anyhow!("cannot fish here"))?;
+    let order = Order {
+        worker: Worker::Survivor,
+        target: Target::Square(at),
+        pick: String::new(),
+        tool: Some(item),
+        answer: Answer::None,
+    };
+    super::homestead::work::begin(game, "fish", order, u32::MAX)
 }
 
 /// Use a directional combat tool (`TAZER`, `TAZER2`, `EXTINGUISHER`) on an
@@ -1133,5 +1155,102 @@ mod tests {
             .unwrap();
         let (item, slot) = (found.item, found.slot);
         assert!(carrier(&mut game, item, slot, &Deed::Act('.')).is_err());
+    }
+
+    /// What: `fishing_rod_basic` appears in `Use item`, renders localized
+    /// `"Fish"` / `"낚시하기"` label + refusal reason away from water cleanly
+    /// within `56×21` and `80×24`, and casts beside a lake with grade words
+    /// and catch/miss feedback.
+    /// Why: P1-8 survival UX requires exposing `fishing_rod_basic` in `Use item`
+    /// with water-grade and catch/miss feedback.
+    /// How: test dry-land campaign denial + UI frame widths, then test a lake
+    /// session (`t_water_dp` 10×10) through `use-item` panel `choose`.
+    #[test]
+    fn fishing_rod_appears_in_use_item_and_renders_cleanly() {
+        // 1) Dry campaign start: fishing_rod_basic appears with localized NoWater refusal.
+        let (mut game, ids) = game(CampaignRules::default(), &["fishing_rod_basic"]);
+        let rod = ids[0];
+        let mut table = Table::new(&game);
+        send(
+            &mut table,
+            json!({"cmd": "panel", "id": "use-item"}),
+            &mut game,
+        );
+        let row = row_of(&game, rod, "FISH_ROD");
+        let choose = |action: char| {
+            json!({"cmd": "choose", "panel": "use-item", "row": row,
+                "action": action.to_string()})
+        };
+        send(&mut table, choose(SELECT), &mut game);
+        check_frames(&game, |language| {
+            vec![language.text("낚시하기", "Fish").into()]
+        });
+        let en_list = current(&game, Language::En).unwrap();
+        let en_row = en_list.rows.iter().find(|r| r.id == row).unwrap();
+        assert!(!en_row.enabled);
+        assert!(
+            en_row.detail.contains("You can't fish there!"),
+            "{en_row:?}"
+        );
+        let ko_list = current(&game, Language::Ko).unwrap();
+        let ko_row = ko_list.rows.iter().find(|r| r.id == row).unwrap();
+        assert!(
+            ko_row.detail.contains("여기서는 낚시할 수 없습니다."),
+            "{ko_row:?}"
+        );
+
+        // 2) Beside a 10×10 lake: enabled with grade words preview and finishes with feedback.
+        let (data, _) = checkout();
+        let rows: Vec<String> = (0..10).map(|_| format!(".{}", "~".repeat(10))).collect();
+        let spec: crt_core::MapSpec = serde_json::from_value(json!({
+            "rows": rows,
+            "fill_ter": "t_dirt",
+            "terrain": { "~": "t_water_dp" }
+        }))
+        .unwrap();
+        let mut world =
+            crt_core::World::new(spec.build(data).unwrap(), crt_core::Point { x: 0, y: 0 })
+                .unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.enable_lifecycle(11).unwrap();
+        world.enable_corpse_decay().unwrap();
+        world.enable_death_effects().unwrap();
+        world.enable_death_spawns().unwrap();
+        world.enable_death_blasts().unwrap();
+        let kind = data.item_kind("fishing_rod_basic").unwrap();
+        let lake_rod = world.give_starting_item(kind).unwrap();
+        let (mut lake_game, _) = self::game(CampaignRules::default(), &[]);
+        lake_game.mission.world = world;
+        lake_game.open_panel(PANEL.id).unwrap();
+        let lake_row = row_of(&lake_game, lake_rod, "FISH_ROD");
+        lake_game.pick(PANEL.id, lake_row, SELECT).unwrap();
+        let en_lake = current(&lake_game, Language::En).unwrap();
+        let r = en_lake.rows.iter().find(|r| r.id == lake_row).unwrap();
+        assert!(r.enabled, "{r:?}");
+        assert!(r.detail.contains("up to 5h"), "{r:?}");
+        assert!(
+            r.detail.contains(&crt_core::fishing_grade_words(1).en),
+            "{r:?}"
+        );
+        check_frames(&lake_game, |language| {
+            vec![language.text("낚시하기", "Fish").into()]
+        });
+        lake_game.pick(PANEL.id, lake_row, '.').unwrap();
+        assert!(lake_game.mission.world.elapsed_moves() > 0);
+        let log: Vec<&str> = lake_game
+            .history
+            .rows()
+            .map(|(_, e)| e.message.text(Language::En))
+            .collect();
+        assert!(
+            log.iter().any(|l| l.contains("You finish fishing.")),
+            "{log:?}"
+        );
+        assert!(
+            log.iter()
+                .any(|l| l.contains("You caught: ") || l.contains("You didn't catch anything.")),
+            "{log:?}"
+        );
     }
 }

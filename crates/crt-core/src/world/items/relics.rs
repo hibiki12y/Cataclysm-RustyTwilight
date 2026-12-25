@@ -91,11 +91,33 @@ fn range(rolls: &mut Random, low: u64, high: u64) -> u64 {
 pub(in crate::world) const SUFFERING: Suffering = Suffering {
     name: "relics",
     wave: gates::ITEMS_RELIC_ACTIVE,
-    applies: |w| w.map.catalog().has_artifacts() || w.map.catalog().has_recharges(),
+    applies: |w| w.has_active_relic_tick(),
     act: |w, second, rolls| w.relic_second(second, rolls),
 };
 
 impl<'a> World<'a> {
+    /// True when any carried artifact or active-zone recharging relic can act
+    /// inside [`Self::relic_second`].
+    pub(in crate::world) fn has_active_relic_tick(&self) -> bool {
+        if !self.in_wave(gates::ITEMS_RELIC_ACTIVE) {
+            return false;
+        }
+        let data = self.map.catalog();
+        let artifacts = data.has_artifacts();
+        let recharges = data.has_recharges();
+        if !artifacts && !recharges {
+            return false;
+        }
+        self.items.batches().any(|(_, batch)| {
+            (artifacts && batch.position.is_none() && data.artifact(batch.kind).is_some())
+                || (recharges
+                    && !data.recharges(batch.kind).is_empty()
+                    && !data
+                        .definition_for_item(batch.kind)
+                        .is_some_and(|d| d.self_charge.is_some() && d.battery.is_some()))
+        })
+    }
+
     fn artifacts_act(&self) -> bool {
         self.in_wave(gates::ITEMS_RELIC_ACTIVE) && self.map.catalog().has_artifacts()
     }

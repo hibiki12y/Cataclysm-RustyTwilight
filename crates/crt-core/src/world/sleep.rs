@@ -174,6 +174,8 @@ pub(crate) struct Live {
     /// A sleep or an attempt ended and nobody has said so.
     untold: bool,
     asked: bool,
+    #[cfg(test)]
+    force_single_second: bool,
 }
 
 /// News of the body since the client last asked.
@@ -257,12 +259,141 @@ impl World<'_> {
         self.needs().is_some_and(|n| n.sleeping || n.live.trying)
     }
 
-    /// Time slices have to be single seconds.
-    pub(super) fn sleep_slices(&self) -> bool {
-        self.sleep_rules()
-            && self.needs().is_some_and(|n| {
-                n.sleeping || n.live.trying || n.sleep_deprivation >= DEBT_EFFECT as i32
-            })
+    /// Time slices have to be single seconds when awake with severe sleep debt,
+    /// or during sleep/attempt whenever a per-second rule, modifier, extreme
+    /// temperature, or immediate roll could fire before the next coarse tick.
+    pub(super) fn sleep_needs_single_second(&self) -> bool {
+        if !self.sleep_rules() {
+            return false;
+        }
+        let Some(n) = self.needs() else {
+            return false;
+        };
+        #[cfg(test)]
+        if n.live.force_single_second {
+            return true;
+        }
+        if !n.sleeping && !n.live.trying {
+            return n.sleep_deprivation >= DEBT_EFFECT as i32;
+        }
+        if self.has_active_suffer()
+            || self.effect_refuses("sleep")
+            || self.mutation_healing() < 0.
+            || self.native_modifiers().any(|m| m.id != "lack_sleep")
+        {
+            return true;
+        }
+        #[cfg(feature = "lua")]
+        if self.lua_hears_effect_tick()
+            || (self.lua_hears_effect_removed() && self.native_modifiers().next().is_some())
+            || self
+                .lua_rpg()
+                .is_some_and(|r| r.damaged_soul_until.is_some())
+        {
+            return true;
+        }
+        if !n.sleeping {
+            let Some(_attempt) = n.sleep.attempt else {
+                return true;
+            };
+            let second = self.elapsed_moves / SECOND;
+            return !self.meth() && n.sleep.next_try.map_or(true, |at| second >= at);
+        }
+        if (n.fatigue <= 25 && !self.is_hibernating()) || self.hypothermic() {
+            return true;
+        }
+        if !self.has_bionic("bio_sleep_shutdown")
+            && !self.has_mutation("SEESLEEP")
+            && self.senses_enabled()
+        {
+            if self.parasite_blind() || self.conjured_blindness() {
+                return true;
+            }
+            if !self.eyes_fail() && self.sky_light_ramps_this_minute() {
+                return true;
+            }
+        }
+        if let Some(parts) = self.exposure().and_then(|e| e.parts.as_ref()) {
+            let low = 2000 - n.fatigue / 2;
+            let high = 8000 + n.fatigue / 2;
+            if parts.iter().any(|p| {
+                let t = 5 * i32::from(p.centi_c) - 13500;
+                t < low || t > high
+            }) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Cap a coalesced sleep/attempt slice at the next exact wake, retry,
+    /// half-hour prompt, timer end, or deterministic light-wake second.
+    pub(super) fn until_sleep_event(&self, moves: u32) -> u32 {
+        if !self.sleep_rules() || self.sleep_needs_single_second() {
+            return moves;
+        }
+        let Some(n) = self.needs() else {
+            return moves;
+        };
+        if !n.sleeping && !n.live.trying {
+            return moves;
+        }
+        let mut limit = moves;
+        if !n.sleeping {
+            let Some(attempt) = n.sleep.attempt else {
+                return limit;
+            };
+            let until = attempt.until.saturating_sub(self.elapsed_moves).max(1);
+            limit = u64::from(limit).min(until) as u32;
+            if !self.meth() {
+                if let Some(next_try) = n.sleep.next_try {
+                    let target = next_try.saturating_mul(SECOND);
+                    if target > self.elapsed_moves {
+                        limit = u64::from(limit).min(target - self.elapsed_moves) as u32;
+                    }
+                }
+            }
+            if attempt.ask {
+                let epoch = self.effect_epoch();
+                let cal = epoch + self.elapsed_moves / SECOND;
+                let next_half = (cal / HALF_HOUR + 1) * HALF_HOUR;
+                let target = next_half.saturating_sub(epoch).saturating_mul(SECOND);
+                if target > self.elapsed_moves {
+                    limit = u64::from(limit).min(target - self.elapsed_moves) as u32;
+                }
+            }
+            return limit;
+        }
+        let until_end = n.live.end.saturating_sub(self.elapsed_moves).max(1);
+        limit = u64::from(limit).min(until_end) as u32;
+        let shut = self.has_bionic("bio_sleep_shutdown");
+        let seesleep = self.has_mutation("SEESLEEP");
+        let dark_proof = shut || seesleep || !self.senses_enabled() || self.eyes_fail();
+        if !dark_proof {
+            let light = i32::from(self.light_at(self.player));
+            // `spot::light_wakes` rolls `between(5, 200) + between(0, fatigue * 10) >= 5`,
+            // so `light <= 5` can never wake regardless of RNG.
+            if light > 5 {
+                let seed = self.environment.as_ref().expect("climate").seed;
+                let heavy = self.has_mutation("HEAVYSLEEPER2");
+                // `until_environment_tick` caps at 60s boundaries, so scan at most one minute.
+                let minute = 60 * SECOND;
+                let cap = u64::from(limit).min(minute - self.elapsed_moves % minute);
+                let start_sec = self.elapsed_moves / SECOND;
+                let end_sec = (self.elapsed_moves + cap) / SECOND;
+                for sec in (start_sec + 1)..=end_sec {
+                    let mut rolls = stream(seed, "sleep_light", sec);
+                    if spot::light_wakes(light, n.fatigue, heavy, &mut rolls) {
+                        let target = sec * SECOND;
+                        if target > self.elapsed_moves {
+                            limit = u64::from(limit).min(target - self.elapsed_moves) as u32;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        limit
     }
 
     /// An active effect that blocks or removes another keeps it away.
@@ -322,6 +453,14 @@ impl World<'_> {
             n.healthy_kcal == self.kcal_capacity(),
             "invalid calorie limit"
         );
+        if n.death == Some(super::NeedDeath::Sepsis) {
+            ensure!(
+                self.injuries
+                    .as_ref()
+                    .is_some_and(super::Injuries::sepsis_fatal),
+                "invalid cause of death"
+            );
+        }
         let rest = &n.sleep;
         if !self.in_wave(super::gates::SM_SLEEP) {
             ensure!(
@@ -1428,5 +1567,247 @@ mod tests {
             .with_quality("SLEEP_AID")
             .count();
         assert!(aids >= 22, "{aids}");
+    }
+
+    /// What: coalesced `World::sleep` matches forced 1-second sleep stepping
+    /// byte-for-byte in dark rest, bright daylight (`Wake::Bright`), cold air
+    /// (`Wake::Cold`), alarm wake (`Wake::Alarm`), pain recovery, and half-hour
+    /// attempt ask.
+    /// Why: P1-3 sleep tick coalescing must preserve 100% deterministic wake
+    /// timing, fatigue/debt recovery, and snapshot bytes across all wake paths.
+    /// How: run identical worlds with default coalescing vs `force_single_second`
+    /// and assert byte-identical `WorldSnapshot` and `SleepReport`.
+    #[test]
+    fn coalesced_sleep_matches_one_second_stepping_across_wake_conditions() {
+        let data = catalog();
+        let build = |hour: u8, fatigue: i32, pain: u16| {
+            let mut w = lying(&data, &[]);
+            w.enable_senses(Calendar::new(0, hour, 14).unwrap())
+                .unwrap();
+            w.enable_environment(Calendar::new(0, hour, 14).unwrap(), 42)
+                .unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.needs.as_mut().unwrap().fatigue = fatigue;
+            if pain > 0 {
+                w.injuries.as_mut().unwrap().set_pain(pain);
+            }
+            w
+        };
+        fn assert_parity<'a>(
+            label: &str,
+            mut fast: World<'a>,
+            mut slow: World<'a>,
+            dur: u32,
+        ) -> World<'a> {
+            fast.sleep(dur).unwrap();
+            slow.needs.as_mut().unwrap().live.force_single_second = true;
+            slow.sleep(dur).unwrap();
+            slow.needs.as_mut().unwrap().live.force_single_second = false;
+            assert_eq!(fast.elapsed_moves, slow.elapsed_moves, "{label}");
+            assert_eq!(fast.sleep_report(), slow.sleep_report(), "{label}");
+            assert_eq!(fast.sleep_question(), slow.sleep_question(), "{label}");
+            assert_eq!(
+                serde_json::to_vec(&fast.snapshot().unwrap()).unwrap(),
+                serde_json::to_vec(&slow.snapshot().unwrap()).unwrap(),
+                "{label}"
+            );
+            fast
+        }
+
+        // 1) Dark room full 8h sleep.
+        let dark = assert_parity(
+            "dark_8h",
+            build(0, 420, 0),
+            build(0, 420, 0),
+            8 * 3600 * MOVES_PER_TURN,
+        );
+        assert_eq!(dark.sleep_report().unwrap().ended, Some(Wake::TimeUp));
+
+        // 2) Dark room with pain recovery over 2h.
+        let pain = assert_parity(
+            "pain_2h",
+            build(0, 420, 12),
+            build(0, 420, 12),
+            2 * 3600 * MOVES_PER_TURN,
+        );
+        assert!(pain.injuries().unwrap().pain() < 12);
+
+        // 3) Bright daylight wake (`Wake::Bright` exact second).
+        let lit = assert_parity(
+            "daylight_8h",
+            build(12, 320, 0),
+            build(12, 320, 0),
+            8 * 3600 * MOVES_PER_TURN,
+        );
+        assert!(
+            matches!(
+                lit.sleep_report().unwrap().ended,
+                Some(Wake::Bright | Wake::Rested | Wake::TimeUp)
+            ),
+            "{:?}",
+            lit.sleep_report()
+        );
+
+        // 4) Alarm wake on an exact off-minute second (1h 0m 13s = 3613s).
+        let alarm_kind = data.item_kind("alarmclock").unwrap();
+        let mut a_fast = build(0, 420, 0);
+        let mut a_slow = build(0, 420, 0);
+        for w in [&mut a_fast, &mut a_slow] {
+            w.give_starting_item(alarm_kind).unwrap();
+            w.advance_time(13 * MOVES_PER_TURN).unwrap();
+            w.set_alarm(1).unwrap();
+        }
+        let alarmed = assert_parity("alarm_3613s", a_fast, a_slow, 8 * 3600 * MOVES_PER_TURN);
+        assert_eq!(alarmed.elapsed_moves, 3613 * SECOND);
+        assert_eq!(alarmed.sleep_report().unwrap().ended, Some(Wake::Alarm));
+
+        // 5) Trying to sleep (low fatigue) stops at exact 30m ask boundary.
+        let trying = assert_parity(
+            "trying_ask",
+            build(0, 50, 0),
+            build(0, 50, 0),
+            2 * 3600 * MOVES_PER_TURN,
+        );
+        assert!(trying.sleep_question());
+        assert_eq!(trying.elapsed_moves, 1800 * SECOND);
+
+        // 6) Outdoor spring dawn light ramp (seeds 9 & 31 cross integer light mid-minute).
+        let dawn_data = Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {"type":"base_weather","id":"default","spring_temp":20,"summer_temp":20,"autumn_temp":20,"winter_temp":20,
+                 "base_wind":"0 km/h","base_wind_season_variation":100,"temperature_noise_amplitude":0,"temperature_daily_amplitude":0,
+                 "weather_types":["clear"]},
+                {"type":"weather_type","id":"clear","precip":"none"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let build_dawn = |seed: u64, fatigue: i32| {
+            let spec: MapSpec =
+                serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_dirt"}))
+                    .unwrap();
+            let mut w = World::new(spec.build(&dawn_data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+            w.enable_wave(crate::Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(&dawn_data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            w.enable_senses(Calendar::new(0, 6, 14).unwrap()).unwrap();
+            w.enable_environment(Calendar::new(0, 6, 14).unwrap(), seed)
+                .unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.needs.as_mut().unwrap().fatigue = fatigue;
+            w
+        };
+        // Forced-asleep outdoor spring dawn (seed 9 at fatigue = 30 is the exact
+        // mid-minute Wake::Bright repro from #485; seed 31 checks multi-minute ramp).
+        for (seed, fatigue, expect_bright) in [(9_u64, 30, true), (31_u64, 30, false)] {
+            let mut fast = build_dawn(seed, fatigue);
+            let mut slow = build_dawn(seed, fatigue);
+            fast.sleep_for(3600).unwrap();
+            slow.needs.as_mut().unwrap().live.force_single_second = true;
+            slow.sleep_for(3600).unwrap();
+            slow.needs.as_mut().unwrap().live.force_single_second = false;
+            assert_eq!(fast.elapsed_moves, slow.elapsed_moves, "dawn_for_{seed}");
+            assert_eq!(fast.sleep_report(), slow.sleep_report(), "dawn_for_{seed}");
+            if expect_bright {
+                assert_eq!(
+                    fast.sleep_report().unwrap().ended,
+                    Some(Wake::Bright),
+                    "dawn_for_{seed}"
+                );
+            }
+            assert_eq!(
+                serde_json::to_vec(&fast.snapshot().unwrap()).unwrap(),
+                serde_json::to_vec(&slow.snapshot().unwrap()).unwrap(),
+                "dawn_for_{seed}"
+            );
+        }
+
+        // 7) Freezing cold wake (`Wake::Cold`) exact-second & snapshot parity.
+        let cold_data = Catalog::from_json(
+            &serde_json::json!([
+                {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {"type":"base_weather","id":"default","spring_temp":-20,"summer_temp":-20,"autumn_temp":-20,"winter_temp":-20,
+                 "base_wind":"0 km/h","base_wind_season_variation":100,"temperature_noise_amplitude":0,"temperature_daily_amplitude":0,
+                 "weather_types":["clear"]},
+                {"type":"weather_type","id":"clear","precip":"none"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let build_cold = || {
+            let spec: MapSpec =
+                serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_dirt"}))
+                    .unwrap();
+            let mut w = World::new(spec.build(&cold_data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+            w.enable_wave(crate::Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(&cold_data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_disease_progression().unwrap();
+            w.enable_parasites().unwrap();
+            w.enable_senses(Calendar::new(0, 0, 14).unwrap()).unwrap();
+            w.enable_environment(Calendar::new(0, 0, 14).unwrap(), 42)
+                .unwrap();
+            w.enable_thermoregulation().unwrap();
+            w.needs.as_mut().unwrap().fatigue = 300;
+            w
+        };
+        let mut cold_fast = build_cold();
+        let mut cold_slow = build_cold();
+        cold_fast.sleep_for(30 * 60).unwrap();
+        cold_slow.needs.as_mut().unwrap().live.force_single_second = true;
+        cold_slow.sleep_for(30 * 60).unwrap();
+        cold_slow.needs.as_mut().unwrap().live.force_single_second = false;
+        assert_eq!(
+            cold_fast.elapsed_moves, cold_slow.elapsed_moves,
+            "cold_wake"
+        );
+        assert_eq!(
+            cold_fast.sleep_report(),
+            cold_slow.sleep_report(),
+            "cold_wake"
+        );
+        assert_eq!(cold_fast.sleep_report().unwrap().ended, Some(Wake::Cold));
+        assert_eq!(
+            serde_json::to_vec(&cold_fast.snapshot().unwrap()).unwrap(),
+            serde_json::to_vec(&cold_slow.snapshot().unwrap()).unwrap(),
+            "cold_wake"
+        );
+
+        // 8) Transient parasite blindness expires mid-minute in daylight -> exact Wake::Bright.
+        let mut pb_fast = build(12, 30, 0);
+        let mut pb_slow = build(12, 30, 0);
+        for w in [&mut pb_fast, &mut pb_slow] {
+            w.needs
+                .as_mut()
+                .unwrap()
+                .infestation
+                .as_mut()
+                .unwrap()
+                .blind_seconds = 10;
+        }
+        assert!(pb_fast.parasite_blind());
+        pb_fast.sleep_for(3600).unwrap();
+        pb_slow.needs.as_mut().unwrap().live.force_single_second = true;
+        pb_slow.sleep_for(3600).unwrap();
+        pb_slow.needs.as_mut().unwrap().live.force_single_second = false;
+        assert_eq!(
+            pb_fast.elapsed_moves, pb_slow.elapsed_moves,
+            "parasite_blind"
+        );
+        assert_eq!(
+            pb_fast.sleep_report(),
+            pb_slow.sleep_report(),
+            "parasite_blind"
+        );
+        assert_eq!(
+            serde_json::to_vec(&pb_fast.snapshot().unwrap()).unwrap(),
+            serde_json::to_vec(&pb_slow.snapshot().unwrap()).unwrap(),
+            "parasite_blind"
+        );
     }
 }

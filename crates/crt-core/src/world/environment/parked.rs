@@ -56,19 +56,113 @@ impl World<'_> {
         {
             return;
         }
-        let mut due: Vec<(u64, String)> = self
-            .zones
-            .parked
-            .keys()
-            .filter_map(|id| {
-                let at = self.parked_timestamp(id);
-                (at < to).then(|| (at, id.clone()))
-            })
-            .collect();
-        due.sort();
-        due.truncate(MAX_PARKED_ZONES);
-        if opts.threads <= 1 || due.len() < 4 {
-            for (_, id) in due {
+        let fuel = self.burns_fuel();
+        let trap_rain = self.trap_effects_enabled();
+
+        // Zero-allocation fast path: when every parked zone is within `MAX_PARKED_ZONES`
+        // and each due zone needs only a timestamp advance (same minute with no fire,
+        // or empty fields with no rain-collecting ground containers), update `parked_at`
+        // in place without allocating a `Vec` or cloning any zone keys.
+        if self.zones.parked.len() <= MAX_PARKED_ZONES {
+            let can_fast_path = {
+                let e = self.environment.as_ref().expect("enabled");
+                e.parked_at.len() == self.zones.parked.len()
+                    && e.parked.len() == self.zones.parked.len()
+                    && e.parked_at.iter().zip(e.parked.iter()).all(
+                        |((at_k, &from), (f_k, saved))| {
+                            if at_k != f_k {
+                                return false;
+                            }
+                            if from >= to {
+                                return true;
+                            }
+                            let cap = (from / MINUTE).saturating_add(MAX_PARKED_MINUTES) * MINUTE;
+                            let target = to.min(cap);
+                            if from / MINUTE == target / MINUTE {
+                                !fuel || !saved.has_fire_cached()
+                            } else {
+                                saved.cells.is_empty()
+                                    && !(trap_rain
+                                        && self.zones.parked.get(at_k).is_some_and(|z| {
+                                            z.ground.has_ground_batch(|b| {
+                                                b.position.is_some()
+                                                    && self
+                                                        .item_definition(b.kind)
+                                                        .is_some_and(|d| d.container.is_some())
+                                            })
+                                        }))
+                            }
+                        },
+                    )
+            };
+            if can_fast_path {
+                let e = self.environment.as_mut().expect("enabled");
+                for at in e.parked_at.values_mut() {
+                    if *at < to {
+                        let cap = (*at / MINUTE).saturating_add(MAX_PARKED_MINUTES) * MINUTE;
+                        *at = to.min(cap);
+                    }
+                }
+                return;
+            }
+        }
+
+        // Borrow `&str` zone keys while selecting the oldest `MAX_PARKED_ZONES` due zones,
+        // updating timestamp-only zones in place and only cloning keys that need field/rain work.
+        let due_work: Vec<(u64, String)> = {
+            let mut due: Vec<(u64, &str)> = self
+                .zones
+                .parked
+                .keys()
+                .filter_map(|id| {
+                    let at = self.parked_timestamp(id);
+                    (at < to).then_some((at, id.as_str()))
+                })
+                .collect();
+            if due.len() > MAX_PARKED_ZONES {
+                due.select_nth_unstable(MAX_PARKED_ZONES);
+                due.truncate(MAX_PARKED_ZONES);
+            }
+            due.sort_unstable();
+            let mut work = Vec::new();
+            let data = self.map.catalog();
+            let parked_zones = &self.zones.parked;
+            let e = self.environment.as_mut().expect("enabled");
+            for (from, id) in due {
+                let cap = (from / MINUTE).saturating_add(MAX_PARKED_MINUTES) * MINUTE;
+                let target = to.min(cap);
+                let skip = match e.parked.get(id) {
+                    Some(saved) if from / MINUTE == target / MINUTE => {
+                        !fuel || !saved.has_fire_cached()
+                    }
+                    Some(saved) if saved.cells.is_empty() => {
+                        !(trap_rain
+                            && parked_zones[id].ground.has_ground_batch(|b| {
+                                b.position.is_some()
+                                    && data
+                                        .definition_for_item(b.kind)
+                                        .is_some_and(|d| d.container.is_some())
+                            }))
+                    }
+                    _ => false,
+                };
+                if skip {
+                    if let Some(slot) = e.parked_at.get_mut(id) {
+                        *slot = target;
+                    } else {
+                        e.parked_at.insert(id.to_owned(), target);
+                    }
+                } else {
+                    work.push((from, id.to_owned()));
+                }
+            }
+            work
+        };
+        if due_work.is_empty() {
+            return;
+        }
+        if opts.threads <= 1 || due_work.len() < 4 {
+            for (_, id) in due_work {
                 self.parked_tick(&id, to);
             }
             return;
@@ -85,13 +179,11 @@ impl World<'_> {
             let e = self.environment.as_ref().expect("enabled");
             (e.calendar, e.seed, e.hazards.is_some())
         };
-        let fuel = self.burns_fuel();
         let habits = Habits { hazards, fuel };
-        let trap_rain = self.trap_effects_enabled();
         let catalog = self.map.catalog();
         let mut parallel_jobs = Vec::new();
         let mut serial_due: Vec<(u64, String)> = Vec::new();
-        for (from, id) in due {
+        for (from, id) in due_work {
             let cap = (from / MINUTE).saturating_add(MAX_PARKED_MINUTES) * MINUTE;
             let target = to.min(cap);
             if from / MINUTE == target / MINUTE {
@@ -211,9 +303,13 @@ impl World<'_> {
         // skip removing from `e.parked` and skip `on_floor` swaps entirely.
         if from / MINUTE == target / MINUTE {
             if let Some(e) = &mut self.environment {
-                if let Some(saved) = e.parked.get_mut(zone) {
+                if let Some(saved) = e.parked.get(zone) {
                     if !fuel || !saved.has_fire_cached() {
-                        e.parked_at.insert(zone.into(), target);
+                        if let Some(slot) = e.parked_at.get_mut(zone) {
+                            *slot = target;
+                        } else {
+                            e.parked_at.insert(zone.into(), target);
+                        }
                         return;
                     }
                 }
@@ -658,6 +754,81 @@ mod tests {
                 );
                 let got_json = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
                 assert_eq!(got_json, baseline_json, "threads={threads} order={order:?}");
+            }
+        }
+    }
+
+    /// What: advancing empty-field parked zones through both the zero-alloc
+    /// fast path (`<= MAX_PARKED_ZONES`) and the overflow path (`40 > 32`)
+    /// produces byte-identical snapshots to explicit per-zone `parked_tick`.
+    /// Why: verifies P1-3 parked-zone key cloning removal never alters
+    /// `parked_at` timestamps or selection order across sub- and multi-minute ticks.
+    /// How: populate 16 and 40 empty parked zones with staggered timestamps,
+    /// step sub-minute (+30s) and multi-minute (+5m), and compare JSON bytes.
+    #[test]
+    fn empty_parked_zones_fast_path_and_overflow_match_per_zone_tick() {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["....."; 5],
+            "fill_ter": "t_pavement",
+        }))
+        .unwrap();
+        let build = |count: usize| {
+            let mut w =
+                World::new(spec.build(data()).unwrap(), crate::Point { x: 2, y: 2 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(crate::Survivor::new(data())).unwrap();
+            w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 55)
+                .unwrap();
+            for i in 0..count {
+                let id = format!("empty_{i:02}");
+                let mut other = spec.build(data()).unwrap();
+                other.set_elevation(0);
+                let paused_at = (i as u64 % 5) * SECOND;
+                w.zones.parked.insert(
+                    id.clone(),
+                    std::sync::Arc::new(crate::world::zones::Zone {
+                        map: other,
+                        player: crate::Point { x: 2, y: 2 },
+                        ground: Default::default(),
+                        monsters: Vec::new(),
+                        unplaced: 0,
+                        charger: None,
+                        paused_at,
+                    }),
+                );
+                let mut fields = Fields::default();
+                fields.refresh_fire();
+                let e = w.environment.as_mut().unwrap();
+                e.parked.insert(id.clone(), std::sync::Arc::new(fields));
+                e.parked_at.insert(id, paused_at);
+            }
+            w
+        };
+
+        for count in [16usize, 40usize] {
+            let mut fast = build(count);
+            let mut reference = build(count);
+            for target in [30 * SECOND, 5 * MINUTE, 5 * MINUTE + 45 * SECOND] {
+                fast.advance_parked_fields(target);
+                let mut due: Vec<(u64, String)> = reference
+                    .zones
+                    .parked
+                    .keys()
+                    .filter_map(|id| {
+                        let at = reference.parked_timestamp(id);
+                        (at < target).then(|| (at, id.clone()))
+                    })
+                    .collect();
+                due.sort();
+                due.truncate(MAX_PARKED_ZONES);
+                for (_, id) in due {
+                    reference.parked_tick(&id, target);
+                }
+                assert_eq!(
+                    serde_json::to_vec(&fast.snapshot().unwrap()).unwrap(),
+                    serde_json::to_vec(&reference.snapshot().unwrap()).unwrap(),
+                    "count={count} target={target}"
+                );
             }
         }
     }

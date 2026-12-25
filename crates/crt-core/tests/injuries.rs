@@ -470,3 +470,48 @@ fn a_neglected_limb_bite_can_kill_through_infection() {
     assert_eq!((w.hp(), w.elapsed_moves()), (0, 200));
     assert!(w.injuries().unwrap().parts().all(|(_, s)| s.hp == 0));
 }
+
+/// What: fatal 24h sepsis sets `needs.death = Some(NeedDeath::Sepsis)`,
+/// round-trips cleanly across `snapshot`/`restore_snapshot`, and rejects a
+/// forged `death: "sepsis"` save when no fatal infection occurred.
+/// Why: P1-8 survival UX requires memorials and death notices to record fatal
+/// sepsis while preserving strict snapshot validation.
+/// How: enable `needs` on a patient, trigger 24h sepsis, check `NeedDeath::Sepsis`
+/// and snapshot round-trip, then tamper an alive save with `"sepsis"`.
+#[test]
+fn fatal_sepsis_sets_need_death_roundtrips_and_rejects_forged_sepsis() {
+    let data = catalog(records());
+    let fresh = || {
+        let mut w = patient(&data);
+        w.enable_needs().unwrap();
+        w
+    };
+    let mut w = fresh();
+    for _ in 0..10 {
+        w.injure_with(ArmR, 1, Bite).unwrap();
+    }
+    w.advance_time(100).unwrap();
+    for _ in 0..58 {
+        w.injure_with(ArmR, 1, Bite).unwrap();
+    }
+    w.advance_time(1_000_000).unwrap();
+    assert_eq!(w.hp(), 0);
+    assert_eq!(w.needs().unwrap().death, Some(crt_core::NeedDeath::Sepsis));
+
+    let snap = w.snapshot().unwrap();
+    let mut restored = fresh();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        serde_json::to_vec(&restored.snapshot().unwrap()).unwrap(),
+        serde_json::to_vec(&snap).unwrap()
+    );
+
+    let mut forged = serde_json::to_value(fresh().snapshot().unwrap()).unwrap();
+    forged["needs"]["death"] = json!("sepsis");
+    let forged_snap: crt_core::WorldSnapshot = serde_json::from_value(forged).unwrap();
+    assert!(fresh()
+        .restore_snapshot(&forged_snap, |_| unreachable!())
+        .is_err());
+}

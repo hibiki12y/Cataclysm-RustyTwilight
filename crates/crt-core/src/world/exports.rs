@@ -98,6 +98,7 @@ pub use super::environment::RadiationReading;
 pub use super::environment::Scan;
 pub use super::environment::ThermalClothing;
 pub use super::environment::ThermalPart;
+pub use super::fishing::{fishing_grade_words, FishingDenial};
 pub use super::injuries::Injuries;
 pub use super::injuries::InjuryKind;
 pub use super::injuries::PartHealth;

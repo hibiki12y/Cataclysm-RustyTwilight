@@ -24,6 +24,10 @@ impl Language {
                 "약물 과다 복용으로 사망했습니다. R 재시작",
                 "Died of an overdose. R to restart.",
             ),
+            NeedDeath::Sepsis => self.text(
+                "패혈증(감염)으로 사망했습니다. R 재시작",
+                "Died of sepsis (infection). R to restart.",
+            ),
         }
     }
 
