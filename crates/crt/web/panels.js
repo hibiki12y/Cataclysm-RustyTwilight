@@ -591,7 +591,7 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     form.appendChild(counter);
     form.appendChild(submitBtn);
     listModal.appendChild(form);
-    if (canMutate && !snapshot.question) {
+    if (canMutate && !snapshot.question && !snapshot.lesson) {
       queueMicrotask(() => input.focus());
     }
   }
@@ -724,7 +724,7 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
  */
 export function renderSlotModal(slotModal, snapshot, role, lang, handlers) {
   const slots = snapshot?.status?.slots;
-  if (!slots || slots.selected == null || snapshot?.question) {
+  if (!slots || slots.selected == null || snapshot?.question || snapshot?.lesson) {
     slotModal.hidden = true;
     slotModal.textContent = '';
     return;
@@ -788,6 +788,45 @@ export function renderSlotModal(slotModal, snapshot, role, lang, handlers) {
   closeBtn.addEventListener('click', () => handlers.onCommand({ cmd: 'slot', index: null }));
   card.appendChild(closeBtn);
   slotModal.appendChild(card);
+}
+
+/**
+ * Renders the tutorial lesson card modal (Snapshot.lesson) over the game.
+ * Matches graphics/draw.rs lesson(): title, wrapped body, and one Back button.
+ * @param {HTMLElement} lessonModal
+ * @param {any} snapshot
+ * @param {'player' | 'watch'} role
+ * @param {{
+ *   onCommand: (cmd: Record<string, any>) => void,
+ * }} handlers
+ */
+export function renderLessonModal(lessonModal, snapshot, role, handlers) {
+  const lesson = snapshot?.lesson;
+  if (!lesson || snapshot?.question) {
+    lessonModal.hidden = true;
+    lessonModal.textContent = '';
+    return;
+  }
+  const canMutate = canSendCommand(role);
+  lessonModal.hidden = false;
+  lessonModal.textContent = '';
+
+  const card = el('div', 'dialog-card dialog-card-wide');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.appendChild(el('h2', 'dialog-title', lesson.title ?? ''));
+  card.appendChild(el('p', 'dialog-detail dialog-body-wrap', lesson.text ?? ''));
+
+  const actions = el('div', 'dialog-single-action');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'control-btn dialog-btn btn-accent';
+  btn.disabled = !canMutate;
+  btn.textContent = lesson.hint ?? '';
+  btn.addEventListener('click', () => handlers.onCommand({ cmd: 'back' }));
+  actions.appendChild(btn);
+  card.appendChild(actions);
+  lessonModal.appendChild(card);
 }
 
 /**

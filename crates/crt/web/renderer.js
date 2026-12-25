@@ -256,6 +256,122 @@ export function directionArrow(to, projection) {
 }
 
 /**
+ * Computes BN open-view shading alpha for a lower floor tile, matching
+ * graphics/terrain.rs below(): Color::RGBA(12, 24, 40, 70 + 20 * depth.min(4)).
+ * @param {number} depth
+ * @returns {number} alpha in 0..1
+ */
+export function belowShadeAlpha(depth) {
+  const clamped = Math.min(4, Math.max(0, Math.trunc(depth ?? 0)));
+  return (70 + 20 * clamped) / 255;
+}
+
+/**
+ * Builds the painter-order layer list matching graphics/terrain.rs terrain().
+ * `below` sits immediately after `ground` so it is never painted over by
+ * t_open_air/fallback ground, and isometric sorts keep ground -> below ->
+ * objects -> actors order within each checkerboard cell.
+ * @param {any} scene
+ * @param {Array<{ x: number, y: number }>} visiblePositions
+ * @param {Viewport} view
+ * @param {[number, number]} motion
+ * @param {(r: { x: number, y: number, w: number, h: number }) => boolean} inBounds
+ * @param {Map<number, any>} cellMap
+ * @param {Map<number, any> | null} belowMap
+ */
+export function buildRenderLayers(scene, visiblePositions, view, motion, inBounds, cellMap, belowMap) {
+  /** @type {Array<{ sortY: number, sortX: number, order: number, pos: any, dst: any, kind: string, data: any }>} */
+  const layers = [];
+  /** @type {Array<{ sortY: number, sortX: number, order: number, pos: any, dst: any, kind: string, data: any }>} */
+  const objects = [];
+  let seq = 0;
+
+  for (const pos of visiblePositions) {
+    const dst = view.square(pos);
+    const key = (pos.y << 16) | pos.x;
+    const cell = cellMap.get(key) ?? null;
+    layers.push({
+      sortY: dst.y + dst.h,
+      sortX: dst.x,
+      order: seq++,
+      pos,
+      dst,
+      kind: 'ground',
+      data: cell,
+    });
+    const belowCell = belowMap ? belowMap.get(key) : null;
+    if (belowCell) {
+      layers.push({
+        sortY: dst.y + dst.h,
+        sortX: dst.x,
+        order: seq++,
+        pos,
+        dst,
+        kind: 'below',
+        data: belowCell,
+      });
+    }
+    if (cell && cell.seen === 'shown' && (cell.furniture || cell.contents)) {
+      objects.push({
+        sortY: dst.y + dst.h,
+        sortX: dst.x,
+        order: seq++,
+        pos,
+        dst,
+        kind: 'objects',
+        data: cell,
+      });
+    }
+  }
+
+  for (const obj of objects) {
+    obj.order = seq++;
+    layers.push(obj);
+  }
+  for (const body of scene.bodies ?? []) {
+    const dst = view.square(body.at);
+    if (inBounds(dst)) {
+      layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: body.at, dst, kind: 'body', data: body });
+    }
+  }
+  for (const npc of scene.npcs ?? []) {
+    const dst = view.square(npc.at);
+    if (inBounds(dst)) {
+      layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: npc.at, dst, kind: 'npc', data: npc });
+    }
+  }
+  for (const monster of scene.monsters ?? []) {
+    const dst = view.square(monster.at);
+    if (inBounds(dst)) {
+      layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: monster.at, dst, kind: 'monster', data: monster });
+    }
+  }
+
+  const playerDst = view.square(scene.player.at);
+  playerDst.x -= motion[0];
+  playerDst.y -= motion[1];
+  layers.push({
+    sortY: playerDst.y + playerDst.h,
+    sortX: playerDst.x,
+    order: seq++,
+    pos: scene.player.at,
+    dst: playerDst,
+    kind: 'player',
+    data: scene.player,
+  });
+
+  if (view.projection === 'isometric') {
+    layers.sort((a, b) => {
+      if (a.sortY !== b.sortY) return a.sortY - b.sortY;
+      if (a.sortX !== b.sortX) return a.sortX - b.sortX;
+      return a.order - b.order;
+    });
+  }
+
+  return { layers, playerDst };
+}
+
+/**
  * Builds a fast coordinate-keyed lookup map for cells in one Scene.
  * @param {Array<any>} cells
  * @returns {Map<number, any>}
@@ -819,6 +935,101 @@ export class MapRenderer {
   }
 
   /**
+   * @param {any} scene
+   * @param {any} body
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawBody(scene, body, dst) {
+    const id = `corpse_${this.idName(scene, body.id)}`;
+    if (
+      !this.atlas ||
+      (!this.atlas.draw(this.ctx, id, dst, 0, 0) &&
+        !this.atlas.draw(this.ctx, 'corpse', dst, 0, 0))
+    ) {
+      this.drawCenteredText(dst, '%', PALETTE.amber, 0.58);
+    }
+    if (body.rises) {
+      this.ctx.fillStyle = PALETTE.amber;
+      this.ctx.fillRect(dst.x + 2, dst.y + dst.h - 4, 8, 3);
+    }
+  }
+
+  /**
+   * @param {any} npc
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawNpc(npc, dst) {
+    const color = npc.hostile ? PALETTE.red : PALETTE.aqua;
+    if (!this.atlas || !this.atlas.draw(this.ctx, 'npc_male', dst, npc.seed, 0)) {
+      this.drawCenteredText(dst, '@', color, 0.65);
+    } else {
+      this.drawUnderlayers('male', dst, npc.seed);
+    }
+    if (npc.hostile) {
+      this.fillGround(dst, 'rgba(252, 118, 101, 0.2)');
+    }
+    this.drawBrackets(dst, color);
+  }
+
+  /**
+   * @param {any} scene
+   * @param {{ x: number, y: number }} pos
+   * @param {any} monster
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawMonster(scene, pos, monster, dst) {
+    const id = this.idName(scene, monster.id);
+    if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, 0, 0)) {
+      this.drawCenteredText(dst, monster.glyph || 'Z', PALETTE.red, 0.65);
+    }
+    this.ctx.fillStyle = PALETTE.red;
+    this.ctx.fillRect(Math.round(dst.x + dst.w / 2 - 6), dst.y + dst.h - 3, 12, 3);
+    if (monster.burning) {
+      this.drawFlame(pos, dst);
+    }
+  }
+
+  /**
+   * Renders a lower-floor Below tile in place of open air, shaded by depth.
+   * Matches graphics/terrain.rs below().
+   * @param {any} scene
+   * @param {any} below
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   */
+  drawBelow(scene, below, dst) {
+    const pos = below.at;
+    for (const sprite of [below.terrain, below.furniture]) {
+      if (!sprite) continue;
+      if (!this.drawSpriteObj(scene, sprite, dst, pos)) {
+        this.drawSymbol(sprite.glyph, dst, PALETTE.white);
+      }
+    }
+    if (below.vehicle || below.item != null) {
+      this.drawContents(
+        scene,
+        pos,
+        {
+          vehicle: below.vehicle,
+          item: below.item,
+          more_items: Boolean(below.more_items),
+        },
+        dst,
+      );
+    }
+    if (below.body) {
+      this.drawBody(scene, below.body, dst);
+    }
+    if (below.npc) {
+      this.drawNpc(below.npc, dst);
+    }
+    if (below.monster) {
+      this.drawMonster(scene, pos, below.monster, dst);
+    }
+    const alpha = belowShadeAlpha(below.depth);
+    this.fillGround(dst, `rgba(12, 24, 40, ${alpha.toFixed(4)})`);
+  }
+
+  /**
    * Renders one complete frame. Returns true if camera easing needs another frame.
    * @param {any} snapshot
    * @param {{ zoomIndex: number, fixedCamera: boolean, nowMs?: number }} opts
@@ -889,114 +1100,21 @@ export class MapRenderer {
     const inBounds = (r) => r.x < maxX && r.x + r.w > minX && r.y < maxY && r.y + r.h > minY;
 
     const visiblePositions = view.visible(scene.width, scene.height, margin);
-
-    /** @type {Array<{ sortY: number, sortX: number, order: number, pos: any, dst: any, kind: string, data: any }>} */
-    const layers = [];
-    let seq = 0;
-
-    // Optional dimmed open-view floor below.
-    if (belowMap) {
-      for (const pos of visiblePositions) {
-        const belowCell = belowMap.get((pos.y << 16) | pos.x);
-        if (belowCell) {
-          layers.push({
-            sortY: 0,
-            sortX: 0,
-            order: seq++,
-            pos,
-            dst: view.square(pos),
-            kind: 'below',
-            data: belowCell,
-          });
-        }
-      }
-    }
-
-    // Memory / shown ground terrain (layer 0), then furniture + contents (layer 1).
-    for (const pos of visiblePositions) {
-      const dst = view.square(pos);
-      const cell = cellMap.get((pos.y << 16) | pos.x) ?? null;
-      layers.push({
-        sortY: dst.y + dst.h,
-        sortX: dst.x,
-        order: seq++,
-        pos,
-        dst,
-        kind: 'ground',
-        data: cell,
-      });
-    }
-    for (const pos of visiblePositions) {
-      const cell = cellMap.get((pos.y << 16) | pos.x);
-      if (cell && cell.seen === 'shown' && (cell.furniture || cell.contents)) {
-        const dst = view.square(pos);
-        layers.push({
-          sortY: dst.y + dst.h,
-          sortX: dst.x,
-          order: seq++,
-          pos,
-          dst,
-          kind: 'objects',
-          data: cell,
-        });
-      }
-    }
-
-    for (const body of scene.bodies ?? []) {
-      const dst = view.square(body.at);
-      if (inBounds(dst)) {
-        layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: body.at, dst, kind: 'body', data: body });
-      }
-    }
-    for (const npc of scene.npcs ?? []) {
-      const dst = view.square(npc.at);
-      if (inBounds(dst)) {
-        layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: npc.at, dst, kind: 'npc', data: npc });
-      }
-    }
-    for (const monster of scene.monsters ?? []) {
-      const dst = view.square(monster.at);
-      if (inBounds(dst)) {
-        layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: monster.at, dst, kind: 'monster', data: monster });
-      }
-    }
-
-    const playerDst = view.square(scene.player.at);
-    playerDst.x -= motion[0];
-    playerDst.y -= motion[1];
-    layers.push({
-      sortY: playerDst.y + playerDst.h,
-      sortX: playerDst.x,
-      order: seq++,
-      pos: scene.player.at,
-      dst: playerDst,
-      kind: 'player',
-      data: scene.player,
-    });
-
-    if (projection === 'isometric') {
-      layers.sort((a, b) => {
-        if (a.kind === 'below' && b.kind !== 'below') return -1;
-        if (b.kind === 'below' && a.kind !== 'below') return 1;
-        if (a.sortY !== b.sortY) return a.sortY - b.sortY;
-        if (a.sortX !== b.sortX) return a.sortX - b.sortX;
-        return a.order - b.order;
-      });
-    }
+    const { layers, playerDst } = buildRenderLayers(
+      scene,
+      visiblePositions,
+      view,
+      motion,
+      inBounds,
+      cellMap,
+      belowMap,
+    );
 
     for (const item of layers) {
       const { pos, dst, kind, data } = item;
       switch (kind) {
         case 'below':
-          ctx.save();
-          ctx.globalAlpha = 0.42;
-          this.drawGround(scene, data, pos, dst);
-          if (data.seen === 'shown' && data.furniture) {
-            if (!this.drawSpriteObj(scene, data.furniture, dst, pos)) {
-              this.drawSymbol(data.furniture.glyph, dst, PALETTE.muted);
-            }
-          }
-          ctx.restore();
+          this.drawBelow(scene, data, dst);
           break;
         case 'ground':
           this.drawGround(scene, data, pos, dst);
@@ -1009,46 +1127,15 @@ export class MapRenderer {
             this.drawContents(scene, pos, data.contents, dst);
           }
           break;
-        case 'body': {
-          const id = `corpse_${this.idName(scene, data.id)}`;
-          if (
-            !this.atlas ||
-            (!this.atlas.draw(this.ctx, id, dst, 0, 0) &&
-              !this.atlas.draw(this.ctx, 'corpse', dst, 0, 0))
-          ) {
-            this.drawCenteredText(dst, '%', PALETTE.amber, 0.58);
-          }
-          if (data.rises) {
-            ctx.fillStyle = PALETTE.amber;
-            ctx.fillRect(dst.x + 2, dst.y + dst.h - 4, 8, 3);
-          }
+        case 'body':
+          this.drawBody(scene, data, dst);
           break;
-        }
-        case 'npc': {
-          const color = data.hostile ? PALETTE.red : PALETTE.aqua;
-          if (!this.atlas || !this.atlas.draw(this.ctx, 'npc_male', dst, data.seed, 0)) {
-            this.drawCenteredText(dst, '@', color, 0.65);
-          } else {
-            this.drawUnderlayers('male', dst, data.seed);
-          }
-          if (data.hostile) {
-            this.fillGround(dst, 'rgba(252, 118, 101, 0.2)');
-          }
-          this.drawBrackets(dst, color);
+        case 'npc':
+          this.drawNpc(data, dst);
           break;
-        }
-        case 'monster': {
-          const id = this.idName(scene, data.id);
-          if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, 0, 0)) {
-            this.drawCenteredText(dst, data.glyph || 'Z', PALETTE.red, 0.65);
-          }
-          ctx.fillStyle = PALETTE.red;
-          ctx.fillRect(Math.round(dst.x + dst.w / 2 - 6), dst.y + dst.h - 3, 12, 3);
-          if (data.burning) {
-            this.drawFlame(pos, dst);
-          }
+        case 'monster':
+          this.drawMonster(scene, pos, data, dst);
           break;
-        }
         case 'player':
           this.drawAvatar(scene, data, dst);
           break;
@@ -1081,6 +1168,7 @@ export class MapRenderer {
       this.hovered &&
       snapshot.map &&
       !snapshot.question &&
+      !snapshot.lesson &&
       snapshot.status?.slots?.selected == null
     ) {
       this.strokeOutline(view.square(this.hovered), PALETTE.white, 1.5);

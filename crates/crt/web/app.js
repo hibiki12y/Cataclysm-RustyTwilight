@@ -9,6 +9,7 @@
 import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js';
 import {
   renderHud,
+  renderLessonModal,
   renderListModal,
   renderQuestionModal,
   renderScreenModal,
@@ -86,6 +87,7 @@ const els = {
   btnWalk: document.getElementById('btn-walk'),
   btnStop: document.getElementById('btn-stop'),
   slotModal: document.getElementById('slot-modal'),
+  lessonModal: document.getElementById('lesson-modal'),
   questionModal: document.getElementById('question-modal'),
 };
 
@@ -227,6 +229,7 @@ function syncStrideTimer() {
     !quitReceived &&
     snapshot &&
     !snapshot.question &&
+    !snapshot.lesson &&
     snapshot.status?.route?.moving === true;
 
   if (shouldWalk && strideTimer === null) {
@@ -237,6 +240,7 @@ function syncStrideTimer() {
         connected &&
         snapshot &&
         !snapshot.question &&
+        !snapshot.lesson &&
         snapshot.status?.route?.moving === true
       ) {
         sendCommand({ cmd: 'stride' });
@@ -257,7 +261,7 @@ function requestInspect(force = false) {
   const scene = snapshot.scene;
   if (!scene) return;
   const target =
-    (snapshot.map && !snapshot.question && renderer.hovered) ||
+    (snapshot.map && !snapshot.question && !snapshot.lesson && renderer.hovered) ||
     (snapshot.mode === 'panel' && scene.focus) ||
     scene.player?.at;
   if (!target) return;
@@ -368,6 +372,10 @@ function updateUI() {
   });
 
   renderSlotModal(els.slotModal, snapshot, role, prefs.language, {
+    onCommand: sendCommand,
+  });
+
+  renderLessonModal(els.lessonModal, snapshot, role, {
     onCommand: sendCommand,
   });
 
@@ -648,7 +656,7 @@ els.btnQuit.addEventListener('click', () => sendCommand({ cmd: 'quit' }));
 els.mapCanvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
 els.mapCanvas.addEventListener('pointerdown', (ev) => {
-  if (!snapshot?.map || snapshot.question || snapshot.status?.slots?.selected != null) {
+  if (!snapshot?.map || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) {
     return;
   }
   if (ev.button === 0 || ev.button === 1) {
@@ -695,7 +703,7 @@ els.mapCanvas.addEventListener('pointerup', (ev) => {
     }
   }
   if (wasDrag) return;
-  if (!snapshot?.map || snapshot.question || snapshot.status?.slots?.selected != null) {
+  if (!snapshot?.map || snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) {
     return;
   }
   if (ev.button !== 0 && ev.button !== 2) return;
@@ -755,6 +763,19 @@ window.addEventListener('keydown', (ev) => {
 
   // Top-priority confirmation modal always intercepts keys, ignoring repeats.
   if (snapshot?.question) {
+    ev.preventDefault();
+    if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
+      return;
+    }
+    const mapped = translateDomKey(ev, snapshot);
+    if (mapped?.kind === 'command') {
+      sendCommand(mapped.command);
+    }
+    return;
+  }
+
+  // Tutorial lesson card intercepts Enter/Space/Esc and ignores repeats.
+  if (snapshot?.lesson) {
     ev.preventDefault();
     if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
       return;
