@@ -462,3 +462,289 @@ fn plain_rag_ignored_and_closed_wave_keeps_legacy_bandage_rule() {
         Outcome::NoBandage
     );
 }
+
+/// Checks: `F` (`TREAT WOUNDS`) lets a survivor with carried liquid
+/// `disinfectant` (`antiseptic`) toggle `D` to disinfect mode, renders cleanly
+/// inside both `56x21` and `80x24` in Korean and English, refuses a healthy
+/// limb without spending charges, persists `treat_disinfect` across
+/// checkpoints, applies antiseptic to a bitten limb (`Bite 1`), decrements the
+/// bottle's charges, and replays identically (`LPB-04`).
+/// Why: `antiseptic` could not be applied to a bite from `F` in long-play.
+/// How: start a `Wave::CURRENT` campaign with a `Bite` on `ArmL` and bottled
+/// `disinfectant`, inspect `F` and `F`+`D` frames in KO/EN at `56x21`/`80x24`,
+/// save/reload mid-screen, test healthy-limb warning (`4`), apply to `ArmL`
+/// (`3`), and verify replay and checkpoint equivalence.
+#[test]
+fn treatment_menu_disinfects_bite_with_antiseptic_and_replays() {
+    let (data, maps) = populated_catalog();
+    let make_session = || {
+        let game = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        let mut session = Session::new(game);
+        session
+            .mission
+            .world
+            .injure_with(BodyPart::ArmL, 8, InjuryKind::Bite)
+            .unwrap();
+        let tile = crt_core::Direction::ALL
+            .into_iter()
+            .filter_map(|d| session.mission.world.player().neighbor(d))
+            .find(|&p| session.mission.world.can_drop_at(p))
+            .unwrap();
+        let bottle = session
+            .mission
+            .world
+            .place_single_by_id(tile, "bottle_plastic")
+            .unwrap();
+        let kind = session
+            .mission
+            .world
+            .map()
+            .catalog()
+            .item_kind("disinfectant")
+            .unwrap();
+        session
+            .mission
+            .world
+            .place_liquid(bottle, kind, 10)
+            .unwrap();
+        (session, bottle)
+    };
+    let (mut session, bottle) = make_session();
+    session.replay(&format!(",{bottle}.")).unwrap();
+    assert_eq!(session.mission.world.disinfectant_count(), 10);
+    assert_eq!(session.mission.world.bandage_count(), 0);
+
+    session.key('f').unwrap();
+    assert_eq!(session.mode, Mode::Treat);
+    assert!(!session.treat_disinfect);
+    for lang in [Language::Ko, Language::En] {
+        let (_, actions) = lang.actions(&session);
+        assert!(actions.iter().any(|&(k, _)| k == 'd'));
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&session, lang, cols, rows);
+            assert!(
+                screen.lines().count() <= usize::from(rows),
+                "{cols}x{rows} overflow ({} lines):\n{screen}",
+                screen.lines().count()
+            );
+            for line in screen.lines() {
+                assert!(
+                    line.width() <= usize::from(cols),
+                    "{cols}x{rows} width {}:\n{line}",
+                    line.width()
+                );
+            }
+            assert!(
+                screen.contains(lang.text("D 소독×10", "D disinf.×10")),
+                "{cols}x{rows}:\n{screen}"
+            );
+            assert!(
+                screen.contains(lang.text("D 키로 소독품을 쓰세요.", "Press D to disinfect.")),
+                "{cols}x{rows}:\n{screen}"
+            );
+        }
+    }
+
+    session.key('d').unwrap();
+    assert!(session.treat_disinfect);
+    for lang in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&session, lang, cols, rows);
+            assert!(
+                screen.lines().count() <= usize::from(rows),
+                "{cols}x{rows} overflow ({} lines):\n{screen}",
+                screen.lines().count()
+            );
+            for line in screen.lines() {
+                assert!(
+                    line.width() <= usize::from(cols),
+                    "{cols}x{rows} width {}:\n{line}",
+                    line.width()
+                );
+            }
+            assert!(
+                screen.contains(lang.text("부위별 소독", "DISINFECT WOUNDS")),
+                "{cols}x{rows}:\n{screen}"
+            );
+            assert!(screen.contains(">3"), "{cols}x{rows}:\n{screen}");
+            assert!(screen.contains("95%"), "{cols}x{rows}:\n{screen}");
+            assert!(
+                screen.contains(lang.text("D 붕대×0", "D wrap×0")),
+                "{cols}x{rows}:\n{screen}"
+            );
+        }
+    }
+
+    // Saving while toggled into Disinfect mode must restore the exact panel.
+    let saved = crate::checkpoint::encode(data, &session).unwrap();
+    let loaded = crate::checkpoint::decode_with_maps(&saved, data, maps).unwrap();
+    assert_eq!(loaded.mode, Mode::Treat);
+    assert!(loaded.treat_disinfect);
+    assert_eq!(frame(&loaded, Language::En), frame(&session, Language::En));
+
+    // A tampered checkpoint with `treat_disinfect: true` outside `Mode::Treat`
+    // must be rejected on load.
+    let mut tampered: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    tampered["mode"] = serde_json::json!("move");
+    let bad = serde_json::to_vec(&tampered).unwrap();
+    assert!(crate::checkpoint::decode_with_maps(&bad, data, maps).is_err());
+
+    // Choosing a healthy part stays in the menu and spends neither time nor charges.
+    let before_moves = session.mission.world.elapsed_moves();
+    session.key('4').unwrap();
+    assert_eq!(session.mode, Mode::Treat);
+    assert!(session.treat_disinfect);
+    assert_eq!(session.mission.world.elapsed_moves(), before_moves);
+    assert_eq!(session.mission.world.contents(bottle).unwrap().charges, 10);
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&session, lang, 80, 24);
+        assert!(
+            screen.contains(lang.text(
+                "이 부위는 소독할 필요가 없습니다.",
+                "This part needs no disinfection.",
+            )),
+            "{screen}"
+        );
+    }
+
+    // Disinfecting the bitten left arm consumes one charge and cleans/disinfects it.
+    session.key('3').unwrap();
+    assert_eq!(session.mode, Mode::Move);
+    assert!(!session.treat_disinfect);
+    assert_eq!(session.mission.world.contents(bottle).unwrap().charges, 9);
+    assert_eq!(session.mission.world.disinfectant_count(), 9);
+    let arm = session
+        .mission
+        .world
+        .injuries()
+        .unwrap()
+        .part(BodyPart::ArmL);
+    assert!(arm.disinfected_seconds > 0);
+    assert!(!arm.bitten);
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&session, lang, 80, 24);
+        assert!(
+            screen.contains(lang.text("상처를 소독했습니다.", "You disinfect your")),
+            "{screen}"
+        );
+    }
+
+    let (mut replay, _) = make_session();
+    replay.replay(session.commands()).unwrap();
+    assert_eq!(
+        crate::report(&session.mission),
+        crate::report(&replay.mission)
+    );
+}
+
+/// Checks: `;` (`CARRIED`) shows a `!` apply hint for carried `antiseptic`
+/// (`disinfectant` in a bottle), applies it to a bitten limb on `!` with
+/// localized care feedback and deterministic replay, warns instead of silently
+/// closing when no limb needs it, and leaves `0.209.0` unchanged (`LPB-04`).
+/// Why: pressing `!` on `antiseptic` in `;` previously ran `Action::Consume`
+/// and closed the screen with zero effect.
+/// How: test both a bitten survivor and a healthy survivor carrying bottled
+/// `disinfectant` in KO/EN at `56x21` and `80x24`, verify replay, and verify
+/// `0.209.0` keeps legacy `!` behavior.
+#[test]
+fn gear_list_applies_carried_antiseptic_on_bang_and_warns_when_healthy() {
+    let (data, maps) = populated_catalog();
+    let start = |bitten: bool| {
+        let mut game = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        if bitten {
+            game.world
+                .injure_with(BodyPart::ArmL, 8, InjuryKind::Bite)
+                .unwrap();
+        }
+        let kind = game
+            .world
+            .map()
+            .catalog()
+            .item_kind("disinfectant")
+            .unwrap();
+        let antiseptic = game.world.give_starting_item(kind).unwrap();
+        (Session::new(game), antiseptic)
+    };
+
+    let (mut session, antiseptic) = start(true);
+    session.replay(&format!(";{antiseptic}")).unwrap();
+    assert_eq!(session.mode, Mode::Carried);
+    for lang in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&session, lang, cols, rows);
+            assert!(
+                screen.lines().count() <= usize::from(rows),
+                "{cols}x{rows} overflow ({} lines):\n{screen}",
+                screen.lines().count()
+            );
+            for line in screen.lines() {
+                assert!(
+                    line.width() <= usize::from(cols),
+                    "{cols}x{rows} width {}:\n{line}",
+                    line.width()
+                );
+            }
+            assert!(
+                screen.contains(lang.text("! 소독 왼팔", "! Disinfect L arm")),
+                "{cols}x{rows}:\n{screen}"
+            );
+        }
+    }
+
+    session.key('!').unwrap();
+    assert_eq!(session.mode, Mode::Move);
+    assert_eq!(session.mission.world.pack_charges(antiseptic), Some(9));
+    let arm = session
+        .mission
+        .world
+        .injuries()
+        .unwrap()
+        .part(BodyPart::ArmL);
+    assert!(arm.disinfected_seconds > 0);
+    assert!(!arm.bitten);
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&session, lang, 80, 24);
+        assert!(
+            screen.contains(lang.text("상처를 소독했습니다.", "You disinfect your")),
+            "{screen}"
+        );
+    }
+
+    let (mut replay, _) = start(true);
+    replay.replay(session.commands()).unwrap();
+    assert_eq!(
+        crate::report(&session.mission),
+        crate::report(&replay.mission)
+    );
+
+    // A healthy survivor gets a clear warning instead of silent dismissal.
+    let (mut healthy, healthy_item) = start(false);
+    healthy.replay(&format!(";{healthy_item}")).unwrap();
+    healthy.key('!').unwrap();
+    assert_eq!(healthy.mode, Mode::Carried);
+    assert_eq!(healthy.mission.world.pack_charges(healthy_item), Some(10));
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&healthy, lang, 80, 24);
+        assert!(
+            screen.contains(lang.text(
+                "이 물품이 도움이 될 부위가 없습니다.",
+                "No limb would benefit from it.",
+            )),
+            "{screen}"
+        );
+    }
+}

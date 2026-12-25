@@ -341,6 +341,8 @@ pub struct Session<'a> {
     pub sleeping: bool,
     /// The wait menu shows the hours of the alarm clock.
     pub alarm_menu: bool,
+    /// The treatment screen applies carried disinfectant instead of bandages.
+    pub treat_disinfect: bool,
     pub(crate) notice: Option<Notice>,
     /// The last command of a front end was refused. The inner value is what the
     /// notice row says, unless the session has answered itself. Never saved.
@@ -417,6 +419,7 @@ impl<'a> Session<'a> {
             theft_answer: None,
             sleeping: false,
             alarm_menu: false,
+            treat_disinfect: false,
             notice: None,
             refused: None,
             question: None,
@@ -1224,11 +1227,22 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Treat && key != 'r' {
             if key == 'f' {
                 self.cancel();
+            } else if key == 'd' && self.mission.world.disinfectant_count() > 0 {
+                self.treat_disinfect = !self.treat_disinfect;
             } else {
                 let (_, part) = treatment_choices()
                     .find(|&(binding, _)| binding == key)
                     .context("choose a body part with 1-6 or cancel with f")?;
-                self.act(key, Action::Treat(part));
+                if self.treat_disinfect {
+                    if let Some((id, slot, kind, _)) = self.mission.world.disinfectant_choice() {
+                        self.apply_carried_remedy(id, slot, kind, Some((key, part)))?;
+                    } else {
+                        self.treat_disinfect = false;
+                        self.act(key, Action::Treat(part));
+                    }
+                } else {
+                    self.act(key, Action::Treat(part));
+                }
             }
             return Ok(());
         }

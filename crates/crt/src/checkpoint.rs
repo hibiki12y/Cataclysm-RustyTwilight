@@ -694,6 +694,8 @@ pub(crate) struct Checkpoint {
     sleeping: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     alarm_menu: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    treat_disinfect: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) character: Option<crt_core::character::CharacterOptions>,
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -797,6 +799,8 @@ struct CheckpointRef<'a> {
     sleeping: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     alarm_menu: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    treat_disinfect: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     character: Option<&'a crt_core::character::CharacterOptions>,
     #[serde(skip_serializing_if = "is_zero")]
@@ -2121,6 +2125,12 @@ pub fn restore_authorized<'a>(
         "invalid alarm menu"
     );
     session.alarm_menu = saved.alarm_menu;
+    ensure!(
+        !saved.treat_disinfect
+            || (session.mode == Mode::Treat && session.mission.world.disinfectant_count() > 0),
+        "invalid saved disinfection mode"
+    );
+    session.treat_disinfect = saved.treat_disinfect;
     if let Some(menu) = list {
         session.restore_panel(menu)?;
     }
@@ -2149,6 +2159,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         random_npcs: session.initial.world.random_npcs_chosen(),
         sleeping: session.sleeping,
         alarm_menu: session.alarm_menu,
+        treat_disinfect: session.treat_disinfect,
         character: session
             .initial
             .campaign

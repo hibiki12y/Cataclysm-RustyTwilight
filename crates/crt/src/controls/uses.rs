@@ -36,11 +36,16 @@ mod recreation;
 const SLOTS: u64 = 64;
 
 /// The row of one use: the item id and the place of the action in its type.
-pub(crate) fn row(it: &ItemUse) -> Option<u64> {
-    let slot = u64::try_from(it.slot).ok().filter(|&slot| slot < SLOTS)?;
+pub(crate) fn row_for(item: u64, slot: usize) -> Option<u64> {
+    let slot = u64::try_from(slot).ok().filter(|&slot| slot < SLOTS)?;
     // Item 0 stands for the implanted tools. No list has a row 0.
-    let slot = slot + u64::from(it.item == 0);
-    it.item.checked_mul(SLOTS)?.checked_add(slot)
+    let slot = slot + u64::from(item == 0);
+    item.checked_mul(SLOTS)?.checked_add(slot)
+}
+
+/// The row of one use: the item id and the place of the action in its type.
+pub(crate) fn row(it: &ItemUse) -> Option<u64> {
+    row_for(it.item, it.slot)
 }
 
 fn unpacked(row: u64) -> Result<(u64, usize)> {

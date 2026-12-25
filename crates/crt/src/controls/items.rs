@@ -357,6 +357,7 @@ impl Session<'_> {
         self.mode = Mode::Move;
         self.sleeping = false;
         self.alarm_menu = false;
+        self.treat_disinfect = false;
         self.combat_page = 0;
         self.crafting = Default::default();
         self.homestead = Default::default();
@@ -421,6 +422,46 @@ impl Session<'_> {
             _ => bail!("choose a maintenance method"),
         }
         self.menu.maintenance = Some(menu);
+        Ok(())
+    }
+
+    /// Apply a carried `UseRule::Heal` remedy through the shared `use-item`
+    /// panel action so replays, checkpoints, and care reports stay uniform.
+    pub(super) fn apply_carried_remedy(
+        &mut self,
+        id: u64,
+        slot: usize,
+        kind: crt_core::Item,
+        part: Option<(char, crt_core::BodyPart)>,
+    ) -> Result<()> {
+        let world = &self.mission.world;
+        ensure!(
+            !world.boarded_vehicle().is_some_and(|v| v.speed != 0),
+            "brake first"
+        );
+        if let Some(denial) = world.carried_remedy_denial(id, slot) {
+            let msg = crate::view::uses::remedy_denial_message(world, kind, &denial);
+            self.notice = Some(super::Notice::Kept(msg));
+            return Ok(());
+        }
+        if let Some((_, body_part)) = part {
+            let needs_it = world
+                .use_action(id, slot)
+                .is_some_and(|(_, action)| world.remedy_parts(&action.rule).contains(&body_part));
+            if !needs_it {
+                self.notice = Some(super::Notice::Kept(crate::messages::Message::new(
+                    crate::view::marks::Tone::Warn,
+                    "이 부위는 소독할 필요가 없습니다.",
+                    "This part needs no disinfection.",
+                )));
+                return Ok(());
+            }
+        }
+        let row = super::uses::row_for(id, slot).context("no such item use")?;
+        let deed = super::panels::Deed::Act(part.map_or('.', |(k, _)| k));
+        self.cancel();
+        let step = self.perform(&super::uses::PANEL, row, deed)?;
+        debug_assert!(matches!(step, super::panels::Step::Changed));
         Ok(())
     }
 
@@ -736,8 +777,20 @@ impl Session<'_> {
                 self.record_item_work(it.id, "a");
                 self.announce(notice);
             }
-            ('!', None) if world.needs().is_some() && !self.mission.phase.finished() => {
+            ('!', None)
+                if (world.needs().is_some() || (carried && world.treats_wounds()))
+                    && !self.mission.phase.finished() =>
+            {
                 let id = selected()?.id;
+                if carried {
+                    if let Some((slot, kind, _)) = world.carried_remedy_use(id) {
+                        return self.apply_carried_remedy(id, slot, kind, None);
+                    }
+                }
+                ensure!(
+                    world.needs().is_some(),
+                    "expected an item selection or the menu key to cancel"
+                );
                 if asks_before_eating(world, id) {
                     self.menu.id = Some(id);
                     self.menu.typing_id = false;
