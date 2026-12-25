@@ -897,3 +897,52 @@ fn impossible_jobs_are_refused() {
         state.as_object_mut().unwrap().remove("unfinished_craft");
     });
 }
+
+/// What: read-only `craft_availability` matches `craft_preview` (success,
+/// failure, and `moves`) and `craft_instalments` (`owing`) across solid,
+/// missing-material, dark-cellar, unfinished, and pre-wave-2 worlds.
+/// Why: `[SAFE-6]` replaces `World::clone()` + duplicate planner runs in UI
+/// crafting previews without altering any availability or instalment result.
+/// How: assert identical `Ok`/`Err`, `moves`, and `owing` across fixtures.
+#[test]
+fn craft_availability_matches_preview_and_instalments() {
+    let check = |w: &World<'_>, id: &str, batch: u16| {
+        let preview = w.craft_preview(recipes(), id, batch);
+        let avail = w.craft_availability(recipes(), id, batch);
+        assert_eq!(avail.is_ok(), preview.is_ok(), "{id} batch={batch}");
+        if let (Ok(a), Ok(p)) = (avail, preview) {
+            assert_eq!(a.moves, p.moves, "{id} moves");
+            assert_eq!(
+                a.owing,
+                w.craft_instalments(recipes(), id, batch),
+                "{id} owing"
+            );
+        }
+    };
+
+    // Wave 2+: ready, missing, dark cellar, and in-progress unfinished craft.
+    let mut ready = Room::default().stocked();
+    check(&ready, "box", 1);
+    check(&ready, "box_fine", 1);
+    check(&ready, "box", 2);
+    ready.craft_for(recipes(), "box", 1, 100).unwrap();
+    check(&ready, "box", 1);
+
+    let dark = Room {
+        hour: 0,
+        floor: "t_cellar",
+        ..Room::default()
+    }
+    .stocked();
+    check(&dark, "box_fine", 1);
+    check(&dark, "box_easy", 1);
+
+    // Pre-wave-2 path.
+    let legacy = Room {
+        wave: None,
+        ..Room::default()
+    }
+    .stocked();
+    check(&legacy, "box", 1);
+    check(&legacy, "box", 2);
+}

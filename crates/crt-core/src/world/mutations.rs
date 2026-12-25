@@ -63,10 +63,16 @@ pub(super) struct Mutations {
     #[serde(skip)]
     active: BTreeSet<String>,
     #[serde(skip)]
+    is_tiny: bool,
+    #[serde(skip)]
     effects: MutationEffects,
 }
 
 impl Mutations {
+    pub(in crate::world) fn is_tiny(&self) -> bool {
+        self.is_tiny
+    }
+
     fn eligible(&self, data: &Catalog, m: &Mutation) -> bool {
         let has =
             |options: &BTreeSet<String>| options.is_empty() || !self.active.is_disjoint(options);
@@ -204,6 +210,12 @@ impl Mutations {
         if self.progression.is_some() {
             self.update_modifiers(data);
         }
+        self.is_tiny = self
+            .active
+            .iter()
+            .filter_map(|id| data.mutation(id))
+            .find_map(|m| m.body_size.as_deref())
+            == Some("TINY");
         let traits = self
             .active
             .iter()
@@ -400,6 +412,7 @@ impl<'a> World<'a> {
             appearance: Default::default(),
             rolls: Random(self.combat.0 ^ 0x6d75_7461_6765_6e73),
             active: BTreeSet::new(),
+            is_tiny: false,
             effects: MutationEffects::default(),
         };
         state.rebuild(data)?;
@@ -446,7 +459,16 @@ impl<'a> World<'a> {
     pub fn mutations(&self) -> impl Iterator<Item = &'a Mutation> + Clone + '_ {
         let data = self.map.catalog();
         let rewards = self.mission_rewards();
-        let active = self.mutations.iter().flat_map(|s| &s.active);
+        let active = self
+            .mutations
+            .iter()
+            .flat_map(|s| &s.active)
+            .filter(move |id| {
+                !self.trait_cancelled(id)
+                    && (rewards.and_then(|r| r.player_traits.get(*id)) != Some(&false)
+                        || self.has_taught_class(id)
+                        || self.relic_has_mutation(id))
+            });
         let added = rewards
             .into_iter()
             .flat_map(|r| &r.player_traits)
@@ -456,29 +478,31 @@ impl<'a> World<'a> {
                         .mutations
                         .as_ref()
                         .is_some_and(|s| s.active.contains(*id))
+                    && !self.trait_cancelled(id)
             })
             .map(|(id, _)| id);
-        active
-            .chain(added)
-            .filter(|id| self.has_mutation(id))
-            .filter(|id| !self.trait_cancelled(id))
-            .filter_map(|id| data.mutation(id))
+        active.chain(added).filter_map(|id| data.mutation(id))
     }
     pub fn has_mutation(&self, id: &str) -> bool {
         if self.trait_cancelled(id) {
             return false;
         }
-        if self.has_taught_class(id) || self.relic_has_mutation(id) {
+        let reward = self
+            .mission_rewards()
+            .and_then(|r| r.player_traits.get(id))
+            .copied();
+        if reward == Some(true) {
             return true;
         }
-        self.mission_rewards()
-            .and_then(|r| r.player_traits.get(id))
-            .copied()
-            .unwrap_or_else(|| {
-                self.mutations
-                    .as_ref()
-                    .is_some_and(|s| s.active.contains(id) || s.spell_classes.contains(id))
-            })
+        if reward.is_none()
+            && self
+                .mutations
+                .as_ref()
+                .is_some_and(|s| s.active.contains(id) || s.spell_classes.contains(id))
+        {
+            return true;
+        }
+        self.has_taught_class(id) || self.relic_has_mutation(id)
     }
     pub fn mutation_effects(&self) -> MutationEffects {
         #[cfg(feature = "lua")]
@@ -695,6 +719,7 @@ mod leaf_tests {
             phobias: Default::default(),
             modifiers: Default::default(),
             active: BTreeSet::new(),
+            is_tiny: false,
             effects: MutationEffects::default(),
         };
         s.rebuild(data).unwrap();

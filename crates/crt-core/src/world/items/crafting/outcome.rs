@@ -197,6 +197,13 @@ struct Work<'r> {
     spent: Consumption,
 }
 
+/// Result of a read-only crafting availability check (`craft_availability`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CraftAvailability {
+    pub owing: bool,
+    pub moves: u32,
+}
+
 impl World<'_> {
     /// The ingredients that a paused job needs before it can go on.
     pub fn craft_missing(&self, recipes: &RecipeCatalog) -> Vec<(String, u32)> {
@@ -236,6 +243,189 @@ impl World<'_> {
             left.div_ceil(u64::from(speed.rate()))
                 .min(u64::from(u32::MAX)) as u32,
         )
+    }
+
+    /// Read-only equivalent of `craft_preview(...).is_ok()` paired with
+    /// `craft_instalments(...)` so UI previews run the planner once and skip
+    /// cloning `World` for fresh solid recipes.
+    pub fn craft_availability(
+        &self,
+        recipes: &RecipeCatalog,
+        id: &str,
+        batch: u16,
+    ) -> Result<CraftAvailability> {
+        if !self.in_wave(2) {
+            let recipe = recipes
+                .get(id)
+                .with_context(|| format!("unknown recipe {id}"))?;
+            let job = self.open_job(recipe, batch)?;
+            let moves = job.remaining_at(self.craft_rate());
+            self.product_square()?;
+            self.check_requirements(recipes, &recipe.requirements, batch)?;
+            if !self.check_solid_delivery(recipe, batch)? {
+                self.clone().fabricate(recipes, id, batch, None)?;
+            }
+            return Ok(CraftAvailability {
+                owing: false,
+                moves,
+            });
+        }
+        if self.items.unfinished.is_some() {
+            let report = self.clone().preview_work(recipes, id, batch)?;
+            let owing = self
+                .current_craft()
+                .is_some_and(|job| job.recipe == id && job.batch == batch)
+                && self.items.unfinished.as_ref().is_some_and(|h| h.owing);
+            return Ok(CraftAvailability {
+                owing,
+                moves: report.moves,
+            });
+        }
+        let recipe = recipes
+            .get(id)
+            .with_context(|| format!("unknown recipe {id}"))?;
+        let job = self.open_job(recipe, batch)?;
+        let bare = self.speed_of_work(recipe, self.bulk(std::iter::empty()));
+        if let Some(stop) = bare.stop() {
+            bail!(stop.reason());
+        }
+        let (spent, owing, _tools) = self.start_payment(recipes, recipe, batch)?;
+        let parts = spent.components.iter().map(|c| (c.kind.as_str(), c.count));
+        let speed = self.speed_of_work(recipe, self.bulk(parts));
+        if let Some(stop) = speed.stop() {
+            bail!(stop.reason());
+        }
+        self.product_square()?;
+        if !self.check_solid_delivery(recipe, batch)? {
+            self.clone().preview_work(recipes, id, batch)?;
+        }
+        let left = u64::from(job.total) * MOVE;
+        let moves = u32::try_from(left.div_ceil(u64::from(speed.rate()))).unwrap_or(u32::MAX);
+        Ok(CraftAvailability { owing, moves })
+    }
+
+    /// Returns `Ok(true)` when all outputs/byproducts are solid and fit within
+    /// quantity/object limits without consuming inputs; `Ok(false)` requests a
+    /// fallback clone check (liquid outputs or near-limit counts).
+    fn check_solid_delivery(&self, recipe: &Recipe, batch: u16) -> Result<bool> {
+        let data = self.map.catalog();
+        let total = recipe.output(data, batch)?;
+        let container = if recipe.contained {
+            Some(
+                recipe
+                    .container
+                    .as_deref()
+                    .or_else(|| {
+                        data.item_definition(&recipe.result)?
+                            .default_container
+                            .as_deref()
+                    })
+                    .context("missing recipe packaging")?,
+            )
+        } else {
+            None
+        };
+        let packages = if container.is_some() {
+            u32::from(batch)
+        } else {
+            1
+        };
+        let mut added = std::collections::BTreeMap::<crate::Item, u32>::new();
+        let mut added_ids = 0_u64;
+        for _ in 0..packages {
+            if !self.check_solid_output(
+                &recipe.result,
+                total / packages,
+                container,
+                &mut added,
+                &mut added_ids,
+            )? {
+                return Ok(false);
+            }
+        }
+        for (by_id, &n) in &recipe.byproducts {
+            let def = data
+                .item_definition(by_id)
+                .with_context(|| format!("unknown byproduct {by_id}"))?;
+            let amount = n
+                .checked_mul(u32::from(batch))
+                .and_then(|n| n.checked_mul(u32::from(def.default_charges.max(1))))
+                .context("byproduct overflow")?;
+            if !self.check_solid_output(by_id, amount, None, &mut added, &mut added_ids)? {
+                return Ok(false);
+            }
+        }
+        let Some(last) = self.items.last_id.checked_add(added_ids) else {
+            return Ok(false);
+        };
+        if self.check_new_objects(last).is_err() {
+            return Ok(false);
+        }
+        let limit = self.quantity_limit();
+        for (kind, extra) in added {
+            let have = self.items.quantities.get(&kind).map_or(0, |q| q.total);
+            if have.checked_add(extra).map_or(true, |sum| sum > limit) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn check_solid_output(
+        &self,
+        name: &str,
+        amount: u32,
+        container: Option<&str>,
+        added: &mut std::collections::BTreeMap<crate::Item, u32>,
+        added_ids: &mut u64,
+    ) -> Result<bool> {
+        let data = self.map.catalog();
+        let kind = data
+            .item_kind(name)
+            .with_context(|| format!("unknown item {name}"))?;
+        let def = data.definition_for_item(kind).context("missing product")?;
+        ensure!(
+            !self.needs_container(kind),
+            "product needs a supported container"
+        );
+        let left = u16::try_from(amount).context("product quantity overflow")?;
+        ensure!(left > 0, "empty product");
+        if def.liquid {
+            return Ok(false);
+        }
+        if let Some(name) = container {
+            let vessel = data.item_kind(name).context("unknown recipe container")?;
+            let entry = added.entry(vessel).or_default();
+            *entry = entry.checked_add(1).context("product quantity overflow")?;
+            *added_ids = added_ids
+                .checked_add(1)
+                .context("item instance ids exhausted")?;
+        }
+        if kind == crate::Item::Bandage || !def.count_by_charges {
+            let entry = added.entry(kind).or_default();
+            *entry = entry
+                .checked_add(u32::from(left))
+                .context("product quantity overflow")?;
+            let units = if kind == crate::Item::Bandage {
+                1
+            } else {
+                u64::from(left)
+            };
+            *added_ids = added_ids
+                .checked_add(units)
+                .context("item instance ids exhausted")?;
+        } else {
+            let per = u32::from(def.default_charges.max(1));
+            let stacks = u32::from(left).div_ceil(per);
+            let entry = added.entry(kind).or_default();
+            *entry = entry
+                .checked_add(stacks)
+                .context("product quantity overflow")?;
+            *added_ids = added_ids
+                .checked_add(u64::from(stacks))
+                .context("item instance ids exhausted")?;
+        }
+        Ok(true)
     }
 
     /// The finished product of this request, on a copy of the world.
