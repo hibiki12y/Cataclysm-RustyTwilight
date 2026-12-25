@@ -20,6 +20,7 @@ pub(super) const DEVICES: &[&Device] = &[
     &fittings::BIKE_RACK,
     &fittings::HARNESS,
     &fittings::CARRIER,
+    &fittings::CREW,
     &fittings::BELT,
     &fittings::GLOW_PLUG,
     &fittings::IMMOBILISER,

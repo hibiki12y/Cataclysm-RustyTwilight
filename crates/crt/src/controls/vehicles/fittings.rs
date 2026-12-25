@@ -2,9 +2,10 @@
 //! heater, cooler and camera switches, farming attachments, the bike rack, the
 //! harness, the animal carrier (numbers 81-85) and faulty engines (90-98).
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     vehicles::{Fitting, FittingKind, FittingRefusal, Vehicle, ENGINE_FAULTS},
+    work::{Order, Target, Words, Worker},
     CarrierDenial,
 };
 
@@ -185,6 +186,38 @@ fn act<const N: u8>(
     Ok(Step::Changed)
 }
 
+/// BN veh_interact `w`: which ally sits where.
+pub(super) const CREW: Device = Device {
+    number: 86,
+    moving: false,
+    mounts: |game, v| {
+        let seats = game.world.crew_seats(v.id);
+        seats.into_iter().map(Some).collect()
+    },
+    row: |game, v, part, lang| {
+        let held = part.and_then(|part| game.world.seat_crew(v.id, part));
+        DeviceRow {
+            name: lang.text("승무원 자리", "Crew seat").to_owned(),
+            state: held.map_or_else(
+                || lang.text("지정 없음", "nobody").to_owned(),
+                |n| n.name.clone(),
+            ),
+            detail: lang
+                .text("누를 때마다 다음 동료를 고릅니다", "Picks the next ally")
+                .to_owned(),
+            enabled: true,
+        }
+    },
+    act: |game, vehicle, part, deed| {
+        if !matches!(deed, Deed::Act('.')) {
+            bail!("no such action");
+        }
+        let part = part.context("a seat is a part")?;
+        game.world.assign_next_crew(vehicle, part)?;
+        Ok(Step::Changed)
+    },
+};
+
 /// The words for a catch that failed: the turn passed and the carrier stayed
 /// as it was.
 pub(super) fn missed(device: u8, deed: &Deed, unchanged: bool) -> Option<Message> {
@@ -213,6 +246,9 @@ pub(super) const FARMING: Device = fitting::<82>(true);
 pub(super) const BIKE_RACK: Device = fitting::<83>(false);
 pub(super) const HARNESS: Device = fitting::<84>(false);
 pub(super) const CARRIER: Device = fitting::<85>(false);
+
+/// The job of `crt_core` that mends an engine fault.
+const MEND: &str = "mend_vehicle_fault";
 
 fn faulty<const N: usize>(game: &Mission, v: &Vehicle) -> Vec<Option<usize>> {
     let fault = ENGINE_FAULTS[N].id;
@@ -277,12 +313,37 @@ fn mend<const N: usize>(
         bail!("no such action");
     }
     let part = part.context("an engine is a part")?;
-    let recipes = game.world.map().catalog().recipe_catalog()?;
-    said(
-        game.world
-            .mend_vehicle_engine_fault(recipes, vehicle, part, ENGINE_FAULTS[N].id),
-    )?;
+    let v = game.world.vehicle(vehicle).context("unknown vehicle")?;
+    let at = v.parts.get(part).and_then(|p| v.position(p.offset));
+    let order = Order {
+        worker: Worker::Survivor,
+        target: Target::Square(at.context("no such engine")?),
+        pick: ENGINE_FAULTS[N].id.into(),
+        tool: None,
+        answer: Default::default(),
+    };
+    // BN's activity: danger stops it, and the same row goes on with the rest.
+    let report = game
+        .world
+        .start_work(MEND, order, u32::MAX)
+        .map_err(|error| match error.downcast_ref::<Words>() {
+            Some(words) => warn(words.ko.as_str(), words.en.as_str()),
+            None => error,
+        })?;
+    ensure!(report.moves > 0, "the work did not start");
     Ok(Step::Changed)
+}
+
+/// The words for a mend that a disturbance stopped.
+pub(super) fn paused_mend(game: &Mission, device: u8) -> Option<Message> {
+    let paused = game.world.current_work().is_some_and(|w| w.job == MEND);
+    (device >= 90 && paused).then(|| {
+        Message::new(
+            Tone::Warn,
+            "수리가 중단되었습니다. 다시 고르면 이어 합니다.",
+            "Mending interrupted. Choose it again.",
+        )
+    })
 }
 
 const fn fault<const N: usize>() -> Device {

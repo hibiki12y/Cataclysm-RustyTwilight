@@ -55,6 +55,38 @@ impl World<'_> {
         seats.retain(|&(_, at)| {
             !doors || self.npc_at(at).is_none() && !self.zombies.iter().any(|z| z.position == at)
         });
+        // BN: an ally goes to the seat assigned to them first, and takes the
+        // seat of another only when no other is left.
+        let beside = |at: Point| {
+            v.parts
+                .iter()
+                .filter_map(|p| v.position(p.offset))
+                .any(|part| distance(part, at) <= 1)
+        };
+        let linked = self.in_wave(crate::world::gates::B_VEHICLE_LINKS);
+        let crew: Vec<_> = v
+            .parts
+            .iter()
+            .filter(|p| linked && p.hp > 0)
+            .filter_map(|p| Some((p.systems.crew?, p.offset)))
+            .collect();
+        for n in self.npcs().filter(rides) {
+            let own = crew.iter().find(|(id, _)| *id == n.id);
+            let Some(&(_, offset)) = own else {
+                continue;
+            };
+            if !assignments.contains_key(&n.id)
+                && beside(n.position)
+                && seats.iter().any(|(other, _)| *other == offset)
+            {
+                assignments.insert(n.id, offset);
+                seats.retain(|(other, _)| *other != offset);
+            }
+        }
+        let taken_by_crew = |offset: [i16; 2]| {
+            crew.iter()
+                .any(|&(id, at)| at == offset && self.npc(id).is_some_and(|n| self.is_ally(n)))
+        };
         for n in self
             .npcs()
             .filter(rides)
@@ -64,23 +96,82 @@ impl World<'_> {
             if seats.is_empty() {
                 break;
             }
-            if !v
-                .parts
-                .iter()
-                .filter_map(|p| v.position(p.offset))
-                .any(|at| distance(at, n.position) <= 1)
-            {
+            if !beside(n.position) {
                 continue;
             }
             let &(chosen, _) = seats
                 .iter()
-                .min_by_key(|(_, at)| distance(*at, n.position))
+                .min_by_key(|&&(offset, at)| (taken_by_crew(offset), distance(at, n.position)))
                 .expect("available seat");
             assignments.insert(n.id, chosen);
             seats.retain(|(offset, _)| *offset != chosen);
         }
         self.fleet.as_mut().expect("enabled").state.passengers = assignments;
         self.move_passengers(v);
+    }
+
+    /// The working seats of this vehicle that an ally can be assigned to,
+    /// none without an ally (BN veh_interact `w`).
+    pub fn crew_seats(&self, vehicle: u32) -> Vec<usize> {
+        let ready = self.in_wave(crate::world::gates::B_VEHICLE_LINKS)
+            && self.npcs().any(|n| self.is_ally(n));
+        // BN opens no work screen on a conjured vehicle.
+        let worked = ready && !self.conjured_vehicle(vehicle);
+        let Some(v) = self.vehicle(vehicle).filter(|v| {
+            worked
+                && v.zone == self.active_zone()
+                && v.folded_item.is_none()
+                && v.systems.racked.is_none()
+        }) else {
+            return Vec::new();
+        };
+        let data = &self.fleet.as_ref().expect("enabled").data;
+        v.parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                p.hp > 0
+                    && data
+                        .parts()
+                        .get(&p.part)
+                        .is_some_and(|d| d.flags.contains("BOARDABLE") && d.flags.contains("SEAT"))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// The ally assigned to this seat, if the seat is intact and they remain allied.
+    pub fn seat_crew(&self, vehicle: u32, part: usize) -> Option<&crate::community::Npc> {
+        let p = self.vehicle(vehicle)?.parts.get(part)?;
+        if p.hp == 0 {
+            return None;
+        }
+        let id = p.systems.crew?;
+        self.npc(id).filter(|n| self.is_ally(n))
+    }
+
+    /// Give the seat to the next ally after the one who has it, or to nobody
+    /// after the last. BN keeps an ally in one seat only.
+    pub fn assign_next_crew(&mut self, vehicle: u32, part: usize) -> Result<()> {
+        anyhow::ensure!(
+            self.crew_seats(vehicle).contains(&part),
+            "no such crew seat"
+        );
+        let held = self.seat_crew(vehicle, part).map(|n| n.id);
+        let next = self
+            .npcs()
+            .filter(|n| self.is_ally(n))
+            .map(|n| n.id)
+            .filter(|&id| held.map_or(true, |held| id > held))
+            .min();
+        let v = self.vehicle_mut(vehicle);
+        for p in &mut v.parts {
+            if next.is_some() && p.systems.crew == next {
+                p.systems.crew = None;
+            }
+        }
+        v.parts[part].systems.crew = next;
+        Ok(())
     }
 
     pub(super) fn move_passengers(&mut self, v: &Vehicle) {

@@ -514,20 +514,34 @@ fn interact<'a>(
 
         // Presses that arrived during the last command were not waited for.
         let ready = Instant::now();
-        let event = match keyboard.ahead.take() {
-            Some(event) => event,
-            None => match next_event(&lost)? {
-                Some(event) => event,
-                None => break,
-            },
-        };
-        let Event::Key(key) = event else {
-            continue;
-        };
-        let waited = ready.elapsed();
-        let next = |limit| event::poll(limit)?.then(event::read).transpose();
-        let Some(cmd) = keyboard.command(key, waited, next, session, view.language, size)? else {
-            continue;
+        // A car that drives itself takes the next turn when no key comes.
+        let driving = session.autodriving().is_some()
+            && session.question.is_none()
+            && keyboard.actions.is_none()
+            && slots.selected.is_none()
+            && !too_small(size);
+        let cmd = match keyboard.ahead.take() {
+            None if driving && !event::poll(TICK)? && !lost.load(Ordering::Relaxed) => {
+                Command::Stride {}
+            }
+            event => {
+                let event = match event {
+                    Some(event) => event,
+                    None => match next_event(&lost)? {
+                        Some(event) => event,
+                        None => break,
+                    },
+                };
+                let Event::Key(key) = event else {
+                    continue;
+                };
+                let waited = ready.elapsed();
+                let next = |limit| event::poll(limit)?.then(event::read).transpose();
+                match keyboard.command(key, waited, next, session, view.language, size)? {
+                    Some(cmd) => cmd,
+                    None => continue,
+                }
+            }
         };
         // The next frame says that a key was refused. Replays report an error.
         let desk = Desk {

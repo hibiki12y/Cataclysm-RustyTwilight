@@ -542,6 +542,19 @@ impl World<'_> {
         GAS_PRICES[discount.min(3)]
     }
 
+    /// Use up `amount` of the packs of the pump.
+    fn take_from_pump(&mut self, pump: Point, kind: crate::Item, amount: u32) -> Result<()> {
+        let mut left = amount;
+        for (id, found, charges) in self.loose_liquid_at(pump) {
+            if found == kind && left > 0 {
+                let taken = charges.min(left);
+                self.consume_material(id, u16::try_from(taken)?);
+                left -= taken;
+            }
+        }
+        Ok(())
+    }
+
     /// Move charges of the liquid packs of one square to another one.
     fn move_liquid(&mut self, from: Point, to: Point, kind: crate::Item, units: u32) -> Result<()> {
         let mut left = units;
@@ -620,8 +633,9 @@ impl World<'_> {
         Ok(refund)
     }
 
-    /// Pour the liquid of the pump into this carried vessel. BN may spill some.
-    fn dispense_gas(&mut self, pump: Point, vessel: u64, rolls: &mut Random) -> Result<Words> {
+    /// Pour the liquid of the pump into a carried vessel or the tank of a
+    /// vehicle in reach. BN may spill some.
+    fn dispense_gas(&mut self, pump: Point, pick: &str, rolls: &mut Random) -> Result<Words> {
         let &(_, kind, _) = self.loose_liquid_at(pump).first().context("empty pump")?;
         let held: u32 = self
             .loose_liquid_at(pump)
@@ -643,17 +657,20 @@ impl World<'_> {
                 format!("You accidentally spill the {name}."),
             ));
         }
+        if let Some((vehicle, part)) = tank_pick(pick) {
+            let id = self.item_id(kind).to_owned();
+            let amount = self.fill_vehicle_tank(vehicle, part, &id, held)?;
+            self.take_from_pump(pump, kind, amount)?;
+            return Ok(words(
+                format!("차량에 {name} {amount}만큼 넣었습니다."),
+                format!("You refill the vehicle with {amount} of {name}."),
+            ));
+        }
+        let vessel = pick.parse().context("no vessel")?;
         let room = u32::from(self.remaining_charges(vessel, kind));
         let amount = u16::try_from(held.min(room))?;
         ensure!(amount > 0, "no room in the vessel");
-        let mut left = u32::from(amount);
-        for (id, found, charges) in self.loose_liquid_at(pump) {
-            if found == kind && left > 0 {
-                let taken = charges.min(left);
-                self.consume_material(id, u16::try_from(taken)?);
-                left -= taken;
-            }
-        }
+        self.take_from_pump(pump, kind, amount.into())?;
         if self.contents(vessel).is_some() {
             self.top_up_vessel(vessel, amount);
         } else {
@@ -664,6 +681,23 @@ impl World<'_> {
             format!("You fill {amount} of {name}."),
         ))
     }
+}
+
+/// The vehicle and its tank that a row of the pump names.
+fn tank_pick(pick: &str) -> Option<(u32, usize)> {
+    let (vehicle, part) = pick.strip_prefix("veh/")?.split_once('/')?;
+    Some((vehicle.parse().ok()?, part.parse().ok()?))
+}
+
+/// The tanks in reach with room for what the pump holds.
+fn tank_rows(w: &World<'_>, at: Point) -> Vec<(String, String)> {
+    let Some(&(_, kind, _)) = w.loose_liquid_at(at).first() else {
+        return Vec::new();
+    };
+    w.pump_tanks(w.item_id(kind))
+        .into_iter()
+        .map(|t| (format!("veh/{}/{}", t.vehicle, t.part), t.name))
+        .collect()
 }
 
 /// The console, the pump of this pick and whether it is a refund.
@@ -808,10 +842,13 @@ pub(super) const GAS_PUMP: Job = Job {
         let Some(at) = pump(w, worker, target) else {
             return Vec::new();
         };
-        let mut rows: Vec<Choice> = vessels(w, at)
+        let vessels = vessels(w, at)
             .into_iter()
-            .map(|(id, name)| Choice {
-                pick: id.to_string(),
+            .map(|(id, name)| (id.to_string(), name));
+        let mut rows: Vec<Choice> = vessels
+            .chain(tank_rows(w, at))
+            .map(|(pick, name)| Choice {
+                pick,
                 label: Some(words(name.clone(), name)),
                 ask: Ask::Nothing,
             })
@@ -827,18 +864,39 @@ pub(super) const GAS_PUMP: Job = Job {
         if w.loose_liquid_at(at).is_empty() {
             return Err(words("고장입니다. (비었음)", "Out of order."));
         }
+        // BN `u.moves -= 1000` for a vehicle and 100 for a vessel.
+        if tank_rows(w, at).iter().any(|t| t.0 == order.pick) {
+            return plan(1000);
+        }
         if !vessels(w, at).iter().any(|v| v.0.to_string() == order.pick) {
             return Err(words(
-                "연료를 담을 용기가 필요합니다.",
-                "You need a container for the fuel.",
+                "연료를 담을 용기나 차량이 필요합니다.",
+                "You need a container or a vehicle.",
             ));
         }
         plan(100)
     },
+    ready: |w, work| {
+        let at = pump(w, work.order.worker, &work.order.target)
+            .ok_or_else(|| words("주유기가 없습니다.", "There is no pump here."))?;
+        if w.loose_liquid_at(at).is_empty() {
+            return Err(words("고장입니다. (비었음)", "Out of order."));
+        }
+        if !tank_rows(w, at).iter().any(|t| t.0 == work.order.pick)
+            && !vessels(w, at)
+                .iter()
+                .any(|v| v.0.to_string() == work.order.pick)
+        {
+            return Err(words(
+                "연료를 담을 용기나 차량이 필요합니다.",
+                "You need a container or a vehicle.",
+            ));
+        }
+        Ok(())
+    },
     finish: |w: &mut World<'_>, work: &mut Work| {
         let at = pump(w, work.order.worker, &work.order.target).context("the pump is gone")?;
-        let vessel = work.order.pick.parse().context("no vessel")?;
-        done(w.dispense_gas(at, vessel, &mut work.rolls)?)
+        done(w.dispense_gas(at, &work.order.pick, &mut work.rolls)?)
     },
     ..Job::PLAIN
 };

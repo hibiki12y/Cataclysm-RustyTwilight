@@ -9,12 +9,11 @@ use crt_core::{
 
 use super::handling::Row;
 use crate::{
+    controls::{Mode, Session},
+    messages::Message,
     mission::{Mission, Phase},
-    view::Language,
+    view::{marks::Tone, Language},
 };
-
-/// Far more than any trip over two maps takes.
-const MAX_STEPS: usize = 2_000;
 
 fn stop_text(stop: AutodriveStop) -> (&'static str, &'static str) {
     match stop {
@@ -45,41 +44,84 @@ pub(super) fn rows(game: &Mission, v: &Vehicle, lang: Language) -> Vec<Row> {
     }]
 }
 
-/// Drive to the picked square, or on through the road exit that it is.
+/// Set out for the picked square, or on through the road exit that it is. As BN's
+/// `ACT_AUTODRIVE`, the trip then goes on one turn at a time until it ends or a key
+/// stops it.
 pub(super) fn drive_to(game: &mut Mission, vehicle: u32, goal: Point) -> Result<()> {
     ensure!(goal != game.world.player(), "pick another square");
     match game.road_beyond(goal) {
         Some((zone, beyond)) => game.world.start_autodrive_to_zone(vehicle, zone, beyond)?,
         None => game.world.start_autodrive(vehicle, goal)?,
     }
-    run(game, vehicle)
+    Ok(())
 }
 
-fn run(game: &mut Mission, vehicle: u32) -> Result<()> {
-    let start = game.world.elapsed_moves();
-    let mut stopped = false;
-    for _ in 0..MAX_STEPS {
-        match game.autodrive_step(vehicle) {
-            Ok(None) => (),
-            Ok(Some(_)) => {
-                stopped = true;
-                break;
-            }
-            // A dead driver or a damaged seat takes no more steps.
-            Err(_) => break,
+/// What the player reads while the car drives.
+pub(super) fn under_way() -> Message {
+    Message::new(
+        Tone::Good,
+        "자동 주행 중입니다. 키를 누르면 멈춥니다.",
+        "Auto-driving. Press a key to stop.",
+    )
+}
+
+impl Session<'_> {
+    /// The vehicle that drives itself with the survivor at the wheel.
+    pub(crate) fn autodriving(&self) -> Option<u32> {
+        if self.mode != Mode::Move || self.mission.phase.finished() {
+            return None;
         }
+        let world = &self.mission.world;
+        let id = world.boarded_vehicle()?.id;
+        world.vehicle_autodrive_destination(id).map(|_| id)
     }
-    if !stopped {
-        // Do not leave a destination that nothing drives to.
-        game.world
-            .cancel_autodrive(vehicle)
-            .context("cannot cancel auto-drive")?;
+
+    /// Whether this key belongs to the drive: all but those that only look at
+    /// something, which BN allows meanwhile.
+    pub(crate) fn autodrive_takes(&self, key: char) -> bool {
+        self.autodriving().is_some() && !matches!(key, 'm' | 'i' | '%' | '?' | '#' | 'r')
     }
-    game.last = Some((Outcome::Moved, game.world.elapsed_moves() - start));
-    if game.world.hp() == 0 {
-        game.phase = Phase::Dead;
+
+    /// '.' or '5' lets one turn of the drive pass. Any other key stops the car,
+    /// which the history keeps as Esc.
+    pub(crate) fn autodrive_key(&mut self, key: char) -> Result<()> {
+        let vehicle = self.autodriving().context("not auto-driving")?;
+        let before = self.mission.world.elapsed_moves();
+        self.mission.last = None;
+        self.mission.clear_work_reports();
+        self.mission.world.clear_action_feedback();
+        let turn = if matches!(key, '.' | '5') {
+            // A dead driver or a damaged seat takes no more turns.
+            self.mission.autodrive_step(vehicle).ok()
+        } else {
+            None
+        };
+        let (record, stop) = match turn {
+            Some(stop) => ('.', stop),
+            None => {
+                self.mission
+                    .world
+                    .cancel_autodrive(vehicle)
+                    .context("cannot cancel auto-drive")?;
+                ('\u{1b}', Some(AutodriveStop::Cancelled))
+            }
+        };
+        self.legacy_pickup = None;
+        self.commands.truncate(self.committed);
+        self.commands.push(record);
+        let cost = self.mission.world.elapsed_moves() - before;
+        self.mission.last = Some((Outcome::Moved, cost));
+        self.commit_commands();
+        let message = stop.map_or_else(under_way, |stop| {
+            let (ko, en) = stop_text(stop);
+            Message::new(Tone::Good, ko, en)
+        });
+        self.tell(message);
+        if self.mission.world.hp() == 0 {
+            self.mission.phase = Phase::Dead;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -89,7 +131,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        client::tests::checkout,
+        client::{
+            tests::{assert_same, checkout, Table},
+            Command, Input,
+        },
         controls::panels::Deed,
         controls::{
             panels::tests::{frames, replayed},
@@ -98,8 +143,9 @@ mod tests {
         mission::Start,
     };
 
-    /// A campaign on an open lot, the survivor driving a running humvee.
-    fn parked(zombie: Option<Point>) -> (Session<'static>, u32) {
+    /// A campaign on an open lot, the survivor beside a parked humvee (before
+    /// boarding or starting it, so `restore_snapshot` accepts it as initial).
+    fn parked_fresh(zombie: Option<Point>) -> (Mission<'static>, u32) {
         let (data, maps) = checkout();
         let start = Start {
             campaign: true,
@@ -123,12 +169,24 @@ mod tests {
         let id = world
             .spawn_vehicle("humvee", Point { x: 10, y: 10 }, Direction::East, 100)
             .unwrap();
-        world.vehicle_action(id, VehicleAction::Board).unwrap();
-        world.vehicle_action(id, VehicleAction::Start).unwrap();
         if let Some(at) = zombie {
             world.spawn_monster(at, "mon_zombie").unwrap();
         }
         initial.world = world;
+        (initial, id)
+    }
+
+    /// A campaign on an open lot, the survivor driving a running humvee.
+    fn parked(zombie: Option<Point>) -> (Session<'static>, u32) {
+        let (mut initial, id) = parked_fresh(zombie);
+        initial
+            .world
+            .vehicle_action(id, VehicleAction::Board)
+            .unwrap();
+        initial
+            .world
+            .vehicle_action(id, VehicleAction::Start)
+            .unwrap();
         (Session::new(initial), id)
     }
 
@@ -138,6 +196,17 @@ mod tests {
             .retain(|row| row.cells.iter().any(|c| c.contains("Auto-drive")));
         assert_eq!(list.rows.len(), 1);
         list.rows[0].id as usize
+    }
+
+    /// Let turns pass until the car stops, as a front end does.
+    fn drive(game: &mut Session) {
+        for _ in 0..2_000 {
+            if game.autodriving().is_none() {
+                return;
+            }
+            game.key('.').unwrap();
+        }
+        panic!("the car never stopped");
     }
 
     /// Open the device list, take a square seven east and two south with the
@@ -164,6 +233,17 @@ mod tests {
         let before = game.mission.world.elapsed_moves();
         game.choose("vehicle-handling", row, Deed::Square(goal))
             .unwrap();
+        // The map shows again, with the car under way and no time passed.
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(game.autodriving(), Some(id));
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        for frame in frames(&game) {
+            assert!(
+                frame.contains("자동 주행 중") || frame.contains("Auto-driving"),
+                "{frame}"
+            );
+        }
+        drive(&mut game);
         let world = &game.mission.world;
         assert_eq!(
             world.vehicle_autodrive_stop_reason(id),
@@ -173,6 +253,66 @@ mod tests {
         assert!(world.elapsed_moves() > before + 500);
         let again = replayed(&game);
         assert_eq!(again.mission.world.vehicle(id).unwrap().origin, goal);
+    }
+
+    /// What it checks: a trip goes on turn by turn, a key stops it, and a save
+    /// in the middle goes on. How: the front end sends Stride for each turn and
+    /// the player presses a driving key and then Esc.
+    #[test]
+    fn a_key_stops_the_car() {
+        let (mut game, id) = parked(None);
+        game.open_panel("vehicle-handling").unwrap();
+        let row = row_of(&game) as u64;
+        game.choose("vehicle-handling", row, Deed::Act('.'))
+            .unwrap();
+        let goal = Point { x: 30, y: 10 };
+        game.choose("vehicle-handling", row, Deed::Square(goal))
+            .unwrap();
+        let mut table = Table::new(&game);
+        for _ in 0..3 {
+            table.done(Command::Stride {}, &mut game);
+        }
+        let under_way = game.mission.world.vehicle(id).unwrap().origin;
+        assert!(under_way.x > 10 && under_way != goal);
+        // The save of the world keeps the trip.
+        let snapshot =
+            |g: &Session| serde_json::to_value(g.mission.world.snapshot().unwrap()).unwrap();
+        let saved = serde_json::from_value(snapshot(&game)).unwrap();
+        let (mut mission, _) = parked_fresh(None);
+        mission
+            .world
+            .restore_snapshot(&saved, |_| unreachable!())
+            .unwrap();
+        let mut loaded = Session::new(mission);
+        assert_eq!(loaded.autodriving(), Some(id));
+        table.done(Command::Stride {}, &mut game);
+        loaded.key('.').unwrap();
+        assert_eq!(snapshot(&game), snapshot(&loaded));
+        // Looking at the map does not stop the car.
+        table.press(Input::Char('m'), &mut game);
+        table.press(Input::Char('m'), &mut game);
+        assert_eq!(game.autodriving(), Some(id));
+        // Even the wait key only stops it, and no time passes.
+        for key in [Input::Char('.'), Input::Esc] {
+            let mut stopped = replayed(&game);
+            let before = stopped.mission.world.elapsed_moves();
+            table.press(key, &mut stopped);
+            let world = &stopped.mission.world;
+            assert_eq!(world.elapsed_moves(), before);
+            assert_eq!(world.vehicle(id).unwrap().speed, 0);
+            assert_eq!(
+                world.vehicle_autodrive_stop_reason(id),
+                Some(AutodriveStop::Cancelled),
+            );
+            assert!(stopped.autodriving().is_none());
+            assert_same(&stopped, &replayed(&stopped), "replay of a stop");
+            for frame in frames(&stopped) {
+                assert!(
+                    frame.contains("취소") || frame.contains("canceled"),
+                    "{frame}"
+                );
+            }
+        }
     }
 
     /// BN stops the run when an enemy is in sight, and says so.
@@ -186,6 +326,7 @@ mod tests {
         let goal = Point { x: 20, y: 10 };
         game.choose("vehicle-handling", row, Deed::Square(goal))
             .unwrap();
+        drive(&mut game);
         let world = &game.mission.world;
         assert_eq!(
             world.vehicle_autodrive_stop_reason(id),
@@ -281,6 +422,7 @@ mod tests {
             .unwrap();
         game.choose("vehicle-handling", row, Deed::Square(gate))
             .unwrap();
+        drive(&mut game);
         let world = &game.mission.world;
         assert_eq!(
             world.vehicle_autodrive_stop_reason(id),

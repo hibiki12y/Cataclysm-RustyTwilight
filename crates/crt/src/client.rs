@@ -289,7 +289,7 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         } else if desk.walk.is_some() && matches!(key, Input::Enter | Input::Char(' ')) {
             Some(Command::Walk {})
         } else {
-            keys::translate(key, game)
+            keys::translate(key, game).map(|cmd| keys::interrupt(game, cmd))
         }
         .map(Act::Command),
         // The slot screen covers the map.
@@ -467,6 +467,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             Some(_) => *walk = None,
             None => return Err(Refused::NotNow.because("no route")),
         },
+        Command::Stride {} if game.autodriving().is_some() => {
+            saved = press_key('.', game, storage)?;
+        }
         Command::Stride {} => {
             if walk.as_ref().map_or(true, |route| route.due.is_none()) {
                 return Err(Refused::NotNow.because("no route in motion"));

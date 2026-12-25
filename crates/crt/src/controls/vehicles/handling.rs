@@ -7,7 +7,7 @@ use crt_core::vehicles::Vehicle;
 use super::{autodrive, grab, VehicleMenu};
 use crate::{
     controls::{
-        panels::{Deed, Step},
+        panels::{After, Deed, Step},
         PanelDef, PanelMenu, Session,
     },
     messages::Message,
@@ -90,7 +90,12 @@ fn choose(session: &mut Session, id: u64, deed: &Deed) -> Result<Step> {
                 from: game.world.player(),
             })
         }
-        (None, &Deed::Square(goal)) => autodrive::drive_to(game, vehicle, goal)?,
+        (None, &Deed::Square(goal)) => {
+            autodrive::drive_to(game, vehicle, goal)?;
+            session.tell(autodrive::under_way());
+            // The list gives way to the road.
+            return Ok(Step::Then(After::Map));
+        }
         _ => bail!("no such action"),
     }
     let after = [Language::Ko, Language::En].map(|lang| {

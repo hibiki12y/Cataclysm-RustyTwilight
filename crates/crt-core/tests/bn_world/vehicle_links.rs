@@ -2,7 +2,10 @@
 //! loot zones and the time of a summoned vehicle. The survivor stands at
 //! (65, 65) and BN's bubble starts 72 squares west and north of the origin.
 use super::*;
-use crt_core::{vehicles::Vehicle, MOVES_PER_TURN};
+use crt_core::{
+    vehicles::{AutopilotMode, Vehicle},
+    MOVES_PER_TURN,
+};
 
 const TURN: u32 = MOVES_PER_TURN;
 
@@ -330,4 +333,152 @@ fn a_following_car_from_bn_goes_on() {
             assert!(w.vehicle(1).unwrap().engine_on);
         }
     }
+}
+
+/// What: a car that patrolled in BN goes on patrolling here. Why: BN saves
+/// `is_patrolling` and drives around the VEHICLE_PATROL zones. How: a car with
+/// an autopilot beside such a zone, imported from a BN-shaped save, then a
+/// checkpoint and some turns.
+#[test]
+fn a_patrolling_vehicle_goes_on_patrolling() {
+    let mut car = following(true);
+    car["is_following"] = json!(false);
+    car["is_patrolling"] = json!(true);
+    let files = source(vec![car]);
+    let zone = json!([{"name":"Beat","type":"VEHICLE_PATROL","faction":"your_followers",
+        "invert":false,"enabled":true,"is_vehicle":false,"dimension":"",
+        "start":[-4,-8,0],"end":[12,-8,0]}]);
+    std::fs::write(files.0.join("test.zones.json"), zone.to_string()).unwrap();
+    let save = files.load().unwrap();
+    let mut w = resume(&save, &game(&save));
+    assert_eq!(w.vehicle_autopilot_mode(1), AutopilotMode::Patrol);
+    let start = w.vehicle(1).unwrap().origin;
+    for _ in 0..5 {
+        w.advance_time(TURN).unwrap();
+    }
+    assert_ne!(w.vehicle(1).unwrap().origin, start);
+    resume(&save, &w);
+
+    // Closed gate (0.209.0) leaves the vehicle parked instead of patrolling.
+    let mut record = serde_json::to_value(&save).unwrap();
+    record["wave"] = serde_json::to_value(crt_core::Wave::of_release("0.209.0").unwrap()).unwrap();
+    let old_save: BnSave = serde_json::from_value(record).unwrap();
+    let old_w = game(&old_save);
+    assert_eq!(old_w.vehicle_autopilot_mode(1), AutopilotMode::Off);
+}
+
+/// What: a zone on a bicycle goes onto the rack with it and comes back. Why:
+/// BN merges the racked vehicle into its carrier, zones included. How: import a
+/// bicycle with a zone beside a car with racks, rack and unrack it, with a turn
+/// for the zone to follow and a checkpoint between.
+#[test]
+fn a_zone_goes_onto_the_rack_and_back() {
+    let carrier = vehicle(
+        8,
+        4,
+        vec![
+            frame(0, 0),
+            part("bike_rack", "bike_rack", 0, 0),
+            frame(0, 1),
+            part("bike_rack", "bike_rack", 0, 1),
+        ],
+    );
+    let mut bike = vehicle(9, 4, vec![frame(0, 0), frame(0, 1)]);
+    bike["zones"] = json!([{"point":[0,1,0],"zone":{"name":"Basket","type":"LOOT_FOOD",
+        "faction":"your_followers","invert":false,"enabled":true,"is_vehicle":true,
+        "start":[-3,-7,0],"end":[-3,-7,0]}}]);
+    let save = source(vec![carrier, bike]).load().unwrap();
+    let mut w = game(&save);
+    let squares = |w: &World| {
+        let zone = w.loot_zones().find(|z| z.name() == "Basket").unwrap();
+        w.loot_zone_squares(zone)
+    };
+    assert_eq!(squares(&w), [Point { x: 69, y: 65 }]);
+    let rack = w.vehicle(1).unwrap().parts.iter();
+    let rack = rack
+        .enumerate()
+        .find(|(_, p)| p.part == "bike_rack")
+        .unwrap()
+        .0;
+    w.rack_vehicle(1, rack).unwrap();
+    w.advance_time(TURN).unwrap();
+    assert_eq!(squares(&w), [Point { x: 68, y: 65 }]);
+    let mut w = resume(&save, &w);
+    w.unrack_vehicle(1, rack).unwrap();
+    w.advance_time(TURN).unwrap();
+    let bike = w.vehicle(2).unwrap();
+    assert_eq!(squares(&w), [bike.position([0, 1]).unwrap()]);
+    resume(&save, &w);
+}
+
+/// What: crew seat assignments give allies their own seat first, keep other
+/// followers out of an alive ally's seat when another is free, reject broken
+/// seats, persist through a checkpoint, and stay disabled on older waves.
+/// Why: `b-vehicle-links` crew rules beyond storage.
+/// How: import two followers beside a car with two passenger seats, assign the
+/// second follower to the nearer seat, board, check seats, reload, check old wave.
+#[test]
+fn crew_assignment_prioritizes_seats_and_gates_older_campaigns() {
+    let car = vehicle(
+        6,
+        5,
+        vec![
+            frame(0, 0),
+            part("seat", "seat", 0, 0),
+            part("controls", "vehicle_controls", 0, 0),
+            frame(0, 1),
+            part("seat", "seat", 0, 1),
+            frame(1, 0),
+            part("seat", "seat", 1, 0),
+        ],
+    );
+    let files = source(vec![car]);
+    let people = json!([
+        {"name":"Alex","id":2,"abs_pos":[-7,-6,0],"my_fac":"your_followers",
+         "myclass":"NC_SCAVENGER","attitude":3,"str_max":9,
+         "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],
+         "body":{"torso":{"hp_cur":50,"hp_max":88}}},
+        {"name":"River","id":3,"abs_pos":[-5,-6,0],"my_fac":"your_followers",
+         "myclass":"NC_SCAVENGER","attitude":3,"str_max":9,
+         "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],
+         "body":{"torso":{"hp_cur":50,"hp_max":88}}},
+    ]);
+    files.write(
+        "o.-1.-1",
+        json!({"layers":vec![json!([["field",32399],["house_01",1]]);21],"npcs":people}),
+    );
+    let save = files.load().unwrap();
+    let mut w = game(&save);
+    let alex = w.npcs().find(|n| n.name == "Alex").unwrap().id;
+    let river = w.npcs().find(|n| n.name == "River").unwrap().id;
+    let seats = w.crew_seats(1);
+    assert_eq!(seats.len(), 3);
+    // Assign the closer passenger seat [0, 1] to River (id > Alex), so Alex must take [1, 0].
+    let seat_near = seats
+        .iter()
+        .copied()
+        .find(|&i| w.vehicle(1).unwrap().parts[i].offset == [0, 1])
+        .unwrap();
+    w.assign_next_crew(1, seat_near).unwrap();
+    assert_eq!(w.seat_crew(1, seat_near).map(|n| n.id), Some(alex));
+    w.assign_next_crew(1, seat_near).unwrap();
+    assert_eq!(w.seat_crew(1, seat_near).map(|n| n.id), Some(river));
+
+    let mut w = resume(&save, &w);
+    assert_eq!(w.seat_crew(1, seat_near).map(|n| n.id), Some(river));
+    w.vehicle_action(1, crt_core::vehicles::VehicleAction::Board)
+        .unwrap();
+    let v = w.vehicle(1).unwrap();
+    let river_pos = w.npc(river).unwrap().position;
+    let alex_pos = w.npc(alex).unwrap().position;
+    assert_eq!(river_pos, v.position([0, 1]).unwrap());
+    assert_eq!(alex_pos, v.position([1, 0]).unwrap());
+    resume(&save, &w);
+
+    // Older campaign disables crew assignment rules.
+    let mut record = serde_json::to_value(&save).unwrap();
+    record["wave"] = serde_json::to_value(crt_core::Wave::of_release("0.209.0").unwrap()).unwrap();
+    let old_save: BnSave = serde_json::from_value(record).unwrap();
+    let old_w = game(&old_save);
+    assert!(old_w.crew_seats(1).is_empty());
 }

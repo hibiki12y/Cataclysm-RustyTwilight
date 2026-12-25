@@ -325,7 +325,7 @@ impl World<'_> {
     }
 
     /// The power of a tower and the mass of both vehicles of its line.
-    fn tow_load(&self, id: u32) -> Option<(u64, u64)> {
+    pub(super) fn tow_load(&self, id: u32) -> Option<(u64, u64)> {
         let v = self.vehicle(id)?;
         let towed = self.towed_by_vehicle(id)?;
         let data = &self.fleet.as_ref()?.data;

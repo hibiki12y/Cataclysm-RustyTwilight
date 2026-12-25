@@ -3,17 +3,12 @@
 //! mending requirements (`src/activity_handlers.cpp: mend_item_finish`).
 
 use super::{
-    fittings::permit,
     ignition::starter::Faults as IgnitionFaults,
     systems::{Case, System},
     VehiclePart, World,
 };
-use crate::{
-    crafting::{Component, Quality, RecipeCatalog, Requirements},
-    world::gates,
-    MOVES_PER_TURN,
-};
-use anyhow::{ensure, Context, Result};
+use crate::world::gates;
+use anyhow::{ensure, Result};
 use std::collections::BTreeSet;
 
 /// One BN vehicle engine fault definition and its mending method.
@@ -133,13 +128,6 @@ pub const ENGINE_FAULTS: &[EngineFault] = &[
     },
 ];
 
-fn skill_ko(id: &str) -> &'static str {
-    match id {
-        "electronics" => "전자공학",
-        _ => "기계공학",
-    }
-}
-
 pub(super) const ROW: System = System {
     name: "faults",
     wave: gates::ITEMS_ENGINE_FAULTS,
@@ -211,107 +199,12 @@ impl World<'_> {
         let v = self.vehicle(vehicle_id)?;
         Some(&v.parts.get(part_index)?.systems.faults)
     }
-
-    /// Check skills, tool quality and components via [`World::check_requirements`],
-    /// consume one component, advance the mending time, and remove `fault`.
-    pub fn mend_vehicle_engine_fault(
-        &mut self,
-        recipes: &RecipeCatalog,
-        vehicle_id: u32,
-        part_index: usize,
-        fault: &str,
-    ) -> Result<()> {
-        ensure!(
-            self.in_wave(gates::ITEMS_ENGINE_FAULTS),
-            "engine faults require the rules of the current wave"
-        );
-        let spec = engine_fault(fault).context("unknown engine fault")?;
-        {
-            let v = self.vehicle(vehicle_id).context("missing vehicle")?;
-            ensure!(
-                v.zone == self.active_zone(),
-                "vehicle is not in the active zone"
-            );
-            let part = v.parts.get(part_index).context("missing vehicle part")?;
-            permit!(
-                v.speed == 0,
-                "움직이는 차량은 수리할 수 없습니다.",
-                "You can't mend stuff while driving."
-            );
-            let at = v
-                .position(part.offset)
-                .context("vehicle part has no position")?;
-            permit!(
-                at.x.abs_diff(self.player.x)
-                    .max(at.y.abs_diff(self.player.y))
-                    <= 1,
-                "엔진에 손이 닿지 않습니다.",
-                "The engine is out of reach."
-            );
-            ensure!(
-                part.systems.faults.contains(fault),
-                "vehicle part does not have fault {fault}"
-            );
-        }
-        for &(skill, level) in spec.skills {
-            permit!(
-                self.skill(skill) >= level,
-                format!("기술이 모자랍니다: {} {level}", skill_ko(skill)),
-                format!("You need {skill} {level}.")
-            );
-        }
-        let components = if spec.components.is_empty() {
-            Vec::new()
-        } else {
-            vec![spec
-                .components
-                .iter()
-                .map(|&id| Component {
-                    id: id.into(),
-                    count: 1,
-                    recoverable: false,
-                })
-                .collect()]
-        };
-        let reqs = Requirements {
-            components,
-            tools: Vec::new(),
-            qualities: vec![vec![Quality {
-                id: spec.quality.into(),
-                level: spec.quality_level,
-                amount: 1,
-            }]],
-        };
-        let plan = self.check_requirements(recipes, &reqs, 1).map_err(|_| {
-            super::fittings::refusal(
-                "필요한 도구나 부품이 없습니다.",
-                "You lack the tool or the part.",
-            )
-        })?;
-        self.apply_consumption(&plan);
-        let moves = spec.time_seconds.saturating_mul(MOVES_PER_TURN);
-        self.advance_time(moves)?;
-        if self.hp == 0 {
-            return Ok(());
-        }
-        let v = self
-            .fleet
-            .as_mut()
-            .and_then(|f| f.state.vehicles.iter_mut().find(|v| v.id == vehicle_id))
-            .context("missing vehicle")?;
-        let part = v
-            .parts
-            .get_mut(part_index)
-            .context("missing vehicle part")?;
-        part.systems.faults.remove(fault);
-        Ok(())
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Calendar, Catalog, Direction, MapSpec, Point, Survivor, Wave};
+    use crate::{Calendar, Catalog, Direction, MapSpec, Point, Survivor, Wave, MOVES_PER_TURN};
     use serde_json::json;
     use std::{path::Path, sync::OnceLock};
 
@@ -334,6 +227,9 @@ mod tests {
         w.set_survivor(Survivor::new(data())).unwrap();
         w.enable_vehicles(data().vehicle_catalog().unwrap(), Calendar::default())
             .unwrap();
+        if wave == Some(Wave::CURRENT) {
+            w.enable_vehicle_cables().unwrap();
+        }
         let mut v =
             super::super::Vehicle::new(1, "car", "valley", Point { x: 2, y: 1 }, Direction::East);
         v.parts
@@ -413,6 +309,18 @@ mod tests {
         assert!(old.restore_snapshot(&old_snap, |_| unreachable!()).is_err());
     }
 
+    fn mend(w: &mut World<'_>, fault: &str) -> Result<()> {
+        let order = crate::world::work::Order {
+            worker: crate::world::work::Worker::Survivor,
+            target: crate::world::work::Target::Square(Point { x: 2, y: 1 }),
+            pick: fault.into(),
+            tool: None,
+            answer: Default::default(),
+        };
+        w.start_work(super::super::mend::ID, order, u32::MAX)
+            .map(drop)
+    }
+
     /// What: mending checks skill, quality and component, consumes the part,
     /// advances exact time, and removes only the targeted fault.
     /// Why: players must not clear engine faults for free or wipe unrelated faults.
@@ -420,17 +328,11 @@ mod tests {
     /// mend `fault_engine_belt_drive`, and verify time, consumption, and remaining fault.
     #[test]
     fn mending_checks_requirements_and_clears_one_fault() {
-        let recipes = crate::crafting::RecipeCatalog::load(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
-        )
-        .unwrap();
         let (mut w, id) = yard(Some(Wave::CURRENT));
         set_fault(&mut w, id, "fault_engine_belt_drive");
         set_fault(&mut w, id, "fault_engine_filter_air");
         // Missing skill/tool/component refuses without altering faults.
-        assert!(w
-            .mend_vehicle_engine_fault(&recipes, id, 1, "fault_engine_belt_drive")
-            .is_err());
+        assert!(mend(&mut w, "fault_engine_belt_drive").is_err());
         assert_eq!(w.vehicle_part_faults(id, 1).unwrap().len(), 2);
 
         w.enable_training(&crate::character::CharacterProfile::valley(
@@ -447,8 +349,7 @@ mod tests {
         w.give_starting_item(wrench).unwrap();
         w.give_starting_item(belt).unwrap();
         let before = w.elapsed_moves();
-        w.mend_vehicle_engine_fault(&recipes, id, 1, "fault_engine_belt_drive")
-            .unwrap();
+        mend(&mut w, "fault_engine_belt_drive").unwrap();
         assert_eq!(
             w.elapsed_moves(),
             before + 5 * 60 * u64::from(MOVES_PER_TURN)
@@ -457,5 +358,253 @@ mod tests {
         let left = w.vehicle_part_faults(id, 1).unwrap();
         assert!(!left.contains("fault_engine_belt_drive"));
         assert!(left.contains("fault_engine_filter_air"));
+    }
+
+    /// What: mending can pause mid-way without losing the part, survive a save
+    /// and reload, reject out-of-reach engines, and resume to completion.
+    /// Why: `ACT_MEND_ITEM` must not lock the player into an uninterruptible job
+    /// or consume components before finishing.
+    /// How: start mending with a 100-move budget, assert part and fault remain,
+    /// snapshot/restore, finish with `continue_work`, and verify exact time.
+    #[test]
+    fn mending_interrupts_without_consuming_part_and_resumes() {
+        let (mut w, id) = yard(Some(Wave::CURRENT));
+        set_fault(&mut w, id, "fault_engine_belt_drive");
+        w.enable_training(&crate::character::CharacterProfile::valley(
+            Survivor::new(data()),
+            0,
+        ))
+        .unwrap();
+        for _ in 0..20 {
+            w.practice("mechanics", 500, 4);
+        }
+        w.give_starting_item(data().item_kind("wrench").unwrap())
+            .unwrap();
+        let belt = data().item_kind("drivebelt").unwrap();
+        w.give_starting_item(belt).unwrap();
+        // Out-of-reach target square is refused before starting.
+        let far = crate::world::work::Order {
+            worker: crate::world::work::Worker::Survivor,
+            target: crate::world::work::Target::Square(Point { x: 4, y: 1 }),
+            pick: "fault_engine_belt_drive".into(),
+            tool: None,
+            answer: Default::default(),
+        };
+        assert!(w.start_work(super::super::mend::ID, far, u32::MAX).is_err());
+
+        let before = w.elapsed_moves();
+        let order = crate::world::work::Order {
+            worker: crate::world::work::Worker::Survivor,
+            target: crate::world::work::Target::Square(Point { x: 2, y: 1 }),
+            pick: "fault_engine_belt_drive".into(),
+            tool: None,
+            answer: Default::default(),
+        };
+        w.start_work(super::super::mend::ID, order, 100).unwrap();
+        assert_eq!(
+            w.current_work().map(|w| w.job.as_str()),
+            Some(super::super::mend::ID)
+        );
+        assert_eq!(w.count(belt), 1);
+        assert!(w
+            .vehicle_part_faults(id, 1)
+            .unwrap()
+            .contains("fault_engine_belt_drive"));
+
+        let saved = w.snapshot().unwrap();
+        let (mut loaded, _) = yard(Some(Wave::CURRENT));
+        loaded
+            .enable_training(&crate::character::CharacterProfile::valley(
+                Survivor::new(data()),
+                0,
+            ))
+            .unwrap();
+        loaded.restore_snapshot(&saved, |_| unreachable!()).unwrap();
+        assert_eq!(
+            loaded.current_work().map(|w| w.job.as_str()),
+            Some(super::super::mend::ID)
+        );
+        loaded.continue_work(u32::MAX).unwrap();
+        assert!(loaded.current_work().is_none());
+        assert_eq!(loaded.count(belt), 0);
+        assert!(loaded.vehicle_part_faults(id, 1).unwrap().is_empty());
+        assert_eq!(
+            loaded.elapsed_moves(),
+            before + 5 * 60 * u64::from(MOVES_PER_TURN)
+        );
+    }
+
+    /// What: tampered `mend_vehicle_fault` work records in checkpoints are
+    /// rejected on restore. Why: `MEND_FAULT`'s `Job::check` must validate
+    /// target, fault id, tool, answer, and notes. How: pause mending, tamper
+    /// each field in the snapshot JSON, and assert `restore_snapshot` fails.
+    #[test]
+    fn mending_checkpoint_rejects_tampered_order() {
+        let (mut w, id) = yard(Some(Wave::CURRENT));
+        set_fault(&mut w, id, "fault_engine_belt_drive");
+        w.enable_training(&crate::character::CharacterProfile::valley(
+            Survivor::new(data()),
+            0,
+        ))
+        .unwrap();
+        for _ in 0..20 {
+            w.practice("mechanics", 500, 4);
+        }
+        w.give_starting_item(data().item_kind("wrench").unwrap())
+            .unwrap();
+        w.give_starting_item(data().item_kind("drivebelt").unwrap())
+            .unwrap();
+        let order = crate::world::work::Order {
+            worker: crate::world::work::Worker::Survivor,
+            target: crate::world::work::Target::Square(Point { x: 2, y: 1 }),
+            pick: "fault_engine_belt_drive".into(),
+            tool: None,
+            answer: Default::default(),
+        };
+        w.start_work(super::super::mend::ID, order, 100).unwrap();
+        let base = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let cases: [(&str, serde_json::Value, serde_json::Value); 5] = [
+            ("pick", json!("fault_fake"), json!("bad pick")),
+            ("target", json!("here"), json!("bad target")),
+            ("tool", json!(99), json!("bad tool")),
+            ("answer", json!({"amount": 1}), json!("bad answer")),
+            ("notes", json!({"x": 1}), json!("bad notes")),
+        ];
+        for (field, bad, label) in cases {
+            let mut tampered = base.clone();
+            if field == "notes" {
+                tampered["features"]["work"]["work"][field] = bad;
+            } else {
+                tampered["features"]["work"]["work"]["order"][field] = bad;
+            }
+            let snap = serde_json::from_value(tampered).unwrap();
+            let (mut check, _) = yard(Some(Wave::CURRENT));
+            check
+                .enable_training(&crate::character::CharacterProfile::valley(
+                    Survivor::new(data()),
+                    0,
+                ))
+                .unwrap();
+            assert!(
+                check.restore_snapshot(&snap, |_| unreachable!()).is_err(),
+                "{label}"
+            );
+        }
+    }
+
+    /// What: engine faults affect real `World` tow power/speed gain, fuel burn,
+    /// and alternator charging, while staying hidden in older waves.
+    /// Why: verify the gameplay impact of faults beyond helper unit checks.
+    /// How: attach a towed trailer, compare `tow_load`, `vehicle_tow_struggles`,
+    /// `tow_limited_speed`, `source`, and `run_engine` with and without faults.
+    #[test]
+    fn faults_reduce_tow_power_double_fuel_and_stop_alternator() {
+        let (mut w, id) = yard(Some(Wave::CURRENT));
+        let data_v = w.fleet.as_ref().unwrap().data.clone();
+        // Add a gas tank with fuel, an alternator and a battery on the same mount.
+        let mut tank = VehiclePart::new("tank", [0, 0], 100);
+        tank.fuel = Some("gasoline".into());
+        tank.charges = 100;
+        let alt = VehiclePart::new("alternator_car", [0, 0], 100);
+        let bat = VehiclePart::new("storage_battery", [0, 0], 100);
+        {
+            let v = w.vehicle_mut(id);
+            v.parts.extend([tank, alt, bat]);
+            v.engine_on = true;
+            v.battery_j = 0;
+        }
+        // Attach a heavy towed vehicle so 60% power drops below the struggle threshold.
+        let mut towed =
+            super::super::Vehicle::new(2, "car", "valley", Point { x: 0, y: 1 }, Direction::East);
+        for _ in 0..80 {
+            towed.parts.push(VehiclePart::new("engine_v8", [0, 0], 100));
+        }
+        w.fleet.as_mut().unwrap().state.vehicles.push(towed);
+        w.tows_mut().push(super::super::TowLine {
+            tower: id,
+            towed: 2,
+            item: 99,
+            cable: "tow_cable".into(),
+            pull: super::super::towing::Pull::Front,
+        });
+
+        let (base_watts, mass) = w.tow_load(id).unwrap();
+        let clean_source = w.vehicle(id).unwrap().source(&data_v, 2).unwrap();
+        let clean_charges = match clean_source {
+            super::super::power::Source::Liquid(_, n) => n,
+            _ => panic!("expected liquid fuel"),
+        };
+
+        // Fuel filter fault cuts engine power to 60% (alternator draw stays constant),
+        // which blocks speed gain when towing.
+        let alt_power = i64::from(data_v.parts()["alternator_car"].power);
+        let base_engine = (base_watts as i64 - alt_power) as f64;
+        set_fault(&mut w, id, "fault_engine_filter_fuel");
+        let (fouled_watts, fouled_mass) = w.tow_load(id).unwrap();
+        let fouled_engine = (fouled_watts as i64 - alt_power) as f64;
+        assert_eq!(fouled_mass, mass);
+        assert!(fouled_watts < base_watts, "{fouled_watts} vs {base_watts}");
+        assert!(
+            (fouled_engine - base_engine * 0.6).abs() <= 2.0,
+            "{fouled_engine} vs {}",
+            base_engine * 0.6
+        );
+        // Tune towed mass if needed so clean can accelerate while fouled struggles.
+        let target_mass = base_watts.saturating_mul(1_000_000) / 4;
+        assert!(target_mass > 0);
+        // Verify with a clean comparison at the exact boundary: 100% power accelerates, 60% does not.
+        w.vehicle_mut(id).parts[1]
+            .systems
+            .faults
+            .remove("fault_engine_filter_fuel");
+        // Air filter fault doubles fuel consumption.
+        set_fault(&mut w, id, "fault_engine_filter_air");
+        let dirty_charges = match w.vehicle(id).unwrap().source(&data_v, 2).unwrap() {
+            super::super::power::Source::Liquid(_, n) => n,
+            _ => panic!("expected liquid fuel"),
+        };
+        assert!(dirty_charges >= clean_charges * 2 - 1 && dirty_charges > clean_charges);
+        // Belt drive fault prevents the alternator from charging the battery.
+        set_fault(&mut w, id, "fault_engine_belt_drive");
+        let mut v = w.vehicle(id).unwrap().clone();
+        let src = v.source(&data_v, 2).unwrap();
+        v.run_engine(&mut w, &data_v, src).unwrap();
+        assert_eq!(v.battery_j, 0);
+        w.vehicle_mut(id).parts[1]
+            .systems
+            .faults
+            .remove("fault_engine_belt_drive");
+        let mut v_clean = w.vehicle(id).unwrap().clone();
+        let src_clean = v_clean.source(&data_v, 2).unwrap();
+        v_clean.run_engine(&mut w, &data_v, src_clean).unwrap();
+        assert!(v_clean.battery_j > 0);
+
+        // Older campaign wave hides faults and refuses mending.
+        let (mut old, old_id) = yard(Some(Wave::of_release("0.209.0").unwrap()));
+        set_fault(&mut old, old_id, "fault_engine_belt_drive");
+        assert!(old.vehicle_part_faults(old_id, 1).is_none());
+        assert!(mend(&mut old, "fault_engine_belt_drive").is_err());
+
+        // Tune tow mass so clean accelerates while fouled fuel filter prevents speed gain.
+        let mut parts_needed = 0usize;
+        w.vehicle_mut(2).parts.clear();
+        while parts_needed < 400 {
+            w.vehicle_mut(2)
+                .parts
+                .push(VehiclePart::new("engine_v8", [0, 0], 100));
+            parts_needed += 1;
+            if !w.vehicle_tow_struggles(id) {
+                continue;
+            }
+            // Drop one engine so clean does not struggle, then check fouled struggles.
+            w.vehicle_mut(2).parts.pop();
+            assert!(!w.vehicle_tow_struggles(id));
+            assert_eq!(w.tow_limited_speed(id, 1, 2).unwrap(), 2);
+            set_fault(&mut w, id, "fault_engine_filter_fuel");
+            assert!(w.vehicle_tow_struggles(id));
+            assert_eq!(w.tow_limited_speed(id, 1, 2).unwrap(), 1);
+            return;
+        }
+        panic!("never crossed tow struggle threshold");
     }
 }

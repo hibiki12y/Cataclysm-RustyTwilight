@@ -151,7 +151,8 @@ fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             .vehicle(id)
             .filter(|v| part.is_none() || (device.mounts)(game, v).contains(&part))
             .map_or(before, |v| describe(game, v));
-        let missed = fittings::missed(device.number, deed, after[0].state == was);
+        let missed = fittings::missed(device.number, deed, after[0].state == was)
+            .or_else(|| fittings::paused_mend(game, device.number));
         let [ko, en] = after.map(|row| format!("{}: {}", row.name, row.state));
         session.tell(missed.unwrap_or_else(|| Message::new(Tone::Good, &ko, &en)));
     }

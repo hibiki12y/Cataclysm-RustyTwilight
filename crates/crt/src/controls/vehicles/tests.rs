@@ -328,11 +328,68 @@ fn a_wheel_removal_names_its_jack() {
     let id = VehicleMenu::nearby(&game.mission.world)[game.vehicle.vehicle].id;
     let world = &game.mission.world;
     let wheel = (0..world.vehicle(id).unwrap().parts.len())
-        .find(|&i| world.vehicle_jacking(id, &VehicleWork::Remove(i)).is_some())
+        .find(|&i| {
+            let need = world.vehicle_jacking(id, &VehicleWork::Remove(i));
+            need.is_some_and(|need| !need.lift)
+        })
         .expect("a wheel");
     game.vehicle.index = wheel;
     let shown = frames(&game);
     let (ko, en) = shown.split_at(2);
     assert!(ko.iter().all(|f| f.contains("필요: 잭")), "{}", ko[0]);
     assert!(en.iter().all(|f| f.contains("Needs jack")), "{}", en[0]);
+}
+
+/// What: removing a heavy non-`NEEDS_JACKING` part names the lift quality and
+/// strength in both languages at 56x21 and 80x24. Why: `veh-workshop` `LIFT`
+/// requirement UI check. How: park a car and pick a part whose `jacking` has
+/// `lift == true`.
+#[test]
+fn a_heavy_part_removal_names_its_lift() {
+    let mut initial = game().initial.clone();
+    let data = initial.world.map().catalog();
+    let spec: crt_core::MapSpec =
+        serde_json::from_value(json!({"rows": vec![".".repeat(32); 32], "fill_ter": "t_floor"}))
+            .unwrap();
+    let mut world =
+        crt_core::World::new(spec.build(data).unwrap(), crt_core::Point { x: 16, y: 16 }).unwrap();
+    let calendar = crt_core::Calendar::new(45, 12, 30).unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(crt_core::Survivor::new(data)).unwrap();
+    world
+        .enable_vehicles(data.vehicle_catalog().unwrap(), calendar)
+        .unwrap();
+    initial.world = world;
+    let here = initial.world.player();
+    let placed = (-5i32..=5)
+        .flat_map(|dx| (-5i32..=5).map(move |dy| (dx, dy)))
+        .find_map(|(dx, dy)| {
+            let at = crt_core::Point {
+                x: (i32::from(here.x) + dx).max(0) as u16,
+                y: (i32::from(here.y) + dy).max(0) as u16,
+            };
+            let mut copy = initial.clone();
+            let id = copy
+                .world
+                .spawn_vehicle("car", at, Direction::East, 50)
+                .ok()?;
+            let ok = VehicleMenu::nearby(&copy.world).iter().any(|v| v.id == id);
+            ok.then_some((copy, id))
+        });
+    let (initial, id) = placed.expect("a car beside the survivor");
+    let mut game = Session::new(initial);
+    game.replay("$x").unwrap();
+    let world = &game.mission.world;
+    let heavy = (0..world.vehicle(id).unwrap().parts.len())
+        .find(|&i| {
+            world
+                .vehicle_jacking(id, &VehicleWork::Remove(i))
+                .is_some_and(|need| need.lift)
+        })
+        .expect("a heavy non-jacking part");
+    game.vehicle.index = heavy;
+    let shown = frames(&game);
+    let (ko, en) = shown.split_at(2);
+    assert!(ko.iter().all(|f| f.contains("필요: 인양기")), "{}", ko[0]);
+    assert!(en.iter().all(|f| f.contains("Needs lift")), "{}", en[0]);
 }
