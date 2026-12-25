@@ -487,6 +487,89 @@ impl<'s, 'm, 'a> Brush<'s, 'm, 'a> {
                 self.set_furn(at, Some("f_ash"))?;
             }
         }
+        self.burn_items(at)
+    }
+
+    /// BN `burned_ground_parser`: replace every vehicle placed on the map
+    /// (honoring `chance` and resolving vehicle groups) with `f_wreckage` on
+    /// the tiles its hull covers.
+    fn burn_vehicles(&mut self) -> Result<()> {
+        const NOTE_STREAM: u64 = 0x7665_685f_6e6f_7465;
+        let taken = self.site.generated.map.take_vehicles();
+        if taken.is_empty() {
+            return Ok(());
+        }
+        let vehicles = self.site.catalog.vehicle_catalog()?;
+        for entry in taken {
+            if let Note::Vehicle(note) = entry.note {
+                let mut rolls = Random(note.seed ^ NOTE_STREAM);
+                if rolls.below(100) >= u64::from(note.chance.min(100)) {
+                    continue;
+                }
+                let model = match vehicles.groups().get(&note.vehicle) {
+                    Some(group) => {
+                        let Ok(choices) = crate::mapgen::weights::Weighted::from_counts(
+                            group.iter().map(|(name, n)| (name.as_str(), *n)),
+                        ) else {
+                            continue;
+                        };
+                        *choices.pick(&mut rolls)
+                    }
+                    None => note.vehicle.as_str(),
+                };
+                let facing = match ((note.rotation.rem_euclid(360) + 45) / 90) % 4 {
+                    0 => crate::Direction::East,
+                    1 => crate::Direction::South,
+                    2 => crate::Direction::West,
+                    _ => crate::Direction::North,
+                };
+                for at in super::wrecks::hull_squares(vehicles, model, entry.position, facing) {
+                    self.set_furn(at, Some("f_wreckage"))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// BN `burned_ground_parser`: replace flammable items at `at` with their
+    /// `burn_products`, preserving the order of surviving spawns.
+    fn burn_items(&mut self, at: Point) -> Result<()> {
+        let mut burned = Vec::new();
+        for list in [&mut self.site.generated.spawns, &mut self.spawns.spawns] {
+            let mut kept = Vec::with_capacity(list.len());
+            for s in list.drain(..) {
+                let matches = s.kind == SpawnKind::Item && s.position == at;
+                let flammable = matches
+                    && self
+                        .site
+                        .catalog
+                        .item_definition(&s.id)
+                        .is_some_and(|def| self.site.catalog.flammable(def, 0));
+                if flammable {
+                    burned.push(s);
+                } else {
+                    kept.push(s);
+                }
+            }
+            *list = kept;
+        }
+        let mut products = Vec::new();
+        for spawn in burned {
+            if let Some(def) = self.site.catalog.item_definition(&spawn.id) {
+                let lost_mg = (def.weight_mg.max(0) as u64).saturating_mul(u64::from(spawn.count));
+                for (item, n) in self.site.catalog.burn_products(def, lost_mg) {
+                    if n > 0 {
+                        products.push((
+                            self.site.catalog.item_id(item).to_owned(),
+                            u32::try_from(n).unwrap_or(u32::MAX),
+                        ));
+                    }
+                }
+            }
+        }
+        for (id, count) in products {
+            self.item(at, &id, count)?;
+        }
         Ok(())
     }
 
@@ -918,6 +1001,7 @@ pub(super) fn point_dead_vegetation(site: &mut Site<'_, '_>) -> Result<bool> {
 
 pub(super) fn burned_ground(site: &mut Site<'_, '_>) -> Result<bool> {
     let mut out = Brush::new(site);
+    out.burn_vehicles()?;
     for at in tiles() {
         out.burn(at)?;
     }
@@ -927,8 +1011,13 @@ pub(super) fn burned_ground(site: &mut Site<'_, '_>) -> Result<bool> {
 pub(super) fn point_burned_ground(site: &mut Site<'_, '_>) -> Result<bool> {
     let mut out = Brush::new(site);
     let cells = automaton(&mut out.site.rng, 55);
+    let mut any = false;
     for at in tiles() {
         if cells[usize::from(at.x)][usize::from(at.y)] {
+            if !any {
+                out.burn_vehicles()?;
+                any = true;
+            }
             out.burn(at)?;
         }
     }
@@ -1021,5 +1110,209 @@ pub(super) fn label_graves(generated: &mut GeneratedMap<'_>, labels: &[String], 
         };
         let note = Note::Sign(Writing::new(text, rng.next()));
         generated.map.add_annotation(at, note);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::annotations::{VehicleNote, VehicleSource};
+    use crate::{MapSpec, Surroundings};
+
+    /// What: `burned_ground` turns vehicle annotations into `f_wreckage` and
+    /// replaces flammable ground items with their burn products while keeping
+    /// non-flammable items. Why: BN `burned_ground_parser` wrecks vehicles and
+    /// burns flammable items on scorched tiles. How: place a `car` note, a
+    /// `2x4` plank, and a `rock` on grass, run `burned_ground`, and inspect.
+    #[test]
+    fn burned_ground_wrecks_vehicles_and_burns_flammable_items() {
+        let data = crate::catalog::checkout::data();
+        let rows = vec![".".repeat(24); 24];
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows": rows, "fill_ter": "t_grass"}))
+                .unwrap();
+        let mut generated = spec.build_populated(data, 1).unwrap();
+        let at = Point { x: 10, y: 10 };
+        let veh_at = Point { x: 12, y: 12 };
+        let rock_at = Point { x: 11, y: 10 };
+        generated.map.add_annotation(
+            veh_at,
+            Note::Vehicle(VehicleNote {
+                vehicle: "car".into(),
+                source: VehicleSource::Nested,
+                chance: 100,
+                rotation: 0,
+                fuel: -1,
+                status: -1,
+                locked: None,
+                beyond_bounds: false,
+                round: 0,
+                nested: true,
+                extra: false,
+                seed: 1,
+                crash: None,
+            }),
+        );
+        generated
+            .spawns
+            .push(Spawn::new(SpawnKind::Item, "2x4", at, 1));
+        generated
+            .spawns
+            .push(Spawn::new(SpawnKind::Item, "rock", rock_at, 1));
+        let mut site = Site {
+            catalog: data,
+            generated: &mut generated,
+            rng: Random(5),
+            around: Surroundings::default(),
+        };
+        assert!(burned_ground(&mut site).unwrap());
+        assert!(generated
+            .map
+            .annotations()
+            .all(|a| !matches!(a.note, Note::Vehicle(_))));
+        assert_eq!(
+            generated
+                .map
+                .at(veh_at)
+                .and_then(|c| c.furniture)
+                .map(|f| f.id.as_str()),
+            Some("f_wreckage")
+        );
+        assert!(generated
+            .spawns
+            .iter()
+            .all(|s| !(s.position == at && s.id == "2x4")));
+        assert!(generated
+            .spawns
+            .iter()
+            .any(|s| s.position == at && s.id == "ash"));
+        assert!(generated
+            .spawns
+            .iter()
+            .any(|s| s.position == rock_at && s.id == "rock"));
+    }
+
+    /// What: `burned_ground` preserves remaining annotation/spawn order, skips
+    /// `chance: 0` vehicles, and resolves vehicle-group notes;
+    /// `point_burned_ground` also wrecks placed vehicles. Why: BN
+    /// `burned_ground_parser` runs on placed vehicles without scrambling
+    /// unrelated entries. How: attach signs, a `chance: 0` car, and a real
+    /// vehicle group note, plus ordered spawns, and inspect outputs.
+    #[test]
+    fn burned_ground_preserves_order_and_resolves_vehicle_groups() {
+        let data = crate::catalog::checkout::data();
+        let rows = vec![".".repeat(24); 24];
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows": rows, "fill_ter": "t_grass"}))
+                .unwrap();
+        let mut generated = spec.build_populated(data, 1).unwrap();
+        let s1 = Point { x: 2, y: 2 };
+        let s2 = Point { x: 4, y: 4 };
+        let veh_zero = Point { x: 10, y: 10 };
+        let veh_grp = Point { x: 14, y: 14 };
+        let vehicles = data.vehicle_catalog().unwrap();
+        let group_name = vehicles
+            .groups()
+            .iter()
+            .find(|(_, g)| !g.is_empty())
+            .map(|(name, _)| name.clone())
+            .unwrap();
+        generated
+            .map
+            .add_annotation(s1, Note::Sign(Writing::new("first", 1)));
+        generated.map.add_annotation(
+            veh_zero,
+            Note::Vehicle(VehicleNote {
+                vehicle: "car".into(),
+                source: VehicleSource::Nested,
+                chance: 0,
+                rotation: 0,
+                fuel: -1,
+                status: -1,
+                locked: None,
+                beyond_bounds: false,
+                round: 0,
+                nested: true,
+                extra: false,
+                seed: 2,
+                crash: None,
+            }),
+        );
+        generated.map.add_annotation(
+            veh_grp,
+            Note::Vehicle(VehicleNote {
+                vehicle: group_name,
+                source: VehicleSource::Nested,
+                chance: 100,
+                rotation: 0,
+                fuel: -1,
+                status: -1,
+                locked: None,
+                beyond_bounds: false,
+                round: 0,
+                nested: true,
+                extra: false,
+                seed: 3,
+                crash: None,
+            }),
+        );
+        generated
+            .map
+            .add_annotation(s2, Note::Sign(Writing::new("second", 2)));
+        generated
+            .spawns
+            .push(Spawn::new(SpawnKind::Item, "rock", s1, 1));
+        generated
+            .spawns
+            .push(Spawn::new(SpawnKind::Item, "2x4", Point { x: 5, y: 5 }, 1));
+        generated
+            .spawns
+            .push(Spawn::new(SpawnKind::Item, "rock", s2, 1));
+        // Ensure `s1` and `s2` carry signs so `annotations()` retains them.
+        generated
+            .map
+            .rebuild_furniture(s1, data.furniture("f_sign"));
+        generated
+            .map
+            .rebuild_furniture(s2, data.furniture("f_sign"));
+        let mut site = Site {
+            catalog: data,
+            generated: &mut generated,
+            rng: Random(7),
+            around: Surroundings::default(),
+        };
+        assert!(point_burned_ground(&mut site).unwrap());
+        let signs: Vec<_> = generated
+            .map
+            .annotations()
+            .filter_map(|a| match &a.note {
+                Note::Sign(w) => Some(w.source.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(signs, ["first", "second"]);
+        let rocks: Vec<_> = generated
+            .spawns
+            .iter()
+            .filter(|s| s.id == "rock")
+            .map(|s| s.position)
+            .collect();
+        assert_eq!(rocks, [s1, s2]);
+        assert!(generated
+            .map
+            .at(veh_zero)
+            .and_then(|c| c.furniture)
+            .is_none());
+        let wrecked = (0..24)
+            .flat_map(|y| (0..24).map(move |x| Point { x, y }))
+            .filter(|&p| {
+                generated
+                    .map
+                    .at(p)
+                    .and_then(|c| c.furniture)
+                    .is_some_and(|f| f.id == "f_wreckage")
+            })
+            .count();
+        assert!(wrecked > 0);
     }
 }

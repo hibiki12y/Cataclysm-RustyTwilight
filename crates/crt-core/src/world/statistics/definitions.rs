@@ -95,8 +95,10 @@ const RECORDED: [&str; 13] = [
     "crosses_marloss_threshold",
     "crosses_mutation_threshold",
     "crosses_mycus_threshold",
+    "exhumes_grave",
     "gains_skill_level",
     "game_start",
+    "triggers_alarm",
 ];
 
 /// The survivor is the only character whose deeds are counted.
@@ -189,6 +191,8 @@ impl Happening {
                 ("consumes_marloss_item", vec![who, ("itype", text(item))])
             }
             Self::MarlossThreshold => ("crosses_marloss_threshold", vec![who]),
+            Self::ExhumesGrave => ("exhumes_grave", vec![who]),
+            Self::TriggersAlarm => ("triggers_alarm", vec![who]),
         };
         let fields = fields.into_iter().map(|(k, v)| (k.to_owned(), v));
         (kind, fields.collect())

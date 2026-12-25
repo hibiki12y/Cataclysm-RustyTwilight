@@ -432,6 +432,10 @@ impl<'a> World<'a> {
         let stands = self.map.at(p).is_some_and(|old| same_furniture(old, cell));
         self.site_mut().break_crop(i, stands);
         self.edit_site(p, cell);
+        if !stands {
+            let zone = self.active_zone().to_owned();
+            self.clear_sign(&zone, p);
+        }
         if cell.terrain.cost > 0 && matches!(blow, Blow::Fall(_)) {
             let zone = self.active_zone().to_owned();
             for (name, count) in drops {
@@ -944,6 +948,9 @@ impl<'a> World<'a> {
             if id(next) == id(cell) {
                 break;
             }
+            if spot.zone == self.active_zone() {
+                self.alarm_bashed(spot.at);
+            }
             if bash.below && matches!(bash.terrain.as_deref(), None | Some("t_null")) {
                 razed.below = self.break_through(spot, rolls, hurts);
                 if razed.below.is_some() {
@@ -1062,9 +1069,26 @@ impl<'a> World<'a> {
         self.edit_floor(&spot.zone, spot.at, cell)
             .expect("visited floor");
         let i = index(&self.map, spot.at);
-        let sites = &mut self.settlement.as_mut().expect("settlement").zones;
-        let site = sites.get_mut(&spot.zone).expect("visited floor");
-        site.break_crop(i, stands);
+        {
+            let sites = &mut self.settlement.as_mut().expect("settlement").zones;
+            let site = sites.get_mut(&spot.zone).expect("visited floor");
+            site.break_crop(i, stands);
+        }
+        if !stands {
+            self.clear_sign(&spot.zone, spot.at);
+        }
+    }
+
+    fn clear_sign(&mut self, zone: &str, at: Point) {
+        if self.in_wave(super::gates::W_INTERIOR) {
+            self.forget_sign(zone, at);
+        }
+        if self.takedowns_open() {
+            let (map, site) = self.floor_parts(zone).expect("visited floor");
+            if map.erase_sign(at) {
+                site.erased.insert(index(map, at));
+            }
+        }
     }
 
     /// BN `map::crush`. Draw only for those who are there.

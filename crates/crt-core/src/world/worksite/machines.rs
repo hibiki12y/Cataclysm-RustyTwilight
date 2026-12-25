@@ -662,7 +662,9 @@ impl<'a> World<'a> {
             .into_iter()
             .filter(|&(id, kind)| {
                 self.item_definition(kind).is_some_and(|d| {
-                    d.flags.contains("DIGITAL_STORAGE") && !d.flags.contains("DIGITAL_READER")
+                    d.flags.contains("DIGITAL_STORAGE")
+                        && !d.flags.contains("DIGITAL_READER")
+                        && !d.flags.contains("MC_ENCRYPTED")
                 }) && id != sample
                     && self
                         .nested(id)
@@ -1191,3 +1193,44 @@ pub(super) const GENOME: Job = Job {
     },
     ..Job::PLAIN
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, MapSpec, Wave};
+    use serde_json::json;
+
+    /// What: `copy_targets` excludes `MC_ENCRYPTED` storage devices while
+    /// offering unencrypted ones. Why: BN `digital_genome_storage` forbids
+    /// copying genome samples onto encrypted drives. How: load a synthetic
+    /// catalog with one plain and one `MC_ENCRYPTED` `DIGITAL_STORAGE` drive.
+    #[test]
+    fn copy_targets_excludes_encrypted_drives() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {"type":"GENERIC","id":"digital_genome_sample","name":"sample","volume":"1 ml","weight":"1 g","symbol":"*","flags":["GENOME_DRIVE"]},
+                {"type":"GENERIC","id":"plain_drive","name":"plain","volume":"10 ml","weight":"10 g","symbol":"*","flags":["DIGITAL_STORAGE"]},
+                {"type":"GENERIC","id":"locked_drive","name":"locked","volume":"10 ml","weight":"10 g","symbol":"*","flags":["DIGITAL_STORAGE","MC_ENCRYPTED"]},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["..."],"fill_ter":"t_floor"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        let sample = w
+            .give_starting_item(data.item_kind("digital_genome_sample").unwrap())
+            .unwrap();
+        let plain = w
+            .give_starting_item(data.item_kind("plain_drive").unwrap())
+            .unwrap();
+        let locked = w
+            .give_starting_item(data.item_kind("locked_drive").unwrap())
+            .unwrap();
+        let targets = w.copy_targets(sample);
+        assert!(targets.contains(&plain));
+        assert!(!targets.contains(&locked));
+    }
+}

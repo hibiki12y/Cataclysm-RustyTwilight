@@ -214,3 +214,72 @@ fn roads_need_no_region() {
     assert!(plan.shows(data, &empty, RegionCoord::new(0, 2), &targets("roadmap").1));
     assert!(!plan.shows(data, &empty, RegionCoord::new(0, 2), &road));
 }
+
+/// What: reading a map with `reveal_map_center_omt` centers the chart on that
+/// overmap tile instead of the survivor's position, and malformed values fall
+/// back to the survivor's position. Why: BN sets `reveal_map_center_omt` when
+/// a map spawns so reading it later reveals the region where it was found.
+/// How: attach the variable to a roadmap, read it, save/resume, and test a bad
+/// value on a second map.
+#[test]
+fn reading_a_map_uses_reveal_map_center_omt_when_present() {
+    let mut w = game(Wave::CURRENT);
+    let id = w.give_starting_item(kind("roadmap")).unwrap();
+    w.update_item_state(id, |state| {
+        state
+            .vars
+            .insert("reveal_map_center_omt".into(), "(12,-7,0)".into());
+    })
+    .unwrap();
+    let (slot, denial) = offered(&w, id).unwrap();
+    assert_eq!(denial, None);
+    w.use_item(id, slot).unwrap();
+    let chart = w.charts().next().unwrap();
+    assert_eq!(chart.center, [12, -7]);
+
+    let mut resumed = game(Wave::CURRENT);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!("one zone"))
+        .unwrap();
+    assert_eq!(resumed.charts().next().unwrap().center, [12, -7]);
+
+    let bad = resumed.give_starting_item(kind("sewermap")).unwrap();
+    resumed
+        .update_item_state(bad, |state| {
+            state
+                .vars
+                .insert("reveal_map_center_omt".into(), "invalid".into());
+        })
+        .unwrap();
+    let (slot2, _) = offered(&resumed, bad).unwrap();
+    resumed.use_item(bad, slot2).unwrap();
+    assert!(resumed.charts().any(|c| c.center == [0, 0]));
+
+    let bad_z = resumed.give_starting_item(kind("subwaymap")).unwrap();
+    resumed
+        .update_item_state(bad_z, |state| {
+            state
+                .vars
+                .insert("reveal_map_center_omt".into(), "(12,-7,bad)".into());
+        })
+        .unwrap();
+    let (slot3, _) = offered(&resumed, bad_z).unwrap();
+    resumed.use_item(bad_z, slot3).unwrap();
+    assert!(resumed
+        .charts()
+        .any(|c| c.center == [0, 0] && c.terrain == targets("subwaymap").1));
+
+    let extra = resumed.give_starting_item(kind("cavemap")).unwrap();
+    resumed
+        .update_item_state(extra, |state| {
+            state
+                .vars
+                .insert("reveal_map_center_omt".into(), "(12,-7,0,1)".into());
+        })
+        .unwrap();
+    let (slot4, _) = offered(&resumed, extra).unwrap();
+    resumed.use_item(extra, slot4).unwrap();
+    assert!(resumed
+        .charts()
+        .any(|c| c.center == [0, 0] && c.terrain == targets("cavemap").1));
+}

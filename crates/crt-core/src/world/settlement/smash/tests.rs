@@ -549,3 +549,45 @@ fn a_falling_floor_keeps_an_imported_plant() {
     }
     assert!(fell > 0);
 }
+
+/// What: smashing a furniture sign with a mapgen `Note::Sign` on a `0.209.0`
+/// save does not populate `site.erased`, so restoring the site still succeeds.
+/// Why: `settlement/save.rs` rejects non-empty `site.erased` before
+/// `takedowns_open()`. How: attach a `Note::Sign` to `f_sign`, smash it, assert
+/// `site.erased.is_empty()`, and call `restore_site`.
+#[test]
+fn smashing_a_mapgen_sign_before_takedowns_leaves_erased_empty() {
+    let data = checkout();
+    let old = Wave::of_release("0.209.0").unwrap();
+    let make = || {
+        let mut cells = vec![
+            Cell {
+                terrain: data.terrain("t_dirt").unwrap(),
+                furniture: None,
+            };
+            12 * 12
+        ];
+        cells[12 + 2].furniture = data.furniture("f_sign");
+        let mut map = Map::from_cells(data, 12, 12, cells);
+        map.note_sign(TARGET, "Keep out");
+        let mut w = World::new(map, Point { x: 5, y: 5 }).unwrap();
+        w.enable_wave(old).unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w
+    };
+    let mut w = make();
+    for _ in 0..10 {
+        if w.map.at(TARGET).unwrap().furniture.is_none() {
+            break;
+        }
+        let _ = w.bash_with_force(TARGET, u16::MAX);
+    }
+    assert!(w.map.at(TARGET).unwrap().furniture.is_none());
+    let zone = w.active_zone().to_owned();
+    assert!(w.settlement.as_ref().unwrap().zones[&zone]
+        .erased
+        .is_empty());
+    let mut fresh = make().map;
+    let now = w.elapsed_moves;
+    w.restore_site(&zone, &mut fresh, now).unwrap();
+}

@@ -89,9 +89,31 @@ impl<'a> World<'a> {
             return Err(UseDenial::TooDark);
         }
         let mut world = self.clone();
-        world.reveal_terrain(self.atlas_position(), rule.radius, &rule.terrain);
+        let center = self.map_center(id).unwrap_or_else(|| self.atlas_position());
+        world.reveal_terrain(center, rule.radius, &rule.terrain);
         world.mark_map_read(id);
         Ok(world)
+    }
+
+    /// BN stores the overmap tile where a map item spawned in
+    /// `reveal_map_center_omt` as `(x,y,z)` (or `x,y,z`).
+    fn map_center(&self, id: u64) -> Option<[i32; 2]> {
+        let raw = self.item_state(id)?.vars.get("reveal_map_center_omt")?;
+        let trimmed = raw
+            .trim()
+            .strip_prefix('(')
+            .and_then(|s| s.strip_suffix(')'))
+            .unwrap_or(raw.trim());
+        let mut parts = trimmed.split(',');
+        let x: i32 = parts.next()?.trim().parse().ok()?;
+        let y: i32 = parts.next()?.trim().parse().ok()?;
+        if let Some(z) = parts.next() {
+            let _: i32 = z.trim().parse().ok()?;
+        }
+        if parts.next().is_some() {
+            return None;
+        }
+        Some([x, y])
     }
 
     /// The overmap tile under the survivor.

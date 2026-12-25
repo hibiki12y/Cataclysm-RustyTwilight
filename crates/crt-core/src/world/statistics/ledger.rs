@@ -82,6 +82,8 @@ pub enum Happening {
     /// The survivor crossed the marloss threshold (BN
     /// `crosses_marloss_threshold`).
     MarlossThreshold,
+    ExhumesGrave,
+    TriggersAlarm,
 }
 
 /// Longest id or name in a row, in bytes.
@@ -115,7 +117,12 @@ impl Happening {
             Self::SkillLevel { skill, level } => {
                 valid_name(skill) && (1..=MAX_LEVEL).contains(level)
             }
-            Self::Headshot | Self::WokeUp | Self::MycusThreshold | Self::MarlossThreshold => true,
+            Self::Headshot
+            | Self::WokeUp
+            | Self::MycusThreshold
+            | Self::MarlossThreshold
+            | Self::ExhumesGrave
+            | Self::TriggersAlarm => true,
         }
     }
 }

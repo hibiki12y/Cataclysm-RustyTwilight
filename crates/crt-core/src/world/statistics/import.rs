@@ -76,7 +76,9 @@ fn read_events(
             | "consumes_marloss_item"
             | "crosses_marloss_threshold"
             | "crosses_mutation_threshold"
-            | "crosses_mycus_threshold" => Some("character"),
+            | "crosses_mycus_threshold"
+            | "exhumes_grave"
+            | "triggers_alarm" => Some("character"),
             _ => continue,
         };
         let Some(rows) = events["event_counts"].as_array() else {
@@ -181,6 +183,8 @@ fn happening(kind: &str, fields: Data) -> Option<Happening> {
         },
         "crosses_marloss_threshold" => Happening::MarlossThreshold,
         "crosses_mycus_threshold" => Happening::MycusThreshold,
+        "exhumes_grave" => Happening::ExhumesGrave,
+        "triggers_alarm" => Happening::TriggersAlarm,
         _ => return None,
     })
 }

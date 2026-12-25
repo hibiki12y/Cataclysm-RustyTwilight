@@ -529,7 +529,7 @@ fn mount_bounds(
 }
 
 /// Squares covered by the turned hull placed at `origin`.
-fn hull_squares(
+pub(super) fn hull_squares(
     vehicles: &VehicleCatalog,
     model: &str,
     origin: Point,

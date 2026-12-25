@@ -423,8 +423,19 @@ pub(super) const SIGN: Job = Job {
         }]
     },
     plan: |w, order: &Order| {
-        fixture(w, order.worker, &order.target, "sign")
+        let p = fixture(w, order.worker, &order.target, "sign")
             .ok_or_else(|| words("표지판이 없습니다.", "There is no sign here."))?;
+        let note = if w.illiterate()
+            && (w.written_sign(p).is_some()
+                || w.annotated_map().and_then(|m| m.sign_at(p)).is_some())
+        {
+            Some(words(
+                "문맹이라 표지판의 글을 읽을 수 없습니다.",
+                "You're illiterate, and can't read the message on the sign.",
+            ))
+        } else {
+            None
+        };
         if w.writing_tool().is_none() {
             return Err(words(
                 "글을 쓸 도구가 없습니다.",
@@ -443,7 +454,7 @@ pub(super) const SIGN: Job = Job {
                 ))
             }
         };
-        Ok(Plan { moves, note: None })
+        Ok(Plan { moves, note })
     },
     finish: |w: &mut World<'_>, work: &mut Work| {
         let p = fixture(w, work.order.worker, &work.order.target, "sign")
