@@ -694,6 +694,7 @@ pub(super) struct BodyReplay<'f> {
     turned_at: Option<u64>,
     converted: bool,
     revivals: u32,
+    bursts_on_death: u64,
 }
 
 impl<'f> BodyReplay<'f> {
@@ -716,6 +717,7 @@ impl<'f> BodyReplay<'f> {
             turned_at: None,
             converted: false,
             revivals: 0,
+            bursts_on_death: 0,
         })
     }
 
@@ -750,6 +752,10 @@ impl<'f> BodyReplay<'f> {
                 .context("unknown body")?;
             match cause.effect {
                 BodyEffect::Turns { restarts, .. } => {
+                    if self.turned_at.is_none() {
+                        self.bursts_on_death =
+                            self.bursts_on_death.saturating_add(def.bile_bursts());
+                    }
                     actor.transform(cause.next_species(data, def)?);
                     self.turned_at.get_or_insert(event.at);
                     if restarts {
@@ -761,6 +767,10 @@ impl<'f> BodyReplay<'f> {
                         who(def) && event.at - self.waits_from >= after,
                         "invalid cause of a revival"
                     );
+                    if self.turned_at.is_none() {
+                        self.bursts_on_death =
+                            self.bursts_on_death.saturating_add(def.bile_bursts());
+                    }
                     *actor = Monster::from_definition(actor.spawn_index, actor.position, def);
                     self.revivals += 1;
                     self.waits_from = event.at;
@@ -786,8 +796,14 @@ impl<'f> BodyReplay<'f> {
         Ok(())
     }
 
-    /// Compare the end of the history with the creature or body in the save.
-    pub(super) fn finish(mut self, world: &World<'_>, fate: &Fate) -> Result<()> {
+    /// Compare the end of the history with the creature or body in the save
+    /// and return how many bile bursts its ended lives could have produced.
+    pub(super) fn finish(
+        mut self,
+        world: &World<'_>,
+        fate: &Fate,
+        actor: &Monster<'_>,
+    ) -> Result<u64> {
         ensure!(
             self.events.next().is_none(),
             "invalid order of body changes"
@@ -807,7 +823,12 @@ impl<'f> BodyReplay<'f> {
             }),
             "a body changed before its death"
         );
-        Ok(())
+        let extra = if fate.dead && self.turned_at.is_none() {
+            actor.definition.map_or(0, MonsterDefinition::bile_bursts)
+        } else {
+            0
+        };
+        Ok(self.bursts_on_death.saturating_add(extra))
     }
 }
 

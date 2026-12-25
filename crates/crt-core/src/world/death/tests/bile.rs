@@ -4,6 +4,7 @@ use crate::{
     community::CommunityCatalog,
     vehicles::{VehicleAction, VehicleCatalog},
     Calendar, CombatCondition, Direction, ExplosionStats, PulseRadii, Survivor, Wave,
+    MOVES_PER_TURN,
 };
 
 fn game(gap: u16) -> World<'static> {
@@ -682,4 +683,106 @@ fn a_summoned_boomer_delays_nobody() {
         assert_eq!(neighbor.unwrap().move_debt_hundredths() == 0, summoned);
         resume(start, &w);
     }
+}
+
+/// What: a revived boomer that upgrades to a non-boomer species still keeps
+/// its prior bile-burst debt bound on reload, and `validate_move_balance`
+/// allows gait debt stacked with boomer daze.
+/// Why: matches `#44` P0-2 / `#46` P0-1 (`todo.md:1975`).
+/// How: kill a `mon_boomer` beside a `mon_zombie`, pick a seed where it
+/// upgrades to `mon_gas_zombie`/`mon_zomballoon`, advance past revival and
+/// upgrade, inject the boomer `BURST_DAZE` debt onto the neighbor in the saved
+/// JSON, verify reload succeeds, and check `gait + BURST_DAZE` directly.
+#[test]
+fn revived_upgraded_boomer_and_gait_daze_save_reload() {
+    static MINI: OnceLock<Catalog> = OnceLock::new();
+    let data = MINI.get_or_init(|| {
+        Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".",
+                    "flags":["TRANSPARENT"]},
+                {"type":"terrain","id":"t_wall","name":"wall","move_cost":0,"symbol":"#",
+                    "flags":["NOITEM"]},
+                {"type":"MONSTER","id":"gas_z","default_faction":"zombie","hp":40,"speed":55,
+                    "aggression":100,"morale":100,"melee_dice":1,"melee_dice_sides":1,
+                    "flags":["REVIVES","SEES"]},
+                {"type":"MONSTER","id":"boomer","default_faction":"zombie","hp":40,"speed":55,
+                    "aggression":100,"morale":100,"melee_dice":1,"melee_dice_sides":1,
+                    "death_function":["BOOMER","NORMAL"],
+                    "upgrades":{"age_grow":1,"into":"gas_z"},"flags":["REVIVES","SEES"]},
+                {"type":"MONSTER","id":"zombie","default_faction":"zombie","hp":40,"speed":70,
+                    "aggression":100,"morale":100,"melee_dice":1,"melee_dice_sides":1,
+                    "flags":["REVIVES","SEES","CLIMBS"]}
+            ])
+            .to_string(),
+        )
+        .unwrap()
+    });
+    let mut cells = vec![
+        Cell {
+            terrain: data.terrain("t_dirt").unwrap(),
+            furniture: None,
+        };
+        144
+    ];
+    let wall = data.terrain("t_wall").unwrap();
+    for x in 0..12 {
+        cells[4 * 12 + x].terrain = wall;
+    }
+    let mut start = World::new(Map::from_cells(data, 12, 12, cells), Point { x: 0, y: 0 }).unwrap();
+    start.enable_wave(Wave::CURRENT).unwrap();
+    start.set_survivor(Survivor::new(data)).unwrap();
+    start.enable_injuries().unwrap();
+    start.enable_combat().unwrap();
+    start.enable_monster_tactics().unwrap();
+    start.enable_advanced_tactics().unwrap();
+    start.enable_lifecycle(7).unwrap();
+    start.enable_death_effects().unwrap();
+    start.spawn_monster(Point { x: 8, y: 8 }, "boomer").unwrap();
+    start.spawn_monster(Point { x: 9, y: 8 }, "zombie").unwrap();
+
+    let mut w = start.clone();
+    assert!(w.kill_monster(0));
+    assert_eq!(w.corpses().count(), 1);
+    assert_eq!(
+        w.zombies[0].move_debt_hundredths(),
+        u64::from(BURST_DAZE) * u64::from(MOVES_PER_TURN)
+    );
+    // Advance past the 6h revival and 1-day upgrade behind the wall.
+    let wait = 2 * 24 * 3600 * MOVES_PER_TURN;
+    w.advance_time(wait).unwrap();
+    assert!(w.hp > 0);
+    let upgraded = w.zombies.iter().find(|m| m.spawn_index == 0).unwrap();
+    assert_eq!(upgraded.kind.id(), "gas_z");
+    assert_eq!(upgraded.definition.unwrap().bile_bursts(), 0);
+    let mut raw = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let zombie = raw["zones"][0]["monsters"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|m| m["slot"] == 1)
+        .unwrap();
+    zombie["credit"] = json!(0);
+    zombie["timers"] = json!({
+        "ready": {},
+        "holding_until": 0,
+        "pet_push_debt": u64::from(BURST_DAZE) * u64::from(MOVES_PER_TURN)
+    });
+    let snap = serde_json::from_value(raw).unwrap();
+    let mut resumed = start.clone();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+
+    // Direct gait + daze sum check: a monster holding both gait debt and one
+    // boomer burst daze must pass `validate_move_balance`, and +1 must fail.
+    let mut gait_world = start;
+    gait_world.elapsed_moves = 1000;
+    let gait = gait_world.gait_debt_limit(&gait_world.zombies[1]);
+    assert!(gait > 0);
+    let daze = u64::from(BURST_DAZE) * u64::from(MOVES_PER_TURN);
+    let mut m = gait_world.zombies[1].clone();
+    m.credit = 0;
+    m.timers.move_debt = gait + daze;
+    assert!(gait_world.validate_move_balance(&m, 1).is_ok());
+    m.timers.move_debt = gait + daze + 1;
+    assert!(gait_world.validate_move_balance(&m, 1).is_err());
 }

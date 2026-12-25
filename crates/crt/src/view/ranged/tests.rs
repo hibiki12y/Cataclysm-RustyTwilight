@@ -198,3 +198,142 @@ fn the_screen_names_a_critical_shot() {
         }
     }
 }
+
+/// What: shot grade labels (`Critical shot!`, `Grazing shot.`) are suppressed
+/// when the impact tile is unseen. Why: matches BN FoW gating (`#44` P0-1).
+/// How: pass `seen = false` and `seen = true` to `super::result_text_seen` for
+/// critical and grazing player projectile reports.
+#[test]
+fn unseen_impact_hides_critical_and_grazing_grades() {
+    use super::result_text_seen;
+    let crit = [attack(Combatant::Player, HitResult::Critical)];
+    let hit = [attack(Combatant::Player, HitResult::Hit)];
+    assert_eq!(
+        result_text_seen(crit.iter(), true, false, false, |_| false).1,
+        "Shot hit."
+    );
+    assert_eq!(
+        result_text_seen(crit.iter(), true, false, false, |_| true).1,
+        "Critical shot!"
+    );
+    assert_eq!(
+        result_text_seen(hit.iter(), true, true, false, |_| false).1,
+        "Shot hit."
+    );
+    assert_eq!(
+        result_text_seen(hit.iter(), true, true, false, |_| true).1,
+        "Grazing shot."
+    );
+}
+
+/// What: a real player shot whose `AttackReport::trajectory` is `None` (the
+/// production path) hides `Critical shot!` / `사격 치명타!` when
+/// `ranged_report().impact` is unseen.
+/// Why: fixes `#312` #1 (`result_text_seen` previously ignored `ranged_report().impact`).
+/// How: place `dummy` at `(4, 0)` at midnight with `enable_senses`, assert
+/// `!can_see((4, 0))`, aim and shoot until a critical hit lands with
+/// `trajectory == None`, and confirm `View::frame` renders `"Shot hit."` /
+/// `"사격 명중"` instead of critical text.
+#[test]
+fn unseen_ranged_report_impact_hides_critical_and_grazing() {
+    let data = Catalog::from_json(
+        r#"[
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"GUN","id":"pistol","weight":"1 kg","volume":"1 L","ammo":"test","clip_size":8,
+             "skill":"pistol","bashing":2,"dispersion":0,"recoil":0,"range":14,"reload":80},
+            {"type":"AMMO","id":"round","ammo_type":"test","weight":"10 g","volume":"1 ml","count":8,
+             "damage":{"damage_type":"bullet","amount":25},"recoil":0},
+            {"type":"MONSTER","id":"dummy","hp":500,"speed":100,"flags":["IMMOBILE"],"aggression":0,
+             "melee_dice":1,"melee_dice_sides":1}
+        ]"#,
+    )
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": vec![".".repeat(16); 3],
+        "fill_ter": "floor"
+    }))
+    .unwrap();
+    let aim = Point { x: 12, y: 0 };
+    let mut critical_session = None;
+    let mut seen_results = Vec::new();
+    for seed in 0u64..400 {
+        let mut world = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        let mut survivor = Survivor::new(&data);
+        survivor.dexterity = 20;
+        world.set_survivor(survivor).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
+        world
+            .enable_senses(crt_core::Calendar::new(15, 0, 30).unwrap())
+            .unwrap();
+        world.seed_combat(seed);
+        let at = Point { x: 0, y: 1 };
+        for name in ["pistol", "round"] {
+            let id = world.place_single_by_id(at, name).unwrap();
+            world.apply(Action::Pickup(id));
+            if name == "pistol" {
+                world.apply(Action::ToggleInstance(id));
+            }
+        }
+        assert_eq!(world.apply(Action::Reload), Outcome::Reloaded);
+        world.spawn_monster(aim, "dummy").unwrap();
+        assert!(!world.can_see(aim));
+        let mut session = Session::new(Mission {
+            compatibility: None,
+            campaign: None,
+            injury_start: None,
+            sector: None,
+            sector_battery: None,
+            world,
+            encounter: None,
+            valley: None,
+            survival: true,
+            battery: Point { x: 6, y: 0 },
+            relay: Point { x: 15, y: 0 },
+            limit: 10_000,
+            phase: Phase::FindBattery,
+            last: None,
+            diary: Default::default(),
+        });
+        for _ in 0..70 {
+            if session.mission.world.shot_preview(aim).unwrap().aim_cost == 0 {
+                break;
+            }
+            session.mission.apply(Action::Aim(aim));
+        }
+        session.mission.apply(Action::Shoot(aim));
+        if let Some(log) = session.mission.world.combat_report() {
+            seen_results.extend(log.attacks.iter().map(|a| a.result));
+        }
+        let is_crit = session.mission.world.combat_report().is_some_and(|log| {
+            log.attacks.iter().any(|a| {
+                a.attacker == Combatant::Player
+                    && a.trajectory.is_none()
+                    && a.result == HitResult::Critical
+            })
+        });
+        if is_crit {
+            assert_eq!(session.mission.world.ranged_report().unwrap().impact, aim);
+            critical_session = Some(session);
+            break;
+        }
+    }
+    let session = critical_session
+        .unwrap_or_else(|| panic!("no critical shot into darkness: {seen_results:?}"));
+    for (language, expected, forbidden) in [
+        (Language::Ko, "사격 명중", "사격 치명타!"),
+        (Language::En, "Shot hit.", "Critical shot!"),
+    ] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let view = View {
+                language,
+                color: false,
+            };
+            let screen = view.frame(&session, cols, rows);
+            assert!(screen.contains(expected), "{expected}\n{screen}");
+            assert!(!screen.contains(forbidden), "{forbidden}\n{screen}");
+        }
+    }
+}

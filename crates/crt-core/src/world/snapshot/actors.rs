@@ -503,7 +503,7 @@ impl Area {
                 <= initial.zombies.len(),
             "too many monsters"
         );
-        world.restore_population(
+        *bursts += world.restore_population(
             &self.id,
             &mut initial,
             self.paused_at,
@@ -513,7 +513,6 @@ impl Area {
                 .chain(self.contained.iter().map(|c| &c.actor))
                 .map(|a| a.slot),
         )?;
-        *bursts += world.bile_bursts(&self.id, &initial);
         let mut previous = None;
         let mut occupied = HashSet::new();
         let mut monsters = Vec::new();

@@ -80,9 +80,9 @@ impl World<'_> {
         initial: &mut World<'_>,
         now: u64,
         live: impl Iterator<Item = usize>,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         let Some(s) = &self.lifecycle else {
-            return Ok(());
+            return Ok(0);
         };
         let z = s.zones.get(id).context("missing population")?;
         ensure!(
@@ -107,6 +107,7 @@ impl World<'_> {
         );
         z.check_births(now)?;
         let present: BTreeSet<_> = live.collect();
+        let mut total_bursts = 0u64;
         for actor in &mut initial.zombies {
             let slot = actor.spawn_index;
             let (home, original, born) =
@@ -165,12 +166,8 @@ impl World<'_> {
                         || f.fungus.is_some()),
                 "inconsistent mortality"
             );
-            ensure!(
-                !f.evolved || !actor.native.as_ref().is_some_and(|m| m.evolution.is_some()),
-                "mixed evolution clocks"
-            );
             let lua_hooks = self.in_wave(gates::LUA_CREATURE_HOOKS);
-            f.restore_native(
+            let mut max_bursts = f.restore_native(
                 actor,
                 initial.map.catalog(),
                 s.native_evolution,
@@ -235,9 +232,20 @@ impl World<'_> {
                     );
                     history.convert(turn.at)?;
                     could_revive = actor.restore_fungus(data, turn)?;
+                    max_bursts = max_bursts.max(
+                        actor
+                            .definition
+                            .map_or(0, crate::MonsterDefinition::bile_bursts),
+                    );
                 }
                 history.advance(self, actor, data, index, due)?;
                 history.alive()?;
+                // Checked after revival so a native creature that died and rose
+                // on CRT's clock may evolve, while an unrevived one may not.
+                ensure!(
+                    !actor.native.as_ref().is_some_and(|m| m.evolution.is_some()),
+                    "mixed evolution clocks"
+                );
                 let (days, def) = data
                     .growth(actor.kind.id(), s.seed, home, original)
                     .context("missing upgrade")?;
@@ -252,6 +260,7 @@ impl World<'_> {
                         .context("unknown redirected monster")?,
                     None => def,
                 };
+                max_bursts = max_bursts.max(def.bile_bursts());
                 actor.transform(def);
             }
             let upgrades = f.upgrades();
@@ -263,9 +272,14 @@ impl World<'_> {
                 );
                 history.convert(turn.at)?;
                 could_revive = actor.restore_fungus(data, turn)?;
+                max_bursts = max_bursts.max(
+                    actor
+                        .definition
+                        .map_or(0, crate::MonsterDefinition::bile_bursts),
+                );
             }
             history.advance(self, actor, data, upgrades, due)?;
-            history.finish(self, f)?;
+            let body_bursts = history.finish(self, f, actor)?;
             let def = initial.map.catalog().monster_definition(actor.kind.id());
             let revives = def.is_some_and(|d| d.flags.contains("REVIVES"));
             if f.non_player_deaths > 0 {
@@ -285,7 +299,12 @@ impl World<'_> {
             }
             if f.deactivated {
                 let vanished = self.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS)
-                    && def.is_some_and(|d| d.tactics.declared.contains_key("DISAPPEAR"));
+                    && def.is_some_and(|d| d.tactics.declared.contains_key("DISAPPEAR"))
+                    || self.in_wave(crate::world::gates::ROBOT_SOCIAL)
+                        && def.is_some_and(|d| {
+                            d.flags.contains("POLICE_EYEBOT")
+                                && d.tactics.declared.contains_key("PHOTOGRAPH")
+                        });
                 ensure!(
                     (vanished
                         || self.native_robot_controls_enabled()
@@ -312,11 +331,17 @@ impl World<'_> {
                     "invalid revival history"
                 );
                 let def = def.context("unknown revived monster")?;
+                max_bursts = max_bursts.max(def.bile_bursts());
                 actor.transform(def);
                 actor.loot.clear();
                 actor.held.clear();
                 actor.native = None;
             }
+            total_bursts = total_bursts.saturating_add(if f.body.is_empty() {
+                f.ended_lives().saturating_mul(max_bursts)
+            } else {
+                body_bursts
+            });
             if let Some(c) = &f.remains {
                 ensure!(
                     c.slot == slot
@@ -390,6 +415,6 @@ impl World<'_> {
                 .is_ok()),
             "unknown dead monster slot"
         );
-        Ok(())
+        Ok(total_bursts)
     }
 }

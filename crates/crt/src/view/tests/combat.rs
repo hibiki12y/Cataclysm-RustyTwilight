@@ -881,3 +881,94 @@ fn contact_blow_names_effects_in_message_log() {
         }
     }
 }
+
+/// What: unseen monster-vs-monster gunfire and melee behind an opaque wall
+/// record no combat report and leak nothing to the HUD, while melee still
+/// cleans up safely without panicking in `forget_attack`.
+/// Why: matches BN FoW gating (`#44` P0-1, live repro `#66` #2).
+/// How: place a `t_wall` column separating the survivor from a shooter bot and
+/// zombie (and separately a melee roach and zombie), wait turns, and verify
+/// `combat_report()` is `None` and the HUD omits monster-fighting summaries.
+#[test]
+fn unseen_monster_fight_hides_report_and_handles_unseen_melee() {
+    let data = Catalog::from_json(
+        &serde_json::json!([
+            {"type":"terrain","id":"floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"terrain","id":"wall","name":"wall","symbol":"#","move_cost":0,"flags":["NOITEM"]},
+            {"type":"AMMO","id":"556","ammo_type":"556","weight":"10 g","volume":"1 ml","count":100,
+                "damage":{"damage_type":"bullet","amount":39}},
+            {"type":"GUN","id":"bot_rifle","weight":"2 kg","volume":"2 L","ammo":"556",
+                "clip_size":100,"skill":"rifle","range":10,"dispersion":100,"recoil":0,"reload":100},
+            {"type":"MONSTER_FACTION","name":"bots","hate":"prey"},
+            {"type":"MONSTER_FACTION","name":"roaches","hate":"prey"},
+            {"type":"MONSTER","id":"secubot","name":"secubot","default_faction":"bots","hp":200,
+                "speed":100,"aggression":100,"morale":100,"vision_day":20,"vision_night":20,
+                "melee_skill":10,"melee_dice":1,"melee_dice_sides":1,"flags":["SEES"],
+                "starting_ammo":{"556":20},
+                "special_attacks":[{"type":"gun","cooldown":1,"gun_type":"bot_rifle","ammo_type":"556",
+                    "ranges":[[0,10,"DEFAULT"]],"targeting_cost":0}]},
+            {"type":"MONSTER","id":"roach","name":"giant cockroach","default_faction":"roaches",
+                "hp":200,"speed":100,"attack_cost":100,"aggression":100,"morale":100,
+                "vision_day":20,"vision_night":20,"melee_skill":50,"melee_dice":4,
+                "melee_dice_sides":1,"volume":"62500 ml","flags":["SEES"]},
+            {"type":"MONSTER","id":"zombie","name":"zombie","default_faction":"prey","hp":200,
+                "speed":100,"aggression":-5,"morale":100,"vision_day":20,"vision_night":20,
+                "melee_dice":1,"melee_dice_sides":1,"volume":"62500 ml","flags":["SEES"]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let mut rows = vec![".".repeat(16); 9];
+    for row in &mut rows {
+        row.replace_range(6..7, "#");
+    }
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": rows,
+        "fill_ter": "floor",
+        "terrain": { ".": "floor", "#": "wall" }
+    }))
+    .unwrap();
+    for (hunter, hx, zx) in [("secubot", 8, 10), ("roach", 8, 9)] {
+        let mut mission = arena(15, false, None).mission;
+        let mut world = World::new(spec.build(&data).unwrap(), Point { x: 4, y: 4 }).unwrap();
+        world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(&data)).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
+        world.enable_monster_tactics().unwrap();
+        world.enable_advanced_tactics().unwrap();
+        world.enable_combat_effects().unwrap();
+        world.enable_weapon_attacks().unwrap();
+        world.enable_monster_guns().unwrap();
+        world.enable_lifecycle(42).unwrap();
+        world.spawn_monster(Point { x: hx, y: 4 }, hunter).unwrap();
+        world
+            .spawn_monster(Point { x: zx, y: 4 }, "zombie")
+            .unwrap();
+        let before_hp = world.monsters()[1].hp;
+        mission.world = world;
+        let mut s = Session::new(mission);
+        for _ in 0..6 {
+            s.key('.').unwrap();
+            assert!(
+                s.mission.world.combat_report().is_none(),
+                "{hunter} leaked report: {:?}",
+                s.mission.world.combat_report()
+            );
+            for lang in [Language::Ko, Language::En] {
+                for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+                    let shown = sized_frame(&s, lang, cols, rows);
+                    assert!(
+                        !shown.contains(lang.text("몬스터끼리", "Monsters fighting")),
+                        "{hunter}\n{shown}"
+                    );
+                }
+            }
+        }
+        assert!(
+            s.mission.world.monsters().get(1).map_or(0, |m| m.hp) < before_hp,
+            "{hunter} never actually attacked behind the wall"
+        );
+    }
+}

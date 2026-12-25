@@ -98,6 +98,7 @@ impl World<'_> {
         let passed = super::Passed::of(&report.damage);
         let damage = report.impact_damage();
         report.cap_damage(self.zombies[index].hp);
+        let target_pos = self.zombies[index].position;
         let mut blasts = Default::default();
         let by = self.culprit(&report.attacker);
         match self.land_blow(index, by, |world| {
@@ -115,7 +116,12 @@ impl World<'_> {
             }
             _ => {}
         }
-        self.combat_state().record(report);
+        let witnessed = !self.faction_fights()
+            || !crate::World::between_monsters(&report)
+            || (!self.asleep() && (!report.unseen_attacker || !self.attacker_unseen(target_pos)));
+        if witnessed {
+            self.combat_state().record(report);
+        }
         blasts.resolve(self);
         passed
     }

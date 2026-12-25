@@ -275,10 +275,13 @@ impl World<'_> {
             return self.mark_targets(index, turn.now);
         }
         if let Some(officer) = self.verified_officer() {
-            if officer.leave > 1 && self.combat_state().rolls.below(officer.leave) != 0 {
+            if self.lifecycle.is_none()
+                || officer.leave > 1 && self.combat_state().rolls.below(officer.leave) != 0
+            {
                 return Performed::Saying(both(officer.stays));
             }
             // It leaves without a wreck and without loot.
+            self.record_deactivation(index);
             let mut actor = self.zombies.remove(index);
             actor.clear_pursuit();
             return Performed::Saying(both(officer.gone));

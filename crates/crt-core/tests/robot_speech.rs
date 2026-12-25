@@ -554,3 +554,94 @@ fn active_drone_cam_bionic_requires_active_state() {
     active.set_bionic("bio_infrared", false).unwrap();
     assert!(!active.can_see_monster(&active.monsters()[0]));
 }
+
+/// What: a police eyebot departing for a verified federal officer calls
+/// `record_deactivation`, saves with `deactivated: true`, and reloads cleanly;
+/// pre-wave (`0.209.0`) rejects the tampered deactivation flag.
+/// Why: fixes `#44` P0-6 (removing without deactivation broke `"invalid kill count"`).
+/// How: build a minimal catalog with `PROF_FED`, `badge_marshal`, and `eyebot`,
+/// wait one turn so `leave: 1` triggers departure, round-trip snapshot/restore,
+/// and verify pre-wave rejects `deactivated: true`.
+#[test]
+fn police_eyebot_departure_records_deactivation_and_reloads() {
+    let cat = Catalog::from_json(
+        &json!([
+            {"type":"terrain","id":"t_dirt","name":"dirt","move_cost":2,"symbol":".",
+                "flags":["TRANSPARENT"]},
+            {"type":"mutation","id":"PROF_FED","name":"Federal Agent","points":0},
+            {"type":"ARMOR","id":"badge_marshal","name":"marshal badge",
+                "weight":"20 g","volume":"10 ml","armor":[{"covers":["torso"]}]},
+            {"type":"MONSTER","id":"eyebot","hp":40,"speed":100,"aggression":100,"morale":100,
+                "melee_dice":1,"melee_dice_sides":1,
+                "flags":["IMMOBILE","POLICE_EYEBOT","SEES"],
+                "vision_day":20,"special_attacks":[["PHOTOGRAPH",0]]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": OPEN_ROWS,
+        "fill_ter": "t_dirt",
+        "terrain": { ".": "t_dirt" }
+    }))
+    .unwrap();
+    let build = |wave: Wave| {
+        // Start outside eyebot sight range (7 > 6) so the officer badge is worn
+        // before the eyebot runs PHOTOGRAPH for the first time.
+        let mut w = World::new(spec.build(&cat).unwrap(), Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.set_survivor(Survivor::new(&cat)).unwrap();
+        w.enable_mutations(&["PROF_FED"]).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_lifecycle(3).unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+        w.seed_combat(42);
+        let badge = w
+            .place_single_by_id(Point { x: 0, y: 0 }, "badge_marshal")
+            .unwrap();
+        w.spawn_monster(Point { x: 7, y: 1 }, "eyebot").unwrap();
+        (w, badge)
+    };
+    let (mut w, badge) = build(Wave::CURRENT);
+    let picked = w.apply(Action::Pickup(badge));
+    let worn = w.apply(Action::ToggleInstance(badge));
+    assert_eq!(
+        w.worn_armor_ids().count(),
+        1,
+        "picked={picked:?} worn={worn:?}"
+    );
+    let gone = [
+        Action::Step(Direction::East),
+        Action::Step(Direction::East),
+        Action::Wait,
+        Action::Wait,
+        Action::Wait,
+    ]
+    .into_iter()
+    .any(|action| {
+        w.apply(action);
+        w.attack_notices()
+            .any(|n| n.line.is_some_and(|l| l.en.contains("Feds got this")))
+    });
+    assert!(gone);
+    assert!(w.monsters().is_empty());
+    let snap = w.snapshot().unwrap();
+    let raw = serde_json::to_value(&snap).unwrap();
+    assert_eq!(
+        raw["lifecycle"]["zones"]["valley"]["changed"]["0"]["deactivated"],
+        json!(true)
+    );
+    let (mut resumed, _) = build(Wave::CURRENT);
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert!(resumed.monsters().is_empty());
+
+    let mut old_raw = raw;
+    older::rewind(&mut old_raw, "0.209.0");
+    let old_snap = serde_json::from_value(old_raw).unwrap();
+    let (mut old_world, _) = build(Wave::of_release("0.209.0").unwrap());
+    assert!(old_world
+        .restore_snapshot(&old_snap, |_| unreachable!())
+        .is_err());
+}

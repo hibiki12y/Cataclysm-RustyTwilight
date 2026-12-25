@@ -160,18 +160,26 @@ impl World<'_> {
             let vehicle = w.vehicle(id).expect("struck vehicle");
             vehicle.parts.get(part).map_or(0, |p| p.hp)
         };
+        let target_pos = self.target_square(Target::Vehicle { id, part });
         let before = health(self);
         let kind = if impact.units.iter().any(|u| u.kind == DamageType::Heat) {
             DamageType::Heat
         } else {
             DamageType::Stab
         };
-        if force > 0 && self.target_square(Target::Vehicle { id, part }).is_some() {
+        if force > 0 && target_pos.is_some() {
             self.damage_vehicle_part(id, part, kind, force)
                 .expect("struck part");
         }
         report.cap_damage(before.saturating_sub(health(self)));
-        self.record_blow(report);
+        let seen_vehicle = !self.faction_fights()
+            || !matches!(report.attacker, Combatant::Monster(_))
+            || (!self.asleep()
+                && (!report.unseen_attacker
+                    || target_pos.is_some_and(|p| !self.attacker_unseen(p))));
+        if seen_vehicle {
+            self.record_blow(report);
+        }
     }
 }
 
@@ -632,5 +640,73 @@ mod tests {
         }
         let error = open(&blow(&resident, &resident, Value::Null)).unwrap_err();
         assert!(error.contains("invalid attack"), "{error}");
+    }
+
+    /// What: an unseen monster hitting an unseen vehicle (both via the cover
+    /// path in `fly_monster_shot` and directly via `hit_vehicle`) records no
+    /// combat report, while visible hits still record.
+    /// Why: fixes `#312` #2 (`#44` P0-1 remaining vehicle FoW leaks).
+    /// How: fire `TURRET` at the car at midnight with the survivor moved out
+    /// of night sight of both endpoints, confirm the car takes damage with no
+    /// report, call `hit_vehicle` directly with the same unseen report, and
+    /// confirm a noon shot still records `Combatant::Vehicle(1)`.
+    #[test]
+    fn unseen_vehicle_hits_record_no_report() {
+        let car = Target::Vehicle { id: 1, part: 0 };
+        let mut dark = range(MIDNIGHT, Some(Wave::CURRENT));
+        dark.player = at(22, 10);
+        assert!(!dark.can_see(at(4, 10)) && !dark.can_see(at(10, 17)));
+        let (gun, round) = gun();
+        let mut damaged = false;
+        for _ in 0..40 {
+            let before: Vec<_> = dark
+                .vehicle(1)
+                .unwrap()
+                .parts
+                .iter()
+                .map(|p| p.hp)
+                .collect();
+            dark.fire_at(0, car, gun, round, 0, dark.elapsed_moves);
+            // Ignore wild misses that actually land within the survivor's night sight.
+            if let Some(log) = dark.combat_report() {
+                assert!(
+                    log.attacks.iter().all(|a| {
+                        a.result == HitResult::Miss
+                            && a.trajectory
+                                .as_ref()
+                                .is_some_and(|t| dark.can_see(t.landing))
+                    }),
+                    "vehicle hit leaked in dark: {log:?}"
+                );
+            }
+            let after: Vec<_> = dark
+                .vehicle(1)
+                .unwrap()
+                .parts
+                .iter()
+                .map(|p| p.hp)
+                .collect();
+            if before.iter().zip(&after).any(|(a, b)| b < a) {
+                assert!(dark.combat_report().is_none(), "vehicle hit leaked in dark");
+                damaged = true;
+                break;
+            }
+        }
+        assert!(damaged, "turret never hit the unseen car");
+        // Also exercise `hit_vehicle` directly (used on the non-cover path).
+        let mut direct_report = AttackReport::incoming(crate::ZombieKind::Dynamic(TURRET), 1000, 0);
+        direct_report.source = crate::AttackSource::Projectile;
+        direct_report.result = HitResult::Hit;
+        direct_report.defender = Combatant::Vehicle(1);
+        direct_report.unseen_attacker = dark.attacker_unseen(at(4, 10));
+        dark.combat_state().report = None;
+        dark.hit_vehicle(1, 0, direct_report, Impact::ordinary(&[]));
+        assert!(
+            dark.combat_report().is_none(),
+            "direct hit_vehicle leaked in dark"
+        );
+        let mut lit = range(NOON, Some(Wave::CURRENT));
+        let hit = shoot(&mut lit, car);
+        assert_eq!(hit.defender, Combatant::Vehicle(1));
     }
 }
