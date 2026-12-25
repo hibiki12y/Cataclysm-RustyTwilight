@@ -620,7 +620,8 @@ fn running_to_the_relay_survives_a_mid_route_slowdown() {
     assert_eq!(crate::report(&run.mission), crate::report(&direct.mission));
 }
 
-/// A reach key after death must leave the inventory and overmap accessible.
+/// A reach key after death must leave the inventory accessible without
+/// capturing input on the results screen, while keeping the overmap closed.
 #[test]
 fn reach_cannot_capture_input_on_the_results_screen() {
     let mut run = survival(42);
@@ -629,8 +630,10 @@ fn reach_cannot_capture_input_on_the_results_screen() {
     let commands = run.commands().to_owned();
     run.replay("/i").unwrap();
     assert_eq!(run.mode, Mode::Inventory);
-    run.replay("i/m").unwrap();
-    assert_eq!(run.mode, Mode::Overmap);
+    run.replay("i/").unwrap();
+    assert_eq!(run.mode, Mode::Move);
+    assert!(run.key('m').is_err());
+    assert_eq!(run.mode, Mode::Move);
     assert_eq!(run.commands(), commands);
 }
 
