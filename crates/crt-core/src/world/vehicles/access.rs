@@ -361,6 +361,12 @@ impl World<'_> {
                 })
     }
 
+    /// Whether a working roof part lies over this square of the vehicle.
+    pub(in crate::world) fn roofed_at(&self, v: &Vehicle, at: Point) -> bool {
+        v.working(self.parts_data())
+            .any(|(p, d)| d.flags.contains("ROOF") && v.position(p.offset) == Some(at))
+    }
+
     /// BN `refresh_insides` for the mount at `at`: a roof here, and a roof or
     /// a closed obstacle on each of the four neighbour mounts.
     pub(super) fn vehicle_cover(&self, v: &Vehicle, at: Point) -> bool {

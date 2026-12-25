@@ -755,7 +755,7 @@ impl<'a> World<'a> {
         range
     }
 
-    pub(super) fn level_of(&self, zone: &str) -> i8 {
+    pub(in crate::world) fn level_of(&self, zone: &str) -> i8 {
         let Some(map) = self.zone_map(zone) else {
             return 0;
         };

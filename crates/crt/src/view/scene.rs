@@ -22,6 +22,9 @@ pub(crate) struct Scene {
     pub cells: Vec<Cell>,
     pub bodies: Vec<Body>,
     pub npcs: Vec<Resident>,
+    /// The squares of a lower floor seen through the air, row by row.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub below: Vec<Below>,
     pub monsters: Vec<Creature>,
     pub player: Avatar,
     /// In drawing order. The first `guided` marks are the suggested route.
@@ -152,6 +155,29 @@ pub(crate) struct Field {
     pub links: u8,
 }
 
+/// A square of a lower floor, drawn at the place of the air above it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct Below {
+    pub at: Point,
+    /// Floors down from the eyes.
+    pub depth: u8,
+    pub terrain: Sprite,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub furniture: Option<Sprite>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vehicle: Option<VehicleTile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<Id>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub more_items: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<Body>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub npc: Option<Resident>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub monster: Option<Creature>,
+}
+
 /// `rises` says that the corpse can come back, never when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct Body {
@@ -195,6 +221,7 @@ impl Scene {
         let bodies = seen.bodies().collect();
         let npcs = seen.npcs().collect();
         let monsters = seen.monsters().collect();
+        let below = seen.below();
         let player = seen.avatar();
         let mut marks = seen.route();
         let guided = marks.len();
@@ -207,6 +234,7 @@ impl Scene {
             cells,
             bodies,
             npcs,
+            below,
             monsters,
             player,
             marks,
@@ -218,6 +246,13 @@ impl Scene {
 
     pub fn id(&self, id: Id) -> &str {
         &self.ids[usize::from(id.0)]
+    }
+
+    pub fn below(&self, at: Point) -> Option<&Below> {
+        let index = self
+            .below
+            .binary_search_by_key(&(at.y, at.x), |below| (below.at.y, below.at.x));
+        index.ok().map(|i| &self.below[i])
     }
 
     pub fn cell(&self, at: Point) -> Option<&Cell> {

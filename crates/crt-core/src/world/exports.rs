@@ -223,6 +223,8 @@ pub use super::ranged::TurretShot;
 pub use super::ranged::{BombSource, DisablingAmmoHit};
 pub use super::rules::Wave;
 pub use super::save_fault::SaveFault;
+pub use super::senses::Opening;
+pub use super::senses::OpeningResident;
 pub use super::senses::{HearingProtection, OvermapNote, Visibility};
 pub use super::settlement::BuildActivity;
 pub use super::settlement::BuildSite;

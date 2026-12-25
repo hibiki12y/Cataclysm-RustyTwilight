@@ -324,6 +324,8 @@ pub use crate::world::NativeStairPush;
 pub use crate::world::NectarReport;
 pub use crate::world::NeedDeath;
 pub use crate::world::Needs;
+pub use crate::world::Opening;
+pub use crate::world::OpeningResident;
 pub use crate::world::Outcome;
 pub use crate::world::OvermapNote;
 pub use crate::world::Pace;

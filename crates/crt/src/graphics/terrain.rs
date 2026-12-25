@@ -7,7 +7,8 @@ use crate::{
     view::{
         marks::{Mark, Shape},
         scene::{
-            Avatar, Body, Cell, Contents, Creature, Field, Resident, Scene, Sprite, VehicleTile,
+            Avatar, Below, Body, Cell, Contents, Creature, Field, Resident, Scene, Sprite,
+            VehicleTile,
         },
         snapshot::Snapshot,
     },
@@ -96,6 +97,7 @@ fn variant(pos: Point) -> u32 {
 enum Layer<'a> {
     Ground(Option<&'a Cell>),
     Objects(Option<&'a Sprite>, Option<&'a Contents>),
+    Below(&'a Below),
     Body(&'a Body),
     Npc(&'a Resident),
     Monster(&'a Creature),
@@ -277,6 +279,72 @@ impl Display<'_, '_> {
         Ok(())
     }
 
+    /// The floor below in the place of the air, shaded as BN shades it.
+    fn below(&mut self, scene: &Scene, below: &Below, square: Rect) -> Result<()> {
+        let pos = below.at;
+        for sprite in std::iter::once(&below.terrain).chain(&below.furniture) {
+            if !self.sprite(scene, sprite, pos, square)? {
+                self.symbol(sprite, square)?;
+            }
+        }
+        let contents = Contents {
+            vehicle: below.vehicle.clone(),
+            item: below.item,
+            more_items: below.more_items,
+            ..Contents::default()
+        };
+        self.contents(scene, pos, &contents, square)?;
+        if let Some(body) = &below.body {
+            self.body(scene, body, square)?;
+        }
+        if let Some(npc) = &below.npc {
+            self.npc(npc, square)?;
+        }
+        if let Some(monster) = &below.monster {
+            self.monster(scene, monster, square)?;
+        }
+        let shade = 70 + 20 * below.depth.min(4);
+        self.ground_fill(square, Color::RGBA(12, 24, 40, shade))
+    }
+
+    fn body(&mut self, scene: &Scene, body: &Body, dst: Rect) -> Result<()> {
+        let id = format!("corpse_{}", scene.id(body.id));
+        if !self.atlas.draw(&mut self.canvas, &id, dst, 0, 0)?
+            && !self.atlas.draw(&mut self.canvas, "corpse", dst, 0, 0)?
+        {
+            self.center(dst, 1, "%", AMBER)?;
+        }
+        if body.rises {
+            self.fill(Rect::new(dst.left() + 2, dst.bottom() - 4, 8, 3), AMBER)?;
+        }
+        Ok(())
+    }
+
+    fn npc(&mut self, npc: &Resident, dst: Rect) -> Result<()> {
+        let color = if npc.hostile { RED } else { AQUA };
+        if !self
+            .atlas
+            .draw(&mut self.canvas, "npc_male", dst, npc.seed, 0)?
+        {
+            self.center(dst, 1, "@", color)?;
+        } else {
+            self.underlayers("male", dst, npc.seed)?;
+        }
+        self.brackets(dst, color)
+    }
+
+    fn monster(&mut self, scene: &Scene, monster: &Creature, dst: Rect) -> Result<()> {
+        let id = scene.id(monster.id);
+        if !self.atlas.draw(&mut self.canvas, id, dst, 0, 0)? {
+            self.center(dst, 1, "Z", RED)?;
+        }
+        self.fill(Rect::new(dst.center().x - 6, dst.bottom() - 3, 12, 3), RED)?;
+        if monster.burning {
+            self.flame(monster.at, dst)?;
+        }
+        Ok(())
+    }
+
     fn sprite(&mut self, scene: &Scene, sprite: &Sprite, pos: Point, dst: Rect) -> Result<bool> {
         let id = scene.id(sprite.id);
         let links = if self.atlas.connected(id) {
@@ -448,6 +516,9 @@ impl Display<'_, '_> {
             let dst = view.square(pos);
             let cell = scene.cell(pos);
             layers.push((pos, dst, Layer::Ground(cell)));
+            if let Some(below) = scene.below(pos) {
+                layers.push((pos, dst, Layer::Below(below)));
+            }
             if let Some(Cell::Shown {
                 furniture,
                 contents,
@@ -479,6 +550,7 @@ impl Display<'_, '_> {
         for (pos, dst, layer) in layers {
             match layer {
                 Layer::Ground(cell) => self.ground(scene, pos, cell, dst)?,
+                Layer::Below(below) => self.below(scene, below, dst)?,
                 Layer::Objects(furniture, contents) => {
                     if let Some(sprite) = furniture {
                         if !self.sprite(scene, sprite, pos, dst)? {
@@ -489,39 +561,9 @@ impl Display<'_, '_> {
                         self.contents(scene, pos, contents, dst)?;
                     }
                 }
-                Layer::Body(body) => {
-                    let id = format!("corpse_{}", scene.id(body.id));
-                    if !self.atlas.draw(&mut self.canvas, &id, dst, 0, 0)?
-                        && !self.atlas.draw(&mut self.canvas, "corpse", dst, 0, 0)?
-                    {
-                        self.center(dst, 1, "%", AMBER)?;
-                    }
-                    if body.rises {
-                        self.fill(Rect::new(dst.left() + 2, dst.bottom() - 4, 8, 3), AMBER)?;
-                    }
-                }
-                Layer::Npc(npc) => {
-                    let color = if npc.hostile { RED } else { AQUA };
-                    if !self
-                        .atlas
-                        .draw(&mut self.canvas, "npc_male", dst, npc.seed, 0)?
-                    {
-                        self.center(dst, 1, "@", color)?;
-                    } else {
-                        self.underlayers("male", dst, npc.seed)?;
-                    }
-                    self.brackets(dst, color)?;
-                }
-                Layer::Monster(monster) => {
-                    let id = scene.id(monster.id);
-                    if !self.atlas.draw(&mut self.canvas, id, dst, 0, 0)? {
-                        self.center(dst, 1, "Z", RED)?;
-                    }
-                    self.fill(Rect::new(dst.center().x - 6, dst.bottom() - 3, 12, 3), RED)?;
-                    if monster.burning {
-                        self.flame(pos, dst)?;
-                    }
-                }
+                Layer::Body(body) => self.body(scene, body, dst)?,
+                Layer::Npc(npc) => self.npc(npc, dst)?,
+                Layer::Monster(monster) => self.monster(scene, monster, dst)?,
                 Layer::Player => self.player(scene, &scene.player, dst)?,
             }
         }

@@ -643,7 +643,7 @@ impl World<'_> {
         buried
     }
 
-    fn corpses_of(&self, zone: &str) -> impl Iterator<Item = &Corpse> {
+    pub(in crate::world) fn corpses_of(&self, zone: &str) -> impl Iterator<Item = &Corpse> {
         self.lifecycle
             .as_ref()
             .and_then(|s| s.zones.get(zone))
