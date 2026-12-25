@@ -1,6 +1,7 @@
 //! A local fluid network shares a single liquid family across the plumbed
 //! tanks of one 24×24 overmap tile. Only real container charges enter it.
 
+pub(in crate::world) mod dispense;
 pub(in crate::world) mod fixtures;
 mod network;
 pub(in crate::world) mod plumbing;

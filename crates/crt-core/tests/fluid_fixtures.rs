@@ -271,3 +271,42 @@ fn an_older_campaign_does_not_change() {
     let raw = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
     assert!(!raw.contains("fluid"));
 }
+
+/// A plumbed tank gives out its assigned liquid on the spot: one drink takes
+/// one charge of the network and quenches, and a bottle takes what it has
+/// room for. The menu offers neither before the tank has a liquid. A save in
+/// between keeps the store.
+#[test]
+fn a_tank_is_drunk_from_and_fills_a_bottle() {
+    let row = "T..";
+    let mut w = world(Wave::CURRENT, row, 12);
+    let omt = w.fluid_omt_of(p(0));
+    w.fluid_add_liquid_charges(omt, "water_clean", 40).unwrap();
+    let full = water(&w, "water_clean");
+    let bottle = give(&mut w, "bottle_plastic");
+    let taps = |w: &World<'_>| -> Vec<&str> {
+        w.work_offers(Worker::Survivor, &Target::Square(p(0)))
+            .into_iter()
+            .map(|o| o.job.id)
+            .filter(|&id| id == "tank_drink" || id == "tank_fill")
+            .collect()
+    };
+    w.fluid_assign_tank_liquid(p(0), "water_clean").unwrap();
+    assert_eq!(taps(&w), ["tank_drink", "tank_fill"]);
+    let thirst = w.needs().unwrap().thirst;
+    run(&mut w, "tank_drink", p(0));
+    assert_eq!(full - water(&w, "water_clean"), 250);
+    assert!(w.needs().unwrap().thirst < thirst);
+
+    let mut w = resumed(&w, row, 12);
+    run(&mut w, "tank_fill", p(0));
+    assert_eq!(w.contents(bottle).unwrap().charges, 2);
+    assert_eq!(full - water(&w, "water_clean"), 750);
+
+    // Gate closed: a game without the network rules has no tap.
+    let old = world(serde_json::from_value(json!(2)).unwrap(), row, 12);
+    assert!(old
+        .work_offers(Worker::Survivor, &Target::Square(p(0)))
+        .iter()
+        .all(|o| !o.job.id.starts_with("tank_")));
+}

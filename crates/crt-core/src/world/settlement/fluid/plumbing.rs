@@ -100,7 +100,7 @@ impl World<'_> {
         }
     }
 
-    fn tank_in_reach(&self, p: Point) -> bool {
+    pub(super) fn tank_in_reach(&self, p: Point) -> bool {
         self.work_square(p)
             .ok()
             .and_then(|cell| cell.furniture)
