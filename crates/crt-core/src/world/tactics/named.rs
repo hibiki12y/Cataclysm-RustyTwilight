@@ -566,8 +566,10 @@ impl<'a> World<'a> {
         }
         let slot = actor.spawn_index;
         let (foe, saved_quarry) = self.named_foe_with_quarry(index, now);
-        let turn = self.try_named_attack(slot, now, foe);
-        let reuse = (turn == NamedTurn::Idle).then_some(saved_quarry).flatten();
+        let (turn, performed) = self.try_named_attack_checked(slot, now, foe);
+        let reuse = (turn == NamedTurn::Idle && !performed)
+            .then_some(saved_quarry)
+            .flatten();
         (turn, reuse)
     }
 
@@ -655,12 +657,21 @@ impl<'a> World<'a> {
         now: u64,
         foe: Option<Target>,
     ) -> NamedTurn {
+        self.try_named_attack_checked(slot, now, foe).0
+    }
+
+    fn try_named_attack_checked(
+        &mut self,
+        slot: usize,
+        now: u64,
+        foe: Option<Target>,
+    ) -> (NamedTurn, bool) {
         let Some(index) = self.monster_index(slot) else {
-            return NamedTurn::Idle;
+            return (NamedTurn::Idle, false);
         };
         let actor = &self.zombies[index];
         let Some(def) = self.monster_definition(actor.kind) else {
-            return NamedTurn::Idle;
+            return (NamedTurn::Idle, false);
         };
         let mut ready: Vec<_> = def
             .tactics
@@ -673,6 +684,7 @@ impl<'a> World<'a> {
             .filter_map(|id| self.named_rule(def, id))
             .filter(|(rule, _)| super::speech::may_talk(rule, foe))
             .collect();
+        let mut performed = false;
         while !ready.is_empty() {
             let pick = if ready.len() == 1 {
                 0
@@ -692,13 +704,14 @@ impl<'a> World<'a> {
             let actor = &mut self.zombies[index];
             let (from, before) = (actor.position, actor.credit);
             if !actor.spend(plan.cost) {
-                return NamedTurn::Saving;
+                return (NamedTurn::Saving, performed);
             }
             let paid = before - actor.credit;
             let waited = actor.attack_state(&attack.id).map_or(0, |s| s.ready_at);
             let in_sight = self.can_see(from);
             // Start the clock first, so that the attack itself can change it.
             self.set_attack_wait(slot, &attack.id, now, u32::MAX);
+            performed = true;
             let line = match (rule.perform)(self, &turn, &plan) {
                 Performed::No => {
                     self.not_performed(slot, &attack.id, paid, waited);
@@ -718,9 +731,9 @@ impl<'a> World<'a> {
                     line,
                 });
             }
-            return NamedTurn::Acted;
+            return (NamedTurn::Acted, true);
         }
-        NamedTurn::Idle
+        (NamedTurn::Idle, performed)
     }
 
     /// Give back the moves of an attack that did not happen, and set when it
@@ -1408,6 +1421,26 @@ pub(super) mod tests {
             .restore_snapshot(&other, |_| unreachable!())
             .unwrap_err();
         assert!(format!("{error:#}").contains("monster traits or named attacks changed"));
+    }
+
+    /// What: when a ready named attack runs `perform` and returns
+    /// `Performed::No` (such as `HICCUP` at `now < 100`),
+    /// `named_attack_turn_with_quarry` must not hand back a stale cached
+    /// quarry. Why: `#347` P0 fix so `hunt` recomputes fresh after any world
+    /// mutation. How: invoke both `try_named_attack_checked` and
+    /// `named_attack_turn_with_quarry` on `drunk` at `now = 99`.
+    #[test]
+    fn performed_no_clears_reused_quarry() {
+        let mut w = yard(Some(Wave::CURRENT));
+        w.spawn_monster(Point { x: 5, y: 0 }, "drunk").unwrap();
+        w.zombies[1].credit = 100 * SECOND;
+        assert_eq!(
+            w.try_named_attack_checked(1, 99, None),
+            (NamedTurn::Idle, true)
+        );
+        let (turn, reused) = w.named_attack_turn_with_quarry(1, 99);
+        assert_eq!(turn, NamedTurn::Idle);
+        assert!(reused.is_none());
     }
 
     /// What: `rule_in_wave` skips rules whose gate the wave has not reached.

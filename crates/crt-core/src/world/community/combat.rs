@@ -901,7 +901,7 @@ impl World<'_> {
         if let Some(map) = verdict.map {
             state.threat = map.map(|v| thousandths(v).max(0));
             if state.run_until.is_none() && state.shy_until.is_none() {
-                if let (Some(_fighter), Some(own)) = (&fighter, own) {
+                if let (Some(fighter), Some(own)) = (&fighter, own) {
                     let mine = threat::person(
                         &own,
                         &threat::Foe {
@@ -911,7 +911,7 @@ impl World<'_> {
                         },
                     );
                     let mut rolls = self.combat_state().rolls;
-                    let turns = threat::runs(mine, _fighter.bravery, verdict.raw, &mut rolls);
+                    let turns = threat::runs(mine, fighter.bravery, verdict.raw, &mut rolls);
                     self.combat_state().rolls = rolls;
                     state.run_until = turns.map(|t| now + t * TURN);
                 }

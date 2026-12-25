@@ -501,9 +501,9 @@ impl World<'_> {
     }
 
     /// One action against another monster or resident, or on the way to a goal
-    /// that the survivor's rules would forget. `opened` counts the doors of this act.
-    /// One action against another monster or resident, reusing an already
-    /// computed `quarry` when `named_attack_turn` stayed idle.
+    /// that the survivor's rules would forget. `opened` counts the doors of
+    /// this act. Reuses an already computed `quarry` when `named_attack_turn`
+    /// stayed idle without performing a rule.
     pub(super) fn hunt_with_quarry(
         &mut self,
         index: usize,
