@@ -447,7 +447,9 @@ impl World<'_> {
                 break;
             }
         }
-        self.needs.as_mut().expect("fungal patient").effect_symptoms = state;
+        if let Some(needs) = &mut self.needs {
+            needs.effect_symptoms = state;
+        }
     }
 
     fn apply_symptom(&mut self, event: Event, state: &mut EffectSymptoms, p: &mut Infestation) {

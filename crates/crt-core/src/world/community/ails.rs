@@ -116,6 +116,7 @@ impl World<'_> {
     pub(in crate::world) fn afflict_resident(&mut self, id: u32, kind: ResidentAil, seconds: u32) {
         if seconds == 0
             || !self.in_wave(gates::SM_FIELD_CONTACT)
+            || self.is_hallu_npc_id(id)
             || !self.npc(id).is_some_and(Npc::alive)
         {
             return;

@@ -976,6 +976,7 @@ impl World<'_> {
                     && self.in_wave(gates::COMBAT_DISABLING_AMMO)
                     && self.in_wave(gates::COMBAT_CONDITIONS)
                     && round.shot.flight.disabling.any()
+                    && self.monster_index(slot).is_some()
                 {
                     let drop = self.round_drop(round);
                     let mut effects = round.shot.flight.disabling.ids();

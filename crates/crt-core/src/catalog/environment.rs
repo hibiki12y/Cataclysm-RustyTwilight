@@ -249,6 +249,8 @@ impl FieldRules {
                         .iter()
                         .map(FieldEffect::read)
                         .collect::<Result<Vec<_>>>()?;
+                } else if i > 0 {
+                    self.effects[i] = self.effects[i - 1].clone();
                 }
             }
         }

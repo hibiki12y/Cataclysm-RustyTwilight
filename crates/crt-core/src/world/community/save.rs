@@ -121,12 +121,28 @@ impl World<'_> {
                         && start.is_none()
                         && n.id as usize == i + 1
                         && n.name == class.name
+                        && data.factions().contains_key(&n.faction)
                         && !n.hostile
+                        && n.alive() == n.features.hallu.is_some()
+                        && n.features
+                            == super::Features {
+                                hallu: n.features.hallu.clone(),
+                                ..super::Features::default()
+                            }
+                        && n.duty == super::Duty::Guard
+                        && n.field_role.is_none()
+                        && n.webbed == 0
+                        && !n.web_walker
                         && n.gear.is_none()
                         && n.stock.is_empty()
+                        && n.stocked_items.is_empty()
+                        && n.completed.is_empty()
                         && n.credit == 0
                         && n.debt == 0
                         && n.kills == 0
+                        && n.food_kcal == 0
+                        && n.water == 0
+                        && n.moves == 0
                         && n.quest.is_none()
                         && n.other_quests.is_empty()
                         && n.native_contact.is_none()

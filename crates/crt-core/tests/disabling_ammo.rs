@@ -797,3 +797,101 @@ fn monster_fired_bash_bolas_ties_target_or_drops_item() {
         .iter()
         .any(|m| m.kind.id() == "mon_target_z" && m.bound().is_some()));
 }
+
+/// What: a lethal monster-fired disabling bullet killing a monster does not
+/// panic, and a `POISON` ammo hit on a survivor without `ailments_enabled()`
+/// restores cleanly from snapshot. Why: fixes the post-kill `apply_disabling_ammo_effects`
+/// `debug_assert!` panic and the missing `Poisoned` clock limit in
+/// `CombatEffects::validate`. How: shoot a 1-HP zombie with a `POISON` dart, and
+/// shoot a survivor with `POISON` without `enable_disease_progression` and restore.
+#[test]
+fn lethal_disabling_bullet_and_poison_without_ailments_restore() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let cat = DATA.get_or_init(|| {
+        let mut all: Vec<serde_json::Value> = serde_json::from_str(
+            &std::fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json/effects.json"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        all.extend([
+            json!({"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".",
+                   "flags":["FLAT","TRANSPARENT"]}),
+            json!({"type":"ammunition_type","id":"dart_ammo","name":"dart","default":"poison_dart"}),
+            json!({"type":"GUN","id":"dart_gun","name":"dart gun","skill":"pistol","ammo":"dart_ammo",
+                   "clip_size":1,"range":16,"dispersion":1,"recoil":0,"reload":80,"weight":"1 kg",
+                   "volume":"1 L"}),
+            json!({"type":"AMMO","id":"poison_dart","name":"poison dart","ammo_type":"dart_ammo",
+                   "range":16,"damage":{"damage_type":"bullet","amount":10},"dispersion":1,
+                   "recoil":0,"count":10,"weight":"10 g","volume":"10 ml","effects":["POISON"]}),
+            json!({"type":"MONSTER","id":"mon_killer","name":"k","default_faction":"bot","speed":100,
+                   "hp":50,"vision_day":20,"vision_night":20,"aggression":100,"morale":100,
+                   "flags":["SEES","IMMOBILE"],"starting_ammo":{"poison_dart":20},
+                   "special_attacks":[{"type":"gun","cooldown":1,"gun_type":"dart_gun",
+                       "ammo_type":["poison_dart"],"move_cost":100,"targeting_cost":100,
+                       "targeting_timeout":8,"require_targeting_player":true,
+                       "ranges":[[0,16,"SINGLE"]]}]}),
+            json!({"type":"MONSTER","id":"mon_fragile","name":"f","default_faction":"zombie",
+                   "speed":100,"hp":1,"vision_day":20,"vision_night":20,"aggression":100,
+                   "morale":100,"material":["flesh"],"flags":["SEES","WARM","IMMOBILE"]}),
+            json!({"type":"base_weather","id":"default","spring_temp":20,"summer_temp":20,
+                   "autumn_temp":20,"winter_temp":20,"base_wind":"0 km/h",
+                   "base_wind_season_variation":100,"temperature_noise_amplitude":0,
+                   "temperature_daily_amplitude":0,"weather_types":["clear"]}),
+            json!({"type":"weather_type","id":"clear","precip":"none"}),
+        ]);
+        Catalog::from_json(&serde_json::Value::Array(all).to_string()).unwrap()
+    });
+    let build = |with_fragile: bool| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["..........."; 3],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(cat).unwrap(), Point { x: 0, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(cat)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.seed_combat(7);
+        w.prepare_gun_mods().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_monster_guns().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 1)
+            .unwrap();
+        if with_fragile {
+            w.spawn_monster(Point { x: 4, y: 1 }, "mon_fragile")
+                .unwrap();
+        }
+        w.spawn_monster(Point { x: 7, y: 1 }, "mon_killer").unwrap();
+        w
+    };
+
+    // Lethal monster-fired disabling bullet killing a 1-HP target must not panic.
+    let mut kw = build(true);
+    let killed = (0..30).any(|_| {
+        kw.apply(crt_core::Action::Wait);
+        !kw.monsters().iter().any(|m| m.kind.id() == "mon_fragile")
+    });
+    assert!(killed);
+
+    // Survivor poisoned without `enable_disease_progression` must restore cleanly.
+    let mut pw = build(false);
+    let poisoned = (0..30).any(|_| {
+        pw.apply(crt_core::Action::Wait);
+        pw.combat_conditions()
+            .contains_key(&CombatCondition::Poisoned)
+    });
+    assert!(poisoned);
+    let mut copy = build(false);
+    copy.restore_snapshot(&pw.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(copy
+        .combat_conditions()
+        .contains_key(&CombatCondition::Poisoned));
+}

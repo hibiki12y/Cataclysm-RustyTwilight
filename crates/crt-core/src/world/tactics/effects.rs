@@ -138,7 +138,9 @@ impl CombatEffects {
                 kind != Glowing || bursts,
                 "glowing goo requires bile bursts"
             );
-            let inhaled = kind == BadlyPoisoned || (kind == Poisoned && self.inhaled_poison);
+            let inhaled = kind == Poisoned && self.inhaled_poison
+                || kind == BadlyPoisoned
+                    && !world.in_wave(super::super::gates::COMBAT_DISABLING_AMMO);
             let limit = if inhaled {
                 data.gas_duration(kind)
             } else {
@@ -164,9 +166,12 @@ impl CombatEffects {
                         .max(
                             if world.in_wave(super::super::gates::COMBAT_DISABLING_AMMO) {
                                 match kind {
-                                    // `TANGLE` downs for 1s and stuns 3..=8s; `LARGE_BEANBAG` stuns up to 16s.
+                                    // `TANGLE` downs for 1s and stuns 3..=8s; `LARGE_BEANBAG` stuns up to 16s;
+                                    // `POISON` lasts 300s without ailments; `BLINDS_EYES` lasts up to 10s.
                                     Dazed => 16,
                                     Downed => 1,
+                                    Poisoned | BadlyPoisoned => 300,
+                                    Blinded => 10,
                                     _ => 0,
                                 }
                             } else {

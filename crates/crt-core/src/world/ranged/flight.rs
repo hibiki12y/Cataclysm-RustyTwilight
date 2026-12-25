@@ -1210,9 +1210,11 @@ impl World<'_> {
         let passed = self.last_passed();
         let tags = stats.map_or(load.thrown, |s| s.flight.disabling);
         self.disable_resident(id, tags, part, lost, critical);
-        if let Some(name) = self.npc(id).filter(|n| !n.alive()).map(|n| n.name.clone()) {
-            self.happened(crate::Happening::KillPerson { name });
-            self.notify_npc_killed();
+        if !self.is_hallu_npc_id(id) {
+            if let Some(name) = self.npc(id).filter(|n| !n.alive()).map(|n| n.name.clone()) {
+                self.happened(crate::Happening::KillPerson { name });
+                self.notify_npc_killed();
+            }
         }
         passed
     }

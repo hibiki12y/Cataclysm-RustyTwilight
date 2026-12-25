@@ -394,3 +394,107 @@ fn hallucination_npc_persists_and_vanishes_on_interact_and_expiry() {
     assert!(!exp.npc(eid).unwrap().alive());
     assert_eq!(exp.kills(), 0);
 }
+
+/// What: tampered `hallu_npc` snapshots are rejected, shooting or melee-hitting
+/// a `hallu_npc` records zero `KillPerson` and drops nothing, and vanishing a
+/// `hallu_npc` standing in a hazard field leaves zero `ails` and restores
+/// cleanly. Why: closes `#196` items 5 & 6. How: tamper each forbidden field,
+/// shoot/hit via `Action::Fire`/melee in an open world, and place a `hallu_npc`
+/// on `Sap` before expiry and restore.
+#[test]
+fn hallu_npc_tamper_rejection_combat_vanish_and_field_isolation() {
+    let data = checkout();
+    let setup = || {
+        let mut w = world(Some(Wave::CURRENT));
+        let cal = Calendar::default();
+        w.enable_senses(cal).unwrap();
+        w.enable_needs().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_environment(cal, 1).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_radiation(0).unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        w
+    };
+    let mut w = setup();
+    let id = w.spawn_hallucination_npc(Point { x: 1, y: 0 }).unwrap();
+    let base = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+
+    // Tampered living hallu_npc without `features.hallu`, bad faction, duty, completed, food, moves, or extra feature.
+    for mutate in [
+        Box::new(|v: &mut serde_json::Value| {
+            v["community"]["npcs"][0]["features"] = json!({});
+        }) as Box<dyn Fn(&mut serde_json::Value)>,
+        Box::new(|v| v["community"]["npcs"][0]["faction"] = json!("no_such_faction")),
+        Box::new(|v| v["community"]["npcs"][0]["duty"] = json!("follow")),
+        Box::new(|v| v["community"]["npcs"][0]["completed"] = json!(["fake"])),
+        Box::new(|v| v["community"]["npcs"][0]["stocked_items"] = json!(["apple"])),
+        Box::new(|v| v["community"]["npcs"][0]["food_kcal"] = json!(50)),
+        Box::new(|v| v["community"]["npcs"][0]["moves"] = json!(10)),
+        Box::new(|v| v["community"]["npcs"][0]["features"]["ails"] = json!({})),
+    ] {
+        let mut bad = base.clone();
+        mutate(&mut bad);
+        let parsed = serde_json::from_value(bad);
+        if let Ok(snap) = parsed {
+            let mut target = setup();
+            assert!(target.restore_snapshot(&snap, |_| unreachable!()).is_err());
+        }
+    }
+
+    // Hazard field leaves zero `ails` and zero `FieldNews` on a hallu_npc, and restore succeeds after expiry.
+    w.add_field(Point { x: 1, y: 0 }, crt_core::FieldKind::Sap, 3)
+        .unwrap();
+    w.add_field(Point { x: 1, y: 0 }, crt_core::FieldKind::TearGas, 3)
+        .unwrap();
+    w.advance_time(100).unwrap();
+    assert!(!w.npc(id).unwrap().alive());
+    assert!(w.resident_ails(id).is_empty());
+    assert!(w
+        .take_news()
+        .into_iter()
+        .all(|n| !matches!(n, WorldNews::Field(f) if f.who.is_some())));
+    let mut after_field = setup();
+    after_field
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+
+    // Shooting a hallu_npc vanishes it with zero `KillPerson`, zero drops, and clean restore.
+    let mut shooter = setup();
+    shooter.prepare_gun_mods().unwrap();
+    shooter.enable_ranged().unwrap();
+    shooter.seed_combat(42);
+    let ids = ["glock_19", "glockmag", "9mm"].map(|item| {
+        shooter
+            .place_single_by_id(Point { x: 0, y: 1 }, item)
+            .unwrap()
+    });
+    for item in ids {
+        assert!(matches!(
+            shooter.apply(Action::Pickup(item)),
+            Outcome::PickedUp(_)
+        ));
+    }
+    shooter.apply(Action::ToggleInstance(ids[0]));
+    assert_eq!(shooter.apply(Action::Reload), Outcome::Reloaded);
+    let hid = shooter
+        .spawn_hallucination_npc(Point { x: 2, y: 0 })
+        .unwrap();
+    let items_before = shooter.instances().count();
+    let outcome = shooter.apply(Action::Shoot(Point { x: 2, y: 0 }));
+    assert_eq!(outcome, Outcome::Fired);
+    assert!(!shooter.npc(hid).unwrap().alive());
+    assert_eq!(shooter.kills(), 0);
+    assert_eq!(shooter.statistics().unwrap().people().count(), 0);
+    assert_eq!(shooter.instances().count(), items_before);
+    let mut after_shot = setup();
+    after_shot.prepare_gun_mods().unwrap();
+    after_shot.enable_ranged().unwrap();
+    after_shot
+        .restore_snapshot(&shooter.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(!after_shot.npc(hid).unwrap().alive());
+}

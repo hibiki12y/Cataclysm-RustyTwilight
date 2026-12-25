@@ -74,7 +74,12 @@ fn a_gas_mask_keeps_the_breathed_gases_out() {
     ] {
         let mut w = now();
         wear(&mut w, "mask_gas");
-        assert!(!until_dosed(&mut w, kind, 2, effect), "{effect}");
+        assert!(!until_dosed(&mut w, kind, 2, effect), "{effect} L2");
+        if kind == RelaxGas {
+            let mut l3 = now();
+            wear(&mut l3, "mask_gas");
+            assert!(!until_dosed(&mut l3, kind, 3, effect), "{effect} L3");
+        }
     }
 }
 
@@ -749,4 +754,36 @@ fn mod_field_effects_override_and_monster_acid_corrodes() {
         })
     });
     assert!(!old_corroded);
+}
+
+/// What: intensity levels that omit `effects` in `field_type.json` inherit the
+/// previous level's effects, so L2/L3 `Oil` still slips and L2 `Soda` / L3
+/// `Syrup` still sticks to survivors and monsters. Why: matches BN
+/// `src/map/field_type.cpp:207`. How: step across L2/L3 `Oil` and stand on L2
+/// `Soda` / L3 `Syrup`.
+#[test]
+fn field_effects_inherit_across_intensity_levels() {
+    let slipped = |level: u8| {
+        let mut w = now();
+        for x in 1..24 {
+            w.add_field(p(x), Oil, level).unwrap();
+        }
+        (1..24).any(|_| {
+            w.apply(Action::Step(Direction::East));
+            w.native_modifiers().any(|m| m.id == "downed")
+                || w.combat_conditions()
+                    .contains_key(&crt_core::CombatCondition::Downed)
+        })
+    };
+    assert!(slipped(2), "Oil L2 must inherit L1 slip effect");
+    assert!(slipped(3), "Oil L3 must inherit L1 slip effect");
+
+    for (kind, level) in [(Soda, 2), (Syrup, 3)] {
+        let mut w = now();
+        apply(&mut w, kind, level);
+        assert!(
+            w.native_modifiers().any(|m| m.id == "sap"),
+            "{kind:?} L{level} must inherit sap effect"
+        );
+    }
 }

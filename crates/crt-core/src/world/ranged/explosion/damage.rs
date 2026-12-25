@@ -557,7 +557,9 @@ impl World<'_> {
                     source,
                     Source::Survivor | Source::Item(KillCredit::Survivor)
                 );
-                if let Some(name) = name.filter(|_| dead && by_survivor) {
+                if let Some(name) =
+                    name.filter(|_| dead && by_survivor && !self.is_hallu_npc_id(id))
+                {
                     self.happened(crate::Happening::KillPerson { name });
                     self.notify_npc_killed();
                 }

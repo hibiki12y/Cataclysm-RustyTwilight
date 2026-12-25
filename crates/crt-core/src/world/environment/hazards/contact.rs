@@ -112,6 +112,14 @@ pub(super) fn classic_handled(kind: FieldKind, id: &str) -> bool {
     kind == Smoke && id == "smoke" || kind == ToxicGas && matches!(id, "poison" | "badpoison")
 }
 
+/// Whether `immunity_data.body_part_env_resistance` fully blocks the field:
+/// immune once at least one threshold is configured and all configured ones are met.
+pub(super) fn env_immune(rules: &crate::catalog::FieldRules, mouth: u16, eyes: u16) -> bool {
+    let any = rules.protection > 0 || rules.eye_protection > 0;
+    any && (rules.protection == 0 || mouth >= rules.protection)
+        && (rules.eye_protection == 0 || eyes >= rules.eye_protection)
+}
+
 /// What the newer fields take from a monster in one second.
 #[derive(Default)]
 pub(super) struct Exposure {
@@ -494,6 +502,9 @@ impl World<'_> {
         let n = u16::from(level);
         let rules = &self.map.catalog().climate.fields[&kind];
         if rules.effects_loaded {
+            if env_immune(rules, mouth, eyes) {
+                return;
+            }
             let rows = rules
                 .effects
                 .get(usize::from(level.saturating_sub(1)))
@@ -747,7 +758,11 @@ impl World<'_> {
                             "stunned" => stun = stun.max(u64::from(secs)),
                             "blind" => blind = blind.max(secs),
                             "deaf" => deaf = deaf.max(secs),
-                            "onfire" if burns => out.ignition = out.ignition.max(Some(secs as u16)),
+                            "onfire" if burns => {
+                                out.ignition = out
+                                    .ignition
+                                    .max(Some(u16::try_from(secs).unwrap_or(u16::MAX)));
+                            }
                             "corroding" => corrode = corrode.max(secs),
                             "poison" => poison = poison.max(secs),
                             "badpoison" => bad_poison = bad_poison.max(secs),

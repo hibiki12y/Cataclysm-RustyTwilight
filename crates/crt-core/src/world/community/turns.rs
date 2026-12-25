@@ -233,6 +233,8 @@ impl World<'_> {
         self.practice_swing(lesson, true);
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
+        } else if self.is_hallu_npc_id(id) {
+            Outcome::Killed
         } else {
             // A mech strikes for its pilot, and BN's event needs a
             // character as the killer (`npc.cpp:2821`).
@@ -479,6 +481,9 @@ impl World<'_> {
     }
 
     fn live_on_stores(&mut self, id: u32, start: u64) {
+        if self.is_hallu_npc_id(id) {
+            return;
+        }
         if self.in_wave(crate::world::gates::NPC_SURVIVAL) {
             return self.live(id, start);
         }

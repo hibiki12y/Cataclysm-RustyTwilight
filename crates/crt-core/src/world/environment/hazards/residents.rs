@@ -5,7 +5,9 @@
 //! abilities of the survivor feel (hallucinations, deafness, relaxing gas and
 //! the pain of a sting) has nothing to act on.
 
-use super::contact::{classic_handled, effect_seconds, effect_triggers, sap_seconds, slip_odds};
+use super::contact::{
+    classic_handled, effect_seconds, effect_triggers, env_immune, sap_seconds, slip_odds,
+};
 use super::{penetrates, roll, Random};
 use crate::world::{community::ResidentAil, gates, CombatCondition};
 use crate::{BodyPart, DamageType, FieldKind, FieldLine, FieldNews, Point, World, WorldNews};
@@ -23,7 +25,7 @@ impl World<'_> {
             return Vec::new();
         }
         self.npcs()
-            .filter(|n| n.alive() && n.zone == self.active_zone())
+            .filter(|n| n.alive() && !self.is_hallu_npc_id(n.id) && n.zone == self.active_zone())
             .filter(|n| {
                 self.fields_at(n.position)
                     .any(|(kind, _)| self.field_acts(kind))
@@ -186,6 +188,13 @@ impl World<'_> {
         }
         let rules = &self.map.catalog().climate.fields[&kind];
         if rules.effects_loaded {
+            if env_immune(
+                rules,
+                self.resident_mouth_seal(id),
+                self.resident_seal(id, BodyPart::Eyes),
+            ) {
+                return;
+            }
             let rows = rules
                 .effects
                 .get(usize::from(level.saturating_sub(1)))
@@ -265,7 +274,10 @@ impl World<'_> {
 
     /// BN applies `downed` to a creature that steps onto a spill.
     pub(in crate::world) fn resident_slips(&mut self, id: u32) {
-        if !self.in_wave(gates::SM_FIELD_CONTACT) || !self.hazard_fields_enabled() {
+        if !self.in_wave(gates::SM_FIELD_CONTACT)
+            || !self.hazard_fields_enabled()
+            || self.is_hallu_npc_id(id)
+        {
             return;
         }
         let Some(at) = self.npc(id).filter(|n| n.alive()).map(|n| n.position) else {

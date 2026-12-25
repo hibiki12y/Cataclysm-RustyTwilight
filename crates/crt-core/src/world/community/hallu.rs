@@ -61,6 +61,12 @@ impl World<'_> {
         self.npc(id).is_some_and(|n| n.features.hallu.is_some())
     }
 
+    /// Whether resident `id` uses the hallucination NPC template (live or vanished).
+    pub(in crate::world) fn is_hallu_npc_id(&self, id: u32) -> bool {
+        self.npc(id)
+            .is_some_and(|n| n.template == HALLU_NPC_TEMPLATE)
+    }
+
     /// Spawn a BN `NC_HALLU` hallucination NPC on `at`. Returns its NPC id.
     pub fn spawn_hallucination_npc(&mut self, at: Point) -> Result<u32> {
         ensure!(
@@ -141,8 +147,9 @@ impl World<'_> {
         }
         let npc = self.npc_mut(id);
         npc.hp = 0;
+        npc.hostile = false;
         npc.moves = 0;
-        npc.features.hallu = None;
+        npc.features = Features::default();
         true
     }
 
