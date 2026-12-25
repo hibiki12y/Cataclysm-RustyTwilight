@@ -254,6 +254,8 @@ impl<'a> World<'a> {
         let scanned = Site::scan(map);
         site.devices = scanned.devices;
         site.countdowns = scanned.countdowns;
+        site.fluid_tanks = scanned.fluid_tanks;
+        site.fluid_rules = scanned.fluid_rules;
         site.validate_banks(map, native_grid, self.elapsed_moves, active_tiles)?;
         ensure!(
             site.timers.iter().all(|(i, &end)| {

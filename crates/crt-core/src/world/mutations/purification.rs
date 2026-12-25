@@ -62,6 +62,7 @@ impl Mutations {
             || !self.accepts_mutagen()
             || !(self.imported.contains(id) || self.acquired.iter().any(|x| x == id))
             || !self.removable(data, data.mutation(id)?)
+            || !self.may_remove_leaf(id, data)
         {
             return None;
         }

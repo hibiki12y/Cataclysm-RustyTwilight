@@ -455,3 +455,54 @@ fn breaking_a_gas_tank_spills_past_u16_and_unassigned_clamps_immediately() {
     u.advance_time(100).unwrap();
     assert_eq!(u.fluid_storage_stats_at(u_omt).stored_ml, 300_000);
 }
+
+/// What: sparse `Site::fluid_tanks` and `Site::fluid_rules` stay in sync with
+/// map furniture after snapshot restore and smashing a tank and pump, matching
+/// an uninterrupted run. Why: `[SAFE-3]` caches tank capacities and machine
+/// rules in `#[serde(skip)]` maps so multi-hour ticks skip full-map scans.
+/// How: run pump + purifier + two tanks across a snapshot restore, smash one
+/// tank and the pump, restore again, and compare tank stats against a
+/// continuous run with identical actions.
+#[test]
+fn fluid_index_stays_in_sync_across_restore_and_smash() {
+    let row = "TTPUBS";
+    let mut continuous = world(Wave::CURRENT, row, 12);
+    let mut reloaded = world(Wave::CURRENT, row, 12);
+    let omt = continuous.fluid_omt_of(p(0));
+    for w in [&mut continuous, &mut reloaded] {
+        let sledge = give(w, "hammer_sledge");
+        w.wield_starting_item(sledge).unwrap();
+    }
+    continuous.advance_time(3 * PERIOD).unwrap();
+    reloaded.advance_time(3 * PERIOD).unwrap();
+    reloaded = resumed(&reloaded, row, 12);
+
+    // Verify pump and purifier keep ticking identically after restore.
+    continuous.advance_time(6 * PERIOD).unwrap();
+    reloaded.advance_time(6 * PERIOD).unwrap();
+    assert_eq!(
+        reloaded.fluid_storage_stats_at(omt),
+        continuous.fluid_storage_stats_at(omt)
+    );
+
+    // Smash one tank and the well pump on both worlds, restore `reloaded`, and advance again.
+    for w in [&mut continuous, &mut reloaded] {
+        for target in [p(0), p(2)] {
+            for _ in 0..400 {
+                if w.map().at(target).unwrap().furniture.is_none() {
+                    break;
+                }
+                w.bash_at(target).unwrap();
+            }
+            assert!(w.map().at(target).unwrap().furniture.is_none());
+        }
+    }
+    reloaded = resumed(&reloaded, row, 12);
+    continuous.advance_time(6 * PERIOD).unwrap();
+    reloaded.advance_time(6 * PERIOD).unwrap();
+    assert_eq!(
+        reloaded.fluid_storage_stats_at(omt),
+        continuous.fluid_storage_stats_at(omt)
+    );
+    assert_eq!(reloaded.fluid_storage_stats_at(omt).capacity_ml, 300_000);
+}

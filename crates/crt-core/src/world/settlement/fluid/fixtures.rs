@@ -182,29 +182,23 @@ impl World<'_> {
             let Some(map) = self.zone_map(name) else {
                 continue;
             };
-            for y in 0..map.height() {
-                for x in 0..map.width() {
-                    let at = Point { x, y };
-                    let Some(rule) = map
-                        .at(at)
-                        .and_then(|c| c.furniture)
-                        .and_then(|f| f.site.fluid.as_deref())
-                    else {
-                        continue;
-                    };
-                    let runs = match rule {
-                        FluidRule::Fixture { .. } => false,
-                        FluidRule::Transformer { .. } => powered,
-                        FluidRule::RainCollector { .. } => map.outdoors(at),
-                    };
-                    if runs {
-                        machines.push(Machine {
-                            omt: omt_at(map, at),
-                            zone,
-                            key: u32::from(y) * u32::from(map.width()) + u32::from(x),
-                            rule: rule.clone(),
-                        });
-                    }
+            let Some(site) = self.settlement.as_ref().and_then(|s| s.zones.get(name)) else {
+                continue;
+            };
+            for (&key, rule) in &site.fluid_rules {
+                let at = super::super::point(map, key);
+                let runs = match rule {
+                    FluidRule::Fixture { .. } => false,
+                    FluidRule::Transformer { .. } => powered,
+                    FluidRule::RainCollector { .. } => map.outdoors(at),
+                };
+                if runs {
+                    machines.push(Machine {
+                        omt: omt_at(map, at),
+                        zone,
+                        key,
+                        rule: rule.clone(),
+                    });
                 }
             }
         }

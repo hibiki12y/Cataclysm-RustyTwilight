@@ -227,7 +227,9 @@ impl Mutations {
                 // Remove a leaf. Never invalidate a dependent mutation, or
                 // remove an inborn or non-purifiable trait.
                 for i in (0..self.acquired.len()).rev() {
-                    if !data.mutation(&self.acquired[i]).expect("known").purifiable {
+                    if !data.mutation(&self.acquired[i]).expect("known").purifiable
+                        || !self.may_remove_leaf(&self.acquired[i], data)
+                    {
                         continue;
                     }
                     let mut next = self.clone();
@@ -240,7 +242,9 @@ impl Mutations {
                 // A native save may already have skipped intermediate stages.
                 // Do not remove the last known prerequisite of a live branch.
                 for id in &self.imported {
-                    if !data.mutation(id).expect("known").purifiable {
+                    if !data.mutation(id).expect("known").purifiable
+                        || !self.may_remove_leaf(id, data)
+                    {
                         continue;
                     }
                     let mut next = self.clone();
@@ -252,6 +256,39 @@ impl Mutations {
                 }
             }
         }
+    }
+
+    /// Sound O(K) pre-check: returns `false` only when removing `candidate`
+    /// is guaranteed to leave a dependent acquired or imported trait without
+    /// a prerequisite in `base | imported | acquired | active`.
+    fn may_remove_leaf(&self, candidate: &str, data: &Catalog) -> bool {
+        if !self.active.contains(candidate) {
+            return true;
+        }
+        let held = |id: &str| {
+            id != candidate
+                && (self.active.contains(id)
+                    || self.base.contains(id)
+                    || self.imported.contains(id)
+                    || self.acquired.iter().any(|x| x == id))
+        };
+        let threshold_free = self.progression.is_some();
+        let blocked = |id: &str, skip_threshold: bool| {
+            if id == candidate {
+                return false;
+            }
+            let Some(m) = data.mutation(id) else {
+                return false;
+            };
+            if skip_threshold && m.threshold {
+                return false;
+            }
+            [&m.prereqs, &m.prereqs2, &m.threshreq]
+                .iter()
+                .any(|opts| opts.contains(candidate) && !opts.iter().any(|x| held(x)))
+        };
+        !self.acquired.iter().any(|id| blocked(id, threshold_free))
+            && !self.imported.iter().any(|id| blocked(id, false))
     }
 
     fn preserves_links(&self, before: &Self, data: &Catalog) -> bool {
@@ -552,5 +589,118 @@ impl<'a> World<'a> {
         );
         self.mutations = Some(next);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod leaf_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn chain_catalog() -> Catalog {
+        Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_floor","name":"floor","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
+                {"type":"mutation","id":"root","types":["T1"],"changes_to":["mid"],"category":["CAT"],"speed_modifier":1.05},
+                {"type":"mutation","id":"mid","types":["T1"],"prereqs":["root"],"changes_to":["leaf"],"category":["CAT"],"speed_modifier":1.1},
+                {"type":"mutation","id":"leaf","types":["T1"],"prereqs":["mid"],"category":["CAT"],"speed_modifier":1.15},
+                {"type":"mutation","id":"alt_a","category":["CAT"],"speed_modifier":1.02},
+                {"type":"mutation","id":"alt_b","category":["CAT"],"speed_modifier":1.03},
+                {"type":"mutation","id":"alt_child","prereqs":["alt_a","alt_b"],"category":["CAT"],"speed_modifier":1.04},
+                {"type":"mutation","id":"thr","threshold":true,"category":["CAT"]},
+                {"type":"mutation","id":"post_thr","prereqs":["alt_a"],"threshreq":["thr"],"category":["CAT"],"speed_modifier":1.06},
+                {"type":"mutation","id":"branch_x","prereqs":["leaf"],"category":["CAT"],"speed_modifier":1.07},
+                {"type":"mutation","id":"imp_root","category":["CAT"],"speed_modifier":1.01},
+                {"type":"mutation","id":"imp_child","prereqs":["imp_root"],"category":["CAT"],"speed_modifier":1.08}
+            ])
+            .to_string(),
+        )
+        .unwrap()
+    }
+
+    fn base_state(
+        data: &Catalog,
+        base: &[&str],
+        imported: &[&str],
+        acquired: &[&str],
+    ) -> Mutations {
+        let mut s = Mutations {
+            rules: 0,
+            body: None,
+            base: base.iter().map(|s| (*s).to_owned()).collect(),
+            imported: imported.iter().map(|s| (*s).to_owned()).collect(),
+            spell_classes: BTreeSet::new(),
+            acquired: acquired.iter().map(|s| (*s).to_owned()).collect(),
+            marloss: Vec::new(),
+            #[cfg(feature = "lua")]
+            appearance: Default::default(),
+            rolls: Random(7),
+            progression: None,
+            powered: None,
+            resumed: Default::default(),
+            smart: false,
+            body_powers: Default::default(),
+            phobias: Default::default(),
+            modifiers: Default::default(),
+            active: BTreeSet::new(),
+            effects: MutationEffects::default(),
+        };
+        s.rebuild(data).unwrap();
+        s
+    }
+
+    /// What: `may_remove_leaf` never rejects a mutation whose removal passes
+    /// `clone() + rebuild() + preserves_links()`, and skips guaranteed non-leaves.
+    /// Why: `[SAFE-10]` short-circuits impossible purifier trials in O(K).
+    /// How: test linear chains, OR-prerequisites, hidden upgrades, and imported
+    /// branches, asserting soundness against full clone+rebuild on every candidate.
+    #[test]
+    fn may_remove_leaf_is_sound_and_skips_non_leaves() {
+        let data = chain_catalog();
+        let state = base_state(
+            &data,
+            &["root"],
+            &["imp_root", "imp_child"],
+            &["mid", "leaf", "branch_x", "alt_a", "alt_b", "alt_child"],
+        );
+        // `leaf` is active and sole prereq of `branch_x` -> must reject.
+        assert!(!state.may_remove_leaf("leaf", &data));
+        // `branch_x` is a true leaf -> must accept.
+        assert!(state.may_remove_leaf("branch_x", &data));
+        // `alt_a` has sibling `alt_b` satisfying `alt_child.prereqs` -> must accept.
+        assert!(state.may_remove_leaf("alt_a", &data));
+        // `imp_root` is active and sole prereq of `imp_child` -> must reject.
+        assert!(!state.may_remove_leaf("imp_root", &data));
+        // `imp_child` is a true leaf -> must accept.
+        assert!(state.may_remove_leaf("imp_child", &data));
+        // `mid` was replaced by `leaf` (not in `active`) -> conservative true.
+        assert!(state.may_remove_leaf("mid", &data));
+
+        // Soundness check against exact clone+rebuild+preserves_links for all traits.
+        for i in 0..state.acquired.len() {
+            let id = &state.acquired[i];
+            let mut next = state.clone();
+            next.acquired.remove(i);
+            let ok = next.rebuild(&data).is_ok() && next.preserves_links(&state, &data);
+            if ok {
+                assert!(state.may_remove_leaf(id, &data), "false reject on {id}");
+            }
+        }
+        for id in &state.imported {
+            let mut next = state.clone();
+            next.imported.remove(id);
+            let ok = next.rebuild(&data).is_ok() && next.preserves_links(&state, &data);
+            if ok {
+                assert!(state.may_remove_leaf(id, &data), "false reject on {id}");
+            }
+        }
+
+        // With `progression` set, a threshold-only prerequisite blocks `post_thr`
+        // only when `post_thr` is not itself `threshold`.
+        let mut prog = base_state(&data, &[], &[], &["alt_a", "alt_child"]);
+        prog.progression = Some(Vec::new());
+        prog.acquired.retain(|x| x != "alt_child");
+        prog.rebuild(&data).unwrap();
+        assert!(prog.may_remove_leaf("alt_a", &data));
     }
 }

@@ -91,6 +91,8 @@ impl World<'_> {
             site.crops.remove(&i);
             site.tanks.remove(&i);
             site.devices.remove(&i);
+            site.fluid_tanks.remove(&i);
+            site.fluid_rules.remove(&i);
         }
         // The start valley is made anew with its vehicles, so the broken wall is part of it.
         let changed = if valley {

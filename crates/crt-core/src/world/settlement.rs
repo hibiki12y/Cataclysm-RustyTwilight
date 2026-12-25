@@ -84,6 +84,12 @@ struct Site {
     tanks: BTreeMap<u32, fluid::Tank>,
     #[serde(skip)]
     devices: BTreeMap<u32, Device>,
+    /// Sparse index of furniture tank capacities (`tile_index -> tank_ml`).
+    #[serde(skip)]
+    fluid_tanks: BTreeMap<u32, u32>,
+    /// Sparse index of fluid transformers and rain collectors (`tile_index -> rule`).
+    #[serde(skip)]
+    fluid_rules: BTreeMap<u32, crate::catalog::FluidRule>,
     /// Squares where a collapse or a construction changed what is above.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     overhead: BTreeMap<u32, overhead::Overhead>,
@@ -317,6 +323,21 @@ impl Site {
         self.devices.remove(&i);
         if let Some(d) = cell.furniture.and_then(|f| f.site.device.as_ref()) {
             self.devices.insert(i, d.clone());
+        }
+        self.fluid_tanks.remove(&i);
+        self.fluid_rules.remove(&i);
+        if let Some(f) = cell.furniture {
+            if let Some(ml) = f.site.tank_ml {
+                self.fluid_tanks.insert(i, ml);
+            }
+            if let Some(rule) = f
+                .site
+                .fluid
+                .as_deref()
+                .filter(|r| !matches!(r, crate::catalog::FluidRule::Fixture { .. }))
+            {
+                self.fluid_rules.insert(i, rule.clone());
+            }
         }
         if let Some(banks) = &mut self.banks {
             if let Some(Device::Battery { capacity }) = self.devices.get(&i) {
