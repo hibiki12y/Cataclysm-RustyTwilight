@@ -1108,8 +1108,9 @@ end)
 fn monster_add_effect_stun_and_down_require_advanced_tactics_and_clamp() {
     let script = r#"
 game.add_hook("on_monster_do_turn", function(p)
-    p.monster:add_effect(EffectTypeId.new("stunned"), TimeDuration.from_seconds(999))
-    p.monster:add_effect(EffectTypeId.new("downed"), TimeDuration.from_seconds(999))
+    local dur = tonumber(p.monster:get_value("dur")) or 999
+    p.monster:add_effect(EffectTypeId.new("stunned"), TimeDuration.from_seconds(dur))
+    p.monster:add_effect(EffectTypeId.new("downed"), TimeDuration.from_seconds(dur))
 end)
 "#;
     let (data, runtime, mut w) = catalog_with_runtime("mon_stun_clamp", Wave::CURRENT, script);
@@ -1128,6 +1129,16 @@ end)
 
     w.enable_monster_tactics().unwrap();
     w.enable_advanced_tactics().unwrap();
+    w.elapsed_moves = 500;
+    w.zombies[0]
+        .timers
+        .script_values
+        .insert("dur".into(), "0".into());
+    w.lua_monster_turn(slot, "mon_api_zombie");
+    assert_eq!(w.zombies[0].timers.stunned_until, 0);
+    assert_eq!(w.zombies[0].timers.down_until, 0);
+
+    w.zombies[0].timers.script_values.clear();
     w.lua_monster_turn(slot, "mon_api_zombie");
     let expected = w.elapsed_moves + 255 * crate::MOVES_PER_TURN as u64;
     assert_eq!(w.zombies[0].timers.stunned_until, expected);

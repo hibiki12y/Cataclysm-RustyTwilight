@@ -695,23 +695,27 @@ fn add_effect<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
                     if !c.world.advanced_tactics_enabled() {
                         return Err(c.unsupported());
                     }
-                    let until = c
-                        .world
-                        .elapsed_moves
-                        .saturating_add(u64::from(seconds.min(255)) * SCALE);
-                    let t = &mut c.world.zombies[i].timers;
-                    t.stunned_until = t.stunned_until.max(until);
+                    if seconds > 0 {
+                        let until = c
+                            .world
+                            .elapsed_moves
+                            .saturating_add(u64::from(seconds.min(255)) * SCALE);
+                        let t = &mut c.world.zombies[i].timers;
+                        t.stunned_until = t.stunned_until.max(until);
+                    }
                 }
                 ("downed", _) => {
                     if !c.world.advanced_tactics_enabled() {
                         return Err(c.unsupported());
                     }
-                    let until = c
-                        .world
-                        .elapsed_moves
-                        .saturating_add(u64::from(seconds.min(255)) * SCALE);
-                    let t = &mut c.world.zombies[i].timers;
-                    t.down_until = t.down_until.max(until);
+                    if seconds > 0 {
+                        let until = c
+                            .world
+                            .elapsed_moves
+                            .saturating_add(u64::from(seconds.min(255)) * SCALE);
+                        let t = &mut c.world.zombies[i].timers;
+                        t.down_until = t.down_until.max(until);
+                    }
                 }
                 _ => return Err(c.error(format!("CRT has no '{id}' on a monster"))),
             }

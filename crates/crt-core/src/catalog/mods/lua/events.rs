@@ -367,10 +367,20 @@ impl Session {
             }
             programs.push(p.clone());
         }
-        if !runtime.skills.is_empty()
+        let has_skills = programs.iter().any(|p| {
+            p.hooks.contains("on_character_display_skill_action")
+                || p.hooks.contains("on_character_display_skill_info")
+        });
+        let skills: Arc<[String]> = if has_skills {
+            runtime.skills.clone()
+        } else {
+            Vec::new().into()
+        };
+        let no_practice = runtime.no_practice && has_skills;
+        if has_skills
             || !entries.is_empty()
             || calls.live() && !programs.is_empty()
-            || runtime.programs.iter().any(|p| {
+            || programs.iter().any(|p| {
                 p.hooks
                     .iter()
                     .any(|h| calls.hears(h) && character::is_character_hook(h))
@@ -389,8 +399,8 @@ impl Session {
             appearance: runtime.appearance.clone(),
             weather: weather.into(),
             last_weather: None,
-            skills: runtime.skills.clone(),
-            no_practice: runtime.no_practice,
+            skills,
+            no_practice,
             programs: programs.into(),
             storage,
             rpg: None,

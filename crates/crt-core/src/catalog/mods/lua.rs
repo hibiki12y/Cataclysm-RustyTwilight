@@ -250,7 +250,10 @@ impl Program {
         Ok(())
     }
     fn start(&self) -> Result<Lua> {
-        let lua = checked(sandbox(&self.id, self.expose_hooks))?;
+        self.start_with(self.expose_hooks)
+    }
+    fn start_with(&self, expose_hooks: bool) -> Result<Lua> {
+        let lua = checked(sandbox(&self.id, expose_hooks))?;
         if self.trap_module() {
             checked(events::traps::start(&lua, &self.scripts[0].1))?;
             return Ok(lua);
@@ -367,6 +370,9 @@ impl LuaRuntime {
         &self.startup_log
     }
     pub fn speed_bonus(&self, dexterity: u8) -> Result<i16> {
+        self.speed_bonus_in(dexterity, true)
+    }
+    pub(crate) fn speed_bonus_in(&self, dexterity: u8, expose_hooks: bool) -> Result<i16> {
         ensure!(STATS.contains(&dexterity), "invalid survivor dexterity");
         let mut total = 0_i16;
         for program in self
@@ -374,7 +380,7 @@ impl LuaRuntime {
             .iter()
             .filter(|p| !p.rpg() && !p.trap_module())
         {
-            let lua = program.start()?;
+            let lua = program.start_with(expose_hooks)?;
             let character = checked(lua.create_userdata(Character {
                 dexterity,
                 bonus: 0,

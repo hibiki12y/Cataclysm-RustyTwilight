@@ -552,10 +552,12 @@ fn priorities_survive_a_reload() {
 
 /// What: verifies `game.hooks` is `nil` when `LUA_HOOK_BUS_REGISTRY` is closed
 /// (`0.209.0`) and a table when open (`Wave::CURRENT`), while `game.add_hook`
-/// still works on closed-gate campaigns.
+/// still works on closed-gate campaigns, and guarded `on_character_reset_stats`
+/// and skill display hooks stay inactive when the gate is closed.
 /// Why: prevents mods guarded by `if game.hooks then` from activating on older
-/// saves and breaking save compatibility.
-/// How: loads a guarded `on_monster_spawn` script and an `on_game_load` probe
+/// saves, altering `speed_bonus`, requiring `training`, or breaking save load.
+/// How: loads guarded `on_monster_spawn`, `on_character_reset_stats`, and
+/// `on_character_display_skill_action` scripts plus an `on_game_load` probe
 /// under both `0.209.0` and `Wave::CURRENT`.
 #[test]
 fn game_hooks_is_gated_on_lua_hook_bus_registry() {
@@ -568,34 +570,51 @@ fn game_hooks_is_gated_on_lua_hook_bus_registry() {
             table.insert(game.hooks.on_monster_spawn, function()
                 gdebug.log_info('exposed')
             end)
+            table.insert(game.hooks.on_character_reset_stats, function(p)
+                p.character:mod_speed_bonus(10)
+            end)
         end
     "#,
     );
     f.script(
         "other",
         "main.lua",
-        "game.add_hook('on_game_load', function() gdebug.log_info('hooks:' .. type(game.hooks)) end)",
+        r#"
+        game.add_hook('on_game_load', function() gdebug.log_info('hooks:' .. type(game.hooks)) end)
+        if game.hooks then
+            table.insert(game.hooks.on_character_display_skill_action, function() end)
+        end
+    "#,
     );
     let data = f.data();
     let old = Wave::of_release("0.209.0").unwrap();
-    assert_eq!(
-        spawn_messages(&data, &["test"], Some(old)),
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        spawn_messages(&data, &["test"], Some(Wave::CURRENT)),
-        ["test: exposed"]
-    );
     let mut old_w = world(&data, Some(old));
+    old_w
+        .spawn_monster(Point { x: 3, y: 0 }, "mon_fixture")
+        .unwrap();
     old_w
         .enable_lua(&data.start_lua(&["test"]).unwrap())
         .unwrap();
+    assert_eq!(old_w.speed(), 100);
+    assert_eq!(messages(&old_w), Vec::<String>::new());
     let old_snap = serde_json::to_value(old_w.snapshot().unwrap()).unwrap();
     assert!(old_snap["lua_storage"].is_null());
+
+    let mut cur_w = world(&data, Some(Wave::CURRENT));
+    cur_w
+        .spawn_monster(Point { x: 3, y: 0 }, "mon_fixture")
+        .unwrap();
+    cur_w
+        .enable_lua(&data.start_lua(&["test"]).unwrap())
+        .unwrap();
+    assert_eq!(cur_w.speed(), 110);
+    assert_eq!(messages(&cur_w), ["test: exposed"]);
 
     let rt = data.start_lua(&["other"]).unwrap();
     let mut probe = world(&data, Some(old));
     probe.enable_lua(&rt).unwrap();
+    let probe_snap = serde_json::to_value(probe.snapshot().unwrap()).unwrap();
+    assert!(probe_snap["lua_storage"]["@character"].is_null());
     let snap = probe.snapshot().unwrap();
     let mut loaded = world(&data, Some(old));
     loaded.enable_lua(&rt).unwrap();
