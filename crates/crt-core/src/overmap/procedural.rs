@@ -19,23 +19,41 @@ const SIDES: [Direction; 4] = [
     Direction::West,
 ];
 pub(super) const SEWER: i8 = -1;
+pub(super) const SUBWAY: i8 = -2;
 
 /// A floor of the plan. The sides are north, east, south and west.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Tunnel {
-    Sewer { sides: [bool; 4], manhole: bool },
+    Sewer {
+        sides: [bool; 4],
+        manhole: bool,
+        station: bool,
+    },
+    Subway {
+        sides: [bool; 4],
+        stairs: bool,
+    },
+    Cavern {
+        sides: [bool; 4],
+        up: bool,
+        down: bool,
+    },
 }
 
 impl Tunnel {
     pub fn sides(self) -> [bool; 4] {
         match self {
-            Self::Sewer { sides, .. } => sides,
+            Self::Sewer { sides, .. } | Self::Subway { sides, .. } | Self::Cavern { sides, .. } => {
+                sides
+            }
         }
     }
 
     pub fn map_id(self) -> String {
         match self {
             Self::Sewer { sides, .. } => linear_id("sewer", sides),
+            Self::Subway { sides, .. } => linear_id("subway", sides),
+            Self::Cavern { sides, .. } => linear_id("cavern", sides),
         }
     }
 
@@ -43,14 +61,16 @@ impl Tunnel {
     pub fn name(self) -> &'static str {
         match self {
             Self::Sewer { .. } => "sewer",
+            Self::Subway { .. } => "subway",
+            Self::Cavern { .. } => "cavern",
         }
     }
 
-    /// The square of each side through which the channel goes on. It is the
+    /// The square of each side through which the passage goes on. It is the
     /// same on both sides of a boundary.
     fn lane(self) -> u16 {
         match self {
-            Self::Sewer { .. } => SECTOR_SIZE / 2 - 1,
+            Self::Sewer { .. } | Self::Subway { .. } | Self::Cavern { .. } => SECTOR_SIZE / 2 - 1,
         }
     }
 }
@@ -67,14 +87,14 @@ fn boundary(direction: Direction, lane: u16) -> Option<Point> {
     })
 }
 
-/// The sewers of one city.
+/// A planar graph of connected sections on one underground level.
 #[derive(Debug, Default)]
-struct Sewers {
+struct Network {
     sides: BTreeMap<RegionCoord, [bool; 4]>,
-    manholes: BTreeSet<RegionCoord>,
+    portals: BTreeSet<RegionCoord>,
 }
 
-impl Sewers {
+impl Network {
     fn join(&mut self, a: RegionCoord, b: RegionCoord) {
         for (side, direction) in SIDES.into_iter().enumerate() {
             if a.neighbor(direction) == Some(b) {
@@ -85,11 +105,56 @@ impl Sewers {
     }
 }
 
+/// The sewers (`z = -1`) and subway (`z = -2`) of one city.
+#[derive(Debug, Default)]
+struct CityUnderground {
+    sewers: Network,
+    subway: Network,
+}
+
+fn beside(a: RegionCoord, b: RegionCoord) -> bool {
+    a.x.abs_diff(b.x) + a.y.abs_diff(b.y) == 1
+}
+
+/// Grow a random spanning tree over `open` starting at `start`, then close
+/// roughly a quarter of the remaining adjacent boundaries into loops.
+fn grow_network(
+    open: &[RegionCoord],
+    start: RegionCoord,
+    size: usize,
+    rng: &mut Random,
+) -> (Network, Vec<RegionCoord>) {
+    let mut net = Network::default();
+    let mut tree = vec![start];
+    while tree.len() < size {
+        let mut edges = Vec::new();
+        for &a in &tree {
+            let next = open.iter().filter(|&&b| beside(a, b) && !tree.contains(&b));
+            edges.extend(next.map(|&b| (a, b)));
+        }
+        if edges.is_empty() {
+            break;
+        }
+        let (from, to) = edges[rng.below(edges.len() as u64) as usize];
+        net.join(from, to);
+        tree.push(to);
+    }
+    for (n, &a) in tree.iter().enumerate() {
+        for &b in &tree[n + 1..] {
+            if beside(a, b) && rng.below(4) == 0 {
+                net.join(a, b);
+            }
+        }
+    }
+    (net, tree)
+}
+
 impl Frontier {
     /// BN lays sewers from the middle of a city to the manholes of its
-    /// streets. A random tree over the city's regions keeps every section
-    /// joined, and a quarter of the other boundaries close loops.
-    fn sewers(&self, hub: RegionCoord) -> Sewers {
+    /// streets, and a subway network one floor beneath. A connected subset of
+    /// the sewer tree carries the subway, and every station sits directly below
+    /// a sewer manhole so every floor stays reachable from the surface.
+    fn city_underground(&self, hub: RegionCoord) -> CityUnderground {
         let mut open = Vec::new();
         for dy in -1..=1 {
             for dx in -1..=1 {
@@ -104,7 +169,7 @@ impl Frontier {
                 }
             }
         }
-        let mut plan = Sewers::default();
+        let mut plan = CityUnderground::default();
         if open.len() < 2 {
             return plan;
         }
@@ -114,51 +179,89 @@ impl Frontier {
         } else {
             open[rng.below(open.len() as u64) as usize]
         };
-        let beside = |a: RegionCoord, b: RegionCoord| a.x.abs_diff(b.x) + a.y.abs_diff(b.y) == 1;
         let smallest = open.len().min(4);
         let size = smallest + rng.below((open.len() - smallest) as u64 + 1) as usize;
-        let mut tree = vec![start];
-        while tree.len() < size {
-            let mut edges = Vec::new();
-            for &a in &tree {
-                let next = open.iter().filter(|&&b| beside(a, b) && !tree.contains(&b));
-                edges.extend(next.map(|&b| (a, b)));
-            }
-            if edges.is_empty() {
-                break;
-            }
-            let (from, to) = edges[rng.below(edges.len() as u64) as usize];
-            plan.join(from, to);
-            tree.push(to);
-        }
-        for (n, &a) in tree.iter().enumerate() {
-            for &b in &tree[n + 1..] {
-                if beside(a, b) && rng.below(4) == 0 {
-                    plan.join(a, b);
-                }
-            }
-        }
+        let (mut sewers, sewer_tree) = grow_network(&open, start, size, &mut rng);
         // BN: every city starts with an intersection and a manhole.
-        plan.manholes.insert(start);
-        for &cell in &tree[1..] {
+        sewers.portals.insert(start);
+        for &cell in &sewer_tree[1..] {
             if rng.below(3) == 0 {
-                plan.manholes.insert(cell);
+                sewers.portals.insert(cell);
             }
         }
+        let mut subway_rng = Random(self.region_seed(hub) ^ 0x7375_6277_6179);
+        let sub_min = sewer_tree.len().min(2);
+        let sub_size = sub_min + subway_rng.below((sewer_tree.len() - sub_min) as u64 + 1) as usize;
+        let (mut subway, subway_tree) = grow_network(&sewer_tree, start, sub_size, &mut subway_rng);
+        subway.portals.insert(start);
+        for &cell in &subway_tree[1..] {
+            if sewers.portals.contains(&cell) && subway_rng.below(3) == 0 {
+                subway.portals.insert(cell);
+            }
+        }
+        plan.sewers = sewers;
+        plan.subway = subway;
         plan
+    }
+
+    /// Number of cavern floors (`2` or `3`) beneath a wilderness region.
+    fn cavern_depth(&self, coord: RegionCoord) -> Option<i8> {
+        if self.kind(coord) != RegionKind::Wilderness
+            || coord == RegionCoord::VALLEY
+            || coord == Building::REGION
+            || self.bridge(coord).is_some()
+        {
+            return None;
+        }
+        let mut rng = Random(self.region_seed(coord) ^ 0x6361_7665_726e);
+        if rng.below(6) == 0 {
+            Some(2 + rng.below(2) as i8)
+        } else {
+            None
+        }
     }
 
     /// The floor of the plan at `coord`, if the game has one there.
     pub fn tunnel(&self, coord: LevelCoord) -> Option<Tunnel> {
-        if !self.reaches(gates::W_MAPGEN_LEVELS) || coord.region == RegionCoord::VALLEY {
+        if !self.reaches(gates::W_MAPGEN_LEVELS)
+            || coord.region == RegionCoord::VALLEY
+            || coord.region == Building::REGION
+            || self.bridge(coord.region).is_some()
+        {
             return None;
         }
-        match coord.z {
-            SEWER if self.kind(coord.region) == RegionKind::City => {
-                let plan = self.sewers(self.city_center(coord.region));
-                Some(Tunnel::Sewer {
-                    sides: *plan.sides.get(&coord.region)?,
-                    manhole: plan.manholes.contains(&coord.region),
+        match self.kind(coord.region) {
+            RegionKind::City => {
+                let plan = self.city_underground(self.city_center(coord.region));
+                match coord.z {
+                    SEWER => Some(Tunnel::Sewer {
+                        sides: *plan.sewers.sides.get(&coord.region)?,
+                        manhole: plan.sewers.portals.contains(&coord.region),
+                        station: plan.subway.portals.contains(&coord.region),
+                    }),
+                    SUBWAY => Some(Tunnel::Subway {
+                        sides: *plan.subway.sides.get(&coord.region)?,
+                        stairs: plan.subway.portals.contains(&coord.region),
+                    }),
+                    _ => None,
+                }
+            }
+            RegionKind::Wilderness => {
+                let depth = self.cavern_depth(coord.region)?;
+                if !(-depth..=-1).contains(&coord.z) {
+                    return None;
+                }
+                let sides = SIDES.map(|d| {
+                    coord
+                        .region
+                        .neighbor(d)
+                        .and_then(|next| self.cavern_depth(next))
+                        .is_some_and(|other_depth| (-other_depth..=-1).contains(&coord.z))
+                });
+                Some(Tunnel::Cavern {
+                    sides,
+                    up: true,
+                    down: coord.z > -depth,
                 })
             }
             _ => None,
@@ -186,7 +289,13 @@ impl Frontier {
         )
         .next();
         let mut generated: GeneratedMap<'a> = match tunnel {
-            Tunnel::Sewer { sides, manhole } => MapLibrary::sewer(data, sides, manhole, seed)?,
+            Tunnel::Sewer {
+                sides,
+                manhole,
+                station,
+            } => MapLibrary::sewer(data, sides, manhole, station, seed)?,
+            Tunnel::Subway { sides, stairs } => MapLibrary::subway(data, sides, stairs, seed)?,
+            Tunnel::Cavern { sides, up, down } => MapLibrary::cavern(data, sides, up, down, seed)?,
         };
         generated.map.set_elevation(coord.z);
         let world = World::from_sector(generated, seed)
@@ -199,9 +308,11 @@ impl Map<'_> {
     /// Whether this floor comes from the plan. Its passages lead sideways, so
     /// it needs no stairs of its own.
     pub(super) fn is_tunnel(&self) -> bool {
-        self.section
-            .as_ref()
-            .is_some_and(|s| s.map.starts_with("sewer_"))
+        self.section.as_ref().is_some_and(|s| {
+            s.map.starts_with("sewer_")
+                || s.map.starts_with("subway_")
+                || s.map.starts_with("cavern_")
+        })
     }
 }
 

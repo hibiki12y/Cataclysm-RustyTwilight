@@ -440,7 +440,7 @@ impl Frontier {
                 "visited region limit reached"
             );
             let data = world.map().catalog();
-            // A sewer can lead below a region that nobody has walked through.
+            // A sewer or cavern can lead below a region that nobody has walked through.
             Some(if to.z == 0 {
                 let surface = self.generate(data, maps, to.region)?;
                 World::from_sector(surface.generated, surface.seed)?
@@ -467,7 +467,10 @@ impl Frontier {
         };
         let stairs = closest(destination, origin, dir.opposite(), world.distance);
         // BN climbs out through a closed manhole and pushes its cover aside.
-        let cover = if stairs.is_none() && dir == Vertical::Up && self.tunnel(from).is_some() {
+        let cover = if stairs.is_none()
+            && dir == Vertical::Up
+            && matches!(self.tunnel(from), Some(super::Tunnel::Sewer { .. }))
+        {
             manhole_cover(destination)
         } else {
             None

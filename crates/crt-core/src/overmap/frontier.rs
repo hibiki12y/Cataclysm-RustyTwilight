@@ -358,13 +358,20 @@ impl Frontier {
         if let Some(part) = bridge {
             candidates = vec![part.id()];
         }
-        // A cellar would take the place of the sewer that passes below.
+        // Keep a cellar from replacing a sewer or cavern below when non-cellar sites exist.
         let below = LevelCoord {
             region: coord,
             z: -1,
         };
         if self.tunnel(below).is_some() {
-            candidates.retain(|id| maps.level_id(id, -1).is_none());
+            let without_cellar: Vec<_> = candidates
+                .iter()
+                .copied()
+                .filter(|id| maps.level_id(id, -1).is_none())
+                .collect();
+            if !without_cellar.is_empty() {
+                candidates = without_cellar;
+            }
         }
         let mut failure = None;
         for id in candidates {
@@ -409,7 +416,7 @@ impl Frontier {
             match attempt() {
                 Ok(region) => {
                     let region = self.add_extra(catalog, maps, region)?;
-                    return self.add_manhole(catalog, region);
+                    return self.add_entrance(catalog, maps, region);
                 }
                 Err(e) => failure = Some(e),
             }
