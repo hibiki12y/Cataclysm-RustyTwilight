@@ -521,6 +521,9 @@ function zoomBy(delta) {
 function applySnapshot(nextSnapshot, refusedCode = null) {
   snapshot = nextSnapshot;
   lastRefused = refusedCode;
+  // Record shown sprites synchronously on every WS snapshot so backgrounded
+  // tabs (e.g. ?role=watch with throttled rAF) stay 100% synced with Player.
+  renderer.rememberShownCells(snapshot?.scene, snapshot?.action);
   if (refusedCode) {
     pushLog('refused', refusalText(refusedCode, activeLang));
   }

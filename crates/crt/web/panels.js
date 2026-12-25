@@ -8,10 +8,13 @@
 
 import {
   canSendCommand,
+  classifyNeed,
   cleanObjectiveLine,
   formatShortcut,
+  isRedundantVitalsNotice,
   isTuiKeybindLine,
   plainLine,
+  prepareScreenModal,
   redactApproxClockSpans,
   redactApproxClockText,
   refusalText,
@@ -204,9 +207,16 @@ export function renderHud(els, state, handlers) {
 
   if (hud?.needs) {
     els.hudNeeds.hidden = false;
-    els.needHunger.textContent = `${tr(lang, '허기', 'H')} ${hud.needs.hunger}`;
-    els.needThirst.textContent = `${tr(lang, '갈증', 'T')} ${hud.needs.thirst}`;
-    els.needFatigue.textContent = `${tr(lang, '피로', 'F')} ${hud.needs.fatigue}`;
+    const items = [
+      [els.needHunger, classifyNeed('hunger', hud.needs.hunger, lang)],
+      [els.needThirst, classifyNeed('thirst', hud.needs.thirst, lang)],
+      [els.needFatigue, classifyNeed('fatigue', hud.needs.fatigue, lang)],
+    ];
+    for (const [node, info] of items) {
+      node.textContent = info.text;
+      node.title = info.tooltip;
+      node.className = `need-item mono${info.level === 'ok' ? '' : ` need-${info.level}`}`;
+    }
   } else {
     els.hudNeeds.hidden = true;
   }
@@ -235,9 +245,10 @@ export function renderHud(els, state, handlers) {
   // Footer notice & route bar
   const refusedCode = snapshot.status?.refused ?? lastRefused;
   const rawNotice = plainLine(snapshot.screen?.notice).trim();
-  const noticeLine = isTuiKeybindLine(rawNotice)
-    ? ''
-    : redactApproxClockText(rawNotice, approxActive);
+  const noticeLine =
+    isTuiKeybindLine(rawNotice) || isRedundantVitalsNotice(rawNotice)
+      ? ''
+      : redactApproxClockText(rawNotice, approxActive);
   const rawMapFooter =
     snapshot.map && snapshot.mode === 'move'
       ? (snapshot.flames || snapshot.trap || snapshot.vehicle || hud?.message || '').trim()
@@ -664,30 +675,24 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
     return;
   }
   const canMutate = canSendCommand(role);
-  const screen = snapshot.screen;
   const approxActive = Boolean(snapshot.hud?.approx_clock && !snapshot.hud?.clock);
+  const prepared = prepareScreenModal(snapshot, lang);
   screenModal.hidden = false;
   screenModal.textContent = '';
 
   const header = el('div', 'modal-header');
   const titleEl = el('div', 'modal-title');
-  titleEl.appendChild(renderSpans(screen?.title, approxActive));
+  titleEl.appendChild(renderSpans(prepared.titleSpans, approxActive));
   header.appendChild(titleEl);
-  header.appendChild(el('span', 'modal-meta mono', `${screen?.cols ?? 84}×${screen?.rows ?? 24}`));
   screenModal.appendChild(header);
 
   const pre = el('div', 'screen-pre');
-  if (screen?.objective) {
-    const objRow = el('div', 'screen-row');
-    objRow.appendChild(renderSpans(screen.objective, approxActive));
-    pre.appendChild(objRow);
-  }
-  if (screen?.notice) {
+  if (prepared.noticeSpans) {
     const noticeRow = el('div', 'screen-row');
-    noticeRow.appendChild(renderSpans(screen.notice, approxActive));
+    noticeRow.appendChild(renderSpans(prepared.noticeSpans, approxActive));
     pre.appendChild(noticeRow);
   }
-  for (const row of screen?.body ?? []) {
+  for (const row of prepared.rows) {
     if (row.pick) {
       const btn = document.createElement('button');
       btn.type = 'button';

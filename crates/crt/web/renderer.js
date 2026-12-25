@@ -37,6 +37,116 @@ export const OPEN_AIR_TERRAINS = Object.freeze(
   new Set(['t_open_air', 't_open_air_rooved', 't_open_air_rooved_outside']),
 );
 
+const WALL_GLYPHS = Object.freeze(
+  new Set(['#', '|', '─', '│', '┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼']),
+);
+
+/**
+ * Maps a remembered ASCII glyph (`Cell::Memory`) to representative BN sprite
+ * candidates when a tile was already out of FOV before this tab observed it
+ * (e.g. loaded save or late-joining watcher). Never inspects unseen tiles.
+ */
+const MEMORY_GLYPH_MAP = Object.freeze({
+  '.': { terrain: ['t_floor'] },
+  ',': { terrain: ['t_grass', 't_dirt'] },
+  ';': { terrain: ['t_dirt', 't_floor'] },
+  ':': { terrain: ['t_dirt', 't_floor'] },
+  '+': { terrain: ['t_door_c'] },
+  "'": { terrain: ['t_door_o'] },
+  '"': { terrain: ['t_window', 't_window_domestic'] },
+  '{': { terrain: ['t_floor'], furniture: ['f_rack', 'f_locker', 'f_bookcase'] },
+  h: { terrain: ['t_floor'], furniture: ['f_chair'] },
+  H: { terrain: ['t_floor'], furniture: ['f_bench', 'f_table'] },
+  c: { terrain: ['t_floor'], furniture: ['f_counter'] },
+  '6': { terrain: ['t_floor'], furniture: ['f_console'] },
+  O: { terrain: ['t_floor'], furniture: ['f_crate_c'] },
+  '>': { terrain: ['t_stairs_down', 't_wood_stairs_down'] },
+  '<': { terrain: ['t_stairs_up', 't_wood_stairs_up'] },
+  '~': { terrain: ['t_water_sh'] },
+  '4': { terrain: ['t_tree'] },
+  '7': { terrain: ['t_tree'] },
+  T: { terrain: ['t_tree'] },
+  '♣': { terrain: ['t_tree'] },
+  '0': { terrain: ['t_shrub', 't_window'] },
+  '=': { terrain: ['t_fence', 't_chainfence'] },
+});
+
+/**
+ * Checks whether an already-known cell (shown or memory) looks like a wall so
+ * remembered wall tiles compute 4-bit autotile links cleanly without FoW leaks.
+ * @param {any} cell
+ * @param {any} scene
+ * @returns {boolean}
+ */
+function isKnownWallCell(cell, scene) {
+  if (!cell) return false;
+  if (cell.seen === 'memory') {
+    return WALL_GLYPHS.has(cell.glyph);
+  }
+  if (cell.seen === 'shown' && cell.terrain) {
+    if (WALL_GLYPHS.has(cell.terrain.glyph)) return true;
+    const name = scene?.ids?.[cell.terrain.id] ?? '';
+    return name.startsWith('t_wall') || name.endsWith('_wall') || name === 't_rock';
+  }
+  return false;
+}
+
+/**
+ * Resolves a fallback sprite description for an uncached `Cell::Memory` glyph
+ * using only the current tile's glyph and known neighbors in `cellMap`.
+ * @param {string} glyph
+ * @param {Map<number, any> | null} cellMap
+ * @param {any} scene
+ * @param {{ x: number, y: number }} pos
+ * @param {{ has: (id: string) => boolean, name?: string } | null} atlas
+ * @returns {{ terrain: { name: string, links: number, glyph: string }, furniture: { name: string, links: number, glyph: string } | null } | null}
+ */
+export function resolveMemoryGlyphFallback(glyph, cellMap, scene, pos, atlas) {
+  if (!atlas || atlas.name === 'ASCIITileset' || typeof glyph !== 'string') {
+    return null;
+  }
+  const pick = (list) => {
+    if (!Array.isArray(list)) return null;
+    for (const id of list) {
+      if (atlas.has(id)) return id;
+    }
+    return null;
+  };
+  if (WALL_GLYPHS.has(glyph)) {
+    const wallId = pick(['t_wall', 't_concrete_wall', 't_rock']);
+    if (!wallId) return null;
+    let links = 0;
+    if (cellMap) {
+      const dirs = [
+        [0, -1, 1],
+        [1, 0, 2],
+        [0, 1, 4],
+        [-1, 0, 8],
+      ];
+      for (const [dx, dy, bit] of dirs) {
+        const nx = pos.x + dx;
+        const ny = pos.y + dy;
+        if (nx >= 0 && ny >= 0) {
+          const neighbor = cellMap.get((ny << 16) | nx);
+          if (isKnownWallCell(neighbor, scene)) {
+            links |= bit;
+          }
+        }
+      }
+    }
+    return { terrain: { name: wallId, links, glyph }, furniture: null };
+  }
+  const entry = MEMORY_GLYPH_MAP[glyph];
+  if (!entry) return null;
+  const terrainId = pick(entry.terrain);
+  if (!terrainId) return null;
+  const furnId = entry.furniture ? pick(entry.furniture) : null;
+  return {
+    terrain: { name: terrainId, links: 0, glyph },
+    furniture: furnId ? { name: furnId, links: 0, glyph } : null,
+  };
+}
+
 /**
  * Maps a Mark Tone string to CSS RGB/hex.
  * @param {string} tone
@@ -840,8 +950,9 @@ export class MapRenderer {
    * @param {{ x: number, y: number, w: number, h: number }} dst
    * @param {{ terrain: { name: string, links: number, glyph: string }, furniture: { name: string, links: number, glyph: string } | null } | null} [memEntry=null]
    * @param {boolean} [hasBelow=false]
+   * @param {Map<number, any> | null} [cellMap=null]
    */
-  drawGround(scene, cell, pos, dst, memEntry = null, hasBelow = false) {
+  drawGround(scene, cell, pos, dst, memEntry = null, hasBelow = false, cellMap = null) {
     if (!cell) {
       if (((pos.x ^ pos.y) & 1) === 1) {
         this.fillGround(dst, PALETTE.unseenOdd);
@@ -849,32 +960,36 @@ export class MapRenderer {
       return;
     }
     if (cell.seen === 'memory') {
-      if (memEntry?.terrain && this.atlas) {
-        if (OPEN_AIR_TERRAINS.has(memEntry.terrain.name)) {
+      const resolved =
+        memEntry?.terrain && this.atlas
+          ? memEntry
+          : resolveMemoryGlyphFallback(cell.glyph, cellMap, scene, pos, this.atlas);
+      if (resolved?.terrain && this.atlas) {
+        if (OPEN_AIR_TERRAINS.has(resolved.terrain.name)) {
           this.drawOpenAir(dst, hasBelow);
         } else if (
           !this.drawNamedSprite(
-            memEntry.terrain.name,
-            memEntry.terrain.links,
-            memEntry.terrain.glyph,
+            resolved.terrain.name,
+            resolved.terrain.links,
+            resolved.terrain.glyph,
             dst,
             pos,
           )
         ) {
           this.fillGround(dst, PALETTE.fallbackGround);
-          this.drawSymbol(memEntry.terrain.glyph || cell.glyph, dst, PALETTE.muted);
+          this.drawSymbol(resolved.terrain.glyph || cell.glyph, dst, PALETTE.muted);
         }
-        if (memEntry.furniture) {
+        if (resolved.furniture) {
           if (
             !this.drawNamedSprite(
-              memEntry.furniture.name,
-              memEntry.furniture.links,
-              memEntry.furniture.glyph,
+              resolved.furniture.name,
+              resolved.furniture.links,
+              resolved.furniture.glyph,
               dst,
               pos,
             )
           ) {
-            this.drawSymbol(memEntry.furniture.glyph, dst, PALETTE.muted);
+            this.drawSymbol(resolved.furniture.glyph, dst, PALETTE.muted);
           }
         }
         this.fillGround(dst, PALETTE.memoryFog);
@@ -1280,7 +1395,15 @@ export class MapRenderer {
           break;
         case 'ground': {
           const key = (pos.y << 16) | pos.x;
-          this.drawGround(scene, data, pos, dst, zoneMem.get(key) ?? null, Boolean(belowMap?.has(key)));
+          this.drawGround(
+            scene,
+            data,
+            pos,
+            dst,
+            zoneMem.get(key) ?? null,
+            Boolean(belowMap?.has(key)),
+            cellMap,
+          );
           break;
         }
         case 'objects':
