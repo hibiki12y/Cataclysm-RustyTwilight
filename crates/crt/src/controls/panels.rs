@@ -756,7 +756,10 @@ impl Session<'_> {
                 edit.text.pop();
             }
             key => {
-                ensure!(!key.is_control(), "control characters are not text");
+                ensure!(
+                    !crate::view::screen::unprintable(key),
+                    "control characters are not text"
+                );
                 ensure!(
                     edit.text.len() + key.len_utf8() <= edit.limit,
                     "this text is full"

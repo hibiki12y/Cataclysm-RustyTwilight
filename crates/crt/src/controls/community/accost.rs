@@ -76,6 +76,10 @@ impl Session<'_> {
             .community
             .selected(world)
             .context("no adjacent survivor")?;
+        ensure!(
+            world.left_body() != Some(npc.id),
+            "cannot do that to your old body"
+        );
         ensure!(world.can_accost(npc.id), "move closer to interact");
         ensure!(
             accost.possible(world, npc.id),

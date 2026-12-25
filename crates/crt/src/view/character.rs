@@ -156,19 +156,24 @@ impl View {
     fn character_overview(
         &self,
         profile: &CharacterProfile,
+        controlled: Option<&crt_core::community::ControlledBody>,
         training: &Training,
         causes: Vec<String>,
         width: usize,
     ) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let line = |s: &str| format!("  {}", fit_name(s, width));
-        let stats = profile.stats;
+        let stats = controlled.map_or(profile.stats, |body| body.stats);
         let sex = if profile.female {
             tr("여성", "Female")
         } else {
             tr("남성", "Male")
         };
-        let person = format!("{sex}   {} {}", tr("나이", "Age"), profile.age);
+        let person = if controlled.is_some() {
+            tr("동료 몸 조종 중", "Controlling companion").to_owned()
+        } else {
+            format!("{sex}   {} {}", tr("나이", "Age"), profile.age)
+        };
         let experience = format!("{} {}", tr("누적 경험치", "Total XP"), training.experience);
         // The causes need the empty rows and the one of the experience.
         let (person, spacer, rest) = if causes.is_empty() {
@@ -177,28 +182,40 @@ impl View {
         } else {
             (format!("{person}   {experience}"), Vec::new(), causes)
         };
-        let mut lines = vec![
-            self.paint(
-                AMBER,
-                line(&format!("{}   {}", tr("직업", "Profession"), profile.title)),
-            ),
-            line(&format!(
-                "{}   {}",
-                tr("직업 ID", "Profession ID"),
-                profile.profession
-            )),
-            line(&format!(
-                "{}   {}",
-                tr("시나리오", "Scenario"),
-                profile.scenario
-            )),
-            line(&format!(
-                "{}   {}",
-                tr("시나리오 지점", "Scenario site"),
-                profile.location
-            )),
-            line(&person),
-        ];
+        let mut lines = if let Some(body) = controlled {
+            vec![
+                self.paint(
+                    AMBER,
+                    line(&format!("{}   {}", tr("동료", "Companion"), body.name)),
+                ),
+                line(&format!("{}   {}", tr("틀 ID", "Template"), body.template)),
+                line(&person),
+                String::new(),
+            ]
+        } else {
+            vec![
+                self.paint(
+                    AMBER,
+                    line(&format!("{}   {}", tr("직업", "Profession"), profile.title)),
+                ),
+                line(&format!(
+                    "{}   {}",
+                    tr("직업 ID", "Profession ID"),
+                    profile.profession
+                )),
+                line(&format!(
+                    "{}   {}",
+                    tr("시나리오", "Scenario"),
+                    profile.scenario
+                )),
+                line(&format!(
+                    "{}   {}",
+                    tr("시나리오 지점", "Scenario site"),
+                    profile.location
+                )),
+                line(&person),
+            ]
+        };
         lines.extend(spacer);
         lines.extend([
             self.paint(
@@ -229,14 +246,18 @@ impl View {
             ),
         ]);
         lines.extend(rest);
+        let (trait_count, book_count) = controlled
+            .map_or((profile.traits.len(), profile.known_books.len()), |body| {
+                (body.traits.len(), 0)
+            });
         lines.push(line(&format!(
             "{} {}   {} {}   {} {}",
             tr("기술", "Skills"),
             training.skills.len(),
             tr("특성", "Traits"),
-            profile.traits.len(),
+            trait_count,
             tr("알고 있는 책", "Known books"),
-            profile.known_books.len(),
+            book_count,
         )));
         lines
     }
@@ -405,16 +426,27 @@ impl View {
             )));
             return lines;
         }
+        let controlled = game.world.controlled_companion();
         if page == 0 {
             // Three frame rows, two headings, three footer rows and the eight
             // other lines of the page.
             let causes = self.morale_causes(session, width, usize::from(rows).saturating_sub(16));
-            lines.extend(self.character_overview(profile, training, causes, width));
+            lines.extend(self.character_overview(
+                profile,
+                controlled.as_ref(),
+                training,
+                causes,
+                width,
+            ));
         } else {
+            let trait_list: Vec<&str> = match &controlled {
+                Some(body) => body.traits.iter().map(String::as_str).collect(),
+                None => profile.traits.iter().map(String::as_str).collect(),
+            };
             let count = if page == 1 {
                 training.skills.len()
             } else {
-                profile.traits.len()
+                trait_list.len()
             };
             let start = session.character_offset.min(count.saturating_sub(1));
             // Three frame rows, two headings, one range row and three footer rows.
@@ -458,7 +490,7 @@ impl View {
                     ));
                 }
             } else {
-                for id in profile.traits.iter().skip(start).take(room) {
+                for id in trait_list.iter().skip(start).take(room) {
                     lines.push(line(&format!("• {id}")));
                 }
             }

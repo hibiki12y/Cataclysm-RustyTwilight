@@ -177,7 +177,7 @@ pub(super) fn turns(ch: char) -> bool {
 }
 
 /// Anything that is no letter but changes where or how a row is written.
-pub(super) fn unprintable(ch: char) -> bool {
+pub(crate) fn unprintable(ch: char) -> bool {
     ch.is_control() || turns(ch) || matches!(ch, '\u{2028}' | '\u{2029}')
 }
 

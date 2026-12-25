@@ -887,6 +887,13 @@ impl Language {
                         );
                     }
                 }
+                if game
+                    .community
+                    .selected(world)
+                    .is_some_and(|n| world.left_body() == Some(n.id))
+                {
+                    options.retain(|(key, _)| matches!(key, 'i' | 'm' | 'l'));
+                }
                 if world.field_target().is_some() {
                     options.insert(0, ('e', self.field_action(mission)));
                 }

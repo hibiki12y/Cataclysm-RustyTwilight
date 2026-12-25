@@ -197,16 +197,21 @@ impl World<'_> {
         self.in_wave(WAVE)
     }
 
-    /// Follows the player, or was recruited and guards. The only test for
+    /// Follows the player, or was recruited/ordered to guard. The only test for
     /// "obeys me".
     pub(super) fn obeys(&self, npc: &Npc) -> bool {
         let recruited = self
             .community
             .as_ref()
             .is_some_and(|c| c.state.recruited(npc.id));
+        let posted = npc
+            .features
+            .orders
+            .as_ref()
+            .is_some_and(|o| o.place.is_some());
         npc.alive()
             && !npc.hostile
-            && (npc.duty == Duty::Follow || (npc.duty == Duty::Guard && recruited))
+            && (npc.duty == Duty::Follow || (npc.duty == Duty::Guard && (recruited || posted)))
     }
 
     pub fn obeys_player(&self, id: u32) -> bool {

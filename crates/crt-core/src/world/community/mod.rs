@@ -22,7 +22,7 @@ mod combat;
 mod control;
 pub use combat::ResidentMood;
 pub(in crate::world) use control::Control;
-pub use control::ControlRefusal;
+pub use control::{ControlRefusal, ControlledBody};
 mod convoy;
 pub use convoy::ConvoyStatus;
 mod data;

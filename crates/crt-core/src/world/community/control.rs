@@ -146,6 +146,15 @@ pub(in crate::world) struct Control {
     given: Box<Body>,
 }
 
+/// Identity and active stats of the companion body currently piloted by the player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlledBody {
+    pub name: String,
+    pub template: String,
+    pub stats: crate::character::Attributes,
+    pub traits: Vec<String>,
+}
+
 /// Why control stays where it is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ControlRefusal {
@@ -277,6 +286,33 @@ impl World<'_> {
     /// The resident whose record holds the player's old body.
     pub fn left_body(&self) -> Option<u32> {
         self.features.control.as_ref().map(|c| c.slot)
+    }
+
+    /// Identity, active attributes, and traits of the controlled companion body.
+    pub fn controlled_companion(&self) -> Option<ControlledBody> {
+        let control = self.features.control.as_ref()?;
+        let original = &control.original;
+        let (strength, dexterity) = self
+            .survivor
+            .as_ref()
+            .map_or((original.strength.clamp(1, 100) as u8, 8), |s| {
+                (s.strength, s.dexterity)
+            });
+        let (intelligence, perception) = self
+            .training()
+            .map_or((8, 8), |t| (t.stats.intelligence, t.stats.perception));
+        let traits = self.mutations().map(|m| m.id.clone()).collect();
+        Some(ControlledBody {
+            name: original.name.clone(),
+            template: original.template.clone(),
+            stats: crate::character::Attributes {
+                strength,
+                dexterity,
+                intelligence,
+                perception,
+            },
+            traits,
+        })
     }
 
     pub(super) fn is_left_body(&self, id: u32) -> bool {
