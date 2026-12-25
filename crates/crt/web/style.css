@@ -401,6 +401,14 @@ button:disabled {
   image-rendering: crisp-edges;
 }
 
+.app-shell.is-watch #map-canvas {
+  cursor: grab;
+}
+
+.app-shell.is-watch #map-canvas:active {
+  cursor: grabbing;
+}
+
 .cursor-banner {
   position: absolute;
   top: 8px;

@@ -14,15 +14,57 @@ export const ZOOMS = Object.freeze([20, 24, 32, 40, 48, 56, 64]);
 export const DEFAULT_ZOOM_INDEX = 4; // 48px
 export const STRIDE_INTERVAL_MS = 165;
 export const PREFS_STORAGE_KEY = 'crt.web.prefs.v1';
+export const MAX_WS_MESSAGE_CHARS = 4 * 1024 * 1024;
+export const MAX_SCENE_IDS = 8192;
+export const MAX_SCENE_CELLS = 65536;
+export const MAX_EDIT_CHARS = 512;
+export const MAX_EDIT_BYTES = 1024;
+export const MAX_SOUND_CUES_PER_TICK = 8;
+export const RECONNECT_BASE_MS = 1000;
+export const RECONNECT_CAP_MS = 30_000;
+export const MAX_RECONNECT_ATTEMPTS = 10;
+
+const WATCHER_ALLOWED_TYPES = new Set(['inspect', 'language']);
 
 /**
  * Parses the connection role from a query string (?role=watch or player).
+ * Fails closed to read-only 'watch' on unknown, ambiguous, or duplicate ?role=
+ * parameters; only missing ?role= or a single explicit 'player' yields 'player'.
  * @param {string} [search='']
  * @returns {'player' | 'watch'}
  */
 export function parseRole(search = '') {
+  if (typeof search !== 'string') {
+    return 'watch';
+  }
   const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
-  return params.get('role') === 'watch' ? 'watch' : 'player';
+  const values = [];
+  for (const [k, v] of params.entries()) {
+    if (k.toLowerCase() === 'role') {
+      values.push(v.trim().toLowerCase());
+    }
+  }
+  if (values.length === 0) {
+    return 'player';
+  }
+  return values.length === 1 && values[0] === 'player' ? 'player' : 'watch';
+}
+
+/**
+ * Reconciles the requested URL role with the server's authoritative welcome.role.
+ * Watchers never escalate; 'watch' or unrecognized server roles downgrade to 'watch'.
+ * @param {'player' | 'watch'} requestedRole
+ * @param {unknown} serverRole
+ * @returns {'player' | 'watch'}
+ */
+export function resolveEffectiveRole(requestedRole, serverRole) {
+  if (requestedRole !== 'player') {
+    return 'watch';
+  }
+  if (serverRole === undefined || serverRole === null) {
+    return 'player';
+  }
+  return serverRole === 'player' ? 'player' : 'watch';
 }
 
 /**
@@ -37,19 +79,136 @@ export function canSendCommand(role) {
 
 /**
  * Filters outbound WebSocket messages according to connection role.
- * Returns null if the message is forbidden for the current role.
+ * Watchers use a strict allowlist ('inspect' | 'language'); unknown roles/types fail closed.
  * @param {'player' | 'watch'} role
  * @param {Record<string, any>} message
  * @returns {Record<string, any> | null}
  */
 export function buildClientMessage(role, message) {
-  if (!message || typeof message !== 'object') {
+  if (!message || typeof message !== 'object' || typeof message.type !== 'string') {
     return null;
   }
-  if (message.type === 'command' && !canSendCommand(role)) {
+  if (canSendCommand(role)) {
+    return message;
+  }
+  if (role === 'watch' && WATCHER_ALLOWED_TYPES.has(message.type)) {
+    return message;
+  }
+  return null;
+}
+
+/**
+ * Returns true when running inside an iframe/frame or when cross-origin frame access throws.
+ * @param {{ self?: unknown, top?: unknown } | null | undefined} win
+ * @returns {boolean}
+ */
+export function isFramedWindow(win) {
+  if (!win) {
+    return false;
+  }
+  try {
+    return win.self !== win.top;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Safely reads `win.localStorage`, returning null if a strict browser throws SecurityError.
+ * @param {{ localStorage?: Storage } | null | undefined} [win=globalThis]
+ * @returns {Storage | null}
+ */
+export function getSafeStorage(win = globalThis) {
+  try {
+    return win?.localStorage ?? null;
+  } catch {
     return null;
   }
-  return message;
+}
+
+/**
+ * Parses an inbound WebSocket text payload under a hard length cap before JSON.parse.
+ * @param {unknown} raw
+ * @param {number} [maxChars=MAX_WS_MESSAGE_CHARS]
+ * @returns {Record<string, any> | null}
+ */
+export function parseServerMessage(raw, maxChars = MAX_WS_MESSAGE_CHARS) {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > maxChars) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Computes full-jitter exponential backoff delay (ms) for WS reconnect attempts.
+ * Returns null once attempt reaches MAX_RECONNECT_ATTEMPTS.
+ * @param {number} attempt 0-based retry attempt index
+ * @param {() => number} [random=Math.random]
+ * @returns {number | null}
+ */
+export function computeReconnectDelayMs(attempt, random = Math.random) {
+  if (!Number.isInteger(attempt) || attempt < 0 || attempt >= MAX_RECONNECT_ATTEMPTS) {
+    return null;
+  }
+  const ceiling = Math.min(RECONNECT_CAP_MS, RECONNECT_BASE_MS * 2 ** attempt);
+  const r = typeof random === 'function' ? random() : Math.random();
+  const unit = typeof r === 'number' && Number.isFinite(r) ? Math.max(0, Math.min(1, r)) : 0.5;
+  return Math.round(unit * ceiling);
+}
+
+/**
+ * Resolves local-only keyboard shortcuts permitted in read-only watch mode.
+ * Returns null for all other keys so watcher tabs never hijack modals or browser shortcuts.
+ * @param {{ key?: string, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean, repeat?: boolean, isComposing?: boolean }} event
+ * @param {{ map?: boolean, mode?: string, editing?: boolean } | null} snapshot
+ * @returns {'toggle_language' | 'toggle_camera' | 'cycle_tileset' | 'center_camera' | null}
+ */
+export function resolveWatcherKeyAction(event, snapshot) {
+  if (!event || typeof event.key !== 'string' || event.isComposing || event.repeat) {
+    return null;
+  }
+  if (event.ctrlKey || event.altKey || event.metaKey) {
+    return null;
+  }
+  if (event.key === 'F2') return 'toggle_language';
+  if (event.key === 'F5') return 'toggle_camera';
+  if (event.key === 'F6') return 'cycle_tileset';
+  if (event.key === 'Home' && snapshot?.map && snapshot.mode !== 'panel' && !snapshot.editing) {
+    return 'center_camera';
+  }
+  return null;
+}
+
+/**
+ * Packs validated 16-bit non-negative integer tile coordinates into a collision-free key,
+ * returning null if out of [0, maxW) x [0, maxH) or [0, 65535].
+ * @param {unknown} x
+ * @param {unknown} y
+ * @param {number} [maxW=65536]
+ * @param {number} [maxH=65536]
+ * @returns {number | null}
+ */
+export function packTileKey(x, y, maxW = 65536, maxH = 65536) {
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    !Number.isInteger(x) ||
+    !Number.isInteger(y) ||
+    x < 0 ||
+    y < 0 ||
+    x > 0xffff ||
+    y > 0xffff ||
+    x >= maxW ||
+    y >= maxH
+  ) {
+    return null;
+  }
+  return y * 65536 + x;
 }
 
 const BARE_MODIFIERS = new Set([
@@ -531,12 +690,127 @@ export function isTuiKeybindLine(text) {
 export function cleanObjectiveLine(text) {
   if (typeof text !== 'string') return '';
   return text
-    .replace(/\s*\[!\]\s*(?:Run\b|달리기)/g, '')
+    .replace(/\[!\][ \t]{0,32}(?:Run\b|달리기)/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
 
-const APPROX_ELAPSED_RE = /\s*(?:Elapsed|경과)\s+\d+(?:(?:\.\d+\s*s)|(?::\d{2}(?::\d{2})?))/gi;
+/**
+ * Truncates a string to at most `maxBytes` UTF-8 bytes without splitting surrogate pairs.
+ * @param {string} text
+ * @param {number} maxBytes
+ * @returns {string}
+ */
+export function truncateToUtf8Bytes(text, maxBytes) {
+  if (typeof text !== 'string' || !Number.isFinite(maxBytes) || maxBytes <= 0) {
+    return '';
+  }
+  let bytes = 0;
+  let out = '';
+  for (const ch of text) {
+    const b = utf8ByteLength(ch);
+    if (bytes + b > maxBytes) {
+      break;
+    }
+    bytes += b;
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * Computes bounded backspace count and appended text for Step::Text submission
+ * so oversized pastes or edits cannot flood the WebSocket connection.
+ * @param {unknown} prevText
+ * @param {unknown} nextText
+ * @param {unknown} [byteLimit]
+ * @returns {{ eraseCount: number, added: string }}
+ */
+export function planEditSubmission(prevText, nextText, byteLimit) {
+  const limit =
+    typeof byteLimit === 'number' && Number.isInteger(byteLimit) && byteLimit > 0
+      ? Math.min(MAX_EDIT_BYTES, byteLimit)
+      : MAX_EDIT_BYTES;
+  const prevChars = Array.from(typeof prevText === 'string' ? prevText : '');
+  const rawNextChars = Array.from(typeof nextText === 'string' ? nextText : '').slice(0, MAX_EDIT_CHARS);
+  const boundedNext = truncateToUtf8Bytes(rawNextChars.join(''), limit);
+  const nextChars = Array.from(boundedNext);
+  let common = 0;
+  while (
+    common < prevChars.length &&
+    common < nextChars.length &&
+    prevChars[common] === nextChars[common]
+  ) {
+    common += 1;
+  }
+  const eraseCount = Math.min(MAX_EDIT_CHARS, prevChars.length - common);
+  const added = nextChars.slice(common).join('');
+  return { eraseCount, added };
+}
+
+/**
+ * Selects deduplicated, finite-gain playable sound cues capped per tick.
+ * @param {unknown} cues
+ * @param {number} volume 0..100
+ * @param {number} [maxCues=MAX_SOUND_CUES_PER_TICK]
+ * @returns {Array<{ id: string, gainLevel: number }>}
+ */
+export function selectPlayableSoundCues(cues, volume, maxCues = MAX_SOUND_CUES_PER_TICK) {
+  if (!Array.isArray(cues) || !Number.isFinite(volume) || volume <= 0 || maxCues <= 0) {
+    return [];
+  }
+  const master = Math.min(100, Math.max(0, volume)) / 100;
+  const seen = new Set();
+  /** @type {Array<{ id: string, gainLevel: number }>} */
+  const out = [];
+  for (const cue of cues) {
+    if (out.length >= maxCues) {
+      break;
+    }
+    if (!cue || typeof cue.id !== 'string' || !Number.isFinite(cue.volume)) {
+      continue;
+    }
+    if (seen.has(cue.id)) {
+      continue;
+    }
+    const gainLevel = Math.min(0.18, (Math.max(0, cue.volume) / 100) * master * 0.14);
+    if (!Number.isFinite(gainLevel) || gainLevel <= 0.001) {
+      continue;
+    }
+    seen.add(cue.id);
+    out.push({ id: cue.id, gainLevel });
+  }
+  return out;
+}
+
+const APPROX_ELAPSED_CORE_RE =
+  /(?:Elapsed|경과)[ \t]{1,32}\d+(?:(?:\.\d+[ \t]{0,8}s)|(?::\d{2}(?::\d{2})?))/gi;
+
+/**
+ * Finds elapsed timestamp intervals (including leading horizontal spaces) in O(N) time
+ * without polynomial leading-\s* regex backtracking.
+ * @param {string} text
+ * @returns {Array<[number, number]>}
+ */
+function findApproxElapsedRanges(text) {
+  /** @type {Array<[number, number]>} */
+  const ranges = [];
+  APPROX_ELAPSED_CORE_RE.lastIndex = 0;
+  let match;
+  while ((match = APPROX_ELAPSED_CORE_RE.exec(text)) !== null) {
+    let start = match.index;
+    while (start > 0 && (text[start - 1] === ' ' || text[start - 1] === '\t')) {
+      start -= 1;
+    }
+    const stop = match.index + match[0].length;
+    if (ranges.length > 0 && start <= ranges[ranges.length - 1][1]) {
+      ranges[ranges.length - 1][1] = Math.max(ranges[ranges.length - 1][1], stop);
+    } else {
+      ranges.push([start, stop]);
+    }
+  }
+  return ranges;
+}
 
 /**
  * Strips exact second-level elapsed timestamps when `approx_clock` is active.
@@ -546,12 +820,29 @@ const APPROX_ELAPSED_RE = /\s*(?:Elapsed|경과)\s+\d+(?:(?:\.\d+\s*s)|(?::\d{2}
  */
 export function redactApproxClockText(text, approxActive) {
   if (!approxActive || typeof text !== 'string' || !text) return text ?? '';
-  return text.replace(APPROX_ELAPSED_RE, '').replace(/\s{2,}$/g, '');
+  const ranges = findApproxElapsedRanges(text);
+  if (ranges.length === 0) return text;
+  let out = '';
+  let pos = 0;
+  for (const [start, stop] of ranges) {
+    if (start > pos) {
+      out += text.slice(pos, start);
+    }
+    pos = Math.max(pos, stop);
+  }
+  if (pos < text.length) {
+    out += text.slice(pos);
+  }
+  let end = out.length;
+  while (end > 0 && (out[end - 1] === ' ' || out[end - 1] === '\t')) {
+    end -= 1;
+  }
+  return out.length - end >= 2 ? out.slice(0, end) : out;
 }
 
 /**
  * Redacts exact elapsed timestamps across a styled Screen Line without losing
- * xterm-256 span colors (handles timestamps split across adjacent spans).
+ * xterm-256 span colors (handles timestamps split across adjacent spans) in O(N).
  * @param {Array<{ text: string, fg?: number, bg?: number }>} line
  * @param {boolean} approxActive
  * @returns {Array<{ text: string, fg?: number, bg?: number }>}
@@ -561,27 +852,36 @@ export function redactApproxClockSpans(line, approxActive) {
     return Array.isArray(line) ? line : [];
   }
   const full = plainLine(line);
-  const ranges = [];
-  APPROX_ELAPSED_RE.lastIndex = 0;
-  let match;
-  while ((match = APPROX_ELAPSED_RE.exec(full)) !== null) {
-    ranges.push([match.index, match.index + match[0].length]);
-  }
+  const ranges = findApproxElapsedRanges(full);
   if (ranges.length === 0) {
     return line;
   }
   const out = [];
   let cursor = 0;
+  let rIdx = 0;
   for (const span of line) {
     const text = typeof span?.text === 'string' ? span.text : '';
     const end = cursor + text.length;
+    while (rIdx < ranges.length && ranges[rIdx][1] <= cursor) {
+      rIdx += 1;
+    }
+    let pos = cursor;
     let kept = '';
-    for (let i = 0; i < text.length; i += 1) {
-      const pos = cursor + i;
-      const hidden = ranges.some(([start, stop]) => pos >= start && pos < stop);
-      if (!hidden) {
-        kept += text[i];
+    let j = rIdx;
+    while (j < ranges.length && ranges[j][0] < end) {
+      const [start, stop] = ranges[j];
+      if (start > pos) {
+        kept += text.slice(pos - cursor, start - cursor);
       }
+      pos = Math.max(pos, Math.min(end, stop));
+      if (stop <= end) {
+        j += 1;
+      } else {
+        break;
+      }
+    }
+    if (pos < end) {
+      kept += text.slice(pos - cursor);
     }
     if (kept.length > 0) {
       out.push({ ...span, text: kept });
@@ -695,24 +995,26 @@ export function isTuiModalFooterLine(text) {
   );
 }
 
-const MODE_TITLES = Object.freeze({
-  carried: ['소지품', 'CARRIED'],
-  nearby: ['주변 물품', 'NEARBY'],
-  inventory: ['소지품 요약', 'INVENTORY'],
-  character: ['캐릭터', 'CHARACTER'],
-  crafting: ['제작', 'CRAFTING'],
-  homestead: ['거점', 'HOMESTEAD'],
-  community: ['이웃', 'COMMUNITY'],
-  mobility: ['이동 방식', 'MOBILITY'],
-  vehicle: ['차량', 'VEHICLE'],
-  powers: ['능력', 'POWERS'],
-  tactics: ['전술', 'TACTICS'],
-  weather: ['날씨', 'WEATHER'],
-  combat: ['전투 기록', 'COMBAT LOG'],
-  overmap: ['지역 지도', 'OVERMAP'],
-  rest: ['휴식', 'REST'],
-  treat: ['치료', 'TREAT WOUNDS'],
-});
+const MODE_TITLES = Object.freeze(
+  Object.assign(Object.create(null), {
+    carried: ['소지품', 'CARRIED'],
+    nearby: ['주변 물품', 'NEARBY'],
+    inventory: ['소지품 요약', 'INVENTORY'],
+    character: ['캐릭터', 'CHARACTER'],
+    crafting: ['제작', 'CRAFTING'],
+    homestead: ['거점', 'HOMESTEAD'],
+    community: ['이웃', 'COMMUNITY'],
+    mobility: ['이동 방식', 'MOBILITY'],
+    vehicle: ['차량', 'VEHICLE'],
+    powers: ['능력', 'POWERS'],
+    tactics: ['전술', 'TACTICS'],
+    weather: ['날씨', 'WEATHER'],
+    combat: ['전투 기록', 'COMBAT LOG'],
+    overmap: ['지역 지도', 'OVERMAP'],
+    rest: ['휴식', 'REST'],
+    treat: ['치료', 'TREAT WOUNDS'],
+  }),
+);
 
 /**
  * Prepares a `!snapshot.map` xterm-256 Screen for the Web modal by replacing
@@ -746,7 +1048,8 @@ export function prepareScreenModal(snapshot, lang) {
       titleSpans = rawBody[firstIdx].line;
       startIdx = firstIdx + 1;
     } else {
-      const pair = MODE_TITLES[snapshot?.mode];
+      const mode = typeof snapshot?.mode === 'string' ? snapshot.mode : '';
+      const pair = Object.hasOwn(MODE_TITLES, mode) ? MODE_TITLES[mode] : null;
       const fallback = pair ? (lang === 'ko' ? pair[0] : pair[1]) : titlePlain;
       titleSpans = [{ text: fallback }];
     }
@@ -820,22 +1123,50 @@ export class SceneReconstructor {
       return incoming;
     }
 
+    const nextZone = typeof incoming.zone === 'string' ? incoming.zone : '';
+    const nextFloor = Number.isInteger(incoming.floor) ? incoming.floor : 0;
+    const nextWidth =
+      typeof incoming.width === 'number' && Number.isInteger(incoming.width) && incoming.width >= 0
+        ? Math.min(65536, incoming.width)
+        : 0;
+    const nextHeight =
+      typeof incoming.height === 'number' && Number.isInteger(incoming.height) && incoming.height >= 0
+        ? Math.min(65536, incoming.height)
+        : 0;
+
     if (!incoming.delta) {
-      this.zone = incoming.zone ?? '';
-      this.floor = incoming.floor ?? 0;
-      this.width = incoming.width ?? 0;
-      this.height = incoming.height ?? 0;
-      this.ids = Array.isArray(incoming.ids) ? [...incoming.ids] : [];
+      this.zone = nextZone;
+      this.floor = nextFloor;
+      this.width = nextWidth;
+      this.height = nextHeight;
+      this.ids = [];
+      if (Array.isArray(incoming.ids)) {
+        for (const name of incoming.ids) {
+          if (this.ids.length >= MAX_SCENE_IDS) break;
+          this.ids.push(typeof name === 'string' ? name : '');
+        }
+      }
       this.cellMap = new Map();
-      const cells = Array.isArray(incoming.cells) ? incoming.cells : [];
-      for (const cell of cells) {
-        if (cell?.at) {
-          this.cellMap.set((cell.at.y << 16) | cell.at.x, cell);
+      const limitW = this.width > 0 ? this.width : 65536;
+      const limitH = this.height > 0 ? this.height : 65536;
+      const cells = [];
+      if (Array.isArray(incoming.cells)) {
+        for (const cell of incoming.cells) {
+          if (!cell || typeof cell !== 'object' || !cell.at) continue;
+          const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
+          if (key === null) continue;
+          if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
+          this.cellMap.set(key, cell);
+          cells.push(cell);
         }
       }
       this.initialized = true;
       return {
         ...incoming,
+        zone: this.zone,
+        floor: this.floor,
+        width: this.width,
+        height: this.height,
         ids: this.ids,
         cells,
         cellMap: this.cellMap,
@@ -847,23 +1178,27 @@ export class SceneReconstructor {
 
     if (
       !this.initialized ||
-      this.zone !== (incoming.zone ?? '') ||
-      this.floor !== (incoming.floor ?? 0) ||
-      this.width !== (incoming.width ?? 0) ||
-      this.height !== (incoming.height ?? 0)
+      this.zone !== nextZone ||
+      this.floor !== nextFloor ||
+      this.width !== nextWidth ||
+      this.height !== nextHeight
     ) {
-      this.zone = incoming.zone ?? '';
-      this.floor = incoming.floor ?? 0;
-      this.width = incoming.width ?? 0;
-      this.height = incoming.height ?? 0;
+      this.zone = nextZone;
+      this.floor = nextFloor;
+      this.width = nextWidth;
+      this.height = nextHeight;
       this.ids = [];
       this.cellMap = new Map();
       this.initialized = true;
     }
 
+    const limitW = this.width > 0 ? this.width : 65536;
+    const limitH = this.height > 0 ? this.height : 65536;
+
     if (Array.isArray(incoming.ids_append) && incoming.ids_append.length > 0) {
       for (const name of incoming.ids_append) {
-        this.ids.push(name);
+        if (this.ids.length >= MAX_SCENE_IDS) break;
+        this.ids.push(typeof name === 'string' ? name : '');
       }
     }
 
@@ -874,14 +1209,15 @@ export class SceneReconstructor {
       for (const pt of incoming.removed) {
         let x;
         let y;
-        if (Array.isArray(pt) && pt.length >= 2) {
+        if (Array.isArray(pt) && pt.length === 2) {
           [x, y] = pt;
-        } else if (pt && typeof pt.x === 'number' && typeof pt.y === 'number') {
+        } else if (pt && typeof pt === 'object' && !Array.isArray(pt)) {
           ({ x, y } = pt);
         } else {
           continue;
         }
-        const key = (y << 16) | x;
+        const key = packTileKey(x, y, limitW, limitH);
+        if (key === null) continue;
         this.cellMap.delete(key);
         removedKeys.push(key);
       }
@@ -889,22 +1225,34 @@ export class SceneReconstructor {
 
     if (Array.isArray(incoming.mem) && incoming.mem.length > 0) {
       for (const entry of incoming.mem) {
-        if (Array.isArray(entry) && entry.length >= 3) {
-          const [x, y, glyph] = entry;
-          this.cellMap.set((y << 16) | x, { seen: 'memory', at: { x, y }, glyph });
-        }
+        if (!Array.isArray(entry) || entry.length !== 3) continue;
+        const [x, y, glyph] = entry;
+        if (typeof glyph !== 'string') continue;
+        const key = packTileKey(x, y, limitW, limitH);
+        if (key === null) continue;
+        if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
+        this.cellMap.set(key, { seen: 'memory', at: { x, y }, glyph });
       }
     }
 
-    const changedCells = Array.isArray(incoming.cells) ? incoming.cells : [];
-    for (const cell of changedCells) {
-      if (cell?.at) {
-        this.cellMap.set((cell.at.y << 16) | cell.at.x, cell);
+    const changedCells = [];
+    if (Array.isArray(incoming.cells)) {
+      for (const cell of incoming.cells) {
+        if (!cell || typeof cell !== 'object' || !cell.at) continue;
+        const key = packTileKey(cell.at.x, cell.at.y, limitW, limitH);
+        if (key === null) continue;
+        if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
+        this.cellMap.set(key, cell);
+        changedCells.push(cell);
       }
     }
 
     const out = {
       ...incoming,
+      zone: this.zone,
+      floor: this.floor,
+      width: this.width,
+      height: this.height,
       ids: this.ids,
       cellMap: this.cellMap,
       changedCells,
