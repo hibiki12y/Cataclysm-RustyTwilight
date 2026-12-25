@@ -620,6 +620,235 @@ fn a_companion_fishes_in_a_zone() {
     assert_eq!(loaded.npc(1).unwrap().duty, Duty::Follow);
 }
 
+/// What: sowing from a multi-charge seed packet spends one charge per plot,
+/// and consuming the final charge of a fetched seed clears `fetched` without
+/// polluting `survival.spent`. Why: `#175` items 1 & 2. How: sow two plots
+/// from one carried `seed_tomato` packet, then sow a fetched 1-charge packet
+/// and restore snapshots after each.
+#[test]
+fn a_companion_sows_multi_charge_and_fetched_seeds_cleanly() {
+    let start = || {
+        let data = checkout::data();
+        let cells = vec![tile("t_dirt"); 12 * 7];
+        let mut world = World::new(Map::from_cells(data, 12, 7, cells), at(1, 3)).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        let noon = Calendar::new(20, 12, 14).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.enable_senses(noon).unwrap();
+        world.enable_settlement(noon).unwrap();
+        let people = CommunityCatalog::from_json(
+            &json!([
+                {"type":"skill","id":"survival","name":"survival"},
+                {"type":"faction","id":"camp","name":"camp","likes_u":9,"respects_u":5},
+                {"type":"npc_class","id":"helper","name":"helper","job_description":"guard",
+                 "skills":[{"skill":"survival","level":{"constant":4}}]},
+                {"type":"npc","id":"hand","name_suffix":"hand","class":"helper","faction":"camp"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        world.enable_community(&people).unwrap();
+        let cars = crate::vehicles::VehicleCatalog::from_json("[]").unwrap();
+        world.enable_vehicles(&cars, noon).unwrap();
+        let id = world.spawn_npc("hand", at(2, 3)).unwrap();
+        let shovel = world.place_single_by_id(at(0, 2), "shovel").unwrap();
+        world.store_cargo(shovel).unwrap();
+        let npc = world.npc_mut(id);
+        npc.duty = Duty::Follow;
+        npc.strength = 8;
+        npc.hp = npc.max_hp();
+        npc.gear
+            .get_or_insert_with(NpcGear::default)
+            .carried
+            .push(shovel);
+        zone(&mut world, "FARM_PLOT", at(7, 3));
+        zone(&mut world, "FARM_PLOT", at(8, 3));
+        world
+    };
+    let with_seed = || {
+        let mut world = start();
+        let seed = world.place_single_by_id(at(0, 2), "seed_tomato").unwrap();
+        world.store_cargo(seed).unwrap();
+        world
+            .npc_mut(1)
+            .gear
+            .get_or_insert_with(NpcGear::default)
+            .carried
+            .push(seed);
+        (world, seed)
+    };
+    let (mut world, seed) = with_seed();
+    let initial = world
+        .pack_charges_for(world.cargo_item(seed).unwrap())
+        .unwrap();
+    assert!(initial >= 2, "expected multi-charge seed packet");
+    work(&mut world, LaborKind::Till).unwrap();
+    finish(&mut world);
+    assert!(world.crop_at(at(7, 3)).is_some());
+    assert!(world.crop_at(at(8, 3)).is_some());
+    let left = world
+        .pack_charges_for(world.cargo_item(seed).unwrap())
+        .unwrap();
+    assert_eq!(left, initial - 2);
+    let restored = load(with_seed().0, &bytes(&world));
+    assert!(restored.crop_at(at(7, 3)).is_some());
+    assert!(restored.crop_at(at(8, 3)).is_some());
+
+    // Consuming a fetched 1-charge seed clears `fetched` and leaves `survival` empty.
+    let mut fetched_world = start();
+    let fetched_seed = fetched_world
+        .place_single_by_id(at(0, 2), "seed_tomato")
+        .unwrap();
+    fetched_world.shelve(fetched_seed);
+    fetched_world.keep_fetched(1, fetched_seed);
+    fetched_world.set_cargo_charges(fetched_seed, 1);
+    assert!(fetched_world
+        .sow_from_gear(1, at(7, 3), fetched_seed)
+        .is_err());
+    assert!(fetched_world.lay_terrain(at(7, 3), "t_dirtmound").is_ok());
+    assert!(fetched_world
+        .sow_from_gear(1, at(7, 3), fetched_seed)
+        .unwrap());
+    assert!(fetched_world.cargo_item(fetched_seed).is_none());
+    assert!(fetched_world.fetched_by(1).is_empty());
+    assert!(fetched_world.npc(1).unwrap().features.survival.is_none());
+    let reloaded = load(start(), &bytes(&fetched_world));
+    assert!(reloaded.crop_at(at(7, 3)).is_some());
+    assert!(reloaded.fetched_by(1).is_empty());
+}
+
+/// What: a companion builds `build_bench` using carried cargo materials
+/// (both starting stock and a `keep_fetched` `2x4`) and reloads cleanly.
+/// Why: `#175` item 1 (`planner.rs:636-662` + `drop_spent_gear`). How: put
+/// `2x4` x 3, `nail` (100-pack), and `hammer` in starting gear plus 1 fetched
+/// `2x4`, build `build_bench`, and assert reload succeeds cleanly.
+#[test]
+fn a_companion_builds_from_carried_cargo_and_fetched_stock() {
+    let blank = || {
+        let mut world = skilled_field("t_dirt", &["2x4", "2x4", "2x4", "nail", "hammer"], 0, 2, 0);
+        world.set_manual_pickup(true);
+        world
+    };
+    let mut world = blank();
+    let extra = world.place_single_by_id(at(4, 1), "2x4").unwrap();
+    world.shelve(extra);
+    world.keep_fetched(1, extra);
+    let zone_id = world
+        .add_loot_zone("CONSTRUCTION_BLUEPRINT", at(7, 3), at(7, 3))
+        .unwrap();
+    let options = checkout::data()
+        .loot_catalog()
+        .unwrap()
+        .blueprint("build_bench")
+        .unwrap()
+        .options(Default::default());
+    world.set_loot_zone_options(zone_id, options).unwrap();
+    work(&mut world, LaborKind::Build).unwrap();
+    finish(&mut world);
+    assert_eq!(
+        world
+            .map()
+            .at(at(7, 3))
+            .unwrap()
+            .furniture
+            .map(|f| f.id.as_str()),
+        Some("f_bench")
+    );
+    assert!(world.cargo_item(extra).is_none());
+    assert!(world.fetched_by(1).is_empty());
+    let loaded = load(blank(), &bytes(&world));
+    assert_eq!(
+        loaded
+            .map()
+            .at(at(7, 3))
+            .unwrap()
+            .furniture
+            .map(|f| f.id.as_str()),
+        Some("f_bench")
+    );
+    assert!(loaded.fetched_by(1).is_empty());
+    let nail = loaded
+        .npc(1)
+        .unwrap()
+        .gear
+        .as_ref()
+        .unwrap()
+        .carried
+        .iter()
+        .find_map(|&id| {
+            let it = loaded.cargo_item(id)?;
+            (loaded.item_id(it.kind) == "nail").then_some(it)
+        })
+        .expect("remaining nails");
+    assert_eq!(loaded.pack_charges_for(nail), Some(90));
+}
+
+/// What: restore rejects conflicting `job`+`cut`, future `cut.died`, and
+/// `Butcher`/`Dissect` without butchery rules. Why: `#175` item 3. How:
+/// tamper a live `LaborKind::Butcher` snapshot and assert `restore_snapshot`
+/// refuses each case.
+#[test]
+fn invalid_resident_labor_snapshots_are_refused() {
+    let blank = || skilled_field("t_dirt", &["knife_butcher"], 4, 0, 0);
+    let mut world = blank();
+    spawn_body_at(&mut world, at(7, 3), "mon_dog");
+    zone(&mut world, "LOOT_CORPSE", at(7, 3));
+    work(&mut world, LaborKind::Butcher).unwrap();
+    wait(&mut world, 100);
+    let raw: serde_json::Value = serde_json::from_str(&bytes(&world)).unwrap();
+    let check_bad = |mutate: &dyn Fn(&mut serde_json::Value)| {
+        let mut bad = raw.clone();
+        mutate(&mut bad);
+        let mut fresh = blank();
+        fresh.spawn_monster(at(7, 3), "mon_dog").unwrap();
+        assert!(fresh
+            .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+            .is_err());
+    };
+    check_bad(&|bad| {
+        bad["community"]["npcs"][0]["features"]["labor"]["cut"]["died"] =
+            json!(world.elapsed_moves() + 1);
+    });
+    check_bad(&|bad| {
+        let mut fake = Work::new(
+            &world,
+            crate::world::work::Job::named("sort_loot").unwrap(),
+            Order {
+                worker: Worker::Resident(1),
+                target: Target::Here,
+                pick: String::new(),
+                tool: None,
+                answer: Default::default(),
+            },
+            &Default::default(),
+        );
+        fake.zone = "valley".into();
+        fake.total = 100;
+        bad["community"]["npcs"][0]["features"]["labor"]["job"] =
+            serde_json::to_value(fake).unwrap();
+    });
+    check_bad(&|bad| {
+        bad["community"]["npcs"][0]["features"]["labor"]["cut"]["dissect"] = json!(true);
+    });
+    // Without lifecycle/butchery rules, `Butcher` and `Dissect` labor must be rejected.
+    let no_butchery = || field(Some(Wave::CURRENT), "t_dirt", &["knife_butcher"], 8);
+    let mut stripped = raw;
+    stripped["community"]["npcs"][0]["features"]["labor"]["cut"] = serde_json::Value::Null;
+    let mut nb = no_butchery();
+    assert!(nb
+        .restore_snapshot(&serde_json::from_value(stripped.clone()).unwrap(), |_| {
+            unreachable!()
+        })
+        .is_err());
+    stripped["community"]["npcs"][0]["features"]["labor"]["kind"] = json!("dissect");
+    let mut nb_dissect = no_butchery();
+    assert!(nb_dissect
+        .restore_snapshot(&serde_json::from_value(stripped).unwrap(), |_| {
+            unreachable!()
+        })
+        .is_err());
+}
+
 /// What: a companion with higher `survival` finishes butchery faster than an
 /// untrained companion. Why: `npc-work` companion skill speed. How: compare
 /// `resident_cut_moves` and total turns for `survival` 0 vs 6.

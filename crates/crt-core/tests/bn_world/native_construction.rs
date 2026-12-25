@@ -790,6 +790,7 @@ fn blueprint_chore_finishes_unfinished_site_and_imports_multi_activity() {
         });
     });
     let mut old_raw = serde_json::to_value(old_files.load().unwrap()).unwrap();
+    let with_multi = old_raw.clone();
     old_raw.as_object_mut().unwrap().remove("multi_task");
     rewind(&mut old_raw, "0.209.0");
     let old_save: BnSave = serde_json::from_value(old_raw).unwrap();
@@ -802,4 +803,10 @@ fn blueprint_chore_finishes_unfinished_site_and_imports_multi_activity() {
     old.enable_lifecycle(42).unwrap();
     old_save.populate_nearby(&mut old).unwrap();
     assert!(old.current_work().is_none());
+
+    // Retaining `multi_task` on an earlier release must be rejected by validate().
+    let mut forged = with_multi;
+    rewind(&mut forged, "0.209.0");
+    let forged_save: BnSave = serde_json::from_value(forged).unwrap();
+    assert!(forged_save.validate().is_err());
 }

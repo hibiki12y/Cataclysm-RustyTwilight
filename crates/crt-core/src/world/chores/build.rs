@@ -814,6 +814,10 @@ fn check(world: &World<'_>, work: &Work) -> Result<()> {
         work.order.target == Target::Here,
         "blueprint building has no target"
     );
+    ensure!(
+        work.order.worker == Worker::Survivor || world.in_wave(gates::NPC_WORK),
+        "resident cannot build blueprints in this save"
+    );
     let notes: Building = serde_json::from_value(work.notes.clone())?;
     let map = world
         .zone_map(&work.zone)
@@ -866,7 +870,9 @@ fn check(world: &World<'_>, work: &Work) -> Result<()> {
         }
         Some(BuildAct::Deconstruct(id)) => {
             ensure!(
-                notes.site.is_some() && map.catalog().takedown(&id).is_some(),
+                world.in_wave(gates::ITEMS_DECONSTRUCTION_TAKE_APART)
+                    && notes.site.is_some()
+                    && map.catalog().takedown(&id).is_some(),
                 "invalid deconstruction step"
             );
         }
@@ -1179,5 +1185,20 @@ mod tests {
         assert_eq!(rest.end, WorkEnd::Finished);
         assert!(furniture(&loaded, at(3, 1)).is_none());
         assert_eq!(state(&loaded), state(&calm));
+
+        // Earlier release without deconstruction take-apart rejects it.
+        let old_wave = Wave::of_release("0.209.0");
+        let mut old_world = setup(old_wave);
+        let before = state(&old_world);
+        assert!(start_job(&mut old_world, u32::MAX).is_err());
+        assert_eq!(state(&old_world), before);
+        let mut work = Work::new(&world, &BUILD, order(), &Default::default());
+        start(&mut world, &mut work).unwrap();
+        let mut notes: Building = serde_json::from_value(work.notes.clone()).unwrap();
+        notes.act = Some(BuildAct::Deconstruct("deconstruct_simple_furniture".into()));
+        work.notes = serde_json::to_value(notes).unwrap();
+        assert!(check(&old_world, &work).is_err());
+        work.order.worker = Worker::Resident(1);
+        assert!(check(&old_world, &work).is_err());
     }
 }

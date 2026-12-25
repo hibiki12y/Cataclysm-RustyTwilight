@@ -354,7 +354,10 @@ impl<'a> World<'a> {
             return Ok(false);
         }
         self.plant_seed(p, cell, id, item.kind)?;
-        if !self.consume_cargo_portion(id) {
+        let count = self.pack_charges_for(item).unwrap_or(1);
+        if count > 1 {
+            self.set_cargo_charges(id, count - 1);
+        } else if !self.consume_cargo_portion(id) {
             self.drop_spent_gear(npc, id);
         }
         Ok(true)

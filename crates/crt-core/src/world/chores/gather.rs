@@ -383,27 +383,33 @@ impl World<'_> {
             Kind::Dissect => qual("CUT_FINE"),
             Kind::Trees | Kind::Planks => qual("AXE"),
             Kind::Fish => qual("FISHING"),
-            Kind::Mine => Requirements {
-                components: Vec::new(),
-                tools: vec![vec![
-                    Component {
-                        id: "pickaxe".into(),
-                        count: -1,
-                        recoverable: false,
-                    },
-                    Component {
-                        id: "jackhammer".into(),
-                        count: 10,
-                        recoverable: false,
-                    },
-                    Component {
-                        id: "elec_jackhammer".into(),
-                        count: 3500,
-                        recoverable: false,
-                    },
-                ]],
-                qualities: Vec::new(),
-            },
+            Kind::Mine => {
+                let mut tools = Vec::new();
+                for def in self.map().catalog().item_definitions() {
+                    let is_jackhammer = def.use_actions.contains("JACKHAMMER")
+                        || def.uses.values().any(|used| used.action == "JACKHAMMER");
+                    if is_jackhammer {
+                        let count = i32::try_from(def.charges_per_use.max(1)).unwrap_or(i32::MAX);
+                        tools.push(Component {
+                            id: def.id.clone(),
+                            count,
+                            recoverable: false,
+                        });
+                    } else if def.flags.contains("DIG_TOOL") {
+                        tools.push(Component {
+                            id: def.id.clone(),
+                            count: -1,
+                            recoverable: false,
+                        });
+                    }
+                }
+                tools.sort_by(|a, b| a.id.cmp(&b.id));
+                Requirements {
+                    components: Vec::new(),
+                    tools: vec![tools],
+                    qualities: Vec::new(),
+                }
+            }
         }
     }
 
@@ -1040,6 +1046,12 @@ fn check(world: &World<'_>, work: &Work, kind: Kind) -> Result<()> {
         "zone work has no target"
     );
     ensure!(Kind::of(&work.job) == Some(kind), "unexpected zone work");
+    ensure!(open(world, kind), "zone work is unavailable in this save");
+    ensure!(
+        work.order.worker == Worker::Survivor
+            || (matches!(kind, Kind::Mine | Kind::Planks) && world.in_wave(gates::NPC_WORK)),
+        "resident cannot run this zone work"
+    );
     let notes = notes_of(work)?;
     let map = world
         .zone_map(&work.zone)
@@ -1049,6 +1061,7 @@ fn check(world: &World<'_>, work: &Work, kind: Kind) -> Result<()> {
         notes.goal.into_iter().all(inside) && notes.bad.iter().copied().all(inside),
         "invalid zone work squares"
     );
+    ensure!(notes.fetches <= FETCH_LIMIT, "too many tool fetches");
     ensure!(
         [&notes.skipped, &notes.reported].into_iter().all(|set| {
             set.len() <= MOST_REASONS

@@ -392,6 +392,14 @@ fn a_missing_tool_is_fetched_from_a_loot_zone() {
     let first = run(&mut w, "multi_mine", 100);
     assert_eq!(first.end, WorkEnd::Spent);
     let saved = save(&w);
+    let mut bad = saved.clone();
+    bad["features"]["work"]["work"]["notes"]["fetches"] = json!(FETCH_LIMIT + 1);
+    let mut bad_loaded = blank(Wave::CURRENT);
+    assert!(bad_loaded
+        .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| Ok(blank(
+            Wave::CURRENT
+        )))
+        .is_err());
     let mut loaded = blank(Wave::CURRENT);
     loaded
         .restore_snapshot(&serde_json::from_value(saved).unwrap(), |_| {
@@ -406,6 +414,53 @@ fn a_missing_tool_is_fetched_from_a_loot_zone() {
     assert!(w
         .instances()
         .any(|it| w.item_id(it.kind) == "pickaxe" && it.position.is_none()));
+
+    // Catalog-derived mining requirements also accept `propick_alpha` (`DIG_TOOL`)
+    // and `elec_jackhammer` at its BN `charges_per_use` (200), not hardcoded 3500.
+    let mut propick_world = blank(Wave::CURRENT);
+    propick_world.set_manual_pickup(false);
+    propick_world
+        .place_item_by_id(p(0, 0), "backpack", 1)
+        .unwrap();
+    let pack = propick_world.instances().next().unwrap().id;
+    propick_world.apply(crate::Action::Pickup(pack));
+    if propick_world.load().storage_ml < 15_000 {
+        propick_world.apply(crate::Action::ToggleInstance(pack));
+    }
+    propick_world.set_manual_pickup(true);
+    let ej_req = propick_world.tool_requirements(Kind::Mine);
+    let ej_count = ej_req.tools[0]
+        .iter()
+        .find(|c| c.id == "elec_jackhammer")
+        .map(|c| c.count);
+    assert_eq!(ej_count, Some(200));
+    propick_world
+        .place_item_by_id(p(5, 2), "propick_alpha", 1)
+        .unwrap();
+    zone(&mut propick_world, "LOOT_WORKSHOP_TOOLS", p(5, 2), p(5, 2));
+    zone(&mut propick_world, "MINING", p(1, 1), p(1, 1));
+    let mined = run(&mut propick_world, "multi_mine", ALL);
+    assert_eq!(mined.end, WorkEnd::Finished, "{:?}", said(&mined));
+    assert_eq!(terrain(&propick_world, p(1, 1)), "t_rock_floor");
+
+    // Closed-gate and resident-worker `check()` guards reject invalid jobs.
+    let old_w = blank(Wave::of_release("0.209.0").unwrap());
+    let mut work = Work::new(
+        &w,
+        &DISSECT,
+        Order {
+            worker: Worker::Resident(1),
+            target: Target::Here,
+            pick: String::new(),
+            tool: None,
+            answer: Default::default(),
+        },
+        &Default::default(),
+    );
+    work.notes = json!({});
+    assert!(check(&w, &work, Kind::Dissect).is_err());
+    work.order.worker = Worker::Survivor;
+    assert!(check(&old_w, &work, Kind::Dissect).is_err());
 }
 
 /// What: zone dissection matches single `dissect` in time and drops, skips

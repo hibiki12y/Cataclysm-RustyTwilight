@@ -416,6 +416,10 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
 
 fn check(world: &World<'_>, work: &Work) -> Result<()> {
     ensure!(work.order.target == Target::Here, "farming has no target");
+    ensure!(
+        work.order.worker == Worker::Survivor || world.in_wave(gates::NPC_WORK),
+        "resident cannot farm plots in this save"
+    );
     let notes: Farming = serde_json::from_value(work.notes.clone())?;
     let map = world
         .zone_map(&work.zone)
@@ -581,6 +585,19 @@ mod tests {
         });
         bad.notes = serde_json::to_value(&restored).unwrap();
         assert!(check(&w, &bad).is_err());
+
+        // Earlier release refuses a resident worker on `farm_plots`.
+        let old_w = yard(Wave::of_release("0.209.0"));
+        let resident_order = Order {
+            worker: Worker::Resident(1),
+            target: Target::Here,
+            pick: String::new(),
+            tool: None,
+            answer: Default::default(),
+        };
+        let mut resident_work = Work::new(&w, &FARM, resident_order, &Default::default());
+        resident_work.notes = serde_json::to_value(Farming::default()).unwrap();
+        assert!(check(&old_w, &resident_work).is_err());
 
         // A stale Harvest on a tile with no crop must skip `Blocked` and pop the square.
         let mut stale = Farming {

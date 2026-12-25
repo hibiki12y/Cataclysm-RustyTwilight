@@ -170,6 +170,9 @@ impl<'a> World<'a> {
         next.clear_site_marker(p);
         next.record_site(p, Work::Gone);
         next.finish_build(p, plan, cell)?;
+        if next.current_build().is_some_and(|job| job.target == p) {
+            next.cancel_build();
+        }
         *self = next;
         Ok(true)
     }

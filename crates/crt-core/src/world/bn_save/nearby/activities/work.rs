@@ -549,6 +549,7 @@ impl World<'_> {
             return Ok(());
         }
         if (job.check)(&trial, &work).is_ok() {
+            *self = trial;
             self.set_imported_work(work);
         }
         Ok(())

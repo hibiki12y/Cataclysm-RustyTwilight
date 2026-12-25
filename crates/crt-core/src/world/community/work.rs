@@ -138,6 +138,20 @@ pub(super) const LABOR: Feature = Feature {
             .zone_map(&labor.zone)
             .context("work of a resident on an unknown floor")?;
         ensure!(
+            labor.job.is_none() || labor.cut.is_none(),
+            "conflicting resident work state"
+        );
+        ensure!(
+            match labor.kind {
+                LaborKind::Butcher => world.butchery_methods_enabled(),
+                LaborKind::Dissect => {
+                    world.butchery_methods_enabled() && world.in_wave(gates::ITEMS_DISSECTION)
+                }
+                _ => true,
+            },
+            "unavailable resident labor"
+        );
+        ensure!(
             labor.skipped.iter().all(|&p| map.at(p).is_some()),
             "invalid skipped squares"
         );
@@ -148,7 +162,10 @@ pub(super) const LABOR: Feature = Feature {
                 labor.kind == LaborKind::Butcher
             };
             ensure!(
-                matches_kind && map.at(cut.at).is_some() && (1..=MOST_CUT).contains(&cut.left),
+                matches_kind
+                    && map.at(cut.at).is_some()
+                    && cut.died <= world.elapsed_moves
+                    && (1..=MOST_CUT).contains(&cut.left),
                 "invalid butchering of a resident"
             );
         }
