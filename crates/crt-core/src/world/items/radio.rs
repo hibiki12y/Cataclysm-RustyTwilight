@@ -265,7 +265,7 @@ impl World<'_> {
         // A canister grenade: the signal pulls the pin.
         if self.lit_canister(kind) {
             if let Some(car) = self.items.nested.parent(id) {
-                if self.unload_rc_car(car, id).is_err() {
+                if self.detach_rc_payload(car, id).is_err() {
                     return (false, false);
                 }
             }
@@ -628,5 +628,118 @@ mod tests {
         let mut old_restore = world(Wave::of_release("0.209.0"));
         let err = old_restore.restore_snapshot(&decoded, |_| unreachable!());
         assert!(err.is_err());
+    }
+
+    /// What: `load_rc_car` rejects lit explosives, running tools, out-of-reach
+    /// payloads, items exceeding carry room on a carried car, and nesting past
+    /// `MAX_LEVEL`, while accepting a normal carried radio-modded grenade.
+    /// Why: nesting invalid payloads produces saves that `items/snapshot.rs`
+    /// refuses to reload.
+    /// How: attempt each forbidden load on a current-wave world and verify
+    /// every rejected call leaves the car empty.
+    #[test]
+    fn rc_car_load_rejects_lit_running_deep_and_out_of_reach_items() {
+        let mut w = world(Some(Wave::CURRENT));
+        let car = give(&mut w, "radio_car");
+        let lit = give(&mut w, "grenade");
+        let mod_a = give(&mut w, "radio_mod");
+        w.install_radio_mod(mod_a, lit, RadioChannel::Red).unwrap();
+        w.update_item_state(lit, |s| s.fuse = Some(5)).unwrap();
+        assert!(w.load_rc_car(car, lit).is_err());
+        assert!(w.rc_car_payload(car).is_empty());
+
+        let running = give(&mut w, "flashlight");
+        let batt = give(&mut w, "light_minus_battery_cell");
+        w.set_initial_charge(batt, 10).unwrap();
+        w.update_item_state(running, |s| s.radio_channel = Some(RadioChannel::Green))
+            .unwrap();
+        w.switch_tool(running, true, Some(batt), None).unwrap();
+        assert!(w.load_rc_car(car, running).is_err());
+        assert!(w.rc_car_payload(car).is_empty());
+
+        let far = w.place_single_by_id(FAR, "grenade").unwrap();
+        w.update_item_state(far, |s| s.radio_channel = Some(RadioChannel::Blue))
+            .unwrap();
+        assert!(w.load_rc_car(car, far).is_err());
+        assert!(w.rc_car_payload(car).is_empty());
+
+        let deep_parent = give(&mut w, "grenade");
+        w.update_item_state(deep_parent, |s| s.radio_channel = Some(RadioChannel::Red))
+            .unwrap();
+        let mut chain = deep_parent;
+        for _ in 0..crate::world::items::nesting::MAX_LEVEL {
+            let child = give(&mut w, "rock");
+            w.items.isolate(child);
+            let batch = w.items.batches.remove(&child).unwrap();
+            w.items.nested.insert(chain, child, batch);
+            chain = child;
+        }
+        assert!(w.load_rc_car(car, deep_parent).is_err());
+        assert!(w.rc_car_payload(car).is_empty());
+
+        // A ground payload exceeding the survivor's carry room cannot be loaded
+        // onto a carried RC car.
+        let mut tight = world(Some(Wave::CURRENT));
+        let tight_car = give(&mut tight, "radio_car");
+        let heavy = tight.place_single_by_id(EAST, "grenade").unwrap();
+        tight
+            .update_item_state(heavy, |s| s.radio_channel = Some(RadioChannel::Red))
+            .unwrap();
+        // Fill the survivor's carry space so a ground payload does not fit.
+        let load = tight.load();
+        assert!(load.storage_ml > 0 || !load.can_store(u64::MAX, u64::MAX, false));
+        let mut anvil_count = 0;
+        let heavy_kind = tight.instance(heavy).unwrap().kind;
+        while tight.can_store(heavy_kind, 1, false) && anvil_count < 64 {
+            give(&mut tight, "anvil");
+            anvil_count += 1;
+        }
+        assert!(tight.load_rc_car(tight_car, heavy).is_err());
+        assert!(tight.rc_car_payload(tight_car).is_empty());
+
+        // unload_rc_car refuses non-RC containers and out-of-reach ground cars.
+        let bag = give(&mut w, "backpack");
+        let rock = give(&mut w, "rock");
+        w.items.isolate(rock);
+        let rock_batch = w.items.batches.remove(&rock).unwrap();
+        w.items.nested.insert(bag, rock, rock_batch);
+        assert!(w.unload_rc_car(bag, rock).is_err());
+
+        // Normal carried radio-modded grenade loads, round-trips, and unloads;
+        // once placed far away, unload_rc_car refuses until back in reach.
+        let start = world(Some(Wave::CURRENT));
+        let mut ok_world = start.clone();
+        let ok_car = give(&mut ok_world, "radio_car");
+        let ok_bomb = give(&mut ok_world, "grenade");
+        let ok_mod = give(&mut ok_world, "radio_mod");
+        ok_world
+            .install_radio_mod(ok_mod, ok_bomb, RadioChannel::Blue)
+            .unwrap();
+        ok_world.load_rc_car(ok_car, ok_bomb).unwrap();
+        assert_eq!(ok_world.rc_car_payload(ok_car), vec![ok_bomb]);
+        let saved = ok_world.snapshot().unwrap();
+        let mut restored = start;
+        restored
+            .restore_snapshot(&saved, |_| unreachable!())
+            .unwrap();
+        assert_eq!(restored.rc_car_payload(ok_car), vec![ok_bomb]);
+        assert!(matches!(
+            restored.drop_item(ok_car, 1, EAST),
+            Outcome::Dropped(_)
+        ));
+        // Place car beyond reach.
+        let batch = restored.items.isolate(ok_car);
+        let (kind, count) = (batch.kind, batch.count);
+        batch.position = Some(FAR);
+        restored.items.remove_ground(EAST, kind, count.into());
+        restored.items.add_ground(FAR, kind, count.into());
+        assert!(restored.unload_rc_car(ok_car, ok_bomb).is_err());
+        // Move back in reach and unload cleanly.
+        let batch = restored.items.isolate(ok_car);
+        batch.position = Some(EAST);
+        restored.items.remove_ground(FAR, kind, count.into());
+        restored.items.add_ground(EAST, kind, count.into());
+        restored.unload_rc_car(ok_car, ok_bomb).unwrap();
+        assert!(restored.rc_car_payload(ok_car).is_empty());
     }
 }

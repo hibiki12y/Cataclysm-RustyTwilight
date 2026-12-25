@@ -290,7 +290,10 @@ impl<'a> World<'a> {
                 let delay = next.trap_delay();
                 if delay > 0 {
                     next.advance_clock(Outcome::Waited, 0, self.elapsed_cost(delay), self.load());
+                } else {
+                    next.settle_residents();
                 }
+                next.prune_lost_conjurations();
                 *self = next;
                 return Ok(None);
             }

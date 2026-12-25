@@ -252,6 +252,11 @@ pub struct Annotation {
 pub(crate) struct Annotations(Arc<Vec<Annotation>>);
 
 impl Annotations {
+    #[cfg(test)]
+    pub(crate) fn push_for_test(&mut self, position: Point, note: Note) {
+        Arc::make_mut(&mut self.0).push(Annotation { position, note });
+    }
+
     /// Move every note, or drop it where `to` gives no square.
     pub(crate) fn relocate(mut self, to: impl Fn(Point) -> Option<Point>) -> Self {
         if !self.0.is_empty() {

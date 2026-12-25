@@ -19,7 +19,7 @@ pub(in crate::world) use import::stays_inside;
 pub(in crate::world::items) use reach::visits_contents;
 
 /// Every item inside another is below this level. The outermost item is at 0.
-pub(super) const MAX_LEVEL: usize = 24;
+pub(in crate::world::items) const MAX_LEVEL: usize = 24;
 
 /// Why a solid item cannot go into or out of a container.
 #[derive(Clone, Debug, Eq, PartialEq)]

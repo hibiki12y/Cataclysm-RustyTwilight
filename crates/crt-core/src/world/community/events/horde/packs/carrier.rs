@@ -196,7 +196,7 @@ impl<'a> World<'a> {
         trip.released.is_none().then_some(trip.cage)
     }
 
-    pub(in crate::world::community) fn occupied_carrier(&self, id: u64) -> bool {
+    pub(in crate::world) fn occupied_carrier(&self, id: u64) -> bool {
         self.community.as_ref().is_some_and(|c| {
             c.state
                 .cat_trips
