@@ -398,6 +398,9 @@ pub struct Catalog {
     pub(crate) climate: environment::Climate,
     emissions: emit::Emissions,
     builds: BTreeMap<String, Construction>,
+    builds_by_group: BTreeMap<String, Vec<String>>,
+    builds_by_post_terrain: BTreeMap<String, Vec<String>>,
+    builds_by_post_furniture: BTreeMap<String, Vec<String>>,
     special_builds: BTreeMap<String, Construction>,
     compactions: compaction::Compactions,
     takedown: deconstruct::Takedowns,
@@ -1625,6 +1628,9 @@ impl Sources {
             emissions: self.emissions,
             compactions: self.compactions,
             builds,
+            builds_by_group: BTreeMap::new(),
+            builds_by_post_terrain: BTreeMap::new(),
+            builds_by_post_furniture: BTreeMap::new(),
             special_builds,
             takedown,
             gates: self.gates,
@@ -1649,6 +1655,7 @@ impl Sources {
         catalog.groups.validate(&catalog)?;
         catalog.item_groups.migrate(&self.migrations);
         construction::migrate_byproducts(&mut catalog.builds, &self.migrations);
+        catalog.index_constructions();
         catalog.item_groups.validate(&catalog)?;
         catalog.read_takedown_blocks(self.mission_only, &self.migrations)?;
         validate_palettes(&catalog)?;

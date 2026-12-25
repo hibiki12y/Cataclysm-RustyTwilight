@@ -441,7 +441,12 @@ impl World<'_> {
         }
         // Cargo can include a folded vehicle, whose volume comes from its
         // own saved mounts. Check sizes after resolving all package links.
-        self.fleet.as_mut().expect("enabled").state = saved.clone();
+        let mut restored = saved.clone();
+        let data = self.fleet.as_ref().expect("enabled").data.clone();
+        for v in &mut restored.vehicles {
+            v.sync_part_ids(&data);
+        }
+        self.fleet.as_mut().expect("enabled").state = restored;
         let data = &self.fleet.as_ref().expect("enabled").data;
         for v in &saved.vehicles {
             if let Some(id) = v.folded_item {

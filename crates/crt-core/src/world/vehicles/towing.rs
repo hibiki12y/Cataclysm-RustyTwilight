@@ -450,6 +450,7 @@ impl World<'_> {
             return false;
         };
         *self.vehicle_mut(id) = next;
+        self.refresh_vehicle_sight();
         true
     }
 

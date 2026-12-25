@@ -442,6 +442,17 @@ impl PartFlags {
     pub(crate) const MUFFLER: u64 = 1 << 49;
     pub(crate) const HALF_HEIGHT: u64 = 1 << 50;
     pub(crate) const INITIAL_PART: u64 = 1 << 51;
+    pub(crate) const OBSTACLE: u64 = 1 << 52;
+    pub(crate) const OPENCLOSE_INSIDE: u64 = 1 << 53;
+    pub(crate) const MULTISQUARE: u64 = 1 << 54;
+    pub(crate) const COVERED: u64 = 1 << 55;
+    pub(crate) const RAIL: u64 = 1 << 56;
+    pub(crate) const FLOATS: u64 = 1 << 57;
+    pub(crate) const FLUIDTANK: u64 = 1 << 58;
+    pub(crate) const MANUAL: u64 = 1 << 59;
+    pub(crate) const CIRCLE_LIGHT: u64 = 1 << 60;
+    /// Synthetic bit set when any flag ends with `"_LIGHT"`.
+    pub(crate) const ANY_LIGHT: u64 = 1 << 61;
 
     #[inline]
     pub(crate) fn bit(name: &str) -> u64 {
@@ -498,12 +509,28 @@ impl PartFlags {
             "MUFFLER" => Self::MUFFLER,
             "HALF_HEIGHT" => Self::HALF_HEIGHT,
             "INITIAL_PART" => Self::INITIAL_PART,
+            "OBSTACLE" => Self::OBSTACLE,
+            "OPENCLOSE_INSIDE" => Self::OPENCLOSE_INSIDE,
+            "MULTISQUARE" => Self::MULTISQUARE,
+            "COVERED" => Self::COVERED,
+            "RAIL" => Self::RAIL,
+            "FLOATS" => Self::FLOATS,
+            "FLUIDTANK" => Self::FLUIDTANK,
+            "MANUAL" => Self::MANUAL,
+            "CIRCLE_LIGHT" => Self::CIRCLE_LIGHT,
             _ => 0,
         }
     }
 
     pub(crate) fn from_names(names: &BTreeSet<String>) -> Self {
-        Self(names.iter().fold(0, |acc, name| acc | Self::bit(name)))
+        Self(names.iter().fold(0, |acc, name| {
+            let light = if name.ends_with("_LIGHT") {
+                Self::ANY_LIGHT
+            } else {
+                0
+            };
+            acc | Self::bit(name) | light
+        }))
     }
 
     pub(crate) const fn has(self, mask: u64) -> bool {
@@ -757,6 +784,15 @@ mod tests {
             "MUFFLER",
             "HALF_HEIGHT",
             "INITIAL_PART",
+            "OBSTACLE",
+            "OPENCLOSE_INSIDE",
+            "MULTISQUARE",
+            "COVERED",
+            "RAIL",
+            "FLOATS",
+            "FLUIDTANK",
+            "MANUAL",
+            "CIRCLE_LIGHT",
         ];
         let mut seen = 0u64;
         for name in part_names {
@@ -764,9 +800,15 @@ mod tests {
             assert!(b != 0 && b & seen == 0, "part flag {name}");
             seen |= b;
             let set: BTreeSet<String> = [name.to_owned()].into_iter().collect();
-            assert_eq!(PartFlags::from_names(&set).0, b);
+            let want = b | if name.ends_with("_LIGHT") {
+                PartFlags::ANY_LIGHT
+            } else {
+                0
+            };
+            assert_eq!(PartFlags::from_names(&set).0, want);
         }
         assert_eq!(PartFlags::bit("UNKNOWN_PART_FLAG"), 0);
+        assert_eq!(PartFlags::bit("ANY_LIGHT"), 0);
     }
 
     /// What: shipped BN terrain, furniture, items, monsters, species, and

@@ -123,9 +123,9 @@ impl World<'_> {
         let id = fleet.state.vehicles.len() as u32 + 1;
         let zone = self.active_zone();
         let mut vehicle = Vehicle::new(id, "none", zone, origin, Direction::East);
-        vehicle
-            .parts
-            .push(VehiclePart::new(part, [0, 0], d.durability));
+        let mut vp = VehiclePart::new(part, [0, 0], d.durability);
+        vp.part_id = super::PartCache(fleet.data.part_id(part));
+        vehicle.parts.push(vp);
         next.fleet
             .as_mut()
             .expect("enabled")

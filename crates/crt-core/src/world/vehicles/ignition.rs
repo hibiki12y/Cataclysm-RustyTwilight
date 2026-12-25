@@ -185,6 +185,7 @@ impl World<'_> {
             return;
         }
         let data = self.fleet.as_ref().expect("enabled").data.clone();
+        let mut broke_part = false;
         for &(id, status) in made {
             let mut rolls = ignition_dice(seed, KIND_LOCK, id, 0);
             let locked = match status {
@@ -201,14 +202,18 @@ impl World<'_> {
             let v = self.vehicle_mut(id);
             if break_alarm {
                 for part in &mut v.parts {
-                    if data.parts()[&part.part].flags.contains("SECURITY") {
+                    if data.part_def(part).flags.contains("SECURITY") && part.hp != 0 {
                         part.hp = 0;
+                        broke_part = true;
                     }
                 }
             }
             if can_lock {
                 v.set_ignition(|ig| ig.locked = true);
             }
+        }
+        if broke_part {
+            self.refresh_vehicle_sight();
         }
     }
 

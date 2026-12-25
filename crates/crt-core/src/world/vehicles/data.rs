@@ -143,6 +143,10 @@ const MOUNT_FIELDS: &[&str] = &["x", "y", "part", "parts", "fuel"];
 
 #[derive(Clone, Debug, Serialize)]
 pub struct PartDefinition {
+    #[serde(skip)]
+    pub(super) id: u16,
+    #[serde(skip)]
+    pub(super) location_rank: u8,
     pub item: String,
     pub location: String,
     pub symbol: char,
@@ -208,6 +212,10 @@ pub(super) struct Rules {
     pub groups: BTreeMap<String, Vec<(String, u32)>>,
     pub placements: BTreeMap<String, Vec<super::place::Variant>>,
     pub fuel_j: BTreeMap<String, u32>,
+    #[serde(skip)]
+    pub parts_vec: Vec<PartDefinition>,
+    #[serde(skip)]
+    pub part_ids: BTreeMap<String, u16>,
     #[serde(skip)]
     pub start: Option<Value>,
     #[serde(skip)]
@@ -344,6 +352,8 @@ fn read_part(row: &Value) -> Result<PartDefinition> {
         )?)
     };
     Ok(PartDefinition {
+        id: 0,
+        location_rank: location_rank(text(&row["location"])),
         bash_resist: protection("bash")?,
         rotor_diameter: u16::try_from(integer("rotor_diameter")?)?,
         bullet_resist: protection("bullet")?,
@@ -613,6 +623,44 @@ impl VehicleCatalog {
         let mut hash = Fingerprint::new();
         hash.record(&rules)?;
         rules.hash = hash.finish();
+        for (idx, (name, def)) in rules.parts.iter_mut().enumerate() {
+            let id = u16::try_from(idx).context("too many vehicle part definitions")?;
+            def.id = id;
+            def.location_rank = location_rank(&def.location);
+            rules.part_ids.insert(name.clone(), id);
+            rules.parts_vec.push(def.clone());
+        }
         Ok(Self(Arc::new(rules)))
+    }
+
+    #[inline]
+    pub(super) fn part_id(&self, name: &str) -> Option<u16> {
+        self.0.part_ids.get(name).copied()
+    }
+
+    #[inline]
+    pub(super) fn part_def(&self, part: &super::VehiclePart) -> &PartDefinition {
+        if let Some(id) = part.part_id.0 {
+            if let Some(def) = self.0.parts_vec.get(usize::from(id)) {
+                return def;
+            }
+        }
+        &self.0.parts[&part.part]
+    }
+}
+
+/// The order of the parts on one mount, from BN `vpart_info` `list_order`.
+pub(super) fn location_rank(location: &str) -> u8 {
+    match location {
+        "structure" => 1,
+        "armor" => 2,
+        "on_roof" => 3,
+        "roof" => 4,
+        "on_cargo" => 6,
+        "center" => 7,
+        "engine_block" => 8,
+        "fuel_source" => 9,
+        "under" | "on_battery_mount" => 10,
+        _ => 5,
     }
 }

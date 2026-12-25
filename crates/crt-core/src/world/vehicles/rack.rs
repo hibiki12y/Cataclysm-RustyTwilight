@@ -343,6 +343,7 @@ impl World<'_> {
         });
         next.vehicle_mut(target_id).speed = 0;
         next.vehicle_mut(target_id).engine_on = false;
+        next.refresh_vehicle_sight();
         *self = next;
         Ok(target_id)
     }
@@ -461,6 +462,7 @@ impl World<'_> {
         v.origin = origin;
         v.zone = zone;
         v.systems.racked = None;
+        next.refresh_vehicle_sight();
         *self = next;
         Ok(target_id)
     }

@@ -10,7 +10,7 @@ use super::{
     systems::{Ground, System},
     Vehicle, VehicleCatalog, World,
 };
-use crate::{world::gates, Map, Point};
+use crate::{catalog::flags::PartFlags, world::gates, Map, Point};
 use std::collections::BTreeSet;
 
 /// BN `water_density` in kg/m^3.
@@ -91,26 +91,31 @@ fn water_cost(drag: f64) -> u16 {
 
 fn ground_cost(world: &World<'_>, v: &Vehicle, map: &Map<'_>, at: Point) -> Option<Ground> {
     let data = &world.fleet.as_ref()?.data;
-    let mass_kg = world.propulsion_mass_kg(v, data);
-    if is_deep_water(map, at) {
-        let metrics = v.water_metrics(data, mass_kg);
-        if metrics.can_float {
-            return Some(Ground::Open(water_cost(metrics.water_drag)));
+    let deep = is_deep_water(map, at);
+    let swim = !deep && is_swimmable(map, at);
+    let counts = v.propulsion_counts(data);
+    if deep {
+        if !counts.has_floats {
+            return None;
         }
-        return v
-            .working(data)
-            .any(|(_, d)| d.flags.contains("FLOATS"))
-            .then_some(Ground::Barred);
+        let mass_kg = world.propulsion_mass_kg(v, data);
+        let metrics = v.water_metrics(data, mass_kg);
+        return Some(if metrics.can_float {
+            Ground::Open(water_cost(metrics.water_drag))
+        } else {
+            Ground::Barred
+        });
     }
-    if v.can_use_rails(data) {
+    if counts.can_use_rails() {
         return if is_rail_tile(map, at) && map.standing_cost(at).is_some() {
             Some(Ground::Open(RAIL_MOVE_COST))
         } else {
             Some(Ground::Barred)
         };
     }
-    if v.is_boat_only(data) {
-        if is_swimmable(map, at) {
+    if counts.is_boat_only() {
+        if swim {
+            let mass_kg = world.propulsion_mass_kg(v, data);
             let metrics = v.water_metrics(data, mass_kg);
             if metrics.can_float {
                 return Some(Ground::Open(water_cost(metrics.water_drag)));
@@ -118,7 +123,8 @@ fn ground_cost(world: &World<'_>, v: &Vehicle, map: &Map<'_>, at: Point) -> Opti
         }
         return Some(Ground::Barred);
     }
-    if is_swimmable(map, at) && v.is_amphibious(data) {
+    if swim && counts.is_amphibious() {
+        let mass_kg = world.propulsion_mass_kg(v, data);
         let metrics = v.water_metrics(data, mass_kg);
         if metrics.can_float {
             return Some(Ground::Open(water_cost(metrics.water_drag)));
@@ -130,23 +136,69 @@ fn ground_cost(world: &World<'_>, v: &Vehicle, map: &Map<'_>, at: Point) -> Opti
 /// True when every working `RAIL` wheel of `to` rests on a `RAIL` tile.
 pub(super) fn rail_turn_allowed(map: &Map<'_>, v: &Vehicle, data: &VehicleCatalog) -> bool {
     v.working(data)
-        .filter(|(_, d)| d.flags.contains("WHEEL") && d.flags.contains("RAIL"))
+        .filter(|(_, d)| d.flag_bits.has(PartFlags::WHEEL) && d.flag_bits.has(PartFlags::RAIL))
         .all(|(p, _)| v.position(p.offset).is_some_and(|at| is_rail_tile(map, at)))
 }
 
+struct PropulsionCounts {
+    wheels: usize,
+    rail_wheels: usize,
+    has_floats: bool,
+    has_land_wheels: bool,
+}
+
+impl PropulsionCounts {
+    fn can_use_rails(&self) -> bool {
+        self.rail_wheels > 0 && self.wheels == self.rail_wheels
+    }
+
+    fn is_boat_only(&self) -> bool {
+        self.has_floats && self.wheels == 0
+    }
+
+    fn is_amphibious(&self) -> bool {
+        self.has_floats && self.has_land_wheels
+    }
+}
+
 impl Vehicle {
+    fn propulsion_counts(&self, data: &VehicleCatalog) -> PropulsionCounts {
+        let mut counts = PropulsionCounts {
+            wheels: 0,
+            rail_wheels: 0,
+            has_floats: false,
+            has_land_wheels: false,
+        };
+        for (_, d) in self.working(data) {
+            if d.flag_bits.has(PartFlags::FLOATS) {
+                counts.has_floats = true;
+            }
+            if d.flag_bits.has(PartFlags::WHEEL) {
+                counts.wheels += 1;
+                if d.flag_bits.has(PartFlags::RAIL) {
+                    counts.rail_wheels += 1;
+                } else {
+                    counts.has_land_wheels = true;
+                }
+            }
+        }
+        counts
+    }
+
     /// BN `vehicle::coeff_water_drag` and `vehicle::max_buoyancy` using total
     /// vehicle mass (parts, fuel, cargo, and boarded people when aboard).
     pub fn water_metrics(&self, data: &VehicleCatalog, mass_kg: f64) -> WaterMetrics {
-        let has_any_floats = self.working(data).any(|(_, d)| d.flags.contains("FLOATS"));
+        let has_any_floats = self
+            .working(data)
+            .any(|(_, d)| d.flag_bits.has(PartFlags::FLOATS));
 
         let mut hull: Vec<(i16, bool)> = self
             .parts
             .iter()
             .filter_map(|p| {
-                let def = data.parts().get(&p.part)?;
+                let def = data.part_def(p);
                 (p.hp > 0 && def.location == "under")
-                    .then_some((p.offset[1], def.flags.contains("FLOATS")))
+                    .then_some((p.offset[1], def.flag_bits.has(PartFlags::FLOATS)))
             })
             .collect();
         if hull.is_empty() && has_any_floats {
@@ -154,9 +206,9 @@ impl Vehicle {
                 .parts
                 .iter()
                 .filter_map(|p| {
-                    let def = data.parts().get(&p.part)?;
+                    let def = data.part_def(p);
                     (p.hp > 0 && def.location == "structure")
-                        .then_some((p.offset[1], def.flags.contains("FLOATS")))
+                        .then_some((p.offset[1], def.flag_bits.has(PartFlags::FLOATS)))
                 })
                 .collect();
         }
@@ -210,33 +262,17 @@ impl Vehicle {
     /// BN `vehicle::can_use_rails`: at least one working `RAIL` wheel, and no
     /// mixed non-rail wheels.
     pub fn can_use_rails(&self, data: &VehicleCatalog) -> bool {
-        let mut wheels = 0usize;
-        let mut rail_wheels = 0usize;
-        for (_, d) in self.working(data) {
-            if d.flags.contains("WHEEL") {
-                wheels += 1;
-                if d.flags.contains("RAIL") {
-                    rail_wheels += 1;
-                }
-            }
-        }
-        rail_wheels > 0 && wheels == rail_wheels
+        self.propulsion_counts(data).can_use_rails()
     }
 
     /// Has at least one working `FLOATS` part and zero working wheels.
     pub fn is_boat_only(&self, data: &VehicleCatalog) -> bool {
-        let has_floats = self.working(data).any(|(_, d)| d.flags.contains("FLOATS"));
-        let has_wheels = self.working(data).any(|(_, d)| d.flags.contains("WHEEL"));
-        has_floats && !has_wheels
+        self.propulsion_counts(data).is_boat_only()
     }
 
     /// Has working `FLOATS` parts and at least one working non-rail wheel.
     pub fn is_amphibious(&self, data: &VehicleCatalog) -> bool {
-        let has_floats = self.working(data).any(|(_, d)| d.flags.contains("FLOATS"));
-        let has_land_wheels = self
-            .working(data)
-            .any(|(_, d)| d.flags.contains("WHEEL") && !d.flags.contains("RAIL"));
-        has_floats && has_land_wheels
+        self.propulsion_counts(data).is_amphibious()
     }
 
     /// True if at least half the vehicle's mounts sit on water tiles.
@@ -269,11 +305,12 @@ impl Vehicle {
 
     /// Propulsion classification for UI and physics queries.
     pub fn propulsion_mode(&self, data: &VehicleCatalog) -> PropulsionMode {
-        if self.can_use_rails(data) {
+        let counts = self.propulsion_counts(data);
+        if counts.can_use_rails() {
             PropulsionMode::Rail
-        } else if self.is_boat_only(data) {
+        } else if counts.is_boat_only() {
             PropulsionMode::Boat
-        } else if self.is_amphibious(data) {
+        } else if counts.is_amphibious() {
             PropulsionMode::Amphibious
         } else {
             PropulsionMode::Land

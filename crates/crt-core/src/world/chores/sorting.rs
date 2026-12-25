@@ -2,6 +2,7 @@
 //! them. The job walks beside one source at a time and pays each stack; the
 //! item appears in its zone when the moves are paid.
 use std::cell::OnceCell;
+use std::collections::BTreeMap;
 
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,13 @@ use crate::{
     },
     Point,
 };
+
+#[derive(Default)]
+struct SortCache {
+    flood: OnceCell<Vec<bool>>,
+    room: OnceCell<BTreeMap<(u16, u16), (u64, usize)>>,
+    ground: OnceCell<BTreeMap<(u16, u16), Vec<Found>>>,
+}
 
 const SOURCE: &str = "LOOT_UNSORTED";
 
@@ -75,6 +83,7 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
+#[derive(Clone)]
 struct Found {
     place: Place,
     id: u64,
@@ -134,7 +143,7 @@ impl World<'_> {
     }
 
     /// Item number, volume and place of everything on a square, cargo first.
-    fn stock(&self, at: Point) -> Vec<Found> {
+    fn stock_cached(&self, at: Point, cache: &SortCache) -> Vec<Found> {
         let mut found = Vec::new();
         if let Some(hold) = self.hold_at(at) {
             let mut ids = hold.items.clone();
@@ -151,28 +160,30 @@ impl World<'_> {
                 })
             }));
         }
-        found.extend(
-            self.instances()
-                .filter(|it| it.position == Some(at) && !self.stays_on_floor(it.kind, at))
-                .filter(|it| self.foreign_item(it.id).is_none())
-                .map(|it| Found {
+        let ground = cache.ground.get_or_init(|| {
+            let mut by_pos: BTreeMap<(u16, u16), Vec<Found>> = BTreeMap::new();
+            for it in self.instances() {
+                let Some(pos) = it.position else { continue };
+                if self.stays_on_floor(it.kind, pos) || self.foreign_item(it.id).is_some() {
+                    continue;
+                }
+                by_pos.entry((pos.y, pos.x)).or_default().push(Found {
                     place: Place::Ground,
                     id: it.id,
                     volume: self.dimensions(it).1,
-                    spot: Spot::Ground(at),
-                }),
-        );
+                    spot: Spot::Ground(pos),
+                });
+            }
+            by_pos
+        });
+        if let Some(items) = ground.get(&(at.y, at.x)) {
+            found.extend(items.iter().cloned());
+        }
         found
     }
 
     /// Where an item of the source square goes.
-    fn destination(
-        &self,
-        worker: Worker,
-        source: Point,
-        item: &Found,
-        flood: &OnceCell<Vec<bool>>,
-    ) -> Goes {
+    fn destination(&self, worker: Worker, source: Point, item: &Found, cache: &SortCache) -> Goes {
         let (Some(at), Some(origin)) = (
             self.place_of(worker),
             self.zone_square(Point { x: 0, y: 0 }),
@@ -194,7 +205,7 @@ impl World<'_> {
         };
         let width = usize::from(self.map().width());
         let seen = || {
-            flood.get_or_init(|| {
+            cache.flood.get_or_init(|| {
                 let closed = self.closed_to(worker, false);
                 let reached = self.map().connected_around(at, closed);
                 (0..self.map().height())
@@ -242,16 +253,15 @@ impl World<'_> {
         if squares.is_empty() {
             return Goes::Stay;
         }
-        let room = self.room();
+        let room = cache.room.get_or_init(|| self.room_load());
         squares
             .into_iter()
-            .find(|&p| room.takes(self, p, item.volume))
+            .find(|&p| self.room_takes(room, p, item.volume))
             .map_or(Goes::Full, Goes::To)
     }
 
     /// Up to the next act that takes time. None when all is done.
-    fn next_sorting(&self, worker: Worker, notes: &mut Sorting) -> Option<u32> {
-        let flood = OnceCell::new();
+    fn next_sorting(&self, worker: Worker, notes: &mut Sorting, cache: &SortCache) -> Option<u32> {
         notes.act = None;
         loop {
             let at = self.place_of(worker)?;
@@ -267,12 +277,12 @@ impl World<'_> {
                     continue;
                 }
                 if self.source_open(source.at) {
-                    for item in self.stock(source.at) {
+                    for item in self.stock_cached(source.at, cache) {
                         let key = (item.place, item.id);
                         if source.passed.is_some_and(|passed| key <= passed) {
                             continue;
                         }
-                        match self.destination(worker, source.at, &item, &flood) {
+                        match self.destination(worker, source.at, &item, cache) {
                             Goes::To(to) => {
                                 notes.act = Some(Act::Carry { item: item.id, to });
                                 return Some(self.carry_cost(item.volume, source.at, to));
@@ -295,7 +305,7 @@ impl World<'_> {
                 .min_by_key(|(_, &p)| (self.distance_to(at, p), p.y, p.x))?
                 .0;
             let next = notes.rest.remove(nearest);
-            if !self.source_open(next) || self.stock(next).is_empty() {
+            if !self.source_open(next) || self.stock_cached(next, cache).is_empty() {
                 continue;
             }
             match self.stand_for(worker, next) {
@@ -380,7 +390,8 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
         ));
     }
     let squares = notes.rest.len();
-    let Some(moves) = world.next_sorting(worker, &mut notes) else {
+    let cache = SortCache::default();
+    let Some(moves) = world.next_sorting(worker, &mut notes, &cache) else {
         return Err(lines(&notes).into_iter().next().unwrap_or_else(|| {
             Words::new("정리할 물품이 없습니다.", "There is nothing to sort.")
         }));
@@ -397,7 +408,8 @@ fn plan(world: &World<'_>, order: &Order) -> Result<Plan, Words> {
 fn start(world: &mut World<'_>, work: &mut Work) -> Result<()> {
     let worker = work.order.worker;
     let mut notes = fresh(world, worker);
-    let moves = world.next_sorting(worker, &mut notes);
+    let cache = SortCache::default();
+    let moves = world.next_sorting(worker, &mut notes, &cache);
     work.total = moves.context("nothing to sort")?;
     work.notes = serde_json::to_value(notes)?;
     Ok(())
@@ -410,6 +422,7 @@ fn ready(world: &World<'_>, work: &Work) -> Result<(), Words> {
 fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
     let worker = work.order.worker;
     let mut notes: Sorting = serde_json::from_value(work.notes.take())?;
+    let mut cache = SortCache::default();
     match notes.act.take() {
         Some(act @ (Act::Step(_) | Act::Open(_))) => {
             let extra = world.take_step(worker, act, work.total, &mut notes.run)?;
@@ -424,17 +437,22 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
         }
         Some(Act::Carry { item, to }) => {
             if let (Some(source), Some(at)) = (notes.source.clone(), world.place_of(worker)) {
-                let found = world.stock(source.at).into_iter().find(|f| f.id == item);
+                let found = world
+                    .stock_cached(source.at, &cache)
+                    .into_iter()
+                    .find(|f| f.id == item);
                 if let Some(found) = found.filter(|_| chebyshev(at, source.at) <= 1) {
                     if !world.source_open(source.at) {
                         notes.source = None;
                     } else if let Goes::To(now) =
-                        world.destination(worker, source.at, &found, &OnceCell::new())
+                        world.destination(worker, source.at, &found, &cache)
                     {
                         // Another square costs another amount, so the next
                         // choice pays for it again.
                         if now == to {
                             world.relocate(item, found.spot, to)?;
+                            cache.room = OnceCell::new();
+                            cache.ground = OnceCell::new();
                             notes.moved = notes.moved.saturating_add(1);
                             if let Some(source) = &mut notes.source {
                                 source.passed = Some((found.place, item));
@@ -446,7 +464,7 @@ fn finish(world: &mut World<'_>, work: &mut Work) -> Result<Finish> {
         }
         Some(Act::Held) | None => {}
     }
-    let next = world.next_sorting(worker, &mut notes);
+    let next = world.next_sorting(worker, &mut notes, &cache);
     let mut said = Vec::new();
     if next.is_none() {
         said = lines(&notes);

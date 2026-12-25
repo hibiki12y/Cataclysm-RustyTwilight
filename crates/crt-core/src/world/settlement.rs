@@ -748,12 +748,16 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn work_square(&self, p: Point) -> Result<Cell<'a>> {
+        self.work_square_from(self.player, p)
+    }
+
+    pub(super) fn work_square_from(&self, stand: Point, p: Point) -> Result<Cell<'a>> {
         ensure!(
             self.settlement_enabled() && self.hp > 0,
             "settlement work is disabled"
         );
         ensure!(
-            range(self.player, p) == 1 && self.work_site_clear(p),
+            range(stand, p) == 1 && self.work_site_clear(p),
             "expected an unoccupied adjacent tile"
         );
         self.map.at(p).context("outside the map")

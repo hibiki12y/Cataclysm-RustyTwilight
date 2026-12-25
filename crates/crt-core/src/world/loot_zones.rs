@@ -234,7 +234,7 @@ impl LootZone {
     /// like get_covered_points, which cuts a circle at the edge of its
     /// rectangle before it looks for the border. zone_data::has_inside does
     /// not, so the border of an oval has fewer squares there.
-    fn covers(&self, at: [i32; 3], clipped: bool) -> bool {
+    pub(in crate::world) fn covers(&self, at: [i32; 3], clipped: bool) -> bool {
         use BlueprintLayout::*;
         if !self.within(at) {
             return false;
@@ -500,6 +500,13 @@ impl World<'_> {
     pub fn enable_loot_zone(&mut self, id: u64, enabled: bool) -> Result<()> {
         self.edit_zone(id)?.enabled = enabled;
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(in crate::world) fn set_zone_map_for_test(&mut self, id: u64, map: Option<String>) {
+        if let Some(z) = self.loot_zones.zones.iter_mut().find(|z| z.id == id) {
+            z.map = map;
+        }
     }
 
     /// Change places with the next zone of the player in this direction.

@@ -161,7 +161,9 @@ impl World<'_> {
                                 && data.parts()[&p.part].location == def.location)),
                     "mount occupied"
                 );
+                let part_id = super::PartCache(data.part_id(&part));
                 let mut new = VehiclePart::new(part, offset, def.durability);
+                new.part_id = part_id;
                 ensure!(v.supports(data, &new, true), "missing support");
                 if self.door_fittings_enabled() {
                     if let Some(reason) =

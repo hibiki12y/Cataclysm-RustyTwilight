@@ -98,18 +98,19 @@ pub(super) fn resident_item_ids(world: &World<'_>, npc: u32, stand: Point) -> Ve
 
 /// The seed configured on the `FARM_PLOT` zone covering `at`, if any.
 pub(super) fn plot_seed(world: &World<'_>, at: Point) -> Option<String> {
+    let square = world.zone_square(at)?;
     let zones: Vec<_> = world.loot_zones().collect();
     zones.into_iter().rev().find_map(|zone| {
-        if zone.kind() != "FARM_PLOT" || !zone.enabled() {
+        if zone.kind() != "FARM_PLOT"
+            || !zone.enabled()
+            || zone.map() != square.map.as_deref()
+            || !zone.covers(square.at, true)
+        {
             return None;
         }
-        if world.loot_zone_squares(zone).contains(&at) {
-            match zone.options() {
-                ZoneOptions::Plot { seed, .. } if !seed.is_empty() => Some(seed.clone()),
-                _ => None,
-            }
-        } else {
-            None
+        match zone.options() {
+            ZoneOptions::Plot { seed, .. } if !seed.is_empty() => Some(seed.clone()),
+            _ => None,
         }
     })
 }

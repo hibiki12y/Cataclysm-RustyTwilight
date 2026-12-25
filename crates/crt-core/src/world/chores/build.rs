@@ -208,12 +208,7 @@ fn output(plan: &Construction) -> (Option<&str>, Option<&str>) {
 impl World<'_> {
     /// get_group_roots: the last steps of a group.
     fn last_steps(&self, group: &str) -> Vec<&Construction> {
-        let members: Vec<_> = self
-            .map()
-            .catalog()
-            .constructions()
-            .filter(|c| c.rules.group == group)
-            .collect();
+        let members: Vec<_> = self.map().catalog().constructions_in_group(group).collect();
         if members.windows(2).all(|w| output(w[0]) == output(w[1])) {
             return members;
         }
@@ -267,8 +262,15 @@ impl World<'_> {
         if self.harmful_field(at) {
             return Some(SquareWork::Skip(SkipReason::Blocked, None));
         }
-        let probe = self.standing_at(site.stand);
         let check_light = worker == Worker::Survivor;
+        let probe = std::cell::OnceCell::new();
+        let get_probe = || {
+            if self.player == site.stand {
+                self
+            } else {
+                probe.get_or_init(|| self.standing_at(site.stand))
+            }
+        };
         let mut fit = Vec::new();
         let mut reason = SkipReason::Blocked;
         for plan in members {
@@ -281,7 +283,7 @@ impl World<'_> {
                 reason = SkipReason::Skill;
                 continue;
             }
-            match probe.takedown_fit_at(at, &plan.id, &skills, check_light) {
+            match get_probe().takedown_fit_at(at, &plan.id, &skills, check_light) {
                 Ok(true) => fit.push(plan),
                 Ok(false) => reason = SkipReason::Dark,
                 Err(_) => {}
@@ -290,7 +292,10 @@ impl World<'_> {
         if fit.is_empty() {
             return Some(SquareWork::Skip(reason, None));
         }
-        let drop = probe.drop_spot(worker, site.stand, busy);
+        let drop = match worker {
+            Worker::Survivor => get_probe().drop_spot(worker, site.stand, busy),
+            Worker::Resident(_) => self.drop_spot(worker, site.stand, busy),
+        };
         let supply = |plan: &crate::Takedown| {
             let needs = recipes.resolve(&plan.requirements).ok()?;
             Some(self.supply(&Errand {
@@ -348,10 +353,24 @@ impl World<'_> {
         let needs = |plan: &Construction| -> Option<Requirements> {
             recipes.resolve(&plan.requirements).ok()
         };
-        let takes_apart = |plan: &Construction| {
-            plan.rules.byproducts.is_some() && needs(plan).is_some_and(|n| n.components.is_empty())
+        let mut takes_apart_cache: BTreeMap<String, bool> = BTreeMap::new();
+        let mut is_takes_apart = |plan: &Construction| -> bool {
+            if let Some(&cached) = takes_apart_cache.get(plan.id.as_str()) {
+                return cached;
+            }
+            let val = plan.rules.byproducts.is_some()
+                && needs(plan).is_some_and(|n| n.components.is_empty());
+            takes_apart_cache.insert(plan.id.clone(), val);
+            val
         };
-        let probe = self.standing_at(site.stand);
+        let probe = std::cell::OnceCell::new();
+        let get_probe = || {
+            if self.player == site.stand {
+                self
+            } else {
+                probe.get_or_init(|| self.standing_at(site.stand))
+            }
+        };
         let mut queue: BinaryHeap<_> = roots
             .iter()
             .map(|c| Reverse((u64::from(c.duration_moves), c.id.as_str())))
@@ -375,10 +394,18 @@ impl World<'_> {
                 reason = SkipReason::Skill;
                 continue;
             }
-            let fitted = if worker == Worker::Survivor {
-                probe.blueprint_fit(at, id, &skills)
-            } else {
-                probe.blueprint_fit(at, id, &skills).map(|_| true)
+            let fitted = match self.blueprint_start_fit(site.stand, at, id, &skills) {
+                Ok(bp) => {
+                    if worker != Worker::Survivor
+                        || !self.in_wave(gates::ITEMS_DECONSTRUCTION_CONDITIONS)
+                        || bp.rules.dark_group
+                    {
+                        Ok(true)
+                    } else {
+                        Ok(get_probe().build_start_light(bp))
+                    }
+                }
+                Err(err) => Err(err),
             };
             match fitted {
                 Ok(true) => {
@@ -391,12 +418,19 @@ impl World<'_> {
                 }
                 Err(_) => {}
             }
-            for next in data.constructions() {
-                let leads = !next.rules.group.is_empty()
-                    && (plan.pre_terrain.is_some() && next.post_terrain == plan.pre_terrain
-                        || plan.pre_furniture.is_some()
-                            && next.post_furniture == plan.pre_furniture);
-                if leads && (!takes_apart(plan) || takes_apart(next)) {
+            let plan_takes_apart = is_takes_apart(plan);
+            let ter_iter = plan
+                .pre_terrain
+                .as_deref()
+                .into_iter()
+                .flat_map(|t| data.constructions_with_post_terrain(t));
+            let furn_iter = plan
+                .pre_furniture
+                .as_deref()
+                .into_iter()
+                .flat_map(|f| data.constructions_with_post_furniture(f));
+            for next in ter_iter.chain(furn_iter) {
+                if !seen.contains(next.id.as_str()) && (!plan_takes_apart || is_takes_apart(next)) {
                     queue.push(Reverse((
                         time + u64::from(next.duration_moves),
                         next.id.as_str(),
@@ -408,7 +442,10 @@ impl World<'_> {
             return SquareWork::Skip(reason, None);
         }
         // Seen from the stand, not from where the walk for materials goes.
-        let drop = probe.drop_spot(worker, site.stand, busy);
+        let drop = match worker {
+            Worker::Survivor => get_probe().drop_spot(worker, site.stand, busy),
+            Worker::Resident(_) => self.drop_spot(worker, site.stand, busy),
+        };
         let supply = |plan: &Construction| {
             let needs = needs(plan)?;
             Some(self.supply(&Errand {

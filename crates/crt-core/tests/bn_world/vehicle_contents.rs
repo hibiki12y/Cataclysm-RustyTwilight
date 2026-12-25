@@ -90,6 +90,7 @@ fn save_with_cart() -> Files {
 fn draining_part_contents_returns_items_once_and_omits_when_empty() {
     let mut part = VehiclePart {
         part: "m249".into(),
+        part_id: Default::default(),
         offset: [0, 0],
         hp: 100,
         fuel: None,

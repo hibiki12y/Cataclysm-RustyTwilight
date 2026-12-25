@@ -1,7 +1,5 @@
 //! Move one physical item between squares and vehicle cargo without a
 //! character in reach of either. The caller has checked reach and time.
-use std::collections::HashMap;
-
 use anyhow::{Context, Result};
 
 use super::{has_flag, ItemDrop, World};
@@ -31,43 +29,46 @@ pub(in crate::world) struct Hold {
     pub items: Vec<u64>,
 }
 
-/// Volume and number of items on the ground of every square, from one pass.
-pub(in crate::world) struct Room(HashMap<Point, (u64, usize)>);
+impl World<'_> {
+    /// Deterministic coordinate-keyed load table for sorting caches.
+    pub(in crate::world) fn room_load(
+        &self,
+    ) -> std::collections::BTreeMap<(u16, u16), (u64, usize)> {
+        let mut load: std::collections::BTreeMap<(u16, u16), (u64, usize)> =
+            std::collections::BTreeMap::new();
+        for item in self.instances() {
+            if let Some(at) = item.position {
+                let entry = load.entry((at.y, at.x)).or_default();
+                entry.0 = entry.0.saturating_add(self.dimensions(item).1);
+                entry.1 += 1;
+            }
+        }
+        load
+    }
 
-impl Room {
-    /// Whether BN would choose this square for a stack of this volume.
-    pub fn takes(&self, world: &World<'_>, at: Point, volume_ml: u64) -> bool {
-        let Some(cell) = world.map().at(at) else {
+    pub(in crate::world) fn room_takes(
+        &self,
+        load: &std::collections::BTreeMap<(u16, u16), (u64, usize)>,
+        at: Point,
+        volume_ml: u64,
+    ) -> bool {
+        let Some(cell) = self.map().at(at) else {
             return false;
         };
         if has_flag(cell, "NOITEM") || has_flag(cell, "SEALED") {
             return false;
         }
-        let (stored, count) = self.0.get(&at).copied().unwrap_or_default();
+        let (stored, count) = load.get(&(at.y, at.x)).copied().unwrap_or_default();
         if count >= MOST_ON_SQUARE {
             return false;
         }
-        if let Some(hold) = world.hold_at(at) {
+        if let Some(hold) = self.hold_at(at) {
             return volume_ml <= hold.free_ml;
         }
         cell.furniture
             .unwrap_or(cell.terrain)
             .max_volume_ml
             .is_some_and(|max| volume_ml <= max.saturating_sub(stored))
-    }
-}
-
-impl World<'_> {
-    pub(in crate::world) fn room(&self) -> Room {
-        let mut load: HashMap<Point, (u64, usize)> = HashMap::new();
-        for item in self.instances() {
-            if let Some(at) = item.position {
-                let entry = load.entry(at).or_default();
-                entry.0 = entry.0.saturating_add(self.dimensions(item).1);
-                entry.1 += 1;
-            }
-        }
-        Room(load)
     }
 
     pub(in crate::world) fn hold_at(&self, at: Point) -> Option<Hold> {

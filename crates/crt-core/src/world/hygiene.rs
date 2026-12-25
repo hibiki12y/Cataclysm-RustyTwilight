@@ -714,6 +714,7 @@ mod tests {
     fn drain_vehicle_water_clears_fuel_and_liquid() {
         let mut tank = crate::world::vehicles::VehiclePart {
             part: "tank_medium".to_owned(),
+            part_id: Default::default(),
             offset: [0, 0],
             hp: 100,
             fuel: Some("water_clean".to_owned()),

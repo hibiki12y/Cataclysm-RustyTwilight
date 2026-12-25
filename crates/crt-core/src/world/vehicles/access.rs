@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{PartDefinition, Vehicle, VehicleCatalog, World};
 use crate::{
+    catalog::flags::PartFlags,
     map::{Deck, Map},
     world::gates,
     Point,
@@ -50,22 +51,6 @@ pub(in crate::world) enum Walker {
     Npc,
 }
 
-/// The order of the parts on one mount, from BN `vpart_info` `list_order`.
-fn rank(location: &str) -> u8 {
-    match location {
-        "structure" => 1,
-        "armor" => 2,
-        "on_roof" => 3,
-        "roof" => 4,
-        "on_cargo" => 6,
-        "center" => 7,
-        "engine_block" => 8,
-        "fuel_source" => 9,
-        "under" | "on_battery_mount" => 10,
-        _ => 5,
-    }
-}
-
 impl Vehicle {
     /// Unbroken. Only such a part is chosen or follows as a linked part.
     fn available(&self, index: usize) -> bool {
@@ -84,25 +69,30 @@ impl Vehicle {
             .iter()
             .enumerate()
             .filter(|&(i, p)| p.offset == offset && self.available(i))
-            .map(|(i, p)| (i, &data.parts()[&p.part]))
+            .map(|(i, p)| (i, data.part_def(p)))
             .collect();
-        parts.sort_by_key(|&(i, d)| (rank(&d.location), usize::MAX - i));
+        parts.sort_by_key(|&(i, d)| (d.location_rank, usize::MAX - i));
         parts
     }
 
+    #[inline]
+    fn flag_bit(&self, data: &VehicleCatalog, index: usize, mask: u64) -> bool {
+        data.part_def(&self.parts[index]).flag_bits.has(mask)
+    }
+
     fn flag(&self, data: &VehicleCatalog, index: usize, flag: &str) -> bool {
-        data.parts()[&self.parts[index].part].flags.contains(flag)
+        data.part_def(&self.parts[index]).has_flag(flag)
     }
 
     fn open_door(&self, data: &VehicleCatalog, index: usize) -> bool {
-        self.parts[index].systems.is_open() && self.flag(data, index, "OPENABLE")
+        self.parts[index].systems.is_open() && self.flag_bit(data, index, PartFlags::OPENABLE)
     }
 
     /// The part that decides whether a walker gets onto this mount. BN asks
     /// the part installed last before it looks through the others.
     fn decider(&self, data: &VehicleCatalog, offset: [i16; 2]) -> Option<usize> {
         let last = self.parts.iter().rposition(|p| p.offset == offset)?;
-        if self.available(last) && self.flag(data, last, "OBSTACLE") {
+        if self.available(last) && self.flag_bit(data, last, PartFlags::OBSTACLE) {
             return Some(last);
         }
         self.wall_part(data, offset)
@@ -111,7 +101,7 @@ impl Vehicle {
     fn wall_part(&self, data: &VehicleCatalog, offset: [i16; 2]) -> Option<usize> {
         self.stack(data, offset)
             .into_iter()
-            .find_map(|(i, d)| d.flags.contains("OBSTACLE").then_some(i))
+            .find_map(|(i, d)| d.flag_bits.has(PartFlags::OBSTACLE).then_some(i))
     }
 
     /// The part that blocks this mount now.
@@ -124,7 +114,10 @@ impl Vehicle {
     /// part blocks around somebody who got in through it. With that door whole
     /// and open the mount was free.
     pub(super) fn left_behind_a_door(&self, data: &VehicleCatalog, offset: [i16; 2]) -> bool {
-        let door = |i| self.flag(data, i, "OPENABLE") && self.flag(data, i, "OBSTACLE");
+        let door = |i| {
+            let bits = data.part_def(&self.parts[i]).flag_bits;
+            bits.has(PartFlags::OPENABLE) && bits.has(PartFlags::OBSTACLE)
+        };
         let broken: Vec<_> = (0..self.parts.len())
             .filter(|&i| self.parts[i].offset == offset && !self.available(i) && door(i))
             .collect();
@@ -145,11 +138,11 @@ impl Vehicle {
             .is_some_and(|i| !self.open_door(data, i))
     }
 
-    fn aisle(&self, data: &VehicleCatalog, offset: [i16; 2]) -> u16 {
+    pub(super) fn aisle(&self, data: &VehicleCatalog, offset: [i16; 2]) -> u16 {
         let aisle = self
             .stack(data, offset)
             .iter()
-            .any(|(_, d)| d.flags.contains("AISLE"));
+            .any(|(_, d)| d.flag_bits.has(PartFlags::AISLE));
         if aisle {
             2
         } else {
@@ -166,15 +159,15 @@ impl Vehicle {
 
     /// Whether the working part `index` hides what is behind it.
     pub(super) fn hides(&self, data: &VehicleCatalog, index: usize) -> bool {
-        if !self.available(index) || !self.flag(data, index, "OPAQUE") {
+        if !self.available(index) || !self.flag_bit(data, index, PartFlags::OPAQUE) {
             return false;
         }
-        let openable = if self.flag(data, index, "OPENABLE") {
+        let openable = if self.flag_bit(data, index, PartFlags::OPENABLE) {
             Some(index)
         } else {
             self.stack(data, self.parts[index].offset)
                 .into_iter()
-                .find_map(|(i, d)| d.flags.contains("OPENABLE").then_some(i))
+                .find_map(|(i, d)| d.flag_bits.has(PartFlags::OPENABLE).then_some(i))
         };
         !openable.is_some_and(|i| self.parts[i].systems.is_open())
     }
@@ -192,8 +185,8 @@ impl Vehicle {
                     self.available(i)
                         && p.part == target.part
                         && p.offset[axis] == target.offset[axis]
-                        && self.flag(data, i, "OPENABLE")
-                        && self.flag(data, i, "MULTISQUARE")
+                        && self.flag_bit(data, i, PartFlags::OPENABLE)
+                        && self.flag_bit(data, i, PartFlags::MULTISQUARE)
                 })
                 .collect();
             if line.len() < 2 {
@@ -231,9 +224,9 @@ impl Vehicle {
         inside: bool,
     ) -> Option<usize> {
         let fits = |&(i, d): &(usize, &PartDefinition)| {
-            d.flags.contains("OPENABLE")
+            d.flag_bits.has(PartFlags::OPENABLE)
                 && self.parts[i].systems.is_open() != open
-                && (inside || !d.flags.contains("OPENCLOSE_INSIDE"))
+                && (inside || !d.flag_bits.has(PartFlags::OPENCLOSE_INSIDE))
         };
         let stack = self.stack(data, offset);
         // The innermost part opens first and the outermost closes first.
@@ -260,14 +253,14 @@ impl Vehicle {
         (0..self.parts.len())
             .filter(|&i| {
                 self.parts[i].offset == offset
-                    && self.flag(data, i, "OPENABLE")
+                    && self.flag_bit(data, i, PartFlags::OPENABLE)
                     && !self.parts[i].systems.is_open()
             })
             .min_by_key(|&i| {
-                let d = &data.parts()[&self.parts[i].part];
+                let d = data.part_def(&self.parts[i]);
                 (
                     std::cmp::Reverse(d.durability),
-                    rank(&d.location),
+                    d.location_rank,
                     std::cmp::Reverse(i),
                 )
             })
@@ -276,7 +269,7 @@ impl Vehicle {
     /// BN `open_all_at`: everything on the mount opens, broken parts too.
     fn swing_open(&mut self, data: &VehicleCatalog, offset: [i16; 2]) {
         for i in 0..self.parts.len() {
-            if self.parts[i].offset == offset && self.flag(data, i, "OPENABLE") {
+            if self.parts[i].offset == offset && self.flag_bit(data, i, PartFlags::OPENABLE) {
                 self.set_door(data, i, true);
             }
         }
@@ -296,10 +289,22 @@ impl World<'_> {
     /// can walk there. A vehicle can be walked on while it is parked with its
     /// engine off.
     pub fn foothold(&self, at: Point) -> Option<u16> {
-        match self.vehicle_at(at) {
-            None => self.map.standing_cost(at),
-            Some(v) if v.speed != 0 || v.engine_on => None,
-            Some(v) => self.vehicle_foothold(&self.map, v, at),
+        let Some(fleet) = &self.fleet else {
+            return self.map.standing_cost(at);
+        };
+        let Some(tile) = fleet.sight.tile_at(at) else {
+            return self.map.standing_cost(at);
+        };
+        let v = self.vehicle(tile.vehicle_id)?;
+        if v.speed != 0 || v.engine_on || !self.doors() || !super::road(&self.map, at) {
+            return None;
+        }
+        if tile.mask & super::vision::TILE_BARRIER != 0 {
+            None
+        } else if tile.mask & super::vision::TILE_AISLE != 0 {
+            Some(2)
+        } else {
+            Some(8)
         }
     }
 
@@ -364,12 +369,23 @@ impl World<'_> {
     /// Whether a working roof part lies over this square of the vehicle.
     pub(in crate::world) fn roofed_at(&self, v: &Vehicle, at: Point) -> bool {
         v.working(self.parts_data())
-            .any(|(p, d)| d.flags.contains("ROOF") && v.position(p.offset) == Some(at))
+            .any(|(p, d)| d.flag_bits.has(PartFlags::ROOF) && v.position(p.offset) == Some(at))
     }
 
     /// BN `refresh_insides` for the mount at `at`: a roof here, and a roof or
     /// a closed obstacle on each of the four neighbour mounts.
     pub(super) fn vehicle_cover(&self, v: &Vehicle, at: Point) -> bool {
+        if let Some(fleet) = &self.fleet {
+            if !fleet.sight.has_overlap && v.zone == self.active_zone() {
+                return fleet.sight.tile_at(at).is_some_and(|t| {
+                    t.vehicle_id == v.id && t.mask & super::vision::TILE_COVERED != 0
+                });
+            }
+        }
+        self.compute_vehicle_cover(v, at)
+    }
+
+    pub(super) fn compute_vehicle_cover(&self, v: &Vehicle, at: Point) -> bool {
         let data = self.parts_data();
         // BN asks the part installed last on the square, and a broken one is
         // outside whatever roof is above it.
@@ -383,7 +399,8 @@ impl World<'_> {
             return false;
         }
         let Some([x, y]) = v.working(data).find_map(|(p, d)| {
-            (d.flags.contains("ROOF") && v.position(p.offset) == Some(at)).then_some(p.offset)
+            (d.flag_bits.has(PartFlags::ROOF) && v.position(p.offset) == Some(at))
+                .then_some(p.offset)
         }) else {
             return false;
         };
@@ -393,9 +410,9 @@ impl World<'_> {
                 v.working(data).any(|(p, d)| {
                     i32::from(p.offset[0]) == i32::from(x) + dx
                         && i32::from(p.offset[1]) == i32::from(y) + dy
-                        && (d.flags.contains("ROOF")
-                            || d.flags.contains("OBSTACLE")
-                                && !(p.systems.is_open() && d.flags.contains("OPENABLE")))
+                        && (d.flag_bits.has(PartFlags::ROOF)
+                            || d.flag_bits.has(PartFlags::OBSTACLE)
+                                && !(p.systems.is_open() && d.flag_bits.has(PartFlags::OPENABLE)))
                 })
             })
     }
@@ -580,19 +597,26 @@ impl World<'_> {
                 });
                 let mut leaves = Vec::new();
                 if opens.contains(&true) {
-                    let mut after = v.clone();
-                    after.swing_open(data, offset);
-                    leaves = (0..v.parts.len())
-                        .filter(|&i| {
-                            v.parts[i].systems.is_open() != after.parts[i].systems.is_open()
-                        })
+                    let mut opened = BTreeSet::new();
+                    for i in 0..v.parts.len() {
+                        if v.parts[i].offset == offset && v.flag_bit(data, i, PartFlags::OPENABLE) {
+                            opened.extend(v.leaves(data, i));
+                        }
+                    }
+                    leaves = opened
+                        .iter()
+                        .copied()
+                        .filter(|&i| !v.parts[i].systems.is_open())
                         .filter_map(|i| {
                             let other = v.parts[i].offset;
-                            after
-                                .next_door(data, other, true, true)
-                                .is_none()
-                                .then(|| v.position(other))
-                                .flatten()
+                            let still_closed = (0..v.parts.len()).any(|j| {
+                                v.parts[j].offset == other
+                                    && v.available(j)
+                                    && v.flag_bit(data, j, PartFlags::OPENABLE)
+                                    && !v.parts[j].systems.is_open()
+                                    && !opened.contains(&j)
+                            });
+                            (!still_closed).then(|| v.position(other)).flatten()
                         })
                         .filter(|&p| p != at)
                         .collect();
