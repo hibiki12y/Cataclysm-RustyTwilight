@@ -89,8 +89,15 @@ impl World<'_> {
         // A shove of a vehicle can leave a PUSH_VEH monster in debt.
         let shove = self.in_wave(crate::world::gates::COMBAT_MONSTER_VEHICLES)
             && self.gait_flag(m, "PUSH_VEH");
+        let script_owes = m.timers.script_owes && self.in_wave(crate::world::gates::LUA_LIVE_API);
+        ensure!(
+            !m.timers.script_owes
+                || script_owes && debt > 0 && debt <= crate::world::tactics::MAX_SCRIPT_MOVE_DEBT,
+            "invalid saved monster move balance"
+        );
         // Each uncanny dodge of a shot or of a contact costs moves.
         let can_owe = push
+            || script_owes
             || shove
             || self.owes_for_uncanny(m, self.monster_definition(m.kind))
             || debt
@@ -100,12 +107,16 @@ impl World<'_> {
                     .max(extinguisher)
                     .saturating_add(daze)
                     .max(gait);
+        let ceiling = if script_owes {
+            crate::world::tactics::MAX_SCRIPT_MOVE_DEBT
+        } else {
+            initial
+                .saturating_add(daze)
+                .saturating_add(self.elapsed_moves.saturating_mul(maximum))
+        };
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
-                && debt
-                    <= initial
-                        .saturating_add(daze)
-                        .saturating_add(self.elapsed_moves.saturating_mul(maximum))
+                && debt <= ceiling
                 && debt
                     >= initial
                         .saturating_sub(self.elapsed_moves.saturating_mul(u64::from(u16::MAX))),

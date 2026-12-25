@@ -2,7 +2,10 @@
 //! `game` and calls the entry of an action with BN's arguments, in a fresh
 //! budgeted VM, so that a runaway script fails only that callback.
 
-use super::{character, checked, storage::Tripoint, CharacterEvent, CraftResultParams, Session};
+use super::{
+    character, checked, registry::call, storage::Tripoint, CharacterEvent, CraftResultParams,
+    LiveWorld, Session, Turns,
+};
 use anyhow::{ensure, Context, Result};
 use mlua::{Function, Lua, Table, UserData, UserDataMethods, Value};
 use std::{collections::BTreeSet, sync::Arc};
@@ -122,10 +125,6 @@ impl UserData for ActivityType {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Turns(i64);
-impl UserData for Turns {}
-
 /// The globals that the options of an activity are made with.
 fn install_activity(lua: &Lua) -> mlua::Result<()> {
     lua.set_named_registry_value("crt.activities", lua.create_table()?)?;
@@ -134,20 +133,7 @@ fn install_activity(lua: &Lua) -> mlua::Result<()> {
         "new",
         lua.create_function(|_, id: String| Ok(ActivityType(id)))?,
     )?;
-    lua.globals().raw_set("ActivityTypeId", kind)?;
-    let duration = lua.create_table()?;
-    for (name, turns) in [
-        ("from_turns", 1),
-        ("from_seconds", 1),
-        ("from_minutes", 60),
-        ("from_hours", 3600),
-    ] {
-        duration.raw_set(
-            name,
-            lua.create_function(move |_, n: i64| Ok(Turns(n.saturating_mul(turns))))?,
-        )?;
-    }
-    lua.globals().raw_set("TimeDuration", duration)
+    lua.globals().raw_set("ActivityTypeId", kind)
 }
 
 /// Keep the request of `who:assign_lua_activity`. The world runs it when the
@@ -248,14 +234,18 @@ impl Session {
         table: &'static str,
         key: &str,
         field: Option<&str>,
+        live: Option<&dyn LiveWorld>,
         build: impl Fn(&Lua, &Table<'_>) -> mlua::Result<()>,
     ) -> Option<Called> {
-        if !self.has_entry(table, key) {
+        if self.busy || !self.has_entry(table, key) {
             return None;
         }
-        match self.run_entry(table, key, field, build) {
+        match self.run_entry(table, key, field, live, build) {
             Ok(called) => called,
             Err(e) => {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 self.report_error(e.context(format!("{table}.{key}")));
                 None
             }
@@ -267,6 +257,7 @@ impl Session {
         table: &str,
         key: &str,
         field: Option<&str>,
+        live: Option<&dyn LiveWorld>,
         build: impl Fn(&Lua, &Table<'_>) -> mlua::Result<()>,
     ) -> Result<Option<Called>> {
         let programs = self.programs.clone();
@@ -299,7 +290,7 @@ impl Session {
             checked(log.clear())?;
             let params = checked(lua.create_table())?;
             checked(build(&lua, &params))?;
-            let value: Value = checked(function.call(params))?;
+            let value: Value = checked(call(live, &lua, &function, params))?;
             let queue: Table = checked(lua.named_registry_value("crt.activities"))?;
             let activities = queue
                 .sequence_values::<Table>()
@@ -337,8 +328,9 @@ impl Session {
         pos: (i32, i32, i32),
         terrain: &str,
         furniture: Option<&str>,
+        live: Option<&dyn LiveWorld>,
     ) -> Option<Called> {
-        self.call_entry("examine_functions", key, None, |lua, params| {
+        self.call_entry("examine_functions", key, None, live, |lua, params| {
             params.raw_set("user", view(lua)?)?;
             params.raw_set("pos", Tripoint(pos.0, pos.1, pos.2))?;
             params.raw_set("terrain", character::id_view(lua, terrain)?)?;
@@ -355,8 +347,9 @@ impl Session {
         key: &str,
         act: &LuaActivity,
         turns_left: u32,
+        live: Option<&dyn LiveWorld>,
     ) -> Option<Called> {
-        self.call_entry("activity_functions", key, None, |lua, params| {
+        self.call_entry("activity_functions", key, None, live, |lua, params| {
             params.raw_set("user", view(lua)?)?;
             let activity = lua.create_table()?;
             activity.raw_set("id", act.id.as_str())?;
@@ -382,11 +375,16 @@ impl Session {
     }
 
     /// BN `lua_recipe_actor::call_on_craft`.
-    pub(crate) fn call_recipe(&mut self, data: CraftResultParams<'_>) -> Option<Called> {
+    pub(crate) fn call_recipe(
+        &mut self,
+        data: CraftResultParams<'_>,
+        live: Option<&dyn LiveWorld>,
+    ) -> Option<Called> {
         self.call_entry(
             "recipe_functions",
             data.recipe_id,
             Some("on_craft"),
+            live,
             |lua, params| character::parameters(lua, CharacterEvent::CraftResult(data), params),
         )
     }
@@ -396,36 +394,59 @@ impl Session {
         &mut self,
         spell: &str,
         target: Option<(i32, i32, i32)>,
+        live: Option<&dyn LiveWorld>,
     ) -> Option<Called> {
         let field = if target.is_some() {
             "on_cast"
         } else {
             "on_try_cast"
         };
-        self.call_entry("spell_functions", spell, Some(field), |lua, params| {
-            params.raw_set("char", view(lua)?)?;
-            let s = lua.create_table()?;
-            s.raw_set("id", spell)?;
-            params.raw_set("spell", s)?;
-            if let Some(p) = target {
-                params.raw_set("target_pos", Tripoint(p.0, p.1, p.2))?;
-            }
-            Ok(())
-        })
+        self.call_entry(
+            "spell_functions",
+            spell,
+            Some(field),
+            live,
+            |lua, params| {
+                params.raw_set("char", view(lua)?)?;
+                let s = lua.create_table()?;
+                s.raw_set("id", spell)?;
+                params.raw_set("spell", s)?;
+                if let Some(p) = target {
+                    params.raw_set("target_pos", Tripoint(p.0, p.1, p.2))?;
+                }
+                Ok(())
+            },
+        )
     }
 
     /// BN `lua_mutation_callback_actor`.
-    pub(crate) fn call_mutation(&mut self, id: &str, field: &str) -> Option<Called> {
-        self.call_entry("mutation_functions", id, Some(field), |lua, params| {
-            params.raw_set("user", view(lua)?)?;
-            params.raw_set("trait_id", character::id_view(lua, id)?)
-        })
+    pub(crate) fn call_mutation(
+        &mut self,
+        id: &str,
+        field: &str,
+        live: Option<&dyn LiveWorld>,
+    ) -> Option<Called> {
+        self.call_entry(
+            "mutation_functions",
+            id,
+            Some(field),
+            live,
+            |lua, params| {
+                params.raw_set("user", view(lua)?)?;
+                params.raw_set("trait_id", character::id_view(lua, id)?)
+            },
+        )
     }
 
     /// BN `run_dialogue_callback`: keyed by the topic that the chosen line
     /// leads to. A returned string names another topic.
-    pub(crate) fn call_dialogue(&mut self, topic: &str, npc: &str) -> Option<Called> {
-        self.call_entry("dialogue_functions", topic, None, |lua, params| {
+    pub(crate) fn call_dialogue(
+        &mut self,
+        topic: &str,
+        npc: &str,
+        live: Option<&dyn LiveWorld>,
+    ) -> Option<Called> {
+        self.call_entry("dialogue_functions", topic, None, live, |lua, params| {
             params.raw_set("npc", character::talker(lua, npc)?)?;
             params.raw_set("next_topic", topic)
         })
@@ -470,10 +491,10 @@ game.spell_functions.spl = {
 "#;
         let mut s = session(script, true);
         assert!(s.has_table("spell_functions"));
-        assert!(s.call_spell("other", None).is_none());
-        assert!(s.call_spell("spl", None).expect("ran").falsy);
-        assert!(s.call_spell("spl", Some((1, 2, 0))).is_none());
-        assert!(s.call_spell("spl", None).is_some());
+        assert!(s.call_spell("other", None, None).is_none());
+        assert!(s.call_spell("spl", None, None).expect("ran").falsy);
+        assert!(s.call_spell("spl", Some((1, 2, 0)), None).is_none());
+        assert!(s.call_spell("spl", None, None).is_some());
         let said: Vec<_> = s.messages().iter().map(String::as_str).collect();
         assert_eq!(said[0], "tbl_test: spl");
         assert!(said[1].starts_with("Lua: spell_functions.spl"), "{said:?}");

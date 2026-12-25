@@ -153,7 +153,10 @@ impl World<'_> {
                     && (n.credit == 0 || n.debt == 0)
                     && u64::from(n.debt)
                         <= start.map_or(0, |n| u64::from(n.debt)) + saved.lent(n.id)
-                    && (start.is_some() || n.native_contact.is_none()),
+                    && (start.is_some() || n.native_contact.is_none())
+                    && (n.script_values.is_empty()
+                        || (self.in_wave(super::super::gates::LUA_LIVE_API)
+                            && super::super::tactics::valid_script_values(&n.script_values))),
                 "invalid NPC statistics"
             );
             if let Some(mission) = &n.field_role {

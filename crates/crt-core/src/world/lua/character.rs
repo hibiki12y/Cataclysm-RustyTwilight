@@ -1,5 +1,5 @@
 //! World-side dispatch for BN's character hooks (`L01:character`).
-use super::World;
+use super::{Subject, World};
 use crate::mods::{
     CharacterEvent, ConsumeOverrides, ConsumeParams, CraftResultParams, Event, MoveParams,
 };
@@ -190,7 +190,8 @@ impl World<'_> {
             item_id: &item_id,
             item_name: &item_name,
         };
-        match self.lua_ask(Event::Character(event), event.stop()) {
+        let subject = Subject::item(id);
+        match self.lua_ask_for(subject, Event::Character(event), event.stop()) {
             Ok(reply) => reply.allowed,
             Err(e) => {
                 if let Some(session) = &mut self.lua_session {
@@ -214,7 +215,8 @@ impl World<'_> {
             item_id: &item_id,
             item_name: &item_name,
         };
-        match self.lua_ask(Event::Character(event), event.stop()) {
+        let subject = Subject::item(id);
+        match self.lua_ask_for(subject, Event::Character(event), event.stop()) {
             Ok(reply) => reply.allowed,
             Err(e) => {
                 if let Some(session) = &mut self.lua_session {
@@ -234,10 +236,13 @@ impl World<'_> {
             return;
         };
         let (item_id, item_name) = (item_id.to_owned(), item_name.to_owned());
-        self.lua_notify(Event::Character(CharacterEvent::ItemWear {
-            item_id: &item_id,
-            item_name: &item_name,
-        }));
+        self.lua_notify_for(
+            Subject::item(id),
+            Event::Character(CharacterEvent::ItemWear {
+                item_id: &item_id,
+                item_name: &item_name,
+            }),
+        );
     }
 
     /// Notify `on_character_item_takeoff`.
@@ -249,10 +254,13 @@ impl World<'_> {
             return;
         };
         let (item_id, item_name) = (item_id.to_owned(), item_name.to_owned());
-        self.lua_notify(Event::Character(CharacterEvent::ItemTakeoff {
-            item_id: &item_id,
-            item_name: &item_name,
-        }));
+        self.lua_notify_for(
+            Subject::item(id),
+            Event::Character(CharacterEvent::ItemTakeoff {
+                item_id: &item_id,
+                item_name: &item_name,
+            }),
+        );
     }
 
     /// Notify `on_character_wield`.
@@ -264,10 +272,13 @@ impl World<'_> {
             return;
         };
         let (item_id, item_name) = (item_id.to_owned(), item_name.to_owned());
-        self.lua_notify(Event::Character(CharacterEvent::Wield {
-            item_id: &item_id,
-            item_name: &item_name,
-        }));
+        self.lua_notify_for(
+            Subject::item(id),
+            Event::Character(CharacterEvent::Wield {
+                item_id: &item_id,
+                item_name: &item_name,
+            }),
+        );
     }
 
     /// Notify `on_character_unwield`.
@@ -279,10 +290,13 @@ impl World<'_> {
             return;
         };
         let (item_id, item_name) = (item_id.to_owned(), item_name.to_owned());
-        self.lua_notify(Event::Character(CharacterEvent::Unwield {
-            item_id: &item_id,
-            item_name: &item_name,
-        }));
+        self.lua_notify_for(
+            Subject::item(id),
+            Event::Character(CharacterEvent::Unwield {
+                item_id: &item_id,
+                item_name: &item_name,
+            }),
+        );
     }
 
     /// Notify `on_character_wake_up`.
@@ -354,7 +368,8 @@ impl World<'_> {
         };
         let n_ev = CharacterEvent::NpcTryMove(params);
         let c_ev = CharacterEvent::CharacterTryMove(params);
-        let n_ok = match self.lua_ask(Event::Character(n_ev), n_ev.stop()) {
+        let subject = Subject::npc(id);
+        let n_ok = match self.lua_ask_for(subject, Event::Character(n_ev), n_ev.stop()) {
             Ok(reply) => reply.allowed,
             Err(e) => {
                 if let Some(session) = &mut self.lua_session {
@@ -363,7 +378,7 @@ impl World<'_> {
                 true
             }
         };
-        let c_ok = match self.lua_ask(Event::Character(c_ev), c_ev.stop()) {
+        let c_ok = match self.lua_ask_for(subject, Event::Character(c_ev), c_ev.stop()) {
             Ok(reply) => reply.allowed,
             Err(e) => {
                 if let Some(session) = &mut self.lua_session {

@@ -406,7 +406,7 @@ impl World<'_> {
             let after = before.saturating_add(self.wear_step(kind)).min(limit);
             self.set_wear_units(id, after);
             #[cfg(feature = "lua")]
-            self.lua_durability(kind, before, after);
+            self.lua_durability(id, kind, before, after);
             return Ok(false);
         }
         if self.items.weapon == Some(id) {

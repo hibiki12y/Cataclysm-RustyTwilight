@@ -13,6 +13,8 @@ pub(crate) use lua::events::{
 };
 #[cfg(feature = "lua")]
 pub(crate) use lua::events::{Called, Calls, LuaActivity, Reply, Stop};
+#[cfg(feature = "lua")]
+pub(crate) use lua::events::{Energy, Handle, Id, LiveWorld, MonsterType, Tripoint, Turns, Who};
 // For the packages that read what the hooks answered.
 #[cfg(feature = "lua")]
 pub(crate) use lua::events::MonsterRef;

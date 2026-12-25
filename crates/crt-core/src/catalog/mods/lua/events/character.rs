@@ -1,6 +1,6 @@
 //! Parameter bindings and result parsing for BN's character hooks (`L01:character`).
-use super::{storage::Tripoint, Answer, Reply, Stop};
-use mlua::{Error, Lua, Result, Table, UserData, UserDataMethods};
+use super::{storage::Tripoint, Answer, Handle, Reply, Stop};
+use mlua::{Lua, Result, Table, UserData, UserDataMethods};
 
 /// Parameters shared by `on_character_get_consume_values`,
 /// `on_character_try_consume`, and `on_character_consume`.
@@ -231,19 +231,6 @@ impl CharacterEvent<'_> {
     }
 }
 
-struct ItemView {
-    id: String,
-    name: String,
-}
-
-impl UserData for ItemView {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
-        m.add_method("typeId", |_, item, ()| Ok(IdView(item.id.clone())));
-        m.add_method("get_type", |_, item, ()| Ok(IdView(item.id.clone())));
-        m.add_method("tname", |_, item, ()| Ok(item.name.clone()));
-    }
-}
-
 struct IdView(String);
 
 impl UserData for IdView {
@@ -277,62 +264,16 @@ pub(super) fn talker<'lua>(lua: &'lua Lua, name: &str) -> Result<mlua::AnyUserDa
     lua.create_userdata(npc_view(name))
 }
 
-struct CharacterView {
-    is_avatar: bool,
-    name: String,
+fn avatar_view() -> Handle {
+    Handle::avatar()
 }
 
-impl UserData for CharacterView {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
-        m.add_method("is_avatar", |_, who, ()| Ok(who.is_avatar));
-        m.add_method("as_character", |_, who, ()| {
-            Ok(CharacterView {
-                is_avatar: who.is_avatar,
-                name: who.name.clone(),
-            })
-        });
-        m.add_method("get_name", |_, who, ()| Ok(who.name.clone()));
-        m.add_method("assign_lua_activity", |lua, who, options: Table| {
-            if !who.is_avatar {
-                return Err(Error::runtime("unsupported NPC activity"));
-            }
-            super::tables::assign_activity(lua, options)
-        });
-        m.add_method("get_value", |lua, who, key: String| {
-            if !who.is_avatar {
-                return Err(Error::runtime("unsupported NPC values"));
-            }
-            super::skills::get_value(lua, &key)
-        });
-        m.add_method("set_value", |lua, who, (key, text): (String, String)| {
-            if !who.is_avatar || key.is_empty() || key.len() > 128 || text.len() > 2048 {
-                return Err(Error::runtime("invalid character value"));
-            }
-            let table: Table = lua.named_registry_value("crt.values")?;
-            table.raw_set(key, text)
-        });
-    }
+fn npc_view(name: &str) -> Handle {
+    Handle::npc(name)
 }
 
-fn avatar_view() -> CharacterView {
-    CharacterView {
-        is_avatar: true,
-        name: String::new(),
-    }
-}
-
-fn npc_view(name: &str) -> CharacterView {
-    CharacterView {
-        is_avatar: false,
-        name: name.to_owned(),
-    }
-}
-
-fn item_view(id: &str, name: &str) -> ItemView {
-    ItemView {
-        id: id.to_owned(),
-        name: name.to_owned(),
-    }
+fn item_view(id: &str, name: &str) -> Handle {
+    Handle::item(id, name)
 }
 
 fn set_consume<'lua>(lua: &'lua Lua, params: &Table<'lua>, data: ConsumeParams<'_>) -> Result<()> {

@@ -9,6 +9,31 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
+/// Runs a script function while the script can reach the world.
+pub(crate) trait LiveWorld {
+    fn call<'lua>(
+        &self,
+        lua: &'lua Lua,
+        f: &Function<'lua>,
+        argument: Value<'lua>,
+    ) -> mlua::Result<Value<'lua>>;
+    /// The event failed: the world goes back to how it was before it.
+    fn fail(&self);
+}
+
+/// Call a hook or callback, with the world when there is one.
+pub(super) fn call<'lua>(
+    live: Option<&dyn LiveWorld>,
+    lua: &'lua Lua,
+    f: &Function<'lua>,
+    params: Table<'lua>,
+) -> mlua::Result<Value<'lua>> {
+    match live {
+        Some(live) => live.call(lua, f, Value::Table(params)),
+        None => f.call(params),
+    }
+}
+
 /// When CRT calls a hook.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Called {
@@ -64,6 +89,8 @@ pub(crate) struct Calls {
     heard: BTreeSet<&'static str>,
     /// Whether actions call the entries of the BN data tables.
     tables: bool,
+    /// Whether scripts reach the objects of the world.
+    live: bool,
 }
 
 impl Calls {
@@ -81,10 +108,14 @@ impl Calls {
             shared,
             heard,
             tables: in_wave(crate::world::gates::LUA_DATA_TABLES_ACTIONS),
+            live: in_wave(crate::world::gates::LUA_LIVE_API),
         }
     }
     pub(super) fn shared(&self) -> bool {
         self.shared
+    }
+    pub(super) fn live(&self) -> bool {
+        self.live
     }
     pub(super) fn tables(&self) -> bool {
         self.tables
@@ -542,6 +573,10 @@ pub(super) trait Host {
     fn after(&mut self, _lua: &Lua, _name: &str) -> Result<()> {
         Ok(())
     }
+    /// The world that the hooks can reach.
+    fn live(&self) -> Option<&dyn LiveWorld> {
+        None
+    }
     /// A program whose hook CRT runs through its own adapter.
     fn direct(&mut self, _program: &Program) -> Result<()> {
         Ok(())
@@ -649,7 +684,8 @@ impl<'p> Bus<'p> {
                 None => Value::Nil,
             };
             checked(params.raw_set("prev", prev))?;
-            let value: Value = checked(f.call(params.clone())).with_context(context)?;
+            let value = self::call(host.live(), lua, &f, params.clone());
+            let value: Value = checked(value).with_context(context)?;
             host.after(lua, name)?;
             for line in log.sequence_values::<String>() {
                 self.log.push(format!("{}: {}", program.id, checked(line)?));
@@ -717,6 +753,7 @@ fn row_table<'lua>(lua: &'lua Lua, row: &Row, result: Value<'lua>) -> mlua::Resu
 /// The engine events: stored values, the shared character and map edits.
 struct Campaign<'a> {
     event: Event<'a>,
+    live: Option<&'a dyn LiveWorld>,
     storage: Storage,
     choice: Option<(String, i32)>,
     death: bool,
@@ -725,6 +762,9 @@ struct Campaign<'a> {
 }
 
 impl Host for Campaign<'_> {
+    fn live(&self) -> Option<&dyn LiveWorld> {
+        self.live
+    }
     fn start(&mut self, program: &Program) -> Result<Lua> {
         let lua = program.start()?;
         self.storage.apply(&program.id, &lua)?;
@@ -778,20 +818,24 @@ impl Session {
         &mut self,
         event: Event<'_>,
         stop: Stop,
+        live: Option<&dyn LiveWorld>,
     ) -> Result<(Reply, BTreeMap<u32, String>)> {
         let programs = self.programs.clone();
         let has_character = self.storage.has_character();
         let mut host = Campaign {
             event,
+            live,
             storage: self.storage.clone(),
             choice: match &self.menu {
                 Some(menu) => Some((menu.id.clone(), self.storage.choice()?.unwrap_or(-1))),
                 None => None,
             },
-            death: matches!(
-                event,
-                Event::Killed(..) | Event::NpcKilled | Event::Character(_)
-            ) && has_character,
+            death: has_character
+                && (live.is_some()
+                    || matches!(
+                        event,
+                        Event::Killed(..) | Event::NpcKilled | Event::Character(_)
+                    )),
             messages: vec![],
             vehicles: BTreeMap::new(),
         };
@@ -824,10 +868,18 @@ impl Session {
     /// Ask the hooks of an event that has one name. `Err` changes nothing.
     #[allow(dead_code)]
     pub(crate) fn ask(&mut self, event: Event<'_>, stop: Stop) -> Result<Reply> {
+        self.ask_live(event, stop, None)
+    }
+    pub(crate) fn ask_live(
+        &mut self,
+        event: Event<'_>,
+        stop: Stop,
+        live: Option<&dyn LiveWorld>,
+    ) -> Result<Reply> {
         if !self.accepts(event) {
             return Ok(Reply::default());
         }
-        Ok(self.chain(event, stop)?.0)
+        Ok(self.chain(event, stop, live)?.0)
     }
     /// Hooks that mods registered and this campaign does not call, by mod.
     pub(crate) fn waiting(&self) -> Vec<(&str, Vec<&str>)> {

@@ -949,6 +949,7 @@ impl<'a> World<'a> {
         // A throw writes its records during the blow. The blow goes before them.
         let records = self.combat_report().map_or(0, |log| log.attacks.len());
         let stood = self.player;
+        let target_slot = self.zombies[index].spawn_index;
         let mut thrown = false;
         self.mark_struck(index);
         let outcome = if report.result == HitResult::Hit {
@@ -1153,10 +1154,15 @@ impl<'a> World<'a> {
             let hit = outcome != Outcome::Missed;
             if hit {
                 if let Some(tech) = performed_technique {
-                    self.lua_performed_technique(&tech, target_id, performed_cost);
+                    self.lua_performed_technique(
+                        Some(target_slot),
+                        &tech,
+                        target_id,
+                        performed_cost,
+                    );
                 }
             }
-            self.lua_melee_attacked("avatar", target_id, hit);
+            self.lua_melee_attacked(Some(target_slot), "avatar", target_id, hit);
         }
         outcome
     }
@@ -1303,13 +1309,13 @@ impl<'a> World<'a> {
     }
 
     fn on_melee_block(&mut self, index: usize, now: u64, remote: bool) {
-        let source = self
+        let (source_slot, source) = self
             .zombies
             .get(index)
-            .map(|m| m.kind.id().to_owned())
+            .map(|m| (Some(m.spawn_index), m.kind.id().to_owned()))
             .unwrap_or_default();
         let blocked = f64::from(self.last_hit_blocked());
-        self.lua_creature_blocked(&source, "torso", blocked);
+        self.lua_creature_blocked(source_slot, &source, "torso", blocked);
         self.trigger_buffs(BuffEvent::Block, now, now);
         if !remote {
             self.counterattack(index, now, false);
@@ -1506,13 +1512,13 @@ impl<'a> World<'a> {
         };
         if report.result != HitResult::Hit {
             self.combat_state().record(report);
-            let source = self
+            let (source_slot, source) = self
                 .zombies
                 .get(index)
-                .map(|m| m.kind.id().to_owned())
+                .map(|m| (Some(m.spawn_index), m.kind.id().to_owned()))
                 .unwrap_or_default();
             if dodged {
-                self.lua_creature_dodged(&source, 0);
+                self.lua_creature_dodged(source_slot, &source, 0);
                 if event {
                     self.practice_dodge(contact.dodged(plain, trained));
                 }
@@ -1521,7 +1527,7 @@ impl<'a> World<'a> {
             if dodged && (!remote || bile) {
                 self.counterattack(index, now, true);
             }
-            self.lua_melee_attacked(&source, "avatar", false);
+            self.lua_melee_attacked(source_slot, &source, "avatar", false);
             return false;
         }
         // A tie, or bile that hit: BN dodges first and then goes on.
@@ -1690,12 +1696,12 @@ impl<'a> World<'a> {
         if teaches {
             self.practice_failed_dodge(contact.struck(trained));
         }
-        let source = self
+        let (source_slot, source) = self
             .zombies
             .get(index)
-            .map(|m| m.kind.id().to_owned())
+            .map(|m| (Some(m.spawn_index), m.kind.id().to_owned()))
             .unwrap_or_default();
-        self.lua_melee_attacked(&source, "avatar", true);
+        self.lua_melee_attacked(source_slot, &source, "avatar", true);
         true
     }
 

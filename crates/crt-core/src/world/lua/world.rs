@@ -1,6 +1,6 @@
 //! World hook dispatchers gated on `gates::LUA_WORLD_HOOKS`.
 
-use super::World;
+use super::{Subject, World};
 use crate::mods::{Event, Stop};
 use crate::{overmap::Vertical, world::gates, Point};
 
@@ -9,33 +9,42 @@ impl World<'_> {
         if !self.in_wave(gates::LUA_WORLD_HOOKS) {
             return;
         }
-        if let Some(session) = &mut self.lua_session {
-            if let Err(e) = session.emit_mission_start(mission_id) {
+        self.lua_run(Subject::default(), |session, live| {
+            if let Err(e) = session.emit_mission_start(mission_id, live) {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 session.report_error(e);
             }
-        }
+        });
     }
 
     pub(in crate::world) fn lua_mission_end(&mut self, mission_id: &str, success: bool) {
         if !self.in_wave(gates::LUA_WORLD_HOOKS) {
             return;
         }
-        if let Some(session) = &mut self.lua_session {
-            if let Err(e) = session.emit_mission_end(mission_id, success) {
+        self.lua_run(Subject::default(), |session, live| {
+            if let Err(e) = session.emit_mission_end(mission_id, success, live) {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 session.report_error(e);
             }
-        }
+        });
     }
 
     pub(in crate::world) fn lua_weather_changed(&mut self, weather_id: &str) {
         if !self.in_wave(gates::LUA_WORLD_HOOKS) {
             return;
         }
-        if let Some(session) = &mut self.lua_session {
-            if let Err(e) = session.emit_weather_changed(weather_id) {
+        self.lua_run(Subject::default(), |session, live| {
+            if let Err(e) = session.emit_weather_changed(weather_id, live) {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 session.report_error(e);
             }
-        }
+        });
     }
 
     pub(in crate::world) fn lua_explosion_start(
@@ -49,16 +58,20 @@ impl World<'_> {
             return;
         }
         let z = self.elevation();
-        if let Some(session) = &mut self.lua_session {
+        self.lua_run(Subject::default(), |session, live| {
             if let Err(e) = session.emit_explosion_start(
                 (center.x.into(), center.y.into(), z.into()),
                 damage,
                 radius,
                 fire,
+                live,
             ) {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 session.report_error(e);
             }
-        }
+        });
     }
 
     /// BN `on_elevator_try_use`, before an elevator moves. Stairs, and any
@@ -82,18 +95,31 @@ impl World<'_> {
             })
             .unwrap_or(self.player);
         let pos = (control.x.into(), control.y.into(), self.elevation().into());
-        let Some(session) = &mut self.lua_session else {
-            return true;
-        };
-        match session.ask(Event::Elevator(pos, &om_terrain), Stop::Early) {
+        match self
+            .lua_run(Subject::default(), |session, live| {
+                let result = session.ask_live(Event::Elevator(pos, &om_terrain), Stop::Early, live);
+                if result.is_err() {
+                    if let Some(live) = live {
+                        live.fail();
+                    }
+                }
+                result
+            })
+            .unwrap_or_else(|| Ok(crate::mods::Reply::default()))
+        {
             Ok(reply) if !reply.allowed => {
-                session
-                    .notice("승강기가 반응하지 않습니다. / The elevator does not respond.".into());
+                if let Some(session) = &mut self.lua_session {
+                    session.notice(
+                        "승강기가 반응하지 않습니다. / The elevator does not respond.".into(),
+                    );
+                }
                 false
             }
             Ok(_) => true,
             Err(e) => {
-                session.report_error(e);
+                if let Some(session) = &mut self.lua_session {
+                    session.report_error(e);
+                }
                 true
             }
         }

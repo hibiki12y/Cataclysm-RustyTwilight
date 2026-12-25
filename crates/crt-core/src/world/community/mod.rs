@@ -305,6 +305,9 @@ pub struct Npc {
     moves: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
     features: Features,
+    /// BN `Creature:set_value`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in crate::world) script_values: BTreeMap<String, String>,
 }
 
 /// NPCs earn points but the bundled menu is avatar-only. Keep their
@@ -711,6 +714,7 @@ impl World<'_> {
             .then(|| rolls.next());
         let class_id = rule.class.clone();
         let mut npc = Npc {
+            script_values: BTreeMap::new(),
             #[cfg(feature = "lua")]
             rpg: None,
             id,

@@ -1005,7 +1005,7 @@ impl World<'_> {
             }
             #[cfg(feature = "lua")]
             if n != m.before {
-                self.lua_durability(kind, m.before, n);
+                self.lua_durability(id, kind, m.before, n);
             }
             #[cfg(not(feature = "lua"))]
             let _ = kind;

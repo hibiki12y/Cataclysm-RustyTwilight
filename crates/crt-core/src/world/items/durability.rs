@@ -117,7 +117,7 @@ impl World<'_> {
         let limit = self.weapon_durability(item.kind)?.max_damage;
         if self.absorb_reinforcement(id, 1) == 0 {
             #[cfg(feature = "lua")]
-            self.lua_reinforcement_lost(item.kind);
+            self.lua_reinforcement_lost(id, item.kind);
             return Some(false);
         }
         if self.spend_worn_charge(id, item.kind) {
@@ -140,7 +140,7 @@ impl World<'_> {
             #[cfg(feature = "lua")]
             {
                 let n = self.items.isolate(id).damage;
-                self.lua_durability(item.kind, before, n);
+                self.lua_durability(id, item.kind, before, n);
             }
             return Some(false);
         }
@@ -152,7 +152,7 @@ impl World<'_> {
             return Some(false);
         }
         #[cfg(feature = "lua")]
-        self.lua_weapon_destroyed(item.kind, limit);
+        self.lua_weapon_destroyed(id, item.kind, limit);
         if self.items.weapon == Some(id) {
             self.items.equip_weapon(None);
         }

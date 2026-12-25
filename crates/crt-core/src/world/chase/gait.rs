@@ -673,11 +673,12 @@ impl<'a> World<'a> {
                 return self.zombies[index].spend(MOVES_PER_TURN);
             }
             Step::Walk(p, cost) => {
-                let (mon, from) = (
+                let (slot, mon, from) = (
+                    self.zombies[index].spawn_index,
                     self.zombies[index].kind.id().to_owned(),
                     self.zombies[index].position,
                 );
-                if !self.lua_allow_monster_move(&mon, from, p, false) {
+                if !self.lua_allow_monster_move(slot, &mon, from, p, false) {
                     self.zombies[index].credit = 0;
                     return false;
                 }
@@ -904,11 +905,12 @@ impl<'a> World<'a> {
 
     /// The pusher steps into the square that it cleared and pays for both.
     fn shove_forward(&mut self, index: usize, to: Point, price: u32, now: u64) {
-        let (mon, from) = (
+        let (slot, mon, from) = (
+            self.zombies[index].spawn_index,
             self.zombies[index].kind.id().to_owned(),
             self.zombies[index].position,
         );
-        if !self.lua_allow_monster_move(&mon, from, to, false) {
+        if !self.lua_allow_monster_move(slot, &mon, from, to, false) {
             self.zombies[index].credit = 0;
             return;
         }
@@ -1086,8 +1088,11 @@ impl<'a> World<'a> {
             {
                 continue;
             }
-            let mon = self.zombies[index].kind.id().to_owned();
-            if !self.lua_allow_monster_move(&mon, origin, p, false) {
+            let (slot, mon) = (
+                self.zombies[index].spawn_index,
+                self.zombies[index].kind.id().to_owned(),
+            );
+            if !self.lua_allow_monster_move(slot, &mon, origin, p, false) {
                 continue;
             }
             let crossing = self

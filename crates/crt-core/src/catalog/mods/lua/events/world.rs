@@ -2,9 +2,9 @@
 //! Mirrors `src/catalua_hooks.cpp` parameter tables.
 
 use anyhow::{Context, Result};
-use mlua::{Lua, Table};
+use mlua::{Function, Lua, Table};
 
-use super::{checked, dispatch, Program, Session, Storage};
+use super::{checked, registry, LiveWorld, Program, Session, Storage};
 
 fn pos_table(lua: &Lua, pos: (i32, i32, i32)) -> mlua::Result<Table<'_>> {
     let table = lua.create_table()?;
@@ -34,9 +34,10 @@ impl Session {
     fn run_world_hook(
         &mut self,
         name: &'static str,
+        live: Option<&dyn LiveWorld>,
         build: impl Fn(&Lua, &Table<'_>) -> mlua::Result<()>,
     ) -> Result<()> {
-        if !self.calls.hears(name) {
+        if self.busy || !self.calls.hears(name) {
             return Ok(());
         }
         let mut storage = self.storage.clone();
@@ -45,7 +46,7 @@ impl Session {
             if !program.hooks.contains(name) {
                 continue;
             }
-            let log = run_one(program, &mut storage, name, &build)?;
+            let log = run_one(program, &mut storage, name, live, &build)?;
             logs.extend(
                 log.into_iter()
                     .map(|line| format!("{}: {line}", program.id)),
@@ -59,8 +60,12 @@ impl Session {
     }
 
     /// Fire `on_mission_start` with `{ mission_type, mission }`.
-    pub(crate) fn emit_mission_start(&mut self, mission_id: &str) -> Result<()> {
-        self.run_world_hook("on_mission_start", |lua, params| {
+    pub(crate) fn emit_mission_start(
+        &mut self,
+        mission_id: &str,
+        live: Option<&dyn LiveWorld>,
+    ) -> Result<()> {
+        self.run_world_hook("on_mission_start", live, |lua, params| {
             params.raw_set("mission_type", mission_id)?;
             params.raw_set("mission", mission_table(lua, mission_id)?)?;
             Ok(())
@@ -68,8 +73,13 @@ impl Session {
     }
 
     /// Fire `on_mission_end` with `{ mission_type, mission, success }`.
-    pub(crate) fn emit_mission_end(&mut self, mission_id: &str, success: bool) -> Result<()> {
-        self.run_world_hook("on_mission_end", |lua, params| {
+    pub(crate) fn emit_mission_end(
+        &mut self,
+        mission_id: &str,
+        success: bool,
+        live: Option<&dyn LiveWorld>,
+    ) -> Result<()> {
+        self.run_world_hook("on_mission_end", live, |lua, params| {
             params.raw_set("mission_type", mission_id)?;
             params.raw_set("mission", mission_table(lua, mission_id)?)?;
             params.raw_set("success", success)?;
@@ -79,14 +89,18 @@ impl Session {
 
     /// Fire `on_weather_changed` only when `weather_id` differs from the
     /// previously observed weather id (never on the very first observation).
-    pub(crate) fn emit_weather_changed(&mut self, weather_id: &str) -> Result<()> {
+    pub(crate) fn emit_weather_changed(
+        &mut self,
+        weather_id: &str,
+        live: Option<&dyn LiveWorld>,
+    ) -> Result<()> {
         let Some(previous) = self.last_weather.replace(weather_id.to_owned()) else {
             return Ok(());
         };
         if previous == weather_id {
             return Ok(());
         }
-        self.run_world_hook("on_weather_changed", |_lua, params| {
+        self.run_world_hook("on_weather_changed", live, |_lua, params| {
             params.raw_set("weather_id", weather_id)?;
             params.raw_set("old_weather_id", previous.as_str())?;
             Ok(())
@@ -100,8 +114,9 @@ impl Session {
         damage: i32,
         radius: i32,
         fire: bool,
+        live: Option<&dyn LiveWorld>,
     ) -> Result<()> {
-        self.run_world_hook("on_explosion_start", |lua, params| {
+        self.run_world_hook("on_explosion_start", live, |lua, params| {
             params.raw_set("pos", pos_table(lua, pos)?)?;
             params.raw_set("damage", damage)?;
             params.raw_set("radius", radius)?;
@@ -115,6 +130,7 @@ fn run_one(
     program: &Program,
     storage: &mut Storage,
     name: &'static str,
+    live: Option<&dyn LiveWorld>,
     build: &impl Fn(&Lua, &Table<'_>) -> mlua::Result<()>,
 ) -> Result<Vec<String>> {
     let lua = program.start()?;
@@ -123,7 +139,17 @@ fn run_one(
     checked(log.clear())?;
     let params = checked(lua.create_table())?;
     checked(build(&lua, &params))?;
-    checked(dispatch(&lua, name, params)).with_context(|| format!("{} {name}", program.id))?;
+    let hooks: Table = checked(lua.named_registry_value(name))?;
+    let hooks = checked(
+        hooks
+            .sequence_values::<Function>()
+            .collect::<mlua::Result<Vec<_>>>(),
+    )?;
+    for hook in hooks {
+        checked(registry::call(live, &lua, &hook, params.clone()))
+            .with_context(|| format!("{} {name}", program.id))?;
+    }
+    checked(registry::sync(&lua))?;
     storage.capture(&program.id, &lua)?;
     checked(log.sequence_values().collect())
 }

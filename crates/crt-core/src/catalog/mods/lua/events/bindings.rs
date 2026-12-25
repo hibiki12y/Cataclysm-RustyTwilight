@@ -1,4 +1,4 @@
-use super::{storage::Tripoint, Event};
+use super::{handle, storage::Tripoint, Event, Handle};
 use mlua::{AnyUserData, Error, Function, Lua, Result, Table, UserData, UserDataMethods};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,52 +41,7 @@ pub(in crate::catalog::mods::lua) fn install(lua: &Lua) -> Result<()> {
         })?,
     )?;
     globals.raw_set("gapi", api)?;
-    Ok(())
-}
-
-struct MonsterType(String, Option<(i32, i32)>);
-impl UserData for MonsterType {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
-        m.add_method("str", |_, id, ()| Ok(id.0.clone()));
-        m.add_method("obj", |lua, id, ()| {
-            let (difficulty, base) =
-                id.1.ok_or_else(|| Error::runtime("monster type details unavailable"))?;
-            let obj = lua.create_table()?;
-            obj.raw_set("difficulty", difficulty)?;
-            obj.raw_set("difficulty_base", base)?;
-            Ok(obj)
-        });
-    }
-}
-pub(super) struct Monster(pub(super) String, pub(super) Option<(i32, i32)>);
-impl UserData for Monster {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
-        m.add_method("get_type", |_, mon, ()| {
-            Ok(MonsterType(mon.0.clone(), mon.1))
-        });
-        m.add_method("is_avatar", |_, _, ()| Ok(false));
-        m.add_method("is_hallucination", |_, _, ()| Ok(false));
-    }
-}
-pub(super) struct Avatar(pub(super) bool);
-impl UserData for Avatar {
-    fn add_methods<'lua, M: UserDataMethods<'lua, Self>>(m: &mut M) {
-        m.add_method("is_avatar", |_, a, ()| Ok(a.0));
-        m.add_method("as_character", |_, a, ()| Ok(Avatar(a.0)));
-        m.add_method("get_value", |lua, a, key: String| {
-            if !a.0 {
-                return Err(Error::runtime("unsupported NPC values"));
-            }
-            super::skills::get_value(lua, &key)
-        });
-        m.add_method("set_value", |lua, a, (key, text): (String, String)| {
-            if !a.0 || key.is_empty() || key.len() > 128 || text.len() > 2048 {
-                return Err(Error::runtime("invalid character value"));
-            }
-            let table: Table = lua.named_registry_value("crt.values")?;
-            table.raw_set(key, text)
-        });
-    }
+    handle::install(lua)
 }
 
 struct Vehicle(u32);
@@ -133,23 +88,22 @@ pub(super) fn parameters<'a>(
 ) -> Result<Option<AnyUserData<'a>>> {
     match event {
         Event::Monster(id, _) => {
-            let mon = lua.create_userdata(Monster(id.to_owned(), None))?;
+            let mon = lua.create_userdata(Handle::monster(id, None))?;
             params.raw_set("monster", mon.clone())?;
             params.raw_set("creature", mon)?;
         }
         Event::Npc(name, _) => {
-            let npc = lua.create_table()?;
-            npc.raw_set("name", name)?;
+            let npc = lua.create_userdata(Handle::npc(name))?;
             params.raw_set("creature", npc.clone())?;
             params.raw_set("npc", npc)?;
         }
         Event::Killed(id, difficulty, base) => {
-            params.raw_set("killer", Avatar(true))?;
-            params.raw_set("mon", Monster(id.to_owned(), Some((difficulty, base))))?;
+            params.raw_set("killer", Handle::avatar())?;
+            params.raw_set("mon", Handle::monster(id, Some((difficulty, base))))?;
         }
         Event::NpcKilled => {
-            params.raw_set("killer", Avatar(true))?;
-            params.raw_set("char", Avatar(false))?;
+            params.raw_set("killer", Handle::avatar())?;
+            params.raw_set("char", Handle::npc(""))?;
         }
         Event::Map(ids) => {
             let map = lua.create_userdata(Map {
@@ -163,7 +117,7 @@ pub(super) fn parameters<'a>(
             super::creature::parameters(lua, creature, params)?;
         }
         Event::Elevator((x, y, z), om_terrain) => {
-            params.raw_set("player", Avatar(true))?;
+            params.raw_set("player", Handle::avatar())?;
             params.raw_set("pos", Tripoint(x, y, z))?;
             params.raw_set("om_terrain", om_terrain)?;
         }

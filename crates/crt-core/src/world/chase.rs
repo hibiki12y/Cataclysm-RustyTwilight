@@ -296,8 +296,11 @@ impl World<'_> {
                 return;
             }
             {
-                let mon = self.zombies[index].kind.id().to_owned();
-                self.lua_monster_turn(&mon);
+                let (slot, mon) = (
+                    self.zombies[index].spawn_index,
+                    self.zombies[index].kind.id().to_owned(),
+                );
+                self.lua_monster_turn(slot, &mon);
             }
             // Keep fractional credit until a gunner's next decision.
             // In particular, an immobile actor would otherwise discard it.
@@ -515,11 +518,12 @@ impl World<'_> {
                     self.zombies[index].credit = 0;
                     return;
                 };
-                let (mon, from) = (
+                let (slot, mon, from) = (
+                    self.zombies[index].spawn_index,
                     self.zombies[index].kind.id().to_owned(),
                     self.zombies[index].position,
                 );
-                if !self.lua_allow_monster_move(&mon, from, next, false) {
+                if !self.lua_allow_monster_move(slot, &mon, from, next, false) {
                     self.zombies[index].credit = 0;
                     return;
                 }
@@ -575,11 +579,12 @@ impl World<'_> {
                     self.zombies[index].credit = 0;
                     return;
                 };
-                let (mon, from) = (
+                let (slot, mon, from) = (
+                    self.zombies[index].spawn_index,
                     self.zombies[index].kind.id().to_owned(),
                     self.zombies[index].position,
                 );
-                if !self.lua_allow_monster_move(&mon, from, next, false) {
+                if !self.lua_allow_monster_move(slot, &mon, from, next, false) {
                     self.zombies[index].credit = 0;
                     return;
                 }

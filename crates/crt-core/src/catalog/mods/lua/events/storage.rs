@@ -4,7 +4,7 @@ use mlua::{MetaMethod, UserData, UserDataFields, UserDataMethods, Value};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub(super) struct Tripoint(pub(super) i32, pub(super) i32, pub(super) i32);
+pub(crate) struct Tripoint(pub(crate) i32, pub(crate) i32, pub(crate) i32);
 
 impl UserData for Tripoint {
     fn add_fields<'lua, F: UserDataFields<'lua, Self>>(fields: &mut F) {

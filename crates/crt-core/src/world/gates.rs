@@ -160,6 +160,7 @@ pub const LUA_DATA_TABLES_ACTIONS: u16 = OPEN; // L01
 pub const LUA_DATA_TABLES_MAPGEN: u16 = OPEN; // L01
 pub const LUA_HOOK_BUS_ITEMS: u16 = OPEN; // L01
 pub const LUA_HOOK_BUS_REGISTRY: u16 = OPEN; // L01
+pub const LUA_LIVE_API: u16 = OPEN; // LUAAPI
 pub const LUA_MECH_VISION: u16 = OPEN; // L03
 pub const LUA_OPTION_EFFECTS: u16 = OPEN; // L05
 pub const LUA_PERKS: u16 = OPEN; // L02

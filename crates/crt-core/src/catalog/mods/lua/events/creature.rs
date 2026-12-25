@@ -1,6 +1,6 @@
 //! Creature, monster, NPC, ranged and spell lifecycle hooks (`lua-creature-hooks`).
-use super::bindings::{Avatar, Monster};
 use super::storage::Tripoint;
+use super::Handle;
 use mlua::{Lua, Result, Table};
 
 /// `MonsterTypeId.new`, with which a BN hook names a form of its own. CRT
@@ -124,17 +124,17 @@ pub(super) fn parameters<'a>(
             success,
         } => {
             if attacker == "avatar" {
-                params.raw_set("char", Avatar(true))?;
-                params.raw_set("target", Monster(target.to_owned(), None))?;
+                params.raw_set("char", Handle::avatar())?;
+                params.raw_set("target", Handle::monster(target, None))?;
             } else {
-                params.raw_set("char", Monster(attacker.to_owned(), None))?;
-                params.raw_set("target", Avatar(true))?;
+                params.raw_set("char", Handle::monster(attacker, None))?;
+                params.raw_set("target", Handle::avatar())?;
             }
             params.raw_set("success", success)?;
         }
         CreatureEvent::AttackedByCharacter { target, success } => {
-            params.raw_set("char", Avatar(true))?;
-            params.raw_set("target", Monster(target.to_owned(), None))?;
+            params.raw_set("char", Handle::avatar())?;
+            params.raw_set("target", Handle::monster(target, None))?;
             params.raw_set("success", success)?;
         }
         CreatureEvent::Blocked {
@@ -142,14 +142,14 @@ pub(super) fn parameters<'a>(
             bodypart,
             damage_blocked,
         } => {
-            params.raw_set("char", Avatar(true))?;
-            params.raw_set("source", Monster(source.to_owned(), None))?;
+            params.raw_set("char", Handle::avatar())?;
+            params.raw_set("source", Handle::monster(source, None))?;
             params.raw_set("bodypart_id", bodypart)?;
             params.raw_set("damage_blocked", damage_blocked)?;
         }
         CreatureEvent::Dodged { source, difficulty } => {
-            params.raw_set("char", Avatar(true))?;
-            params.raw_set("source", Monster(source.to_owned(), None))?;
+            params.raw_set("char", Handle::avatar())?;
+            params.raw_set("source", Handle::monster(source, None))?;
             params.raw_set("difficulty", difficulty)?;
         }
         CreatureEvent::PerformedTechnique {
@@ -157,21 +157,20 @@ pub(super) fn parameters<'a>(
             target,
             move_cost,
         } => {
-            params.raw_set("char", Avatar(true))?;
+            params.raw_set("char", Handle::avatar())?;
             let tech = lua.create_table()?;
             tech.raw_set("id", technique)?;
             params.raw_set("technique", tech)?;
-            params.raw_set("target", Monster(target.to_owned(), None))?;
+            params.raw_set("target", Handle::monster(target, None))?;
             params.raw_set("move_cost", move_cost)?;
         }
         CreatureEvent::MonsterTurn { monster } => {
-            let mon = lua.create_userdata(Monster(monster.to_owned(), None))?;
+            let mon = lua.create_userdata(Handle::monster(monster, None))?;
             params.raw_set("monster", mon.clone())?;
             params.raw_set("creature", mon)?;
         }
         CreatureEvent::NpcTurn { npc } => {
-            let table = lua.create_table()?;
-            table.raw_set("name", npc)?;
+            let table = lua.create_userdata(Handle::npc(npc))?;
             params.raw_set("creature", table.clone())?;
             params.raw_set("npc", table)?;
         }
@@ -181,7 +180,7 @@ pub(super) fn parameters<'a>(
             to,
             force,
         } => {
-            params.raw_set("monster", Monster(monster.to_owned(), None))?;
+            params.raw_set("monster", Handle::monster(monster, None))?;
             params.raw_set("from", Tripoint(from.0, from.1, from.2))?;
             params.raw_set("to", Tripoint(to.0, to.1, to.2))?;
             params.raw_set("force", force)?;
@@ -191,18 +190,18 @@ pub(super) fn parameters<'a>(
             from,
             into,
         } => {
-            params.raw_set("monster", Monster(monster.to_owned(), None))?;
+            params.raw_set("monster", Handle::monster(monster, None))?;
             params.raw_set("from", from)?;
             params.raw_set("into", into)?;
         }
         CreatureEvent::MonsterTame { monster } => {
-            params.raw_set("avatar", Avatar(true))?;
-            params.raw_set("monster", Monster(monster.to_owned(), None))?;
+            params.raw_set("avatar", Handle::avatar())?;
+            params.raw_set("monster", Handle::monster(monster, None))?;
         }
         CreatureEvent::MonsterEffect { monster, effect }
         | CreatureEvent::MonsterEffectAdded { monster, effect }
         | CreatureEvent::MonsterEffectRemoved { monster, effect } => {
-            params.raw_set("mon", Monster(monster.to_owned(), None))?;
+            params.raw_set("mon", Handle::monster(monster, None))?;
             let eff = lua.create_table()?;
             eff.raw_set("id", effect)?;
             params.raw_set("effect", eff)?;
@@ -213,7 +212,7 @@ pub(super) fn parameters<'a>(
             gun,
             ammo,
         } => {
-            params.raw_set("shooter", Avatar(true))?;
+            params.raw_set("shooter", Handle::avatar())?;
             params.raw_set("target_pos", Tripoint(target.0, target.1, target.2))?;
             params.raw_set("shots", shots)?;
             let g = lua.create_table()?;
@@ -230,7 +229,7 @@ pub(super) fn parameters<'a>(
             from,
             thrown,
         } => {
-            params.raw_set("thrower", Avatar(true))?;
+            params.raw_set("thrower", Handle::avatar())?;
             params.raw_set("target_pos", Tripoint(target.0, target.1, target.2))?;
             params.raw_set("throw_from_pos", Tripoint(from.0, from.1, from.2))?;
             let item = lua.create_table()?;
@@ -238,13 +237,13 @@ pub(super) fn parameters<'a>(
             params.raw_set("thrown", item)?;
         }
         CreatureEvent::SpellTryCast { spell } => {
-            params.raw_set("char", Avatar(true))?;
+            params.raw_set("char", Handle::avatar())?;
             let s = lua.create_table()?;
             s.raw_set("id", spell)?;
             params.raw_set("spell", s)?;
         }
         CreatureEvent::SpellCast { spell, target } => {
-            params.raw_set("char", Avatar(true))?;
+            params.raw_set("char", Handle::avatar())?;
             let s = lua.create_table()?;
             s.raw_set("id", spell)?;
             params.raw_set("spell", s)?;

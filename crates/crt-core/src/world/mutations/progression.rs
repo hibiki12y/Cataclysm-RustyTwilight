@@ -469,20 +469,27 @@ impl Mutations {
         }
     }
 
-    pub(super) fn valid_marloss(&self, elapsed: u64, open: bool) -> bool {
+    pub(super) fn valid_marloss(
+        &self,
+        elapsed: u64,
+        open: bool,
+        lua_live: bool,
+        data: &Catalog,
+    ) -> bool {
         self.marloss.is_empty()
-            || open
+            || (open || lua_live)
                 && self.marloss.windows(2).all(|w| w[0].at <= w[1].at)
                 && self.marloss.iter().all(|step| {
                     step.at <= elapsed
                         && match &step.op {
                             MarlossOp::Grant(id) | MarlossOp::Revoke(id) => {
-                                MARLOSS_TRAITS.contains(&id.as_str())
+                                (open && MARLOSS_TRAITS.contains(&id.as_str()))
+                                    || (lua_live && data.mutation(id).is_some())
                             }
                             MarlossOp::Mutate(category) => {
-                                matches!(category.as_str(), "ANY" | "MYCUS")
+                                open && matches!(category.as_str(), "ANY" | "MYCUS")
                             }
-                            MarlossOp::Purify => true,
+                            MarlossOp::Purify => open,
                         }
                 })
     }

@@ -1,6 +1,7 @@
 //! Bind Lua only to successful world transitions. Generated vehicles are
 //! replaced on a candidate fleet and validated by the normal placement code.
 mod ai;
+mod api;
 mod appearance;
 mod callbacks;
 mod character;
@@ -16,6 +17,7 @@ mod world;
 use super::World;
 use crate::mods::{Event, LuaRuntime, Session, Storage};
 use anyhow::{ensure, Result};
+pub(super) use api::Subject;
 pub(super) use creature::ask_evolve;
 
 impl World<'_> {

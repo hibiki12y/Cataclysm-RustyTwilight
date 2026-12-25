@@ -308,11 +308,8 @@ impl World<'_> {
                     || self.filled_open_bucket(id)
             }
         };
-        if fixed {
-            return true;
-        }
         #[cfg(feature = "lua")]
-        if from == TransferPlace::Bag {
+        if !fixed && from == TransferPlace::Bag {
             let at = match to {
                 TransferPlace::Ground(p) => Some(p),
                 TransferPlace::Hold { vehicle, part } => self.reachable_hold(vehicle, part),
@@ -326,7 +323,7 @@ impl World<'_> {
                 });
             }
         }
-        false
+        fixed
     }
 
     /// Whether a pack can be divided without losing state of its own.

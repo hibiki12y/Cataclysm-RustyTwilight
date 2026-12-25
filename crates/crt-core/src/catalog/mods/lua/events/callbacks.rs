@@ -1,6 +1,9 @@
 //! Only the original test kit can be requested at startup. Later callbacks
 //! receive read-only projections and can ask one question or write messages.
-use super::{checked, dispatch, skills::line, storage::Tripoint, Program, Session};
+use super::{
+    checked, dispatch, registry::call, skills::line, storage::Tripoint, Handle, LiveWorld, Program,
+    Session,
+};
 use anyhow::{ensure, Result};
 use mlua::{AnyUserData, Error, Function, Lua, Table, UserData, UserDataMethods, Value};
 use std::collections::BTreeSet;
@@ -212,6 +215,7 @@ impl Callback<'_> {
         lua: &Lua,
         answer: bool,
         strict: bool,
+        live: Option<&dyn LiveWorld>,
     ) -> mlua::Result<(Option<String>, bool, Vec<String>)> {
         let group = if strict {
             GROUPS
@@ -260,22 +264,33 @@ impl Callback<'_> {
         let user = lua.create_table()?;
         user.raw_set("name", "survivor")?;
         lua.set_named_registry_value("crt.user", user.clone())?;
-        api.raw_set(
-            "get_avatar",
-            lua.create_function(|lua, ()| lua.named_registry_value::<Table>("crt.user"))?,
-        )?;
+        // The test kit has its own view of the survivor. Every other mod
+        // gets the object.
+        let live = live.filter(|_| !strict);
+        if live.is_none() {
+            api.raw_set(
+                "get_avatar",
+                lua.create_function(|lua, ()| lua.named_registry_value::<Table>("crt.user"))?,
+            )?;
+        }
         lua.set_named_registry_value("crt.confirm", answer)?;
         let params = lua.create_table()?;
-        params.raw_set("user", user)?;
-        params.raw_set(
-            if group == BIONIC { "bionic" } else { "item" },
-            Device(self.name.to_owned()),
-        )?;
+        match live {
+            Some(_) => params.raw_set("user", lua.create_userdata(Handle::avatar())?)?,
+            None => params.raw_set("user", user)?,
+        }
+        if group == BIONIC {
+            params.raw_set("bionic", Device(self.name.to_owned()))?;
+        } else if live.is_some() {
+            params.raw_set("item", Handle::item(self.id, self.name))?;
+        } else {
+            params.raw_set("item", Device(self.name.to_owned()))?;
+        }
         params.raw_set("move_cost", crate::MOVES_PER_TURN)?;
         params.raw_set("pos", Tripoint(self.pos.0, self.pos.1, self.pos.2))?;
         params.raw_set("old_damage", self.damage.0)?;
         params.raw_set("new_damage", self.damage.1)?;
-        let result = f.call::<_, Value>(params)?;
+        let result = call(live, lua, &f, params)?;
         let question = lua
             .named_registry_value::<Option<String>>("crt.question")?
             .map(line)
@@ -336,6 +351,18 @@ impl Session {
         answer: bool,
         all_mods: bool,
     ) -> Result<(Option<String>, bool)> {
+        self.callback_live(c, answer, all_mods, None)
+    }
+    pub(crate) fn callback_live(
+        &mut self,
+        c: Callback<'_>,
+        answer: bool,
+        all_mods: bool,
+        live: Option<&dyn LiveWorld>,
+    ) -> Result<(Option<String>, bool)> {
+        if self.busy {
+            return Ok((None, true));
+        }
         let mut question = None;
         let mut ok = true;
         let mut ran_any = false;
@@ -355,7 +382,7 @@ impl Session {
                     continue;
                 }
             }
-            let (q, allow, lines) = checked(c.run_with(&lua, answer, strict))?;
+            let (q, allow, lines) = checked(c.run_with(&lua, answer, strict, live))?;
             ran_any = true;
             if question.is_none() {
                 question = q;
@@ -437,7 +464,7 @@ mod tests {
             pos: (1, 2, 0),
             damage: (0, 0),
         };
-        let (_, allowed, msgs) = wear_deny.run_with(&lua, true, false).unwrap();
+        let (_, allowed, msgs) = wear_deny.run_with(&lua, true, false, None).unwrap();
         assert!(!allowed);
         assert_eq!(msgs, vec!["[info] check test hat"]);
 
@@ -448,7 +475,7 @@ mod tests {
             pos: (1, 2, 0),
             damage: (0, 0),
         };
-        let (_, allowed, msgs) = wear_ok.run_with(&lua, false, false).unwrap();
+        let (_, allowed, msgs) = wear_ok.run_with(&lua, false, false, None).unwrap();
         assert!(allowed);
         assert_eq!(msgs, vec!["[info] wore test hat"]);
 
@@ -459,7 +486,7 @@ mod tests {
             pos: (1, 2, 0),
             damage: (0, 0),
         };
-        let (_, allowed, msgs) = drop_veto.run_with(&lua, false, false).unwrap();
+        let (_, allowed, msgs) = drop_veto.run_with(&lua, false, false, None).unwrap();
         assert!(!allowed);
         assert_eq!(msgs, vec!["[info] veto drop rock"]);
 
@@ -471,7 +498,7 @@ mod tests {
             pos: (0, 0, 0),
             damage: (0, 0),
         };
-        let (q, allowed, msgs) = absent.run_with(&lua, false, false).unwrap();
+        let (q, allowed, msgs) = absent.run_with(&lua, false, false, None).unwrap();
         assert!(q.is_none() && allowed && msgs.is_empty());
 
         // Exercise the full Program -> Session::callback_in_wave path.
@@ -511,6 +538,7 @@ mod tests {
         prog.callbacks = hooks;
 
         let mut session = Session {
+            busy: false,
             tables: Default::default(),
             traits: None,
             calls: Calls::default(),
