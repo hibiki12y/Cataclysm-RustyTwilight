@@ -63,6 +63,14 @@ fn catalog() -> &'static Catalog {
             spell_row("test_moves", "mod_moves", &["hostile"], -200, 0, None),
             spell_row("test_moves_pos", "mod_moves", &["hostile"], 150, 0, None),
             spell_row(
+                "test_moves_huge",
+                "mod_moves",
+                &["hostile"],
+                10_000_000,
+                0,
+                None
+            ),
+            spell_row(
                 "test_moves_min",
                 "mod_moves",
                 &["hostile"],
@@ -131,6 +139,7 @@ fn world(wave: Wave) -> World<'static> {
         &[
             ("test_moves", 0),
             ("test_moves_pos", 0),
+            ("test_moves_huge", 0),
             ("test_moves_min", 0),
             ("test_charm_long", 0),
             ("test_morale", 0),
@@ -320,6 +329,51 @@ fn mod_moves_scales_by_hundredths_and_preserves_debt_invariant() {
         "{actor3}"
     );
     make().restore_snapshot(&snap3, |_| unreachable!()).unwrap();
+
+    // Positive mod_moves on a zero-debt monster caps credit below the restore ceiling.
+    // Spawn at distance 3 so the zombie cannot immediately spend 10_000 on a melee swing.
+    let far = Point { x: 6, y: 3 };
+    let make_far = || {
+        let mut w = world(Wave::CURRENT);
+        w.enable_monster_tactics().unwrap();
+        w.spawn_monster(far, "mon_zombie").unwrap();
+        w
+    };
+    let mut pos_w = make_far();
+    pos_w.cast_spell("test_moves_pos", far).unwrap();
+    let pos_snap = pos_w.snapshot().unwrap();
+    let pos_json: Value = serde_json::to_value(&pos_snap).unwrap();
+    let pos_actor = &pos_json["zones"][0]["monsters"][0];
+    assert_eq!(
+        pos_actor["timers"]["pet_push_debt"].as_u64().unwrap_or(0),
+        0,
+        "{pos_actor}"
+    );
+    // Zombie earns 15_000 from +150 plus 70 from the 1-move turn, spends movement to step west.
+    assert!(pos_actor["credit"].as_u64().unwrap_or(0) > 0, "{pos_actor}");
+    make_far()
+        .restore_snapshot(&pos_snap, |_| unreachable!())
+        .unwrap();
+
+    let mut huge_w = make_far();
+    huge_w.cast_spell("test_moves_huge", far).unwrap();
+    let huge_snap = huge_w.snapshot().unwrap();
+    let huge_json: Value = serde_json::to_value(&huge_snap).unwrap();
+    let huge_actor = &huge_json["zones"][0]["monsters"][0];
+    let ceiling = u64::from(u16::MAX) * 100 * u64::from(MOVES_PER_TURN);
+    assert_eq!(
+        huge_actor["timers"]["pet_push_debt"].as_u64().unwrap_or(0),
+        0,
+        "{huge_actor}"
+    );
+    let huge_credit = huge_actor["credit"].as_u64().unwrap_or(0);
+    assert!(
+        huge_credit <= ceiling && huge_credit > ceiling - 500_000,
+        "{huge_actor}"
+    );
+    make_far()
+        .restore_snapshot(&huge_snap, |_| unreachable!())
+        .unwrap();
 }
 
 /// What: `charm_monster` skips electronic monsters, clamps durations above

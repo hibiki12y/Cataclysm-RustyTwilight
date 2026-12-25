@@ -141,7 +141,7 @@ pub(in crate::world) fn fungalize_spot(
     }
     let occupied = pos == world.player
         || world.zombies.iter().any(|m| m.hp > 0 && m.position == pos)
-        || world.npcs().any(|n| n.alive() && n.position == pos);
+        || world.npc_at(pos).is_some();
     let passable = world.can_monster_stand(world.map.catalog().monster_definition(SPORE_ID), pos);
 
     if pos == world.player {
@@ -329,12 +329,15 @@ fn perform_fungus_growth(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Pe
     let Some(idx) = world.monster_index(turn.slot) else {
         return Performed::No;
     };
-    let Some(def) = world.map.catalog().monster_definition(ADULT_ID) else {
+    let wave = world.wave();
+    let data = world.map.catalog();
+    let Some(def) = data.monster_definition(ADULT_ID) else {
         return Performed::No;
     };
     world.zombies[idx].transform(def);
     world.zombies[idx].timers.grown_form = Some(ADULT_ID.to_owned());
-    Performed::No
+    world.zombies[idx].restart_named_attacks(data, turn.now, wave);
+    Performed::Yes
 }
 
 fn perform_fungus_sprout(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Performed {
@@ -349,7 +352,7 @@ fn perform_fungus_sprout(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Pe
     for p in points_in_radius(world, pos, 1) {
         let occupied = p == world.player
             || world.zombies.iter().any(|m| m.hp > 0 && m.position == p)
-            || world.npcs().any(|n| n.alive() && n.position == p);
+            || world.npc_at(p).is_some();
         if !occupied
             && world.can_monster_stand(world.map.catalog().monster_definition(FUNGAL_WALL_ID), p)
             && world
@@ -390,7 +393,7 @@ fn perform_fungus_fortify(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> P
             }
             let occupied = p == world.player
                 || world.zombies.iter().any(|m| m.hp > 0 && m.position == p)
-                || world.npcs().any(|n| n.alive() && n.position == p);
+                || world.npc_at(p).is_some();
             if !occupied
                 && world.can_monster_stand(world.map.catalog().monster_definition(HEDGEROW_ID), p)
                 && world
@@ -437,7 +440,7 @@ fn perform_fungus_fortify(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> P
         .zombies
         .iter()
         .any(|m| m.hp > 0 && m.position == hit_pos)
-        || world.npcs().any(|n| n.alive() && n.position == hit_pos);
+        || world.npc_at(hit_pos).is_some();
     if !occupied
         && world.can_monster_stand(world.map.catalog().monster_definition(TENDRIL_ID), hit_pos)
         && world.lifecycle_enabled()
@@ -476,11 +479,14 @@ fn perform_plant(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Performed 
     let pos = world.zombies[idx].position;
     let mut rolls = world.combat_state().rolls;
     if world.is_fungal_terrain(pos) && rolls.below(100) == 0 {
-        if let Some(young_def) = world.map.catalog().monster_definition(YOUNG_ID) {
+        let wave = world.wave();
+        let data = world.map.catalog();
+        if let Some(young_def) = data.monster_definition(YOUNG_ID) {
             world.combat_state().rolls = rolls;
             world.zombies[idx].transform(young_def);
             world.zombies[idx].timers.grown_form = Some(YOUNG_ID.to_owned());
-            return Performed::No;
+            world.zombies[idx].restart_named_attacks(data, turn.now, wave);
+            return Performed::Yes;
         }
     }
     let _ = world.spread_fungus(pos, &mut rolls);
@@ -872,7 +878,10 @@ mod tests {
             attack: &decl,
         };
         let plan = (FUNGUS_GROWTH.prepare)(&w, &turn).unwrap();
-        assert_eq!((FUNGUS_GROWTH.perform)(&mut w, &turn, &plan), Performed::No);
+        assert_eq!(
+            (FUNGUS_GROWTH.perform)(&mut w, &turn, &plan),
+            Performed::Yes
+        );
         let m = &w.zombies[w.monster_index(slot).unwrap()];
         assert_eq!(m.kind.id(), ADULT_ID);
         assert_eq!(m.definition.unwrap().id, ADULT_ID);
@@ -1000,5 +1009,98 @@ mod tests {
             Performed::Yes
         );
         assert_eq!(w.hp(), hp_before);
+    }
+
+    /// What: live `try_named_attack` turns for `FUNGUS_GROWTH` and the 1/100
+    /// `PLANT` spore-to-young transform do not write old attack IDs back onto
+    /// the transformed actor, and `grown_form` rejects invalid targets and
+    /// closed waves. Why: `#257` — returning `Performed::No` made `named_turn`
+    /// call `not_performed`, failing `AttackStates::validate` on restore.
+    /// How: run `try_named_attack` for both transforms, restore snapshots,
+    /// tamper `grown_form`, and test `0.209.0`.
+    #[test]
+    fn growth_and_plant_live_turns_restore_and_reject_invalid_grown_form() {
+        let layout = json!({
+            "rows": [".....", ".....", ".....", ".....", "....."],
+            "fill_ter": "t_dirt"
+        });
+        let pos = Point { x: 3, y: 2 };
+
+        // Live FUNGUS_GROWTH through try_named_attack.
+        let mut w = arena(Wave::CURRENT, layout.clone());
+        let slot = spawn(&mut w, "mon_fungaloid_young", pos);
+        assert_eq!(
+            w.try_named_attack(slot, 0, None),
+            super::super::NamedTurn::Acted
+        );
+        assert_eq!(w.zombies[0].kind.id(), ADULT_ID);
+        assert!(
+            w.zombies[0].timers.state.attacks.is_none()
+                || serde_json::to_value(&w.zombies[0].timers).unwrap()["state"]["attacks"]
+                    ["FUNGUS_GROWTH"]
+                    .is_null()
+        );
+        let snap = w.snapshot().unwrap();
+        let mut resumed = arena(Wave::CURRENT, layout.clone());
+        spawn(&mut resumed, "mon_fungaloid_young", pos);
+        resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(resumed.zombies[0].kind.id(), ADULT_ID);
+
+        // Tampered target is rejected on restore.
+        let mut bad_val = serde_json::to_value(&snap).unwrap();
+        bad_val["zones"][0]["monsters"][0]["timers"]["grown_form"] = json!("mon_zombie_hulk");
+        let bad_snap: crate::WorldSnapshot = serde_json::from_value(bad_val).unwrap();
+        let mut resumed_bad = arena(Wave::CURRENT, layout.clone());
+        spawn(&mut resumed_bad, "mon_fungaloid_young", pos);
+        assert!(resumed_bad
+            .restore_snapshot(&bad_snap, |_| unreachable!())
+            .is_err());
+
+        // Closed wave 0.209.0 rejects grown_form.
+        let mut old_w = arena(Wave::of_release("0.209.0").unwrap(), layout.clone());
+        spawn(&mut old_w, "mon_fungaloid_young", pos);
+        let mut old_val = serde_json::to_value(old_w.snapshot().unwrap()).unwrap();
+        old_val["zones"][0]["monsters"][0]["timers"] =
+            json!({"ready": {}, "holding_until": 0, "grown_form": ADULT_ID});
+        let old_snap: crate::WorldSnapshot = serde_json::from_value(old_val).unwrap();
+        assert!(old_w
+            .restore_snapshot(&old_snap, |_| unreachable!())
+            .is_err());
+
+        // Live 1/100 PLANT transform through try_named_attack on fungal terrain.
+        let fungal_layout = json!({
+            "rows": [".....", ".....", ".....", ".....", "....."],
+            "fill_ter": "t_fungus"
+        });
+        let plant_world = |seed: u64| {
+            let mut w = arena(Wave::CURRENT, fungal_layout.clone());
+            w.seed_combat(seed);
+            spawn(&mut w, "mon_spore", pos);
+            w
+        };
+        let mut hit = None;
+        for seed in 0..500_u64 {
+            let mut w = plant_world(seed);
+            assert!(w.is_fungal_terrain(pos));
+            let slot = w.zombies[0].spawn_index;
+            assert_eq!(
+                w.try_named_attack(slot, 0, None),
+                super::super::NamedTurn::Acted
+            );
+            if w.zombies.iter().any(|m| m.kind.id() == YOUNG_ID) {
+                hit = Some((seed, w));
+                break;
+            }
+        }
+        let (seed, w) = hit.expect("seed producing 1/100 PLANT transform");
+        assert!(
+            w.zombies[0].timers.state.attacks.is_none()
+                || serde_json::to_value(&w.zombies[0].timers).unwrap()["state"]["attacks"]["PLANT"]
+                    .is_null()
+        );
+        let snap = w.snapshot().unwrap();
+        let mut resumed = plant_world(seed);
+        resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(resumed.zombies[0].kind.id(), YOUNG_ID);
     }
 }

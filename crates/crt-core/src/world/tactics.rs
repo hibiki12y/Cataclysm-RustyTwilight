@@ -337,6 +337,8 @@ impl Timers {
             && self.allegiance.is_none()
             && self.friendly_until.is_none()
             && !self.thrall
+            && self.boss_form.is_none()
+            && self.grown_form.is_none()
             && self.robot_ammo.is_none()
             && self.guns.values().all(|clock| clock.idle(now))
             && self.emits.values().all(|&due| due <= now)

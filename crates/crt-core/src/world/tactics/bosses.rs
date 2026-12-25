@@ -110,6 +110,13 @@ const DARKMAN_LINES: [AttackText; 7] = [
     AttackText::new("\"제발 그러지 마\"", "\"Please dont\""),
 ];
 
+fn can_place_spawn(world: &World<'_>, def: Option<&crate::MonsterDefinition>, p: Point) -> bool {
+    world.can_monster_stand(def, p)
+        && p != world.player
+        && !world.zombies.iter().any(|m| m.position == p)
+        && world.npc_at(p).is_none()
+}
+
 fn free_adjacent(
     world: &World<'_>,
     center: Point,
@@ -127,11 +134,7 @@ fn free_adjacent(
                 continue;
             };
             let p = Point { x, y };
-            let passable = world.can_monster_stand(def, p);
-            let occupied = p == world.player
-                || world.zombies.iter().any(|m| m.position == p)
-                || world.npcs().any(|n| n.alive() && n.position == p);
-            if passable && !occupied {
+            if can_place_spawn(world, def, p) {
                 return Some(p);
             }
         }
@@ -229,7 +232,7 @@ fn perform_darkman(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perfo
     let def = world.map.catalog().monster_definition("mon_shadow");
     let pos = plan
         .square
-        .filter(|&p| world.can_monster_stand(def, p))
+        .filter(|&p| can_place_spawn(world, def, p))
         .or_else(|| free_adjacent(world, world.zombies[index].position, def));
     let Some(position) = pos else {
         return Performed::No;
@@ -291,7 +294,7 @@ fn perform_breathe(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perfo
     let def = world.map.catalog().monster_definition("mon_breather");
     let pos = plan
         .square
-        .filter(|&p| world.can_monster_stand(def, p))
+        .filter(|&p| can_place_spawn(world, def, p))
         .or_else(|| free_adjacent(world, world.zombies[index].position, def));
     let Some(position) = pos else {
         return Performed::No;

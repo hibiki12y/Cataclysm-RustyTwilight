@@ -97,9 +97,10 @@ fn prepare_spell(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
         }
         SpellEffect::Teleport | SpellEffect::Blink => {
             let max_dist = spell.range(decl.level).max(spell.radius(decl.level)).max(1);
-            let def = world
-                .monster_index(turn.slot)
-                .and_then(|idx| world.zombies[idx].definition);
+            let def = world.monster_index(turn.slot).and_then(|idx| {
+                let m = &world.zombies[idx];
+                m.definition.or_else(|| world.monster_definition(m.kind))
+            });
             if teleport_targets(world, mon_pos, max_dist, def).is_empty() {
                 return None;
             }
@@ -161,9 +162,10 @@ fn perform_spell(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perform
         }
         Some(SpellEffect::Teleport | SpellEffect::Blink) => {
             let max_dist = spell.range(decl.level).max(spell.radius(decl.level)).max(1);
-            let def = world
-                .monster_index(turn.slot)
-                .and_then(|idx| world.zombies[idx].definition);
+            let def = world.monster_index(turn.slot).and_then(|idx| {
+                let m = &world.zombies[idx];
+                m.definition.or_else(|| world.monster_definition(m.kind))
+            });
             let candidates = teleport_targets(world, mon_pos, max_dist, def);
             if candidates.is_empty() {
                 return Performed::No;

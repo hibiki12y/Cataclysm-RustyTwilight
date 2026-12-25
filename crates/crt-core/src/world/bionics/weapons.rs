@@ -265,7 +265,12 @@ impl World<'_> {
                 .zombies
                 .iter()
                 .find(|m| m.spawn_index == slot)
-                .map(|m| (m.position, m.definition))
+                .map(|m| {
+                    (
+                        m.position,
+                        m.definition.or_else(|| self.monster_definition(m.kind)),
+                    )
+                })
             else {
                 continue;
             };

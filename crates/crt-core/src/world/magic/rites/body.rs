@@ -47,13 +47,30 @@ impl World<'_> {
                 for &at in cells {
                     match self.occupant(at) {
                         Some(Occupant::Monster(index)) => {
-                            let m = &mut self.zombies[index];
                             if power >= 0 {
+                                let factor =
+                                    if self.in_wave(crate::world::gates::COMBAT_MONSTER_GAIT) {
+                                        100
+                                    } else {
+                                        71
+                                    };
+                                let mut max_credit =
+                                    u64::from(u16::MAX) * factor * u64::from(MOVES_PER_TURN);
+                                #[cfg(feature = "lua")]
+                                if self.zombies[index].definition.is_some_and(|def| {
+                                    self.lua_session.as_ref().is_some_and(|s| s.handles_ai(def))
+                                }) {
+                                    max_credit = max_credit.min(9_999);
+                                }
                                 let gain = u64::from(power as u32)
                                     .saturating_mul(u64::from(MOVES_PER_TURN));
+                                let m = &mut self.zombies[index];
                                 m.earn_moves(gain);
+                                if m.credit > max_credit {
+                                    m.credit = max_credit;
+                                }
                             } else {
-                                m.charge_moves(power.unsigned_abs());
+                                self.zombies[index].charge_moves(power.unsigned_abs());
                             }
                         }
                         Some(Occupant::Caster) => {
@@ -116,6 +133,7 @@ impl World<'_> {
                             && !m.bn_friendly()
                             && !m.tamed_by_feeding()
                             && !m.electronic()
+                            && !m.is_hallucination()
                             && m.summon.is_none()
                             && m.mission_pet.is_none()
                             && !imported

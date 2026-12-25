@@ -112,9 +112,11 @@ impl World<'_> {
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
                 && debt
-                    <= initial
-                        .saturating_add(daze)
-                        .saturating_add(self.elapsed_moves.saturating_mul(maximum))
+                    <= initial.saturating_add(daze).saturating_add(
+                        self.elapsed_moves
+                            .max(u64::from(magic))
+                            .saturating_mul(maximum),
+                    )
                 && debt
                     >= initial
                         .saturating_sub(self.elapsed_moves.saturating_mul(u64::from(u16::MAX))),
