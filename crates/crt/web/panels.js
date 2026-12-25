@@ -13,6 +13,7 @@ import {
   formatShortcut,
   isRedundantVitalsNotice,
   isTuiKeybindLine,
+  MAX_EDIT_CHARS,
   plainLine,
   prepareScreenModal,
   redactApproxClockSpans,
@@ -95,6 +96,27 @@ function renderSpans(line, approxActive = false) {
   return frag;
 }
 
+export const MAX_MODAL_DOM_ROWS = 512;
+
+/**
+ * Returns a bounded window of rows centered around selectedIndex so huge lists
+ * cannot flood modal DOM construction.
+ * @template T
+ * @param {T[]} rows
+ * @param {number} selectedIndex
+ * @param {number} [maxRows=MAX_MODAL_DOM_ROWS]
+ * @returns {T[]}
+ */
+export function windowedSlice(rows, selectedIndex, maxRows = MAX_MODAL_DOM_ROWS) {
+  if (!Array.isArray(rows) || rows.length <= maxRows) {
+    return Array.isArray(rows) ? rows : [];
+  }
+  const anchor = selectedIndex >= 0 ? selectedIndex : 0;
+  const half = Math.floor(maxRows / 2);
+  const start = Math.max(0, Math.min(rows.length - maxRows, anchor - half));
+  return rows.slice(start, start + maxRows);
+}
+
 /**
  * Populates the tileset <select> once (defaulting to MSX++UnDeadPeopleEdition).
  * @param {HTMLSelectElement} select
@@ -103,7 +125,10 @@ function renderSpans(line, approxActive = false) {
  */
 export function syncTilesetOptions(select, tilesets, active) {
   const list = Array.isArray(tilesets) && tilesets.length > 0 ? tilesets : TILESETS;
-  if (select.options.length !== list.length) {
+  const needsRebuild =
+    select.options.length !== list.length ||
+    list.some((name, i) => select.options[i]?.value !== name);
+  if (needsRebuild) {
     select.textContent = '';
     for (const name of list) {
       const opt = document.createElement('option');
@@ -140,6 +165,7 @@ export function renderHud(els, state, handlers) {
   const lang = prefs.language;
   const canMutate = canSendCommand(role);
 
+  els.appShell?.classList.toggle('is-watch', !canMutate);
   els.roleBadge.textContent = role === 'watch' ? tr(lang, '관전', 'WATCH') : tr(lang, '플레이', 'PLAYER');
   els.roleBadge.className = `badge ${role === 'watch' ? 'badge-watch' : 'badge-player'}`;
 
@@ -183,8 +209,8 @@ export function renderHud(els, state, handlers) {
   }
   els.hudSeed.textContent = hud?.seed != null ? `${tr(lang, '시드', 'SEED')} ${hud.seed}` : '';
 
-  const hpVal = hud?.health?.value ?? 0;
-  const hpMax = Math.max(1, hud?.health?.max ?? 1);
+  const hpVal = Number.isFinite(hud?.health?.value) ? hud.health.value : 0;
+  const hpMax = Math.max(1, Number.isFinite(hud?.health?.max) ? hud.health.max : 1);
   const hpPct = Math.max(0, Math.min(100, Math.round((hpVal / hpMax) * 100)));
   els.hpLabel.textContent = tr(lang, '생명력', 'HP');
   els.hpValue.textContent = `${hpVal}/${hpMax}`;
@@ -192,8 +218,8 @@ export function renderHud(els, state, handlers) {
   els.hpFill.className = `gauge-fill ${hpVal <= 25 ? 'fill-red' : 'fill-aqua'}`;
 
   if (hud?.stamina) {
-    const stVal = hud.stamina.value;
-    const stMax = Math.max(1, hud.stamina.max || 1);
+    const stVal = Number.isFinite(hud.stamina.value) ? hud.stamina.value : 0;
+    const stMax = Math.max(1, Number.isFinite(hud.stamina.max) && hud.stamina.max > 0 ? hud.stamina.max : 1);
     const stPct = Math.max(0, Math.min(100, Math.round((stVal / stMax) * 100)));
     els.gaugeStamina.hidden = false;
     els.staminaLabel.textContent = tr(lang, '지구력', 'STA');
@@ -237,7 +263,7 @@ export function renderHud(els, state, handlers) {
     [snapshot.vehicle, 'warn-aqua'],
   ];
   for (const [text, extra] of warnPairs) {
-    if (text && text.trim()) {
+    if (typeof text === 'string' && text.trim()) {
       els.hudWarnings.appendChild(el('span', `warning-pill ${extra}`.trim(), text.trim()));
     }
   }
@@ -249,10 +275,11 @@ export function renderHud(els, state, handlers) {
     isTuiKeybindLine(rawNotice) || isRedundantVitalsNotice(rawNotice)
       ? ''
       : redactApproxClockText(rawNotice, approxActive);
-  const rawMapFooter =
+  const rawFooterCandidate =
     snapshot.map && snapshot.mode === 'move'
-      ? (snapshot.flames || snapshot.trap || snapshot.vehicle || hud?.message || '').trim()
+      ? (snapshot.flames || snapshot.trap || snapshot.vehicle || hud?.message || '')
       : '';
+  const rawMapFooter = typeof rawFooterCandidate === 'string' ? rawFooterCandidate.trim() : '';
   const mapFooter = isTuiKeybindLine(rawMapFooter)
     ? ''
     : redactApproxClockText(rawMapFooter, approxActive);
@@ -544,12 +571,13 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
 
   const rowsWrap = el('div', 'list-scroll-wrap');
   const rows = Array.isArray(list.rows) ? list.rows : [];
+  const visibleRows = windowedSlice(rows, selectedIndex, MAX_MODAL_DOM_ROWS);
   if (rows.length === 0) {
     rowsWrap.appendChild(
       el('div', 'muted', list.empty ?? tr(lang, '항목이 없습니다.', 'No entries.')),
     );
   } else {
-    for (const row of rows) {
+    for (const row of visibleRows) {
       const btn = document.createElement('button');
       btn.type = 'button';
       const classes = ['list-row'];
@@ -585,15 +613,19 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
   }
 
   if (list.edit) {
-    const form = document.createElement('form');
-    form.className = 'edit-form';
+    const form = el('div', 'edit-form');
     form.appendChild(el('label', 'edit-label', list.edit.label));
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'edit-input';
+    input.maxLength = MAX_EDIT_CHARS;
     input.value = keepValue !== null ? keepValue : list.edit.text;
     input.disabled = !canMutate;
     const counter = el('span', 'edit-count mono', `${utf8ByteLength(input.value)}/${list.edit.limit}`);
+    const submitEdit = () => {
+      if (!canMutate) return;
+      handlers.onEditSubmit(list.edit.text, input.value);
+    };
     input.addEventListener('input', () => {
       counter.textContent = `${utf8ByteLength(input.value)}/${list.edit.limit}`;
     });
@@ -602,16 +634,16 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
         ev.preventDefault();
         ev.stopPropagation();
         handlers.onBack();
+      } else if (ev.key === 'Enter' && !ev.isComposing) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        submitEdit();
       }
     });
     const submitBtn = el('button', 'control-btn btn-accent', tr(lang, '확인', 'OK'));
-    submitBtn.type = 'submit';
+    submitBtn.type = 'button';
     submitBtn.disabled = !canMutate;
-    form.addEventListener('submit', (ev) => {
-      ev.preventDefault();
-      if (!canMutate) return;
-      handlers.onEditSubmit(list.edit.text, input.value);
-    });
+    submitBtn.addEventListener('click', submitEdit);
     form.appendChild(input);
     form.appendChild(counter);
     form.appendChild(submitBtn);
@@ -692,7 +724,8 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
     noticeRow.appendChild(renderSpans(prepared.noticeSpans, approxActive));
     pre.appendChild(noticeRow);
   }
-  for (const row of prepared.rows) {
+  const screenSelectedIdx = prepared.rows.findIndex((r) => r.selected);
+  for (const row of windowedSlice(prepared.rows, screenSelectedIdx, MAX_MODAL_DOM_ROWS)) {
     if (row.pick) {
       const btn = document.createElement('button');
       btn.type = 'button';

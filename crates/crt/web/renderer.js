@@ -11,7 +11,11 @@
  */
 
 import { variant, vehicleRotation } from './atlas.js';
-import { ZOOMS } from './protocol.js';
+import { packTileKey, ZOOMS } from './protocol.js';
+
+export const MAX_VISIBLE_SPAN = 256;
+export const MAX_MEMORY_ZONES = 24;
+export const MAX_ZONE_MEMORY_CELLS = 32768;
 
 const PALETTE = Object.freeze({
   bg: '#0c1216',
@@ -46,31 +50,33 @@ const WALL_GLYPHS = Object.freeze(
  * candidates when a tile was already out of FOV before this tab observed it
  * (e.g. loaded save or late-joining watcher). Never inspects unseen tiles.
  */
-const MEMORY_GLYPH_MAP = Object.freeze({
-  '.': { terrain: ['t_floor'] },
-  ',': { terrain: ['t_grass', 't_dirt'] },
-  ';': { terrain: ['t_dirt', 't_floor'] },
-  ':': { terrain: ['t_dirt', 't_floor'] },
-  '+': { terrain: ['t_door_c'] },
-  "'": { terrain: ['t_door_o'] },
-  '"': { terrain: ['t_window', 't_window_domestic'] },
-  '{': { terrain: ['t_floor'], furniture: ['f_rack', 'f_locker', 'f_bookcase'] },
-  h: { terrain: ['t_floor'], furniture: ['f_chair'] },
-  H: { terrain: ['t_floor'], furniture: ['f_bench', 'f_table'] },
-  c: { terrain: ['t_floor'], furniture: ['f_counter'] },
-  '6': { terrain: ['t_floor'], furniture: ['f_console'] },
-  O: { terrain: ['t_floor'], furniture: ['f_crate_c'] },
-  '>': { terrain: ['t_stairs_down', 't_wood_stairs_down'] },
-  '<': { terrain: ['t_stairs_up', 't_wood_stairs_up'] },
-  '~': { terrain: ['t_water_sh'] },
-  '1': { terrain: ['t_tree_young', 't_tree'] },
-  '4': { terrain: ['t_tree'] },
-  '7': { terrain: ['t_tree'] },
-  T: { terrain: ['t_tree'] },
-  '♣': { terrain: ['t_tree'] },
-  '0': { terrain: ['t_shrub', 't_window'] },
-  '=': { terrain: ['t_fence', 't_chainfence'] },
-});
+const MEMORY_GLYPH_MAP = Object.freeze(
+  Object.assign(Object.create(null), {
+    '.': { terrain: ['t_floor'] },
+    ',': { terrain: ['t_grass', 't_dirt'] },
+    ';': { terrain: ['t_dirt', 't_floor'] },
+    ':': { terrain: ['t_dirt', 't_floor'] },
+    '+': { terrain: ['t_door_c'] },
+    "'": { terrain: ['t_door_o'] },
+    '"': { terrain: ['t_window', 't_window_domestic'] },
+    '{': { terrain: ['t_floor'], furniture: ['f_rack', 'f_locker', 'f_bookcase'] },
+    h: { terrain: ['t_floor'], furniture: ['f_chair'] },
+    H: { terrain: ['t_floor'], furniture: ['f_bench', 'f_table'] },
+    c: { terrain: ['t_floor'], furniture: ['f_counter'] },
+    '6': { terrain: ['t_floor'], furniture: ['f_console'] },
+    O: { terrain: ['t_floor'], furniture: ['f_crate_c'] },
+    '>': { terrain: ['t_stairs_down', 't_wood_stairs_down'] },
+    '<': { terrain: ['t_stairs_up', 't_wood_stairs_up'] },
+    '~': { terrain: ['t_water_sh'] },
+    '1': { terrain: ['t_tree_young', 't_tree'] },
+    '4': { terrain: ['t_tree'] },
+    '7': { terrain: ['t_tree'] },
+    T: { terrain: ['t_tree'] },
+    '♣': { terrain: ['t_tree'] },
+    '0': { terrain: ['t_shrub', 't_window'] },
+    '=': { terrain: ['t_fence', 't_chainfence'] },
+  }),
+);
 
 /**
  * Checks whether an already-known cell (shown or memory) looks like a wall so
@@ -86,7 +92,12 @@ function isKnownWallCell(cell, scene) {
   }
   if (cell.seen === 'shown' && cell.terrain) {
     if (WALL_GLYPHS.has(cell.terrain.glyph)) return true;
-    const name = scene?.ids?.[cell.terrain.id] ?? '';
+    const tid = cell.terrain.id;
+    const raw =
+      Array.isArray(scene?.ids) && Number.isInteger(tid) && tid >= 0 && tid < scene.ids.length
+        ? scene.ids[tid]
+        : '';
+    const name = typeof raw === 'string' ? raw : '';
     return name.startsWith('t_wall') || name.endsWith('_wall') || name === 't_rock';
   }
   return false;
@@ -117,7 +128,7 @@ export function resolveMemoryGlyphFallback(glyph, cellMap, scene, pos, atlas) {
     const wallId = pick(['t_wall', 't_concrete_wall', 't_rock']);
     if (!wallId) return null;
     let links = 0;
-    if (cellMap) {
+    if (cellMap && pos && Number.isInteger(pos.x) && Number.isInteger(pos.y)) {
       const dirs = [
         [0, -1, 1],
         [1, 0, 2],
@@ -125,10 +136,9 @@ export function resolveMemoryGlyphFallback(glyph, cellMap, scene, pos, atlas) {
         [-1, 0, 8],
       ];
       for (const [dx, dy, bit] of dirs) {
-        const nx = pos.x + dx;
-        const ny = pos.y + dy;
-        if (nx >= 0 && ny >= 0) {
-          const neighbor = cellMap.get((ny << 16) | nx);
+        const key = packTileKey(pos.x + dx, pos.y + dy);
+        if (key !== null) {
+          const neighbor = cellMap.get(key);
           if (isKnownWallCell(neighbor, scene)) {
             links |= bit;
           }
@@ -137,7 +147,7 @@ export function resolveMemoryGlyphFallback(glyph, cellMap, scene, pos, atlas) {
     }
     return { terrain: { name: wallId, links, glyph }, furniture: null };
   }
-  const entry = MEMORY_GLYPH_MAP[glyph];
+  const entry = Object.hasOwn(MEMORY_GLYPH_MAP, glyph) ? MEMORY_GLYPH_MAP[glyph] : null;
   if (!entry) return null;
   const terrainId = pick(entry.terrain);
   if (!terrainId) return null;
@@ -252,12 +262,15 @@ export class Viewport {
    */
   constructor(opts) {
     this.projection = opts.projection;
-    this.width = opts.width;
+    this.width =
+      typeof opts.width === 'number' && Number.isFinite(opts.width) && opts.width > 0
+        ? Math.min(256, Math.trunc(opts.width))
+        : 48;
     this.rect = opts.rect;
     this.motion = opts.motion ?? [0, 0];
     const cx = opts.rect.x + Math.trunc(opts.rect.w / 2);
     const cy = opts.rect.y + Math.trunc(opts.rect.h / 2);
-    const [fx, fy] = projectionOffset(opts.projection, opts.width, opts.focus.x, opts.focus.y);
+    const [fx, fy] = projectionOffset(opts.projection, this.width, opts.focus.x, opts.focus.y);
     const pan = opts.pan ?? [0, 0];
     const drift = opts.fixed ? [0, 0] : this.motion;
     this.originX = cx - fx + pan[0] + drift[0];
@@ -315,10 +328,26 @@ export class Viewport {
    * @returns {Array<{ x: number, y: number }>}
    */
   visible(mapWidth, mapHeight, margin) {
-    const left = this.rect.x - margin;
-    const top = this.rect.y - margin;
-    const right = this.rect.x + this.rect.w + margin;
-    const bottom = this.rect.y + this.rect.h + margin;
+    const safeW =
+      typeof mapWidth === 'number' && Number.isFinite(mapWidth)
+        ? Math.max(0, Math.min(65536, Math.trunc(mapWidth)))
+        : 0;
+    const safeH =
+      typeof mapHeight === 'number' && Number.isFinite(mapHeight)
+        ? Math.max(0, Math.min(65536, Math.trunc(mapHeight)))
+        : 0;
+    if (safeW === 0 || safeH === 0) {
+      return [];
+    }
+    const maxMargin = Math.max(this.width * 10, 640);
+    const safeMargin =
+      typeof margin === 'number' && Number.isFinite(margin)
+        ? Math.max(0, Math.min(margin, maxMargin))
+        : 0;
+    const left = this.rect.x - safeMargin;
+    const top = this.rect.y - safeMargin;
+    const right = this.rect.x + this.rect.w + safeMargin;
+    const bottom = this.rect.y + this.rect.h + safeMargin;
     const corners = [
       this.local(left, top),
       this.local(left, bottom),
@@ -336,10 +365,20 @@ export class Viewport {
       if (cy < minY) minY = cy;
       if (cy > maxY) maxY = cy;
     }
-    const x0 = Math.max(0, Math.min(mapWidth, minX));
-    const x1 = Math.max(0, Math.min(mapWidth, maxX + 1));
-    const y0 = Math.max(0, Math.min(mapHeight, minY));
-    const y1 = Math.max(0, Math.min(mapHeight, maxY + 1));
+    let x0 = Math.max(0, Math.min(safeW, minX));
+    let x1 = Math.max(0, Math.min(safeW, maxX + 1));
+    let y0 = Math.max(0, Math.min(safeH, minY));
+    let y1 = Math.max(0, Math.min(safeH, maxY + 1));
+    if (x1 - x0 > MAX_VISIBLE_SPAN) {
+      const midX = Math.floor((x0 + x1) / 2);
+      x0 = Math.max(0, midX - Math.floor(MAX_VISIBLE_SPAN / 2));
+      x1 = Math.min(safeW, x0 + MAX_VISIBLE_SPAN);
+    }
+    if (y1 - y0 > MAX_VISIBLE_SPAN) {
+      const midY = Math.floor((y0 + y1) / 2);
+      y0 = Math.max(0, midY - Math.floor(MAX_VISIBLE_SPAN / 2));
+      y1 = Math.min(safeH, y0 + MAX_VISIBLE_SPAN);
+    }
     const out = [];
     for (let y = y0; y < y1; y += 1) {
       for (let x = x0; x < x1; x += 1) {
@@ -354,16 +393,18 @@ export class Viewport {
 }
 
 const ARROW_RING = Object.freeze(['↑', '↗', '→', '↘', '↓', '↙', '←', '↖']);
-const DIR_STEP = Object.freeze({
-  north: 0,
-  north_east: 1,
-  east: 2,
-  south_east: 3,
-  south: 4,
-  south_west: 5,
-  west: 6,
-  north_west: 7,
-});
+const DIR_STEP = Object.freeze(
+  Object.assign(Object.create(null), {
+    north: 0,
+    north_east: 1,
+    east: 2,
+    south_east: 3,
+    south: 4,
+    south_west: 5,
+    west: 6,
+    north_west: 7,
+  }),
+);
 
 /**
  * Matches graphics/terrain.rs arrow(to, projection).
@@ -372,7 +413,7 @@ const DIR_STEP = Object.freeze({
  * @returns {string}
  */
 export function directionArrow(to, projection) {
-  const step = DIR_STEP[to] ?? 0;
+  const step = typeof to === 'string' && Object.hasOwn(DIR_STEP, to) ? DIR_STEP[to] : 0;
   const turn = projection === 'isometric' ? 7 : 0;
   return ARROW_RING[(step + turn) % 8];
 }
@@ -409,8 +450,9 @@ export function buildRenderLayers(scene, visiblePositions, view, motion, inBound
   let seq = 0;
 
   for (const pos of visiblePositions) {
+    const key = packTileKey(pos.x, pos.y);
+    if (key === null) continue;
     const dst = view.square(pos);
-    const key = (pos.y << 16) | pos.x;
     const cell = cellMap.get(key) ?? null;
     layers.push({
       sortY: dst.y + dst.h,
@@ -451,18 +493,21 @@ export function buildRenderLayers(scene, visiblePositions, view, motion, inBound
     layers.push(obj);
   }
   for (const body of scene.bodies ?? []) {
+    if (!body?.at || typeof body.at.x !== 'number' || typeof body.at.y !== 'number') continue;
     const dst = view.square(body.at);
     if (inBounds(dst)) {
       layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: body.at, dst, kind: 'body', data: body });
     }
   }
   for (const npc of scene.npcs ?? []) {
+    if (!npc?.at || typeof npc.at.x !== 'number' || typeof npc.at.y !== 'number') continue;
     const dst = view.square(npc.at);
     if (inBounds(dst)) {
       layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: npc.at, dst, kind: 'npc', data: npc });
     }
   }
   for (const monster of scene.monsters ?? []) {
+    if (!monster?.at || typeof monster.at.x !== 'number' || typeof monster.at.y !== 'number') continue;
     const dst = view.square(monster.at);
     if (inBounds(dst)) {
       layers.push({ sortY: dst.y + dst.h, sortX: dst.x, order: seq++, pos: monster.at, dst, kind: 'monster', data: monster });
@@ -504,8 +549,10 @@ function indexCells(cells) {
     return map;
   }
   for (const cell of cells) {
-    if (cell?.at) {
-      map.set((cell.at.y << 16) | cell.at.x, cell);
+    if (!cell?.at) continue;
+    const key = packTileKey(cell.at.x, cell.at.y);
+    if (key !== null) {
+      map.set(key, cell);
     }
   }
   return map;
@@ -569,17 +616,28 @@ export class MapRenderer {
   }
 
   /**
-   * Returns (creating if needed) the sprite memory map for a zone and floor.
+   * Returns (creating if needed) the bounded LRU sprite memory map for a zone and floor.
    * @param {string} zone
    * @param {number} floor
    */
   zoneMemory(zone, floor) {
-    const key = `${zone}:${floor ?? 0}`;
+    const safeZone = typeof zone === 'string' ? zone.slice(0, 128) : String(zone ?? '').slice(0, 128);
+    const safeFloor = Number.isInteger(floor) ? floor : 0;
+    const key = `${safeZone}:${safeFloor}`;
     let map = this.memorySprites.get(key);
-    if (!map) {
-      map = new Map();
+    if (map) {
+      this.memorySprites.delete(key);
       this.memorySprites.set(key, map);
+      return map;
     }
+    if (this.memorySprites.size >= MAX_MEMORY_ZONES) {
+      const oldestKey = this.memorySprites.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.memorySprites.delete(oldestKey);
+      }
+    }
+    map = new Map();
+    this.memorySprites.set(key, map);
     return map;
   }
 
@@ -625,7 +683,13 @@ export class MapRenderer {
       if (!cell || cell.seen !== 'shown' || !cell.at || !cell.terrain) {
         continue;
       }
-      const key = (cell.at.y << 16) | cell.at.x;
+      const key = packTileKey(cell.at.x, cell.at.y);
+      if (key === null) {
+        continue;
+      }
+      if (!mem.has(key) && mem.size >= MAX_ZONE_MEMORY_CELLS) {
+        continue;
+      }
       const terrainName = this.idName(scene, cell.terrain.id);
       const furn = cell.furniture
         ? {
@@ -672,7 +736,10 @@ export class MapRenderer {
     if (!scene) {
       return;
     }
-    const target = scene.focus ?? scene.player.at;
+    const target = scene.focus ?? scene.player?.at;
+    if (!target || typeof target.x !== 'number' || typeof target.y !== 'number') {
+      return;
+    }
     if (this.zone !== scene.zone) {
       this.zone = scene.zone;
       this.pan = [0, 0];
@@ -779,7 +846,11 @@ export class MapRenderer {
    * @returns {string}
    */
   idName(scene, id) {
-    return scene.ids[id] ?? '';
+    if (!Array.isArray(scene?.ids) || typeof id !== 'number' || !Number.isInteger(id) || id < 0 || id >= scene.ids.length) {
+      return '';
+    }
+    const v = scene.ids[id];
+    return typeof v === 'string' ? v : '';
   }
 
   /**
@@ -1195,6 +1266,9 @@ export class MapRenderer {
     const ctx = this.ctx;
     const panel = view.rect;
     for (const mark of marks) {
+      if (!mark?.at || typeof mark.at.x !== 'number' || typeof mark.at.y !== 'number') {
+        continue;
+      }
       const r = view.square(mark.at);
       if (
         r.x >= panel.x + panel.w ||
@@ -1218,7 +1292,7 @@ export class MapRenderer {
             size,
             size,
           );
-        } else if ('arrow' in shape) {
+        } else if ('arrow' in shape && shape.arrow && typeof shape.arrow === 'object') {
           this.fillGround(r, 'rgba(10, 36, 42, 0.63)');
           if (!glyph) {
             glyph = directionArrow(shape.arrow.to, view.projection);
@@ -1349,7 +1423,12 @@ export class MapRenderer {
     ctx.fillRect(0, 0, this.logicalWidth, this.logicalHeight);
 
     const scene = snapshot?.scene;
-    if (!scene) {
+    if (
+      !scene ||
+      !scene.player?.at ||
+      typeof scene.player.at.x !== 'number' ||
+      typeof scene.player.at.y !== 'number'
+    ) {
       this.viewport = null;
       return false;
     }
@@ -1425,14 +1504,14 @@ export class MapRenderer {
           this.drawBelow(scene, data, dst);
           break;
         case 'ground': {
-          const key = (pos.y << 16) | pos.x;
+          const key = packTileKey(pos.x, pos.y);
           this.drawGround(
             scene,
             data,
             pos,
             dst,
-            zoneMem.get(key) ?? null,
-            Boolean(belowMap?.has(key)),
+            key !== null ? (zoneMem.get(key) ?? null) : null,
+            Boolean(key !== null && belowMap?.has(key)),
             cellMap,
           );
           break;

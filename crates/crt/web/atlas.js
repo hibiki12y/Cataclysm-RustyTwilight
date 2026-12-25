@@ -12,6 +12,18 @@
 
 export const DEFAULT_TILESET = 'MSX++UnDeadPeopleEdition';
 
+export const MAX_ATLAS_SHEETS = 64;
+export const MAX_SHEET_DIMENSION = 16384;
+export const MAX_SHEET_PIXELS = 33_554_432;
+export const MAX_TOTAL_ATLAS_PIXELS = 134_217_728;
+export const MAX_COLORKEY_DIMENSION = 8192;
+export const MAX_COLORKEY_PIXELS = 33_554_432;
+export const MAX_MARGIN_TILES = 8;
+export const MAX_ART_DEPTH = 2;
+export const MAX_ART_NODES = 256;
+
+const SAFE_SHEET_PATH_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.png$/i;
+
 /** Order matches crates/crt/src/graphics/settings.rs TILESETS. */
 export const TILESETS = Object.freeze([
   'UltimateCataclysm',
@@ -105,22 +117,100 @@ export function vehicleRotation(facing) {
 }
 
 /**
- * Validates that a sheet path from tile_config.json is a plain relative name.
+ * Validates that a sheet path from tile_config.json is a plain relative PNG path.
  * @param {unknown} file
  * @returns {string}
  */
-function validateSheetFile(file) {
-  if (typeof file !== 'string' || file.length === 0) {
+export function validateSheetFile(file) {
+  if (typeof file !== 'string' || file.length === 0 || file.length > 256) {
     throw new Error('missing sheet file');
   }
-  if (file.startsWith('/') || file.startsWith('\\') || file.includes('\0')) {
+  if (!SAFE_SHEET_PATH_RE.test(file)) {
     throw new Error(`invalid sheet path: ${file}`);
   }
-  const parts = file.split(/[\\/]+/);
-  if (parts.some((p) => p.length === 0 || p === '.' || p === '..')) {
+  const parts = file.split('/');
+  if (parts.some((p) => p === '.' || p === '..')) {
     throw new Error(`invalid sheet path: ${file}`);
   }
   return file;
+}
+
+/**
+ * Validates a sheet's optional color-key transparency object before pixel allocation.
+ * @param {unknown} raw
+ * @param {string} file
+ * @returns {{ R: number, G: number, B: number } | null}
+ */
+export function parseTransparency(raw, file = 'sheet') {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error(`invalid transparent color in ${file}`);
+  }
+  const obj = /** @type {Record<string, unknown>} */ (raw);
+  const r = Object.hasOwn(obj, 'R') ? obj.R : undefined;
+  const g = Object.hasOwn(obj, 'G') ? obj.G : undefined;
+  const b = Object.hasOwn(obj, 'B') ? obj.B : undefined;
+  if (
+    Number.isInteger(r) &&
+    Number.isInteger(g) &&
+    Number.isInteger(b) &&
+    /** @type {number} */ (r) >= 0 &&
+    /** @type {number} */ (r) <= 255 &&
+    /** @type {number} */ (g) >= 0 &&
+    /** @type {number} */ (g) <= 255 &&
+    /** @type {number} */ (b) >= 0 &&
+    /** @type {number} */ (b) <= 255
+  ) {
+    return {
+      R: /** @type {number} */ (r),
+      G: /** @type {number} */ (g),
+      B: /** @type {number} */ (b),
+    };
+  }
+  throw new Error(`invalid transparent color in ${file}`);
+}
+
+/**
+ * Validates pixel dimensions for a sprite sheet against safe memory caps.
+ * @param {unknown} width
+ * @param {unknown} height
+ * @param {string} file
+ * @param {number} [maxDim=MAX_SHEET_DIMENSION]
+ * @param {number} [maxPixels=MAX_SHEET_PIXELS]
+ * @returns {{ width: number, height: number, pixels: number }}
+ */
+function validateSheetDimensions(
+  width,
+  height,
+  file,
+  maxDim = MAX_SHEET_DIMENSION,
+  maxPixels = MAX_SHEET_PIXELS,
+) {
+  if (
+    typeof width !== 'number' ||
+    typeof height !== 'number' ||
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < 1 ||
+    height < 1 ||
+    width > maxDim ||
+    height > maxDim
+  ) {
+    throw new Error(`sheet dimensions out of bounds in ${file}`);
+  }
+  const pixels = width * height;
+  if (!Number.isSafeInteger(pixels) || pixels > maxPixels) {
+    throw new Error(`sheet pixel budget exceeded in ${file}`);
+  }
+  return { width, height, pixels };
+}
+
+function makeAbortError() {
+  const err = new Error('Tileset load aborted');
+  err.name = 'AbortError';
+  return err;
 }
 
 /**
@@ -254,25 +344,61 @@ export class Sprites {
 }
 
 /**
- * Recursively parses a tile entry and its additional_tiles.
- * @param {Record<string, any>} tile
+ * Iteratively parses a tile entry and its additional_tiles with strict depth and node caps.
+ * @param {Record<string, any>} rootTile
  */
-function parseArt(tile) {
-  /** @type {Map<string, ReturnType<typeof parseArt>>} */
-  const connections = new Map();
-  if (Array.isArray(tile.additional_tiles)) {
-    for (const sub of tile.additional_tiles) {
-      if (sub && typeof sub === 'object' && typeof sub.id === 'string') {
-        connections.set(sub.id, parseArt(sub));
+function parseArt(rootTile) {
+  /**
+   * @typedef {{
+   *   fg: Sprites,
+   *   bg: Sprites,
+   *   rotates: boolean,
+   *   connections: Map<string, ArtEntry>,
+   * }} ArtEntry
+   */
+  /** @type {ArtEntry} */
+  const root = {
+    fg: Sprites.read(rootTile.fg),
+    bg: Sprites.read(rootTile.bg),
+    rotates: rootTile.rotates === true,
+    connections: new Map(),
+  };
+  /** @type {Array<{ src: Record<string, any>, dst: ArtEntry, depth: number }>} */
+  const stack = [{ src: rootTile, dst: root, depth: 0 }];
+  let nodes = 1;
+  while (stack.length > 0) {
+    const { src, dst, depth } = /** @type {{ src: Record<string, any>, dst: ArtEntry, depth: number }} */ (
+      stack.pop()
+    );
+    if (!Array.isArray(src.additional_tiles)) {
+      continue;
+    }
+    for (const sub of src.additional_tiles) {
+      if (!sub || typeof sub !== 'object' || typeof sub.id !== 'string') {
+        continue;
+      }
+      const nextDepth = depth + 1;
+      if (nextDepth > MAX_ART_DEPTH) {
+        throw new Error('additional_tiles nesting too deep');
+      }
+      nodes += 1;
+      if (nodes > MAX_ART_NODES) {
+        throw new Error('additional_tiles node limit exceeded');
+      }
+      /** @type {ArtEntry} */
+      const child = {
+        fg: Sprites.read(sub.fg),
+        bg: Sprites.read(sub.bg),
+        rotates: sub.rotates === true,
+        connections: new Map(),
+      };
+      dst.connections.set(sub.id, child);
+      if (Array.isArray(sub.additional_tiles) && sub.additional_tiles.length > 0) {
+        stack.push({ src: sub, dst: child, depth: nextDepth });
       }
     }
   }
-  return {
-    fg: Sprites.read(tile.fg),
-    bg: Sprites.read(tile.bg),
-    rotates: tile.rotates === true,
-    connections,
-  };
+  return root;
 }
 
 /**
@@ -313,9 +439,12 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
   const baseHeight = parseDimension(info.height, 0);
   const projection = info.iso === true ? 'isometric' : 'square';
 
-  const pages = json['tiles-new'];
+  const pages = Object.hasOwn(json, 'tiles-new') ? json['tiles-new'] : null;
   if (!Array.isArray(pages) || pages.length === 0) {
     throw new Error('missing sprite sheets');
+  }
+  if (pages.length > MAX_ATLAS_SHEETS) {
+    throw new Error('too many sprite sheets');
   }
 
   /** @type {AtlasSheet[]} */
@@ -327,6 +456,7 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
 
   let first = 0;
   let margin = 0;
+  let totalPixels = 0;
   /** @type {number | null} */
   let asciiOffset = null;
 
@@ -339,32 +469,24 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
     const spriteHeight = parseDimension(page.sprite_height, baseHeight);
     const offsetX = parseOffset(page.sprite_offset_x);
     const offsetY = parseOffset(page.sprite_offset_y);
-
-    let transparency = null;
-    if (page.transparency && typeof page.transparency === 'object') {
-      const r = page.transparency.R;
-      const g = page.transparency.G;
-      const b = page.transparency.B;
-      if (
-        Number.isInteger(r) &&
-        Number.isInteger(g) &&
-        Number.isInteger(b) &&
-        r >= 0 &&
-        r <= 255 &&
-        g >= 0 &&
-        g <= 255 &&
-        b >= 0 &&
-        b <= 255
-      ) {
-        transparency = { R: r, G: g, B: b };
-      } else {
-        throw new Error(`invalid transparent color in ${file}`);
-      }
-    }
+    const transparency = Object.hasOwn(page, 'transparency')
+      ? parseTransparency(page.transparency, file)
+      : null;
 
     const sheetInfo = getSheetInfo(file, page);
-    const columns = Math.floor(sheetInfo.width / spriteWidth);
-    const rows = Math.floor(sheetInfo.height / spriteHeight);
+    const dims = validateSheetDimensions(
+      sheetInfo?.width,
+      sheetInfo?.height,
+      file,
+      transparency ? MAX_COLORKEY_DIMENSION : MAX_SHEET_DIMENSION,
+      transparency ? MAX_COLORKEY_PIXELS : MAX_SHEET_PIXELS,
+    );
+    totalPixels += dims.pixels;
+    if (totalPixels > MAX_TOTAL_ATLAS_PIXELS) {
+      throw new Error(`atlas pixel budget exceeded at ${file}`);
+    }
+    const columns = Math.floor(dims.width / spriteWidth);
+    const rows = Math.floor(dims.height / spriteHeight);
     if (columns <= 0 || rows <= 0) {
       throw new Error(`empty sprite sheet: ${file}`);
     }
@@ -385,7 +507,7 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
       }
     }
 
-    // Track overhang margin in base tile widths/heights (matches atlas.rs).
+    // Track overhang margin in base tile widths/heights (matches atlas.rs), clamped safely.
     for (const [offset, size, base] of [
       [offsetX, spriteWidth, baseWidth],
       [offsetY, spriteHeight, baseHeight],
@@ -393,15 +515,13 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
       const before = Math.max(0, -offset);
       const after = Math.max(0, offset + size - base);
       const tiles = Math.ceil(Math.max(before, after) / base);
-      if (tiles > margin) {
-        margin = tiles;
-      }
+      margin = Math.min(MAX_MARGIN_TILES, Math.max(margin, tiles));
     }
 
     sheets.push({
       file,
-      width: sheetInfo.width,
-      height: sheetInfo.height,
+      width: dims.width,
+      height: dims.height,
       spriteWidth,
       spriteHeight,
       offsetX,
@@ -423,7 +543,7 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
         const artIndex = art.length;
         const ids = Array.isArray(tile.id) ? tile.id : [tile.id];
         for (const id of ids) {
-          if (typeof id === 'string' && !index.has(id)) {
+          if (typeof id === 'string' && id.length > 0 && !index.has(id)) {
             index.set(id, artIndex);
           }
         }
@@ -453,25 +573,40 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
 /**
  * Applies a color key to an image using an offscreen canvas so transparent
  * background pixels (e.g. ASCIITileset black) become alpha = 0.
- * @param {HTMLImageElement} img
- * @param {{ R: number, G: number, B: number }} key
- * @returns {HTMLCanvasElement | HTMLImageElement}
+ * Validates transparency RGB and <= 8192x8192 canvas dimensions before RGBA allocation.
+ * @param {HTMLImageElement | { naturalWidth?: number, naturalHeight?: number, width?: number, height?: number }} img
+ * @param {unknown} key
+ * @param {string} [file='sheet']
+ * @returns {HTMLCanvasElement | HTMLImageElement | any}
  */
-function applyColorKey(img, key) {
+export function applyColorKey(img, key, file = 'sheet') {
+  const validKey = parseTransparency(key, file);
+  if (!validKey) {
+    throw new Error(`invalid transparent color in ${file}`);
+  }
+  const width = img?.naturalWidth || img?.width;
+  const height = img?.naturalHeight || img?.height;
+  const dims = validateSheetDimensions(
+    width,
+    height,
+    file,
+    MAX_COLORKEY_DIMENSION,
+    MAX_COLORKEY_PIXELS,
+  );
   if (typeof document === 'undefined') {
     return img;
   }
   const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth || img.width;
-  canvas.height = img.naturalHeight || img.height;
+  canvas.width = dims.width;
+  canvas.height = dims.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     return img;
   }
-  ctx.drawImage(img, 0, 0);
+  ctx.drawImage(/** @type {HTMLImageElement} */ (img), 0, 0);
   const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const data = imgData.data;
-  const { R, G, B } = key;
+  const { R, G, B } = validKey;
   for (let i = 0; i < data.length; i += 4) {
     if (data[i] === R && data[i + 1] === G && data[i + 2] === B) {
       data[i + 3] = 0;
@@ -482,16 +617,41 @@ function applyColorKey(img, key) {
 }
 
 /**
- * Loads a single HTMLImageElement from URL.
+ * Loads a single HTMLImageElement from URL with AbortSignal cancellation.
  * @param {string} url
+ * @param {AbortSignal} [signal]
  * @returns {Promise<HTMLImageElement>}
  */
-function loadImage(url) {
+function loadImage(url, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(makeAbortError());
+  }
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.decoding = 'async';
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error(`failed to load image: ${url}`));
+    const cleanup = () => {
+      img.onload = null;
+      img.onerror = null;
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+    };
+    const onAbort = () => {
+      cleanup();
+      img.src = '';
+      reject(makeAbortError());
+    };
+    img.onload = () => {
+      cleanup();
+      resolve(img);
+    };
+    img.onerror = () => {
+      cleanup();
+      reject(new Error(`failed to load image: ${url}`));
+    };
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
     img.src = url;
   });
 }
@@ -522,7 +682,10 @@ export class TileAtlas {
     this.baseWidth = data.baseWidth;
     this.baseHeight = data.baseHeight;
     this.projection = data.projection;
-    this.marginTiles = data.margin;
+    this.marginTiles = Math.max(
+      0,
+      Math.min(MAX_MARGIN_TILES, Number.isFinite(data.margin) ? Math.trunc(data.margin) : 0),
+    );
     this.asciiOffset = data.asciiOffset;
     this.totalSprites = data.totalSprites;
   }
@@ -530,43 +693,89 @@ export class TileAtlas {
   /**
    * Loads a tileset from the server's /gfx/<name>/ static route.
    * @param {string} [tilesetName=DEFAULT_TILESET]
-   * @param {{ baseUrl?: string, onProgress?: (loaded: number, total: number) => void }} [options={}]
+   * @param {{ baseUrl?: string, signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void }} [options={}]
    * @returns {Promise<TileAtlas>}
    */
   static async load(tilesetName = DEFAULT_TILESET, options = {}) {
+    const signal = options.signal;
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
     const baseUrl = options.baseUrl ?? '/gfx';
     const safeName = TILESETS.includes(tilesetName) ? tilesetName : DEFAULT_TILESET;
     const prefix = `${baseUrl}/${encodeURIComponent(safeName)}`;
-    const res = await fetch(`${prefix}/tile_config.json`);
+    const res = await fetch(`${prefix}/tile_config.json`, signal ? { signal } : undefined);
     if (!res.ok) {
       throw new Error(`failed to load ${safeName}/tile_config.json (${res.status})`);
     }
     const json = await res.json();
-    const pages = Array.isArray(json['tiles-new']) ? json['tiles-new'] : [];
-    const total = pages.length;
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
+    const pages = json && typeof json === 'object' && Object.hasOwn(json, 'tiles-new') ? json['tiles-new'] : null;
+    if (!Array.isArray(pages) || pages.length === 0) {
+      throw new Error('missing sprite sheets');
+    }
+    if (pages.length > MAX_ATLAS_SHEETS) {
+      throw new Error('too many sprite sheets');
+    }
+
+    // Pre-validate every sheet path and transparency key before starting image loads.
+    const planned = pages.map((page) => {
+      if (!page || typeof page !== 'object') {
+        throw new Error('invalid sheet entry');
+      }
+      const file = validateSheetFile(page.file);
+      const transparency = Object.hasOwn(page, 'transparency')
+        ? parseTransparency(page.transparency, file)
+        : null;
+      return { file, transparency };
+    });
+
+    const total = planned.length;
     let loaded = 0;
+    let totalPixels = 0;
 
     /** @type {Map<string, { width: number, height: number, image: any }>} */
     const images = new Map();
     await Promise.all(
-      pages.map(async (page) => {
-        const file = validateSheetFile(page.file);
-        const img = await loadImage(`${prefix}/${encodeURIComponent(file)}`);
+      planned.map(async ({ file, transparency }) => {
+        if (signal?.aborted) {
+          throw makeAbortError();
+        }
+        const img = await loadImage(`${prefix}/${encodeURIComponent(file)}`, signal);
+        if (signal?.aborted) {
+          throw makeAbortError();
+        }
+        const dims = validateSheetDimensions(
+          img.naturalWidth || img.width,
+          img.naturalHeight || img.height,
+          file,
+          transparency ? MAX_COLORKEY_DIMENSION : MAX_SHEET_DIMENSION,
+          transparency ? MAX_COLORKEY_PIXELS : MAX_SHEET_PIXELS,
+        );
+        totalPixels += dims.pixels;
+        if (totalPixels > MAX_TOTAL_ATLAS_PIXELS) {
+          throw new Error(`atlas pixel budget exceeded at ${file}`);
+        }
         let image = img;
-        if (page.transparency && typeof page.transparency === 'object') {
-          image = applyColorKey(img, page.transparency);
+        if (transparency) {
+          image = applyColorKey(img, transparency, file);
         }
         images.set(file, {
-          width: img.naturalWidth || img.width,
-          height: img.naturalHeight || img.height,
+          width: dims.width,
+          height: dims.height,
           image,
         });
         loaded += 1;
-        if (typeof options.onProgress === 'function') {
+        if (!signal?.aborted && typeof options.onProgress === 'function') {
           options.onProgress(loaded, total);
         }
       }),
     );
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
 
     return parseTileConfig(
       json,
@@ -596,7 +805,7 @@ export class TileAtlas {
    * @returns {boolean}
    */
   has(id) {
-    return this.index.has(id);
+    return typeof id === 'string' && this.index.has(id);
   }
 
   /**
@@ -605,6 +814,9 @@ export class TileAtlas {
    * @returns {boolean}
    */
   connected(id) {
+    if (typeof id !== 'string') {
+      return false;
+    }
     const idx = this.index.get(id);
     if (idx === undefined) {
       return false;
@@ -661,12 +873,18 @@ export class TileAtlas {
    * @param {number} [rotation=0]
    */
   resolveOriented(id, seed = 0, connectionName = '', rotation = 0) {
+    if (typeof id !== 'string') {
+      return null;
+    }
     const idx = this.index.get(id);
     if (idx === undefined) {
       return null;
     }
     const base = this.art[idx];
-    const sub = connectionName ? base.connections.get(connectionName) : undefined;
+    const sub =
+      typeof connectionName === 'string' && connectionName
+        ? base.connections.get(connectionName)
+        : undefined;
     const chosen = sub ?? base;
     return {
       bg: chosen.bg.pick(seed, rotation),

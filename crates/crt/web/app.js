@@ -19,16 +19,24 @@ import {
 import {
   buildClientMessage,
   canSendCommand,
+  computeReconnectDelayMs,
+  getSafeStorage,
+  isFramedWindow,
   isTuiKeybindLine,
   KeyRepeatGuard,
   loadPreferences,
   localizeInspectText,
+  MAX_RECONNECT_ATTEMPTS,
   parseRole,
-  plainLine,
+  parseServerMessage,
+  planEditSubmission,
   refusalText,
+  resolveEffectiveRole,
   resolveInitialLanguage,
+  resolveWatcherKeyAction,
   savePreferences,
   SceneReconstructor,
+  selectPlayableSoundCues,
   SoundCursor,
   STRIDE_INTERVAL_MS,
   translateDomKey,
@@ -37,6 +45,7 @@ import {
 import { MapRenderer } from './renderer.js';
 
 const els = {
+  appShell: document.getElementById('app'),
   roleBadge: document.getElementById('role-badge'),
   hudClock: document.getElementById('hud-clock'),
   hudSeed: document.getElementById('hud-seed'),
@@ -95,8 +104,10 @@ const els = {
   questionModal: document.getElementById('question-modal'),
 };
 
-const role = parseRole(window.location.search);
-const prefs = loadPreferences(window.localStorage);
+const framed = isFramedWindow(window);
+const requestedRole = parseRole(window.location.search);
+let role = requestedRole;
+const prefs = loadPreferences(getSafeStorage(window));
 /** @type {'ko' | 'en'} */
 let activeLang = prefs.language ?? 'ko';
 document.documentElement.lang = activeLang;
@@ -112,6 +123,9 @@ let snapshot = null;
 let ws = null;
 let connected = false;
 let quitReceived = false;
+let reconnectAttempt = 0;
+/** @type {number | null} */
+let reconnectTimer = null;
 /** @type {string | null} */
 let lastRefused = null;
 /** @type {{ x: number, y: number, text: string } | null} */
@@ -125,6 +139,8 @@ let loadingTilesetName = '';
 /** @type {string | null} */
 let tilesetError = null;
 let atlasLoadSeq = 0;
+/** @type {AbortController | null} */
+let atlasAbortController = null;
 /** @type {number | null} */
 let strideTimer = null;
 /** @type {number | null} */
@@ -161,6 +177,9 @@ function setStatusBanner(text, isError = false) {
  * @returns {boolean}
  */
 function sendMessage(message) {
+  if (framed) {
+    return false;
+  }
   const guarded = buildClientMessage(role, message);
   if (!guarded || !ws || ws.readyState !== WebSocket.OPEN) {
     return false;
@@ -181,7 +200,8 @@ function sendCommand(command) {
  * @param {Array<{ id: string, variant: string, volume: number }>} cues
  */
 function playSoundCues(cues) {
-  if (!cues.length || prefs.volume <= 0) {
+  const playable = selectPlayableSoundCues(cues, prefs.volume);
+  if (!playable.length) {
     return;
   }
   const Ctx = window.AudioContext || /** @type {any} */ (window).webkitAudioContext;
@@ -195,30 +215,31 @@ function playSoundCues(cues) {
     if (audioCtx.state === 'suspended') {
       return;
     }
-    const master = prefs.volume / 100;
-    for (const cue of cues) {
-      const gainLevel = Math.min(0.18, (cue.volume / 100) * master * 0.14);
-      if (gainLevel <= 0.001) continue;
+    for (const { id, gainLevel } of playable) {
       const osc = audioCtx.createOscillator();
       const gain = audioCtx.createGain();
       const now = audioCtx.currentTime;
       const freq =
-        cue.id === 'fire_gun'
+        id === 'fire_gun'
           ? 140
-          : cue.id === 'deal_damage'
+          : id === 'deal_damage'
             ? 190
-            : cue.id === 'melee_hit_flesh'
+            : id === 'melee_hit_flesh'
               ? 260
-              : cue.id === 'environment'
+              : id === 'environment'
                 ? 95
                 : 320;
-      osc.type = cue.id === 'pl_footstep' ? 'triangle' : 'square';
+      osc.type = id === 'pl_footstep' ? 'triangle' : 'square';
       osc.frequency.setValueAtTime(freq, now);
       osc.frequency.exponentialRampToValueAtTime(Math.max(45, freq * 0.5), now + 0.07);
       gain.gain.setValueAtTime(gainLevel, now);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(now);
       osc.stop(now + 0.085);
     }
@@ -286,8 +307,8 @@ function requestInspect(force = false) {
  */
 function recordSnapshotLogs(snap) {
   if (!snap) return;
-  const rawEvent = (snap.hud?.event ?? '').trim();
-  const rawMsg = (snap.hud?.message ?? '').trim();
+  const rawEvent = typeof snap.hud?.event === 'string' ? snap.hud.event.trim() : '';
+  const rawMsg = typeof snap.hud?.message === 'string' ? snap.hud.message.trim() : '';
   const event = isTuiKeybindLine(rawEvent) ? '' : rawEvent;
   const msg = isTuiKeybindLine(rawMsg) ? '' : rawMsg;
   const key = `${snap.action}|${event}|${msg}`;
@@ -315,6 +336,7 @@ function pushLog(kind, text) {
  * Triggers a Canvas2D frame draw (looping only while camera easing is active).
  */
 function scheduleRender() {
+  if (framed) return;
   renderDirty = true;
   if (rafId !== null) return;
   const frame = (nowMs) => {
@@ -403,21 +425,10 @@ function updateUI() {
  */
 function submitEditText(prevText, nextText) {
   if (!canSendCommand(role)) return;
-  const prevChars = Array.from(prevText);
-  const nextChars = Array.from(nextText);
-  let common = 0;
-  while (
-    common < prevChars.length &&
-    common < nextChars.length &&
-    prevChars[common] === nextChars[common]
-  ) {
-    common += 1;
-  }
-  const eraseCount = prevChars.length - common;
+  const { eraseCount, added } = planEditSubmission(prevText, nextText, snapshot?.list?.edit?.limit);
   for (let i = 0; i < eraseCount; i += 1) {
     sendCommand({ cmd: 'key', key: '\u0008' });
   }
-  const added = nextChars.slice(common).join('');
   if (added.length > 0) {
     sendCommand({ cmd: 'text', text: added });
   }
@@ -425,10 +436,11 @@ function submitEditText(prevText, nextText) {
 }
 
 /**
- * Loads a tileset asynchronously, discarding stale completions if switched again.
+ * Loads a tileset asynchronously, cancelling any superseded load with AbortController.
  * @param {string} name
  */
 async function loadTileset(name) {
+  if (framed) return;
   const chosen = serverTilesets.includes(name) ? name : DEFAULT_TILESET;
   if (tilesetLoading && loadingTilesetName === chosen) {
     return;
@@ -436,6 +448,11 @@ async function loadTileset(name) {
   if (!tilesetLoading && renderer.atlas?.name === chosen) {
     return;
   }
+  if (atlasAbortController) {
+    atlasAbortController.abort();
+  }
+  const controller = new AbortController();
+  atlasAbortController = controller;
   const seq = ++atlasLoadSeq;
   tilesetLoading = true;
   loadingTilesetName = chosen;
@@ -445,8 +462,9 @@ async function loadTileset(name) {
   updateUI();
   try {
     const atlas = await TileAtlas.load(chosen, {
+      signal: controller.signal,
       onProgress: (done, total) => {
-        if (seq !== atlasLoadSeq) return;
+        if (seq !== atlasLoadSeq || controller.signal.aborted) return;
         setStatusBanner(
           ko
             ? `타일셋 로딩 중: ${chosen} (${done}/${total})`
@@ -454,10 +472,11 @@ async function loadTileset(name) {
         );
       },
     });
-    if (seq !== atlasLoadSeq) return;
+    if (seq !== atlasLoadSeq || controller.signal.aborted) return;
+    atlasAbortController = null;
     renderer.setAtlas(atlas, prefs.zoom);
     prefs.tileset = chosen;
-    savePreferences(window.localStorage, prefs);
+    savePreferences(getSafeStorage(window), prefs);
     tilesetLoading = false;
     loadingTilesetName = '';
     if (connected) {
@@ -465,7 +484,8 @@ async function loadTileset(name) {
     }
     updateUI();
   } catch (err) {
-    if (seq !== atlasLoadSeq) return;
+    if (seq !== atlasLoadSeq || controller.signal.aborted) return;
+    atlasAbortController = null;
     tilesetLoading = false;
     loadingTilesetName = '';
     tilesetError = `Tileset load failed (${chosen}): ${err?.message ?? err}`;
@@ -478,7 +498,7 @@ function toggleLanguage() {
   activeLang = activeLang === 'ko' ? 'en' : 'ko';
   prefs.language = activeLang;
   document.documentElement.lang = activeLang;
-  savePreferences(window.localStorage, prefs);
+  savePreferences(getSafeStorage(window), prefs);
   sendMessage({ type: 'language', language: activeLang });
   requestInspect(true);
   updateUI();
@@ -489,7 +509,7 @@ function toggleCamera() {
   if (prefs.fixed_camera && snapshot?.scene?.player?.at) {
     renderer.anchor = { ...(snapshot.scene.focus ?? snapshot.scene.player.at) };
   }
-  savePreferences(window.localStorage, prefs);
+  savePreferences(getSafeStorage(window), prefs);
   updateUI();
 }
 
@@ -511,7 +531,7 @@ function zoomBy(delta) {
   const next = Math.max(0, Math.min(ZOOMS.length - 1, prefs.zoom + Math.sign(delta)));
   if (next === prefs.zoom) return;
   prefs.zoom = next;
-  savePreferences(window.localStorage, prefs);
+  savePreferences(getSafeStorage(window), prefs);
   updateUI();
 }
 
@@ -548,15 +568,24 @@ function handleServerMessage(msg) {
   if (!msg || typeof msg !== 'object') return;
   switch (msg.type) {
     case 'welcome': {
-      if (Array.isArray(msg.tilesets) && msg.tilesets.length > 0) {
-        serverTilesets = msg.tilesets;
+      reconnectAttempt = 0;
+      role = resolveEffectiveRole(requestedRole, msg.role);
+      if (Array.isArray(msg.tilesets)) {
+        const allowed = msg.tilesets.filter((t) => typeof t === 'string' && TILESETS.includes(t));
+        serverTilesets = allowed.length > 0 ? allowed : [...TILESETS];
       }
+      const fallbackTileset =
+        typeof msg.default_tileset === 'string' && serverTilesets.includes(msg.default_tileset)
+          ? msg.default_tileset
+          : serverTilesets.includes(DEFAULT_TILESET)
+            ? DEFAULT_TILESET
+            : serverTilesets[0];
       const preferredTileset = serverTilesets.includes(prefs.tileset)
         ? prefs.tileset
-        : (msg.default_tileset || DEFAULT_TILESET);
+        : fallbackTileset;
       if (preferredTileset !== prefs.tileset) {
         prefs.tileset = preferredTileset;
-        savePreferences(window.localStorage, prefs);
+        savePreferences(getSafeStorage(window), prefs);
       }
       soundCursor.reset();
       sceneReconstructor.reset();
@@ -577,6 +606,10 @@ function handleServerMessage(msg) {
     case 'snapshot': {
       if (msg.reply === 'quit') {
         quitReceived = true;
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
         syncStrideTimer();
         sceneReconstructor.reset();
         renderer.resetMemory();
@@ -605,12 +638,28 @@ function handleServerMessage(msg) {
 }
 
 function connect() {
+  if (framed || quitReceived) {
+    return;
+  }
+  if (reconnectTimer !== null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (ws) {
+    const prev = ws;
+    ws = null;
+    if (prev.readyState === WebSocket.OPEN || prev.readyState === WebSocket.CONNECTING) {
+      prev.close();
+    }
+  }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${window.location.host}/ws?role=${encodeURIComponent(role)}`;
+  const url = `${proto}//${window.location.host}/ws?role=${encodeURIComponent(requestedRole)}`;
   setStatusBanner(activeLang === 'ko' ? '서버에 연결 중…' : 'Connecting to server…');
-  ws = new WebSocket(url);
+  const socket = new WebSocket(url);
+  ws = socket;
 
-  ws.addEventListener('open', () => {
+  socket.addEventListener('open', () => {
+    if (ws !== socket) return;
     connected = true;
     quitReceived = false;
     if (!tilesetLoading && !tilesetError) {
@@ -619,31 +668,52 @@ function connect() {
     updateUI();
   });
 
-  ws.addEventListener('message', (ev) => {
-    if (typeof ev.data !== 'string') return;
-    try {
-      handleServerMessage(JSON.parse(ev.data));
-    } catch {
-      // Ignore malformed server frames.
+  socket.addEventListener('message', (ev) => {
+    if (ws !== socket) return;
+    const msg = parseServerMessage(ev.data);
+    if (msg) {
+      handleServerMessage(msg);
     }
   });
 
-  ws.addEventListener('close', () => {
+  socket.addEventListener('close', () => {
+    if (ws !== socket) return;
+    ws = null;
     connected = false;
+    pointerDown = false;
+    pointerDragged = false;
     syncStrideTimer();
     sceneReconstructor.reset();
-    if (!quitReceived) {
-      setStatusBanner(
-        activeLang === 'ko'
-          ? '연결이 끊어졌습니다. 페이지를 새로고침하세요.'
-          : 'Disconnected from server. Reload the page to reconnect.',
-        true,
-      );
+    renderer.resetMemory();
+    keyRepeatGuard.reset();
+    if (!quitReceived && !framed) {
+      const delay = computeReconnectDelayMs(reconnectAttempt);
+      if (delay !== null) {
+        reconnectAttempt += 1;
+        setStatusBanner(
+          activeLang === 'ko'
+            ? `연결이 끊어졌습니다. 다시 연결 중… (${reconnectAttempt}/${MAX_RECONNECT_ATTEMPTS})`
+            : `Disconnected from server. Reconnecting… (${reconnectAttempt}/${MAX_RECONNECT_ATTEMPTS})`,
+          true,
+        );
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          connect();
+        }, delay);
+      } else {
+        setStatusBanner(
+          activeLang === 'ko'
+            ? '연결이 끊어졌습니다. 페이지를 새로고침하세요.'
+            : 'Disconnected from server. Reload the page to reconnect.',
+          true,
+        );
+      }
     }
     updateUI();
   });
 
-  ws.addEventListener('error', () => {
+  socket.addEventListener('error', () => {
+    if (ws !== socket) return;
     connected = false;
     syncStrideTimer();
   });
@@ -671,7 +741,7 @@ els.cameraToggle.addEventListener('click', toggleCamera);
 els.cameraCenter.addEventListener('click', centerCamera);
 els.volumeSlider.addEventListener('input', () => {
   prefs.volume = Math.max(0, Math.min(100, Number(els.volumeSlider.value) || 0));
-  savePreferences(window.localStorage, prefs);
+  savePreferences(getSafeStorage(window), prefs);
   els.volumeIcon.textContent = prefs.volume > 0 ? '♪' : '✕';
 });
 
@@ -784,11 +854,42 @@ window.addEventListener('blur', () => {
 
 // Keyboard handling with strict Snapshot.question repeat suppression.
 window.addEventListener('keydown', (ev) => {
+  if (framed) {
+    return;
+  }
   const target = ev.target;
   const inInput =
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement;
+
+  // Read-only watchers only intercept explicit local shortcuts so modals and
+  // browser shortcuts (Ctrl+R, F12, Arrow/Space scroll) are never hijacked.
+  if (!canSendCommand(role)) {
+    if (inInput) {
+      return;
+    }
+    const action = resolveWatcherKeyAction(ev, snapshot);
+    if (!action) {
+      return;
+    }
+    ev.preventDefault();
+    switch (action) {
+      case 'toggle_language':
+        toggleLanguage();
+        break;
+      case 'toggle_camera':
+        toggleCamera();
+        break;
+      case 'cycle_tileset':
+        cycleTileset();
+        break;
+      case 'center_camera':
+        centerCamera();
+        break;
+    }
+    return;
+  }
 
   // Top-priority confirmation modal always intercepts keys, ignoring repeats.
   if (snapshot?.question) {
@@ -858,7 +959,19 @@ window.addEventListener('resize', () => {
   scheduleRender();
 });
 
-// Start tileset load (default MSX++UnDeadPeopleEdition) & WebSocket immediately in parallel.
-updateUI();
-connect();
-loadTileset(prefs.tileset);
+// Refuse interactive gameplay & WebSocket connections when embedded in a frame.
+if (framed) {
+  document.body.textContent = '';
+  const blocked = document.createElement('div');
+  blocked.className = 'status-banner error';
+  blocked.textContent =
+    activeLang === 'ko'
+      ? '차단됨: 프레임(iframe) 내 실행은 허용되지 않습니다.'
+      : 'Blocked: framing is not permitted.';
+  document.body.appendChild(blocked);
+} else {
+  // Start tileset load (default MSX++UnDeadPeopleEdition) & WebSocket immediately in parallel.
+  updateUI();
+  connect();
+  loadTileset(prefs.tileset);
+}
