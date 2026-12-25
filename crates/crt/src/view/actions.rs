@@ -1046,7 +1046,6 @@ impl Language {
 
     /// Buttons for paging, the free cursor, the filter and the confirmation
     /// of the open screen. The map has none.
-    #[cfg(any(test, feature = "graphics"))]
     pub(super) fn navigation(self, game: &Session) -> Vec<ActionItem> {
         use super::screen::{map_mode, scrollable};
         use crate::controls::{CommunityInput, VehicleInput};

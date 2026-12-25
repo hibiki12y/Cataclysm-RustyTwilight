@@ -92,11 +92,13 @@ pub(crate) fn heard_for(game: &Session) -> Heard {
 /// Tracks the last action number for which a front end played sounds.
 /// Returns nothing for the very first snapshot and for any snapshot whose
 /// action number has not strictly increased.
+#[cfg(any(test, feature = "graphics"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SoundCursor {
     seen: Option<u64>,
 }
 
+#[cfg(any(test, feature = "graphics"))]
 impl SoundCursor {
     pub fn take<'a>(&mut self, heard: &'a Heard) -> &'a [SoundCue] {
         match self.seen {

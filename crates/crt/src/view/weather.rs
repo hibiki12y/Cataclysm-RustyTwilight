@@ -4,7 +4,6 @@
 use crt_core::{FieldKind, Point, RadiationProtection, Scan, World, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
-#[cfg(any(test, feature = "graphics"))]
 use super::marks::Tone;
 use super::{fit_name, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
 use crate::{controls::Session, mission::Mission};
@@ -216,7 +215,6 @@ fn symbol(kind: FieldKind) -> (u8, char) {
 
 /// The picture of a field for a client with tiles. `glyph` stands in when
 /// the tileset has neither `id` nor `fallback`.
-#[cfg(any(test, feature = "graphics"))]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Look {
     pub id: &'static str,
@@ -225,7 +223,6 @@ pub(crate) struct Look {
     pub tone: Tone,
 }
 
-#[cfg(any(test, feature = "graphics"))]
 pub(crate) fn field_look(kind: FieldKind) -> Look {
     let (color, glyph) = symbol(kind);
     let tone = match color {
