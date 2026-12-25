@@ -365,8 +365,14 @@ fn safe_mode_stops_auto_walk_to_exit_and_names_valley_monster() {
             language,
             color: false,
         };
-        let frame = view.frame(&session, 80, 24);
-        assert!(frame.contains(language.text("안전", "SAFE")), "{frame}");
+        for (cols, rows) in [(80, 24), (crate::view::MIN_COLS, crate::view::MIN_ROWS)] {
+            let frame = view.frame(&session, cols, rows);
+            assert!(frame.contains(language.text("안전", "SAFE")), "{frame}");
+            assert!(
+                frame.lines().all(|l| l.width() <= usize::from(cols)),
+                "{cols}x{rows}: {frame}"
+            );
+        }
     }
     let exit = session
         .mission
@@ -457,6 +463,30 @@ fn uppercase_e_opens_effects_and_equals_wields_carried_weapon() {
         session.mission.survival,
         session.mode
     );
+    assert!(
+        session.commands().ends_with(&format!(";{expected}e")),
+        "commands={}",
+        session.commands()
+    );
     session.key('=').unwrap();
     assert!(session.mission.world.weapon_instance().is_none());
+
+    // Checkpoint encode -> decode -> 'r' restart preserves pickup_limit_capacity.
+    let (data, maps) = checkout();
+    let mut initial_session = new_game();
+    initial_session
+        .initial
+        .world
+        .set_pickup_limit_capacity(true)
+        .unwrap();
+    initial_session
+        .mission
+        .world
+        .set_pickup_limit_capacity(true)
+        .unwrap();
+    let encoded = encode(&initial_session);
+    let mut resumed = checkpoint::decode_with_maps(&encoded, data, maps).unwrap();
+    assert!(resumed.mission.world.pickup_limit_capacity());
+    resumed.key('r').unwrap();
+    assert!(resumed.mission.world.pickup_limit_capacity());
 }

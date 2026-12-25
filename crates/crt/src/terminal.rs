@@ -519,11 +519,12 @@ fn toggles_language(
                 .is_some_and(|menu| matches!(menu.entries[menu.index].pick, Pick::Language)))
 }
 
-fn flip_language(view: &mut View, actions: &mut Option<Actions>, session: &Session) {
+fn flip_language(view: &mut View, actions: &mut Option<Actions>, session: &mut Session) {
     view.language = match view.language {
         Language::Ko => Language::En,
         Language::En | Language::Loaded(_) => Language::Ko,
     };
+    session.set_export_language(view.language);
     if let Some(menu) = actions {
         let index = menu.index;
         let main = menu.is_main();
@@ -1026,7 +1027,9 @@ mod tests {
     /// and `Actions::list` at `MIN_COLS x MIN_ROWS`.
     #[test]
     fn f2_and_main_menu_toggle_language_live() {
-        let game = crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        let mut game =
+            crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        game.set_export_language(Language::Ko);
         let mut view = View {
             language: Language::Ko,
             color: false,
@@ -1039,8 +1042,9 @@ mod tests {
             &game,
             (MIN_COLS, MIN_ROWS)
         ));
-        flip_language(&mut view, &mut menu, &game);
+        flip_language(&mut view, &mut menu, &mut game);
         assert_eq!(view.language, Language::En);
+        assert_eq!(game.export_language(), Language::En);
         assert!(menu.as_ref().unwrap().is_main());
         let frame = menu.as_ref().unwrap().frame(view.language, MIN_ROWS);
         assert!(frame.contains("Language (KO/EN)"));
@@ -1052,8 +1056,9 @@ mod tests {
             &game,
             (MIN_COLS, MIN_ROWS)
         ));
-        flip_language(&mut view, &mut menu, &game);
+        flip_language(&mut view, &mut menu, &mut game);
         assert_eq!(view.language, Language::Ko);
+        assert_eq!(game.export_language(), Language::Ko);
         assert_eq!(menu.as_ref().unwrap().index, 2);
         assert!(!toggles_language(
             press(KeyCode::F(2)),

@@ -117,7 +117,11 @@ impl Creator {
             survivor: Some(Survivor::new(&self.data)),
             ..Default::default()
         };
-        Ok(Session::new(start.build(&self.data, Some(&self.maps))?))
+        let mut mission = start.build(&self.data, Some(&self.maps))?;
+        if mission.world.in_wave(crt_core::gates::UI_PICKUP_RULES) {
+            mission.world.set_pickup_limit_capacity(true)?;
+        }
+        Ok(Session::new(mission))
     }
 }
 
