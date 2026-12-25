@@ -689,6 +689,9 @@ impl<'a> World<'a> {
         let mut staged = chain::Staged::default();
         next.resolve_effect(spell, cast, power, &mut result, &mut staged)?;
         next.advance_clock(Outcome::Waited, 0, cast.moves, next.load());
+        if next.in_wave(crate::world::gates::SM_SPELL_BODY) {
+            next.cap_monster_credits();
+        }
         if next.hp > 0 {
             for (id, cast, power) in staged.creations {
                 let effect = next.spell(&id).expect("validated creation");

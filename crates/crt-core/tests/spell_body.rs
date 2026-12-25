@@ -374,6 +374,34 @@ fn mod_moves_scales_by_hundredths_and_preserves_debt_invariant() {
     make_far()
         .restore_snapshot(&huge_snap, |_| unreachable!())
         .unwrap();
+
+    // Sub-second cast on an armed immobile turret hits `chase.rs:302` (`now % 100 != 0`)
+    // and must not overshoot the credit ceiling during cast_spell's own advance_clock tick.
+    let make_turret = || {
+        let mut w = world(Wave::CURRENT);
+        w.enable_ranged().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_monster_guns().unwrap();
+        w.spawn_monster(far, "mon_turret_light").unwrap();
+        w
+    };
+    let mut turret_w = make_turret();
+    turret_w.advance_time(1).unwrap();
+    turret_w.cast_spell("test_moves_huge", far).unwrap();
+    let turret_snap = turret_w.snapshot().unwrap();
+    let turret_json: Value = serde_json::to_value(&turret_snap).unwrap();
+    let turret_actor = &turret_json["zones"][0]["monsters"][0];
+    assert_eq!(
+        turret_actor["credit"].as_u64().unwrap_or(0),
+        ceiling,
+        "{turret_actor}"
+    );
+    make_turret()
+        .restore_snapshot(&turret_snap, |_| unreachable!())
+        .unwrap();
 }
 
 /// What: `charm_monster` skips electronic monsters, clamps durations above
