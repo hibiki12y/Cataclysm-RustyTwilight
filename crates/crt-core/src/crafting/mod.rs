@@ -96,6 +96,7 @@ const KINDS: &[&str] = &[
 #[derive(Default, Debug)]
 pub struct RecipeCatalog {
     pub recipes: BTreeMap<String, Recipe>,
+    by_result: BTreeMap<String, Vec<String>>,
     dismantle: BTreeMap<String, Recipe>,
     pub(crate) reversible: BTreeSet<String>,
     pub(crate) workshop_rules: u64,
@@ -111,6 +112,7 @@ pub struct RecipeCatalog {
     requirements: BTreeMap<String, Requirements>,
     raw: BTreeMap<String, Value>,
     tools: capabilities::Tools,
+    by_quality: BTreeMap<String, Vec<(String, i16)>>,
 }
 
 impl RecipeCatalog {
@@ -285,6 +287,22 @@ impl RecipeCatalog {
             known.push((id, recipe));
         }
         catalog.recipes = known.into_iter().collect();
+        for (id, recipe) in &catalog.recipes {
+            catalog
+                .by_result
+                .entry(recipe.result.clone())
+                .or_default()
+                .push(id.clone());
+        }
+        for (item_id, qualities) in &catalog.tools.qualities {
+            for (quality, &level) in qualities {
+                catalog
+                    .by_quality
+                    .entry(quality.clone())
+                    .or_default()
+                    .push((item_id.clone(), level));
+            }
+        }
         for (id, row) in optional::inherit(explicit, recipe::inherit)? {
             if row.get("abstract").is_some() {
                 continue;
@@ -343,7 +361,11 @@ impl RecipeCatalog {
         self.recipes.get(id)
     }
     pub fn for_result<'a>(&'a self, result: &'a str) -> impl Iterator<Item = &'a Recipe> + 'a {
-        self.recipes.values().filter(move |r| r.result == result)
+        self.by_result
+            .get(result)
+            .into_iter()
+            .flat_map(|ids| ids.iter())
+            .filter_map(|id| self.recipes.get(id))
     }
     pub fn requirements(&self, id: &str) -> Option<&Requirements> {
         self.requirements.get(id)
@@ -356,10 +378,11 @@ impl RecipeCatalog {
         &'a self,
         quality: &'a str,
     ) -> impl Iterator<Item = (&'a str, i16)> {
-        self.tools
-            .qualities
-            .iter()
-            .filter_map(move |(id, all)| Some((id.as_str(), *all.get(quality)?)))
+        self.by_quality
+            .get(quality)
+            .into_iter()
+            .flat_map(|rows| rows.iter())
+            .map(|(id, level)| (id.as_str(), *level))
     }
     pub fn batteries(&self, tool: &str) -> Option<&BTreeSet<String>> {
         self.tools.batteries.get(tool)
@@ -657,5 +680,55 @@ impl CraftActivity {
         let left = (i64::from(self.total) - i64::from(self.worked)) * 100;
         let nominal = left.saturating_sub(self.adjustment).max(0) as u64;
         nominal.div_ceil(u64::from(rate)).min(u64::from(u32::MAX)) as u32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What: `for_result` and `with_quality` return the exact same entries and
+    /// order as linear scans over `recipes` and `tools.qualities`.
+    /// Why: secondary indexes replace O(N) lookups during repair and crafting.
+    /// How: compare indexed iterators against naive filters across the real BN catalog.
+    #[test]
+    fn recipe_indexes_match_full_scans() {
+        let data = crate::catalog::checkout::data();
+        let catalog =
+            RecipeCatalog::load(&crate::catalog::checkout::data_root().join("json")).unwrap();
+        let results: BTreeSet<&str> = catalog
+            .recipes
+            .values()
+            .map(|r| r.result.as_str())
+            .chain(["no_such_item"])
+            .collect();
+        for result in results {
+            let indexed: Vec<&str> = catalog.for_result(result).map(|r| r.id.as_str()).collect();
+            let scanned: Vec<&str> = catalog
+                .recipes
+                .values()
+                .filter(|r| r.result == result)
+                .map(|r| r.id.as_str())
+                .collect();
+            assert_eq!(indexed, scanned, "for_result({result})");
+        }
+        let qualities: BTreeSet<&str> = catalog
+            .tools
+            .qualities
+            .values()
+            .flat_map(|m| m.keys().map(String::as_str))
+            .chain(["NO_SUCH_QUALITY"])
+            .collect();
+        for quality in qualities {
+            let indexed: Vec<(&str, i16)> = catalog.with_quality(quality).collect();
+            let scanned: Vec<(&str, i16)> = catalog
+                .tools
+                .qualities
+                .iter()
+                .filter_map(|(id, all)| Some((id.as_str(), *all.get(quality)?)))
+                .collect();
+            assert_eq!(indexed, scanned, "with_quality({quality})");
+        }
+        assert!(data.item_definitions().next().is_some());
     }
 }

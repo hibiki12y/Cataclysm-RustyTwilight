@@ -26,57 +26,108 @@ use crate::{
     Item, Point, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Context, Result};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 
 /// Records are shared until one changes, because every preview clones the
-/// world and divided packs start with the same state.
+/// world and divided packs start with the same state. Side sets track active
+/// per-second entries so ticks skip passive items.
 #[derive(Clone, Debug, Default)]
-pub(in crate::world) struct NativeStates(BTreeMap<u64, Arc<NativeItemState>>);
+pub(in crate::world) struct NativeStates {
+    entries: BTreeMap<u64, Arc<NativeItemState>>,
+    running: BTreeSet<u64>,
+    cuffed: BTreeSet<u64>,
+    counters: BTreeSet<u64>,
+    conjured: BTreeSet<u64>,
+    lit: BTreeSet<u64>,
+}
 
 impl NativeStates {
+    fn sync_sets(&mut self, id: u64, state: &NativeItemState) {
+        if state.running.is_some() {
+            self.running.insert(id);
+        } else {
+            self.running.remove(&id);
+        }
+        if state.cuffs.is_some() {
+            self.cuffed.insert(id);
+        } else {
+            self.cuffed.remove(&id);
+        }
+        if state.counter.is_some() {
+            self.counters.insert(id);
+        } else {
+            self.counters.remove(&id);
+        }
+        if state.conjured.is_some() {
+            self.conjured.insert(id);
+        } else {
+            self.conjured.remove(&id);
+        }
+        if state.fuse.is_some() {
+            self.lit.insert(id);
+        } else {
+            self.lit.remove(&id);
+        }
+    }
+
+    fn clear_sets(&mut self, id: u64) {
+        self.running.remove(&id);
+        self.cuffed.remove(&id);
+        self.counters.remove(&id);
+        self.conjured.remove(&id);
+        self.lit.remove(&id);
+    }
+
     pub(super) fn get(&self, id: u64) -> Option<&NativeItemState> {
-        self.0.get(&id).map(Arc::as_ref)
+        self.entries.get(&id).map(Arc::as_ref)
+    }
+
+    /// Every item state record in ascending physical id order.
+    pub(super) fn iter(&self) -> impl Iterator<Item = (&u64, &NativeItemState)> {
+        self.entries.iter().map(|(id, state)| (id, state.as_ref()))
     }
 
     /// The work inside every unfinished item, on any floor.
     pub(super) fn crafts(&self) -> impl Iterator<Item = &UnfinishedCraft> {
-        self.0.values().filter_map(|state| state.craft.as_deref())
+        self.entries
+            .values()
+            .filter_map(|state| state.craft.as_deref())
     }
 
     /// The type of every mod that sits in a tool.
     pub(super) fn toolmod_ids(&self) -> impl Iterator<Item = &str> + '_ {
-        let parts = self.0.values().flat_map(|state| &state.toolmods);
+        let parts = self.entries.values().flat_map(|state| &state.toolmods);
         parts.map(|part| part.id.as_str())
     }
 
     /// The ids of the running tools, in order.
     pub(super) fn ids_running(&self) -> impl Iterator<Item = u64> + '_ {
-        let states = self.0.iter();
-        states.filter_map(|(&id, state)| state.running.map(|_| id))
+        self.running.iter().copied()
     }
 
     /// The ids of items with active electronic handcuffs state, in order.
     pub(super) fn ids_cuffed(&self) -> impl Iterator<Item = u64> + '_ {
-        self.0
-            .iter()
-            .filter_map(|(&id, state)| state.cuffs.as_ref().map(|_| id))
+        self.cuffed.iter().copied()
     }
 
     /// The ids of items with a remaining non-food timer, in order.
     pub(super) fn ids_with_counter(&self) -> impl Iterator<Item = u64> + '_ {
-        let states = self.0.iter();
-        states.filter_map(|(&id, state)| state.counter.map(|_| id))
+        self.counters.iter().copied()
     }
 
     pub(super) fn insert(&mut self, id: u64, state: NativeItemState) {
-        self.0.insert(id, Arc::new(state));
+        self.sync_sets(id, &state);
+        self.entries.insert(id, Arc::new(state));
     }
 
     /// Shorten the fuse of a lit item. Nothing changes without one.
     fn burn(&mut self, id: u64, left: u16) {
-        if let Some(state) = self.0.get_mut(&id) {
+        if let Some(state) = self.entries.get_mut(&id) {
             if state.fuse.is_some_and(|fuse| left < fuse) {
                 Arc::make_mut(state).fuse = Some(left);
             }
@@ -84,14 +135,22 @@ impl NativeStates {
     }
 
     pub(super) fn remove(&mut self, id: u64) {
-        self.0.remove(&id);
+        if self.entries.remove(&id).is_some() {
+            self.clear_sets(id);
+        }
     }
 
     /// The new pack `to` was taken from the pack `from`.
     pub(super) fn divide(&mut self, from: u64, to: u64) {
-        if let Some(state) = self.0.get(&from).cloned() {
-            self.0.insert(to, state);
+        if let Some(state) = self.entries.get(&from).cloned() {
+            self.sync_sets(to, &state);
+            self.entries.insert(to, state);
         }
+    }
+
+    /// Whether any item state record lies in the inclusive physical id range.
+    pub(super) fn has_in_range(&self, first: u64, last: u64) -> bool {
+        self.entries.range(first..=last).next().is_some()
     }
 
     pub(super) fn same(&self, a: u64, b: u64) -> bool {
@@ -99,8 +158,18 @@ impl NativeStates {
     }
 
     pub(super) fn import_ground(&mut self, incoming: Self, offset: u64) {
-        self.0
-            .extend(incoming.0.into_iter().map(|(id, s)| (id + offset, s)));
+        self.running
+            .extend(incoming.running.into_iter().map(|id| id + offset));
+        self.cuffed
+            .extend(incoming.cuffed.into_iter().map(|id| id + offset));
+        self.counters
+            .extend(incoming.counters.into_iter().map(|id| id + offset));
+        self.conjured
+            .extend(incoming.conjured.into_iter().map(|id| id + offset));
+        self.lit
+            .extend(incoming.lit.into_iter().map(|id| id + offset));
+        self.entries
+            .extend(incoming.entries.into_iter().map(|(id, s)| (id + offset, s)));
     }
 }
 
@@ -145,7 +214,7 @@ impl super::Items {
     /// The ids of the items that belong to somebody else, in order.
     pub(in crate::world) fn owned_ids(&self) -> impl Iterator<Item = (u64, &str)> {
         self.native
-            .0
+            .entries
             .iter()
             .filter_map(|(&id, state)| Some((id, state.owner.as_deref()?)))
     }
@@ -156,7 +225,7 @@ impl super::Items {
         faction: &'a str,
     ) -> impl Iterator<Item = u64> + 'a {
         self.native
-            .0
+            .entries
             .iter()
             .filter(move |(_, state)| state.old_owner.as_deref() == Some(faction))
             .map(|(&id, _)| id)
@@ -288,8 +357,10 @@ impl World<'_> {
     /// The conjured items of the BN save on every floor, with the turn on
     /// which each disappears.
     fn imported_conjurations(&self) -> impl Iterator<Item = (u64, u64)> + '_ {
-        let states = self.items.native.0.iter();
-        states.filter_map(|(&id, state)| Some((id, last_turn(state)?)))
+        self.items.native.conjured.iter().filter_map(|&id| {
+            let state = self.items.native.get(id)?;
+            Some((id, last_turn(state)?))
+        })
     }
 
     /// Every item that BN had lit, with the turns left in the save.
@@ -298,8 +369,11 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn lit_items(&self) -> impl Iterator<Item = (u64, u16)> + '_ {
-        let states = self.items.native.0.iter();
-        states.filter_map(|(&id, state)| Some((id, state.fuse?)))
+        self.items
+            .native
+            .lit
+            .iter()
+            .filter_map(|&id| Some((id, self.items.native.get(id)?.fuse?)))
     }
 
     /// Whether the BN save conjured the item `id` of the type `item`, and it
@@ -552,7 +626,11 @@ mod tests {
         assert_eq!(w.loose_rounds(ada[0]), Some(10));
         assert_eq!(w.loose_rounds(plain[0]), Some(5));
         assert_eq!(label(&w, ada[0]), "Ada");
-        assert_eq!(w.items.native.0.len(), 2, "the merged pack left no record");
+        assert_eq!(
+            w.items.native.entries.len(),
+            2,
+            "the merged pack left no record"
+        );
     }
 
     /// Rounds from a gun have no state. Unload a shotgun beside a labeled
@@ -612,7 +690,7 @@ mod tests {
         w.spend_carried(gauze, 1);
         assert_eq!(label(&w, gauze), "Clinic");
         w.spend_carried(gauze, 1);
-        assert!(w.items.native.0.is_empty());
+        assert!(w.items.native.entries.is_empty());
 
         let gun = StartingItem {
             id: "glock_19".into(),
@@ -631,7 +709,7 @@ mod tests {
             ..Default::default()
         };
         let gun = carry(&mut w, gun)[0];
-        assert_eq!(w.items.native.0.len(), 3);
+        assert_eq!(w.items.native.entries.len(), 3);
         let magazine = w.ranged_weapon(gun).unwrap().magazine_id.unwrap();
         assert_eq!(label(&w, magazine), "Magazine");
         w.update_item_state(magazine, |s| {
@@ -640,7 +718,7 @@ mod tests {
         .unwrap();
         assert_eq!(label(&w, magazine), "Empty");
         w.dismiss_item(gun);
-        assert!(w.items.native.0.is_empty());
+        assert!(w.items.native.entries.is_empty());
     }
 
     /// BN says "Your knife disappears!" only to the one who carries it. Two
@@ -667,7 +745,10 @@ mod tests {
                 first.place_bn_stack(at, &[row]).unwrap();
             }
         }
-        assert_eq!((first.elapsed_moves, first.items.native.0.len()), (0, 3));
+        assert_eq!(
+            (first.elapsed_moves, first.items.native.entries.len()),
+            (0, 3)
+        );
         let gone = |w: &World| -> Vec<_> {
             let all = w.faded_items().iter();
             all.map(|&(turn, kind)| (turn, w.item_id(kind).to_owned()))
@@ -677,7 +758,7 @@ mod tests {
         let mut long = first.clone();
         long.advance_time(1000).unwrap();
         assert_eq!(gone(&long), [(3, "hammer".into()), (5, "rock".into())]);
-        assert!(long.items.native.0.is_empty());
+        assert!(long.items.native.entries.is_empty());
         let mut short = first.clone();
         for _ in 0..10 {
             short.advance_time(100).unwrap();
@@ -788,6 +869,98 @@ mod tests {
         for row in [twice, unowned] {
             assert!(w.place_bn_stack(HERE, &[row]).is_err());
         }
-        assert!(w.items.native.0.is_empty());
+        assert!(w.items.native.entries.is_empty());
+    }
+
+    /// What: `NativeStates` side sets (`running`, `cuffed`, `counters`, `conjured`, `lit`)
+    /// and `has_in_range` stay exact across every mutation path.
+    /// Why: per-second ticks read the side sets instead of scanning passive entries.
+    /// How: exercise `insert`, `burn`, `divide`, `remove`, and `import_ground` and compare
+    /// each side set against a full scan of `entries`.
+    #[test]
+    fn native_state_side_sets_track_mutations() {
+        let assert_synced = |ns: &NativeStates| {
+            let run: BTreeSet<u64> = ns
+                .entries
+                .iter()
+                .filter(|(_, s)| s.running.is_some())
+                .map(|(&id, _)| id)
+                .collect();
+            let cuff: BTreeSet<u64> = ns
+                .entries
+                .iter()
+                .filter(|(_, s)| s.cuffs.is_some())
+                .map(|(&id, _)| id)
+                .collect();
+            let cnt: BTreeSet<u64> = ns
+                .entries
+                .iter()
+                .filter(|(_, s)| s.counter.is_some())
+                .map(|(&id, _)| id)
+                .collect();
+            let conj: BTreeSet<u64> = ns
+                .entries
+                .iter()
+                .filter(|(_, s)| s.conjured.is_some())
+                .map(|(&id, _)| id)
+                .collect();
+            let lit: BTreeSet<u64> = ns
+                .entries
+                .iter()
+                .filter(|(_, s)| s.fuse.is_some())
+                .map(|(&id, _)| id)
+                .collect();
+            assert_eq!(ns.running, run);
+            assert_eq!(ns.cuffed, cuff);
+            assert_eq!(ns.counters, cnt);
+            assert_eq!(ns.conjured, conj);
+            assert_eq!(ns.lit, lit);
+            assert_eq!(ns.ids_running().collect::<BTreeSet<_>>(), run);
+            assert_eq!(ns.ids_cuffed().collect::<BTreeSet<_>>(), cuff);
+            assert_eq!(ns.ids_with_counter().collect::<BTreeSet<_>>(), cnt);
+        };
+        let mut ns = NativeStates::default();
+        ns.insert(
+            10,
+            NativeItemState {
+                running: Some(0),
+                fuse: Some(8),
+                conjured: Some(12),
+                ..Default::default()
+            },
+        );
+        ns.insert(
+            20,
+            NativeItemState {
+                cuffs: Some(crate::character::CuffsState::default()),
+                counter: Some(5),
+                ..Default::default()
+            },
+        );
+        assert_synced(&ns);
+        assert!(ns.has_in_range(1, 10));
+        assert!(!ns.has_in_range(11, 19));
+        ns.burn(10, 3);
+        assert_eq!(ns.get(10).unwrap().fuse, Some(3));
+        assert_synced(&ns);
+        ns.divide(10, 15);
+        assert_synced(&ns);
+        ns.insert(10, NativeItemState::default());
+        assert_synced(&ns);
+        ns.remove(15);
+        assert_synced(&ns);
+        let mut incoming = NativeStates::default();
+        incoming.insert(
+            2,
+            NativeItemState {
+                fuse: Some(4),
+                counter: Some(9),
+                ..Default::default()
+            },
+        );
+        ns.import_ground(incoming, 100);
+        assert_synced(&ns);
+        assert!(ns.has_in_range(101, 103));
+        assert!(!ns.has_in_range(103, 120));
     }
 }

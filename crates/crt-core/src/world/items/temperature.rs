@@ -249,31 +249,38 @@ impl World<'_> {
         }
     }
 
-    /// Food inside the item `id`, at any depth, skipping subtrees inside a
-    /// preserving container (`B_SEALED_CANS`, BN `item::is_in_preserving_container`).
-    fn aging_inside(&self, id: u64, root: &Batch) -> Vec<u64> {
+    /// Append aging food inside `id`, at any depth, skipping subtrees inside a
+    /// preserving container (`B_SEALED_CANS`, BN `item::is_in_preserving_container`)
+    /// and avoiding allocation for non-containers.
+    fn push_aging_inside(&self, id: u64, root: &Batch, out: &mut Vec<u64>, stack: &mut Vec<u64>) {
+        let direct = self.items.nested.children(id);
+        if direct.is_empty() {
+            return;
+        }
         let seals = self.in_wave(crate::world::gates::B_SEALED_CANS);
         if seals && self.item_definition(root.kind).is_some_and(|d| d.preserves) {
-            return Vec::new();
+            return;
         }
-        let mut found = Vec::new();
-        let mut stack = self.items.nested.children(id).to_vec();
+        stack.clear();
+        stack.extend_from_slice(direct);
         while let Some(child) = stack.pop() {
             let Some(batch) = self.items.nested.get(child) else {
                 continue;
             };
             if batch.ages(self) {
-                found.push(child);
+                out.push(child);
             }
             if !seals
                 || !self
                     .item_definition(batch.kind)
                     .is_some_and(|d| d.preserves)
             {
-                stack.extend_from_slice(self.items.nested.children(child));
+                let kids = self.items.nested.children(child);
+                if !kids.is_empty() {
+                    stack.extend_from_slice(kids);
+                }
             }
         }
-        found
     }
 
     /// Use the climate and operating appliances from the beginning of this
@@ -290,28 +297,34 @@ impl World<'_> {
         let mut active = Vec::new();
         // Food inside an item has the place of the outermost item.
         let mut inside = Vec::new();
+        let mut children = Vec::new();
+        let mut stack = Vec::new();
         for (&id, b) in &self.items.batches {
-            let children = self.aging_inside(id, b);
-            if b.ages(self) || !children.is_empty() {
+            children.clear();
+            self.push_aging_inside(id, b, &mut children, &mut stack);
+            let ages = b.ages(self);
+            if ages || !children.is_empty() {
                 let delta =
                     correction(self.food_temperature_at(self.active_zone(), b.position, false));
-                if b.ages(self) {
+                if ages {
                     active.push((id, delta));
                 }
-                inside.extend(children.into_iter().map(|child| (child, delta)));
+                inside.extend(children.iter().map(|&child| (child, delta)));
             }
         }
         for (zone, parked) in &self.zones.parked {
             for (&id, b) in &parked.ground.batches {
-                let children = self.aging_inside(id, b);
-                if b.ages(self) || !children.is_empty() {
+                children.clear();
+                self.push_aging_inside(id, b, &mut children, &mut stack);
+                let ages = b.ages(self);
+                if ages || !children.is_empty() {
                     let delta = correction(self.food_temperature_at(zone, b.position, false));
-                    if delta != 0 && b.ages(self) {
+                    if delta != 0 && ages {
                         *clock.parked.entry(id).or_default() += delta;
                     }
                     // The nested table is not part of the shared floor, so
                     // its correction does not wait in the clock.
-                    inside.extend(children.into_iter().map(|child| (child, delta)));
+                    inside.extend(children.iter().map(|&child| (child, delta)));
                 }
             }
         }
@@ -329,7 +342,8 @@ impl World<'_> {
             if refrigerated {
                 for (&id, &part) in v.cargo.iter().zip(&v.cargo_parts) {
                     let batch = &self.items.cargo[&id];
-                    let children = self.aging_inside(id, batch);
+                    children.clear();
+                    self.push_aging_inside(id, batch, &mut children, &mut stack);
                     let ages = batch.ages(self);
                     if !ages && children.is_empty() {
                         continue;
@@ -348,7 +362,7 @@ impl World<'_> {
                     if ages {
                         cargo.push((id, delta));
                     }
-                    inside.extend(children.into_iter().map(|child| (child, delta)));
+                    inside.extend(children.iter().map(|&child| (child, delta)));
                 }
                 continue;
             }
@@ -357,19 +371,24 @@ impl World<'_> {
             } else {
                 FoodStorage::Ambient
             };
-            let delta = correction(
-                self.rotted(mode.at(self.ambient_temperature_at(&v.zone, v.origin), false)),
-            );
+            let mut delta = None;
             for &id in &v.cargo {
                 let batch = &self.items.cargo[&id];
-                if batch.ages(self) {
-                    cargo.push((id, delta));
+                children.clear();
+                self.push_aging_inside(id, batch, &mut children, &mut stack);
+                let ages = batch.ages(self);
+                if !ages && children.is_empty() {
+                    continue;
                 }
-                inside.extend(
-                    self.aging_inside(id, batch)
-                        .into_iter()
-                        .map(|child| (child, delta)),
-                );
+                let d = *delta.get_or_insert_with(|| {
+                    correction(
+                        self.rotted(mode.at(self.ambient_temperature_at(&v.zone, v.origin), false)),
+                    )
+                });
+                if ages {
+                    cargo.push((id, d));
+                }
+                inside.extend(children.iter().map(|&child| (child, d)));
             }
         }
         for (id, delta) in active {
@@ -477,5 +496,44 @@ mod tests {
         assert_eq!(cur.items.nested.get(pea).unwrap().born_at, 0);
         cur.open_vessel(outer);
         assert_eq!(cur.items.nested.get(pea).unwrap().born_at, 0);
+    }
+
+    /// What: `push_aging_inside` matches recursive aging traversal for empty items,
+    /// open containers holding nested food, and sealed preserving containers.
+    /// Why: reusing buffers with an early empty-children return must not drop or
+    /// duplicate aging descendants across loop iterations.
+    /// How: nest `can_beans` in an open `backpack` and a sealed `can_medium`, plus
+    /// an empty `rock`, and compare `push_aging_inside` outputs across repeated calls.
+    #[test]
+    fn push_aging_inside_matches_nested_and_sealed_rules() {
+        let mut w = world(Wave::CURRENT);
+        let rock = w
+            .give_starting_item(w.map.catalog().item_kind("rock").unwrap())
+            .unwrap();
+        let bag = w
+            .give_starting_item(w.map.catalog().item_kind("backpack").unwrap())
+            .unwrap();
+        let loose_beans = w
+            .give_starting_item(w.map.catalog().item_kind("can_beans").unwrap())
+            .unwrap();
+        let can = w
+            .give_starting_item(w.map.catalog().item_kind("can_medium").unwrap())
+            .unwrap();
+        let sealed_beans = w
+            .give_starting_item(w.map.catalog().item_kind("can_beans").unwrap())
+            .unwrap();
+        w.nest(loose_beans, bag);
+        w.nest(sealed_beans, can);
+        let (mut out, mut stack) = (Vec::new(), Vec::new());
+        let rock_b = w.items.batch(rock).unwrap().1;
+        w.push_aging_inside(rock, &rock_b, &mut out, &mut stack);
+        assert!(out.is_empty());
+        let bag_b = w.items.batch(bag).unwrap().1;
+        w.push_aging_inside(bag, &bag_b, &mut out, &mut stack);
+        assert_eq!(out, vec![loose_beans]);
+        out.clear();
+        let can_b = w.items.batch(can).unwrap().1;
+        w.push_aging_inside(can, &can_b, &mut out, &mut stack);
+        assert!(out.is_empty());
     }
 }

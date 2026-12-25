@@ -174,11 +174,8 @@ impl World<'_> {
             if let Some(result) = life.burn_body(data, zone, slot, burn_added)? {
                 return Ok(result);
             }
-            let fate = life
-                .zones
-                .get_mut(zone)
-                .and_then(|z| z.changed.get_mut(&slot))
-                .context("no corpse record")?;
+            let pop = life.zones.get_mut(zone).context("no corpse record")?;
+            let fate = pop.changed.get_mut(&slot).context("no corpse record")?;
             let (monster, burnt) = {
                 let body = fate.remains.as_ref().context("corpse already gone")?;
                 (body.monster.clone(), body.burnt)
@@ -204,6 +201,7 @@ impl World<'_> {
                         fate.rots_from = now;
                     }
                 }
+                pop.sync_rotting_fate(slot);
                 return Ok(BurnResult::Turned);
             }
             let body = fate.remains.as_mut().context("corpse already gone")?;
@@ -211,6 +209,7 @@ impl World<'_> {
             let vol_legacy = (def.volume_ml / LEGACY_VOLUME_ML).max(1);
             if u64::from(body.burnt) >= vol_legacy.saturating_mul(3) {
                 fate.remains = None;
+                pop.sync_rotting_fate(slot);
                 return Ok(BurnResult::Consumed);
             }
             Ok(BurnResult::Unchanged)

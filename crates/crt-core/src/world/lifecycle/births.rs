@@ -430,13 +430,16 @@ impl<'a> World<'a> {
         let turned = life
             .zones
             .get_mut(zone)
-            .and_then(|z| z.changed.get_mut(&slot))
-            .context("no whole body")
-            .and_then(|fate| {
-                fate.turn(data, rules, now, rot_rate, cause)?;
-                self.clear_rotted(life.seed, zone, &mut fate.remains);
-                Ok(())
-            });
+            .and_then(|z| {
+                let fate = z.changed.get_mut(&slot)?;
+                let res = fate.turn(data, rules, now, rot_rate, cause);
+                if res.is_ok() {
+                    self.clear_rotted(life.seed, zone, &mut fate.remains);
+                    z.sync_rotting_fate(slot);
+                }
+                Some(res)
+            })
+            .unwrap_or_else(|| Err(anyhow::anyhow!("no whole body")));
         self.lifecycle = Some(life);
         turned
     }

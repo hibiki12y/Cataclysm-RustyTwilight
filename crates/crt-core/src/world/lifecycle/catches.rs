@@ -88,6 +88,7 @@ impl World<'_> {
             ..Fate::default()
         };
         population.changed.insert(slot, fate);
+        population.sync_rotting_fate(slot);
         Ok(slot)
     }
 
