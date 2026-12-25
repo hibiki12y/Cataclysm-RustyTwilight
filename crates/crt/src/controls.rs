@@ -55,6 +55,7 @@ pub(crate) mod toolmods;
 pub(crate) mod transfer;
 pub(crate) mod translocator;
 mod turrets;
+mod tutorial;
 pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod vehicles;
@@ -336,6 +337,12 @@ pub struct Session<'a> {
     /// Asked by the client layer alone. A replay never asks, and neither the
     /// recorded keys nor a save know about it.
     pub(crate) question: Option<Question>,
+    /// Tutorial lessons that wait to be read, with the keys that they name.
+    /// Never saved: the save holds which lessons were shown.
+    pub(crate) lessons: std::collections::VecDeque<(
+        &'static crate::view::tutorial::Lesson,
+        crate::view::tutorial::Keys,
+    )>,
     /// The state of the open list. Read it with `Session::panel`, because an
     /// old one stays here after the list is closed.
     panel: PanelMenu,
@@ -398,6 +405,7 @@ impl<'a> Session<'a> {
             notice: None,
             refused: None,
             question: None,
+            lessons: Default::default(),
             panel: PanelMenu::default(),
             report: None,
             began: now,
@@ -929,6 +937,7 @@ impl<'a> Session<'a> {
             self.cancel();
         }
         self.body_news()?;
+        self.teach();
         self.remember();
         self.leave_memorial();
         Ok(slept)
@@ -1280,6 +1289,7 @@ impl<'a> Session<'a> {
                 self.announced = None;
                 self.history = Default::default();
                 self.safe_mode = Default::default();
+                self.lessons.clear();
                 return Ok(());
             }
             '.' | '5' => {

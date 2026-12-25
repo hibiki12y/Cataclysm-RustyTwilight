@@ -63,6 +63,7 @@ pub(crate) mod transfer;
 pub(crate) mod translocator;
 mod traps;
 mod treatment;
+pub(crate) mod tutorial;
 pub(crate) mod unfinished;
 pub(crate) mod uses;
 mod valley;
@@ -458,6 +459,9 @@ impl View {
         let compact = show_toggle && cols < 64;
         let location;
         let (color, text) = match phase {
+            _ if game.tutorial().is_some() && !phase.finished() => {
+                (WATER, tr("튜토리얼", "Tutorial"))
+            }
             Phase::FindBattery | Phase::ReachRelay if game.in_sector() => {
                 let id = game.sector_id().expect("active sector");
                 location = format!("{}  {id}", tr("구역", "Sector"));

@@ -13,6 +13,9 @@ pub(crate) struct ActionItem {
     pub pick: Command,
 }
 
+/// The keys that go down and up a stair.
+pub(crate) const STAIR_KEYS: [char; 2] = ['[', ']'];
+
 impl Language {
     pub(super) fn direction_commands(self) -> [(crt_core::Direction, &'static str); 8] {
         use crt_core::Direction::*;
@@ -159,7 +162,9 @@ impl Language {
         if mission.campaign.is_some() {
             items.push(('~', tr("휴식", "Rest")));
         }
-        if mission.valley.is_some() {
+        // The tutorial house is on no map and has no route.
+        let mapped = mission.valley.is_some() && mission.tutorial().is_none();
+        if mapped {
             items.push(('m', tr("지역 지도", "Overmap")));
         }
         if world.combat_enabled() {
@@ -168,7 +173,7 @@ impl Language {
         if world.ranged_enabled() {
             items.push(('*', tr("조준", "Aim")));
         }
-        if mission.valley.is_some() {
+        if mapped {
             items.push(('g', tr("경로", "Route")));
         }
         if world.weather().is_some() {
@@ -199,7 +204,7 @@ impl Language {
             }
         }
 
-        for (key, dir) in [('[', Vertical::Down), (']', Vertical::Up)] {
+        for (key, dir) in STAIR_KEYS.into_iter().zip([Vertical::Down, Vertical::Up]) {
             if mission.stair_push_plan(dir).is_some() {
                 items.push((key, tr("적을 밀고 통과할지 확인", "Check blocked landing")));
             }

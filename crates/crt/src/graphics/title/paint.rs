@@ -175,6 +175,7 @@ impl Title {
                 d.text(70, 258, 445, 1, tr("녹슨 황혼", "SURVIVAL CAMPAIGN"), AMBER)?;
                 for (i, (label, action)) in [
                     (tr("N    새 캠페인", "N    New campaign"), Action::New),
+                    (tr("T    튜토리얼", "T    Tutorial"), Action::Tutorial),
                     (tr("L    계속하기", "L    Continue"), Action::Load),
                     (tr("Q    종료", "Q    Quit"), Action::Quit),
                 ]
@@ -183,7 +184,7 @@ impl Title {
                 {
                     self.button(
                         d,
-                        Rect::new(70, 340 + i as i32 * 82, 436, 64),
+                        Rect::new(70, 332 + i as i32 * 70, 436, 56),
                         label,
                         action,
                         self.index == i,

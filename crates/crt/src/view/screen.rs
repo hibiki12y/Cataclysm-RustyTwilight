@@ -285,6 +285,7 @@ impl Span {
 impl View {
     pub(crate) fn screen(&self, game: &Session, cols: u16, rows: u16) -> Screen {
         self.question(game, cols, rows)
+            .or_else(|| self.lesson(game, cols, rows))
             .unwrap_or_else(|| self.assemble(game, (cols, rows), true))
     }
 

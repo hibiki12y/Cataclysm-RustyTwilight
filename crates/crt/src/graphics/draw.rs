@@ -27,6 +27,7 @@ use crate::view::{
     question::Prompt,
     screen::{plain, Line},
     snapshot::{Gauge, Pace, Snapshot},
+    tutorial::Card,
 };
 
 pub(super) const WIDTH: u32 = 1280;
@@ -455,6 +456,24 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
             Rect::new(528, 562, 224, 38),
             Command::Back,
             tr("Esc  닫기", "Esc  Close"),
+        )
+    }
+
+    /// A tutorial lesson over the dimmed game, with one button that closes it.
+    fn lesson(&mut self, card: &Card) -> Result<()> {
+        self.buttons.clear();
+        self.fill(Rect::new(0, 0, WIDTH, HEIGHT), Color::RGBA(5, 11, 15, 205))?;
+        self.fill(Rect::new(300, 190, 680, 420), PANEL)?;
+        self.border(Rect::new(300, 190, 680, 420), LINE)?;
+        self.fill(Rect::new(300, 190, 680, 4), RUST)?;
+        self.text(336, 216, 608, 2, card.title, AMBER)?;
+        for (i, line) in card.wrapped(60).iter().enumerate() {
+            self.text(336, 272 + i as i32 * 26, 608, 1, line, WHITE)?;
+        }
+        self.button(
+            Rect::new(514, 540, 252, 44),
+            Command::Send(crate::client::Command::Back {}),
+            &card.hint,
         )
     }
 
@@ -930,6 +949,9 @@ impl<'tex, 'ttf> Display<'tex, 'ttf> {
         }
         if let Some(cursor) = client.tongue {
             self.languages(client, cursor)?;
+        }
+        if let Some(card) = &shown.lesson {
+            self.lesson(card)?;
         }
         if let Some(prompt) = &shown.question {
             self.question(prompt)?;

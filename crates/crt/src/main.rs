@@ -43,7 +43,7 @@ const NAME: &str = "Cataclysm: Rusty Twilight";
 const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
 const HELP: &str =
-    "crt [--data-dir PATH] [--lang ko|en|ID] [--seed N|random] [--survival] [--campaign] [--wandering-hordes] [--encounter MAP_ID]
+    "crt [--data-dir PATH] [--lang ko|en|ID] [--seed N|random] [--survival] [--campaign] [--tutorial] [--wandering-hordes] [--encounter MAP_ID]
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
@@ -58,6 +58,8 @@ const HELP: &str =
      --mapgen ID [--spawns map|json] |
      --overmap | --route | --demo | --replay KEYS | --replay-file PATH]
 
+  --tutorial       Learn the basic actions in BN's tutorial house. Its save is
+                   crt-tutorial.json, or the file of --save or --load.
   --data-dir PATH  BN JSON and JSONC directory (data/json by default)
   --import-bn SAVE Start a new campaign from a living BN v29 or v30 survivor.
                    Preview with --character-info. World, NPCs and quests start fresh.
@@ -528,6 +530,9 @@ fn run() -> Result<()> {
     let mut graphics = false;
     #[cfg(feature = "graphics")]
     let mut title = true;
+    let mut tutorial = false;
+    // Every other option chooses another game.
+    let mut tutorial_alone = true;
     let mut locale: Option<&'static Locale> = None;
     let mut seed = None;
     let mut spawns = None;
@@ -563,6 +568,19 @@ fn run() -> Result<()> {
     let mut autosave_path = None;
     let mut args = env::args_os().skip(1);
     while let Some(arg) = args.next() {
+        tutorial_alone &= matches!(
+            arg.to_str(),
+            Some(
+                "--tutorial"
+                    | "--graphics"
+                    | "--lang"
+                    | "--data-dir"
+                    | "--save"
+                    | "--autosave"
+                    | "--replay"
+                    | "--replay-file"
+            )
+        );
         #[cfg(feature = "graphics")]
         {
             title &= matches!(
@@ -885,6 +903,11 @@ fn run() -> Result<()> {
                 wandering_hordes = true;
                 continue;
             }
+            Some("--tutorial") => {
+                ensure!(!tutorial, "--tutorial can only be used once");
+                tutorial = true;
+                continue;
+            }
             Some("--campaign") => {
                 ensure!(!campaign, "--campaign can only be used once");
                 campaign = true;
@@ -1073,6 +1096,18 @@ fn run() -> Result<()> {
                     .is_some_and(|ids| ids.iter().any(|id| id == "lua_special_attack_demo"))),
         "--lua-training requires a new valley --campaign with --lua-mods lua_special_attack_demo"
     );
+    if tutorial {
+        if !tutorial_alone {
+            return Err(Notice::new(
+                "--tutorial은 --graphics, --lang, --data-dir, --save, --autosave, --replay와만 함께 씁니다",
+                "--tutorial only takes --graphics, --lang, --data-dir, --save, --autosave and --replay",
+            )
+            .into());
+        }
+        campaign = true;
+        survival = true;
+        seed = Some(mission::tutorial::SEED);
+    }
     if compatibility.import.is_some() {
         powers.implants = true;
         ensure!(
@@ -1390,6 +1425,7 @@ fn run() -> Result<()> {
         None => Catalog::load_for_mission(&data_dir).context(DATA_HINT),
     };
     let start = |data: &Catalog| Start {
+        tutorial,
         campaign,
         campaign_rules: rules.unwrap_or_default(),
         wandering_hordes,
@@ -1863,7 +1899,15 @@ fn run() -> Result<()> {
             let manual_path = save_path
                 .as_deref()
                 .or(load_path.as_deref())
-                .unwrap_or_else(|| Path::new("crt-save.json"));
+                .map(std::borrow::Cow::Borrowed)
+                .unwrap_or_else(|| {
+                    if tutorial {
+                        mission::tutorial::save_path(None).into()
+                    } else {
+                        Path::new("crt-save.json").into()
+                    }
+                });
+            let manual_path = manual_path.as_ref();
             let mods_dir = plan
                 .as_ref()
                 .map(|_| compatibility.directory(&data_dir))
@@ -1962,11 +2006,15 @@ fn run() -> Result<()> {
                         hazard::check(hazard, &data)?;
                     }
                     let imported = compatibility.read_import(&data)?;
-                    let mut game = Start {
-                        bn_import: imported.as_ref(),
-                        ..start(&data)
-                    }
-                    .prepare(&data, maps)?;
+                    let mut game = if tutorial {
+                        Start::tutorial(&data).prepare(&data, maps)?
+                    } else {
+                        Start {
+                            bn_import: imported.as_ref(),
+                            ..start(&data)
+                        }
+                        .prepare(&data, maps)?
+                    };
                     // BN reports the fault data that it cannot use.
                     if let Some(recipes) = game.recipes() {
                         for (id, why) in &recipes.fault_errors {
@@ -1982,7 +2030,9 @@ fn run() -> Result<()> {
                     let setup = compatibility.setup(&data, plan.as_ref(), imported)?;
                     compat::activate(&mut game, &data, setup, approved)?;
                     game.activate_start()?;
-                    Session::new(game)
+                    let mut session = Session::new(game);
+                    session.teach();
+                    session
                 }
             };
             #[cfg(feature = "lua")]

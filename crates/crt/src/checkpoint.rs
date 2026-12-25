@@ -673,6 +673,9 @@ pub(crate) struct Checkpoint {
     seed: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) campaign: bool,
+    /// The tutorial game. Such a save never takes the place of a campaign.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) tutorial: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) campaign_rules: Option<crate::mission::CampaignRules>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1117,6 +1120,7 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
         game.campaign_rules.is_some() == (game.campaign && revision >= Revision::Provisions),
         "invalid campaign rules version"
     );
+    ensure!(!game.tutorial || game.campaign, "invalid tutorial setting");
     ensure!(
         !game.wandering_hordes
             || game
@@ -1662,6 +1666,7 @@ pub fn restore_authorized<'a>(
             .and_then(|setup| setup.imported.as_ref()),
         seed: saved.seed,
         campaign: saved.campaign,
+        tutorial: saved.tutorial,
         wandering_hordes: saved.wandering_hordes,
         powers: saved.powers,
         character: saved.character.as_ref(),
@@ -1837,6 +1842,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         version: VERSION.to_owned(),
         seed: session.initial.seed(),
         campaign: session.initial.campaign.is_some(),
+        tutorial: session.initial.tutorial().is_some(),
         campaign_rules: session.initial.campaign.as_ref().map(|c| c.rules),
         wandering_hordes: session.initial.world.hordes_enabled(),
         sleeping: session.sleeping,

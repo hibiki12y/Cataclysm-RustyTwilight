@@ -258,6 +258,26 @@ fn answering(cmd: Command) -> Command {
 
 /// The only function through which a front end changes a session.
 pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Reply {
+    if !game.lessons.is_empty() {
+        // A lesson ends a route and covers the game until it is closed.
+        *desk.walk = None;
+        match cmd {
+            Command::Save {}
+            | Command::SaveQuit {}
+            | Command::Load {}
+            | Command::Slot { .. }
+            | Command::Quit {} => {}
+            Command::Press {
+                key: Input::Enter | Input::Esc | Input::Char(' '),
+            }
+            | Command::Key { key: ' ' | '\n' }
+            | Command::Back {} => {
+                game.lessons.pop_front();
+                return Reply::Done;
+            }
+            _ => return Reply::Ignored,
+        }
+    }
     let cmd = if game.question.is_some() {
         answering(cmd)
     } else {

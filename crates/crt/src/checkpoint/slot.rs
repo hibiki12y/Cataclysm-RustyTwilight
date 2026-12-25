@@ -106,6 +106,33 @@ pub(super) fn load(path: &Path) -> Result<Checkpoint> {
     Ok(game)
 }
 
+/// A tutorial and a campaign never take the place of each other.
+pub(super) fn check_kind(path: &Path, bytes: &[u8], session: &Session) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Header {
+        game: Kind,
+    }
+    #[derive(serde::Deserialize)]
+    struct Kind {
+        #[serde(default)]
+        tutorial: bool,
+    }
+    if let Ok(Header { game }) = serde_json::from_slice(bytes) {
+        let tutorial = session.initial.tutorial().is_some();
+        ensure!(
+            game.tutorial == tutorial,
+            "{} holds a {}. Choose another file",
+            path.display(),
+            if game.tutorial {
+                "tutorial game"
+            } else {
+                "game that is not the tutorial"
+            }
+        );
+    }
+    Ok(())
+}
+
 /// A failed write leaves the old checkpoint in place. Remove only a
 /// temporary file this process created, including on validation errors.
 struct Pending {
@@ -210,6 +237,9 @@ impl Slot<'_> {
             // P followed by exit, or a shared manual and automatic path.
             return Ok(());
         }
+        if let Some(old) = &previous {
+            check_kind(self.path, old, session)?;
+        }
         let previous_backup = existing(&backup)?;
         let next = Pending::write(self.path, &bytes)?;
         if let Some(old) = &previous {
@@ -288,6 +318,12 @@ impl<'a> Autosave<'a> {
             }
             auto.check()
                 .with_context(|| format!("checking autosave path {}", auto.path.display()))?;
+        }
+        // Refuse at the start, not when the game is over and must be saved.
+        for slot in slot.iter().chain([manual]) {
+            if let Some(old) = existing(slot.path)? {
+                check_kind(slot.path, &old, session)?;
+            }
         }
         Ok(Self {
             slot,

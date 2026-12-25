@@ -52,6 +52,9 @@ pub(super) struct MissionState {
     battery: Point,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sector_battery: Option<Point>,
+    /// The tutorial lessons that were shown.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    lessons: std::collections::BTreeSet<String>,
     last: Option<(Outcome<String>, u64)>,
     /// When an action without an outcome began. Only the news that [`dated`]
     /// looks for need it.
@@ -146,6 +149,7 @@ impl MissionState {
             learned: game.learned_recipes().cloned().unwrap_or_default(),
             battery: game.battery,
             sector_battery: game.sector_battery,
+            lessons: game.tutorial().map(|t| t.seen.clone()).unwrap_or_default(),
             last,
             began: Some(session.action_start()).filter(|&at| {
                 game.last.is_none() && dated(&game.world) && at < game.world.elapsed_moves()
@@ -185,7 +189,11 @@ impl MissionState {
             );
         }
         let game = &mut session.mission;
+        let tutorial = initial.tutorial().is_some();
         game.world.restore_snapshot(&self.world, |id| {
+            if tutorial {
+                return initial.tutorial_floor(data, id);
+            }
             if let Some(campaign) = &mut game.campaign {
                 return campaign.restore_region(data, id);
             }
@@ -572,6 +580,11 @@ impl MissionState {
         ensure!(valid, "saved mission phase is inconsistent with the world");
         game.battery = self.battery;
         game.sector_battery = self.sector_battery;
+        let seen = self.lessons.clone();
+        match game.campaign.as_mut().and_then(|c| c.tutorial.as_mut()) {
+            Some(tutorial) => tutorial.seen = seen,
+            None => ensure!(seen.is_empty(), "lessons without a tutorial"),
+        }
         game.phase = self.phase;
         game.last = self
             .last
