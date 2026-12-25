@@ -1487,6 +1487,84 @@ impl World<'_> {
         self.senses.as_ref().map_or(0, |s| s.scent_at)
     }
 
+    /// Exact hash of dynamic lighting inputs snapshotted by [`World::sight_pass`].
+    /// Keeps speculative `SightKey` valid across moving, dying, or newly ignited
+    /// glowing creatures, glowing residents, player `GOO_GLOW`, lit tools, and
+    /// passive light sources without allocating in the common dark case.
+    pub(in crate::world) fn dynamic_light_hash(&self) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        let mix = |h: &mut u64, v: u64| {
+            *h ^= v;
+            *h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        };
+        mix(&mut hash, self.elapsed_moves);
+        mix(&mut hash, u64::from(self.ambient_light()));
+        mix(&mut hash, u64::from(self.implant_light()));
+        mix(&mut hash, u64::from(self.mutation_light()));
+        mix(&mut hash, u64::from(self.conjured_light()));
+        mix(&mut hash, u64::from(self.goo_light()));
+        mix(&mut hash, u64::from(self.artifact_light()));
+        mix(&mut hash, self.field_glow() as u64);
+        let (held, lit) = self.tool_lights();
+        mix(&mut hash, u64::from(held));
+        mix(&mut hash, lit.len() as u64);
+        for (p, power) in lit {
+            mix(
+                &mut hash,
+                (u64::from(p.y) << 32) | (u64::from(p.x) << 16) | u64::from(power),
+            );
+        }
+        if let Some(passive) = self
+            .senses
+            .as_ref()
+            .and_then(|s| s.passive.as_ref())
+            .map(|lights| lights.sources(self))
+        {
+            mix(&mut hash, u64::from(passive.carried));
+            mix(&mut hash, passive.ground.len() as u64);
+            for (p, power) in passive.ground {
+                mix(
+                    &mut hash,
+                    (u64::from(p.y) << 32) | (u64::from(p.x) << 16) | u64::from(power),
+                );
+            }
+        }
+        for (p, power) in self.glowing_residents() {
+            mix(
+                &mut hash,
+                (u64::from(p.y) << 32) | (u64::from(p.x) << 16) | u64::from(power),
+            );
+        }
+        if self.in_wave(crate::world::gates::COMBAT_STEALTH_AND_GLOW) {
+            let data = self.map.catalog();
+            let now = self.elapsed_moves;
+            for m in &self.zombies {
+                if m.hp == 0 {
+                    continue;
+                }
+                let species_glow = m
+                    .definition
+                    .or_else(|| data.monster_definition(m.kind.id()))
+                    .map_or(0, |d| d.traits.glow);
+                let fire_glow = if m.burning_until() > now {
+                    creatures::BURNING_GLOW
+                } else {
+                    0
+                };
+                let power = species_glow.max(fire_glow);
+                if power > 0 {
+                    mix(
+                        &mut hash,
+                        (u64::from(m.position.y) << 32)
+                            | (u64::from(m.position.x) << 16)
+                            | u64::from(power),
+                    );
+                }
+            }
+        }
+        hash
+    }
+
     pub(super) fn sees_survivor_with_pass(
         &self,
         actor: &Monster<'_>,

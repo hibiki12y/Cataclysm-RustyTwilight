@@ -11,7 +11,7 @@ use super::{
     range, World, MEMORY,
 };
 use crate::{
-    parallel::{par_map_indexed, Options},
+    parallel::{fnv1a_64, par_map_indexed, Options},
     MonsterAttitude, Point,
 };
 
@@ -25,12 +25,14 @@ struct SightKey {
     sight_epoch: u64,
     sound_epoch: u64,
     scent_at: u64,
+    light_hash: u64,
     player: Point,
     hp: u16,
     damage_taken: u16,
     visibility: u32,
     invis_flags: u8,
     now: u64,
+    actor_kind: u64,
     actor_pos: Point,
     actor_hp: u16,
     actor_vision_night: u16,
@@ -41,6 +43,7 @@ struct SightKey {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RouteKey {
     topology: (u64, u64),
+    actor_kind: u64,
     actor_pos: Point,
     actor_hp: u16,
     actor_speed: u16,
@@ -92,19 +95,21 @@ fn actor_route_flags(world: &World<'_>, index: usize) -> u8 {
         | (u8::from(world.gait_flag(actor, "STATIONARY")) << 5)
 }
 
-fn sight_key(world: &World<'_>, index: usize, now: u64) -> SightKey {
+fn sight_key(world: &World<'_>, index: usize, now: u64, light_hash: u64) -> SightKey {
     let actor = &world.zombies[index];
     SightKey {
         topology: world.topology_epoch_pair(),
         sight_epoch: world.sight_epoch(),
         sound_epoch: world.sound_epoch(),
         scent_at: world.scent_timestamp(),
+        light_hash,
         player: world.player,
         hp: world.hp,
         damage_taken: world.damage_taken,
         visibility: world.survivor_visibility(),
         invis_flags: invis_flags(world, now),
         now,
+        actor_kind: fnv1a_64(actor.kind.id().as_bytes()),
         actor_pos: actor.position,
         actor_hp: actor.hp,
         actor_vision_night: actor.stats.vision_night,
@@ -116,6 +121,7 @@ fn route_key(world: &World<'_>, index: usize, goal: Point) -> RouteKey {
     let actor = &world.zombies[index];
     RouteKey {
         topology: world.topology_epoch_pair(),
+        actor_kind: fnv1a_64(actor.kind.id().as_bytes()),
         actor_pos: actor.position,
         actor_hp: actor.hp,
         actor_speed: actor.stats.speed,
@@ -141,7 +147,8 @@ impl SpeculativePlan {
         index: usize,
         now: u64,
     ) -> Option<(bool, Option<Point>)> {
-        (self.sight_key == sight_key(world, index, now))
+        let light_hash = world.dynamic_light_hash();
+        (self.sight_key == sight_key(world, index, now, light_hash))
             .then_some((self.sees_player, self.perceived))
     }
 
@@ -174,6 +181,7 @@ impl World<'_> {
             return Vec::new();
         }
         let pass = self.sight_pass();
+        let light_hash = self.dynamic_light_hash();
         let gait = self.in_wave(super::gates::COMBAT_MONSTER_GAIT);
         let attention = self.has_attention();
         let opts: Options = self.parallel_options().with_grain(2);
@@ -182,7 +190,7 @@ impl World<'_> {
             let actor = &self.zombies[index];
             let sees_player = self.sees_survivor_with_pass(actor, self.player, &pass, now);
             let perceived = self.perceived_target_with_seen(actor, now, sees_player);
-            let sk = sight_key(self, index, now);
+            let sk = sight_key(self, index, now, light_hash);
             let route = self.speculate_route(index, now, gait, attention, sees_player, perceived);
             SpeculativePlan {
                 slot,
@@ -458,5 +466,105 @@ mod tests {
         assert!(first.sight_for(&w, idx, now).is_some());
         w.bump_sight_epoch();
         assert!(first.sight_for(&w, idx, now).is_none());
+
+        // Mid-turn transformation (`actor.kind` change) invalidates both sight and route keys.
+        let plans = w.speculative_monster_plans(0, now);
+        let first = &plans[0];
+        let idx = w.monster_index(first.slot).unwrap();
+        assert!(first.sight_for(&w, idx, now).is_some());
+        let saved_kind = w.zombies[idx].kind;
+        w.zombies[idx].kind = w
+            .zombies
+            .iter()
+            .find(|m| m.kind.id() == "mon_dog")
+            .unwrap()
+            .kind;
+        assert!(first.sight_for(&w, idx, now).is_none());
+        if let Some(rp) = first.route_plan() {
+            assert!(!rp.matches(&w, idx, rp.key.goal));
+        }
+        w.zombies[idx].kind = saved_kind;
+    }
+
+    /// What: nighttime speculative sensing and routing with moving glowing
+    /// monsters (`mon_zombie_electric`) stay bit-identical across
+    /// `T in [1, 2, 7, 32]` and `DispatchOrder::{Forward, Reverse}` with no
+    /// `debug_assert_eq!` panic, and moving a glowing monster invalidates
+    /// cached `SightKey`. Why: guards `[SAFE-PARALLEL-6]` against stale
+    /// `creature_lights()` snapshots. How: run 120 turns at midnight in a
+    /// dark room containing `mon_zombie_electric` plus 9 other monsters.
+    #[test]
+    fn nighttime_glowing_monster_invalidates_and_matches_across_threads() {
+        let (data, _, _) = test_catalogs();
+        let midnight = Calendar::new(1, 0, 91).unwrap();
+        let mut baseline_snap: Vec<u8> = Vec::new();
+        for threads in [1_usize, 2, 7, 32] {
+            for order in [DispatchOrder::Forward, DispatchOrder::Reverse] {
+                let spec: MapSpec = serde_json::from_value(json!({
+                    "rows": vec![".".repeat(24); 24],
+                    "fill_ter": "t_floor"
+                }))
+                .unwrap();
+                let mut w = World::new(spec.build(data).unwrap(), Point { x: 12, y: 12 }).unwrap();
+                w.enable_wave(Wave::CURRENT).unwrap();
+                w.set_survivor(Survivor::new(data)).unwrap();
+                w.enable_injuries().unwrap();
+                w.enable_combat().unwrap();
+                w.enable_ranged().unwrap();
+                w.enable_senses(midnight).unwrap();
+                w.enable_environment(midnight, 9).unwrap();
+                w.enable_lifecycle(23).unwrap();
+                w.hp = 10_000;
+                w.spawn_monster(Point { x: 6, y: 12 }, "mon_zombie_electric")
+                    .unwrap();
+                for (x, y) in [
+                    (4, 4),
+                    (20, 4),
+                    (4, 20),
+                    (20, 20),
+                    (12, 4),
+                    (12, 20),
+                    (19, 12),
+                    (5, 16),
+                    (18, 8),
+                ] {
+                    w.spawn_monster(Point { x, y }, "mon_zombie").unwrap();
+                }
+                if threads == 1 && order == DispatchOrder::Forward {
+                    let plans = w.speculative_monster_plans(0, 100);
+                    let watcher = plans
+                        .iter()
+                        .find(|p| p.slot != 0)
+                        .expect("non-glowing watcher");
+                    let w_idx = w.monster_index(watcher.slot).unwrap();
+                    assert!(watcher.sight_for(&w, w_idx, 100).is_some());
+                    let old_pos = w.zombies[0].position;
+                    w.zombies[0].position = Point { x: 7, y: 12 };
+                    assert!(
+                        watcher.sight_for(&w, w_idx, 100).is_none(),
+                        "moving glowing monster must invalidate sight_for"
+                    );
+                    w.zombies[0].position = old_pos;
+                }
+                w.set_parallel_options(
+                    Options::new(crate::parallel::PoolKind::Turn)
+                        .with_threads(threads)
+                        .with_order(order),
+                );
+                for _ in 0..120 {
+                    w.apply(Action::Wait);
+                    w.hp = 10_000;
+                }
+                let snap = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+                if threads == 1 && order == DispatchOrder::Forward {
+                    baseline_snap = snap;
+                } else {
+                    assert_eq!(
+                        snap, baseline_snap,
+                        "night glowing snapshot mismatch T={threads} order={order:?}"
+                    );
+                }
+            }
+        }
     }
 }
