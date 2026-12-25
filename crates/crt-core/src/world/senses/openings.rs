@@ -102,7 +102,7 @@ impl<'a> World<'a> {
             }
             // Down to the first floor. Air over an unvisited floor stays air.
             let floorless = depth + 1 == maps.len() && open(maps[depth], None, p);
-            if depth == 0 || floorless || p == self.player {
+            if depth == 0 || floorless || p == self.player || maps[depth].at(p).is_none() {
                 continue;
             }
             if !self.clear_down(&floors, &maps, p, depth) {

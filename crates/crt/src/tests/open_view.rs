@@ -24,7 +24,7 @@ fn floor(rows: Vec<String>, at: Point) -> World<'static> {
     let spec: MapSpec = serde_json::from_value(json!({
         "rows": rows,
         "fill_ter": "t_dirt",
-        "terrain": {"=": "t_flat_roof", "a": "t_open_air", "W": "t_wall"},
+        "terrain": {"=": "t_flat_roof", "a": "t_open_air", "g": "t_glass_roof", "W": "t_wall"},
     }))
     .unwrap();
     World::new(spec.build(&checkout().0).unwrap(), at).unwrap()
@@ -166,4 +166,41 @@ fn the_look_list_names_what_is_below() {
             }
         }
     }
+}
+
+/// An item resting on a `Z_TRANSPARENT` skylight stays visible on top of the
+/// lower floor in the terminal, matching `graphics/terrain.rs` layer order.
+/// Why: `Layer::Below` draws beneath upper-floor objects, so the terminal must
+/// not replace upper-floor items, traps, or furniture with the lower floor.
+/// How: place two skylight tiles over zombies below and drop a bandage on one;
+/// the occupied skylight shows `'!'`, the bare one shows `'Z'`, and both keep
+/// the lower-floor zombies in `Scene` JSON.
+#[test]
+fn an_item_on_a_skylight_stays_visible_above_the_street() {
+    let noon = Calendar::new(0, 12, 30).unwrap();
+    let covered = Point { x: 11, y: 5 };
+    let bare = Point { x: 11, y: 4 };
+    let mut world = floor(vec![".".repeat(24); 11], Point { x: 0, y: 0 });
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(&checkout().0)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_senses(noon).unwrap();
+    world.enable_settlement(noon).unwrap();
+    world.spawn_monster(covered, "mon_zombie").unwrap();
+    world.spawn_monster(bare, "mon_zombie").unwrap();
+    let mut rows = vec![format!("========={}", "a".repeat(15)); 11];
+    rows[usize::from(covered.y)].replace_range(11..12, "g");
+    rows[usize::from(bare.y)].replace_range(11..12, "g");
+    let mut roof = floor(rows, Point { x: 8, y: 5 });
+    roof.place_item_by_id(covered, "bandages", 1).unwrap();
+    world.enter_zone("level/0/0/1", Some(roof)).unwrap();
+    let mut mission = valley(1).mission;
+    mission.world = world;
+    let game = Session::new(mission);
+
+    assert!(below(&game, covered).is_some());
+    assert!(below(&game, bare).is_some());
+    assert_eq!(letter(&game, covered), '!');
+    assert_eq!(letter(&game, bare), 'Z');
 }

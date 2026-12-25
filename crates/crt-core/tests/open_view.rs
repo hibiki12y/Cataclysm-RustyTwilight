@@ -190,3 +190,23 @@ fn no_view_without_the_rule_or_a_floor_below() {
     lone.enable_wave(Wave::CURRENT).unwrap();
     assert!(lone.openings().is_empty());
 }
+
+/// An upper floor larger than the lower floor does not panic.
+/// Why: `openings` iterates over the upper map, and `floor_beside` only pairs
+/// floors with matching dimensions; defense-in-depth in `openings` also skips
+/// out-of-bounds squares if `floor_beside` is ever relaxed. How: pair an 8x5
+/// lower street with the 16x7 roof and confirm `openings` returns empty.
+#[test]
+fn a_smaller_lower_floor_does_not_panic() {
+    let mut w = map(vec![".".repeat(8); 5], p(0, 0));
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    let noon = Calendar::new(0, 12, 30).unwrap();
+    w.enable_senses(noon).unwrap();
+    w.enable_settlement(noon).unwrap();
+    w.spawn_monster(p(6, 3), "walker").unwrap();
+    w.enter_zone(ROOF, Some(roof(p(4, 3)))).unwrap();
+    assert!(squares(&w).is_empty());
+}

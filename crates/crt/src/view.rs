@@ -355,6 +355,7 @@ impl View {
         cell: Cell,
         guided: bool,
         gaze: &crt_core::Gaze,
+        below: Option<&crt_core::Opening>,
     ) -> String {
         let visible = gaze.sees(pos);
         let player = game.world.player();
@@ -402,6 +403,11 @@ impl View {
             && cell.terrain.id == "t_stairs_down"
         {
             return self.paint(MINT, '>');
+        }
+        if cell.furniture.is_none() {
+            if let Some(below) = below {
+                return self.lower_tile(game, below);
+            }
         }
         let symbol = match cell.furniture {
             Some(f) => match f.id.as_str() {
@@ -1828,18 +1834,12 @@ impl View {
                     row.push_str(&self.paint(color, symbol));
                 } else if game.world.antennae_sense(pos) {
                     row.push_str(&self.paint(AMBER, '?'));
-                } else if let Some(below) = lower.get(&(y, x)).filter(|_| {
-                    monster.is_none()
-                        && resident.is_none()
-                        && field.is_none()
-                        && !charge
-                        && !vehicle
-                        && !body
-                        && exit.is_none()
-                }) {
-                    row.push_str(&self.lower_tile(game, below));
                 } else if hidden {
-                    row.push_str(&self.memory_tile(&game.world, pos));
+                    if let Some(below) = lower.get(&(y, x)).filter(|_| exit.is_none()) {
+                        row.push_str(&self.lower_tile(game, below));
+                    } else {
+                        row.push_str(&self.memory_tile(&game.world, pos));
+                    }
                 } else if let Some(monster) = monster {
                     let (symbol, color, _) = self.live_monster(game, monster);
                     row.push_str(&if on_fire(&game.world, monster) {
@@ -1877,7 +1877,7 @@ impl View {
                         valley::arrow(exit.direction),
                     ));
                 } else {
-                    row.push_str(&self.tile(game, pos, cell, guided, &gaze));
+                    row.push_str(&self.tile(game, pos, cell, guided, &gaze, lower.get(&(y, x))));
                 }
                 let blazing = marker.is_none()
                     && monster.is_some_and(|m| !self.color && on_fire(&game.world, m));
