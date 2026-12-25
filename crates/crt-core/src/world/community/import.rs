@@ -237,53 +237,86 @@ impl World<'_> {
         rules.hash = hash.finish();
         self.enable_community(&CommunityCatalog(Arc::new(rules)))
     }
+}
+
+/// Imported metadata resolved from `master.gsav` for one BN resident.
+pub(super) struct ImportedMeta {
+    pub contact: Option<super::NativeContact>,
+    pub quests: Vec<super::Quest>,
+    pub has_dialogue_vars: bool,
+    pub legacy_ally: bool,
+}
+
+impl World<'_> {
+    pub(super) fn place_one_bn_resident(
+        &mut self,
+        row: &Resident,
+        zone: &str,
+        at: Point,
+        meta: ImportedMeta,
+        allow_follow: bool,
+        seed: u64,
+    ) -> Result<u32> {
+        ensure!(
+            row.stock.keys().all(|id| self.trade_base(id).is_some()),
+            "invalid BN NPC stock"
+        );
+        let id = self.spawn_npc_on(
+            &format!("bn_resident_{}", row.id),
+            at,
+            seed,
+            zone.to_owned(),
+        )?;
+        if let Some(state) = &row.state {
+            self.install_resident(id, state)?;
+        }
+        let npc = self.npc_mut(id);
+        npc.native_contact = meta.contact;
+        let mut jobs = meta.quests.into_iter();
+        npc.quest = jobs.next();
+        npc.other_quests = jobs.collect();
+        self.apply_imported_dialogue(id, &row.chat, meta.has_dialogue_vars);
+        let npc = self.npc_mut(id);
+        npc.stock = row.stock.clone();
+        npc.hp = (u32::from(npc.max_hp()) * u32::from(row.health[0]))
+            .div_ceil(u32::from(row.health[1])) as u16;
+        if allow_follow && row.follows && !npc.hostile {
+            npc.duty = Duty::Follow;
+        }
+        if let Some((_, remaining)) = row.job {
+            let job = npc.quest.as_mut().context("missing BN assignment")?;
+            job.status = QuestStatus::Active;
+            job.accepted_at = Some(0);
+            job.deadline = remaining.map(|t| u64::from(t) * u64::from(MOVES_PER_TURN));
+        }
+        // Last, because health per part replaces the torso ratio above.
+        if let Some(state) = &row.state {
+            self.install_body(id, state, !allow_follow)?;
+        }
+        // Last, because the duty and the health decide who gets goods.
+        // BN gives an ally nothing. A companion of an old save is not in
+        // the ally list yet, so it keeps its goods for a whole delay.
+        let due = self.npc(id).and_then(|n| n.profile()?.restock);
+        let due = due.or(meta.legacy_ally.then_some(u64::MAX));
+        self.resume_shop(id, due);
+        Ok(id)
+    }
+
     pub(in crate::world) fn place_bn_residents(
         &mut self,
         rows: &[Resident],
         journal: Option<&Journal>,
     ) -> Result<()> {
+        let zone = self.active_zone().to_owned();
+        let seed = self.combat.0;
         for row in rows {
-            ensure!(
-                row.stock.keys().all(|id| self.trade_base(id).is_some()),
-                "invalid BN NPC stock"
-            );
-            let id = self.spawn_npc(&format!("bn_resident_{}", row.id), row.position)?;
-            if let Some(state) = &row.state {
-                self.install_resident(id, state)?;
-            }
-            let npc = self.npc_mut(id);
-            if let Some(j) = journal {
-                npc.native_contact = Some(j.relationship(row.id));
-                let mut jobs = j.quests(row.id).into_iter();
-                npc.quest = jobs.next();
-                npc.other_quests = jobs.collect();
-            }
-            let has_vars = journal.is_some_and(|j| j.has_dialogue_vars(row.id));
-            self.apply_imported_dialogue(id, &row.chat, has_vars);
-            let npc = self.npc_mut(id);
-            npc.stock = row.stock.clone();
-            npc.hp = (u32::from(npc.max_hp()) * u32::from(row.health[0]))
-                .div_ceil(u32::from(row.health[1])) as u16;
-            if row.follows && !npc.hostile {
-                npc.duty = Duty::Follow;
-            }
-            if let Some((_, remaining)) = row.job {
-                let job = npc.quest.as_mut().context("missing BN assignment")?;
-                job.status = QuestStatus::Active;
-                job.accepted_at = Some(0);
-                job.deadline = remaining.map(|t| u64::from(t) * u64::from(MOVES_PER_TURN));
-            }
-            // Last, because health per part replaces the torso ratio above.
-            if let Some(state) = &row.state {
-                self.install_body(id, state)?;
-            }
-            // Last, because the duty and the health decide who gets goods.
-            // BN gives an ally nothing. A companion of an old save is not in
-            // the ally list yet, so it keeps its goods for a whole delay.
-            let companion = journal.is_some_and(|j| j.legacy_ally(row.id));
-            let due = self.npc(id).and_then(|n| n.profile()?.restock);
-            let due = due.or(companion.then_some(u64::MAX));
-            self.resume_shop(id, due);
+            let meta = ImportedMeta {
+                contact: journal.map(|j| j.relationship(row.id)),
+                quests: journal.map(|j| j.quests(row.id)).unwrap_or_default(),
+                has_dialogue_vars: journal.is_some_and(|j| j.has_dialogue_vars(row.id)),
+                legacy_ally: journal.is_some_and(|j| j.legacy_ally(row.id)),
+            };
+            self.place_one_bn_resident(row, &zone, row.position, meta, true, seed)?;
         }
         if self.in_wave(gates::NPC_DIALOGUE_PROGRESS) {
             self.hand_over_variables();
@@ -441,7 +474,7 @@ impl NpcGear {
 }
 
 impl World<'_> {
-    fn install_body(&mut self, id: u32, state: &ResidentState) -> Result<()> {
+    fn install_body(&mut self, id: u32, state: &ResidentState, distant: bool) -> Result<()> {
         if let Some(aimed) = state.recoil.filter(|&a| a > 0) {
             if self.in_wave(gates::NPC_COMBAT_SHOOTING) {
                 let held = self.npc(id).and_then(|n| n.gear.as_ref()?.weapon);
@@ -459,7 +492,11 @@ impl World<'_> {
             "resident state needs a new game with its rules"
         );
         if let Some(profile) = &state.profile {
-            self.install_profile(id, profile.as_ref().clone())?;
+            if distant {
+                self.install_distant_profile(id, profile.as_ref().clone())?;
+            } else {
+                self.install_profile(id, profile.as_ref().clone())?;
+            }
         }
         self.import_resident_combat(id, state.flee_seconds, state.fire_seconds);
         Ok(())

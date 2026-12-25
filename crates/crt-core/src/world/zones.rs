@@ -312,6 +312,7 @@ impl<'a> World<'a> {
             .active
             .replace(id.to_owned())
             .unwrap_or_else(|| "valley".to_owned());
+        self.welcome_distant_followers(id);
         self.enter_environment(&old, id, next.paused_at);
         self.enter_traps();
         self.enter_settlement(next.paused_at);

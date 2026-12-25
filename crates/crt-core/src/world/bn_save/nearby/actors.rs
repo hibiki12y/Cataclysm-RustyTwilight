@@ -25,6 +25,9 @@ pub(super) struct Actors {
     #[serde(skip)]
     pub stairs: Vec<super::spawns::Arrival>,
     pub residents: Vec<Resident>,
+    /// Followers and active-mission givers outside the imported areas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub absent: Vec<super::absent::Absent>,
     /// Import only. Seat assignments are resolved before storing this record.
     #[serde(skip)]
     pub aboard: std::collections::BTreeSet<i32>,
@@ -144,6 +147,7 @@ impl Nearby {
         self.actors
             .residents
             .iter()
+            .chain(self.actors.absent.iter().map(|a| &a.resident))
             .flat_map(|r| r.stock.values().copied())
     }
     pub(in crate::world::bn_save) fn carried_stacks(
@@ -157,6 +161,7 @@ impl Nearby {
                 self.actors
                     .residents
                     .iter()
+                    .chain(self.actors.absent.iter().map(|a| &a.resident))
                     .filter_map(|r| r.state.as_ref())
                     .flat_map(|s| [s.weapon.as_slice(), s.worn.as_slice(), s.carried.as_slice()]),
             )
@@ -189,6 +194,7 @@ impl Nearby {
         keep_hallucinations: bool,
         mut fluids: Option<&mut super::fluids::Grids>,
         mut atlas: Option<&mut super::Atlas>,
+        distant: bool,
     ) -> Result<crate::world::settlement::Wiring> {
         let start = self.origin;
         let mut areas = std::iter::once(self)
@@ -276,19 +282,45 @@ impl Nearby {
             }
             for n in region.npcs {
                 let abs = field(&n, "abs_pos")?;
+                let id: i32 = field(&n, "id")?;
+                let attitude: i32 = field(&n, "attitude")?;
                 let Some((area, position)) = areas
                     .iter_mut()
                     .find_map(|area| area.saved_actor_position(abs).map(|pos| (area, pos)))
                 else {
+                    if distant && super::absent::wanted(journal, &n, id, attitude) {
+                        if let Some(health) = super::residents::profile::health(&n)? {
+                            residents.take(1)?;
+                            journal.contact(id, &n)?;
+                            let mut stock = BTreeMap::new();
+                            let state = ResidentState::read(&n, inventory, &mut stock, &health)?;
+                            areas[0].actors.absent.push(super::absent::Absent {
+                                abs,
+                                resident: Resident {
+                                    id,
+                                    position: Point { x: 0, y: 0 },
+                                    name: field(&n, "name")?,
+                                    class: field(&n, "myclass")?,
+                                    faction: field(&n, "my_fac")?,
+                                    chat: field(&n["chatbin"], "first_topic")?,
+                                    strength: field(&n, "str_max")?,
+                                    health: health.torso,
+                                    hostile: attitude == 10,
+                                    follows: attitude == 3,
+                                    stock,
+                                    state: Some(state),
+                                    job: None,
+                                },
+                            });
+                        }
+                    }
                     continue;
                 };
                 let Some(health) = super::residents::profile::health(&n)? else {
                     continue;
                 };
                 residents.take(1)?;
-                let id: i32 = field(&n, "id")?;
                 journal.contact(id, &n)?;
-                let attitude: i32 = field(&n, "attitude")?;
                 let mut stock = BTreeMap::new();
                 let state = ResidentState::read(&n, inventory, &mut stock, &health)?;
                 if n["in_vehicle"] == true {
@@ -318,7 +350,14 @@ impl Nearby {
                 });
             }
         }
-        if areas.iter().any(|area| !area.actors.residents.is_empty()) {
+        areas[0]
+            .actors
+            .absent
+            .sort_by_key(|entry| entry.resident.id);
+        if areas
+            .iter()
+            .any(|area| !area.actors.residents.is_empty() || !area.actors.absent.is_empty())
+        {
             inventory.warnings.insert("Whole trade goods remain merchant stock, separate from personal equipment. Mission selections and opinions are retained.".into());
         }
         // Read one monster at a time from the borrowed list. Its place in the
@@ -489,20 +528,11 @@ impl Actors {
                     && ids.insert(r.id)
                     && saved(r.position)
                     && positions.insert(r.position)
-                    && (1..=40).contains(&r.strength)
-                    && r.health[0] > 0
-                    && r.health[0] <= r.health[1]
-                    && !r.name.trim().is_empty()
-                    && [&r.name, &r.class, &r.chat, &r.faction]
-                        .into_iter()
-                        .all(|v| valid_id(v))
-                    && !(r.follows && r.hostile)
-                    && r.stock.len() <= 256
-                    && r.stock.iter().all(|(k, n)| valid_id(k) && *n > 0)
-                    && r.job.as_ref().map_or(true, |(id, _)| valid_id(id)),
+                    && super::absent::valid_resident(r),
                 "invalid BN resident"
             );
         }
+        super::absent::validate(&self.absent, |id| ids.insert(id))?;
         for horde in &self.hordes {
             ensure!(horde.valid(&saved), "invalid BN horde");
         }

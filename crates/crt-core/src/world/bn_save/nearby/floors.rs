@@ -202,6 +202,11 @@ impl BnSave {
     pub(in crate::world::bn_save) fn native_areas(&self) -> impl Iterator<Item = &Nearby> {
         self.nearby.iter().chain(self.floors.iter().flatten())
     }
+    pub(in crate::world) fn absent_residents(
+        &self,
+    ) -> impl Iterator<Item = &super::absent::Absent> + '_ {
+        self.nearby.iter().flat_map(|a| a.actors.absent.iter())
+    }
     pub fn floor_heights(&self) -> Vec<i32> {
         let mut result = self.native_areas().map(|f| f.origin[2]).collect::<Vec<_>>();
         result.sort_unstable();
@@ -304,6 +309,25 @@ impl BnSave {
                     "duplicate or invalid BN resident"
                 );
             }
+            ensure!(
+                i == 0 || area.actors.absent.is_empty(),
+                "unexpected absent BN residents on secondary floor"
+            );
+            for entry in &area.actors.absent {
+                let resident = &entry.resident;
+                ensure!(
+                    resident.state.is_some() == self.includes_actors()
+                        && (!self.includes_missions() || resident.job.is_none()),
+                    "invalid absent BN resident revision"
+                );
+                if let Some(s) = &resident.state {
+                    s.validate()?;
+                }
+                ensure!(
+                    residents.insert(resident.id),
+                    "duplicate absent BN resident"
+                );
+            }
             vehicles += area.fleet.len();
             monsters += area.actors.monsters.len();
             for (count, max, limit) in [
@@ -366,6 +390,7 @@ impl BnSave {
         let rows = self
             .native_areas()
             .flat_map(|area| area.actors.residents.iter().cloned())
+            .chain(self.absent_residents().map(|a| a.resident.clone()))
             .collect::<Vec<_>>();
         w.enable_bn_residents(&rows, self.missions.as_ref(), self)?;
         let mut fleet = vec![];
@@ -411,6 +436,15 @@ impl BnSave {
         w.resume_fish_traps(&start.fish_traps);
         w.resume_runs(&start.runs);
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
+        w.register_absent_residents(&start.actors.absent, self.missions.as_ref())?;
+        if drawing.is_some() {
+            let zones: Vec<(String, [i32; 3], bool)> = self
+                .native_areas()
+                .enumerate()
+                .map(|(idx, area)| (name(area.origin, start.origin), area.origin, idx == 0))
+                .collect();
+            w.place_distant_on_import(&zones)?;
+        }
         let mut boarding = start.boarding.clone();
         let moved = w.link_bn_vehicles(&mut fleet, &links)?;
         if let Some(seats) = &mut boarding {

@@ -18,6 +18,7 @@ use crate::{
 
 pub(crate) const RULE_SLOTS: u64 = 64;
 pub(crate) const GEAR_SHIFT: u64 = 1 << 40;
+pub(crate) const DISTANT_ROW_BASE: u64 = 1 << 40;
 pub(crate) const EVERYONE_ROW: u64 = 1;
 
 pub(crate) const ORDERS: PanelDef = PanelDef {
@@ -94,6 +95,9 @@ fn choose_order(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     if row == EVERYONE_ROW {
         return handle_command(game, Who::Everyone, None, deed);
+    }
+    if row >= DISTANT_ROW_BASE {
+        bail!("distant companion cannot be ordered");
     }
     let npc_id = u32::try_from(row / RULE_SLOTS).context("invalid row")?;
     let slot = row % RULE_SLOTS;
@@ -365,5 +369,146 @@ mod tests {
                 assert!(!rendered.is_empty());
             }
         }
+    }
+
+    /// Checks that unplaced distant BN followers (following and guarding) make
+    /// `orders` openable without local companions, appear read-only with their
+    /// global coordinates, and render cleanly in KO and EN at 56x21 and 80x24.
+    #[test]
+    fn distant_followers_render_in_orders_panel_and_are_read_only() {
+        use crate::{controls::panels::tests::frames, mission::Start};
+        use crt_core::{BnSave, Catalog, MapLibrary};
+        use serde_json::json;
+        use std::path::Path;
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            OnceLock,
+        };
+        static DATA: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "crt-distant-orders-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(dir.join("maps/-1.-1.0")).unwrap();
+        let npc = |id: i32, name: &str, abs: [i32; 3], attitude: i32| {
+            json!({
+                "id": id,
+                "name": name,
+                "abs_pos": abs,
+                "myclass": "NC_NONE",
+                "my_fac": "no_faction",
+                "attitude": attitude,
+                "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+                "hp_cur": [84, 84, 84, 84, 84, 84],
+                "hp_max": [84, 84, 84, 84, 84, 84],
+                "stored_kcal": 17500, "stomach_kcal": 0,
+                "thirst": 0, "fatigue": 0, "sleep_deprivation": 0,
+                "health": 0, "stim": 0, "owed": 0,
+                "inv": [], "worn": [], "weapon": null,
+                "chatbin": {"first_topic": "TALK_NONE", "missions": [], "missions_assigned": []}
+            })
+        };
+        std::fs::write(
+            dir.join("test.sav"),
+            format!(
+                "# version 30\n{}",
+                json!({
+                    "turn": 123,
+                    "player": {
+                        "id": 1, "name": "Explorer", "abs_pos": [-7, -7, 0],
+                        "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+                        "stamina": 8000, "followers": [7, 9]
+                    },
+                    "active_monsters": []
+                })
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("master.gsav"),
+            format!("# version 30\n{}", json!({"active_missions": []})),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("o.-1.-1"),
+            format!(
+                "# version 30\n{}",
+                json!({
+                    "layers": vec![json!([["road_ew", 32400]]); 21],
+                    "npcs": [
+                        npc(7, "Maya", [-74, -7, 0], 3),
+                        npc(9, "Sam", [-74, -10, 0], 0),
+                    ]
+                })
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("maps/-1.-1.0/-1.-1.0.map"),
+            json!([{"version": 30, "coordinates": [-1, -1, 0], "terrain": [["t_floor", 144]]}])
+                .to_string(),
+        )
+        .unwrap();
+        let data = DATA.get_or_init(|| {
+            Catalog::load_with_start_maps(
+                &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+            )
+            .unwrap()
+        });
+        let save = BnSave::load_world(&dir.join("test.sav"), &data.0).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let save: BnSave = serde_json::from_slice(&serde_json::to_vec(&save).unwrap()).unwrap();
+        let mut mission = Start {
+            campaign: true,
+            seed: Some(7),
+            bn_import: Some(&save),
+            ..Start::default()
+        }
+        .prepare(&data.0, Some(&data.1))
+        .unwrap();
+        let setup = crate::compat::Options::default()
+            .setup(&data.0, None, Some(save))
+            .unwrap();
+        crate::compat::activate(&mut mission, &data.0, setup, &[]).unwrap();
+        mission.activate_start().unwrap();
+        let mut game = Session::new(mission);
+
+        assert!((ORDERS.available)(&game));
+        assert!(!(GEAR.available)(&game));
+        let menu = PanelMenu {
+            id: ORDERS.id.into(),
+            row: Some(DISTANT_ROW_BASE + 7),
+            ..PanelMenu::default()
+        };
+        let ko = orders_list(&game, &menu, Language::Ko);
+        let en = orders_list(&game, &menu, Language::En);
+        assert!(ko.actions.is_empty());
+        assert!(en.actions.is_empty());
+        let maya_ko = ko
+            .rows
+            .iter()
+            .find(|r| r.id == DISTANT_ROW_BASE + 7)
+            .unwrap();
+        let sam_en = en
+            .rows
+            .iter()
+            .find(|r| r.id == DISTANT_ROW_BASE + 9)
+            .unwrap();
+        assert!(!maya_ko.enabled && !sam_en.enabled);
+        assert!(maya_ko.cells[1].contains("동행"));
+        assert!(maya_ko.cells[2].contains("(-74, -7) Z0"));
+        assert!(sam_en.cells[1].contains("Guard"));
+        assert!(sam_en.cells[2].contains("(-74, -10) Z0"));
+        assert!(choose_order(&mut game, DISTANT_ROW_BASE + 7, &Deed::Act('f')).is_err());
+
+        game.open_panel(ORDERS.id).unwrap();
+        let rendered = frames(&game);
+        assert!(rendered[0].contains("Maya") && rendered[0].contains("(-74, -7) Z0"));
+        assert!(rendered[2].contains("Sam") && rendered[2].contains("Guard"));
+        game.restore_panel(menu).unwrap();
+        let selected = frames(&game);
+        assert!(selected[0].contains("Maya") && selected[0].contains("(-74, -7) Z0"));
     }
 }

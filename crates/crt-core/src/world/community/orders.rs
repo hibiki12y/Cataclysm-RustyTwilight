@@ -214,7 +214,8 @@ impl World<'_> {
     }
 
     pub fn companion_orders_active(&self) -> bool {
-        self.orders_enabled() && self.npcs().any(|n| self.obeys(n))
+        self.orders_enabled()
+            && (self.npcs().any(|n| self.obeys(n)) || !self.distant_followers().is_empty())
     }
 
     pub fn companion_place(&self, id: u32) -> Option<Point> {

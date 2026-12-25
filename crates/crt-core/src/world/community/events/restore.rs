@@ -90,15 +90,31 @@ impl State {
             .npcs
             .iter()
             .enumerate()
-            .map(|(i, n)| initial(n, c.state.npcs.get(i), &c.data))
+            .map(|(i, n)| {
+                if let Some(source) = c.state.npcs.get(i) {
+                    initial(n, Some(source), &c.data)
+                } else if let Some(d) = c.distant_for_template(&n.template) {
+                    let base = d.job_baseline(n);
+                    initial(n, Some(&base), &c.data)
+                } else {
+                    initial(n, None, &c.data)
+                }
+            })
             .collect();
         // New campaigns replay each teacher's credit independently of the
         // saved final amount. Later arrivals have no opening credit or debt.
         if replay.private.is_some() {
             for (index, actor) in actors.iter_mut().enumerate() {
-                let source = c.state.npcs.get(index);
-                actor.credit = source.map_or(0, |n| n.credit);
-                actor.debt = source.map_or(0, |n| n.debt);
+                if let Some(source) = c.state.npcs.get(index) {
+                    actor.credit = source.credit;
+                    actor.debt = source.debt;
+                } else if let Some(d) = c.distant_for_template(&actor.template) {
+                    actor.credit = d.owed_credit();
+                    actor.debt = d.owed_debt();
+                } else {
+                    actor.credit = 0;
+                    actor.debt = 0;
+                }
             }
         }
         let mut contacts: BTreeMap<(u32, &str), BTreeSet<u32>> = BTreeMap::new();

@@ -11,7 +11,7 @@ use super::super::{
 };
 use crate::controls::{
     community::control,
-    community::orders::{EVERYONE_ROW, GEAR, GEAR_SHIFT, ORDERS, RULE_SLOTS},
+    community::orders::{DISTANT_ROW_BASE, EVERYONE_ROW, GEAR, GEAR_SHIFT, ORDERS, RULE_SLOTS},
     PanelMenu, Session,
 };
 
@@ -97,7 +97,7 @@ pub(crate) fn orders_list(game: &Session, menu: &PanelMenu, language: Language) 
     let mut list = ListPanel::new(ORDERS.id, tr("동료 명령", "Companion orders"));
     let companions: Vec<&Npc> = world.npcs().filter(|n| world.obeys_player(n.id)).collect();
     let selected_npc = menu.row.and_then(|r| {
-        if r == EVERYONE_ROW {
+        if r == EVERYONE_ROW || r >= DISTANT_ROW_BASE {
             None
         } else {
             Some((r / RULE_SLOTS) as u32)
@@ -147,8 +147,31 @@ pub(crate) fn orders_list(game: &Session, menu: &PanelMenu, language: Language) 
             push_rule_rows(&mut list, npc, language);
         }
     }
+    for distant in world.distant_followers() {
+        let state = if distant.follows {
+            tr("지역 밖 · 동행", "Away · Follow")
+        } else {
+            tr("지역 밖 · 대기", "Away · Guard")
+        };
+        let z = if distant.abs[2] == 0 {
+            "Z0".to_owned()
+        } else {
+            format!("Z{:+}", distant.abs[2])
+        };
+        let where_text = format!("({}, {}) {z}", distant.abs[0], distant.abs[1]);
+        let mut row = PanelRow::new(
+            DISTANT_ROW_BASE + u64::from(distant.id as u32),
+            [distant.name, state.to_owned(), where_text],
+        );
+        row.enabled = false;
+        list.rows.push(row);
+    }
     let active_row = menu.row.unwrap_or(EVERYONE_ROW);
-    let on_rule = active_row != EVERYONE_ROW && active_row % RULE_SLOTS > 0;
+    let on_distant = active_row >= DISTANT_ROW_BASE;
+    let on_rule = !on_distant && active_row != EVERYONE_ROW && active_row % RULE_SLOTS > 0;
+    if on_distant {
+        return list;
+    }
     if on_rule {
         list.action('.', tr("바꾸기", "Change"));
         let slot = active_row % RULE_SLOTS;

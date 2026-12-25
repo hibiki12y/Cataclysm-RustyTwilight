@@ -11,10 +11,18 @@ pub(super) const WEBS: Feature = Feature {
     name: "webs",
     check: Some(|case| {
         let (npc, enabled) = (case.npc, case.saved.web_rolls.is_some());
+        let web_walker = case.start.map_or_else(
+            || {
+                case.world
+                    .distant_for_npc(case.npc)
+                    .is_some_and(|d| d.web_walker())
+            },
+            |n| n.web_walker,
+        );
         ensure!(
             npc.webbed <= 3
                 && (npc.webbed == 0 || (npc.alive() && enabled))
-                && npc.web_walker == case.start.is_some_and(|n| n.web_walker)
+                && npc.web_walker == web_walker
                 && (!npc.web_walker || enabled),
             "invalid resident webs"
         );
@@ -67,6 +75,7 @@ impl World<'_> {
         self.validate_hospital(saved)?;
         self.validate_convoy(saved)?;
         self.validate_factory(saved)?;
+        self.validate_distant(saved)?;
         ensure!(!self.needs_cabin_stock(saved), "missing cabin supplies");
         // Permanent IDs are never recycled, even when a resident dies or
         // moves away. Original residents must survive as the same records.
@@ -183,6 +192,10 @@ impl World<'_> {
             let [low, high] = data.classes()[&template.class]
                 .strength
                 .map(|v| (8 + i32::from(v)).clamp(1, 40) as u16);
+            let distant = start
+                .is_none()
+                .then(|| community.distant_for_template(&n.template))
+                .flatten();
             let case = Case {
                 world: self,
                 saved,
@@ -223,8 +236,17 @@ impl World<'_> {
                     && n.moves <= 5_000_000
                     && (n.credit == 0 || n.debt == 0)
                     && u64::from(n.debt)
-                        <= start.map_or(0, |n| u64::from(n.debt)) + saved.lent(n.id)
-                    && (start.is_some() || n.native_contact.is_none())
+                        <= start.map_or_else(
+                            || distant.map_or(0, |d| u64::from(d.owed_debt())),
+                            |n| u64::from(n.debt),
+                        ) + saved.lent(n.id)
+                    && if start.is_some() {
+                        true
+                    } else if let Some(d) = distant {
+                        n.native_contact.as_ref() == Some(&d.contact)
+                    } else {
+                        n.native_contact.is_none()
+                    }
                     && (n.script_values.is_empty()
                         || (self.in_wave(super::super::gates::LUA_LIVE_API)
                             && super::super::tactics::valid_script_values(&n.script_values))),
@@ -267,6 +289,11 @@ impl World<'_> {
                 start.filter(|old| old.quest.as_ref().is_some_and(|q| q.native_uid.is_some()))
             {
                 self.validate_native_jobs(source, n, &mut recipes, saved)?;
+                continue;
+            }
+            if let Some(d) = distant.filter(|d| d.has_native_job()) {
+                let source = d.job_baseline(n);
+                self.validate_native_jobs(&source, n, &mut recipes, saved)?;
                 continue;
             }
             let badge = saved.tracker_badge(n.id);

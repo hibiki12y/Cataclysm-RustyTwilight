@@ -554,8 +554,13 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
         ensure!(known.is_some(), "unknown resident effect {}", a.id);
     }
     let start = case.start.filter(|_| npc.alive()).and_then(Npc::profile);
+    let distant = case
+        .start
+        .is_none()
+        .then(|| case.world.distant_profile_baseline(npc))
+        .flatten();
     let cured = npc.features.survival.as_ref().map(|s| s.cured());
-    let expected = start.and_then(|p| {
+    let expected = start.or(distant.as_ref()).and_then(|p| {
         let mut p = p.clone();
         p.afflictions
             .retain(|a| !cured.is_some_and(|c| c.contains(&(a.id.clone(), a.part.clone()))));
@@ -687,6 +692,13 @@ fn same_effects(saved: &Profile, start: &Profile, now: u64) -> bool {
         })
 }
 
+/// Parsed `bandaged`/`disinfected` affliction moved into survival dressings.
+pub(super) struct Dressing {
+    part: BodyPart,
+    disinfect: bool,
+    seconds: u32,
+}
+
 impl World<'_> {
     /// Lose health on one body part. Without health per part it is the single
     /// number. With `hurt_part` and [`World::heal_resident`] nobody else
@@ -801,21 +813,23 @@ impl World<'_> {
     /// sorted and, unless permanent, limited to the longest time of their kind.
     // The import of BN saves is the package that calls this.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(in crate::world) fn install_profile(
+    pub(in crate::world) fn install_profile(&mut self, id: u32, profile: Profile) -> Result<()> {
+        self.install_profile_inner(id, profile, false)
+    }
+
+    pub(in crate::world) fn install_distant_profile(
         &mut self,
         id: u32,
-        mut profile: Profile,
+        profile: Profile,
     ) -> Result<()> {
-        ensure!(
-            self.in_wave(gates::NPC_IMPORTED_BODY_BODY) && self.elapsed_moves == 0,
-            "a resident profile needs a new game with its rules"
-        );
-        let npc = self.npc(id).context("unknown resident")?;
-        ensure!(
-            npc.alive() && npc.profile().is_none(),
-            "a resident takes one profile while alive"
-        );
-        let data = self.map.catalog();
+        self.install_profile_inner(id, profile, true)
+    }
+
+    pub(super) fn normalize_profile(
+        mut profile: Profile,
+        data: &crate::Catalog,
+        survival: bool,
+    ) -> Result<(Profile, Vec<Dressing>)> {
         profile
             .afflictions
             .sort_by(|a, b| (&a.id, &a.part).cmp(&(&b.id, &b.part)));
@@ -841,7 +855,7 @@ impl World<'_> {
         // their own for every part the resident keeps health for.
         let mut dressings = Vec::new();
         let has_parts = profile.parts.is_some();
-        if self.in_wave(gates::NPC_SURVIVAL) {
+        if survival {
             profile.afflictions.retain(|a| {
                 let disinfect = match a.id.as_str() {
                     "bandaged" => false,
@@ -853,16 +867,40 @@ impl World<'_> {
                     .find(|&p| PARTS[part_number(p)] == a.part);
                 match part.filter(|&p| has_parts || p == BodyPart::Torso) {
                     Some(part) => {
-                        dressings.push((part, disinfect, a.seconds));
+                        dressings.push(Dressing {
+                            part,
+                            disinfect,
+                            seconds: a.seconds,
+                        });
                         false
                     }
                     None => true,
                 }
             });
         }
+        Ok((profile, dressings))
+    }
+
+    fn install_profile_inner(&mut self, id: u32, profile: Profile, distant: bool) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::NPC_IMPORTED_BODY_BODY)
+                && (self.elapsed_moves == 0
+                    || (distant && self.in_wave(gates::NPC_DISTANT_FOLLOWERS))),
+            "a resident profile needs a new game with its rules"
+        );
+        let npc = self.npc(id).context("unknown resident")?;
+        ensure!(
+            npc.alive() && npc.profile().is_none(),
+            "a resident takes one profile while alive"
+        );
+        let (profile, dressings) = Self::normalize_profile(
+            profile,
+            self.map.catalog(),
+            self.in_wave(gates::NPC_SURVIVAL),
+        )?;
         if profile == Profile::default() {
-            for (part, disinfect, seconds) in dressings {
-                self.keep_dressing(id, part, disinfect, seconds);
+            for d in dressings {
+                self.keep_dressing(id, d.part, d.disinfect, d.seconds);
             }
             return Ok(());
         }
@@ -871,8 +909,8 @@ impl World<'_> {
             npc.hp = parts.vital(npc.max_hp());
         }
         npc.features.profile = Some(Box::new(profile));
-        for (part, disinfect, seconds) in dressings {
-            self.keep_dressing(id, part, disinfect, seconds);
+        for d in dressings {
+            self.keep_dressing(id, d.part, d.disinfect, d.seconds);
         }
         Ok(())
     }
