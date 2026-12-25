@@ -481,6 +481,8 @@ impl World<'_> {
             self.fit_products(&report.produced);
             self.fit_products(&report.byproducts);
         }
+        self.stow_crafted(&report.produced, container.is_some());
+        self.stow_crafted(&report.byproducts, false);
         report.completed = true;
         #[cfg(feature = "lua")]
         {
@@ -501,6 +503,30 @@ impl World<'_> {
             );
         }
         Ok(())
+    }
+
+    /// BN `Character::i_add_or_drop`: place newly crafted solid products into
+    /// carried storage when weight and volume allow, otherwise keep them on
+    /// the destination square.
+    fn stow_crafted(&mut self, ids: &[u64], contained: bool) {
+        if contained
+            || self.survivor.is_none()
+            || !self.in_wave(crate::world::gates::ITEMS_RECIPE_LEARNING)
+        {
+            return;
+        }
+        for &id in ids {
+            let Some(item) = self.instance(id).filter(|it| it.position.is_some()) else {
+                continue;
+            };
+            if self.item_definition(item.kind).is_some_and(|d| d.liquid) {
+                continue;
+            }
+            let (weight, volume) = self.dimensions(item);
+            if self.load().can_store(weight, volume, false) {
+                self.collect(item);
+            }
+        }
     }
 
     pub(in crate::world) fn make_product(
@@ -597,7 +623,7 @@ impl World<'_> {
                 self.usable_here(it.id, it.position) && self.remaining_charges(it.id, kind) > 0
             })
             .collect();
-        candidates.sort_by_key(|it| (it.position.is_none(), self.contents(it.id).is_none(), it.id));
+        candidates.sort_by_key(|it| (self.contents(it.id).is_none(), it.position.is_some(), it.id));
         for vessel in candidates {
             let id = vessel.id;
             let n = left.min(self.remaining_charges(id, kind));

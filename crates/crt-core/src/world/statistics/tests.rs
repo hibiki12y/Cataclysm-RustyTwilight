@@ -247,6 +247,7 @@ fn the_attacks_of_allies_are_not_the_survivor_kills() {
         w.apply(Action::Wait);
     }
     assert_eq!(own_kills(&w), (1, 0), "companion");
+    assert_eq!(w.survivor_kills(), 0);
 
     let mut w = yard(data, ".....", 0, Wave::CURRENT);
     w.animal_followers = true;

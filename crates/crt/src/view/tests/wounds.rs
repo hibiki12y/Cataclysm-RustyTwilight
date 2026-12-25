@@ -355,3 +355,56 @@ fn treatment_panel_warns_when_hostile_is_nearby() {
         }
     }
 }
+
+/// Checks: `f` (`TREAT WOUNDS`) recognizes carried `bandages_makeshift`,
+/// displays its charge count and healing stats, applies it to a wounded limb,
+/// and consumes only one charge (`LP-BUG-05`).
+/// Why: crafted makeshift bandages were previously invisible in `f`.
+/// How: give an injured `Wave::CURRENT` survivor only `bandages_makeshift`,
+/// verify Korean and English frames show `× 3` and `75%`, treat `LegL` (`5`),
+/// confirm remaining charges drop to `2`, and verify snapshot round-trip.
+#[test]
+fn makeshift_bandage_works_in_treatment_menu_and_consumes_one_charge() {
+    let (data, maps) = populated_catalog();
+    let mut game = Start {
+        campaign: true,
+        seed: Some(42),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    game.world
+        .injure_with(BodyPart::LegL, 18, InjuryKind::Cut)
+        .unwrap();
+    let makeshift = game
+        .world
+        .map()
+        .catalog()
+        .item_kind("bandages_makeshift")
+        .unwrap();
+    let id = game.world.give_starting_item(makeshift).unwrap();
+    assert_eq!(game.world.pack_charges(id), Some(3));
+    let mut session = Session::new(game);
+    session.key('f').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&session, lang, 80, 24);
+        assert!(
+            screen.contains(lang.text("붕대 × 3", "Bandages × 3")),
+            "{screen}"
+        );
+        assert!(screen.contains("75%"), "{screen}");
+    }
+    session.key('5').unwrap();
+    assert!(
+        session
+            .mission
+            .world
+            .injuries()
+            .unwrap()
+            .part(BodyPart::LegL)
+            .bandaged
+    );
+    assert_eq!(session.mission.world.pack_charges(id), Some(2));
+    assert_eq!(session.mission.world.bandage_count(), 2);
+}

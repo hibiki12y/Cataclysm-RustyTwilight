@@ -1,6 +1,6 @@
 //! Six main health pools share one set of keys with replay. Eyes use head HP.
 
-use crt_core::{BodyPart, Item, Point, UseRule, World, MOVES_PER_TURN};
+use crt_core::{BodyPart, Point, UseRule, World, MOVES_PER_TURN};
 use unicode_width::UnicodeWidthStr;
 
 use super::{fit_name, seconds, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
@@ -109,7 +109,7 @@ impl View {
         let width = usize::from(cols.saturating_sub(4));
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width.min(67))));
-        let count = world.count(Item::Bandage);
+        let count = world.bandage_count();
         let here = world.player();
         // The bandages of the use menu, in games that play BN's remedies.
         let bandages = world
@@ -213,7 +213,7 @@ impl View {
         }
         lines.push(rule);
         if let Some(UseRule::Heal(heal)) = bandages.map(|action| &action.rule) {
-            let cost = world.treatment_cost().unwrap_or_default();
+            let cost = world.elapsed_cost(heal.moves.saturating_add(250));
             lines.push(self.paint(
                 WATER,
                 line(&format!(
