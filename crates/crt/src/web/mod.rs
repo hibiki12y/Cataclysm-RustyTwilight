@@ -11,16 +11,17 @@ mod ws;
 
 use std::{
     collections::BTreeMap,
-    io::{self, BufReader, Read},
+    io::{self, BufReader, Read, Write},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
+    panic::{catch_unwind, AssertUnwindSafe},
     path::Path,
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc::{self, RecvTimeoutError, Sender},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        mpsc::{self, RecvTimeoutError, SyncSender, TrySendError},
         Arc,
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result};
@@ -47,10 +48,62 @@ pub(crate) const DEFAULT_ADDR: &str = "127.0.0.1:8080";
 pub(crate) use http::{StaticRoots, DEFAULT_TILESET, TILESETS};
 
 pub(super) const MAX_CONNS: usize = 64;
+/// Separate cap on concurrent `?role=watch` spectators, reserving slots for
+/// `GET /`, tilesets, and `Role::Player`.
+const MAX_WATCHERS: usize = 16;
+/// Global bound on queued inbound server events.
+const EVENT_CHANNEL_CAP: usize = 512;
+/// Maximum unconsumed inbound `Text`/`Ping` events per upgraded connection.
+const MAX_IN_FLIGHT_PER_CONN: usize = 16;
+/// Per-viewer bounded outbound WebSocket frame queue depth.
+const OUTBOUND_QUEUE_CAP: usize = 8;
+/// Consecutive refused commands before a spamming watcher is disconnected.
+const MAX_WATCHER_REFUSED: usize = 8;
 const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const WS_READ_TIMEOUT: Duration = Duration::from_millis(200);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const WS_WRITE_DEADLINE: Duration = Duration::from_secs(2);
+const WS_PING_INTERVAL: Duration = Duration::from_secs(15);
+const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
+const MIN_WEB_SAVE_INTERVAL: Duration = Duration::from_millis(250);
 const LOOP_TICK: Duration = Duration::from_millis(50);
+
+/// Tunable transport deadlines for `serve_on_with_timeouts` (production uses
+/// `ServerTimeouts::default()`; tests override intervals for fast coverage).
+#[derive(Clone, Copy, Debug)]
+struct ServerTimeouts {
+    pub http_read_timeout: Duration,
+    pub ws_message_deadline: Duration,
+    pub ws_write_deadline: Duration,
+    pub ws_ping_interval: Duration,
+    pub ws_idle_timeout: Duration,
+    pub min_save_interval: Duration,
+}
+
+impl Default for ServerTimeouts {
+    fn default() -> Self {
+        Self {
+            http_read_timeout: HTTP_READ_TIMEOUT,
+            ws_message_deadline: ws::WS_MESSAGE_DEADLINE,
+            ws_write_deadline: WS_WRITE_DEADLINE,
+            ws_ping_interval: WS_PING_INTERVAL,
+            ws_idle_timeout: WS_IDLE_TIMEOUT,
+            min_save_interval: MIN_WEB_SAVE_INTERVAL,
+        }
+    }
+}
+
+/// Returns a stderr warning message when binding to a non-loopback address.
+pub(crate) fn non_loopback_warning(local: SocketAddr) -> Option<String> {
+    if local.ip().is_loopback() {
+        return None;
+    }
+    Some(format!(
+        "warning: crt --web is bound to non-loopback address {local} without authentication or TLS; \
+         anyone on the network can control the game, overwrite save slots, or quit \
+         (use 127.0.0.1:PORT for local play)"
+    ))
+}
 
 /// Checks that alternate save slots do not overlap input files.
 pub(crate) fn protect_slots(
@@ -134,20 +187,31 @@ pub(crate) struct WebConfig {
     pub save_on_exit: bool,
 }
 
+struct EventPermit(Arc<AtomicUsize>);
+
+impl Drop for EventPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 enum Event {
     Upgrade {
         role: Role,
         key: String,
         stream: TcpStream,
+        leftover: Vec<u8>,
         guard: ConnGuard,
     },
     Text {
         id: u64,
         payload: String,
+        _permit: EventPermit,
     },
     Ping {
         id: u64,
         payload: Vec<u8>,
+        _permit: EventPermit,
     },
     Disconnected {
         id: u64,
@@ -155,11 +219,41 @@ enum Event {
     },
 }
 
+enum Outbound {
+    Raw(Vec<u8>),
+    Frame(Arc<[u8]>),
+    Ping,
+    Pong(Vec<u8>),
+    Close(u16),
+}
+
 struct Viewer {
     role: Role,
     language: Language,
-    writer: TcpStream,
+    out_tx: Option<SyncSender<Outbound>>,
+    socket: TcpStream,
     encoder: SceneEncoder,
+    last_seen_ms: Arc<AtomicU64>,
+    last_ping: Instant,
+    refused_commands: usize,
+    graceful_close: bool,
+}
+
+impl Viewer {
+    fn try_send(&self, item: Outbound) -> bool {
+        self.out_tx
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(item).is_ok())
+    }
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.out_tx.take();
+        if !self.graceful_close {
+            let _ = self.socket.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 struct ConnGuard(Arc<AtomicUsize>);
@@ -170,6 +264,63 @@ impl Drop for ConnGuard {
     }
 }
 
+/// RAII guard ensuring `shutdown` is set even when `serve_on`'s `thread::scope`
+/// unwinds, preventing scope-join deadlocks before `flush_saves`.
+struct ScopeShutdown<'a>(&'a AtomicBool);
+
+impl Drop for ScopeShutdown<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// State-keyed cache of `Snapshot`s built for the current game/desk state so
+/// multi-watcher connects, no-op `Language` frames, refused watcher commands,
+/// and malformed JSON do not trigger redundant `Snapshot::new` passes.
+struct SnapshotCache {
+    entries: Vec<(Language, Snapshot)>,
+    #[cfg(test)]
+    builds: Arc<AtomicUsize>,
+}
+
+impl SnapshotCache {
+    fn new(#[cfg(test)] builds: Arc<AtomicUsize>) -> Self {
+        Self {
+            entries: Vec::new(),
+            #[cfg(test)]
+            builds,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    fn get_or_build(
+        &mut self,
+        game: &Session<'_>,
+        slots: &Slots,
+        walk: Option<&Walk>,
+        last: Option<&Reply>,
+        language: Language,
+    ) -> &Snapshot {
+        if let Some(pos) = self.entries.iter().position(|(l, _)| *l == language) {
+            return &self.entries[pos].1;
+        }
+        #[cfg(test)]
+        self.builds.fetch_add(1, Ordering::Relaxed);
+        let st = status(slots, walk, last);
+        self.entries
+            .push((language, Snapshot::new(game, st, language)));
+        let idx = self.entries.len() - 1;
+        &self.entries[idx].1
+    }
+}
+
+fn elapsed_ms(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 fn parse_role(query: &str) -> Result<Role, (u16, &'static str)> {
     if query.is_empty() {
         return Ok(Role::Player);
@@ -177,42 +328,113 @@ fn parse_role(query: &str) -> Result<Role, (u16, &'static str)> {
     let mut role = None;
     for pair in query.split('&') {
         if pair.is_empty() {
-            continue;
+            return Err((400, "Bad Request"));
         }
         let (key, value) = pair.split_once('=').ok_or((400, "Bad Request"))?;
-        if key == "role" {
-            if role.is_some() {
-                return Err((400, "Bad Request"));
+        match key {
+            "role" => {
+                if role.is_some() {
+                    return Err((400, "Bad Request"));
+                }
+                role = Some(match value {
+                    "player" => Role::Player,
+                    "watch" => Role::Watch,
+                    _ => return Err((400, "Bad Request")),
+                });
             }
-            role = Some(match value {
-                "player" => Role::Player,
-                "watch" => Role::Watch,
-                _ => return Err((400, "Bad Request")),
-            });
+            _ => return Err((400, "Bad Request")),
         }
     }
     Ok(role.unwrap_or(Role::Player))
 }
 
-fn send_json(writer: &mut TcpStream, msg: &ServerMsg<'_>) -> bool {
-    match serde_json::to_string(msg) {
-        Ok(text) => ws::write_text(writer, &text).is_ok(),
-        Err(_) => false,
+fn encode_json_frame(msg: &ServerMsg<'_>) -> Option<Vec<u8>> {
+    serde_json::to_string(msg)
+        .ok()
+        .map(|text| ws::encode_text(&text))
+}
+
+fn send_json(viewer: &Viewer, msg: &ServerMsg<'_>) -> bool {
+    let Some(bytes) = encode_json_frame(msg) else {
+        return false;
+    };
+    viewer.try_send(Outbound::Frame(Arc::from(bytes)))
+}
+
+fn close_viewer(viewer: &mut Viewer, code: u16, graceful: bool) {
+    if graceful && viewer.try_send(Outbound::Close(code)) {
+        viewer.graceful_close = true;
+        viewer.out_tx.take();
+    } else {
+        viewer.graceful_close = false;
+        viewer.out_tx.take();
+        let _ = viewer.socket.shutdown(Shutdown::Both);
     }
 }
 
-fn close_viewer(viewer: &mut Viewer, code: u16) {
-    let _ = ws::write_close(&mut viewer.writer, code);
-    let _ = viewer.writer.shutdown(Shutdown::Both);
+/// Writes `data` to `stream` under a total wall-clock `deadline`, shrinking
+/// `SO_SNDTIMEO` before each partial write so 1-byte trickling peers cannot
+/// stall a writer thread indefinitely.
+fn write_all_deadline(
+    stream: &mut TcpStream,
+    mut data: &[u8],
+    deadline: Instant,
+) -> io::Result<()> {
+    while !data.is_empty() {
+        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "write deadline"));
+        };
+        if rem.is_zero() {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "write deadline"));
+        }
+        stream.set_write_timeout(Some(rem))?;
+        match stream.write(data) {
+            Ok(0) => {
+                return Err(io::Error::new(io::ErrorKind::WriteZero, "write zero bytes"));
+            }
+            Ok(n) => data = &data[n..],
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
 }
 
-/// Sends `503 Service Unavailable`, finishes the write half, and drains a
-/// bounded slice of unread request bytes so the peer reads the response
-/// instead of hitting a TCP RST on close.
-fn reject_busy(mut stream: TcpStream) {
+fn write_ws_loop(
+    mut stream: TcpStream,
+    out_rx: mpsc::Receiver<Outbound>,
+    write_deadline: Duration,
+    _guard: Arc<ConnGuard>,
+) {
+    while let Ok(item) = out_rx.recv() {
+        let deadline = Instant::now() + write_deadline;
+        let res = match item {
+            Outbound::Raw(bytes) => write_all_deadline(&mut stream, &bytes, deadline),
+            Outbound::Frame(bytes) => write_all_deadline(&mut stream, &bytes, deadline),
+            Outbound::Ping => write_all_deadline(&mut stream, &ws::encode_ping(), deadline),
+            Outbound::Pong(payload) => {
+                write_all_deadline(&mut stream, &ws::encode_pong(&payload), deadline)
+            }
+            Outbound::Close(code) => {
+                let _ = write_all_deadline(&mut stream, &ws::encode_close(code), deadline);
+                let _ = stream.shutdown(Shutdown::Write);
+                return;
+            }
+        };
+        if res.is_err() {
+            let _ = stream.shutdown(Shutdown::Both);
+            return;
+        }
+    }
+    let _ = stream.shutdown(Shutdown::Both);
+}
+
+/// Sends an HTTP error status with bounded write/drain timeouts so the peer
+/// reads the response instead of hitting a TCP RST on close.
+fn reject_status(mut stream: TcpStream, code: u16, reason: &str) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
-    let _ = http::write_error(&mut stream, 503, "Service Unavailable", "");
+    let _ = http::write_error(&mut stream, code, reason, "");
     let _ = stream.shutdown(Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
     let mut drain = [0u8; 1024];
@@ -223,27 +445,47 @@ fn reject_busy(mut stream: TcpStream) {
     }
 }
 
+fn reject_busy(stream: TcpStream) {
+    reject_status(stream, 503, "Service Unavailable");
+}
+
 fn handle_connection(
     mut stream: TcpStream,
+    local_addr: SocketAddr,
     roots: &StaticRoots,
-    tx: &Sender<Event>,
+    tx: &SyncSender<Event>,
+    http_read_timeout: Duration,
     guard: ConnGuard,
 ) {
-    let _ = stream.set_read_timeout(Some(HTTP_READ_TIMEOUT));
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_read_timeout(Some(http_read_timeout));
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
-    let req = {
-        let mut reader = BufReader::new(&stream);
-        match http::parse_request(&mut reader) {
+    let deadline = Instant::now() + http_read_timeout;
+    let (req, leftover) = {
+        let stream_ref: &TcpStream = &stream;
+        let mut reader = BufReader::new(stream_ref);
+        let req = match http::parse_request_with_deadline(&mut reader, Some(deadline), |rem| {
+            let _ = stream_ref.set_read_timeout(Some(rem));
+        }) {
             Ok(Some(req)) => req,
             Ok(None) => return,
             Err((code, reason)) => {
                 let _ = http::write_error(&mut stream, code, reason, "");
                 return;
             }
-        }
+        };
+        (req, reader.buffer().to_vec())
     };
+    let Some(host) = req.header("host") else {
+        let _ = http::write_error(&mut stream, 400, "Bad Request", "");
+        return;
+    };
+    if !http::is_allowed_host(host, local_addr) {
+        let _ = http::write_error(&mut stream, 403, "Forbidden", "");
+        return;
+    }
     if req.path == "/ws" {
-        let key = match ws::validate_upgrade(&req) {
+        let key = match ws::validate_upgrade(&req, local_addr) {
             Ok(key) => key,
             Err((code, reason)) => {
                 let _ = http::write_error(&mut stream, code, reason, "");
@@ -257,44 +499,116 @@ fn handle_connection(
                 return;
             }
         };
-        let _ = tx.send(Event::Upgrade {
-            role,
-            key,
-            stream,
-            guard,
-        });
+        if let Err(TrySendError::Full(Event::Upgrade { stream, .. })) =
+            tx.try_send(Event::Upgrade {
+                role,
+                key,
+                stream,
+                leftover,
+                guard,
+            })
+        {
+            reject_busy(stream);
+        }
         return;
     }
     let _ = http::serve_static(&mut stream, &req.method, &req.path, roots);
 }
 
-fn read_ws_loop(
+struct ReadLoopCtx<'a> {
     id: u64,
-    mut stream: TcpStream,
-    shutdown: &AtomicBool,
-    tx: &Sender<Event>,
-    _guard: ConnGuard,
-) {
+    stream: TcpStream,
+    leftover: Vec<u8>,
+    started: Instant,
+    last_seen_ms: Arc<AtomicU64>,
+    message_budget: Duration,
+    shutdown: &'a AtomicBool,
+    tx: &'a SyncSender<Event>,
+    _guard: Arc<ConnGuard>,
+}
+
+fn read_ws_loop(ctx: ReadLoopCtx<'_>) {
+    let ReadLoopCtx {
+        id,
+        stream,
+        leftover,
+        started,
+        last_seen_ms,
+        message_budget,
+        shutdown,
+        tx,
+        _guard,
+    } = ctx;
     let _ = stream.set_read_timeout(Some(WS_READ_TIMEOUT));
+    let mut reader = io::Cursor::new(leftover).chain(&stream);
     let mut pending_text = None;
+    let in_flight = Arc::new(AtomicUsize::new(0));
     loop {
         if shutdown.load(Ordering::Acquire) {
             break;
         }
-        match ws::read_frame_with(&mut stream, &mut pending_text, || {
+        match ws::read_frame_with_deadline(&mut reader, &mut pending_text, message_budget, || {
             shutdown.load(Ordering::Acquire)
         }) {
             Ok(ws::Frame::Text(payload)) => {
-                if tx.send(Event::Text { id, payload }).is_err() {
-                    break;
+                last_seen_ms.store(elapsed_ms(started), Ordering::Release);
+                let prev = in_flight.fetch_add(1, Ordering::AcqRel);
+                if prev >= MAX_IN_FLIGHT_PER_CONN {
+                    in_flight.fetch_sub(1, Ordering::AcqRel);
+                    let _ = tx.send(Event::Disconnected {
+                        id,
+                        close_code: 1008,
+                    });
+                    return;
+                }
+                let permit = EventPermit(Arc::clone(&in_flight));
+                match tx.try_send(Event::Text {
+                    id,
+                    payload,
+                    _permit: permit,
+                }) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(_)) => {
+                        let _ = tx.send(Event::Disconnected {
+                            id,
+                            close_code: 1008,
+                        });
+                        return;
+                    }
+                    Err(TrySendError::Disconnected(_)) => break,
                 }
             }
             Ok(ws::Frame::Ping(payload)) => {
-                if tx.send(Event::Ping { id, payload }).is_err() {
-                    break;
+                last_seen_ms.store(elapsed_ms(started), Ordering::Release);
+                let prev = in_flight.fetch_add(1, Ordering::AcqRel);
+                if prev >= MAX_IN_FLIGHT_PER_CONN {
+                    in_flight.fetch_sub(1, Ordering::AcqRel);
+                    let _ = tx.send(Event::Disconnected {
+                        id,
+                        close_code: 1008,
+                    });
+                    return;
+                }
+                let permit = EventPermit(Arc::clone(&in_flight));
+                match tx.try_send(Event::Ping {
+                    id,
+                    payload,
+                    _permit: permit,
+                }) {
+                    Ok(()) => {}
+                    Err(TrySendError::Full(_)) => {
+                        let _ = tx.send(Event::Disconnected {
+                            id,
+                            close_code: 1008,
+                        });
+                        return;
+                    }
+                    Err(TrySendError::Disconnected(_)) => break,
                 }
             }
-            Ok(ws::Frame::Pong(_)) => {}
+            Ok(ws::Frame::Pong(_)) => {
+                last_seen_ms.store(elapsed_ms(started), Ordering::Release);
+            }
             Ok(ws::Frame::Close) | Err(ws::ReadError::Eof) => break,
             Err(ws::ReadError::TooLarge) => {
                 let _ = tx.send(Event::Disconnected {
@@ -307,6 +621,13 @@ fn read_ws_loop(
                 let _ = tx.send(Event::Disconnected {
                     id,
                     close_code: 1007,
+                });
+                return;
+            }
+            Err(ws::ReadError::Unsupported) => {
+                let _ = tx.send(Event::Disconnected {
+                    id,
+                    close_code: 1003,
                 });
                 return;
             }
@@ -327,12 +648,14 @@ fn read_ws_loop(
 }
 
 fn flush_saves(game: &Session<'_>, storage: &mut Storage<'_, '_>, save_on_exit: bool) {
-    let _ = storage.autosave.flush();
+    if let Err(err) = storage.autosave.flush() {
+        eprintln!("crt --web autosave flush failed: {err:#}");
+    }
     if game.mission.phase == crate::mission::Phase::Dead {
         return;
     }
     if save_on_exit {
-        if let Err(err) = storage.manual.save(game) {
+        if let Err(err) = storage.autosave.save_slot(storage.manual, game) {
             eprintln!("crt --web save failed: {err:#}");
         }
     }
@@ -359,6 +682,9 @@ pub(crate) fn serve<'a>(
         .with_context(|| format!("invalid --web address {addr_str:?} (expected HOST:PORT)"))?;
     let listener = bind(addr).with_context(|| format!("cannot bind --web on {addr}"))?;
     let local = listener.local_addr()?;
+    if let Some(warning) = non_loopback_warning(local) {
+        eprintln!("{warning}");
+    }
     eprintln!("crt --web listening on http://{local}");
     let shutdown = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
@@ -373,10 +699,32 @@ pub(crate) fn serve<'a>(
 pub(crate) fn serve_on<'a>(
     listener: TcpListener,
     game: &mut Session<'a>,
-    mut config: WebConfig,
+    config: WebConfig,
     storage: &mut Storage<'a, '_>,
     shutdown: Arc<AtomicBool>,
 ) -> Result<()> {
+    serve_on_with_timeouts(
+        listener,
+        game,
+        config,
+        storage,
+        shutdown,
+        ServerTimeouts::default(),
+        #[cfg(test)]
+        None,
+    )
+}
+
+fn serve_on_with_timeouts<'a>(
+    listener: TcpListener,
+    game: &mut Session<'a>,
+    mut config: WebConfig,
+    storage: &mut Storage<'a, '_>,
+    shutdown: Arc<AtomicBool>,
+    timeouts: ServerTimeouts,
+    #[cfg(test)] snapshot_builds: Option<Arc<AtomicUsize>>,
+) -> Result<()> {
+    let local_addr = listener.local_addr()?;
     listener.set_nonblocking(true)?;
     let initial_locale = config
         .locale
@@ -390,17 +738,27 @@ pub(crate) fn serve_on<'a>(
     let mut slots = Slots::new(storage.manual.path);
     let mut walk: Option<Walk> = None;
     let mut last_reply: Option<Reply> = None;
-    let mut viewers: BTreeMap<u64, Viewer> = BTreeMap::new();
     let mut player_id: Option<u64> = None;
     let mut next_id: u64 = 1;
+    let mut needs_flush = true;
+    let mut last_manual_save: Option<Instant> = None;
     let active_conns = Arc::new(AtomicUsize::new(0));
-    let (tx, rx) = mpsc::channel::<Event>();
     let roots = &config.roots;
+    let started = Instant::now();
+    let mut snapshot_cache = SnapshotCache::new(
+        #[cfg(test)]
+        snapshot_builds.unwrap_or_else(|| Arc::new(AtomicUsize::new(0))),
+    );
 
     let result = thread::scope(|scope| {
+        let _scope_shutdown = ScopeShutdown(&shutdown);
+        let (tx, rx) = mpsc::sync_channel::<Event>(EVENT_CHANNEL_CAP);
+        let mut viewers: BTreeMap<u64, Viewer> = BTreeMap::new();
+
         let accept_shutdown = Arc::clone(&shutdown);
         let accept_tx = tx.clone();
         let accept_conns = Arc::clone(&active_conns);
+        let http_read_timeout = timeouts.http_read_timeout;
         scope.spawn(move || {
             while !accept_shutdown.load(Ordering::Acquire) {
                 match listener.accept() {
@@ -414,7 +772,16 @@ pub(crate) fn serve_on<'a>(
                         let guard = ConnGuard(Arc::clone(&accept_conns));
                         let conn_tx = accept_tx.clone();
                         scope.spawn(move || {
-                            handle_connection(stream, roots, &conn_tx, guard);
+                            let _ = catch_unwind(AssertUnwindSafe(move || {
+                                handle_connection(
+                                    stream,
+                                    local_addr,
+                                    roots,
+                                    &conn_tx,
+                                    http_read_timeout,
+                                    guard,
+                                );
+                            }));
                         });
                     }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
@@ -427,89 +794,153 @@ pub(crate) fn serve_on<'a>(
             }
         });
 
-        let snapshot_for = |game: &Session<'a>,
-                            slots: &Slots,
-                            walk: Option<&Walk>,
-                            last: Option<&Reply>,
-                            language: Language| {
-            let st = status(slots, walk, last);
-            Snapshot::new(game, st, language)
-        };
-
         let remove_viewer = |id: u64,
                              close_code: u16,
+                             graceful: bool,
                              viewers: &mut BTreeMap<u64, Viewer>,
                              player_id: &mut Option<u64>,
                              walk: &mut Option<Walk>,
+                             needs_flush: &mut bool,
+                             snapshot_cache: &mut SnapshotCache,
                              game: &Session<'a>,
                              storage: &mut Storage<'a, '_>| {
             if let Some(mut viewer) = viewers.remove(&id) {
-                close_viewer(&mut viewer, close_code);
+                close_viewer(&mut viewer, close_code, graceful);
             }
             if *player_id == Some(id) {
                 *player_id = None;
                 *walk = None;
-                flush_saves(game, storage, config.save_on_exit);
+                if *needs_flush {
+                    flush_saves(game, storage, config.save_on_exit);
+                    *needs_flush = false;
+                }
+                snapshot_cache.clear();
             }
         };
 
         let broadcast = |viewers: &mut BTreeMap<u64, Viewer>,
+                         snapshot_cache: &mut SnapshotCache,
                          reply: ReplyCode,
                          game: &Session<'a>,
                          slots: &Slots,
                          walk: Option<&Walk>,
                          last: Option<&Reply>|
          -> Vec<u64> {
-            let mut cached: Vec<(Language, Snapshot)> = Vec::new();
             let mut dead = Vec::new();
             for (&id, viewer) in viewers.iter_mut() {
-                let lang = viewer.language;
-                let pos = match cached.iter().position(|(l, _)| *l == lang) {
-                    Some(pos) => pos,
-                    None => {
-                        cached.push((lang, snapshot_for(game, slots, walk, last, lang)));
-                        cached.len() - 1
-                    }
-                };
-                let wire = viewer.encoder.encode(&cached[pos].1);
+                viewer.refused_commands = 0;
+                let snap = snapshot_cache.get_or_build(game, slots, walk, last, viewer.language);
+                let wire = viewer
+                    .encoder
+                    .encode_for_role(snap, viewer.role == Role::Watch);
                 let msg = ServerMsg::Snapshot {
                     reply,
                     snapshot: wire,
                 };
-                if !send_json(&mut viewer.writer, &msg) {
+                if !send_json(viewer, &msg) {
                     dead.push(id);
                 }
             }
             dead
         };
 
+        let sweep_interval = (timeouts.ws_ping_interval / 2)
+            .clamp(Duration::from_millis(10), Duration::from_millis(500));
+        let recv_wait = LOOP_TICK.min(sweep_interval);
+        let mut last_sweep = started;
+
         while !shutdown.load(Ordering::Acquire) {
-            let event = match rx.recv_timeout(LOOP_TICK) {
-                Ok(event) => event,
-                Err(RecvTimeoutError::Timeout) => continue,
+            let event = match rx.recv_timeout(recv_wait) {
+                Ok(event) => Some(event),
+                Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
+            };
+
+            // Heartbeat Ping keepalive & stale/dead-socket eviction run at the
+            // top of every tick before event-branch `continue`s so a stream of
+            // incoming upgrades or watcher traffic can never starve eviction.
+            let now = Instant::now();
+            if now.duration_since(last_sweep) >= sweep_interval {
+                last_sweep = now;
+                let now_ms = elapsed_ms(started);
+                let idle_limit_ms =
+                    u64::try_from(timeouts.ws_idle_timeout.as_millis()).unwrap_or(u64::MAX);
+                let ping_after_ms =
+                    u64::try_from(timeouts.ws_ping_interval.as_millis()).unwrap_or(u64::MAX);
+                let mut stale = Vec::new();
+                for (&id, viewer) in &mut viewers {
+                    let idle_ms =
+                        now_ms.saturating_sub(viewer.last_seen_ms.load(Ordering::Acquire));
+                    if idle_ms >= idle_limit_ms {
+                        stale.push(id);
+                    } else if idle_ms >= ping_after_ms
+                        && now.duration_since(viewer.last_ping) >= timeouts.ws_ping_interval
+                    {
+                        viewer.last_ping = now;
+                        if !viewer.try_send(Outbound::Ping) {
+                            stale.push(id);
+                        }
+                    }
+                }
+                for id in stale {
+                    remove_viewer(
+                        id,
+                        1001,
+                        false,
+                        &mut viewers,
+                        &mut player_id,
+                        &mut walk,
+                        &mut needs_flush,
+                        &mut snapshot_cache,
+                        game,
+                        storage,
+                    );
+                }
+            }
+
+            let Some(event) = event else {
+                continue;
             };
             match event {
                 Event::Upgrade {
                     role,
                     key,
-                    mut stream,
+                    stream,
+                    leftover,
                     guard,
                 } => {
                     if role == Role::Player && player_id.is_some() {
-                        let _ = http::write_error(&mut stream, 409, "Conflict", "");
+                        scope.spawn(move || {
+                            let _ = catch_unwind(AssertUnwindSafe(move || {
+                                reject_status(stream, 409, "Conflict");
+                                drop(guard);
+                            }));
+                        });
                         continue;
                     }
-                    if ws::write_handshake(&mut stream, &key).is_err() {
-                        continue;
+                    if role == Role::Watch {
+                        let watch_count =
+                            viewers.values().filter(|v| v.role == Role::Watch).count();
+                        if watch_count >= MAX_WATCHERS {
+                            scope.spawn(move || {
+                                let _ = catch_unwind(AssertUnwindSafe(move || {
+                                    reject_busy(stream);
+                                    drop(guard);
+                                }));
+                            });
+                            continue;
+                        }
                     }
                     let Ok(reader_stream) = stream.try_clone() else {
+                        continue;
+                    };
+                    let Ok(writer_stream) = stream.try_clone() else {
                         continue;
                     };
                     let id = next_id;
                     next_id += 1;
                     let mut encoder = SceneEncoder::new();
-                    let snap = snapshot_for(
+                    let snap = snapshot_cache.get_or_build(
                         game,
                         &slots,
                         walk.as_ref(),
@@ -520,63 +951,126 @@ pub(crate) fn serve_on<'a>(
                         role,
                         default_tileset: DEFAULT_TILESET,
                         tilesets: &TILESETS,
-                        snapshot: encoder.encode(&snap),
+                        snapshot: encoder.encode_for_role(snap, role == Role::Watch),
                     };
-                    if !send_json(&mut stream, &welcome) {
-                        let _ = stream.shutdown(Shutdown::Both);
+                    let Some(welcome_frame) = encode_json_frame(&welcome) else {
+                        continue;
+                    };
+                    let mut init_bytes = ws::encode_handshake(&key);
+                    init_bytes.extend_from_slice(&welcome_frame);
+                    let (out_tx, out_rx) = mpsc::sync_channel::<Outbound>(OUTBOUND_QUEUE_CAP);
+                    if out_tx.try_send(Outbound::Raw(init_bytes)).is_err() {
                         continue;
                     }
                     if role == Role::Player {
                         player_id = Some(id);
                     }
+                    let now = Instant::now();
+                    let last_seen_ms = Arc::new(AtomicU64::new(elapsed_ms(started)));
+                    let shared_guard = Arc::new(guard);
                     viewers.insert(
                         id,
                         Viewer {
                             role,
                             language: default_lang,
-                            writer: stream,
+                            out_tx: Some(out_tx),
+                            socket: stream,
                             encoder,
+                            last_seen_ms: Arc::clone(&last_seen_ms),
+                            last_ping: now,
+                            refused_commands: 0,
+                            graceful_close: false,
                         },
                     );
+                    let write_deadline = timeouts.ws_write_deadline;
+                    let writer_guard = Arc::clone(&shared_guard);
+                    scope.spawn(move || {
+                        let _ = catch_unwind(AssertUnwindSafe(move || {
+                            write_ws_loop(writer_stream, out_rx, write_deadline, writer_guard);
+                        }));
+                    });
                     let reader_shutdown = Arc::clone(&shutdown);
                     let reader_tx = tx.clone();
+                    let message_budget = timeouts.ws_message_deadline;
                     scope.spawn(move || {
-                        read_ws_loop(id, reader_stream, &reader_shutdown, &reader_tx, guard);
+                        let _ = catch_unwind(AssertUnwindSafe(move || {
+                            read_ws_loop(ReadLoopCtx {
+                                id,
+                                stream: reader_stream,
+                                leftover,
+                                started,
+                                last_seen_ms,
+                                message_budget,
+                                shutdown: &reader_shutdown,
+                                tx: &reader_tx,
+                                _guard: shared_guard,
+                            });
+                        }));
                     });
                 }
-                Event::Ping { id, payload } => {
-                    if let Some(viewer) = viewers.get_mut(&id) {
-                        if ws::write_pong(&mut viewer.writer, &payload).is_err() {
-                            remove_viewer(
-                                id,
-                                1000,
-                                &mut viewers,
-                                &mut player_id,
-                                &mut walk,
-                                game,
-                                storage,
-                            );
-                        }
+                Event::Ping {
+                    id,
+                    payload,
+                    _permit,
+                } => {
+                    let ok = viewers
+                        .get(&id)
+                        .is_some_and(|viewer| viewer.try_send(Outbound::Pong(payload)));
+                    if !ok && viewers.contains_key(&id) {
+                        remove_viewer(
+                            id,
+                            1008,
+                            false,
+                            &mut viewers,
+                            &mut player_id,
+                            &mut walk,
+                            &mut needs_flush,
+                            &mut snapshot_cache,
+                            game,
+                            storage,
+                        );
                     }
                 }
                 Event::Disconnected { id, close_code } => {
                     remove_viewer(
                         id,
                         close_code,
+                        true,
                         &mut viewers,
                         &mut player_id,
                         &mut walk,
+                        &mut needs_flush,
+                        &mut snapshot_cache,
                         game,
                         storage,
                     );
                 }
-                Event::Text { id, payload } => {
+                Event::Text {
+                    id,
+                    payload,
+                    _permit,
+                } => {
                     let Some(viewer_role) = viewers.get(&id).map(|v| v.role) else {
                         continue;
                     };
                     let Ok(msg) = serde_json::from_str::<ClientMsg>(&payload) else {
+                        if viewer_role != Role::Player {
+                            remove_viewer(
+                                id,
+                                1003,
+                                true,
+                                &mut viewers,
+                                &mut player_id,
+                                &mut walk,
+                                &mut needs_flush,
+                                &mut snapshot_cache,
+                                game,
+                                storage,
+                            );
+                            continue;
+                        }
                         if let Some(viewer) = viewers.get_mut(&id) {
-                            let snap = snapshot_for(
+                            let snap = snapshot_cache.get_or_build(
                                 game,
                                 &slots,
                                 walk.as_ref(),
@@ -585,15 +1079,18 @@ pub(crate) fn serve_on<'a>(
                             );
                             let err_msg = ServerMsg::Refused {
                                 code: Refused::NotNow,
-                                snapshot: viewer.encoder.encode(&snap),
+                                snapshot: viewer.encoder.encode_for_role(snap, false),
                             };
-                            if !send_json(&mut viewer.writer, &err_msg) {
+                            if !send_json(viewer, &err_msg) {
                                 remove_viewer(
                                     id,
-                                    1000,
+                                    1008,
+                                    false,
                                     &mut viewers,
                                     &mut player_id,
                                     &mut walk,
+                                    &mut needs_flush,
+                                    &mut snapshot_cache,
                                     game,
                                     storage,
                                 );
@@ -603,7 +1100,7 @@ pub(crate) fn serve_on<'a>(
                     };
                     match msg {
                         ClientMsg::Inspect { x, y } => {
-                            let Some(viewer) = viewers.get_mut(&id) else {
+                            let Some(viewer) = viewers.get(&id) else {
                                 continue;
                             };
                             let text = View {
@@ -612,13 +1109,16 @@ pub(crate) fn serve_on<'a>(
                             }
                             .inspect(&game.mission, Point { x, y });
                             let reply = ServerMsg::Inspect { x, y, text: &text };
-                            if !send_json(&mut viewer.writer, &reply) {
+                            if !send_json(viewer, &reply) {
                                 remove_viewer(
                                     id,
-                                    1000,
+                                    1008,
+                                    false,
                                     &mut viewers,
                                     &mut player_id,
                                     &mut walk,
+                                    &mut needs_flush,
+                                    &mut snapshot_cache,
                                     game,
                                     storage,
                                 );
@@ -637,11 +1137,13 @@ pub(crate) fn serve_on<'a>(
                             let Some(viewer) = viewers.get_mut(&id) else {
                                 continue;
                             };
-                            viewer.language = opened;
-                            if viewer.role == Role::Player {
-                                game.set_export_language(opened);
+                            if viewer.language != opened {
+                                viewer.language = opened;
+                                if viewer.role == Role::Player {
+                                    game.set_export_language(opened);
+                                }
                             }
-                            let snap = snapshot_for(
+                            let snap = snapshot_cache.get_or_build(
                                 game,
                                 &slots,
                                 walk.as_ref(),
@@ -650,15 +1152,20 @@ pub(crate) fn serve_on<'a>(
                             );
                             let reply = ServerMsg::Snapshot {
                                 reply: ReplyCode::Done,
-                                snapshot: viewer.encoder.encode(&snap),
+                                snapshot: viewer
+                                    .encoder
+                                    .encode_for_role(snap, viewer.role == Role::Watch),
                             };
-                            if !send_json(&mut viewer.writer, &reply) {
+                            if !send_json(viewer, &reply) {
                                 remove_viewer(
                                     id,
-                                    1000,
+                                    1008,
+                                    false,
                                     &mut viewers,
                                     &mut player_id,
                                     &mut walk,
+                                    &mut needs_flush,
+                                    &mut snapshot_cache,
                                     game,
                                     storage,
                                 );
@@ -666,8 +1173,55 @@ pub(crate) fn serve_on<'a>(
                         }
                         ClientMsg::Command { command } => {
                             if viewer_role != Role::Player {
+                                let mut evict_code = None;
                                 if let Some(viewer) = viewers.get_mut(&id) {
-                                    let snap = snapshot_for(
+                                    viewer.refused_commands =
+                                        viewer.refused_commands.saturating_add(1);
+                                    if viewer.refused_commands > MAX_WATCHER_REFUSED {
+                                        evict_code = Some((1008, true));
+                                    } else {
+                                        let snap = snapshot_cache.get_or_build(
+                                            game,
+                                            &slots,
+                                            walk.as_ref(),
+                                            last_reply.as_ref(),
+                                            viewer.language,
+                                        );
+                                        let refused = ServerMsg::Refused {
+                                            code: Refused::NotNow,
+                                            snapshot: viewer.encoder.encode_for_role(snap, true),
+                                        };
+                                        if !send_json(viewer, &refused) {
+                                            evict_code = Some((1008, false));
+                                        }
+                                    }
+                                }
+                                if let Some((code, graceful)) = evict_code {
+                                    remove_viewer(
+                                        id,
+                                        code,
+                                        graceful,
+                                        &mut viewers,
+                                        &mut player_id,
+                                        &mut walk,
+                                        &mut needs_flush,
+                                        &mut snapshot_cache,
+                                        game,
+                                        storage,
+                                    );
+                                }
+                                continue;
+                            }
+                            let is_manual_save = matches!(command, client::Command::Save {});
+                            let save_would_write = is_manual_save
+                                && (slots.selected.is_none()
+                                    || slots.pending == Some(client::slots::Action::Write));
+                            if save_would_write
+                                && last_manual_save
+                                    .is_some_and(|t| t.elapsed() < timeouts.min_save_interval)
+                            {
+                                if let Some(viewer) = viewers.get_mut(&id) {
+                                    let snap = snapshot_cache.get_or_build(
                                         game,
                                         &slots,
                                         walk.as_ref(),
@@ -676,15 +1230,18 @@ pub(crate) fn serve_on<'a>(
                                     );
                                     let refused = ServerMsg::Refused {
                                         code: Refused::NotNow,
-                                        snapshot: viewer.encoder.encode(&snap),
+                                        snapshot: viewer.encoder.encode_for_role(snap, false),
                                     };
-                                    if !send_json(&mut viewer.writer, &refused) {
+                                    if !send_json(viewer, &refused) {
                                         remove_viewer(
                                             id,
-                                            1000,
+                                            1008,
+                                            false,
                                             &mut viewers,
                                             &mut player_id,
                                             &mut walk,
+                                            &mut needs_flush,
+                                            &mut snapshot_cache,
                                             game,
                                             storage,
                                         );
@@ -705,31 +1262,22 @@ pub(crate) fn serve_on<'a>(
                                 Reply::Refused(refusal) => {
                                     let code = refusal.kind;
                                     last_reply = Some(Reply::Refused(refusal));
-                                    let mut cached: Vec<(Language, Snapshot)> = Vec::new();
+                                    snapshot_cache.clear();
                                     let mut dead = Vec::new();
                                     for (&vid, viewer) in &mut viewers {
-                                        let lang = viewer.language;
-                                        let pos = match cached.iter().position(|(l, _)| *l == lang)
-                                        {
-                                            Some(pos) => pos,
-                                            None => {
-                                                cached.push((
-                                                    lang,
-                                                    snapshot_for(
-                                                        game,
-                                                        &slots,
-                                                        walk.as_ref(),
-                                                        last_reply.as_ref(),
-                                                        lang,
-                                                    ),
-                                                ));
-                                                cached.len() - 1
-                                            }
-                                        };
-                                        let wire = viewer.encoder.encode(&cached[pos].1);
+                                        let snap = snapshot_cache.get_or_build(
+                                            game,
+                                            &slots,
+                                            walk.as_ref(),
+                                            last_reply.as_ref(),
+                                            viewer.language,
+                                        );
+                                        let wire = viewer
+                                            .encoder
+                                            .encode_for_role(snap, viewer.role == Role::Watch);
                                         let ok = if vid == id {
                                             send_json(
-                                                &mut viewer.writer,
+                                                viewer,
                                                 &ServerMsg::Refused {
                                                     code,
                                                     snapshot: wire,
@@ -737,7 +1285,7 @@ pub(crate) fn serve_on<'a>(
                                             )
                                         } else {
                                             send_json(
-                                                &mut viewer.writer,
+                                                viewer,
                                                 &ServerMsg::Snapshot {
                                                     reply: ReplyCode::Done,
                                                     snapshot: wire,
@@ -751,10 +1299,13 @@ pub(crate) fn serve_on<'a>(
                                     for vid in dead {
                                         remove_viewer(
                                             vid,
-                                            1000,
+                                            1008,
+                                            false,
                                             &mut viewers,
                                             &mut player_id,
                                             &mut walk,
+                                            &mut needs_flush,
+                                            &mut snapshot_cache,
                                             game,
                                             storage,
                                         );
@@ -762,26 +1313,30 @@ pub(crate) fn serve_on<'a>(
                                 }
                                 Reply::Ignored => {
                                     if let Some(viewer) = viewers.get_mut(&id) {
-                                        let snap = snapshot_for(
+                                        let snap = snapshot_cache.get_or_build(
                                             game,
                                             &slots,
                                             walk.as_ref(),
                                             last_reply.as_ref(),
                                             viewer.language,
                                         );
+                                        let wire = viewer.encoder.encode_for_role(snap, false);
                                         if !send_json(
-                                            &mut viewer.writer,
+                                            viewer,
                                             &ServerMsg::Snapshot {
                                                 reply: ReplyCode::Ignored,
-                                                snapshot: viewer.encoder.encode(&snap),
+                                                snapshot: wire,
                                             },
                                         ) {
                                             remove_viewer(
                                                 id,
-                                                1000,
+                                                1008,
+                                                false,
                                                 &mut viewers,
                                                 &mut player_id,
                                                 &mut walk,
+                                                &mut needs_flush,
+                                                &mut snapshot_cache,
                                                 game,
                                                 storage,
                                             );
@@ -797,9 +1352,19 @@ pub(crate) fn serve_on<'a>(
                                         Reply::Quit => ReplyCode::Quit,
                                         Reply::Ignored | Reply::Refused(_) => unreachable!(),
                                     };
+                                    if is_manual_save
+                                        && matches!(code, ReplyCode::Done | ReplyCode::Unsaved)
+                                    {
+                                        last_manual_save = Some(Instant::now());
+                                    }
+                                    if code != ReplyCode::Quit {
+                                        needs_flush = true;
+                                    }
                                     last_reply = Some(other);
+                                    snapshot_cache.clear();
                                     let dead = broadcast(
                                         &mut viewers,
+                                        &mut snapshot_cache,
                                         code,
                                         game,
                                         &slots,
@@ -809,10 +1374,13 @@ pub(crate) fn serve_on<'a>(
                                     for vid in dead {
                                         remove_viewer(
                                             vid,
-                                            1000,
+                                            1008,
+                                            false,
                                             &mut viewers,
                                             &mut player_id,
                                             &mut walk,
+                                            &mut needs_flush,
+                                            &mut snapshot_cache,
                                             game,
                                             storage,
                                         );
@@ -831,11 +1399,13 @@ pub(crate) fn serve_on<'a>(
 
         shutdown.store(true, Ordering::Release);
         for (_, mut viewer) in std::mem::take(&mut viewers) {
-            close_viewer(&mut viewer, 1000);
+            close_viewer(&mut viewer, 1000, true);
         }
         Ok(())
     });
 
-    flush_saves(game, storage, config.save_on_exit);
+    if needs_flush {
+        flush_saves(game, storage, config.save_on_exit);
+    }
     result
 }

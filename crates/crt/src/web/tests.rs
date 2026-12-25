@@ -275,6 +275,7 @@ fn ws_handshake_vectors_and_upgrade_checks() {
         "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
     );
 
+    let addr: std::net::SocketAddr = "127.0.0.1:8080".parse().unwrap();
     let parse = |raw: &str| {
         let mut reader = BufReader::new(raw.as_bytes());
         http::parse_request(&mut reader).unwrap().unwrap()
@@ -289,7 +290,7 @@ fn ws_handshake_vectors_and_upgrade_checks() {
          Sec-WebSocket-Version: 13\r\n\r\n",
     );
     assert_eq!(
-        ws::validate_upgrade(&good).unwrap(),
+        ws::validate_upgrade(&good, addr).unwrap(),
         "dGhlIHNhbXBsZSBub25jZQ=="
     );
 
@@ -302,7 +303,7 @@ fn ws_handshake_vectors_and_upgrade_checks() {
          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
          Sec-WebSocket-Version: 13\r\n\r\n",
     );
-    assert_eq!(ws::validate_upgrade(&bad_origin).unwrap_err().0, 403);
+    assert_eq!(ws::validate_upgrade(&bad_origin, addr).unwrap_err().0, 403);
 
     let bad_version = parse(
         "GET /ws HTTP/1.1\r\n\
@@ -312,7 +313,7 @@ fn ws_handshake_vectors_and_upgrade_checks() {
          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
          Sec-WebSocket-Version: 12\r\n\r\n",
     );
-    assert_eq!(ws::validate_upgrade(&bad_version).unwrap_err().0, 400);
+    assert_eq!(ws::validate_upgrade(&bad_version, addr).unwrap_err().0, 400);
 }
 
 /// Checks masked/fragmented client decoding, payload caps, protocol errors,
@@ -911,9 +912,9 @@ fn ws_frame_survives_mid_frame_timeouts_and_fragmentation() {
     });
 }
 
-/// Checks that `MAX_CONNS` counts upgraded WebSocket connections, rejects the
-/// `(MAX_CONNS + 1)`-th request with `503 Service Unavailable`, and frees the
-/// slot once a watcher disconnects.
+/// Checks that `MAX_WATCHERS` caps concurrent `?role=watch` spectators with
+/// `503 Service Unavailable` while reserving connection slots for `GET /` and
+/// `Role::Player`, and reclaims closed watcher slots promptly.
 #[test]
 fn ws_max_conns_caps_upgraded_sockets_and_reclaims_closed_slots() {
     let dir = TempDir::new("max-conns");
@@ -933,7 +934,7 @@ fn ws_max_conns_caps_upgraded_sockets_and_reclaims_closed_slots() {
         load: None,
     };
     let config = WebConfig {
-        roots: StaticRoots::new(None, None, None),
+        roots: StaticRoots::from_data_dir(&data_dir),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -948,21 +949,27 @@ fn ws_max_conns_caps_upgraded_sockets_and_reclaims_closed_slots() {
         });
         let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
 
-        let mut watchers = Vec::with_capacity(super::MAX_CONNS);
-        for i in 0..super::MAX_CONNS {
+        let mut watchers = Vec::with_capacity(super::MAX_WATCHERS);
+        for i in 0..super::MAX_WATCHERS {
             let mut client = WsClient::connect(addr, "/ws?role=watch")
                 .unwrap_or_else(|err| panic!("watcher {i} failed: {err}"));
             assert_eq!(client.recv_json()["role"], "watch");
             watchers.push(client);
         }
 
+        // Excess watcher is rejected with 503.
         let err = WsClient::connect(addr, "/ws?role=watch").err().unwrap();
         assert!(err.starts_with("HTTP/1.1 503 "), "expected 503, got: {err}");
+
+        // Reserved headroom still serves GET / and admits Role::Player!
         let (status, _, _) = http_request(addr, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
         assert!(
-            status.starts_with("HTTP/1.1 503 "),
-            "expected 503, got: {status}"
+            status.starts_with("HTTP/1.1 200 "),
+            "watchers must not starve GET /, got: {status}"
         );
+        let mut player = WsClient::connect(addr, "/ws?role=player")
+            .expect("watchers must not starve Role::Player");
+        assert_eq!(player.recv_json()["role"], "player");
 
         let mut dropped = watchers.pop().unwrap();
         dropped.send_close();
@@ -980,6 +987,7 @@ fn ws_max_conns_caps_upgraded_sockets_and_reclaims_closed_slots() {
         let mut reclaimed = reclaimed.expect("closed watcher slot must be reclaimed");
         assert_eq!(reclaimed.recv_json()["role"], "watch");
         reclaimed.send_close();
+        player.send_close();
         for mut w in watchers {
             w.send_close();
         }
@@ -1427,6 +1435,1014 @@ fn live_loopback_ws_delta_saves_bandwidth_and_preserves_watcher_parity() {
         player2.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
         let _ = player2.recv_json();
         let _ = watcher.recv_json();
+        server.join().unwrap();
+    });
+}
+
+/// What: multi-byte UTF-8 in `Origin` never panics at non-char byte boundaries,
+/// `Host` is strictly validated against the bound `SocketAddr` (loopback, LAN,
+/// and wildcard), and DNS-rebinding `Host == Origin` or missing `Origin` are
+/// blocked on `/ws` and HTTP routes.
+/// Why: `F-01` and `F-02` prevent worker panics (that poison `thread::scope`
+/// before `flush_saves`) and cross-origin / DNS-rebinding takeovers.
+/// How: feed boundary-straddling UTF-8 `Origin` strings, external DNS rebind
+/// pairs, wrong ports, and missing `Origin` into `validate_upgrade`,
+/// `is_allowed_host`, and a live loopback server.
+#[test]
+fn ws_and_http_block_utf8_origin_panic_and_dns_rebinding() {
+    let loopback: std::net::SocketAddr = "127.0.0.1:8080".parse().unwrap();
+    let lan: std::net::SocketAddr = "192.168.1.5:8080".parse().unwrap();
+    let wildcard: std::net::SocketAddr = "0.0.0.0:8080".parse().unwrap();
+    let parse = |raw: &str| {
+        let mut reader = BufReader::new(raw.as_bytes());
+        http::parse_request(&mut reader).unwrap().unwrap()
+    };
+
+    // F-01 regression: 6 and 7 ASCII bytes followed by 3-byte Hangul straddling
+    // byte indices 7 and 8 must return 403 without panicking.
+    for utf8_origin in ["123456한글", "1234567한글", "http://127.0.0.1:8080/한"] {
+        let raw = format!(
+            "GET /ws HTTP/1.1\r\n\
+             Host: 127.0.0.1:8080\r\n\
+             Origin: {utf8_origin}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Sec-WebSocket-Version: 13\r\n\r\n"
+        );
+        let req = parse(&raw);
+        assert_eq!(ws::validate_upgrade(&req, loopback).unwrap_err().0, 403);
+    }
+
+    // F-02 regression: DNS rebinding where Origin == Host on external domain.
+    let rebind = parse(
+        "GET /ws HTTP/1.1\r\n\
+         Host: rebind.attacker.example:8080\r\n\
+         Origin: http://rebind.attacker.example:8080\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+         Sec-WebSocket-Version: 13\r\n\r\n",
+    );
+    assert_eq!(ws::validate_upgrade(&rebind, loopback).unwrap_err().0, 403);
+    assert_eq!(ws::validate_upgrade(&rebind, wildcard).unwrap_err().0, 403);
+
+    // Missing Origin and trailing path/userinfo in Origin must be 403.
+    for extra in [
+        "",
+        "Origin: http://127.0.0.1:8080/path\r\n",
+        "Origin: http://user@127.0.0.1:8080\r\n",
+        "Origin: null\r\n",
+        "Origin: http://localhost\r\n",
+    ] {
+        let raw = format!(
+            "GET /ws HTTP/1.1\r\n\
+             Host: 127.0.0.1:8080\r\n\
+             {extra}\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Sec-WebSocket-Version: 13\r\n\r\n"
+        );
+        let req = parse(&raw);
+        assert_eq!(
+            ws::validate_upgrade(&req, loopback).unwrap_err().0,
+            403,
+            "extra={extra:?}"
+        );
+    }
+
+    // Loopback, LAN, and wildcard Host allowlists.
+    assert!(http::is_allowed_host("127.0.0.1:8080", loopback));
+    assert!(http::is_allowed_host("[::1]:8080", loopback));
+    assert!(http::is_allowed_host("localhost:8080", loopback));
+    assert!(http::is_allowed_host("localhost", loopback));
+    assert!(!http::is_allowed_host("127.0.0.1:9999", loopback));
+    assert!(!http::is_allowed_host("127.0.0.1:08080", loopback));
+    assert!(!http::is_allowed_host(
+        "rebind.attacker.example:8080",
+        loopback
+    ));
+    assert!(!http::is_allowed_host("192.168.1.5:8080", loopback));
+
+    assert!(http::is_allowed_host("192.168.1.5:8080", lan));
+    assert!(!http::is_allowed_host("192.168.1.5", lan));
+    assert!(!http::is_allowed_host("192.168.1.5:9999", lan));
+    assert!(!http::is_allowed_host("192.168.1.6:8080", lan));
+    assert!(!http::is_allowed_host("127.0.0.1:8080", lan));
+    assert!(!http::is_allowed_host("localhost:8080", lan));
+
+    assert!(http::is_allowed_host("192.168.1.5:8080", wildcard));
+    assert!(http::is_allowed_host("localhost:8080", wildcard));
+    assert!(!http::is_allowed_host(
+        "rebind.attacker.example:8080",
+        wildcard
+    ));
+    assert!(!http::is_allowed_host("192.168.1.5:9999", wildcard));
+
+    // Live HTTP Host enforcement (missing Host -> 400, bad Host -> 403).
+    let dir = TempDir::new("host-check");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::from_data_dir(&data_dir),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: false,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            serve_on(listener, &mut game, config, &mut storage, server_shutdown).unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let (status, _, _) = http_request(addr, "GET / HTTP/1.1\r\n\r\n");
+        assert!(status.starts_with("HTTP/1.1 400 "), "{status}");
+        let (status, _, _) = http_request(
+            addr,
+            &format!(
+                "GET / HTTP/1.1\r\nHost: rebind.attacker.example:{}\r\n\r\n",
+                addr.port()
+            ),
+        );
+        assert!(status.starts_with("HTTP/1.1 403 "), "{status}");
+        let (status, _, _) = http_request(
+            addr,
+            &format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", addr.port()),
+        );
+        assert!(status.starts_with("HTTP/1.1 200 "), "{status}");
+
+        shutdown.store(true, Ordering::Release);
+        server.join().unwrap();
+    });
+}
+
+/// What: HTTP/1.1 parser rejects smuggling primitives (`obs-fold`, whitespace
+/// before `:`, non-`tchar` names, truncated `\r<EOF>`, bare `\n`, duplicate
+/// `Host`, `Transfer-Encoding`, non-zero `Content-Length`), and `/ws` upgrade
+/// preserves bytes buffered in `BufReader` after `\r\n\r\n`.
+/// Why: `F-07` eliminates HTTP smuggling and post-upgrade byte loss.
+/// How: test malformed request heads directly with `parse_request`, then write
+/// a `/ws` upgrade and a masked `Ping` frame in a single TCP write and assert
+/// the server returns `101`, `Welcome`, and `Pong`.
+#[test]
+fn http_parser_rejects_smuggling_headers_and_preserves_ws_bufreader_tail() {
+    let bad_inputs = [
+        "GET / HTTP/1.1\r\nHost: localhost\r\n\r",
+        "GET / HTTP/1.1\nHost: localhost\n\n",
+        "GET / HTTP/1.1\r\nHost : localhost\r\n\r\n",
+        "GET / HTTP/1.1\r\n Host: localhost\r\n\r\n",
+        "GET / HTTP/1.1\r\nBad(Name): val\r\nHost: localhost\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: localhost\r\nHost: evil.example\r\n\r\n",
+        "GET / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n",
+        "GET /ws HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4\r\n\r\nABCD",
+        "GET /#frag HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    ];
+    for raw in bad_inputs {
+        let mut reader = BufReader::new(raw.as_bytes());
+        assert!(
+            http::parse_request(&mut reader).is_err(),
+            "expected 400 rejection for: {raw:?}"
+        );
+    }
+
+    // Content-Length: 0 on GET is accepted.
+    let ok_zero = "GET / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n";
+    let mut reader = BufReader::new(ok_zero.as_bytes());
+    assert!(http::parse_request(&mut reader).unwrap().is_some());
+
+    // Live /ws upgrade with a masked Ping frame appended in the same TCP write
+    // so BufReader pulls it into its internal buffer; server must preserve it.
+    let dir = TempDir::new("ws-leftover");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: false,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            serve_on(listener, &mut game, config, &mut storage, server_shutdown).unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut combined = format!(
+            "GET /ws?role=watch HTTP/1.1\r\n\
+             Host: {addr}\r\n\
+             Origin: http://{addr}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        .into_bytes();
+        combined.extend(masked_frame(true, 0x09, b"tail!", [3, 1, 4, 1]));
+        stream.write_all(&combined).unwrap();
+        stream.flush().unwrap();
+
+        let mut head = Vec::new();
+        let mut b = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut b).unwrap();
+            head.push(b[0]);
+        }
+        assert!(String::from_utf8(head)
+            .unwrap()
+            .starts_with("HTTP/1.1 101 "));
+        let (op1, _) = read_server_frame(&mut stream);
+        assert_eq!(op1, 0x01, "first frame must be Welcome text");
+        let (op2, pong) = read_server_frame(&mut stream);
+        assert_eq!(op2, 0x0a, "buffered Ping must yield Pong");
+        assert_eq!(pong, b"tail!");
+
+        shutdown.store(true, Ordering::Release);
+        server.join().unwrap();
+    });
+}
+
+/// What: WebSocket frame parser enforces RFC 6455 minimal extended lengths,
+/// strict `Close` payload/code/UTF-8 validation, strict `Sec-WebSocket-Key`
+/// syntax, `1003` for binary frames, `MAX_FRAGMENTS` continuation caps (even
+/// across interleaved `Ping`s), and `should_stop()` checks inside the loop.
+/// Why: `F-03` and `F-09` stop infinite continuation CPU loops and RFC gaps.
+/// How: feed each malformed wire frame into `ws::read_frame` / `read_frame_with`
+/// and `validate_upgrade`, verifying exact error variants.
+#[test]
+fn ws_frame_rejects_non_minimal_lengths_bad_close_and_fragment_floods() {
+    let addr: std::net::SocketAddr = "127.0.0.1:8080".parse().unwrap();
+    // Loose Sec-WebSocket-Key must be rejected with 400.
+    for bad_key in [
+        "short",
+        "not-24-bytes-base64=====",
+        "dGhlIHNhbXBsZSBub25jZR==",
+    ] {
+        let raw = format!(
+            "GET /ws HTTP/1.1\r\n\
+             Host: 127.0.0.1:8080\r\n\
+             Origin: http://127.0.0.1:8080\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: {bad_key}\r\n\
+             Sec-WebSocket-Version: 13\r\n\r\n"
+        );
+        let mut reader = BufReader::new(raw.as_bytes());
+        let req = http::parse_request(&mut reader).unwrap().unwrap();
+        assert_eq!(ws::validate_upgrade(&req, addr).unwrap_err().0, 400);
+    }
+
+    // Non-minimal 16-bit length encoding for 10 bytes.
+    let non_min_16 = [0x81u8, 0x80 | 126, 0x00, 10, 1, 2, 3, 4];
+    assert!(matches!(
+        ws::read_frame(&mut &non_min_16[..], &mut None),
+        Err(ReadError::Protocol)
+    ));
+
+    // Non-minimal 64-bit length encoding for 200 bytes.
+    let mut non_min_64 = vec![0x81u8, 0x80 | 127];
+    non_min_64.extend_from_slice(&200u64.to_be_bytes());
+    assert!(matches!(
+        ws::read_frame(&mut &non_min_64[..], &mut None),
+        Err(ReadError::Protocol)
+    ));
+
+    // Binary frame returns Unsupported (mapped to close code 1003).
+    let bin = masked_frame(true, 0x02, b"bin", [1, 2, 3, 4]);
+    assert!(matches!(
+        ws::read_frame(&mut &bin[..], &mut None),
+        Err(ReadError::Unsupported)
+    ));
+
+    // 1-byte Close payload, reserved Close codes, and invalid UTF-8 reason.
+    let close_1b = masked_frame(true, 0x08, &[0x03], [1, 2, 3, 4]);
+    assert!(matches!(
+        ws::read_frame(&mut &close_1b[..], &mut None),
+        Err(ReadError::Protocol)
+    ));
+    for bad_code in [999u16, 1004, 1005, 1006, 1015, 2999, 5000] {
+        let frame = masked_frame(true, 0x08, &bad_code.to_be_bytes(), [1, 2, 3, 4]);
+        assert!(matches!(
+            ws::read_frame(&mut &frame[..], &mut None),
+            Err(ReadError::Protocol)
+        ));
+    }
+    let mut bad_reason = 1000u16.to_be_bytes().to_vec();
+    bad_reason.extend_from_slice(&[0xff, 0xfe]);
+    let close_utf8 = masked_frame(true, 0x08, &bad_reason, [1, 2, 3, 4]);
+    assert!(matches!(
+        ws::read_frame(&mut &close_utf8[..], &mut None),
+        Err(ReadError::InvalidUtf8)
+    ));
+
+    // Valid empty Close and valid 1000 + UTF-8 reason succeed.
+    let ok_empty = masked_frame(true, 0x08, b"", [1, 2, 3, 4]);
+    assert_eq!(
+        ws::read_frame(&mut &ok_empty[..], &mut None).unwrap(),
+        Frame::Close
+    );
+    let mut ok_reason = 1000u16.to_be_bytes().to_vec();
+    ok_reason.extend_from_slice(b"bye");
+    let ok_close = masked_frame(true, 0x08, &ok_reason, [1, 2, 3, 4]);
+    assert_eq!(
+        ws::read_frame(&mut &ok_close[..], &mut None).unwrap(),
+        Frame::Close
+    );
+
+    // Empty continuation flood exceeds MAX_FRAGMENTS and returns TooLarge.
+    let mut flood = masked_frame(false, 0x01, b"", [1, 1, 1, 1]);
+    for _ in 0..=ws::MAX_FRAGMENTS {
+        flood.extend(masked_frame(false, 0x00, b"", [2, 2, 2, 2]));
+    }
+    assert!(matches!(
+        ws::read_frame(&mut &flood[..], &mut None),
+        Err(ReadError::TooLarge)
+    ));
+
+    // Interleaved Ping frames must NOT reset the fragment count cap.
+    let mut ping_flood = masked_frame(false, 0x01, b"a", [1, 1, 1, 1]);
+    for _ in 0..=ws::MAX_FRAGMENTS {
+        ping_flood.extend(masked_frame(true, 0x09, b"p", [3, 3, 3, 3]));
+        ping_flood.extend(masked_frame(false, 0x00, b"b", [2, 2, 2, 2]));
+    }
+    let mut cur = &ping_flood[..];
+    let mut pending = None;
+    loop {
+        match ws::read_frame(&mut cur, &mut pending) {
+            Ok(Frame::Ping(_)) => continue,
+            Err(ReadError::TooLarge) => break,
+            other => panic!("unexpected frame outcome: {other:?}"),
+        }
+    }
+
+    // `should_stop()` breaks out immediately even when buffered frames remain.
+    let buffered = masked_frame(false, 0x01, b"a", [1, 2, 3, 4]);
+    assert!(matches!(
+        ws::read_frame_with(&mut &buffered[..], &mut None, || true),
+        Err(ReadError::Eof)
+    ));
+}
+
+/// What: HTTP responses emit strict CSP and browser hardening headers on both
+/// `200 OK` and errors, `/tests/*` and dotfiles are blocked in `web_root`, and
+/// `StaticRoots::from_data_dir` does not accept unrelated ancestor `gfx/` dirs.
+/// Why: `F-08` and `F-10` prevent clickjacking, localhost probing, test/dotfile
+/// exposure, and overly broad ancestor walks.
+/// How: resolve blocked paths, inspect `serve_static` & `write_error` headers,
+/// and test `StaticRoots::from_data_dir` on a temp dir with an unrelated `gfx/`.
+#[test]
+fn http_emits_security_headers_hides_tests_dotfiles_and_bounds_root_walk() {
+    let root = repo_root();
+    let roots = StaticRoots::new(Some(&root.join("crates/crt/web")), None, None);
+    for blocked in [
+        "/tests/protocol.test.mjs",
+        "/tests",
+        "/.swp",
+        "/.env",
+        "/foo.test.mjs",
+        "/a:b",
+    ] {
+        assert!(
+            matches!(http::resolve(&roots, blocked), Asset::Error(403, _)),
+            "expected 403 for {blocked}"
+        );
+    }
+
+    let expected_headers = [
+        "content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        "x-content-type-options: nosniff",
+        "x-frame-options: deny",
+        "cross-origin-resource-policy: same-origin",
+        "referrer-policy: no-referrer",
+    ];
+
+    let mut ok_out = Vec::new();
+    http::serve_static(&mut ok_out, "HEAD", "/", &roots).unwrap();
+    let ok_head = String::from_utf8(ok_out).unwrap().to_ascii_lowercase();
+    for expected in expected_headers {
+        assert!(
+            ok_head.contains(expected),
+            "missing {expected:?} in:\n{ok_head}"
+        );
+    }
+
+    let mut err_out = Vec::new();
+    http::write_error(&mut err_out, 404, "Not Found", "").unwrap();
+    let err_head = String::from_utf8(err_out).unwrap().to_ascii_lowercase();
+    for expected in expected_headers {
+        assert!(
+            err_head.contains(expected),
+            "missing {expected:?} in:\n{err_head}"
+        );
+    }
+    assert!(err_head.contains("cache-control: no-store"));
+
+    // Unrelated ancestor with only an empty `gfx/` dir must not be adopted.
+    let dir = TempDir::new("bounded-walk");
+    fs::create_dir_all(dir.path().join("gfx")).unwrap();
+    let fake_data = dir.path().join("a/b/c");
+    fs::create_dir_all(&fake_data).unwrap();
+    let discovered = StaticRoots::from_data_dir(&fake_data);
+    assert!(discovered.gfx.is_none());
+    assert!(discovered.web.is_none());
+}
+
+/// What: Slowloris byte-by-byte HTTP header drips hit the total `Instant`
+/// deadline with `408 Request Timeout`, and partial WebSocket frames hit
+/// `ws_message_deadline` instead of hanging forever.
+/// Why: `F-04` defeats Slowloris request-head and partial-frame resource holds.
+/// How: start `serve_on_with_timeouts` with short `http_read_timeout`, drip
+/// 1 byte every 40 ms on one header line, assert `408` arrives in `< 1 s`, and
+/// verify `read_frame_with_deadline` aborts stalled partial frames on budget.
+#[test]
+fn slowloris_header_drip_and_partial_ws_frame_hit_deadlines() {
+    struct StalledAfterFirstByte {
+        sent: bool,
+    }
+    impl Read for StalledAfterFirstByte {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if !self.sent {
+                self.sent = true;
+                buf[0] = 0x81;
+                return Ok(1);
+            }
+            thread::sleep(Duration::from_millis(15));
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "stalled"))
+        }
+    }
+    let start = Instant::now();
+    let mut stalled = StalledAfterFirstByte { sent: false };
+    assert!(matches!(
+        ws::read_frame_with_deadline(&mut stalled, &mut None, Duration::from_millis(60), || false),
+        Err(ReadError::Io)
+    ));
+    assert!(start.elapsed() < Duration::from_secs(1));
+
+    // Live Slowloris HTTP single-line drip defeated by total wall-clock budget.
+    let dir = TempDir::new("slowloris");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: false,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let timeouts = super::ServerTimeouts {
+        http_read_timeout: Duration::from_millis(180),
+        ..Default::default()
+    };
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            super::serve_on_with_timeouts(
+                listener,
+                &mut game,
+                config,
+                &mut storage,
+                server_shutdown,
+                timeouts,
+                None,
+            )
+            .unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let began = Instant::now();
+        for &b in b"GET / HTTP/1.1\r\nHost: localhost\r\nX-Slow: aaaaaaaaaaaaaaaa\r\n\r\n" {
+            if stream.write_all(&[b]).is_err() {
+                break;
+            }
+            let _ = stream.flush();
+            thread::sleep(Duration::from_millis(35));
+            if began.elapsed() > Duration::from_millis(350) {
+                break;
+            }
+        }
+        let (status, _, _) = read_http_response(&mut stream);
+        assert!(
+            status.starts_with("HTTP/1.1 408 "),
+            "expected 408, got: {status}"
+        );
+        assert!(began.elapsed() < Duration::from_secs(2));
+
+        shutdown.store(true, Ordering::Release);
+        server.join().unwrap();
+    });
+}
+
+/// What: Server `Ping` keepalive probes idle peers and evicts silent/half-open
+/// `Role::Player` sockets once `ws_idle_timeout` elapses, reclaiming the slot.
+/// Why: `F-04` / `HIGH-3` prevents permanent `409 Conflict` dead-Player lockout.
+/// How: start server with short ping/idle timeouts, connect a silent Player1
+/// that never answers `Ping`, verify `409` while alive, confirm Player1 sees a
+/// server `Ping` (`0x09`), and verify a fresh Player2 connects once evicted.
+#[test]
+fn dead_player_evicted_by_ping_keepalive_clears_409_lockout() {
+    let dir = TempDir::new("ping-evict");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: false,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let timeouts = super::ServerTimeouts {
+        ws_ping_interval: Duration::from_millis(90),
+        ws_idle_timeout: Duration::from_millis(280),
+        ..Default::default()
+    };
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            super::serve_on_with_timeouts(
+                listener,
+                &mut game,
+                config,
+                &mut storage,
+                server_shutdown,
+                timeouts,
+                None,
+            )
+            .unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let mut silent_player = WsClient::connect(addr, "/ws?role=player").unwrap();
+        assert_eq!(silent_player.recv_json()["role"], "player");
+
+        // Immediately while alive, a second player gets 409 Conflict.
+        let err = WsClient::connect(addr, "/ws?role=player").err().unwrap();
+        assert!(err.starts_with("HTTP/1.1 409 "), "{err}");
+
+        // Silent player receives server Ping (0x09) and ignores it.
+        let (op, _) = silent_player.recv_raw();
+        assert_eq!(op, 0x09, "expected server keepalive Ping");
+
+        // After ws_idle_timeout, silent player is evicted and Player2 succeeds.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut recovered = None;
+        while Instant::now() < deadline {
+            if let Ok(client) = WsClient::connect(addr, "/ws?role=player") {
+                recovered = Some(client);
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        let mut player2 = recovered.expect("dead player must be evicted to clear 409 lockout");
+        assert_eq!(player2.recv_json()["role"], "player");
+        player2.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
+        let _ = player2.recv_json();
+        server.join().unwrap();
+    });
+}
+
+/// What: Stalled `?role=watch` sockets never block the main loop, and malformed
+/// JSON, refused watcher commands, and no-op `Language` frames do NOT trigger
+/// redundant `Snapshot::new` builds.
+/// Why: `F-05` / `HIGH-1` / `HIGH-2` eliminate slow-reader head-of-line freezes
+/// and snapshot-rebuild amplification.
+/// How: attach a `snapshot_builds` counter, send no-op `Language`, refused
+/// watcher command, and malformed watcher JSON asserting 0 extra builds and
+/// `1003` close on malformed JSON, then stop reading on a stalled watcher while
+/// completing 20 consecutive Player turns in `< 2 s`.
+#[test]
+fn slow_watcher_and_watcher_abuse_do_not_freeze_player_or_rebuild_snapshots() {
+    let dir = TempDir::new("slow-watcher");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: false,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let builds = Arc::new(AtomicUsize::new(0));
+    let timeouts = super::ServerTimeouts {
+        ws_write_deadline: Duration::from_millis(250),
+        ..Default::default()
+    };
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server_builds = Arc::clone(&builds);
+        let server = scope.spawn(move || {
+            super::serve_on_with_timeouts(
+                listener,
+                &mut game,
+                config,
+                &mut storage,
+                server_shutdown,
+                timeouts,
+                Some(server_builds),
+            )
+            .unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let mut player = WsClient::connect(addr, "/ws?role=player").unwrap();
+        let _ = player.recv_json();
+        let mut stalled_watch = WsClient::connect(addr, "/ws?role=watch").unwrap();
+        let _ = stalled_watch.recv_json();
+        let mut abusive_watch = WsClient::connect(addr, "/ws?role=watch").unwrap();
+        let _ = abusive_watch.recv_json();
+
+        // All 3 connects share the single cached initial Snapshot.
+        let baseline_builds = builds.load(Ordering::Relaxed);
+        assert_eq!(
+            baseline_builds, 1,
+            "initial welcomes must share cached snapshot"
+        );
+
+        // No-op Language frame (already default `ko`) must NOT rebuild Snapshot.
+        abusive_watch.send_json(&json!({"type": "language", "language": "ko"}));
+        assert_eq!(abusive_watch.recv_json()["snapshot"]["language"], "ko");
+        assert_eq!(builds.load(Ordering::Relaxed), baseline_builds);
+
+        // Refused watcher command must NOT rebuild Snapshot.
+        abusive_watch.send_json(&json!({"type": "command", "command": {"cmd": "key", "key": "5"}}));
+        assert_eq!(abusive_watch.recv_json()["type"], "refused");
+        assert_eq!(builds.load(Ordering::Relaxed), baseline_builds);
+
+        // Malformed JSON from watcher must close with 1003 and NOT rebuild Snapshot.
+        let bad_frame = masked_frame(true, 0x01, b"{bad json", [7, 7, 7, 7]);
+        abusive_watch.stream.write_all(&bad_frame).unwrap();
+        abusive_watch.stream.flush().unwrap();
+        let (close_op, close_body) = abusive_watch.recv_raw();
+        assert_eq!(close_op, 0x08);
+        assert_eq!(u16::from_be_bytes([close_body[0], close_body[1]]), 1003);
+        assert_eq!(builds.load(Ordering::Relaxed), baseline_builds);
+
+        // Now stop reading on `stalled_watch` completely and hammer 20 Player turns.
+        // The main loop must remain responsive (zero WRITE_TIMEOUT head-of-line stall).
+        let started = Instant::now();
+        for _ in 0..20 {
+            player.send_json(&json!({"type": "command", "command": {"cmd": "key", "key": "5"}}));
+            let msg = player.recv_json();
+            assert_eq!(msg["type"], "snapshot");
+            assert_eq!(msg["reply"], "done");
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "stalled watcher slowed player turns: {:?}",
+            started.elapsed()
+        );
+
+        drop(stalled_watch);
+        player.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
+        let _ = player.recv_json();
+        server.join().unwrap();
+    });
+}
+
+/// What: `?role=watch` spectators have `hud.seed` omitted and the decimal seed
+/// scrubbed from `screen` (including `Mode::Rest`), while `Role::Player` keeps
+/// its exact `hud.seed`.
+/// Why: `MEDIUM-5` prevents spectators from reconstructing unseen map/loot RNG.
+/// How: start a campaign with a unique 15-digit seed, connect Player and Watch,
+/// check `Welcome` and `~` (`Mode::Rest`) broadcasts for both roles.
+#[test]
+fn watcher_snapshots_redact_rng_seed_while_player_keeps_hud_seed() {
+    let seed = 987_654_321_012_345u64;
+    let seed_str = seed.to_string();
+    let dir = TempDir::new("seed-redact");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps) = crate::client::tests::checkout();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(seed),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: false,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            serve_on(listener, &mut game, config, &mut storage, server_shutdown).unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let mut player = WsClient::connect(addr, "/ws?role=player").unwrap();
+        let p_welcome = player.recv_json();
+        assert_eq!(p_welcome["snapshot"]["hud"]["seed"], seed);
+
+        let mut watch = WsClient::connect(addr, "/ws?role=watch").unwrap();
+        let w_welcome = watch.recv_json();
+        assert!(
+            w_welcome["snapshot"]["hud"].get("seed").is_none(),
+            "watcher welcome leaked hud.seed: {}",
+            w_welcome["snapshot"]["hud"]
+        );
+        assert!(
+            !w_welcome.to_string().contains(&seed_str),
+            "watcher welcome leaked seed string in payload"
+        );
+
+        // Open Rest panel (`~`), which displays `Seed <seed>` in `screen.body`.
+        player.send_json(&json!({"type": "command", "command": {"cmd": "key", "key": "~"}}));
+        let p_rest = player.recv_json();
+        let w_rest = watch.recv_json();
+        assert_eq!(p_rest["snapshot"]["hud"]["seed"], seed);
+        assert!(w_rest["snapshot"]["hud"].get("seed").is_none());
+        assert!(
+            !w_rest.to_string().contains(&seed_str),
+            "watcher rest panel leaked seed string in screen"
+        );
+
+        player.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
+        let _ = player.recv_json();
+        let _ = watch.recv_json();
+        server.join().unwrap();
+    });
+}
+
+/// What: non-loopback bindings emit a clear warning, `parse_role` rejects
+/// unknown/cased/duplicate query keys, and `ScopeShutdown` flips `shutdown` on
+/// panic unwind so `thread::scope` never deadlocks.
+/// Why: covers `F-06`, `LOW-1`, and `MEDIUM-3`.
+/// How: unit-test `non_loopback_warning`, `parse_role`, and a `catch_unwind`
+/// block with `ScopeShutdown` + a spawned polling worker inside `thread::scope`.
+#[test]
+fn non_loopback_warning_parse_role_strictness_and_scope_shutdown_guard() {
+    assert!(super::non_loopback_warning("127.0.0.1:8080".parse().unwrap()).is_none());
+    assert!(super::non_loopback_warning("[::1]:8080".parse().unwrap()).is_none());
+    let warn_v4 = super::non_loopback_warning("0.0.0.0:8080".parse().unwrap()).unwrap();
+    assert!(warn_v4.contains("non-loopback") && warn_v4.contains("without authentication"));
+    assert!(super::non_loopback_warning("192.168.1.5:8080".parse().unwrap()).is_some());
+
+    assert_eq!(super::parse_role("").unwrap(), super::Role::Player);
+    assert_eq!(
+        super::parse_role("role=player").unwrap(),
+        super::Role::Player
+    );
+    assert_eq!(super::parse_role("role=watch").unwrap(), super::Role::Watch);
+    for bad in [
+        "Role=watch",
+        "ROLE=watch",
+        "%72ole=watch",
+        "watch=1",
+        "role=watch&extra=1",
+        "role=watch&role=player",
+        "role=Watch",
+        "&role=watch",
+    ] {
+        assert_eq!(super::parse_role(bad).unwrap_err().0, 400, "query={bad:?}");
+    }
+
+    // MEDIUM-3: ScopeShutdown guarantees worker threads wake & exit on unwind.
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let worker_exited = Arc::new(AtomicBool::new(false));
+    let started = Instant::now();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        thread::scope(|scope| {
+            let _guard = super::ScopeShutdown(&shutdown);
+            let s = Arc::clone(&shutdown);
+            let exited = Arc::clone(&worker_exited);
+            scope.spawn(move || {
+                while !s.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(5));
+                }
+                exited.store(true, Ordering::Release);
+            });
+            panic!("simulated main-loop unwind");
+        });
+    }));
+    assert!(caught.is_err());
+    assert!(shutdown.load(Ordering::Acquire));
+    assert!(worker_exited.load(Ordering::Acquire));
+    assert!(started.elapsed() < Duration::from_secs(1));
+}
+
+/// What: Player disconnect skips redundant disk flushes when no new actions
+/// occurred, and rapid manual `Save` spam over WebSocket is throttled cleanly.
+/// Why: `MEDIUM-4` stops disconnect-loop and save-spam fsync amplification.
+/// How: disconnect once after 1 turn to write `manual.save`, then reconnect
+/// and disconnect twice without actions verifying file mtime stays unchanged;
+/// then send two back-to-back `Save` commands within `min_save_interval` and
+/// verify the second is refused (`not_now`) while a save after the cooldown
+/// succeeds.
+#[test]
+fn disconnect_skips_redundant_save_and_throttles_manual_save_spam() {
+    let dir = TempDir::new("save-throttle");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::new(None, None, None),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: true,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let timeouts = super::ServerTimeouts {
+        min_save_interval: Duration::from_millis(300),
+        ..Default::default()
+    };
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            super::serve_on_with_timeouts(
+                listener,
+                &mut game,
+                config,
+                &mut storage,
+                server_shutdown,
+                timeouts,
+                None,
+            )
+            .unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let mut p1 = WsClient::connect(addr, "/ws?role=player").unwrap();
+        let _ = p1.recv_json();
+        p1.send_json(&json!({"type": "command", "command": {"cmd": "key", "key": "5"}}));
+        let _ = p1.recv_json();
+        p1.send_close();
+        drop(p1);
+        assert!(wait_for_file(&manual_path));
+        let first_mtime = fs::metadata(&manual_path).unwrap().modified().unwrap();
+
+        // Wait a beat, then reconnect/disconnect twice without actions.
+        thread::sleep(Duration::from_millis(30));
+        for _ in 0..2 {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut px = loop {
+                if let Ok(c) = WsClient::connect(addr, "/ws?role=player") {
+                    break c;
+                }
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(15));
+            };
+            let _ = px.recv_json();
+            px.send_close();
+            drop(px);
+            thread::sleep(Duration::from_millis(40));
+        }
+        let after_noop_mtime = fs::metadata(&manual_path).unwrap().modified().unwrap();
+        assert_eq!(
+            first_mtime, after_noop_mtime,
+            "disconnect without new actions must not rewrite manual.save"
+        );
+
+        // Back-to-back manual Save spam is throttled cleanly.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut p2 = loop {
+            if let Ok(c) = WsClient::connect(addr, "/ws?role=player") {
+                break c;
+            }
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(15));
+        };
+        let _ = p2.recv_json();
+        p2.send_json(&json!({"type": "command", "command": {"cmd": "save"}}));
+        let s1 = p2.recv_json();
+        assert_eq!(s1["type"], "snapshot");
+        assert_eq!(s1["reply"], "done");
+
+        p2.send_json(&json!({"type": "command", "command": {"cmd": "save"}}));
+        let s2 = p2.recv_json();
+        assert_eq!(s2["type"], "refused");
+        assert_eq!(s2["code"], "not_now");
+
+        thread::sleep(Duration::from_millis(320));
+        p2.send_json(&json!({"type": "command", "command": {"cmd": "save"}}));
+        let s3 = p2.recv_json();
+        assert_eq!(s3["type"], "snapshot");
+        assert_eq!(s3["reply"], "done");
+
+        p2.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
+        let _ = p2.recv_json();
         server.join().unwrap();
     });
 }

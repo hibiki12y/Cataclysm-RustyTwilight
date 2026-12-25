@@ -106,26 +106,41 @@ impl Slots {
         storage.autosave.flush()?;
         match action {
             Action::Write => {
-                Slot {
+                let slot = Slot {
                     path,
                     data: storage.manual.data,
                     data_dir: storage.manual.data_dir,
-                }
-                .save(game)?;
+                };
+                storage.autosave.save_slot(&slot, game)?;
             }
             Action::Read => {
                 let saved = checkpoint::load(path)?;
+                let tutorial = game.initial.tutorial().is_some();
+                anyhow::ensure!(
+                    saved.tutorial == tutorial,
+                    "{} holds a {}. Choose another file",
+                    path.display(),
+                    if saved.tutorial {
+                        "tutorial game"
+                    } else {
+                        "game that is not the tutorial"
+                    }
+                );
                 let approved = game
                     .mission
                     .compatibility
                     .as_ref()
                     .map_or(&[][..], |s| s.approved_scripts());
-                let restored = checkpoint::restore_authorized(
+                let export_dir = game.export_dir().map(Path::to_path_buf);
+                let export_language = game.export_language();
+                let mut restored = checkpoint::restore_authorized(
                     saved,
                     storage.manual.data,
                     storage.maps,
                     approved,
                 )?;
+                restored.set_export_dir(export_dir.as_deref());
+                restored.set_export_language(export_language);
                 storage.autosave.reset_interval(&restored);
                 *game = restored;
             }
@@ -303,5 +318,92 @@ mod tests {
         assert_eq!(slots.pending, None);
         slots.select(Some(slots.neighbor(1)));
         assert_eq!(slots.selected, Some(0));
+    }
+
+    /// What: `Slots::apply(Action::Read)` rejects cross-kind (`tutorial` vs
+    /// non-tutorial) saves and preserves `Session::{export_dir, export_language}`.
+    /// Why: `MEDIUM-2` prevents loading a tutorial slot into a campaign (or
+    /// vice versa) and prevents diary/memorial export config from being wiped
+    /// after any slot load.
+    /// How: configure export dir & language on a campaign session, place a
+    /// tutorial save in slot 2 and a campaign save in slot 1, assert slot 2
+    /// fails leaving `game` unchanged, and assert slot 1 restores state while
+    /// keeping `export_dir` and `export_language`.
+    #[test]
+    fn slot_load_rejects_tutorial_campaign_mismatch_and_preserves_export_settings() {
+        use crate::view::Language;
+        let root =
+            std::env::temp_dir().join(format!("crt-slots-kind-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let (data, maps) = crate::client::tests::checkout();
+        let path = root.join("manual");
+        let manual = Slot {
+            path: &path,
+            data_dir: &root,
+            data,
+        };
+        let mut game = Session::new(
+            crate::mission::Start {
+                campaign: true,
+                seed: Some(42),
+                survivor: Some(crt_core::Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, Some(maps))
+            .unwrap(),
+        );
+        game.set_export_dir(Some(&root));
+        game.set_export_language(Language::En);
+
+        let tutorial_game = crate::mission::tutorial::session(data, maps).unwrap();
+
+        let mut slots = Slots::new(&path);
+        let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+        let mut storage = Storage {
+            manual: &manual,
+            autosave: &mut autosave,
+            maps: Some(maps),
+            load: None,
+        };
+
+        // Write a campaign checkpoint to slot 1 and a tutorial checkpoint to slot 2.
+        game.replay("55").unwrap();
+        let campaign_bytes = checkpoint::encode(data, &game).unwrap();
+        slots.select(Some(1));
+        assert!(slots.apply(Action::Write, &mut game, &mut storage).unwrap());
+        std::fs::write(
+            &slots.paths[2],
+            checkpoint::encode(data, &tutorial_game).unwrap(),
+        )
+        .unwrap();
+
+        game.replay("555").unwrap();
+        let before_mismatch = checkpoint::encode(data, &game).unwrap();
+
+        // Loading tutorial slot 2 into non-tutorial session must fail.
+        slots.select(Some(2));
+        assert!(!slots.apply(Action::Read, &mut game, &mut storage).unwrap());
+        let err = slots
+            .apply(Action::Read, &mut game, &mut storage)
+            .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("tutorial game"),
+            "unexpected mismatch error: {err:#}"
+        );
+        assert_eq!(checkpoint::encode(data, &game).unwrap(), before_mismatch);
+        assert_eq!(game.export_dir(), Some(root.as_path()));
+        assert_eq!(game.export_language(), Language::En);
+
+        // Loading matching campaign slot 1 succeeds and preserves export settings.
+        slots.select(Some(1));
+        assert!(!slots.apply(Action::Read, &mut game, &mut storage).unwrap());
+        assert!(slots.apply(Action::Read, &mut game, &mut storage).unwrap());
+        assert_eq!(checkpoint::encode(data, &game).unwrap(), campaign_bytes);
+        assert_eq!(game.export_dir(), Some(root.as_path()));
+        assert_eq!(game.export_language(), Language::En);
+
+        drop(autosave);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -298,3 +298,95 @@ fn async_autosave_failure_surfaces_and_retries_via_after_input() {
     assert!(!auto.retry_needed);
     assert_eq!(fs::read(&path).unwrap(), encode(data, &game).unwrap());
 }
+
+/// What: `Autosave::after_input` never overwrites a living `--autosave`
+/// checkpoint after `mission.phase` becomes `Phase::Dead`, even when the
+/// 60-turn interval is overdue.
+/// Why: `MEDIUM-1` permadeath invariant — fatal turns must not clobber the
+/// last living autosave checkpoint.
+/// How: save a living baseline checkpoint, advance past 60 turns, mark
+/// `phase = Phase::Dead`, call `after_input`, and verify primary and `.bak`
+/// remain untouched.
+#[test]
+fn autosave_after_input_never_overwrites_living_checkpoint_after_death() {
+    let tmp = Sandbox::new();
+    let path = tmp.0.join("auto");
+    let backup = tmp.0.join("auto.bak");
+    let data = crate::tests::catalog();
+    let manual = Slot {
+        path: &tmp.0.join("manual"),
+        data_dir: &tmp.0,
+        data,
+    };
+    let mut game = Session::new(
+        Start {
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    let mut auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
+    game.replay("5").unwrap();
+    auto.save(&game).unwrap();
+    let living = fs::read(&path).unwrap();
+    assert!(!backup.exists());
+
+    // Advance past 60 turns so an autosave would otherwise be due immediately.
+    game.replay(&"5".repeat(65)).unwrap();
+    game.mission.phase = crate::mission::Phase::Dead;
+    auto.after_input(&game).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), living);
+    assert!(!backup.exists());
+}
+
+/// What: `Autosave::save_slot` shares the verified `(len, hash)` stamp cache
+/// with manual saves while still rejecting external same-length tampering.
+/// Why: `MEDIUM-4` avoids throwaway cache allocations and repeated full-file
+/// JSON re-parsing on manual/disconnect saves.
+/// How: save twice via `save_slot`, verify both manual and `.bak` stamps are
+/// recorded in `auto.verified`, then tamper with `manual` and confirm refusal.
+#[test]
+fn autosave_save_slot_shares_verified_stamp_cache_and_detects_tampering() {
+    let tmp = Sandbox::new();
+    let manual_path = tmp.0.join("manual");
+    let manual_bak = tmp.0.join("manual.bak");
+    let data = crate::tests::catalog();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &tmp.0,
+        data,
+    };
+    let mut game = Session::new(
+        Start {
+            seed: Some(19),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    let auto = Autosave::new(&manual, None, None, &game).unwrap();
+    auto.save_slot(&manual, &game).unwrap();
+    let first = fs::read(&manual_path).unwrap();
+    game.replay("5").unwrap();
+    auto.save_slot(&manual, &game).unwrap();
+    let second = fs::read(&manual_path).unwrap();
+    assert_eq!(fs::read(&manual_bak).unwrap(), first);
+    assert_eq!(
+        auto.verified.lock().unwrap().get(&manual_path).copied(),
+        Some(Stamp::of(&second, Some(false)))
+    );
+    assert_eq!(
+        auto.verified.lock().unwrap().get(&manual_bak).copied(),
+        Some(Stamp::of(&first, Some(false)))
+    );
+
+    let mut bad = second.clone();
+    bad[0] = b'X';
+    fs::write(&manual_path, &bad).unwrap();
+    game.replay("5").unwrap();
+    assert!(auto.save_slot(&manual, &game).is_err());
+    assert_eq!(fs::read(&manual_path).unwrap(), bad);
+}
