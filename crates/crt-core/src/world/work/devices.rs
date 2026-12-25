@@ -54,10 +54,14 @@ fn scanned_var_key(book_id: &str) -> String {
     format!("scanned_book:{book_id}")
 }
 
-fn reader_has_book(world: &World<'_>, reader_id: u64, book_id: &str) -> bool {
+fn reader_has_book_key(world: &World<'_>, reader_id: u64, key: &str) -> bool {
     world
         .item_state(reader_id)
-        .is_some_and(|s| s.vars.contains_key(&scanned_var_key(book_id)))
+        .is_some_and(|s| s.vars.contains_key(key))
+}
+
+fn reader_has_book(world: &World<'_>, reader_id: u64, book_id: &str) -> bool {
+    reader_has_book_key(world, reader_id, &scanned_var_key(book_id))
 }
 
 fn reader_cost(world: &World<'_>, reader_id: u64) -> u32 {
@@ -67,14 +71,14 @@ fn reader_cost(world: &World<'_>, reader_id: u64) -> u32 {
         .map_or(0, |d| d.charges_per_use)
 }
 
-fn is_valid_reader(world: &World<'_>, reader_id: u64, book_id: &str, require_power: bool) -> bool {
+fn is_valid_reader_key(world: &World<'_>, reader_id: u64, key: &str, require_power: bool) -> bool {
     let Some(r) = world.instance(reader_id).filter(|i| i.position.is_none()) else {
         return false;
     };
     let Some(def) = world.item_definition(r.kind) else {
         return false;
     };
-    if !def.flags.contains("DIGITAL_STORAGE") || reader_has_book(world, reader_id, book_id) {
+    if !def.flags.contains("DIGITAL_STORAGE") || reader_has_book_key(world, reader_id, key) {
         return false;
     }
     if !require_power {
@@ -84,10 +88,15 @@ fn is_valid_reader(world: &World<'_>, reader_id: u64, book_id: &str, require_pow
     cost == 0 || world.power(reader_id).is_some_and(|(_, c)| c >= cost)
 }
 
+fn is_valid_reader(world: &World<'_>, reader_id: u64, book_id: &str, require_power: bool) -> bool {
+    is_valid_reader_key(world, reader_id, &scanned_var_key(book_id), require_power)
+}
+
 fn find_powered_reader(world: &World<'_>, book_id: &str) -> Option<u64> {
+    let key = scanned_var_key(book_id);
     world
         .instances()
-        .find(|it| is_valid_reader(world, it.id, book_id, true))
+        .find(|it| is_valid_reader_key(world, it.id, &key, true))
         .map(|it| it.id)
 }
 
@@ -656,5 +665,41 @@ mod tests {
         (SCAN_BOOK.finish)(&mut restored, &mut work).unwrap();
         assert!(reader_has_book(&restored, reader, &book_id));
         assert!((SCAN_BOOK.plan)(&restored, &order).is_err());
+    }
+
+    /// What: `find_powered_reader` skips readers that lack power or already hold
+    /// `scanned_book:<id>` and returns the next valid powered reader.
+    /// Why: `[SAFE-9]` hoists the formatted var key out of the reader scan loop.
+    /// How: carry two cameras (first already marked scanned) and power both;
+    /// verify the second camera is picked, then mark it scanned and expect `None`.
+    #[test]
+    fn find_powered_reader_skips_scanned_and_unpowered_readers() {
+        let mut w = yard();
+        let book_id = "manual_test";
+        let reader_kind = data().item_kind("camera").unwrap();
+        let cell_kind = data().item_kind("light_battery_cell").unwrap();
+        let first = w.give_starting_item(reader_kind).unwrap();
+        let second = w.give_starting_item(reader_kind).unwrap();
+        // Without power, neither reader is eligible.
+        assert_eq!(find_powered_reader(&w, book_id), None);
+
+        let cell = w.give_starting_item(cell_kind).unwrap();
+        let (_, cap) = crank_capacity(&w, cell).unwrap();
+        w.add_tool_charges(cell, 20, cap);
+        assert_eq!(find_powered_reader(&w, book_id), Some(first));
+
+        // Mark first reader as already holding the book; second must be chosen.
+        w.update_item_state(first, |state| {
+            state.vars.insert(scanned_var_key(book_id), "1".into());
+        })
+        .unwrap();
+        assert_eq!(find_powered_reader(&w, book_id), Some(second));
+
+        // Once both readers have the book, no reader matches.
+        w.update_item_state(second, |state| {
+            state.vars.insert(scanned_var_key(book_id), "1".into());
+        })
+        .unwrap();
+        assert_eq!(find_powered_reader(&w, book_id), None);
     }
 }

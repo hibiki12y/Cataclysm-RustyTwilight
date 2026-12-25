@@ -61,31 +61,38 @@ impl Subsystem for Rules {
 
 /// Case-insensitive wildcard matcher supporting `*` and `?` (BN `test_pattern`).
 pub fn matches_pattern(pattern: &str, text: &str) -> bool {
-    let p: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
-    let t: Vec<char> = text.to_ascii_lowercase().chars().collect();
     let (mut pi, mut ti) = (0usize, 0usize);
     let mut star: Option<usize> = None;
     let mut match_at = 0usize;
-    while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
-            pi += 1;
-            ti += 1;
-        } else if pi < p.len() && p[pi] == '*' {
-            star = Some(pi);
-            match_at = ti;
-            pi += 1;
-        } else if let Some(s) = star {
-            pi = s + 1;
-            match_at += 1;
+    while ti < text.len() {
+        let p_ch = pattern[pi..].chars().next();
+        let t_ch = text[ti..].chars().next().expect("valid char boundary");
+        if let Some(p) = p_ch {
+            if p == '?' || p.eq_ignore_ascii_case(&t_ch) {
+                pi += p.len_utf8();
+                ti += t_ch.len_utf8();
+                continue;
+            }
+            if p == '*' {
+                star = Some(pi);
+                match_at = ti;
+                pi += p.len_utf8();
+                continue;
+            }
+        }
+        if let Some(s) = star {
+            pi = s + 1; // '*' is 1 UTF-8 byte
+            let skip = text[match_at..]
+                .chars()
+                .next()
+                .expect("valid char boundary");
+            match_at += skip.len_utf8();
             ti = match_at;
         } else {
             return false;
         }
     }
-    while pi < p.len() && p[pi] == '*' {
-        pi += 1;
-    }
-    pi == p.len()
+    pattern[pi..].bytes().all(|b| b == b'*')
 }
 
 /// Evaluate enabled rules in order; the last matching rule wins.
@@ -223,6 +230,88 @@ mod tests {
         assert_eq!(evaluate_rules(&rules, "rag", "rag"), Some(true));
         assert_eq!(evaluate_rules(&rules, "rock", "rock"), Some(false));
         assert_eq!(evaluate_rules(&[], "rock", "rock"), None);
+    }
+
+    /// What: zero-alloc byte-cursor `matches_pattern` matches the legacy
+    /// `Vec<char>` implementation across ASCII case-folding, `*`/`?`
+    /// backtracking, trailing stars, empty strings, and UTF-8 (Korean) input.
+    /// Why: `[SAFE-9]` replaces per-call allocations without changing any match.
+    /// How: compare `matches_pattern` against the reference helper on edge cases.
+    #[test]
+    fn matches_pattern_matches_legacy_utf8_and_backtracking() {
+        fn reference(pattern: &str, text: &str) -> bool {
+            let pat: Vec<char> = pattern.to_ascii_lowercase().chars().collect();
+            let txt: Vec<char> = text.to_ascii_lowercase().chars().collect();
+            let (mut pi, mut ti) = (0usize, 0usize);
+            let mut star: Option<usize> = None;
+            let mut match_at = 0usize;
+            while ti < txt.len() {
+                if pi < pat.len() && (pat[pi] == '?' || pat[pi] == txt[ti]) {
+                    pi += 1;
+                    ti += 1;
+                } else if pi < pat.len() && pat[pi] == '*' {
+                    star = Some(pi);
+                    match_at = ti;
+                    pi += 1;
+                } else if let Some(s) = star {
+                    pi = s + 1;
+                    match_at += 1;
+                    ti = match_at;
+                } else {
+                    return false;
+                }
+            }
+            while pi < pat.len() && pat[pi] == '*' {
+                pi += 1;
+            }
+            pi == pat.len()
+        }
+
+        let patterns = [
+            "",
+            "*",
+            "***",
+            "?",
+            "a*b*c",
+            "AMMO_*",
+            "*knife?",
+            "a*b***",
+            "*배터리?",
+            "방탄*조끼",
+            "물병?",
+            "*가*나*다",
+        ];
+        let texts = [
+            "",
+            "a",
+            "abc",
+            "axxxbxxxc",
+            "axxxbxxx",
+            "ammo_9MM",
+            "Ammo_",
+            "combat_knife1",
+            "combat_knife12",
+            "ab",
+            "중형배터리1",
+            "중형배터리12",
+            "배터리A",
+            "방탄조끼",
+            "방탄 경량 조끼",
+            "물병A",
+            "물병",
+            "가나다",
+            "가12나34다",
+            "가12나34",
+        ];
+        for pat in patterns {
+            for txt in texts {
+                assert_eq!(
+                    matches_pattern(pat, txt),
+                    reference(pat, txt),
+                    "mismatch for pattern={pat:?} text={txt:?}"
+                );
+            }
+        }
     }
 
     /// What: walking collects only items matching enabled pickup rules, while

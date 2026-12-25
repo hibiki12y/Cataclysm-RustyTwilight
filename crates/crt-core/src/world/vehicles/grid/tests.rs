@@ -162,3 +162,129 @@ fn a_reactor_feeds_the_vehicles_of_its_grid() {
     assert!(v.lights_on);
     assert!((1..500_000).contains(&v.battery_j));
 }
+
+/// Build a native grid with solar, wind, battery, watcher (transforms into
+/// `f_floor_lamp_on` once charge >= 5 kJ), steady consumer, two chargers, and
+/// a cabled vehicle battery so cached `Grids` exercise every branch.
+fn rich_grid(modern: bool) -> World<'static> {
+    let data = checkout::data();
+    let floor = Cell {
+        terrain: data.terrain("t_dirt").unwrap(),
+        furniture: None,
+    };
+    let mut cells = vec![floor; 24 * 24];
+    let put = |cells: &mut [Cell<'static>], x: usize, y: usize, id: &str| {
+        cells[y * 24 + x].furniture = Some(data.furniture(id).unwrap());
+    };
+    put(&mut cells, 2, 2, "f_cable_connector");
+    put(&mut cells, 3, 2, "f_battery_small");
+    put(&mut cells, 4, 2, "f_solar_unit_v2");
+    put(&mut cells, 5, 2, "f_turbine_unit");
+    put(&mut cells, 6, 2, "f_floor_lamp");
+    put(&mut cells, 7, 2, "f_charger");
+    put(&mut cells, 8, 2, "f_charger");
+    let mut map = Map::from_cells(data, 24, 24, cells);
+    map.native = Some(Arc::new(NativeFloor {
+        origin: [0, 0, 0],
+        saved: u128::MAX,
+        connections: [0; 6],
+        offsets: Default::default(),
+        sky: Default::default(),
+        sites: Default::default(),
+    }));
+    map.conditions = Some(Arc::new(Conditions {
+        fields: vec![],
+        batteries: vec![],
+        devices: vec![ActiveTile {
+            position: CONNECTOR,
+            last: 0,
+            state: TileState::Connector {
+                vehicles: vec![[10, 10, 0]],
+            },
+        }],
+    }));
+    let start_clock = Calendar::new(0, 8, 14).unwrap();
+    let mut w = World::new(map, Point { x: 7, y: 3 }).unwrap();
+    if modern {
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+    }
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_settlement(start_clock).unwrap();
+    w.enable_senses(start_clock).unwrap();
+    w.enable_environment(start_clock, 42).unwrap();
+    w.enable_vehicles(data.vehicle_catalog().unwrap(), start_clock)
+        .unwrap();
+    w.enable_vehicle_assembly().unwrap();
+    w.enable_vehicle_cables().unwrap();
+    w.spawn_vehicle("car", Point { x: 10, y: 10 }, Direction::East, 0)
+        .unwrap();
+    w.import_grid_entries();
+    let wiring = Wiring {
+        nodes: BTreeSet::from([[0, 0, 0]]),
+        links: vec![],
+    };
+    w.enable_native_networks(&wiring, BTreeSet::new()).unwrap();
+    let spool = w
+        .give_starting_item(data.item_kind("jumper_cable").unwrap())
+        .unwrap();
+    w.import_grid_cable(GridCable {
+        vehicle: 1,
+        mount: [0, 0],
+        target: [2, 2, 0],
+        item: spool,
+        cable: "jumper_cable".into(),
+        rank: 0,
+        carry_j: 0,
+    })
+    .unwrap();
+    charge(&mut w, 4_000);
+    // Drop a depleted battery cell on the first charger square.
+    let cell_kind = data.item_kind("light_battery_cell").unwrap();
+    w.place_item(Point { x: 7, y: 2 }, cell_kind, 1).unwrap();
+    w
+}
+
+/// What: advancing a native grid over 8 hours in one call produces a
+/// byte-identical `WorldSnapshot` to 480 separate 1-minute advances, for both
+/// legacy (`!modern`) and active-tile (`modern`) modes, and `accessible_charger`
+/// matches `grid_at`. Why: `[SAFE-4]` caches `Grids` across unchanged minutes
+/// and refreshes weather in place. How: clone `rich_grid`, step in bulk vs per
+/// minute for 8 hours, and assert byte-identical JSON snapshots.
+#[test]
+fn advancing_native_grid_in_one_span_matches_minute_steps() {
+    let minute = 60 * 100_u32;
+    for modern in [false, true] {
+        let mut bulk = rich_grid(modern);
+        let mut stepped = rich_grid(modern);
+        assert_eq!(
+            bulk.grid_charge_available(),
+            bulk.grid_at(Point { x: 7, y: 2 })
+                .unwrap()
+                .available_kj()
+                .min(u64::from(u32::MAX)) as u32
+        );
+        bulk.advance_time(480 * minute).unwrap();
+        for _ in 0..480 {
+            stepped.advance_time(minute).unwrap();
+        }
+        assert_eq!(
+            bulk.map()
+                .at(Point { x: 6, y: 2 })
+                .unwrap()
+                .furniture
+                .unwrap()
+                .id,
+            stepped
+                .map()
+                .at(Point { x: 6, y: 2 })
+                .unwrap()
+                .furniture
+                .unwrap()
+                .id,
+            "lamp switch mismatch (modern={modern})"
+        );
+        let a = serde_json::to_vec(&bulk.snapshot().unwrap()).unwrap();
+        let b = serde_json::to_vec(&stepped.snapshot().unwrap()).unwrap();
+        assert_eq!(a, b, "snapshot mismatch (modern={modern})");
+    }
+}

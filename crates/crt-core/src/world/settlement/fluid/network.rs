@@ -344,27 +344,21 @@ impl World<'_> {
             let Some(map) = self.zone_map(zone) else {
                 continue;
             };
+            let Some(site) = self.settlement.as_ref().and_then(|s| s.zones.get(zone)) else {
+                continue;
+            };
             let assigned = self.fluid_networks().and_then(|net| net.assigned.get(zone));
-            for y in 0..map.height() {
-                for x in 0..map.width() {
-                    let p = Point { x, y };
-                    if !grid.contains(&omt_at(map, p)) {
-                        continue;
-                    }
-                    if let Some(ml) = map
-                        .at(p)
-                        .and_then(|c| c.furniture)
-                        .and_then(|f| f.site.tank_ml)
-                    {
-                        let key = index(map, p);
-                        tanks.push(GridTank {
-                            zone: zone.to_owned(),
-                            key,
-                            ml: u64::from(ml),
-                            assigned: assigned.and_then(|t| t.get(&key)).cloned(),
-                        });
-                    }
+            for (&key, &ml) in &site.fluid_tanks {
+                let p = super::super::point(map, key);
+                if !grid.contains(&omt_at(map, p)) {
+                    continue;
                 }
+                tanks.push(GridTank {
+                    zone: zone.to_owned(),
+                    key,
+                    ml: u64::from(ml),
+                    assigned: assigned.and_then(|t| t.get(&key)).cloned(),
+                });
             }
         }
         tanks
@@ -667,8 +661,16 @@ impl World<'_> {
         outputs: &[(String, u64)],
         batches: u64,
     ) {
-        let stats = self.fluid_storage_stats_at(omt);
-        let mut store = stats.stored_by_type;
+        let grid = self.fluid_grid_at(omt);
+        let anchor = FluidNetworks::anchor(&grid);
+        let tanks = self.grid_tanks(&grid);
+        let capacity_ml = tanks.iter().fold(0_u64, |sum, t| sum.saturating_add(t.ml));
+        let mut store = self
+            .fluid_networks()
+            .and_then(|net| net.stores.get(&anchor))
+            .cloned()
+            .unwrap_or_default();
+        let stored_ml = stored_total(&store);
         let mut scale = batches as f64;
         for (id, ml) in inputs {
             scale = scale.min(store.get(id).copied().unwrap_or(0) as f64 / *ml as f64);
@@ -676,11 +678,9 @@ impl World<'_> {
         let net = outputs.iter().map(|o| o.1 as f64).sum::<f64>()
             - inputs.iter().map(|i| i.1 as f64).sum::<f64>();
         if net > 0.0 {
-            let free = stats.capacity_ml.saturating_sub(stats.stored_ml);
+            let free = capacity_ml.saturating_sub(stored_ml);
             scale = scale.min(free as f64 / net);
         }
-        let grid = self.fluid_grid_at(omt);
-        let tanks = self.grid_tanks(&grid);
         let used = |id: &str| {
             inputs
                 .iter()
@@ -900,26 +900,20 @@ impl World<'_> {
             let Some(map) = self.zone_map(zone) else {
                 continue;
             };
+            let Some(site) = self.settlement.as_ref().and_then(|s| s.zones.get(zone)) else {
+                continue;
+            };
             let assigned = self.fluid_networks().and_then(|net| net.assigned.get(zone));
-            for y in 0..map.height() {
-                for x in 0..map.width() {
-                    let p = Point { x, y };
-                    let Some(ml) = map
-                        .at(p)
-                        .and_then(|c| c.furniture)
-                        .and_then(|f| f.site.tank_ml)
-                    else {
-                        continue;
-                    };
-                    let other = assigned.and_then(|tiles| tiles.get(&index(map, p)));
-                    if (zone == self.active_zone() && p == skip)
-                        || !grid.contains(&omt_at(map, p))
-                        || other.is_some_and(|id| id != liquid)
-                    {
-                        continue;
-                    }
-                    room = room.saturating_add(u64::from(ml));
+            for (&key, &ml) in &site.fluid_tanks {
+                let p = super::super::point(map, key);
+                let other = assigned.and_then(|tiles| tiles.get(&key));
+                if (zone == self.active_zone() && p == skip)
+                    || !grid.contains(&omt_at(map, p))
+                    || other.is_some_and(|id| id != liquid)
+                {
+                    continue;
                 }
+                room = room.saturating_add(u64::from(ml));
             }
         }
         room

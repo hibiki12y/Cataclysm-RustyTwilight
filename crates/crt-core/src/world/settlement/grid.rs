@@ -38,15 +38,30 @@ impl Site {
             for x in 0..map.width() {
                 let p = Point { x, y };
                 let tile = map.at(p).expect("map cell");
-                if let Some(device) = tile.furniture.and_then(|f| f.site.device.as_ref()) {
-                    site.devices.insert(index(map, p), device.clone());
-                }
-                let countdown = tile
-                    .furniture
-                    .and_then(|f| f.site.special.as_ref())
-                    .filter(|s| matches!(s, ActiveSpecial::Countdown { .. }));
-                if let Some(countdown) = countdown {
-                    site.countdowns.insert(index(map, p), countdown.clone());
+                let key = index(map, p);
+                if let Some(f) = tile.furniture {
+                    if let Some(device) = f.site.device.as_ref() {
+                        site.devices.insert(key, device.clone());
+                    }
+                    if let Some(countdown) = f
+                        .site
+                        .special
+                        .as_ref()
+                        .filter(|s| matches!(s, ActiveSpecial::Countdown { .. }))
+                    {
+                        site.countdowns.insert(key, countdown.clone());
+                    }
+                    if let Some(ml) = f.site.tank_ml {
+                        site.fluid_tanks.insert(key, ml);
+                    }
+                    if let Some(rule) = f
+                        .site
+                        .fluid
+                        .as_deref()
+                        .filter(|r| !matches!(r, crate::catalog::FluidRule::Fixture { .. }))
+                    {
+                        site.fluid_rules.insert(key, rule.clone());
+                    }
                 }
             }
         }
@@ -219,6 +234,8 @@ impl World<'_> {
     fn accessible_charger(&self) -> Option<(Point, u32)> {
         let site = self.site()?;
         let native = self.has_native_networks();
+        let grids = native.then(|| self.native_grids(self.elapsed_moves));
+        let zone = self.active_zone();
         site.devices
             .iter()
             .filter_map(|(&i, device)| {
@@ -227,8 +244,8 @@ impl World<'_> {
                 {
                     return None;
                 }
-                let stored = if native {
-                    self.grid_at(p)?.available_kj()
+                let stored = if let Some(grids) = &grids {
+                    self.native_power_from(grids, zone, p)?.available_kj()
                 } else {
                     site.stored_kj
                 };

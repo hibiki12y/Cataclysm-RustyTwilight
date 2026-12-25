@@ -228,6 +228,9 @@ pub(in crate::world) struct Circuit {
     /// rounds them one by one.
     panels: Vec<u32>,
     turbines: Vec<u64>,
+    /// Weather-dependent devices cached so `run_networks` can refresh
+    /// solar/wind without rebuilding `Circuits` or `Links` every minute.
+    weather_sites: Vec<(String, Point, Node, Device)>,
 }
 
 impl Circuit {
@@ -304,7 +307,7 @@ impl Banks for Circuits {
 
 /// The grids of one moment together with the vehicles that hang on them.
 /// Without a cable and a connector list every path is the banks alone.
-struct Grids {
+pub(super) struct Grids {
     rows: Circuits,
     links: Links,
     capacities: Vec<u64>,
@@ -465,28 +468,29 @@ impl Grids {
     ) {
         self.transfer(settlement, fleet.as_deref_mut(), root, production, true);
         let devices = std::mem::take(&mut self.rows.get_mut(&root).expect("grid").devices);
-        for (zone, i, device) in devices {
+        for (zone, i, device) in &devices {
             match device {
                 Device::Steady {
                     kj,
                     period,
                     on_empty,
-                } if kj > 0 => {
-                    let cost = kj as u64 * ticks(period);
+                } if *kj > 0 => {
+                    let cost = *kj as u64 * ticks(*period);
                     let paid = self.payable(fleet.as_deref_mut(), root);
-                    if let Some(name) = on_empty.filter(|_| paid < cost) {
-                        switches.push((zone, i, name));
+                    if let Some(name) = on_empty.as_ref().filter(|_| paid < cost) {
+                        switches.push((zone.clone(), *i, name.clone()));
                     }
                     self.transfer(settlement, fleet.as_deref_mut(), root, cost, false);
                 }
                 Device::Watcher { min_kj, powered }
-                    if self.available(fleet.as_deref_mut(), root) >= u64::from(min_kj) =>
+                    if self.available(fleet.as_deref_mut(), root) >= u64::from(*min_kj) =>
                 {
-                    switches.push((zone, i, powered));
+                    switches.push((zone.clone(), *i, powered.clone()));
                 }
                 _ => {}
             }
         }
+        self.rows.get_mut(&root).expect("grid").devices = devices;
     }
 }
 
@@ -751,6 +755,10 @@ impl World<'_> {
         Some((power.stored_kj, power.capacity_kj))
     }
 
+    pub(super) fn native_grids(&self, now: u64) -> Grids {
+        self.grids(now)
+    }
+
     fn grids(&self, now: u64) -> Grids {
         let links = self
             .fleet
@@ -841,6 +849,15 @@ impl World<'_> {
                     _ => c.power.observe(map, p, d, sun, weather.as_ref()),
                 }
                 match d {
+                    Device::Solar { .. } if !modern => {
+                        c.weather_sites.push((id.clone(), p, node, d.clone()));
+                    }
+                    Device::Wind { .. } => {
+                        c.weather_sites.push((id.clone(), p, node, d.clone()));
+                    }
+                    _ => {}
+                }
+                match d {
                     Device::Battery { capacity } => {
                         let stored = site.banks.as_ref().expect("native bank")[&i];
                         c.power.stored_kj += u64::from(stored);
@@ -879,6 +896,58 @@ impl World<'_> {
         let zone = self.active_zone();
         let (_, root) = self.grid_node(zone, at)?;
         Some((root, self.native_power(zone, at)?.available_kj()))
+    }
+
+    fn refresh_circuit_weather(&self, rows: &mut Circuits, now: u64, modern: bool) {
+        let s = self.settlement.as_ref().expect("active settlement");
+        let weather = self
+            .environment
+            .as_ref()
+            .map(|e| self.map.catalog().weather_at(s.calendar, e.seed, now));
+        let sun = s.calendar.at(now).solar_light;
+        for c in rows.values_mut() {
+            if c.weather_sites.is_empty() {
+                continue;
+            }
+            if modern {
+                c.turbines.clear();
+                c.power.wind_watts = 0;
+            } else {
+                c.power.solar_watts = 0;
+                c.power.wind_watts = 0;
+            }
+            for (id, p, node, d) in &c.weather_sites {
+                let map = self.zone_map(id).expect("registered floor");
+                match d {
+                    Device::Wind { watts } if modern => {
+                        let wind = self.wind_at(map, *p, *node, weather.as_ref());
+                        let w = tiles::wind_watts(*watts, wind);
+                        c.turbines.push(w);
+                        c.power.wind_watts += w;
+                    }
+                    _ => c.power.observe(map, *p, d, sun, weather.as_ref()),
+                }
+            }
+        }
+    }
+
+    pub(super) fn native_power_from(
+        &self,
+        grids: &Grids,
+        zone: &str,
+        at: Point,
+    ) -> Option<GridPower> {
+        let (_, root) = self.grid_node(zone, at)?;
+        let mut power = grids
+            .rows
+            .get(&root)
+            .map_or(GridPower::default(), |c| c.power);
+        if grids.links.front(root).is_some() {
+            let order = grids.outside(root).expect("front vehicle");
+            let state = &self.fleet.as_ref().expect("linked").state;
+            power.vehicles_kj = Some(self.walk_charge_j(state, &grids.rows, &order) / 1000);
+        }
+        Some(power)
     }
 
     pub(super) fn native_power(&self, zone: &str, at: Point) -> Option<GridPower> {
@@ -963,6 +1032,8 @@ impl World<'_> {
         let modern = self.in_wave(gates::B_ACTIVE_TILES);
         let mut changed = false;
         let mut time = start;
+        let mut cached: Option<Grids> = None;
+        let mut cached_roots: Vec<Node> = Vec::new();
         // Chargers count elapsed minutes. Under the active tile rule
         // everything else follows the minutes of the calendar.
         while let Some(elapsed) = (time / minute_moves + 1).checked_mul(minute_moves) {
@@ -972,7 +1043,26 @@ impl World<'_> {
                 break;
             }
             let minute = time / minute_moves;
-            let mut grids = self.grids(time);
+            let mut grids = match cached.take() {
+                Some(mut g) => {
+                    let need_weather = if modern {
+                        boundary == Some(time)
+                            && calendar.ticks_between(time.saturating_sub(minute_moves), time, 300)
+                                > 0
+                    } else {
+                        minute % 5 == 0 || minute % 10 == 0
+                    };
+                    if need_weather {
+                        self.refresh_circuit_weather(&mut g.rows, time, modern);
+                    }
+                    g
+                }
+                None => {
+                    let g = self.grids(time);
+                    cached_roots = g.rows.keys().copied().collect();
+                    g
+                }
+            };
             let mut switches = vec![];
             // Every panel of this boundary shares one sum.
             let sunlight = if boundary == Some(time) && calendar.seconds(time) % 600 == 0 {
@@ -981,8 +1071,7 @@ impl World<'_> {
             } else {
                 0.0
             };
-            let roots = grids.rows.keys().copied().collect::<Vec<_>>();
-            for root in roots {
+            for &root in &cached_roots {
                 let settlement = self.settlement.as_mut().expect("native settlement");
                 let fleet = self.fleet.as_mut();
                 if !modern {
@@ -1002,16 +1091,18 @@ impl World<'_> {
                 }
                 let chargers =
                     std::mem::take(&mut grids.rows.get_mut(&root).expect("grid").chargers);
-                for (zone, p, watts) in chargers {
+                for (zone, p, watts) in &chargers {
                     // Carry fractional kJ across minute boundaries without
                     // adding a separate serializable timer for each tile.
-                    let energy = |m| u128::from(m) * u128::from(watts) * 60 / 1000;
+                    let energy = |m| u128::from(m) * u128::from(*watts) * 60 / 1000;
                     let limit = (energy(minute) - energy(minute - 1)) as u64;
                     let paid = grids.payable(self.fleet.as_mut(), root);
-                    let used = self.charge_ground_cells(&zone, p, limit.min(paid));
+                    let used = self.charge_ground_cells(zone, *p, limit.min(paid));
                     self.grid_transfer(&mut grids, root, used, false);
                 }
+                grids.rows.get_mut(&root).expect("grid").chargers = chargers;
             }
+            let switched = !switches.is_empty();
             let settlement = self.settlement.as_mut().expect("native settlement");
             let active = self.zones.active.as_deref().unwrap_or("valley");
             for (id, i, name) in switches {
@@ -1033,6 +1124,9 @@ impl World<'_> {
                     .get_mut(&id)
                     .expect("registered site")
                     .set_tile(map, p, cell);
+            }
+            if !switched {
+                cached = Some(grids);
             }
         }
         changed
