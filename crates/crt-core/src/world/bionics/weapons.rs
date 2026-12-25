@@ -7,7 +7,8 @@ use anyhow::{ensure, Context, Result};
 use super::super::{gates, World};
 use crate::{
     catalog::{DamageType, DamageUnit, Flash},
-    Item, ItemDefinition, Point,
+    world::combat::{AttackReport, Combatant, Impact},
+    BodyPart, Item, ItemDefinition, Point,
 };
 
 /// BN `BIO_CQB_LEVEL` (`src/character.cpp:7105`, `src/melee.cpp`).
@@ -17,7 +18,21 @@ const BIO_CQB_LEVEL: u8 = 5;
 const SHOCKWAVE_RADIUS: u16 = 3;
 const SHOCKWAVE_FORCE: u16 = 4;
 const SHOCKWAVE_STUN_MOVES: u64 = 200;
-const SHOCKWAVE_WALL_DAMAGE: u16 = 8;
+/// BN `sw.dam_mult`: the damage for each square of force that a wall or a
+/// body took away.
+const SHOCKWAVE_DAMAGE: u16 = 8;
+/// The parts that BN `game::knockback` tries on a person, one time in two
+/// each. Hands share the arms here.
+const SLAMMED: [BodyPart; 8] = [
+    BodyPart::Head,
+    BodyPart::ArmL,
+    BodyPart::ArmR,
+    BodyPart::ArmL,
+    BodyPart::ArmR,
+    BodyPart::Torso,
+    BodyPart::LegL,
+    BodyPart::LegR,
+];
 
 /// BN `bio_chain_lightning` jump range.
 const CHAIN_RANGE: u16 = 4;
@@ -60,7 +75,11 @@ impl World<'_> {
 
     /// Damage a monster through its armor and the normal death pipeline, so
     /// lethal hits cleanly remove the monster.
-    fn damage_monster_bionic(&mut self, slot: usize, units: &[DamageUnit]) -> bool {
+    pub(in crate::world) fn damage_monster_bionic(
+        &mut self,
+        slot: usize,
+        units: &[DamageUnit],
+    ) -> bool {
         let Some(idx) = self.monster_index(slot) else {
             return false;
         };
@@ -84,14 +103,49 @@ impl World<'_> {
         true
     }
 
+    /// A shot with the whole projectile rules (`ranged/implant.rs`).
+    fn shoot_implant_gun(&mut self, id: &str, target: Point) -> Result<BionicShot> {
+        let cost = self
+            .map
+            .catalog()
+            .bionic(id)
+            .map_or(0, |b| u64::from(b.activation_j));
+        ensure!(self.bionic_power_j() >= cost, "insufficient bionic power");
+        // Every refusal of the shot comes before it changes anything.
+        let (hits, moves) = self.fire_implant_gun(id, target)?;
+        self.pay_activation(id)?;
+        if self.hp > 0 {
+            self.advance_activity(moves)?;
+        }
+        Ok(BionicShot {
+            power_spent_j: cost,
+            hits,
+            target,
+        })
+    }
+
+    /// Aim the built-in gun of an implant, as with a gun in the hand.
+    pub fn aim_bionic(&mut self, id: &str, target: Point) -> Result<()> {
+        ensure!(self.combat_bionics(), "combat bionics are not active");
+        ensure!(self.hp > 0, "the survivor is dead");
+        ensure!(
+            matches!(id, "bio_laser" | "bio_chain_lightning") && self.has_bionic(id),
+            "this implant has no gun to aim"
+        );
+        self.aim_implant_gun(id, target)
+    }
+
     /// Fire `bio_laser` or `bio_chain_lightning` at `target`: the built-in
-    /// gun that the implant names, with bionic power as ammunition. The
-    /// charge of chain lightning jumps on to monsters near the last one.
+    /// gun that the implant names, with bionic power as ammunition. A game
+    /// without the ranged rules deals the gun's damage without a roll.
     pub(super) fn fire_bionic_weapon(&mut self, id: &str, target: Point) -> Result<BionicShot> {
         ensure!(self.combat_bionics(), "combat bionics are not active");
         ensure!(self.hp > 0, "the survivor is dead");
         let chain = id == "bio_chain_lightning";
         ensure!(chain || id == "bio_laser", "not a bionic weapon: {id}");
+        if self.ranged_enabled() {
+            return self.shoot_implant_gun(id, target);
+        }
         let data = self.map.catalog();
         let gun = data
             .bionic(id)
@@ -176,9 +230,10 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Trigger `bio_shockwave` (`src/bionics.cpp:1014-1025`): knocks back
-    /// living monsters within radius 3 up to 4 tiles away from the survivor,
-    /// deals collision damage against impassable terrain, and stuns them.
+    /// Trigger `bio_shockwave` (`src/bionics.cpp:1014-1025`,
+    /// `explosion_funcs::shockwave`): push every monster and person within
+    /// three squares four squares away, stun them, and hurt those that a wall
+    /// or a body stops. The survivor is never pushed.
     pub(super) fn bionic_shockwave(&mut self) -> Result<usize> {
         ensure!(self.combat_bionics(), "combat bionics are not active");
         ensure!(self.hp > 0, "the survivor is dead");
@@ -193,6 +248,16 @@ impl World<'_> {
             .map(|m| m.spawn_index)
             .collect();
         victims.sort_unstable();
+        let mut people: Vec<u32> = self
+            .npcs()
+            .filter(|n| {
+                n.alive()
+                    && n.zone == self.active_zone()
+                    && chebyshev(n.position, origin) <= SHOCKWAVE_RADIUS
+            })
+            .map(|n| n.id)
+            .collect();
+        people.sort_unstable();
 
         let mut pushed = 0_usize;
         for slot in victims {
@@ -204,55 +269,101 @@ impl World<'_> {
             else {
                 continue;
             };
-            let dx = (i32::from(pos.x) - i32::from(origin.x)).signum();
-            let dy = (i32::from(pos.y) - i32::from(origin.y)).signum();
-            if dx == 0 && dy == 0 {
+            let Some((to, left)) = self.pushed_to(origin, pos) else {
                 continue;
-            }
-            let mut cur = pos;
-            let mut slammed = false;
-            for _ in 0..SHOCKWAVE_FORCE {
-                let nx = i32::from(cur.x) + dx;
-                let ny = i32::from(cur.y) + dy;
-                if nx < 0 || ny < 0 {
-                    slammed = true;
-                    break;
-                }
-                let next = Point {
-                    x: nx as u16,
-                    y: ny as u16,
-                };
-                let open = self.map.at(next).is_some_and(|c| c.move_cost().is_some());
-                let occupied = next == origin
-                    || self.npc_at(next).is_some()
-                    || self.vehicle_at(next).is_some()
-                    || self.zombies.iter().any(|m| m.hp > 0 && m.position == next);
-                if !open || occupied {
-                    slammed = true;
-                    break;
-                }
-                cur = next;
-            }
+            };
             if let Some(m) = self.zombies.iter_mut().find(|m| m.spawn_index == slot) {
-                if cur != pos {
-                    m.position = cur;
+                if to != pos {
+                    m.position = to;
                     pushed += 1;
                 }
-                m.timers.stunned_until = m.stunned_until().max(now + SHOCKWAVE_STUN_MOVES);
+                let stun = SHOCKWAVE_STUN_MOVES + u64::from(left) * 100;
+                m.timers.stunned_until = m.stunned_until().max(now + stun);
             }
-            if slammed {
+            if left > 0 {
                 self.damage_monster_bionic(
                     slot,
                     &[DamageUnit {
                         kind: DamageType::Bash,
-                        amount: SHOCKWAVE_WALL_DAMAGE,
+                        amount: SHOCKWAVE_DAMAGE * left,
                         penetration: 0,
                     }],
                 );
             }
         }
+        for id in people {
+            pushed += usize::from(self.shockwave_person(id, origin));
+        }
         self.advance_activity(100)?;
         Ok(pushed)
+    }
+
+    /// Where the wave sends a body at `pos`, and the squares of force that
+    /// are left when something stops it.
+    fn pushed_to(&self, origin: Point, pos: Point) -> Option<(Point, u16)> {
+        let dx = (i32::from(pos.x) - i32::from(origin.x)).signum();
+        let dy = (i32::from(pos.y) - i32::from(origin.y)).signum();
+        if dx == 0 && dy == 0 {
+            return None;
+        }
+        let mut cur = pos;
+        for step in 0..SHOCKWAVE_FORCE {
+            let next = u16::try_from(i32::from(cur.x) + dx)
+                .ok()
+                .zip(u16::try_from(i32::from(cur.y) + dy).ok())
+                .map(|(x, y)| Point { x, y })
+                .filter(|&next| {
+                    self.map.at(next).is_some_and(|c| c.move_cost().is_some())
+                        && next != origin
+                        && self.npc_at(next).is_none()
+                        && self.vehicle_at(next).is_none()
+                        && !self.zombies.iter().any(|m| m.hp > 0 && m.position == next)
+                });
+            let Some(next) = next else {
+                return Some((cur, SHOCKWAVE_FORCE - step));
+            };
+            cur = next;
+        }
+        Some((cur, 0))
+    }
+
+    /// The wave on a resident. A passenger stays in the seat.
+    fn shockwave_person(&mut self, id: u32, origin: Point) -> bool {
+        let Some(pos) = self.npc(id).map(|n| n.position) else {
+            return false;
+        };
+        if self.vehicle_at(pos).is_some() {
+            return false;
+        }
+        let Some((to, left)) = self.pushed_to(origin, pos) else {
+            return false;
+        };
+        if to != pos {
+            self.npc_mut(id).position = to;
+            self.enter_resident_web(id);
+        }
+        if left > 0 {
+            self.anger(id);
+            for part in SLAMMED {
+                if self.implant_roll(2) != 0 || !self.npc(id).is_some_and(|n| n.alive()) {
+                    continue;
+                }
+                let units = [DamageUnit {
+                    kind: DamageType::Bash,
+                    amount: SHOCKWAVE_DAMAGE * left,
+                    penetration: 0,
+                }];
+                let mut report = AttackReport::landed(Combatant::Player, Combatant::Resident(id));
+                report.part = Some(part);
+                self.hit_resident(id, report, Impact::ordinary(&units));
+            }
+            if let Some(name) = self.npc(id).filter(|n| !n.alive()).map(|n| n.name.clone()) {
+                self.happened(crate::Happening::KillPerson { name });
+                self.notify_npc_killed();
+                self.release_dead_riders();
+            }
+        }
+        to != pos
     }
 
     /// BN `bio_cqb` melee skill override: while active, raises melee/unarmed/

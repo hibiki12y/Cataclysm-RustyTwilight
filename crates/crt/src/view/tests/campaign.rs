@@ -4,6 +4,7 @@ mod ablaze;
 mod arson;
 mod bionic_powers;
 mod blast;
+mod builtin_guns;
 mod character;
 mod community;
 mod crafting;

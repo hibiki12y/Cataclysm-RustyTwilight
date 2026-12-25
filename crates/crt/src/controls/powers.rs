@@ -1017,8 +1017,12 @@ impl Session<'_> {
             }
             // A translocation spell asks for its gate first.
             '.' if menu.travels(world) => self.open_panel(super::translocator::ID)?,
-            '.' => {
-                let result = menu.apply(&mut self.mission);
+            '.' | '+' if key == '.' || menu.gun_aims(world) => {
+                let result = if key == '+' {
+                    menu.aim_implant(&mut self.mission)
+                } else {
+                    menu.apply(&mut self.mission)
+                };
                 menu.blocked = result.is_err();
                 let command = result?;
                 self.cancel();

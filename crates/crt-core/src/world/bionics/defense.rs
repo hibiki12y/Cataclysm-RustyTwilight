@@ -30,6 +30,17 @@ pub(super) fn switch_in_wave(id: &str, wave: Option<crate::Wave>) -> bool {
     wave.is_some_and(|w| w.reaches(gates::SM_BIONIC_COMBAT)) && DEFENSE_SWITCHES.contains(&id)
 }
 
+/// BN's three warnings when `bio_ads` powers down on a hit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ShieldNote {
+    /// Stored charge was zero, so the hit bypassed the shield and stopped it.
+    Interrupted,
+    /// Stored charge softened the hit, then ran empty.
+    Depleted,
+    /// Stored charge softened a heavy hit, ran empty, and shorted the implant.
+    Shorted,
+}
+
 /// Optional persisted state for `bio_ads` and `bio_time_freeze`. Omitted from
 /// snapshots whenever all fields are zero/empty.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -203,6 +214,11 @@ impl World<'_> {
         elapsed - used
     }
 
+    /// BN's three warnings when `bio_ads` powers down on a hit.
+    pub fn shield_note(&self) -> Option<ShieldNote> {
+        self.shield_note
+    }
+
     /// Whether a shorted-out `bio_ads` still refuses to start.
     pub(super) fn shield_shorted(&self) -> bool {
         self.bionics
@@ -241,6 +257,7 @@ impl World<'_> {
         let Some(b) = &mut self.bionics else {
             return amount;
         };
+        let note = &mut self.shield_note;
         let mut def = b.defense.unwrap_or_default();
         let cost = u64::from(amount) * ADS_COST_PER_DAMAGE_J;
         def.ads_hit_timer = ADS_HIT_SLOW_TURNS;
@@ -251,12 +268,18 @@ impl World<'_> {
         } else {
             b.active.remove(SHIELD);
             if def.ads_stored_j == 0 {
+                *note = Some(ShieldNote::Interrupted);
                 amount
             } else {
                 def.ads_stored_j = 0;
                 if cost >= shatter_j {
+                    if def.ads_down == 0 {
+                        *note = Some(ShieldNote::Shorted);
+                    }
                     let over = (cost - (shatter_j - 5_000)) / 1000 / 5;
                     def.ads_down = def.ads_down.saturating_add(over as u32);
+                } else {
+                    *note = Some(ShieldNote::Depleted);
                 }
                 softened
             }

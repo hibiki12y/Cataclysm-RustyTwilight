@@ -64,6 +64,9 @@ pub(crate) struct FiringEffects {
     /// WIDE, SHOT or BOUNCE.
     #[serde(skip)]
     pub(crate) wide: bool,
+    /// BOUNCE: the built-in gun goes on to another creature.
+    #[serde(skip)]
+    pub(crate) bounces: bool,
 }
 
 impl FiringEffects {
@@ -86,6 +89,7 @@ impl FiringEffects {
             wide: ["WIDE", "SHOT", "BOUNCE"]
                 .iter()
                 .any(|&key| tags.contains(key)),
+            bounces: tags.contains("BOUNCE"),
         }
     }
 }

@@ -11,6 +11,7 @@ mod flash;
 pub(in crate::world) use flash::Bomb;
 pub use flash::BombSource;
 pub(super) mod flight;
+mod implant;
 mod imported;
 mod incendiaries;
 mod natural;
@@ -390,6 +391,7 @@ impl World<'_> {
                 .gun_stats(weapon)
                 .or_else(|| self.ups_gun(weapon))
                 .or_else(|| self.mech_gun().map(|(_, gun)| gun))
+                .or_else(|| self.map.catalog().mounted_gun(weapon).map(|(_, gun)| gun))
                 .expect("gun")
                 .sight_dispersion,
         ) + penalty;
