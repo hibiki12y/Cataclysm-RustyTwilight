@@ -125,6 +125,10 @@ pub fn spread_signal(
 }
 
 /// Reverse Dijkstra over 1-tile-bordered `costs` from `goal` toward `origin`.
+///
+/// Exact `best` parity across backends holds for `best[origin]` and all tiles
+/// with `best < best[origin]` (equal-cost tie-pop order can differ at
+/// `best == best[origin]` on arbitrary zero-cost chains).
 pub fn dijkstra_grid(
     costs: &DijkstraCostSoA,
     scratch: &mut DijkstraScratchSoA,

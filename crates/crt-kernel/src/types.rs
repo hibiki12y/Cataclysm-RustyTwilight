@@ -59,19 +59,24 @@ impl BitGrid256 {
         }
     }
 
-    /// Read bit `(x, y)`. Returns `false` if out of logical bounds.
+    /// Read bit `(x, y)`. Returns `false` if out of logical or backing bounds.
     #[inline]
     pub fn get(&self, x: u16, y: u16) -> bool {
-        if x >= self.width || y >= self.height {
+        if x >= self.width
+            || y >= self.height
+            || usize::from(x) >= BIT_GRID_SIDE
+            || usize::from(y) >= BIT_GRID_SIDE
+        {
             return false;
         }
         let xi = usize::from(x);
         (self.rows[usize::from(y)][xi >> 6] & (1_u64 << (xi & 63))) != 0
     }
 
-    /// Set or clear bit `(x, y)`. Panics if out of logical bounds.
+    /// Set or clear bit `(x, y)`. Panics if out of logical or backing bounds.
     #[inline]
     pub fn set(&mut self, x: u16, y: u16, value: bool) {
+        self.assert_bounds();
         assert!(x < self.width && y < self.height);
         let xi = usize::from(x);
         let mask = 1_u64 << (xi & 63);
@@ -81,6 +86,17 @@ impl BitGrid256 {
         } else {
             *word &= !mask;
         }
+    }
+
+    /// Assert that logical dimensions fit within the fixed backing array.
+    #[inline]
+    pub(crate) fn assert_bounds(&self) {
+        assert!(
+            usize::from(self.width) <= BIT_GRID_SIDE && usize::from(self.height) <= BIT_GRID_SIDE,
+            "BitGrid256 dimensions ({}, {}) exceed {BIT_GRID_SIDE}",
+            self.width,
+            self.height
+        );
     }
 }
 
@@ -227,13 +243,13 @@ const fn angular_wedge(r: usize, c: usize) -> u64 {
 }
 
 /// Maps row-column `(r, c)` (`0 <= c <= r <= 60`) to its angular bin `0..64`
-/// (computed with pure integer division: `min(63, (c * 64 + r / 2) / r)`).
+/// covering `[bin / 64, (bin + 1) / 64)` (`(c * 64) / r`, clamped to `63`).
 #[inline]
 pub const fn octant_angle_bin(r: usize, c: usize) -> usize {
     if r == 0 {
         return 0;
     }
-    let bin = (c * 64 + r / 2) / r;
+    let bin = (c * 64) / r;
     if bin > 63 {
         63
     } else {

@@ -12,6 +12,7 @@ use crate::types::{
 ///
 /// Intervening squares only: `from` and `to` themselves do not block sight.
 pub fn los_ray(opaque: &BitGrid256, from: [u16; 2], to: [u16; 2]) -> bool {
+    opaque.assert_bounds();
     assert!(from[0] < opaque.width && from[1] < opaque.height);
     assert!(to[0] < opaque.width && to[1] < opaque.height);
     let (mut x, mut y) = (i32::from(from[0]), i32::from(from[1]));
@@ -54,6 +55,8 @@ pub fn fov_bresenham_box(
     radius: u16,
     visible: &mut BitGrid256,
 ) {
+    opaque.assert_bounds();
+    visible.assert_bounds();
     assert!(origin[0] < opaque.width && origin[1] < opaque.height);
     assert_eq!(opaque.width, visible.width);
     assert_eq!(opaque.height, visible.height);
@@ -189,6 +192,8 @@ pub fn fov_shadowcast60(
     radius: u16,
     visible: &mut BitGrid256,
 ) {
+    opaque.assert_bounds();
+    visible.assert_bounds();
     assert!(origin[0] < opaque.width && origin[1] < opaque.height);
     assert_eq!(opaque.width, visible.width);
     assert_eq!(opaque.height, visible.height);
@@ -203,8 +208,9 @@ pub fn fov_shadowcast60(
     }
 }
 
-/// Exact single-sweep relaxation of [`ScentBox32`] using Gauss-Seidel top-to-bottom
-/// then bottom-to-top updates. Returns `(sweeps_performed)`.
+/// Exact relaxation of [`ScentBox32`] using row-Jacobi horizontal reads and
+/// vertical Gauss-Seidel top-to-bottom then bottom-to-top sweeps. Returns the
+/// number of sweeps performed.
 ///
 /// Matches `Signal::Scent.spread` (`crates/crt-core/src/world/senses/field.rs:30-118`)
 /// identically at the fixed point, including sealed diagonal corners.
@@ -220,8 +226,9 @@ pub fn spread_scent_box32(box32: &mut ScentBox32) -> u32 {
         let forward = sweeps & 1 == 0;
         for step in 0..rows {
             let y = if forward { 1 + step } else { rows - step };
+            let cur = box32.state[y];
             for x in 1..=30 {
-                let st_curr = box32.state[y][x];
+                let st_curr = cur[x];
                 let p_above = box32.pass[y - 1][x];
                 let p_below = box32.pass[y + 1][x];
                 let p_west = box32.pass[y][x - 1];
@@ -230,8 +237,8 @@ pub fn spread_scent_box32(box32: &mut ScentBox32) -> u32 {
                 let mut best = box32.state[y - 1][x];
                 best = best.max(box32.state[y - 1][x - 1] & (p_above | p_west));
                 best = best.max(box32.state[y - 1][x + 1] & (p_above | p_east));
-                best = best.max(box32.state[y][x - 1]);
-                best = best.max(box32.state[y][x + 1]);
+                best = best.max(cur[x - 1]);
+                best = best.max(cur[x + 1]);
                 best = best.max(box32.state[y + 1][x]);
                 best = best.max(box32.state[y + 1][x - 1] & (p_below | p_west));
                 best = best.max(box32.state[y + 1][x + 1] & (p_below | p_east));
@@ -251,7 +258,9 @@ pub fn spread_scent_box32(box32: &mut ScentBox32) -> u32 {
 }
 
 /// General monotonic 8-neighbor signal spread (`Scent` or `Sound`) over `bbox`
-/// clamped to `0..width`/`0..height`. Returns sweeps executed until convergence.
+/// clamped to `0..width`/`0..height`, using row-Jacobi horizontal reads and
+/// vertical Gauss-Seidel sweeps. Returns sweeps executed until convergence or
+/// `max_sweeps`.
 pub fn spread_signal(
     costs: &SignalCostSoA,
     state: &mut SignalStateSoA,
@@ -279,6 +288,7 @@ pub fn spread_signal(
     }
     let w = costs.width;
     let h = costs.height;
+    let mut row_buf = vec![0_u8; w];
     let mut sweeps = 0_u32;
     while sweeps < u32::from(max_sweeps) {
         let mut changed = false;
@@ -287,9 +297,10 @@ pub fn spread_signal(
         for step in 0..dy_count {
             let y = if forward { y0 + step } else { y1 - 1 - step };
             let row = y * w;
+            row_buf.copy_from_slice(&state.values[row..row + w]);
             for x in x0..x1 {
                 let idx = row + x;
-                let curr = state.values[idx];
+                let curr = row_buf[x];
                 let card_loss = costs.card_loss[idx];
                 let diag_loss = costs.diag_loss[idx];
 
@@ -312,10 +323,10 @@ pub fn spread_signal(
                     }
                 }
                 if x > 0 {
-                    card_best = card_best.max(state.values[idx - 1]);
+                    card_best = card_best.max(row_buf[x - 1]);
                 }
                 if x + 1 < w {
-                    card_best = card_best.max(state.values[idx + 1]);
+                    card_best = card_best.max(row_buf[x + 1]);
                 }
                 if y + 1 < h {
                     card_best = card_best.max(state.values[idx + w]);
@@ -352,6 +363,9 @@ pub fn spread_signal(
 ///
 /// Coordinates `origin` and `goal` are 1-based interior indices (`1..=width`,
 /// `1..=height`). Returns `true` iff `origin` is reachable within `limit`.
+/// Exact `best` parity across backends holds for `best[origin]` and all tiles
+/// with `best < best[origin]` (equal-cost tie-pop order can differ at
+/// `best == best[origin]` on arbitrary zero-cost chains).
 pub fn dijkstra_grid(
     costs: &DijkstraCostSoA,
     scratch: &mut DijkstraScratchSoA,
@@ -442,37 +456,24 @@ pub fn skip_json_ws(text: &[u8]) -> usize {
 }
 
 /// Rotate an integer vehicle part offset `(dx, dy)` by heading index `0..8`
-/// (`0` = East `(1, 0)`, clockwise in screen coords where `+y` is South).
+/// (`0` = East, clockwise in screen coords where `+y` is South), matching
+/// `crt_core::world::vehicles::turned` square-ring bijection exactly.
 #[inline]
 pub fn rotate_heading(offset: [i16; 2], heading: usize) -> [i16; 2] {
-    rotate_45(offset, heading & 7)
-}
-
-#[inline]
-fn rotate_45(offset: [i16; 2], heading: usize) -> [i16; 2] {
-    let (dx, dy) = (i32::from(offset[0]), i32::from(offset[1]));
-    // Integer approximation matching BN's 45-degree cos/sin = 7071 / 10000 rounded to nearest.
-    let (cos_m, sin_m) = match heading & 7 {
-        0 => (10_000, 0),
-        1 => (7_071, 7_071),
-        2 => (0, 10_000),
-        3 => (-7_071, 7_071),
-        4 => (-10_000, 0),
-        5 => (-7_071, -7_071),
-        6 => (0, -10_000),
-        _ => (7_071, -7_071),
+    let (x, y) = (i32::from(offset[0]), i32::from(offset[1]));
+    let r = x.abs().max(y.abs());
+    let (a, b) = ((x - y).clamp(-r, r), (x + y).clamp(-r, r));
+    let (rx, ry) = match heading & 7 {
+        0 => (x, y),   // East
+        1 => (a, b),   // SouthEast
+        2 => (-y, x),  // South
+        3 => (-b, a),  // SouthWest
+        4 => (-x, -y), // West
+        5 => (-a, -b), // NorthWest
+        6 => (y, -x),  // North
+        _ => (b, -a),  // NorthEast
     };
-    let round_div = |num: i32| {
-        if num >= 0 {
-            (num + 5_000) / 10_000
-        } else {
-            (num - 5_000) / 10_000
-        }
-    };
-    [
-        round_div(dx * cos_m - dy * sin_m) as i16,
-        round_div(dx * sin_m + dy * cos_m) as i16,
-    ]
+    [rx as i16, ry as i16]
 }
 
 /// Build pre-rotated `[u64; 32]` footprint bitboards for all 8 headings from
@@ -490,7 +491,7 @@ pub fn build_autodrive_bitboards(
     };
     for (heading, grid) in boards.masks.iter_mut().enumerate() {
         for &offset in offsets {
-            let [rx, ry] = rotate_45(offset, heading);
+            let [rx, ry] = rotate_heading(offset, heading);
             let col = i32::from(rx) + i32::from(anchor_x);
             let row = i32::from(ry) + i32::from(anchor_y);
             assert!(
@@ -511,6 +512,7 @@ pub fn footprint_clear(
     pos: [i16; 2],
     heading: usize,
 ) -> bool {
+    blocked.assert_bounds();
     let mask_rows = &boards.masks[heading & 7];
     let base_x = i32::from(pos[0]) - i32::from(boards.anchor_x);
     let base_y = i32::from(pos[1]) - i32::from(boards.anchor_y);

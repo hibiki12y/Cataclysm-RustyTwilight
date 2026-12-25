@@ -34,6 +34,7 @@ pub(crate) fn detected() -> bool {
 
 /// Safe public entry point for `[TIER-1.1]` branchless single-ray Bresenham LOS.
 pub(crate) fn los_ray(opaque: &BitGrid256, from: [u16; 2], to: [u16; 2]) -> bool {
+    opaque.assert_bounds();
     assert!(from[0] < opaque.width && from[1] < opaque.height);
     assert!(to[0] < opaque.width && to[1] < opaque.height);
     // Safety: caller verified `detected()`; bounds assertions guarantee in-bounds row/word reads.
@@ -129,6 +130,8 @@ pub(crate) fn fov_bresenham_box(
     radius: u16,
     visible: &mut BitGrid256,
 ) {
+    opaque.assert_bounds();
+    visible.assert_bounds();
     assert!(origin[0] < opaque.width && origin[1] < opaque.height);
     assert_eq!(opaque.width, visible.width);
     assert_eq!(opaque.height, visible.height);
@@ -139,7 +142,7 @@ pub(crate) fn fov_bresenham_box(
     let y1 = origin[1].saturating_add(radius).min(opaque.height - 1);
     for y in y0..=y1 {
         let mut x = x0;
-        while x + 7 <= x1 {
+        while x1.saturating_sub(x) >= 7 {
             // Safety: caller verified `detected()`; all 8 endpoints lie in `0..opaque.width`.
             let mask = unsafe { los_batch8_avx2(opaque, origin, x, y) };
             for lane in 0..8_u16 {
@@ -238,7 +241,6 @@ unsafe fn los_batch8_avx2(opaque: &BitGrid256, origin: [u16; 2], x_start: u16, t
             "vmovdqa  ymm5, ymmword ptr [{b} + 384]",  // clear (-1 / 0)
             "vmovdqa  ymm6, ymmword ptr [{b} + 320]",  // deq (-1 / 0)
             "vpxor    ymm13, ymm13, ymm13",            // zero
-            "vpcmpeqd ymm14, ymm14, ymm14",            // all-ones (-1)
             "vpbroadcastd ymm15, dword ptr [{c31}]",   // 31
             "2:",
             "vptest   ymm4, ymm4",
@@ -293,7 +295,7 @@ unsafe fn los_batch8_avx2(opaque: &BitGrid256, origin: [u16; 2], x_start: u16, t
             out("ymm0") _, out("ymm1") _, out("ymm2") _, out("ymm3") _,
             out("ymm4") _, out("ymm5") _, out("ymm6") _, out("ymm7") _,
             out("ymm8") _, out("ymm9") _, out("ymm10") _, out("ymm11") _,
-            out("ymm13") _, out("ymm14") _, out("ymm15") _,
+            out("ymm13") _, out("ymm15") _,
             options(nostack, readonly),
         );
     }
@@ -307,6 +309,8 @@ pub(crate) fn fov_shadowcast60(
     radius: u16,
     visible: &mut BitGrid256,
 ) {
+    opaque.assert_bounds();
+    visible.assert_bounds();
     assert!(origin[0] < opaque.width && origin[1] < opaque.height);
     assert_eq!(opaque.width, visible.width);
     assert_eq!(opaque.height, visible.height);
@@ -583,31 +587,36 @@ pub(crate) fn spread_signal(
     }
     let w = costs.width;
     let h = costs.height;
+    let mut row_buf = vec![0_u8; w];
     let mut sweeps = 0_u32;
     while sweeps < u32::from(max_sweeps) {
         let mut changed = false;
         let forward = sweeps & 1 == 0;
         for step in 0..(y1 - y0) {
             let y = if forward { y0 + step } else { y1 - 1 - step };
+            let row = y * w;
+            row_buf.copy_from_slice(&state.values[row..row + w]);
             let mut x = x0;
             // Fast 32-byte interior spans where all 8 neighbors stay inside the grid.
             if y > 0 && y + 1 < h {
                 let inner_start = x0.max(1);
                 let inner_end = x1.min(w.saturating_sub(1));
                 while x < inner_start && x < x1 {
-                    changed |= update_signal_cell(costs, state, w, h, x, y, seal_diagonals);
+                    changed |=
+                        update_signal_cell(costs, &row_buf, state, w, h, x, y, seal_diagonals);
                     x += 1;
                 }
                 while x + 32 <= inner_end {
                     // Safety: caller verified `detected()`; `1 <= x`, `x + 32 <= w - 1`, `1 <= y < h - 1`,
-                    // so every `y-1/y/y+1` and `x-1..x+33` access is strictly inside `0..len`.
-                    changed |=
-                        unsafe { update_signal_span32_avx2(costs, state, w, x, y, seal_diagonals) };
+                    // so every `y-1/y/y+1` and `x-1..x+33` access is strictly inside `0..len`/`0..w`.
+                    changed |= unsafe {
+                        update_signal_span32_avx2(costs, &row_buf, state, w, x, y, seal_diagonals)
+                    };
                     x += 32;
                 }
             }
             while x < x1 {
-                changed |= update_signal_cell(costs, state, w, h, x, y, seal_diagonals);
+                changed |= update_signal_cell(costs, &row_buf, state, w, h, x, y, seal_diagonals);
                 x += 1;
             }
         }
@@ -620,8 +629,10 @@ pub(crate) fn spread_signal(
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn update_signal_cell(
     costs: &SignalCostSoA,
+    row_buf: &[u8],
     state: &mut SignalStateSoA,
     w: usize,
     h: usize,
@@ -630,7 +641,7 @@ fn update_signal_cell(
     seal_diagonals: bool,
 ) -> bool {
     let idx = y * w + x;
-    let curr = state.values[idx];
+    let curr = row_buf[x];
     let mut card_best = 0_u8;
     let mut diag_best = 0_u8;
     let p_n = if y > 0 { costs.pass[idx - w] } else { 0 };
@@ -649,10 +660,10 @@ fn update_signal_cell(
         }
     }
     if x > 0 {
-        card_best = card_best.max(state.values[idx - 1]);
+        card_best = card_best.max(row_buf[x - 1]);
     }
     if x + 1 < w {
-        card_best = card_best.max(state.values[idx + 1]);
+        card_best = card_best.max(row_buf[x + 1]);
     }
     if y + 1 < h {
         card_best = card_best.max(state.values[idx + w]);
@@ -677,78 +688,107 @@ fn update_signal_cell(
     }
 }
 
-/// Update 32 interior cells `(x..x+32, y)` with distinct cardinal/diagonal losses
-/// and optional sealed-corner gating using unaligned AVX2 loads in `core::arch::asm!`.
+/// Update 32 interior cells `(x..x+32, y)` reading horizontal neighbors from
+/// `row_buf` (exact row-Jacobi) while writing to `state.values`.
 #[target_feature(enable = "avx2")]
 unsafe fn update_signal_span32_avx2(
     costs: &SignalCostSoA,
+    row_buf: &[u8],
     state: &mut SignalStateSoA,
     w: usize,
     x: usize,
     y: usize,
     seal_diagonals: bool,
 ) -> bool {
+    #[repr(C)]
+    struct SpanArgs {
+        st_up: *const u8,
+        st_dn: *const u8,
+        row_cur: *const u8,
+        st_out: *mut u8,
+        ps_up: *const u8,
+        ps_cur: *const u8,
+        ps_dn: *const u8,
+        card_ls: *const u8,
+        diag_ls: *const u8,
+    }
     let idx = y * w + x;
     let st = state.values.as_mut_ptr();
-    let card_ls = costs.card_loss.as_ptr();
-    let diag_ls = costs.diag_loss.as_ptr();
     let ps = costs.pass.as_ptr();
+    // Safety: caller guarantees `x >= 1`, `x + 32 <= w - 1`, `y >= 1`, `y + 1 < h`,
+    // so every pointer offset stays strictly within its allocation.
+    let args = unsafe {
+        SpanArgs {
+            st_up: st.add(idx - w),
+            st_dn: st.add(idx + w),
+            row_cur: row_buf.as_ptr().add(x),
+            st_out: st.add(idx),
+            ps_up: ps.add(idx - w),
+            ps_cur: ps.add(idx),
+            ps_dn: ps.add(idx + w),
+            card_ls: costs.card_loss.as_ptr().add(idx),
+            diag_ls: costs.diag_loss.as_ptr().add(idx),
+        }
+    };
     let seal = u8::from(seal_diagonals);
     let mut changed: u8;
     // Safety: caller guarantees `x >= 1`, `x + 32 <= w - 1`, `y >= 1`, `y + 1 < h`,
-    // so all 32-byte windows around `idx - w`, `idx`, and `idx + w` are in bounds.
+    // so all 32-byte windows around `idx - w`, `idx`, `idx + w`, and `row_buf[x]` are in bounds.
     unsafe {
         asm!(
-            "vmovdqu ymm0, ymmword ptr [{st_up}]",
-            "vmovdqu ymm1, ymmword ptr [{st_cur}]",
-            "vmovdqu ymm2, ymmword ptr [{st_dn}]",
-            // Cardinal max: N, S, W, E
+            "mov     r8,  qword ptr [{a} + 0]",     // st_up
+            "mov     r9,  qword ptr [{a} + 8]",     // st_dn
+            "mov     r10, qword ptr [{a} + 16]",    // row_cur
+            "vmovdqu ymm0, ymmword ptr [r8]",
+            "vmovdqu ymm1, ymmword ptr [r10]",
+            "vmovdqu ymm2, ymmword ptr [r9]",
+            // Cardinal max: N, S, W, E (W/E from row snapshot)
             "vpmaxub ymm3, ymm0, ymm2",
-            "vpmaxub ymm3, ymm3, ymmword ptr [{st_cur} - 1]",
-            "vpmaxub ymm3, ymm3, ymmword ptr [{st_cur} + 1]",
+            "vpmaxub ymm3, ymm3, ymmword ptr [r10 - 1]",
+            "vpmaxub ymm3, ymm3, ymmword ptr [r10 + 1]",
             // Diagonal candidates: NW, NE, SW, SE
             "test {seal}, {seal}",
             "jz 2f",
-            "vmovdqu ymm6, ymmword ptr [{ps_up}]",
-            "vmovdqu ymm7, ymmword ptr [{ps_dn}]",
-            "vmovdqu ymm8, ymmword ptr [{ps_cur} - 1]",
-            "vmovdqu ymm9, ymmword ptr [{ps_cur} + 1]",
+            "mov     r10, qword ptr [{a} + 32]",    // ps_up
+            "mov     r11, qword ptr [{a} + 48]",    // ps_dn
+            "vmovdqu ymm6, ymmword ptr [r10]",
+            "vmovdqu ymm7, ymmword ptr [r11]",
+            "mov     r10, qword ptr [{a} + 40]",    // ps_cur
+            "vmovdqu ymm8, ymmword ptr [r10 - 1]",
+            "vmovdqu ymm9, ymmword ptr [r10 + 1]",
             "vpor    ymm10, ymm6, ymm8",
-            "vpand   ymm4, ymm10, ymmword ptr [{st_up} - 1]",
+            "vpand   ymm4, ymm10, ymmword ptr [r8 - 1]",
             "vpor    ymm10, ymm6, ymm9",
-            "vpand   ymm5, ymm10, ymmword ptr [{st_up} + 1]",
+            "vpand   ymm5, ymm10, ymmword ptr [r8 + 1]",
             "vpmaxub ymm4, ymm4, ymm5",
             "vpor    ymm10, ymm7, ymm8",
-            "vpand   ymm5, ymm10, ymmword ptr [{st_dn} - 1]",
+            "vpand   ymm5, ymm10, ymmword ptr [r9 - 1]",
             "vpmaxub ymm4, ymm4, ymm5",
             "vpor    ymm10, ymm7, ymm9",
-            "vpand   ymm5, ymm10, ymmword ptr [{st_dn} + 1]",
+            "vpand   ymm5, ymm10, ymmword ptr [r9 + 1]",
             "vpmaxub ymm4, ymm4, ymm5",
             "jmp 3f",
             "2:",
-            "vmovdqu ymm4, ymmword ptr [{st_up} - 1]",
-            "vpmaxub ymm4, ymm4, ymmword ptr [{st_up} + 1]",
-            "vpmaxub ymm4, ymm4, ymmword ptr [{st_dn} - 1]",
-            "vpmaxub ymm4, ymm4, ymmword ptr [{st_dn} + 1]",
+            "vmovdqu ymm4, ymmword ptr [r8 - 1]",
+            "vpmaxub ymm4, ymm4, ymmword ptr [r8 + 1]",
+            "vpmaxub ymm4, ymm4, ymmword ptr [r9 - 1]",
+            "vpmaxub ymm4, ymm4, ymmword ptr [r9 + 1]",
             "3:",
-            "vpsubusb ymm3, ymm3, ymmword ptr [{card_ls}]",
-            "vpsubusb ymm4, ymm4, ymmword ptr [{diag_ls}]",
+            "mov      r8, qword ptr [{a} + 56]",    // card_ls
+            "mov      r9, qword ptr [{a} + 64]",    // diag_ls
+            "mov      r10, qword ptr [{a} + 24]",   // st_out
+            "vpsubusb ymm3, ymm3, ymmword ptr [r8]",
+            "vpsubusb ymm4, ymm4, ymmword ptr [r9]",
             "vpmaxub  ymm3, ymm3, ymm4",
             "vpmaxub  ymm3, ymm3, ymm1",
             "vpxor    ymm5, ymm3, ymm1",
-            "vmovdqu  ymmword ptr [{st_cur}], ymm3",
+            "vmovdqu  ymmword ptr [r10], ymm3",
             "vptest   ymm5, ymm5",
             "setnz    {changed}",
-            st_up = in(reg) st.add(idx - w),
-            st_cur = in(reg) st.add(idx),
-            st_dn = in(reg) st.add(idx + w),
-            ps_up = in(reg) ps.add(idx - w),
-            ps_cur = in(reg) ps.add(idx),
-            ps_dn = in(reg) ps.add(idx + w),
-            card_ls = in(reg) card_ls.add(idx),
-            diag_ls = in(reg) diag_ls.add(idx),
+            a = in(reg) &args,
             seal = in(reg_byte) seal,
             changed = out(reg_byte) changed,
+            out("r8") _, out("r9") _, out("r10") _, out("r11") _,
             out("ymm0") _, out("ymm1") _, out("ymm2") _, out("ymm3") _, out("ymm4") _,
             out("ymm5") _, out("ymm6") _, out("ymm7") _, out("ymm8") _, out("ymm9") _,
             out("ymm10") _,
@@ -769,8 +809,7 @@ pub(crate) fn dijkstra_grid(
     let w = costs.width;
     let h = costs.height;
     assert!(origin[0] >= 1 && origin[0] <= w && origin[1] >= 1 && origin[1] <= h);
-    assert!(goal[0] >= 1 && goal[0] <= w && goal[1] <= h);
-    assert!(goal[1] <= h);
+    assert!(goal[0] >= 1 && goal[0] <= w && goal[1] >= 1 && goal[1] <= h);
     // Safety: caller verified `detected()`; origin and goal are validated inside `1..=w, 1..=h`.
     unsafe { dijkstra_grid_avx2(costs, scratch, origin, goal, limit) }
 }
@@ -811,8 +850,6 @@ unsafe fn dijkstra_grid_avx2(
     let all_max = _mm256_set1_epi32(-1);
     let v_limit = _mm256_set1_epi32(limit as i32);
     let v_one = _mm256_set1_epi32(1);
-    let dx_tab: [isize; 8] = [0, 1, 1, 1, 0, -1, -1, -1];
-    let dy_tab: [isize; 8] = [-1, -1, 0, 1, 1, 1, 0, -1];
     let v_in_bounds_base = [
         (0_i32, -1_i32),
         (1, -1),
@@ -908,8 +945,6 @@ unsafe fn dijkstra_grid_avx2(
                 let (dx, dy) = v_in_bounds_base[dir];
                 let nx = (xi as isize + dx as isize) as usize;
                 let ny = (yi as isize + dy as isize) as usize;
-                debug_assert_eq!(nx, (xi as isize + dx_tab[dir]) as usize);
-                debug_assert_eq!(ny, (yi as isize + dy_tab[dir]) as usize);
                 if nx == 0 || ny == 0 || nx > w || ny > h {
                     continue;
                 }

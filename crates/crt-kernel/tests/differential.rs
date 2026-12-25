@@ -168,6 +168,7 @@ fn differential_scent_box32() {
         let mut box_b = box_a.clone();
         let sa = spread_scent_box32(&mut box_a);
         let sb = scalar::spread_scent_box32(&mut box_b);
+        assert_eq!(sa, sb, "sweep count mismatch case={case}");
         assert_eq!(
             box_a,
             box_b,
@@ -300,13 +301,35 @@ fn differential_spread_signal() {
         let mut state_b = state_a.clone();
         let sa = spread_signal(&costs, &mut state_a, bbox, max_sweeps, seal);
         let sb = scalar::spread_signal(&costs, &mut state_b, bbox, max_sweeps, seal);
-        assert!(sa <= u32::from(max_sweeps) && sb <= u32::from(max_sweeps));
+        assert_eq!(sa, sb, "sweep count mismatch w={w} h={h} seal={seal}");
         assert_eq!(
             state_a,
             state_b,
             "backend={} w={w} h={h} seal={seal} sweeps=({sa},{sb})",
             crt_kernel::backend_name()
         );
+    }
+
+    // Single-source 120x40 Sound spread must match bit-for-bit on early max_sweeps too.
+    let (w, h) = (120_usize, 40_usize);
+    let mut costs = SignalCostSoA::new(w, h);
+    costs.card_loss.fill(3);
+    costs.diag_loss.fill(4);
+    costs.pass.fill(0xFF);
+    let bbox = BBox {
+        x0: 0,
+        y0: 0,
+        x1: w as u16,
+        y1: h as u16,
+    };
+    for max_sweeps in [1_u8, 2, 5, 64] {
+        let mut a = SignalStateSoA::new(w, h);
+        a.values[20 * w + 1] = 255;
+        let mut b = a.clone();
+        let sa = spread_signal(&costs, &mut a, bbox, max_sweeps, false);
+        let sb = scalar::spread_signal(&costs, &mut b, bbox, max_sweeps, false);
+        assert_eq!(sa, sb, "sound max_sweeps={max_sweeps}");
+        assert_eq!(a, b, "sound max_sweeps={max_sweeps}");
     }
 }
 
@@ -481,4 +504,64 @@ fn backend_selection_matches_env_and_feature() {
             assert_eq!(crt_kernel::backend_name(), "x86_64-avx2-bmi2");
         }
     }
+}
+
+/// Checks `BitGrid256` bounds assertions guard against safe mutation beyond 256.
+#[test]
+#[should_panic]
+fn bitgrid_rejects_oversized_width_in_los_ray() {
+    let mut grid = BitGrid256::new(16, 16);
+    grid.width = 257;
+    assert!(!grid.get(256, 0));
+    let _ = los_ray(&grid, [0, 0], [256, 0]);
+}
+
+/// Checks every `(r, c)` angular bin lies inside its own shadow wedge and that
+/// a wall at `(39, 1)` occludes `(40, 1)`, `(41, 1)`, and `(42, 1)` behind it.
+#[test]
+fn shadowcast_cone_lut_contains_every_blocker_and_occludes_39_1() {
+    for r in 1..=crt_kernel::SHADOWCAST_RADIUS {
+        let base = r * (r + 1) / 2;
+        for c in 0..=r {
+            let idx = base + c;
+            assert_ne!(
+                crt_kernel::CONE_LUT.cones[idx] & (1_u64 << crt_kernel::CONE_LUT.bins[idx]),
+                0,
+                "blocker ({r},{c}) missed its own angular bin {}",
+                crt_kernel::CONE_LUT.bins[idx]
+            );
+        }
+    }
+    let mut opaque = BitGrid256::new(120, 120);
+    opaque.set(60 + 39, 60 + 1, true);
+    let mut vis = BitGrid256::new(120, 120);
+    fov_shadowcast60(&opaque, [60, 60], 60, &mut vis);
+    assert!(vis.get(60 + 39, 60 + 1));
+    for r in [40_u16, 41, 42] {
+        assert!(!vis.get(60 + r, 60 + 1), "bleed through wall at r={r}");
+    }
+}
+
+/// Checks `rotate_heading` matches CRT's square-ring bijection `vehicles::turned`
+/// across `[-4..=4]^2` and all 8 headings.
+#[test]
+fn rotate_heading_is_bijection_matching_vehicles_turned() {
+    use std::collections::BTreeSet;
+    for heading in 0..8 {
+        let mut seen = BTreeSet::new();
+        for y in -4_i16..=4 {
+            for x in -4_i16..=4 {
+                let rotated = rotate_heading([x, y], heading);
+                assert!(
+                    seen.insert(rotated),
+                    "collision at heading={heading} ({x},{y}) -> {rotated:?}"
+                );
+            }
+        }
+        assert_eq!(seen.len(), 81);
+    }
+    assert_eq!(rotate_heading([2, 0], 1), [2, 2]);
+    assert_eq!(rotate_heading([3, 0], 1), [3, 3]);
+    assert_eq!(rotate_heading([-4, -4], 1), [0, -4]);
+    assert_eq!(rotate_heading([2, 0], 2), [0, 2]);
 }
