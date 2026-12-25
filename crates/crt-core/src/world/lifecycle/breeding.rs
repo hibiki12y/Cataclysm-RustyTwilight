@@ -198,7 +198,7 @@ impl World<'_> {
                     && m.summon.is_none()
                     && m.definition.is_some_and(|d| d.life.breeding.dated())
             })
-            .map(|m| {
+            .filter_map(|m| {
                 let slot = m.spawn_index;
                 let (home, original, born) = migration::origin(
                     &population.visitors,
@@ -206,13 +206,16 @@ impl World<'_> {
                     slot,
                     population.born(slot),
                 );
-                Parent {
+                if home == migration::hordes::ORIGIN {
+                    return None;
+                }
+                Some(Parent {
                     slot,
                     home: home.to_owned(),
                     original,
                     born: m.mission_pet.as_ref().map_or(born, |p| p.at),
                     grown: m.matured,
-                }
+                })
             })
             .collect()
     }

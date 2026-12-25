@@ -59,7 +59,7 @@ impl World<'_> {
             return;
         }
         // Sunglasses keep the sun off the eyes.
-        if !self.wears_eye_sun_shield() && rolls.below(60) == 0 {
+        if !self.wears_eye_sun_shield() && rolls.below(60) == 0 && !self.has_mutation("NOPAIN") {
             self.spell_pain(-1);
         }
         // Umbrellas (`RAIN_PROTECT`) keep the sun off the skin.
@@ -80,12 +80,56 @@ impl World<'_> {
             n.sleeping = false;
         }
         if sunburn {
-            self.spell_pain(-1);
+            if !self.has_mutation("NOPAIN") {
+                self.spell_pain(-1);
+            }
             for part in exposed {
                 if self.hp > 0 && rolls.below(10) == 0 {
                     self.take_harm(part, EnvironmentalHarm::Heat, 1);
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Catalog, MapSpec, Survivor};
+    use serde_json::json;
+
+    /// What: `spell_pain` is a no-op when injuries are disabled and `NOPAIN`
+    /// prevents sunlight `spell_pain` ticks. Why: `SUNLIGHT`, `ASTHMA`, and
+    /// `SYMPTOMS` panicked via `self.injuries.as_mut().expect(...)` without
+    /// injuries, and BN suppresses trait pain under `NOPAIN`. How: invoke
+    /// `spell_pain` without injuries, then run `suffer_sunlight` over the same
+    /// seeds with `SUNBURN` alone versus `SUNBURN` + `NOPAIN`.
+    #[test]
+    fn spell_pain_without_injuries_does_not_panic_and_nopain_blocks_sunlight() {
+        let data = Catalog::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...","...","..."],"fill_ter":"t_dirt"}))
+                .unwrap();
+        let run = |traits: &[&str]| {
+            let mut w =
+                World::new(spec.build(&data).unwrap(), crate::Point { x: 1, y: 1 }).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_mutations(traits).unwrap();
+            w.spell_pain(-2);
+            w.enable_injuries().unwrap();
+            w.enable_environment(crate::Calendar::new(0, 12, 14).unwrap(), 42)
+                .unwrap();
+            for seed in 0..400u64 {
+                w.suffer_sunlight(Random(seed));
+            }
+            assert_eq!(w.environmental_harm(), Some(EnvironmentalHarm::Heat));
+            w.injuries.as_ref().unwrap().pain()
+        };
+        let without_nopain = run(&["SUNBURN"]);
+        let with_nopain = run(&["SUNBURN", "NOPAIN"]);
+        assert!(without_nopain > with_nopain);
     }
 }

@@ -539,6 +539,8 @@ fn validate_path(
             world.monster_guns_enabled() && trail.aim.is_some()
         } else {
             world.native_companion_actions_enabled()
+                || world.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS)
+                    && def.tactics.declared.contains_key("FLESH_TENDRIL")
                 || world.traces_on_foot()
                     && [crate::SpecialAttack::Acid, crate::SpecialAttack::Boomer]
                         .into_iter()
@@ -683,23 +685,27 @@ fn validate_path(
         );
     } else {
         let range = usize::from(def.melee_dice) * usize::from(def.melee_dice_sides) * 3 / 10;
+        let hydraulic_ok = def.rideable_mech()
+            && def
+                .tactics
+                .timing(crate::SpecialAttack::Smash, true, true)
+                .is_some()
+            && matches!(attack.defender, Combatant::Monster(_))
+            && trail.path.len() <= range
+            && crate::Direction::ALL.into_iter().any(|dir| {
+                std::iter::once(&trail.origin)
+                    .chain(&trail.path)
+                    .zip(&trail.path)
+                    .all(|(&p, &q)| p.neighbor(dir) == Some(q))
+            });
+        let tendril_ok = world.in_wave(crate::world::gates::COMBAT_UNCANNY_ATTACKS)
+            && def.tactics.declared.contains_key("FLESH_TENDRIL")
+            && trail.path.len() <= 4;
         ensure!(
             attack.source == AttackSource::Melee
-                && def.rideable_mech()
-                && def
-                    .tactics
-                    .timing(crate::SpecialAttack::Smash, true, true)
-                    .is_some()
                 && attack.result == HitResult::Hit
-                && matches!(attack.defender, Combatant::Monster(_))
                 && attack.aimed_mount.is_none()
-                && trail.path.len() <= range
-                && crate::Direction::ALL
-                    .into_iter()
-                    .any(|dir| std::iter::once(&trail.origin)
-                        .chain(&trail.path)
-                        .zip(&trail.path)
-                        .all(|(&p, &q)| p.neighbor(dir) == Some(q))),
+                && (hydraulic_ok || tendril_ok),
             "invalid hydraulic path"
         );
     }

@@ -346,7 +346,9 @@ impl World<'_> {
                 if let Some(n) = &mut self.needs {
                     n.sleeping = false;
                 }
-                self.spell_pain(-2);
+                if !self.has_mutation("NOPAIN") {
+                    self.spell_pain(-2);
+                }
                 if let Some(s) = &mut self.survivor {
                     s.stamina = s.stamina.saturating_sub(500);
                 }

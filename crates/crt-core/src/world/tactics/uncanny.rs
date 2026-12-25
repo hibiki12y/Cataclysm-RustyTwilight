@@ -502,9 +502,39 @@ impl World<'_> {
             }
             return Performed::Yes;
         }
-        // Pull and knock back through the shared `World::hurl` path.
-        let dx = i32::from(target_pos.x) - i32::from(origin.x);
-        let dy = i32::from(target_pos.y) - i32::from(origin.y);
+        // Pull toward the monster along an open line, then knock back via `World::hurl`.
+        let line = open_line(|p| self.tile_passable(p), target_pos, origin);
+        let mut launch_pos = target_pos;
+        if line.last() == Some(&origin) {
+            if let Some(&pull_to) = line.len().checked_sub(2).and_then(|i| line.get(i)) {
+                if pull_to != origin && self.tile_empty(pull_to) {
+                    let pulled = match target {
+                        Target::Player if self.boarded_vehicle().is_none() => {
+                            self.player = pull_to;
+                            true
+                        }
+                        Target::Monster(slot) => self
+                            .monster_index(slot)
+                            .filter(|&i| {
+                                !self.zombies[i].has_monster_flag("IMMOBILE")
+                                    && self.ridden_index() != Some(i)
+                            })
+                            .map(|i| self.zombies[i].position = pull_to)
+                            .is_some(),
+                        Target::Resident(id) if self.npc(id).is_some() => {
+                            self.npc_mut(id).position = pull_to;
+                            true
+                        }
+                        Target::Player | Target::Resident(_) | Target::Vehicle { .. } => false,
+                    };
+                    if pulled {
+                        launch_pos = pull_to;
+                    }
+                }
+            }
+        }
+        let dx = i32::from(launch_pos.x) - i32::from(origin.x);
+        let dy = i32::from(launch_pos.y) - i32::from(origin.y);
         let throw = Throw {
             course: Course::toward(dx, dy),
             twice_velocity: 80,
@@ -598,7 +628,7 @@ mod tests {
         })
     }
 
-    fn arena(rows: &[&str], player: Point) -> World<'static> {
+    fn arena_in(rows: &[&str], player: Point, wave: Wave) -> World<'static> {
         let spec: MapSpec = serde_json::from_value(json!({
             "rows": rows,
             "fill_ter": "t_grass",
@@ -606,7 +636,7 @@ mod tests {
         }))
         .unwrap();
         let mut w = World::new(spec.build(data()).unwrap(), player).unwrap();
-        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_wave(wave).unwrap();
         w.seed_combat(42);
         w.set_survivor(Survivor::new(data())).unwrap();
         w.enable_injuries().unwrap();
@@ -618,6 +648,10 @@ mod tests {
             .unwrap();
         w.enable_senses(Calendar::new(0, 12, 14).unwrap()).unwrap();
         w
+    }
+
+    fn arena(rows: &[&str], player: Point) -> World<'static> {
+        arena_in(rows, player, Wave::CURRENT)
     }
 
     /// What: `open_line` stops before an impassable tile.
@@ -664,6 +698,64 @@ mod tests {
         let tplan = (FLESH_TENDRIL.prepare)(&t, &tturn).expect("tendril dist 2");
         assert_eq!(t.perform_flesh_tendril(&tturn, &tplan), Performed::Yes);
         assert!(t.player.x > 5, "expected shared hurl to push survivor east");
+    }
+
+    /// What: `FLESH_TENDRIL` pulls the target toward the monster before flinging
+    /// and its fling report round-trips snapshots while non-tendril / old-wave
+    /// trajectories are rejected. Why: BN `mattack::flesh_tendril` pulls before
+    /// flinging and `snapshot/combat.rs` previously rejected `aim: None` throws
+    /// from non-mech monsters. How: execute from dist 3, verify pull-then-fling
+    /// origin, round-trip snapshot, and check closed-gate rejection.
+    #[test]
+    fn flesh_tendril_pull_before_fling_round_trips_snapshot() {
+        let initial = {
+            let mut w = arena(&["............"], Point { x: 6, y: 0 });
+            w.spawn_monster(Point { x: 3, y: 0 }, "mon_zombie_crushed_giant")
+                .unwrap();
+            w
+        };
+        let mut w = initial.clone();
+        let tslot = w.zombies[0].spawn_index;
+        let tattack = &w.zombies[0].definition.unwrap().tactics.declared["FLESH_TENDRIL"];
+        let tturn = Turn {
+            slot: tslot,
+            now: 100,
+            foe: Some(Target::Player),
+            attack: tattack,
+        };
+        let tplan = (FLESH_TENDRIL.prepare)(&w, &tturn).expect("tendril dist 3");
+        assert_eq!(w.perform_flesh_tendril(&tturn, &tplan), Performed::Yes);
+        assert_eq!(w.player.x, 8, "pulled from 6 to 4 then hurled 4 tiles east");
+        let report = w.combat_state().report.as_ref().unwrap();
+        assert_eq!(
+            report.attacks[0].trajectory.as_ref().unwrap().origin,
+            Point { x: 4, y: 0 }
+        );
+        let snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let mut back = initial;
+        back.restore_snapshot(
+            &serde_json::from_value(snap.clone()).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(back.player, w.player);
+
+        // Pre-wave snapshot cannot carry a FLESH_TENDRIL fling path.
+        let mut old_w = arena_in(
+            &["............"],
+            Point { x: 6, y: 0 },
+            Wave::of_release("0.209.0").unwrap(),
+        );
+        old_w
+            .spawn_monster(Point { x: 3, y: 0 }, "mon_zombie_crushed_giant")
+            .unwrap();
+        let mut old_snap = snap;
+        old_snap["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+        assert!(old_w
+            .restore_snapshot(&serde_json::from_value(old_snap).unwrap(), |_| {
+                unreachable!()
+            })
+            .is_err());
     }
 
     /// What: `STRETCH_BITE` damages on a clear line and stuns self 6s on a wall.
