@@ -552,6 +552,8 @@ impl<'a> World<'a> {
         for area in &s.zones {
             let initial = if native {
                 self.native_source(&area.id)?
+            } else if let Some(made) = next.bare_floor_world(&area.id)? {
+                made
             } else if area.id == "valley" {
                 self.clone()
             } else {

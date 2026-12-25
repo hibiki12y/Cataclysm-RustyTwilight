@@ -349,7 +349,16 @@ impl World<'_> {
             self.move_racked_with(towed_id, &id, towed_origin);
         }
         let old_zone = self.active_zone().to_owned();
-        self.transition(&id, fresh, Some(arrival), Some((v.id, gate, entrance)))?;
+        self.transition(
+            &id,
+            fresh,
+            Some(arrival),
+            Some(crate::world::zones::Crossing {
+                driver: Some(v.id),
+                from: gate,
+                to: entrance,
+            }),
+        )?;
         self.carry_harnessed_crossing(&old_zone, &mut next)?;
         *self.vehicle_mut(v.id) = next.clone();
         self.tear_web(arrival);
@@ -374,5 +383,102 @@ impl World<'_> {
             },
         )?;
         Ok(u8::try_from(u32::from(extent) + 1)?)
+    }
+
+    /// Shift a vehicle (and any towed trailer) onto the adjacent visited floor
+    /// at the same `(origin, facing)` after its reference square enters a ramp.
+    pub(super) fn transfer_vehicle_ramp(
+        &mut self,
+        v: &mut Vehicle,
+        data: &VehicleCatalog,
+        dest_zone: &str,
+        unattended: bool,
+        cost: &mut u16,
+        report: &mut VehicleReport,
+    ) -> Result<bool> {
+        ensure!(
+            self.active_explosives().is_empty(),
+            "active explosive aboard"
+        );
+        ensure!(
+            !self.vehicle_tows().iter().any(|t| t.towed == v.id),
+            "a towed vehicle cannot leave its tower"
+        );
+        let parked = self
+            .zones
+            .parked
+            .get(dest_zone)
+            .context("destination floor not visited")?;
+        let (map, monsters) = (&parked.map, parked.monsters.as_slice());
+        let towed = self.towed_by_vehicle(v.id).cloned();
+        let mut next = v.clone();
+        next.zone = dest_zone.to_owned();
+        let towed_next = towed.as_ref().map(|t| {
+            let mut moved = t.clone();
+            moved.zone = dest_zone.to_owned();
+            moved
+        });
+        for arriving in std::iter::once(&next).chain(&towed_next) {
+            for part in &arriving.parts {
+                let p = arriving
+                    .position(part.offset)
+                    .context("vehicle outside destination floor")?;
+                let square = self.rolling_cost(arriving, map, p);
+                let taken = if square.is_none() {
+                    Some("terrain")
+                } else if self.vehicle_in_zone(dest_zone, p).is_some() {
+                    Some("vehicle")
+                } else if self.npc_in_zone(dest_zone, p).is_some() {
+                    Some("NPC")
+                } else if monsters.iter().any(|m| m.position == p) {
+                    Some("monster")
+                } else {
+                    None
+                };
+                if let Some(reason) = taken {
+                    anyhow::bail!("blocked ramp landing by {reason} at {p:?}");
+                }
+                *cost = square.map_or(*cost, |sq| sq.max(*cost));
+            }
+        }
+        let old_zone = self.active_zone().to_owned();
+        let old_origin = v.origin;
+        let arrival = (!unattended)
+            .then(|| {
+                self.player = self.crew_square(v, data).context("lost driver's seat")?;
+                self.crew_square(&next, data)
+                    .context("missing arrival seat")
+            })
+            .transpose()?;
+        *self.vehicle_mut(v.id) = next.clone();
+        if !unattended {
+            self.move_passengers(&next);
+        }
+        self.move_racked_with(v.id, dest_zone, next.origin);
+        if let Some(towed) = towed_next {
+            report.produced.extend(self.shed_vehicle_cables(towed.id));
+            let towed_id = towed.id;
+            let towed_origin = towed.origin;
+            *self.vehicle_mut(towed_id) = towed;
+            self.move_racked_with(towed_id, dest_zone, towed_origin);
+        }
+        if let Some(arrival) = arrival {
+            self.transition(
+                dest_zone,
+                None,
+                Some(arrival),
+                Some(crate::world::zones::Crossing {
+                    driver: Some(v.id),
+                    from: old_origin,
+                    to: next.origin,
+                }),
+            )?;
+            self.carry_harnessed_crossing(&old_zone, &mut next)?;
+            *self.vehicle_mut(v.id) = next.clone();
+            self.tear_web(arrival);
+            self.tear_passenger_webs(&next);
+        }
+        *v = next;
+        Ok(true)
     }
 }

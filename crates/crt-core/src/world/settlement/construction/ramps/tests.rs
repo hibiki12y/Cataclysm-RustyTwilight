@@ -189,3 +189,383 @@ fn an_older_campaign_walks_over_ramps_on_the_same_floor() {
     assert_eq!((w.active_zone(), w.player()), (lower_id().as_str(), HIGH));
     assert!(w.validate_layered_zones().is_err());
 }
+
+fn bn_floor_with(
+    rows: &[&str],
+    at: Point,
+    wave: Wave,
+    spawn: Option<(Point, &str)>,
+) -> World<'static> {
+    let bn = crate::catalog::checkout::data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows,
+        "fill_ter": "t_floor",
+        "terrain": {
+            "l": "t_ramp_up_low",
+            "h": "t_ramp_up_high",
+            "L": "t_ramp_down_low",
+            "H": "t_ramp_down_high",
+            "r": "t_rock",
+            "o": "t_open_air"
+        }
+    }))
+    .unwrap();
+    let spawns = spawn
+        .into_iter()
+        .map(|(p, id)| crate::Spawn::new(crate::SpawnKind::Monster, id, p, 1))
+        .collect();
+    let mut w = World::from_frontier(
+        crate::GeneratedMap {
+            map: spec.build(bn).unwrap(),
+            spawns,
+        },
+        42,
+        at,
+    )
+    .unwrap();
+    w.enable_wave(wave).unwrap();
+    let survivor = Survivor::new(bn);
+    w.set_survivor(survivor).unwrap();
+    let mut profile = crate::character::CharacterProfile::valley(survivor, 0);
+    profile.skills.insert("survival".into(), 1);
+    w.enable_training(&profile).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_lifecycle(42).unwrap();
+    let calendar = Calendar::new(0, 12, 30).unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.enable_environment(calendar, 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.enable_settlement(calendar).unwrap();
+    w
+}
+
+fn bn_floor(rows: &[&str], at: Point, wave: Wave) -> World<'static> {
+    bn_floor_with(rows, at, wave, None)
+}
+
+/// What: a rider carries a horse up and down a ramp and survives a save on
+/// the upper floor, while an older release stays on the ground floor.
+#[test]
+fn a_mounted_survivor_rides_up_and_down_a_ramp_and_resumes() {
+    let base = |wave| {
+        let mut w = bn_floor_with(
+            &["......", ".lh...", "......"],
+            Point { x: 0, y: 1 },
+            wave,
+            Some((Point { x: 1, y: 1 }, "mon_horse")),
+        );
+        w.enable_animal_mounts(175).unwrap();
+        w.enable_animal_care().unwrap();
+        w.enable_mounted_travel().unwrap();
+        w
+    };
+    let make = |wave| {
+        let mut w = base(wave);
+        let upper = bn_floor(&["......", ".LH...", "......"], Point { x: 0, y: 1 }, wave);
+        w.enter_zone(&upper_id(), Some(upper)).unwrap();
+        w.enter_zone(&lower_id(), None).unwrap();
+        w
+    };
+    let mut w = make(Wave::CURRENT);
+    for name in ["cattlefodder", "horse_tack"] {
+        let id = w.place_single_by_id(Point { x: 1, y: 1 }, name).unwrap();
+        assert!(matches!(w.pickup(id), Outcome::PickedUp(_)));
+    }
+    w.feed_animal(Direction::East).unwrap();
+    w.toggle_animal_tack(Direction::East).unwrap();
+    w.mount_animal(Direction::East).unwrap();
+    assert!(w.is_riding());
+    // Mounting placed the rider on LOW (1,1); one step east climbs HIGH (2,1).
+    assert_eq!(w.player(), Point { x: 1, y: 1 });
+    assert_eq!(step(&mut w, Direction::East), Outcome::Moved);
+    assert_eq!(
+        (w.active_zone(), w.player()),
+        (upper_id().as_str(), Point { x: 2, y: 1 })
+    );
+    assert!(w.is_riding());
+
+    let snap = w.snapshot().unwrap();
+    let mut resumed = base(Wave::CURRENT);
+    resumed
+        .restore_snapshot(&snap, |id| {
+            if id == upper_id() {
+                Ok(bn_floor(
+                    &["......", ".LH...", "......"],
+                    Point { x: 0, y: 1 },
+                    Wave::CURRENT,
+                ))
+            } else {
+                Ok(base(Wave::CURRENT))
+            }
+        })
+        .unwrap();
+    assert!(resumed.is_riding());
+    assert_eq!(step(&mut resumed, Direction::West), Outcome::Moved);
+    assert_eq!(
+        (resumed.active_zone(), resumed.player()),
+        (lower_id().as_str(), Point { x: 1, y: 1 })
+    );
+    assert!(resumed.is_riding());
+
+    let mut old = make(Wave::of_release("0.209.0").unwrap());
+    for name in ["cattlefodder", "horse_tack"] {
+        let id = old.place_single_by_id(Point { x: 1, y: 1 }, name).unwrap();
+        assert!(matches!(old.pickup(id), Outcome::PickedUp(_)));
+    }
+    old.feed_animal(Direction::East).unwrap();
+    old.toggle_animal_tack(Direction::East).unwrap();
+    old.mount_animal(Direction::East).unwrap();
+    assert_eq!(step(&mut old, Direction::East), Outcome::Moved);
+    assert_eq!(old.active_zone(), lower_id());
+    assert_eq!(old.player(), Point { x: 2, y: 1 });
+}
+
+/// What: a hostile monster pursues across a ramp in the direction of its flag
+/// (up via high end, down via low end only), survives a save mid-pursuit, and
+/// an older release refuses a snapshot with a one-way ramp passage.
+#[test]
+fn a_monster_pursues_across_a_ramp_and_resumes() {
+    let base = |wave| {
+        let mut w = bn_floor_with(
+            &["......", ".lh...", "......"],
+            Point { x: 1, y: 1 },
+            wave,
+            Some((Point { x: 0, y: 1 }, "mon_zombie")),
+        );
+        w.enable_layered_floors(None).unwrap();
+        w
+    };
+    let mut w = base(Wave::CURRENT);
+    let upper = bn_floor(
+        &["......", ".LH...", "......"],
+        Point { x: 1, y: 1 },
+        Wave::CURRENT,
+    );
+    w.enter_zone(&upper_id(), Some(upper)).unwrap();
+    w.enter_zone(&lower_id(), None).unwrap();
+    // Wait once so the zombie acquires the player as a target, then climb.
+    w.apply(Action::Wait);
+    assert_eq!(step(&mut w, Direction::East), Outcome::Moved);
+    assert_eq!(w.active_zone(), upper_id());
+    assert_eq!(w.approaching_monsters(), 1);
+    w.validate_layered_zones().unwrap();
+
+    // Save and restore mid-pursuit, verifying closed-gate rejection too.
+    let snap = w.snapshot().unwrap();
+    let mut resumed = base(Wave::CURRENT);
+    resumed
+        .restore_snapshot(&snap, |id| {
+            if id == upper_id() {
+                Ok(bn_floor(
+                    &["......", ".LH...", "......"],
+                    Point { x: 1, y: 1 },
+                    Wave::CURRENT,
+                ))
+            } else {
+                Ok(base(Wave::CURRENT))
+            }
+        })
+        .unwrap();
+    assert_eq!(resumed.approaching_monsters(), 1);
+    let mut old = base(Wave::of_release("0.209.0").unwrap());
+    assert!(old
+        .restore_snapshot(&snap, |_| {
+            Ok(bn_floor(
+                &["......", ".LH...", "......"],
+                Point { x: 1, y: 1 },
+                Wave::of_release("0.209.0").unwrap(),
+            ))
+        })
+        .is_err());
+
+    // Step two tiles east off (2,1) so the pursuing zombie can arrive with room to circle back.
+    assert_eq!(step(&mut resumed, Direction::East), Outcome::Moved);
+    assert_eq!(step(&mut resumed, Direction::East), Outcome::Moved);
+    for _ in 0..20 {
+        if !resumed.monsters().is_empty() {
+            break;
+        }
+        resumed.apply(Action::Wait);
+    }
+    assert_eq!(resumed.monsters().len(), 1);
+    assert_eq!(resumed.approaching_monsters(), 0);
+
+    // Go around the zombie to the low end (1,1), descend to lower, and step
+    // west off (1,1) so the zombie can pursue down through LOW.
+    assert_eq!(step(&mut resumed, Direction::South), Outcome::Moved);
+    assert_eq!(step(&mut resumed, Direction::West), Outcome::Moved);
+    assert_eq!(step(&mut resumed, Direction::West), Outcome::Moved);
+    assert_eq!(step(&mut resumed, Direction::West), Outcome::Moved);
+    assert_eq!(step(&mut resumed, Direction::North), Outcome::Moved);
+    assert_eq!(resumed.active_zone(), lower_id());
+    assert_eq!(step(&mut resumed, Direction::West), Outcome::Moved);
+    for _ in 0..20 {
+        if !resumed.monsters().is_empty() {
+            break;
+        }
+        resumed.apply(Action::Wait);
+    }
+    assert_eq!(resumed.monsters().len(), 1);
+}
+
+/// What: a vehicle drives up the high end of a ramp and down the low end on
+/// the same coordinates, survives a save upstairs, and refuses a blocked
+/// landing without changing either floor.
+#[test]
+fn a_vehicle_drives_up_and_down_a_ramp_and_resumes() {
+    use crate::world::vehicles::{VehicleAction, VehicleCatalog};
+    let vehicles = VehicleCatalog::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+    )
+    .unwrap();
+    let calendar = Calendar::new(0, 12, 30).unwrap();
+    let make = |wave| {
+        let mut w = bn_floor(&["......", ".lh...", "......"], Point { x: 1, y: 0 }, wave);
+        let upper = bn_floor(&["......", ".LH...", "......"], Point { x: 1, y: 0 }, wave);
+        w.enable_vehicles(&vehicles, calendar).unwrap();
+        w.enter_zone(&upper_id(), Some(upper)).unwrap();
+        w.enter_zone(&lower_id(), None).unwrap();
+        w
+    };
+    let mut w = make(Wave::CURRENT);
+    let vid = w
+        .spawn_vehicle("bicycle", Point { x: 1, y: 1 }, Direction::East, 0)
+        .unwrap();
+    w.vehicle_action(vid, VehicleAction::Board).unwrap();
+    w.vehicle_action(vid, VehicleAction::Start).unwrap();
+    w.vehicle_action(
+        vid,
+        VehicleAction::Drive {
+            steer: 0,
+            throttle: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(w.active_zone(), upper_id());
+    assert_eq!(w.vehicle(vid).unwrap().zone, upper_id());
+    assert_eq!(w.vehicle(vid).unwrap().origin, Point { x: 2, y: 1 });
+    assert_eq!(w.player(), Point { x: 2, y: 1 });
+
+    let snap = w.snapshot().unwrap();
+    let mut resumed = bn_floor(
+        &["......", ".lh...", "......"],
+        Point { x: 1, y: 0 },
+        Wave::CURRENT,
+    );
+    resumed.enable_vehicles(&vehicles, calendar).unwrap();
+    resumed
+        .restore_snapshot(&snap, |id| {
+            let rows = if id == upper_id() {
+                ["......", ".LH...", "......"]
+            } else {
+                ["......", ".lh...", "......"]
+            };
+            Ok(bn_floor(&rows, Point { x: 1, y: 0 }, Wave::CURRENT))
+        })
+        .unwrap();
+    assert_eq!(resumed.active_zone(), upper_id());
+    assert_eq!(resumed.vehicle(vid).unwrap().zone, upper_id());
+    resumed
+        .vehicle_action(
+            vid,
+            VehicleAction::Drive {
+                steer: 0,
+                throttle: -1,
+            },
+        )
+        .unwrap();
+    resumed
+        .vehicle_action(
+            vid,
+            VehicleAction::Drive {
+                steer: 0,
+                throttle: -1,
+            },
+        )
+        .unwrap();
+    assert_eq!(resumed.active_zone(), lower_id());
+    assert_eq!(resumed.vehicle(vid).unwrap().zone, lower_id());
+    assert_eq!(resumed.vehicle(vid).unwrap().origin, Point { x: 1, y: 1 });
+
+    // A monster on the upper landing blocks the ramp drive cleanly.
+    let mut blocked = make(Wave::CURRENT);
+    blocked.enter_zone(&upper_id(), None).unwrap();
+    blocked
+        .spawn_monster(Point { x: 2, y: 1 }, "mon_zombie")
+        .unwrap();
+    blocked.enter_zone(&lower_id(), None).unwrap();
+    let vid = blocked
+        .spawn_vehicle("bicycle", Point { x: 1, y: 1 }, Direction::East, 0)
+        .unwrap();
+    blocked.vehicle_action(vid, VehicleAction::Board).unwrap();
+    blocked.vehicle_action(vid, VehicleAction::Start).unwrap();
+    assert!(blocked
+        .vehicle_action(
+            vid,
+            VehicleAction::Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .is_err());
+    assert_eq!(blocked.active_zone(), lower_id());
+    assert_eq!(blocked.vehicle(vid).unwrap().origin, Point { x: 1, y: 1 });
+}
+
+/// What: raising a bare upper floor copies roofs from below, preserves them
+/// across restore, omits `bare` from snapshots without raised floors, and
+/// refuses raising an unvisited `z = 0` surface from underground.
+#[test]
+fn bare_floor_copies_roofs_omits_default_and_refuses_z_zero() {
+    let mut w = bn_floor(&["..", ".."], Point { x: 0, y: 0 }, Wave::CURRENT);
+    let plain = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+    assert!(!plain.contains("\"bare\""));
+    let report = w
+        .build_stairs(Point { x: 1, y: 0 }, super::super::StairKind::WoodUp)
+        .unwrap();
+    assert!(w.is_bare_floor(&report.to_zone));
+    let snap = w.snapshot().unwrap();
+    let mut restored = bn_floor(&["..", ".."], Point { x: 0, y: 0 }, Wave::CURRENT);
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    let upper = restored.zone_map(&report.to_zone).unwrap();
+    assert_eq!(
+        upper.at(Point { x: 1, y: 0 }).unwrap().terrain.id,
+        "t_wood_stairs_down"
+    );
+    let roof = upper.at(Point { x: 0, y: 0 }).unwrap().terrain.id.as_str();
+    assert_ne!(roof, "t_open_air");
+
+    let bn = crate::catalog::checkout::data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": [".r"],
+        "fill_ter": "t_floor",
+        "terrain": {"r": "t_rock"}
+    }))
+    .unwrap();
+    let mut map = spec.build(bn).unwrap();
+    map.set_elevation(-1);
+    let mut cellar = World::new(map, Point { x: 0, y: 0 }).unwrap();
+    cellar.enable_wave(Wave::CURRENT).unwrap();
+    cellar.set_survivor(Survivor::new(bn)).unwrap();
+    cellar.enable_injuries().unwrap();
+    cellar.zones.active = Some(
+        LevelCoord {
+            region: RegionCoord::new(0, 0),
+            z: -1,
+        }
+        .zone_id(),
+    );
+    cellar.enable_settlement(Calendar::default()).unwrap();
+    assert!(cellar
+        .build_stairs(Point { x: 1, y: 0 }, super::super::StairKind::MineUp)
+        .is_err());
+}

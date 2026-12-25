@@ -7,7 +7,7 @@ mod activities;
 mod alarm;
 mod bathing;
 mod climb;
-mod construction;
+pub(in crate::world) mod construction;
 pub use construction::{GraveReport, TrunkPlankReport};
 mod crops;
 pub(in crate::world) mod cutting;
@@ -109,6 +109,23 @@ struct Site {
     /// the timer of the definition.
     #[serde(skip)]
     start_timers: BTreeMap<u32, u64>,
+    /// The size of a floor that the work made where no map describes one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bare: Option<(u16, u16)>,
+}
+
+impl Site {
+    fn bare(&self) -> Option<(u16, u16)> {
+        self.bare
+    }
+
+    fn set_bare(&mut self, width: u16, height: u16) {
+        self.bare = Some((width, height));
+    }
+
+    fn overhead_at(&self, i: u32) -> Option<&overhead::Overhead> {
+        self.overhead.get(&i)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -163,7 +163,11 @@ impl World<'_> {
             s.own_scent = own;
             s.trail_life = super::KEEN_TRAIL;
         }
-        self.validate_passages(&saved.passages, s.layered)?;
+        self.validate_passages(
+            &saved.passages,
+            s.layered,
+            self.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS),
+        )?;
         self.check_notes(&saved.notes)?;
         s.notes.clone_from(&saved.notes);
         s.passages.clone_from(&saved.passages);

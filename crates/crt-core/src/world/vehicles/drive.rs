@@ -604,6 +604,16 @@ impl World<'_> {
             if stop {
                 break;
             }
+            if self.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS)
+                && v.zone == self.active_zone()
+            {
+                if let Some(dest) = self.ramp_exit(v.origin) {
+                    if self.transfer_vehicle_ramp(v, data, &dest, unattended, &mut cost, report)? {
+                        systems.step(self, v, &mut Ride { data, report }, Step::Crossing)?;
+                        break;
+                    }
+                }
+            }
         }
         let turns = u32::from(report.moved)
             .div_ceil(u32::from(speed.unsigned_abs()))

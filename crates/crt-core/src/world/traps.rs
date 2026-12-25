@@ -315,6 +315,15 @@ impl<'a> World<'a> {
         }
     }
 
+    pub(in crate::world) fn register_bare_traps(&mut self, id: &str, map: &Map<'_>) {
+        if let Some(state) = &mut self.traps {
+            state
+                .areas
+                .entry(id.to_owned())
+                .or_insert_with(|| Area::new(map));
+        }
+    }
+
     pub(super) fn enter_traps(&mut self) {
         let Some(state) = &mut self.traps else { return };
         let id = self.zones.active.as_deref().unwrap_or("valley");

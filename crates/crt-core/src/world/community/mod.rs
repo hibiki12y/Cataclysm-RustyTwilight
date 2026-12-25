@@ -926,6 +926,12 @@ impl World<'_> {
 
     /// Campaign initialization registers even empty areas. A missing entry
     /// would repopulate a previously visited zone after loading the save.
+    pub(in crate::world) fn register_bare_community(&mut self, id: &str) {
+        if let Some(c) = &mut self.community {
+            c.state.populated.insert(id.to_owned());
+        }
+    }
+
     pub fn validate_resident_zones(&self) -> Result<()> {
         if let Some(c) = &self.community {
             ensure!(

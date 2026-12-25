@@ -318,6 +318,19 @@ impl World<'_> {
         self.advance_parked_fields(self.elapsed_moves);
     }
 
+    pub(in crate::world) fn register_bare_environment(&mut self, id: &str, map: &crate::Map<'_>) {
+        let fuel = self.burns_fuel();
+        let managed = self.in_wave(gates::SM_PARKED_FIELDS);
+        if let Some(e) = &mut self.environment {
+            e.parked
+                .entry(id.to_owned())
+                .or_insert_with(|| Fields::new(map, fuel));
+        }
+        if managed && self.environment.is_some() {
+            self.note_parked_zone(id, self.elapsed_moves);
+        }
+    }
+
     pub(super) fn enter_environment(&mut self, old: &str, new: &str, paused_at: u64) {
         let layered = self.layered_floors_enabled();
         let fuel = self.burns_fuel();

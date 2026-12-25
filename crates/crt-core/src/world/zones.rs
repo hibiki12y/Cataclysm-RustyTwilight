@@ -32,6 +32,14 @@ pub(super) struct Zone<'a> {
     pub(super) paused_at: u64,
 }
 
+/// Explicit passage endpoints recorded when transitioning via a vehicle or ramp.
+#[derive(Clone, Copy)]
+pub(super) struct Crossing {
+    pub(super) driver: Option<u32>,
+    pub(super) from: Point,
+    pub(super) to: Point,
+}
+
 impl<'a> World<'a> {
     pub fn active_zone(&self) -> &str {
         self.zones.active.as_deref().unwrap_or("valley")
@@ -69,15 +77,15 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    /// As [`World::enter_zone_at`] for an arrival that is no move of the
-    /// survivor, such as a start, a teleport or a ride in a shaft.
-    pub fn place_in_zone(
-        &mut self,
+    /// Check occupancy on `id` (or `destination`) before registering items or
+    /// removing a parked zone.
+    fn ensure_open_landing(
+        &self,
         id: &str,
-        destination: Option<Self>,
+        destination: Option<&Self>,
         arrival: Point,
     ) -> Result<()> {
-        let (map, actors) = match &destination {
+        let (map, actors) = match destination {
             Some(world) => (world.map(), world.monsters()),
             None => {
                 let zone = self
@@ -93,7 +101,50 @@ impl<'a> World<'a> {
                 && !actors.iter().any(|actor| actor.position == arrival),
             "blocked frontier entrance {arrival:?}"
         );
+        Ok(())
+    }
+
+    /// As [`World::enter_zone_at`] for an arrival that is no move of the
+    /// survivor, such as a start, a teleport or a ride in a shaft.
+    pub fn place_in_zone(
+        &mut self,
+        id: &str,
+        destination: Option<Self>,
+        arrival: Point,
+    ) -> Result<()> {
+        self.ensure_open_landing(id, destination.as_ref(), arrival)?;
         self.change_zone(id, destination, Some(arrival))
+    }
+
+    /// As [`World::place_in_zone`], recording explicit passage endpoints on
+    /// the departed and arrived floors (used for ramps and mounted crossings).
+    pub(in crate::world) fn place_crossing(
+        &mut self,
+        id: &str,
+        destination: Option<Self>,
+        arrival: Point,
+        from: Point,
+        to: Point,
+    ) -> Result<()> {
+        self.ensure_open_landing(id, destination.as_ref(), arrival)?;
+        self.transition(
+            id,
+            destination,
+            Some(arrival),
+            Some(Crossing {
+                driver: None,
+                from,
+                to,
+            }),
+        )
+    }
+
+    /// Walk onto a ramp square `target` and arrive on the same square of `id`.
+    pub(in crate::world) fn place_via_ramp(&mut self, id: &str, target: Point) -> Result<()> {
+        let (from, gait) = (self.elevation(), self.move_gait());
+        self.place_crossing(id, None, target, target, target)?;
+        self.moved_to(from, gait);
+        Ok(())
     }
 
     /// Enter a newly generated map with Some(world), or resume a parked
@@ -122,9 +173,9 @@ impl<'a> World<'a> {
         id: &str,
         destination: Option<Self>,
         arrival: Option<Point>,
-        crossing: Option<(u32, Point, Point)>,
+        crossing: Option<Crossing>,
     ) -> Result<()> {
-        let driver = crossing.map(|(id, _, _)| id);
+        let driver = crossing.and_then(|c| c.driver);
         ensure!(self.hp > 0, "the survivor is dead");
         ensure!(!self.mutation_powered("SHELL2"), "leave the shell first");
         ensure!(!self.is_riding(), "dismount first");
@@ -224,7 +275,7 @@ impl<'a> World<'a> {
         };
 
         let gates = crossing
-            .map(|(_, a, b)| (a, b))
+            .map(|c| (c.from, c.to))
             .or_else(|| arrival.map(|p| (self.player, p)));
         self.resume_food_temperature(&mut next.ground);
         self.remember_stairs(id, &next.map, gates);
