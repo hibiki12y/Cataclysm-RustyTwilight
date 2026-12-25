@@ -1125,6 +1125,11 @@ impl BnSave {
         self.validate_extras()?;
         self.validate_wiring()?;
         self.validate_fluids()?;
+        ensure!(
+            self.in_wave(super::gates::ITEMS_FERMENTERS_MILL)
+                || self.native_areas().all(|area| area.runs.is_empty()),
+            "BN mill or smoking runs need newer rules"
+        );
         if let Some(journal) = &self.missions {
             journal.validate(self)?;
         }

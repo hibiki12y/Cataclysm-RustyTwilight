@@ -222,4 +222,13 @@ fn native_fluid_names_of_tanks_and_fixtures_are_kept() {
         value
     );
     assert_eq!(next.fluid_assigned_tank_liquid(tank), Some("water_clean"));
+
+    // Closed gate: an older import keeps neither the tank nor fixture name.
+    let mut raw = serde_json::to_value(&save).unwrap();
+    older::rewind(&mut raw, "0.209.0");
+    raw.as_object_mut().unwrap().remove("fluids");
+    let old: BnSave = serde_json::from_value(raw).unwrap();
+    let old_world = layered(&old);
+    assert_eq!(old_world.fluid_assigned_tank_liquid(tank), None);
+    assert_eq!(old_world.fixture_assigned_liquid(sink), None);
 }

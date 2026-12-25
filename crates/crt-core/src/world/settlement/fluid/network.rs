@@ -487,7 +487,8 @@ impl World<'_> {
                 .copied()
                 .unwrap_or(0);
             let spilled = held.saturating_sub(liquid_capacity(&tanks, &id));
-            let charges = charges_from_volume(self, &id, spilled);
+            // BN `remove_tank_storage` caps the spill of one broken tank at 300 L.
+            let mut left = charges_from_volume(self, &id, spilled.min(300_000));
             if spilled > 0 {
                 if let Some(store) = self.fluid_networks_mut().stores.get_mut(&anchor) {
                     store.insert(id.clone(), held - spilled);
@@ -498,9 +499,12 @@ impl World<'_> {
                 }
                 if zone == self.active_zone() {
                     if let Some(kind) = self.map.catalog().item_kind(&id) {
-                        let part = u16::try_from(charges).unwrap_or(u16::MAX);
-                        // As in BN, liquid without room is lost.
-                        let _ = self.drop_loose_liquid(p, kind, part, None);
+                        while left > 0 {
+                            let part = u16::try_from(left).unwrap_or(u16::MAX);
+                            left -= u32::from(part);
+                            // As in BN, liquid without room is lost.
+                            let _ = self.drop_loose_liquid(p, kind, part, None);
+                        }
                     }
                 }
             }

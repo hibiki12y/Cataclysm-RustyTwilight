@@ -165,8 +165,11 @@ impl World<'_> {
             let Some((device, true)) = found(self, at) else {
                 continue;
             };
+            let Ok(age) = u64::try_from(age) else {
+                continue;
+            };
             self.begin_run(at, device);
-            let done = (age as u64).saturating_mul(SECOND);
+            let done = age.saturating_mul(SECOND);
             let zone = self.active_zone().to_owned();
             if let Some(timers) = self.features.mill_smoker.as_deref_mut() {
                 for run in &mut timers.runs {

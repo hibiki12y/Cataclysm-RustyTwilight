@@ -282,10 +282,6 @@ fn a_tank_is_drunk_from_and_fills_a_bottle() {
     let row = "T..";
     let mut w = world(Wave::CURRENT, row, 12);
     let omt = w.fluid_omt_of(p(0));
-    w.fluid_assign_tank_liquid(p(0), "water_clean").unwrap();
-    w.fluid_add_liquid_charges(omt, "water_clean", 40).unwrap();
-    let full = water(&w, "water_clean");
-    let bottle = give(&mut w, "bottle_plastic");
     let taps = |w: &World<'_>| -> Vec<&str> {
         w.work_offers(Worker::Survivor, &Target::Square(p(0)))
             .into_iter()
@@ -293,6 +289,11 @@ fn a_tank_is_drunk_from_and_fills_a_bottle() {
             .filter(|&id| id == "tank_drink" || id == "tank_fill")
             .collect()
     };
+    assert!(taps(&w).is_empty());
+    w.fluid_assign_tank_liquid(p(0), "water_clean").unwrap();
+    w.fluid_add_liquid_charges(omt, "water_clean", 40).unwrap();
+    let full = water(&w, "water_clean");
+    let bottle = give(&mut w, "bottle_plastic");
     assert_eq!(taps(&w), ["tank_drink", "tank_fill"]);
     let thirst = w.needs().unwrap().thirst;
     run(&mut w, "tank_drink", p(0));
@@ -305,7 +306,7 @@ fn a_tank_is_drunk_from_and_fills_a_bottle() {
     assert_eq!(full - water(&w, "water_clean"), 750);
 
     // Gate closed: a game without the network rules has no tap.
-    let old = world(serde_json::from_value(json!(2)).unwrap(), row, 12);
+    let old = world(Wave::of_release("0.209.0").unwrap(), row, 12);
     assert!(old
         .work_offers(Worker::Survivor, &Target::Square(p(0)))
         .iter()
@@ -392,4 +393,65 @@ fn a_standing_tank_is_plumbed_and_unplumbed() {
     );
     assert_eq!(w.fluid_assigned_tank_liquid(p(1)), Some("water"));
     assert_eq!(w.fluid_storage_stats_at(omt).stored_by_type["water"], held);
+}
+
+/// What: breaking a tank full of a 1 ml/charge liquid spills more than
+/// `u16::MAX` charges (up to BN's 300 L cap), and breaking an unassigned tank
+/// clamps the store on a sub-minute tick. Why: `u16::MAX` truncated gasoline
+/// spills and `clamp_fluid_stores` waited for a 60 s machine tick. How: fill
+/// one tank with gasoline, smash it, then smash one of two unassigned tanks
+/// and step 1 s.
+#[test]
+fn breaking_a_gas_tank_spills_past_u16_and_unassigned_clamps_immediately() {
+    let row = "T..";
+    let mut w = world(Wave::CURRENT, row, 12);
+    let omt = w.fluid_omt_of(p(0));
+    let added = w
+        .fluid_add_liquid_charges(omt, "gasoline", 300_000)
+        .unwrap();
+    assert_eq!(added, 300_000);
+    let sledge = give(&mut w, "hammer_sledge");
+    w.wield_starting_item(sledge).unwrap();
+    for _ in 0..400 {
+        if w.map().at(p(0)).unwrap().furniture.is_none() {
+            break;
+        }
+        w.bash_at(p(0)).unwrap();
+    }
+    assert!(w.map().at(p(0)).unwrap().furniture.is_none());
+    w.advance_time(100).unwrap();
+    let gas = data().item_kind("gasoline").unwrap();
+    let spilled: u64 = w
+        .instances()
+        .filter(|it| it.position.is_some() && it.kind == gas)
+        .map(|it| u64::from(w.pack_charges(it.id).map_or(u32::from(it.count), u32::from)))
+        .sum();
+    assert!(spilled > u64::from(u16::MAX), "spilled={spilled}");
+    assert_eq!(spilled, 300_000);
+
+    // Unassigned tank smashed: store clamps on a 1-second tick.
+    let mut u = world(Wave::CURRENT, "TT.", 12);
+    let u_omt = u.fluid_omt_of(p(0));
+    u.fluid_add_liquid_charges(u_omt, "gasoline", 350_000)
+        .unwrap();
+    u.fluid_unassign_tank_liquid(p(0)).unwrap_err();
+    let mut raw = serde_json::to_value(u.snapshot().unwrap()).unwrap();
+    raw["settlement"]["fluid_networks"]
+        .as_object_mut()
+        .unwrap()
+        .remove("assigned");
+    let mut u = world(Wave::CURRENT, "TT.", 12);
+    u.restore_snapshot(&serde_json::from_value(raw).unwrap(), |_| unreachable!())
+        .unwrap();
+    let sledge = give(&mut u, "hammer_sledge");
+    u.wield_starting_item(sledge).unwrap();
+    for _ in 0..400 {
+        if u.map().at(p(0)).unwrap().furniture.is_none() {
+            break;
+        }
+        u.bash_at(p(0)).unwrap();
+    }
+    assert!(u.map().at(p(0)).unwrap().furniture.is_none());
+    u.advance_time(100).unwrap();
+    assert_eq!(u.fluid_storage_stats_at(u_omt).stored_ml, 300_000);
 }

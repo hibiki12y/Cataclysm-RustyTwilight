@@ -81,6 +81,7 @@ impl Subsystem for Fixtures {
         }
         world.prune_fluid_fixtures();
         world.prune_fluid_tanks();
+        world.clamp_fluid_stores();
         world.run_fluid_machines(start);
     }
 
@@ -174,7 +175,6 @@ impl World<'_> {
         }
         // A parked grid that does not run cannot pay for its machines.
         let parked_power = self.food_temperature_enabled() || self.has_native_networks();
-        self.clamp_fluid_stores();
         let zones: Vec<String> = self.visited_zones().map(str::to_owned).collect();
         let mut machines = Vec::new();
         for (zone, name) in zones.iter().enumerate() {

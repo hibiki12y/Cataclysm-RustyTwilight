@@ -331,6 +331,9 @@ impl Nearby {
                 "invalid or duplicate BN crop"
             );
         }
+        for &(at, age) in &self.runs {
+            ensure!(saved(at) && age >= 0, "invalid BN running device");
+        }
         Ok(())
     }
 

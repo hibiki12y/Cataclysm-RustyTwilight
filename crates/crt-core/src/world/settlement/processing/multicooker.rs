@@ -203,7 +203,8 @@ impl World<'_> {
                     else {
                         continue;
                     };
-                    let number = |key: &str| vars.get(key)?.parse::<f64>().ok();
+                    let number =
+                        |key: &str| vars.get(key)?.parse::<f64>().ok().filter(|v| v.is_finite());
                     let (Some(recipe), Some(result), Some(start), Some(cook), Some(count)) = (
                         vars.get("RECIPE"),
                         vars.get("RESULT"),
@@ -213,10 +214,13 @@ impl World<'_> {
                     ) else {
                         continue;
                     };
-                    if map.catalog().item_kind(result).is_none() || count < 1.0 {
+                    if recipe.is_empty() || map.catalog().item_kind(result).is_none() || count < 1.0
+                    {
                         continue;
                     }
-                    let left = (start + cook - f64::from(turn)).max(0.0) as u64;
+                    let left = (start + cook - f64::from(turn))
+                        .clamp(0.0, (u64::MAX / SECOND) as f64)
+                        as u64;
                     jobs.push(CookerJob {
                         zone: zone.to_owned(),
                         at,
@@ -226,7 +230,10 @@ impl World<'_> {
                         count: count.min(f64::from(u16::MAX)) as u16,
                         started_at: 0,
                         finishes_at: left.saturating_mul(SECOND),
-                        paid_per_min: number("PAID_PER_MIN").unwrap_or(0.0).max(0.0) as u32,
+                        paid_per_min: number("PAID_PER_MIN")
+                            .unwrap_or(0.0)
+                            .clamp(0.0, f64::from(u32::MAX))
+                            as u32,
                     });
                 }
             }
