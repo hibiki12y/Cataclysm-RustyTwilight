@@ -312,24 +312,25 @@ impl<'a> World<'a> {
             .active
             .replace(id.to_owned())
             .unwrap_or_else(|| "valley".to_owned());
+        let departure = previous.player;
+        self.zones.parked.insert(old.clone(), Arc::new(previous));
         self.welcome_distant_followers(id);
         self.enter_environment(&old, id, next.paused_at);
         self.enter_traps();
         self.enter_settlement(next.paused_at);
+        self.refresh_vehicle_sight();
+        self.change_senses_zone(&old, id);
         let stayed = self.monster_slots();
         self.advance_lifecycle(next.paused_at, true);
         self.settle_moods(next.paused_at, &stayed);
         self.enter_water();
-        self.refresh_vehicle_sight();
         // BN marks the things of a faction when its ground is first made.
         if let Some((faction, a, b)) = self.map.territory().filter(|_| fresh) {
             self.own_ground(&faction, a, b);
         }
-        let departure = previous.player;
-        self.zones.parked.insert(old.clone(), Arc::new(previous));
         self.haul_report = None;
         self.haul_across(&old, departure, driver.is_some());
-        self.change_senses_zone(&old, id);
+        self.observe();
         self.follow_across(&old, departure);
         self.follow_rescue_dogs(&old, departure);
         self.resolve_resident_webs();

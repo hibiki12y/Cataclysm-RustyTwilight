@@ -507,3 +507,94 @@ fn a_campaign_keeps_its_map_extra_across_a_save() {
         checkpoint::encode(data, &new).unwrap()
     );
 }
+
+/// What: restoring a `bridgehead_ground` frontier region succeeds for every
+/// river orientation, including bridgeheads whose North edge is water. Why:
+/// `prepare_restore_region` previously hardcoded `Direction::South` (entering
+/// from the North edge), failing with `missing arrival tile` whenever that edge
+/// was waterlogged. How: find one `BridgePart::Head` of each cardinal road
+/// orientation on seed 2026 (including `frontier/-7/4`), assert `restore_region`
+/// builds each cleanly, and round-trip a world snapshot containing it.
+#[test]
+fn bridgehead_ground_restores_across_all_orientations() {
+    use crt_core::overmap::{BridgePart, Frontier};
+    let (data, maps) = checkout();
+    let wave = crt_core::Wave::CURRENT;
+    let plan = Frontier::new(2026).with_wave(Some(wave));
+    let mut found = [None; 4];
+    let dirs = [
+        Direction::North,
+        Direction::East,
+        Direction::South,
+        Direction::West,
+    ];
+    for x in -14..=14 {
+        for y in -14..=14 {
+            let coord = RegionCoord::new(x, y);
+            if let Some(BridgePart::Head { road }) = plan.bridge(coord) {
+                let idx = dirs.iter().position(|&d| d == road).unwrap();
+                found[idx].get_or_insert(coord);
+            }
+        }
+    }
+    assert!(
+        found.iter().all(Option::is_some),
+        "expected all 4 bridgehead orientations near origin on seed 2026"
+    );
+    assert_eq!(
+        plan.bridge(RegionCoord::new(-7, 4)),
+        Some(BridgePart::Head {
+            road: Direction::South,
+        })
+    );
+
+    let start_cfg = Start {
+        campaign: true,
+        campaign_rules: crate::mission::CampaignRules::Wave(wave),
+        seed: Some(2026),
+        survivor: Some(Survivor::new(data)),
+        ..Default::default()
+    };
+    let mut mission = start_cfg.build(data, Some(maps)).unwrap();
+    let campaign = mission.campaign.as_mut().unwrap();
+    for (dir, coord) in dirs.into_iter().zip(found) {
+        let coord = coord.unwrap();
+        let region = plan.generate(data, maps, coord).unwrap();
+        assert_eq!(region.map_id, "bridgehead_ground");
+        if dir != Direction::North {
+            assert!(
+                plan.entry(coord, &region.generated.map, Direction::South)
+                    .is_none(),
+                "bridgehead with road {dir:?} should have closed north edge"
+            );
+        }
+        let world = campaign
+            .restore_region(data, &coord.zone_id())
+            .unwrap_or_else(|e| panic!("restoring {coord:?} (road {dir:?}): {e:#}"));
+        assert_eq!(world.map().width(), 24);
+        assert_eq!(world.map().height(), 24);
+    }
+
+    // Round-trip a World snapshot that actually visited `frontier/-7/4`.
+    let coord = RegionCoord::new(-7, 4);
+    let zone_id = coord.zone_id();
+    let mut live = start_cfg.build(data, Some(maps)).unwrap();
+    let fresh = live
+        .campaign
+        .as_mut()
+        .unwrap()
+        .restore_region(data, &zone_id)
+        .unwrap();
+    let arrival = fresh.player();
+    live.world
+        .enter_zone_at(&zone_id, Some(fresh), arrival)
+        .unwrap();
+    let snap = live.world.snapshot().unwrap();
+    let mut restored = start_cfg.build(data, Some(maps)).unwrap();
+    let rest_campaign = restored.campaign.as_mut().unwrap();
+    restored
+        .world
+        .restore_snapshot(&snap, |id| rest_campaign.restore_region(data, id))
+        .unwrap();
+    assert_eq!(restored.world.active_zone(), zone_id);
+}

@@ -165,7 +165,7 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
     }
     if let Some(rest) = orders.rest {
         ensure!(
-            world.obeys(npc)
+            obeys_in(Some(case.saved), npc)
                 && npc.zone == world.active_zone()
                 && !world.is_vehicle_passenger(npc.id),
             "invalid companion rest state"
@@ -192,6 +192,18 @@ fn check(case: &Case<'_, '_>) -> Result<()> {
     Ok(())
 }
 
+fn obeys_in(state: Option<&super::State>, npc: &Npc) -> bool {
+    let recruited = state.is_some_and(|s| s.recruited(npc.id));
+    let posted = npc
+        .features
+        .orders
+        .as_ref()
+        .is_some_and(|o| o.place.is_some());
+    npc.alive()
+        && !npc.hostile
+        && (npc.duty == Duty::Follow || (npc.duty == Duty::Guard && (recruited || posted)))
+}
+
 impl World<'_> {
     pub(super) fn orders_enabled(&self) -> bool {
         self.in_wave(WAVE)
@@ -200,18 +212,31 @@ impl World<'_> {
     /// Follows the player, or was recruited/ordered to guard. The only test for
     /// "obeys me".
     pub(super) fn obeys(&self, npc: &Npc) -> bool {
-        let recruited = self
-            .community
-            .as_ref()
-            .is_some_and(|c| c.state.recruited(npc.id));
-        let posted = npc
-            .features
-            .orders
-            .as_ref()
-            .is_some_and(|o| o.place.is_some());
-        npc.alive()
-            && !npc.hostile
-            && (npc.duty == Duty::Follow || (npc.duty == Duty::Guard && (recruited || posted)))
+        obeys_in(self.community.as_ref().map(|c| &c.state), npc)
+    }
+
+    /// Re-check companion rest invariants after both community and vehicles
+    /// have been restored, so `obeys` and `is_vehicle_passenger` read live state.
+    pub(in crate::world) fn validate_companion_orders(&self) -> Result<()> {
+        if !self.orders_enabled() {
+            return Ok(());
+        }
+        for npc in self.npcs() {
+            if npc
+                .features
+                .orders
+                .as_ref()
+                .is_some_and(|o| o.rest.is_some())
+            {
+                ensure!(
+                    self.obeys(npc)
+                        && npc.zone == self.active_zone()
+                        && !self.is_vehicle_passenger(npc.id),
+                    "invalid companion rest state"
+                );
+            }
+        }
+        Ok(())
     }
 
     pub fn obeys_player(&self, id: u32) -> bool {

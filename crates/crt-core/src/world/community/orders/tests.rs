@@ -707,3 +707,212 @@ fn a_resident_wears_power_armor_in_order() {
     w.take_from_companion(id, part).unwrap();
     w.take_from_companion(id, frame).unwrap();
 }
+
+/// What: a recruited `Duty::Guard` ally with `orders.place == None` who fell
+/// asleep must restore cleanly, while unrecruited strangers and vehicle
+/// passengers with `orders.rest` are still rejected. Why: during
+/// `restore_community`, `world.community.state` holds only the starting state,
+/// so `orders::check` must consult `case.saved` and `snapshot.rs` must re-check
+/// `orders.rest` after `restore_vehicles`. How: recruit via `NpcAction::Follow`
+/// with mission events enabled, transition to `Duty::Guard` with `place: None`,
+/// sleep, round-trip against the fresh start world, and tamper-test stranger
+/// and vehicle-passenger saves.
+#[test]
+fn recruited_guard_without_place_sleeps_and_restores_cleanly() {
+    use crate::community::NpcAction;
+    let fresh_world = || {
+        let rows = ["..............", "..............", ".............."];
+        let mut w = world_with(&rows, at(1, 1), Wave::CURRENT);
+        w.enable_mission_events(None).unwrap();
+        let id = w.spawn_npc("guard", at(2, 1)).unwrap();
+        let npc = w.npc_mut(id);
+        npc.strength = 8;
+        npc.hp = npc.max_hp();
+        (w, id)
+    };
+    let (mut w, id) = fresh_world();
+    w.interact_npc(id, NpcAction::Follow).unwrap();
+    // Simulate a recruited guard without `orders.place` (e.g. legacy border stranding).
+    w.npc_mut(id).duty = Duty::Guard;
+    assert_eq!(w.companion_place(id), None);
+    w.edit_companion_rules(Who::One(id), RuleEdit::Toggle(AllyRule::AllowSleep))
+        .unwrap();
+    w.npc_mut(id).needs.fatigue = 382;
+    w.advance_time(300 * MOVES_PER_TURN).unwrap();
+    assert_eq!(w.companion_rest(id), Some(RestView::Asleep));
+    assert_eq!(w.companion_place(id), None);
+
+    let snap = w.snapshot().unwrap();
+    let bytes = serde_json::to_string(&snap).unwrap();
+    let parsed: WorldSnapshot = serde_json::from_str(&bytes).unwrap();
+    let (mut restored, _) = fresh_world();
+    restored
+        .restore_snapshot(&parsed, |_| anyhow::bail!("no other zone"))
+        .unwrap();
+    assert_eq!(snap_json(&w), snap_json(&restored));
+
+    // An unrecruited Guard stranger with `place: None` and `rest: asleep` must fail.
+    let (mut stranger, sid) = fresh_world();
+    stranger.npc_mut(sid).needs.fatigue = 382;
+    stranger.advance_time(100).unwrap();
+    let mut bad: Value = serde_json::from_str(&snap_json(&stranger)).unwrap();
+    bad["community"]["npcs"][0]["features"]["orders"] = json!({"rest": "asleep"});
+    let bad_snap: WorldSnapshot = serde_json::from_value(bad).unwrap();
+    let err = fresh_world()
+        .0
+        .restore_snapshot(&bad_snap, |_| anyhow::bail!("no other zone"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("invalid companion rest state"),
+        "unexpected error: {err}"
+    );
+
+    // A saved vehicle passenger with `orders.rest` must fail after `restore_vehicles`.
+    let car_catalog = VehicleCatalog::from_json(
+        &json!([
+            {"type":"vehicle_part","id":"frame","item":"bat","location":"structure","symbol":"+",
+                "durability":100,"flags":["MOUNTABLE","INITIAL_PART"]},
+            {"type":"vehicle_part","id":"bench","item":"bat","symbol":"#","durability":50,
+                "flags":["SEAT","BOARDABLE","CONTROLS"]},
+            {"type":"vehicle_part","id":"stool","item":"bat","symbol":"#","durability":50,
+                "flags":["SEAT","BOARDABLE"]},
+            {"type":"vehicle","id":"cart","name":"cart","parts":[
+                {"x":0,"y":0,"parts":["frame","bench"]},
+                {"x":-1,"y":0,"parts":["frame","stool"]}
+            ]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let car_world = || {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["..............", "..............", ".............."],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(&data().0).unwrap(), at(4, 0)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data().0)).unwrap();
+        w.seed_combat(1);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_vehicles(&car_catalog, Calendar::default())
+            .unwrap();
+        w.enable_community(&data().1).unwrap();
+        let rules = Arc::make_mut(&mut w.community.as_mut().unwrap().data.0);
+        for class in rules.classes.values_mut() {
+            class.dexterity = super::super::defense::Dexterity::Saved(8);
+            class.bravery = Some(0);
+        }
+        w.enable_mission_events(None).unwrap();
+        w.spawn_vehicle("cart", at(4, 1), crate::Direction::East, 0)
+            .unwrap();
+        let id = w.spawn_npc("guard", at(3, 0)).unwrap();
+        let npc = w.npc_mut(id);
+        npc.strength = 8;
+        npc.hp = npc.max_hp();
+        (w, id)
+    };
+    let (mut cw, cid) = car_world();
+    cw.interact_npc(cid, NpcAction::Follow).unwrap();
+    assert_eq!(
+        cw.apply(Action::Step(crate::Direction::South)),
+        crate::Outcome::Moved
+    );
+    let vid = cw.vehicles().next().unwrap().id;
+    cw.vehicle_action(vid, crate::vehicles::VehicleAction::Board)
+        .unwrap();
+    assert!(cw.is_vehicle_passenger(cid));
+    cw.npc_mut(cid).needs.fatigue = 382;
+    let mut bad_car: Value = serde_json::from_str(&snap_json(&cw)).unwrap();
+    bad_car["community"]["npcs"][0]["features"]["orders"] = json!({"rest": "asleep"});
+    let bad_car_snap: WorldSnapshot = serde_json::from_value(bad_car).unwrap();
+    let err = car_world()
+        .0
+        .restore_snapshot(&bad_car_snap, |_| anyhow::bail!("no other zone"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("invalid companion rest state"),
+        "unexpected error: {err}"
+    );
+}
+
+/// What: stranding a `Duty::Follow` companion across a zone border sets
+/// `orders.place = Some(npc.position)` when valid, preserves an explicit
+/// `Order::Go(dest)`, skips `orders` on pre-order waves, and survives sleeping
+/// and snapshot restoration. Why: border stranding transitions `Follow -> Guard`
+/// and must leave a valid guard post while keeping older waves clean. How:
+/// cross to a second zone with a distant follower, verify `place`, return, let
+/// them sleep, and round-trip against the fresh start world.
+#[test]
+fn border_stranding_sets_guard_post_and_survives_sleep_restore() {
+    use crate::community::NpcAction;
+    let make_floor = || {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["..............", "..............", ".............."],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        World::new(spec.build(&data().0).unwrap(), at(0, 1)).unwrap()
+    };
+    let fresh_world = |wave: Wave| {
+        let rows = ["..............", "..............", ".............."];
+        let mut w = world_with(&rows, at(1, 1), wave);
+        w.enable_mission_events(None).unwrap();
+        let id = w.spawn_npc("guard", at(2, 1)).unwrap();
+        let npc = w.npc_mut(id);
+        npc.strength = 8;
+        npc.hp = npc.max_hp();
+        (w, id)
+    };
+
+    // Distant follower stranded on `valley` gets `orders.place = Some(pos)`.
+    let (mut w, id) = fresh_world(Wave::CURRENT);
+    w.interact_npc(id, NpcAction::Follow).unwrap();
+    w.npc_mut(id).position = at(10, 1);
+    w.enter_zone("away", Some(make_floor())).unwrap();
+    assert_eq!(w.npc(id).unwrap().zone, "valley");
+    assert_eq!(w.npc(id).unwrap().duty, Duty::Guard);
+    assert_eq!(w.companion_place(id), Some(at(10, 1)));
+
+    // Returning, letting them sleep, and restoring against fresh start succeeds.
+    w.enter_zone("valley", None).unwrap();
+    w.edit_companion_rules(Who::One(id), RuleEdit::Toggle(AllyRule::AllowSleep))
+        .unwrap();
+    w.npc_mut(id).needs.fatigue = 382;
+    w.advance_time(300 * MOVES_PER_TURN).unwrap();
+    assert_eq!(w.companion_rest(id), Some(RestView::Asleep));
+    let snap = w.snapshot().unwrap();
+    let parsed: WorldSnapshot =
+        serde_json::from_str(&serde_json::to_string(&snap).unwrap()).unwrap();
+    let (mut restored, _) = fresh_world(Wave::CURRENT);
+    restored
+        .restore_snapshot(&parsed, |_| Ok(make_floor()))
+        .unwrap();
+    assert_eq!(snap_json(&w), snap_json(&restored));
+
+    // Existing `Order::Go(dest)` is preserved instead of overwritten by `at`.
+    let (mut w2, id2) = fresh_world(Wave::CURRENT);
+    w2.interact_npc(id2, NpcAction::Follow).unwrap();
+    w2.command(Who::One(id2), Order::Go(at(9, 1))).unwrap();
+    assert_eq!(w2.npc(id2).unwrap().duty, Duty::Follow);
+    w2.enter_zone("away", Some(make_floor())).unwrap();
+    assert_eq!(w2.npc(id2).unwrap().duty, Duty::Guard);
+    assert_eq!(w2.companion_place(id2), Some(at(9, 1)));
+
+    // Earlier wave without companion orders leaves `features.orders == None`.
+    let (mut old, old_id) = fresh_world(Wave::of_release("0.208.0").unwrap());
+    old.interact_npc(old_id, NpcAction::Follow).unwrap();
+    old.npc_mut(old_id).position = at(10, 1);
+    old.enter_zone("away", Some(make_floor())).unwrap();
+    assert_eq!(old.npc(old_id).unwrap().duty, Duty::Guard);
+    assert!(old.npc(old_id).unwrap().features.orders.is_none());
+    let old_snap = old.snapshot().unwrap();
+    let (mut old_restored, _) = fresh_world(Wave::of_release("0.208.0").unwrap());
+    old_restored
+        .restore_snapshot(&old_snap, |_| Ok(make_floor()))
+        .unwrap();
+}
