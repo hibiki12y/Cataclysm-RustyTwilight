@@ -24,7 +24,7 @@ pub(crate) const PANEL: PanelDef = PanelDef {
     label: ("주변 작업", "Nearby work"),
     available: |game| open_to(game, game.mission.world.jobs_enabled()),
     open: |_| Step::Free,
-    content: |game, _, language| language.work_list(game),
+    content: super::super::artifacts::work_content,
     choose,
 };
 
@@ -252,6 +252,14 @@ fn decide(
     let offer = offer.context("this work is gone")?;
     if let Err(words) = offer.plan {
         return Err(refusal(words));
+    }
+    if offer.job.id == "artifact_analyzer" {
+        return match deed {
+            Deed::Act('.') => Ok(Step::Page(
+                offer.order.pick.parse().context("no such artifact")?,
+            )),
+            _ => bail!("no such action"),
+        };
     }
     let (answer, short) = match deed {
         Deed::Act(key @ ('.' | 'm')) => {

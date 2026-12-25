@@ -494,6 +494,8 @@ pub(super) struct ItemCatalog {
     /// `relic_data.passive_effects`, those of the parents first, and whether
     /// the type is the powered form of a tool, which has `revert_to`.
     pub(super) passives: BTreeMap<Item, (Vec<Value>, bool)>,
+    /// `relic_data.recharge_scheme`, unread.
+    pub(super) recharges: BTreeMap<Item, Vec<Value>>,
     #[cfg(feature = "lua")]
     callback_stick: Option<Box<ItemDefinition>>,
     pub(super) weapons: BTreeMap<Item, WeaponStats>,
@@ -609,7 +611,11 @@ impl Catalog {
         Ok(())
     }
 
-    fn append_magic_items(&mut self, sources: Sources, equipment: bool) -> Result<usize> {
+    pub(super) fn append_magic_items(
+        &mut self,
+        sources: Sources,
+        equipment: bool,
+    ) -> Result<usize> {
         let mut extra = sources.resolve(&mut injury::Sources::default())?;
         let count = extra.definitions.len();
         let start = u32::try_from(self.items.kinds.len()).context("too many items")?;
@@ -619,6 +625,9 @@ impl Catalog {
         let mut passives = BTreeMap::new();
         for (i, (old, def)) in extra.definitions.into_entries().enumerate() {
             let key = Item::Dynamic(start + i as u32);
+            if let Some(entries) = extra.recharges.remove(&old) {
+                self.recharges.insert(key, super::recharge::read(&entries));
+            }
             if let Some(effects) = extra.passives.remove(&old) {
                 passives.insert(key, effects);
             }
@@ -770,6 +779,7 @@ struct Loaded {
     battery_ammo: Option<bool>,
     relic: Value,
     passives: Vec<Value>,
+    recharges: Vec<Value>,
     powered: bool,
     materials: BTreeSet<String>,
     max_damage: Option<u32>,
@@ -787,6 +797,8 @@ pub(super) struct Sources {
     /// Query-only food values: materials, vitamins and tastes.
     pub(super) nutrition: food::Nutrition,
     pub(super) burns: burn::Sources,
+    /// Materials that an earlier catalog resolved, for records added later.
+    pub(super) known_materials: BTreeMap<String, super::protection::Material>,
     concrete: BTreeMap<String, Box<Loaded>>,
     templates: BTreeMap<String, Box<Loaded>>,
     deferred: Vec<Source>,
@@ -830,6 +842,14 @@ fn builtin(id: &str) -> Option<Item> {
 }
 
 impl Sources {
+    /// A second batch of records that uses materials of the first one.
+    pub(super) fn knowing(materials: BTreeMap<String, super::protection::Material>) -> Self {
+        Self {
+            known_materials: materials,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn add(&mut self, record: Value, file: &Path, index: usize) -> Result<()> {
         let (id, template) = match (record.get("id"), record.get("abstract")) {
             (Some(id), None) => (identifier(id)?, false),
@@ -958,7 +978,8 @@ impl Sources {
             tolerated: std::mem::take(&mut self.tolerated),
             ..ItemCatalog::default()
         };
-        let materials = self.materials.resolve()?;
+        let mut materials = self.materials.resolve()?;
+        materials.extend(std::mem::take(&mut self.known_materials));
         catalog.materials = materials.clone();
         catalog.burns = self.burns.resolve();
         catalog.rotting_materials = materials
@@ -1274,6 +1295,9 @@ impl Sources {
                 catalog.callback_stick = callbacks::near_stick(def);
             }
             catalog.kinds.insert(id, item);
+            if !loaded.recharges.is_empty() {
+                catalog.recharges.insert(item, loaded.recharges);
+            }
             if !loaded.passives.is_empty() {
                 catalog
                     .passives
@@ -1840,6 +1864,9 @@ impl Loaded {
         }
         // relic::load appends to the effects that a child inherits.
         self.powered |= record.get("revert_to").is_some();
+        if let Some(entries) = record["relic_data"]["recharge_scheme"].as_array() {
+            self.recharges = entries.clone();
+        }
         let passives = &record["relic_data"]["passive_effects"];
         self.passives
             .extend(passives.as_array().into_iter().flatten().cloned());

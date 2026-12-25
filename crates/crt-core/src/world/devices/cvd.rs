@@ -20,13 +20,13 @@ pub(super) const TIME_PER_BATCH_MOVES: u32 = 3 * 60 * 100;
 const GROUP_GAS: &[(&str, u32)] = &[("plasma", 5), ("c_hydrogen_gas", 20)];
 const GROUP_CARBON: &[(&str, u32)] = &[("charcoal", 25), ("coal_lump", 25)];
 
+/// BN multiplies the cost and the time by `max( 1, int( volume / 250 ml ) )`.
 pub(super) fn batches_for_volume(volume_ml: i64) -> u32 {
-    if volume_ml <= VOLUME_PER_BATCH_ML {
-        1
-    } else {
-        ((volume_ml + VOLUME_PER_BATCH_ML - 1) / VOLUME_PER_BATCH_ML) as u32
-    }
+    (volume_ml / VOLUME_PER_BATCH_ML).max(1) as u32
 }
+
+/// `MELEE_STAT`: BN's `is_melee` asks for more than this much damage.
+const MELEE_STAT: i32 = 5;
 
 fn is_eligible(world: &World<'_>, item_id: u64) -> Option<(&'static str, u32)> {
     let item = world.instance(item_id)?;
@@ -37,7 +37,7 @@ fn is_eligible(world: &World<'_>, item_id: u64) -> Option<(&'static str, u32)> {
         return None;
     }
     let def = world.map().catalog().definition_for_item(item.kind)?;
-    if !def.materials.contains("steel") || def.cutting <= 0 {
+    if !def.materials.contains("steel") || def.cutting <= MELEE_STAT {
         return None;
     }
     Some(("steel", batches_for_volume(def.volume_ml)))

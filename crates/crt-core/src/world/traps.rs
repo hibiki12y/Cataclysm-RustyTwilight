@@ -286,8 +286,8 @@ impl<'a> World<'a> {
             .expect("loaded floor")
     }
 
-    #[cfg(test)]
-    pub(in crate::world) fn remove_trap_at(&mut self, p: Point) {
+    /// An artifact or a relic eats the trap.
+    pub(in crate::world) fn take_trap(&mut self, p: Point) {
         let key = index(&self.map, p);
         self.trap_area_mut().remove(key);
     }

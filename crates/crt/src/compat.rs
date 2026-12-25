@@ -331,6 +331,24 @@ impl Options {
         })
     }
 
+    /// Add the artifacts of a BN world to the catalog. An import reads them
+    /// beside the BN save, a resumed game from its own save.
+    pub fn add_artifacts(
+        &self,
+        data: &mut Catalog,
+        saved: Option<&crate::checkpoint::Checkpoint>,
+    ) -> Result<()> {
+        if let Some(checkpoint) = saved {
+            let imported = checkpoint.compatibility.as_ref();
+            let imported = imported.and_then(|setup| setup.imported.as_ref());
+            return data.add_artifacts(imported.map_or(&[][..], BnSave::artifacts));
+        }
+        match &self.import {
+            Some(path) => data.add_artifacts(&Catalog::read_artifact_file(path)?),
+            None => Ok(()),
+        }
+    }
+
     pub fn read_import(&self, data: &Catalog) -> Result<Option<BnSave>> {
         self.import
             .as_deref()

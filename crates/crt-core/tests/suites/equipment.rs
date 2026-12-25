@@ -51,6 +51,8 @@ mod loot;
 mod nesting;
 #[path = "../power_armor.rs"]
 mod power_armor;
+#[path = "../relic_active.rs"]
+mod relic_active;
 #[path = "../relic_passives.rs"]
 mod relic_passives;
 #[path = "../running_effects.rs"]

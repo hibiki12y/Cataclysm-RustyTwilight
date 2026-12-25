@@ -3,6 +3,7 @@
 pub(crate) mod achievements;
 pub(crate) mod actions;
 mod alarm;
+mod artifacts;
 pub(crate) mod body;
 pub(crate) mod butchery;
 mod campaign;

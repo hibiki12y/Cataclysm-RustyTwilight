@@ -212,6 +212,18 @@ impl<'a> World<'a> {
         Ok(wreck.broken)
     }
 
+    /// BN's earthquake of an artifact: every square takes `force` three times.
+    pub(in crate::world) fn shake(&mut self, squares: &[Point], force: u16, rolls: &mut Random) {
+        for &p in squares {
+            for _ in 0..3 {
+                // A square that cannot break simply stands.
+                if let Ok(wreck) = self.smash(p, Blow::Force(force), rolls) {
+                    self.deal(wreck.hurts);
+                }
+            }
+        }
+    }
+
     /// Pressure tests only solid cover, once per wave. Apply the minimum
     /// breaking force and scatter the debris with the rolls of the blast,
     /// without spending the survivor's bashing rolls.

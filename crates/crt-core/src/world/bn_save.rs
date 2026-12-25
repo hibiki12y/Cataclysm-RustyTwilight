@@ -101,6 +101,10 @@ pub struct BnSave {
     statistics: Option<super::statistics::Statistics>,
     #[serde(default, skip_serializing_if = "LootZones::is_empty")]
     loot_zones: LootZones,
+    /// The records of `artifacts.gsav`. A game that resumes adds these item
+    /// types to its catalog with `Catalog::add_artifacts`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    artifacts: Vec<Value>,
     /// The squares, notes and traps that the survivor remembered.
     #[serde(default, skip_serializing_if = "nearby::Memory::is_empty")]
     memory: nearby::Memory,
@@ -718,6 +722,7 @@ impl BnSave {
             warnings.insert("Survival needs limited to CRT ranges.".into());
         }
         Ok(Self {
+            artifacts: data.artifact_records().to_vec(),
             version,
             wave: Some(wave),
             cataclysm: Some(root["calendar_start"].as_i64().unwrap_or(0)),
@@ -1494,6 +1499,9 @@ impl BnSave {
     }
     pub fn profile(&self) -> &CharacterProfile {
         &self.profile
+    }
+    pub fn artifacts(&self) -> &[Value] {
+        &self.artifacts
     }
     pub fn martial_styles(&self) -> impl Iterator<Item = &str> {
         self.styles.iter().map(String::as_str)

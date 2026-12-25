@@ -3,6 +3,7 @@
 //! Git keeps the lines of both branches here, so add nothing but rows and `mod`
 //! lines.
 
+mod analyzer;
 mod fuel;
 mod tools;
 
@@ -17,6 +18,7 @@ pub(in crate::world) const JOBS: &[&Job] = &[
     &tools::REPAIR,
     &tools::NOISE,
     &crate::world::exercise::jobs::TRAIN_FURNITURE,
+    &analyzer::ANALYZE,
     &tools::CLOSED,
     &super::deployables::FOLD_FURNITURE,
     &super::deployables::FOLD_TENT,

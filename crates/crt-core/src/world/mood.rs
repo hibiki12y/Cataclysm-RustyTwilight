@@ -718,7 +718,7 @@ impl World<'_> {
         rows.truncate(MAX_HEALED);
     }
 
-    fn in_sunlight(&self, p: Point) -> bool {
+    pub(in crate::world) fn in_sunlight(&self, p: Point) -> bool {
         self.senses.as_ref().is_some_and(|s| {
             self.map.outdoors(p)
                 && !s.calendar.at(self.elapsed_moves).is_night

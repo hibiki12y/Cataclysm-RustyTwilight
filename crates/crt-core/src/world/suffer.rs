@@ -70,6 +70,7 @@ const RULES: &[Suffering] = &[
     radiation::DAMAGE,
     radiation::SICKNESS,
     radiation::RADIOGENIC,
+    super::items::relics::SUFFERING,
 ];
 
 /// Hash the name, so that the place of a row in the list does not matter.

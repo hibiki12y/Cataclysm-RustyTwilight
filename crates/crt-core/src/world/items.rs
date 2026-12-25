@@ -50,6 +50,7 @@ pub(super) use overflow::{ItemDrop, LiquidDrop};
 #[cfg(test)]
 mod powered_tests;
 mod profile;
+pub(in crate::world) mod relics;
 pub(in crate::world) use profile::{least_objects, pack_size, state_text};
 mod radio;
 mod reliability;

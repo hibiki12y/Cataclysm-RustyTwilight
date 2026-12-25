@@ -83,6 +83,17 @@ fn slot(kind: DamageType) -> usize {
 }
 
 impl MeleeRelic {
+    /// `ENCH_CVD_MACHINE`: ten and 35% more armor penetration for cuts and
+    /// stabs. The 30% more damage is added to the weapon itself.
+    pub(in crate::world) fn coat_with_diamond(&mut self) {
+        for kind in [DamageType::Cut, DamageType::Stab] {
+            let terms = &mut self.item_penetration[slot(kind)].0;
+            let free = usize::from(!(terms[0].add == 0. && terms[0].multiply == 0.));
+            terms[free].add += 10.;
+            terms[free].multiply += 0.35;
+        }
+    }
+
     pub(in crate::world) fn damage(&self, kind: DamageType, amount: f32) -> f32 {
         self.damage[slot(kind)].apply(f64::from(amount)).max(0.) as f32
     }
@@ -199,7 +210,7 @@ impl World<'_> {
     pub(in crate::world) fn relic_stat(&self, id: &str, base: u8) -> i32 {
         let bonus = self.relic_values().bonus(id, f64::from(base));
         // Mod data can hold any number, and the callers add more to this.
-        bonus.clamp(-STAT_LIMIT, STAT_LIMIT) as i32
+        (bonus.clamp(-STAT_LIMIT, STAT_LIMIT) as i32).saturating_add(self.artifact_stat(id))
     }
 
     /// Character::recalc_speed_bonus: the bonus comes from the speed after the
@@ -213,14 +224,17 @@ impl World<'_> {
         floor: u32,
     ) -> u32 {
         let values = self.relic_values();
-        if values.pair("SPEED") == (0, 0.) {
+        let artifact = i64::from(self.artifact_speed());
+        if values.pair("SPEED") == (0, 0.) && artifact == 0 {
             return speed;
         }
         let signed = signed();
         let shown = ((signed as f32 * factor).round() as i64).max(i64::from(floor));
         let bonus = values.bonus("SPEED", shown as f64);
         let bonus = bonus.clamp(-SPEED_LIMIT, SPEED_LIMIT) as i64;
-        signed.saturating_add(bonus).clamp(0, i64::from(u32::MAX)) as u32
+        signed
+            .saturating_add(bonus + artifact)
+            .clamp(0, i64::from(u32::MAX)) as u32
     }
 
     /// armor_enchantment_adjust: it changes the damage before the armor. A

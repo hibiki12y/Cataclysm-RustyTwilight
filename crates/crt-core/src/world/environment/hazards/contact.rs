@@ -291,7 +291,7 @@ impl World<'_> {
     }
 
     /// `teleport::teleport`. As for a telepad, no landing hurts anybody.
-    fn field_teleport(&mut self, rng: &mut Random, second: u64) {
+    pub(in crate::world) fn field_teleport(&mut self, rng: &mut Random, second: u64) {
         if self.hp == 0 || self.wears_flag("DIMENSIONAL_ANCHOR") {
             return;
         }

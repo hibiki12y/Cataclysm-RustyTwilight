@@ -146,6 +146,11 @@ impl World<'_> {
             DamageType::Acid if self.has_mutation("ACIDPROOF") => return true,
             DamageType::Heat => "HEAT_IMMUNE",
             DamageType::Cold => "COLD_IMMUNE",
+            DamageType::Electric
+                if self.has_artifact_effect(crate::catalog::ArtifactPassive::ResistElectricity) =>
+            {
+                return true
+            }
             DamageType::Electric => "ELECTRIC_IMMUNE",
             DamageType::Acid => "ACID_IMMUNE",
             DamageType::Biological => "BIO_IMMUNE",

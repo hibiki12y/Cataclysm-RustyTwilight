@@ -531,7 +531,12 @@ impl World<'_> {
 
     /// Whether clothing covers one of BN's twelve parts, so that split
     /// garments also clash on hands and mouth.
-    fn covers_part(&self, kind: Item, armor: ArmorStats, part: CoverPart) -> bool {
+    pub(in crate::world) fn covers_part(
+        &self,
+        kind: Item,
+        armor: ArmorStats,
+        part: CoverPart,
+    ) -> bool {
         match part {
             CoverPart::Body(part) => armor.covers(part),
             CoverPart::Mouth => armor.covers_mouth() || self.respirator(kind).is_some(),

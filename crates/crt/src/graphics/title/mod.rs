@@ -334,6 +334,7 @@ impl Title {
             }
         }
         let (mut data, maps) = crate::compat::start_maps(paths.data, plan.as_ref())?;
+        options.add_artifacts(&mut data, Some(&saved))?;
         saved.powers.load(
             &mut data,
             paths.data,
