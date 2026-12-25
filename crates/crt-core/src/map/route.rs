@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
 use super::{Distance, Map};
@@ -243,7 +243,7 @@ impl<'a> Map<'a> {
             None,
             false,
             |base, _| base,
-            (&HashMap::new(), &|_, _| false),
+            (&BTreeMap::new(), &|_, _| false),
         )
     }
 
@@ -259,7 +259,7 @@ impl<'a> Map<'a> {
         avoid: impl IntoIterator<Item = Point>,
         latches: bool,
         adjust: impl Fn(u32, bool) -> u32,
-        (decks, wall): (&HashMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
+        (decks, wall): (&BTreeMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
     ) -> Option<Route> {
         let origin = self.index(from)?;
         let target = self.index(to)?;
@@ -436,7 +436,7 @@ mod tests {
         distance: Distance,
         open_cost: u32,
         avoid: &[Point],
-        (decks, wall): (&HashMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
+        (decks, wall): (&BTreeMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
     ) -> Option<Route> {
         let origin = map.index(from)?;
         let target = map.index(to)?;
@@ -601,7 +601,7 @@ mod tests {
         }))
         .unwrap();
         let mut map = spec.build(data()).unwrap();
-        let mut decks = HashMap::new();
+        let mut decks = BTreeMap::new();
         decks.insert(
             Point { x: 11, y: 6 },
             Deck {
@@ -623,7 +623,7 @@ mod tests {
             },
         );
         let wall = |_: Point, _: Point| false;
-        let check = |map: &Map<'_>, decks: &HashMap<Point, Deck>, avoid: &[Point]| {
+        let check = |map: &Map<'_>, decks: &BTreeMap<Point, Deck>, avoid: &[Point]| {
             let pts = [
                 Point { x: 0, y: 0 },
                 Point { x: 2, y: 2 },
@@ -661,7 +661,7 @@ mod tests {
             }
         };
 
-        let empty = HashMap::new();
+        let empty = BTreeMap::new();
         check(&map, &empty, &[]);
         check(&map, &decks, &[Point { x: 6, y: 1 }]);
         assert!(map.change_door(Point { x: 6, y: 1 }, true));

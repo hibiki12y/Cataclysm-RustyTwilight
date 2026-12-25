@@ -258,8 +258,8 @@ impl World<'_> {
 }
 
 impl World<'_> {
-    pub(in crate::world) fn packed_item_ids(&self) -> Result<std::collections::HashSet<u64>> {
-        let mut ids = std::collections::HashSet::new();
+    pub(in crate::world) fn packed_item_ids(&self) -> Result<std::collections::BTreeSet<u64>> {
+        let mut ids = std::collections::BTreeSet::new();
         // A package is never inside another item, and nothing is inside it:
         // unfolding would not find the one and would consume the other. A BN
         // save brings folded vehicles that CRT has no vehicle for. Those are

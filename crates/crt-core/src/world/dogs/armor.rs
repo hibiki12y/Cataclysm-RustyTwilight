@@ -9,7 +9,7 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet},
 };
 
 const HANDLING: u32 = 2 * MOVES_PER_TURN;
@@ -242,7 +242,7 @@ impl<'a> World<'a> {
         Ok(HANDLING)
     }
 
-    pub(in crate::world) fn validate_pet_armor(&self, cargo: &mut HashSet<u64>) -> Result<()> {
+    pub(in crate::world) fn validate_pet_armor(&self, cargo: &mut BTreeSet<u64>) -> Result<()> {
         for m in self
             .zombies
             .iter()

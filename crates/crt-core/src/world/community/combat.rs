@@ -565,34 +565,47 @@ impl World<'_> {
         )
     }
 
-    fn combined_weapon_value(&self, id: u32, fighter: &Fighter, held: Held) -> f64 {
+    fn combined_weapon_value_and_melee(
+        &self,
+        id: u32,
+        fighter: &Fighter,
+        held: Held,
+    ) -> (f64, f64) {
         let melee = self.weapon_value(fighter, held, held.is_none());
         if !self.resident_guns() {
-            return melee;
+            return (melee, melee);
         }
         let Some(wid) = self.npc(id).and_then(|n| n.gear.as_ref()?.weapon) else {
-            return melee;
+            return (melee, melee);
         };
         let Some(gun) = shooting::threat_gun_value(self, id, wid) else {
-            return melee;
+            return (melee, melee);
         };
         let (more, less) = if gun >= melee {
             (gun, melee)
         } else {
             (melee, gun)
         };
-        more + less / 2.0
+        (more + less / 2.0, melee)
     }
 
-    fn own_numbers(&self, id: u32, fighter: &Fighter) -> threat::Own {
+    fn combined_weapon_value(&self, id: u32, fighter: &Fighter, held: Held) -> f64 {
+        self.combined_weapon_value_and_melee(id, fighter, held).0
+    }
+
+    fn own_numbers_and_melee(&self, id: u32, fighter: &Fighter) -> (threat::Own, f64) {
         let npc = self.npc(id).expect("registered NPC");
         let held = self.held_by_resident(npc.gear.as_ref().and_then(|g| g.weapon));
         let (percent, torso) = self.health_of(id);
-        threat::Own {
-            weapon: self.combined_weapon_value(id, fighter, held),
-            percent,
-            torso,
-        }
+        let (weapon, melee) = self.combined_weapon_value_and_melee(id, fighter, held);
+        (
+            threat::Own {
+                weapon,
+                percent,
+                torso,
+            },
+            melee,
+        )
     }
 
     /// How a resident looks to `character_danger` as somebody who is judged.
@@ -761,7 +774,7 @@ impl World<'_> {
         let mut own = None;
         let fighter = (!monsters.is_empty() || foe_seen).then(|| self.fighter(id));
         if let Some(fighter) = &fighter {
-            let numbers = self.own_numbers(id, fighter);
+            let (numbers, value) = self.own_numbers_and_melee(id, fighter);
             own = Some(numbers);
             let friends = self.friends_of(id);
             let rules = self.npc(id).expect("registered NPC").rules().into_owned();
@@ -802,7 +815,6 @@ impl World<'_> {
                 .chain(watched.then_some(player))
                 .collect();
             let near_friend = |p: Point| friendly.iter().any(|&f| self.distance_to(p, f) <= near);
-            let value = self.weapon_value(fighter, held, held.is_none());
             let sighted: Vec<_> = monsters
                 .iter()
                 .map(|&i| {
@@ -850,12 +862,14 @@ impl World<'_> {
                 .iter()
                 .map(|&(friend, _)| threat::person(&numbers, &self.resident_as_foe(friend)))
                 .collect();
+            let player_foe = (watched || foe_seen)
+                .then(|| self.survivor_as_foe())
+                .flatten();
             if watched {
-                let foe = self.survivor_as_foe();
-                helpers.extend(foe.map(|foe| threat::person(&numbers, &foe)));
+                helpers.extend(player_foe.map(|foe| threat::person(&numbers, &foe)));
             }
             let enemy = foe_seen
-                .then(|| self.survivor_as_foe())
+                .then_some(player_foe)
                 .flatten()
                 .map(|foe| threat::Enemy {
                     at: player,
@@ -888,7 +902,14 @@ impl World<'_> {
             state.threat = map.map(|v| thousandths(v).max(0));
             if state.run_until.is_none() && state.shy_until.is_none() {
                 if let (Some(fighter), Some(own)) = (&fighter, own) {
-                    let mine = threat::person(&own, &self.resident_as_foe(id));
+                    let mine = threat::person(
+                        &own,
+                        &threat::Foe {
+                            weapon: own.weapon,
+                            dodge: self.resident_dodge(id),
+                            speed: self.resident_pace(id),
+                        },
+                    );
                     let mut rolls = self.combat_state().rolls;
                     let turns = threat::runs(mine, fighter.bravery, verdict.raw, &mut rolls);
                     self.combat_state().rolls = rolls;

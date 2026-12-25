@@ -5,7 +5,7 @@ use super::{Cell, FieldKind, Map, Point};
 use crate::{Catalog, Device};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -158,7 +158,7 @@ impl Conditions {
                     && saved(f.position)),
             "invalid or repeated BN field"
         );
-        let mut occupied = HashSet::new();
+        let mut occupied = BTreeSet::new();
         ensure!(
             self.batteries.iter().all(|bank| saved(bank.position)
                 && occupied.insert(bank.position)

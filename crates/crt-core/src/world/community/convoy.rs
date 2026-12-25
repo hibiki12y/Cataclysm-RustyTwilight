@@ -103,15 +103,15 @@ impl World<'_> {
     /// encounter is copied into a live campaign. The original spawn slot
     /// and all its loot are unchanged.
     pub(crate) fn reserve_convoy(&mut self, task: &MissionDefinition) -> Result<()> {
-        use std::collections::HashSet;
+        use std::collections::BTreeSet;
         let vehicles = self.map.catalog().vehicle_catalog()?;
-        let mut taken = HashSet::new();
+        let mut taken = BTreeSet::new();
         for wreck in task.convoy_wrecks().context("missing convoy vehicles")? {
             let design = vehicles
                 .prototypes()
                 .get(&wreck.vehicle)
                 .context("missing convoy prototype")?;
-            let mut mounts = HashSet::new();
+            let mut mounts = BTreeSet::new();
             for m in &design.parts {
                 let p = Point {
                     x: wreck
@@ -134,7 +134,7 @@ impl World<'_> {
         let body = self.field_target().context("missing convoy target")?.1;
         ensure!(!taken.contains(&body), "vehicle covers the convoy casualty");
         taken.insert(body);
-        let mut occupied: HashSet<_> = self.zombies.iter().map(|m| m.position).collect();
+        let mut occupied: BTreeSet<_> = self.zombies.iter().map(|m| m.position).collect();
         for m in &mut self.zombies {
             let origin = m.position;
             if !taken.contains(&origin) {

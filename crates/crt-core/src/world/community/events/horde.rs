@@ -13,7 +13,7 @@ pub(in crate::world::community) use packs::{is_pack, CatTrip, OriginalCats, CATS
 pub use packs::{CatOutcome, CatReport};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
 
@@ -163,7 +163,7 @@ impl Site {
             return Ok(None);
         }
         let mut roster = Vec::new();
-        let mut taken = HashSet::new();
+        let mut taken = BTreeSet::new();
         let mut leader = None;
         let mut name = None;
         let rolls = map.mission_spawns(task, seed)?;

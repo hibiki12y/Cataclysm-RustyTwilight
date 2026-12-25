@@ -1,7 +1,7 @@
 //! Opaque panels and active lamps are derived from working mounts. Cache
 //! them per zone so the map renderer only scans the small set of lights.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use super::{
     lamps::{self, Beam, Spread},
@@ -19,7 +19,7 @@ struct Lamp {
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::world) struct VehicleSight {
-    opaque: HashSet<Point>,
+    opaque: BTreeSet<Point>,
     lamps: Vec<Lamp>,
 }
 

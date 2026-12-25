@@ -383,7 +383,7 @@ fn a_slanted_wall_keeps_food_and_blows_apart() {
     let friend = people(&mut w);
     w.npc_mut(friend).position = near;
     let base = Point { x: 2, y: 2 };
-    let food = |at| std::collections::HashMap::from([(at, 7)]);
+    let food = |at| std::collections::BTreeMap::from([(at, 7)]);
     let found = w.forage_step(near, base, &food(far));
     assert_ne!(found, Some((near, Some(7))));
     let open = Point { x: 9, y: 10 };

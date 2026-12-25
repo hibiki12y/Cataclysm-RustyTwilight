@@ -4,7 +4,7 @@
 use super::World;
 use crate::{gates, overmap::Overmap, Direction, Monster, MonsterAttitude, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 fn controlled(m: &Monster<'_>) -> bool {
     m.definition
@@ -176,7 +176,7 @@ impl World<'_> {
                 pending.push(Point { x, y });
             }
         }
-        let mut visited = HashSet::new();
+        let mut visited = BTreeSet::new();
         let mut opened = 0;
         while let Some(p) = pending.pop() {
             if !visited.insert(p) {

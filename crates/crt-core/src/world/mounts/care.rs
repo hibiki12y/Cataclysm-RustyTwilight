@@ -5,7 +5,7 @@ use super::{Direction, Fingerprint, Monster, Outcome, StartingItem, World, MOVES
 use crate::{ItemDefinition, ItemInstance};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 const DAY: u64 = 86_400 * MOVES_PER_TURN as u64;
 
@@ -264,7 +264,7 @@ impl World<'_> {
 
     /// Include each saddle in the same ownership check as parked vehicle
     /// compartments, companions and items stored on other floors.
-    pub(in crate::world) fn validate_animal_care(&self, cargo: &mut HashSet<u64>) -> Result<()> {
+    pub(in crate::world) fn validate_animal_care(&self, cargo: &mut BTreeSet<u64>) -> Result<()> {
         for m in self
             .zombies
             .iter()

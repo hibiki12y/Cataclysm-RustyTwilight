@@ -535,40 +535,68 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Ask the table in one action of a monster. It costs nothing in older
-    /// games and for a species without a rule.
-    pub(in crate::world) fn named_attack_turn(&mut self, index: usize, now: u64) -> NamedTurn {
+    /// Ask the table in one action of a monster, reusing any `quarry` computed
+    /// for a ready attack when the turn ends idle so `hunt` avoids recomputing it.
+    pub(in crate::world) fn named_attack_turn_with_quarry(
+        &mut self,
+        index: usize,
+        now: u64,
+    ) -> (
+        NamedTurn,
+        Option<Option<crate::world::chase::targets::Quarry>>,
+    ) {
         if !self.in_wave(gates::COMBAT_ATTACK_REGISTRY) || self.tactics.is_none() {
-            return NamedTurn::Idle;
+            return (NamedTurn::Idle, None);
         }
         let actor = &self.zombies[index];
         if actor.credit == 0 {
-            return NamedTurn::Idle;
+            return (NamedTurn::Idle, None);
         }
         let Some(def) = self.monster_definition(actor.kind) else {
-            return NamedTurn::Idle;
+            return (NamedTurn::Idle, None);
         };
-        let mut attacks = def.tactics.declared.keys();
-        if !attacks.any(|id| self.named_rule(def, id).is_some()) {
-            return NamedTurn::Idle;
+        let has_ready = def.tactics.declared.keys().any(|id| {
+            let state = actor.attack_state(id);
+            state.map_or(true, |state| state.ready_at <= now)
+                && !actor.named_off(id)
+                && self.named_rule(def, id).is_some()
+        });
+        if !has_ready {
+            return (NamedTurn::Idle, None);
         }
         let slot = actor.spawn_index;
-        let foe = self.named_foe(index, now);
-        self.try_named_attack(slot, now, foe)
+        let (foe, saved_quarry) = self.named_foe_with_quarry(index, now);
+        let (turn, performed) = self.try_named_attack_checked(slot, now, foe);
+        let reuse = (turn == NamedTurn::Idle && !performed)
+            .then_some(saved_quarry)
+            .flatten();
+        (turn, reuse)
+    }
+
+    #[cfg(test)]
+    fn named_foe(&self, index: usize, now: u64) -> Option<Target> {
+        self.named_foe_with_quarry(index, now).0
     }
 
     /// Whom this monster fights and sees now. A friend fights the nearest
     /// enemy that it sees itself, also a permanent one without eyes for it.
-    fn named_foe(&self, index: usize, now: u64) -> Option<Target> {
+    fn named_foe_with_quarry(
+        &self,
+        index: usize,
+        now: u64,
+    ) -> (
+        Option<Target>,
+        Option<Option<crate::world::chase::targets::Quarry>>,
+    ) {
         let actor = &self.zombies[index];
         let attention = self.has_attention();
         let attitude = actor.attitude_with_attention(self.player, attention);
         if attitude == MonsterAttitude::Friend {
             if actor.is_docile() {
-                return None;
+                return (None, None);
             }
             let gap = |m: &Monster<'_>| distance(actor.position, m.position);
-            return self
+            let foe = self
                 .zombies
                 .iter()
                 .filter(|other| {
@@ -580,20 +608,22 @@ impl<'a> World<'a> {
                 })
                 .min_by_key(|other| gap(other))
                 .map(|other| Target::Monster(other.spawn_index));
+            return (foe, None);
         }
         if !self.residents_hunted() {
             if let Some(id) = self.npc_melee_target(index) {
-                return Some(Target::Resident(id));
+                return (Some(Target::Resident(id)), None);
             }
         }
         if self.targets_mount(index, now) {
-            return self.ridden_slot().map(Target::Monster);
+            return (self.ridden_slot().map(Target::Monster), None);
         }
-        if let Some(quarry) = self.quarry(index, now) {
-            return quarry.hunted_target();
+        let quarry = self.quarry(index, now);
+        if let Some(q) = quarry {
+            return (q.hunted_target(), Some(Some(q)));
         }
         let hunts = attitude == MonsterAttitude::Attack && self.sees_survivor(actor, now);
-        hunts.then_some(Target::Player)
+        (hunts.then_some(Target::Player), Some(None))
     }
 
     /// The attacks with a rule in this game that the monster has.
@@ -627,12 +657,21 @@ impl<'a> World<'a> {
         now: u64,
         foe: Option<Target>,
     ) -> NamedTurn {
+        self.try_named_attack_checked(slot, now, foe).0
+    }
+
+    fn try_named_attack_checked(
+        &mut self,
+        slot: usize,
+        now: u64,
+        foe: Option<Target>,
+    ) -> (NamedTurn, bool) {
         let Some(index) = self.monster_index(slot) else {
-            return NamedTurn::Idle;
+            return (NamedTurn::Idle, false);
         };
         let actor = &self.zombies[index];
         let Some(def) = self.monster_definition(actor.kind) else {
-            return NamedTurn::Idle;
+            return (NamedTurn::Idle, false);
         };
         let mut ready: Vec<_> = def
             .tactics
@@ -645,6 +684,7 @@ impl<'a> World<'a> {
             .filter_map(|id| self.named_rule(def, id))
             .filter(|(rule, _)| super::speech::may_talk(rule, foe))
             .collect();
+        let mut performed = false;
         while !ready.is_empty() {
             let pick = if ready.len() == 1 {
                 0
@@ -664,13 +704,14 @@ impl<'a> World<'a> {
             let actor = &mut self.zombies[index];
             let (from, before) = (actor.position, actor.credit);
             if !actor.spend(plan.cost) {
-                return NamedTurn::Saving;
+                return (NamedTurn::Saving, performed);
             }
             let paid = before - actor.credit;
             let waited = actor.attack_state(&attack.id).map_or(0, |s| s.ready_at);
             let in_sight = self.can_see(from);
             // Start the clock first, so that the attack itself can change it.
             self.set_attack_wait(slot, &attack.id, now, u32::MAX);
+            performed = true;
             let line = match (rule.perform)(self, &turn, &plan) {
                 Performed::No => {
                     self.not_performed(slot, &attack.id, paid, waited);
@@ -690,9 +731,9 @@ impl<'a> World<'a> {
                     line,
                 });
             }
-            return NamedTurn::Acted;
+            return (NamedTurn::Acted, true);
         }
-        NamedTurn::Idle
+        (NamedTurn::Idle, performed)
     }
 
     /// Give back the moves of an attack that did not happen, and set when it
@@ -1380,6 +1421,26 @@ pub(super) mod tests {
             .restore_snapshot(&other, |_| unreachable!())
             .unwrap_err();
         assert!(format!("{error:#}").contains("monster traits or named attacks changed"));
+    }
+
+    /// What: when a ready named attack runs `perform` and returns
+    /// `Performed::No` (such as `HICCUP` at `now < 100`),
+    /// `named_attack_turn_with_quarry` must not hand back a stale cached
+    /// quarry. Why: `#347` P0 fix so `hunt` recomputes fresh after any world
+    /// mutation. How: invoke both `try_named_attack_checked` and
+    /// `named_attack_turn_with_quarry` on `drunk` at `now = 99`.
+    #[test]
+    fn performed_no_clears_reused_quarry() {
+        let mut w = yard(Some(Wave::CURRENT));
+        w.spawn_monster(Point { x: 5, y: 0 }, "drunk").unwrap();
+        w.zombies[1].credit = 100 * SECOND;
+        assert_eq!(
+            w.try_named_attack_checked(1, 99, None),
+            (NamedTurn::Idle, true)
+        );
+        let (turn, reused) = w.named_attack_turn_with_quarry(1, 99);
+        assert_eq!(turn, NamedTurn::Idle);
+        assert!(reused.is_none());
     }
 
     /// What: `rule_in_wave` skips rules whose gate the wave has not reached.

@@ -4,7 +4,6 @@ use super::features::{Case, Feature};
 use super::{QuestStatus, State, World, MAX_NPCS, MAX_STOCK};
 use anyhow::{ensure, Context, Result};
 use std::collections::BTreeSet;
-use std::collections::HashSet;
 
 /// Only imported residents walk on webs, and the dead are never caught.
 pub(super) const WEBS: Feature = Feature {
@@ -108,7 +107,7 @@ impl World<'_> {
             .filter_map(|id| self.zone_map(id))
             .find(|m| m.hub_stop().is_some_and(|stop| stop > 0));
         let mut starting_factions = Vec::with_capacity(saved.npcs.len());
-        let mut occupied = HashSet::new();
+        let mut occupied = BTreeSet::new();
         let mut recipes = std::collections::BTreeSet::new();
         let mut kills = 0_u64;
         for (i, n) in saved.npcs.iter().enumerate() {
@@ -316,8 +315,8 @@ impl World<'_> {
                 "unexpected BN mission instance"
             );
             let mut expected = template.mission.as_ref();
-            let mut finished = HashSet::new();
-            let mut visited = HashSet::new();
+            let mut finished = BTreeSet::new();
+            let mut visited = BTreeSet::new();
             while let Some(id) =
                 expected.filter(|id| n.completed.contains(*id) || saved.exposed_job(n.id, id))
             {

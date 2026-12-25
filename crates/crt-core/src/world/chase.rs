@@ -312,7 +312,7 @@ impl World<'_> {
             if self.try_firearm(index, now) {
                 continue;
             }
-            let turn = self.named_attack_turn(index, now);
+            let (turn, saved_quarry) = self.named_attack_turn_with_quarry(index, now);
             if turn == NamedTurn::Saving {
                 return;
             }
@@ -380,7 +380,7 @@ impl World<'_> {
                     continue;
                 }
             }
-            match self.hunt(index, now, &mut opened) {
+            match self.hunt_with_quarry(index, now, &mut opened, saved_quarry) {
                 targets::Hunt::Acted => continue,
                 targets::Hunt::Waits => return,
                 targets::Hunt::Survivor => (),

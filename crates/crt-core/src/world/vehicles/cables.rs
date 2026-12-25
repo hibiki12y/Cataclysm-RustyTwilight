@@ -12,7 +12,7 @@ use crate::{
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::BTreeSet,
     sync::{Arc, OnceLock},
 };
 
@@ -556,7 +556,7 @@ impl World<'_> {
     /// The local clip must be reachable. For each other parked chassis,
     /// choose its nearest mount, breaking ties by original part order.
     fn cable_mounts(&self, a: &Vehicle, b: &Vehicle) -> Option<Mounts> {
-        let mut seen = HashSet::new();
+        let mut seen = BTreeSet::new();
         let mut best: Option<Mounts> = None;
         for part in &a.parts {
             let p = a.position(part.offset)?;
@@ -600,7 +600,7 @@ impl World<'_> {
     fn power_cable_options(&self, v: &Vehicle) -> Vec<CableOption> {
         let id = v.id;
         let mut result = Vec::new();
-        let mut connected = HashSet::new();
+        let mut connected = BTreeSet::new();
         for link in self.vehicle_cables() {
             let Some(other) = link.other(id) else {
                 continue;
@@ -802,7 +802,7 @@ impl World<'_> {
     pub(super) fn validate_vehicle_cables(
         &self,
         saved: &State,
-        cargo: &mut HashSet<u64>,
+        cargo: &mut BTreeSet<u64>,
     ) -> Result<()> {
         let rules = self.fleet.as_ref().and_then(|f| f.state.cables.as_ref());
         ensure!(
@@ -841,7 +841,7 @@ impl World<'_> {
                 .filter(|v| v.folded_item.is_none() && v.speed == 0)
                 .context("missing or moving cable endpoint")
         };
-        let mut pairs = HashSet::new();
+        let mut pairs = BTreeSet::new();
         for link in &cables.links {
             let a = endpoint(link.a)?;
             let b = endpoint(link.b)?;
@@ -871,13 +871,13 @@ impl World<'_> {
         &self,
         saved: &State,
         lines: &[TowLine],
-        cargo: &mut HashSet<u64>,
+        cargo: &mut BTreeSet<u64>,
     ) -> Result<()> {
         ensure!(
             lines.is_empty() || self.in_wave(gates::VEH_TOW),
             "tow line needs the rules of its wave"
         );
-        let mut taken = HashSet::new();
+        let mut taken = BTreeSet::new();
         for line in lines {
             let end = |id: u32| {
                 id.checked_sub(1)

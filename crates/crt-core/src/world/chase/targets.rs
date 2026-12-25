@@ -328,23 +328,25 @@ impl World<'_> {
             .zombies
             .iter()
             .enumerate()
-            .filter(|(_, m)| {
-                m.spawn_index != actor.spawn_index
-                    && Some(m.spawn_index) != ridden
-                    && matches!(
-                        self.map
-                            .catalog()
-                            .faction_relation(mine, self.faction_of(m)),
-                        FactionRelation::ByMood | FactionRelation::Hate
-                    )
-                    && (!self.residents_hunted() || self.may_be_hunted(m))
-                    && (!m.on_survivors_side() || self.pets_hunted())
-            })
             .filter_map(|(index, m)| {
+                if m.spawn_index == actor.spawn_index || Some(m.spawn_index) == ridden {
+                    return None;
+                }
                 let gap = self.distance_to(actor.position, m.position);
-                (1..=sight)
-                    .contains(&gap)
-                    .then_some((gap, m.spawn_index, index))
+                if !(1..=sight).contains(&gap) {
+                    return None;
+                }
+                if !matches!(
+                    self.map
+                        .catalog()
+                        .faction_relation(mine, self.faction_of(m)),
+                    FactionRelation::ByMood | FactionRelation::Hate
+                ) || (self.residents_hunted() && !self.may_be_hunted(m))
+                    || (m.on_survivors_side() && !self.pets_hunted())
+                {
+                    return None;
+                }
+                Some((gap, m.spawn_index, index))
             })
             .collect();
         found.sort_unstable();
@@ -381,7 +383,22 @@ impl World<'_> {
         let mut best: Option<(Rating, Target)> =
             resident.map(|(id, rating, _)| (rating, Target::Resident(id)));
         if monster_fights {
+            const MAX_MONSTER_POWER: i8 = 7;
+            let upper_power = if clever { MAX_MONSTER_POWER } else { 1 };
             for (distance, _, other) in self.rivals(actor, sight) {
+                let upper = Rating {
+                    distance,
+                    power: upper_power,
+                };
+                let can_beat = match (best, survivor) {
+                    (Some((held, _)), _) => upper.better_than(held),
+                    (None, Some(held)) if clever => !held.better_than(upper),
+                    (None, Some(held)) => upper.better_than(held),
+                    (None, None) => upper.within_reach(clever, sight),
+                };
+                if !can_beat {
+                    break;
+                }
                 let target = &self.zombies[other];
                 let power = if clever {
                     monster_power(
@@ -484,12 +501,23 @@ impl World<'_> {
     }
 
     /// One action against another monster or resident, or on the way to a goal
-    /// that the survivor's rules would forget. `opened` counts the doors of this act.
-    pub(super) fn hunt(&mut self, index: usize, now: u64, opened: &mut u64) -> Hunt {
+    /// that the survivor's rules would forget. `opened` counts the doors of
+    /// this act. Reuses an already computed `quarry` when `named_attack_turn`
+    /// stayed idle without performing a rule.
+    pub(super) fn hunt_with_quarry(
+        &mut self,
+        index: usize,
+        now: u64,
+        opened: &mut u64,
+        precomputed: Option<Option<Quarry>>,
+    ) -> Hunt {
         if !(self.faction_fights() || self.residents_hunted()) || self.targets_mount(index, now) {
             return Hunt::Survivor;
         }
-        let quarry = self.quarry(index, now);
+        let quarry = match precomputed {
+            Some(q) => q,
+            None => self.quarry(index, now),
+        };
         let actor = &self.zombies[index];
         let fixed = actor.has_monster_flag("IMMOBILE") || actor.has_monster_flag("RIDEABLE_MECH");
         let goal = actor
@@ -786,5 +814,76 @@ mod tests {
         );
         assert_eq!(squares_toward(at(0, 0), at(3, 0)), [at(1, 0), at(1, 1)]);
         assert!(squares_toward(at(5, 5), at(5, 5)).is_empty());
+    }
+
+    /// What: the `quarry()` early-break upper bound (`MAX_MONSTER_POWER = 7`
+    /// for `clever`, `1` for plain) never skips any candidate that could beat
+    /// the current best or survivor. Why: `opt-sim-loop` `[SAFE-5]`. How:
+    /// exhaustively check every `(distance, power)` against every `best` and
+    /// `survivor` rating within sight.
+    #[test]
+    fn quarry_early_break_upper_bound_is_exact() {
+        for clever in [false, true] {
+            let max_p = if clever { 7 } else { 1 };
+            let powers: &[i8] = if clever { &[1, 2, 3, 4, 5, 6, 7] } else { &[1] };
+            for sight in [1_u16, 10, 40] {
+                for best_opt in [
+                    None,
+                    Some(Rating {
+                        distance: 3,
+                        power: 2,
+                    }),
+                    Some(Rating {
+                        distance: 15,
+                        power: 5,
+                    }),
+                ] {
+                    for surv_opt in [
+                        None,
+                        Some(Rating {
+                            distance: 5,
+                            power: 2,
+                        }),
+                        Some(Rating {
+                            distance: 12,
+                            power: 5,
+                        }),
+                    ] {
+                        for d in 1..=sight {
+                            let upper = Rating {
+                                distance: d,
+                                power: max_p,
+                            };
+                            let can_beat = match (best_opt, surv_opt) {
+                                (Some(held), _) => upper.better_than(held),
+                                (None, Some(held)) if clever => !held.better_than(upper),
+                                (None, Some(held)) => upper.better_than(held),
+                                (None, None) => upper.within_reach(clever, sight),
+                            };
+                            if !can_beat {
+                                for d2 in d..=sight {
+                                    for &p in powers {
+                                        let r = Rating {
+                                            distance: d2,
+                                            power: p,
+                                        };
+                                        let beats = match (best_opt, surv_opt) {
+                                            (Some(held), _) => r.better_than(held),
+                                            (None, Some(held)) if clever => !held.better_than(r),
+                                            (None, Some(held)) => r.better_than(held),
+                                            (None, None) => r.within_reach(clever, sight),
+                                        };
+                                        assert!(
+                                            !beats,
+                                            "early break skipped {r:?} (clever={clever}, best={best_opt:?}, surv={surv_opt:?}, sight={sight})"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -16,9 +16,10 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     borrow::Cow,
-    cell::OnceCell,
+    cell::{OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet},
     fmt,
+    rc::Rc,
 };
 
 mod conditions;
@@ -433,8 +434,9 @@ struct Scene<'w, 'd> {
     roll: Option<u64>,
     /// Set while finding out what the open topic says and offers.
     before: Option<&'w Before>,
-    traits: OnceCell<BTreeSet<String>>,
-    ready: OnceCell<bool>,
+    traits: Rc<OnceCell<BTreeSet<String>>>,
+    ready: Rc<OnceCell<bool>>,
+    accept: Rc<RefCell<BTreeMap<usize, bool>>>,
 }
 
 /// One reply on offer and what it needs beyond its record.
@@ -958,6 +960,7 @@ impl<'w, 'd> Scene<'w, 'd> {
             before: None,
             traits: self.traits.clone(),
             ready: self.ready.clone(),
+            accept: self.accept.clone(),
             ..*self
         };
         let text = if scene.surely(&reply.text.when) {
@@ -1006,11 +1009,16 @@ impl<'w, 'd> Scene<'w, 'd> {
             if fails {
                 return quest.status == QuestStatus::Active;
             }
+            if let Some(&cached) = self.accept.borrow().get(&index) {
+                return cached;
+            }
             let mut trial = self.world.clone();
-            trial.npc_mut(self.npc.id).select_quest(index).is_ok()
+            let ok = trial.npc_mut(self.npc.id).select_quest(index).is_ok()
                 && trial
                     .perform_npc(self.npc.id, NpcAction::Accept, &mut NpcReport::default())
-                    .is_ok()
+                    .is_ok();
+            self.accept.borrow_mut().insert(index, ok);
+            ok
         });
         (!able).then_some(TalkLock::MissionUnavailable)
     }
@@ -1242,8 +1250,9 @@ impl<'d> World<'d> {
             item: open.and_then(|open| open.item.as_deref()),
             roll: open.map(|open| open.roll),
             before: None,
-            traits: OnceCell::new(),
-            ready: OnceCell::new(),
+            traits: Rc::new(OnceCell::new()),
+            ready: Rc::new(OnceCell::new()),
+            accept: Rc::new(RefCell::new(BTreeMap::new())),
         };
         scene.quest = scene.quest.or_else(|| scene.next_job());
         Some(scene)

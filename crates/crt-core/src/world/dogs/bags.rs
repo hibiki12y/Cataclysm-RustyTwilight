@@ -10,7 +10,7 @@ use crate::{Direction, Item, ItemInstance, Outcome};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 pub use stash::{PetStashChoice, PetStashPlan};
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 const HANDLING: u32 = 2 * MOVES_PER_TURN;
 
@@ -360,7 +360,7 @@ impl World<'_> {
 
     /// A bag belongs to one actor, including when that actor is parked
     /// upstairs. A source bag can be replaced only after its first removal.
-    pub(in crate::world) fn validate_pet_bags(&self, cargo: &mut HashSet<u64>) -> Result<()> {
+    pub(in crate::world) fn validate_pet_bags(&self, cargo: &mut BTreeSet<u64>) -> Result<()> {
         for m in self
             .zombies
             .iter()
