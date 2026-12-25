@@ -73,7 +73,9 @@ impl View {
             let kind = state
                 .kind
                 .as_deref()
-                .unwrap_or(tr("실물 없음", "Missing item"));
+                .map_or(tr("실물 없음", "Missing item"), |id| {
+                    self.language.item_name_by_id(world.map().catalog(), id)
+                });
             lines.push(self.paint(WATER, line(&format!("{source}   {kind}"))));
             let protection = state
                 .protection
@@ -97,7 +99,7 @@ impl View {
             }
         } else if let Some(PetArmorAction::Equip(id)) = action {
             let item = world.instance(id).expect("selectable pet armor");
-            let kind = world.item_id(item.kind);
+            let kind = self.language.item_name_of(world, item.kind);
             let (weight, volume) = world.dimensions(item);
             let source = if let Some(p) = item.position {
                 format!("{} ({},{})", tr("바닥", "Ground"), p.x, p.y)

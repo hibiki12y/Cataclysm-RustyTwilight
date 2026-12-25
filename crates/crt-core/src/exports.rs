@@ -79,6 +79,7 @@ pub use crate::catalog::MutationEffects;
 pub use crate::catalog::MutationModifiers;
 pub use crate::catalog::MutationPower;
 pub use crate::catalog::MutationTraits;
+pub use crate::catalog::Named;
 pub use crate::catalog::NeedsRates;
 pub use crate::catalog::NpcClassGear;
 pub use crate::catalog::OptionFault;

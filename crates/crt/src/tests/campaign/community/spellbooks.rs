@@ -56,7 +56,7 @@ fn book_spell_classes_ui_keeps_the_original_missile_and_bonus_rows() {
         assert!(info.get("class_bonus").is_none());
         panel(
             s,
-            &[("> 1   Lv 0  magic_missile", "> 1   Lv 0  magic_missile")],
+            &[("> 1   Lv 0  Magic Missile", "> 1   Lv 0  Magic Missile")],
         );
     }
     assert_eq!(order(&old), ["magic_missile"]);
@@ -66,7 +66,10 @@ fn book_spell_classes_ui_keeps_the_original_missile_and_bonus_rows() {
     );
     assert_eq!(selected(&old)["preview"], selected(&run)["preview"]);
     let mut run = reload(&run);
-    for id in ["create_rune_magus", "crystallize_mana"] {
+    for (id, display) in [
+        ("create_rune_magus", "Magus Rune"),
+        ("crystallize_mana", "Crystallize Mana"),
+    ] {
         run.key('j').unwrap();
         run = reload(&run);
         assert_eq!(selected(&run)["spell"], id);
@@ -75,7 +78,7 @@ fn book_spell_classes_ui_keeps_the_original_missile_and_bonus_rows() {
             &run,
             &[
                 ("클래스 보너스", "Class bonus"),
-                (id, id),
+                (display, display),
                 ("Q 종료", "Q quit"),
             ],
         );

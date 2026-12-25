@@ -23,8 +23,10 @@ use crate::{
 const WIDTH: usize = 50;
 
 /// Every text of the data passes here, the one place for translations.
-fn data_text(text: Option<&str>) -> String {
-    text.unwrap_or_default().to_owned()
+fn data_text(language: Language, entry: Option<(&str, Option<&str>)>) -> String {
+    entry.map_or_else(String::new, |(text, context)| {
+        language.description_text(text, context)
+    })
 }
 
 fn direction_name(language: Language, bearing: Option<crt_core::Direction>) -> &'static str {
@@ -299,7 +301,10 @@ impl<'w, 'a> Look<'w, 'a> {
         let catalog = self.world().map().catalog();
         let id = self.world().item_id(it.kind);
         let mut row = PanelRow::new(Key::Item(it.id).id(), cells);
-        row.detail = data_text(catalog.description(Described::Item, id));
+        row.detail = data_text(
+            self.view.language,
+            catalog.description_entry(Described::Item, id),
+        );
         row.terms = vec![id.to_owned()];
         row
     }
@@ -310,7 +315,10 @@ impl<'w, 'a> Look<'w, 'a> {
         cells.insert(2, condition_name(language, look.condition).to_owned());
         let mut row = PanelRow::new(Key::Monster(self.world().monster_row_id(m)).id(), cells);
         let catalog = self.world().map().catalog();
-        row.detail = data_text(catalog.description(Described::Monster, m.kind.id()));
+        row.detail = data_text(
+            language,
+            catalog.description_entry(Described::Monster, m.kind.id()),
+        );
         row.terms = vec![m.kind.id().to_owned()];
         row
     }
@@ -348,7 +356,7 @@ impl<'w, 'a> Look<'w, 'a> {
             };
             let cells = [
                 self.tr("차량", "Vehicle").to_owned(),
-                self.view.language.vehicle_name(v).to_owned(),
+                self.view.language.vehicle_name(world, v).to_owned(),
                 String::new(),
                 self.whereabouts(s.distance, s.bearing),
             ];
@@ -356,11 +364,15 @@ impl<'w, 'a> Look<'w, 'a> {
         }
         // Corpses are items in BN, so they stand among them.
         let mut things = Vec::new();
+        let catalog = world.map().catalog();
         for (order, s) in world.items_in_view(&self.gaze).into_iter().enumerate() {
             if let Subject::Body(body) = s.what {
                 let cells = vec![
                     self.tr("시체", "Corpse").to_owned(),
-                    body.monster.clone(),
+                    self.view
+                        .language
+                        .monster_name_by_id(catalog, &body.monster)
+                        .to_owned(),
                     String::new(),
                     self.whereabouts(s.distance, s.bearing),
                 ];
@@ -400,7 +412,10 @@ impl<'w, 'a> Look<'w, 'a> {
     fn body_row(&self, slot: usize, monster: &str, cells: Vec<String>) -> PanelRow {
         let catalog = self.world().map().catalog();
         let mut row = PanelRow::new(Key::Body(slot).id(), cells);
-        row.detail = data_text(catalog.description(Described::Monster, monster));
+        row.detail = data_text(
+            self.view.language,
+            catalog.description_entry(Described::Monster, monster),
+        );
         row.terms = vec![monster.to_owned()];
         row
     }
@@ -437,7 +452,10 @@ impl<'w, 'a> Look<'w, 'a> {
         let catalog = self.world().map().catalog();
         Some((
             self.view.ground_name(cell.terrain).to_owned(),
-            data_text(catalog.description(Described::Terrain, &cell.terrain.id)),
+            data_text(
+                self.view.language,
+                catalog.description_entry(Described::Terrain, &cell.terrain.id),
+            ),
         ))
     }
 
@@ -482,7 +500,10 @@ impl<'w, 'a> Look<'w, 'a> {
                     tr("가구", "Furniture"),
                     self.view.ground_name(furniture).to_owned(),
                 ],
-                data_text(catalog.description(Described::Furniture, &furniture.id)),
+                data_text(
+                    self.view.language,
+                    catalog.description_entry(Described::Furniture, &furniture.id),
+                ),
             ));
         }
         let annotated = world.annotated_map();
@@ -553,11 +574,17 @@ impl<'w, 'a> Look<'w, 'a> {
         let world = self.world();
         let catalog = world.map().catalog();
         let tr = |ko: &str, en: &str| self.view.language.text(ko, en).to_owned();
-        let english = catalog
-            .field_level_name(kind.id(), level)
-            .map_or_else(|| format!("{kind:?} {level}"), str::to_owned);
-        let korean = format!("{} {level}단계", Language::Ko.field_name(kind));
-        let name = tr(&korean, &english);
+        let name = if let Some((en, ctx)) = catalog.field_level_entry(kind.id(), level) {
+            if let Some(found) = self.view.language.lookup_inline(en, ctx, None) {
+                found.to_owned()
+            } else {
+                let korean = format!("{} {level}단계", Language::Ko.field_name(kind));
+                tr(&korean, en)
+            }
+        } else {
+            let korean = format!("{} {level}단계", Language::Ko.field_name(kind));
+            tr(&korean, &format!("{kind:?} {level}"))
+        };
         let container = world.map().at(at).is_some_and(|c| {
             c.terrain.flags.contains("FIRE_CONTAINER")
                 || c.furniture
@@ -609,14 +636,21 @@ impl<'w, 'a> Look<'w, 'a> {
             if let Some(v) = world.vehicle_at(at) {
                 let cells = [
                     self.tr("차량", "Vehicle").to_owned(),
-                    self.view.language.vehicle_name(v).to_owned(),
+                    self.view.language.vehicle_name(world, v).to_owned(),
                 ];
                 rows.push(PanelRow::new(Key::Vehicle(v.id, at).id(), cells));
             }
         }
         if self.gaze.sees_items(at) {
+            let catalog = world.map().catalog();
             for body in world.corpses().filter(|c| c.position == at) {
-                let cells = vec![self.tr("시체", "Corpse").to_owned(), body.monster.clone()];
+                let cells = vec![
+                    self.tr("시체", "Corpse").to_owned(),
+                    self.view
+                        .language
+                        .monster_name_by_id(catalog, &body.monster)
+                        .to_owned(),
+                ];
                 rows.push(self.body_row(body.slot, &body.monster, cells));
             }
             // By name in English, so that both languages agree. The number
@@ -696,7 +730,10 @@ impl<'w, 'a> Look<'w, 'a> {
             }
             Key::Item(id) => {
                 let it = self.in_view(id).or_else(|| self.candidate(id, None))?;
-                let text = data_text(catalog.description(Described::Item, world.item_id(it.kind)));
+                let text = data_text(
+                    self.view.language,
+                    catalog.description_entry(Described::Item, world.item_id(it.kind)),
+                );
                 let title = self.name(it) + &self.wear(self.damage(it));
                 Some((title, self.text_rows(&[text])))
             }
@@ -716,7 +753,10 @@ impl<'w, 'a> Look<'w, 'a> {
                 let look = world.monster_look(&self.gaze, m);
                 let language = self.view.language;
                 let mut text = vec![
-                    data_text(catalog.description(Described::Monster, m.kind.id())),
+                    data_text(
+                        language,
+                        catalog.description_entry(Described::Monster, m.kind.id()),
+                    ),
                     condition_name(language, look.condition).to_owned(),
                     pace_name(language, look.pace).to_owned(),
                 ];
@@ -744,8 +784,17 @@ impl<'w, 'a> Look<'w, 'a> {
                 if !self.gaze.sees_items(body.position) {
                     return None;
                 }
-                let text = data_text(catalog.description(Described::Monster, &body.monster));
-                let title = format!("{} {}", self.tr("시체", "Corpse"), body.monster);
+                let text = data_text(
+                    self.view.language,
+                    catalog.description_entry(Described::Monster, &body.monster),
+                );
+                let title = format!(
+                    "{} {}",
+                    self.tr("시체", "Corpse"),
+                    self.view
+                        .language
+                        .monster_name_by_id(catalog, &body.monster)
+                );
                 Some((title, self.text_rows(&[text])))
             }
             Key::Vehicle(id, _) => {
@@ -755,8 +804,9 @@ impl<'w, 'a> Look<'w, 'a> {
                     _ => None,
                 })?;
                 let look = world.vehicle_look(id)?;
+                let vehicle_title = self.view.language.vehicle_name(world, v).to_owned();
                 let mut text = vec![
-                    format!("[{}]", v.prototype),
+                    format!("[{vehicle_title}]"),
                     format!(
                         "{}: {} {}",
                         self.tr("속도", "Speed"),
@@ -799,8 +849,7 @@ impl<'w, 'a> Look<'w, 'a> {
                         total as f64 / 1000.0
                     ));
                 }
-                let title = self.view.language.vehicle_name(v).to_owned();
-                Some((title, self.text_rows(&text)))
+                Some((vehicle_title, self.text_rows(&text)))
             }
             _ => None,
         }

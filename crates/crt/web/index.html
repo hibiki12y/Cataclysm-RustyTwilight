@@ -49,7 +49,7 @@
 
           <div class="hud-controls">
             <select id="tileset-select" class="control-select" title="Tileset (F6)"></select>
-            <button id="lang-toggle" class="control-btn" type="button" title="Language (F2)">KO / EN</button>
+            <select id="lang-select" class="control-select control-select-compact" title="Language (F2)"></select>
             <div class="control-group">
               <button id="zoom-out" class="control-btn icon-btn" type="button" title="Zoom out">−</button>
               <span id="zoom-value" class="zoom-readout mono">48px</span>
@@ -57,7 +57,7 @@
             </div>
             <button id="camera-toggle" class="control-btn" type="button" title="Camera mode (F5)">Follow</button>
             <button id="camera-center" class="control-btn" type="button" title="Center camera (Home)">Center</button>
-            <label class="volume-control" title="Volume">
+            <label id="volume-control" class="volume-control" title="Volume">
               <span id="volume-icon" aria-hidden="true">♪</span>
               <input id="volume-slider" type="range" min="0" max="100" step="5" value="50" />
             </label>
@@ -71,7 +71,7 @@
       </header>
 
       <main class="main-grid">
-        <section class="viewport-pane" aria-label="Game viewport">
+        <section id="viewport-pane" class="viewport-pane" aria-label="Game viewport">
           <canvas id="map-canvas"></canvas>
           <div id="cursor-banner" class="cursor-banner" hidden></div>
           <div id="screen-modal" class="viewport-modal" hidden></div>

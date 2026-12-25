@@ -192,8 +192,9 @@ impl Language {
             } else {
                 format!("{low}–{high}")
             };
+            let item = self.item_name_by_id(data, &id);
             rows.push(format!(
-                "{}   {id} {amount}",
+                "{}   {item} {amount}",
                 self.text("남는 것", "Leaves")
             ));
         }
@@ -208,10 +209,10 @@ impl Language {
         let Some(cell) = world.map().at(p) else {
             return String::new();
         };
-        let mut name = cell.terrain.id.clone();
+        let mut name = self.terrain_or_furniture_name(cell.terrain).to_owned();
         if let Some(f) = cell.furniture {
             name.push_str("  ");
-            name.push_str(&f.id);
+            name.push_str(self.terrain_or_furniture_name(f));
         }
         name
     }
@@ -260,12 +261,18 @@ impl Language {
             .into_iter()
             .find(|&d| player.neighbor(d) == Some(report.target))?;
         let left = site.left.map_or(0, u64::from);
+        let plan_name = site.plan.map_or("", |id| {
+            self.named(
+                game.world.map().catalog(),
+                crt_core::Named::Construction,
+                id,
+            )
+        });
         Some(format!(
-            "|{}> {}   {}s   {}",
+            "|{}> {}   {}s   {plan_name}",
             step_key(direction),
             self.text("건설 계속", "resume build"),
-            seconds(left),
-            site.plan.unwrap_or_default()
+            seconds(left)
         ))
     }
 }
@@ -594,27 +601,41 @@ impl View {
             let prefix = tr("/ 검색  ", "/ Filter  ");
             let suffix = if menu.editing { "_" } else { "" };
             let room = width.saturating_sub(prefix.width() + suffix.len());
-            let offset = menu.filter.len().saturating_sub(room);
-            lines.push(line(&format!("{prefix}{}{suffix}", &menu.filter[offset..])));
+            lines.push(line(&format!(
+                "{prefix}{}{suffix}",
+                super::fit_tail(&menu.filter, room)
+            )));
             let plans = menu.rows(game);
             if let Some(BuildRow::Takedown(plan)) = plans.get(menu.index) {
                 lines.extend(self.takedown_lines(session, plan, plans.len(), target, cols, rows));
             } else if let Some(BuildRow::Build(plan)) = plans.get(menu.index) {
+                let data = world.map().catalog();
+                let title = lang.named(data, crt_core::Named::Construction, &plan.id);
+                let title = if title == plan.id {
+                    lang.named(data, crt_core::Named::Construction, &plan.rules.group)
+                } else {
+                    title
+                };
                 lines.push(self.paint(
                     AMBER,
-                    line(&format!(
-                        "J/K {}/{}   {}",
-                        menu.index + 1,
-                        plans.len(),
-                        plan.id
-                    )),
+                    line(&format!("J/K {}/{}   {title}", menu.index + 1, plans.len())),
                 ));
                 // A handler of BN can do all the work of a construction.
                 let result = plan
                     .post_furniture
-                    .as_ref()
-                    .or(plan.post_terrain.as_ref())
-                    .unwrap_or(&plan.rules.group);
+                    .as_deref()
+                    .and_then(|id| {
+                        data.furniture(id)
+                            .map(|f| lang.terrain_or_furniture_name(f))
+                    })
+                    .or_else(|| {
+                        plan.post_terrain.as_deref().and_then(|id| {
+                            data.terrain(id).map(|t| lang.terrain_or_furniture_name(t))
+                        })
+                    })
+                    .unwrap_or_else(|| {
+                        lang.named(data, crt_core::Named::Construction, &plan.rules.group)
+                    });
                 lines.push(line(&format!(
                     "{}s  →  {result}",
                     seconds(u64::from(world.construction_time(plan.duration_moves)))
@@ -628,7 +649,7 @@ impl View {
                 };
                 lines.push(available);
                 if let Ok(req) = recipes.resolve(&plan.requirements) {
-                    let mut details = lang.requirement_rows(&req, &plan.skills, 1);
+                    let mut details = lang.requirement_rows(data, &req, &plan.skills, 1);
                     details.extend(lang.condition_rows(game, plan));
                     let first = if details.is_empty() {
                         0
@@ -678,7 +699,7 @@ impl View {
                         menu.index + 1,
                         rows.len(),
                         row.instance,
-                        row.item
+                        lang.item_name_by_id(data, row.item)
                     )),
                 ));
                 let variant = if row.buried {
@@ -898,7 +919,11 @@ impl View {
                         kind
                     )));
                     if let Some(held) = world.fluid_assigned_tank_liquid(target) {
-                        lines.push(line(&format!("{}   {held}", tr("지정 액체", "Assigned"))));
+                        let held_name = lang.item_name_by_id(world.map().catalog(), held);
+                        lines.push(line(&format!(
+                            "{}   {held_name}",
+                            tr("지정 액체", "Assigned")
+                        )));
                     }
                     let vessels = menu.vessels(game);
                     if let Some(it) = vessels.get(menu.index) {
@@ -908,7 +933,7 @@ impl View {
                             menu.index + 1,
                             vessels.len(),
                             it.id,
-                            world.item_id(liquid.kind),
+                            lang.item_name_of(world, liquid.kind),
                             world.tank_transfer(target, it.id)
                         )));
                         if world.pour_would_contaminate(target, it.id) {
@@ -949,10 +974,10 @@ impl View {
                                     menu.index + 1,
                                     vessels.len(),
                                     it.id,
-                                    self.own_name(world, it.id, world.item_id(it.kind))
+                                    self.instance_name(game, *it)
                                 )),
                             ));
-                            let mut label = format!("+{n}  {}", world.item_id(kind));
+                            let mut label = format!("+{n}  {}", lang.item_name_of(world, kind));
                             if world.water_sources_enabled() {
                                 let time = seconds(u64::from(
                                     world.elapsed_cost(u32::from(n) * crt_core::MOVES_PER_TURN),
@@ -989,7 +1014,7 @@ impl View {
                                 menu.index + 1,
                                 seeds.len(),
                                 it.id,
-                                def.id
+                                lang.item_name(def)
                             )),
                         ));
                         lines.push(line(&format!(

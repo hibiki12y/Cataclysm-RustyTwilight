@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::optional::{self, Layers, Selection};
 use super::Catalog;
 
-/// The record groups that share one id space.
+/// The record groups that share one id space for descriptions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Described {
     Terrain,
@@ -17,12 +17,45 @@ pub enum Described {
     Item,
 }
 
+/// The record groups whose display names are read lazily for translation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Named {
+    Quality,
+    Material,
+    Skill,
+    StartLocation,
+    Profession,
+    Scenario,
+    OvermapTerrain,
+    Construction,
+    NpcClass,
+    Faction,
+}
+
+/// One translatable string from JSON data, with its optional gettext context.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct EntryText {
+    text: String,
+    context: Option<String>,
+}
+
 const RECORDS: Selection = Selection {
     kinds: &[
         "terrain",
         "furniture",
         "MONSTER",
         "field_type",
+        "tool_quality",
+        "material",
+        "skill",
+        "start_location",
+        "profession",
+        "scenario",
+        "overmap_terrain",
+        "construction_group",
+        "construction",
+        "npc_class",
+        "faction",
         "MAGAZINE",
         "COMESTIBLE",
         "GENERIC",
@@ -54,23 +87,45 @@ const RECORDS: Selection = Selection {
 fn wanted(key: &str) -> bool {
     matches!(
         key,
-        "type" | "id" | "abstract" | "copy-from" | "description" | "intensity_levels"
+        "type"
+            | "id"
+            | "ident"
+            | "abstract"
+            | "copy-from"
+            | "name"
+            | "description"
+            | "intensity_levels"
+            | "group"
     )
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Descriptions {
-    tables: [BTreeMap<String, String>; 4],
-    fields: BTreeMap<String, Vec<String>>,
+    tables: [BTreeMap<String, EntryText>; 4],
+    fields: BTreeMap<String, Vec<EntryText>>,
+    names: [BTreeMap<String, EntryText>; 10],
 }
 
-/// A plain string, or an object with `str` or `str_sp`.
-fn text(value: &Value) -> Option<String> {
-    value
+/// A plain string, or an object with `str`, `str_sp`, or `male` (professions).
+fn text_entry(value: &Value) -> Option<EntryText> {
+    let text = value
         .as_str()
         .or_else(|| value["str"].as_str())
         .or_else(|| value["str_sp"].as_str())
-        .map(str::to_owned)
+        .or_else(|| {
+            let male = value.get("male")?;
+            male.as_str()
+                .or_else(|| male["str"].as_str())
+                .or_else(|| male["str_sp"].as_str())
+        })?;
+    let context = value["ctxt"]
+        .as_str()
+        .or_else(|| value.get("male").and_then(|m| m["ctxt"].as_str()))
+        .map(str::to_owned);
+    Some(EntryText {
+        text: text.to_owned(),
+        context,
+    })
 }
 
 /// Apply records as BN does: in load order, a child takes the parent as it is
@@ -125,7 +180,103 @@ impl Descriptions {
 
     fn read(rows: &[Value]) -> Self {
         let mut groups: [Vec<Entry>; 5] = Default::default();
+        let mut names: [BTreeMap<String, EntryText>; 10] = Default::default();
+        let mut construction_groups: BTreeMap<String, EntryText> = BTreeMap::new();
+        let mut constructions: Vec<(String, String)> = Vec::new();
         for row in rows {
+            match row["type"].as_str() {
+                Some("tool_quality") => {
+                    if let (Ok(id), Some(entry)) =
+                        (optional::id(row), row.get("name").and_then(text_entry))
+                    {
+                        names[Named::Quality as usize].insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                Some("material") => {
+                    if let (Ok(id), Some(entry)) =
+                        (optional::id(row), row.get("name").and_then(text_entry))
+                    {
+                        names[Named::Material as usize].insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                Some("skill") => {
+                    if let (Ok(id), Some(entry)) =
+                        (optional::id(row), row.get("name").and_then(text_entry))
+                    {
+                        names[Named::Skill as usize].insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                Some("start_location") => {
+                    if let (Ok(id), Some(entry)) =
+                        (optional::id(row), row.get("name").and_then(text_entry))
+                    {
+                        names[Named::StartLocation as usize].insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                Some("profession") => {
+                    let id = row["id"].as_str().or_else(|| row["ident"].as_str());
+                    if let (Some(id), Some(entry)) = (id, row.get("name").and_then(text_entry)) {
+                        names[Named::Profession as usize].insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                Some("scenario") => {
+                    if let (Ok(id), Some(entry)) =
+                        (optional::id(row), row.get("name").and_then(text_entry))
+                    {
+                        names[Named::Scenario as usize].insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                Some("overmap_terrain") => {
+                    if let Some(entry) = row.get("name").and_then(text_entry) {
+                        if let Some(id) = row["id"].as_str() {
+                            names[Named::OvermapTerrain as usize].insert(id.to_owned(), entry);
+                        } else if let Some(ids) = row["id"].as_array() {
+                            for id in ids.iter().filter_map(Value::as_str) {
+                                names[Named::OvermapTerrain as usize]
+                                    .insert(id.to_owned(), entry.clone());
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Some("construction_group") => {
+                    if let (Ok(id), Some(entry)) =
+                        (optional::id(row), row.get("name").and_then(text_entry))
+                    {
+                        construction_groups.insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                Some("construction") => {
+                    if let (Some(id), Some(group)) = (row["id"].as_str(), row["group"].as_str()) {
+                        constructions.push((id.to_owned(), group.to_owned()));
+                    }
+                    continue;
+                }
+                Some("npc_class") => {
+                    if let (Ok(id), Some(entry)) =
+                        (optional::id(row), row.get("name").and_then(text_entry))
+                    {
+                        names[Named::NpcClass as usize].insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                Some("faction") => {
+                    if let (Ok(id), Some(entry)) =
+                        (optional::id(row), row.get("name").and_then(text_entry))
+                    {
+                        names[Named::Faction as usize].insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                _ => {}
+            }
             let group = match row["type"].as_str() {
                 Some("terrain") => 0,
                 Some("furniture") => 1,
@@ -140,21 +291,31 @@ impl Descriptions {
             let parent = row["copy-from"].as_str().map(str::to_owned);
             groups[group].push((id.to_owned(), template, parent, row));
         }
+        for (id, group_id) in constructions {
+            if let Some(entry) = construction_groups.get(&group_id) {
+                names[Named::Construction as usize].insert(id, entry.clone());
+            }
+        }
+        for (id, entry) in construction_groups {
+            names[Named::Construction as usize]
+                .entry(id)
+                .or_insert(entry);
+        }
         let [terrain, furniture, monsters, items, fields] = groups;
-        let own = |row: &Value, base: Option<&String>| {
+        let own = |row: &Value, base: Option<&EntryText>| {
             row.get("description")
-                .and_then(text)
+                .and_then(text_entry)
                 .or_else(|| base.cloned())
         };
-        let levels = |row: &Value, base: Option<&Vec<String>>| {
+        let levels = |row: &Value, base: Option<&Vec<EntryText>>| {
             let Some(levels) = row["intensity_levels"].as_array() else {
                 return base.cloned();
             };
-            let mut names = Vec::<String>::new();
+            let mut names = Vec::<EntryText>::new();
             for (n, level) in levels.iter().enumerate() {
                 let name = level
                     .get("name")
-                    .and_then(text)
+                    .and_then(text_entry)
                     .or_else(|| names.last().cloned())
                     .or_else(|| base.and_then(|b| b.get(n).cloned()))?;
                 names.push(name);
@@ -169,6 +330,7 @@ impl Descriptions {
                 resolve(items, own),
             ],
             fields: resolve(fields, levels),
+            names,
         }
     }
 }
@@ -186,17 +348,32 @@ impl Catalog {
 
     /// The English description of a record. None without a text.
     pub fn description(&self, of: Described, id: &str) -> Option<&str> {
-        self.descriptions().tables[of as usize]
-            .get(id)
-            .map(String::as_str)
-            .filter(|text| !text.is_empty())
+        self.description_entry(of, id).map(|(text, _)| text)
+    }
+
+    /// The English description and optional gettext context of a record.
+    pub fn description_entry(&self, of: Described, id: &str) -> Option<(&str, Option<&str>)> {
+        let entry = self.descriptions().tables[of as usize].get(id)?;
+        (!entry.text.is_empty()).then_some((entry.text.as_str(), entry.context.as_deref()))
     }
 
     /// The English name of a field at this intensity, from 1.
     pub fn field_level_name(&self, id: &str, intensity: u8) -> Option<&str> {
+        self.field_level_entry(id, intensity).map(|(text, _)| text)
+    }
+
+    /// The English name and optional gettext context of a field at this intensity.
+    pub fn field_level_entry(&self, id: &str, intensity: u8) -> Option<(&str, Option<&str>)> {
         let levels = self.descriptions().fields.get(id)?;
         let level = usize::from(intensity.checked_sub(1)?).min(levels.len().checked_sub(1)?);
-        Some(levels[level].as_str())
+        let entry = &levels[level];
+        Some((entry.text.as_str(), entry.context.as_deref()))
+    }
+
+    /// Lazy BN display name and optional gettext context for a record id.
+    pub fn display_name_entry(&self, kind: Named, id: &str) -> Option<(&str, Option<&str>)> {
+        let entry = self.descriptions().names[kind as usize].get(id)?;
+        (!entry.text.is_empty()).then_some((entry.text.as_str(), entry.context.as_deref()))
     }
 }
 
@@ -224,17 +401,45 @@ mod tests {
             row("t_lost", json!({"copy-from": "t_nothing"})),
             row("t_c", json!({"copy-from": "t_d"})),
             row("t_d", json!({"copy-from": "t_c"})),
-            row("t_tuba", json!({"description": {"str": "object"}})),
+            row(
+                "t_tuba",
+                json!({"description": {"str": "object", "ctxt": "musical"}}),
+            ),
             json!({"type": "field_type", "id": "fd_x", "intensity_levels":
-                [{"name": "thin"}, {"name": {"str": "thick"}}, {}]}),
+                [{"name": "thin"}, {"name": {"str": "thick", "ctxt": "fog"}}, {}]}),
+            json!({"type": "tool_quality", "id": "CUT", "name": {"str": "cutting", "ctxt": "tool quality name"}}),
+            json!({"type": "construction_group", "id": "cg_a", "name": "Build Wall"}),
+            json!({"type": "construction", "id": "constr_wall", "group": "cg_a"}),
         ];
         let all = Descriptions::read(&rows);
         let terrain = &all.tables[0];
-        assert_eq!(terrain["t_early"], "old");
-        assert_eq!(terrain["t_late"], "new");
-        assert_eq!(terrain["t_tuba"], "object");
+        assert_eq!(terrain["t_early"].text, "old");
+        assert_eq!(terrain["t_late"].text, "new");
+        assert_eq!(terrain["t_tuba"].text, "object");
+        assert_eq!(terrain["t_tuba"].context.as_deref(), Some("musical"));
         assert!(!terrain.contains_key("t_lost") && !terrain.contains_key("t_c"));
-        assert_eq!(all.fields["fd_x"], ["thin", "thick", "thick"]);
+        assert_eq!(
+            all.fields["fd_x"]
+                .iter()
+                .map(|e| (e.text.as_str(), e.context.as_deref()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("thin", None),
+                ("thick", Some("fog")),
+                ("thick", Some("fog"))
+            ]
+        );
+        assert_eq!(
+            all.names[Named::Quality as usize]["CUT"],
+            EntryText {
+                text: "cutting".into(),
+                context: Some("tool quality name".into()),
+            }
+        );
+        assert_eq!(
+            all.names[Named::Construction as usize]["constr_wall"].text,
+            "Build Wall"
+        );
         let empty = Catalog::from_json(
             r#"{"type":"terrain","id":"t_a","name":"a","symbol":".","move_cost":2,"description":"x"}"#,
         );

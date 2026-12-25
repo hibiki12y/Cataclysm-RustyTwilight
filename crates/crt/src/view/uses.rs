@@ -99,6 +99,9 @@ const QUALITIES: &[(&str, &str, &str)] =
     &[("SCREW_FINE", "정밀 나사 돌리기", "fine screw driving")];
 
 fn label(language: Language, english: &str) -> String {
+    if let Some(found) = language.lookup_inline(english, None, None) {
+        return found.to_owned();
+    }
     let known = LABELS
         .iter()
         .find(|(en, _)| en.eq_ignore_ascii_case(english));
@@ -106,14 +109,13 @@ fn label(language: Language, english: &str) -> String {
     language.text(korean, english).to_owned()
 }
 
-fn name<'a>(world: &'a World, kind: Item) -> &'a str {
-    let def = world.item_definition(kind);
-    def.map_or(world.item_id(kind), |def| &def.name)
+fn name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
+    language.item_name_of(world, kind)
 }
 
 /// BN writes the name of the item as `%s` or `%1$s`.
 fn filled(text: &str, name: &str) -> String {
-    text.replace("%1$s", "%s").replace("%s", name)
+    crate::translate::format_printf(text, &[name])
 }
 
 /// BN names the strength of a dressing in words.
@@ -172,11 +174,11 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             let title = if it.item == 0 {
                 tr("내장 공구", "Integrated toolset")
             } else {
-                name(world, it.kind)
+                name(language, world, it.kind)
             };
             let mut shown = title.to_owned();
             if let Some(inside) = world.carried_creature(it.item) {
-                shown = format!("{shown} ({})", world.creature_name(inside));
+                shown = format!("{shown} ({})", language.creature_name(world, inside));
             }
             let cells = [shown, action.clone(), state];
             let mut entry = PanelRow::new(row(it)?, cells);
@@ -400,9 +402,8 @@ fn preview(language: Language, world: &World, it: &ItemUse) -> String {
             None => return String::new(),
         },
     };
-    let target = world.map().catalog().item_kind(&rule.target);
-    let target = target.map_or(rule.target.as_str(), |kind| name(world, kind));
-    let mut parts = vec![format!("{} → {target}", name(world, it.kind))];
+    let target = language.item_name_by_id(world.map().catalog(), &rule.target);
+    let mut parts = vec![format!("{} → {target}", name(language, world, it.kind))];
     parts.push(if rule.moves == 0 {
         tr("시간 없음", "no time").to_owned()
     } else {
@@ -437,7 +438,7 @@ fn carrier_preview(language: Language, world: &World, item: u64) -> String {
     let tr = |ko, en| language.text(ko, en);
     let targets = world.carrier_targets(item).unwrap_or_default();
     if let Some(inside) = world.carried_creature(item) {
-        let name = world.creature_name(inside);
+        let name = language.creature_name(world, inside);
         return language
             .text(
                 &format!("{name} · 놓을 방향 선택"),
@@ -457,7 +458,10 @@ fn carrier_preview(language: Language, world: &World, item: u64) -> String {
             let chance = target
                 .one_in
                 .map_or_else(|| tr("확실", "certain").to_owned(), |n| format!("1/{n}"));
-            format!("{way} {} {chance}", target.creature)
+            let creature = language
+                .lookup_inline(&target.creature, None, Some(1))
+                .unwrap_or(&target.creature);
+            format!("{way} {creature} {chance}")
         })
         .collect();
     parts.join("   ")
@@ -465,7 +469,7 @@ fn carrier_preview(language: Language, world: &World, item: u64) -> String {
 
 /// Why a carrier cannot act, with the species where BN names it.
 fn carrier_reason(language: Language, world: &World, it: &ItemUse, why: CarrierDenial) -> String {
-    let item = name(world, it.kind);
+    let item = name(language, world, it.kind);
     let inside = world.carried_creature(it.item);
     // The creature that gave this answer, if it is still to be caught.
     let near = world.monsters().iter().find(|m| {
@@ -473,7 +477,7 @@ fn carrier_reason(language: Language, world: &World, it: &ItemUse, why: CarrierD
     });
     let creature = inside
         .or(near)
-        .map_or_else(String::new, |m| world.creature_name(m));
+        .map_or("", |m| language.creature_name(world, m));
     let (ko, en) = match why {
         CarrierDenial::Mounted => (
             "탄 채로는 가둘 수 없습니다.".to_owned(),
@@ -515,17 +519,18 @@ fn carrier_reason(language: Language, world: &World, it: &ItemUse, why: CarrierD
 pub(crate) fn carried(world: &World, report: &CarrierReport) -> Message {
     let creature = &report.creature;
     let kind = world.instance(report.item).map(|it| it.kind);
-    let item = kind.map_or("", |kind| name(world, kind));
+    let ko_item = kind.map_or("", |kind| name(Language::Ko, world, kind));
+    let en_item = kind.map_or("", |kind| name(Language::En, world, kind));
     let (tone, korean, english) = match report.outcome {
         CarrierOutcome::Caught => (
             Tone::Good,
-            format!("{creature}을(를) {item}에 가뒀습니다."),
-            format!("You capture the {creature} in your {item}."),
+            format!("{creature}을(를) {ko_item}에 가뒀습니다."),
+            format!("You capture the {creature} in your {en_item}."),
         ),
         CarrierOutcome::Escaped => (
             Tone::Warn,
-            format!("{creature}이(가) {item}을(를) 피했습니다."),
-            format!("The {creature} avoids your attempts to put it in the {item}."),
+            format!("{creature}이(가) {ko_item}을(를) 피했습니다."),
+            format!("The {creature} avoids your attempts to put it in the {en_item}."),
         ),
         CarrierOutcome::Released => (
             Tone::Good,
@@ -538,17 +543,18 @@ pub(crate) fn carried(world: &World, report: &CarrierReport) -> Message {
 
 /// Message shown after a directional combat tool use (`TAZER`, `TAZER2`, `EXTINGUISHER`).
 pub(crate) fn combat_tool_done(world: &World, report: &CombatToolReport) -> Message {
-    let item = name(world, report.before);
+    let ko_item = name(Language::Ko, world, report.before);
+    let en_item = name(Language::En, world, report.before);
     let (tone, korean, english) = match report.outcome {
         CombatToolOutcome::Shocked { damage } => (
             Tone::Good,
-            format!("{item}로 {damage}의 전기 피해를 입혔습니다."),
-            format!("You shock the target with your {item} for {damage} damage."),
+            format!("{ko_item}로 {damage}의 전기 피해를 입혔습니다."),
+            format!("You shock the target with your {en_item} for {damage} damage."),
         ),
         CombatToolOutcome::Dodged => (
             Tone::Warn,
-            format!("상대가 {item}을(를) 피했습니다."),
-            format!("The target dodges your {item}."),
+            format!("상대가 {ko_item}을(를) 피했습니다."),
+            format!("The target dodges your {en_item}."),
         ),
         CombatToolOutcome::Extinguished {
             reduced, blinded, ..
@@ -556,20 +562,20 @@ pub(crate) fn combat_tool_done(world: &World, report: &CombatToolReport) -> Mess
             if reduced > 0 {
                 (
                     Tone::Good,
-                    format!("{item}로 불길을 줄였습니다."),
-                    format!("You spray foam from your {item} and dampen the fire."),
+                    format!("{ko_item}로 불길을 줄였습니다."),
+                    format!("You spray foam from your {en_item} and dampen the fire."),
                 )
             } else if blinded {
                 (
                     Tone::Good,
-                    format!("{item}로 대상의 눈을 가렸습니다."),
-                    format!("Foam from your {item} blinds the target."),
+                    format!("{ko_item}로 대상의 눈을 가렸습니다."),
+                    format!("Foam from your {en_item} blinds the target."),
                 )
             } else {
                 (
                     Tone::Plain,
-                    format!("{item}을(를) 분사했습니다."),
-                    format!("You spray foam from your {item}."),
+                    format!("{ko_item}을(를) 분사했습니다."),
+                    format!("You spray foam from your {en_item}."),
                 )
             }
         }
@@ -578,9 +584,13 @@ pub(crate) fn combat_tool_done(world: &World, report: &CombatToolReport) -> Mess
 }
 
 fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -> String {
-    let item = name(world, it.kind);
+    let item = name(language, world, it.kind);
     let rule = change(&it.action.rule);
-    let own = |text: Option<&String>, usual: &str| filled(text.map_or(usual, |t| t), item);
+    let own = |text: Option<&String>, usual: &str| {
+        let raw = text.map_or(usual, |t| t.as_str());
+        let localized = language.translate_inline_owned(raw, None, None, None);
+        filled(&localized, item)
+    };
     let (ko, en) = match denial {
         UseDenial::Carrier(why) => return carrier_reason(language, world, it, *why),
         UseDenial::NotWorn => (
@@ -625,17 +635,23 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
             "This item cannot be used while underwater.".to_owned(),
         ),
         UseDenial::Tools(missing) => {
-            let names = |language: Language| {
+            let data = world.map().catalog();
+            let names = |lang: Language| {
                 let name = |(id, level): &(String, i16)| {
                     let known = QUALITIES.iter().find(|q| q.0 == id.as_str());
-                    let text = known.map_or(id.as_str(), |q| language.text(q.1, q.2));
+                    let text = match known {
+                        Some(q) => lang
+                            .lookup_inline(q.2, None, None)
+                            .unwrap_or_else(|| lang.text(q.1, q.2)),
+                        None => lang.named(data, crt_core::Named::Quality, id),
+                    };
                     format!("{text} {level}")
                 };
                 missing.iter().map(name).collect::<Vec<_>>().join(", ")
             };
             (
-                format!("가까이에 도구가 필요합니다: {}", names(Language::Ko)),
-                format!("You need a tool with {}.", names(Language::En)),
+                format!("가까이에 도구가 필요합니다: {}", names(language)),
+                format!("You need a tool with {}.", names(language)),
             )
         }
         UseDenial::MissingItems(missing) => {
@@ -743,7 +759,7 @@ fn reason(language: Language, world: &World, it: &ItemUse, denial: &UseDenial) -
 /// Localized warning when a carried remedy cannot be applied from `F` or `;`.
 pub(crate) fn remedy_denial_message(world: &World, kind: Item, denial: &UseDenial) -> Message {
     let words = |language: Language| {
-        let item = name(world, kind);
+        let item = name(language, world, kind);
         let (ko, en) = match denial {
             UseDenial::NoPartHelped => (
                 "이 물품이 도움이 될 부위가 없습니다.".to_owned(),
@@ -781,18 +797,19 @@ pub(crate) fn remedy_denial_message(world: &World, kind: Item, denial: &UseDenia
 /// BN's own message in English, and what happened in Korean.
 /// What the toggle of the use menu did, with BN's words.
 pub(crate) fn ups_toggled(world: &World, item: Item, on: bool) -> Message {
-    let item = name(world, item);
+    let ko_item = name(Language::Ko, world, item);
+    let en_item = name(Language::En, world, item);
     if on {
         Message::new(
             Tone::Good,
-            &format!("{item}: 가진 UPS로 충전합니다."),
-            &format!("You will recharge the {item} using any available Unified Power System."),
+            &format!("{ko_item}: 가진 UPS로 충전합니다."),
+            &format!("You will recharge the {en_item} using any available Unified Power System."),
         )
     } else {
         Message::new(
             Tone::Good,
-            &format!("{item}: UPS 충전을 끕니다."),
-            &format!("You will no longer recharge the {item} via UPS."),
+            &format!("{ko_item}: UPS 충전을 끕니다."),
+            &format!("You will no longer recharge the {en_item} via UPS."),
         )
     }
 }
@@ -804,7 +821,8 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
     if matches!(action.rule, UseRule::Drug(_))
         || matches!(action.action.as_str(), "ARTIFACT" | "INHALER" | "STIMPACK")
     {
-        let item = name(world, report.before);
+        let ko_item = name(Language::Ko, world, report.before);
+        let en_item = name(Language::En, world, report.before);
         let mut ko = Vec::new();
         let mut en = Vec::new();
         // A vitamin message comes besides the words of the drug.
@@ -822,18 +840,18 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
                 UseRule::Drug(drug) => drug
                     .message
                     .as_deref()
-                    .map(|t| filled(t, item))
-                    .unwrap_or_else(|| format!("You use your {item}.")),
-                _ if action.action == "ARTIFACT" => format!("You activate the {item}."),
+                    .map(|t| filled(t, en_item))
+                    .unwrap_or_else(|| format!("You use your {en_item}.")),
+                _ if action.action == "ARTIFACT" => format!("You activate the {en_item}."),
                 _ if action.action == "STIMPACK" => {
                     "You inject yourself with the stimulants.".to_owned()
                 }
-                _ => format!("You use your {item}."),
+                _ => format!("You use your {en_item}."),
             };
             ko.push(if action.action == "ARTIFACT" {
-                format!("{item}: 발동했습니다.")
+                format!("{ko_item}: 발동했습니다.")
             } else {
-                format!("{item}: 복용했습니다.")
+                format!("{ko_item}: 복용했습니다.")
             });
             en.push(eng);
             for &note in world.dose_notes() {
@@ -871,19 +889,26 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
     if let UseRule::RevealMap(map) = &action.rule {
         return Message::new(Tone::Good, map_read(&map.message), &map.message);
     }
-    let (before, after) = (name(world, report.before), name(world, report.after));
+    let (ko_before, ko_after) = (
+        name(Language::Ko, world, report.before),
+        name(Language::Ko, world, report.after),
+    );
+    let (en_before, en_after) = (
+        name(Language::En, world, report.before),
+        name(Language::En, world, report.after),
+    );
     if action.action == "CONTACTS" {
-        let korean = format!("{before}: 눈에 끼웠습니다.");
-        let english = format!("You put the {before} in your eyes.");
+        let korean = format!("{ko_before}: 눈에 끼웠습니다.");
+        let english = format!("You put the {en_before} in your eyes.");
         return Message::new(Tone::Good, &korean, &english);
     }
     let english = change(&action.rule)
         .and_then(|rule| rule.message.as_ref())
-        .map(|text| filled(text, before));
-    let english = english.unwrap_or_else(|| format!("{before} → {after}"));
+        .map(|text| filled(text, en_before));
+    let english = english.unwrap_or_else(|| format!("{en_before} → {en_after}"));
     let korean = match action.label.as_deref() {
-        Some(text) => format!("{}: {before} → {after}", label(Language::Ko, text)),
-        None => format!("{before} → {after}"),
+        Some(text) => format!("{}: {ko_before} → {ko_after}", label(Language::Ko, text)),
+        None => format!("{ko_before} → {ko_after}"),
     };
     Message::new(Tone::Good, &korean, &english)
 }

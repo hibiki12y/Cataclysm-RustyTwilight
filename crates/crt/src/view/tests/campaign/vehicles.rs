@@ -45,7 +45,7 @@ fn map_driving_requires_power_and_a_stationary_exit() {
     assert!(game.commands().is_empty());
     screens(&game, |lang, screen| {
         for label in [
-            "bicycle",
+            "Bicycle",
             "0/20000 ml",
             lang.text("B 승하차", "B board / exit"),
             lang.text("M 수리", "M repair"),
@@ -97,7 +97,10 @@ fn vehicle_and_portable_power_use_identical_transfer_rows() {
             screen.contains(lang.text("* 수량 40", "* amount 40")),
             "{screen}"
         );
-        assert!(screen.contains("light_battery_cell"), "{screen}");
+        assert!(
+            screen.contains(lang.text("소형 배터리", "light battery")),
+            "{screen}"
+        );
     });
     assert!(game.vehicle.valid(&game.mission, game.mode));
     game.replay(".$u*13.").unwrap();
@@ -177,7 +180,7 @@ fn workbench_part_selection_and_id_entry_survive_replay() {
     let mut game = Session::new(initial.clone());
     game.replay("$x3").unwrap();
     screens(&game, |_, screen| {
-        assert!(screen.contains("horn_bicycle"), "{screen}")
+        assert!(screen.contains("bicycle horn"), "{screen}")
     });
     game.replay(".$i").unwrap();
     let index = game
@@ -226,8 +229,8 @@ fn assembly_actions_stay_visible_before_and_after_folding() {
     game.replay("$n1s").unwrap();
     screens(&game, |lang, screen| {
         for label in [
-            "folding_frame",
-            "foldframe",
+            "foldable light frame",
+            "foldable-light frame",
             lang.text("놓을 방향", "place"),
         ] {
             assert!(screen.contains(label), "{screen}");
@@ -238,7 +241,7 @@ fn assembly_actions_stay_visible_before_and_after_folding() {
         for label in [
             lang.text("조립 차량", "Custom vehicle"),
             lang.text("차체 기준", "local"),
-            "folding_frame",
+            "foldable light frame",
         ] {
             assert!(screen.contains(label), "{screen}");
         }
@@ -558,7 +561,7 @@ fn a_loaded_sack_shows_how_much_it_holds() {
     screens(&game, |lang, screen| {
         let row = screen
             .lines()
-            .find(|row| row.contains(&format!("#{sack}  bag_canvas")));
+            .find(|row| row.contains(&format!("#{sack}  canvas sack")));
         let row = row.unwrap_or_else(|| panic!("{screen}"));
         assert!(row.contains(lang.text("내용물 4개", "4 items")), "{screen}");
     });
@@ -601,7 +604,7 @@ fn a_monster_at_the_car_is_reported() {
         assert!(
             news.iter().any(|m| {
                 let line = m.text(language);
-                line.starts_with(label) && line.contains("car  -")
+                line.starts_with(label) && line.contains("Car  -")
             }),
             "{label}"
         );
@@ -756,6 +759,9 @@ fn stocked_cargo_shows_its_liquids() {
     let mut session = Session::new(game);
     session.replay("$t").unwrap();
     screens(&session, |_, screen| {
-        assert!(screen.contains("can_drink cola ×1  #1 trunk"), "{screen}");
+        assert!(
+            screen.contains("aluminum can dark cola ×1  #1 trunk"),
+            "{screen}"
+        );
     });
 }

@@ -52,6 +52,9 @@ impl Language {
             "morale_damaged_soul" => "Damaged soul",
             _ => data.morale_type(id).map_or(id, |kind| kind.text.as_str()),
         };
+        if let Some(found) = self.lookup_inline(english, None, None) {
+            return found;
+        }
         if !self.korean() {
             return english;
         }
@@ -155,6 +158,7 @@ impl Language {
 impl View {
     fn character_overview(
         &self,
+        data: &Catalog,
         profile: &CharacterProfile,
         controlled: Option<&crt_core::community::ControlledBody>,
         training: &Training,
@@ -188,32 +192,39 @@ impl View {
                     AMBER,
                     line(&format!("{}   {}", tr("동료", "Companion"), body.name)),
                 ),
-                line(&format!("{}   {}", tr("틀 ID", "Template"), body.template)),
                 line(&person),
                 String::new(),
             ]
         } else {
+            let title_text = self
+                .language
+                .lookup_inline(&profile.title, None, None)
+                .unwrap_or(&profile.title);
+            let prof_name =
+                self.language
+                    .named(data, crt_core::Named::Profession, &profile.profession);
+            let scenario_name =
+                self.language
+                    .named(data, crt_core::Named::Scenario, &profile.scenario);
+            let loc_name =
+                self.language
+                    .named(data, crt_core::Named::StartLocation, &profile.location);
+            let prof_line = if profile.title == profile.profession || title_text.is_empty() {
+                format!("{}   {prof_name}", tr("직업", "Profession"))
+            } else if prof_name != title_text && prof_name != profile.profession {
+                format!("{}   {title_text} ({prof_name})", tr("직업", "Profession"))
+            } else {
+                format!("{}   {title_text}", tr("직업", "Profession"))
+            };
             vec![
-                self.paint(
-                    AMBER,
-                    line(&format!("{}   {}", tr("직업", "Profession"), profile.title)),
-                ),
+                self.paint(AMBER, line(&prof_line)),
+                line(&format!("{}   {scenario_name}", tr("시나리오", "Scenario"))),
                 line(&format!(
-                    "{}   {}",
-                    tr("직업 ID", "Profession ID"),
-                    profile.profession
-                )),
-                line(&format!(
-                    "{}   {}",
-                    tr("시나리오", "Scenario"),
-                    profile.scenario
-                )),
-                line(&format!(
-                    "{}   {}",
-                    tr("시나리오 지점", "Scenario site"),
-                    profile.location
+                    "{}   {loc_name}",
+                    tr("시나리오 지점", "Scenario site")
                 )),
                 line(&person),
+                String::new(),
             ]
         };
         lines.extend(spacer);
@@ -337,7 +348,7 @@ impl View {
     fn morale_name(&self, game: &Mission, source: &MoraleSource, room: usize) -> String {
         let data = game.world.map().catalog();
         let name = self.language.morale(&source.kind, data);
-        if !name.contains("%s") {
+        if !name.contains('%') {
             return name.to_owned();
         }
         let item = match &source.subject {
@@ -347,8 +358,9 @@ impl View {
             // BN has no text for an entry that lost its item.
             _ => self.language.text("무언가", "something"),
         };
-        let words = name.width() - "%s".width();
-        name.replace("%s", &fit_name(item, room.saturating_sub(words)))
+        let words = name.width().saturating_sub(2);
+        let fitted = fit_name(item, room.saturating_sub(words));
+        crate::translate::format_printf(name, &[&fitted])
     }
 
     pub(super) fn character_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
@@ -427,11 +439,13 @@ impl View {
             return lines;
         }
         let controlled = game.world.controlled_companion();
+        let data = game.world.map().catalog();
         if page == 0 {
             // Three frame rows, two headings, three footer rows and the eight
             // other lines of the page.
             let causes = self.morale_causes(session, width, usize::from(rows).saturating_sub(16));
             lines.extend(self.character_overview(
+                data,
                 profile,
                 controlled.as_ref(),
                 training,
@@ -465,7 +479,7 @@ impl View {
                     )
                 )
             } else {
-                format!("{}  {range}", tr("보유 특성 ID", "Trait ID"))
+                format!("{}  {range}", tr("보유 특성", "Traits"))
             };
             lines.push(self.paint(WATER, line(&heading)));
             if count == 0 {
@@ -477,7 +491,7 @@ impl View {
             } else if page == 1 {
                 for (id, level) in training.skills.iter().skip(start).take(room) {
                     let name = fit_name(self.language.skill(id), 18);
-                    let gap = " ".repeat(20 - name.width());
+                    let gap = " ".repeat(20_usize.saturating_sub(name.width()));
                     let practice = training.practice.get(id).copied().unwrap_or_default();
                     let progress = if *level >= 10 {
                         tr("최고 레벨", "Max level").into()
@@ -491,7 +505,8 @@ impl View {
                 }
             } else {
                 for id in trait_list.iter().skip(start).take(room) {
-                    lines.push(line(&format!("• {id}")));
+                    let trait_name = self.language.mutation_name(data, id);
+                    lines.push(line(&format!("• {trait_name}")));
                 }
             }
         }

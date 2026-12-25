@@ -232,7 +232,7 @@ fn an_active_transfer_keeps_its_queue_and_move_balance() {
             ("가방 보관 작업", "PET TRANSFER"),
             ("남은 행동력 331", "Moves left 331"),
             ("행동력 잔액 -8", "Move balance -8"),
-            ("9mm ×7", "9mm ×7"),
+            ("9mm 탄약 ×7", "9x19mm JHP ×7"),
             ("동물 대기 4s", "Pet wait 4s"),
         ],
     );

@@ -55,7 +55,7 @@ fn treatment_screen_explains_injury_costs_and_cancels_without_acting() {
             for label in [
                 tr("부위별 치료", "TREAT WOUNDS"),
                 tr("일시 정지", "PAUSED"),
-                tr("급소 100%", "Vitals 100%"),
+                tr("생명력 100%", "Vitals 100%"),
                 tr("경과 0.00s", "Elapsed 0.00s"),
                 tr("머리·눈", "Head/eye"),
                 tr("왼다리", "L leg"),
@@ -192,7 +192,7 @@ fn a_finished_encounter_cannot_open_treatment() {
     for lang in [Language::Ko, Language::En] {
         let screen = frame(&session, lang);
         assert!(
-            screen.contains(lang.text("급소 0%", "Vitals 0%")),
+            screen.contains(lang.text("생명력 0%", "Vitals 0%")),
             "{screen}"
         );
         assert!(screen.contains(lang.text("사망했습니다", "You died")));

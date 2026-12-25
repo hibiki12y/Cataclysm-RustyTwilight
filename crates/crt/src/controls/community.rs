@@ -254,10 +254,10 @@ impl CommunityMenu {
         Self::neighbors(world).nth(self.npc)
     }
 
-    pub fn dialogue(&self, game: &Mission, npc: &Npc) -> Vec<String> {
+    pub fn dialogue_paragraphs(&self, game: &Mission, npc: &Npc) -> Vec<String> {
         let world = &game.world;
         use CommunityInput::*;
-        let mut rows = Vec::new();
+        let mut paragraphs = Vec::new();
         #[cfg(feature = "lua")]
         if let Some(line) = self
             .lua
@@ -265,27 +265,27 @@ impl CommunityMenu {
             .and_then(|s| s.topic.as_deref())
             .and_then(|s| world.dialogue_line(s))
         {
-            wrap(line, &mut rows);
-            return rows;
+            paragraphs.push(line.to_owned());
+            return paragraphs;
         }
         if let Dave(choice) = self.input {
             if let Some(answer) = world
                 .dave_dialogue(npc.id)
                 .and_then(|d| d.replies.into_iter().find(|r| r.0 == choice))
             {
-                wrap(answer.1, &mut rows);
+                paragraphs.push(answer.1.to_owned());
             }
         } else if self.input == Talk {
             if let Ok(chat) = world.talk_npc(npc.id) {
-                wrap(&chat.greeting, &mut rows);
+                paragraphs.push(chat.greeting);
             }
         } else if let Some(speech) = self.speech(game, npc) {
-            wrap(speech.name, &mut rows);
+            paragraphs.push(speech.name.to_owned());
             for line in [speech.text, speech.offer, speech.advice]
                 .into_iter()
                 .flatten()
             {
-                wrap(&world.mission_text(line), &mut rows);
+                paragraphs.push(world.mission_text(line).into_owned());
             }
         } else if matches!(
             self.input,
@@ -297,20 +297,28 @@ impl CommunityMenu {
                     .nth(self.quest_index)
                     .filter(|_| world.mission_variables().is_some())
                     .map(|q| q.status);
-                wrap(&q.name, &mut rows);
+                paragraphs.push(q.name.clone());
                 match status {
                     Some(QuestStatus::Active) => {
-                        wrap(&q.events.inquire, &mut rows);
-                        wrap(&q.advice, &mut rows);
+                        paragraphs.push(q.events.inquire.clone());
+                        paragraphs.push(q.advice.clone());
                     }
-                    Some(QuestStatus::Completed) => wrap(&q.success, &mut rows),
-                    Some(QuestStatus::Failed) => wrap(&q.events.failure, &mut rows),
+                    Some(QuestStatus::Completed) => paragraphs.push(q.success.clone()),
+                    Some(QuestStatus::Failed) => paragraphs.push(q.events.failure.clone()),
                     _ => {
-                        wrap(&q.offer, &mut rows);
-                        wrap(&q.advice, &mut rows);
+                        paragraphs.push(q.offer.clone());
+                        paragraphs.push(q.advice.clone());
                     }
                 }
             }
+        }
+        paragraphs
+    }
+
+    pub fn dialogue(&self, game: &Mission, npc: &Npc) -> Vec<String> {
+        let mut rows = Vec::new();
+        for paragraph in self.dialogue_paragraphs(game, npc) {
+            wrap(&paragraph, &mut rows);
         }
         rows
     }

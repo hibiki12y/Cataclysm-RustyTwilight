@@ -922,7 +922,7 @@ pub(crate) fn rows(list: &ListPanel, cols: u16, rows: u16) -> Vec<Row> {
         let mut text = String::from(if row.selected { "  > " } else { "    " });
         for (cell, &size) in row.cells.iter().zip(&sizes) {
             let cell = fit_name(cell, size);
-            let gap = size - cell.width() + 2;
+            let gap = size.saturating_sub(cell.width()) + 2;
             text.push_str(&cell);
             text.extend(std::iter::repeat(' ').take(gap));
         }

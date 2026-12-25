@@ -111,10 +111,12 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         } else {
             tr("남성", "male")
         };
+        let title = language
+            .lookup_inline(&profile.title, None, None)
+            .unwrap_or(&profile.title);
         out.push(format!(
-            "{}: {} ({sex}, {} {})",
+            "{}: {title} ({sex}, {} {})",
             tr("직업", "Profession"),
-            profile.title,
             tr("나이", "age"),
             profile.age
         ));
@@ -219,7 +221,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
         for (id, n) in stats.kills() {
             let (name, symbol) = data
                 .monster_definition(id)
-                .map_or((id, "?"), |m| (m.name.as_str(), m.symbol.as_str()));
+                .map_or((id, "?"), |m| (language.monster_name(m), m.symbol.as_str()));
             *kills.entry((name, symbol)).or_insert(0_u64) += n;
         }
         people.extend(
@@ -250,7 +252,10 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
     });
     section(&mut out, tr("기술", "Skills"), skills);
 
-    let traits = world.mutations().map(|m| m.name.clone()).collect();
+    let traits = world
+        .mutations()
+        .map(|m| language.mutation_name(data, &m.id).to_owned())
+        .collect();
     section(&mut out, tr("특성", "Traits"), traits);
 
     let pain = world.injuries().map_or(0, |injuries| injuries.pain());
@@ -263,7 +268,7 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
 
     let mut bionics: Vec<_> = world
         .installed_bionics()
-        .map(|(bionic, n)| format!("{} ×{n}", bionic.id))
+        .map(|(bionic, n)| format!("{} ×{n}", language.bionic_name(data, &bionic.id)))
         .collect();
     if world.bionics_enabled() {
         bionics.push(format!(

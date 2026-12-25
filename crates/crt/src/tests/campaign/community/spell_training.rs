@@ -227,13 +227,13 @@ fn spell_lessons_ui_finishes_imported_spells_and_reports_the_result() {
             assert_eq!(w.spell_progress(spell).unwrap().xp, 0);
             panel(
                 &run,
-                &[("주문 습득 phase_door", "Learned spell phase_door")],
+                &[("주문 습득 Phase Door", "Learned spell Phase Door")],
             );
         } else {
             assert!(!result.learned_new_spell());
             assert!(result.xp > 0);
             assert_eq!(w.spell_progress(spell).unwrap().xp, 6632 + result.xp);
-            let detail = format!("{spell} +{} XP", result.xp);
+            let detail = format!("Magic Missile +{} XP", result.xp);
             panel(&run, &[(&detail, &detail)]);
         }
     }

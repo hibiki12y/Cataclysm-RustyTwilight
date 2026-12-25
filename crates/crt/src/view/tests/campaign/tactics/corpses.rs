@@ -60,11 +60,15 @@ fn imported_bodies_are_listed_pulped_and_butchered() {
                 ("부패도 10%", "Rot 10%"),
                 lang.text("좀비", "Zombie"),
             ),
-            (("파괴됨", "Pulped"), ("부패", "Rotten"), "Labrador mutt"),
+            (
+                ("파괴됨", "Pulped"),
+                ("부패", "Rotten"),
+                lang.text("개", "Labrador mutt"),
+            ),
             (
                 ("부활 불가", "Inert"),
                 ("부패도 50%", "Rot 50%"),
-                "Labrador mutt",
+                lang.text("개", "Labrador mutt"),
             ),
         ] {
             let row = screen.lines().find(|row| {
@@ -73,7 +77,7 @@ fn imported_bodies_are_listed_pulped_and_butchered() {
             });
             assert!(row.is_some(), "{state:?} {kind}: {screen}");
         }
-        assert!(screen.contains("BUTCHER 25"), "{screen}");
+        assert!(screen.contains("butchering 25"), "{screen}");
     });
     s.replay("x").unwrap();
     let mut s = reload(&s);
@@ -96,7 +100,11 @@ fn imported_bodies_are_listed_pulped_and_butchered() {
             !screen.contains(lang.text("부활 불가", "Inert")),
             "{screen}"
         );
-        assert_eq!(screen.matches("Labrador mutt").count(), 1, "{screen}");
+        assert_eq!(
+            screen.matches(lang.text("개", "Labrador mutt")).count(),
+            1,
+            "{screen}"
+        );
     });
     let w = &s.mission.world;
     let meat = |it: &crt_core::ItemInstance| w.item_id(it.kind) == "meat";
@@ -133,7 +141,11 @@ fn an_imported_body_leaves_the_list_when_it_rises() {
     s.replay("@c").unwrap();
     screens(&s, |lang, screen| {
         assert!(!screen.contains(lang.text("좀비", "Zombie")), "{screen}");
-        assert_eq!(screen.matches("Labrador mutt").count(), 2, "{screen}");
+        assert_eq!(
+            screen.matches(lang.text("개", "Labrador mutt")).count(),
+            2,
+            "{screen}"
+        );
     });
     s.replay("v").unwrap();
     screens(&s, |lang, screen| {

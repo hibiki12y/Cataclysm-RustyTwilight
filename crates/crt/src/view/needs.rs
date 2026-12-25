@@ -330,12 +330,7 @@ impl View {
             }
         }
         if let Some((lit, left)) = world.smoking() {
-            let name = world
-                .map()
-                .catalog()
-                .item_kind(lit)
-                .and_then(|k| world.item_definition(k))
-                .map_or(lit, |d| d.name.as_str());
+            let name = self.language.item_name_by_id(world.map().catalog(), lit);
             rows.push(self.paint(
                 AMBER,
                 line(&format!(
@@ -794,7 +789,11 @@ pub(super) fn effect_name(language: Language, id: &str) -> Option<&'static str> 
         "onfire" => ("불붙음", "On fire"),
         _ => return None,
     };
-    Some(language.text(ko, en))
+    Some(
+        language
+            .lookup_inline(en, None, None)
+            .unwrap_or_else(|| language.text(ko, en)),
+    )
 }
 
 pub(super) fn dose_preview_parts(
@@ -859,14 +858,10 @@ pub(super) fn dose_denial_words(
     item: Item,
     denial: DoseDenial,
 ) -> String {
-    let item_name = world
-        .item_definition(item)
-        .map_or(world.item_id(item), |d| d.name.as_str());
+    let item_name = language.item_name_of(world, item);
     match denial {
         DoseDenial::Tool(tool) | DoseDenial::Charges(tool) => {
-            let tool_name = world
-                .item_definition(tool)
-                .map_or(world.item_id(tool), |d| d.name.as_str());
+            let tool_name = language.item_name_of(world, tool);
             language
                 .text(
                     &format!("{item_name}: {tool_name}이(가) 필요합니다."),
@@ -981,9 +976,7 @@ pub(super) fn dose_note_words(language: Language, world: &World, note: DoseNote)
             tr("연결된 무선 자동차가 없습니다.", "No radio car connected.").into()
         }
         DoseNote::FinishedSmoke(kind) => {
-            let name = world
-                .item_definition(kind)
-                .map_or(world.item_id(kind), |d| d.name.as_str());
+            let name = language.item_name_of(world, kind);
             language
                 .text(
                     &format!("{name}: 다 피웠습니다."),

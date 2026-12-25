@@ -61,7 +61,7 @@ fn mission_handover_uses_the_selected_npc_and_survivor_skills() {
     screens(&game, |lang, screen| {
         for label in [
             "2/2",
-            "cattail_stalk",
+            "cattail stalk",
             lang.text("의뢰", "Mission"),
             lang.text("일시 정지", "PAUSED"),
         ] {
@@ -114,7 +114,10 @@ fn trade_changes_the_selected_stock_and_credit_once() {
     game.key('s').unwrap();
     screens(&game, |lang, screen| {
         assert!(screen.contains(lang.text("판매", "Sell")), "{screen}");
-        assert!(screen.contains(item), "{screen}");
+        assert!(
+            screen.contains(lang.text("소형 일회용 배터리", "light disposable battery")),
+            "{screen}"
+        );
     });
     game.replay(".\"a.\"c.\"b").unwrap();
     assert!(game.mission.world.instance(battery).is_none());
@@ -151,8 +154,8 @@ fn settlement_orders_and_donation_affect_the_local_camp() {
     assert!(game.key('.').is_err());
     game.replay("f.\"t.\"d").unwrap();
     let before = game.mission.world.camp().unwrap().food_kcal;
-    screens(&game, |_, screen| {
-        assert!(screen.contains("apple"), "{screen}")
+    screens(&game, |lang, screen| {
+        assert!(screen.contains(lang.text("사과", "apple")), "{screen}")
     });
     game.key('.').unwrap();
     assert_eq!(game.mission.world.camp().unwrap().food_kcal, before + 95);
@@ -189,10 +192,10 @@ fn empty_and_hostile_dialogue_positions_are_checked() {
 #[test]
 fn group_visit_and_named_contacts_use_concrete_goals() {
     for (giver, ko, en, target) in [
-        ("isherwood_carlos", "한 종류", "One type", "anvils_any"),
-        ("isherwood_barry", "방문", "Visit", "dairy_farm_isherwood_W"),
+        ("isherwood_carlos", "한 종류", "One type", "anvil"),
+        ("isherwood_barry", "방문", "Visit", "dairy farm"),
         ("isherwood_chris", "대화", "Talk to", "isherwood_barry"),
-        ("old_guard_rep", "처치", "Eliminate", "bandit_cabin"),
+        ("old_guard_rep", "처치", "Eliminate", "cabin"),
     ] {
         let mut s = neighbors(&[giver]);
         s.replay("\"m").unwrap();
@@ -225,7 +228,7 @@ fn field_assignment_displays_the_original_hunt_and_eastern_site() {
     );
     s.replay("\"m").unwrap();
     screens(&s, |lang, screen| {
-        for text in [lang.text("동쪽", "East"), "mon_wolf", "forest_thick"] {
+        for text in [lang.text("동쪽", "East"), "wolf", "forest"] {
             assert!(screen.contains(text), "{text} missing in {screen}");
         }
     });
@@ -250,7 +253,10 @@ fn resident_webs_are_visible_only_on_the_selected_neighbor() {
         .unwrap();
     game.key('"').unwrap();
     screens(&game, |lang, screen| {
-        assert!(screen.contains("survivor_camper"), "{screen}");
+        assert!(
+            screen.contains(lang.text("무소속", "No Faction")),
+            "{screen}"
+        );
         assert!(
             screen.contains(lang.text("거미줄 얽힘 ×3   속도 -30", "Webbed ×3   Speed -30")),
             "{screen}"
@@ -609,7 +615,7 @@ fn mission_rewards_show_danas_map_target_in_both_languages() {
     game.replay("\"a.\"m").unwrap();
     screens(&game, |_, screen| {
         assert!(
-            screen.contains("landough_calrisean ×1 @ bakery"),
+            screen.contains("Dana's family sourdough starter ×1 @ bakery"),
             "{screen}"
         )
     });
@@ -632,7 +638,7 @@ fn mission_sites_show_scenario_separately_from_the_nearest_resident() {
                 "{screen}"
             );
             assert!(screen.contains(lang.text("동쪽", "East")), "{screen}");
-            assert!(screen.contains("s_petstore"), "{screen}");
+            assert!(screen.contains("pet supply store"), "{screen}");
         });
     }
 }
@@ -656,7 +662,11 @@ fn mission_encounters_panel_names_the_cabin_before_opening_the_route() {
     assert!(s.mission.region_exit(Direction::East).is_none());
     s.replay("\"m").unwrap();
     screens(&s, |lang, screen| {
-        for text in [lang.text("동쪽", "East"), "etched_skull", "Strange Cabin"] {
+        for text in [
+            lang.text("동쪽", "East"),
+            "etched human skull",
+            "Strange Cabin",
+        ] {
             assert!(screen.contains(text), "{text} missing in {screen}");
         }
     });
@@ -685,7 +695,7 @@ fn office_tower_panel_names_the_accounts_and_the_real_building() {
     screens(&s, |lang, screen| {
         for text in [
             lang.text("동쪽", "East"),
-            "record_accounting",
+            "corporate accounting ledger",
             "office_tower",
         ] {
             assert!(screen.contains(text), "{text} missing in {screen}");

@@ -246,7 +246,7 @@ fn mission_training_keeps_the_selected_row_and_awards_xp_once() {
             lang,
             lang.text("대체할 신용 150000¢", "Instead of 150000¢"),
         );
-        check_panel(&run, lang, skill);
+        check_panel(&run, lang, lang.skill(skill));
     }
     let mut paid = resume(&run);
     let mut free = resume(&run);
@@ -296,7 +296,7 @@ fn mission_training_keeps_the_selected_row_and_awards_xp_once() {
             .frame(&run, cols, rows);
             for text in [
                 language.text("수업 계속", "Resume lesson"),
-                skill,
+                language.skill(skill),
                 language.text("남은 시간", "Time left"),
                 " Q ",
             ] {

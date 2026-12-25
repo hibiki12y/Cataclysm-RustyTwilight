@@ -330,7 +330,7 @@ fn the_craft_list_follows_the_reader_of_a_recipe() {
     };
     assert!(listed(&s, "3d_printer_basic") && !listed(&s, "alloy_plate"));
     s.replay("+/3d_printer_basic.").unwrap();
-    shows(&s, &[("[책] 3d_printer_basic", "[B] 3d_printer_basic")]);
+    shows(&s, &[("[책] 3D printer", "[B] 3D printer")]);
     s.cancel();
     s = reload(&s);
     assert!(listed(&s, "3d_printer_basic"));

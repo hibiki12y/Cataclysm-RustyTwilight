@@ -11,9 +11,12 @@ import {
   classifyNeed,
   cleanObjectiveLine,
   formatShortcut,
+  isKorean,
   isRedundantVitalsNotice,
   isTuiKeybindLine,
+  LOCALES,
   MAX_EDIT_CHARS,
+  normalizeLocale,
   plainLine,
   prepareScreenModal,
   redactApproxClockSpans,
@@ -26,13 +29,13 @@ import {
 } from './protocol.js';
 
 /**
- * @param {'ko' | 'en'} lang
+ * @param {string} lang
  * @param {string} ko
  * @param {string} en
  * @returns {string}
  */
 function tr(lang, ko, en) {
-  return lang === 'ko' ? ko : en;
+  return isKorean(lang) ? ko : en;
 }
 
 /**
@@ -143,6 +146,30 @@ export function syncTilesetOptions(select, tilesets, active) {
 }
 
 /**
+ * Populates the language <select> with all 13 BN locales.
+ * @param {HTMLSelectElement} select
+ * @param {Array<{ id: string, name: string }>} locales
+ * @param {string} active
+ */
+export function syncLocaleOptions(select, locales, active) {
+  const list = Array.isArray(locales) && locales.length > 0 ? locales : LOCALES;
+  if (select.options.length !== list.length) {
+    select.textContent = '';
+    for (const entry of list) {
+      const value = normalizeLocale(entry.id) ?? entry.id;
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = entry.name;
+      select.appendChild(opt);
+    }
+  }
+  const value = normalizeLocale(active) ?? 'ko';
+  if (select.value !== value) {
+    select.value = value;
+  }
+}
+
+/**
  * Updates top HUD bar and bottom footer bar.
  * @param {Record<string, HTMLElement>} els
  * @param {{
@@ -150,6 +177,7 @@ export function syncTilesetOptions(select, tilesets, active) {
  *   role: 'player' | 'watch',
  *   prefs: any,
  *   tilesets: string[],
+ *   locales: Array<{ id: string, name: string }>,
  *   lastRefused: string | null,
  *   connected: boolean,
  *   tilesetLoading: boolean,
@@ -161,7 +189,7 @@ export function syncTilesetOptions(select, tilesets, active) {
  * }} handlers
  */
 export function renderHud(els, state, handlers) {
-  const { snapshot, role, prefs, tilesets, lastRefused } = state;
+  const { snapshot, role, prefs, tilesets, locales, lastRefused } = state;
   const lang = prefs.language;
   const canMutate = canSendCommand(role);
 
@@ -170,7 +198,19 @@ export function renderHud(els, state, handlers) {
   els.roleBadge.className = `badge ${role === 'watch' ? 'badge-watch' : 'badge-player'}`;
 
   syncTilesetOptions(/** @type {HTMLSelectElement} */ (els.tilesetSelect), tilesets, prefs.tileset);
-  els.langToggle.textContent = lang === 'ko' ? '한국어 · EN' : 'EN · 한국어';
+  syncLocaleOptions(/** @type {HTMLSelectElement} */ (els.langSelect), locales, lang);
+  els.tilesetSelect.title = tr(lang, '타일셋 (F6)', 'Tileset (F6)');
+  els.langSelect.title = tr(lang, '언어 (F2: 한국어/영어 전환)', 'Language (F2: KO/EN toggle)');
+  els.zoomOut.title = tr(lang, '축소', 'Zoom out');
+  els.zoomIn.title = tr(lang, '확대', 'Zoom in');
+  els.cameraToggle.title = tr(lang, '카메라 모드 (F5)', 'Camera mode (F5)');
+  els.cameraCenter.title = tr(lang, '카메라 중앙 (Home)', 'Center camera (Home)');
+  if (els.volumeControl) {
+    els.volumeControl.title = tr(lang, '음량', 'Volume');
+  }
+  if (els.viewportPane) {
+    els.viewportPane.setAttribute('aria-label', tr(lang, '게임 화면', 'Game viewport'));
+  }
   els.zoomValue.textContent = `${ZOOMS[prefs.zoom] ?? 48}px`;
   els.cameraToggle.textContent = prefs.fixed_camera
     ? tr(lang, '고정 (F5)', 'Fixed (F5)')
@@ -197,12 +237,12 @@ export function renderHud(els, state, handlers) {
   if (hud?.clock) {
     const c = hud.clock;
     const pad = (n) => String(n).padStart(2, '0');
-    const day = lang === 'ko' ? `${c.day}일차` : `D${pad(c.day)}`;
+    const day = isKorean(lang) ? `${c.day}일차` : `D${pad(c.day)}`;
     els.hudClock.textContent = `${day} ${pad(c.hour)}:${pad(c.minute)}:${pad(c.second)}`;
   } else if (hud?.approx_clock) {
     const a = hud.approx_clock;
     const pad = (n) => String(n).padStart(2, '0');
-    const day = lang === 'ko' ? `${a.day}일차` : `D${pad(a.day)}`;
+    const day = isKorean(lang) ? `${a.day}일차` : `D${pad(a.day)}`;
     els.hudClock.textContent = `${day} ${a.label}`;
   } else {
     els.hudClock.textContent = '—';
@@ -306,7 +346,7 @@ export function renderHud(els, state, handlers) {
   } else if (route) {
     els.hintText.textContent = tr(
       lang,
-      'Enter 또는 Walk로 출발 · 우클릭 또는 Esc로 중지',
+      'Enter 또는 이동 시작으로 출발 · 우클릭 또는 Esc로 중지',
       'Enter or Walk to start · Right-click or Esc to stop',
     );
   } else if (snapshot.editing) {

@@ -327,7 +327,9 @@ mod tests {
             assert!(row
                 .detail
                 .contains(language.text("안에 액체가 있습니다.", "There is liquid inside.")));
-            assert!(row.detail.contains("clean water ×6"));
+            assert!(row
+                .detail
+                .contains(language.text("깨끗한 물 ×6", "clean water ×6")));
         }
     }
 }

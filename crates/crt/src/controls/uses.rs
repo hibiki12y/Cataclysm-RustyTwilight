@@ -986,7 +986,9 @@ mod tests {
         assert_eq!(dogs(&game), 0);
         check_frames(&game, |language| {
             vec![
-                "pet carrier (Labrador mutt)".into(),
+                language
+                    .text("pet carrier (개)", "pet carrier (Labrador mutt)")
+                    .into(),
                 language
                     .text("놓을 방향 선택", "Choose where to place the Labrador mutt")
                     .into(),

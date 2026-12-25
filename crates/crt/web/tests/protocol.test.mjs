@@ -10,12 +10,16 @@ import {
   DEFAULT_TILESET,
   DEFAULT_ZOOM_INDEX,
   formatShortcut,
+  htmlLangTag,
+  isKorean,
   isRedundantVitalsNotice,
   isTuiKeybindLine,
   isTuiModalFooterLine,
   KeyRepeatGuard,
   loadPreferences,
+  LOCALES,
   localizeInspectText,
+  normalizeLocale,
   parseRole,
   plainLine,
   prepareScreenModal,
@@ -747,10 +751,13 @@ test('LUX-03 & LUX-04 widen tileset select and align hunger thresholds with view
 
 test('prepareScreenModal strips raw CATACLYSM/Seed headers, vitals notice, and TUI save/quit footers', () => {
   assert.equal(isRedundantVitalsNotice('  Vitals 100%  Kills 0  Elapsed 14.40s'), true);
+  assert.equal(isRedundantVitalsNotice('  생명력 100%  처치 0  경과 14.40s'), true);
   assert.equal(isRedundantVitalsNotice('  급소 100%  처치 0  경과 14.40s'), true);
   assert.equal(isRedundantVitalsNotice('You cannot do that now.'), false);
   assert.equal(isTuiModalFooterLine('  Esc cancel   P save   R restart   Q quit'), true);
   assert.equal(isTuiModalFooterLine('  P save   R restart   Q quit'), true);
+  assert.equal(isTuiModalFooterLine('  Esc 취소   P 저장   R 재시작   Q 종료'), true);
+  assert.equal(isTuiModalFooterLine('  Esc 취소   P 저장   R 다시시작   Q 종료'), true);
   assert.equal(isTuiModalFooterLine('  Enter / . drop   D direction   E equip'), false);
 
   const powersSnap = {
@@ -912,4 +919,44 @@ test('SceneReconstructor merges incremental deltas, ids_append, removals, and zo
   assert.deepEqual(nextZone.ids, ['t_floor']);
   assert.equal(nextZone.cellMap.size, 1);
   assert.equal(nextZone.cellMap.has((5 << 16) | 5), true);
+});
+
+test('13-locale support, BCP-47 tags, Korean prose keep-all, and R 재시작 footer parity', async () => {
+  assert.equal(LOCALES.length, 13);
+  assert.equal(normalizeLocale('ko'), 'ko');
+  assert.equal(normalizeLocale('ko_KR'), 'ko');
+  assert.equal(normalizeLocale('en'), 'en');
+  assert.equal(normalizeLocale('en_US'), 'en');
+  assert.equal(normalizeLocale('ja_JP'), 'ja_JP');
+  assert.equal(normalizeLocale('ja'), 'ja_JP');
+  assert.equal(normalizeLocale('fr_FR'), 'fr_FR');
+  assert.equal(normalizeLocale('zh_CN'), 'zh_CN');
+  assert.equal(normalizeLocale('zh'), null); // ambiguous between zh_CN and zh_TW
+  assert.equal(normalizeLocale('es'), null); // ambiguous between es_AR and es_ES
+  assert.equal(normalizeLocale('xx_NOPE'), null);
+
+  assert.equal(isKorean('ko'), true);
+  assert.equal(isKorean('ko_KR'), true);
+  assert.equal(isKorean('en'), false);
+  assert.equal(isKorean('ja_JP'), false);
+
+  assert.equal(htmlLangTag('ko'), 'ko');
+  assert.equal(htmlLangTag('en'), 'en');
+  assert.equal(htmlLangTag('ja_JP'), 'ja');
+  assert.equal(htmlLangTag('zh_CN'), 'zh-CN');
+  assert.equal(htmlLangTag('pt_BR'), 'pt-BR');
+
+  assert.equal(resolveInitialLanguage({ language: null }, 'ja_JP'), 'ja_JP');
+  assert.equal(resolveInitialLanguage({ language: 'fr_FR' }, 'ko'), 'fr_FR');
+  assert.equal(sanitizePreferences({ language: 'ja_JP' }).language, 'ja_JP');
+  assert.equal(sanitizePreferences({ language: 'ko_KR' }).language, 'ko');
+  assert.equal(isTuiKeybindLine('P 저장 R 재시작 Q 종료'), true);
+  assert.equal(isTuiKeybindLine('P 저장 R 다시시작 Q 종료'), true);
+
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const url = await import('node:url');
+  const cssPath = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '../style.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.match(css, /:lang\(ko\)\s+\.dialog-detail[^}]*word-break:\s*keep-all;/s);
 });

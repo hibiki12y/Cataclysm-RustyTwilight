@@ -4,7 +4,8 @@ use anyhow::{ensure, Context, Result};
 use crt_core::{LeashAction, LeashState, World};
 
 pub(crate) struct LeashChoices<'a> {
-    pub name: &'a str,
+    pub custom_name: Option<&'a str>,
+    pub kind: crt_core::ZombieKind<'a>,
     pub state: LeashState,
     pub actions: Vec<(char, LeashAction)>,
     pub ropes: Vec<u64>,
@@ -12,7 +13,7 @@ pub(crate) struct LeashChoices<'a> {
 }
 
 impl MobilityMenu {
-    pub(crate) fn leash_choices<'a>(&self, world: &'a World) -> Option<LeashChoices<'a>> {
+    pub(crate) fn leash_choices<'w>(&self, world: &'w World<'_>) -> Option<LeashChoices<'w>> {
         use LeashAction::*;
         if !world.native_pet_leashes_enabled() || world.is_riding() {
             return None;
@@ -21,11 +22,8 @@ impl MobilityMenu {
         let at = world.player().neighbor(dir)?;
         let animal = world.monsters().iter().find(|m| m.position == at)?;
         let state = world.pet_leash(animal)?;
-        let name = world.pet_display_name(animal).unwrap_or_else(|| {
-            world
-                .monster_definition(animal.kind)
-                .map_or(animal.kind.id(), |d| d.name.as_str())
-        });
+        let custom_name = world.pet_display_name(animal);
+        let kind = animal.kind;
         let mut actions = Vec::new();
         let mut ropes = Vec::new();
         for action in world.leash_actions(dir) {
@@ -48,7 +46,8 @@ impl MobilityMenu {
             None => 0,
         };
         Some(LeashChoices {
-            name,
+            custom_name,
+            kind,
             state,
             actions,
             ropes,

@@ -102,11 +102,14 @@ impl View {
             return self.language.text("고양이 1마리", "1 cat").into();
         }
         if let Some(inside) = world.carried_creature(it.id) {
-            return fit_name(&world.creature_name(inside), 12).to_string();
+            return fit_name(self.language.creature_name(world, inside), 12).to_string();
         }
         if world.ranged_enabled() {
             if let Some((ammo, rounds)) = world.magazine_load(it.id) {
-                return format!("{} ×{rounds}", fit_name(world.item_id(ammo), 10));
+                return format!(
+                    "{} ×{rounds}",
+                    fit_name(self.language.item_name_of(world, ammo), 10)
+                );
             }
             if let Some(rounds) = world.loose_rounds(it.id) {
                 return format!("{rounds}{}", self.language.text("발", " rd"));
@@ -317,8 +320,18 @@ impl View {
             // The ground can belong to somebody even when every item is loose.
             match selected.and_then(|it| {
                 // The faction of the item itself, else that of its ground.
-                let own = world.item_owner(it.id).map(|id| world.faction_name(id));
-                own.or_else(|| Some(world.land_owner(it.position?)?.to_owned()))
+                let own = world
+                    .item_owner(it.id)
+                    .map(|id| self.language.faction_name(world, id));
+                own.or_else(|| {
+                    let owner = world.land_owner(it.position?)?;
+                    Some(
+                        self.language
+                            .lookup_inline(owner, None, None)
+                            .unwrap_or(owner)
+                            .to_owned(),
+                    )
+                })
             }) {
                 Some(owner) => self.paint(AMBER, line(&format!("{} {owner}", tr("소유", "Owner")))),
                 None => rule.clone(),
@@ -498,7 +511,11 @@ impl View {
                         Ok(_) => tr("G / Enter 분리", "G / Enter remove"),
                         Err(reason) => self.ranged_error(reason),
                     };
-                    let mut hint = format!("{hint}   #{} {}", it.id, part.location);
+                    let location = self
+                        .language
+                        .lookup_inline(&part.location, None, None)
+                        .unwrap_or(&part.location);
+                    let mut hint = format!("{hint}   #{} {location}", it.id);
                     hint.push_str(self.dust_word(world.dusty(it.id)));
                     if let Some((damage, limit)) = world.gun_mod_damage(it.id) {
                         hint.push_str(&format!("  {} {damage}/{limit}", tr("손상", "wear")));
@@ -577,12 +594,10 @@ impl View {
             let name = &self.line_name(&session.mission, it);
             if let Some((t, c)) = &tailoring {
                 let prefix = format!("{action} ×{count} {time} #{} ", it.id);
-                let cost = format!(
-                    "  {} −{} {}s",
-                    c.tool,
-                    t.charges,
-                    seconds(u64::from(t.moves))
-                );
+                let tool = self
+                    .language
+                    .item_name_by_id(world.map().catalog(), &c.tool);
+                let cost = format!("  {tool} −{} {}s", t.charges, seconds(u64::from(t.moves)));
                 let name = fit_name(name, width.saturating_sub(prefix.width() + cost.width()));
                 format!("{prefix}{name}{cost}")
             } else {
@@ -663,10 +678,13 @@ impl View {
                                 } else {
                                     tr("장착", "install")
                                 };
+                                let location = self
+                                    .language
+                                    .lookup_inline(&part.location, None, None)
+                                    .unwrap_or(&part.location);
                                 format!(
-                                    "G {label}   {}s   {}",
-                                    seconds(u64::from(world.elapsed_cost(moves))),
-                                    part.location
+                                    "G {label}   {}s   {location}",
+                                    seconds(u64::from(world.elapsed_cost(moves)))
                                 )
                             }
                             Err(reason) => self.ranged_error(reason).to_owned(),
@@ -690,9 +708,8 @@ impl View {
                 }
                 if let Some((ammo, rounds)) = world.magazine_load(it.id) {
                     let prompt = format!(
-                        "{} {rounds}   {}   {}",
+                        "{} {rounds}   {}",
                         tr("잔탄", "Rounds left"),
-                        world.item_id(ammo),
                         self.item(&session.mission, ammo).1
                     );
                     return Some(self.paint(WATER, line(&prompt)));
@@ -751,8 +768,12 @@ impl View {
                         let def = world.item_definition(it.kind)?;
                         let condition = world.weapon_condition(it.id)?;
                         if let Some(a) = world.instance_weapon_attack(it.id) {
+                            let attack = self
+                                .language
+                                .lookup_inline(&a.id, None, None)
+                                .unwrap_or(&a.id);
                             let mut stats =
-                                format!("{}   {} {:+}", a.id, tr("명중", "Hit"), a.to_hit);
+                                format!("{attack}   {} {:+}", tr("명중", "Hit"), a.to_hit);
                             for unit in &a.damage {
                                 let kind = self.language.damage_type(unit.kind);
                                 let value = if unit.kind == crt_core::DamageType::Bash {
@@ -792,7 +813,7 @@ impl View {
                     contents = format!(
                         "{}: {}{nickname} · HP {}/{}",
                         tr("안에 있음", "Contains"),
-                        world.creature_name(inside),
+                        self.language.creature_name(world, inside),
                         inside.hp,
                         inside.max_hp()
                     );
@@ -1045,12 +1066,14 @@ impl View {
                 Adjustment::Upsize => tr("늘리기", "upsize"),
                 Adjustment::Reinforce => tr("보강", "reinforce"),
             };
+            let material = self
+                .language
+                .item_name_by_id(world.map().catalog(), &c.material);
             let mut line = format!(
-                "M {action} {:.1}% {} {:.1}% {}×{}",
+                "M {action} {:.1}% {} {:.1}% {material}×{}",
                 f32::from(c.success) / 100.,
                 tr("손상", "damage"),
                 f32::from(c.damage) / 100.,
-                c.material,
                 c.needed
             );
             if let Some(it) = selected.filter(|it| {
@@ -1086,13 +1109,15 @@ impl View {
             })
         {
             if let Some(c) = work.and_then(|it| session.mission.repair_preview(it.id)) {
+                let material = self
+                    .language
+                    .item_name_by_id(world.map().catalog(), &c.material);
                 source = format!(
-                    "M {} {:.1}%  {} {:.1}%  {} ×{}",
+                    "M {} {:.1}%  {} {:.1}%  {material} ×{}",
                     tr("수리", "repair"),
                     f32::from(c.success) / 100.,
                     tr("손상", "damage"),
                     f32::from(c.damage) / 100.,
-                    c.material,
                     c.needed
                 );
                 &source

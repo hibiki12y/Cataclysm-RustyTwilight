@@ -45,7 +45,10 @@ fn moving_a_rope_twice_keeps_the_same_physical_item_and_bag() {
     s.key(']').unwrap();
     shows(
         &s,
-        &[("#3 rope_6", "#3 rope_6"), ("118 행동력", "118 moves")],
+        &[
+            ("#3 short rope", "#3 short rope"),
+            ("118 행동력", "118 moves"),
+        ],
     );
     s.key('[').unwrap();
     let mut s = reload(&s);
@@ -69,7 +72,10 @@ fn moving_a_rope_twice_keeps_the_same_physical_item_and_bag() {
     s.replay("t]").unwrap();
     shows(
         &s,
-        &[("> #3 rope_6", "> #3 rope_6"), ("0 행동력", "0 moves")],
+        &[
+            ("> #3 short rope", "> #3 short rope"),
+            ("0 행동력", "0 moves"),
+        ],
     );
     let mut invalid = s.mobility.clone();
     invalid.bag.as_mut().unwrap().action = Some(PetBagAction::Take(PetBagSlot::Stored(2)));

@@ -160,12 +160,31 @@ impl Spell {
     }
 
     pub(crate) fn lesson_name(&self) -> &str {
+        self.display_name().0
+    }
+
+    /// The BN display name and optional gettext context of this spell.
+    pub fn display_name(&self) -> (&str, Option<&str>) {
         let name = &self.original["name"];
-        name.as_str()
+        let text = name
+            .as_str()
             .or_else(|| name["str"].as_str())
             .or_else(|| name["str_sp"].as_str())
             .filter(|s| !s.is_empty() && !s.chars().any(char::is_control))
-            .unwrap_or(&self.id)
+            .unwrap_or(&self.id);
+        let context = name["ctxt"].as_str();
+        (text, context)
+    }
+
+    /// The BN description and optional gettext context of this spell.
+    pub fn description(&self) -> Option<(&str, Option<&str>)> {
+        let desc = &self.original["description"];
+        let text = desc
+            .as_str()
+            .or_else(|| desc["str"].as_str())
+            .or_else(|| desc["str_sp"].as_str())
+            .filter(|s| !s.is_empty())?;
+        Some((text, desc["ctxt"].as_str()))
     }
 
     pub(crate) fn lesson_class(&self) -> Option<&str> {

@@ -8,12 +8,15 @@ use crate::controls::{PanelMenu, Session};
 use crt_core::DormantEffect;
 
 /// The name of the effect on a screen. An effect that CRT knows has words in
-/// both languages. Another one keeps BN's English name, or its id when BN
-/// gives it none.
-fn name<'a>(language: Language, effect: &DormantEffect<'a>) -> &'a str {
+/// both languages. Another one localizes BN's English name through the active
+/// translation catalog, or keeps its id when BN gives it none.
+fn name(language: Language, effect: &DormantEffect<'_>) -> String {
     match effects::name(language, effect.id, effect.intensity) {
-        known if known != effect.id => known,
-        _ => effect.name.unwrap_or(effect.id),
+        known if known != effect.id => known.to_owned(),
+        _ => match effect.name {
+            Some(raw) => language.translate_inline_owned(raw, None, None, None),
+            None => effect.id.to_owned(),
+        },
     }
 }
 
@@ -35,7 +38,7 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
                 |seconds| format!("{seconds}s"),
             );
             let cells = [
-                name(language, &effect).to_owned(),
+                name(language, &effect),
                 part.to_owned(),
                 format!("×{}", effect.intensity),
                 time,

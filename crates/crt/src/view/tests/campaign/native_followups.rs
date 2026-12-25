@@ -39,7 +39,7 @@ fn native_followups_show_the_selected_job_and_its_real_item() {
         for label in [
             lang.text("후속 의뢰 #51", "Follow-up #51"),
             lang.text("제안", "Offered"),
-            "software_blood_data",
+            "infection data",
         ] {
             assert!(screen.contains(label), "{label}\n{screen}");
         }

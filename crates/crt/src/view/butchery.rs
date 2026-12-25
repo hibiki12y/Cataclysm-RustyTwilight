@@ -142,12 +142,13 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
     let world = &game.mission.world;
     let said = |words: &Words| language.text(&words.ko, &words.en).to_owned();
     let mut list = ListPanel::new(PANEL.id, tr("시체 해체", "Butcher a body"));
+    let butcher_q = language.named(world.map().catalog(), crt_core::Named::Quality, "BUTCHER");
     let tool = game
         .mission
         .recipes()
         .and_then(|r| world.butcher_level(r).ok())
         .map(|level| match level {
-            Some(quality) => format!("BUTCHER {quality}"),
+            Some(quality) => format!("{butcher_q} {quality}"),
             None if world.mutation_modifiers().butchering_quality > 0 => {
                 tr("발톱", "Claws").to_owned()
             }

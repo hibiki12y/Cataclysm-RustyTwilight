@@ -9,6 +9,9 @@ impl Language {
         } else {
             trap.name.as_str()
         };
+        if let Some(found) = self.lookup_inline(name, None, None) {
+            return found;
+        }
         let ko = match trap.id.as_str() {
             "tr_bubblewrap" => "에어캡",
             "tr_glass" => "유리 조각",

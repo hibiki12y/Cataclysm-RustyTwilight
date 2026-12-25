@@ -356,12 +356,7 @@ pub(crate) fn gear_list(game: &Session, menu: &PanelMenu, language: Language) ->
     else {
         return list;
     };
-    let item_label = |kind: crt_core::Item| {
-        world
-            .item_definition(kind)
-            .map(|d| d.name.clone())
-            .unwrap_or_else(|| world.item_id(kind).to_owned())
-    };
+    let item_label = |kind: crt_core::Item| language.item_name_of(world, kind).to_owned();
     for npc in &neighbours {
         let Some(header_id) = u64::from(npc.id).checked_mul(GEAR_SHIFT) else {
             continue;

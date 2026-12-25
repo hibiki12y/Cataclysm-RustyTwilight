@@ -40,6 +40,10 @@ impl Injection {
 #[serde(default)]
 pub struct MutationCategory {
     pub id: String,
+    #[serde(skip)]
+    pub name: String,
+    #[serde(skip)]
+    pub name_context: Option<String>,
     pub threshold_muts: Vec<String>,
     pub iv_min_mutations: u8,
     pub iv_additional_mutations: u8,
@@ -56,6 +60,8 @@ impl Default for MutationCategory {
     fn default() -> Self {
         Self {
             id: String::new(),
+            name: String::new(),
+            name_context: None,
             threshold_muts: vec![],
             iv_min_mutations: 1,
             iv_additional_mutations: 2,
@@ -74,6 +80,13 @@ impl MutationCategory {
     pub(in crate::catalog) fn read(text: &str) -> Result<Self> {
         let row: Value = serde_json::from_str(text)?;
         let mut def: Self = serde_json::from_value(row.clone())?;
+        let name = &row["name"];
+        def.name = [name, &name["str"], &name["str_sp"]]
+            .into_iter()
+            .find_map(Value::as_str)
+            .unwrap_or(&def.id)
+            .to_owned();
+        def.name_context = name["ctxt"].as_str().map(str::to_owned);
         if row.get("threshold_muts").is_none() {
             if let Some(id) = row["threshold_mut"].as_str().filter(|s| !s.is_empty()) {
                 def.threshold_muts.push(id.into());
@@ -155,6 +168,14 @@ impl Mutation {
             .into_iter()
             .find_map(Value::as_str);
         self.name = label.unwrap_or(&self.id).to_owned();
+        self.name_context = name["ctxt"].as_str().map(str::to_owned);
+        let desc = &row["description"];
+        self.description = [desc, &desc["str"], &desc["str_sp"]]
+            .into_iter()
+            .find_map(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        self.description_context = desc["ctxt"].as_str().map(str::to_owned);
         self.player_display = row["player_display"].as_bool().unwrap_or(true);
         self.natural = super::NaturalAttack::deserialize(row)?;
         if let Some(range) = self.natural.rand_cut_bonus {

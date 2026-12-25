@@ -24,6 +24,6 @@ impl Language {
 /// The sentence of an artifact, with the name of its item.
 pub(super) fn note_words(language: Language, world: &World, note: ArtifactNote) -> String {
     let item = note.item.and_then(|kind| world.item_definition(kind));
-    let item = item.map_or("?", |def| def.name.as_str());
+    let item = item.map_or("?", |def| language.item_name(def));
     language.text(note.ko, note.en).replace("{}", item)
 }

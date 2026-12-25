@@ -73,6 +73,9 @@ pub struct Training {
     /// Derived from the campaign revision when the snapshot is restored.
     #[serde(skip)]
     pub(crate) temper_morale: bool,
+    /// Player gender from the starting character profile. Never serialized.
+    #[serde(skip)]
+    pub(crate) female: bool,
     #[cfg(feature = "lua")]
     #[serde(skip)]
     pub(crate) damaged_soul: bool,
@@ -236,6 +239,7 @@ impl Training {
             pet_play_morale: None,
             ledger: None,
             temper_morale: false,
+            female: profile.female,
             #[cfg(feature = "lua")]
             damaged_soul: false,
             rolls: Random(seed ^ 0x6c65_6172_6e69_6e67),

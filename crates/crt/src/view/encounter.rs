@@ -33,28 +33,33 @@ impl View {
     /// A target's definition outlives its map occupant, including on the killing blow.
     pub(super) fn enemy<'a>(&self, game: &'a Mission, kind: ZombieKind) -> (char, u8, &'a str) {
         match kind {
-            ZombieKind::Basic => ('Z', DANGER, self.language.text("좀비", "Zombie")),
+            ZombieKind::Basic => (
+                'Z',
+                DANGER,
+                self.language
+                    .lookup_inline("zombie", None, Some(1))
+                    .unwrap_or_else(|| self.language.text("좀비", "Zombie")),
+            ),
             ZombieKind::Decayed => (
                 'z',
                 RUST,
-                self.language.text("부패한 좀비", "Decayed zombie"),
+                self.language
+                    .lookup_inline("decayed zombie", None, Some(1))
+                    .unwrap_or_else(|| self.language.text("부패한 좀비", "Decayed zombie")),
             ),
-            ZombieKind::Tough => ('B', 197, self.language.text("강인한 좀비", "Tough zombie")),
-            ZombieKind::Dynamic(id) => {
+            ZombieKind::Tough => (
+                'B',
+                197,
+                self.language
+                    .lookup_inline("tough zombie", None, Some(1))
+                    .unwrap_or_else(|| self.language.text("강인한 좀비", "Tough zombie")),
+            ),
+            ZombieKind::Dynamic(_) => {
                 let def = game
                     .world
                     .monster_definition(kind)
                     .expect("spawned monster");
-                let name = match id {
-                    "mon_zombie_prisoner" => self.language.text("죄수 좀비", &def.name),
-                    "mon_broken_cyborg" => self.language.text("고장 난 사이보그", &def.name),
-                    "mon_dog_pup" => self.language.text("강아지", &def.name),
-                    "mon_rabbit" => self.language.text("토끼", &def.name),
-                    "mon_zombie" => self.language.text("좀비", &def.name),
-                    "mon_zombie_rot" => self.language.text("부패한 좀비", &def.name),
-                    "mon_zombie_tough" => self.language.text("강인한 좀비", &def.name),
-                    _ => &def.name,
-                };
+                let name = self.language.monster_name(def);
                 // Reserve @ for the survivor, including on monochrome terminals.
                 let glyph = def
                     .symbol

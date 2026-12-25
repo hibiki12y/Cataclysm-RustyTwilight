@@ -38,15 +38,15 @@ impl Language {
             // BN's obsolete "Dusty" has its own Korean words.
             (m @ Other { .. }, false) if m.fault() == DUSTY && self.korean() => "먼지 닦기",
             (m @ Other { .. }, true) if m.fault() == DUSTY && self.korean() => "먼지 닦기 완료",
-            // The words of the data are English until they are translated.
             (Other { method: id, .. }, _) => {
                 let Some(data) = recipes.and_then(|r| r.fault_method(method)) else {
                     return Cow::Owned(id.clone());
                 };
                 return if done {
-                    Cow::Owned(data.message(item))
+                    let template = self.translate_block(&data.success, None);
+                    Cow::Owned(crate::translate::format_printf(&template, &[item]))
                 } else {
-                    Cow::Borrowed(data.name.as_str())
+                    Cow::Owned(self.translate_inline_owned(&data.name, None, None, None))
                 };
             }
         })
@@ -63,13 +63,19 @@ impl Language {
         let mut text = if method.fault() == DUSTY && self.korean() {
             "먼지는 사격에 영향을 주지 않습니다. 폐지된 결함입니다.".into()
         } else {
-            data.description.clone()
+            self.translate_block(&data.description, None)
         };
         let left = fault_left(data.turns_into.as_deref(), needs_no_lube);
-        if let Some(next) = left.map(|id| fault_name(recipes, id)) {
+        if let Some(next) =
+            left.map(|id| self.translate_inline_owned(fault_name(recipes, id), None, None, None))
+        {
             text = format!("{} {next}. {text}", self.text("이후:", "Leaves:"));
         }
-        if let Some(other) = data.also_mends.as_deref().map(|id| fault_name(recipes, id)) {
+        if let Some(other) = data
+            .also_mends
+            .as_deref()
+            .map(|id| self.translate_inline_owned(fault_name(recipes, id), None, None, None))
+        {
             text = format!("{} {other}. {text}", self.text("함께 해소:", "Also mends:"));
         }
         Some(text)
@@ -91,12 +97,12 @@ impl View {
         let id = session.menu.id.expect("selected gun");
         let options = world.gun_maintenance_options(id);
         let target = world.instance(id).expect("selected gun");
+        let target_name = self.instance_name(&session.mission, target);
         let mut lines = vec![self.paint(
             RUST,
             line(&format!(
-                "{}  #{id}  {}",
-                tr("총기 정비", "GUN MAINTENANCE"),
-                world.item_id(target.kind)
+                "{}  #{id}  {target_name}",
+                tr("총기 정비", "GUN MAINTENANCE")
             )),
         )];
         let recipes = session.mission.recipes();
@@ -177,9 +183,12 @@ impl View {
             }
         };
         lines.push(readiness);
-        let req = self
-            .language
-            .requirement_rows(&service.requirements, &service.skills, 1);
+        let req = self.language.requirement_rows(
+            world.map().catalog(),
+            &service.requirements,
+            &service.skills,
+            1,
+        );
         if req.is_empty() {
             lines.push(line(tr(
                 "필요한 도구·재료 없음",

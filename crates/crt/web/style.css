@@ -282,6 +282,11 @@ body {
   max-width: 248px;
 }
 
+.control-select-compact {
+  min-width: 102px;
+  max-width: 148px;
+}
+
 .icon-btn {
   padding: 3px 7px;
   font-family: var(--font-mono);
@@ -941,6 +946,18 @@ button.screen-row:hover:not(:disabled) {
   color: var(--white);
 }
 
+:lang(ko) .dialog-title,
+:lang(ko) .dialog-detail,
+:lang(ko) .dialog-hint,
+:lang(ko) .inspect-body,
+:lang(ko) .passage-box,
+:lang(ko) .list-detail,
+:lang(ko) .message-log li,
+:lang(ko) .status-banner {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
 .dialog-hint {
   margin: 0;
   font-size: 11.5px;
@@ -998,6 +1015,10 @@ button.screen-row:hover:not(:disabled) {
   .control-select {
     min-width: 0;
     max-width: 196px;
+  }
+
+  .control-select-compact {
+    max-width: 118px;
   }
 
   .need-item {

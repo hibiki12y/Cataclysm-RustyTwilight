@@ -56,12 +56,13 @@ pub(crate) fn trial_name(language: Language, trial: TalkTrial) -> &'static str {
 
 /// The text of a reply as BN writes it, with the chance of its trial.
 pub(crate) fn reply_text(language: Language, reply: &TalkReply) -> String {
+    let text = language.dialogue_text(&reply.text);
     match reply.trial {
         Some((trial, chance)) => {
             let name = trial_name(language, trial);
-            format!("[{name} {chance}%] {}", reply.text)
+            format!("[{name} {chance}%] {text}")
         }
-        None => reply.text.clone(),
+        None => text,
     }
 }
 
@@ -84,8 +85,7 @@ pub(crate) fn lock_reason(world: &World, language: Language, lock: &TalkLock) ->
             )
         }
         TalkLock::Items { item, count } => {
-            let def = world.map().catalog().item_definition(item);
-            let name = def.map_or(item.as_str(), |def| def.name.as_str());
+            let name = language.item_name_by_id(world.map().catalog(), item);
             tr(
                 format!("필요한 물건: {name} ×{count}"),
                 format!("Needs: {name} ×{count}"),
@@ -152,7 +152,8 @@ pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> List
     };
     let name = world.npc(id).map_or(String::new(), |npc| npc.name.clone());
     let mut list = ListPanel::new("talk", name);
-    let paragraphs = view.line.split('\n').filter(|p| !p.trim().is_empty());
+    let translated_line = language.dialogue_text(&view.line);
+    let paragraphs = translated_line.split('\n').filter(|p| !p.trim().is_empty());
     list.passage = Some(Passage {
         paragraphs: paragraphs.map(str::to_owned).collect(),
         read: game.panel().map_or(0, |menu| menu.read),

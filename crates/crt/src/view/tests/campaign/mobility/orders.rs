@@ -98,7 +98,7 @@ fn cancelling_a_full_name_keeps_the_same_rope_and_direction() {
             &s,
             &[
                 ("Juniper", "Juniper"),
-                ("#3 rope_6_plastic", "#3 rope_6_plastic"),
+                ("#3 short plastic rope", "#3 short plastic rope"),
             ],
         );
     }

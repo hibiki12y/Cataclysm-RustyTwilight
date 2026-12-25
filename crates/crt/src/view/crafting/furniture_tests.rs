@@ -6,6 +6,7 @@ use super::*;
 /// columns wide.
 #[test]
 fn the_new_stops_are_short_in_both_languages() {
+    let (data, _) = crate::client::tests::checkout();
     for (stop, ko, en) in [
         (CraftStop::Charges, "충전량 부족으로 중단", "Out of charges"),
         (CraftStop::Tool, "도구가 없어 중단", "Tool is gone"),
@@ -15,7 +16,7 @@ fn the_new_stops_are_short_in_both_languages() {
             ..CraftOutcome::default()
         };
         for (language, text) in [(Language::Ko, ko), (Language::En, en)] {
-            assert_eq!(language.craft_outcome(&outcome), text);
+            assert_eq!(language.craft_outcome(data, &outcome), text);
             assert!(text.width() <= 20, "{text}");
         }
     }

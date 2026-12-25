@@ -99,7 +99,7 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
         at += 1;
     }
     for (id, n) in kills {
-        let name = data.monster_definition(id).map_or(id, |m| m.name.as_str());
+        let name = language.monster_name_by_id(data, id);
         let mut entry = row(at, name, n.to_string());
         entry.terms.push(id.to_owned());
         list.rows.push(entry);

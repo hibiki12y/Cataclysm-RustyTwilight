@@ -9,6 +9,67 @@ import { DEFAULT_TILESET, TILESETS } from './atlas.js';
 
 export { DEFAULT_TILESET, TILESETS };
 
+/** Matches crates/crt/src/translate.rs LOCALES (13 BN languages). */
+export const LOCALES = Object.freeze([
+  Object.freeze({ id: 'en_US', name: 'English' }),
+  Object.freeze({ id: 'de_DE', name: 'Deutsch' }),
+  Object.freeze({ id: 'es_AR', name: 'Español (Argentina)' }),
+  Object.freeze({ id: 'es_ES', name: 'Español (España)' }),
+  Object.freeze({ id: 'fr_FR', name: 'Français' }),
+  Object.freeze({ id: 'hu_HU', name: 'Magyar' }),
+  Object.freeze({ id: 'ja_JP', name: '日本語' }),
+  Object.freeze({ id: 'ko_KR', name: '한국어' }),
+  Object.freeze({ id: 'pl_PL', name: 'Polski' }),
+  Object.freeze({ id: 'pt_BR', name: 'Português (Brasil)' }),
+  Object.freeze({ id: 'ru_RU', name: 'Русский' }),
+  Object.freeze({ id: 'zh_CN', name: '中文 (天朝)' }),
+  Object.freeze({ id: 'zh_TW', name: '中文 (台灣)' }),
+]);
+
+/**
+ * Returns true when screen UI chrome should render in Korean.
+ * @param {string | null | undefined} lang
+ * @returns {boolean}
+ */
+export function isKorean(lang) {
+  return lang === 'ko' || lang === 'ko_KR';
+}
+
+/**
+ * Normalizes a locale identifier into the canonical wire code used by
+ * `Snapshot.language` (`'ko'`, `'en'`, or full BN locale ID like `'ja_JP'`).
+ * Returns null for invalid values.
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+export function normalizeLocale(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  if (raw === 'ko' || raw === 'ko_KR') return 'ko';
+  if (raw === 'en' || raw === 'en_US') return 'en';
+  const exact = LOCALES.find((entry) => entry.id === raw);
+  if (exact) return exact.id;
+  const shortMatches = LOCALES.filter((entry) => entry.id.split('_')[0] === raw);
+  if (shortMatches.length === 1) {
+    const id = shortMatches[0].id;
+    return id === 'ko_KR' ? 'ko' : id === 'en_US' ? 'en' : id;
+  }
+  return null;
+}
+
+/**
+ * Converts a canonical wire language code to a BCP-47 `<html lang>` tag.
+ * @param {string | null | undefined} lang
+ * @returns {string}
+ */
+export function htmlLangTag(lang) {
+  const norm = normalizeLocale(lang) ?? 'ko';
+  if (norm === 'ko' || norm === 'en') return norm;
+  if (norm === 'zh_CN' || norm === 'zh_TW' || norm === 'pt_BR' || norm === 'es_AR' || norm === 'es_ES') {
+    return norm.replace('_', '-');
+  }
+  return norm.split('_')[0];
+}
+
 /** Matches crates/crt/src/graphics/settings.rs ZOOMS. */
 export const ZOOMS = Object.freeze([20, 24, 32, 40, 48, 56, 64]);
 export const DEFAULT_ZOOM_INDEX = 4; // 48px
@@ -443,7 +504,7 @@ export class SoundCursor {
  *   tileset: string,
  *   zoom: number,
  *   fixed_camera: boolean,
- *   language: 'ko' | 'en' | null,
+ *   language: string | null,
  *   volume: number,
  * }} ClientPrefs
  */
@@ -468,14 +529,16 @@ export function defaultPreferences() {
  * welcome snapshot language.
  * @param {ClientPrefs} prefs
  * @param {string | null | undefined} serverLang
- * @returns {'ko' | 'en'}
+ * @returns {string}
  */
 export function resolveInitialLanguage(prefs, serverLang) {
-  if (prefs?.language === 'ko' || prefs?.language === 'en') {
-    return prefs.language;
+  const prefLang = normalizeLocale(prefs?.language);
+  if (prefLang) {
+    return prefLang;
   }
-  if (serverLang === 'ko' || serverLang === 'en') {
-    return serverLang;
+  const srvLang = normalizeLocale(serverLang);
+  if (srvLang) {
+    return srvLang;
   }
   return 'ko';
 }
@@ -500,7 +563,7 @@ export function sanitizePreferences(raw) {
       ? raw.zoom
       : base.zoom;
   const fixed_camera = typeof raw.fixed_camera === 'boolean' ? raw.fixed_camera : base.fixed_camera;
-  const language = raw.language === 'en' || raw.language === 'ko' ? raw.language : null;
+  const language = normalizeLocale(raw.language);
   const volume =
     typeof raw.volume === 'number' && Number.isFinite(raw.volume)
       ? Math.max(0, Math.min(100, Math.round(raw.volume)))
@@ -614,11 +677,11 @@ export function formatShortcut(key) {
 /**
  * Localized human-readable label for a server refusal code (never raw paths).
  * @param {string} code
- * @param {'ko' | 'en'} lang
+ * @param {string} lang
  * @returns {string}
  */
 export function refusalText(code, lang) {
-  const ko = lang === 'ko';
+  const ko = isKorean(lang);
   switch (code) {
     case 'not_now':
       return ko ? '지금은 할 수 없는 행동입니다.' : 'That cannot be done right now.';
@@ -677,7 +740,7 @@ export function isTuiKeybindLine(text) {
     /^@\s+(?:tactics\b|전술)/.test(s) ||
     /(?:^|\s)@C\s+(?:corpses\b|시체)/.test(s) ||
     /\bP\s+save\s+R\s+restart\s+Q\s+quit\b/i.test(s) ||
-    /P\s+저장\s+R\s+다시시작\s+Q\s+종료/.test(s)
+    /P\s+저장\s+R\s+(?:다시시작|재시작)\s+Q\s+종료/.test(s)
   );
 }
 
@@ -895,12 +958,12 @@ export function redactApproxClockSpans(line, approxActive) {
  * Fixes known bilingual terrain tokens in Korean View::inspect output (e.g.
  * `낭떠러지 / open air` -> `낭떠러지 / 허공`).
  * @param {string | null | undefined} text
- * @param {'ko' | 'en'} lang
+ * @param {string} lang
  * @returns {string}
  */
 export function localizeInspectText(text, lang) {
   if (typeof text !== 'string' || !text) return '';
-  if (lang !== 'ko') return text;
+  if (!isKorean(lang)) return text;
   return text
     .replace(/\bopen air \(roofed outside\)\b/gi, '처마 아래 허공')
     .replace(/\bopen air \(roofed\)\b/gi, '지붕 아래 허공')
@@ -925,7 +988,7 @@ export const DEFAULT_HEALTHY_KCAL = 17500;
  * @returns {{ label: string, text: string, status: string, level: 'ok' | 'warn' | 'danger', tooltip: string }}
  */
 export function classifyNeed(kind, value, lang, healthyKcal = DEFAULT_HEALTHY_KCAL) {
-  const ko = lang === 'ko';
+  const ko = isKorean(lang);
   const n = typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : 0;
   let label = '';
   let status = ko ? '보통' : 'OK';
@@ -977,7 +1040,7 @@ export function classifyNeed(kind, value, lang, healthyKcal = DEFAULT_HEALTHY_KC
  */
 export function isRedundantVitalsNotice(text) {
   if (typeof text !== 'string') return false;
-  return /^(?:Vitals|급소)\s+\d+%\s+(?:Kills|처치)\s+\d+/i.test(text.trim());
+  return /^(?:Vitals|생명력|급소)\s+\d+%\s+(?:Kills|처치)\s+\d+/i.test(text.trim());
 }
 
 /**
@@ -991,7 +1054,7 @@ export function isTuiModalFooterLine(text) {
   if (!s) return false;
   return (
     /\bP\s+save\s+R\s+restart\s+Q\s+quit\b/i.test(s) ||
-    /P\s+저장\s+R\s+다시시작\s+Q\s+종료/.test(s)
+    /P\s+저장\s+R\s+(?:다시시작|재시작)\s+Q\s+종료/.test(s)
   );
 }
 
@@ -1050,7 +1113,7 @@ export function prepareScreenModal(snapshot, lang) {
     } else {
       const mode = typeof snapshot?.mode === 'string' ? snapshot.mode : '';
       const pair = Object.hasOwn(MODE_TITLES, mode) ? MODE_TITLES[mode] : null;
-      const fallback = pair ? (lang === 'ko' ? pair[0] : pair[1]) : titlePlain;
+      const fallback = pair ? (isKorean(lang) ? pair[0] : pair[1]) : titlePlain;
       titleSpans = [{ text: fallback }];
     }
   }

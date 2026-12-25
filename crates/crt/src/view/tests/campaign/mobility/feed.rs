@@ -53,7 +53,7 @@ fn a_food_selection_survives_reloading_without_feeding_the_survivor() {
         &s,
         &[
             ("동물 먹이", "PET FOOD"),
-            ("#2 catfood", "#2 catfood"),
+            ("#2 cat food", "#2 cat food"),
             ("이 먹이는 거부합니다.", "This food will be refused."),
         ],
     );
@@ -61,7 +61,7 @@ fn a_food_selection_survives_reloading_without_feeding_the_survivor() {
     shows(
         &s,
         &[
-            ("#3 dogfood", "#3 dogfood"),
+            ("#3 dog food", "#3 dog food"),
             ("남은 분량 1", "Portions 1"),
             ("100 행동력", "100 moves"),
         ],
@@ -70,7 +70,7 @@ fn a_food_selection_survives_reloading_without_feeding_the_survivor() {
     assert_eq!(s.mobility, previous);
     assert!(s.commands().is_empty());
     s.replay("w]]").unwrap();
-    shows(&s, &[("#4 dogfood", "#4 dogfood")]);
+    shows(&s, &[("#4 dog food", "#4 dog food")]);
     let mut invalid = s.mobility.clone();
     invalid.feed.as_mut().unwrap().food = Some(1);
     assert!(!invalid.valid(&s.mission, s.mode));
@@ -221,7 +221,7 @@ fn the_mount_shortcut_confirms_the_right_portion() {
     shows(
         &s,
         &[
-            ("#3 cattlefodder", "#3 cattlefodder"),
+            ("#3 cattle fodder", "#3 cattle fodder"),
             ("01:00:00", "01:00:00"),
         ],
     );

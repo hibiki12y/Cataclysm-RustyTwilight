@@ -86,7 +86,7 @@ fn native_spell_practice_ui_charges_only_the_final_turn() {
     panel(
         &run,
         &[
-            ("연습 계속  magic_missile", "Resume practice  magic_missile"),
+            ("연습 계속  Magic Missile", "Resume practice  Magic Missile"),
             ("이전 +282 XP", "Prior +282 XP"),
             ("기술 0", "Skill 0"),
             ("남은 작업 100/180000", "Work left 100/180000"),

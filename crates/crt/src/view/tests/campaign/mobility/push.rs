@@ -39,7 +39,7 @@ fn push_resumes_with_the_selected_dog_and_replays_in_one_step() {
             ("N 이름 바꾸기", "N Rename"),
             ("Y 놀아주기", "Y Play"),
             ("W 먹이 선택", "W Choose food"),
-            ("#3 rope_6_plastic", "#3 rope_6_plastic"),
+            ("#3 short plastic rope", "#3 short plastic rope"),
         ],
     );
     let mut s = reload(&s);

@@ -111,12 +111,18 @@ impl View {
                 .absolute_position(player)
                 .or_else(|| save.world_position(player))
             {
-                return format!(
-                    "BN  {}  ({x},{y}) Z{z:+}",
-                    save.terrain_on_map(player, game.world.map())
-                        .or_else(|| game.world.drawn_terrain(player))
-                        .unwrap_or("?")
-                );
+                let terrain = save
+                    .terrain_on_map(player, game.world.map())
+                    .or_else(|| game.world.drawn_terrain(player))
+                    .map(|id| {
+                        self.language.named(
+                            game.world.map().catalog(),
+                            crt_core::Named::OvermapTerrain,
+                            id,
+                        )
+                    })
+                    .unwrap_or("?");
+                return format!("BN  {terrain}  ({x},{y}) Z{z:+}");
             }
         }
         let kind = game.region_kind();
@@ -130,7 +136,11 @@ impl View {
         }
         if kind != RegionKind::Valley {
             title.push_str("  ");
-            title.push_str(game.region_name());
+            title.push_str(self.language.named(
+                game.world.map().catalog(),
+                crt_core::Named::OvermapTerrain,
+                game.region_name(),
+            ));
         }
         title
     }

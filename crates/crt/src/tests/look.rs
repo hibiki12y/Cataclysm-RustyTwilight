@@ -377,7 +377,7 @@ fn the_list_orders_creatures_vehicles_and_items() {
         .id;
     choose(&mut table, row, '.', &mut game);
     let text = words(&shown(&game, Language::En));
-    for part in ["[bicycle]", "Engine: off", "wheels", "Status:"] {
+    for part in ["[Bicycle]", "Engine: off", "wheels", "Status:"] {
         assert!(text.contains(part), "{part}: {text}");
     }
     frames(&game);

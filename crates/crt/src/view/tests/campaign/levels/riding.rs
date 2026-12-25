@@ -202,7 +202,7 @@ fn pushing_past_a_hostile_requires_fresh_consent() {
         &s,
         &[
             ("착지점에 적이 있습니다.", "Hostile on the landing."),
-            ("mon_zombie", "mon_zombie"),
+            ("좀비", "zombie"),
             ("14 행동력", "14 moves"),
             ("Y 밀고 지나가기", "Y push past"),
         ],

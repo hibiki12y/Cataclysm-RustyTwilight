@@ -578,6 +578,7 @@ fn live_loopback_ws_player_watcher_inspect_restart_and_saves() {
         assert_eq!(welcome["role"], "player");
         assert_eq!(welcome["default_tileset"], DEFAULT_TILESET);
         assert_eq!(welcome["tilesets"], json!(TILESETS));
+        assert_eq!(welcome["locales"].as_array().unwrap().len(), 13);
         assert_no_path_leak(&welcome, &secrets);
         let start_action = welcome["snapshot"]["action"].as_u64().unwrap();
 
@@ -614,11 +615,19 @@ fn live_loopback_ws_player_watcher_inspect_restart_and_saves() {
         assert_eq!(w2_msg["snapshot"]["action"], after_wait);
         assert_no_path_leak(&p_msg, &secrets);
 
-        // Language switch is per-connection.
+        // Language switch is per-connection and accepts all 13 BN locales.
+        player.send_json(&json!({"type": "language", "language": "ja_JP"}));
+        let p_ja = player.recv_json();
+        assert_eq!(p_ja["snapshot"]["language"], "ja_JP");
+        player.send_json(&json!({"type": "language", "language": "xx_INVALID"}));
+        let p_bad_lang = player.recv_json();
+        assert_eq!(p_bad_lang["type"], "refused");
+        assert_eq!(p_bad_lang["code"], "not_now");
+        assert_eq!(p_bad_lang["snapshot"]["language"], "ja_JP");
         player.send_json(&json!({"type": "language", "language": "en"}));
         let p_en = player.recv_json();
         assert_eq!(p_en["snapshot"]["language"], "en");
-        watch1.send_json(&json!({"type": "language", "language": "ko"}));
+        watch1.send_json(&json!({"type": "language", "language": "ko_KR"}));
         let w_ko = watch1.recv_json();
         assert_eq!(w_ko["snapshot"]["language"], "ko");
 

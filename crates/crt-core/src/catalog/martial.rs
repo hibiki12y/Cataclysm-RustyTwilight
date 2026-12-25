@@ -20,6 +20,8 @@ pub struct MartialStyle {
     /// Display text does not alter combat rules or earlier save fingerprints.
     #[serde(skip)]
     pub name: String,
+    #[serde(skip)]
+    pub name_context: Option<String>,
     pub id: String,
     pub techniques: Vec<String>,
     #[serde(skip_serializing)]
@@ -79,6 +81,10 @@ pub struct Technique {
     pub requirements: TechniqueRequirements,
     #[serde(skip)]
     pub selection: TechniqueSelection,
+    #[serde(skip)]
+    pub name: String,
+    #[serde(skip)]
+    pub name_context: Option<String>,
     pub id: String,
     pub melee: u8,
     pub unarmed: u8,
@@ -147,12 +153,23 @@ impl Technique {
             .as_array()
             .filter(|v| v.len() == 1 && v[0]["type"] == "cut")
             .and_then(|v| u16::try_from(v[0]["min"].as_u64()?).ok());
+        let id = super::optional::id(row)?;
+        let raw_name = &row["name"];
+        let name = raw_name
+            .as_str()
+            .or_else(|| raw_name["str"].as_str())
+            .or_else(|| raw_name["str_sp"].as_str())
+            .unwrap_or(id)
+            .to_owned();
+        let name_context = raw_name["ctxt"].as_str().map(str::to_owned);
         let mut t = Self {
             known_requirements: !flag("strictly_unarmed")
                 && row.get("req_flags").is_none()
                 && row.get("mutations_required").is_none(),
             requirements: TechniqueRequirements::read(row)?,
             selection: TechniqueSelection::read(row)?,
+            name,
+            name_context,
             effects: TechniqueEffects {
                 area,
                 stun: u8::try_from(row["stun_dur"].as_u64().unwrap_or(0))?,
@@ -163,7 +180,7 @@ impl Technique {
                 min_cut: min_cut.unwrap_or(0),
                 available: false,
             },
-            id: super::optional::id(row)?.into(),
+            id: id.into(),
             melee: 0,
             unarmed: 0,
             melee_allowed: flag("melee_allowed"),
@@ -287,8 +304,10 @@ impl MartialArts {
             style.name = row["name"]
                 .as_str()
                 .or_else(|| row["name"]["str"].as_str())
+                .or_else(|| row["name"]["str_sp"].as_str())
                 .unwrap_or(&style.id)
                 .to_owned();
+            style.name_context = row["name"]["ctxt"].as_str().map(str::to_owned);
             style.read_buffs(&row)?;
             ensure!(!style.id.is_empty(), "missing martial art id");
             if let Some([requirement]) = row["autolearn"].as_array().map(Vec::as_slice) {
@@ -316,6 +335,15 @@ impl Catalog {
     }
     pub fn techniques(&self) -> impl ExactSizeIterator<Item = &Technique> {
         self.arts.techniques.values()
+    }
+    /// Display name and optional gettext context of a martial-art buff by id.
+    pub fn martial_buff_name(&self, id: &str) -> Option<(&str, Option<&str>)> {
+        self.arts
+            .styles
+            .values()
+            .flat_map(|s| &s.buffs)
+            .find(|b| b.id == id)
+            .map(|b| (b.name.as_str(), b.name_context.as_deref()))
     }
     /// `base` with the throwing data of every technique that throws.
     pub(crate) fn knockback_hash(&self, base: u64) -> Result<u64> {

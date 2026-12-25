@@ -173,8 +173,11 @@ fn header(language: Language, view: &TerminalView, id: u64) -> PanelRow {
             } else {
                 String::new()
             };
-            let name = fit_name(view.name, ROW - bracket.width());
-            (name + &bracket, view.name.to_owned())
+            let title = language
+                .lookup_inline(view.name, None, None)
+                .unwrap_or(view.name);
+            let name = fit_name(title, ROW - bracket.width());
+            (name + &bracket, title.to_owned())
         }
     };
     let mut entry = PanelRow::new(id, [cell]);

@@ -259,7 +259,8 @@ impl Language {
             Target::Corpse(slot) => {
                 let mut bodies = world.corpses();
                 let body = bodies.find(|body| body.slot == slot);
-                let monster = body.map_or("", |body| body.monster.as_str());
+                let data = world.map().catalog();
+                let monster = body.map_or("", |body| self.monster_name_by_id(data, &body.monster));
                 format!("{}  {monster}", tr("시체", "Corpse"))
                     .trim_end()
                     .into()
