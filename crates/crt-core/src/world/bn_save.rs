@@ -53,7 +53,7 @@ fn next_try(turn: u32, last: Option<i64>) -> Option<u64> {
 pub(super) mod monsters;
 mod nearby;
 use nearby::{check_values, Budget};
-pub(super) use nearby::{choose_spawn, Boarding, Journal, MAX_AREAS, MAX_NEW_OBJECTS};
+pub(super) use nearby::{choose_spawn, Absent, Boarding, Journal, MAX_AREAS, MAX_NEW_OBJECTS};
 pub use nearby::{ImportLimit, LimitExceeded};
 pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStairPush};
 pub(super) use nearby::{Unsaved, UnsavedState};

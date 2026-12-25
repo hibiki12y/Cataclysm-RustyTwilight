@@ -65,6 +65,7 @@ impl World<'_> {
         self.validate_hospital(saved)?;
         self.validate_convoy(saved)?;
         self.validate_factory(saved)?;
+        self.validate_distant(saved)?;
         ensure!(!self.needs_cabin_stock(saved), "missing cabin supplies");
         // Permanent IDs are never recycled, even when a resident dies or
         // moves away. Original residents must survive as the same records.

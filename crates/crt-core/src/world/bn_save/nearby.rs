@@ -1,5 +1,7 @@
 //! A BN overmap tile is four 12×12 submaps. Retain the original runs and
 //! stack coordinates so restoring a CRT save never depends on the BN world.
+mod absent;
+pub(in crate::world) use absent::Absent;
 mod activities;
 mod actors;
 pub(super) use activities::omitted;
@@ -762,17 +764,21 @@ impl BnSave {
             .wave
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_FLUID_STORAGE))
             .then(fluids::Grids::default);
-        save.wiring = Some(area.read_actors(
-            &mut floors,
-            &mut source,
-            &body,
-            save.missions.as_mut().expect("new import"),
-            &mut inventory,
-            hordes,
-            keep_hallucinations,
-            fluids.as_mut(),
-            atlas.as_mut(),
-        )?);
+        save.wiring = Some(
+            area.read_actors(
+                &mut floors,
+                &mut source,
+                &body,
+                save.missions.as_mut().expect("new import"),
+                &mut inventory,
+                hordes,
+                keep_hallucinations,
+                fluids.as_mut(),
+                atlas.as_mut(),
+                save.wave
+                    .is_some_and(|w| w.reaches(crate::world::gates::NPC_DISTANT_FOLLOWERS)),
+            )?,
+        );
         save.atlas = atlas.filter(|a| !a.is_empty()).map(Box::new);
         if save.atlas.is_some() {
             inventory.warnings.remove(UNSAVED_ROCK);

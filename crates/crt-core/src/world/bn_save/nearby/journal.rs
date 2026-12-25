@@ -443,6 +443,23 @@ impl Journal {
         })
     }
 
+    pub(super) fn is_follower(&self, id: i32) -> bool {
+        self.avatar.followers.contains(&id)
+    }
+
+    pub(super) fn gives_active_mission(&self, chatbin: &Value) -> bool {
+        let Some(assigned) = chatbin.get("missions_assigned").and_then(Value::as_array) else {
+            return false;
+        };
+        assigned.iter().filter_map(Value::as_i64).any(|uid| {
+            i32::try_from(uid).is_ok_and(|uid| {
+                uid > 0
+                    && (self.avatar.active_mission == Some(uid)
+                        || self.avatar.active_missions.contains(&uid))
+            })
+        })
+    }
+
     pub(super) fn contact(&mut self, id: i32, npc: &Value) -> Result<()> {
         let mut c = Contact::deserialize(&npc["chatbin"])?;
         // BN upgrades old followers on load. With the modern faction API
@@ -827,9 +844,15 @@ impl Journal {
                             .all(|(id, s)| self.factions.contains_key(id) && factions::valid(s)))),
             "invalid BN journal"
         );
+        ensure!(
+            save.in_wave(crate::world::gates::NPC_DISTANT_FOLLOWERS)
+                || save.absent_residents().next().is_none(),
+            "unexpected absent BN residents in older import"
+        );
         let ids = save
             .native_areas()
             .flat_map(|a| a.actors.residents.iter().map(|n| n.id))
+            .chain(save.absent_residents().map(|a| a.resident.id))
             .collect::<BTreeSet<_>>();
         ensure!(
             ids.iter().eq(self.contacts.keys()),
@@ -1045,6 +1068,7 @@ impl BnSave {
             let doctors = self
                 .native_areas()
                 .flat_map(|a| &a.actors.residents)
+                .chain(self.absent_residents().map(|a| &a.resident))
                 .filter_map(|n| (n.class == "NC_DOCTOR").then_some(n.id))
                 .collect::<BTreeSet<_>>();
             for (&uid, row) in &journal.records {

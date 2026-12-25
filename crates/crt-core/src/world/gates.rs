@@ -182,6 +182,7 @@ pub const NPC_COMBAT_THREAT: u16 = OPEN; // N08
 pub const NPC_DEFENSE: u16 = OPEN; // N07
 pub const NPC_DIALOGUE_PROGRESS: u16 = OPEN; // N01
 pub const NPC_DIALOGUE_UI: u16 = OPEN; // N01
+pub const NPC_DISTANT_FOLLOWERS: u16 = OPEN; // N06
 pub const NPC_HUB_TRANSPORT: u16 = OPEN; // N03
 pub const NPC_IMPORTED_BODY_BODY: u16 = OPEN; // N04
 pub const NPC_IMPORTED_BODY_IMPORT: u16 = OPEN; // N04

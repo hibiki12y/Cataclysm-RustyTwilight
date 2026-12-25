@@ -797,13 +797,28 @@ impl World<'_> {
     /// sorted and, unless permanent, limited to the longest time of their kind.
     // The import of BN saves is the package that calls this.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(in crate::world) fn install_profile(
+    pub(in crate::world) fn install_profile(&mut self, id: u32, profile: Profile) -> Result<()> {
+        self.install_profile_inner(id, profile, false)
+    }
+
+    pub(in crate::world) fn install_distant_profile(
+        &mut self,
+        id: u32,
+        profile: Profile,
+    ) -> Result<()> {
+        self.install_profile_inner(id, profile, true)
+    }
+
+    fn install_profile_inner(
         &mut self,
         id: u32,
         mut profile: Profile,
+        distant: bool,
     ) -> Result<()> {
         ensure!(
-            self.in_wave(gates::NPC_IMPORTED_BODY_BODY) && self.elapsed_moves == 0,
+            self.in_wave(gates::NPC_IMPORTED_BODY_BODY)
+                && (self.elapsed_moves == 0
+                    || (distant && self.in_wave(gates::NPC_DISTANT_FOLLOWERS))),
             "a resident profile needs a new game with its rules"
         );
         let npc = self.npc(id).context("unknown resident")?;

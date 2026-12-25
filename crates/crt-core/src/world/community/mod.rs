@@ -25,6 +25,8 @@ mod defense;
 pub(in crate::world) use defense::{bleeds, Swing};
 mod dialogue;
 pub use dialogue::MissionTopic;
+mod distant;
+pub use distant::DistantResident;
 pub(in crate::world) mod events;
 pub use events::horde::{CatOutcome, CatReport};
 pub use events::tuition::{TrainingBlock, TrainingOffer, TrainingRoute};
@@ -434,6 +436,10 @@ pub(super) struct State {
     recipes: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     rescued: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    distant: Vec<distant::Distant>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    waiting_followers: BTreeSet<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -452,6 +458,8 @@ pub(super) struct Community {
     errands: BTreeSet<u32>,
     /// Where a refugee center can be placed, until the next command.
     offered_refuge: Option<i32>,
+    /// Unplaced distant BN residents as imported, for restore validation.
+    distant_start: BTreeMap<i32, distant::Distant>,
     pub(super) state: State,
 }
 
@@ -502,6 +510,7 @@ impl World<'_> {
             deeds: Vec::new(),
             errands: BTreeSet::new(),
             offered_refuge: None,
+            distant_start: BTreeMap::new(),
             state: State {
                 rules: fingerprint.finish(),
                 factions,
@@ -647,7 +656,13 @@ impl World<'_> {
     fn spawn_npc_seeded(&mut self, template: &str, at: Point, seed: u64) -> Result<u32> {
         self.spawn_npc_on(template, at, seed, self.active_zone().to_owned())
     }
-    fn spawn_npc_on(&mut self, template: &str, at: Point, seed: u64, zone: String) -> Result<u32> {
+    pub(super) fn spawn_npc_on(
+        &mut self,
+        template: &str,
+        at: Point,
+        seed: u64,
+        zone: String,
+    ) -> Result<u32> {
         let c = self.community.as_ref().context("community disabled")?;
         ensure!(
             c.state.npcs.len() < MAX_NPCS && self.spawn_square_free(&zone, at),

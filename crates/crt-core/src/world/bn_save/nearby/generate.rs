@@ -514,6 +514,7 @@ impl<'a> World<'a> {
                 paused_at: self.elapsed_moves,
             }),
         );
+        self.place_distant_in_zone(id, origin)?;
         self.unsaved
             .as_mut()
             .expect("checked above")
