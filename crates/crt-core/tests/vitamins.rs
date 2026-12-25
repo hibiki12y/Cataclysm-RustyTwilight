@@ -471,9 +471,8 @@ fn roots_draw_minerals_from_soil() {
 /// What: `ROOTS3` still draws minerals through `SKINTIGHT` footwraps, while
 /// shoes block it. Why: BN `src/suffer.cpp:1181` uses `is_wearing_shoes`, which
 /// ignores `SKINTIGHT` (`src/character.cpp:10703-10729`). How: wear `footrags`
-/// (note: `socks` carries `POWERARMOR_COMPATIBLE`, which `catalog/body.rs:727`
-/// currently excludes from `extremity_gear`) versus `sneakers` on plowable
-/// soil across a wait long enough for `ROOTS3`'s 1/576 tick.
+/// versus `sneakers` on plowable soil across a wait long enough for `ROOTS3`'s
+/// 1/576 tick.
 #[test]
 fn roots3_allows_socks_and_stops_for_shoes() {
     let run = |wear: &str, seed: u64| {

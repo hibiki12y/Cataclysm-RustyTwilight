@@ -188,7 +188,7 @@ impl WeaponStats {
 
 // src/utils/assign.cpp accepts legacy gram and quarter-liter integers. Current mass
 // strings can combine signed terms such as "1 kg 133 g" (src/units_serde.h).
-pub(super) fn mass_mg(value: &Value) -> Option<i64> {
+pub(crate) fn mass_mg(value: &Value) -> Option<i64> {
     if let Some(grams) = value.as_i64() {
         return grams.checked_mul(1000);
     }

@@ -95,37 +95,33 @@ fn cache() -> &'static RwLock<BTreeMap<PathBuf, Arc<Specs>>> {
     CACHE.get_or_init(|| RwLock::new(BTreeMap::new()))
 }
 
+fn parse_scaled(text: &str, units: &[(&str, f64)]) -> Option<i64> {
+    let text = text.trim();
+    for &(unit, scale) in units {
+        if let Some(num) = text.strip_suffix(unit) {
+            let value = num.trim().parse::<f64>().ok()?;
+            return value.is_finite().then_some((value * scale).round() as i64);
+        }
+    }
+    None
+}
+
 fn parse_volume_ml(v: &Value) -> i64 {
-    if let Some(n) = v.as_i64() {
-        return n * 250;
+    if let Some(ml) = crate::catalog::volume_ml(v) {
+        return ml;
     }
-    let Some(s) = v.as_str() else { return 0 };
-    let mut parts = s.split_whitespace();
-    let Some(num) = parts.next().and_then(|t| t.parse::<i64>().ok()) else {
-        return 0;
-    };
-    match parts.next() {
-        Some("ml") => num,
-        Some("L" | "l") => num * 1000,
-        _ => num,
-    }
+    v.as_str()
+        .and_then(|s| parse_scaled(s, &[("ml", 1.0), ("L", 1000.0), ("l", 1000.0)]))
+        .unwrap_or(0)
 }
 
 fn parse_weight_mg(v: &Value) -> i64 {
-    if let Some(n) = v.as_i64() {
-        return n * 1000;
+    if let Some(mg) = crate::catalog::mass_mg(v) {
+        return mg;
     }
-    let Some(s) = v.as_str() else { return 0 };
-    let mut parts = s.split_whitespace();
-    let Some(num) = parts.next().and_then(|t| t.parse::<i64>().ok()) else {
-        return 0;
-    };
-    match parts.next() {
-        Some("mg") => num,
-        Some("g") => num * 1000,
-        Some("kg") => num * 1_000_000,
-        _ => num * 1000,
-    }
+    v.as_str()
+        .and_then(|s| parse_scaled(s, &[("mg", 1.0), ("kg", 1_000_000.0), ("g", 1000.0)]))
+        .unwrap_or(0)
 }
 
 fn parse_holster(obj: &Value) -> HolsterSpec {
@@ -625,7 +621,7 @@ impl<'a> World<'a> {
             0 => Err(GearDenial::Full),
             room => Ok(room
                 .min(self.item_units(ammo))
-                .min(u32::from(u16::MAX) - stored)),
+                .min(u32::from(u16::MAX).saturating_sub(stored))),
         }
     }
 
@@ -946,5 +942,48 @@ mod tests {
             Err(GearDenial::NotCarried)
         );
         assert_eq!(w.bandolier_room(quiver, open_arrow), Ok(10));
+    }
+
+    /// What: spaceless and decimal unit strings parse cleanly so all 5 shipped
+    /// BN holsters with `"250ml"`/`"2500ml"`/`"3750ml"` keep their real volume
+    /// bounds, and `bandolier_room` saturates instead of underflowing when
+    /// imported rounds exceed `u16::MAX`. Why: `#42` P0-11 and P1-1 broke those
+    /// holsters and panicked on oversized imported bandoliers. How: inspect the
+    /// loaded `Specs`, parse decimal/lowercase units, and fill a bandolier past
+    /// `u16::MAX` charges via `items.portions`.
+    #[test]
+    fn spaceless_holster_units_and_bandolier_saturation_hold() {
+        let root = catalog().source().expect("checkout source");
+        let specs = load_specs(root);
+        for (id, max_ml) in [
+            ("survivor_vest", 3750),
+            ("backpack_hiking", 2500),
+            ("molle_pack", 2500),
+            ("survivor_hiking_backpack", 2500),
+            ("survivor_pack", 2500),
+        ] {
+            let spec = specs.holsters.get(id).expect(id);
+            assert_eq!(spec.min_volume_ml, 250, "{id}");
+            assert_eq!(spec.max_volume_ml, max_ml, "{id}");
+        }
+        assert_eq!(parse_volume_ml(&serde_json::json!("1.5 L")), 1500);
+        assert_eq!(parse_volume_ml(&serde_json::json!("2 l")), 2000);
+        assert_eq!(parse_weight_mg(&serde_json::json!("0.5 kg")), 500_000);
+
+        let mut w = world(true);
+        let quiver = give(&mut w, "quiver");
+        let arrow = give(&mut w, "arrow_wood");
+        let extra = give(&mut w, "arrow_wood");
+        w.load_bandolier(quiver, arrow, 1).unwrap();
+        let (pack, _) = w.bandolier_load(quiver).unwrap();
+        w.items.portions.insert(pack, u16::MAX);
+        // Simulate an imported oversized count (> u16::MAX) by nesting a second
+        // arrow batch inside the same bandolier so bandolier_load sums past u16::MAX.
+        let (_, batch) = w.items.batch(extra).unwrap();
+        let extra_id = w.items.last_id + 1;
+        w.items.last_id = extra_id;
+        w.items.nested.insert(quiver, extra_id, batch);
+        w.items.portions.insert(extra_id, 5);
+        assert_eq!(w.bandolier_room(quiver, extra), Err(GearDenial::Full));
     }
 }

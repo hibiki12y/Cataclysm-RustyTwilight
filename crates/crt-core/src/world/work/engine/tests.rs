@@ -1033,3 +1033,68 @@ fn the_pace_reads_the_worker() {
     world.npc_mut(1).strength += 4;
     assert!(rubble(&world) > weak);
 }
+
+/// What: `start_work` rejects choices longer than `MOST_PICK`, death clears
+/// paused work (`die_from_needs` / `sync_injuries`), and `run_job` aborts and
+/// drops work when `active_zone()` changes mid-job. Why: `#42` P0-8 / `#46`
+/// P0-9 could otherwise persist unloadable work records or finish on another
+/// floor. How: submit a 257-byte `pick`, pause rubble then die, and run a
+/// probe job whose `turn` changes `zones.active`.
+#[test]
+fn paused_work_clears_on_death_rejects_long_pick_and_aborts_floor_change() {
+    let mut world = dug();
+    let long = Order {
+        pick: "x".repeat(super::MOST_PICK + 1),
+        ..probe("")
+    };
+    assert!(world.start_work(PROBE.id, long, 100).is_err());
+
+    let order = lines(&world)[0].order.clone();
+    world.start_work(RUBBLE.id, order, 50).unwrap();
+    assert!(world.current_work().is_some());
+    world.die_from_needs();
+    assert!(world.current_work().is_none());
+    let mut dead_copy = dug();
+    dead_copy
+        .restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert!(dead_copy.current_work().is_none());
+
+    // Pause work again and kill via `injure_with` (`sync_injuries` path).
+    let mut w2 = dug();
+    w2.set_survivor(crate::Survivor::new(crate::catalog::checkout::data()))
+        .unwrap();
+    w2.enable_injuries().unwrap();
+    let order2 = lines(&w2)[0].order.clone();
+    w2.start_work(RUBBLE.id, order2, 50).unwrap();
+    assert!(w2.current_work().is_some());
+    let hp = w2.hp;
+    w2.injure_with(crate::BodyPart::Torso, hp + 50, crate::InjuryKind::Bash)
+        .unwrap();
+    assert_eq!(w2.hp, 0);
+    assert!(w2.current_work().is_none());
+
+    // A job whose `turn` moves the survivor to another zone aborts and drops.
+    const FLOOR_SHIFT: Job = Job {
+        id: "sample_floor_shift",
+        wave: gates::F_SITE_WORK,
+        name: ("층 이동", "Floor shift"),
+        choices: |_, _, _| vec![Choice::default()],
+        plan: |_, _| {
+            Ok(Plan {
+                moves: 250,
+                note: None,
+            })
+        },
+        turn: |world, _| {
+            world.zones.active = Some("other_floor".to_owned());
+            Ok(Flow::Go)
+        },
+        ..Job::PLAIN
+    };
+    let mut w3 = yard();
+    SAMPLES.with(|rows| rows.set(&[&FLOOR_SHIFT]));
+    let report = w3.start_work(FLOOR_SHIFT.id, probe(""), 500).unwrap();
+    assert_eq!(report.end, WorkEnd::Disturbed);
+    assert!(w3.current_work().is_none());
+}

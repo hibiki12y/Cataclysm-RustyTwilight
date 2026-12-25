@@ -786,10 +786,10 @@ impl ArmorStats {
         if def.kind != "ARMOR"
             || record.get("armor_portion_data").is_some()
             || record.get("consumed_slots").is_some()
-            || def
-                .flags
-                .iter()
-                .any(|f| f.starts_with("POWERARMOR_") || f == "BLOCK_WHILE_WORN")
+            || def.flags.iter().any(|f| {
+                f.starts_with("POWERARMOR_") && f != "POWERARMOR_COMPATIBLE"
+                    || f == "BLOCK_WHILE_WORN"
+            })
         {
             return None;
         }
