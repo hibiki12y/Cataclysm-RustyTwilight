@@ -1,0 +1,437 @@
+//! Monsters on the floors and nearby places that the survivor has left keep
+//! walking, and those of hostile factions fight each other. The work has hard
+//! limits: [`OFFSCREEN_ZONES`] places, [`OFFSCREEN_MONSTERS`] actors in each,
+//! and [`OFFSCREEN_TURNS`] turns for each absence.
+//!
+//! A turn is one second of absolute game time. It depends only on the parked
+//! place and its second, and its rolls come from their own stream, so one long
+//! wait and many short ones give the same result. BN simulates the other
+//! floors without a limit while they are loaded.
+use super::{ensure, Deserialize, Monster, Result, Serialize, World};
+use crate::{
+    attitude::{flees, Stance},
+    overmap::LevelCoord,
+    random::Random,
+    world::{
+        combat::{creature_damage, hit_roll, Impact},
+        death::KillCredit,
+        gates,
+    },
+    AttackReport, Combatant, Direction, HitResult, Point, MOVES_PER_TURN,
+};
+use std::sync::Arc;
+
+/// Parked places that get turns, the nearest first.
+pub const OFFSCREEN_ZONES: usize = 4;
+/// Monsters that act in one place, the oldest slots first.
+pub const OFFSCREEN_MONSTERS: usize = 16;
+/// Turns of one place between the departure and the next visit.
+pub const OFFSCREEN_TURNS: u32 = 120;
+
+const SECOND: u64 = MOVES_PER_TURN as u64;
+/// Actions of one monster in one turn, for a creature with very cheap ones.
+const ACTIONS: usize = 4;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world::lifecycle) struct Offscreen {
+    /// The last second that this place has seen, in moves.
+    ticked: u64,
+    /// Turns that are left of the budget.
+    left: u32,
+}
+
+fn floor_second(moves: u64) -> u64 {
+    moves / SECOND * SECOND
+}
+
+impl<'a> World<'a> {
+    fn offscreen_runs(&self) -> bool {
+        self.in_wave(gates::COMBAT_OFFSCREEN_FLOORS) && self.faction_fights()
+    }
+
+    /// The survivor leaves the active place for `to`.
+    pub(in crate::world) fn park_offscreen(&mut self, to: &str) {
+        if !self.offscreen_runs() {
+            return;
+        }
+        let from = self.active_zone().to_owned();
+        let start = Offscreen {
+            ticked: floor_second(self.elapsed_moves),
+            left: OFFSCREEN_TURNS,
+        };
+        if let Some(state) = &mut self.lifecycle {
+            state.offscreen.remove(to);
+            state.offscreen.insert(from, start);
+        }
+    }
+
+    /// Turns that a parked place may still run before the next visit.
+    pub fn offscreen_turns_left(&self, zone: &str) -> Option<u32> {
+        let state = self.lifecycle.as_ref()?;
+        state.offscreen.get(zone).map(|o| o.left)
+    }
+
+    pub(in crate::world) fn validate_offscreen(&self) -> Result<()> {
+        let Some(state) = &self.lifecycle else {
+            return Ok(());
+        };
+        for (id, o) in &state.offscreen {
+            ensure!(
+                self.offscreen_runs()
+                    && self.zones.parked.contains_key(id)
+                    && o.ticked % SECOND == 0
+                    && o.ticked <= self.elapsed_moves
+                    && (1..=OFFSCREEN_TURNS).contains(&o.left),
+                "invalid off-screen clock"
+            );
+        }
+        Ok(())
+    }
+
+    /// The other floors of this place, then the places next to it.
+    fn offscreen_zones(&self) -> Vec<String> {
+        let Some(here) = LevelCoord::on_map(self.active_zone(), &self.map) else {
+            return Vec::new();
+        };
+        let mut near: Vec<_> = self
+            .zones
+            .parked
+            .iter()
+            .filter_map(|(id, zone)| {
+                let at = LevelCoord::on_map(id, &zone.map)?;
+                let (a, b) = (at.region, here.region);
+                let gap = a.x.abs_diff(b.x).max(a.y.abs_diff(b.y));
+                (gap <= 1).then(|| (gap, at.z.abs_diff(here.z), id))
+            })
+            .collect();
+        near.sort_unstable();
+        near.truncate(OFFSCREEN_ZONES);
+        near.into_iter().map(|(_, _, id)| id.clone()).collect()
+    }
+
+    /// Run every second that has passed up to `until`.
+    pub(in crate::world) fn advance_offscreen(&mut self, until: u64) {
+        let until = floor_second(until);
+        let due = self
+            .lifecycle
+            .as_ref()
+            .is_some_and(|s| s.offscreen.values().any(|o| o.ticked < until));
+        if !due || self.hp == 0 || !self.offscreen_runs() {
+            return;
+        }
+        let near = self.offscreen_zones();
+        loop {
+            let Some(state) = self.lifecycle.as_mut() else {
+                return;
+            };
+            // A place that is too far away only follows the clock.
+            for (id, o) in &mut state.offscreen {
+                if !near.contains(id) {
+                    o.ticked = o.ticked.max(until);
+                }
+            }
+            // The earliest second first, then the nearest place. The order
+            // of drops and deaths must not depend on the length of a wait.
+            let next = near
+                .iter()
+                .filter_map(|id| state.offscreen.get(id).map(|o| (o.ticked + SECOND, id)))
+                .filter(|&(at, _)| at <= until)
+                .min_by_key(|&(at, _)| at);
+            let Some((at, id)) = next else {
+                return;
+            };
+            let o = state.offscreen.get_mut(id).expect("found clock");
+            o.ticked = at;
+            o.left -= 1;
+            if o.left == 0 {
+                state.offscreen.remove(id);
+            }
+            self.offscreen_turn(id, at);
+        }
+    }
+
+    /// One second of a parked place, seen as if it were the active map. The
+    /// square where the survivor will come back stays reserved.
+    fn offscreen_turn(&mut self, id: &str, at: u64) {
+        // Pursuers belong to their passage until they give up.
+        let pursuing: Vec<usize> = self
+            .lifecycle
+            .as_ref()
+            .and_then(|s| s.pursuits.get(id))
+            .map_or_else(Vec::new, |p| p.slots.clone());
+        if self.zones.parked.get(id).map_or(true, |z| {
+            z.monsters
+                .iter()
+                .all(|m| !self.takes_part(m, &pursuing, at))
+        }) {
+            return;
+        }
+        let Some(mut floor) = self.zones.parked.remove(id) else {
+            return;
+        };
+        let zone = Arc::make_mut(&mut floor);
+        let ground = std::mem::replace(&mut zone.ground, crate::world::items::Ground::empty());
+        let ground = self.items.change_ground(ground);
+        std::mem::swap(&mut self.map, &mut zone.map);
+        std::mem::swap(&mut self.zombies, &mut zone.monsters);
+        std::mem::swap(&mut self.player, &mut zone.player);
+        let active = self.zones.active.replace(id.to_owned());
+        // A death cloud and a smoke screen belong to the floor they are on.
+        self.swap_parked_fields(id);
+        let now = std::mem::replace(&mut self.elapsed_moves, at);
+
+        let actors: Vec<usize> = self
+            .zombies
+            .iter()
+            .filter(|m| self.takes_part(m, &pursuing, at))
+            .map(|m| m.spawn_index)
+            .take(OFFSCREEN_MONSTERS)
+            .collect();
+        for slot in actors {
+            self.offscreen_act(slot, &pursuing, at);
+        }
+
+        self.elapsed_moves = now;
+        self.swap_parked_fields(id);
+        self.zones.active = active;
+        let zone = Arc::make_mut(&mut floor);
+        std::mem::swap(&mut self.player, &mut zone.player);
+        std::mem::swap(&mut self.zombies, &mut zone.monsters);
+        std::mem::swap(&mut self.map, &mut zone.map);
+        zone.ground = self.items.change_ground(ground);
+        self.zones.parked.insert(id.to_owned(), floor);
+    }
+
+    /// Whether a parked monster walks and fights on its own. Followers,
+    /// summons, mission creatures and the bound stay as they were left.
+    fn takes_part(&self, m: &Monster<'_>, pursuing: &[usize], at: u64) -> bool {
+        #[cfg(feature = "lua")]
+        if self
+            .lua_session
+            .as_ref()
+            .is_some_and(|s| m.definition.is_some_and(|d| s.handles_ai(d)))
+        {
+            return false;
+        }
+        m.summon.is_none()
+            && !m.is_hallucination()
+            && !m.on_survivors_side()
+            && m.mission_pet.is_none()
+            && !m.rescue_dog
+            && !m.hub_turret
+            && !m.timers.thrall
+            && m.stats.speed > 0
+            && m.bound().is_none()
+            && m.webbed() == 0
+            && !m.cannot_act(at)
+            && m.disabled_until() < at
+            && self.ridden_slot() != Some(m.spawn_index)
+            && !pursuing.contains(&m.spawn_index)
+            && !m.has_monster_flag("RIDEABLE_MECH")
+    }
+
+    /// Only a death that drops things and leaves a body is played out. A
+    /// creature that bursts, splits or calls others is left alone.
+    fn dies_quietly(&self, m: &Monster<'_>) -> bool {
+        let targeted = self
+            .map
+            .assignment
+            .as_ref()
+            .is_some_and(|a| a.targets.contains(&m.spawn_index) || a.scanner.is_some());
+        !targeted
+            && m.definition.is_some_and(|d| {
+                d.life
+                    .death_functions
+                    .iter()
+                    .all(|f| f == "NORMAL" || f == "SPLATTER")
+            })
+    }
+
+    /// The nearest hostile monster in sight.
+    fn offscreen_enemy(&self, index: usize, pursuing: &[usize], at: u64) -> Option<usize> {
+        let actor = &self.zombies[index];
+        let def = self.monster_definition(actor.kind)?;
+        let sight = def.vision_day.max(def.vision_night);
+        self.rivals(actor, sight)
+            .into_iter()
+            .map(|(_, _, other)| other)
+            .find(|&other| {
+                let m = &self.zombies[other];
+                self.takes_part(m, pursuing, at)
+                    && self.dies_quietly(m)
+                    && self.attitude_to_monster(actor, m) == Stance::Hostile
+                    && self.map.sees(actor.position, m.position)
+                    && self.environment.as_ref().map_or(true, |e| {
+                        e.unobscured(&self.map, actor.position, m.position)
+                    })
+            })
+    }
+
+    fn offscreen_act(&mut self, slot: usize, pursuing: &[usize], at: u64) {
+        let Some(index) = self.monster_index(slot) else {
+            return;
+        };
+        let actor = &self.zombies[index];
+        if !self.takes_part(actor, pursuing, at) {
+            return;
+        }
+        let speed = self.travel_speed(actor, at - SECOND, actor.stats.speed);
+        self.zombies[index].earn_moves(u64::from(speed) * SECOND);
+        let mut rolls = self.lifecycle_rolls(slot, at, b"offscreen");
+        for _ in 0..ACTIONS {
+            let Some(index) = self.monster_index(slot) else {
+                return;
+            };
+            if !self.offscreen_action(index, pursuing, at, &mut rolls) {
+                return;
+            }
+        }
+    }
+
+    /// One paid action. False ends the turn of this monster.
+    fn offscreen_action(
+        &mut self,
+        index: usize,
+        pursuing: &[usize],
+        at: u64,
+        rolls: &mut Random,
+    ) -> bool {
+        let fixed = self.zombies[index].has_monster_flag("IMMOBILE")
+            || self.zombies[index].has_monster_flag("STATIONARY");
+        let Some(enemy) = self.offscreen_enemy(index, pursuing, at) else {
+            // BN stumbles one turn in ten.
+            if fixed || !self.zombies[index].spend(MOVES_PER_TURN) {
+                return false;
+            }
+            if rolls.below(10) == 0 {
+                self.offscreen_stumble(index, rolls);
+            }
+            return true;
+        };
+        let target = self.zombies[enemy].position;
+        let actor = &self.zombies[index];
+        let origin = actor.position;
+        let (morale, anger) = self.temper(actor, None);
+        if flees(morale, anger, actor.hp, actor.stats.hp) {
+            let away = Direction::ALL
+                .into_iter()
+                .filter_map(|d| origin.neighbor(d))
+                .filter(|&p| gap(p, target) > gap(origin, target))
+                .filter_map(|p| Some((p, self.offscreen_step(index, p)?)))
+                .min_by_key(|&(p, cost)| (std::cmp::Reverse(gap(p, target)), cost, p.y, p.x));
+            return !fixed && self.offscreen_move(index, away);
+        }
+        if gap(origin, target) == 1 {
+            let harmless = actor.has_monster_flag("PACIFIST") || actor.stats.melee_dice == 0;
+            let cost = u32::from(actor.stats.attack_cost);
+            if harmless || !self.zombies[index].spend(cost.max(1)) {
+                return false;
+            }
+            self.offscreen_strike(index, enemy, at, rolls);
+            return true;
+        }
+        if fixed {
+            return false;
+        }
+        let step = self
+            .pursuit_step(&self.zombies[index], target)
+            .filter(|&(p, _)| self.offscreen_step(index, p).is_some());
+        self.offscreen_move(index, step)
+    }
+
+    /// Where the survivor may come in again: a stair or the edge of the map.
+    /// A monster that stopped there for good would shut the way.
+    fn way_in(&self, p: Point) -> bool {
+        p.x == 0
+            || p.y == 0
+            || p.x + 1 >= self.map.width()
+            || p.y + 1 >= self.map.height()
+            || self.map.at(p).is_some_and(|c| {
+                ["GOES_UP", "GOES_DOWN"]
+                    .iter()
+                    .any(|f| c.terrain.flags.contains(*f))
+            })
+    }
+
+    /// The cost of a step to a free square. Parked traps do not spring, so a
+    /// monster walks around them. It stays off the ways in.
+    fn offscreen_step(&self, index: usize, to: Point) -> Option<u32> {
+        let actor = &self.zombies[index];
+        if to == self.player
+            || self.way_in(to)
+            || self.zombies.iter().any(|m| m.position == to)
+            || self.traps_on(to).next().is_some()
+        {
+            return None;
+        }
+        self.monster_step_cost(actor, actor.position, to)
+    }
+
+    fn offscreen_move(&mut self, index: usize, step: Option<(Point, u32)>) -> bool {
+        let Some((to, cost)) = step else {
+            self.zombies[index].credit = 0;
+            return false;
+        };
+        if !self.zombies[index].spend(cost) {
+            return false;
+        }
+        self.zombies[index].position = to;
+        true
+    }
+
+    fn offscreen_stumble(&mut self, index: usize, rolls: &mut Random) {
+        let origin = self.zombies[index].position;
+        let around: Vec<_> = Direction::ALL
+            .into_iter()
+            .filter_map(|d| origin.neighbor(d))
+            .filter(|&p| self.offscreen_step(index, p).is_some())
+            .collect();
+        if !around.is_empty() {
+            self.zombies[index].position = around[rolls.below(around.len() as u64) as usize];
+        }
+    }
+
+    /// A blow between monsters that nobody sees. It tells no report and
+    /// draws nothing from the streams of the survivor's fights.
+    fn offscreen_strike(&mut self, index: usize, enemy: usize, at: u64, rolls: &mut Random) {
+        let actor = &self.zombies[index];
+        let def = self.monster_definition(actor.kind);
+        let accuracy = def.map_or(0.0, |d| actor.trained_melee(d.combat.melee_skill))
+            + self.condition_hit(actor, at);
+        let stats = actor.melee_stats();
+        let disarmed = actor.disarmed();
+        let attack = hit_roll(rolls, accuracy) as i32;
+        let target = &self.zombies[enemy];
+        let defenses = self.monster_defenses(target);
+        let penalty = defenses.as_ref().map_or(0, |s| i32::from(s.size_penalty));
+        let mut report = AttackReport::new(
+            Combatant::Monster(actor.kind.id().to_owned()),
+            Combatant::Monster(target.kind.id().to_owned()),
+            attack.saturating_sub(penalty),
+            self.dodge_roll_of(target, defenses.as_deref(), at),
+        );
+        if report.result != HitResult::Hit {
+            return;
+        }
+        let bash = (0..stats.melee_dice)
+            .map(|_| match u64::from(stats.melee_dice_sides) {
+                0 => 0,
+                sides => 1 + rolls.below(sides) as u16,
+            })
+            .sum();
+        let units = creature_damage(def, bash, disarmed);
+        self.monster_hit_units(enemy, &mut report, Impact::ordinary(&units));
+        let damage = report.impact_damage();
+        let by = self.culprit(&report.attacker);
+        let mut blasts = Default::default();
+        self.land_blow(enemy, by, |world| {
+            world.hit_in(enemy, damage, KillCredit::Other, &mut blasts)
+        });
+        blasts.resolve(self);
+    }
+}
+
+fn gap(a: Point, b: Point) -> u16 {
+    a.x.abs_diff(b.x).max(a.y.abs_diff(b.y))
+}

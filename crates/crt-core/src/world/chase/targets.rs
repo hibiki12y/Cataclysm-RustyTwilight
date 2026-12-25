@@ -237,7 +237,7 @@ impl World<'_> {
 
     /// Morale and anger. With FACTION_MEMORY the anger against a faction is
     /// only what was saved against it.
-    pub(super) fn temper(&self, m: &Monster<'_>, against: Option<&str>) -> (i32, i32) {
+    pub(in crate::world) fn temper(&self, m: &Monster<'_>, against: Option<&str>) -> (i32, i32) {
         let def = self.monster_definition(m.kind);
         let mood = m.mood();
         let morale = mood.morale.unwrap_or_else(|| def.map_or(0, |d| d.morale));
@@ -317,7 +317,11 @@ impl World<'_> {
     /// The monsters that the faction of this one does not leave alone and
     /// that are near enough to see, the nearest and oldest first. Sight is
     /// not tested here.
-    fn rivals(&self, actor: &Monster<'_>, sight: u16) -> Vec<(u16, usize, usize)> {
+    pub(in crate::world) fn rivals(
+        &self,
+        actor: &Monster<'_>,
+        sight: u16,
+    ) -> Vec<(u16, usize, usize)> {
         let mine = self.faction_of(actor);
         let ridden = self.ridden_slot();
         let mut found: Vec<_> = self

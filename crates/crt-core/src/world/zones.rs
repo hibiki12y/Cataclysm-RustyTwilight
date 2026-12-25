@@ -229,6 +229,7 @@ impl<'a> World<'a> {
         self.resume_food_temperature(&mut next.ground);
         self.remember_stairs(id, &next.map, gates);
         self.departing_pursuit(id, &next.map, gates);
+        self.park_offscreen(id);
 
         // Old sessions suspended a monster's last sighting while away.
         // Layered campaigns age it on the same clock as its stun and rally.

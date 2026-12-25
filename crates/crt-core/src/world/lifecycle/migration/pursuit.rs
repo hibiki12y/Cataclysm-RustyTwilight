@@ -26,7 +26,7 @@ pub(in crate::world::lifecycle) struct Pursuit {
     ticked: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     heard_at: Option<u64>,
-    slots: Vec<usize>,
+    pub(super) slots: Vec<usize>,
 }
 
 impl Pursuit {

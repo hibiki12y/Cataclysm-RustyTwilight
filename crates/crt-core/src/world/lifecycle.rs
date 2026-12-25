@@ -23,7 +23,7 @@ mod harvest;
 pub(super) use fungus::Conversion;
 mod imported;
 mod migration;
-pub use migration::HordeSighting;
+pub use migration::{HordeSighting, OFFSCREEN_MONSTERS, OFFSCREEN_TURNS, OFFSCREEN_ZONES};
 mod native;
 mod offspring;
 pub(super) use offspring::Offspring;
@@ -277,6 +277,9 @@ pub(super) struct Lifecycle {
     zones: BTreeMap<String, Population>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pursuits: BTreeMap<String, migration::Pursuit>,
+    /// The clock and the budget of each place that was left.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    offscreen: BTreeMap<String, migration::Offscreen>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hordes: Option<migration::Hordes>,
 }
@@ -529,6 +532,7 @@ impl World<'_> {
             seed,
             zones: BTreeMap::from([(self.active_zone().into(), start)]),
             pursuits: BTreeMap::new(),
+            offscreen: BTreeMap::new(),
             hordes: None,
         });
         Ok(())

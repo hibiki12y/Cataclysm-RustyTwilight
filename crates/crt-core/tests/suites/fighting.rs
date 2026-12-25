@@ -79,6 +79,8 @@ mod monster_visibility;
 mod npc_combat;
 #[path = "../npc_shooting.rs"]
 mod npc_shooting;
+#[path = "../offscreen_monsters.rs"]
+mod offscreen_monsters;
 #[path = "../ranged.rs"]
 mod ranged;
 #[path = "../ranged_catalog.rs"]

@@ -194,6 +194,20 @@ impl World<'_> {
         }
     }
 
+    /// Put the fields of a parked zone in front, and take them away again.
+    pub(in crate::world) fn swap_parked_fields(&mut self, zone: &str) {
+        let fuel = self.burns_fuel();
+        let Some(e) = &mut self.environment else {
+            return;
+        };
+        let map = &self.map;
+        let fields = e
+            .parked
+            .entry(zone.into())
+            .or_insert_with(|| Fields::new(map, fuel));
+        std::mem::swap(&mut e.here, fields);
+    }
+
     /// Read-only accessor for tests and snapshot validation.
     pub fn parked_field_time(&self, zone: &str) -> Option<u64> {
         self.environment.as_ref()?.parked_at.get(zone).copied()

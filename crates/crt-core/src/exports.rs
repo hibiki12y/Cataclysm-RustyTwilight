@@ -473,3 +473,4 @@ pub use crate::world::{NestDenial, NestReport, NestedItem};
 pub use crate::world::{PetFeedingOutcome, ResidentFeedingOutcome};
 pub use crate::world::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 pub use crate::world::{TurretReport, TurretShot};
+pub use crate::world::{OFFSCREEN_MONSTERS, OFFSCREEN_TURNS, OFFSCREEN_ZONES};

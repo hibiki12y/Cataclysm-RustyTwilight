@@ -158,6 +158,7 @@ pub use super::lifecycle::Rising;
 pub use super::lifecycle::RobotDeployment;
 pub use super::lifecycle::Zlave;
 pub use super::lifecycle::{ButcheryReport, Carved};
+pub use super::lifecycle::{OFFSCREEN_MONSTERS, OFFSCREEN_TURNS, OFFSCREEN_ZONES};
 pub use super::loot_zones::Blueprint;
 pub use super::loot_zones::BlueprintLayout;
 pub use super::loot_zones::LootCatalog;

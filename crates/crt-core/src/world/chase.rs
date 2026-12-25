@@ -240,6 +240,7 @@ impl World<'_> {
                 self.tick_monster_spells();
             }
             self.advance_pursuits(now);
+            self.advance_offscreen(now);
             if self.hp > 0 && self.pet_stairs {
                 self.advance_pet_stairs(start, now);
             }

@@ -722,6 +722,7 @@ impl<'a> World<'a> {
         next.restore_vitamins(&s.vitamins)?;
         next.restore_senses(s.senses.as_ref())?;
         next.validate_pursuits()?;
+        next.validate_offscreen()?;
         next.validate_work_site()?;
         next.restore_pet_stash(self, s.pet_stash_activity.as_ref())?;
         next.restore_animal_work(self, s.animal_work)?;
