@@ -802,3 +802,46 @@ fn target(name: &str, matching: OterMatch) -> TerrainTarget {
         matching,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::data, overmap::RegionCoord, Calendar, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// Refugee center directions use +y as south, so a survivor south of the
+    /// center sees N/NE and a survivor north sees S/SE in Korean and English.
+    #[test]
+    fn refugee_center_direction_uses_north_for_positive_y_and_south_for_negative_y() {
+        let data = data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["...", "...", "..."],
+            "fill_ter": "t_floor",
+            "terrain": {}
+        }))
+        .unwrap();
+        let floor = || World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        let mut world = floor();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.seed_combat(42);
+        world.enable_settlement(Calendar::default()).unwrap();
+        world
+            .enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        world.offer_refuge(1);
+        for (x, y, ko, en) in [
+            (0, 2, "2 북동", "2 NE"),
+            (1, 2, "2 북", "2 N"),
+            (0, -2, "2 남동", "2 SE"),
+            (1, -2, "2 남", "2 S"),
+        ] {
+            let zone = RegionCoord::new(x, y).zone_id();
+            world.enter_zone(&zone, Some(floor())).unwrap();
+            let mut lines = Vec::new();
+            world.find_refugee_center(&mut lines).unwrap();
+            assert_eq!(lines[0].0, format!("피난민 센터를 찾았습니다!  위치: {ko}"));
+            assert_eq!(lines[0].1, format!("REFUGEE CENTER FOUND!  LOCATION: {en}"));
+        }
+    }
+}

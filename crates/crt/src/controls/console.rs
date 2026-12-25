@@ -7,7 +7,7 @@ use super::{
     panels::{Deed, PanelDef, Step},
     Session,
 };
-use crate::view::console::{done, hacked, list};
+use crate::view::console::{done, hacked, list, needs_confirmation};
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "terminal",
@@ -55,6 +55,7 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let world = &mut game.mission.world;
     let at = world.player().neighbor(direction).context("no terminal")?;
     if slot == LOGIN {
+        ensure!(*deed == Deed::Act('.'), "no such action");
         let report = world.hack_terminal(at)?;
         game.tell(hacked(report, ""));
         return Ok(Step::Changed);
@@ -63,6 +64,12 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let view = world.terminal(at).context("no terminal")?;
     let command = view.commands.iter().find(|c| c.option == option);
     let command = command.context("no such command")?;
+    let wanted = if needs_confirmation(command) {
+        'y'
+    } else {
+        '.'
+    };
+    ensure!(*deed == Deed::Act(wanted), "no such action");
     let (action, hack) = (command.action.to_owned(), command.hack.is_some());
     let site = if action == "emerg_ref_center" {
         game.mission.offer_refuge()?
@@ -316,6 +323,7 @@ mod tests {
         assert_eq!(replayed.mission.world.refuge_mission(), Some(&mission));
 
         copy.open_panel(PANEL.id).unwrap();
+        assert!(copy.pick(PANEL.id, contact, 'y').is_err());
         copy.pick(PANEL.id, contact, '.').unwrap();
         assert_eq!(copy.mission.world.refuge_mission(), Some(&mission));
         check_frames(&copy, found);
@@ -332,6 +340,52 @@ mod tests {
         assert!(done.completed_at.is_some(), "{done:?}");
         let arrived = reload(&copy);
         assert_same(&copy, &arrived, "arrived");
+    }
+
+    /// Dangerous commands require 'y' and reject '.', even when choose is
+    /// called directly without an open confirmation prompt.
+    #[test]
+    fn dangerous_command_requires_y_and_rejects_dot() {
+        use crt_core::{character::CharacterProfile, Calendar, World};
+        let (data, maps) = checkout();
+        let map = maps.build_start(data, "silo_finale", 42).unwrap();
+        let at = map
+            .map
+            .annotations()
+            .find(|entry| matches!(&entry.note, Note::Console(_)))
+            .expect("silo console")
+            .position;
+        let beside = Direction::ALL
+            .into_iter()
+            .filter_map(|d| at.neighbor(d))
+            .find(|&p| map.map.standing_cost(p).is_some())
+            .expect("floor beside console");
+        let mut world = World::from_frontier(map, 42, beside).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        let survivor = Survivor::new(data);
+        world.set_survivor(survivor).unwrap();
+        let mut profile = CharacterProfile::valley(survivor, 0);
+        profile.skills.insert("computer".into(), 10);
+        world.enable_training(&profile).unwrap();
+        world.enable_injuries().unwrap();
+        world.seed_combat(42);
+        world.enable_settlement(Calendar::default()).unwrap();
+        world.enable_lifecycle(42).unwrap();
+        let (mut game, _) = self::game(CampaignRules::default());
+        game.mission.world = world;
+        let direction = Direction::ALL
+            .into_iter()
+            .position(|d| game.mission.world.player().neighbor(d) == Some(at))
+            .unwrap();
+        let login = row(direction, LOGIN);
+        game.open_panel(PANEL.id).unwrap();
+        assert!(game.pick(PANEL.id, login, 'y').is_err());
+        game.pick(PANEL.id, login, '.').unwrap();
+        let disarm = command(&game, at, "miss_disarm");
+        assert!(game.pick(PANEL.id, disarm, '.').is_err());
+        assert!(game.mission.world.terminal(at).is_some());
+        game.pick(PANEL.id, disarm, 'y').unwrap();
+        assert!(game.mission.world.terminal(at).is_none());
     }
 
     /// A campaign that begins in a laboratory, walked to a terminal with a
@@ -418,6 +472,8 @@ mod tests {
             vec![text]
         });
         let before = game.mission.world.elapsed_moves();
+        assert!(game.pick(PANEL.id, login, 'y').is_err());
+        assert_eq!(game.mission.world.elapsed_moves(), before);
         send(
             &mut table,
             json!({"cmd": "choose", "panel": "terminal", "row": login, "action": "."}),

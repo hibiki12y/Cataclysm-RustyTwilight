@@ -61,6 +61,11 @@ fn confirmation(action: &str) -> Option<(&'static str, &'static str)> {
     found.map(|&(_, ko, en)| (ko, en))
 }
 
+pub(crate) fn needs_confirmation(command: &CommandView) -> bool {
+    let open = command.hack.is_some_and(|hack| hack.block.is_none());
+    (command.denial.is_none() || open) && confirmation(command.action).is_some()
+}
+
 fn label(language: Language, english: &str) -> String {
     let known = LABELS
         .iter()
@@ -274,7 +279,7 @@ fn command_row(language: Language, command: &CommandView, id: u64, detail: Strin
     let cut = cell != name;
     let mut entry = PanelRow::new(id, [cell + &suffix]);
     entry.enabled = command.denial.is_none() || open.is_some();
-    entry.danger = entry.enabled && confirmation(command.action).is_some();
+    entry.danger = needs_confirmation(command);
     entry.detail = if cut {
         format!("{name}: {detail}")
     } else {

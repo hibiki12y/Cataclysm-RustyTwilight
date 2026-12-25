@@ -91,7 +91,8 @@ impl World<'_> {
             }
         };
         let [x, y] = self.atlas_position();
-        Ok((region - x, -y))
+        // Map coordinates count +y southward, so the north offset is +y.
+        Ok((region - x, y))
     }
 
     pub(super) fn check_refuge(&mut self) {
