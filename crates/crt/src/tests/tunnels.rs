@@ -32,7 +32,12 @@ fn campaign(seed: u64) -> Session<'static> {
     let mission = Start {
         campaign: true,
         seed: Some(seed),
-        survivor: Some(Survivor::new(catalog)),
+        survivor: Some(Survivor {
+            strength: 20,
+            dexterity: 20,
+            melee: 10,
+            ..Survivor::new(catalog)
+        }),
         ..Default::default()
     }
     .build(catalog, Some(maps))
