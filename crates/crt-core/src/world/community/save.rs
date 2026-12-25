@@ -58,6 +58,7 @@ impl World<'_> {
         saved.check_cat_cages(self)?;
         self.validate_native_actions(saved)?;
         self.validate_scenario(saved)?;
+        self.validate_refuge(saved)?;
         self.validate_ranch(saved)?;
         self.validate_ranch_arrivals(saved)?;
         self.validate_drop(saved)?;

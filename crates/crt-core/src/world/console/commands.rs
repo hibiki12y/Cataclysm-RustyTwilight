@@ -38,7 +38,7 @@ pub enum Missing {
     Maps,
     /// BN removes the turrets of the console before it opens the doors.
     Turrets,
-    /// The mission of the refugee center starts only with its scenario.
+    /// A game without residents, or an imported one, cannot place the center.
     RefugeeCenter,
     /// A step of a mission that CRT plays elsewhere.
     Mission,
@@ -68,7 +68,7 @@ const COMMANDS: &[(&str, Effect)] = &[
     ("amigara_log", station(Station::AmigaraLog)),
     ("amigara_start", station(Station::AmigaraStart)),
     ("blood_anal", station(Station::BloodAnal)),
-    ("cascade", todo(Missing::Laboratory)),
+    ("cascade", station(Station::Cascade)),
     ("complete_disable_external_power", todo(Missing::Mission)),
     ("conveyor", station(Station::Conveyor)),
     ("data_anal", station(Station::DataAnal)),
@@ -77,7 +77,7 @@ const COMMANDS: &[(&str, Effect)] = &[
     ("download_software", todo(Missing::Mission)),
     ("elevator_on", todo(Missing::Laboratory)),
     ("emerg_mess", Effect::Text(Fixed::Emergency)),
-    ("emerg_ref_center", todo(Missing::RefugeeCenter)),
+    ("emerg_ref_center", station(Station::Refuge)),
     ("extract_rad_source", station(Station::ExtractRadSource)),
     ("geiger", todo(Missing::Laboratory)),
     ("irradiator", station(Station::Irradiator)),
@@ -86,7 +86,7 @@ const COMMANDS: &[(&str, Effect)] = &[
     ("map_sewer", station(Station::MapSewer)),
     ("map_subway", station(Station::MapSubway)),
     ("maps", station(Station::Maps)),
-    ("miss_disarm", todo(Missing::Laboratory)),
+    ("miss_disarm", station(Station::MissDisarm)),
     // BN leaves floor, not an open door.
     ("open", doors(LOCKED, "t_floor", 25)),
     ("open_disarm", Effect::DisarmDoors { from: LOCKED, to: "t_floor", radius: 25, labpass: false }),
@@ -106,7 +106,7 @@ const COMMANDS: &[(&str, Effect)] = &[
     ("srcf_1_mess", station(Station::Messages(&["scrf_1_mess"]))),
     ("srcf_2_mess", station(Station::Messages(&["scrf_2_1_mess", "scrf_2_2_mess"]))),
     ("srcf_3_mess", station(Station::Messages(&["scrf_3_mess"]))),
-    ("srcf_elevator", todo(Missing::Laboratory)),
+    ("srcf_elevator", station(Station::SrcfElevator)),
     ("srcf_seal", station(Station::SrcfSeal)),
     ("srcf_seal_order", station(Station::Messages(&["scrf_seal_order"]))),
     ("terminate", todo(Missing::Laboratory)),

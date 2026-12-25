@@ -1,0 +1,99 @@
+//! BN `action_srcf_elevator`: one access code powers the elevator controls of
+//! the surface and of the second floor below it.
+
+use anyhow::Result;
+
+use crate::{overmap::levels::LevelCoord, world::World, Point};
+
+const OFF: &str = "t_elevator_control_off";
+const ON: &str = "t_elevator_control";
+const CODE: &str = "sarcophagus_access_code";
+
+type Lines = Vec<(String, String)>;
+
+/// The control of one floor, and whether it has power.
+struct Control {
+    zone: String,
+    at: Point,
+    on: bool,
+}
+
+impl World<'_> {
+    /// Whether two visited maps lie over the same ground.
+    fn same_ground(&self, zone: &str) -> bool {
+        let Some(other) = self.zone_map(zone) else {
+            return false;
+        };
+        match (&self.map.native, &other.native) {
+            (Some(here), Some(there)) => here.origin[..2] == there.origin[..2],
+            (None, None) => LevelCoord::same_column(self.active_zone(), zone),
+            _ => false,
+        }
+    }
+
+    /// The last control of the floor at elevation `z`, as BN keeps the last.
+    fn elevator_control(&self, z: i8) -> Option<Control> {
+        let zones: Vec<_> = self.visited_zones().map(str::to_owned).collect();
+        zones
+            .into_iter()
+            .filter(|zone| self.same_ground(zone))
+            .filter_map(|zone| {
+                let map = self.zone_map(&zone).filter(|map| map.elevation() == z)?;
+                let squares = (0..map.height())
+                    .rev()
+                    .flat_map(|y| (0..map.width()).rev().map(move |x| Point { x, y }));
+                let (at, on) = squares.into_iter().find_map(|p| {
+                    let id = &map.at(p)?.terrain.id;
+                    (id == OFF || id == ON).then(|| (p, id == ON))
+                })?;
+                Some(Control { zone, at, on })
+            })
+            .last()
+    }
+
+    fn power_control(&mut self, control: &Control) -> Result<()> {
+        let data = self.map.catalog();
+        let terrain = data
+            .terrain(ON)
+            .ok_or_else(|| anyhow::anyhow!("missing elevator control"))?;
+        let map = self.zone_map(&control.zone);
+        let mut cell = map
+            .and_then(|map| map.at(control.at))
+            .ok_or_else(|| anyhow::anyhow!("missing elevator square"))?;
+        cell.terrain = terrain;
+        self.edit_floor(&control.zone, control.at, cell)?;
+        self.refresh_senses();
+        Ok(())
+    }
+
+    pub(super) fn power_elevator(&mut self, lines: &mut Lines) -> Result<()> {
+        let mut say = |ko: &str, en: &str| lines.push((ko.to_owned(), en.to_owned()));
+        let (Some(surface), Some(below)) = (self.elevator_control(0), self.elevator_control(-2))
+        else {
+            say(
+                "승강기 제어망에 연결할 수 없습니다!",
+                "Elevator control network unreachable!",
+            );
+            return Ok(());
+        };
+        if !surface.on && !below.on {
+            let code = self.map.catalog().item_kind(CODE);
+            if !code.is_some_and(|code| self.count(code) > 0 && self.consume(code)) {
+                say("접근 코드가 필요합니다!", "Access code required!");
+                return Ok(());
+            }
+        }
+        for control in [&surface, &below] {
+            if !control.on {
+                self.power_control(control)?;
+            }
+        }
+        say("전원:  예비 전력만", "Power:         Backup Only");
+        say("방사선:  매우 위험", "Radiation Level:  Very Dangerous");
+        say("작동:  강제 조작", "Operational:   Overridden");
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

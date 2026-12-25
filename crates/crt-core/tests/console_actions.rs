@@ -56,6 +56,19 @@ fn secured(
         thing("black_box"),
         thing("black_box_transcript"),
         thing("cobalt_60"),
+        thing("apple"),
+        thing("irradiated_apple"),
+        thing("mininuke"),
+        furniture("f_counter"),
+        json!({"type":"COMESTIBLE","id":"sewage","name":"sewage","comestible_type":"DRINK",
+            "volume":"250 ml","weight":"250 g","phase":"liquid","charges":1}),
+        json!({"type":"trap","id":"tr_portal","name":"portal","color":"magenta","symbol":"^",
+            "visibility":2,"avoidance":30,"difficulty":99,"action":"portal"}),
+        json!({"type":"trap","id":"tr_goo","name":"goo","color":"dark_gray","symbol":"^",
+            "visibility":2,"avoidance":15,"difficulty":99,"action":"goo"}),
+        json!({"type":"MONSTER","id":"mon_blank","name":"blank","speed":100,"hp":10}),
+        json!({"type":"monstergroup","name":"GROUP_NETHER","default":"mon_blank",
+            "monsters":[{"monster":"mon_blank","freq":1000}]}),
         json!({"type":"MONSTER","id":"mon_amigara_horror","name":"horror","speed":0,"hp":10,
             "flags":["IMMOBILE"]}),
         json!({"type":"snippet","category":"sr1_mess","text":["first report"]}),
@@ -67,8 +80,9 @@ fn secured(
                 "failures":failures}},
             "terrain":{"G":"t_reinforced_glass","H":"t_reinforced_glass_shutter",
                 "O":"t_reinforced_glass_shutter_open","P":"t_rad_platform","R":"t_floor_red",
-                "N":"t_floor_green","B":"t_floor_blue","f":"t_fault","r":"t_rock_floor"},
-            "furniture":{"C":"f_centrifuge"}}}),
+                "N":"t_floor_green","B":"t_floor_blue","f":"t_fault","r":"t_rock_floor",
+                "S":"t_sewage_pump","T":"t_radio_tower"},
+            "furniture":{"C":"f_centrifuge","k":"f_counter"}}}),
     ];
     for (id, cost) in [
         ("t_floor", 2),
@@ -86,6 +100,10 @@ fn secured(
         ("t_dirt", 2),
         ("t_fault", 0),
         ("t_rock_floor", 2),
+        ("t_sewage_pump", 0),
+        ("t_radio_tower", 0),
+        ("t_elevator_control_off", 0),
+        ("t_elevator_control", 0),
     ] {
         content.push(terrain(id, cost));
     }
@@ -104,6 +122,18 @@ impl Fixture {
         world.enable_wave(wave).unwrap();
         world.seed_combat(42);
         world.enable_settlement(Calendar::default()).unwrap();
+        world
+    }
+
+    /// Fields and traps too, which a cascade or meltdown leaves.
+    fn open_world(&self) -> World<'_> {
+        let mut world = self.world();
+        world.set_survivor(Survivor::new(&self.data)).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
+        world.enable_environment(Calendar::default(), 42).unwrap();
+        world.enable_traps(42).unwrap();
         world
     }
 
@@ -340,15 +370,12 @@ fn an_earlier_campaign_runs_no_new_command() {
 fn the_other_commands_stay_unavailable() {
     use MissingCommand::{Laboratory, RefugeeCenter};
     let rest = [
-        ("cascade", Laboratory),
         ("deactivate_shock_vent", Laboratory),
         ("elevator_on", Laboratory),
         ("emerg_ref_center", RefugeeCenter),
         ("geiger", Laboratory),
         ("list_bionics", Laboratory),
-        ("miss_disarm", Laboratory),
         ("portal", Laboratory),
-        ("srcf_elevator", Laboratory),
         ("terminate", Laboratory),
     ];
     let names: Vec<_> = rest.iter().map(|&(name, _)| name).collect();
@@ -394,4 +421,109 @@ fn a_failed_hack_can_wake_the_fault() {
     assert_eq!(save(&next), saved);
     next.advance_time(50 * 100).unwrap();
     assert!(next.terminal(AT).unwrap().commands.len() == 1);
+}
+
+/// What: the sample command puts sewage on each counter beside the pump. Why:
+/// BN `action_sample`. How: two counters, one far from the pump.
+#[test]
+fn sewage_samples_land_on_the_counters_by_the_pump() {
+    let (near, far) = (p(6, 5), p(9, 9));
+    let data = fixture(
+        "sample",
+        &["sample"],
+        &[(p(5, 5), 'S'), (near, 'k'), (far, 'k')],
+    );
+    let mut world = data.world();
+    run(&mut world, "sample");
+    let world = data.reload(&world);
+    assert!(holds(&world, near, "sewage"));
+    assert!(!holds(&world, far, "sewage"));
+}
+
+/// What: the irradiator turns food on its platform into irradiated food. Why:
+/// BN `action_irradiator`. How: one apple, then the save.
+#[test]
+fn the_irradiator_changes_what_lies_on_the_platform() {
+    let platform = p(9, 7);
+    let data = fixture("irradiate", &["irradiator", "shutters"], &[(platform, 'P')]);
+    let mut world = data.world();
+    let lines = run(&mut world, "irradiator");
+    assert!(
+        lines.contains(&"ERROR: Processing platform empty.".into()),
+        "{lines:?}"
+    );
+    item(&mut world, platform, "apple");
+    let lines = run(&mut world, "irradiator");
+    assert!(
+        lines.contains(&"PROCESSING\u{2026}  CYCLE COMPLETE.".into()),
+        "{lines:?}"
+    );
+    let world = data.reload(&world);
+    assert!(holds(&world, platform, "irradiated_apple"));
+    assert_eq!(actions(&world), ["irradiator", "shutters"]);
+}
+
+/// What: a warhead on the platform breaks the whole menu. Why: BN's accident
+/// clears the options. How: the saved menu after a load.
+#[test]
+fn a_warhead_on_the_platform_ends_the_console() {
+    let platform = p(9, 7);
+    let data = fixture("meltdown", &["irradiator", "shutters"], &[(platform, 'P')]);
+    let mut world = data.open_world();
+    item(&mut world, platform, "mininuke");
+    run_and_lose(&mut world, "irradiator");
+    let saved = save(&world);
+    let mut next = data.open_world();
+    next.restore_snapshot(&serde_json::from_value(saved.clone()).unwrap(), |_| {
+        unreachable!("one zone")
+    })
+    .unwrap();
+    assert_eq!(save(&next), saved);
+    assert!(next.terminal(AT).is_none());
+}
+
+/// What: disarming the missile empties the menu and breaks the consoles. Why:
+/// BN `action_miss_disarm`. How: the saved menu after a load.
+#[test]
+fn disarming_the_missile_ends_the_console() {
+    let data = fixture("disarm", &["miss_disarm", "shutters"], &[]);
+    let mut world = data.world();
+    run_and_lose(&mut world, "miss_disarm");
+    assert_eq!(terrain(&world, AT), "t_console_broken");
+    let world = data.reload(&world);
+    assert!(world.terminal(AT).is_none());
+}
+
+/// What: the cascade tears the ground around a radio tower. Why: BN
+/// `resonance_cascade` leaves fields, portals, goo and creatures. How: count
+/// them after a load of the changed world.
+#[test]
+fn the_cascade_leaves_anomalies_that_a_save_keeps() {
+    let data = fixture("cascade", &["cascade"], &[(p(12, 12), 'T')]);
+    let mut world = data.open_world();
+    run(&mut world, "cascade");
+    let marks = |world: &World<'_>| {
+        let mut found = (0, world.monsters().len());
+        for y in 4..20 {
+            for x in 4..20 {
+                found.0 += world.fields_at(p(x, y)).count();
+            }
+        }
+        found
+    };
+    let (fields, monsters) = marks(&world);
+    assert!(fields > 0 && monsters > 0, "{fields} {monsters}");
+    let saved = save(&world);
+    let text = saved.to_string();
+    assert!(
+        text.contains("tr_portal") && text.contains("tr_goo"),
+        "{text}"
+    );
+    let mut next = data.open_world();
+    next.restore_snapshot(&serde_json::from_value(saved.clone()).unwrap(), |_| {
+        unreachable!("one zone")
+    })
+    .unwrap();
+    assert_eq!(save(&next), saved);
+    assert_eq!(marks(&next), (fields, monsters));
 }

@@ -71,6 +71,7 @@ impl World<'_> {
     pub(super) fn record_visits(&mut self) {
         self.record_safety();
         self.check_scenario();
+        self.check_refuge();
         let Some(c) = &self.community else { return };
         if !c.state.npcs.iter().any(|n| {
             n.quest.as_ref().is_some_and(|q| {

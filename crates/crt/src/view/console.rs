@@ -27,7 +27,10 @@ const ROW: usize = 50;
 /// Korean names for frequent commands of BN. Another name stays in English.
 const LABELS: &[(&str, &str)] = &[
     ("Contact Us", "연락처"),
+    ("Activate Resonance Cascade", "공명 폭포 일으키기"),
+    ("COMMAND: REACTIVATE ELEVATOR", "명령: 승강기 재가동"),
     ("Disable External Power", "외부 전원 차단"),
+    ("Disarm Missile", "미사일 해체"),
     ("Emergency Message", "비상 안내"),
     ("Funeral Toll", "장례 종"),
     ("Gathering Toll", "집회 종"),
@@ -37,6 +40,31 @@ const LABELS: &[(&str, &str)] = &[
     ("View Research Logs", "연구 기록 보기"),
     ("Wedding Toll", "결혼 종"),
 ];
+
+/// Commands that BN asks about first. Their rows run with Y only.
+const CONFIRM: &[(&str, &str, &str)] = &[
+    (
+        "cascade",
+        "경고: 공명 폭포는 매우 위험합니다!",
+        "WARNING: Resonance cascade carries severe risk!",
+    ),
+    (
+        "extract_rad_source",
+        "되돌릴 수 없습니다. 방사성 물질을 꺼냅니까?",
+        "Operation irreversible.  Extract radioactive material?",
+    ),
+    ("miss_disarm", "미사일을 해체합니까?", "Disarm missile."),
+];
+
+fn confirmation(action: &str) -> Option<(&'static str, &'static str)> {
+    let found = CONFIRM.iter().find(|(name, ..)| *name == action);
+    found.map(|&(_, ko, en)| (ko, en))
+}
+
+pub(crate) fn needs_confirmation(command: &CommandView) -> bool {
+    let open = command.hack.is_some_and(|hack| hack.block.is_none());
+    (command.denial.is_none() || open) && confirmation(command.action).is_some()
+}
 
 fn label(language: Language, english: &str) -> String {
     let known = LABELS
@@ -251,6 +279,7 @@ fn command_row(language: Language, command: &CommandView, id: u64, detail: Strin
     let cut = cell != name;
     let mut entry = PanelRow::new(id, [cell + &suffix]);
     entry.enabled = command.denial.is_none() || open.is_some();
+    entry.danger = needs_confirmation(command);
     entry.detail = if cut {
         format!("{name}: {detail}")
     } else {
@@ -269,12 +298,18 @@ fn detail(
     let tr = |ko, en| language.text(ko, en).to_owned();
     let security = view.security;
     match command.denial {
-        None => format!(
-            "{} {}{}",
-            tr("시간", "time"),
-            seconds(elapsed(command.cost).into()),
-            tr("초", "s")
-        ),
+        None => {
+            let time = format!(
+                "{} {}{}",
+                tr("시간", "time"),
+                seconds(elapsed(command.cost).into()),
+                tr("초", "s")
+            );
+            match confirmation(command.action) {
+                Some((ko, en)) => format!("{} Y: {time}", tr(ko, en)),
+                None => time,
+            }
+        }
         Some(CommandDenial::Login) if around.homestead => tr(
             "거점 메뉴의 Z로 이 단말기를 해킹할 수 있습니다.",
             "Hack this terminal with Z in the homestead menu.",
@@ -331,8 +366,8 @@ fn detail(
                 "Switching off the turrets is not possible yet.",
             ),
             MissingCommand::RefugeeCenter => tr(
-                "진행 중에 난민 센터 의뢰를 받을 수 없습니다.",
-                "The refugee center mission cannot start during play.",
+                "이 게임에는 난민 센터를 둘 곳이 없습니다.",
+                "This game has no place for the refugee center.",
             ),
             MissingCommand::Mission => tr(
                 "의뢰용 명령입니다. 이 단말기에서는 쓸 수 없습니다.",
@@ -635,6 +670,34 @@ mod tests {
                 }
                 check(language, &text);
             }
+        }
+    }
+
+    /// The commands that BN asks about first are dangerous rows, so only Y
+    /// runs them. Their question is whole in the detail at both sizes.
+    #[test]
+    fn a_command_that_cannot_be_undone_asks_first() {
+        for &(action, ko, en) in CONFIRM {
+            let mut view = terminal(0, None);
+            view.commands[0] = CommandView {
+                action,
+                denial: None,
+                ..view.commands[0]
+            };
+            frames(
+                &view,
+                None,
+                |rows| {
+                    let row = rows.len() - 1;
+                    assert!(rows[row].danger && rows[row].detail.contains("Y:"));
+                    row
+                },
+                |language, text| {
+                    let packed: String = text.split_whitespace().collect();
+                    let question: String = language.text(ko, en).split_whitespace().collect();
+                    assert!(packed.contains(&question), "{text}");
+                },
+            );
         }
     }
 
