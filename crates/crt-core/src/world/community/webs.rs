@@ -49,7 +49,7 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn enter_resident_web(&mut self, id: u32) {
-        if !self.resident_webs_enabled() {
+        if !self.resident_webs_enabled() || self.is_hallu_npc_id(id) {
             return;
         }
         let n = self.npc(id).expect("resident");

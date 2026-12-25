@@ -87,12 +87,15 @@ impl World<'_> {
             self.items.batches.insert(id, batch);
         }
         if let Some(id) = outfit.weapon {
-            self.items.equip_weapon(Some(id));
+            let kind = self.instance(id).context("missing weapon")?.kind;
+            if self.weapon_stats(kind).is_some() || self.item_id(kind) == "e_handcuffs" {
+                self.items.equip_weapon(Some(id));
+            }
         }
         for &id in &outfit.worn {
             let kind = self.instance(id).context("missing garment")?.kind;
             if let Some(stats) = self.armor_stats(kind) {
-                if self.free_armor_slot(kind, stats) {
+                if self.free_armor_slot(kind, stats) && self.wear_denial_of(kind).is_none() {
                     self.items.worn = self.wearing(id, stats);
                 }
             }

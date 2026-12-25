@@ -115,6 +115,7 @@ pub(super) struct Body {
 #[serde(default, deny_unknown_fields)]
 pub(super) struct Stand {
     dexterity: u8,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     skills: BTreeMap<String, u8>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     styles: Vec<String>,
@@ -348,12 +349,18 @@ impl World<'_> {
             || self.rc_controller().is_some()
             || self.swimming()
             || self.webbed() > 0
+            || self
+                .weapon()
+                .is_some_and(|k| self.item_id(k) == "e_handcuffs")
             || npc.webbed > 0
             || self.is_vehicle_passenger(id)
         {
             return Err(NotFree);
         }
-        if self.current_craft().is_some() || self.instances().any(|i| self.fuse_burning(i.id)) {
+        if self.current_craft().is_some()
+            || self.current_work().is_some()
+            || self.instances().any(|i| self.fuse_burning(i.id))
+        {
             return Err(Busy);
         }
         #[cfg(feature = "lua")]
@@ -831,6 +838,8 @@ impl World<'_> {
         placed.features.orders = None;
         placed.features.labor = None;
         placed.features.combat = None;
+        placed.features.ails = None;
+        placed.features.bile = None;
         placed.features.fetched = None;
         placed.features.restock = None;
         placed.features.talk = None;
@@ -891,6 +900,9 @@ impl World<'_> {
             self.project(&mut back, &current);
             back.features.stand = Some(self.stand_of(&current, true));
         }
+        if back.gear != original.gear {
+            back.features.combat = None;
+        }
         if no_npc_food {
             sated_npc_needs(&mut back);
         }
@@ -906,6 +918,8 @@ impl World<'_> {
         self.put_on_outfit(&body.outfit)?;
         self.player = left.position;
         *self.npc_mut(slot) = back;
+        self.prune_expired_ails(slot);
+        self.wear_off_bile(slot);
         self.invalidate_visibility();
         self.observe();
         Ok(())
@@ -979,5 +993,155 @@ mod tests {
         w.npc_mut(b).zone = w.active_zone().to_owned();
         w.npc_mut(b).webbed = 1;
         assert_eq!(w.control_npc(c), Err(ControlRefusal::NotFree));
+    }
+
+    /// Taking control clears transient `ails`, `bile`, and `combat` on the
+    /// left body, and returning prunes expired `ails`/`bile` and drops stale
+    /// `combat` if the companion's gear changed while controlled.
+    #[test]
+    fn control_clears_transient_ails_bile_and_combat_on_swap_and_return() {
+        use crate::{
+            world::community::{ails::ResidentAil, combat::Combat},
+            Calendar, CombatCondition,
+        };
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["......", "......", "......"],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let make = || {
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.seed_combat(7);
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_environment(Calendar::default(), 7).unwrap();
+            w.enable_community(data.community_catalog().unwrap())
+                .unwrap();
+            w
+        };
+        let resume = |w: &World<'_>, mut fresh: World<'static>| {
+            let snap = w.snapshot().unwrap();
+            fresh.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+            fresh
+        };
+        let mut w = make();
+        let id = w
+            .spawn_npc("survivor_camper", Point { x: 2, y: 1 })
+            .unwrap();
+        let origin = w.clone();
+        w.interact_npc(id, super::super::NpcAction::Follow).unwrap();
+        w.afflict_resident(id, ResidentAil::Poison, 5);
+        w.soil_resident(id, CombatCondition::Blinded);
+        let held = w.npc(id).unwrap().gear.as_ref().and_then(|g| g.weapon);
+        let grip = held.map_or_else(|| json!("fists"), |w| json!({ "item": w }));
+        let combat: Combat = serde_json::from_value(json!({ "grip": grip })).unwrap();
+        w.npc_mut(id).features.combat = Some(combat);
+
+        w.control_npc(id).unwrap();
+        let left = w.npc(id).unwrap();
+        assert!(left.features.ails.is_none());
+        assert!(left.features.bile.is_none());
+        assert!(left.features.combat.is_none());
+        let mut w = resume(&w, origin.clone());
+
+        // Advance past both 5s poison and boomer blind, and drop the companion's weapon.
+        w.advance_time(60_000).unwrap();
+        if let Some(wid) = w.weapon_instance() {
+            let at = w.player();
+            let _ = w.apply(crate::Action::Drop {
+                id: wid,
+                count: 1,
+                position: at,
+            });
+        }
+        w.control_npc(id).unwrap();
+        let back = w.npc(id).unwrap();
+        assert!(back.features.ails.is_none());
+        assert!(back.features.bile.is_none());
+        assert!(back.features.combat.is_none());
+        let _ = resume(&w, origin);
+    }
+
+    /// Direct control refuses wielded `e_handcuffs` (`NotFree`) and active
+    /// work-engine jobs (`Busy`), omits empty `stand.skills` from snapshots,
+    /// and `put_on_outfit` refuses a second `ONLY_ONE` garment.
+    #[test]
+    fn control_refuses_handcuffs_active_work_and_enforces_wear_denial() {
+        use crate::world::work::{Answer, Order, Target, Worker};
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["......", "......", "......"],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        let id = w
+            .spawn_npc("survivor_camper", Point { x: 2, y: 1 })
+            .unwrap();
+        let p1 = w
+            .give_starting_item(data.item_kind("backpack_hiking").unwrap())
+            .unwrap();
+        let p2 = w
+            .give_starting_item(data.item_kind("backpack_hiking").unwrap())
+            .unwrap();
+        let kit = w
+            .give_starting_item(data.item_kind("survivor_hairtrimmer").unwrap())
+            .unwrap();
+        let cuffs = w
+            .give_starting_item(data.item_kind("e_handcuffs").unwrap())
+            .unwrap();
+        w.interact_npc(id, super::super::NpcAction::Follow).unwrap();
+
+        // Empty `Stand::skills` is omitted from serialized JSON.
+        w.control_npc(id).unwrap();
+        let snap: serde_json::Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        assert!(snap["community"]["npcs"][0]["features"]["stand"]
+            .get("skills")
+            .is_none());
+        w.control_npc(id).unwrap();
+
+        // `put_on_outfit` rejects a second `ONLY_ONE` garment.
+        let wore = w.apply(crate::Action::ToggleInstance(p1));
+        assert!(matches!(wore, crate::Outcome::Worn(_)), "{wore:?}");
+        assert_eq!(w.worn_armor_ids().count(), 1);
+        let mut outfit = w.stow_outfit();
+        outfit.carried.retain(|&x| x != p2);
+        outfit.worn.push(p2);
+        w.put_on_outfit(&outfit).unwrap();
+        let worn: Vec<u64> = w.worn_armor_ids().collect();
+        assert_eq!(worn.len(), 1);
+        assert!(w.instance(p2).is_some_and(|it| !it.equipped));
+
+        // Active work job refuses control (`Busy`).
+        w.start_work(
+            "haircut",
+            Order {
+                worker: Worker::Survivor,
+                target: Target::Item(kit),
+                pick: String::new(),
+                tool: None,
+                answer: Answer::None,
+            },
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(w.control_check(id), Err(ControlRefusal::Busy));
+        w.cancel_work();
+
+        // Wielded `e_handcuffs` refuses control (`NotFree`).
+        w.items.equip_weapon(Some(cuffs));
+        assert_eq!(w.weapon_instance(), Some(cuffs));
+        assert_eq!(w.control_check(id), Err(ControlRefusal::NotFree));
     }
 }

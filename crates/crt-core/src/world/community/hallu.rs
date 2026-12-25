@@ -293,4 +293,54 @@ mod tests {
         }
         assert!(spoke, "expected resident hallu speech line during comeup");
     }
+
+    /// What: hallucination NPCs never enter webs, take boomer bile, gain
+    /// moves, witness thefts, or inherit dead faction members' goods.
+    #[test]
+    fn hallu_npc_ignores_webs_bile_moves_and_ownership() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows": ["....."], "fill_ter": "t_floor"})).unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.seed_combat(7);
+        let cal = Calendar::default();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_senses(cal).unwrap();
+        w.enable_environment(cal, 7).unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        w.enable_hazard_fields().unwrap();
+        w.enable_web_fields().unwrap();
+        w.enable_resident_webs().unwrap();
+        assert!(w.ownership_enabled());
+
+        let h = w.spawn_hallucination_npc(Point { x: 2, y: 0 }).unwrap();
+        let faction = w.npc(h).unwrap().faction.clone();
+        w.place_field(Point { x: 2, y: 0 }, "fd_web", 3).unwrap();
+        w.enter_resident_web(h);
+        w.soil_resident(h, crate::CombatCondition::Blinded);
+        w.npc_mut(h).moves = 50;
+        w.advance_npc_turn();
+        let hallu = w.npc(h).unwrap();
+        assert_eq!(hallu.webbed, 0);
+        assert!(hallu.features.bile.is_none());
+        assert_eq!(hallu.moves, 0);
+
+        // `hallu_npc` must not witness theft or inherit goods from a dead ally.
+        assert!(!w.witness_theft(&faction));
+        let apple = data.item_kind("apple").unwrap();
+        let item_id = w.give_starting_item(apple).unwrap();
+        let victim = w
+            .spawn_npc("survivor_camper", Point { x: 3, y: 0 })
+            .unwrap();
+        w.npc_mut(victim).faction = faction.clone();
+        w.bequeath(victim, &[item_id]);
+        assert!(w.item_owner(item_id).is_none());
+    }
 }

@@ -287,7 +287,9 @@ impl World<'_> {
         let zone = self.active_zone();
         let mut seen: Vec<_> = self
             .npcs()
-            .filter(|n| n.alive() && n.zone == zone && n.faction == owner)
+            .filter(|n| {
+                n.alive() && n.zone == zone && n.faction == owner && !self.is_hallu_npc_id(n.id)
+            })
             .filter(|n| self.resident_sees(n.id, self.player))
             .map(|n| {
                 let far = n.position.x.abs_diff(self.player.x);
@@ -486,9 +488,9 @@ impl World<'_> {
         let Some(faction) = self.npc(resident).map(|n| n.faction.clone()) else {
             return;
         };
-        let heirs = self
-            .npcs()
-            .any(|n| n.id != resident && n.alive() && n.faction == faction);
+        let heirs = self.npcs().any(|n| {
+            n.id != resident && n.alive() && n.faction == faction && !self.is_hallu_npc_id(n.id)
+        });
         if !self.ownership_enabled() || !heirs || FREE.contains(&faction.as_str()) {
             return;
         }

@@ -52,6 +52,9 @@ impl Npc {
 
 impl World<'_> {
     pub(in crate::world) fn soil_resident(&mut self, id: u32, kind: CombatCondition) {
+        if self.is_hallu_npc_id(id) {
+            return;
+        }
         let until = self.elapsed_moves + moves(kind.burst_seconds());
         let Bile(effects) = self
             .npc_mut(id)
@@ -87,7 +90,7 @@ impl World<'_> {
             .map(|n| (n.position, GOO_GLOW))
     }
 
-    fn wear_off_bile(&mut self, id: u32) {
+    pub(super) fn wear_off_bile(&mut self, id: u32) {
         let now = self.elapsed_moves;
         let npc = self.npc_mut(id);
         let Some(Bile(effects)) = &mut npc.features.bile else {

@@ -175,6 +175,10 @@ impl World<'_> {
                 }
             }
         }
+        self.prune_expired_ails(id);
+    }
+
+    pub(super) fn prune_expired_ails(&mut self, id: u32) {
         let now = self.elapsed_moves;
         let npc = self.npc_mut(id);
         let dead = !npc.alive();
