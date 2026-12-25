@@ -42,7 +42,8 @@ pub(crate) fn row(direction: usize, slot: u64) -> u64 {
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    if *deed != Deed::Act('.') {
+    // The panel takes Y for the rows that BN asks about, and '.' for others.
+    if !matches!(deed, Deed::Act('.' | 'y')) {
         bail!("no such action");
     }
     let row = row.checked_sub(1).context("no such command")?;
@@ -63,11 +64,18 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let command = view.commands.iter().find(|c| c.option == option);
     let command = command.context("no such command")?;
     let (action, hack) = (command.action.to_owned(), command.hack.is_some());
+    let site = if action == "emerg_ref_center" {
+        game.mission.offer_refuge()?
+    } else {
+        None
+    };
+    let world = &mut game.mission.world;
     let message = if hack {
         hacked(world.hack_command(at, option)?, &action)
     } else {
         done(world.run_terminal(at, option)?, &action)
     };
+    game.mission.keep_refuge(site);
     game.tell(message);
     Ok(Step::Changed)
 }
@@ -86,7 +94,9 @@ mod tests {
         mission::{CampaignRules, Start},
         view::{snapshot::Snapshot, Language, View},
     };
-    use crt_core::{annotations::Note, character::CharacterOptions, Point, Survivor, Wave};
+    use crt_core::{
+        annotations::Note, character::CharacterOptions, overmap::RegionCoord, Point, Survivor, Wave,
+    };
     use serde_json::json;
     use unicode_width::UnicodeWidthStr;
 
@@ -235,13 +245,13 @@ mod tests {
         let (mut game, at) = game(CampaignRules::default());
         let mut table = Table::new(&game);
         game.open_panel(PANEL.id).unwrap();
-        let blocked = command(&game, at, "emerg_ref_center");
+        let blocked = command(&game, at, "complete_disable_external_power");
         game.pick(PANEL.id, blocked, super::super::panels::SELECT)
             .unwrap();
         check_frames(&game, |language| {
             let text = language.text(
-                "진행 중에 난민 센터 의뢰를 받을 수 없습니다.",
-                "The refugee center mission cannot start during play.",
+                "의뢰용 명령입니다. 이 단말기에서는 쓸 수 없습니다.",
+                "A mission command. It does not work from this list.",
             );
             vec![text.to_owned()]
         });
@@ -271,6 +281,57 @@ mod tests {
         let free = command(&game, at, "emerg_mess");
         let mut copy = reload(&game);
         assert!(copy.replay(&format!("{{terminal:{free}:a}}")).is_err());
+    }
+
+    /// "Contact Us" gives the way to the refugee center once. The region east
+    /// takes the center, a save and a replay keep the mission, a second call
+    /// reports the same place, and walking there completes it.
+    #[test]
+    fn the_shelter_computer_sends_the_survivor_to_the_refugee_center() {
+        let (mut game, at) = game(CampaignRules::default());
+        game.open_panel(PANEL.id).unwrap();
+        let contact = command(&game, at, "emerg_ref_center");
+        assert_eq!(game.mission.world.refuge_mission(), None);
+        game.pick(PANEL.id, contact, super::super::panels::SELECT)
+            .unwrap();
+        game.pick(PANEL.id, contact, '.').unwrap();
+        let found = |language: Language| {
+            let text = language.text(
+                "피난민 센터를 찾았습니다!  위치: 1 동",
+                "REFUGEE CENTER FOUND!  LOCATION: 1 E",
+            );
+            vec![text.to_owned()]
+        };
+        check_frames(&game, found);
+        let region = RegionCoord::new(1, 0);
+        let mission = game.mission.world.refuge_mission().unwrap().clone();
+        assert_eq!((mission.region, mission.completed_at), (1, None));
+
+        let mut copy = reload(&game);
+        assert_same(&game, &copy, "given");
+        let (mut replayed, _) = self::game(CampaignRules::default());
+        replayed
+            .replay(&format!("{{terminal:{contact}:.}}"))
+            .unwrap();
+        assert_eq!(replayed.mission.world.refuge_mission(), Some(&mission));
+
+        copy.open_panel(PANEL.id).unwrap();
+        copy.pick(PANEL.id, contact, '.').unwrap();
+        assert_eq!(copy.mission.world.refuge_mission(), Some(&mission));
+        check_frames(&copy, found);
+        copy.cancel();
+
+        let gate = copy.mission.region_exit(Direction::East).unwrap();
+        let route = copy.mission.world.walking_route(gate).expect("a way out");
+        for direction in route.steps {
+            copy.key(step_key(direction)).unwrap();
+        }
+        copy.key('d').unwrap();
+        assert_eq!(copy.mission.world.active_zone(), region.zone_id());
+        let done = copy.mission.world.refuge_mission().unwrap();
+        assert!(done.completed_at.is_some(), "{done:?}");
+        let arrived = reload(&copy);
+        assert_same(&copy, &arrived, "arrived");
     }
 
     /// A campaign that begins in a laboratory, walked to a terminal with a

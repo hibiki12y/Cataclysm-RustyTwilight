@@ -4,7 +4,9 @@
 //! it is saved.
 
 mod amigara;
+mod cascade;
 mod commands;
+mod elevator;
 mod failures;
 mod laboratory;
 mod security;
@@ -15,9 +17,11 @@ use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 pub(super) use self::amigara::AMIGARA_HORROR;
+pub(super) use self::cascade::CASCADE_BIRTH;
 use self::commands::Effect;
 pub use self::commands::Missing;
 pub(super) use self::failures::CONSOLE_FAILURE;
+use self::laboratory::Station;
 use super::{
     features::subsystem::Subsystem, gates, movement::elapsed_at_speed, settlement::index, World,
     MOVES_PER_TURN,
@@ -507,6 +511,9 @@ impl<'a> World<'a> {
             Effect::Todo(why) => Some(*why),
             Effect::Station(station) if !self.has_console_stations() => {
                 Some(station.older_reason())
+            }
+            Effect::Station(Station::Refuge) if !self.knows_refuge() => {
+                Some(Missing::RefugeeCenter)
             }
             Effect::DisarmDoors { .. } | Effect::ReleaseDisarm
                 if !self.in_wave(gates::LUA_CONSOLE_DESPAWN) =>

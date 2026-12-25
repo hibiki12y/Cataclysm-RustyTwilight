@@ -13,6 +13,7 @@ mod memorial;
 mod powers;
 pub(crate) use powers::PowerOptions;
 mod ranged;
+mod refuge;
 mod sector;
 mod unfinished;
 

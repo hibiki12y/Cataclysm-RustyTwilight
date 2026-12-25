@@ -1273,6 +1273,19 @@ impl View {
                 ];
             }
         }
+        let refuge = world.refuge_mission().map(|q| {
+            let status = match q.completed_at {
+                Some(_) => tr("완료", "Complete"),
+                None => tr("동쪽", "East"),
+            };
+            self.paint(
+                AMBER,
+                line(&format!(
+                    "{}   {status}",
+                    tr("피난민 센터", "Refugee center")
+                )),
+            )
+        });
         let scenario = world.scenario_mission().and_then(|q| {
             let def = world.mission_definition(&q.id)?;
             let status = if q.completed_at.is_some() {
@@ -1291,9 +1304,13 @@ impl View {
                 )),
             ))
         });
+        let scenario: Vec<_> = scenario.into_iter().chain(refuge).collect();
         let Some(npc) = menu.selected(world) else {
-            if let Some(text) = scenario {
-                return vec![title, rule, text, close];
+            if !scenario.is_empty() {
+                let mut shown = vec![title, rule];
+                shown.extend(scenario);
+                shown.push(close);
+                return shown;
             }
             return vec![
                 title,
@@ -1850,10 +1867,8 @@ impl View {
             )));
             reserved += 2;
         }
-        if let Some(text) = scenario {
-            lines.push(text);
-            reserved += 1;
-        }
+        reserved += u16::try_from(scenario.len()).unwrap_or_default();
+        lines.extend(scenario);
         if let Some(c) = npc.native_contact.as_ref().filter(|_| menu.input == Talk) {
             lines.push(line(&format!(
                 "BN {} {:+}  {} {:+}  {} {:+}  {} {:+}",

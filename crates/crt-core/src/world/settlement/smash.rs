@@ -920,6 +920,15 @@ impl<'a> World<'a> {
         gaps.extend(below);
     }
 
+    /// BN `map::destroy` of one square of the active floor.
+    pub(in crate::world) fn raze_square(&mut self, at: Point, rolls: &mut Random) {
+        let zone = self.active_zone().to_owned();
+        let mut hurts = Vec::new();
+        self.raze(&Spot { zone, at }, rolls, &mut hurts);
+        self.deal(hurts);
+        self.refresh_senses();
+    }
+
     /// BN `map::destroy`.
     fn raze(&mut self, spot: &Spot, rolls: &mut Random, hurts: &mut Vec<Hurt>) -> Razed {
         let solid = self.cell_at(spot).is_some_and(|c| c.move_cost().is_none());

@@ -83,16 +83,18 @@ impl Area {
                 && self.removed.iter().all(|key| self.placed.contains_key(key)),
             "invalid or repeated removed trap"
         );
-        ensure!(
-            world.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_SPECIAL)
-                || self.markers.is_empty(),
-            "construction markers require items-construction-special rules"
-        );
+        let built = world.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_SPECIAL);
+        let torn = world.in_wave(crate::world::gates::W_CONSOLE_ACTIONS);
         let limit = u32::from(map.width()) * u32::from(map.height());
         for (&key, id) in &self.markers {
             ensure!(
                 key < limit
-                    && matches!(id.as_str(), "tr_firewood_source" | "tr_practice_target")
+                    && match id.as_str() {
+                        "tr_firewood_source" | "tr_practice_target" => built,
+                        // What a resonance cascade left.
+                        "tr_portal" | "tr_goo" => torn,
+                        _ => false,
+                    }
                     && map.catalog().trap(id).is_some()
                     && (!self.placed.contains_key(&key)
                         || self.removed.binary_search(&key).is_ok()),

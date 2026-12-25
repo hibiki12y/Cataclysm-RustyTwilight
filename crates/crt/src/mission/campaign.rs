@@ -297,7 +297,7 @@ pub struct Campaign<'a> {
     pub(super) maps: &'a MapLibrary,
     plan: Frontier,
     gates: [Point; 4],
-    imported: bool,
+    pub(super) imported: bool,
     names: BTreeMap<RegionCoord, String>,
 }
 
@@ -369,6 +369,25 @@ impl<'a> Campaign<'a> {
 
     pub(crate) fn stairs(&self) -> Option<&SiteStairs> {
         self.start_site.as_ref()?.stairs.as_ref()
+    }
+
+    /// Whether a new section can stand in this region: nobody is there and
+    /// the way from the west reaches it.
+    pub(crate) fn can_place(
+        &mut self,
+        at: RegionCoord,
+        building: std::sync::Arc<Building<'a>>,
+    ) -> bool {
+        if self.names.contains_key(&at) || self.building_at(at).is_some() {
+            return false;
+        }
+        let Some(west) = at.neighbor(Direction::West) else {
+            return false;
+        };
+        self.field_route.insert(at, building);
+        let open = self.connected(west, Direction::East) == Some(at);
+        self.field_route.remove(&at);
+        open
     }
 
     fn connected(&self, coord: RegionCoord, dir: Direction) -> Option<RegionCoord> {

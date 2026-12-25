@@ -258,6 +258,11 @@ impl WorldSnapshot {
         &self.active
     }
 
+    /// The region of a refugee center that a terminal gave.
+    pub fn refuge_region(&self) -> Option<i32> {
+        Some(self.community.as_ref()?.refuge()?.region)
+    }
+
     /// The rule wave stamped into this snapshot, if any.
     pub fn wave(&self) -> Option<super::rules::Wave> {
         self.wave

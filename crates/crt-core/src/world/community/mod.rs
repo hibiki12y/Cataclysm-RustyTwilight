@@ -87,6 +87,8 @@ pub use teachers::{TeacherSkill, TeacherSpell, TeacherStyle};
 mod terminal;
 pub(crate) use sites::Encounter;
 pub use sites::ScenarioMission;
+mod refuge;
+pub use refuge::{Refuge, REFUGEE_MISSION};
 pub(in crate::world) use terminal::ANALYZER_GUARD;
 pub use terminal::{Analyzer, AnalyzerResult};
 mod trade;
@@ -396,6 +398,8 @@ pub(super) struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     scenario: Option<ScenarioMission>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    refuge: Option<Refuge>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     analyzer: Option<terminal::Log>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     native_actions: BTreeMap<i32, Vec<native::Action>>,
@@ -446,6 +450,8 @@ pub(super) struct Community {
     /// What residents did in the last action, and who is on the way.
     pub(super) deeds: Vec<ResidentDeed>,
     errands: BTreeSet<u32>,
+    /// Where a refugee center can be placed, until the next command.
+    offered_refuge: Option<i32>,
     pub(super) state: State,
 }
 
@@ -495,6 +501,7 @@ impl World<'_> {
             medicine: BTreeMap::new(),
             deeds: Vec::new(),
             errands: BTreeSet::new(),
+            offered_refuge: None,
             state: State {
                 rules: fingerprint.finish(),
                 factions,

@@ -516,7 +516,12 @@ impl<'a> World<'a> {
 
     /// Change a tile of any visited floor. Crops of a tile that turns into
     /// something else are up to the caller.
-    fn edit_floor(&mut self, zone: &str, p: Point, cell: Cell<'a>) -> Result<()> {
+    pub(in crate::world) fn edit_floor(
+        &mut self,
+        zone: &str,
+        p: Point,
+        cell: Cell<'a>,
+    ) -> Result<()> {
         let (map, site) = self.floor_parts(zone)?;
         site.set_tile(map, p, cell);
         site.stored_kj = site.stored_kj.min(site.capacity());

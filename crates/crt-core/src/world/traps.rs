@@ -273,6 +273,17 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// A portal or goo pit that a resonance cascade leaves. Nobody has seen
+    /// it, and a square with a trap keeps it.
+    pub(in crate::world) fn lay_anomaly(&mut self, p: Point, id: &str) {
+        let known = self.map.catalog().trap(id).is_some();
+        if !known || !self.traps_enabled() || self.traps_on(p).next().is_some() {
+            return;
+        }
+        let key = index(&self.map, p);
+        self.trap_area_mut().markers.insert(key, id.into());
+    }
+
     fn trap_area(&self) -> Option<&Area> {
         self.traps.as_ref()?.areas.get(self.active_zone())
     }

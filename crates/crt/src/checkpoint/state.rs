@@ -185,6 +185,9 @@ impl MissionState {
             );
         }
         let game = &mut session.mission;
+        if let Some(region) = self.world.refuge_region() {
+            game.restore_refuge(region)?;
+        }
         game.world.restore_snapshot(&self.world, |id| {
             if let Some(campaign) = &mut game.campaign {
                 return campaign.restore_region(data, id);

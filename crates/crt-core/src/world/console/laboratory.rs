@@ -31,6 +31,11 @@ pub(super) enum Station {
     MapSubway,
     AmigaraLog,
     AmigaraStart,
+    Cascade,
+    MissDisarm,
+    SrcfElevator,
+    /// The way to the refugee center.
+    Refuge,
 }
 
 impl Station {
@@ -38,6 +43,7 @@ impl Station {
     pub(super) fn older_reason(self) -> Missing {
         match self {
             Self::Maps | Self::MapSewer | Self::MapSubway => Missing::Maps,
+            Self::Refuge => Missing::RefugeeCenter,
             _ => Missing::Laboratory,
         }
     }
@@ -46,6 +52,7 @@ impl Station {
     pub(super) fn cost(self) -> u32 {
         match self {
             Self::Release(_) | Self::Messages(_) | Self::SrcfSeal | Self::AmigaraStart => 30,
+            Self::Cascade | Self::MissDisarm | Self::SrcfElevator | Self::Refuge => 30,
             Self::Sample | Self::DataAnal | Self::Irradiator => 60,
             Self::Maps | Self::MapSewer | Self::MapSubway => 60,
             Self::BloodAnal => 100,
@@ -84,7 +91,7 @@ impl<'a> World<'a> {
         squares
     }
 
-    fn ground_squares(&self, terrain: &str, center: Point, reach: u16) -> Vec<Point> {
+    pub(super) fn ground_squares(&self, terrain: &str, center: Point, reach: u16) -> Vec<Point> {
         let mut found = self.block(center, reach);
         found.retain(|&p| self.map.at(p).is_some_and(|c| c.terrain.id == terrain));
         found
@@ -200,6 +207,25 @@ impl<'a> World<'a> {
                 );
                 self.spend_commands(at, record, Some(&["map_subway"]))?;
             }
+            Station::Cascade => {
+                self.resonance_cascade()?;
+                say(
+                    &mut lines,
+                    "공명 폭포를 일으켰습니다.",
+                    "Resonance cascade activated.",
+                );
+            }
+            Station::MissDisarm => {
+                say(
+                    &mut lines,
+                    "핵미사일을 해체했습니다!",
+                    "Nuclear missile disarmed!",
+                );
+                self.spend_commands(at, record, None)?;
+                self.shut_down_consoles()?;
+            }
+            Station::SrcfElevator => self.power_elevator(&mut lines)?,
+            Station::Refuge => self.find_refugee_center(&mut lines)?,
             Station::AmigaraLog => self.read_amigara_log(&mut lines),
             Station::AmigaraStart => {
                 self.schedule_event(TimedEventKind::Amigara, AMIGARA_DELAY)?;
@@ -240,6 +266,38 @@ impl<'a> World<'a> {
             state.opened.remove(&place);
             state.spent.insert(place);
         }
+        Ok(())
+    }
+
+    fn find_refugee_center(&mut self, lines: &mut Lines) -> Result<()> {
+        let (east, north) = self.call_refugee_center()?;
+        let way = match (east.signum(), north.signum()) {
+            (1, 1) => ("북동", "NE"),
+            (1, -1) => ("남동", "SE"),
+            (1, _) => ("동", "E"),
+            (-1, 1) => ("북서", "NW"),
+            (-1, -1) => ("남서", "SW"),
+            (-1, _) => ("서", "W"),
+            (_, 1) => ("북", "N"),
+            (_, -1) => ("남", "S"),
+            _ => ("여기", "here"),
+        };
+        let far = east.unsigned_abs().max(north.unsigned_abs());
+        lines.push((
+            format!("피난민 센터를 찾았습니다!  위치: {far} {}", way.0),
+            format!("REFUGEE CENTER FOUND!  LOCATION: {far} {}", way.1),
+        ));
+        say(
+            lines,
+            "문의 사항은 비상관리국 공보실로 연락하십시오.",
+            "IF YOU HAVE ANY FEEDBACK CONCERNING YOUR VISIT PLEASE CONTACT THE \
+             DEPARTMENT OF EMERGENCY MANAGEMENT PUBLIC AFFAIRS OFFICE.",
+        );
+        say(
+            lines,
+            "지역 사무소: 오전 9시 - 오후 4시, 555-0164",
+            "THE LOCAL OFFICE CAN BE REACHED BETWEEN THE HOURS OF 9AM AND 4PM AT 555-0164.",
+        );
         Ok(())
     }
 
