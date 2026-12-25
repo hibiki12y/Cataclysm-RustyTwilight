@@ -25,6 +25,8 @@ mod palette;
 mod predecessor;
 mod radiation;
 mod region;
+#[cfg(feature = "lua")]
+mod scripted;
 mod sites;
 mod slimepit;
 mod spawn;

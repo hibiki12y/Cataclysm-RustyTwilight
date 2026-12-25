@@ -25,6 +25,8 @@ pub use lua::events::{
 };
 #[cfg(feature = "lua")]
 pub use lua::LuaRuntime;
+#[cfg(feature = "lua")]
+pub(crate) use lua::MapgenProgram;
 pub use misfit::{BrokenFile, Misfit, MissingMod, ScriptsChanged};
 
 use super::{collect_files, read_data_file};

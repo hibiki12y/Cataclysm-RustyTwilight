@@ -365,7 +365,8 @@ impl Frontier {
             self.region_seed(coord.region) ^ 0x6c65_7665_6c00_0000 ^ u64::from(coord.z as u8),
         )
         .next();
-        let (mut generated, base_only) = maps.build_level(data, id, seed)?;
+        let around = self.neighbors(coord.region).with("above", surface.as_str());
+        let (mut generated, base_only) = maps.build_level(data, id, seed, &around, coord.z)?;
         generated.map.set_elevation(coord.z);
         let world = World::from_sector(generated, seed)?;
         let back = if coord.z < 0 {

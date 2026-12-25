@@ -929,6 +929,8 @@ impl<'a> Session<'a> {
             self.cancel();
         }
         self.body_news()?;
+        // A death in a list or a conversation passes no action of the world.
+        self.mission.world.minirose_dead_mans_switch();
         self.remember();
         self.leave_memorial();
         Ok(slept)

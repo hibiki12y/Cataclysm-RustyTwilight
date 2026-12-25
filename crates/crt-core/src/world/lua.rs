@@ -36,7 +36,18 @@ impl World<'_> {
             .iter()
             .flat_map(|s| s.messages().iter().map(String::as_str))
     }
-    pub(super) fn start_lua_session(&mut self, runtime: &LuaRuntime) -> Result<()> {
+    /// Add a Lua diagnostic line (such as a failed mapgen function) if a
+    /// session is active.
+    pub fn add_lua_notice(&mut self, text: String) {
+        if let Some(session) = &mut self.lua_session {
+            session.notice(text);
+        }
+    }
+    pub(super) fn start_lua_session(
+        &mut self,
+        runtime: &LuaRuntime,
+        restoring: bool,
+    ) -> Result<()> {
         let Some(session) = Session::new(runtime, self.lua_calls())? else {
             return Ok(());
         };
@@ -64,8 +75,12 @@ impl World<'_> {
         next.lua_session = Some(session);
         next.start_callback_kit()?;
         next.start_rpg()?;
+        let imported = next.lua_import.is_some();
         next.settle_lua_import();
         next.lua_trait_baseline();
+        if !imported && !restoring {
+            next.lua_gain_starting_traits();
+        }
         next.lua_actors(false)?;
         let ids = next
             .vehicles()
@@ -81,7 +96,10 @@ impl World<'_> {
     pub(super) fn restore_lua_session(&mut self, saved: Option<&Storage>) -> Result<()> {
         match (&mut self.lua_session, saved) {
             (None, None) => Ok(()),
-            (Some(session), None) if !session.has_storage() => Ok(()),
+            (Some(session), None) if !session.has_storage() => {
+                self.lua_trait_baseline();
+                Ok(())
+            }
             (Some(session), Some(data)) => {
                 session.load(data, self.elapsed_moves / 100)?;
                 self.validate_lua_devices()?;

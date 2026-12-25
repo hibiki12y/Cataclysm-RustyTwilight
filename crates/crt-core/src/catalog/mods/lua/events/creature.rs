@@ -3,6 +3,14 @@ use super::bindings::{Avatar, Monster};
 use super::storage::Tripoint;
 use mlua::{Lua, Result, Table};
 
+/// `MonsterTypeId.new`, with which a BN hook names a form of its own. CRT
+/// passes monster ids as plain text.
+pub(in crate::catalog::mods::lua) fn monster_ids(lua: &mlua::Lua) -> mlua::Result<()> {
+    let ty = lua.create_table()?;
+    ty.raw_set("new", lua.create_function(|_, id: String| Ok(id))?)?;
+    lua.globals().raw_set("MonsterTypeId", ty)
+}
+
 #[derive(Copy, Clone)]
 pub(crate) enum CreatureEvent<'a> {
     MeleeAttacked {

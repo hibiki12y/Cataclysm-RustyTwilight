@@ -44,8 +44,8 @@ impl World<'_> {
         Ok(())
     }
 
-    /// BN `on_character_death` for the survivor.
-    pub(in crate::world) fn minirose_dead_mans_switch(&mut self) {
+    /// BN `on_character_death` for the survivor. Does nothing while alive.
+    pub fn minirose_dead_mans_switch(&mut self) {
         if self.hp == 0 && self.in_wave(gates::LUA_CORE_EVENTS_OTHERS) && self.bionic_active(BIONIC)
         {
             self.blow_up_minirose(0);

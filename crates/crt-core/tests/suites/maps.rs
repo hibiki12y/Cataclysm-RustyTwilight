@@ -71,6 +71,8 @@ mod shaft;
 mod site_fields;
 #[path = "../site_floors.rs"]
 mod site_floors;
+#[path = "../slime_pit.rs"]
+mod slime_pit;
 #[path = "../start_sites.rs"]
 mod start_sites;
 #[path = "../storm.rs"]

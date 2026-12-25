@@ -271,6 +271,7 @@ impl Program {
         {
             let game: Table = checked(lua.globals().raw_get("game"))?;
             checked(events::install_tables(&lua, &game))?;
+            checked(events::monster_ids(&lua))?;
         }
         if self.civilians() {
             checked(events::civilians::preload(&lua))?;
@@ -311,7 +312,44 @@ impl Program {
     }
 }
 
+/// A mod that may fill `game.mapgen_functions`. Each call of one of its
+/// functions starts its scripts in a fresh VM.
+#[derive(Debug)]
+pub(crate) struct MapgenProgram(Program);
+
+impl MapgenProgram {
+    pub(crate) fn id(&self) -> &str {
+        &self.0.id
+    }
+
+    pub(crate) fn start(&self) -> Result<Lua> {
+        self.0.start()
+    }
+
+    /// The names that the mod's scripts gave a function.
+    pub(crate) fn functions(&self) -> Result<Vec<String>> {
+        let lua = self.0.start()?;
+        let game: Table = checked(lua.globals().raw_get("game"))?;
+        let Value::Table(functions) = checked(game.raw_get("mapgen_functions"))? else {
+            return Ok(Vec::new());
+        };
+        let mut names = Vec::new();
+        for pair in functions.pairs::<Value, Value>() {
+            if let (Value::String(name), Value::Function(_)) = checked(pair)? {
+                names.push(name.to_string_lossy().into_owned());
+            }
+        }
+        Ok(names)
+    }
+}
+
 impl LuaRuntime {
+    pub(crate) fn mapgen_programs(&self) -> Vec<MapgenProgram> {
+        let own = |p: &&Program| !p.trap_module() && !p.rpg() && !p.drone_mod();
+        let programs = self.programs.iter().filter(own);
+        programs.map(|p| MapgenProgram(p.clone())).collect()
+    }
+
     pub(crate) fn catalog_hash(&self) -> u64 {
         self.catalog
     }

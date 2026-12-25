@@ -13,6 +13,7 @@ pub(crate) use character::{
 pub(super) mod civilians;
 pub(crate) use civilians::CivilianTurn;
 mod creature;
+pub(in crate::catalog::mods::lua) use creature::monster_ids;
 pub(crate) use creature::CreatureEvent;
 pub(super) mod drones;
 pub(crate) use drones::{DroneBirth, DroneOrder};

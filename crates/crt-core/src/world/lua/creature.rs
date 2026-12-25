@@ -1,6 +1,6 @@
 //! World helpers that dispatch creature, monster, NPC, ranged and spell hooks.
 #[cfg(feature = "lua")]
-use crate::mods::{CreatureEvent, Event, Stop};
+use crate::mods::{Answer, CreatureEvent, Event, Stop};
 #[cfg(feature = "lua")]
 use crate::world::gates;
 use crate::world::World;
@@ -217,9 +217,10 @@ pub(in crate::world) fn ask_evolve(
     monster: &str,
     from: &str,
     into: &str,
-) -> bool {
+) -> Option<String> {
+    let as_planned = Some(into.to_owned());
     let Some(session) = session else {
-        return true;
+        return as_planned;
     };
     let event = Event::Creature(CreatureEvent::MonsterTryEvolve {
         monster,
@@ -227,10 +228,19 @@ pub(in crate::world) fn ask_evolve(
         into,
     });
     match session.ask(event, Stop::Early) {
-        Ok(reply) => reply.allowed,
+        Ok(reply) if !reply.allowed => None,
+        // A hook may name another form. The caller checks that it exists.
+        Ok(reply) => reply
+            .values
+            .into_iter()
+            .find_map(|(key, value)| match value {
+                Answer::Text(id) if key == "into" => Some(id),
+                _ => None,
+            })
+            .or(as_planned),
         Err(e) => {
             session.report_error(e);
-            true
+            as_planned
         }
     }
 }

@@ -721,6 +721,7 @@ impl Mission<'_> {
     fn finish_floor_change(&mut self, before: u64) -> Result<()> {
         self.populate_residents()?;
         self.clear_work_reports();
+        self.drain_mapgen_notices();
         self.last = Some((Outcome::Moved, self.world.elapsed_moves() - before));
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
@@ -985,11 +986,21 @@ impl Mission<'_> {
         }
         self.populate_residents()?;
         self.clear_work_reports();
+        self.drain_mapgen_notices();
         self.world.advance_travel(cost)?;
         self.last = Some((Outcome::Moved, self.world.elapsed_moves() - before));
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
         }
         Ok(())
+    }
+
+    fn drain_mapgen_notices(&mut self) {
+        #[cfg(feature = "lua")]
+        if let Some(maps) = self.campaign.as_ref().map(|c| c.maps) {
+            for line in maps.take_mapgen_notices() {
+                self.world.add_lua_notice(line);
+            }
+        }
     }
 }

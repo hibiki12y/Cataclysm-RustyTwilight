@@ -190,6 +190,17 @@ impl World<'_> {
         }
     }
 
+    /// BN gives the traits of a new character with `set_mutation`, which calls
+    /// `on_gain`. A save from BN already had those calls.
+    pub(super) fn lua_gain_starting_traits(&mut self) {
+        if let Some(session) = &mut self.lua_session {
+            if let Some((held, _)) = &mut session.traits {
+                held.clear();
+            }
+        }
+        self.lua_sync_mutations();
+    }
+
     /// BN `game.mutation_functions`: `on_gain`, `on_loss`, `on_activate` and
     /// `on_deactivate`, for every change since the last look.
     pub(in crate::world) fn lua_sync_mutations(&mut self) {
@@ -258,5 +269,36 @@ impl World<'_> {
         if let Some(session) = &mut self.lua_session {
             session.report_error(anyhow::anyhow!("unsupported Lua dialogue topic {topic}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        mods::{Calls, Session},
+        MapSpec, Point, Survivor, Wave, World,
+    };
+
+    /// What: a lost trait reaches `on_loss`. How: give a trait, take away the
+    /// whole mutation state and let the mods look again.
+    #[test]
+    fn a_lost_trait_reaches_on_loss() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = &crate::Catalog::load_for_mission(&root).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["..."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_mutations(&["QUICK"]).unwrap();
+        let script = "game.mutation_functions.QUICK = { on_loss = function(p) \
+                      gdebug.log_info('lost ' .. p.trait_id:str()) end }";
+        w.lua_session = Session::for_test("t", script, Calls::new(true, |_| true));
+        w.lua_trait_baseline();
+        w.mutations = None;
+        w.lua_sync_mutations();
+        let said: Vec<_> = w.lua_messages().collect();
+        assert_eq!(said, ["t: lost QUICK"]);
     }
 }

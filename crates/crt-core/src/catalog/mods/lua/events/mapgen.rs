@@ -1,8 +1,9 @@
 //! BN `game.mapgen_functions` and the hook `on_make_mapgen_factory_list`.
 //!
-//! CRT runs no Lua mapgen: a mapgen function gets neither BN's `mapgendata`
-//! nor its map. The list of the functions of all mods is made once, when the
-//! session starts, and names what their scripts need and CRT lacks.
+//! CRT runs `"method": "lua"` mapgen records with its own `map` and
+//! `mapgendata` bindings (`mapgen/scripted.rs`). The list of the functions of
+//! all mods is made once, when the session starts, and names any API that
+//! their scripts call and CRT still lacks.
 
 use super::{dispatch, registry::Calls, Program};
 use crate::catalog::mods::lua::checked;
@@ -14,73 +15,50 @@ const HOOK: &str = "on_make_mapgen_factory_list";
 /// The longest list of names on one message line.
 const LINE: usize = 400;
 
-/// The methods of BN's `mapgendata` (`src/catalua_bindings_mapgen.cpp`).
-const DATA: &[&str] = &[
-    "above",
-    "below",
-    "east",
-    "fill_groundcover",
-    "generate",
-    "get_nesw",
-    "get_rot_suffix",
-    "get_rotation",
-    "id",
-    "neast",
-    "nest",
-    "north",
-    "nwest",
-    "seast",
-    "set_dir",
-    "south",
-    "swest",
-    "west",
-    "zlevel",
-];
+/// The methods of BN's `mapgendata` (`src/catalua_bindings_mapgen.cpp`) that
+/// CRT still lacks. All current bindings are implemented in `mapgen/scripted.rs`.
+const DATA: &[&str] = &[];
 
 /// The methods of BN's `MapgenConstructor` (`src/catalua_bindings_map.cpp`)
-/// that CRT has on no map. `get_vehicles` and `replace_vehicle` are not here:
-/// `on_mapgen_postprocess` has them.
+/// that CRT still lacks on a mapgen map. `get_vehicles` and `replace_vehicle`
+/// are not here: `on_mapgen_postprocess` has them.
 const MAP: &[&str] = &[
-    "add_field_at",
     "add_item",
-    "clear_items_at",
     "create_corpse_at",
-    "create_item_at",
     "destroy",
-    "draw_fill_background",
     "erase_furn_var_at",
     "erase_ter_var_at",
-    "get_furn_at",
     "get_furn_var_at",
     "get_furn_vars_table_at",
     "get_items_at",
     "get_items_in_radius",
-    "get_map_size",
-    "get_map_size_in_submaps",
     "get_temperature",
-    "get_ter_at",
     "get_ter_var_at",
     "get_ter_vars_table_at",
-    "get_trap_at",
-    "has_flag_at",
-    "has_furn_flag_at",
     "has_furn_var_at",
-    "has_ter_flag_at",
     "has_ter_var_at",
-    "make_rubble",
-    "place_items",
     "place_npc",
-    "place_spawns",
-    "points_in_radius",
-    "remove_field_at",
-    "remove_trap_at",
-    "rotate",
-    "set_furn_at",
     "set_furn_var_at",
     "set_temperature",
-    "set_ter_at",
     "set_ter_var_at",
-    "set_trap_at",
+];
+
+/// Globals that `mapgen/scripted.rs` provides when running a mapgen function.
+const MAPGEN_GLOBALS: &[(&str, &[&str])] = &[
+    ("Point", &["new"]),
+    ("PointOmtMs", &["new"]),
+    ("PointRelMs", &["new"]),
+    ("PointBubMs", &["new"]),
+    ("TerId", &["new"]),
+    ("FurnId", &["new"]),
+    ("FieldTypeId", &["new"]),
+    ("TrapId", &["new"]),
+    ("ItypeId", &["new"]),
+    ("MongroupId", &["new"]),
+    ("OterId", &["new"]),
+    ("TimeDuration", &["from_turns"]),
+    ("OtMatchType", &["EXACT", "TYPE", "PREFIX", "CONTAINS"]),
+    ("gapi", &["rng"]),
 ];
 
 /// BN's `params.results`, the mapgen ids in use.
@@ -143,11 +121,6 @@ fn read(program: &Program, ids: &mut BTreeSet<String>, lines: &mut Vec<String>) 
         for (_, text) in &program.scripts {
             checked(scan(&lua, text, &mut missing))?;
         }
-        list(
-            lines,
-            &format!("Lua: {id}: CRT does not run these mapgen functions:"),
-            &names,
-        );
         list(
             lines,
             &format!("Lua: {id}: mapgen API that CRT lacks:"),
@@ -263,7 +236,12 @@ fn scan(lua: &Lua, text: &str, missing: &mut BTreeSet<String>) -> mlua::Result<(
             continue;
         }
         if root == "map" && name == "is_ot_match" {
-            missing.insert("map.is_ot_match".into());
+            continue;
+        }
+        if MAPGEN_GLOBALS
+            .iter()
+            .any(|(g, fields)| *g == root && fields.contains(&name))
+        {
             continue;
         }
         // BN's constructors have capital names, as its global libraries.

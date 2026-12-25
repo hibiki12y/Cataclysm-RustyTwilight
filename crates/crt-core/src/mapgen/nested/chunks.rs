@@ -143,6 +143,10 @@ impl Library {
         }
     }
 
+    pub(in crate::mapgen) fn has_chunk(&self, catalog: &Catalog, id: &str) -> bool {
+        self.chunk(catalog, id).is_some()
+    }
+
     pub(super) fn chunk<'a>(&'a self, catalog: &'a Catalog, id: &str) -> Option<&'a Variants> {
         self.resolve(catalog, id, None, &Cell::new(false))
             .map(|ready| &ready.variants)

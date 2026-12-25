@@ -27,11 +27,68 @@ fn between(rng: &mut Random, low: u16, high: u16) -> u16 {
 }
 
 impl MapLibrary {
-    /// Draw one slime pit section. CRT's world generation places none yet.
+    /// Draw one slime pit section.
     pub fn slime_pit<'a>(
         data: &'a Catalog,
         place: SlimePit,
         seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
+        Self::draw_slime_pit(data, place, seed, &[])
+    }
+
+    /// The `slimepit_down` region of the frontier. Its entrances stay open ground.
+    pub(crate) fn slime_pit_entrance<'a>(
+        &self,
+        data: &'a Catalog,
+        seed: u64,
+        entrances: &[Point],
+        around: &crate::Neighbors,
+    ) -> Result<GeneratedMap<'a>> {
+        // A mod may have its own `slimepit` function. A failed one leaves ours.
+        #[cfg(feature = "lua")]
+        if let Some(Ok(mut drawn)) = self.scripted_for(data, "slimepit_down", seed, around, 0) {
+            if let Some(base) = data.terrain("t_region_groundcover") {
+                for &at in entrances {
+                    drawn.map.replace_generated(
+                        at,
+                        Cell {
+                            terrain: base,
+                            furniture: None,
+                        },
+                    );
+                }
+            }
+            return Ok(drawn);
+        }
+        #[cfg(not(feature = "lua"))]
+        let _ = around;
+        let place = SlimePit {
+            down: true,
+            surface: true,
+            under_down: false,
+        };
+        let mut drawn = Self::draw_slime_pit(data, place, seed, entrances)?;
+        section(&mut drawn, "slimepit_down", seed);
+        Ok(drawn)
+    }
+
+    /// The `slimepit` floor under that region.
+    pub(crate) fn slime_pit_floor<'a>(data: &'a Catalog, seed: u64) -> Result<GeneratedMap<'a>> {
+        let place = SlimePit {
+            down: false,
+            surface: false,
+            under_down: true,
+        };
+        let mut drawn = Self::draw_slime_pit(data, place, seed, &[])?;
+        section(&mut drawn, "slimepit", seed);
+        Ok(drawn)
+    }
+
+    fn draw_slime_pit<'a>(
+        data: &'a Catalog,
+        place: SlimePit,
+        seed: u64,
+        open: &[Point],
     ) -> Result<GeneratedMap<'a>> {
         let mut rng = Random(seed ^ 0x736c_696d_6570_6974);
         let terrain = |id: &str| data.terrain(id).with_context(|| format!("unknown {id}"));
@@ -68,6 +125,9 @@ impl MapLibrary {
         if let Some((id, at)) = slope {
             cells[paint::index(at, size.0)].terrain = terrain(id)?;
         }
+        for &at in open {
+            cells[paint::index(at, size.0)].terrain = base;
+        }
         let mut map = Map::from_cells(data, size.0, size.1, cells);
         map.resolve_region(&mut rng);
         let last = SECTOR_SIZE - 1;
@@ -80,12 +140,22 @@ impl MapLibrary {
             "item": "sewer", "chance": 40, "x": [0, last], "y": [0, last]
         }))?;
         sewer.roll(None, data, &mut rng, &mut out)?;
-        out.spawns.retain(|s| data.spawn_enabled(s.kind, &s.id));
+        out.spawns
+            .retain(|s| data.spawn_enabled(s.kind, &s.id) && !open.contains(&s.position));
         Ok(GeneratedMap {
             map,
             spawns: out.spawns,
         })
     }
+}
+
+fn section(drawn: &mut GeneratedMap<'_>, id: &str, seed: u64) {
+    drawn.map.section_seed = Some(seed);
+    drawn.map.section = Some(super::SiteSection {
+        map: id.into(),
+        origin: Point { x: 0, y: 0 },
+        turns: 0,
+    });
 }
 
 #[cfg(test)]

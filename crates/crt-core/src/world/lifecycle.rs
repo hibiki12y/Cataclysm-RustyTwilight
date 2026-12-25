@@ -171,6 +171,9 @@ struct Fate {
     /// Cumulative days, derived again at load time from the original slot.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     stages: Vec<u64>,
+    /// Forms named by a Lua `on_monster_try_evolve` hook, keyed by stage index.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    forms: BTreeMap<usize, String>,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -408,7 +411,7 @@ impl Population {
         id: &str,
         // Whether forms change again, and the wave that restarts named attacks.
         (advanced, wave): (bool, Option<rules::Wave>),
-        allow_evolve: &mut dyn FnMut(&str, &str, &str) -> bool,
+        allow_evolve: &mut dyn FnMut(&str, &str, &str) -> Option<String>,
     ) {
         for actor in monsters {
             if actor.summon.is_some()
@@ -448,12 +451,19 @@ impl Population {
                 {
                     break;
                 }
-                if !allow_evolve(actor.kind.id(), actor.kind.id(), &def.id) {
+                let Some(into) = allow_evolve(actor.kind.id(), actor.kind.id(), &def.id) else {
                     break;
-                }
+                };
+                let planned = def.id.clone();
+                // An unknown name of a script leaves the planned form.
+                let def = map.catalog().monster_definition(&into).unwrap_or(def);
                 actor.transform(def);
                 actor.restart_named_attacks(map.catalog(), now, wave);
                 let fate = self.changed.entry(slot).or_default();
+                if def.id != planned {
+                    let stage = if advanced { fate.stages.len() } else { 0 };
+                    fate.forms.insert(stage, def.id.clone());
+                }
                 fate.evolved = true;
                 if !advanced {
                     break;
@@ -885,8 +895,8 @@ impl World<'_> {
                 }
                 #[cfg(not(feature = "lua"))]
                 {
-                    let _ = (lua_enabled, mon, from, into);
-                    true
+                    let _ = (lua_enabled, mon, from);
+                    Some(into.to_owned())
                 }
             };
             population.grow(
