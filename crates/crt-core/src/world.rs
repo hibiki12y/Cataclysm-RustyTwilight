@@ -1345,6 +1345,8 @@ impl<'a> World<'a> {
         {
             self.advance_zombies(elapsed);
         }
+        // An active map without any creature skips the turn loop.
+        self.advance_offscreen(self.elapsed_moves);
         if timed_deaths {
             // A body created during the action ages only since the fatal hit.
             self.advance_corpse_decay(start);

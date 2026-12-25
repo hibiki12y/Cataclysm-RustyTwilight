@@ -121,7 +121,7 @@ impl Items {
 }
 
 impl Ground {
-    fn empty() -> Self {
+    pub(in crate::world) fn empty() -> Self {
         Self {
             batches: BTreeMap::new(),
             stacks: HashMap::new(),

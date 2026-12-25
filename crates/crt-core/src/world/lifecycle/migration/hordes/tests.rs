@@ -20,7 +20,7 @@ fn catalog() -> &'static Catalog {
         {"type":"GENERIC","id":"stick","weight":"1 g","volume":"1 ml","bashing":5},
         {"type":"item_group","id":"gear","subtype":"collection","entries":[{"item":"stick"}]},
         {"type":"item_group","id":"pocket","subtype":"collection","entries":[{"item":"coin"}]},
-        {"type":"MONSTER","id":"walker","name":"walker","hp":6,"speed":200,"vision_day":10,"vision_night":5,"species":["ZOMBIE"],"flags":["SEES","HEARS","GROUP_BASH","REVIVES"],"aggression":100,"morale":100,"melee_skill":1,"melee_dice":1,"melee_dice_sides":1,"death_drops":"pocket","monster_weapon":"gear"},
+        {"type":"MONSTER","id":"walker","name":"walker","default_faction":"zombie","hp":6,"speed":200,"vision_day":10,"vision_night":5,"species":["ZOMBIE"],"flags":["SEES","HEARS","GROUP_BASH","REVIVES"],"aggression":100,"morale":100,"melee_skill":1,"melee_dice":1,"melee_dice_sides":1,"death_drops":"pocket","monster_weapon":"gear"},
         {"type":"monstergroup","name":"GROUP_ZOMBIE","default":"walker","monsters":[{"monster":"walker","freq":1000}]}
     ]).to_string()).unwrap())
 }
