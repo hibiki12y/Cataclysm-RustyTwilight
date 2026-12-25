@@ -120,9 +120,10 @@ fn entry(
         name(world, id)
     );
     let room = world.container_room(id);
+    let liquid_ml = world.container_liquid_ml(id);
     let inside = world.nested(id).filter(|n| n.depth == 1).count();
     let size = match room {
-        Some((used, cap)) => format!("{used}/{cap} ml"),
+        Some((used, cap)) => format!("{}/{cap} ml", used.saturating_add(liquid_ml)),
         None if inside > 0 => super::held::count_text(language, inside),
         None => format!("×{count}"),
     };
@@ -153,7 +154,14 @@ fn entry(
     if let Some(reason) = world.never_takes_solids(id) {
         detail.push(denial(language, &reason));
     } else if room.is_some() && !holds && world.holds_items(id) {
-        detail.push(denial(language, &NestDenial::HoldsLiquid));
+        let mut text = denial(language, &NestDenial::HoldsLiquid);
+        if let Some(stack) = world.contents(id) {
+            let liquid = world
+                .item_definition(stack.kind)
+                .map_or(world.item_id(stack.kind), |def| def.name.as_str());
+            text.push_str(&format!(" ({liquid} ×{})", stack.charges));
+        }
+        detail.push(text);
     } else if room.is_some() && !holds && depth == 0 {
         let item = name(world, id);
         detail.push(

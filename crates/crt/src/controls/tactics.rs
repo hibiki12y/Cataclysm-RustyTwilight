@@ -321,6 +321,12 @@ impl Session<'_> {
         self.mode = Mode::Tactics;
         Ok(())
     }
+    pub(super) fn begin_tactics_page(&mut self, page: TacticsPage) -> Result<()> {
+        self.begin_tactics()?;
+        self.tactics.page = page;
+        self.tactics.index = 0;
+        Ok(())
+    }
     pub(super) fn tactics_key(&mut self, key: char) -> Result<()> {
         let menu = &mut self.tactics;
         menu.blocked = false;

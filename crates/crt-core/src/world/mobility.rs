@@ -345,10 +345,31 @@ impl World<'_> {
                 .map(|&(kind, _)| kind)
                 .filter(|&kind| self.stays_on_floor(kind, target) || !self.auto_pickup_allows(kind))
                 .collect();
-            let theirs = self.theirs_at(target);
+            let mut skip = self.theirs_at(target);
+            if self.survivor.is_some() && self.pickup_limit_capacity() {
+                let mut load = self.load();
+                let candidates: Vec<_> = self
+                    .items
+                    .batches()
+                    .filter(|(id, b)| {
+                        b.position == Some(target) && !leave.contains(&b.kind) && !skip.contains(id)
+                    })
+                    .map(|(id, b)| (id, b.kind, b.count, b.contents))
+                    .collect();
+                for (id, kind, count, contents) in candidates {
+                    let (weight, volume) = self.physical_dimensions(id, kind, count, contents);
+                    if load.can_store(weight, volume, false) {
+                        load.weight_mg = load.weight_mg.saturating_add(weight);
+                        load.volume_ml = load.volume_ml.saturating_add(volume);
+                    } else {
+                        skip.insert(id);
+                        self.last_pickup_blocked = true;
+                    }
+                }
+            }
             let (stacks, ids) = self
                 .items
-                .take_at(target, |kind| leave.contains(&kind), &theirs);
+                .take_at(target, |kind| leave.contains(&kind), &skip);
             self.last_pickups = stacks;
             self.note_own_pickups(ids);
         }

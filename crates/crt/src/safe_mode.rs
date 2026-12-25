@@ -287,6 +287,7 @@ impl SafeMode {
                 .max(player.y.abs_diff(monster.position.y));
             let name = monster
                 .definition
+                .or_else(|| world.map().catalog().monster_definition(monster.kind.id()))
                 .map_or_else(|| monster.kind.id(), |def| def.name.as_str());
             let key = IgnoredMonster {
                 zone: zone.to_owned(),

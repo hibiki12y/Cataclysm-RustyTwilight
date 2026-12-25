@@ -497,6 +497,7 @@ pub struct World<'a> {
     charger: Option<Point>,
     items: items::Items,
     last_pickups: Vec<(Item, u32)>,
+    last_pickup_blocked: bool,
     /// See [`World::haul_report`].
     haul_report: Option<HaulReport>,
     /// See [`World::own_pickups`].
@@ -628,6 +629,7 @@ impl<'a> World<'a> {
             charger: None,
             items: items::Items::default(),
             last_pickups: Vec::new(),
+            last_pickup_blocked: false,
             haul_report: None,
             own_pickups: Vec::new(),
             healed: 0,
@@ -876,6 +878,7 @@ impl<'a> World<'a> {
         self.blocked_damage = 0;
         self.last_hit = None;
         self.last_pickups.clear();
+        self.last_pickup_blocked = false;
         self.haul_report = None;
         self.own_pickups.clear();
         self.healed = 0;

@@ -1538,6 +1538,11 @@ impl World<'_> {
         &self.last_pickups
     }
 
+    /// Whether auto-pickup left items behind on the last step for lack of carry room.
+    pub fn last_pickup_blocked(&self) -> bool {
+        self.last_pickup_blocked
+    }
+
     /// The highest-priority item picked up on the last action, if any.
     pub fn last_pickup(&self) -> Option<Item> {
         self.last_pickups.first().map(|&(item, _)| item)

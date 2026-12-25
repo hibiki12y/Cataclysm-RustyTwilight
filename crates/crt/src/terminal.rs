@@ -17,11 +17,19 @@ use crate::client::{self, keys, Command, Desk, Input, Reply};
 use crate::controls::{Mode, Session};
 use crate::view::{actions::ActionItem, Language, View, MIN_COLS, MIN_ROWS};
 
-/// A row of an overlay. Without a command it opens the list of actions.
+/// What selecting a row in a local overlay does.
+#[derive(Clone, Debug, PartialEq)]
+enum Pick {
+    Cmd(Command),
+    Actions,
+    Language,
+}
+
+/// A row of an overlay.
 struct Entry {
     key: String,
     label: String,
-    pick: Option<Command>,
+    pick: Pick,
 }
 
 impl From<ActionItem> for Entry {
@@ -35,7 +43,7 @@ impl From<ActionItem> for Entry {
         Self {
             key: key.into(),
             label: item.label,
-            pick: Some(item.pick),
+            pick: Pick::Cmd(item.pick),
         }
     }
 }
@@ -83,13 +91,19 @@ impl Actions {
         Self {
             title: language.text("Esc   메인 메뉴", "Esc   MAIN MENU"),
             entries: vec![
-                entry("F1", "행동 목록", "Action menu", None),
-                entry("P", "저장", "Save", Some(Command::Save {})),
+                entry("F1", "행동 목록", "Action menu", Pick::Actions),
+                entry("P", "저장", "Save", Pick::Cmd(Command::Save {})),
+                entry(
+                    "F2",
+                    "언어 전환 (한/영)",
+                    "Language (KO/EN)",
+                    Pick::Language,
+                ),
                 entry(
                     " ",
                     "저장하고 종료",
                     "Save and quit",
-                    Some(Command::SaveQuit {}),
+                    Pick::Cmd(Command::SaveQuit {}),
                 ),
             ],
             index: 0,
@@ -102,7 +116,9 @@ impl Actions {
     }
 
     fn is_main(&self) -> bool {
-        self.entries.iter().any(|entry| entry.pick.is_none())
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry.pick, Pick::Actions))
     }
 
     fn page(rows: u16) -> usize {
@@ -133,8 +149,8 @@ impl Actions {
             String::new(),
             language
                 .text(
-                    "  ↑↓ 선택   ←→ 페이지   Enter 실행   Esc 닫기",
-                    "  ↑↓ Select   ←→ Page   Enter Choose   Esc Back",
+                    "  ↑↓ 선택  ←→ 페이지  Enter 실행  F2 언어  Esc 닫기",
+                    "  ↑↓ Select  ←→ Page  Enter Choose  F2 Lang  Esc Back",
                 )
                 .into(),
             language
@@ -217,14 +233,17 @@ fn request(
                 None
             }
             KeyCode::Char('q' | 'Q') => Some(Command::Quit {}),
-            KeyCode::Enter if !small => {
-                let cmd = menu.entries[menu.index].pick.clone();
-                *actions = match cmd {
-                    Some(_) => None,
-                    None => Actions::list(language, session),
-                };
-                cmd
-            }
+            KeyCode::Enter if !small => match menu.entries[menu.index].pick.clone() {
+                Pick::Cmd(cmd) => {
+                    *actions = None;
+                    Some(cmd)
+                }
+                Pick::Actions => {
+                    *actions = Actions::list(language, session);
+                    None
+                }
+                Pick::Language => None,
+            },
             KeyCode::Char('p' | 'P') if menu.is_main() => {
                 *actions = None;
                 Some(Command::Save {})
@@ -483,9 +502,46 @@ pub(crate) fn play<'a>(
     }
 }
 
+fn toggles_language(
+    key: KeyEvent,
+    actions: &Option<Actions>,
+    session: &Session,
+    size: (u16, u16),
+) -> bool {
+    let small = too_small(size);
+    if small || session.question.is_some() || key.kind == KeyEventKind::Release {
+        return false;
+    }
+    key.code == KeyCode::F(2)
+        || (key.code == KeyCode::Enter
+            && actions
+                .as_ref()
+                .is_some_and(|menu| matches!(menu.entries[menu.index].pick, Pick::Language)))
+}
+
+fn flip_language(view: &mut View, actions: &mut Option<Actions>, session: &mut Session) {
+    view.language = match view.language {
+        Language::Ko => Language::En,
+        Language::En | Language::Loaded(_) => Language::Ko,
+    };
+    session.set_export_language(view.language);
+    if let Some(menu) = actions {
+        let index = menu.index;
+        let main = menu.is_main();
+        *actions = if main {
+            Some(Actions::main(view.language))
+        } else {
+            Actions::list(view.language, session)
+        };
+        if let Some(next) = actions {
+            next.index = index.min(next.entries.len().saturating_sub(1));
+        }
+    }
+}
+
 fn interact<'a>(
     session: &mut Session<'a>,
-    view: View,
+    mut view: View,
     storage: &mut Storage<'a, '_>,
 ) -> io::Result<()> {
     let _screen = Screen::open()?;
@@ -535,6 +591,10 @@ fn interact<'a>(
                 let Event::Key(key) = event else {
                     continue;
                 };
+                if toggles_language(key, &keyboard.actions, session, size) {
+                    flip_language(&mut view, &mut keyboard.actions, session);
+                    continue;
+                }
                 let waited = ready.elapsed();
                 let next = |limit| event::poll(limit)?.then(event::read).transpose();
                 match keyboard.command(key, waited, next, session, view.language, size)? {
@@ -937,7 +997,10 @@ mod tests {
         for language in [Language::Ko, Language::En] {
             let mut actions = Actions::new(language, &session);
             assert_eq!(actions.entries[0].key, "E");
-            assert_eq!(actions.entries[0].pick, Some(Command::Key { key: 'e' }));
+            assert_eq!(
+                actions.entries[0].pick,
+                Pick::Cmd(Command::Key { key: 'e' })
+            );
             actions.navigate(KeyCode::Up, MIN_ROWS);
             assert_eq!(actions.index, actions.entries.len() - 1);
             actions.navigate(KeyCode::Down, MIN_ROWS);
@@ -954,5 +1017,54 @@ mod tests {
         }
         assert_eq!(session.mission.world.elapsed_moves(), 0);
         assert!(session.commands().is_empty());
+    }
+
+    /// What: `F2` and the `Esc` main menu `F2` row toggle terminal language
+    /// live between Korean and English (including from a loaded tongue) and
+    /// refresh open overlays while keeping selection index in bounds.
+    /// Why: `F2` previously only worked under `--graphics`.
+    /// How: test `toggles_language` and `flip_language` across `Actions::main`
+    /// and `Actions::list` at `MIN_COLS x MIN_ROWS`.
+    #[test]
+    fn f2_and_main_menu_toggle_language_live() {
+        let mut game =
+            crate::client::tests::campaign(crate::mission::CampaignRules::default(), None);
+        game.set_export_language(Language::Ko);
+        let mut view = View {
+            language: Language::Ko,
+            color: false,
+        };
+        let mut menu = Some(Actions::main(Language::Ko));
+        let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        assert!(toggles_language(
+            press(KeyCode::F(2)),
+            &menu,
+            &game,
+            (MIN_COLS, MIN_ROWS)
+        ));
+        flip_language(&mut view, &mut menu, &mut game);
+        assert_eq!(view.language, Language::En);
+        assert_eq!(game.export_language(), Language::En);
+        assert!(menu.as_ref().unwrap().is_main());
+        let frame = menu.as_ref().unwrap().frame(view.language, MIN_ROWS);
+        assert!(frame.contains("Language (KO/EN)"));
+        assert!(frame.lines().all(|l| l.width() <= usize::from(MIN_COLS)));
+        menu.as_mut().unwrap().index = 2;
+        assert!(toggles_language(
+            press(KeyCode::Enter),
+            &menu,
+            &game,
+            (MIN_COLS, MIN_ROWS)
+        ));
+        flip_language(&mut view, &mut menu, &mut game);
+        assert_eq!(view.language, Language::Ko);
+        assert_eq!(game.export_language(), Language::Ko);
+        assert_eq!(menu.as_ref().unwrap().index, 2);
+        assert!(!toggles_language(
+            press(KeyCode::F(2)),
+            &menu,
+            &game,
+            (40, 10)
+        ));
     }
 }

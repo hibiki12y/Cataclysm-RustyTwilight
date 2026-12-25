@@ -300,4 +300,34 @@ mod tests {
         assert_eq!(game.mission.world.nested(ids[0]).count(), 0);
         assert_same(&game, &reload(&game), "older");
     }
+
+    /// What: `Container contents` reports liquid volume (`1500/1500 ml`) and
+    /// names the liquid inside alongside `"There is liquid inside."`.
+    /// Why: solid-only volume showed `0/1500 ml` for full canteens and bottles,
+    /// misleading players trying to pour into an occupied vessel.
+    /// How: fill a `canteen` with 6 charges of `water_clean` and inspect the
+    /// rendered `containers` panel row in EN and KO.
+    #[test]
+    fn liquid_container_reports_filled_ml_and_liquid_name() {
+        let (mut game, _) = game(CampaignRules::default(), &["backpack"]);
+        let world = &mut game.mission.world;
+        let at = world.player();
+        let canteen = crt_core::Direction::ALL
+            .into_iter()
+            .filter_map(|d| at.neighbor(d))
+            .find_map(|p| world.place_single_by_id(p, "canteen").ok())
+            .expect("free square");
+        let water = world.map().catalog().item_kind("water_clean").unwrap();
+        world.place_liquid(canteen, water, 6).unwrap();
+        game.open_panel(CONTENTS.id).unwrap();
+        for language in [Language::En, Language::Ko] {
+            let panel = current(&game, language).unwrap();
+            let row = panel.rows.iter().find(|r| r.id == canteen).unwrap();
+            assert_eq!(row.cells[1], "1500/1500 ml");
+            assert!(row
+                .detail
+                .contains(language.text("안에 액체가 있습니다.", "There is liquid inside.")));
+            assert!(row.detail.contains("clean water ×6"));
+        }
+    }
 }

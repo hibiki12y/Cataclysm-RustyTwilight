@@ -740,6 +740,8 @@ pub(crate) struct Checkpoint {
     armor_kit: bool,
     #[serde(default)]
     pickup: PickupMode,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    limit_pickup_capacity: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     weapon_wear: Option<WeaponWear>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1978,6 +1980,9 @@ pub fn restore_authorized<'a>(
         approved,
         maps,
     )?;
+    if saved.limit_pickup_capacity {
+        mission.world.set_pickup_limit_capacity(true)?;
+    }
     let surface = mission
         .campaign
         .as_ref()
@@ -2194,6 +2199,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .and_then(|v| v.shelter_item)
             .map(|item| data.item_id(item)),
         pickup: PickupMode::of(&session.initial.world),
+        limit_pickup_capacity: session.initial.world.pickup_limit_capacity(),
         water_kit: session.initial.has_water_kit(),
         armor_kit: session.initial.has_armor_kit(),
         weapon_wear: session

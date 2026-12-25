@@ -524,6 +524,23 @@ fn spoken(args: impl Iterator<Item = OsString>) -> Language {
     named.map_or_else(Language::default, Locale::screen)
 }
 
+fn tutorial_allows_flag(arg: Option<&str>) -> bool {
+    matches!(
+        arg,
+        Some(
+            "--tutorial"
+                | "--graphics"
+                | "--web"
+                | "--lang"
+                | "--data-dir"
+                | "--save"
+                | "--autosave"
+                | "--replay"
+                | "--replay-file"
+        )
+    )
+}
+
 fn main() -> Result<()> {
     let language = spoken(env::args_os());
     run().map_err(|e| compat::translate(e, language))
@@ -574,19 +591,7 @@ fn run() -> Result<()> {
     let mut autosave_path = None;
     let mut args = env::args_os().skip(1).peekable();
     while let Some(arg) = args.next() {
-        tutorial_alone &= matches!(
-            arg.to_str(),
-            Some(
-                "--tutorial"
-                    | "--graphics"
-                    | "--lang"
-                    | "--data-dir"
-                    | "--save"
-                    | "--autosave"
-                    | "--replay"
-                    | "--replay-file"
-            )
-        );
+        tutorial_alone &= tutorial_allows_flag(arg.to_str());
         #[cfg(feature = "graphics")]
         {
             title &= matches!(
@@ -1129,8 +1134,8 @@ fn run() -> Result<()> {
     if tutorial {
         if !tutorial_alone {
             return Err(Notice::new(
-                "--tutorial은 --graphics, --lang, --data-dir, --save, --autosave, --replay와만 함께 씁니다",
-                "--tutorial only takes --graphics, --lang, --data-dir, --save, --autosave and --replay",
+                "--tutorial은 --graphics, --web, --lang, --data-dir, --save, --autosave, --replay와만 함께 씁니다",
+                "--tutorial only takes --graphics, --web, --lang, --data-dir, --save, --autosave and --replay",
             )
             .into());
         }
@@ -2058,6 +2063,7 @@ fn run() -> Result<()> {
                         hazard::check(hazard, &data)?;
                     }
                     let imported = compatibility.read_import(&data)?;
+                    let is_import = imported.is_some();
                     let mut game = if tutorial {
                         Start::tutorial(&data).prepare(&data, maps)?
                     } else {
@@ -2087,6 +2093,15 @@ fn run() -> Result<()> {
                         for line in maps.take_mapgen_notices() {
                             game.world.add_lua_notice(line);
                         }
+                    }
+                    if campaign
+                        && !tutorial
+                        && !manual
+                        && !dangerous
+                        && !is_import
+                        && game.world.in_wave(crt_core::gates::UI_PICKUP_RULES)
+                    {
+                        game.world.set_pickup_limit_capacity(true)?;
                     }
                     let mut session = Session::new(game);
                     session.set_export_language(language);
@@ -3899,4 +3914,22 @@ fn report(game: &Mission) -> serde_json::Value {
         result["inventory"][game.world.item_id(item)] = count.into();
     }
     result
+}
+
+#[cfg(test)]
+mod cli_tests {
+    use super::tutorial_allows_flag;
+
+    /// What: `--tutorial` accepts `--web` alongside `--graphics`/`--lang`/save
+    /// flags while still rejecting unrelated campaign options.
+    /// Why: `tutorial_alone` previously rejected `--tutorial --web` even though
+    /// the Web client implements `#lesson-modal`.
+    /// How: check `tutorial_allows_flag` on allowed and disallowed CLI flags.
+    #[test]
+    fn tutorial_allows_web_flag() {
+        assert!(tutorial_allows_flag(Some("--web")));
+        assert!(tutorial_allows_flag(Some("--graphics")));
+        assert!(tutorial_allows_flag(Some("--lang")));
+        assert!(!tutorial_allows_flag(Some("--campaign")));
+    }
 }
