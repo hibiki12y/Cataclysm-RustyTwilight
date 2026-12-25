@@ -450,6 +450,27 @@ impl World<'_> {
         self.release_blows()
     }
 
+    #[cfg(test)]
+    pub(in crate::world) fn drive_autopilot_test(
+        &mut self,
+        id: u32,
+        data: &VehicleCatalog,
+        steer: i8,
+        speed: i8,
+    ) -> Result<VehicleReport> {
+        let mut car = self.vehicle(id).context("unknown vehicle")?.clone();
+        let mut report = VehicleReport::default();
+        self.drive(
+            &mut car,
+            data,
+            Push::Autopilot { steer, speed },
+            &mut report,
+            None,
+        )?;
+        *self.vehicle_mut(id) = car;
+        Ok(report)
+    }
+
     pub(super) fn drive(
         &mut self,
         v: &mut Vehicle,
@@ -603,6 +624,20 @@ impl World<'_> {
             candidate.clone_from(v);
             if stop {
                 break;
+            }
+            if self.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS)
+                && v.zone == self.active_zone()
+            {
+                if let Some(dest) = self.ramp_exit(v.origin) {
+                    if unattended {
+                        v.speed = 0;
+                        break;
+                    }
+                    if self.transfer_vehicle_ramp(v, data, &dest, &mut cost, report)? {
+                        systems.step(self, v, &mut Ride { data, report }, Step::Crossing)?;
+                        break;
+                    }
+                }
             }
         }
         let turns = u32::from(report.moved)

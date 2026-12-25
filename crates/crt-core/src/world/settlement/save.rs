@@ -80,7 +80,14 @@ impl<'a> World<'a> {
                 ..saved.clone()
             };
             let start = self.elapsed_moves == 0;
+            let allow_bare = self.map.native.is_none()
+                && (self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_STAIRS)
+                    || self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS));
             for (id, site) in &mut restored.zones {
+                ensure!(
+                    allow_bare || site.bare().is_none(),
+                    "bare floor requires stair or ramp construction rules"
+                );
                 let Some(fresh) = current.zones.get(id) else {
                     continue;
                 };

@@ -1,12 +1,14 @@
 //! Building on an adjacent tile from a data-defined blueprint. The work spends
 //! the same physical components and tool charges as crafting.
 
+mod bare;
 mod deconstruct;
 pub use deconstruct::{Piece, TakedownBlock, TakedownChange, TakedownFailure, Takedowned};
 mod levels;
 mod plans;
 pub use levels::{StairKind, StairReport};
 mod ramps;
+pub(in crate::world) use ramps::has_ramp;
 pub use ramps::{RampKind, RampReport};
 mod special;
 pub use special::{GraveReport, TrunkPlankReport};

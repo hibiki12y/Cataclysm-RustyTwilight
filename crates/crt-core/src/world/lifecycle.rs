@@ -855,6 +855,14 @@ impl World<'_> {
         moves
     }
 
+    pub(in crate::world) fn register_bare_lifecycle(&mut self, id: &str) {
+        if let Some(s) = &mut self.lifecycle {
+            s.zones
+                .entry(id.to_owned())
+                .or_insert_with(|| Population::new(self.elapsed_moves));
+        }
+    }
+
     pub(super) fn advance_lifecycle(&mut self, start: u64, reenter: bool) {
         let Some(mut s) = self.lifecycle.take() else {
             return;

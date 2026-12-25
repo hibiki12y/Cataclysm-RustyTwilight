@@ -113,6 +113,18 @@ impl<'a> World<'a> {
         destination: Option<Self>,
         arrival: Point,
     ) -> Result<u32> {
+        self.transfer_mount_at(id, destination, arrival, None)
+    }
+
+    /// As [`World::transfer_mount`], optionally recording explicit passage
+    /// endpoints for a ramp crossing.
+    pub(in crate::world) fn transfer_mount_at(
+        &mut self,
+        id: &str,
+        destination: Option<Self>,
+        arrival: Point,
+        gates: Option<(Point, Point)>,
+    ) -> Result<u32> {
         let i = self.ridden_index().context("no ridden animal")?;
         let animal = &self.zombies[i];
         ensure!(
@@ -144,7 +156,10 @@ impl<'a> World<'a> {
         let mut mount = next.zombies.remove(i);
         next.release_mount();
         let (from, gait) = (self.elevation(), next.move_gait());
-        next.place_in_zone(id, destination, arrival)?;
+        match gates {
+            Some((from, to)) => next.place_crossing(id, destination, arrival, from, to)?,
+            None => next.place_in_zone(id, destination, arrival)?,
+        }
         let old_slot = mount.spawn_index;
         next.lifecycle
             .as_mut()

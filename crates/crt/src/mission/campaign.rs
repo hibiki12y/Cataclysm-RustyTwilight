@@ -607,6 +607,14 @@ impl Mission<'_> {
         {
             return false;
         }
+        self.world.joined_stairs(dir).is_some() || self.authored_stairs(dir)
+    }
+
+    /// Whether a route that the campaign or its maps describe goes this way.
+    fn authored_stairs(&self, dir: Vertical) -> bool {
+        let Some(c) = &self.campaign else {
+            return false;
+        };
         if c.stairs().is_some_and(|s| {
             s.matches_vertical(&self.world, dir) || s.matches_lab(&self.world, dir)
         }) {
@@ -638,6 +646,9 @@ impl Mission<'_> {
 
     fn floor_name(&self, coord: LevelCoord) -> Option<&str> {
         let c = self.campaign.as_ref()?;
+        if self.world.is_bare_floor(&coord.zone_id()) {
+            return c.names.get(&coord.region).map(String::as_str);
+        }
         if let Some(building) = c.building_at(coord.region) {
             return building.sections(coord.z).map(|_| building.id.as_str());
         }
@@ -712,9 +723,18 @@ impl Mission<'_> {
     fn change_floor(&mut self, dir: Vertical) -> Result<()> {
         let c = self.campaign.as_ref().context("no campaign")?;
         let before = self.world.elapsed_moves();
+        // Stairs that the work made join two floors that no authored route
+        // knows of, or lead to a floor that no map describes.
+        let made = self.world.joined_stairs(dir).is_some_and(|to| {
+            self.world.is_bare_floor(&to)
+                || self.world.is_bare_floor(self.world.active_zone())
+                || !self.authored_stairs(dir)
+        });
         if c.imported {
             self.world.draw_native_floor(c.maps, dir)?;
             self.world.travel_native(dir)?;
+        } else if made {
+            self.world.climb_joined_stairs(dir)?;
         } else if let Some(stairs) = c.stairs().filter(|s| s.matches_vertical(&self.world, dir)) {
             stairs.travel(&mut self.world)?;
         } else if let Some(stairs) = c.stairs().filter(|s| s.matches_lab(&self.world, dir)) {

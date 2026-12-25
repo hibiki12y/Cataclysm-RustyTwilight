@@ -51,7 +51,7 @@ pub struct RampReport {
 }
 
 /// BN reads the flag of the terrain or of the furniture.
-fn has_ramp(cell: Cell<'_>, dir: Vertical) -> bool {
+pub(in crate::world) fn has_ramp(cell: Cell<'_>, dir: Vertical) -> bool {
     let flag = match dir {
         Vertical::Up => "RAMP_UP",
         Vertical::Down => "RAMP_DOWN",
@@ -68,15 +68,19 @@ impl<'a> World<'a> {
                 .is_some(),
             "cannot build a ramp past the map height limit"
         );
-        self.floor_beside(self.active_zone(), Vertical::Up)
-            .context("visit the floor above first")
+        match self.floor_beside(self.active_zone(), Vertical::Up) {
+            Some(zone) => Ok(zone),
+            None => self.floor_to_raise(Vertical::Up, None),
+        }
     }
 
     /// BN `check_ramp_low` and `check_ramp_high`, asked when a job starts.
     pub(super) fn ramp_ready(&self, p: Point, kind: RampKind) -> Result<()> {
         let to_zone = self.ramp_floor()?;
         if kind == RampKind::High {
-            let above = self.zone_map(&to_zone).context("checked floor")?;
+            let above = self
+                .zone_map(&to_zone)
+                .context("build the high end next to a low end of a ramp")?;
             let beside = [(0, -1), (1, 0), (0, 1), (-1, 0)]
                 .into_iter()
                 .filter_map(|(dx, dy)| {
@@ -92,6 +96,9 @@ impl<'a> World<'a> {
                 });
             ensure!(beside, "build the high end next to a low end of a ramp");
         }
+        if self.zone_map(&to_zone).is_none() {
+            return Ok(());
+        }
         self.keeps_stairs(p, &to_zone, kind.terrains().1)
     }
 
@@ -102,13 +109,18 @@ impl<'a> World<'a> {
             self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS),
             "ramp construction is not enabled"
         );
+        self.ramp_ready(p, kind)?;
         let from_zone = self.active_zone().to_owned();
         let to_zone = self.ramp_floor()?;
-        let furniture_above = self
-            .zone_map(&to_zone)
-            .and_then(|m| m.at(p))
-            .context("ramp square is outside the floor above")?
-            .furniture;
+        let furniture_above = match self.zone_map(&to_zone) {
+            Some(above) => {
+                above
+                    .at(p)
+                    .context("ramp square is outside the floor above")?
+                    .furniture
+            }
+            None => None,
+        };
         let (from, to) = kind.terrains();
         let data = self.map.catalog();
         let terrain = |id: &str| {
@@ -123,7 +135,14 @@ impl<'a> World<'a> {
             terrain: terrain(to)?,
             furniture: furniture_above,
         };
+        ensure!(
+            to.move_cost().is_some(),
+            "impassable furniture blocks the landing"
+        );
         let mut next = self.clone();
+        if next.zone_map(&to_zone).is_none() {
+            next.raise_floor(Vertical::Up, None, p)?;
+        }
         next.edit_floor(&from_zone, p, from)?;
         next.edit_floor(&to_zone, p, to)?;
         next.refresh_senses();
@@ -167,9 +186,8 @@ impl<'a> World<'a> {
             .collect()
     }
 
-    /// Walk onto a ramp and arrive on the same square of `floor`. Returns the
-    /// moves of the step. `None` leaves the survivor where they are: BN would
-    /// ride across, or attack who stands there, and CRT does neither.
+    /// Walk or ride onto a ramp and arrive on the same square of `floor`.
+    /// Returns the moves of the step, or `None` if blocked.
     pub(in crate::world) fn ramp_walk(&mut self, floor: &str, target: Point) -> Option<u32> {
         let base = if self.in_wave(gates::VEH_ACCESS_DOORS) {
             self.walk_cost(self.player, target)
@@ -182,7 +200,12 @@ impl<'a> World<'a> {
         if !self.lua_try_move_player(self.player, target, true) {
             return None;
         }
-        self.enter_zone_at(floor, None, target).ok()?;
+        if self.is_riding() {
+            self.transfer_mount_at(floor, None, target, Some((target, target)))
+                .ok()?;
+        } else {
+            self.place_via_ramp(floor, target).ok()?;
+        }
         Some(moves)
     }
 }

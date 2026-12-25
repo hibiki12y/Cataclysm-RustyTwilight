@@ -90,16 +90,19 @@ impl<'a> World<'a> {
             self.level_coord().and_then(|c| c.neighbor(dir)).is_some(),
             "cannot build stairs past the map height limit"
         );
-        let to_zone = self
-            .floor_beside(self.active_zone(), dir)
-            .context(match dir {
-                Vertical::Up => "visit the floor above first",
-                Vertical::Down => "visit the floor below first",
-            })?;
-        let dest = self
-            .zone_map(&to_zone)
-            .and_then(|m| m.at(p))
-            .context("stair square is outside the adjacent floor")?;
+        let (to_zone, dest) = match self.floor_beside(self.active_zone(), dir) {
+            Some(to_zone) => {
+                let dest = self
+                    .zone_map(&to_zone)
+                    .and_then(|m| m.at(p))
+                    .context("stair square is outside the adjacent floor")?;
+                (to_zone, dest)
+            }
+            None => (
+                self.floor_to_raise(dir, Some(p))?,
+                self.raised_cell(dir, p)?,
+            ),
+        };
         Ok((to_zone, dest))
     }
 
@@ -107,6 +110,9 @@ impl<'a> World<'a> {
     /// only when the work is done, so neither is asked here.
     pub(super) fn stairs_ready(&self, p: Point, kind: StairKind) -> Result<()> {
         let (to_zone, dest) = self.stair_floor(p, kind)?;
+        if self.zone_map(&to_zone).is_none() {
+            return Ok(());
+        }
         self.keeps_stairs(p, &to_zone, Self::stair_tiles(kind, dest).1)
     }
 
@@ -147,12 +153,20 @@ impl<'a> World<'a> {
             furniture: self.map.at(p).context("work square")?.furniture,
         };
         let mut next = self.clone();
+        // Before the stair stands, which would tell of a floor already there.
+        if to_terrain.is_some() && next.zone_map(&to_zone).is_none() {
+            next.raise_floor(kind.direction(), Some(p), p)?;
+        }
         next.edit_floor(&from_zone, p, from_cell)?;
         if let Some(to) = to_terrain {
             let to_cell = Cell {
                 terrain: terrain(to)?,
                 furniture: dest.furniture,
             };
+            ensure!(
+                to_cell.move_cost().is_some(),
+                "impassable furniture blocks the landing"
+            );
             next.edit_floor(&to_zone, p, to_cell)?;
         }
         if let Some((_, lumber)) = failed {

@@ -861,6 +861,12 @@ impl World<'_> {
         }
     }
 
+    pub(in crate::world) fn register_bare_senses(&mut self, id: &str) {
+        if let Some(s) = &mut self.senses {
+            s.parked.entry(id.to_owned()).or_default();
+        }
+    }
+
     pub(super) fn change_senses_zone(&mut self, old: &str, new: &str) {
         let Some(s) = &mut self.senses else { return };
         let mut past = std::mem::take(&mut s.here);

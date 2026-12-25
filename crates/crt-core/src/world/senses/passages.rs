@@ -3,6 +3,7 @@
 use super::{distance, field, square, Field, Noise, Signal, World, SECOND};
 use crate::{
     overmap::{LevelCoord, Overmap, SiteStairs, Vertical},
+    world::{gates, settlement::construction::has_ramp},
     Map, Point,
 };
 use anyhow::{ensure, Result};
@@ -11,6 +12,13 @@ use std::{collections::HashSet, sync::Arc};
 
 pub(super) const STAIR_LOSS: u8 = 18;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum RampDir {
+    Up,
+    Down,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Passage {
@@ -18,20 +26,30 @@ pub(super) struct Passage {
     lower: String,
     down: Point,
     up: Point,
+    /// Set for one-way ramp links: `Up` leaves `lower` at `up`, `Down` leaves
+    /// `upper` at `down`. Omitted for bidirectional stairs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    one_way: Option<RampDir>,
 }
 
 impl Passage {
     pub(super) fn from(&self, id: &str) -> Option<(Point, &str, Point)> {
-        if self.upper == id {
-            Some((self.down, &self.lower, self.up))
-        } else if self.lower == id {
-            Some((self.up, &self.upper, self.down))
-        } else {
-            None
+        match self.one_way {
+            Some(RampDir::Up) => (self.lower == id).then_some((self.up, &self.upper, self.down)),
+            Some(RampDir::Down) => (self.upper == id).then_some((self.down, &self.lower, self.up)),
+            None => {
+                if self.upper == id {
+                    Some((self.down, &self.lower, self.up))
+                } else if self.lower == id {
+                    Some((self.up, &self.upper, self.down))
+                } else {
+                    None
+                }
+            }
         }
     }
 
-    fn open(&self, upper: &Map<'_>, lower: &Map<'_>) -> bool {
+    fn open(&self, ramps: bool, upper: &Map<'_>, lower: &Map<'_>) -> bool {
         let (Some(a), Some(b)) = (
             LevelCoord::on_map(&self.upper, upper),
             LevelCoord::on_map(&self.lower, lower),
@@ -53,10 +71,28 @@ impl Passage {
         {
             return false;
         }
-        upper
-            .at(self.down)
-            .is_some_and(|c| Vertical::Down.available(c))
-            && lower.at(self.up).is_some_and(|c| Vertical::Up.available(c))
+        match self.one_way {
+            Some(RampDir::Up) => {
+                ramps
+                    && self.down == self.up
+                    && lower.at(self.up).is_some_and(|c| has_ramp(c, Vertical::Up))
+                    && upper.standing_cost(self.down).is_some()
+            }
+            Some(RampDir::Down) => {
+                ramps
+                    && self.down == self.up
+                    && upper
+                        .at(self.down)
+                        .is_some_and(|c| has_ramp(c, Vertical::Down))
+                    && lower.standing_cost(self.up).is_some()
+            }
+            None => {
+                upper
+                    .at(self.down)
+                    .is_some_and(|c| Vertical::Down.available(c))
+                    && lower.at(self.up).is_some_and(|c| Vertical::Up.available(c))
+            }
+        }
     }
 }
 
@@ -101,24 +137,44 @@ impl World<'_> {
         let Some(b) = LevelCoord::on_map(id, dest) else {
             return;
         };
-        let (upper, lower, down, up, top, bottom) = match a.z.cmp(&b.z) {
-            std::cmp::Ordering::Greater => (old, id, exit, entry, &self.map, dest),
-            std::cmp::Ordering::Less => (id, old, entry, exit, dest, &self.map),
+        let (upper, lower, down, up, top, bottom, ramp_dir) = match a.z.cmp(&b.z) {
+            std::cmp::Ordering::Greater => (old, id, exit, entry, &self.map, dest, RampDir::Down),
+            std::cmp::Ordering::Less => (id, old, entry, exit, dest, &self.map, RampDir::Up),
             std::cmp::Ordering::Equal => return,
         };
-        let link = Passage {
+        let ramps = self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS);
+        let stair = Passage {
             upper: upper.into(),
             lower: lower.into(),
             down,
             up,
+            one_way: None,
+        };
+        let link = if stair.open(ramps, top, bottom) {
+            Some(stair)
+        } else if ramps && exit == entry {
+            let ramp = Passage {
+                one_way: Some(ramp_dir),
+                ..stair
+            };
+            ramp.open(ramps, top, bottom).then_some(ramp)
+        } else {
+            None
         };
         let s = self.senses.as_mut().expect("enabled");
-        if link.open(top, bottom) && !s.passages.contains(&link) {
-            s.passages.push(link);
+        if let Some(link) = link {
+            if !s.passages.contains(&link) {
+                s.passages.push(link);
+            }
         }
     }
 
-    pub(super) fn validate_passages(&self, links: &[Passage], layered: bool) -> Result<()> {
+    pub(super) fn validate_passages(
+        &self,
+        links: &[Passage],
+        layered: bool,
+        ramps: bool,
+    ) -> Result<()> {
         let mut seen = HashSet::new();
         for l in links {
             ensure!(
@@ -127,7 +183,7 @@ impl World<'_> {
                     && self
                         .zone_map(&l.upper)
                         .zip(self.zone_map(&l.lower))
-                        .is_some_and(|(top, bot)| l.open(top, bot)),
+                        .is_some_and(|(top, bot)| l.open(ramps, top, bot)),
                 "invalid or repeated stair link"
             );
         }

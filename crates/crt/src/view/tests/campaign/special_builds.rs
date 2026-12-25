@@ -54,6 +54,29 @@ fn resumed(game: &Session) -> Session<'static> {
     next
 }
 
+fn resumed_plot(game: &Session, base: impl Fn() -> World<'static>) -> Session<'static> {
+    let snap = game.mission.world.snapshot().unwrap();
+    let bytes = serde_json::to_vec(&snap).unwrap();
+    let snap: crt_core::WorldSnapshot = serde_json::from_slice(&bytes).unwrap();
+    let ground = LevelCoord::surface(RegionCoord::new(0, 0)).zone_id();
+    let mut restored = base();
+    restored
+        .restore_snapshot(&snap, |id| {
+            if id == ground {
+                Ok(base())
+            } else {
+                anyhow::bail!("unexpected generated floor {id}")
+            }
+        })
+        .unwrap();
+    restored.validate_layered_zones().unwrap();
+    assert_eq!(
+        serde_json::to_vec(&restored.snapshot().unwrap()).unwrap(),
+        bytes
+    );
+    session(restored)
+}
+
 /// Choose `id` for the square to the east and work until it is done.
 fn build(mut game: Session<'static>, id: &str) -> Session<'static> {
     game.replay(&format!("|6b/{id}.")).unwrap();
@@ -218,22 +241,28 @@ fn floors(mut world: World<'static>, above: bool) -> (World<'static>, String) {
     (world, upper)
 }
 
-/// What: the second step of wooden stairs asks for a floor above and then
-/// joins both floors. How: refuse first with the reason on the screen, then
-/// build through a save and load and read both floors.
+/// What: the second step of wooden stairs joins both floors, and builds the
+/// floor above where the player has not been. How: build with no floor above,
+/// save, climb up and down by the stair keys and save upstairs.
 #[test]
 fn finishing_wooden_stairs_joins_the_floor_above() {
     let items = [("hammer", 1), ("saw", 1), ("wood_panel", 4), ("nail", 1)];
     let make = || plot(("t", "t_wood_stairs_up_half"), 6, &items);
 
-    let (world, _) = floors(make(), false);
-    let mut game = session(world);
-    game.replay("|6b/constr_wood_stairs_up.").unwrap();
-    shows(
-        &game,
-        &[("먼저 위층에 가 보세요.", "Visit the floor above first.")],
-    );
-    assert!(game.key('.').is_err());
+    let (world, upper) = floors(make(), false);
+    let ground = world.active_zone().to_owned();
+    let game = build(session(world), "constr_wood_stairs_up");
+    assert_eq!(terrain(&game, SITE), "t_wood_stairs_up");
+    assert!(game.mission.world.is_bare_floor(&upper));
+    let mut game = resumed_plot(&game, make);
+    game.replay("6]").unwrap();
+    assert_eq!(game.mission.world.active_zone(), upper);
+    assert_eq!(terrain(&game, SITE), "t_wood_stairs_down");
+    assert_eq!(terrain(&game, Point { x: 1, y: 1 }), "t_flat_roof");
+    let mut game = resumed_plot(&game, make);
+    game.key('[').unwrap();
+    assert_eq!(game.mission.world.active_zone(), ground);
+    assert_eq!(game.mission.world.player(), SITE);
 
     let (world, upper) = floors(make(), true);
     let game = build(session(world), "constr_wood_stairs_up");
@@ -246,6 +275,73 @@ fn finishing_wooden_stairs_joins_the_floor_above() {
         .at(SITE)
         .unwrap();
     assert_eq!(above.terrain.id, "t_wood_stairs_down");
+}
+
+/// What: a stair down from unvisited ground reaches solid rock that the save
+/// keeps. How: dig it, go down by the stair key and save below.
+#[test]
+fn digging_stairs_makes_the_floor_below() {
+    let items = [
+        ("shovel", 1),
+        ("saw", 1),
+        ("hammer", 1),
+        ("pickaxe", 1),
+        ("stick_long", 4),
+        ("rope_30", 1),
+    ];
+    let region = RegionCoord::new(0, 0);
+    let cellar = LevelCoord { region, z: -1 }.zone_id();
+    let make = || plot(("t", "t_dirt"), 8, &items);
+    let (world, _) = floors(make(), false);
+    let game = build(session(world), "constr_dig_downstair");
+    assert_eq!(terrain(&game, SITE), "t_stairs_down");
+    let mut game = resumed_plot(&game, make);
+    game.replay("6[").unwrap();
+    assert_eq!(game.mission.world.active_zone(), cellar);
+    assert_eq!(terrain(&game, SITE), "t_stairs_up");
+    assert_eq!(terrain(&game, Point { x: 1, y: 1 }), "t_rock");
+    let mut game = resumed_plot(&game, make);
+    game.key(']').unwrap();
+    assert_eq!(game.mission.world.elevation(), 0);
+}
+
+/// What: mining down through rock makes a solid rock cellar, and mining up
+/// from rock joins a visited floor above. How: build `constr_mine_downstair`
+/// and `constr_mine_upstair` through the build menu, save, and climb `[`/`]`.
+#[test]
+fn mining_stairs_joins_rock_floors() {
+    let items = [
+        ("shovel", 1),
+        ("saw", 1),
+        ("hammer", 1),
+        ("pickaxe", 1),
+        ("hat_hard", 1),
+        ("stick_long", 12),
+        ("rope_30", 2),
+    ];
+    let east_of_site = Point {
+        x: SITE.x + 1,
+        y: SITE.y,
+    };
+    let region = RegionCoord::new(0, 0);
+    let ground = LevelCoord::surface(region).zone_id();
+    let cellar = LevelCoord { region, z: -1 }.zone_id();
+    let make = || plot(("t", "t_rock_floor"), 8, &items);
+    let (world, _) = floors(make(), false);
+    let game = build(session(world), "constr_mine_downstair");
+    assert_eq!(terrain(&game, SITE), "t_stairs_down");
+    let mut game = resumed_plot(&game, make);
+    game.replay("6[").unwrap();
+    assert_eq!(game.mission.world.active_zone(), cellar);
+    assert_eq!(terrain(&game, SITE), "t_stairs_up");
+    assert_eq!(terrain(&game, Point { x: 1, y: 1 }), "t_rock");
+    let game = build(game, "constr_mine_upstair");
+    assert_eq!(terrain(&game, east_of_site), "t_stairs_up");
+    let mut game = resumed_plot(&game, make);
+    game.replay("6]").unwrap();
+    assert_eq!(game.mission.world.active_zone(), ground);
+    assert_eq!(game.mission.world.player(), east_of_site);
+    assert_eq!(terrain(&game, east_of_site), "t_stairs_down");
 }
 
 /// What: a low end of a ramp makes its counterpart upstairs, and the high end
@@ -273,6 +369,21 @@ fn a_wooden_ramp_reaches_the_floor_above() {
     game.key('|').unwrap();
     let game = build(game, "constr_wooden_ramp_low");
     assert_eq!(terrain(&game, SITE), "t_ramp_up_low");
+    let above = game
+        .mission
+        .world
+        .zone_map(&upper)
+        .unwrap()
+        .at(SITE)
+        .unwrap();
+    assert_eq!(above.terrain.id, "t_ramp_down_low");
+
+    let make = || plot(("t", "t_floor"), 2, &items);
+    let (world, upper) = floors(make(), false);
+    let game = build(session(world), "constr_wooden_ramp_low");
+    assert_eq!(terrain(&game, SITE), "t_ramp_up_low");
+    assert!(game.mission.world.is_bare_floor(&upper));
+    let game = resumed_plot(&game, make);
     let above = game
         .mission
         .world

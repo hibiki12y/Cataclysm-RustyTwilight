@@ -394,6 +394,12 @@ impl World<'_> {
         Ok(ids)
     }
 
+    pub(in crate::world) fn register_bare_vehicles(&mut self, id: &str) {
+        if let Some(fleet) = &mut self.fleet {
+            fleet.state.populated.insert(id.to_owned());
+        }
+    }
+
     /// Remember empty areas too. A missing record could duplicate a wreck
     /// after driving it out of its original zone and returning on foot.
     pub fn validate_vehicle_zones(&self) -> Result<()> {

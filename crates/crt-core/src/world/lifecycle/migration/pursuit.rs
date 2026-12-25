@@ -53,7 +53,9 @@ impl Pursuit {
             ]
             .into_iter()
             .any(|(out, back)| {
-                a.neighbor(out) == Some(b) && out.available(exit) && back.available(entry)
+                a.neighbor(out) == Some(b)
+                    && ((out.available(exit) && back.available(entry))
+                        || (self.exit == self.entry && world.ramp_connects(exit, out)))
             });
         }
         if a.z != 0 || b.z != 0 {
