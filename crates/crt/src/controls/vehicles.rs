@@ -969,7 +969,7 @@ impl Session<'_> {
         menu.refused = None;
         if menu.editing {
             match key {
-                '.' | '/' => menu.editing = false,
+                '.' | '/' | '\u{1b}' => menu.editing = false,
                 '\u{8}' => {
                     menu.part.pop();
                 }

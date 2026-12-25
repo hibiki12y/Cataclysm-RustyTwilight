@@ -1213,7 +1213,9 @@ mod tests {
             "expected singular square title: {}",
             panel.title
         );
+        let before_commands = game.commands().to_owned();
         table.done(Command::Key { key: 'l' }, &mut game);
+        assert_eq!(game.commands(), before_commands);
         assert!(game.map_cursor().is_some());
         assert!(game.panel().unwrap().pages.is_empty());
         let cursor_panel = list(&game, game.panel().unwrap(), Language::En);

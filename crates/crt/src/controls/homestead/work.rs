@@ -220,7 +220,7 @@ pub(crate) fn nearby_menu_offers(world: &World) -> Vec<Offer> {
 }
 
 fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
-    let offers = nearby_menu_offers(&game.mission.world);
+    let offers = game.mission.world.nearby_offers();
     let work = game.mission.world.current_work().cloned();
     decide(game, offers, work.as_ref(), row, deed)
 }

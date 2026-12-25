@@ -495,6 +495,17 @@ fn vehicle_submenu_esc_returns_to_drive_before_exiting() {
     assert_eq!(game.mode, Mode::Vehicle);
     assert_eq!(game.vehicle.input, VehicleInput::Drive);
 
+    game.key('i').unwrap();
+    game.key('/').unwrap();
+    assert!(game.vehicle.editing);
+    table.press(crate::client::Input::Esc, &mut game);
+    assert!(!game.vehicle.editing);
+    assert_eq!(game.mode, Mode::Vehicle);
+    assert_eq!(game.vehicle.input, VehicleInput::Install);
+    table.press(crate::client::Input::Esc, &mut game);
+    assert_eq!(game.mode, Mode::Vehicle);
+    assert_eq!(game.vehicle.input, VehicleInput::Drive);
+
     table.press(crate::client::Input::Esc, &mut game);
     assert_eq!(game.mode, Mode::Move);
 }

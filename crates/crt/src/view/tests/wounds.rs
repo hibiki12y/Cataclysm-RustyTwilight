@@ -320,12 +320,38 @@ fn treatment_panel_warns_when_hostile_is_nearby() {
         );
     }
     let mut threatened = injured(Some(cut(BodyPart::LegL)), true);
+    let bandage_kind = threatened
+        .mission
+        .world
+        .map()
+        .catalog()
+        .item_kind("bandages")
+        .unwrap();
+    threatened
+        .mission
+        .world
+        .give_starting_item(bandage_kind)
+        .unwrap();
     threatened.key('f').unwrap();
     for lang in [Language::Ko, Language::En] {
-        let screen = sized_frame(&threatened, lang, 80, 24);
-        assert!(
-            screen.contains(lang.text("적 근접", "hostile nearby")),
-            "{screen}"
-        );
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&threatened, lang, cols, rows);
+            assert!(
+                screen.lines().count() <= usize::from(rows),
+                "{cols}x{rows} overflow ({} lines):\n{screen}",
+                screen.lines().count()
+            );
+            for line in screen.lines() {
+                assert!(
+                    line.width() <= usize::from(cols),
+                    "{cols}x{rows} width {}:\n{line}",
+                    line.width()
+                );
+            }
+            assert!(
+                screen.contains(lang.text("적 근접", "hostile nearby")),
+                "{cols}x{rows}:\n{screen}"
+            );
+        }
     }
 }
