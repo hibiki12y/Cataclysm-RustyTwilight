@@ -336,10 +336,7 @@ impl World<'_> {
             return Err(words("꼭지를 박을 수 없습니다.", "This cannot be tapped."));
         }
         self.instances()
-            .filter(|i| {
-                self.item_id(i.kind) == "tree_spile"
-                    && i.position.map_or(true, |p| self.can_access_items(p))
-            })
+            .filter(|i| self.item_id(i.kind) == "tree_spile" && self.usable_here(i.id, i.position))
             .min_by_key(|i| (i.position.is_some(), i.id))
             .map(|i| i.id)
             .ok_or_else(|| words("수액 꼭지가 없습니다.", "You need a tree spile."))
@@ -367,7 +364,7 @@ impl World<'_> {
             .instances()
             .filter(|i| {
                 i.position != Some(tree)
-                    && i.position.map_or(true, |p| self.can_access_items(p))
+                    && self.usable_here(i.id, i.position)
                     && !self.worn_armor_ids().any(|worn| worn == i.id)
                     && self.remaining_charges(i.id, sap) > 0
             })

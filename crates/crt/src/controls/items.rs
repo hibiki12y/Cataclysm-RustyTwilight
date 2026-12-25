@@ -353,6 +353,7 @@ impl Session<'_> {
 
     pub fn cancel(&mut self) {
         self.stair_push = None;
+        self.theft = None;
         self.mode = Mode::Move;
         self.sleeping = false;
         self.alarm_menu = false;
@@ -678,6 +679,17 @@ impl Session<'_> {
                 if self.mission.recipes().is_some() && !self.mission.phase.finished() =>
             {
                 let id = selected()?.id;
+                let mut answer = None;
+                if key == 'z' {
+                    let Some(given) = self.may_dismantle(key, id) else {
+                        return Ok(());
+                    };
+                    answer = given;
+                }
+                if answer == Some('v') {
+                    self.record_item_work(id, "zv");
+                    return Ok(());
+                }
                 if key == 'y' {
                     self.mission.purify_water(id)?;
                 } else {
@@ -688,7 +700,9 @@ impl Session<'_> {
                     };
                     self.mission.item_work(id, task)?;
                 }
-                self.record_item_work(id, &key.to_string());
+                let mut keys = key.to_string();
+                keys.extend(answer);
+                self.record_item_work(id, &keys);
             }
             ('a', None) if !self.mission.phase.finished() => {
                 let it = selected()?;

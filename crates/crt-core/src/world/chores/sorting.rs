@@ -154,6 +154,7 @@ impl World<'_> {
         found.extend(
             self.instances()
                 .filter(|it| it.position == Some(at) && !self.stays_on_floor(it.kind, at))
+                .filter(|it| self.foreign_item(it.id).is_none())
                 .map(|it| Found {
                     place: Place::Ground,
                     id: it.id,

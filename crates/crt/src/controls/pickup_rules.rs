@@ -1,7 +1,7 @@
 //! The list of automatic pickup rules, after BN `auto_pickup.cpp`. It is one
 //! page of the shared list screen; walking reads the rules in the core.
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{gates, PickupRule, World};
+use crt_core::{gates, PickupRule, ThiefMode, World};
 
 use super::{
     panels::{Deed, PanelDef, Step},
@@ -16,6 +16,8 @@ const ADD: char = 'a';
 const TOGGLE: char = 't';
 const MODE: char = 'm';
 const DELETE: char = 'x';
+/// BN's thief mode: what to do with other people's things.
+const THIEF: char = 'h';
 /// The text field of a new pattern.
 const FIELD: &str = "pattern";
 /// Bytes of one pattern, as the core accepts them.
@@ -92,6 +94,14 @@ fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
         })
         .collect();
     list.whole_action(ADD, tr("추가 (*, ?)", "Add (*, ?)"));
+    if game.mission.world.ownership_enabled() {
+        let mode = match game.mission.world.thief_mode() {
+            ThiefMode::Ask => tr("남의 것: 물어보기", "Theirs: ask"),
+            ThiefMode::Never => tr("남의 것: 안 가짐", "Theirs: never"),
+            ThiefMode::Always => tr("남의 것: 가짐", "Theirs: take"),
+        };
+        list.whole_action(THIEF, mode);
+    }
     if !rules.is_empty() {
         list.action(TOGGLE, tr("켜기/끄기", "On/off"));
         list.action(MODE, tr("포함/제외", "In/out"));
@@ -121,6 +131,15 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
                 exclude: false,
                 enabled: true,
             })?;
+            Ok(Step::Changed)
+        }
+        Deed::Act(THIEF) => {
+            let next = match world.thief_mode() {
+                ThiefMode::Ask => ThiefMode::Never,
+                ThiefMode::Never => ThiefMode::Always,
+                ThiefMode::Always => ThiefMode::Ask,
+            };
+            world.set_thief_mode(next)?;
             Ok(Step::Changed)
         }
         Deed::Act(DELETE) => {

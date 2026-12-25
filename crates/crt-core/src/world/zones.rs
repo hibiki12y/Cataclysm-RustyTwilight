@@ -158,6 +158,7 @@ impl<'a> World<'a> {
                 || self.vehicle_at(self.player).is_none(),
             "vehicle blocking transition"
         );
+        let fresh = destination.is_some();
         let mut next = if let Some(new) = destination {
             ensure!(
                 !self.zones.parked.contains_key(id),
@@ -267,6 +268,10 @@ impl<'a> World<'a> {
         self.settle_moods(next.paused_at, &stayed);
         self.enter_water();
         self.refresh_vehicle_sight();
+        // BN marks the things of a faction when its ground is first made.
+        if let Some((faction, a, b)) = self.map.territory().filter(|_| fresh) {
+            self.own_ground(&faction, a, b);
+        }
         let departure = previous.player;
         self.zones.parked.insert(old.clone(), Arc::new(previous));
         self.haul_report = None;

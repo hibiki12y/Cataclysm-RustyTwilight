@@ -49,7 +49,7 @@ impl World<'_> {
         }
         let nearby: std::collections::BTreeSet<_> = self
             .instances()
-            .filter(|it| !it.equipped && it.position.map_or(true, |p| self.can_access_items(p)))
+            .filter(|it| !it.equipped && self.usable_here(it.id, it.position))
             .map(|it| self.item_id(it.kind))
             .collect();
         fleet

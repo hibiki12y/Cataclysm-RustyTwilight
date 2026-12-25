@@ -1,7 +1,7 @@
 //! Attack or disarm the chosen resident, the entries of BN's NPC menu. Both
 //! ask first, because the resident turns against the survivor.
 use anyhow::{ensure, Context, Result};
-use crt_core::{Disarm, World};
+use crt_core::{Disarm, Steal, World};
 use serde::{Deserialize, Serialize};
 
 use super::Session;
@@ -9,6 +9,7 @@ use crate::{messages::Message, mission::Phase, view::marks::Tone};
 
 pub(crate) const ATTACK: char = '*';
 pub(crate) const DISARM: char = '/';
+pub(crate) const STEAL: char = '-';
 
 /// What waits for Y or N.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -16,6 +17,8 @@ pub(crate) const DISARM: char = '/';
 pub(crate) enum Accost {
     Attack,
     Disarm,
+    /// The chosen thing of `World::steal_choices`.
+    Steal(u16),
 }
 
 impl Accost {
@@ -23,6 +26,7 @@ impl Accost {
         match self {
             Self::Attack => ATTACK,
             Self::Disarm => DISARM,
+            Self::Steal(_) => STEAL,
         }
     }
 
@@ -30,6 +34,7 @@ impl Accost {
         match self {
             Self::Attack => world.can_accost(id),
             Self::Disarm => world.can_disarm(id),
+            Self::Steal(choice) => usize::from(choice) < world.steal_choices(id).len(),
         }
     }
 }
@@ -46,12 +51,16 @@ impl Session<'_> {
                     Some(Ok(()))
                 }
                 '"' => None,
+                'j' | 'k' if matches!(accost, Accost::Steal(_)) => {
+                    Some(self.next_loot(accost, key == 'j'))
+                }
                 _ => Some(Err(anyhow::anyhow!("answer Y or N first"))),
             };
         }
         let accost = match key {
             ATTACK => Accost::Attack,
             DISARM => Accost::Disarm,
+            STEAL if self.mission.world.ownership_enabled() => Accost::Steal(0),
             _ => return None,
         };
         let world = &self.mission.world;
@@ -70,9 +79,26 @@ impl Session<'_> {
         ensure!(world.can_accost(npc.id), "move closer to interact");
         ensure!(
             accost.possible(world, npc.id),
-            "there is no weapon that you can take from them"
+            "there is nothing that you can take from them"
         );
         self.community.accost = Some(accost);
+        Ok(())
+    }
+
+    fn next_loot(&mut self, accost: Accost, forward: bool) -> Result<()> {
+        let world = &self.mission.world;
+        let npc = self
+            .community
+            .selected(world)
+            .context("no adjacent survivor")?;
+        let count = world.steal_choices(npc.id).len();
+        let Accost::Steal(choice) = accost else {
+            return Ok(());
+        };
+        ensure!(count > 0, "there is nothing that you can take from them");
+        let step = if forward { 1 } else { count - 1 };
+        let next = (usize::from(choice) + step) % count;
+        self.community.accost = Some(Accost::Steal(u16::try_from(next)?));
         Ok(())
     }
 
@@ -84,9 +110,23 @@ impl Session<'_> {
             .selected(world)
             .context("no adjacent survivor")?;
         let (id, name) = (npc.id, npc.name.clone());
-        let command = format!("\"{}{}y", "]".repeat(self.community.npc), accost.key());
+        // The item is chosen with J after the key.
+        let chosen = match accost {
+            Accost::Steal(choice) => usize::from(choice),
+            _ => 0,
+        };
+        let command = format!(
+            "\"{}{}{}y",
+            "]".repeat(self.community.npc),
+            accost.key(),
+            "j".repeat(chosen)
+        );
         let before = world.elapsed_moves();
         let (outcome, message) = match accost {
+            Accost::Steal(_) => (
+                None,
+                Some(steal_message(world.steal_from_resident(id, chosen)?, &name)),
+            ),
             Accost::Attack => (Some(world.attack_resident(id)?), None),
             Accost::Disarm => (
                 None,
@@ -132,6 +172,27 @@ fn disarm_message(result: Disarm, name: &str) -> Message {
             Tone::Warn,
             format!("{name}은(는) 무기를 놓지 않았다."),
             format!("{name} keeps hold of the weapon."),
+        ),
+    };
+    Message::new(tone, &ko, &en)
+}
+
+fn steal_message(result: Steal, name: &str) -> Message {
+    let (tone, ko, en) = match result {
+        Steal::Taken => (
+            Tone::Good,
+            format!("{name}에게서 몰래 훔쳤다!"),
+            format!("You sneakily steal from {name}!"),
+        ),
+        Steal::Missed => (
+            Tone::Warn,
+            format!("{name}에게서 못 훔쳤지만 들키지 않았다."),
+            format!("You failed to steal from {name}, unnoticed."),
+        ),
+        Steal::Caught => (
+            Tone::Warn,
+            format!("{name}에게서 훔치다 들켰다!"),
+            format!("You failed to steal from {name}!"),
         ),
     };
     Message::new(tone, &ko, &en)

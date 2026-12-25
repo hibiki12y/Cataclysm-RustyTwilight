@@ -148,6 +148,12 @@ impl World<'_> {
         Some(known.map_or(id, |faction| &faction.name))
     }
 
+    /// The name of a faction that the residents know.
+    pub(in crate::world) fn faction_title(&self, id: &str) -> Option<&str> {
+        let community = self.community.as_ref()?;
+        community.data.factions().get(id).map(|f| f.name.as_str())
+    }
+
     /// Bring every visited floor up to date after a report or an arrival.
     pub(super) fn claim_land(&mut self) {
         let Some(community) = &self.community else {
@@ -162,10 +168,25 @@ impl World<'_> {
             .map(|(id, zone)| (id.clone(), self.land_in(state, &zone.map)))
             .filter(|(id, land)| self.zones.parked[id].map.claims != *land)
             .collect();
+        // The things on ground that changes hands now get its owner.
+        let new_land = |old: &[(String, Point, Point)], land: &[(String, Point, Point)]| {
+            land.iter()
+                .filter(|claim| !old.contains(claim))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let marked = new_land(&self.map.claims, &active);
         self.map.claims = active;
+        for (faction, a, b) in marked {
+            self.own_ground(&faction, a, b);
+        }
         for (id, land) in parked {
             let zone = self.zones.parked.get_mut(&id).expect("listed above");
+            let marked = new_land(&zone.map.claims, &land);
             Arc::make_mut(zone).map.claims = land;
+            for (faction, a, b) in marked {
+                self.own_parked(&faction, &id, a, b);
+            }
         }
     }
 

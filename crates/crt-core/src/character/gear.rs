@@ -190,6 +190,20 @@ pub struct NativeItemState {
         skip_serializing_if = "Option::is_none"
     )]
     pub cuffs: Option<CuffsState>,
+    /// The faction that owns the item, never the survivor's own.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub owner: Option<String>,
+    /// The faction that a carried item was taken from in front of its people.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub old_owner: Option<String>,
     /// Whether a `HOTPLATE` or `HEATPACK` is toggled to heat `EATEN_HOT` food.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub heats_food: bool,
@@ -401,6 +415,10 @@ impl NativeItemState {
             && self.counter != Some(0)
             && self.rounds.map_or(true, |n| self.fuse.is_some() && n <= 26)
             && self.vars.keys().all(|name| !name.is_empty())
+            && [&self.owner, &self.old_owner]
+                .into_iter()
+                .flatten()
+                .all(|faction| !faction.is_empty())
             && self.toolmods.len() <= Self::MAX_TOOLMODS
             && self.clothing_mods.len() <= Self::MAX_CLOTHING_MODS
             && self

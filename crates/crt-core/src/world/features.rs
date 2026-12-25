@@ -46,4 +46,5 @@ subsystems! {
     fluid_fixtures: super::settlement::fluid::fixtures::Fixtures,
     conjured: super::magic::Conjured,
     cloning_vats: super::worksite::machines::Vats,
+    ownership: super::ownership::Ownership,
 }

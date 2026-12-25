@@ -195,7 +195,7 @@ impl World<'_> {
     fn milk_vessels(&self, kind: Item) -> Vec<MilkVessel> {
         let load = self.load();
         self.instances()
-            .filter(|it| it.position.map_or(true, |p| self.can_access_items(p)))
+            .filter(|it| self.usable_here(it.id, it.position))
             .filter_map(|it| {
                 let room = self.tank_vessel_room(it, kind, load);
                 (room > 0).then_some(MilkVessel { id: it.id, room })

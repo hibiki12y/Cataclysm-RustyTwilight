@@ -123,10 +123,10 @@ impl RawVehicle {
             old_owner,
             theft_time: self.theft_time,
         });
-        if identity
+        let shown_only = identity
             .as_ref()
-            .is_some_and(|v| v.owner.is_some() || v.old_owner.is_some())
-        {
+            .is_some_and(|v| v.owner.is_some() || v.old_owner.is_some());
+        if shown_only && !inventory.ownership {
             inventory.warnings.insert("Saved vehicle ownership is displayed. Theft and faction penalties are not simulated.".into());
         }
         // BN stores the submap position at pivot_anchor, not mount (0,0).

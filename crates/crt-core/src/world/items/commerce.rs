@@ -59,7 +59,7 @@ impl World<'_> {
                 && (!self.vehicle_assembly_enabled()
                     || self.item_id(it.kind) != "generic_folded_vehicle")
                 && !self.needs_container(it.kind)
-                && it.position.map_or(true, |p| self.can_access_items(p))
+                && self.usable_here(it.id, it.position)
         }) && self.toolmods(id).is_empty()
             && !self.holds_animal(id)
             && !self.items.ammo.loads.contains_key(&id)

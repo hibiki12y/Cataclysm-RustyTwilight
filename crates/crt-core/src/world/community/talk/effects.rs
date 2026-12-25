@@ -58,6 +58,10 @@ pub(super) enum Effect {
     Follow,
     Guard,
     Hostile,
+    /// BN `drop_stolen_item`.
+    DropStolen,
+    /// BN `remove_stolen_status`.
+    KeepStolen,
     Calm,
     Die,
     Trade,
@@ -83,6 +87,8 @@ impl Effect {
                 "assign_guard" => vec![Self::Guard],
                 "stop_guard" => vec![Self::Follow],
                 "hostile" => vec![Self::Hostile],
+                "drop_stolen_item" => vec![Self::DropStolen],
+                "remove_stolen_status" => vec![Self::KeepStolen],
                 "stranger_neutral" => vec![Self::First("TALK_STRANGER_NEUTRAL")],
                 "end_conversation" => vec![Self::First(super::topics::DONE)],
                 "insult_combat" => vec![Self::First(super::topics::DONE), Self::Hostile],
@@ -558,6 +564,8 @@ impl World<'_> {
                 self.npc_mut(id).hostile = true;
                 self.talk_mut(id).hostile = true;
             }
+            Effect::DropStolen => self.drop_stolen(id),
+            Effect::KeepStolen => self.forgive_goods(),
             Effect::Die => self.hurt_npc(id, u16::MAX),
             Effect::Trade => {
                 report.talk.get_or_insert_with(Default::default).menu = Some(TalkMenu::Trade)

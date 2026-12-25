@@ -125,6 +125,49 @@ fn row_burns(row: &StartingItem, fuse: u16) -> bool {
         || row.contents.iter().any(|it| row_burns(it, fuse))
 }
 
+impl super::Items {
+    /// Write who owns an item and whom it was taken from in front of whom.
+    pub(in crate::world) fn set_owner(
+        &mut self,
+        id: u64,
+        owner: Option<&str>,
+        old_owner: Option<&str>,
+    ) {
+        let mut state = self.native.get(id).cloned().unwrap_or_default();
+        state.owner = owner.map(str::to_owned);
+        state.old_owner = old_owner.map(str::to_owned);
+        match state.nonempty() {
+            Some(state) => self.native.insert(id, state),
+            None => self.native.remove(id),
+        }
+    }
+
+    /// The ids of the items that belong to somebody else, in order.
+    pub(in crate::world) fn owned_ids(&self) -> impl Iterator<Item = (u64, &str)> {
+        self.native
+            .0
+            .iter()
+            .filter_map(|(&id, state)| Some((id, state.owner.as_deref()?)))
+    }
+
+    /// The ids of the items marked as taken from `faction`.
+    pub(in crate::world) fn stolen_ids<'a>(
+        &'a self,
+        faction: &'a str,
+    ) -> impl Iterator<Item = u64> + 'a {
+        self.native
+            .0
+            .iter()
+            .filter(move |(_, state)| state.old_owner.as_deref() == Some(faction))
+            .map(|(&id, _)| id)
+    }
+
+    /// The item around `id`, or `id` itself.
+    pub(in crate::world) fn outermost(&self, id: u64) -> u64 {
+        self.nested.root(id)
+    }
+}
+
 impl World<'_> {
     /// State that belongs to this copy alone, wherever the item is.
     pub fn item_state(&self, id: u64) -> Option<&NativeItemState> {
@@ -390,6 +433,7 @@ impl World<'_> {
                 && s.magazine.is_none()
                 && self.valid_faults(kind, s)
                 && (!s.singed() || self.burns_fuel())
+                && (s.owner.is_none() && s.old_owner.is_none() || self.ownership_enabled())
                 && (!s.heats_food || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
                 && (s.radio_channel.is_none()
                     || self.in_wave(super::super::gates::ITEMS_RADIO_CONTROL))

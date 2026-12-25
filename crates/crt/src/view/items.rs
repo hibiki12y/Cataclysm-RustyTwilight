@@ -261,10 +261,11 @@ impl View {
                 ))
             },
             // The ground can belong to somebody even when every item is loose.
-            match selected
-                .and_then(|it| it.position)
-                .and_then(|at| world.land_owner(at))
-            {
+            match selected.and_then(|it| {
+                // The faction of the item itself, else that of its ground.
+                let own = world.item_owner(it.id).map(|id| world.faction_name(id));
+                own.or_else(|| Some(world.land_owner(it.position?)?.to_owned()))
+            }) {
                 Some(owner) => self.paint(AMBER, line(&format!("{} {owner}", tr("소유", "Owner")))),
                 None => rule.clone(),
             },

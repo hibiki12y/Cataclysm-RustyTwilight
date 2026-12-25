@@ -74,7 +74,7 @@ impl World<'_> {
 
     fn ground_at(&self, at: Point) -> Vec<ItemInstance> {
         self.instances()
-            .filter(|it| it.position == Some(at))
+            .filter(|it| it.position == Some(at) && self.foreign_item(it.id).is_none())
             .collect()
     }
 
@@ -462,7 +462,7 @@ impl World<'_> {
         ensure!(haul.count > 0, "nothing to bring");
         let ground = self
             .instance(haul.item)
-            .filter(|it| it.position == Some(haul.from));
+            .filter(|it| it.position == Some(haul.from) && self.foreign_item(it.id).is_none());
         let held = self
             .hold_at(haul.from)
             .filter(|h| h.items.contains(&haul.item));

@@ -374,7 +374,7 @@ impl<'a> World<'a> {
     }
 
     /// Move one nested item out on `self`. Answer whether it went to the floor.
-    fn unnest(&mut self, item: u64) -> Result<bool, NestDenial> {
+    pub(in crate::world) fn unnest(&mut self, item: u64) -> Result<bool, NestDenial> {
         let parent = self.items.nested.parent(item).ok_or(NestDenial::Gone)?;
         let child = self.nested_instance(item).ok_or(NestDenial::Gone)?;
         // The first withdrawal breaks the seal of a package for good.

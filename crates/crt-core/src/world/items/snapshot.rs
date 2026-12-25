@@ -744,6 +744,8 @@ impl World<'_> {
                     && (!state.singed() || self.burns_fuel())
                     && (!state.carries_import_state()
                         || self.in_wave(crate::world::gates::ITEMS_IMPORT_STATE))
+                    && (state.owner.is_none() && state.old_owner.is_none()
+                        || self.ownership_enabled())
                     && (!state.heats_food || self.in_wave(super::super::gates::ITEMS_FOOD_HEATING))
                     && (state.radio_channel.is_none() || self.in_wave(gates::ITEMS_RADIO_CONTROL))
                     && (state.recipes.is_empty() && state.books.is_empty()

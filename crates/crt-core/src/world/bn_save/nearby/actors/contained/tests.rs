@@ -28,6 +28,7 @@ fn read(text: &str, remaining: usize) -> Result<ContainedCat> {
             emitters_enabled: false,
             tailoring_enabled: false,
             import_state: false,
+            ownership: false,
             traps_enabled: false,
             cataclysm: 0,
             turn: TURN,

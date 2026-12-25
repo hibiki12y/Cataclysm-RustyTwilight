@@ -205,8 +205,16 @@ impl Inventory<'_> {
             self.warnings
                 .insert("Item variables that BN cannot read were omitted.".into());
         }
+        let faction = |field: &str| {
+            row.raw[field]
+                .as_str()
+                .filter(|id| self.ownership && crate::world::ownership::foreign_faction(id))
+                .map(str::to_owned)
+        };
         let state = NativeItemState {
             vars,
+            owner: faction("owner"),
+            old_owner: faction("old_owner"),
             conjured: row.conjured(),
             clothing_mods: self.sewn_mods(row),
             ..Default::default()
@@ -309,6 +317,7 @@ mod tests {
             emitters_enabled: false,
             tailoring_enabled: false,
             import_state: false,
+            ownership: false,
             traps_enabled: false,
             cataclysm: 0,
             data,
@@ -365,6 +374,7 @@ mod tests {
                 emitters_enabled: false,
                 tailoring_enabled: false,
                 import_state: false,
+                ownership: false,
                 traps_enabled: false,
                 cataclysm: 0,
                 data,

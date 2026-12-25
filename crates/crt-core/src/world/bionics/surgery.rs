@@ -419,8 +419,7 @@ impl<'a> World<'a> {
     fn anesthetic_kits(&self) -> impl Iterator<Item = (u64, u32)> + '_ {
         self.instances()
             .filter(|it| {
-                self.item_id(it.kind) == "anesthetic_kit"
-                    && it.position.map_or(true, |p| self.can_access_items(p))
+                self.item_id(it.kind) == "anesthetic_kit" && self.usable_here(it.id, it.position)
             })
             .map(|it| (it.id, self.tool_charges(it.id).unwrap_or(0)))
     }

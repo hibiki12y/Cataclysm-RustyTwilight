@@ -955,7 +955,11 @@ impl World<'_> {
         Ok(())
     }
 
-    pub(super) fn pay_gifts(&mut self, gifts: &[Gift], report: &mut NpcReport) -> Result<()> {
+    pub(in crate::world) fn pay_gifts(
+        &mut self,
+        gifts: &[Gift],
+        report: &mut NpcReport,
+    ) -> Result<()> {
         if gifts.is_empty() {
             return Ok(());
         }

@@ -41,6 +41,8 @@ pub enum TransferStays {
     TooMany,
     Fixed,
     Interrupted,
+    /// Somebody else's thing: taking it needs the question of the pickup list.
+    Theirs,
 }
 
 /// Units are charges of a counted pack, else items.
@@ -408,6 +410,10 @@ impl World<'_> {
         to: TransferPlace,
     ) -> Result<(u32, Option<TransferStays>)> {
         let item = self.stored_item(it.id).context("missing item")?;
+        // BN skips other people's things when it moves items.
+        if item.position.is_some() && self.foreign_item(it.id).is_some() && !self.theft_allowed() {
+            return Ok((0, Some(TransferStays::Theirs)));
+        }
         let limit = match to {
             TransferPlace::Bag => self.limited_inventory().then(|| {
                 let load = self.load();

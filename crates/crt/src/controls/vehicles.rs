@@ -11,7 +11,9 @@ pub(super) mod handling;
 mod noise;
 mod security;
 
+use super::theft::Held;
 use anyhow::{bail, ensure, Context, Result};
+use crt_core::ThiefMode;
 use crt_core::{
     vehicles::{Cooling, CoolingUnit, Vehicle, VehicleAction, VehicleWork},
     Direction, ItemInstance, World,
@@ -141,10 +143,16 @@ fn use_device(session: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     };
     let before = describe(game, v);
     ensure!(before[0].enabled, "this device does not work now");
+    let claimed = game.world.vehicle_theft_question(v.id).is_some();
+    ensure!(
+        !claimed || game.world.thief_mode() == ThiefMode::Always,
+        "this is not your vehicle"
+    );
     let id = v.id;
     let was = before[0].state.clone();
     let step = (device.act)(game, id, part, deed)?;
     if step == Step::Changed {
+        game.world.meddle_with_vehicle(id);
         // The change can also destroy the part or the vehicle.
         let after = game
             .world
@@ -1079,6 +1087,36 @@ impl Session<'_> {
                 if key == '.' || menu.input == Drive =>
             {
                 let command = menu.command(key);
+                // Work on somebody else's vehicle. Putting cargo in is free.
+                let claimed = v
+                    .filter(|_| !menu.input.independent() && menu.input != Store)
+                    .map(|v| v.id)
+                    .filter(|&id| world.vehicle_claimant(id).is_some());
+                let question = claimed
+                    .and_then(|id| world.vehicle_theft_question(id))
+                    .map(str::to_owned);
+                if let Some(owner) = question.filter(|_| self.theft_answer.is_none()) {
+                    match world.thief_mode() {
+                        ThiefMode::Always => {}
+                        ThiefMode::Never => {
+                            self.refuse_theft(&owner);
+                            return Ok(());
+                        }
+                        ThiefMode::Ask => {
+                            self.ask_theft(Held::Vehicle { key }, &owner);
+                            return Ok(());
+                        }
+                    }
+                }
+                let answer = self.theft_answer.take();
+                if answer == Some('v') {
+                    self.cancel();
+                    self.commands.truncate(self.committed);
+                    self.commands.push_str(&command);
+                    self.commands.push('v');
+                    self.commit_setting();
+                    return Ok(());
+                }
                 let (drove, rode) = (
                     self.mission.world.boarded_vehicle().is_some()
                         && !self.mission.world.passenger_only(),
@@ -1102,6 +1140,10 @@ impl Session<'_> {
                 self.legacy_pickup = None;
                 self.commands.truncate(self.committed);
                 self.commands.push_str(&command);
+                self.commands.extend(answer);
+                if let Some(id) = claimed {
+                    self.mission.world.meddle_with_vehicle(id);
+                }
                 self.commit_commands();
                 self.tell_wheel(key, drove, rode);
                 self.tell_rolled();

@@ -73,6 +73,16 @@ impl World<'_> {
 
     /// BN knows one number for each standing: the one the player sees. The
     /// save keeps it without what the missions have earned.
+    /// BN `avatar::add_faction_warning`: a theft that was seen costs one
+    /// point of liking and of respect.
+    pub(in crate::world) fn resent_theft(&mut self, faction: &str) {
+        self.lower_standing(faction, |shown| Reputation {
+            likes: shown.likes.saturating_sub(1),
+            respect: shown.respect.saturating_sub(1),
+            ..shown
+        });
+    }
+
     fn lower_standing(&mut self, faction: &str, change: impl Fn(Reputation) -> Reputation) {
         let Some(shown) = self.reputation(faction) else {
             return;

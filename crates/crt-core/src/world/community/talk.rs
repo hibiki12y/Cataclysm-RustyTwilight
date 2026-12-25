@@ -1376,7 +1376,11 @@ impl<'d> World<'d> {
             .data
             .clone();
         let scene = self.scene(id).context("no resident to talk to")?;
-        let (stack, quest) = scene.openings(&base);
+        let (mut stack, quest) = scene.openings(&base);
+        // BN `NPCATT_RECOVER_GOODS` talks about the goods first.
+        if self.goods_wanted_by() == Some(id) {
+            stack.push("TALK_STOLE_ITEM".to_owned());
+        }
         let talk = self.talk_mut(id);
         talk.met = true;
         talk.quest = quest;

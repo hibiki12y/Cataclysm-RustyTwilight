@@ -56,7 +56,19 @@ impl World<'_> {
             lesson: None,
             gun_repair: None,
         };
+        // BN asks before somebody else's thing is taken apart.
+        let owner = (result.action == ItemWork::Dismantle && it.position.is_some())
+            .then(|| self.foreign_item(item).map(str::to_owned))
+            .flatten();
+        ensure!(
+            owner.is_none() || self.theft_allowed(),
+            "that is not yours to take apart"
+        );
         let mut next = self.clone();
+        next.forget_consent();
+        if let Some(owner) = &owner {
+            next.witness_theft(owner);
+        }
         match result.action {
             // A kit repairs or accurizes a firearm at once, as in BN.
             ItemWork::Repair if next.gun_upkeep() && next.firearm(item) => {

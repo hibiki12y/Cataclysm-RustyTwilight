@@ -488,7 +488,14 @@ impl View {
         ];
         let mut empty_transfer = false;
         if let Some(identity) = &v.identity {
-            let owner = identity.owner.as_deref().unwrap_or(tr("없음", "None"));
+            let owner = identity.owner.as_deref().map(|id| {
+                if world.ownership_enabled() {
+                    world.faction_name(id)
+                } else {
+                    id.to_owned()
+                }
+            });
+            let owner = owner.unwrap_or_else(|| tr("없음", "None").to_owned());
             let name = identity.name.as_deref().unwrap_or(&v.prototype);
             lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
         }

@@ -315,6 +315,7 @@ mod tests {
             tailoring_enabled: false,
             carriers_enabled: false,
             import_state: false,
+            ownership: false,
             carrier_scope: None,
             carrier_path: Vec::new(),
             carried: Vec::new(),

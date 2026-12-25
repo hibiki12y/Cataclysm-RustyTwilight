@@ -373,7 +373,7 @@ impl World<'_> {
     fn salvage_tools(&self) -> Tools {
         let mut tools = BTreeMap::new();
         for it in self.instances() {
-            if it.position.map_or(true, |p| self.can_access_items(p)) {
+            if self.usable_here(it.id, it.position) {
                 *tools.entry(it.kind).or_default() += 1;
             }
         }

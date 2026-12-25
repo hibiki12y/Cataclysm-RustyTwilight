@@ -667,6 +667,9 @@ impl BnSave {
             import_state: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_IMPORT_STATE)),
+            ownership: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_OWNERSHIP)),
             traps_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ANIMAL_FISHING)),
