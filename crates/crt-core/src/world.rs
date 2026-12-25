@@ -62,6 +62,7 @@ mod movement;
 mod mutations;
 mod needs;
 mod news;
+mod occupancy;
 mod option_rules;
 mod ownership;
 mod parasites;

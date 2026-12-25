@@ -352,10 +352,23 @@ fn perform_fungus_sprout(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> Pe
         return Performed::No;
     }
     let mut spawned = false;
+    let occ = crate::world::occupancy::WindowGrid::<9>::build(
+        world,
+        pos,
+        1,
+        crate::world::occupancy::WindowOptions {
+            living_only: true,
+            crowd_exclude: None,
+        },
+    );
     for p in points_in_radius(world, pos, 1) {
-        let occupied = p == world.player
-            || world.zombies.iter().any(|m| m.hp > 0 && m.position == p)
-            || world.npc_at(p).is_some();
+        let occ_hit = occ.occupied(p);
+        #[cfg(test)]
+        debug_assert_eq!(
+            occ_hit,
+            world.zombies.iter().any(|m| m.hp > 0 && m.position == p) || world.npc_at(p).is_some()
+        );
+        let occupied = p == world.player || occ_hit;
         if !occupied
             && world.can_monster_stand(world.map.catalog().monster_definition(FUNGAL_WALL_ID), p)
             && world
@@ -390,13 +403,27 @@ fn perform_fungus_fortify(world: &mut World<'_>, turn: &Turn<'_>, _: &Plan) -> P
     }
     let mut fortified = false;
     if world.lifecycle_enabled() {
+        let occ = crate::world::occupancy::WindowGrid::<9>::build(
+            world,
+            pos,
+            1,
+            crate::world::occupancy::WindowOptions {
+                living_only: true,
+                crowd_exclude: None,
+            },
+        );
         for p in points_in_radius(world, pos, 1) {
             if p == pos {
                 continue;
             }
-            let occupied = p == world.player
-                || world.zombies.iter().any(|m| m.hp > 0 && m.position == p)
-                || world.npc_at(p).is_some();
+            let occ_hit = occ.occupied(p);
+            #[cfg(test)]
+            debug_assert_eq!(
+                occ_hit,
+                world.zombies.iter().any(|m| m.hp > 0 && m.position == p)
+                    || world.npc_at(p).is_some()
+            );
+            let occupied = p == world.player || occ_hit;
             if !occupied
                 && world.can_monster_stand(world.map.catalog().monster_definition(HEDGEROW_ID), p)
                 && world

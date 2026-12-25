@@ -657,7 +657,16 @@ impl World<'_> {
     }
 
     pub(super) fn monster_step_cost(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
-        if self.npc_at(to).is_some() || self.vehicle_wall(from, to) {
+        if self.npc_at(to).is_some() {
+            return None;
+        }
+        self.monster_step_cost_open(actor, from, to)
+    }
+
+    /// Same checks as [`Self::monster_step_cost`] when active-zone NPC
+    /// occupancy has already been checked via a [`super::occupancy::WindowGrid`].
+    fn monster_step_cost_open(&self, actor: &Zombie, from: Point, to: Point) -> Option<u32> {
+        if self.vehicle_wall(from, to) {
             return None;
         }
         if self.monsters_meet_vehicles()
@@ -684,15 +693,28 @@ impl World<'_> {
     fn flee_step(&self, actor: &Zombie, target: Point) -> Option<(Point, u32)> {
         let origin = actor.position;
         let current = range(origin, target);
+        let occ = super::occupancy::WindowGrid::<9>::build(
+            self,
+            origin,
+            1,
+            super::occupancy::WindowOptions::default(),
+        );
         Direction::ALL
             .into_iter()
             .filter_map(|dir| {
                 let next = origin.neighbor(dir)?;
-                let cost = self.monster_step_cost(actor, origin, next)?;
-                (next != self.player
-                    && range(next, target) > current
-                    && !self.zombies.iter().any(|actor| actor.position == next))
-                .then_some((next, cost))
+                #[cfg(test)]
+                debug_assert_eq!(
+                    occ.has_monster(next),
+                    self.zombies.iter().any(|z| z.position == next)
+                );
+                #[cfg(test)]
+                debug_assert_eq!(occ.has_npc(next), self.npc_at(next).is_some());
+                if next == self.player || range(next, target) <= current || occ.occupied(next) {
+                    return None;
+                }
+                let cost = self.monster_step_cost_open(actor, origin, next)?;
+                Some((next, cost))
             })
             .min_by_key(|&(p, cost)| (Reverse(range(p, target)), cost, p.y, p.x))
     }
@@ -706,6 +728,12 @@ impl World<'_> {
         const RADIUS: u16 = 6;
         const SIDE: usize = RADIUS as usize * 2 + 1;
         let origin = actor.position;
+        let occ = super::occupancy::WindowGrid::<{ SIDE * SIDE }>::build(
+            self,
+            origin,
+            RADIUS,
+            super::occupancy::WindowOptions::default(),
+        );
         let x0 = origin.x.saturating_sub(RADIUS);
         let y0 = origin.y.saturating_sub(RADIUS);
         let index = |p: Point| usize::from(p.y - y0) * SIDE + usize::from(p.x - x0);
@@ -736,11 +764,21 @@ impl World<'_> {
                 {
                     continue;
                 }
-                let Some(step) = self.monster_step_cost(actor, pos, next) else {
+                #[cfg(test)]
+                debug_assert_eq!(
+                    occ.has_monster(next),
+                    self.zombies.iter().any(|z| z.position == next)
+                );
+                #[cfg(test)]
+                debug_assert_eq!(occ.has_npc(next), self.npc_at(next).is_some());
+                if occ.occupied(next) {
+                    continue;
+                }
+                let Some(step) = self.monster_step_cost_open(actor, pos, next) else {
                     continue;
                 };
                 let price = cost + step;
-                if price >= spent[index(next)] || self.zombies.iter().any(|z| z.position == next) {
+                if price >= spent[index(next)] {
                     continue;
                 }
                 spent[index(next)] = price;
@@ -767,6 +805,15 @@ impl World<'_> {
         let radius = (6.0 * tuning.range_mult).round().clamp(2.0, 12.0) as u16;
         let side = usize::from(radius) * 2 + 1;
         let origin = actor.position;
+        let occ = super::occupancy::WindowGrid::<{ 25 * 25 }>::build(
+            self,
+            origin,
+            radius,
+            super::occupancy::WindowOptions {
+                living_only: false,
+                crowd_exclude: (tuning.mob_penalty > 0.0).then_some(actor.position),
+            },
+        );
         let x0 = origin.x.saturating_sub(radius);
         let y0 = origin.y.saturating_sub(radius);
         let index = |p: Point| usize::from(p.y - y0) * side + usize::from(p.x - x0);
@@ -796,21 +843,36 @@ impl World<'_> {
                 {
                     continue;
                 }
-                let Some(step) = self.monster_step_cost(actor, pos, next) else {
+                #[cfg(test)]
+                debug_assert_eq!(
+                    occ.has_monster(next),
+                    self.zombies.iter().any(|z| z.position == next)
+                );
+                #[cfg(test)]
+                debug_assert_eq!(occ.has_npc(next), self.npc_at(next).is_some());
+                if occ.occupied(next) {
+                    continue;
+                }
+                let Some(step) = self.monster_step_cost_open(actor, pos, next) else {
                     continue;
                 };
-                let crowd = if tuning.mob_penalty > 0.0
-                    && self
-                        .zombies
-                        .iter()
-                        .any(|z| z.position != actor.position && range(z.position, next) == 1)
-                {
+                let crowded = tuning.mob_penalty > 0.0 && occ.crowded(next);
+                #[cfg(test)]
+                debug_assert_eq!(
+                    crowded,
+                    tuning.mob_penalty > 0.0
+                        && self
+                            .zombies
+                            .iter()
+                            .any(|z| z.position != actor.position && range(z.position, next) == 1)
+                );
+                let crowd = if crowded {
                     (tuning.mob_penalty * 100.0).round().clamp(0.0, 10_000.0) as u32
                 } else {
                     0
                 };
                 let price = cost.saturating_add(step).saturating_add(crowd);
-                if price >= spent[index(next)] || self.zombies.iter().any(|z| z.position == next) {
+                if price >= spent[index(next)] {
                     continue;
                 }
                 spent[index(next)] = price;
@@ -832,7 +894,10 @@ impl World<'_> {
         if next == origin {
             return None;
         }
-        let real_cost = self.monster_step_cost(actor, origin, next)?;
+        if occ.has_npc(next) {
+            return None;
+        }
+        let real_cost = self.monster_step_cost_open(actor, origin, next)?;
         Some((next, real_cost))
     }
 }
