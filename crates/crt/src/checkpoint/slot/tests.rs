@@ -132,3 +132,64 @@ fn entering_and_leaving_the_cave_save_at_the_gate() {
     assert_eq!(fs::read(&path).unwrap(), encode(data, &game).unwrap());
     assert!(!manual.path.exists());
 }
+
+/// What: `Autosave` caches verified `(len, hash)` stamps across saves while
+/// still refusing externally tampered primary or backup files (including
+/// same-length edits).
+/// Why: skipping redundant JSON parses must preserve overwrite protection.
+/// How: perform two autosaves so both primary and backup are stamped, verify
+/// cache hits match, then overwrite each with a same-length corrupted file and
+/// confirm `save` refuses without replacing it.
+#[test]
+fn autosave_stamp_cache_still_rejects_external_tampering() {
+    let tmp = Sandbox::new();
+    let path = tmp.0.join("auto");
+    let backup = tmp.0.join("auto.bak");
+    let data = crate::tests::catalog();
+    let manual = Slot {
+        path: &tmp.0.join("manual"),
+        data_dir: &tmp.0,
+        data,
+    };
+    let mut game = Session::new(
+        Start {
+            seed: Some(7),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, None)
+        .unwrap(),
+    );
+    let auto = Autosave::new(&manual, Some(&path), None, &game).unwrap();
+    auto.save(&game).unwrap();
+    let first = fs::read(&path).unwrap();
+    game.replay("5").unwrap();
+    auto.save(&game).unwrap();
+    let second = fs::read(&path).unwrap();
+    assert_eq!(fs::read(&backup).unwrap(), first);
+    assert_eq!(second, encode(data, &game).unwrap());
+    assert_eq!(
+        auto.verified.borrow().get(&path).copied(),
+        Some(Stamp::of(&second, Some(false)))
+    );
+    assert_eq!(
+        auto.verified.borrow().get(&backup).copied(),
+        Some(Stamp::of(&first, Some(false)))
+    );
+
+    // Same-length corruption of backup must miss the stamp cache and fail.
+    let mut bad_bak = first.clone();
+    bad_bak[0] = b'X';
+    fs::write(&backup, &bad_bak).unwrap();
+    game.replay("5").unwrap();
+    assert!(auto.save(&game).is_err());
+    assert_eq!(fs::read(&backup).unwrap(), bad_bak);
+    fs::write(&backup, &first).unwrap();
+
+    // Same-length corruption of primary must miss the stamp cache and fail.
+    let mut bad_primary = second.clone();
+    bad_primary[0] = b'X';
+    fs::write(&path, &bad_primary).unwrap();
+    assert!(auto.save(&game).is_err());
+    assert_eq!(fs::read(&path).unwrap(), bad_primary);
+}
