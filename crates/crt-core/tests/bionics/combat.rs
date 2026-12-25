@@ -735,3 +735,46 @@ fn shockwave_and_bounce_ignore_off_zone_residents() {
     assert_eq!(after.hp, before_hp);
     assert_eq!(after.position, before_pos);
 }
+
+/// What: `bio_shockwave` stops a breathing land monster (`mon_wolf`) before
+/// `DEEP_WATER` so the resulting snapshot restores cleanly. Why: audit P0-13 —
+/// `pushed_to` only checked `move_cost().is_some()`, pushing land monsters into
+/// `t_water_dp` where `restore_snapshot` rejects them. How: place a wolf east
+/// of the survivor beside `t_water_dp`, fire `bio_shockwave`, and restore.
+#[test]
+fn shockwave_does_not_push_land_monster_into_deep_water() {
+    let d = full_data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["...wwww", "...wwww", "...wwww"],
+        "fill_ter": "t_floor",
+        "terrain": {".": "t_floor", "w": "t_water_dp"},
+    }))
+    .unwrap();
+    let make = || {
+        let mut w = World::new(spec.build(d).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(d)).unwrap();
+        w.seed_combat(42);
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+        w.enable_bionics(
+            &[
+                "bio_power_storage_mkII",
+                "bio_power_storage_mkII",
+                "bio_shockwave",
+            ],
+            400_000,
+        )
+        .unwrap();
+        w.spawn_monster(Point { x: 2, y: 1 }, "mon_wolf").unwrap();
+        w
+    };
+    let mut w = make();
+    w.use_bionic("bio_shockwave", None).unwrap();
+    assert_eq!(w.monsters()[0].position, Point { x: 2, y: 1 });
+    let snap = w.snapshot().unwrap();
+    make().restore_snapshot(&snap, |_| unreachable!()).unwrap();
+}

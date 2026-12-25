@@ -97,7 +97,11 @@ fn prepare_spell(world: &World<'_>, turn: &Turn<'_>) -> Option<Plan> {
         }
         SpellEffect::Teleport | SpellEffect::Blink => {
             let max_dist = spell.range(decl.level).max(spell.radius(decl.level)).max(1);
-            if teleport_targets(world, mon_pos, max_dist).is_empty() {
+            let def = world.monster_index(turn.slot).and_then(|idx| {
+                let m = &world.zombies[idx];
+                m.definition.or_else(|| world.monster_definition(m.kind))
+            });
+            if teleport_targets(world, mon_pos, max_dist, def).is_empty() {
                 return None;
             }
             Some(Plan {
@@ -158,7 +162,11 @@ fn perform_spell(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perform
         }
         Some(SpellEffect::Teleport | SpellEffect::Blink) => {
             let max_dist = spell.range(decl.level).max(spell.radius(decl.level)).max(1);
-            let candidates = teleport_targets(world, mon_pos, max_dist);
+            let def = world.monster_index(turn.slot).and_then(|idx| {
+                let m = &world.zombies[idx];
+                m.definition.or_else(|| world.monster_definition(m.kind))
+            });
+            let candidates = teleport_targets(world, mon_pos, max_dist, def);
             if candidates.is_empty() {
                 return Performed::No;
             }
@@ -176,14 +184,18 @@ fn perform_spell(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> Perform
 
 /// Passable, unoccupied tiles within `max_dist` of `origin` that a teleporting
 /// monster may land on, excluding the player, vehicles, monsters and residents.
-fn teleport_targets(world: &World<'_>, origin: crate::Point, max_dist: u16) -> Vec<crate::Point> {
+fn teleport_targets(
+    world: &World<'_>,
+    origin: crate::Point,
+    max_dist: u16,
+    def: Option<&crate::MonsterDefinition>,
+) -> Vec<crate::Point> {
     world
         .nearby_squares(origin, max_dist)
         .filter(|&p| p != origin && distance(origin, p) <= max_dist)
         .filter(|&p| {
-            world.map.at(p).is_some_and(|c| c.move_cost().is_some())
+            world.can_monster_stand(def, p)
                 && p != world.player
-                && world.vehicle_at(p).is_none()
                 && world.npc_at(p).is_none()
                 && !world.zombies.iter().any(|m| m.position == p)
         })
@@ -328,8 +340,34 @@ mod tests {
         w.enable_community(&community).unwrap();
         let npc_tile = Point { x: 2, y: 0 };
         w.spawn_npc("bystander", npc_tile).unwrap();
-        let targets = teleport_targets(&w, Point { x: 3, y: 0 }, 1);
+        let targets = teleport_targets(&w, Point { x: 3, y: 0 }, 1, None);
         assert!(!targets.contains(&npc_tile), "{targets:?}");
         assert!(targets.contains(&Point { x: 4, y: 0 }), "{targets:?}");
+    }
+
+    /// What: `teleport_targets` excludes deep water for non-swimming monsters.
+    /// Why: audit P0-13 — `restore_snapshot` rejects non-gait monsters standing
+    /// in `DEEP_WATER`. How: place `t_water_dp` adjacent to a breathing land
+    /// monster (`mon_wolf`) and assert it is excluded while `t_floor` stays
+    /// allowed.
+    #[test]
+    fn teleport_targets_skip_deep_water() {
+        let cat = data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".w.."],
+            "fill_ter": "t_floor",
+            "terrain": {".": "t_floor", "w": "t_water_dp"},
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(cat).unwrap(), Point { x: 0, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(cat)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.spawn_monster(Point { x: 2, y: 0 }, "mon_wolf").unwrap();
+        let def = w.zombies[0].definition;
+        let targets = teleport_targets(&w, Point { x: 2, y: 0 }, 1, def);
+        assert!(!targets.contains(&Point { x: 1, y: 0 }), "{targets:?}");
+        assert!(targets.contains(&Point { x: 3, y: 0 }), "{targets:?}");
     }
 }

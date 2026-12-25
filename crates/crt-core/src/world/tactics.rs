@@ -200,6 +200,14 @@ pub(super) struct Timers {
         skip_serializing_if = "Option::is_none"
     )]
     pub(super) evolved_form: Option<String>,
+    /// Growth/transformation target (`FUNGUS_GROWTH`, `PLANT`,
+    /// `TRIFFID_GROWTH`) so snapshots validate and restore transformed actors.
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(super) grown_form: Option<String>,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -372,6 +380,8 @@ impl Timers {
             && self.allegiance.is_none()
             && self.friendly_until.is_none()
             && !self.thrall
+            && self.boss_form.is_none()
+            && self.grown_form.is_none()
             && self.robot_ammo.is_none()
             && self.guns.values().all(|clock| clock.idle(now))
             && self.emits.values().all(|&due| due <= now)

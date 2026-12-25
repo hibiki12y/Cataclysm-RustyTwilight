@@ -16,6 +16,45 @@ use crate::{
 };
 
 impl World<'_> {
+    /// Restore ceiling for a monster's move credit (matches `snapshot/actors.rs`).
+    fn monster_credit_ceiling(&self, index: usize) -> u64 {
+        let factor = if self.in_wave(crate::world::gates::COMBAT_MONSTER_GAIT) {
+            100
+        } else {
+            71
+        };
+        let base = u64::from(u16::MAX) * factor * u64::from(MOVES_PER_TURN);
+        #[cfg(not(feature = "lua"))]
+        let _ = index;
+        #[cfg(feature = "lua")]
+        {
+            let scripted = self.zombies[index]
+                .definition
+                .is_some_and(|def| self.lua_session.as_ref().is_some_and(|s| s.handles_ai(def)));
+            if scripted {
+                base.min(9_999)
+            } else {
+                base
+            }
+        }
+        #[cfg(not(feature = "lua"))]
+        {
+            base
+        }
+    }
+
+    /// Clamp every monster's move credit to its snapshot restore ceiling.
+    /// Called after `cast_spell`'s `advance_clock` so a tied or gunner actor
+    /// cannot overshoot the ceiling during the cast's own move tick.
+    pub(in crate::world) fn cap_monster_credits(&mut self) {
+        for index in 0..self.zombies.len() {
+            let max_credit = self.monster_credit_ceiling(index);
+            if self.zombies[index].credit > max_credit {
+                self.zombies[index].credit = max_credit;
+            }
+        }
+    }
+
     /// Play a body/mind rite if `rite` belongs to `sm-spell-body`. Returns
     /// `Ok(true)` when handled, `Ok(false)` when another module owns it.
     pub(super) fn perform_body_rite(
@@ -47,18 +86,24 @@ impl World<'_> {
                 for &at in cells {
                     match self.occupant(at) {
                         Some(Occupant::Monster(index)) => {
-                            let m = &mut self.zombies[index];
                             if power >= 0 {
-                                m.credit = m.credit.saturating_add(power as u64);
+                                let max_credit = self.monster_credit_ceiling(index);
+                                let gain = u64::from(power as u32)
+                                    .saturating_mul(u64::from(MOVES_PER_TURN));
+                                let m = &mut self.zombies[index];
+                                m.earn_moves(gain);
+                                if m.credit > max_credit {
+                                    m.credit = max_credit;
+                                }
                             } else {
-                                m.credit = m.credit.saturating_sub((-power) as u64);
+                                self.zombies[index].charge_moves(power.unsigned_abs());
                             }
                         }
                         Some(Occupant::Caster) => {
                             // Negative mod_moves spends turns; positive caster credit
                             // cannot rewind monotonic `elapsed_moves`.
                             if power < 0 {
-                                self.advance_time((-power) as u32)?;
+                                self.advance_time(power.unsigned_abs())?;
                             }
                         }
                         _ => {}
@@ -95,15 +140,34 @@ impl World<'_> {
                 );
             }
             Rite::Charm => {
+                const MAX_CHARM_SECONDS: u64 = 24 * 3600;
+                let clamped = duration_moves.min(MAX_CHARM_SECONDS * u64::from(MOVES_PER_TURN));
+                if clamped == 0 {
+                    return Ok(true);
+                }
                 for &at in cells {
                     if let Some(Occupant::Monster(index)) = self.occupant(at) {
                         let m = &mut self.zombies[index];
+                        let imported = m
+                            .native
+                            .as_ref()
+                            .and_then(|n| n.temporary_friendship)
+                            .is_some()
+                            || m.offspring.and_then(|o| o.truce()).is_some();
                         if m.hp > 0
                             && m.attitude(self.player) != MonsterAttitude::Friend
+                            && !m.bn_friendly()
+                            && !m.tamed_by_feeding()
+                            && !m.electronic()
+                            && !m.is_hallucination()
+                            && m.summon.is_none()
+                            && m.mission_pet.is_none()
+                            && !imported
                             && i32::from(m.hp) <= power
                         {
+                            let end = self.elapsed_moves.saturating_add(clamped);
                             m.timers.friendly_until =
-                                Some(self.elapsed_moves.saturating_add(duration_moves));
+                                Some(m.timers.friendly_until.map_or(end, |old| old.max(end)));
                         }
                     }
                 }

@@ -95,10 +95,19 @@ impl World<'_> {
                 || script_owes && debt > 0 && debt <= crate::world::tactics::MAX_SCRIPT_MOVE_DEBT,
             "invalid saved monster move balance"
         );
+        // A `mod_moves` spell can charge move debt onto any monster, up to
+        // `i32::MIN.unsigned_abs()` moves per spell.
+        let magic = self.in_wave(crate::world::gates::SM_SPELL_BODY) && self.magic.is_some();
+        let maximum = if magic {
+            maximum.max(u64::from(i32::MIN.unsigned_abs()) * SCALE)
+        } else {
+            maximum
+        };
         // Each uncanny dodge of a shot or of a contact costs moves.
         let can_owe = push
             || script_owes
             || shove
+            || magic
             || self.owes_for_uncanny(m, self.monster_definition(m.kind))
             || debt
                 <= initial
@@ -110,9 +119,11 @@ impl World<'_> {
         let ceiling = if script_owes {
             crate::world::tactics::MAX_SCRIPT_MOVE_DEBT
         } else {
-            initial
-                .saturating_add(daze)
-                .saturating_add(self.elapsed_moves.saturating_mul(maximum))
+            initial.saturating_add(daze).saturating_add(
+                self.elapsed_moves
+                    .max(u64::from(magic))
+                    .saturating_mul(maximum),
+            )
         };
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)

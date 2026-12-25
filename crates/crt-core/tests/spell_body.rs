@@ -61,6 +61,31 @@ fn catalog() -> &'static Catalog {
         fs::create_dir_all(&dir).unwrap();
         let pack = serde_json::to_string(&json!([
             spell_row("test_moves", "mod_moves", &["hostile"], -200, 0, None),
+            spell_row("test_moves_pos", "mod_moves", &["hostile"], 150, 0, None),
+            spell_row(
+                "test_moves_huge",
+                "mod_moves",
+                &["hostile"],
+                10_000_000,
+                0,
+                None
+            ),
+            spell_row(
+                "test_moves_min",
+                "mod_moves",
+                &["hostile"],
+                i32::MIN,
+                0,
+                None
+            ),
+            spell_row(
+                "test_charm_long",
+                "charm_monster",
+                &["hostile"],
+                100,
+                10_000_000,
+                None
+            ),
             spell_row(
                 "test_morale",
                 "morale",
@@ -113,6 +138,10 @@ fn world(wave: Wave) -> World<'static> {
         10,
         &[
             ("test_moves", 0),
+            ("test_moves_pos", 0),
+            ("test_moves_huge", 0),
+            ("test_moves_min", 0),
+            ("test_charm_long", 0),
             ("test_morale", 0),
             ("test_vomit", 0),
             ("test_flash", 0),
@@ -210,15 +239,23 @@ fn mod_moves_morale_vomit_and_flashbang_work() {
     w.enable_monster_tactics().unwrap();
     w.spawn_monster(FOE, "mon_zombie").unwrap();
     let before_json: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-    let credit_before = before_json["zones"][0]["actors"][0]["credit"]
+    let credit_before = before_json["zones"][0]["monsters"][0]["credit"]
         .as_u64()
         .unwrap_or(0);
+    assert_eq!(credit_before, 0);
     w.cast_spell("test_moves", FOE).unwrap();
     let after_json: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
-    let credit_after = after_json["zones"][0]["actors"][0]["credit"]
+    let credit_after = after_json["zones"][0]["monsters"][0]["credit"]
         .as_u64()
         .unwrap_or(0);
-    assert_eq!(credit_after, credit_before.saturating_sub(200));
+    assert_eq!(credit_after, 0);
+    // Zombie speed is 70, and casting takes 1 move: 20_000 - 70 = 19_930.
+    assert_eq!(
+        after_json["zones"][0]["monsters"][0]["timers"]["pet_push_debt"]
+            .as_u64()
+            .unwrap_or(0),
+        19_930
+    );
     w.advance_time(MOVES_PER_TURN).unwrap();
     w.cast_spell("test_morale", HOME).unwrap();
     let stomach_before = w.needs().unwrap().stomach_kcal;
@@ -237,4 +274,162 @@ fn mutate_uses_existing_progression_rules() {
     assert_eq!(w.mutations().count(), 0);
     w.cast_spell("test_mutate", HOME).unwrap();
     assert!(w.mutations().count() > 0);
+}
+
+/// What: `mod_moves` scales by hundredths of a move, maintains the
+/// `debt == 0 || credit == 0` invariant, handles `i32::MIN` without overflow,
+/// and round-trips through snapshots. Why: audit P0-10 (`world/magic/rites/body.rs`).
+/// How: apply negative `-200`, save/restore, apply positive `+150`, check balance,
+/// then cast `i32::MIN`.
+#[test]
+fn mod_moves_scales_by_hundredths_and_preserves_debt_invariant() {
+    let make = || {
+        let mut w = world(Wave::CURRENT);
+        w.enable_monster_tactics().unwrap();
+        w.spawn_monster(FOE, "mon_zombie").unwrap();
+        w
+    };
+    let mut w = make();
+    w.cast_spell("test_moves", FOE).unwrap();
+    let snap = w.snapshot().unwrap();
+    let json_val: Value = serde_json::to_value(&snap).unwrap();
+    let actor = &json_val["zones"][0]["monsters"][0];
+    let debt = actor["timers"]["pet_push_debt"].as_u64().unwrap_or(0);
+    let credit = actor["credit"].as_u64().unwrap_or(0);
+    // Zombie speed is 70, and casting takes 1 move: 20_000 - 70 = 19_930.
+    let expected1 = 20_000_u64 - 70;
+    assert_eq!(credit, 0, "{actor}");
+    assert_eq!(debt, expected1, "{actor}");
+    let mut resumed = make();
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+
+    resumed.cast_spell("test_moves_pos", FOE).unwrap();
+    let snap2 = resumed.snapshot().unwrap();
+    let json2: Value = serde_json::to_value(&snap2).unwrap();
+    let actor2 = &json2["zones"][0]["monsters"][0];
+    let debt2 = actor2["timers"]["pet_push_debt"].as_u64().unwrap_or(0);
+    let credit2 = actor2["credit"].as_u64().unwrap_or(0);
+    let expected2 = expected1 - 15_000 - 70;
+    assert_eq!(credit2, 0, "{actor2}");
+    assert_eq!(debt2, expected2, "{actor2}");
+    let mut resumed2 = make();
+    resumed2
+        .restore_snapshot(&snap2, |_| unreachable!())
+        .unwrap();
+
+    // Casting i32::MIN must not panic on `-power` and must round-trip cleanly.
+    resumed2.cast_spell("test_moves_min", FOE).unwrap();
+    let snap3 = resumed2.snapshot().unwrap();
+    let json3: Value = serde_json::to_value(&snap3).unwrap();
+    let actor3 = &json3["zones"][0]["monsters"][0];
+    assert_eq!(actor3["credit"].as_u64().unwrap_or(0), 0, "{actor3}");
+    assert_eq!(
+        actor3["timers"]["pet_push_debt"].as_u64().unwrap_or(0),
+        expected2 + u64::from(i32::MIN.unsigned_abs()) * u64::from(MOVES_PER_TURN) - 70,
+        "{actor3}"
+    );
+    make().restore_snapshot(&snap3, |_| unreachable!()).unwrap();
+
+    // Positive mod_moves on a zero-debt monster caps credit below the restore ceiling.
+    // Spawn at distance 3 so the zombie cannot immediately spend 10_000 on a melee swing.
+    let far = Point { x: 6, y: 3 };
+    let make_far = || {
+        let mut w = world(Wave::CURRENT);
+        w.enable_monster_tactics().unwrap();
+        w.spawn_monster(far, "mon_zombie").unwrap();
+        w
+    };
+    let mut pos_w = make_far();
+    pos_w.cast_spell("test_moves_pos", far).unwrap();
+    let pos_snap = pos_w.snapshot().unwrap();
+    let pos_json: Value = serde_json::to_value(&pos_snap).unwrap();
+    let pos_actor = &pos_json["zones"][0]["monsters"][0];
+    assert_eq!(
+        pos_actor["timers"]["pet_push_debt"].as_u64().unwrap_or(0),
+        0,
+        "{pos_actor}"
+    );
+    // Zombie earns 15_000 from +150 plus 70 from the 1-move turn, spends movement to step west.
+    assert!(pos_actor["credit"].as_u64().unwrap_or(0) > 0, "{pos_actor}");
+    make_far()
+        .restore_snapshot(&pos_snap, |_| unreachable!())
+        .unwrap();
+
+    let mut huge_w = make_far();
+    huge_w.cast_spell("test_moves_huge", far).unwrap();
+    let huge_snap = huge_w.snapshot().unwrap();
+    let huge_json: Value = serde_json::to_value(&huge_snap).unwrap();
+    let huge_actor = &huge_json["zones"][0]["monsters"][0];
+    let ceiling = u64::from(u16::MAX) * 100 * u64::from(MOVES_PER_TURN);
+    assert_eq!(
+        huge_actor["timers"]["pet_push_debt"].as_u64().unwrap_or(0),
+        0,
+        "{huge_actor}"
+    );
+    let huge_credit = huge_actor["credit"].as_u64().unwrap_or(0);
+    assert!(
+        huge_credit <= ceiling && huge_credit > ceiling - 500_000,
+        "{huge_actor}"
+    );
+    make_far()
+        .restore_snapshot(&huge_snap, |_| unreachable!())
+        .unwrap();
+
+    // Sub-second cast on an armed immobile turret hits `chase.rs:302` (`now % 100 != 0`)
+    // and must not overshoot the credit ceiling during cast_spell's own advance_clock tick.
+    let make_turret = || {
+        let mut w = world(Wave::CURRENT);
+        w.enable_ranged().unwrap();
+        w.enable_monster_tactics().unwrap();
+        w.enable_advanced_tactics().unwrap();
+        w.enable_combat_effects().unwrap();
+        w.enable_weapon_attacks().unwrap();
+        w.enable_monster_guns().unwrap();
+        w.spawn_monster(far, "mon_turret_light").unwrap();
+        w
+    };
+    let mut turret_w = make_turret();
+    turret_w.advance_time(1).unwrap();
+    turret_w.cast_spell("test_moves_huge", far).unwrap();
+    let turret_snap = turret_w.snapshot().unwrap();
+    let turret_json: Value = serde_json::to_value(&turret_snap).unwrap();
+    let turret_actor = &turret_json["zones"][0]["monsters"][0];
+    assert_eq!(
+        turret_actor["credit"].as_u64().unwrap_or(0),
+        ceiling,
+        "{turret_actor}"
+    );
+    make_turret()
+        .restore_snapshot(&turret_snap, |_| unreachable!())
+        .unwrap();
+}
+
+/// What: `charm_monster` skips electronic monsters, clamps durations above
+/// 24 hours, and always produces a loadable snapshot. Why: audit P0-11
+/// (`world/magic/rites/body.rs` vs `validate_friendship`). How: cast charm on
+/// `mon_eyebot` and cast an overlong charm on `mon_zombie`, restoring each
+/// snapshot.
+#[test]
+fn charm_monster_skips_invalid_targets_and_clamps_duration() {
+    let make = |kind: &str| {
+        let mut w = world(Wave::CURRENT);
+        w.enable_monster_tactics().unwrap();
+        w.spawn_monster(FOE, kind).unwrap();
+        w
+    };
+    let mut bot = make("mon_eyebot");
+    bot.cast_spell("test_charm", FOE).unwrap();
+    assert_ne!(bot.monsters()[0].attitude(HOME), MonsterAttitude::Friend);
+    let snap = bot.snapshot().unwrap();
+    make("mon_eyebot")
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+
+    let mut long = make("mon_zombie");
+    long.cast_spell("test_charm_long", FOE).unwrap();
+    assert_eq!(long.monsters()[0].attitude(HOME), MonsterAttitude::Friend);
+    let snap = long.snapshot().unwrap();
+    make("mon_zombie")
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
 }
