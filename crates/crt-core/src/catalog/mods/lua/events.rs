@@ -18,12 +18,14 @@ pub(super) mod drones;
 pub(crate) use drones::{DroneBirth, DroneOrder};
 mod devices;
 mod ebook;
+mod handle;
 mod item_use;
 mod mapgen;
 pub(super) mod registry;
 mod remote;
 pub(super) mod rpg;
 pub(crate) use devices::{DeviceEffect, DeviceUse};
+pub(crate) use handle::{Energy, Handle, Id, MonsterType, Turns, Who};
 pub(crate) use item_use::HAIRCUT;
 pub(super) use item_use::{appearance, item_actions, Appearance};
 pub use rpg::RpgProgress;
@@ -49,12 +51,15 @@ pub(crate) use traps::{TrapCall, TrapResponse};
 use super::{checked, dispatch, LuaRuntime, Program};
 use anyhow::{ensure, Context, Result};
 pub(super) use bindings::install;
+use mlua::Function;
 use mlua::{Lua, Table};
+use registry::call;
+pub(crate) use registry::LiveWorld;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::Arc,
 };
-pub(crate) use storage::Storage;
+pub(crate) use storage::{Storage, Tripoint};
 
 /// Every hook name of BN. A package that adds a call changes its row from
 /// `waiting` to `since` with its own gate.
@@ -278,7 +283,9 @@ pub(crate) struct Session {
     pub(crate) no_practice: bool,
     menu: Option<LuaMenu>,
     appearance: Arc<[Appearance]>,
-    calls: Calls,
+    pub(crate) calls: Calls,
+    /// A script of this campaign runs now: what it changes sets off no hook.
+    pub(crate) busy: bool,
     /// The entries of the BN data tables that an action calls.
     tables: tables::Entries,
     /// The traits and the powered traits at the last look, for the callbacks
@@ -347,6 +354,7 @@ impl Session {
         }
         if !runtime.skills.is_empty()
             || !entries.is_empty()
+            || calls.live() && !programs.is_empty()
             || runtime.programs.iter().any(|p| {
                 p.hooks
                     .iter()
@@ -359,6 +367,7 @@ impl Session {
         let used = !programs.is_empty() || !weather.is_empty() || !mapgen.is_empty();
         Ok(used.then(|| Self {
             calls,
+            busy: false,
             tables: Arc::new(entries),
             traits: None,
             menu,
@@ -452,22 +461,30 @@ impl Session {
         ));
     }
     pub(crate) fn accepts(&self, event: Event<'_>) -> bool {
-        self.programs.iter().any(|p| {
-            !p.house_remote()
-                && !p.civilians()
-                && !p.rpg()
-                && event
-                    .names()
-                    .iter()
-                    .any(|&h| self.calls.hears(h) && p.hooks.contains(h))
-        })
+        !self.busy
+            && self.programs.iter().any(|p| {
+                !p.house_remote()
+                    && !p.civilians()
+                    && !p.rpg()
+                    && event
+                        .names()
+                        .iter()
+                        .any(|&h| self.calls.hears(h) && p.hooks.contains(h))
+            })
     }
     pub(crate) fn emit(&mut self, event: Event<'_>) -> Result<BTreeMap<u32, String>> {
+        self.emit_live(event, None)
+    }
+    pub(crate) fn emit_live(
+        &mut self,
+        event: Event<'_>,
+        live: Option<&dyn LiveWorld>,
+    ) -> Result<BTreeMap<u32, String>> {
         if !self.accepts(event) {
             return Ok(BTreeMap::new());
         }
         if self.calls.shared() {
-            return Ok(self.chain(event, Stop::Never)?.1);
+            return Ok(self.chain(event, Stop::Never, live)?.1);
         }
         let mut storage = self.storage.clone();
         let mut messages = vec![];
@@ -498,12 +515,15 @@ impl Session {
                     lua.set_named_registry_value("crt.choice", storage.choice()?.unwrap_or(-1)),
                 )?;
             }
-            let death =
-                matches!(event, Event::Killed(..) | Event::NpcKilled) && !self.skills.is_empty();
+            let death = if live.is_some() {
+                storage.has_character()
+            } else {
+                matches!(event, Event::Killed(..) | Event::NpcKilled) && !self.skills.is_empty()
+            };
             if death {
                 storage.apply_character(&lua)?;
             }
-            let (changes, log) = checked(run(&lua, event))
+            let (changes, log) = checked(run(&lua, event, live))
                 .with_context(|| format!("{} {:?}", p.id, event.names()))?;
             storage.capture(&p.id, &lua)?;
             if death {
@@ -520,13 +540,25 @@ impl Session {
     }
 }
 
-fn run(lua: &Lua, event: Event<'_>) -> mlua::Result<(BTreeMap<u32, String>, Vec<String>)> {
+fn run(
+    lua: &Lua,
+    event: Event<'_>,
+    live: Option<&dyn LiveWorld>,
+) -> mlua::Result<(BTreeMap<u32, String>, Vec<String>)> {
     let log: Table = lua.named_registry_value("crt.log")?;
     log.clear()?;
     let params = lua.create_table()?;
     let map = bindings::parameters(lua, event, &params)?;
     for name in event.names() {
-        dispatch(lua, name, params.clone())?;
+        let hooks: Table = lua.named_registry_value(name)?;
+        // A hook that adds hooks does not change this run.
+        let hooks = hooks
+            .sequence_values::<Function>()
+            .collect::<mlua::Result<Vec<_>>>()?;
+        for hook in hooks {
+            call(live, lua, &hook, params.clone())?;
+        }
+        registry::sync(lua)?;
     }
     let replacements = if let Some(map) = map {
         map.take::<bindings::Map>()?.replacements

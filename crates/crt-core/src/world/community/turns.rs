@@ -570,7 +570,7 @@ impl World<'_> {
                 continue;
             }
             let npc_name = self.resident(id).name.clone();
-            self.lua_npc_turn(&npc_name);
+            self.lua_npc_turn(id, &npc_name);
             let actor = Actor {
                 id,
                 at,

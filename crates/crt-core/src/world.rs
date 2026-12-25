@@ -1451,13 +1451,19 @@ impl<'a> World<'a> {
         if self.combat_enabled() {
             return self.combat_strike(index, cost, reach);
         }
+        let target_slot = self.zombies[index].spawn_index;
         let target_id = self.zombies[index].kind.id().to_owned();
         let damage = u32::from(self.attack_damage());
         let outcome = self.land_blow(index, mood::Culprit::Character, |world| {
             world.finish_strike(index, damage)
         });
         if outcome != Outcome::Blocked {
-            self.lua_melee_attacked("avatar", &target_id, outcome != Outcome::Missed);
+            self.lua_melee_attacked(
+                Some(target_slot),
+                "avatar",
+                &target_id,
+                outcome != Outcome::Missed,
+            );
         }
         outcome
     }

@@ -147,6 +147,12 @@ pub(super) struct Timers {
     /// Keep the on-disk key used before other actions could overdraw moves.
     #[serde(default, rename = "pet_push_debt", skip_serializing_if = "zero")]
     pub(super) move_debt: u64,
+    /// A script charged this actor moves, so it may owe them.
+    #[serde(default, skip_serializing_if = "unset")]
+    pub(super) script_owes: bool,
+    /// BN `Creature:set_value`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) script_values: BTreeMap<String, String>,
     #[serde(
         default,
         deserialize_with = "crate::present",
@@ -322,6 +328,8 @@ impl Timers {
             && self.mount_wait.is_none()
             && self.stash_wait.is_none()
             && self.move_debt == 0
+            && !self.script_owes
+            && self.script_values.is_empty()
             && self.udder.is_none()
             && self.sheared_until.is_none()
             && !self.work_tie

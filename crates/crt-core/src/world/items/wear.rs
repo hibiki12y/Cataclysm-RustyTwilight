@@ -114,7 +114,7 @@ impl World<'_> {
     }
 
     /// The most damage that one copy can have, on its own or inside a craft.
-    pub(super) fn damage_limit(&self, kind: Item) -> u32 {
+    pub(in crate::world) fn damage_limit(&self, kind: Item) -> u32 {
         let pet = self
             .item_definition(kind)
             .and_then(|d| d.pet_armor.as_ref());
@@ -306,7 +306,7 @@ impl World<'_> {
                 self.absorb_reinforcement(id, 1);
                 #[cfg(feature = "lua")]
                 if let Some((_, batch)) = self.items.batch(id) {
-                    self.lua_reinforcement_lost(batch.kind);
+                    self.lua_reinforcement_lost(id, batch.kind);
                 }
             } else {
                 self.set_wear_units(id, damage);

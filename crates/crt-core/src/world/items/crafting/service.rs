@@ -212,7 +212,7 @@ impl World<'_> {
                 {
                     let copy = self.items.isolate(id);
                     let (kind, n) = (copy.kind, copy.damage);
-                    self.lua_durability(kind, old, n);
+                    self.lua_durability(id, kind, old, n);
                 }
                 report.practice = self.practice(skill, 10, 5);
                 report.completed = true;

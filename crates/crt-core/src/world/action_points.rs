@@ -89,8 +89,10 @@ impl World<'_> {
         // A shove of a vehicle can leave a PUSH_VEH monster in debt.
         let shove = self.in_wave(crate::world::gates::COMBAT_MONSTER_VEHICLES)
             && self.gait_flag(m, "PUSH_VEH");
+        let script_owes = m.timers.script_owes && self.in_wave(crate::world::gates::LUA_LIVE_API);
         // Each uncanny dodge of a shot or of a contact costs moves.
         let can_owe = push
+            || script_owes
             || shove
             || self.owes_for_uncanny(m, self.monster_definition(m.kind))
             || debt
@@ -102,10 +104,11 @@ impl World<'_> {
                     .max(gait);
         ensure!(
             (debt == 0 || can_owe && m.credit == 0)
-                && debt
-                    <= initial
-                        .saturating_add(daze)
-                        .saturating_add(self.elapsed_moves.saturating_mul(maximum))
+                && (script_owes
+                    || debt
+                        <= initial
+                            .saturating_add(daze)
+                            .saturating_add(self.elapsed_moves.saturating_mul(maximum)))
                 && debt
                     >= initial
                         .saturating_sub(self.elapsed_moves.saturating_mul(u64::from(u16::MAX))),

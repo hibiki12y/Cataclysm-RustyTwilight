@@ -618,7 +618,7 @@ impl World<'_> {
                 #[cfg(feature = "lua")]
                 if let Some((_, batch)) = self.items.batch(id) {
                     let (kind, old) = (batch.kind, batch.damage);
-                    self.lua_durability(kind, old, 0);
+                    self.lua_durability(id, kind, old, 0);
                 }
                 self.set_wear_units(id, 0);
             }

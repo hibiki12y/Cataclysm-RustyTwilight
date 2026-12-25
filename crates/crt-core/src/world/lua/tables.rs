@@ -3,7 +3,7 @@
 //! Everything is behind `gates::LUA_DATA_TABLES_ACTIONS`. A script error
 //! becomes one message and only that callback is lost.
 
-use super::World;
+use super::{Subject, World};
 use crate::mods::{Called, CraftResultParams, LuaActivity, Session};
 use crate::{world::gates, Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
@@ -66,12 +66,11 @@ impl World<'_> {
         let mut next = self.clone();
         next.clear_action_feedback();
         next.reset_aim();
-        let called = next.lua_session.as_mut().context("checked")?.call_examine(
-            &name,
-            pos,
-            &terrain,
-            furniture.as_deref(),
-        );
+        let called = next
+            .lua_run(Subject::default(), |s, live| {
+                s.call_examine(&name, pos, &terrain, furniture.as_deref(), live)
+            })
+            .flatten();
         next.lua_run_called(called);
         next.observe();
         *self = next;
@@ -116,10 +115,10 @@ impl World<'_> {
                 left -= step;
                 if !act.on_turn.is_empty() && self.hp > 0 {
                     let turns = left.div_ceil(tick);
-                    if let Some(session) = &mut self.lua_session {
-                        if let Some(c) = session.call_activity(&act.on_turn, &act, turns) {
-                            queue.extend(c.activities);
-                        }
+                    if let Some(Some(c)) = self.lua_run(Subject::default(), |s, live| {
+                        s.call_activity(&act.on_turn, &act, turns, live)
+                    }) {
+                        queue.extend(c.activities);
                     }
                 }
                 stopped = !calm && left > 0 && act.interruptable;
@@ -136,7 +135,9 @@ impl World<'_> {
                 return Ok(());
             }
             if !act.on_finish.is_empty() {
-                if let Some(c) = session.call_activity(&act.on_finish, &act, 0) {
+                if let Some(Some(c)) = self.lua_run(Subject::default(), |s, live| {
+                    s.call_activity(&act.on_finish, &act, 0, live)
+                }) {
                     queue.extend(c.activities);
                 }
             }
@@ -147,21 +148,36 @@ impl World<'_> {
 
     /// BN `game.recipe_functions[id].on_craft`, after `on_craft_result`.
     pub(in crate::world) fn lua_recipe_crafted(&mut self, data: CraftResultParams<'_>) {
-        let called = self.lua_tables().and_then(|s| s.call_recipe(data));
+        if !self.in_wave(gates::LUA_DATA_TABLES_ACTIONS) {
+            return;
+        }
+        let called = self
+            .lua_run(Subject::default(), |s, live| s.call_recipe(data, live))
+            .flatten();
         self.lua_run_called(called);
     }
 
     /// BN `on_try_cast`: a result that is false in Lua stops the cast.
     pub(in crate::world) fn lua_spell_try(&mut self, id: &str) -> bool {
-        self.lua_tables()
-            .and_then(|s| s.call_spell(id, None))
+        if !self.in_wave(gates::LUA_DATA_TABLES_ACTIONS) {
+            return true;
+        }
+        self.lua_run(Subject::default(), |s, live| s.call_spell(id, None, live))
+            .flatten()
             .map_or(true, |c| !c.falsy)
     }
 
     /// BN `on_cast`, after the spell took effect.
     pub(in crate::world) fn lua_spell_cast(&mut self, id: &str, target: Point) {
+        if !self.in_wave(gates::LUA_DATA_TABLES_ACTIONS) {
+            return;
+        }
         let at = (target.x.into(), target.y.into(), self.elevation().into());
-        let called = self.lua_tables().and_then(|s| s.call_spell(id, Some(at)));
+        let called = self
+            .lua_run(Subject::default(), |s, live| {
+                s.call_spell(id, Some(at), live)
+            })
+            .flatten();
         self.lua_run_called(called);
     }
 
@@ -218,7 +234,9 @@ impl World<'_> {
             ("on_activate", now.1.difference(&old.1)),
         ] {
             for id in ids {
-                if let Some(c) = session.call_mutation(id, field) {
+                if let Some(Some(c)) = self.lua_run(Subject::default(), |s, live| {
+                    s.call_mutation(id, field, live)
+                }) {
                     activities.extend(c.activities);
                 }
             }
@@ -232,10 +250,12 @@ impl World<'_> {
     /// The use of a power. A toggle is told by the change of its state; any
     /// other power is activated each time it is used.
     pub(in crate::world) fn lua_mutation_used(&mut self, id: &str, toggle: bool) {
-        if !toggle {
+        if !toggle && self.in_wave(gates::LUA_DATA_TABLES_ACTIONS) {
             let called = self
-                .lua_tables()
-                .and_then(|s| s.call_mutation(id, "on_activate"));
+                .lua_run(Subject::default(), |s, live| {
+                    s.call_mutation(id, "on_activate", live)
+                })
+                .flatten();
             self.lua_run_called(called);
         }
         self.lua_sync_mutations();
@@ -244,10 +264,15 @@ impl World<'_> {
     /// BN `game.dialogue_functions`, keyed by the topic that the chosen line
     /// leads to. A returned string names the topic to go to instead.
     pub(in crate::world) fn lua_dialogue_next(&mut self, npc: u32, topic: &str) -> Option<String> {
+        if !self.in_wave(gates::LUA_DATA_TABLES_ACTIONS) {
+            return None;
+        }
         let name = self.npc(npc)?.name.clone();
         let called = self
-            .lua_tables()
-            .and_then(|s| s.call_dialogue(topic, &name));
+            .lua_run(Subject::npc(npc), |s, live| {
+                s.call_dialogue(topic, &name, live)
+            })
+            .flatten();
         let redirect = called.as_ref().and_then(|c| c.text.clone());
         self.lua_run_called(called);
         redirect.filter(|r| !r.is_empty() && r != topic)

@@ -238,7 +238,12 @@ impl World<'_> {
         debug_assert!(self.worn_armor_ids().any(|worn| worn == id));
         #[cfg(feature = "lua")]
         if let Some(item) = self.instance(id) {
-            self.lua_durability(item.kind, self.armor_damage(id).unwrap_or_default(), damage);
+            self.lua_durability(
+                id,
+                item.kind,
+                self.armor_damage(id).unwrap_or_default(),
+                damage,
+            );
         }
         self.set_wear_units(id, damage);
     }

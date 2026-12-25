@@ -124,6 +124,29 @@ impl World<'_> {
         Ok(earned)
     }
 
+    /// BN `set_skill_level`, for scripts: the level without its practice.
+    #[cfg(feature = "lua")]
+    pub(in crate::world) fn set_skill_level(&mut self, skill: &str, level: u8) -> Result<()> {
+        let training = self.training.as_mut().context("training disabled")?;
+        ensure!(
+            !skill.trim().is_empty()
+                && skill.len() <= 128
+                && !skill.chars().any(char::is_control)
+                && skill != "weapon"
+                && (training.skills.len() < 4096 || training.skills.contains_key(skill)),
+            "invalid skill"
+        );
+        let before = training.level(skill);
+        training.skills.insert(skill.into(), level);
+        training.practice.remove(skill);
+        training.update_recovery(skill);
+        if skill == "melee" {
+            self.survivor.as_mut().expect("training survivor").melee = level;
+        }
+        self.gained_level(skill, before, level);
+        Ok(())
+    }
+
     /// One record for every level gained, as BN's practice sends them.
     fn gained_level(&mut self, skill: &str, before: u8, after: u8) {
         for level in before..after {

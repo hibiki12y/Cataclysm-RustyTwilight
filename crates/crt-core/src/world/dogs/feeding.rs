@@ -343,8 +343,11 @@ impl World<'_> {
                 if tame {
                     Fed
                 } else {
-                    let mon = self.zombies[i].kind.id().to_owned();
-                    self.lua_monster_tame(&mon);
+                    let (slot, mon) = (
+                        self.zombies[i].spawn_index,
+                        self.zombies[i].kind.id().to_owned(),
+                    );
+                    self.lua_monster_tame(slot, &mon);
                     Tamed
                 }
             }

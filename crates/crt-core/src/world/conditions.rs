@@ -623,7 +623,7 @@ impl World<'_> {
         );
         let mon = m.kind.id().to_owned();
         let added = prior.is_none();
-        self.lua_mon_effect(&mon, kind.effect(), added);
+        self.lua_mon_effect(slot, &mon, kind.effect(), added);
         Ok(if added {
             DoseOutcome::Started
         } else {
@@ -720,9 +720,12 @@ impl World<'_> {
             }
         }
         if !removed.is_empty() {
-            let mon = self.zombies[index].kind.id().to_owned();
+            let (slot, mon) = (
+                self.zombies[index].spawn_index,
+                self.zombies[index].kind.id().to_owned(),
+            );
             for effect in removed {
-                self.lua_mon_effect_removed(&mon, effect);
+                self.lua_mon_effect_removed(slot, &mon, effect);
             }
         }
     }

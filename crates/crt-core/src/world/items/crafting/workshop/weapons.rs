@@ -443,7 +443,7 @@ impl World<'_> {
                 self.toggle_instance(id);
                 self.reset_aim();
                 #[cfg(feature = "lua")]
-                self.lua_part_wielded(kind);
+                self.lua_part_wielded(id, kind);
                 #[cfg(not(feature = "lua"))]
                 let _ = kind;
                 Some(PartFate::Held)
