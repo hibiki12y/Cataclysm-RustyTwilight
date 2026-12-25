@@ -300,27 +300,27 @@ pub fn verdict(figure: &Figure, other: &[Figure]) -> Verdict {
 /// only there.
 pub struct Gaze<'w, 'a> {
     real: &'w World<'a>,
-    corner: Option<Box<World<'a>>>,
+    pass: super::senses::SightPass,
 }
 
 impl<'w, 'a> Gaze<'w, 'a> {
-    fn eyes(&self) -> &World<'a> {
-        self.corner.as_deref().unwrap_or(self.real)
-    }
-
     /// The square of the eyes. Distances and directions start here.
     pub fn from(&self) -> Point {
-        self.eyes().player
+        self.pass.player
+    }
+
+    /// Maximum Chebyshev sight radius from [`Self::from`] when senses are on.
+    pub fn max_sight_range(&self) -> u16 {
+        self.pass.max_range()
     }
 
     pub fn sees(&self, p: Point) -> bool {
-        self.eyes().can_see(p)
+        self.real.can_see_with(&self.pass, p)
     }
 
     /// Bile, another cause of blindness or an active blindfold.
     pub fn blind(&self) -> bool {
-        let eyes = self.eyes();
-        eyes.bile_blinded() || eyes.eyes_fail() || eyes.bionic_active("bio_blindfold")
+        self.pass.sight.blinded || self.pass.blindfold
     }
 
     /// BN `map::could_see_items`: what a container or a sealed cover leaves to
@@ -335,9 +335,14 @@ impl<'w, 'a> Gaze<'w, 'a> {
         })
     }
 
+    /// Whether items/corpses on an already-visible square can be inspected.
+    pub fn can_look_into(&self, p: Point) -> bool {
+        !self.blind() && self.open_to_view(p)
+    }
+
     /// The floors below that the eyes look down to.
     pub fn openings(&self) -> Vec<crate::Opening<'a>> {
-        self.eyes().openings()
+        self.real.openings_at(&self.pass)
     }
 
     pub fn sees_items(&self, p: Point) -> bool {
@@ -353,16 +358,16 @@ impl<'w, 'a> Gaze<'w, 'a> {
 
     /// The one place for creatures that hide on a square in sight.
     pub fn sees_creature(&self, m: &crate::Monster<'a>) -> bool {
-        self.eyes().can_see_monster(m)
+        self.real.can_see_monster_with(&self.pass, m)
     }
 
     pub fn known_trap(&self, p: Point) -> Option<&'a Trap> {
-        self.eyes().known_trap(p)
+        self.real.known_trap_with(&self.pass, p)
     }
 
     /// The danger mark of a trap that the eyes know.
     pub fn dangerous_trap(&self, p: Point) -> bool {
-        self.eyes().dangerous_trap(p)
+        self.real.dangerous_trap_with(&self.pass, p)
     }
 }
 
@@ -463,13 +468,10 @@ impl<'a> World<'a> {
 
     /// Build this once for a picture or a question, never once per square.
     pub fn gaze(&self) -> Gaze<'_, 'a> {
-        let corner = self.peeked.map(|at| {
-            let mut eyes = Box::new(self.clone());
-            eyes.player = at;
-            eyes.invalidate_visibility();
-            eyes
-        });
-        Gaze { real: self, corner }
+        let pass = self
+            .peeked
+            .map_or_else(|| self.sight_pass(), |at| self.sight_pass_at(at));
+        Gaze { real: self, pass }
     }
 
     fn has_trait(&self, id: &str) -> bool {
@@ -616,7 +618,7 @@ impl<'a> World<'a> {
                 condition(m.hp, m.max_hp())
             },
             pace,
-            sees_you: gaze.eyes().sees_survivor(m, self.elapsed_moves),
+            sees_you: self.sees_survivor_at(m, gaze.from(), &gaze.pass, self.elapsed_moves),
             attitude: (!inattentive).then(|| m.attitude(gaze.from())),
         }
     }

@@ -1816,7 +1816,8 @@ impl View {
                         .any(|it| it.position == pos);
                 let field = self.field_marker(&game.world, pos, in_sight);
                 let vehicle = pos != player && in_sight && game.world.vehicle_at(pos).is_some();
-                let body = pos != player && gaze.sees_items(pos) && bodies.contains(&pos);
+                let body =
+                    pos != player && in_sight && gaze.can_look_into(pos) && bodies.contains(&pos);
                 let exit = exits
                     .iter()
                     .find(|exit| exit.position == pos && pos != player);

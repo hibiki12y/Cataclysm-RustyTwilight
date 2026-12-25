@@ -241,22 +241,19 @@ impl Senses {
             .all(|p| p == to || self.lights[index(map, p) as usize].transparent)
     }
 
-    fn light(
+    fn light_with(
         &self,
         map: &Map<'_>,
         p: Point,
-        sky: u8,
         env: Option<&Environment>,
         vehicles: Option<&VehicleSight>,
-        sight: &Sight,
+        pass: &SightPass,
     ) -> u8 {
-        let Sight {
-            player, own, glow, ..
-        } = *sight;
+        let Sight { player, own, .. } = pass.sight;
         let cell = self.lights[index(map, p) as usize];
         let mut light = cell
             .emitted
-            .max((u16::from(sky) * u16::from(cell.sky) / 100) as u8);
+            .max((u16::from(pass.sky) * u16::from(cell.sky) / 100) as u8);
         let d = distance(player, p);
         if vehicles.is_some_and(|v| v.illuminates(map, p)) {
             light = 100;
@@ -273,7 +270,7 @@ impl Senses {
             .spill
             .iter()
             .map(|&(at, power)| (at, u16::from(power)))
-            .chain(sight.passive.ground.iter().copied())
+            .chain(pass.sight.passive.ground.iter().copied())
         {
             let range = distance(at, p);
             if range <= 12
@@ -284,30 +281,31 @@ impl Senses {
                 light = light.max(field::falloff(power, range));
             }
         }
-        env.map_or(light, |e| light.max(e.field_light(map, p, glow)))
+        env.map_or(light, |e| {
+            light.max(e.light_from(map, &pass.glowing_fields, p))
+        })
     }
 
-    fn visible(
+    fn visible_with(
         &self,
         map: &Map<'_>,
         p: Point,
-        sky: u8,
         env: Option<&Environment>,
         vehicles: Option<&VehicleSight>,
-        sight: &Sight,
+        pass: &SightPass,
     ) -> bool {
-        let player = sight.player;
+        let player = pass.player;
         let d = distance(player, p);
-        if d > sight.limit.unwrap_or(VIEW)
-            || (sight.shell && d > 2)
-            || (sight.blinded && d > 1)
+        if d > pass.limit.unwrap_or(VIEW)
+            || (pass.shell && d > 2)
+            || (pass.sight.blinded && d > 1)
             || map.at(p).is_none()
         {
             return false;
         }
-        let light = self.light(map, p, sky, env, vehicles, sight);
+        let light = self.light_with(map, p, env, vehicles, pass);
         let range = (2 + u16::from(light) * (VIEW - 2) / 100)
-            .saturating_add(sight.night.floor() as u16)
+            .saturating_add(pass.sight.night.floor() as u16)
             .min(VIEW);
         let penalty = env
             .and_then(|e| e.current.as_ref())
@@ -335,6 +333,33 @@ pub(super) struct Sight {
     glow: Glow,
 }
 
+/// Precomputed read-only perception snapshot for one LOS/light pass, avoiding
+/// per-tile light-source scans and peek-time `World::clone()`.
+pub(in crate::world) struct SightPass {
+    pub(super) player: Point,
+    pub(super) sky: u8,
+    pub(super) blindfold: bool,
+    pub(super) shell: bool,
+    pub(super) limit: Option<u16>,
+    pub(super) sight: Sight,
+    pub(super) glowing_fields: Vec<(Point, u8)>,
+}
+
+impl SightPass {
+    /// Maximum Chebyshev radius from `player` that can possibly be seen.
+    pub(super) fn max_range(&self) -> u16 {
+        if self.blindfold {
+            0
+        } else if self.sight.blinded {
+            1
+        } else if self.shell {
+            2
+        } else {
+            self.limit.unwrap_or(VIEW)
+        }
+    }
+}
+
 impl World<'_> {
     /// Blind for a reason other than bile in the eyes.
     pub(super) fn eyes_fail(&self) -> bool {
@@ -349,6 +374,10 @@ impl World<'_> {
     }
 
     pub(super) fn sight(&self) -> Sight {
+        self.sight_at(self.player)
+    }
+
+    fn sight_at(&self, player: Point) -> Sight {
         let mut passive = self
             .senses
             .as_ref()
@@ -361,7 +390,7 @@ impl World<'_> {
         passive.ground.extend(lit);
         Sight {
             blinded: self.blinded(),
-            player: self.player,
+            player,
             own: self
                 .implant_light()
                 .max(self.mutation_light())
@@ -377,6 +406,29 @@ impl World<'_> {
             },
             limit: self.sight_limit(),
             glow: self.field_glow(),
+        }
+    }
+
+    /// Build a read-only [`SightPass`] anchored at the survivor's position.
+    pub(in crate::world) fn sight_pass(&self) -> SightPass {
+        self.sight_pass_at(self.player)
+    }
+
+    /// Build a read-only [`SightPass`] anchored at `player` (e.g. a peek corner).
+    pub(in crate::world) fn sight_pass_at(&self, player: Point) -> SightPass {
+        let sight = self.sight_at(player);
+        let glowing_fields = self
+            .environment
+            .as_ref()
+            .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
+        SightPass {
+            player,
+            sky: self.ambient_light(),
+            blindfold: self.bionic_active("bio_blindfold"),
+            shell: sight.shell,
+            limit: sight.limit,
+            sight,
+            glowing_fields,
         }
     }
 
@@ -508,46 +560,57 @@ impl World<'_> {
         if self.map.at(p).is_none() {
             return 0;
         }
+        let pass = self.sight_pass();
+        self.light_at_with(&pass, p)
+    }
+
+    pub(in crate::world) fn light_at_with(&self, pass: &SightPass, p: Point) -> u8 {
+        if self.map.at(p).is_none() {
+            return 0;
+        }
         self.senses.as_ref().map_or(100, |s| {
-            s.light(
+            s.light_with(
                 &self.map,
                 p,
-                self.ambient_light(),
                 self.environment.as_ref(),
                 self.fleet.as_ref().map(|f| &f.sight),
-                &self.sight(),
+                pass,
             )
         })
     }
 
     pub fn can_see(&self, p: Point) -> bool {
-        if self.bionic_active("bio_blindfold") && p != self.player {
+        let pass = self.sight_pass();
+        self.can_see_with(&pass, p)
+    }
+
+    pub(in crate::world) fn can_see_with(&self, pass: &SightPass, p: Point) -> bool {
+        if pass.blindfold && p != pass.player {
             return false;
         }
-        if self.mutation_powered("SHELL2") && distance(self.player, p) > 2
-            || self
-                .sight_limit()
-                .is_some_and(|limit| distance(self.player, p) > limit)
+        if pass.shell && distance(pass.player, p) > 2
+            || pass
+                .limit
+                .is_some_and(|limit| distance(pass.player, p) > limit)
         {
             return false;
         }
         self.senses.as_ref().map_or_else(
             || {
-                (!self.blinded() || distance(self.player, p) <= 1)
-                    && self.sees(self.player, p)
+                (!pass.sight.blinded || distance(pass.player, p) <= 1)
+                    && self.sees(pass.player, p)
                     && self
                         .environment
                         .as_ref()
-                        .map_or(true, |e| e.unobscured(&self.map, self.player, p))
+                        .map_or(true, |e| e.unobscured(&self.map, pass.player, p))
             },
             |s| {
-                s.visible(
+                s.visible_with(
                     &self.map,
                     p,
-                    self.ambient_light(),
                     self.environment.as_ref(),
                     self.fleet.as_ref().map(|f| &f.sight),
-                    &self.sight(),
+                    pass,
                 )
             },
         )
@@ -1012,16 +1075,28 @@ impl World<'_> {
             return;
         }
         s.observed = key;
+        let glowing_fields = self
+            .environment
+            .as_ref()
+            .map_or_else(Vec::new, |e| e.glowing_fields(&self.map, sight.glow));
+        let pass = SightPass {
+            player: self.player,
+            sky,
+            blindfold: false,
+            shell: sight.shell,
+            limit: sight.limit,
+            sight,
+            glowing_fields,
+        };
         for p in square(&self.map, self.player, VIEW) {
             let i = index(&self.map, p);
             if s.recorded[i as usize]
-                || !s.visible(
+                || !s.visible_with(
                     &self.map,
                     p,
-                    sky,
                     self.environment.as_ref(),
                     self.fleet.as_ref().map(|f| &f.sight),
-                    &sight,
+                    &pass,
                 )
             {
                 continue;
@@ -1076,13 +1151,33 @@ impl World<'_> {
     }
 
     pub(super) fn sees_survivor(&self, actor: &Monster<'_>, now: u64) -> bool {
-        if distance(actor.position, self.player) <= 1 {
+        self.sees_survivor_with(actor, self.player, None, now)
+    }
+
+    pub(super) fn sees_survivor_at(
+        &self,
+        actor: &Monster<'_>,
+        target: Point,
+        pass: &SightPass,
+        now: u64,
+    ) -> bool {
+        self.sees_survivor_with(actor, target, Some(pass), now)
+    }
+
+    fn sees_survivor_with(
+        &self,
+        actor: &Monster<'_>,
+        target: Point,
+        pass: Option<&SightPass>,
+        now: u64,
+    ) -> bool {
+        if distance(actor.position, target) <= 1 {
             return true;
         }
         self.native_invisible_at(now) == 0
             && !self.has_spell_effect("invisibility")
             && !self.bionic_active("bio_cloak")
-            && self.sees_actor_at(actor, self.player, self.survivor_visibility(), now)
+            && self.sees_actor_with(actor, target, self.survivor_visibility(), pass, now)
     }
 
     /// What a resident sees: a neighbour always, else by the light on the
@@ -1114,13 +1209,13 @@ impl World<'_> {
             100
         };
         let light = self.senses.as_ref().map_or(100, |s| {
-            s.light(
+            let pass = self.sight_pass();
+            s.light_with(
                 &self.map,
                 target,
-                self.ambient_light(),
                 self.environment.as_ref(),
                 self.fleet.as_ref().map(|f| &f.sight),
-                &self.sight(),
+                &pass,
             )
             .min(100)
         });
@@ -1141,6 +1236,17 @@ impl World<'_> {
         actor: &Monster<'_>,
         target: Point,
         visibility: u32,
+        now: u64,
+    ) -> bool {
+        self.sees_actor_with(actor, target, visibility, None, now)
+    }
+
+    fn sees_actor_with(
+        &self,
+        actor: &Monster<'_>,
+        target: Point,
+        visibility: u32,
+        pass: Option<&SightPass>,
         now: u64,
     ) -> bool {
         let pos = actor.position;
@@ -1167,14 +1273,21 @@ impl World<'_> {
         let has = |flag: &str| def.is_some_and(|d| d.flags.contains(flag));
         if def.is_none() || has("SEES") {
             let day = def.map_or(actor.stats.vision_night, |d| d.vision_day);
+            let built;
+            let pass = match pass {
+                Some(p) => p,
+                None => {
+                    built = self.sight_pass();
+                    &built
+                }
+            };
             let light = s
-                .light(
+                .light_with(
                     &self.map,
                     target,
-                    self.ambient_light(),
                     self.environment.as_ref(),
                     self.fleet.as_ref().map(|f| &f.sight),
-                    &self.sight(),
+                    pass,
                 )
                 .min(100);
             let range = (u32::from(light) * u32::from(day)

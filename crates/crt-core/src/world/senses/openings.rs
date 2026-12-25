@@ -3,7 +3,7 @@
 //! no time passes on it. A floor that nobody has visited is only empty air,
 //! because a look never generates one.
 
-use super::{distance, field, index, square, World, VIEW};
+use super::{distance, field, index, square, SightPass, World, VIEW};
 use crate::{
     overmap::Vertical,
     world::{gates, items::has_flag},
@@ -67,6 +67,15 @@ impl<'a> World<'a> {
     /// Every square of a lower floor that is in view, row by row. Empty on a
     /// map with one floor, at the cost of one lookup.
     pub fn openings(&self) -> Vec<Opening<'a>> {
+        self.openings_with(None)
+    }
+
+    /// Same check as [`Self::openings`], reusing a precomputed [`SightPass`].
+    pub(in crate::world) fn openings_at(&self, pass: &SightPass) -> Vec<Opening<'a>> {
+        self.openings_with(Some(pass))
+    }
+
+    fn openings_with(&self, pass: Option<&SightPass>) -> Vec<Opening<'a>> {
         if !self.in_wave(gates::W_OPEN_VIEW) || self.zones.parked.is_empty() {
             return Vec::new();
         }
@@ -75,17 +84,18 @@ impl<'a> World<'a> {
         if maps.len() < 2 {
             return Vec::new();
         }
-        let sight = self.sight();
-        let blind = sight.blinded || self.bionic_active("bio_blindfold");
-        let limit = if self.bionic_active("bio_blindfold") {
-            0
-        } else if sight.blinded {
-            1
-        } else if sight.shell {
-            2
-        } else {
-            sight.limit.unwrap_or(VIEW)
+        let built;
+        let pass = match pass {
+            Some(p) => p,
+            None => {
+                built = self.sight_pass();
+                &built
+            }
         };
+        let from = pass.player;
+        let sight = &pass.sight;
+        let blind = sight.blinded || pass.blindfold;
+        let limit = pass.max_range();
         let penalty = self.weather().map_or(1., |w| w.sight_penalty);
         let lamp = if self.light_on() {
             sight.own.max(super::LAMP)
@@ -95,21 +105,21 @@ impl<'a> World<'a> {
         let daylight = self.daylight();
         let mut lights: Vec<Option<Vec<field::Light>>> = vec![None; maps.len()];
         let mut found = Vec::new();
-        for p in square(&self.map, self.player, limit.min(VIEW)) {
+        for p in square(&self.map, from, limit.min(VIEW)) {
             let mut depth = 0;
             while depth + 1 < maps.len() && open(maps[depth], maps.get(depth + 1).copied(), p) {
                 depth += 1;
             }
             // Down to the first floor. Air over an unvisited floor stays air.
             let floorless = depth + 1 == maps.len() && open(maps[depth], None, p);
-            if depth == 0 || floorless || p == self.player || maps[depth].at(p).is_none() {
+            if depth == 0 || floorless || p == from || maps[depth].at(p).is_none() {
                 continue;
             }
-            if !self.clear_down(&floors, &maps, p, depth) {
+            if !self.clear_down(from, &floors, &maps, p, depth) {
                 continue;
             }
             let (id, map) = (floors[depth].as_str(), maps[depth]);
-            let d = distance(self.player, p);
+            let d = distance(from, p);
             let light = self.senses.as_ref().map_or(100, |_| {
                 let lit = lights[depth].get_or_insert_with(|| field::lighting(map));
                 let cell = lit[index(map, p) as usize];
@@ -130,7 +140,7 @@ impl<'a> World<'a> {
             if self.senses.is_some() && d > 2 && f32::from(d) * penalty > f32::from(range) {
                 continue;
             }
-            if let Some(opening) = self.look_down(id, map, p, depth as u8, light, blind) {
+            if let Some(opening) = self.look_down(from, id, map, p, depth as u8, light, blind) {
                 found.push(opening);
             }
         }
@@ -139,8 +149,14 @@ impl<'a> World<'a> {
 
     /// Whether the straight line to the square `depth` floors down passes
     /// only through air and clear squares (`is_3d_clear`).
-    fn clear_down(&self, floors: &[String], maps: &[&Map<'a>], to: Point, depth: usize) -> bool {
-        let from = self.player;
+    fn clear_down(
+        &self,
+        from: Point,
+        floors: &[String],
+        maps: &[&Map<'a>],
+        to: Point,
+        depth: usize,
+    ) -> bool {
         let dx = i32::from(to.x) - i32::from(from.x);
         let dy = i32::from(to.y) - i32::from(from.y);
         let k = depth as u32;
@@ -173,8 +189,10 @@ impl<'a> World<'a> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn look_down(
         &self,
+        from: Point,
         id: &str,
         map: &Map<'a>,
         p: Point,
@@ -184,7 +202,7 @@ impl<'a> World<'a> {
     ) -> Option<Opening<'a>> {
         let zone = self.zones.parked.get(id)?;
         let cell = map.at(p)?;
-        let near = distance(self.player, p) <= 1;
+        let near = distance(from, p) <= 1;
         let items_show =
             !blind && (!has_flag(cell, "CONTAINER") || !has_flag(cell, "SEALED") && near);
         let vehicle = self.vehicle_in_zone(id, p);
@@ -205,7 +223,7 @@ impl<'a> World<'a> {
                 .monsters
                 .iter()
                 .find(|m| m.position == p && m.hp > 0)
-                .filter(|m| shown && !self.hidden_below(m, light))
+                .filter(|m| shown && !self.hidden_below_at(from, m, light))
                 .cloned(),
             resident: self
                 .npc_in_zone(id, p)

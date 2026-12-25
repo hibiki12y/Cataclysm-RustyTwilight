@@ -459,3 +459,93 @@ fn edit(value: &mut serde_json::Value, square: &serde_json::Value) -> bool {
     }
     map.values_mut().any(|v| edit(v, square))
 }
+
+/// Zero-clone `SightPass` backing `Gaze` after a peek must match an unpeeked
+/// world standing at the peek corner across darkness, fire glow, traps, items,
+/// monsters, and `monster_look.sees_you`.
+#[test]
+fn sight_pass_matches_unpeeked_world_at_corner() {
+    let d = Box::leak(Box::new(
+        Catalog::load(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"))
+            .unwrap(),
+    ));
+    let rows = [
+        "#######", "##.#..#", "##.#o.#", "##.#..#", "#..#..#", "#.....#", "#######",
+    ];
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": rows,
+        "fill_ter": "t_dirt",
+        "terrain": {"#": "t_wall", "o": "t_open_air"}
+    }))
+    .unwrap();
+    let build = |start: Point, monsters: &[Point]| {
+        let mut w = World::new(spec.build(d).unwrap(), start).unwrap();
+        w.set_survivor(Survivor::new(d)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_traps(7).unwrap();
+        let night = Calendar::new(0, 0, 91).unwrap();
+        w.enable_environment(night, 11).unwrap();
+        w.enable_senses(night).unwrap();
+        w.add_field(at(5, 3), crt_core::FieldKind::Fire, 2).unwrap();
+        w.place_item_by_id(at(5, 2), "hammer", 1).unwrap();
+        for &m in monsters {
+            w.spawn_monster(m, "mon_zombie").unwrap();
+        }
+        w
+    };
+    let mut peeked = build(at(2, 4), &[at(5, 1), at(5, 4)]);
+    peeked.peek(at(3, 5)).unwrap();
+    let positions: Vec<Point> = peeked.monsters().iter().map(|m| m.position).collect();
+    let reference = build(at(3, 5), &positions);
+    let gaze = peeked.gaze();
+    let ref_gaze = reference.gaze();
+    assert_eq!(gaze.from(), at(3, 5));
+    assert_eq!(gaze.blind(), ref_gaze.blind());
+    assert_eq!(gaze.max_sight_range(), ref_gaze.max_sight_range());
+    for y in 0..7 {
+        for x in 0..7 {
+            let p = at(x, y);
+            assert_eq!(gaze.sees(p), reference.can_see(p), "sees {p:?}");
+            assert_eq!(
+                gaze.sees_items(p),
+                gaze.sees(p) && gaze.can_look_into(p),
+                "sees_items {p:?}"
+            );
+            assert_eq!(
+                gaze.known_trap(p).map(|t| t.id.as_str()),
+                reference.known_trap(p).map(|t| t.id.as_str()),
+                "known_trap {p:?}"
+            );
+            assert_eq!(
+                gaze.dangerous_trap(p),
+                reference.dangerous_trap(p),
+                "dangerous_trap {p:?}"
+            );
+        }
+    }
+    for (pm, rm) in peeked.monsters().iter().zip(reference.monsters()) {
+        assert_eq!(pm.position, rm.position);
+        assert_eq!(
+            gaze.sees_creature(pm),
+            reference.can_see_monster(rm),
+            "sees_creature {:?}",
+            pm.position
+        );
+        assert_eq!(
+            peeked.monster_look(&gaze, pm).sees_you,
+            reference.monster_look(&ref_gaze, rm).sees_you,
+            "sees_you {:?}",
+            pm.position
+        );
+    }
+    assert!(
+        peeked
+            .monsters()
+            .iter()
+            .any(|m| peeked.monster_look(&gaze, m).sees_you),
+        "expected at least one monster seeing the peek corner"
+    );
+}

@@ -449,13 +449,13 @@ impl World<'_> {
                             .roll_trap(min.max(0) as u32, max.max(0) as u32)
                             .min(u32::from(u16::MAX)) as u16;
                         if let Some((intensity, radius)) = spell.trap_fire() {
-                            let squares = crate::world::senses::square(&self.map, p, radius)
-                                .collect::<Vec<_>>();
-                            for at in squares {
-                                if self.map.standing_cost(at).is_some() && self.map.sees(p, at) {
-                                    let _ = self.add_field(at, FieldKind::Fire, intensity);
-                                }
-                            }
+                            let cells = crate::world::senses::square(&self.map, p, radius)
+                                .filter(|&at| {
+                                    self.map.standing_cost(at).is_some() && self.map.sees(p, at)
+                                })
+                                .map(|at| (at, intensity))
+                                .collect();
+                            let _ = self.add_field_area(FieldKind::Fire, cells);
                         }
                         if matches!(spell.effect, Some(SpellEffect::Noise)) {
                             noise = power.min(255) as u8;

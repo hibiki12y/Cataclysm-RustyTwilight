@@ -62,9 +62,11 @@ impl<'a> World<'a> {
     /// The mutations in force and the traits of the start, each once.
     fn born_traits(&self) -> impl Iterator<Item = &'a Mutation> + Clone {
         let data = self.map.catalog();
-        let started = data
-            .mutations()
-            .filter(|m| self.training().is_some_and(|t| t.has_trait(&m.id)));
+        let started = self
+            .training()
+            .into_iter()
+            .flat_map(|t| t.traits())
+            .filter_map(|id| data.mutation(id));
         let traits: BTreeMap<&str, &Mutation> = self
             .mutations()
             .chain(started)
@@ -207,5 +209,44 @@ impl<'a> World<'a> {
                 .environment
                 .as_ref()
                 .map_or(true, |e| e.unobscured(&self.map, self.player, p))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{character::CharacterProfile, Calendar, Catalog, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// `born_traits` merges starting training traits with active mutations,
+    /// deduplicating overlapping IDs via `BTreeMap` across `ugliness`,
+    /// `own_scent`, and `infrared`.
+    #[test]
+    fn born_traits_combines_starting_traits_and_mutations() {
+        let rows = json!([
+            {"type":"terrain","id":"ground","name":"ground","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
+            {"type":"mutation","id":"UGLY_TEST","name":{"str":"Ugly"},"points":-1,"description":"x","ugliness":3,"scent_mask":100},
+            {"type":"mutation","id":"IR_TEST","name":{"str":"Infrared"},"points":1,"description":"x","mut_enchantments":[{"special_vision":["INFRARED"]}],"scent_type":"sc_weird"}
+        ]);
+        let data = Box::leak(Box::new(Catalog::from_json(&rows.to_string()).unwrap()));
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":["...","...","..."],"fill_ter":"ground"}))
+                .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        let survivor = Survivor::new(data);
+        let mut profile = CharacterProfile::valley(survivor, 0);
+        profile.traits.insert("UGLY_TEST".into());
+        profile.traits.insert("IR_TEST".into());
+        w.set_survivor(survivor).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+        w.enable_training(&profile).unwrap();
+        // Overlapping UGLY_TEST must only count once.
+        w.enable_mutations(&["UGLY_TEST"]).unwrap();
+        assert_eq!(w.ugliness(), 3);
+        let scent = w.own_scent();
+        assert_eq!(scent.kind, "sc_weird");
+        assert!(scent.strength > SCENT);
+        assert!(w.infrared());
     }
 }
