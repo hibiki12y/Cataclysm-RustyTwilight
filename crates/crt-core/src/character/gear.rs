@@ -441,6 +441,7 @@ impl NativeItemState {
                 .components
                 .iter()
                 .all(|c| !c.id.is_empty() && c.count > 0 && !c.id.chars().any(char::is_control))
+            && self.recipe_charges != 1
             && self
                 .techniques
                 .iter()
@@ -475,7 +476,7 @@ impl NativeItemState {
     /// Whether this record carries any `ITEMS_IMPORT_STATE` (`I20`) fields.
     pub(crate) fn carries_import_state(&self) -> bool {
         !self.components.is_empty()
-            || self.recipe_charges > 1
+            || self.recipe_charges > 0
             || self.irradiation > 0
             || !self.techniques.is_empty()
             || self.light.is_some()

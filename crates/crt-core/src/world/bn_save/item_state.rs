@@ -353,6 +353,39 @@ mod tests {
         assert!(err.contains("bad_rock"), "{err}");
     }
 
+    /// What: `recipe_charges` parses values above 1, normalizes 1 to 0, rejects
+    /// 0 and negative numbers, and treats any non-zero saved value as import
+    /// state while rejecting non-canonical 1. Why: a tampered `0.209.0` save
+    /// must not smuggle `recipe_charges: 1` past `valid()` or
+    /// `ITEMS_IMPORT_STATE`. How: call `read_item_extras`, `valid()`, and
+    /// `carries_import_state()` on each case.
+    #[test]
+    fn recipe_charges_normalizes_and_validates() {
+        let parse = |raw: Value| {
+            let mut gear = StartingItem {
+                id: "soup_veggy".into(),
+                ..Default::default()
+            };
+            read_item_extras(&raw, "soup_veggy", &mut gear).map(|()| gear.native)
+        };
+        let four = parse(json!({"recipe_charges": 4})).unwrap().unwrap();
+        assert_eq!(four.recipe_charges, 4);
+        assert!(four.valid());
+        assert!(four.carries_import_state());
+
+        assert!(parse(json!({"recipe_charges": 1})).unwrap().is_none());
+        assert!(parse(json!({"recipe_charges": 0})).is_err());
+        assert!(parse(json!({"recipe_charges": -1})).is_err());
+
+        let one = NativeItemState {
+            recipe_charges: 1,
+            ..Default::default()
+        };
+        assert!(!one.valid());
+        assert!(one.carries_import_state());
+        assert!(!NativeItemState::default().carries_import_state());
+    }
+
     /// What: `I20` state roundtrips snapshots on `Wave::CURRENT`, applies
     /// per-type melee bash (not cut/stab) and ranged bonuses, and is rejected
     /// before `ITEMS_IMPORT_STATE`.
