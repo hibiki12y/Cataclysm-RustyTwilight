@@ -385,14 +385,15 @@ impl World<'_> {
         Ok(u8::try_from(u32::from(extent) + 1)?)
     }
 
-    /// Shift a vehicle (and any towed trailer) onto the adjacent visited floor
-    /// at the same `(origin, facing)` after its reference square enters a ramp.
+    /// Shift a driven vehicle (and any towed trailer) onto the adjacent
+    /// visited floor at the same `(origin, facing)` after its reference square
+    /// enters a ramp. Unattended vehicles are stopped by the caller so riders
+    /// and harnessed animals are never stranded.
     pub(super) fn transfer_vehicle_ramp(
         &mut self,
         v: &mut Vehicle,
         data: &VehicleCatalog,
         dest_zone: &str,
-        unattended: bool,
         cost: &mut u16,
         report: &mut VehicleReport,
     ) -> Result<bool> {
@@ -443,17 +444,12 @@ impl World<'_> {
         }
         let old_zone = self.active_zone().to_owned();
         let old_origin = v.origin;
-        let arrival = (!unattended)
-            .then(|| {
-                self.player = self.crew_square(v, data).context("lost driver's seat")?;
-                self.crew_square(&next, data)
-                    .context("missing arrival seat")
-            })
-            .transpose()?;
+        self.player = self.crew_square(v, data).context("lost driver's seat")?;
+        let arrival = self
+            .crew_square(&next, data)
+            .context("missing arrival seat")?;
         *self.vehicle_mut(v.id) = next.clone();
-        if !unattended {
-            self.move_passengers(&next);
-        }
+        self.move_passengers(&next);
         self.move_racked_with(v.id, dest_zone, next.origin);
         if let Some(towed) = towed_next {
             report.produced.extend(self.shed_vehicle_cables(towed.id));
@@ -462,22 +458,20 @@ impl World<'_> {
             *self.vehicle_mut(towed_id) = towed;
             self.move_racked_with(towed_id, dest_zone, towed_origin);
         }
-        if let Some(arrival) = arrival {
-            self.transition(
-                dest_zone,
-                None,
-                Some(arrival),
-                Some(crate::world::zones::Crossing {
-                    driver: Some(v.id),
-                    from: old_origin,
-                    to: next.origin,
-                }),
-            )?;
-            self.carry_harnessed_crossing(&old_zone, &mut next)?;
-            *self.vehicle_mut(v.id) = next.clone();
-            self.tear_web(arrival);
-            self.tear_passenger_webs(&next);
-        }
+        self.transition(
+            dest_zone,
+            None,
+            Some(arrival),
+            Some(crate::world::zones::Crossing {
+                driver: Some(v.id),
+                from: old_origin,
+                to: next.origin,
+            }),
+        )?;
+        self.carry_harnessed_crossing(&old_zone, &mut next)?;
+        *self.vehicle_mut(v.id) = next.clone();
+        self.tear_web(arrival);
+        self.tear_passenger_webs(&next);
         *v = next;
         Ok(true)
     }

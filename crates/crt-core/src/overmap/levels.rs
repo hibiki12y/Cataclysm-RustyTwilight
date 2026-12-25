@@ -264,6 +264,26 @@ impl World<'_> {
             } else {
                 Vertical::Up
             };
+            let half_ramp = coord.z > 0
+                && self.is_bare_floor(&coord.zone_id())
+                && self.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS)
+                && self
+                    .zone_map(&next.zone_id())
+                    .zip(self.zone_map(&coord.zone_id()))
+                    .is_some_and(|(low, high)| {
+                        (0..low.height()).any(|y| {
+                            (0..low.width()).any(|x| {
+                                let p = Point { x, y };
+                                low.at(p).is_some_and(|c| c.terrain.id == "t_ramp_up_low")
+                                    && high
+                                        .at(p)
+                                        .is_some_and(|c| c.terrain.id == "t_ramp_down_low")
+                            })
+                        })
+                    });
+            if half_ramp {
+                continue;
+            }
             for (floor, dir) in [(*coord, toward_ground), (next, toward_ground.opposite())] {
                 let map = self
                     .zone_map(&floor.zone_id())

@@ -163,6 +163,10 @@ impl<'a> World<'a> {
                 terrain: terrain(to)?,
                 furniture: dest.furniture,
             };
+            ensure!(
+                to_cell.move_cost().is_some(),
+                "impassable furniture blocks the landing"
+            );
             next.edit_floor(&to_zone, p, to_cell)?;
         }
         if let Some((_, lumber)) = failed {

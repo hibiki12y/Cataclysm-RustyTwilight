@@ -517,25 +517,68 @@ fn a_vehicle_drives_up_and_down_a_ramp_and_resumes() {
         .is_err());
     assert_eq!(blocked.active_zone(), lower_id());
     assert_eq!(blocked.vehicle(vid).unwrap().origin, Point { x: 1, y: 1 });
+
+    // An unattended (autopilot) drive stops on the ramp without crossing.
+    let mut auto = make(Wave::CURRENT);
+    let vid = auto
+        .spawn_vehicle("bicycle", Point { x: 1, y: 1 }, Direction::East, 0)
+        .unwrap();
+    auto.drive_autopilot_test(vid, &vehicles, 0, 2).unwrap();
+    assert_eq!(auto.active_zone(), lower_id());
+    assert_eq!(auto.vehicle(vid).unwrap().zone, lower_id());
+    assert_eq!(auto.vehicle(vid).unwrap().origin, Point { x: 2, y: 1 });
+    assert_eq!(auto.vehicle(vid).unwrap().speed, 0);
+
+    // Closed-gate 0.209.0 drive stays on the ground floor over ramp tiles.
+    let mut old = make(Wave::of_release("0.209.0").unwrap());
+    let vid = old
+        .spawn_vehicle("bicycle", Point { x: 1, y: 1 }, Direction::East, 0)
+        .unwrap();
+    old.vehicle_action(vid, VehicleAction::Board).unwrap();
+    old.vehicle_action(vid, VehicleAction::Start).unwrap();
+    old.vehicle_action(
+        vid,
+        VehicleAction::Drive {
+            steer: 0,
+            throttle: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(old.active_zone(), lower_id());
+    assert_eq!(old.vehicle(vid).unwrap().zone, lower_id());
+    assert_eq!(old.vehicle(vid).unwrap().origin, Point { x: 2, y: 1 });
 }
 
 /// What: raising a bare upper floor copies roofs from below, preserves them
-/// across restore, omits `bare` from snapshots without raised floors, and
-/// refuses raising an unvisited `z = 0` surface from underground.
+/// across restore (including vehicle zone ledger), omits `bare` from snapshots
+/// without raised floors, rejects tampered `bare` on `0.209.0`, and refuses
+/// raising an unvisited `z = 0` surface from underground.
 #[test]
 fn bare_floor_copies_roofs_omits_default_and_refuses_z_zero() {
+    use crate::world::vehicles::VehicleCatalog;
+    let vehicles = VehicleCatalog::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+    )
+    .unwrap();
+    let calendar = Calendar::new(0, 12, 30).unwrap();
     let mut w = bn_floor(&["..", ".."], Point { x: 0, y: 0 }, Wave::CURRENT);
+    w.enable_vehicles(&vehicles, calendar).unwrap();
+    w.populate_vehicle_sections(None, 42).unwrap();
     let plain = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
     assert!(!plain.contains("\"bare\""));
     let report = w
         .build_stairs(Point { x: 1, y: 0 }, super::super::StairKind::WoodUp)
         .unwrap();
     assert!(w.is_bare_floor(&report.to_zone));
+    w.validate_vehicle_zones().unwrap();
     let snap = w.snapshot().unwrap();
     let mut restored = bn_floor(&["..", ".."], Point { x: 0, y: 0 }, Wave::CURRENT);
+    restored.enable_vehicles(&vehicles, calendar).unwrap();
+    restored.populate_vehicle_sections(None, 42).unwrap();
     restored
         .restore_snapshot(&snap, |_| unreachable!())
         .unwrap();
+    restored.validate_vehicle_zones().unwrap();
     let upper = restored.zone_map(&report.to_zone).unwrap();
     assert_eq!(
         upper.at(Point { x: 1, y: 0 }).unwrap().terrain.id,
@@ -543,6 +586,23 @@ fn bare_floor_copies_roofs_omits_default_and_refuses_z_zero() {
     );
     let roof = upper.at(Point { x: 0, y: 0 }).unwrap().terrain.id.as_str();
     assert_ne!(roof, "t_open_air");
+
+    // A tampered 0.209.0 snapshot carrying `bare` must be refused in restore_settlement.
+    let mut old = bn_floor(
+        &["..", ".."],
+        Point { x: 0, y: 0 },
+        Wave::of_release("0.209.0").unwrap(),
+    );
+    let mut tampered = serde_json::to_value(old.snapshot().unwrap()).unwrap();
+    tampered["settlement"]["zones"]["valley"]["bare"] = json!([2, 2]);
+    let tampered: crate::WorldSnapshot = serde_json::from_value(tampered).unwrap();
+    let err = old
+        .restore_snapshot(&tampered, |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("bare floor"),
+        "unexpected error: {err}"
+    );
 
     let bn = crate::catalog::checkout::data();
     let spec: MapSpec = serde_json::from_value(json!({
@@ -568,4 +628,42 @@ fn bare_floor_copies_roofs_omits_default_and_refuses_z_zero() {
     assert!(cellar
         .build_stairs(Point { x: 1, y: 0 }, super::super::StairKind::MineUp)
         .is_err());
+}
+
+/// What: direct `build_ramp` checks `ramp_ready`, and both `build_ramp` and
+/// `build_stairs` reject impassable destination furniture without changing
+/// either floor.
+#[test]
+fn direct_build_checks_ramp_order_and_impassable_destination_furniture() {
+    let bn = crate::catalog::checkout::data();
+    let locker = bn.furniture("f_locker").unwrap();
+    let floor_ter = bn.terrain("t_floor").unwrap();
+    let mut w = bn_floor(&FLAT, Point { x: 0, y: 1 }, Wave::CURRENT);
+    let upper = bn_floor(&FLAT, Point { x: 0, y: 1 }, Wave::CURRENT);
+    w.enter_zone(&upper_id(), Some(upper)).unwrap();
+    w.enter_zone(&lower_id(), None).unwrap();
+
+    // Direct high ramp without an adjacent low ramp must fail.
+    assert!(w.build_ramp(HIGH, RampKind::High).is_err());
+    assert_eq!(w.map().at(HIGH).unwrap().terrain.id, "t_floor");
+
+    // Impassable furniture upstairs blocks both build_ramp and build_stairs.
+    w.enter_zone(&upper_id(), None).unwrap();
+    w.set_site_tile(
+        LOW,
+        Cell {
+            terrain: floor_ter,
+            furniture: Some(locker),
+        },
+    );
+    w.enter_zone(&lower_id(), None).unwrap();
+    assert!(w.build_ramp(LOW, RampKind::Low).is_err());
+    assert!(w
+        .build_stairs(LOW, super::super::StairKind::WoodUp)
+        .is_err());
+    assert_eq!(w.map().at(LOW).unwrap().terrain.id, "t_floor");
+    assert_eq!(
+        w.zone_map(&upper_id()).unwrap().at(LOW).unwrap().terrain.id,
+        "t_floor"
+    );
 }

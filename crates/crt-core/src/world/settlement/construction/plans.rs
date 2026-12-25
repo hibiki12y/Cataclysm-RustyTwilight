@@ -134,6 +134,10 @@ impl<'a> World<'a> {
             furniture: old.furniture,
         };
         ensure!(
+            new.move_cost().is_some(),
+            "impassable furniture blocks the landing"
+        );
+        ensure!(
             [Vertical::Up, Vertical::Down]
                 .into_iter()
                 .all(|dir| !dir.available(old) || dir.available(new)),

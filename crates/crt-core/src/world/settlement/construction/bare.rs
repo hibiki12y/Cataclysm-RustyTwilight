@@ -131,6 +131,7 @@ impl<'a> World<'a> {
         self.register_bare_senses(&id);
         self.register_bare_environment(&id, &zone.map);
         self.register_bare_community(&id);
+        self.register_bare_vehicles(&id);
         self.zones
             .parked
             .insert(id.clone(), std::sync::Arc::new(zone));
@@ -190,6 +191,12 @@ impl<'a> World<'a> {
         let Some((width, height)) = self.bare_size(zone) else {
             return Ok(None);
         };
+        ensure!(
+            self.map.native.is_none()
+                && (self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_STAIRS)
+                    || self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS)),
+            "bare floor requires stair or ramp construction rules"
+        );
         let z = crate::overmap::LevelCoord::from_zone_id(zone)
             .context("invalid made floor")?
             .z;

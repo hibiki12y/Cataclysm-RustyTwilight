@@ -109,6 +109,7 @@ impl<'a> World<'a> {
             self.in_wave(gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS),
             "ramp construction is not enabled"
         );
+        self.ramp_ready(p, kind)?;
         let from_zone = self.active_zone().to_owned();
         let to_zone = self.ramp_floor()?;
         let furniture_above = match self.zone_map(&to_zone) {
@@ -134,6 +135,10 @@ impl<'a> World<'a> {
             terrain: terrain(to)?,
             furniture: furniture_above,
         };
+        ensure!(
+            to.move_cost().is_some(),
+            "impassable furniture blocks the landing"
+        );
         let mut next = self.clone();
         if next.zone_map(&to_zone).is_none() {
             next.raise_floor(Vertical::Up, None, p)?;

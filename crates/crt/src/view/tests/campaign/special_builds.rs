@@ -54,11 +54,7 @@ fn resumed(game: &Session) -> Session<'static> {
     next
 }
 
-fn resumed_plot_checked(
-    game: &Session,
-    base: impl Fn() -> World<'static>,
-    check_links: bool,
-) -> Session<'static> {
+fn resumed_plot(game: &Session, base: impl Fn() -> World<'static>) -> Session<'static> {
     let snap = game.mission.world.snapshot().unwrap();
     let bytes = serde_json::to_vec(&snap).unwrap();
     let snap: crt_core::WorldSnapshot = serde_json::from_slice(&bytes).unwrap();
@@ -73,18 +69,12 @@ fn resumed_plot_checked(
             }
         })
         .unwrap();
-    if check_links {
-        restored.validate_layered_zones().unwrap();
-    }
+    restored.validate_layered_zones().unwrap();
     assert_eq!(
         serde_json::to_vec(&restored.snapshot().unwrap()).unwrap(),
         bytes
     );
     session(restored)
-}
-
-fn resumed_plot(game: &Session, base: impl Fn() -> World<'static>) -> Session<'static> {
-    resumed_plot_checked(game, base, true)
 }
 
 /// Choose `id` for the square to the east and work until it is done.
@@ -393,7 +383,7 @@ fn a_wooden_ramp_reaches_the_floor_above() {
     let game = build(session(world), "constr_wooden_ramp_low");
     assert_eq!(terrain(&game, SITE), "t_ramp_up_low");
     assert!(game.mission.world.is_bare_floor(&upper));
-    let game = resumed_plot_checked(&game, make, false);
+    let game = resumed_plot(&game, make);
     let above = game
         .mission
         .world
