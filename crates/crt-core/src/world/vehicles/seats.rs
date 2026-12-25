@@ -373,6 +373,36 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Unboard the survivor, clear any vehicle grab, and stop a non-autopilot
+    /// vehicle when a teleport moves the survivor off its square.
+    pub(in crate::world) fn leave_vehicle_on_teleport(&mut self) {
+        if let Some(v) = self.boarded_vehicle().cloned() {
+            let unattended_ok = self.in_wave(crate::world::gates::VEH_CRUISE)
+                && v.systems
+                    .autopilot
+                    .as_ref()
+                    .is_some_and(|a| a.controls_unattended());
+            let _ = self.stand_up(&v);
+            if let Some(fleet) = self.fleet.as_mut() {
+                fleet.state.boarded = None;
+                fleet.state.passenger_only = false;
+                fleet.state.passengers.clear();
+                if !unattended_ok {
+                    if let Some(live) = fleet
+                        .state
+                        .vehicles
+                        .iter_mut()
+                        .find(|other| other.id == v.id)
+                    {
+                        live.speed = 0;
+                        live.engine_on = false;
+                    }
+                }
+            }
+        }
+        self.release_vehicle_grab();
+    }
+
     /// The rider of a parked vehicle does `action` on foot. A refused action
     /// leaves him on board.
     pub(in crate::world) fn leave_seat(

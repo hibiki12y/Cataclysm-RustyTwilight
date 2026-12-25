@@ -13,8 +13,46 @@ use crate::{
     character::{MoraleGain, MoraleSubject},
     overmap::{OterMatch, TerrainTarget},
     random::Random,
-    world::{death::KillCredit, gates, items::uses::Used, suffer::Suffering, timed_events, World},
+    world::{
+        death::KillCredit,
+        gates,
+        items::uses::Used,
+        lifecycle::{BirthCause, Newborn, Side},
+        suffer::Suffering,
+        timed_events, World,
+    },
     CoverPart, FieldKind, Item, Point, UseDenial, UseReport, MOVES_PER_TURN,
+};
+
+/// A friendly creature raised by an artifact (`Snakes` or `Bugs`).
+pub(in crate::world) static ARTIFACT_SUMMON: BirthCause = BirthCause {
+    name: "artifact_summon",
+    wave: gates::ITEMS_RELIC_ACTIVE,
+    body_only: false,
+    allows: |_, birth| {
+        birth.maker.is_none()
+            && birth.side == Side::Friendly
+            && matches!(
+                birth.kind.as_str(),
+                "mon_shadow_snake" | "mon_fly" | "mon_bee" | "mon_wasp"
+            )
+    },
+    shape: |actor, _| {
+        if let Some(origin) = &mut actor.offspring {
+            origin.pet = true;
+        }
+    },
+};
+
+/// A wild shadow conjured by an artifact (`Active::Shadows`).
+pub(in crate::world) static ARTIFACT_SHADOW: BirthCause = BirthCause {
+    name: "artifact_shadow",
+    wave: gates::ITEMS_RELIC_ACTIVE,
+    body_only: false,
+    allows: |_, birth| {
+        birth.maker.is_none() && birth.side == Side::Wild && birth.kind == "mon_shadow"
+    },
+    shape: |_, _| {},
 };
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
@@ -144,8 +182,7 @@ impl<'a> World<'a> {
         let mut dice = Random(self.elapsed_moves ^ 0x736e_616b_6573 ^ u64::from(dealt));
         let mut spawned = 0;
         for _ in 0..dealt / 6 {
-            if let Some(index) = self.artifact_summon("mon_shadow_snake", self.player, &mut dice) {
-                self.befriend(index);
+            if self.artifact_summon("mon_shadow_snake", self.player, &mut dice) {
                 spawned += 1;
             }
         }
@@ -309,20 +346,30 @@ impl<'a> World<'a> {
         }
     }
 
-    /// Put a creature on a free square around `center`.
-    fn artifact_summon(&mut self, id: &str, center: Point, rolls: &mut Random) -> Option<usize> {
+    /// Put a friendly artifact creature on a free square around `center`.
+    fn artifact_summon(&mut self, id: &str, center: Point, rolls: &mut Random) -> bool {
         let mut free: Vec<_> = around(center, 1).filter(|&p| p != self.player).collect();
         while !free.is_empty() {
             let p = free.swap_remove(rolls.below(free.len() as u64) as usize);
-            if let Ok(index) = self.spawn_native_monster(p, id, false) {
-                return Some(index);
+            let young = Newborn {
+                kind: id,
+                maker: None,
+                side: Side::Friendly,
+                position: p,
+            };
+            if self.give_birth(&ARTIFACT_SUMMON, young).is_ok() {
+                return true;
             }
         }
-        None
+        false
     }
 
     fn befriend(&mut self, index: usize) {
-        self.zombies[index].timers.friendly_until = Some(u64::MAX);
+        const MAX_CHARM_SECONDS: u64 = 24 * 3600;
+        self.zombies[index].timers.friendly_until = Some(
+            self.elapsed_moves
+                .saturating_add(MAX_CHARM_SECONDS * SECOND),
+        );
     }
 
     /// The monsters within `radius`, as BN `points_in_radius`.
@@ -478,24 +525,41 @@ impl<'a> World<'a> {
                 }
             }
             Active::Confused => {
-                for slot in self.slots_within(8) {
-                    let until = now + range(rolls, 5, 15) * SECOND;
-                    if let Some(index) = self.monster_index(slot) {
-                        let actor = &mut self.zombies[index];
-                        if !actor
-                            .definition
-                            .is_some_and(|d| d.flags.contains("STUN_IMMUNE"))
-                        {
-                            actor.timers.stunned_until = actor.timers.stunned_until.max(until);
+                if self.advanced_tactics_enabled() {
+                    for slot in self.slots_within(8) {
+                        let until = now + range(rolls, 5, 15) * SECOND;
+                        if let Some(index) = self.monster_index(slot) {
+                            let actor = &mut self.zombies[index];
+                            if !actor
+                                .definition
+                                .is_some_and(|d| d.flags.contains("STUN_IMMUNE"))
+                            {
+                                actor.timers.stunned_until = actor.timers.stunned_until.max(until);
+                            }
                         }
                     }
                 }
             }
             Active::Entrance => {
-                for slot in self.slots_within(8) {
-                    if let Some(index) = self.monster_index(slot) {
-                        if rolls.below(601) > u64::from(self.zombies[index].hp) {
-                            self.befriend(index);
+                if self.in_wave(gates::SM_SPELL_BODY) {
+                    for slot in self.slots_within(8) {
+                        if let Some(index) = self.monster_index(slot) {
+                            let actor = &self.zombies[index];
+                            let eligible = actor.timers.friendly_until.is_none()
+                                && !actor.bn_friendly()
+                                && !actor.tamed_by_feeding()
+                                && actor.summon.is_none()
+                                && actor.mission_pet.is_none()
+                                && actor.hallucination.is_none()
+                                && !actor.has_monster_flag("ELECTRONIC")
+                                && actor
+                                    .native
+                                    .as_ref()
+                                    .and_then(|m| m.temporary_friendship)
+                                    .is_none();
+                            if eligible && rolls.below(601) > u64::from(actor.hp) {
+                                self.befriend(index);
+                            }
                         }
                     }
                 }
@@ -530,9 +594,7 @@ impl<'a> World<'a> {
                 self.artifact_tell(note(ko, en));
                 if let Some(bug) = bug {
                     for _ in 0..count {
-                        if let Some(index) = self.artifact_summon(bug, here, rolls) {
-                            self.befriend(index);
-                        }
+                        self.artifact_summon(bug, here, rolls);
                     }
                 }
             }
@@ -670,9 +732,15 @@ impl<'a> World<'a> {
                         let Some(at) = step(here, dx, dy) else {
                             continue;
                         };
+                        let young = Newborn {
+                            kind: "mon_shadow",
+                            maker: None,
+                            side: Side::Wild,
+                            position: at,
+                        };
                         if self.map.at(at).is_some()
                             && self.sees(at, here)
-                            && self.spawn_native_monster(at, "mon_shadow", false).is_ok()
+                            && self.give_birth(&ARTIFACT_SHADOW, young).is_ok()
                         {
                             spawned += 1;
                             break;
