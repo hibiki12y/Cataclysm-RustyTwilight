@@ -14,7 +14,10 @@ impl View {
         npc: &Npc,
         width: usize,
     ) -> Option<String> {
-        if menu.input != CommunityInput::Talk || !world.can_accost(npc.id) {
+        if menu.input != CommunityInput::Talk
+            || !world.can_accost(npc.id)
+            || world.left_body() == Some(npc.id)
+        {
             return None;
         }
         let tr = |ko, en| self.language.text(ko, en);

@@ -536,6 +536,17 @@ impl View {
                     )),
             ),
         };
+        let body_label;
+        let (color, text) = if let Some(body) = game.world.controlled_companion() {
+            body_label = format!(
+                "{} {} · {text}",
+                tr("조종:", "Body:"),
+                fit_name(&body.name, 14)
+            );
+            (AMBER, body_label.as_str())
+        } else {
+            (color, text)
+        };
         if game.world.survivor().is_none() {
             return self.paint(color, text);
         }

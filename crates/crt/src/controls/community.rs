@@ -1095,6 +1095,10 @@ impl Session<'_> {
                     key == 'i' || world.npc_in_reach(npc),
                     "move closer to interact"
                 );
+                ensure!(
+                    world.left_body() != Some(npc.id) || matches!(key, 'i' | 'm' | 'l'),
+                    "cannot do that to your old body"
+                );
                 let (key, quest_index) = if key == 'n' {
                     let count = npc.quests().count();
                     ensure!(count > 1, "no other mission");

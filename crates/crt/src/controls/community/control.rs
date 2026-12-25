@@ -92,7 +92,7 @@ pub(crate) fn choose(game: &mut Session, id: u32) -> Result<Step> {
         )
     };
     game.tell(Message::new(Tone::Good, &ko, &en));
-    Ok(Step::Changed)
+    Ok(Step::Then(super::super::panels::After::Map))
 }
 
 #[cfg(test)]

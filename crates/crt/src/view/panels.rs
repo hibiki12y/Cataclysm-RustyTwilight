@@ -391,14 +391,19 @@ fn finalize_list(
         }
     }
     list.filter.clone_from(&menu.filter);
+    clean(&mut list.filter);
     if list.rows.is_empty() && !list.filter.is_empty() {
         let text = language.text("찾은 항목이 없습니다.", "Nothing found.");
         list.empty = Some(text.into());
     }
-    list.edit = menu.edit.as_ref().map(|edit| EditView {
-        label: language.text(&edit.label[0], &edit.label[1]).to_owned(),
-        text: edit.text.clone(),
-        limit: edit.limit,
+    list.edit = menu.edit.as_ref().map(|edit| {
+        let mut text = edit.text.clone();
+        clean(&mut text);
+        EditView {
+            label: language.text(&edit.label[0], &edit.label[1]).to_owned(),
+            text,
+            limit: edit.limit,
+        }
     });
 }
 
@@ -982,10 +987,13 @@ impl View {
                 pick: None,
             }];
         };
-        let news = self.report_rest(game, cols).into_iter().map(|text| Row {
-            line: line(format!(" {text}"), None),
-            selected: false,
-            pick: None,
+        let news = self.report_rest(game, cols).into_iter().map(|mut text| {
+            clean(&mut text);
+            Row {
+                line: line(format!(" {text}"), None),
+                selected: false,
+                pick: None,
+            }
         });
         let mut shown: Vec<_> = news.collect();
         // Three lines above and one line of keys below belong to the screen.
@@ -1336,5 +1344,89 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Unicode bidi overrides and line separators must be rejected on text
+    /// input and stripped from `list.filter`, `list.edit.text`, and `report_rest`
+    /// before they can reach `Screen.body`.
+    /// Why: bypassing `Screen::parse` must not expose raw unprintable characters.
+    /// How: test `edit_key` rejection and pass injected bidi characters through
+    /// `finalize_list` and `list_rows_from`.
+    #[test]
+    fn unprintable_bidi_chars_are_rejected_and_cleaned() {
+        let mut game = crate::controls::panels::tests::game();
+        game.open_panel("diary").unwrap();
+        game.key('/').unwrap();
+        for ch in [
+            '\u{202e}', '\u{2066}', '\u{200e}', '\u{200f}', '\u{061c}', '\u{2028}', '\u{2029}',
+        ] {
+            assert!(game.key(ch).is_err(), "accepted {ch:?}");
+        }
+        game.key('\u{1b}').unwrap();
+
+        let dirty = "ab\u{202e}cd\u{2066}ef\u{2028}gh";
+        let menu = PanelMenu {
+            id: "count".into(),
+            filter: dirty.into(),
+            edit: Some(crate::controls::panels::Edit {
+                field: "filter".into(),
+                label: ["검색".into(), "Filter".into()],
+                text: dirty.into(),
+                limit: 64,
+            }),
+            ..PanelMenu::default()
+        };
+        fn stub_content(_: &Session, _: &PanelMenu, _: Language) -> ListPanel {
+            ListPanel::new("count", "Count")
+        }
+        fn stub_available(_: &Session) -> bool {
+            true
+        }
+        fn stub_open(_: &Session) -> crate::controls::panels::Step {
+            crate::controls::panels::Step::Free
+        }
+        fn stub_choose(
+            _: &mut Session,
+            _: u64,
+            _: &crate::controls::panels::Deed,
+        ) -> anyhow::Result<crate::controls::panels::Step> {
+            Ok(crate::controls::panels::Step::Free)
+        }
+        let def = PanelDef {
+            id: "count",
+            key: None,
+            label: ("셈", "Count"),
+            available: stub_available,
+            open: stub_open,
+            content: stub_content,
+            choose: stub_choose,
+        };
+        let mut list = stub_content(&game, &menu, Language::En);
+        finalize_list(
+            &mut list,
+            &def,
+            &game,
+            &menu,
+            &menu,
+            Language::En,
+            None,
+            None,
+        );
+        assert_eq!(list.filter, "abcdefgh");
+        assert_eq!(list.edit.as_ref().unwrap().text, "abcdefgh");
+        assert!(list
+            .filter
+            .chars()
+            .all(|c| !super::super::screen::unprintable(c)));
+        let view = View {
+            language: Language::En,
+            color: false,
+        };
+        let rendered = view.list_rows_from(&game, Some(&list), 80, 24);
+        assert!(rendered
+            .iter()
+            .flat_map(|row| row.line.iter())
+            .flat_map(|span| span.text.chars())
+            .all(|c| !super::super::screen::unprintable(c)));
     }
 }

@@ -1812,6 +1812,9 @@ impl View {
         if state.is_empty() {
             state.push(rule.clone());
         }
+        let old_body = world.left_body() == Some(npc.id);
+        let shown_name =
+            crate::controls::community::control::shown_name(world, npc.id, &npc.name, lang);
         let mut lines = vec![
             title,
             self.paint(
@@ -1825,7 +1828,7 @@ impl View {
                         .map_or_else(|| lang.duty(npc.duty), |kind| lang.labor(kind)),
                     npc.hp,
                     npc.max_hp(),
-                    npc.name
+                    shown_name
                 )),
             ),
             line(&format!(
@@ -1837,10 +1840,19 @@ impl View {
                 tr("존중", "Respect"),
                 rep.respect
             )),
-            line(&format!(
-                "{}   {}   {},{}",
-                npc.faction, npc.template, npc.position.x, npc.position.y
-            )),
+            line(&if old_body {
+                format!(
+                    "{}   {},{}",
+                    tr("원래 몸", "Your old body"),
+                    npc.position.x,
+                    npc.position.y
+                )
+            } else {
+                format!(
+                    "{}   {}   {},{}",
+                    npc.faction, npc.template, npc.position.x, npc.position.y
+                )
+            }),
         ];
         let mut reserved = 14 + state.len() as u16;
         lines.extend(state);
@@ -2288,8 +2300,19 @@ impl View {
         } else {
             self.paint(MINT, line(&shortcuts.join("   ")))
         };
+        lines.push(divider);
+        if old_body {
+            lines.extend([
+                line(tr(
+                    "동료 명령에서 O로 돌아가기",
+                    "Return via Companion orders (O)",
+                )),
+                controls,
+                close,
+            ]);
+            return lines;
+        }
         lines.extend([
-            divider,
             line(if menu.missing_target(world, npc) {
                 tr(
                     "이 저장에 목표 지점이 없어 수락할 수 없습니다.",

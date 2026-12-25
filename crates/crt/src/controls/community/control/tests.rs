@@ -42,7 +42,57 @@ fn control_is_taken_and_returned_from_the_orders_list() {
     game.pick(ORDERS.id, row, KEY).unwrap();
     assert_eq!(game.mission.world.left_body(), Some(id));
     assert_ne!(game.mission.world.player(), me);
-    frames(&game);
+    assert_eq!(game.mode, crate::controls::Mode::Move);
+    for frame in frames(&game) {
+        assert!(
+            frame.contains("조종:") || frame.contains("Body:"),
+            "{frame}"
+        );
+    }
+    // Character sheet reflects the controlled companion rather than the original player.
+    let companion_name = game
+        .mission
+        .world
+        .controlled_companion()
+        .expect("controlling companion")
+        .name;
+    game.key('%').unwrap();
+    for frame in frames(&game) {
+        assert!(frame.contains(&companion_name), "{frame}");
+        assert!(
+            frame.contains("동료 몸 조종 중") || frame.contains("Controlling companion"),
+            "{frame}"
+        );
+    }
+    game.cancel();
+    // Community menu hides trade/attack/template metadata on the player's old body.
+    game.key('"').unwrap();
+    if game.community.selected(&game.mission.world).map(|n| n.id) != game.mission.world.left_body()
+    {
+        game.key(']').unwrap();
+    }
+    assert_eq!(
+        game.community.selected(&game.mission.world).map(|n| n.id),
+        game.mission.world.left_body()
+    );
+    for frame in frames(&game) {
+        assert!(
+            frame.contains("원래 몸") || frame.contains("Your old body"),
+            "{frame}"
+        );
+        assert!(!frame.contains("survivor_camper"), "{frame}");
+        assert!(
+            !frame.contains("* 공격") && !frame.contains("* Attack"),
+            "{frame}"
+        );
+        assert!(
+            !frame.contains("B 구매") && !frame.contains("B buy"),
+            "{frame}"
+        );
+    }
+    for key in ['b', 's', 'd', '*'] {
+        assert!(game.key(key).is_err(), "old body allowed {key:?}");
+    }
     game.cancel();
     game.key('.').unwrap();
 
@@ -62,7 +112,26 @@ fn control_is_taken_and_returned_from_the_orders_list() {
     }
     resumed.pick(ORDERS.id, row, KEY).unwrap();
     assert_eq!(resumed.mission.world.left_body(), None);
+    assert_eq!(resumed.mode, crate::controls::Mode::Move);
     frames(&resumed);
+}
+
+/// A companion recruited via Follow and then told to Guard stays in Companion
+/// orders even after the player walks out of earshot.
+/// Why: `obeys()` previously required `events.allies`, dropping shelter followers
+/// from F1 as soon as they were ordered to guard. How: recruit with
+/// `NpcAction::Follow`, issue `g` Guard in Companion orders, walk away, and
+/// confirm `ORDERS.available` stays true.
+#[test]
+fn a_guarding_companion_stays_in_orders_out_of_earshot() {
+    let (mut game, id) = party(Wave::CURRENT);
+    let row = u64::from(id) * RULE_SLOTS;
+    game.open_panel(ORDERS.id).unwrap();
+    game.pick(ORDERS.id, row, 'g').unwrap();
+    game.cancel();
+    assert!(game.mission.world.obeys_player(id));
+    assert!(game.mission.world.companion_orders_active());
+    assert!((ORDERS.available)(&game));
 }
 
 /// A game from before the rule shows the orders list without the deed.
