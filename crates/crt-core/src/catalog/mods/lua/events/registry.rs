@@ -129,7 +129,7 @@ impl Calls {
             live: in_wave(crate::world::gates::LUA_LIVE_API),
         }
     }
-    pub(super) fn shared(&self) -> bool {
+    pub(crate) fn shared(&self) -> bool {
         self.shared
     }
     pub(super) fn live(&self) -> bool {
@@ -408,11 +408,17 @@ pub(in crate::catalog::mods::lua) fn sync(lua: &Lua) -> mlua::Result<()> {
         return Err(unsupported(name));
     }
     let built: Table = lua.named_registry_value("crt.hook_built")?;
-    for pair in built.clone().pairs::<String, bool>() {
-        let (name, _) = pair?;
-        if !touched.contains(&name) {
-            rebuild(lua, &name, None)?;
-        }
+    let stale = built
+        .clone()
+        .pairs::<String, bool>()
+        .filter_map(|pair| match pair {
+            Ok((name, _)) if !touched.contains(&name) => Some(Ok(name)),
+            Ok(_) => None,
+            Err(e) => Some(Err(e)),
+        })
+        .collect::<mlua::Result<Vec<_>>>()?;
+    for name in stale {
+        rebuild(lua, &name, None)?;
     }
     for name in touched {
         let list = match hooks.raw_get::<_, Value>(name.as_str())? {
@@ -1083,9 +1089,14 @@ impl Session {
         if !run_first && !run_second {
             return Ok(true);
         }
-        if !self.calls.shared() || !(run_first && run_second) {
+        if !(run_first && run_second) {
             let event = if run_first { first } else { second };
             return Ok(self.ask_live(event, stop, live)?.allowed);
+        }
+        if !self.calls.shared() {
+            let a = self.ask_live(first, stop, live)?.allowed;
+            let b = self.ask_live(second, stop, live)?.allowed;
+            return Ok(a && b);
         }
         let programs = self.programs.clone();
         let has_character = self.storage.has_character();
@@ -1430,11 +1441,13 @@ mod tests {
                 game.add_hook('on_player_try_move', function()
                     count = count + 1
                     store.calls = count
+                    gdebug.log_info('p')
                     return false
                 end)
                 game.add_hook('on_character_try_move', function()
                     count = count + 1
                     store.calls = count
+                    gdebug.log_info('c')
                     return true
                 end)
                 "#
@@ -1467,9 +1480,20 @@ mod tests {
         let first = Event::Character(super::super::CharacterEvent::PlayerTryMove(params));
         let second = Event::Character(super::super::CharacterEvent::CharacterTryMove(params));
         assert!(!s.ask_pair_live(first, second, Stop::Early, None).unwrap());
+        assert_eq!(said(&s), ["a: p", "a: c"]);
         let saved = serde_json::to_value(s.save(0).unwrap()).unwrap();
         assert_eq!(saved["a"]["calls"]["integer"], 2);
         assert!(s.hears_name("on_player_try_move"));
         assert!(!s.hears_name("on_monster_spawn"));
+
+        let mut non_shared = Session::new(&runtime, Calls::new(false, |_| true))
+            .unwrap()
+            .unwrap();
+        assert!(!non_shared
+            .ask_pair_live(first, second, Stop::Early, None)
+            .unwrap());
+        assert_eq!(said(&non_shared), ["a: p", "a: c"]);
+        let non_shared_saved = serde_json::to_value(non_shared.save(0).unwrap()).unwrap();
+        assert_eq!(non_shared_saved["a"]["calls"]["integer"], 1);
     }
 }

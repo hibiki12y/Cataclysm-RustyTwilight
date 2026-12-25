@@ -298,20 +298,12 @@ impl World<'_> {
         };
         let p_ev = CharacterEvent::PlayerTryMove(params);
         let c_ev = CharacterEvent::CharacterTryMove(params);
-        match self.lua_ask_pair_for(
+        self.lua_ask_pair_for(
             Subject::default(),
             Event::Character(p_ev),
             Event::Character(c_ev),
             p_ev.stop(),
-        ) {
-            Ok(allowed) => allowed,
-            Err(e) => {
-                if let Some(session) = &mut self.lua_session {
-                    session.report_error(e);
-                }
-                true
-            }
-        }
+        )
     }
 
     /// Ask `on_npc_try_move` and `on_character_try_move`. Returns `false` if blocked.
@@ -333,20 +325,12 @@ impl World<'_> {
         };
         let n_ev = CharacterEvent::NpcTryMove(params);
         let c_ev = CharacterEvent::CharacterTryMove(params);
-        match self.lua_ask_pair_for(
+        self.lua_ask_pair_for(
             Subject::npc(id),
             Event::Character(n_ev),
             Event::Character(c_ev),
             n_ev.stop(),
-        ) {
-            Ok(allowed) => allowed,
-            Err(e) => {
-                if let Some(session) = &mut self.lua_session {
-                    session.report_error(e);
-                }
-                true
-            }
-        }
+        )
     }
 
     /// Notify `on_character_effect_added`.
@@ -570,5 +554,70 @@ mod tests {
         w.retire_ailments();
         let msgs: Vec<&str> = w.lua_messages().collect();
         assert_eq!(msgs, ["world_char_test: removed:drunk"]);
+    }
+
+    /// What: verifies an error in one move hook (`on_player_try_move` or
+    /// `on_character_try_move`) preserves the sibling hook's veto, commits the
+    /// healthy hook's storage, and logs the failing hook's error.
+    /// Why: batching both hooks onto one `Bus` must not regress BN's independent
+    /// error/veto handling compared to separate `lua_ask_for` calls.
+    /// How: runs both error orderings (first vetoes + second throws; first
+    /// throws + second vetoes) and checks blocked result, error message, and
+    /// committed `lua_storage`.
+    #[test]
+    fn player_move_error_preserves_sibling_veto_and_commits_healthy_hook() {
+        let mut a = campaign_world();
+        attach_script(
+            &mut a,
+            r#"
+            local store = game.mod_storage[game.current_mod]
+            store.ran = 0
+            game.add_hook('on_player_try_move', function()
+                store.ran = 1
+                return false
+            end)
+            game.add_hook('on_character_try_move', function()
+                error('char boom')
+            end)
+            "#,
+        );
+        assert!(!a.lua_try_move_player(Point { x: 1, y: 1 }, Point { x: 2, y: 1 }, false));
+        assert!(
+            a.lua_messages().any(|m| m.contains("char boom")),
+            "{:?}",
+            a.lua_messages().collect::<Vec<_>>()
+        );
+        let saved_a = serde_json::to_value(a.snapshot().unwrap()).unwrap();
+        assert_eq!(
+            saved_a["lua_storage"]["world_char_test"]["ran"]["integer"],
+            1
+        );
+
+        let mut b = campaign_world();
+        attach_script(
+            &mut b,
+            r#"
+            local store = game.mod_storage[game.current_mod]
+            store.ran = 0
+            game.add_hook('on_player_try_move', function()
+                error('player boom')
+            end)
+            game.add_hook('on_character_try_move', function()
+                store.ran = 2
+                return false
+            end)
+            "#,
+        );
+        assert!(!b.lua_try_move_player(Point { x: 1, y: 1 }, Point { x: 2, y: 1 }, false));
+        assert!(
+            b.lua_messages().any(|m| m.contains("player boom")),
+            "{:?}",
+            b.lua_messages().collect::<Vec<_>>()
+        );
+        let saved_b = serde_json::to_value(b.snapshot().unwrap()).unwrap();
+        assert_eq!(
+            saved_b["lua_storage"]["world_char_test"]["ran"]["integer"],
+            2
+        );
     }
 }
