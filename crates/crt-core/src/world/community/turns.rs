@@ -570,6 +570,10 @@ impl World<'_> {
             if !self.takes_turns(npc) {
                 continue;
             }
+            if self.is_hallu_npc_id(id) {
+                self.npc_mut(id).moves = 0;
+                continue;
+            }
             let (at, strength) = (npc.position, npc.strength);
             let might = self.companion_bonuses(id).1;
             let pace = self.resident_pace(id);

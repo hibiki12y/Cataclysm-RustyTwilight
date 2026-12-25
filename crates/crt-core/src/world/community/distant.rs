@@ -374,7 +374,7 @@ impl World<'_> {
                 ensure!(
                     i >= community.state.npcs.len()
                         && placed_distant.insert(expected.resident.id, n).is_none()
-                        && n.strength == expected.resident.strength
+                        && (n.exchanged() || n.strength == expected.resident.strength)
                         && n.native_contact.as_ref() == Some(&expected.contact),
                     "invalid or duplicated placed distant BN resident"
                 );
@@ -435,5 +435,91 @@ impl World<'_> {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// `validate_distant` rejects a strength mismatch on an unexchanged placed
+    /// distant resident, and accepts it once `features.stand` marks the body as
+    /// exchanged via direct control (`P0-2`).
+    #[test]
+    fn validate_distant_allows_exchanged_strength_change() {
+        let data = crate::catalog::checkout::data();
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": ["......", "......"],
+            "fill_ter": "t_floor"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_community(data.community_catalog().unwrap())
+            .unwrap();
+        let id = w
+            .spawn_npc("survivor_camper", Point { x: 2, y: 1 })
+            .unwrap();
+        w.map.native = Some(std::sync::Arc::new(crate::map::NativeFloor {
+            origin: [0, 0, 0],
+            saved: !0,
+            connections: [0; 6],
+            offsets: BTreeMap::new(),
+            sky: BTreeMap::new(),
+            sites: std::sync::Arc::new(Vec::new()),
+        }));
+        let mut npc = w.npc(id).unwrap().clone();
+        npc.template = "bn_resident_7".into();
+        let contact = NativeContact {
+            follower: true,
+            trust: 0,
+            fear: 0,
+            value: 0,
+            anger: 0,
+            completed: 0,
+            failed: 0,
+            unavailable: 0,
+        };
+        npc.native_contact = Some(contact.clone());
+        npc.strength = 10;
+        let distant = Distant {
+            abs: [0, 0, 0],
+            resident: super::super::Resident {
+                id: 7,
+                position: Point { x: 0, y: 0 },
+                name: npc.name.clone(),
+                class: "NC_NONE".into(),
+                faction: npc.faction.clone(),
+                chat: "TALK_NONE".into(),
+                strength: 10,
+                health: [84, 84],
+                hostile: false,
+                follows: true,
+                stock: BTreeMap::new(),
+                job: None,
+                state: None,
+            },
+            contact,
+            quests: Vec::new(),
+            has_dialogue_vars: false,
+            legacy_ally: false,
+        };
+        let community = w.community.as_mut().unwrap();
+        community.state.npcs.clear();
+        community.distant_start.insert(7, distant);
+
+        let mut saved = community.state.clone();
+        npc.strength = 8;
+        saved.npcs.push(npc.clone());
+        assert!(w.validate_distant(&saved).is_err());
+
+        saved.npcs[0].features.stand =
+            Some(serde_json::from_value(json!({"dexterity": 8})).unwrap());
+        assert!(w.validate_distant(&saved).is_ok());
     }
 }

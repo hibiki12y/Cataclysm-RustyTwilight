@@ -87,12 +87,15 @@ impl World<'_> {
             self.items.batches.insert(id, batch);
         }
         if let Some(id) = outfit.weapon {
-            self.items.equip_weapon(Some(id));
+            let kind = self.instance(id).context("missing weapon")?.kind;
+            if self.weapon_stats(kind).is_some() || self.item_id(kind) == "e_handcuffs" {
+                self.items.equip_weapon(Some(id));
+            }
         }
         for &id in &outfit.worn {
             let kind = self.instance(id).context("missing garment")?.kind;
             if let Some(stats) = self.armor_stats(kind) {
-                if self.free_armor_slot(kind, stats) {
+                if self.free_armor_slot(kind, stats) && self.wear_denial_of(kind).is_none() {
                     self.items.worn = self.wearing(id, stats);
                 }
             }
@@ -100,8 +103,18 @@ impl World<'_> {
         for &(id, limb) in &outfit.splints {
             self.items.worn = self.items.worn.splinted_with(id, limb);
         }
-        self.items.worn.set_order(outfit.layer_order.clone());
-        self.items.attack = outfit.attack.clone();
+        let worn_ids: Vec<u64> = self.worn_armor_ids().collect();
+        let order: Vec<u64> = outfit
+            .layer_order
+            .iter()
+            .copied()
+            .filter(|id| worn_ids.contains(id))
+            .collect();
+        self.items.worn.set_order(order);
+        self.items.attack = outfit
+            .attack
+            .clone()
+            .filter(|key| self.weapon_attacks().any(|a| a.id == *key));
         if let (Some(side), Some(shield)) = (outfit.shield_side, self.shield_instance()) {
             self.set_shield_side(shield, side);
         }

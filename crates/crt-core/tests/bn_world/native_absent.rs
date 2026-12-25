@@ -629,3 +629,52 @@ fn non_follower_in_waiting_followers_is_rejected() {
         .restore_snapshot(&parsed, |_| unreachable!())
         .is_err());
 }
+
+/// What: a placed distant follower whose strength is altered without being
+/// exchanged via direct control is rejected on snapshot restore, and taking
+/// control of a BN import with imported effect records stays gated (`Effects`).
+#[test]
+fn placed_distant_follower_rejects_unexchanged_strength_change() {
+    let (_, maps) = checkout();
+    let mut maya = npc_json(7, "Maya", [-74, -7, 0], 3, &[]);
+    maya["str_max"] = json!(10);
+    let files = setup(
+        json!({
+            "turn": 123,
+            "player": {
+                "id": 1,
+                "name": "Explorer",
+                "abs_pos": [-7, -7, 0],
+                "str_max": 8,
+                "dex_max": 8,
+                "int_max": 8,
+                "per_max": 8,
+                "stamina": 8000,
+                "followers": [7]
+            },
+            "active_monsters": []
+        }),
+        json!({"active_missions": []}),
+        json!([maya]),
+    );
+    let save = import(&files);
+    let mut w = drawn(&save, 7);
+    for _ in 0..65 {
+        assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+    }
+    w.draw_native_neighbor(maps, Direction::West).unwrap();
+    w.travel_native_horizontal(Direction::West).unwrap();
+    let maya_id = w.npcs().find(|n| n.name == "Maya").expect("Maya").id;
+    assert_eq!(
+        w.control_npc(maya_id),
+        Err(crt_core::community::ControlRefusal::Effects)
+    );
+    let mut forged: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    forged["community"]["npcs"][0]["strength"] = json!(12);
+    let parsed: crt_core::WorldSnapshot = serde_json::from_value(forged).unwrap();
+    let mut target = drawn(&save, 7);
+    target.redraw_native_areas(&parsed, maps).unwrap();
+    assert!(target
+        .restore_snapshot(&parsed, |_| unreachable!())
+        .is_err());
+}
