@@ -22,7 +22,22 @@ fn older() -> Wave {
     Wave::of_release("0.209.0").unwrap()
 }
 
-fn yard(rows: &[&str], player: Point, monsters: &[(Point, &str)]) -> World<'static> {
+fn full_catalog() -> &'static Catalog {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let mut d = Catalog::load_with_maps(&root).unwrap().0;
+        d.enable_implant_rules();
+        d
+    })
+}
+
+fn yard_with(
+    data: &'static Catalog,
+    rows: &[&str],
+    player: Point,
+    monsters: &[(Point, &str)],
+) -> World<'static> {
     let spec: MapSpec = serde_json::from_value(json!({
         "rows": rows,
         "fill_ter": "t_dirt",
@@ -32,9 +47,9 @@ fn yard(rows: &[&str], player: Point, monsters: &[(Point, &str)]) -> World<'stat
         }
     }))
     .unwrap();
-    let mut w = World::new(spec.build(catalog()).unwrap(), player).unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), player).unwrap();
     w.enable_wave(Wave::CURRENT).unwrap();
-    w.set_survivor(Survivor::new(catalog())).unwrap();
+    w.set_survivor(Survivor::new(data)).unwrap();
     w.enable_injuries().unwrap();
     w.enable_needs().unwrap();
     w.enable_senses(Calendar::default()).unwrap();
@@ -43,6 +58,10 @@ fn yard(rows: &[&str], player: Point, monsters: &[(Point, &str)]) -> World<'stat
         w.spawn_monster(at, id).unwrap();
     }
     w
+}
+
+fn yard(rows: &[&str], player: Point, monsters: &[(Point, &str)]) -> World<'static> {
+    yard_with(catalog(), rows, player, monsters)
 }
 
 /// `bio_ground_sonar` detects burrowed monsters only while powered on.
@@ -311,6 +330,120 @@ fn older_wave_rejects_sense_bionics() {
     assert!(!w.ground_sonar());
     assert!(!w.scent_masked());
     assert!(!w.earplugs_active());
+}
+
+/// What: wearing a `DIMENSIONAL_ANCHOR` item stops `bio_teleport` from moving
+/// the survivor while still charging power and adding `teleglow`. Why: BN
+/// `teleport::teleport` pays the try before checking the anchor. How: equip
+/// `dimensional_anchor_on`, activate `bio_teleport`, and confirm position,
+/// power, and save round-trip.
+#[test]
+fn dimensional_anchor_stops_teleport_and_still_pays_power() {
+    let rows = vec!["........................."; 15];
+    let mut w = yard(&rows, Point { x: 12, y: 7 }, &[]);
+    w.enable_combat().unwrap();
+    w.enable_environment(Calendar::default(), 7).unwrap();
+    w.enable_bionics(
+        &[
+            "bio_power_storage_mkII",
+            "bio_power_storage_mkII",
+            "bio_teleport",
+        ],
+        400_000,
+    )
+    .unwrap();
+    let kind = catalog().item_kind("dimensional_anchor_on").unwrap();
+    w.give_starting_item(kind).unwrap();
+    let id = w.instances().find(|i| i.kind == kind).unwrap().id;
+    assert!(matches!(
+        w.apply(Action::ToggleInstance(id)),
+        crt_core::Outcome::Worn(_)
+    ));
+    let before = (w.player(), w.bionic_power_j());
+    w.use_bionic("bio_teleport", None).unwrap();
+    assert_eq!(w.player(), before.0);
+    assert_eq!(w.bionic_power_j(), before.1 - 250_000);
+    let snap = w.snapshot().unwrap();
+    let mut restored = yard(&rows, Point { x: 12, y: 7 }, &[]);
+    restored.enable_combat().unwrap();
+    restored.enable_environment(Calendar::default(), 7).unwrap();
+    restored
+        .enable_bionics(
+            &[
+                "bio_power_storage_mkII",
+                "bio_power_storage_mkII",
+                "bio_teleport",
+            ],
+            400_000,
+        )
+        .unwrap();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(restored.player(), before.0);
+    assert_eq!(restored.bionic_power_j(), before.1 - 250_000);
+}
+
+/// What: `bio_teleport` can land on a monster and kill it in place. Why: BN
+/// telefrags any creature occupying the arrival square. How: wall off every
+/// tile in teleport range except one floor holding a zombie, then teleport.
+#[test]
+fn teleport_telefrags_monster_on_arrival() {
+    let mut rows = vec!["#########################"; 15];
+    rows[7] = "############.###.########";
+    let target = Point { x: 16, y: 7 };
+    let mut w = yard_with(
+        full_catalog(),
+        &rows,
+        Point { x: 12, y: 7 },
+        &[(target, "mon_zombie")],
+    );
+    w.enable_combat().unwrap();
+    w.enable_bionics(
+        &[
+            "bio_power_storage_mkII",
+            "bio_power_storage_mkII",
+            "bio_teleport",
+        ],
+        400_000,
+    )
+    .unwrap();
+    w.use_bionic("bio_teleport", None).unwrap();
+    assert_eq!(w.player(), target);
+    assert!(w.monsters().is_empty(), "monster should be telefragged");
+}
+
+/// What: a ferrous item pulled by `bio_magnet` stops at and damages a monster
+/// in its path. Why: BN applies bash damage per 250 g on collision. How: pull
+/// a crowbar through a tough zombie and verify landing square and HP drop.
+#[test]
+fn magnet_pull_damages_monster_in_the_way() {
+    let rows = vec!["........................."; 15];
+    let blocker = Point { x: 14, y: 7 };
+    let mut w = yard_with(
+        full_catalog(),
+        &rows,
+        Point { x: 12, y: 7 },
+        &[(blocker, "mon_zombie_tough")],
+    );
+    w.enable_combat().unwrap();
+    w.enable_bionics(&["bio_power_storage", "bio_magnet"], 50_000)
+        .unwrap();
+    let steel = full_catalog().item_kind("crowbar").unwrap();
+    let steel_pos = Point { x: 17, y: 7 };
+    w.place_item(steel_pos, steel, 1).unwrap();
+    let steel_id = w
+        .instances()
+        .find(|i| i.position == Some(steel_pos))
+        .unwrap()
+        .id;
+    let hp_before = w.monsters()[0].hp;
+    w.use_bionic("bio_magnet", None).unwrap();
+    assert_eq!(w.instance(steel_id).unwrap().position, Some(blocker));
+    assert!(
+        w.monsters().is_empty() || w.monsters()[0].hp < hp_before,
+        "pulled crowbar should hurt the monster in its way"
+    );
 }
 
 /// What: a switched-on scent mask runs its sixty seconds before it takes

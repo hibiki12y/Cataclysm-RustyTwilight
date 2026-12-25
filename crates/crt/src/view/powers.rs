@@ -182,6 +182,7 @@ impl View {
                 format!("{} +{}", tr("깨끗한 물", "Clean water"), r.hits)
             }
             Implants if r.units == 4 => tr("모듈 발동", "Implant used").into(),
+            Implants if r.units == 5 => tr("내장 총 조준", "Built-in gun aimed").into(),
             Implants if r.units > 0 => tr("모듈 활성화", "Implant active").into(),
             Implants => tr("모듈 비활성화", "Implant off").into(),
             Install | Remove if game.world.surgery_enabled() => {
@@ -927,6 +928,9 @@ impl View {
                                 Some(p) => format!("{} {},{}", tr("목표", "Target"), p.x, p.y),
                                 None => tr("목표: h/l/u/n", "Target: h/l/u/n").into(),
                             });
+                        }
+                        if menu.gun_aims(w) {
+                            details.push(tr("+ 조준 · . 발사", "+ aim · . fire").into());
                         }
                         if let Some(space) = w.tank_space(b) {
                             details.push(format!(

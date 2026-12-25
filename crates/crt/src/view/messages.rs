@@ -287,6 +287,25 @@ fn events(session: &Session) -> Vec<Message> {
                 })
             }),
     );
+    if let Some(note) = world.shield_note() {
+        news.extend(both(Tone::Warn, |view| {
+            let (ko, en) = match note {
+                crt_core::ShieldNote::Interrupted => (
+                    "방어막이 방해받아 ADS가 꺼짐",
+                    "ADS is interrupted and powers down",
+                ),
+                crt_core::ShieldNote::Depleted => (
+                    "방어막이 지직거리며 ADS가 꺼짐",
+                    "Forcefield crackles; the ADS powers down",
+                ),
+                crt_core::ShieldNote::Shorted => (
+                    "방어막이 깨지며 역류로 ADS가 합선됨",
+                    "Forcefield shatters; feedback shorts the ADS",
+                ),
+            };
+            Some(view.language.text(ko, en).into())
+        }));
+    }
     if let Some(wear) = world.last_weapon_wear() {
         let tone = if wear.destroyed {
             Tone::Danger

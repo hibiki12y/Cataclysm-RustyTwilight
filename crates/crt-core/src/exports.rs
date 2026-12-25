@@ -373,6 +373,7 @@ pub use crate::world::SampleError;
 pub use crate::world::SaveFault;
 pub use crate::world::Scan;
 pub use crate::world::ShellForm;
+pub use crate::world::ShieldNote;
 pub use crate::world::Sighting;
 pub use crate::world::SiteReport;
 pub use crate::world::SpellHit;

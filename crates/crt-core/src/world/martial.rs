@@ -172,23 +172,55 @@ impl<'a> World<'a> {
         let data = self.map.catalog();
         // Keep numbered choices stable when the built-in kicking stance is added.
         let kicks = self.martial_conditions_enabled();
+        // BN's picker offers the styles of `bio_cqb` instead while it runs.
+        let cqb = self.cqb_styles_open();
         self.arts
             .iter()
             .flat_map(|a| a.known.iter())
-            .filter(move |name| !kicks || *name != "style_kicks")
+            .filter(move |name| !cqb && (!kicks || *name != "style_kicks"))
+            .map(String::as_str)
+            .chain(CQB_STYLES.into_iter().filter(move |_| cqb))
             .filter_map(|name| data.martial_style(name))
             .chain(kicks.then(|| data.martial_style("style_kicks")).flatten())
     }
     pub fn martial_style(&self) -> Option<&'a MartialStyle> {
-        self.map
-            .catalog()
-            .martial_style(self.arts.as_ref()?.style.as_deref()?)
+        let arts = self.arts.as_ref()?;
+        let id = arts.style.as_deref()?;
+        // A style of `bio_cqb` goes away with the implant's power.
+        if !arts.known.contains(id) && CQB_STYLES.contains(&id) && !self.cqb_styles_open() {
+            return None;
+        }
+        self.map.catalog().martial_style(id)
+    }
+
+    fn cqb_styles_open(&self) -> bool {
+        self.combat_bionics() && self.bionic_active("bio_cqb")
+    }
+
+    /// BN `selected_style_check`: a style that only `bio_cqb` gave is dropped
+    /// when the implant is switched off.
+    pub(super) fn drop_cqb_style(&mut self) {
+        if let Some(arts) = &mut self.arts {
+            if arts
+                .style
+                .as_deref()
+                .is_some_and(|s| CQB_STYLES.contains(&s) && !arts.known.contains(s))
+            {
+                arts.style = None;
+                arts.attack = None;
+                arts.buffs.clear();
+                arts.last_counter = None;
+            }
+        }
     }
 
     pub fn set_martial_style(&mut self, id: Option<&str>) -> Result<()> {
+        let cqb = self.cqb_styles_open();
         let arts = self.arts.as_mut().context("martial arts disabled")?;
         ensure!(
-            self.hp > 0 && id.map_or(true, |s| arts.known.contains(s)),
+            self.hp > 0
+                && id.map_or(true, |s| arts.known.contains(s)
+                    || cqb && CQB_STYLES.contains(&s)),
             "unlearned style"
         );
         if arts.style.as_deref() != id {
@@ -648,7 +680,8 @@ impl<'a> World<'a> {
             saved
                 .style
                 .as_ref()
-                .map_or(true, |s| saved.known.contains(s)),
+                .map_or(true, |s| saved.known.contains(s)
+                    || self.combat_bionics() && CQB_STYLES.contains(&s.as_str())),
             "unknown style"
         );
         for (id, counter) in [(&saved.attack, false), (&saved.last_counter, true)] {
@@ -677,3 +710,26 @@ impl<'a> World<'a> {
         Ok(())
     }
 }
+
+/// BN `bio_cqb_styles` (`src/character_martial_arts.cpp`).
+const CQB_STYLES: [&str; 19] = [
+    "style_aikido",
+    "style_biojutsu",
+    "style_boxing",
+    "style_capoeira",
+    "style_crane",
+    "style_dragon",
+    "style_judo",
+    "style_karate",
+    "style_krav_maga",
+    "style_leopard",
+    "style_muay_thai",
+    "style_ninjutsu",
+    "style_pankration",
+    "style_snake",
+    "style_taekwondo",
+    "style_tai_chi",
+    "style_tiger",
+    "style_wingchun",
+    "style_zui_quan",
+];

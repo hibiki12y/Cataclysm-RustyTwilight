@@ -624,6 +624,9 @@ impl<'a> World<'a> {
         if self.implant_weapon() != next.implant_weapon() {
             next.clear_weapon_attack();
         }
+        if r.removal && r.success && !next.bionic_active("bio_cqb") {
+            next.drop_cqb_style();
+        }
         if let Some(id) = item {
             next.spend_portion(id);
         } else if r.success {

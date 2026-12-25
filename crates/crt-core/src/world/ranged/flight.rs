@@ -1846,6 +1846,11 @@ impl World<'_> {
         }
         self.set_down_angry(aimed);
         let flight_end = flight.landing;
+        // BN adds LIGHTNING to what the railgun throws.
+        if self.railgun_throws(item.kind) {
+            let fields = self.map.catalog().railgun_fields();
+            self.lay_ammo_fields(&flight.path, flight_end, fields);
+        }
         let projectile = self.item_id(item.kind).to_owned();
         self.lua_on_throw(target, muzzle.from, &projectile);
         self.ranged_state().report = Some(RangedReport {

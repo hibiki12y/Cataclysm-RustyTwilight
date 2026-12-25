@@ -474,6 +474,8 @@ pub struct World<'a> {
     /// between actions, so no save holds it.
     suffer_delay: u32,
     dose_notes: Vec<consumption::DoseNote>,
+    /// `bio_ads` powered down in this action.
+    shield_note: Option<bionics::ShieldNote>,
     /// Item and denial for the most recent `Outcome::DoseRefused`. Always
     /// cleared on the next action, so no save holds it.
     last_dose_refusal: Option<(Item, consumption::DoseDenial)>,
@@ -611,6 +613,7 @@ impl<'a> World<'a> {
             damage_dealt: 0,
             suffer_delay: 0,
             dose_notes: Vec::new(),
+            shield_note: None,
             last_dose_refusal: None,
             last_target: None,
             manual_pickup: false,
@@ -872,6 +875,7 @@ impl<'a> World<'a> {
         self.stopped_running = false;
         self.features.broken_weapon = None;
         self.dose_notes.clear();
+        self.shield_note = None;
         self.last_dose_refusal = None;
         self.peeked = None;
     }

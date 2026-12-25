@@ -178,3 +178,52 @@ fn area_devices_and_time_freeze_run_from_the_screen() {
     assert!(s.mission.world.time_freeze_moves() < frozen);
     replayed(initial, &s);
 }
+
+/// What: each `bio_ads` shutdown warning reaches the message log in both
+/// Korean and English. Why: BN prints separate messages for interrupted,
+/// depleted, and shorted shutdowns. How: trigger each state on the survivor
+/// and inspect `view::messages::news`.
+#[test]
+fn ads_power_down_messages_appear_in_both_languages() {
+    let mut s = Session::new(room(&["bio_ads"], 200_000, &[]));
+    let cases = [
+        (
+            0_u32,
+            10_u16,
+            "방어막이 방해받아 ADS가 꺼짐",
+            "ADS is interrupted and powers down",
+        ),
+        (
+            100_u32,
+            24_u16,
+            "방어막이 지직거리며 ADS가 꺼짐",
+            "Forcefield crackles; the ADS powers down",
+        ),
+        (
+            100_u32,
+            40_u16,
+            "방어막이 깨지며 역류로 ADS가 합선됨",
+            "Forcefield shatters; feedback shorts the ADS",
+        ),
+    ];
+    for (charge_moves, damage, ko, en) in cases {
+        s.mission.world.clear_action_feedback();
+        s.mission.world.set_bionic("bio_ads", true).unwrap();
+        if charge_moves > 0 {
+            s.mission.world.advance_time(charge_moves).unwrap();
+        }
+        s.mission
+            .world
+            .injure(crt_core::BodyPart::Torso, damage)
+            .unwrap();
+        let news = crate::view::messages::news(&s, true, false);
+        assert!(
+            news.iter().any(|m| m.text(Language::Ko) == ko),
+            "missing Korean message: {ko}"
+        );
+        assert!(
+            news.iter().any(|m| m.text(Language::En) == en),
+            "missing English message: {en}"
+        );
+    }
+}

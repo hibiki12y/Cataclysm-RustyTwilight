@@ -135,6 +135,7 @@ fn ads_time_freeze_and_cqb() {
     // A blow that it cannot pay for empties and shorts out the shield.
     w.injure(BodyPart::Torso, 40).unwrap();
     assert_eq!(w.ads_stored_j(), 0);
+    assert_eq!(w.shield_note(), Some(crt_core::ShieldNote::Shorted));
     assert!(!w.bionic_active("bio_ads"));
     assert!(w.set_bionic("bio_ads", true).is_err());
 
@@ -498,4 +499,165 @@ fn the_railgun_throws_iron_harder() {
     let (plain, railgun) = (throws(false), throws(true));
     assert!(plain > 0);
     assert!(railgun > plain, "{railgun} vs {plain}");
+}
+
+/// What: `bio_ads` distinguishes interrupted (zero charge), depleted (below
+/// shatter threshold), and shorted (at or above shatter threshold) hits. Why:
+/// BN emits three separate warnings when `bio_ads` powers down on a hit. How:
+/// take one hit under each charge state and inspect `shield_note` and damage.
+#[test]
+fn ads_reports_interrupted_depleted_and_shorted() {
+    let rows = ["#####", "#...#", "#...#", "#...#", "#####"];
+    let kit = ["bio_power_storage_mkII", "bio_ads"];
+    let mut w = arena(Wave::CURRENT, &rows, &kit, 200_000);
+
+    // Zero stored energy: hit is unmitigated and interrupts the shield.
+    w.set_bionic("bio_ads", true).unwrap();
+    assert_eq!(w.ads_stored_j(), 0);
+    assert_eq!(w.injure(BodyPart::Torso, 10).unwrap(), 10);
+    assert_eq!(w.shield_note(), Some(crt_core::ShieldNote::Interrupted));
+    assert!(!w.bionic_active("bio_ads"));
+
+    // Positive energy below shatter threshold (15 kJ for bash): hit timer
+    // halved the recharge rate to 5 kJ/s, and the hit softens and depletes it.
+    w.set_bionic("bio_ads", true).unwrap();
+    w.advance_time(100).unwrap();
+    assert_eq!(w.ads_stored_j(), 5_000);
+    assert_eq!(w.injure(BodyPart::Torso, 14).unwrap(), 11);
+    assert_eq!(w.shield_note(), Some(crt_core::ShieldNote::Depleted));
+    assert!(!w.bionic_active("bio_ads"));
+    // Not shorted out, so it can switch right back on.
+    w.set_bionic("bio_ads", true).unwrap();
+    assert!(w.bionic_active("bio_ads"));
+}
+
+/// What: throwing an iron item with `bio_railgun` active leaves electricity
+/// fields along the path, while throwing with it off does not. Why: BN adds
+/// `LIGHTNING` to railgun throws. How: enable environment and ranged rules,
+/// throw a crowbar off then on, and check for `FieldKind::Electricity`.
+#[test]
+fn railgun_throw_lays_lightning_fields() {
+    let mut w = arena(
+        Wave::CURRENT,
+        &["......."; 5],
+        &["bio_power_storage_mkII", "bio_railgun"],
+        200_000,
+    );
+    w.enable_environment(Calendar::new(0, 0, 30).unwrap(), 7)
+        .unwrap();
+    w.enable_ranged().unwrap();
+    let kind = full_data().item_kind("crowbar").unwrap();
+    w.give_starting_item(kind).unwrap();
+    let id = w.instances().find(|i| i.kind == kind).unwrap().id;
+    let target = Point { x: 6, y: 2 };
+    w.spawn_monster(target, "mon_zombie_hulk").unwrap();
+    let mut railgun = w.clone();
+    w.apply(Action::Throw { id, target });
+    assert!(
+        (3..=6).all(|x| w.field_at(Point { x, y: 2 }, crt_core::FieldKind::Electricity) == 0),
+        "plain throw should not lay fd_electricity"
+    );
+    railgun.set_bionic("bio_railgun", true).unwrap();
+    railgun.apply(Action::Throw { id, target });
+    let lit =
+        (3..=6).any(|x| railgun.field_at(Point { x, y: 2 }, crt_core::FieldKind::Electricity) > 0);
+    assert!(lit, "railgun throw should lay fd_electricity");
+}
+
+/// What: `bio_cqb` offers its martial styles while powered on, keeps the
+/// chosen style across save/resume, and drops it when switched off. Why: BN
+/// `bio_cqb_styles` and `selected_style_check`. How: activate `bio_cqb`,
+/// choose `style_karate`, round-trip through a snapshot, then turn it off.
+#[test]
+fn bio_cqb_offers_styles_and_drops_them_on_power_off() {
+    let rows = ["....."; 5];
+    let kit = ["bio_power_storage_mkII", "bio_cqb"];
+    let mut w = arena(Wave::CURRENT, &rows, &kit, 200_000);
+    w.enable_martial_arts(0, &[]).unwrap();
+    assert!(w.set_martial_style(Some("style_karate")).is_err());
+    w.set_bionic("bio_cqb", true).unwrap();
+    assert!(w.known_styles().any(|s| s.id == "style_karate"));
+    w.set_martial_style(Some("style_karate")).unwrap();
+    assert_eq!(
+        w.martial_style().map(|s| s.id.as_str()),
+        Some("style_karate")
+    );
+
+    let snap = w.snapshot().unwrap();
+    let mut restored = arena(Wave::CURRENT, &rows, &kit, 200_000);
+    restored.enable_martial_arts(0, &[]).unwrap();
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        restored.martial_style().map(|s| s.id.as_str()),
+        Some("style_karate")
+    );
+
+    restored.set_bionic("bio_cqb", false).unwrap();
+    assert!(restored.martial_style().is_none());
+
+    // Running out of power during upkeep also drops the borrowed style so it
+    // does not come back when reactivated.
+    let mut dry = arena(Wave::CURRENT, &rows, &kit, 20);
+    dry.enable_martial_arts(0, &[]).unwrap();
+    dry.set_bionic("bio_cqb", true).unwrap();
+    dry.set_martial_style(Some("style_karate")).unwrap();
+    dry.advance_time(200).unwrap();
+    assert!(!dry.bionic_active("bio_cqb"));
+    assert!(dry.martial_style().is_none());
+    let dry_snap = serde_json::to_value(dry.snapshot().unwrap()).unwrap();
+    assert!(
+        dry_snap["martial_arts"].get("style").is_none()
+            || dry_snap["martial_arts"]["style"].is_null(),
+        "{dry_snap}"
+    );
+}
+
+/// What: `bio_shockwave` pushes nearby residents and slams them into walls.
+/// Why: BN `explosion_funcs::shockwave` acts on NPCs as well as monsters. How:
+/// place a resident next to a wall within radius 3, fire `bio_shockwave`, and
+/// confirm the resident was hurt or pushed.
+#[test]
+fn shockwave_pushes_and_hurts_residents_against_a_wall() {
+    static PEOPLE: OnceLock<crt_core::community::CommunityCatalog> = OnceLock::new();
+    let people = PEOPLE.get_or_init(|| {
+        let rows = json!([
+            {"type":"faction","id":"town","name":"town","likes_u":50,"respects_u":0},
+            {"type":"npc_class","id":"NC_TOWNER","name":"towner","job_description":"A towner."},
+            {"type":"npc","id":"towner","name_suffix":"towner","class":"NC_TOWNER","faction":"town"}
+        ]);
+        crt_core::community::CommunityCatalog::from_json(&rows.to_string()).unwrap()
+    });
+    let d = full_data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": ["#######", "#.....#", "#.....#", "#.....#", "#######"],
+        "fill_ter": "t_floor",
+        "terrain": {"#": "t_wall", ".": "t_floor"},
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(d).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(d)).unwrap();
+    w.seed_combat(42);
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+    w.enable_environment(Calendar::new(0, 12, 30).unwrap(), 7)
+        .unwrap();
+    w.enable_bionics(
+        &[
+            "bio_power_storage_mkII",
+            "bio_power_storage_mkII",
+            "bio_shockwave",
+        ],
+        400_000,
+    )
+    .unwrap();
+    w.enable_community(people).unwrap();
+    let id = w.spawn_npc("towner", Point { x: 4, y: 2 }).unwrap();
+    let before = w.npc(id).unwrap().hp;
+    w.use_bionic("bio_shockwave", None).unwrap();
+    assert!(w.npc(id).map_or(true, |n| n.hp < before
+        || n.position != Point { x: 4, y: 2 }));
 }

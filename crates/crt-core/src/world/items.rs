@@ -1609,6 +1609,8 @@ impl World<'_> {
             || self.in_wave(gates::SM_DRUGS) && self.item_id(item) == "rx11_stimpack"
             // The mask reader of Foodplace asks for a worn mask.
             || self.mask_token(item)
+            // The 5-point anchor (`TOOL_ARMOR`) is worn for its flag.
+            || self.anchor_token(item)
         {
             return Some(ArmorStats::badge());
         }

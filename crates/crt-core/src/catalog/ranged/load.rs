@@ -170,6 +170,8 @@ pub(in crate::catalog) struct Items {
     pub(super) fiery_rounds: BTreeSet<Item>,
     /// Rounds with a `shape`, which CRT fires as ordinary projectiles.
     pub(super) shaped: BTreeSet<Item>,
+    /// The fields of `LIGHTNING`, which a throw of `bio_railgun` lays.
+    pub(super) railgun: super::effects::Fields,
     /// Entries of ammo effects that CRT reads and does not play.
     pub(super) unplayed: Vec<(String, &'static str)>,
     pub(in crate::catalog) even_good: Option<Vec<i32>>,
@@ -357,6 +359,11 @@ impl Slot {
 }
 
 impl crate::Catalog {
+    /// What a throw that `bio_railgun` accelerates lays on its way.
+    pub(crate) fn railgun_fields(&self) -> &super::effects::Fields {
+        &self.items.ranged.railgun
+    }
+
     /// A gun that a hand holds and that draws UPS power for each shot.
     pub(crate) fn ups_gun(&self, item: Item) -> Option<&GunStats> {
         let (power, gun) = self.items.ranged.mounted.get(&item)?;
@@ -811,6 +818,7 @@ impl Items {
 
     pub(in crate::catalog) fn finish(&mut self, kinds: &BTreeMap<String, Item>, rules: &Rules) {
         self.unplayed = rules.ammo.unsupported();
+        self.railgun = rules.ammo.fields(&["LIGHTNING".to_owned()].into());
         self.payloads.finish(kinds);
         for (item, id, fuse) in self.transforms.drain(..) {
             let Some(&active) = kinds.get(&id) else {

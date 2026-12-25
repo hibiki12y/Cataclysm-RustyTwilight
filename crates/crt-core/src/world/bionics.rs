@@ -2,6 +2,7 @@
 //! one kilojoule. Ongoing drains use the same whole seconds as stamina.
 
 mod defense;
+pub use defense::ShieldNote;
 mod fuel;
 mod generators;
 use generators::Devices;
@@ -515,6 +516,9 @@ impl<'a> World<'a> {
         if !on && id == defense::SHIELD {
             self.discharge_shield();
         }
+        if !on && id == "bio_cqb" {
+            self.drop_cqb_style();
+        }
         if b.implant_weapon() {
             self.clear_weapon_attack();
         }
@@ -619,6 +623,7 @@ impl<'a> World<'a> {
         let servo = self.servo_cost(self.running);
         let s = self.bionics.as_mut().expect("enabled");
         let count = s.active.len();
+        let cqb = s.active.contains("bio_cqb");
         let switches: Vec<_> = s
             .active
             .iter()
@@ -658,6 +663,9 @@ impl<'a> World<'a> {
         if dropped {
             let second = self.elapsed_moves / u64::from(MOVES_PER_TURN);
             self.show_sign(SignKind::PoweredDown, second);
+        }
+        if cqb && !self.bionic_active("bio_cqb") {
+            self.drop_cqb_style();
         }
     }
     pub(super) fn implant_light(&self) -> u16 {
