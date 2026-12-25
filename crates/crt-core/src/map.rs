@@ -362,6 +362,7 @@ impl<'a> Map<'a> {
         self.catalog
             .region
             .apply(self.catalog, &mut self.cells, rng);
+        self.rebuild_passages();
     }
 
     /// Bake a scenario site into the initial terrain. A subsequent save

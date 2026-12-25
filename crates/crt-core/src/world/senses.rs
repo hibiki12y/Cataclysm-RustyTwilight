@@ -219,8 +219,24 @@ impl Senses {
         }
     }
 
+    fn emitter_changed(&self, map: &Map<'_>, p: Point) -> bool {
+        let Some(cell) = map.at(p) else { return false };
+        let power = cell
+            .terrain
+            .light_emitted
+            .max(cell.furniture.map_or(0, |f| f.light_emitted));
+        let old = self
+            .light_emitters
+            .iter()
+            .find(|(at, _)| *at == p)
+            .map_or(0, |&(_, v)| v);
+        power != old
+    }
+
     fn update_door(&mut self, map: &Map<'_>, door: Point, player: Point, now: u64) {
-        if self.lights.len() != usize::from(map.width()) * usize::from(map.height()) {
+        if self.lights.len() != usize::from(map.width()) * usize::from(map.height())
+            || self.emitter_changed(map, door)
+        {
             self.rebuild(map, player, now);
             return;
         }
@@ -858,11 +874,16 @@ impl World<'_> {
             }
             Outcome::Opened | Outcome::Closed => {
                 let mut changed = Vec::new();
+                let mut emitter_changed = false;
                 for dir in Direction::ALL {
                     let Some(p) = self.player.neighbor(dir) else {
                         continue;
                     };
                     let Some(cell) = self.map.at(p) else { continue };
+                    if s.emitter_changed(&self.map, p) {
+                        emitter_changed = true;
+                        break;
+                    }
                     let idx = index(&self.map, p) as usize;
                     if s.lights.get(idx).is_some_and(|l| {
                         l.transparent != cell.transparent()
@@ -871,9 +892,12 @@ impl World<'_> {
                         changed.push(p);
                     }
                 }
-                if changed.is_empty() {
+                if emitter_changed {
+                    s.rebuild(&self.map, self.player, now);
+                } else if changed.is_empty() {
                     s.observed = None;
                     s.spill_at = None;
+                    s.recorded.fill(false);
                     s.update_trail(&self.map, self.player, now);
                     s.here
                         .sounds
@@ -1303,7 +1327,7 @@ impl World<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Cell, Wave};
+    use crate::{Action, Cell, Wave};
 
     /// Checks: `seed_scent` stores remaining scent strength under `Wave::CURRENT`,
     /// decays by one per second of elapsed moves until zero, and is a no-op
@@ -1346,5 +1370,52 @@ mod tests {
         let old_baseline = old.scent_at(target);
         old.seed_scent(target, 120);
         assert_eq!(old.scent_at(target), old_baseline);
+    }
+
+    /// What: opening and closing a transparent glass door updates `remembered`
+    /// immediately, and changing a door's `light_emitted` rebuilds `lights` and
+    /// `light_emitters`. Why: `Outcome::Opened | Outcome::Closed` previously
+    /// skipped `s.recorded.fill(false)` when transparency and sky were unchanged.
+    #[test]
+    fn transparent_door_toggle_updates_memory_and_emitter_rebuild() {
+        let data = crate::catalog::checkout::data();
+        let floor = Cell {
+            terrain: data.terrain("t_pavement").unwrap(),
+            furniture: None,
+        };
+        let mut cells = vec![floor; 5];
+        let door = Point { x: 2, y: 0 };
+        cells[index_xy(5, door.x, door.y)] = Cell {
+            terrain: data.terrain("t_door_glass_c").unwrap(),
+            furniture: None,
+        };
+        let mut w = World::new(Map::from_cells(data, 5, 1, cells), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_senses(Calendar::new(0, 12, 30).unwrap()).unwrap();
+        assert_eq!(w.remembered(door), Some('+'));
+
+        assert_eq!(w.apply(Action::Step(Direction::East)), Outcome::Opened);
+        assert_eq!(w.remembered(door), Some('\''));
+
+        assert_eq!(w.apply(Action::Close(Direction::East)), Outcome::Closed);
+        assert_eq!(w.remembered(door), Some('+'));
+
+        let lava = Cell {
+            terrain: data.terrain("t_lava").unwrap(),
+            furniture: None,
+        };
+        w.map.rebuild_tile(door, lava);
+        let now = w.elapsed_moves;
+        let player = w.player;
+        let map = &w.map;
+        let s = w.senses.as_mut().unwrap();
+        s.update_door(map, door, player, now);
+        let (want_lights, want_emitters) = field::lighting(map);
+        assert_eq!(*s.lights, want_lights);
+        assert_eq!(*s.light_emitters, want_emitters);
+    }
+
+    fn index_xy(width: u16, x: u16, y: u16) -> usize {
+        usize::from(y) * usize::from(width) + usize::from(x)
     }
 }

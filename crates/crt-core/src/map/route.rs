@@ -676,5 +676,50 @@ mod tests {
         };
         map.rebuild_tile(Point { x: 1, y: 1 }, floor);
         check(&map, &decks, &[]);
+
+        let region_spec: MapSpec = serde_json::from_value(json!({
+            "rows": [
+                "gggggggg",
+                "gttttttg",
+                "g.ssss.g",
+                "g......g",
+            ],
+            "fill_ter": "t_floor",
+            "terrain": {
+                "g": "t_region_groundcover",
+                "t": "t_region_tree",
+                "s": "t_region_shrub"
+            }
+        }))
+        .unwrap();
+        let mut region_map = region_spec.build(data()).unwrap();
+        let mut rng = crate::random::Random(7);
+        region_map.resolve_region(&mut rng);
+        for from in [Point { x: 0, y: 0 }, Point { x: 3, y: 3 }] {
+            for to in [Point { x: 7, y: 3 }, Point { x: 1, y: 1 }] {
+                for dist in [Distance::Circular, Distance::Square] {
+                    let got = region_map.route_with(
+                        from,
+                        to,
+                        dist,
+                        MOVES_PER_TURN,
+                        [],
+                        false,
+                        |b, _| b,
+                        (&empty, &wall),
+                    );
+                    let want = naive_route_with(
+                        &region_map,
+                        from,
+                        to,
+                        dist,
+                        MOVES_PER_TURN,
+                        &[],
+                        (&empty, &wall),
+                    );
+                    assert_eq!(got, want, "region {from:?} -> {to:?} {dist:?}");
+                }
+            }
+        }
     }
 }

@@ -97,6 +97,7 @@ impl World<'_> {
                 .and_modify(|cloud| cloud.intensity = intensity)
                 .or_insert(Cloud { intensity, age: 0 });
         }
+        fields.invalidate_fire();
         self.invalidate_visibility();
         self.observe();
         Ok(())

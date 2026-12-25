@@ -375,8 +375,9 @@ impl World<'_> {
             let missed = e.missed(paused_at, self.elapsed_moves);
             next.settle(&self.map, missed, fuel);
         }
-        e.parked
-            .insert(old.into(), std::mem::replace(&mut e.here, next));
+        let mut prev = std::mem::replace(&mut e.here, next);
+        prev.refresh_fire();
+        e.parked.insert(old.into(), prev);
         if managed {
             self.clear_parked_timestamp(new);
             self.note_parked_zone(old, self.elapsed_moves);

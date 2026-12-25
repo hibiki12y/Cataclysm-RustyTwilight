@@ -320,4 +320,74 @@ mod tests {
                 .all(|k| k.parse::<u32>().is_ok()));
         }
     }
+
+    /// What: sub-minute `parked_tick` still burns fire after (a) parking an
+    /// empty zone, re-entering it, lighting fire, and leaving again, and
+    /// (b) calling `Fields::set` directly on a parked zone with `fire_tiles == Some(0)`.
+    /// Why: stale `fire_tiles == Some(0)` previously skipped burning for up to 59 s.
+    #[test]
+    fn parked_fire_cache_refreshes_on_reentry_and_direct_set() {
+        // (a) park empty -> enter -> light fire -> leave -> sub-minute parked_tick.
+        let mut reentered = make_parked_world(false);
+        assert!(reentered.burns_fuel());
+        let initial_fire = super::super::fields::Cloud {
+            intensity: 2,
+            age: 0,
+        };
+        reentered.enter_environment("home", "yard", 0);
+        reentered
+            .environment
+            .as_mut()
+            .unwrap()
+            .here
+            .set(12, FieldKind::Fire, initial_fire);
+        reentered.enter_environment("yard", "home", 0);
+        let before_reentry =
+            serde_json::to_value(reentered.environment.as_ref().unwrap().parked.get("yard"))
+                .unwrap();
+        reentered.parked_tick("yard", 30 * SECOND);
+        let after_reentry =
+            serde_json::to_value(reentered.environment.as_ref().unwrap().parked.get("yard"))
+                .unwrap();
+        assert_ne!(
+            before_reentry, after_reentry,
+            "re-entered zone fire must burn within the first minute"
+        );
+        let mut ref_a = make_parked_world(true);
+        let mut t = 0;
+        while t < 30 * SECOND {
+            t += SECOND;
+            ref_a.parked_tick("yard", t);
+        }
+        assert_eq!(
+            after_reentry,
+            serde_json::to_value(ref_a.environment.as_ref().unwrap().parked.get("yard")).unwrap()
+        );
+
+        // (b) direct Fields::set on a parked zone cached with fire_tiles == Some(0).
+        let mut direct = make_parked_world(false);
+        direct
+            .environment
+            .as_mut()
+            .unwrap()
+            .parked
+            .get_mut("yard")
+            .unwrap()
+            .set(12, FieldKind::Fire, initial_fire);
+        let before_direct =
+            serde_json::to_value(direct.environment.as_ref().unwrap().parked.get("yard")).unwrap();
+        direct.parked_tick("yard", SECOND);
+        let after_direct =
+            serde_json::to_value(direct.environment.as_ref().unwrap().parked.get("yard")).unwrap();
+        assert_ne!(
+            before_direct, after_direct,
+            "direct parked Fire insert must invalidate fire_tiles"
+        );
+        let mut ref_b = make_parked_world(true);
+        ref_b.parked_tick("yard", SECOND);
+        assert_eq!(
+            after_direct,
+            serde_json::to_value(ref_b.environment.as_ref().unwrap().parked.get("yard")).unwrap()
+        );
+    }
 }
