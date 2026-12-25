@@ -92,7 +92,7 @@ fn choose(session: &mut Session, id: u64, deed: &Deed) -> Result<Step> {
         }
         (None, &Deed::Square(goal)) => {
             autodrive::drive_to(game, vehicle, goal)?;
-            session.tell(autodrive::under_way());
+            session.tell(autodrive::under_way(goal));
             // The list gives way to the road.
             return Ok(Step::Then(After::Map));
         }

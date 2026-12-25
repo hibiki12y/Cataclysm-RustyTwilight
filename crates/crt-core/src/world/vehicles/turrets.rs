@@ -137,6 +137,17 @@ fn mode_order(mode: &str) -> u8 {
     }
 }
 
+/// Compatible ammunition (and optional existing magazine) resolved from
+/// `part.contents` before the factory turret gun item is issued.
+struct ContentAmmo {
+    ammo_idx: usize,
+    round: Item,
+    rounds: u16,
+    mag_idx: Option<usize>,
+    mag_kind: Option<Item>,
+    capacity: u16,
+}
+
 impl<'a> World<'a> {
     pub fn turrets_enabled(&self) -> bool {
         self.fleet.is_some() && self.ranged_enabled() && self.in_wave(gates::VEH_TURRET_MANUAL)
@@ -234,6 +245,91 @@ impl<'a> World<'a> {
             .collect()
     }
 
+    /// First compatible ammunition stored directly in `part.contents` by BN
+    /// import before the turret gun item has been issued, preferring any
+    /// compatible magazine already present in `part.contents`.
+    fn turret_content_ammo(&self, at: TurretRef, gun: &TurretGun<'_>) -> Option<ContentAmmo> {
+        if gun.tanks
+            || gun.required() == 0
+            || gun.item.is_some()
+            || !self.in_wave(gates::B_VEHICLE_CONTENTS)
+        {
+            return None;
+        }
+        let (_, part) = self.turret_part(at).ok()?;
+        if part.hp == 0 || part.contents.is_empty() {
+            return None;
+        }
+        let catalog = self.map.catalog();
+        let (ammo_idx, round, raw_charges, ammo_type) =
+            part.contents.iter().enumerate().find_map(|(idx, entry)| {
+                let kind = catalog.item_kind(&entry.id)?;
+                let stats = catalog.ammo_stats(kind)?;
+                if !gun.stats.accepts_ammo(stats) || entry.charges == 0 {
+                    return None;
+                }
+                Some((idx, kind, entry.charges, stats.ammo_type.as_str()))
+            })?;
+        let (mag_idx, mag_kind, capacity) = if gun.stats.integral() {
+            (None, None, gun.stats.clip_size)
+        } else {
+            let allowed = gun.stats.magazines.get(ammo_type)?;
+            let existing = part.contents.iter().enumerate().find_map(|(idx, entry)| {
+                if idx == ammo_idx || entry.charges == 0 || !allowed.iter().any(|n| n == &entry.id)
+                {
+                    return None;
+                }
+                let kind = catalog.item_kind(&entry.id)?;
+                let cap = catalog.magazine_stats(kind)?.capacity;
+                Some((Some(idx), Some(kind), cap))
+            });
+            match existing {
+                Some(found) => found,
+                None => {
+                    let count = raw_charges.min(u32::from(u16::MAX)) as u16;
+                    let kind = self.pick_turret_magazine(gun, round, count).ok()?;
+                    let cap = catalog.magazine_stats(kind)?.capacity;
+                    (None, Some(kind), cap)
+                }
+            }
+        };
+        let rounds = raw_charges
+            .min(u32::from(capacity))
+            .min(u32::from(u16::MAX)) as u16;
+        (rounds > 0).then_some(ContentAmmo {
+            ammo_idx,
+            round,
+            rounds,
+            mag_idx,
+            mag_kind,
+            capacity,
+        })
+    }
+
+    /// Choose the magazine for `round` and `count` following BN `ammo_set`.
+    fn pick_turret_magazine(&self, gun: &TurretGun<'_>, round: Item, count: u16) -> Result<Item> {
+        let catalog = self.map.catalog();
+        let stats = catalog.ammo_stats(round).context("not a round")?;
+        let fits: Vec<_> = gun
+            .stats
+            .magazines
+            .get(&stats.ammo_type)
+            .into_iter()
+            .flatten()
+            .filter_map(|name| {
+                let kind = catalog.item_kind(name)?;
+                Some((catalog.magazine_stats(kind)?.capacity, kind, name))
+            })
+            .collect();
+        let preset = gun.stats.default_magazine.as_ref();
+        fits.iter()
+            .find(|m| Some(m.2) == preset)
+            .or_else(|| fits.iter().filter(|m| m.0 >= count).min_by_key(|m| m.0))
+            .or_else(|| fits.iter().max_by_key(|m| m.0))
+            .map(|m| m.1)
+            .context("no magazine")
+    }
+
     /// BN `turret_data::ammo_current`.
     pub(in crate::world) fn turret_round(
         &self,
@@ -244,7 +340,8 @@ impl<'a> World<'a> {
             return gun
                 .item
                 .and_then(|id| self.mounted_load(id).rounds)
-                .map(|l| l.0);
+                .map(|l| l.0)
+                .or_else(|| self.turret_content_ammo(at, gun).map(|c| c.round));
         }
         let (_, part) = self.turret_part(at).ok()?;
         let data = &self.fleet.as_ref()?.data;
@@ -268,8 +365,16 @@ impl<'a> World<'a> {
     /// Rounds that the turret can draw on now.
     pub(in crate::world) fn turret_rounds(&self, at: TurretRef, gun: &TurretGun<'_>) -> u64 {
         if !gun.tanks {
-            let load = gun.item.and_then(|id| self.mounted_load(id).rounds);
-            return load.map_or(0, |l| u64::from(l.1));
+            return gun
+                .item
+                .and_then(|id| self.mounted_load(id).rounds)
+                .map_or_else(
+                    || {
+                        self.turret_content_ammo(at, gun)
+                            .map_or(0, |c| u64::from(c.rounds))
+                    },
+                    |l| u64::from(l.1),
+                );
         }
         let Ok((v, _)) = self.turret_part(at) else {
             return 0;
@@ -392,7 +497,7 @@ impl<'a> World<'a> {
         let capacity = if gun.tanks || gun.required() == 0 {
             0
         } else {
-            self.turret_capacity(&gun)
+            self.turret_capacity(at, &gun)
         };
         Some(TurretView {
             at,
@@ -418,8 +523,13 @@ impl<'a> World<'a> {
         })
     }
 
-    fn turret_capacity(&self, gun: &TurretGun<'_>) -> u16 {
+    fn turret_capacity(&self, at: TurretRef, gun: &TurretGun<'_>) -> u16 {
         let catalog = self.map.catalog();
+        if gun.item.is_none() {
+            if let Some(loaded) = self.turret_content_ammo(at, gun) {
+                return loaded.capacity;
+            }
+        }
         let magazine = gun
             .item
             .and_then(|id| self.mounted_load(id).magazine)
@@ -433,15 +543,38 @@ impl<'a> World<'a> {
             .map_or(gun.stats.clip_size, |m| m.capacity)
     }
 
-    /// Issue the factory gun of a part that nobody has used yet.
+    /// Issue the factory gun of a part that nobody has used yet, migrating any
+    /// compatible ammunition and existing magazine imported into `part.contents`.
     pub(in crate::world) fn issue_turret_gun(&mut self, at: TurretRef) -> Result<u64> {
         let gun = self.turret_gun(at).ok().context("no turret")?;
         if let Some(id) = gun.item {
             return Ok(id);
         }
-        let id = self.insert_items(gun.kind, 1, None)?;
+        let migrate = self.turret_content_ammo(at, &gun);
+        let kind = gun.kind;
+        let id = self.insert_items(kind, 1, None)?;
         self.store_cargo(id)?;
         self.set_turret_gun(at, id);
+        if let Some(loaded) = migrate {
+            if let Some(mag_kind) = loaded.mag_kind {
+                let mag = self.insert_items(mag_kind, 1, None)?;
+                self.install_magazine(id, mag);
+            }
+            self.set_mounted_load(id, loaded.round, loaded.rounds);
+            let contents = &mut self.vehicle_mut(at.vehicle).parts[at.part].contents;
+            let mut removals = vec![(loaded.ammo_idx, u32::from(loaded.rounds))];
+            if let Some(mag_idx) = loaded.mag_idx.filter(|&m| m != loaded.ammo_idx) {
+                removals.push((mag_idx, 1));
+            }
+            removals.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+            for (idx, used) in removals {
+                if contents[idx].charges <= used {
+                    contents.remove(idx);
+                } else {
+                    contents[idx].charges -= used;
+                }
+            }
+        }
         Ok(id)
     }
 
@@ -560,47 +693,40 @@ impl<'a> World<'a> {
         round: Item,
         count: u16,
     ) -> Result<u16> {
-        let gun = self.turret_gun(at).ok().context("no turret")?;
-        let catalog = self.map.catalog();
-        let stats = catalog.ammo_stats(round).context("not a round")?;
-        ensure!(
-            !gun.tanks && gun.stats.accepts_ammo(stats),
-            "wrong round for this turret"
-        );
-        let installed = gun.item.and_then(|id| self.mounted_load(id).magazine);
+        let integral = {
+            let gun = self.turret_gun(at).ok().context("no turret")?;
+            let catalog = self.map.catalog();
+            let stats = catalog.ammo_stats(round).context("not a round")?;
+            ensure!(
+                !gun.tanks && gun.stats.accepts_ammo(stats),
+                "wrong round for this turret"
+            );
+            gun.stats.integral()
+        };
+        let id = self.issue_turret_gun(at)?;
+        let installed = self.mounted_load(id).magazine;
         let mut magazine = None;
-        let capacity = if let Some((_, mag)) = installed {
-            catalog
-                .magazine_stats(mag)
-                .context("no magazine rules")?
-                .capacity
-        } else if gun.stats.integral() {
-            gun.stats.clip_size
-        } else {
-            let fits: Vec<_> = gun
-                .stats
-                .magazines
-                .get(&stats.ammo_type)
-                .into_iter()
-                .flatten()
-                .filter_map(|name| {
-                    let kind = catalog.item_kind(name)?;
-                    Some((catalog.magazine_stats(kind)?.capacity, kind, name))
-                })
-                .collect();
-            let preset = gun.stats.default_magazine.as_ref();
-            let (capacity, kind, _) = fits
-                .iter()
-                .find(|m| Some(m.2) == preset)
-                .or_else(|| fits.iter().filter(|m| m.0 >= count).min_by_key(|m| m.0))
-                .or_else(|| fits.iter().max_by_key(|m| m.0))
-                .copied()
-                .context("no magazine")?;
-            magazine = Some(kind);
-            capacity
+        let capacity = {
+            let gun = self.turret_gun(at).ok().context("no turret")?;
+            if let Some((_, mag)) = installed {
+                self.map
+                    .catalog()
+                    .magazine_stats(mag)
+                    .context("no magazine rules")?
+                    .capacity
+            } else if integral {
+                gun.stats.clip_size
+            } else {
+                let kind = self.pick_turret_magazine(&gun, round, count)?;
+                magazine = Some(kind);
+                self.map
+                    .catalog()
+                    .magazine_stats(kind)
+                    .context("no magazine rules")?
+                    .capacity
+            }
         };
         let rounds = count.min(capacity);
-        let id = self.issue_turret_gun(at)?;
         if let Some(kind) = magazine {
             let mag = self.insert_items(kind, 1, None)?;
             self.install_magazine(id, mag);
@@ -662,14 +788,20 @@ impl<'a> World<'a> {
         {
             return Err(TurretFault::NoUnload);
         }
-        let id = gun.item.ok_or(TurretFault::Empty)?;
-        let held = self.mounted_load(id);
-        let (magazine, load) = (held.magazine, held.rounds);
-        if magazine.is_none() && load.is_none() {
+        let has_content = self.turret_content_ammo(at, &gun).is_some();
+        if gun.item.is_none() && !has_content {
             return Err(TurretFault::Empty);
         }
         let mut next = self.clone();
         next.clear_action_feedback();
+        let id = next
+            .issue_turret_gun(at)
+            .map_err(|_| TurretFault::Blocked)?;
+        let held = next.mounted_load(id);
+        let (magazine, load) = (held.magazine, held.rounds);
+        if magazine.is_none() && load.is_none() {
+            return Err(TurretFault::Empty);
+        }
         let cost = next.unload_mounted(id).map_err(|outcome| match outcome {
             Outcome::NoStorage => TurretFault::NoStorage,
             _ => TurretFault::Blocked,

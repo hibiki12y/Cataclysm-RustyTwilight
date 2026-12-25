@@ -1988,6 +1988,30 @@ impl View {
                 {
                     self.explosive_warning(game, cols)
                 }
+                None if session.mode == Mode::Move
+                    && !game.phase.finished()
+                    && session.autodriving().is_some() =>
+                {
+                    let goal = session
+                        .autodriving()
+                        .and_then(|id| game.world.vehicle_autodrive_destination(id))
+                        .map(|(_, at)| at);
+                    let text = match goal {
+                        Some(at) if self.language == Language::Ko => format!(
+                            " 자동 주행 중 ({},{}) · 아무 키나 누르면 멈춥니다.",
+                            at.x, at.y
+                        ),
+                        Some(at) => {
+                            format!(" Auto-driving to ({},{}). Press a key to stop.", at.x, at.y)
+                        }
+                        None => tr(
+                            " 자동 주행 중 · 아무 키나 누르면 멈춥니다.",
+                            " Auto-driving. Press a key to stop.",
+                        )
+                        .to_owned(),
+                    };
+                    self.paint(MINT, fit_name(&text, usize::from(cols)))
+                }
                 None if session.mode == Mode::Panel && session.report.is_some() => {
                     format!(" {}", self.message(session, cols))
                 }

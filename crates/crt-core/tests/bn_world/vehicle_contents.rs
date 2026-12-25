@@ -265,3 +265,130 @@ fn snapshot_round_trips_and_rejects_tampered_or_pre_wave_contents() {
         .restore_snapshot(&pre_snap, |_| unreachable!())
         .is_err());
 }
+
+/// Checks: all four BN ballistic turret mounts (`m249`, `mounted_m240`,
+/// `mounted_browning`, `mounted_mk19`) report their loaded ammunition from
+/// `parts[].contents` (rounds, capacity, ammo kind, range, ready state),
+/// survive `snapshot()`/`restore_snapshot()`, and migrate rounds out of
+/// `part.contents` cleanly on unload with zero duplication.
+/// Why: `play-crt-2` `BUG-04` (imported Gun Cart turrets showed `0/200`).
+/// How: build a BN save mirroring the `CRT Gun Cart` capture fixture with all
+/// four turrets and their belt contents, enable ranged/turret rules, check
+/// `turret(at)` before and after restore, and unload each turret once.
+#[test]
+fn imported_bn_ballistic_turrets_report_and_unload_loaded_rounds() {
+    let f = Files::new();
+    f.write(
+        "test.sav",
+        json!({
+            "turn": 43200,
+            "player": {
+                "id": 1, "name": "Gunner", "abs_pos": [-7, -7, 0],
+                "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8,
+                "stamina": 8000, "active_missions": []
+            }
+        }),
+    );
+    let cart = json!({
+        "type": "bicycle",
+        "name": "CRT Gun Cart",
+        "posx": 7,
+        "posy": 5,
+        "faceDir": 0,
+        "parts": [
+            {"id": "frame_vertical", "base": {"typeid": "frame"}, "mount_dx": 0, "mount_dy": 0},
+            {"id": "frame_vertical", "base": {"typeid": "frame"}, "mount_dx": 1, "mount_dy": 0},
+            {"id": "m249", "base": {"typeid": "m249", "contents": [
+                {"typeid": "bipod", "item_tags": ["IRREMOVABLE"]},
+                {"typeid": "belt223", "contents": [{"typeid": "556", "charges": 137}]}
+            ]}, "mount_dx": 1, "mount_dy": 0},
+            {"id": "frame_vertical", "base": {"typeid": "frame"}, "mount_dx": 2, "mount_dy": 0},
+            {"id": "mounted_m240", "base": {"typeid": "m240", "contents": [
+                {"typeid": "bipod", "item_tags": ["IRREMOVABLE"]},
+                {"typeid": "belt308", "contents": [{"typeid": "762_51", "charges": 61}]}
+            ]}, "mount_dx": 2, "mount_dy": 0},
+            {"id": "frame_vertical", "base": {"typeid": "frame"}, "mount_dx": 3, "mount_dy": 0},
+            {"id": "mounted_browning", "base": {"typeid": "m2browning", "contents": [
+                {"typeid": "belt50", "contents": [{"typeid": "50bmg", "charges": 23}]}
+            ]}, "mount_dx": 3, "mount_dy": 0},
+            {"id": "frame_vertical", "base": {"typeid": "frame"}, "mount_dx": 4, "mount_dy": 0},
+            {"id": "mounted_mk19", "base": {"typeid": "mark19", "contents": [
+                {"typeid": "belt40mm", "contents": [{"typeid": "40x53mm_m430a1", "charges": 7}]}
+            ]}, "mount_dx": 4, "mount_dy": 0}
+        ]
+    });
+    f.map(&json!([{
+        "version": 30,
+        "coordinates": [-1, -1, 0],
+        "terrain": [["t_floor", 144]],
+        "vehicles": [cart]
+    }]));
+    let save = f.load().unwrap();
+    let boot = |save: &BnSave| {
+        let mut w = save.build_nearby(data()).unwrap();
+        w.import_bn_save(save).unwrap();
+        w.enable_vehicles(data().vehicle_catalog().unwrap(), save.calendar())
+            .unwrap();
+        save.populate_nearby(&mut w).unwrap();
+        w
+    };
+    let mut w = boot(&save);
+    let expected = [
+        ("m249", "belt223", "556", 137_u64, 200_u16),
+        ("mounted_m240", "belt308", "762_51", 61, 200),
+        ("mounted_browning", "belt50", "50bmg", 23, 100),
+        ("mounted_mk19", "belt40mm", "40x53mm_m430a1", 7, 50),
+    ];
+    let turrets = w.vehicle_turrets(1);
+    assert_eq!(turrets.len(), expected.len());
+    let snap = w.snapshot().unwrap();
+    let mut restored = boot(&save);
+    restored
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    for (&at, &(part_id, belt_id, ammo_id, rounds, cap)) in turrets.iter().zip(&expected) {
+        let view = restored.turret(at).unwrap();
+        assert_eq!(restored.vehicle(1).unwrap().parts[at.part].part, part_id);
+        assert_eq!(view.ammo, data().item_kind(ammo_id), "{part_id}");
+        assert_eq!((view.rounds, view.capacity), (rounds, cap), "{part_id}");
+        assert!(view.range > 0, "{part_id}");
+        assert_eq!(view.ready, None, "{part_id}");
+
+        // Walk beside the turret on clear floor north of the cart and unload
+        // once so rounds and belts migrate out of `part.contents` with zero duplication.
+        let stand = Point {
+            x: view.square.x,
+            y: view.square.y - 1,
+        };
+        while w.player().y > stand.y {
+            w.apply(crt_core::Action::Step(crt_core::Direction::North));
+        }
+        while w.player().y < stand.y {
+            w.apply(crt_core::Action::Step(crt_core::Direction::South));
+        }
+        while w.player().x < stand.x {
+            w.apply(crt_core::Action::Step(crt_core::Direction::East));
+        }
+        while w.player().x > stand.x {
+            w.apply(crt_core::Action::Step(crt_core::Direction::West));
+        }
+        w.unload_turret(at).unwrap();
+        assert_eq!(w.turret(at).unwrap().rounds, 0, "{part_id}");
+        assert!(
+            w.vehicle(1).unwrap().parts[at.part]
+                .contents
+                .iter()
+                .all(|c| c.id != ammo_id && c.id != belt_id),
+            "{part_id}: {:?}",
+            w.vehicle(1).unwrap().parts[at.part].contents
+        );
+    }
+    let after = w.snapshot().unwrap();
+    let mut reloaded = boot(&save);
+    reloaded
+        .restore_snapshot(&after, |_| unreachable!())
+        .unwrap();
+    for &at in &turrets {
+        assert_eq!(reloaded.turret(at).unwrap().rounds, 0);
+    }
+}

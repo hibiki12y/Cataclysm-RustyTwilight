@@ -133,3 +133,126 @@ fn a_manual_turret_is_fired_by_hand_from_its_square() {
     w.player = Point { x: 2, y: 4 };
     assert_eq!(w.fire_turret(AT, target), Err(TurretFault::HandOnly));
 }
+
+/// What: an imported BN ballistic turret whose ammunition sits in
+/// `part.contents` reports its loaded count, ammo kind, range, and ready state
+/// before issuing a physical gun, clamps to magazine capacity, and migrates
+/// the consumed rounds out of `part.contents` on first mutation (fire / mode
+/// switch / unload) with zero duplication.
+/// Why: `play-crt-2` `BUG-04` (`m249`/`m240`/`m2browning`/`mark19` showed `0/200`).
+/// How: populate `part.contents` on an unissued `m249` with 500 `556` rounds,
+/// inspect `turret(AT)`, fire once, check remaining rounds and `contents`, and
+/// round-trip `snapshot`/`restore_snapshot`.
+#[test]
+fn imported_part_contents_ammo_is_visible_and_migrates_once() {
+    let mut w = yard();
+    w.vehicle_mut(AT.vehicle).parts[AT.part]
+        .contents
+        .push(crate::vehicles::PartContent {
+            id: "556".into(),
+            charges: 500,
+        });
+    let view = w.turret(AT).unwrap();
+    assert_eq!((view.rounds, view.capacity), (200, 200));
+    assert_eq!(view.ammo, data().item_kind("556"));
+    assert!(view.range > 0);
+    assert_eq!(view.ready, None);
+
+    // Firing from the turret square issues the gun, migrates 200 rounds into
+    // `belt223`, leaves 300 excess in `part.contents`, and consumes 4 fired.
+    w.player = Point { x: 4, y: 4 };
+    let shot = w.fire_turret(AT, Point { x: 12, y: 4 }).unwrap();
+    assert_eq!(shot.shots[0].fired, 4);
+    let after = w.turret(AT).unwrap();
+    assert_eq!((after.rounds, after.capacity), (196, 200));
+    let part = &w.vehicle(AT.vehicle).unwrap().parts[AT.part];
+    assert!(part.systems.turret.is_some());
+    assert_eq!(
+        part.contents,
+        [crate::vehicles::PartContent {
+            id: "556".into(),
+            charges: 300
+        }]
+    );
+
+    let snap = w.snapshot().unwrap();
+    let mut reloaded = yard();
+    reloaded
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    assert_eq!(reloaded.turret(AT).unwrap().rounds, 196);
+    assert_eq!(
+        reloaded.vehicle(AT.vehicle).unwrap().parts[AT.part].contents,
+        [crate::vehicles::PartContent {
+            id: "556".into(),
+            charges: 300
+        }]
+    );
+
+    // Switching mode/unloading an unissued turret with <= capacity drains
+    // `part.contents` completely so removing the part never duplicates ammo.
+    let mut exact = yard();
+    exact.vehicle_mut(AT.vehicle).parts[AT.part]
+        .contents
+        .push(crate::vehicles::PartContent {
+            id: "556".into(),
+            charges: 137,
+        });
+    exact.player = Point { x: 4, y: 4 };
+    exact.unload_turret(AT).unwrap();
+    assert_eq!(exact.turret(AT).unwrap().rounds, 0);
+    assert!(exact.vehicle(AT.vehicle).unwrap().parts[AT.part]
+        .contents
+        .is_empty());
+    let snap2 = exact.snapshot().unwrap();
+    let mut reloaded2 = yard();
+    reloaded2
+        .restore_snapshot(&snap2, |_| unreachable!())
+        .unwrap();
+    assert_eq!(reloaded2.turret(AT).unwrap().rounds, 0);
+    assert!(reloaded2.vehicle(AT.vehicle).unwrap().parts[AT.part]
+        .contents
+        .is_empty());
+
+    // A smaller compatible magazine in `part.contents` clamps capacity to that
+    // magazine (no overfill), consumes the magazine entry on migration, and
+    // round-trips cleanly through `snapshot`/`restore_snapshot`.
+    let mut small = yard();
+    small.vehicle_mut(AT.vehicle).parts[AT.part]
+        .contents
+        .extend([
+            crate::vehicles::PartContent {
+                id: "stanag30".into(),
+                charges: 1,
+            },
+            crate::vehicles::PartContent {
+                id: "556".into(),
+                charges: 137,
+            },
+        ]);
+    let small_view = small.turret(AT).unwrap();
+    assert_eq!((small_view.rounds, small_view.capacity), (30, 30));
+    assert_eq!(small_view.ammo, data().item_kind("556"));
+    small.player = Point { x: 4, y: 4 };
+    small.unload_turret(AT).unwrap();
+    assert_eq!(small.turret(AT).unwrap().rounds, 0);
+    assert_eq!(
+        small.vehicle(AT.vehicle).unwrap().parts[AT.part].contents,
+        [crate::vehicles::PartContent {
+            id: "556".into(),
+            charges: 107
+        }]
+    );
+    let snap3 = small.snapshot().unwrap();
+    let mut reloaded3 = yard();
+    reloaded3
+        .restore_snapshot(&snap3, |_| unreachable!())
+        .unwrap();
+    assert_eq!(
+        reloaded3.vehicle(AT.vehicle).unwrap().parts[AT.part].contents,
+        [crate::vehicles::PartContent {
+            id: "556".into(),
+            charges: 107
+        }]
+    );
+}
