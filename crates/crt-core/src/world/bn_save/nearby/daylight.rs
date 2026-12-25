@@ -135,8 +135,9 @@ pub(super) fn read(
         ensure!((1..=4).contains(&group.len()), "invalid BN ceiling group");
         for c in group {
             let [sx, sy, sz] = c.coordinates;
+            crate::world::bn_save::version::check(c.version.into(), "submap")?;
             ensure!(
-                (29..=30).contains(&c.version) && [sx.div_euclid(2), sy.div_euclid(2), sz] == key,
+                [sx.div_euclid(2), sy.div_euclid(2), sz] == key,
                 "BN ceiling coordinates mismatch"
             );
             let openings = c.openings(data)?;

@@ -590,7 +590,8 @@ impl Journal {
             );
             return Ok(());
         };
-        let master: Value = decode(&bytes)?;
+        let (version, mut master) = decode(&bytes)?;
+        crate::world::bn_save::version::master(&mut master, version, &body["player"]);
         if let Some(offset) = master.get("evolution_day_offset") {
             clock.day_offset = i32::deserialize(offset)?.clamp(-3650, 3650);
         }

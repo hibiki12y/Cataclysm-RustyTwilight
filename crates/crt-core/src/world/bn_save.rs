@@ -59,6 +59,7 @@ pub use nearby::{NativeLesson, NativeSpellPractice, NativeSpellStudy, NativeStai
 mod options;
 pub(in crate::world) mod progress;
 pub(super) mod underwater;
+mod version;
 mod vitamins;
 use super::{loot_zones::LootZones, Ability, World};
 use crate::Side;
@@ -398,19 +399,12 @@ impl BnSave {
             .trim_start_matches('\u{feff}')
             .split_once('\n')
             .context("missing BN save header")?;
-        let version: u8 = header
-            .trim_end()
-            .strip_prefix("# version ")
-            .context("missing BN version")?
-            .parse()?;
-        ensure!(
-            (29..=30).contains(&version),
-            "unsupported BN save version {version}"
-        );
+        let version = version::header(header, "save")?;
         // Bound the memory of decoding before serde sees the text.
         check_values(body.as_bytes())?;
         let mut root: Value = serde_json::from_str(body)?;
         ensure!(root.is_object(), "BN save body must be a JSON object");
+        version::save(&mut root, version)?;
         let turn: u32 = serde_json::from_value(root["turn"].take()).context("invalid BN turn")?;
         let missions = Some(Journal::read(&root, turn)?);
         // A world import reads them in load_world, once the map is known.
@@ -1059,7 +1053,7 @@ impl BnSave {
         let p = &self.profile;
         let stats = &p.stats;
         ensure!(
-            (29..=30).contains(&self.version)
+            version::readable(self.wave, self.version)
                 && text(&self.name)
                 && self.styles.iter().all(|id| text(id) && id != "style_none")
                 && self

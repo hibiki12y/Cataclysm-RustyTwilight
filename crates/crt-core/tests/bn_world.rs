@@ -120,6 +120,8 @@ mod native_wear;
 mod native_work;
 #[path = "bn_world/native_zones.rs"]
 mod native_zones;
+#[path = "bn_world/old_versions.rs"]
+mod old_versions;
 #[path = "bn_world/private_training.rs"]
 mod private_training;
 #[path = "bn_world/robot_containers.rs"]

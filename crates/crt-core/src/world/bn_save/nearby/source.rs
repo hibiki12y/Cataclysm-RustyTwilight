@@ -35,6 +35,8 @@ fn regular(root: &Path, relative: &str) -> Result<Option<PathBuf>> {
 pub(super) struct Source {
     root: PathBuf,
     remaining: usize,
+    /// The version of the survivor's save, which BN's map loader goes by.
+    pub(super) version: u8,
     #[cfg(feature = "bn-sqlite")]
     db: Option<rusqlite::Connection>,
     /// The file name of the survivor without its extension: BN keeps what he
@@ -81,6 +83,7 @@ impl Source {
         Ok(Self {
             root,
             remaining: MAX_TOTAL,
+            version: 30,
             #[cfg(feature = "bn-sqlite")]
             db,
             player,

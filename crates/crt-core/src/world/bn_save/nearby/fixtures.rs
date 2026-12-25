@@ -359,7 +359,9 @@ impl super::Nearby {
                         .insert("Some grid devices use the values of the current data.".into());
                 }
                 state
-            } else if raw.version < 30 && kind.is_some() {
+            } else if crate::world::bn_save::version::tile_follows_furniture(raw.version)
+                && kind.is_some()
+            {
                 // A battery of the definition starts empty.
                 rules.and_then(defined)
             } else if raw.kind == "battery" {
