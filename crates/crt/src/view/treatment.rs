@@ -213,7 +213,7 @@ impl View {
         }
         lines.push(rule);
         if let Some(UseRule::Heal(heal)) = bandages.map(|action| &action.rule) {
-            let cost = world.elapsed_cost(heal.moves.saturating_add(250));
+            let cost = world.treatment_cost().unwrap_or_default();
             lines.push(self.paint(
                 WATER,
                 line(&format!(

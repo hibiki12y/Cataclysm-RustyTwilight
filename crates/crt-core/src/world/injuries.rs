@@ -566,10 +566,14 @@ impl World<'_> {
     }
 
     pub fn treatment_cost(&self) -> Option<u32> {
-        let mut moves = self.bandage_treatment()?.move_cost;
-        if self.dressing_care().is_some() {
-            moves = moves.saturating_add(250);
-        }
+        let moves = if self.dressing_care().is_some() {
+            match self.bandage_action().map(|action| &action.rule) {
+                Some(crate::UseRule::Heal(heal)) => heal.moves.saturating_add(250),
+                _ => self.bandage_treatment()?.move_cost.saturating_add(250),
+            }
+        } else {
+            self.bandage_treatment()?.move_cost
+        };
         Some(self.elapsed_cost(moves))
     }
 

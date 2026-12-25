@@ -677,7 +677,11 @@ impl<'a> World<'a> {
     }
 
     fn is_bandage_heal(heal: &Heal) -> bool {
-        heal.bandage.any() || heal.bleed.ppm > 0
+        heal.bandage.any() && heal.leaves.is_none()
+    }
+
+    fn allows_remedy_bandages(&self) -> bool {
+        self.treats_wounds() && self.in_wave(gates::ITEMS_RECIPE_LEARNING)
     }
 
     fn bandage_use(&self, kind: Item) -> Option<&'a UseAction> {
@@ -693,10 +697,10 @@ impl<'a> World<'a> {
     }
 
     /// Total carried bandage charges usable from the wound treatment menu.
-    /// Legacy campaigns without BN remedies keep counting `Item::Bandage` alone.
+    /// Legacy campaigns before `ITEMS_RECIPE_LEARNING` keep counting `Item::Bandage` alone.
     pub fn bandage_count(&self) -> u32 {
         let mut total = self.count(Item::Bandage);
-        if !self.treats_wounds() {
+        if !self.allows_remedy_bandages() {
             return total;
         }
         for it in self.instances() {
@@ -712,14 +716,14 @@ impl<'a> World<'a> {
 
     /// Select the carried bandage for `Action::Treat`: keep `Item::Bandage`
     /// first for replay compatibility, then pick the strongest carried remedy
-    /// that bandages or stops bleeding.
+    /// that bandages (excluding plain rags and byproduct-leaving mod items).
     fn bandage_choice(&self) -> Option<(Item, &'a UseAction)> {
         if self.count(Item::Bandage) > 0 {
             return self
                 .bandage_use(Item::Bandage)
                 .map(|action| (Item::Bandage, action));
         }
-        if !self.treats_wounds() {
+        if !self.allows_remedy_bandages() {
             return None;
         }
         let level = self.skill("firstaid");

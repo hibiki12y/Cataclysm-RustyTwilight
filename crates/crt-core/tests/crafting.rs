@@ -668,6 +668,80 @@ fn water_clean_prefers_carried_vessel_and_solid_crafts_stow_in_bag() {
         old.instance(old_made.produced[0]).unwrap().position,
         Some(pos(0))
     );
+
+    // Closed-wave (0.209.0) campaigns also keep ground-first liquid vessel order.
+    let (mut old2, old2_bag, old2_bag_kind) = setup(crt_core::Wave::of_release("0.209.0").unwrap());
+    let old_carried = old2
+        .give_starting_item(data.item_kind("canteen").unwrap())
+        .unwrap();
+    assert_eq!(
+        old2.apply(Action::ToggleInstance(old2_bag)),
+        Outcome::Worn(old2_bag_kind)
+    );
+    let old_src = old2.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    old2.place_liquid(old_src, water, 2).unwrap();
+    let old_ground = old2.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    old2.place_single_by_id(pos(1), "pan").unwrap();
+    old2.place_single_by_id(pos(1), "hotplate").unwrap();
+    let old_cell = old2
+        .place_single_by_id(pos(1), "medium_battery_cell")
+        .unwrap();
+    assert!(matches!(
+        old2.apply(Action::Pickup(old_cell)),
+        Outcome::PickedUp(_)
+    ));
+    old2.set_charger(pos(1)).unwrap();
+    old2.apply(Action::Charge {
+        id: old_cell,
+        amount: 10,
+    });
+    assert!(old2.craft(recipes, "water_clean", 1).unwrap().completed);
+    assert_eq!(
+        old2.contents(old_ground).map(|s| (s.kind, s.charges)),
+        Some((clean, 1))
+    );
+    assert!(old2.contents(old_carried).is_none());
+
+    // An overburdened survivor falls back to an empty ground vessel instead of failing.
+    let (mut heavy, hbag, hbag_kind) = setup(crt_core::Wave::CURRENT);
+    heavy.set_manual_pickup(true);
+    let h_canteen = heavy
+        .give_starting_item(data.item_kind("canteen").unwrap())
+        .unwrap();
+    assert_eq!(
+        heavy.apply(Action::ToggleInstance(hbag)),
+        Outcome::Worn(hbag_kind)
+    );
+    let h_cell = heavy
+        .place_single_by_id(pos(1), "medium_battery_cell")
+        .unwrap();
+    assert!(matches!(
+        heavy.apply(Action::Pickup(h_cell)),
+        Outcome::PickedUp(_)
+    ));
+    heavy.set_charger(pos(1)).unwrap();
+    heavy.apply(Action::Charge {
+        id: h_cell,
+        amount: 10,
+    });
+    while heavy.load().can_lift(250_000, false) {
+        let piece = heavy.place_single_by_id(pos(1), "rock").unwrap();
+        if !matches!(heavy.apply(Action::Pickup(piece)), Outcome::PickedUp(_)) {
+            break;
+        }
+    }
+    assert!(!heavy.load().can_lift(250_000, false));
+    let h_src = heavy.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    heavy.place_liquid(h_src, water, 2).unwrap();
+    let h_ground = heavy.place_single_by_id(pos(1), "bottle_plastic").unwrap();
+    heavy.place_single_by_id(pos(1), "pan").unwrap();
+    heavy.place_single_by_id(pos(1), "hotplate").unwrap();
+    assert!(heavy.craft(recipes, "water_clean", 1).unwrap().completed);
+    assert!(heavy.contents(h_canteen).is_none());
+    assert_eq!(
+        heavy.contents(h_ground).map(|s| (s.kind, s.charges)),
+        Some((clean, 1))
+    );
 }
 
 #[path = "crafting/workshop.rs"]
