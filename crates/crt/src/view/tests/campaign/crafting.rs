@@ -1715,3 +1715,129 @@ fn paused_book_work_shows_hint_report_and_start_line() {
         }
     }
 }
+
+/// What: `Mission::restore_work` accepts split-armor `Refit` reports whose
+/// fitted average rises (`50 -> 90`) for both `Destroyed` items and `Refitted`
+/// items after a body-size change, and rejects a forged average (`50 -> 91`).
+/// Why: `mission/crafting.rs` previously checked `t.after <= t.encumbrance` and
+/// then depended on the live item instance and current size multiplier. How:
+/// build a PID-scoped catalog containing a `[1, 100]` split garment and run
+/// `restore_work` for `Destroyed`, `Refitted` (with `FIT` and `TINY`), and bad.
+#[test]
+fn split_armor_refit_report_restores_when_refitted_or_destroyed() {
+    use crt_core::crafting::{
+        Adjustment, Consumption, ItemWork, RepairChance, RepairOutcome, RepairResult,
+        TailoringPreview, WorkReport,
+    };
+    let mut game = shelter();
+    static SPLIT: OnceLock<Catalog> = OnceLock::new();
+    let dir = std::env::temp_dir().join(format!("crt_b1_split_mission_{}", std::process::id()));
+    let data = SPLIT.get_or_init(|| {
+        let raw = serde_json::json!([
+            {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2},
+            {"type":"material","id":"cotton","name":"cotton","density":1,"specific_heat_liquid":1,"specific_heat_solid":1,"latent_heat":1,"bash_resist":1,"cut_resist":1,"bullet_resist":1,"elec_resist":1,"fire_resist":1,"chip_resist":1},
+            {"type":"TOOL","id":"sewing_kit","name":"sewing kit","symbol":";","volume":"250 ml","weight":"100 g"},
+            {"type":"GENERIC","id":"rag","name":"rag","symbol":",","volume":"100 ml","weight":"50 g"},
+            {
+                "type":"ARMOR",
+                "id":"split_odd",
+                "name":"split odd",
+                "material":["cotton"],
+                "volume":"1 L",
+                "weight":"100 g",
+                "material_thickness":1,
+                "flags":["VARSIZE","FIT"],
+                "armor_portion_data":[
+                    {"covers":["arm_l"],"coverage":100,"encumbrance":1},
+                    {"covers":["torso"],"coverage":100,"encumbrance":100}
+                ]
+            },
+            {"type":"mutation","id":"TEST_TINY","name":"tiny","points":0,"body_size":"TINY"}
+        ]);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("items.json"), raw.to_string()).unwrap();
+        Catalog::load_for_mission(&dir).unwrap()
+    });
+    let spec: MapSpec =
+        serde_json::from_value(serde_json::json!({"rows":["."],"terrain":{".":"t_floor"}}))
+            .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), crt_core::Point { x: 0, y: 0 }).unwrap();
+    world.enable_wave(crt_core::Wave::CURRENT).unwrap();
+    world.set_survivor(Survivor::new(data)).unwrap();
+    world.enable_injuries().unwrap();
+    world.enable_combat().unwrap();
+    world.enable_mutations(&["TEST_TINY"]).unwrap();
+    world.enable_repair_outcomes(1).unwrap();
+    world.enable_tailoring_adjustments().unwrap();
+    world.enable_garment_sizing().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let kind = data.item_kind("split_odd").unwrap();
+    let id = world.give_starting_item(kind).unwrap();
+    world.advance_time(100).unwrap();
+    game.mission.world = world;
+
+    let report = |item: u64, outcome: RepairOutcome, after_dmg: Option<u32>, after_enc: u16| {
+        let components = if outcome == RepairOutcome::Destroyed {
+            Vec::new()
+        } else {
+            vec![crt_core::crafting::Usage {
+                id: 90,
+                kind: "rag".into(),
+                count: 1,
+                holder: None,
+                recoverable: false,
+            }]
+        };
+        WorkReport {
+            action: ItemWork::Repair,
+            item,
+            kind: "split_odd".into(),
+            moves: 100,
+            produced: Vec::new(),
+            consumption: Consumption {
+                components,
+                ..Consumption::default()
+            },
+            completed: true,
+            skill: None,
+            practice: 0,
+            learned: Default::default(),
+            repair: Some(RepairResult {
+                chance: RepairChance {
+                    tool: "sewing_kit".into(),
+                    material: "rag".into(),
+                    needed: 1,
+                    success: 5000,
+                    damage: 1000,
+                    tailoring: Some(TailoringPreview {
+                        action: Adjustment::Refit,
+                        moves: 100,
+                        charges: 0,
+                        encumbrance: 50,
+                        after: after_enc,
+                    }),
+                },
+                outcome,
+                before: 0,
+                after: after_dmg,
+            }),
+            recovery: None,
+            remaining: None,
+            lesson: None,
+            gun_repair: None,
+        }
+    };
+    assert!(accepts(
+        &game,
+        report(id, RepairOutcome::Refitted, Some(0), 90)
+    ));
+    assert!(accepts(
+        &game,
+        report(999, RepairOutcome::Destroyed, None, 90)
+    ));
+    assert!(!accepts(
+        &game,
+        report(id, RepairOutcome::Refitted, Some(0), 91)
+    ));
+}

@@ -288,31 +288,44 @@ impl World<'_> {
         None
     }
 
-    /// Fitted encumbrance that a tailoring action computes for `id`, including
-    /// split armor whose non-zero average can rise when a low portion drops to
-    /// zero.
-    pub fn tailoring_after(&self, id: u64, action: Adjustment) -> Option<u16> {
-        let kind = self.instance(id)?.kind;
-        let armor = self.armor_stats(kind)?;
-        let effective = self.garment_adjustments(id)?;
+    /// Whether `after` is a valid post-tailoring encumbrance for a garment of
+    /// `kind_id`, including split armor whose non-zero average can rise when
+    /// a low portion drops to zero (even if destroyed or resized later).
+    pub fn valid_tailoring_after(
+        &self,
+        kind_id: &str,
+        action: Adjustment,
+        before: u16,
+        after: u16,
+    ) -> bool {
+        if after <= before {
+            return true;
+        }
+        let Some(armor) = self
+            .map
+            .catalog()
+            .item_kind(kind_id)
+            .and_then(|kind| self.armor_stats(kind))
+        else {
+            return false;
+        };
         match action {
-            Adjustment::Refit => Some(
-                armor
-                    .map_encumbrance(|n| {
-                        self.garment_encumbrance(
-                            n,
-                            Alterations {
-                                fitted: true,
-                                ..effective
-                            },
-                        )
-                    })
-                    .encumbrance,
-            ),
+            Adjustment::Refit => [1_u16, 2, 3].into_iter().any(|m| {
+                armor.map_encumbrance(|n| n.saturating_mul(m)).encumbrance == before
+                    && armor
+                        .map_encumbrance(|n| fitted_encumbrance(n).saturating_mul(m))
+                        .encumbrance
+                        == after
+            }),
             Adjustment::Downsize | Adjustment::Upsize => {
-                Some(armor.map_encumbrance(fitted_encumbrance).encumbrance)
+                [2_u16, 3].into_iter().any(|m| {
+                    armor
+                        .map_encumbrance(|n| fitted_encumbrance(n).saturating_mul(m))
+                        .encumbrance
+                        == before
+                }) && armor.map_encumbrance(fitted_encumbrance).encumbrance == after
             }
-            Adjustment::Reinforce => None,
+            Adjustment::Reinforce => false,
         }
     }
 
@@ -344,10 +357,12 @@ mod tests {
     use crate::{MapSpec, Point, Wave};
     use serde_json::json;
 
-    /// What: `tailoring_after` returns the exact fitted average for split armor
-    /// even when refitting drops a small portion to zero and raises the non-zero
-    /// average. Why: `mission/crafting.rs` used to reject `t.after > t.encumbrance`.
-    /// How: fit a synthetic split garment with portions `[1, 100]` (avg `50` -> `90`).
+    /// What: `valid_tailoring_after` accepts the exact fitted average for split
+    /// armor even when refitting drops a small portion to zero and raises the
+    /// non-zero average, across size multipliers `1..=3`, and rejects wrong values.
+    /// Why: `mission/crafting.rs` used to reject `t.after > t.encumbrance` and
+    /// later broke if an item was destroyed or resized. How: validate a
+    /// synthetic split garment with portions `[1, 100]` (`50 -> 90`, `100 -> 180`).
     #[test]
     fn split_armor_refit_after_handles_rising_average() {
         let raw = json!([
@@ -368,12 +383,7 @@ mod tests {
                 ]
             }
         ]);
-        let dir = std::env::temp_dir().join("crt_b1_split_armor_refit");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("items.json"), raw.to_string()).unwrap();
-        let data = crate::Catalog::load_for_mission(&dir).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        let data = crate::Catalog::from_json(&raw.to_string()).unwrap();
         let spec: MapSpec =
             serde_json::from_value(json!({"rows":["."],"terrain":{".":"t_floor"}})).unwrap();
         let mut w = World::new(spec.build(&data).unwrap(), Point { x: 0, y: 0 }).unwrap();
@@ -381,15 +391,9 @@ mod tests {
         w.set_survivor(crate::Survivor::new(&data)).unwrap();
         w.enable_injuries().unwrap();
         w.enable_combat().unwrap();
-        let kind = data.item_kind("split_odd").unwrap();
-        let id = w.give_starting_item(kind).unwrap();
-        w.items.workshop = None;
-        w.enable_repair_outcomes(1).unwrap();
-        w.enable_tailoring_adjustments().unwrap();
-        let before = w.armor_instance_stats(id).unwrap().encumbrance;
-        let after = w.tailoring_after(id, Adjustment::Refit).unwrap();
-        assert_eq!(before, 50);
-        assert_eq!(after, 90);
-        assert!(after > before);
+        assert!(w.valid_tailoring_after("split_odd", Adjustment::Refit, 50, 90));
+        assert!(w.valid_tailoring_after("split_odd", Adjustment::Refit, 101, 180));
+        assert!(!w.valid_tailoring_after("split_odd", Adjustment::Refit, 50, 91));
+        assert!(!w.valid_tailoring_after("split_odd", Adjustment::Reinforce, 50, 90));
     }
 }

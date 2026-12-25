@@ -265,7 +265,7 @@ fn further_palette_layers_are_placed() {
     let fence = yard.map.at(Point { x: 1, y: 0 }).unwrap();
     assert!(fence
         .furniture
-        .is_none_or(|f| !f.id.starts_with("f_boulder")));
+        .map_or(true, |f| !f.id.starts_with("f_boulder")));
 }
 
 /// The records that the new rules still leave out, by the first id of each, with why.

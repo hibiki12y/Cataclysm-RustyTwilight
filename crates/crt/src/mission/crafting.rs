@@ -371,11 +371,12 @@ impl<'a> Mission<'a> {
                             || !matches!(t.action, Adjustment::Downsize | Adjustment::Upsize))
                         && m.before == 0
                         && t.moves >= r.moves
-                        && (t.after <= t.encumbrance
-                            || self
-                                .world
-                                .tailoring_after(r.item, t.action)
-                                .is_some_and(|after| t.after == after))
+                        && self.world.valid_tailoring_after(
+                            &r.kind,
+                            t.action,
+                            t.encumbrance,
+                            t.after,
+                        )
                         && r.consumption.total_charges() == u64::from(t.charges)
                         && match m.outcome {
                             Refitted => {
