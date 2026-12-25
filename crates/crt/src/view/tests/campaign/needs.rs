@@ -113,7 +113,9 @@ fn raw_fish_warns_about_parasites_and_about_rot_after_spoiling() {
             ("기생충 1/32", "Parasites 1/32"),
         ],
     );
-    game.replay(&format!(",~7~75,{id}")).unwrap();
+    // Wait in the curtained southeast corner so a wandering zombie at the
+    // north window does not stop the 24-hour wait via WAIT_DANGER_INTERRUPT.
+    game.replay(&format!(",ssddd~7~75aaaww,{id}")).unwrap();
     shows(
         &game,
         &[
@@ -195,8 +197,10 @@ fn sleeping_shows_the_latest_wake_time_and_reports_early_recovery() {
 #[test]
 fn fatal_thirst_names_the_cause_and_keeps_restart_visible() {
     let mut game = campaign(None);
+    // Step into the curtained southeast corner so a wandering zombie at the
+    // north window does not stop the waits before dehydration completes.
     // Sleep debt drops the survivor into naps, and each nap ends its wait.
-    game.replay(&"~7".repeat(12)).unwrap();
+    game.replay(&format!("ssddd{}", "~7".repeat(12))).unwrap();
     let exact = game.mission.world.shows_exact_time();
     shows(
         &game,
