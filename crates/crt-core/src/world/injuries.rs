@@ -663,6 +663,9 @@ impl World<'_> {
             // Before the health changes, so that the fatal blow counts.
             self.happened(hurt_of(lost));
             self.hp -= lost;
+            if self.hp == 0 {
+                self.take_work();
+            }
             self.damage_taken = self.damage_taken.saturating_add(lost);
             return;
         };
@@ -915,7 +918,11 @@ impl World<'_> {
     fn sync_injuries(&mut self) {
         let injuries = self.injuries.as_ref().expect("enabled");
         self.hp = injuries.vital_health();
-        if self.running && !injuries.can_run() {
+        let can_run = injuries.can_run();
+        if self.hp == 0 {
+            self.take_work();
+        }
+        if self.running && !can_run {
             self.running = false;
             self.stopped_running = true;
         }
@@ -935,6 +942,7 @@ impl World<'_> {
             health.parts[BodyPart::Torso.main_index()].hp = 0;
         }
         self.hp = 0;
+        self.take_work();
         self.running = false;
         self.reset_aim();
     }

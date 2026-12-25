@@ -162,7 +162,7 @@ pub(crate) use tactics::{
 };
 pub use tactics::{AttackTiming, SpecialAttack, Tactics};
 pub use traps::{Trap, TrapDrop, TrapSetup, TrapTool, VehicleTrap, WheelDrop};
-pub(crate) use weapon::volume_ml;
+pub(crate) use weapon::{mass_mg, volume_ml};
 pub use weapon::{DurabilityStats, MeleeAttack, WeaponStats};
 pub(crate) use workbench::Workbench;
 

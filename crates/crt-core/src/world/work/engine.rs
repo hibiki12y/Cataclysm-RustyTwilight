@@ -197,7 +197,7 @@ impl World<'_> {
         work.rolls = Random(hash.finish());
     }
 
-    pub(super) fn take_work(&mut self) -> Option<Work> {
+    pub(in crate::world) fn take_work(&mut self) -> Option<Work> {
         let record = self.features.work.as_mut()?;
         let work = record.work.take();
         record.held = None;
@@ -644,6 +644,15 @@ impl World<'_> {
             order.worker == Worker::Survivor,
             "a resident works through carry_on"
         );
+        ensure!(order.pick.len() <= MOST_PICK, "choice too long");
+        ensure!(
+            match &order.answer {
+                Answer::None => true,
+                Answer::Text(text) => text.len() <= MOST_TEXT,
+                Answer::Amount(amount) => *amount > 0,
+            },
+            "impossible answer"
+        );
         let paused = self
             .current_work()
             .filter(|w| w.zone == self.active_zone() && w.continues(job.id, &order))
@@ -790,7 +799,7 @@ impl World<'_> {
             }
             (job.start)(&mut trial, &mut work)?;
         }
-        let ending = if trial.hp == 0 {
+        let ending = if trial.hp == 0 || work.zone != trial.active_zone() {
             Ending::dropped(WorkEnd::Disturbed)
         } else if job.interruption != Interruption::Ignore && trial.hurt_since(watch) {
             Ending::disturbed()
@@ -806,12 +815,12 @@ impl World<'_> {
             .filter(|old| trial.check_work(old).is_ok())
             .collect::<Vec<_>>()
             .into_iter();
-        if ending.keep && trial.hp > 0 {
+        if ending.keep && trial.hp > 0 && trial.check_work(&work).is_ok() {
             let done = work.remaining() == 0;
             let record = trial.record_mut();
             record.held = older.next().filter(|_| done);
             record.work = Some(work);
-        } else if ending.end == WorkEnd::Finished {
+        } else if ending.end == WorkEnd::Finished && trial.hp > 0 {
             if let Some(old) = older.next() {
                 let done = old.remaining() == 0;
                 let record = trial.record_mut();
@@ -899,11 +908,11 @@ impl World<'_> {
                     at: self.elapsed_moves,
                     rate,
                 });
-                if self.hp == 0 {
+                if self.hp == 0 || work.zone != self.active_zone() {
                     break Ending::dropped(WorkEnd::Disturbed);
                 }
                 let end = self.turns(job, work, old)?;
-                if self.hp == 0 {
+                if self.hp == 0 || work.zone != self.active_zone() {
                     break Ending::dropped(WorkEnd::Disturbed);
                 }
                 if let Some(ending) = end {
@@ -934,7 +943,7 @@ impl World<'_> {
             let before = self.watch();
             let finish = (job.finish)(self, work)?;
             report.said.extend(finish.said);
-            if self.hp == 0 {
+            if self.hp == 0 || work.zone != self.active_zone() {
                 break Ending::dropped(WorkEnd::Disturbed);
             }
             let Some(moves) = finish.next else {
