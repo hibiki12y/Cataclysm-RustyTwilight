@@ -820,7 +820,10 @@ impl<'a> World<'a> {
             // A firestarter has no line in the use menu, but a job reads it.
             let job = matches!(action.rule, UseRule::Firestarter(_))
                 && self.in_wave(gates::ITEMS_FIRESTARTING);
-            if usable && (job || self.use_rule(action).is_some()) {
+            // `FISH_ROD` only surfaces the existing `fish` job in the Use menu;
+            // skipping it keeps pre-existing 0.210.0 saves carrying fishing rods
+            // compatible with `item_rules`.
+            if usable && action.action != "FISH_ROD" && (job || self.use_rule(action).is_some()) {
                 hash.record(&("BN use action", key, &action.action, &action.rule))?;
                 if action.action == carriers::CAPTURE {
                     let def = self.map.catalog().definition_for_item(kind);
