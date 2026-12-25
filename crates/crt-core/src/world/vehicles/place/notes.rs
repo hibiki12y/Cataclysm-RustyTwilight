@@ -365,6 +365,13 @@ impl World<'_> {
         let mut made = v.clone();
         match self.collide(&mut made, lot, &mut joined, rolls) {
             Fit::Placed => {
+                if made.vehicle.parts.is_empty() {
+                    let spilled: Vec<u64> = made.spilled.iter().map(|&(_, id)| id).collect();
+                    self.discard_cargo(&made.vehicle.cargo);
+                    self.discard_cargo(&spilled);
+                    drop_from(lot, joined);
+                    return false;
+                }
                 let carts: Vec<usize> = (0..lot.len())
                     .filter(|&i| {
                         let old = &lot[i].vehicle;
@@ -394,8 +401,11 @@ impl World<'_> {
                 true
             }
             Fit::Refused => {
-                // With the loot of all that it had absorbed.
+                // With the loot of all that it had absorbed, including parts
+                // already dropped by `wreck::smash`.
+                let spilled: Vec<u64> = made.spilled.iter().map(|&(_, id)| id).collect();
                 self.discard_cargo(&made.vehicle.cargo);
+                self.discard_cargo(&spilled);
                 drop_from(lot, joined);
                 false
             }
@@ -512,6 +522,9 @@ impl World<'_> {
                 .position(part.offset)
                 .is_some_and(|p| self.has_room(&v.vehicle, p))
         });
+        if v.vehicle.parts.is_empty() {
+            return Fit::Refused;
+        }
         if v.vehicle.parts.len() > MAX_PARTS || !room {
             return Fit::Unfit;
         }
@@ -525,4 +538,87 @@ fn drop_from(lot: &mut Vec<Draft>, gone: Vec<usize>) {
         index += 1;
         !gone.contains(&(index - 1))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, Catalog, MapSpec, Survivor, Wave};
+    use serde_json::json;
+    use std::path::Path;
+
+    /// What: a 1-part vehicle whose sole frame is destroyed during mapgen wall
+    /// collision is dropped instead of being pushed as an unloadable 0-part
+    /// wreck. Why: `audit-world` P0-6 / `audit-saves` P0-14. How: collide a
+    /// 1-HP `frame_wood_light` vehicle with a wooden wall across deterministic
+    /// seeds and verify `lot` never receives a 0-part vehicle and saves stay valid.
+    #[test]
+    fn settle_vehicle_drops_zero_part_wreck_after_wall_smash() {
+        let data =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let mut dropped = false;
+        for seed in 0..32u64 {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": [
+                    "..........",
+                    "..........",
+                    "..........",
+                    "..........",
+                    "..........",
+                    ".....#....",
+                    "..........",
+                    "..........",
+                    "..........",
+                    "..........",
+                ],
+                "fill_ter": "t_pavement",
+                "terrain": {"#": "t_wall_wood"},
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+                .unwrap();
+            let vdata = w.fleet.as_ref().unwrap().data.clone();
+            let mut v = Vehicle::new(1, "cart", "valley", Point { x: 5, y: 5 }, Direction::East);
+            v.parts.push(super::super::super::VehiclePart::new(
+                "frame_wood_light_cross",
+                [0, 0],
+                1,
+            ));
+            let rock = w.place_single_by_id(Point { x: 2, y: 1 }, "rock").unwrap();
+            w.store_cargo(rock).unwrap();
+            v.cargo.push(rock);
+            let mut draft = Draft::of(v, &vdata, w.map.catalog());
+            draft.held.push(0);
+            let mut lot = Vec::new();
+            let mut rolls = Random(seed ^ CRASH_STREAM);
+            let placed = w.settle_vehicle(draft, &mut lot, &mut rolls);
+            assert!(lot.iter().all(|d| !d.vehicle.parts.is_empty()));
+            if !placed {
+                dropped = true;
+                assert!(w.items.cargo.is_empty(), "orphaned cargo after refusal");
+            }
+            if placed {
+                w.fleet.as_mut().unwrap().state.vehicles =
+                    lot.into_iter().map(Draft::finish).collect();
+            }
+            let snap = w.snapshot().unwrap();
+            let mut reloaded =
+                World::new(spec.build(&data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+            reloaded.enable_wave(Wave::CURRENT).unwrap();
+            reloaded.set_survivor(Survivor::new(&data)).unwrap();
+            reloaded
+                .enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+                .unwrap();
+            reloaded
+                .restore_snapshot(&snap, |_| unreachable!())
+                .unwrap();
+        }
+        assert!(
+            dropped,
+            "expected at least one wall smash to destroy the 1-hp frame"
+        );
+    }
 }

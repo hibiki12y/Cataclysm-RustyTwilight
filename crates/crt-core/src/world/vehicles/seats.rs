@@ -351,6 +351,7 @@ impl World<'_> {
             let fleet = self.fleet.as_mut().expect("aboard");
             fleet.state.passengers.insert(id, mount);
             self.npc_mut(id).position = departure;
+            self.clear_orders_for_seat(id, departure);
             self.enter_resident_web(id);
         }
         self.player = target;

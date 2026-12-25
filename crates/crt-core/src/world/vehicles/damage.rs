@@ -98,6 +98,9 @@ struct Aim {
 pub(super) struct Breakage {
     waiting: VecDeque<BrokenPart>,
     settling: bool,
+    /// Vehicles whose working tow hooks must be removed after `waiting` drains
+    /// so queued `BrokenPart` part indices never shift mid-settlement.
+    unhook: Vec<u32>,
     /// Blows from outside while an action works on its own copy of a vehicle,
     /// which would overwrite them. `None` when no action is under way.
     held: Option<Vec<Aim>>,
@@ -205,7 +208,31 @@ impl World<'_> {
         }
         self.breakage().waiting.clear();
         self.breakage().settling = false;
+        let deferred = std::mem::take(&mut self.breakage().unhook);
+        for id in deferred {
+            if let Some(v) = self
+                .fleet
+                .as_mut()
+                .and_then(|f| f.state.vehicles.iter_mut().find(|v| v.id == id))
+            {
+                v.unhook();
+            }
+        }
         settled
+    }
+
+    /// Remove a vehicle's working tow hook now, or defer it until the current
+    /// `settle_broken_parts` pass finishes draining queued part indices.
+    pub(super) fn unhook_or_defer(&mut self, id: u32) {
+        if self.breakage().settling {
+            self.breakage().unhook.push(id);
+        } else if let Some(v) = self
+            .fleet
+            .as_mut()
+            .and_then(|f| f.state.vehicles.iter_mut().find(|v| v.id == id))
+        {
+            v.unhook();
+        }
     }
 
     /// An action takes a copy of a vehicle and will put it back.

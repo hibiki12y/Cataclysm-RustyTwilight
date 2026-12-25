@@ -482,3 +482,125 @@ fn crew_assignment_prioritizes_seats_and_gates_older_campaigns() {
     let old_w = game(&old_save);
     assert!(old_w.crew_seats(1).is_empty());
 }
+
+/// What: boarding beside a follower with companion rest/destination orders and
+/// swapping seats with a passenger never violate `orders::check` on reload.
+/// Why: `audit-world` P0-3 (`board_followers` / `move_aboard`). How: import a
+/// follower beside a car, edit snapshot `orders.rest` (`seeking`, `lying`,
+/// `asleep`) and `orders.place` to the seat square, board, reload, and verify
+/// asleep followers stay off the car while waking ones clear rest/place.
+#[test]
+fn boarding_beside_resting_or_ordered_follower_saves_cleanly() {
+    let mut car = vehicle(
+        6,
+        5,
+        vec![
+            frame(0, 0),
+            part("seat", "seat", 0, 0),
+            part("controls", "vehicle_controls", 0, 0),
+            part("wheel_mount_medium", "wheel_mount_medium", 0, 0),
+            part("wheel", "wheel", 0, 0),
+            part("wheel_mount_medium", "wheel_mount_medium", 0, 1),
+            part("wheel", "wheel", 0, 1),
+            part("engine_electric", "motor", 0, 0),
+            {
+                let mut cell = part("storage_battery", "storage_battery", 0, 0);
+                cell["ammo_amount"] = json!(1000);
+                cell["base"] = json!({"typeid":"storage_battery","charges":1000,
+                    "curammo":"battery"});
+                cell
+            },
+            frame(0, 1),
+            part("seat", "seat", 0, 1),
+        ],
+    );
+    car["engine_on"] = json!(false);
+    let files = source(vec![car]);
+    let people = json!([
+        {"name":"Alex","id":2,"abs_pos":[-7,-6,0],"my_fac":"your_followers",
+         "myclass":"NC_SCAVENGER","attitude":3,"str_max":9,
+         "chatbin":{"first_topic":"TALK_NPC_EVAC_SURVIVOR"},"inv":[],
+         "body":{"torso":{"hp_cur":50,"hp_max":88}}},
+    ]);
+    files.write(
+        "o.-1.-1",
+        json!({"layers":vec![json!([["field",32399],["house_01",1]]);21],"npcs":people}),
+    );
+    let save = files.load().unwrap();
+    let base = game(&save);
+    let seat = base.vehicle(1).unwrap().position([0, 1]).unwrap();
+    let alex = base.npcs().find(|n| n.name == "Alex").unwrap().id;
+    let base_snap = snapshot(&base);
+    let cases = [
+        ("seeking", json!({"seeking": {"x": 65, "y": 65}}), true),
+        ("lying", json!({"lying": {"retry": 100}}), true),
+        ("asleep", json!("asleep"), false),
+    ];
+    for (label, rest, should_board) in cases {
+        let mut snap = base_snap.clone();
+        let npc = snap["community"]["npcs"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|n| n["id"] == json!(alex))
+            .unwrap();
+        npc["features"] = json!({
+            "orders": {
+                "place": {"x": seat.x, "y": seat.y},
+                "rest": rest,
+            }
+        });
+        if label == "asleep" {
+            npc["needs"]["fatigue"] = json!(500);
+        }
+        let mut w = game(&save);
+        w.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+            .unwrap();
+        w.vehicle_action(1, crt_core::vehicles::VehicleAction::Board)
+            .unwrap();
+        assert_eq!(w.is_vehicle_passenger(alex), should_board, "{label}");
+        let mut w = resume(&save, &w);
+        if label == "seeking" {
+            // An onboard NPC passenger does not block autodrive planning or steps.
+            w.vehicle_action(1, crt_core::vehicles::VehicleAction::Start)
+                .unwrap();
+            let start = w.vehicle(1).unwrap().origin;
+            let goal = Point {
+                x: start.x + 2,
+                y: start.y,
+            };
+            w.start_autodrive(1, goal).unwrap();
+            let _ = w.step_autodrive(1).unwrap();
+            assert!(w.vehicle(1).unwrap().origin.x > start.x);
+            w.vehicle_action(1, crt_core::vehicles::VehicleAction::Brake)
+                .unwrap();
+            w.vehicle_action(1, crt_core::vehicles::VehicleAction::Stop)
+                .unwrap();
+            let w = resume(&save, &w);
+            // Exiting via `set_down` onto `orders.place` clears the destination.
+            let mut snap = snapshot(&w);
+            let exit_probe = w.clone();
+            let mut exited = exit_probe;
+            exited
+                .vehicle_action(1, crt_core::vehicles::VehicleAction::Exit)
+                .unwrap();
+            let landed = exited.npc(alex).unwrap().position;
+            let npc = snap["community"]["npcs"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|n| n["id"] == json!(alex))
+                .unwrap();
+            npc["features"] = json!({"orders": {"place": {"x": landed.x, "y": landed.y}}});
+            let mut with_order = game(&save);
+            with_order
+                .restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
+                .unwrap();
+            with_order
+                .vehicle_action(1, crt_core::vehicles::VehicleAction::Exit)
+                .unwrap();
+            assert_eq!(with_order.npc(alex).unwrap().position, landed);
+            resume(&save, &with_order);
+        }
+    }
+}

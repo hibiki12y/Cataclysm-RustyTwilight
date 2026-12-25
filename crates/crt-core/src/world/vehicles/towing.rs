@@ -460,7 +460,7 @@ impl World<'_> {
         let line = self.vehicle_tows().iter().find(|t| t.involves(id))?.clone();
         self.tows_mut().retain(|t| t.item != line.item);
         for end in [line.tower, line.towed] {
-            self.vehicle_mut(end).unhook();
+            self.unhook_or_defer(end);
         }
         Some(line)
     }
@@ -564,5 +564,75 @@ mod tests {
         assert_eq!(turn_towards(0, 6), 7);
         assert_eq!(turn_towards(7, 0), 0);
         assert_eq!(turn_towards(3, 3), 3);
+    }
+
+    /// What: breaking a tow hook alongside a higher-index part in the same
+    /// batch defers `unhook()` until `settle_broken_parts` drains `waiting`.
+    /// Why: `audit-world` P0-5 (`parts.remove` shifted queued indices).
+    /// How: hold blows on a tower with `[frame, tow_hook, tank]`, break both
+    /// the hook (index 1) and tank (index 2), release blows, and assert both
+    /// indices settle and the partner's working hook is removed afterward.
+    #[test]
+    fn deferred_unhook_preserves_queued_broken_part_indices() {
+        use crate::{Calendar, Catalog, Direction, MapSpec, Survivor, Wave};
+        use serde_json::json;
+        use std::path::Path;
+
+        let data =
+            Catalog::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json")).unwrap();
+        let spec: MapSpec = serde_json::from_value(
+            json!({"rows": vec![".".repeat(12); 12], "fill_ter": "t_pavement"}),
+        )
+        .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 1 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+            .unwrap();
+        w.enable_vehicle_cables().unwrap();
+        let vdata = w.fleet.as_ref().unwrap().data.clone();
+        let mut tower = Vehicle::new(1, "car", "valley", Point { x: 4, y: 4 }, Direction::East);
+        let mut hook1 = super::super::VehiclePart::new("frame_vertical", [0, 0], 100);
+        hook1.systems.tow_hook = true;
+        let mut tank = super::super::VehiclePart::new("tank", [0, 0], 100);
+        tank.fuel = Some("gasoline".into());
+        tank.charges = 50;
+        tower.parts = vec![
+            super::super::VehiclePart::new("frame_vertical", [0, 0], 100),
+            hook1,
+            tank,
+        ];
+        let mut towed = Vehicle::new(2, "car", "valley", Point { x: 2, y: 4 }, Direction::East);
+        let mut hook2 = super::super::VehiclePart::new("frame_vertical", [0, 0], 100);
+        hook2.systems.tow_hook = true;
+        towed.parts = vec![
+            super::super::VehiclePart::new("frame_vertical", [0, 0], 100),
+            hook2,
+        ];
+        let item = w
+            .place_single_by_id(Point { x: 2, y: 1 }, "hd_tow_cable")
+            .unwrap();
+        w.store_cargo(item).unwrap();
+        w.fleet.as_mut().unwrap().state.vehicles = vec![tower, towed];
+        w.tows_mut().push(TowLine {
+            tower: 1,
+            towed: 2,
+            item,
+            cable: "hd_tow_cable".into(),
+            pull: Pull::Front,
+        });
+
+        w.hold_blows();
+        let mut copy = w.vehicle(1).unwrap().clone();
+        w.strike_part(&mut copy, &vdata, 1, super::super::damage::Blow::crash(200));
+        w.strike_part(&mut copy, &vdata, 2, super::super::damage::Blow::crash(200));
+        *w.vehicle_mut(1) = copy;
+        let settled = w.release_blows();
+        let indices: Vec<_> = settled.iter().map(|b| (b.vehicle, b.part)).collect();
+        assert_eq!(indices, vec![(1, 1), (1, 2)]);
+        assert!(w.vehicle_tows().is_empty());
+        assert!(w.vehicle(2).unwrap().tow_hook().is_none());
+        assert_eq!(w.vehicle(1).unwrap().parts[2].charges, 0);
+        assert!(w.snapshot().is_ok());
     }
 }
