@@ -75,6 +75,13 @@ pub enum Happening {
         category: String,
     },
     MycusThreshold,
+    /// A marloss item that the survivor ate (BN `consumes_marloss_item`).
+    MarlossItem {
+        item: String,
+    },
+    /// The survivor crossed the marloss threshold (BN
+    /// `crosses_marloss_threshold`).
+    MarlossThreshold,
 }
 
 /// Longest id or name in a row, in bytes.
@@ -101,13 +108,14 @@ impl Happening {
             }
             Self::Kill { monster: name }
             | Self::KillPerson { name }
-            | Self::Threshold { category: name } => valid_name(name),
+            | Self::Threshold { category: name }
+            | Self::MarlossItem { item: name } => valid_name(name),
             Self::Hurt { amount } => *amount > 0,
             Self::Healed { amount } => *amount != 0,
             Self::SkillLevel { skill, level } => {
                 valid_name(skill) && (1..=MAX_LEVEL).contains(level)
             }
-            Self::Headshot | Self::WokeUp | Self::MycusThreshold => true,
+            Self::Headshot | Self::WokeUp | Self::MycusThreshold | Self::MarlossThreshold => true,
         }
     }
 }

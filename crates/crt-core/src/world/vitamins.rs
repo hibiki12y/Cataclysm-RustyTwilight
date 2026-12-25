@@ -5,8 +5,15 @@
 //! again after every change of a level. BN keeps the levels of residents too,
 //! but gives them no effect, so residents have none here.
 
-use super::{bionics::recycled, gates, needs::TICK, DormantEffect, World, MOVES_PER_TURN};
-use crate::Item;
+use super::{
+    bionics::recycled,
+    consumption::Serving,
+    gates,
+    needs::TICK,
+    suffer::{stream, Suffering},
+    DormantEffect, DoseNote, World, MOVES_PER_TURN,
+};
+use crate::{Item, Side};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -15,6 +22,106 @@ use std::collections::BTreeMap;
 const MOST: i32 = 10_000_000;
 /// The level of toxin buildup at which the body starts to mutate.
 const CASCADE: i32 = 4;
+
+/// BN's message when an effect of a vitamin comes or goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum VitaminNote {
+    BrittleBones,
+    BonesRecovered,
+    Tired,
+    NotAnemic,
+    Blurred,
+    SightReturned,
+    SlowHealing,
+    Healing,
+    Scurvy,
+    ScurvyGone,
+    Unstable,
+    Stable,
+    Weird,
+}
+
+impl VitaminNote {
+    /// BN's `apply_message` of the effect, or its `remove_message`.
+    fn of(effect: &str, gained: bool) -> Option<Self> {
+        use VitaminNote::*;
+        let (apply, remove) = match effect {
+            "hypocalcemia" => (BrittleBones, Some(BonesRecovered)),
+            "anemia" => (Tired, Some(NotAnemic)),
+            "hypovitA" => (Blurred, Some(SightReturned)),
+            "hypovitB" => (SlowHealing, Some(Healing)),
+            "scurvy" => (Scurvy, Some(ScurvyGone)),
+            "hypervitaminosis" => (Unstable, Some(Stable)),
+            "toxin_buildup" => (Weird, None),
+            _ => return None,
+        };
+        if gained {
+            Some(apply)
+        } else {
+            remove
+        }
+    }
+
+    /// The message in Korean and English.
+    pub fn words(self) -> (&'static str, &'static str) {
+        use VitaminNote::*;
+        match self {
+            BrittleBones => (
+                "뼈가 점점 약해집니다.",
+                "Your bones are becoming more brittle.",
+            ),
+            BonesRecovered => (
+                "뼈가 원래 강도를 되찾았습니다.",
+                "Your bones regain their usual strength.",
+            ),
+            Tired => (
+                "점점 피곤하고 기운이 빠집니다.",
+                "You begin feeling increasingly tired and listless.",
+            ),
+            NotAnemic => ("빈혈 기운이 사라졌습니다.", "You no longer feel anemic."),
+            Blurred => (
+                "세세한 것이 잘 안 보입니다.",
+                "You start struggling to make out the finer details.",
+            ),
+            SightReturned => ("시력이 돌아왔습니다.", "Your normal visual acuity returns."),
+            SlowHealing => (
+                "작은 상처도 예사롭지 않습니다.",
+                "Simple wounds are starting to concern you more than usual.",
+            ),
+            Healing => ("상처가 다시 잘 아뭅니다.", "Your wounds now heal normally."),
+            Scurvy => (
+                "괴혈병 증상이 나타납니다.",
+                "You start to develop symptoms of scurvy.",
+            ),
+            ScurvyGone => ("괴혈병이 나았습니다.", "Your scurvy has resolved."),
+            Unstable => (
+                "신진대사가 불안정해집니다.",
+                "Your metabolism becomes unstable.",
+            ),
+            Stable => (
+                "신진대사가 안정됩니다.",
+                "Your metabolism becomes more stable.",
+            ),
+            Weird => ("기분이 이상합니다.", "You feel weird."),
+        }
+    }
+}
+
+/// BN `suffer` with `ROOTS3`, and `Character::rooted` for ROOTS2 and ROOTS3.
+/// BN's water from the roots never comes: it asks for a thirst at or below
+/// `turgid`, which is the least integer.
+pub(super) const ROOTS: Suffering = Suffering {
+    name: "roots3",
+    wave: gates::SM_VITAMINS,
+    applies: |w| {
+        w.vitamins_enabled() && w.has_mutation("ROOTS3") && w.on_plowable_soil() && !w.wears_shoes()
+    },
+    act: |w, _, mut rolls| {
+        if rolls.below(576) == 0 {
+            w.root_minerals();
+        }
+    },
+};
 
 /// The levels that are not zero.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -67,7 +174,112 @@ impl Vitamins {
 }
 
 impl World<'_> {
-    fn vitamins_enabled(&self) -> bool {
+    fn on_plowable_soil(&self) -> bool {
+        self.map
+            .at(self.player)
+            .is_some_and(|c| c.terrain.flags.contains("PLOWABLE"))
+    }
+
+    /// Whether at least `feet` of the two feet are covered (BN
+    /// `wearing_something_on`, used by `footwear_factor` / `Character::rooted`).
+    fn wears_on_feet(&self, feet: usize) -> bool {
+        [Side::Left, Side::Right]
+            .into_iter()
+            .filter(|&side| {
+                self.worn_armor_ids().any(|id| {
+                    self.instance(id)
+                        .and_then(|item| self.armor_stats(item.kind))
+                        .is_some_and(|stats| stats.covers_foot(side))
+                })
+            })
+            .count()
+            >= feet
+    }
+
+    /// BN `Character::is_wearing_shoes(side::LEFT) || is_wearing_shoes(side::RIGHT)`:
+    /// ignores `BELTED`, `PERSONAL`, `AURA`, `SEMITANGIBLE`, and `SKINTIGHT` so
+    /// socks do not block `ROOTS3` (`src/character.cpp:10703-10729`).
+    fn wears_shoes(&self) -> bool {
+        const IGNORED: [&str; 5] = ["BELTED", "PERSONAL", "AURA", "SEMITANGIBLE", "SKINTIGHT"];
+        [Side::Left, Side::Right].into_iter().any(|side| {
+            self.worn_armor_ids().any(|id| {
+                let Some(kind) = self.instance(id).map(|item| item.kind) else {
+                    return false;
+                };
+                self.armor_stats(kind)
+                    .is_some_and(|stats| stats.covers_foot(side))
+                    && self
+                        .item_definition(kind)
+                        .is_some_and(|def| !IGNORED.iter().any(|&f| def.flags.contains(f)))
+            })
+        })
+    }
+
+    /// Whether a rooted wait slice must tick second by second so `rooted()`
+    /// interleaves identically with vitamin decay across split waits.
+    pub(super) fn rooted_due(&self) -> bool {
+        self.vitamins_enabled()
+            && (self.has_mutation("ROOTS2") || self.has_mutation("ROOTS3"))
+            && self.on_plowable_soil()
+            && !self.wears_on_feet(2)
+    }
+
+    fn root_minerals(&mut self) {
+        self.change_vitamin("iron", 1, true);
+        self.change_vitamin("calcium", 1, true);
+        self.raise_root_health();
+    }
+
+    fn raise_root_health(&mut self) {
+        let symptoms = self.needs.as_mut().and_then(|n| n.effect_symptoms.as_mut());
+        if let Some(symptoms) = symptoms {
+            symptoms.raise_health_target(5, 50);
+        }
+    }
+
+    /// BN `Character::rooted`, once for each second of a wait.
+    pub(super) fn rooted(&mut self, start: u64) {
+        if !self.vitamins_enabled() || !(self.has_mutation("ROOTS2") || self.has_mutation("ROOTS3"))
+        {
+            return;
+        }
+        let seed = self.environment.as_ref().map_or(0, |e| e.seed);
+        let second = u64::from(MOVES_PER_TURN);
+        for at in start / second + 1..=self.elapsed_moves / second {
+            // BN: shoes on both feet keep the roots in.
+            if self.hp == 0 || !self.on_plowable_soil() || self.wears_on_feet(2) {
+                return;
+            }
+            if stream(seed, "rooted", at).below(96) == 0 {
+                self.change_vitamin("iron", 1, true);
+                self.change_vitamin("calcium", 1, true);
+            }
+            self.raise_root_health();
+        }
+    }
+
+    /// BN `eff_fun_bleed`: a bleed that hurts also costs iron.
+    pub(super) fn bleed_iron(&mut self, seconds: &[u64]) {
+        if !self.vitamins_enabled() {
+            return;
+        }
+        let seed = self.environment.as_ref().map_or(0, |e| e.seed);
+        let mut last = (0, 0);
+        for &at in seconds {
+            last = (at, if last.0 == at { last.1 + 1 } else { 0 });
+            let lost = 1 + stream(seed, "bleed_iron", at * 8 + last.1).below(4) as i32;
+            self.change_vitamin("iron", -lost, false);
+        }
+    }
+
+    /// BN `vomit` empties the stomach, its vitamins too.
+    pub(super) fn vomit_vitamins(&mut self) {
+        if self.vitamins_enabled() {
+            self.vitamins.stomach.clear();
+        }
+    }
+
+    pub(super) fn vitamins_enabled(&self) -> bool {
         self.in_wave(gates::SM_VITAMINS) && self.needs.is_some()
     }
 
@@ -107,7 +319,25 @@ impl World<'_> {
         } else {
             next.max(min)
         };
+        let before = kind.severity(self.vitamin_level(id));
+        let (deficiency, excess) = (kind.deficiency.clone(), kind.excess.clone());
         Vitamins::set(&mut self.vitamins.levels, id, next);
+        let after = self
+            .map
+            .catalog()
+            .vitamin_kind(id)
+            .map_or(0, |k| k.severity(self.vitamin_level(id)));
+        for (effect, was, is) in [
+            (deficiency, before > 0, after > 0),
+            (excess, before < 0, after < 0),
+        ] {
+            if was == is {
+                continue;
+            }
+            if let Some(note) = effect.and_then(|effect| VitaminNote::of(&effect, is)) {
+                self.push_dose_note(DoseNote::Vitamin(note));
+            }
+        }
     }
 
     /// BN `eff_fun_toxin_buildup`: the top stage uses up the toxin and starts
@@ -150,31 +380,20 @@ impl World<'_> {
     }
 
     /// Put the vitamins of one serving into the stomach, with the factors of
-    /// the traits for its materials.
-    pub(super) fn ingest_vitamins(&mut self, kind: Item) {
+    /// the traits for its materials. When `dish_vitamins` is provided (from
+    /// [`World::component_vitamins`] before the item was removed), use that
+    /// component sum instead of the item's default vitamins.
+    pub(super) fn ingest_vitamins(
+        &mut self,
+        kind: Item,
+        dish_vitamins: Option<BTreeMap<String, i32>>,
+    ) {
         if !self.vitamins_enabled() {
             return;
         }
-        let Some(mut food) = self
-            .map
-            .catalog()
-            .food_details(kind)
-            .map(|d| d.vitamins.clone())
-        else {
+        let food = dish_vitamins.unwrap_or_else(|| self.default_absorbed_vitamins(kind));
+        if food.is_empty() {
             return;
-        };
-        let materials = self.item_definition(kind).map(|d| &d.materials);
-        for mutation in self.mutations() {
-            for (material, factors) in &mutation.traits.vitamins_absorb_multi {
-                if material != "all" && !materials.is_some_and(|m| m.contains(material)) {
-                    continue;
-                }
-                for (id, amount) in &mut food {
-                    if let Some(factor) = factors.get(id) {
-                        *amount = (f64::from(*amount) * factor) as i32;
-                    }
-                }
-            }
         }
         // A tapeworm takes half, and BN rounds the half of a vitamin up.
         let tapeworm = self
@@ -190,6 +409,71 @@ impl World<'_> {
             let held = held.saturating_add(amount).clamp(-MOST, MOST);
             Vitamins::set(&mut self.vitamins.stomach, &id, held);
         }
+    }
+
+    /// Sum saved crafting component vitamins divided by `recipe_charges`
+    /// rounding up (BN `compute_effective_nutrients`, `src/item.cpp:6310-6322`),
+    /// unless the item carries `NUTRIENT_OVERRIDE`. Called while the item is
+    /// still in the world.
+    pub(super) fn component_vitamins(&self, serving: &Serving) -> Option<BTreeMap<String, i32>> {
+        if !self.vitamins_enabled() || self.has_item_flag(serving.kind, "NUTRIENT_OVERRIDE") {
+            return None;
+        }
+        let state = self
+            .item_state(serving.item?)
+            .filter(|state| !state.components.is_empty())?;
+        let mut tally = BTreeMap::<String, i64>::new();
+        for comp in &state.components {
+            let Some(kind) = self.map.catalog().item_kind(&comp.id) else {
+                continue;
+            };
+            let sign = if self.has_item_flag(kind, "BYPRODUCT") {
+                -1_i64
+            } else {
+                1_i64
+            };
+            let count = i64::from(comp.count);
+            for (id, amount) in self.default_absorbed_vitamins(kind) {
+                let entry = tally.entry(id).or_insert(0);
+                *entry = entry.saturating_add(i64::from(amount).saturating_mul(count) * sign);
+            }
+        }
+        let den = i64::from(state.recipe_charges.max(1));
+        Some(
+            tally
+                .into_iter()
+                .filter_map(|(id, num)| {
+                    let divided = num.saturating_add(den - 1) / den;
+                    (divided != 0)
+                        .then(|| (id, divided.clamp(i64::from(-MOST), i64::from(MOST)) as i32))
+                })
+                .collect(),
+        )
+    }
+
+    fn default_absorbed_vitamins(&self, kind: Item) -> BTreeMap<String, i32> {
+        let Some(mut food) = self
+            .map
+            .catalog()
+            .food_details(kind)
+            .map(|d| d.vitamins.clone())
+        else {
+            return BTreeMap::new();
+        };
+        let materials = self.item_definition(kind).map(|d| &d.materials);
+        for mutation in self.mutations() {
+            for (material, factors) in &mutation.traits.vitamins_absorb_multi {
+                if material != "all" && !materials.is_some_and(|m| m.contains(material)) {
+                    continue;
+                }
+                for (id, amount) in &mut food {
+                    if let Some(factor) = factors.get(id) {
+                        *amount = (f64::from(*amount) * factor) as i32;
+                    }
+                }
+            }
+        }
+        food
     }
 
     /// One five-minute step of BN's `stomach_contents::digest`.

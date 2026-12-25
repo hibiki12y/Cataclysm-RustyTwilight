@@ -741,7 +741,12 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
         let item = name(world, report.before);
         let mut ko = Vec::new();
         let mut en = Vec::new();
-        if !world.dose_notes().is_empty() {
+        // A vitamin message comes besides the words of the drug.
+        if world
+            .dose_notes()
+            .iter()
+            .any(|n| !matches!(n, crt_core::DoseNote::Vitamin(_)))
+        {
             for &note in world.dose_notes() {
                 ko.push(super::needs::dose_note_words(Language::Ko, world, note));
                 en.push(super::needs::dose_note_words(Language::En, world, note));
@@ -760,20 +765,12 @@ pub(crate) fn done(world: &World, report: UseReport, action: &UseAction) -> Mess
             };
             ko.push(format!("{item}: 복용했습니다."));
             en.push(eng);
+            for &note in world.dose_notes() {
+                ko.push(super::needs::dose_note_words(Language::Ko, world, note));
+                en.push(super::needs::dose_note_words(Language::En, world, note));
+            }
         }
-        let tone = if world.dose_notes().iter().any(|n| {
-            matches!(
-                n,
-                crt_core::DoseNote::TooMuch
-                    | crt_core::DoseNote::Hollow
-                    | crt_core::DoseNote::Shakes
-                    | crt_core::DoseNote::Dread
-            )
-        }) {
-            Tone::Warn
-        } else {
-            Tone::Good
-        };
+        let tone = dose_tone(world.dose_notes());
         return Message::new(tone, &ko.join(" "), &en.join(" "));
     }
     match action.action.as_str() {
@@ -965,6 +962,27 @@ fn remedy(care: CareReport) -> Message {
     Message::new(tone, &ko.join(" "), &en.join(" "))
 }
 
+/// The tone of drug and vitamin notices: deficiency and excess warn.
+fn dose_tone(notes: &[crt_core::DoseNote]) -> Tone {
+    use crt_core::{DoseNote, VitaminNote::*};
+    if notes.iter().any(|n| {
+        matches!(
+            n,
+            DoseNote::TooMuch
+                | DoseNote::Hollow
+                | DoseNote::Shakes
+                | DoseNote::Dread
+                | DoseNote::Vitamin(
+                    BrittleBones | Tired | Blurred | SlowHealing | Scurvy | Unstable | Weird
+                )
+        )
+    }) {
+        Tone::Warn
+    } else {
+        Tone::Good
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -994,5 +1012,65 @@ mod tests {
             remedy(care).text(Language::En),
             "You cauterize yourself. It itches a little. Your wound still aches."
         );
+    }
+
+    /// What: every `VitaminNote` renders in Korean and English, and warning
+    /// deficiency/excess notes use `Tone::Warn` while recovery notes stay
+    /// `Tone::Good`. Why: a deficiency warning must not look like good news.
+    /// How: check `dose_note_words` on all 13 variants and `done` tone across
+    /// a bad and a recovery note.
+    #[test]
+    fn vitamin_notes_word_both_languages_and_warn_on_bad_states() {
+        use crt_core::{DoseNote, VitaminNote::*};
+        let bad = [
+            BrittleBones,
+            Tired,
+            Blurred,
+            SlowHealing,
+            Scurvy,
+            Unstable,
+            Weird,
+        ];
+        let good = [
+            BonesRecovered,
+            NotAnemic,
+            SightReturned,
+            Healing,
+            ScurvyGone,
+            Stable,
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = crt_core::Catalog::load_for_mission(&root).unwrap();
+        let spec: crt_core::MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["."],"fill_ter":"t_floor"})).unwrap();
+        let world = World::new(spec.build(&data).unwrap(), crt_core::Point { x: 0, y: 0 }).unwrap();
+        for note in bad.iter().chain(&good) {
+            let ko = super::super::needs::dose_note_words(
+                Language::Ko,
+                &world,
+                DoseNote::Vitamin(*note),
+            );
+            let en = super::super::needs::dose_note_words(
+                Language::En,
+                &world,
+                DoseNote::Vitamin(*note),
+            );
+            assert!(!ko.is_empty() && !en.is_empty(), "{note:?}");
+            assert_ne!(ko, en, "{note:?}");
+        }
+        for note in bad {
+            assert_eq!(
+                dose_tone(&[DoseNote::Vitamin(note)]),
+                Tone::Warn,
+                "{note:?}"
+            );
+        }
+        for note in good {
+            assert_eq!(
+                dose_tone(&[DoseNote::Vitamin(note)]),
+                Tone::Good,
+                "{note:?}"
+            );
+        }
     }
 }

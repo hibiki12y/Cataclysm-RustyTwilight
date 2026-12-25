@@ -4,6 +4,7 @@
 use super::{Item, Outcome, World};
 use crate::{world::consumption::Serving, FoodStats};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -375,8 +376,10 @@ impl World<'_> {
         }
         self.use_before_eating(&serving)?;
         let meal = self.meal_plan(&serving);
+        // Read saved crafting components before `remove_portion` drops the item.
+        let dish_vitamins = self.component_vitamins(&serving);
         self.remove_portion(id, food);
-        self.swallow(&serving);
+        self.swallow(&serving, dish_vitamins);
         self.finish_meal(meal);
         #[cfg(feature = "lua")]
         {
@@ -415,11 +418,11 @@ impl World<'_> {
     pub(in crate::world) fn ingest_serving(&mut self, kind: Item, stats: FoodStats, poison: u8) {
         let serving = Serving::fresh(kind, stats, poison);
         let meal = self.meal_plan(&serving);
-        self.swallow(&serving);
+        self.swallow(&serving, None);
         self.finish_meal(meal);
     }
 
-    fn swallow(&mut self, serving: &Serving) {
+    fn swallow(&mut self, serving: &Serving, dish_vitamins: Option<BTreeMap<String, i32>>) {
         let (kind, stats) = (serving.kind, serving.stats);
         if self.fungicide(kind) {
             let mut needs = self.needs().expect("survival").clone();
@@ -443,7 +446,7 @@ impl World<'_> {
         }
         let serving = &self.diet_serving(*serving);
         self.effects_before(serving);
-        self.digest(serving);
+        self.digest(serving, dish_vitamins);
         self.effects_after(serving);
     }
 

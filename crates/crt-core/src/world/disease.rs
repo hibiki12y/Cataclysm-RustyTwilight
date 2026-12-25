@@ -91,6 +91,8 @@ pub(super) struct WoundCare<'a> {
     health: i32,
     pub(super) resistant: bool,
     phase: u64,
+    /// The seconds in which a bleed hurt.
+    pub(super) bled: Vec<u64>,
 }
 
 impl<'a> WoundCare<'a> {
@@ -100,6 +102,7 @@ impl<'a> WoundCare<'a> {
             health: 0,
             resistant: false,
             phase,
+            bled: Vec::new(),
         };
         if let Some(n) = needs.filter(|n| n.disease.is_some()) {
             care.health = n.health;

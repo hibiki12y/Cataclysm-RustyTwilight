@@ -165,7 +165,11 @@ impl World<'_> {
         };
         let mut rolls = self.marloss_rolls(serving);
         match food {
-            Food::Marloss(color) => self.marloss_common(color, &mut rolls),
+            Food::Marloss(color) => {
+                let item = self.item_id(serving.kind).to_owned();
+                self.happened(Happening::MarlossItem { item });
+                self.marloss_common(color, &mut rolls);
+            }
             Food::Mycus => self.eat_mycus(&mut rolls),
             Food::Datura => self.eat_datura(&mut rolls),
             Food::Honeycomb => self.leave_wax(),
@@ -345,6 +349,7 @@ impl World<'_> {
         self.marloss_sleep(sleep);
         self.end_marloss_colors();
         self.marloss_mutation(MarlossOp::Grant("THRESH_MARLOSS".into()));
+        self.happened(Happening::MarlossThreshold);
         self.set_marloss_terrain(self.player);
         self.marloss_note(MarlossNote::Threshold);
     }

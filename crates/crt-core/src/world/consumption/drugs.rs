@@ -67,6 +67,7 @@ pub enum DoseDenial {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DoseNote {
     Marloss(super::MarlossNote),
+    Vitamin(crate::world::VitaminNote),
     TooMuch,
     Hollow,
     Shakes,

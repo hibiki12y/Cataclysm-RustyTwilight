@@ -60,6 +60,17 @@ impl EffectSymptoms {
         }
     }
 
+    /// BN `mod_healthy_mod` upwards: the cap holds in the same way.
+    pub(super) fn raise_health_target(&mut self, amount: i16, cap: i16) {
+        let target = i32::from(self.health_target) * SCALE + self.target_fraction;
+        let cap = i32::from(cap) * SCALE;
+        if target < cap {
+            let raised = (target + i32::from(amount) * SCALE).min(cap);
+            self.health_target = (raised / SCALE) as i16;
+            self.target_fraction = raised % SCALE;
+        }
+    }
+
     /// Sleep that falls on the survivor. BN adds up the time of two.
     pub(super) fn add_forced_sleep(&mut self, seconds: u32, second: u64) {
         self.pending_sleep_seconds = (self.pending_sleep_seconds + seconds).min(86400);

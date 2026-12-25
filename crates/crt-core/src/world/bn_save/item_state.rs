@@ -215,6 +215,21 @@ pub(in crate::world::bn_save) fn read_item_extras(
     gear: &mut StartingItem,
 ) -> Result<()> {
     let components = read_components(raw, id)?;
+    let recipe_charges = match raw.get("recipe_charges") {
+        Some(v) => {
+            let n = v
+                .as_i64()
+                .filter(|&n| n >= 1)
+                .map(|n| n.min(i64::from(u32::MAX)) as u32)
+                .with_context(|| format!("invalid BN item {id}: recipe_charges"))?;
+            if n > 1 {
+                n
+            } else {
+                0
+            }
+        }
+        None => 0,
+    };
     let irradiation = match raw.get(IRRADIATION) {
         Some(v) => {
             let n = v
@@ -246,6 +261,7 @@ pub(in crate::world::bn_save) fn read_item_extras(
     let bonuses = read_bonuses(raw, id)?;
 
     if components.is_empty()
+        && recipe_charges == 0
         && irradiation == 0
         && techniques.is_empty()
         && light.is_none()
@@ -257,6 +273,7 @@ pub(in crate::world::bn_save) fn read_item_extras(
     }
     let state = gear.native.get_or_insert_with(NativeItemState::default);
     state.components = components;
+    state.recipe_charges = recipe_charges;
     state.irradiation = irradiation;
     state.techniques = techniques;
     state.light = light;
@@ -334,6 +351,39 @@ mod tests {
         let bad = json!({"typeid": "bad_rock", "light": -5});
         let err = read_light(&bad, "bad_rock").unwrap_err().to_string();
         assert!(err.contains("bad_rock"), "{err}");
+    }
+
+    /// What: `recipe_charges` parses values above 1, normalizes 1 to 0, rejects
+    /// 0 and negative numbers, and treats any non-zero saved value as import
+    /// state while rejecting non-canonical 1. Why: a tampered `0.209.0` save
+    /// must not smuggle `recipe_charges: 1` past `valid()` or
+    /// `ITEMS_IMPORT_STATE`. How: call `read_item_extras`, `valid()`, and
+    /// `carries_import_state()` on each case.
+    #[test]
+    fn recipe_charges_normalizes_and_validates() {
+        let parse = |raw: Value| {
+            let mut gear = StartingItem {
+                id: "soup_veggy".into(),
+                ..Default::default()
+            };
+            read_item_extras(&raw, "soup_veggy", &mut gear).map(|()| gear.native)
+        };
+        let four = parse(json!({"recipe_charges": 4})).unwrap().unwrap();
+        assert_eq!(four.recipe_charges, 4);
+        assert!(four.valid());
+        assert!(four.carries_import_state());
+
+        assert!(parse(json!({"recipe_charges": 1})).unwrap().is_none());
+        assert!(parse(json!({"recipe_charges": 0})).is_err());
+        assert!(parse(json!({"recipe_charges": -1})).is_err());
+
+        let one = NativeItemState {
+            recipe_charges: 1,
+            ..Default::default()
+        };
+        assert!(!one.valid());
+        assert!(one.carries_import_state());
+        assert!(!NativeItemState::default().carries_import_state());
     }
 
     /// What: `I20` state roundtrips snapshots on `Wave::CURRENT`, applies

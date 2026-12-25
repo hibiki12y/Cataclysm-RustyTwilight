@@ -176,6 +176,7 @@ impl Injuries {
                     happened.push(super::hurt_of(hurt));
                     lost += hurt;
                     self.pain = self.pain.saturating_add(1);
+                    wounds.bled.push(second);
                     if part.is_vital() && state.hp == 0 {
                         return lost;
                     }

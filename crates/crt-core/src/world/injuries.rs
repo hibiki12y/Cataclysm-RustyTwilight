@@ -413,6 +413,7 @@ impl Injuries {
                     happened.push(hurt_of(hurt));
                     lost += hurt;
                     self.pain = self.pain.saturating_add(1);
+                    care.bled.push(turn);
                     if part.is_vital() && state.hp == 0 {
                         break;
                     }
@@ -1036,6 +1037,11 @@ impl World<'_> {
         };
         // BN waits with `ACT_WAIT`, which refuels too.
         let tends = matches!(until, Until::Fed | Until::News | Until::Tending(_));
+        // BN `player_activity::do_turn` ticks `rooted()` on rooted activities.
+        let rooted_act = matches!(
+            until,
+            Until::Done | Until::News | Until::Fed | Until::Idle(_) | Until::Tending(_)
+        );
         let damage = self.damage_taken;
         let blocked = self.blocked_damage;
         let trapped = self.trap_alert();
@@ -1050,6 +1056,7 @@ impl World<'_> {
                 && self.active_explosives().is_empty()
                 && !self.injuries.as_ref().is_some_and(Injuries::has_effects)
                 && !self.vehicles_sounding()
+                && !(rooted_act && self.rooted_due())
             {
                 moves
             } else {
@@ -1071,6 +1078,9 @@ impl World<'_> {
             let slice = self.until_refuel(tends, slice);
             let start = self.elapsed_moves;
             self.advance_clock(Outcome::Waited, 0, slice, load);
+            if rooted_act {
+                self.rooted(start);
+            }
             moves -= slice;
             let nearby = |p: crate::Point| {
                 p.x.abs_diff(self.player.x).max(p.y.abs_diff(self.player.y)) <= 5 && self.can_see(p)
@@ -1238,9 +1248,11 @@ impl World<'_> {
                 break;
             }
         }
+        let bled = std::mem::take(&mut care.bled);
         for event in happened {
             self.happened(event);
         }
+        self.bleed_iron(&bled);
         if injured {
             self.reset_aim();
         }

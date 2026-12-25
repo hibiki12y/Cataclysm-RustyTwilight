@@ -83,7 +83,7 @@ const EVENTS: [&str; 62] = [
 ];
 
 /// The events that CRT counts. A statistic that needs another one has no value.
-const RECORDED: [&str; 11] = [
+const RECORDED: [&str; 13] = [
     "avatar_moves",
     "character_gets_headshot",
     "character_heals_damage",
@@ -91,6 +91,8 @@ const RECORDED: [&str; 11] = [
     "character_kills_monster",
     "character_takes_damage",
     "character_wakes_up",
+    "consumes_marloss_item",
+    "crosses_marloss_threshold",
     "crosses_mutation_threshold",
     "crosses_mycus_threshold",
     "gains_skill_level",
@@ -183,6 +185,10 @@ impl Happening {
                 vec![who, ("category", text(category))],
             ),
             Self::MycusThreshold => ("crosses_mycus_threshold", vec![who]),
+            Self::MarlossItem { item } => {
+                ("consumes_marloss_item", vec![who, ("itype", text(item))])
+            }
+            Self::MarlossThreshold => ("crosses_marloss_threshold", vec![who]),
         };
         let fields = fields.into_iter().map(|(k, v)| (k.to_owned(), v));
         (kind, fields.collect())
