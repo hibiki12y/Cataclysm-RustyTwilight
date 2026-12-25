@@ -137,11 +137,20 @@ fn contamination_and_mixing_rules_match_bn() {
     assert!(multi.stored_by_type.contains_key("water"));
     assert!(multi.stored_by_type.contains_key("water_clean"));
 
-    // Tank assignment persists and can be cleared.
-    m.fluid_assign_tank_liquid(t1, "water_clean").unwrap();
-    assert_eq!(m.fluid_assigned_tank_liquid(t1), Some("water_clean"));
-    m.fluid_unassign_tank_liquid(t1).unwrap();
-    assert_eq!(m.fluid_assigned_tank_liquid(t1), None);
+    // Autofill assigns t1 to water and t2 to water_clean, refusing a conflict.
+    let t2 = p(3, 1);
+    assert_eq!(m.fluid_assigned_tank_liquid(t1), Some("water"));
+    assert_eq!(m.fluid_assigned_tank_liquid(t2), Some("water_clean"));
+    assert!(m.fluid_assign_tank_liquid(t1, "water_clean").is_err());
+
+    // Manual tank assignment persists and can be cleared on a free tank.
+    let mut fresh_rows = empty_rows(4, 8);
+    fresh_rows[1] = "..TT....".to_owned();
+    let mut f = world(Wave::CURRENT, fresh_rows);
+    f.fluid_assign_tank_liquid(t1, "water_clean").unwrap();
+    assert_eq!(f.fluid_assigned_tank_liquid(t1), Some("water_clean"));
+    f.fluid_unassign_tank_liquid(t1).unwrap();
+    assert_eq!(f.fluid_assigned_tank_liquid(t1), None);
 }
 
 /// Earlier waves reject fluid network API calls and snapshots containing

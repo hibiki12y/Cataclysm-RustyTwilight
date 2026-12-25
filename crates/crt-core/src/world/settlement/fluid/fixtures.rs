@@ -44,7 +44,7 @@ fn words(ko: &str, en: &str) -> Words {
     Words::new(ko, en)
 }
 
-fn liquid_name(id: &str) -> Words {
+pub(super) fn liquid_name(id: &str) -> Words {
     match id {
         "water" => words("물", "water"),
         "water_clean" => words("깨끗한 물", "clean water"),
@@ -80,6 +80,8 @@ impl Subsystem for Fixtures {
             return;
         }
         world.prune_fluid_fixtures();
+        world.prune_fluid_tanks();
+        world.clamp_fluid_stores();
         world.run_fluid_machines(start);
     }
 
@@ -134,6 +136,17 @@ impl World<'_> {
         for (zone, key) in stale {
             self.forget_fixture(&zone, key);
         }
+    }
+
+    /// A fixture that BN had plumbed already.
+    pub(super) fn install_fixture_liquid(&mut self, zone: String, key: u32, liquid: String) {
+        self.features
+            .fluid_fixtures
+            .get_or_insert_with(Default::default)
+            .assigned
+            .entry(zone)
+            .or_default()
+            .insert(key, liquid);
     }
 
     fn forget_fixture(&mut self, zone: &str, key: u32) {
@@ -399,6 +412,23 @@ impl World<'_> {
     fn fixture_fill(&self, order: &Order) -> Result<(u64, Item, u16), Words> {
         let at = fixture_square(order)?;
         let (kind, _, charges) = self.fixture_supply(at)?;
+        self.vessel_of_order(order, kind, charges)
+    }
+
+    fn fixture_vessels(&self, p: Point) -> Vec<Choice> {
+        match self.fixture_supply(p) {
+            Ok((kind, liquid, _)) => self.vessel_choices(kind, &liquid),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The vessel that the order picked and how much of `charges` it takes.
+    pub(super) fn vessel_of_order(
+        &self,
+        order: &Order,
+        kind: Item,
+        charges: u32,
+    ) -> Result<(u64, Item, u16), Words> {
         let none = || words("담을 용기가 없습니다.", "You have no room for it.");
         let id: u64 = order.pick.parse().map_err(|_| none())?;
         let reach = self
@@ -411,10 +441,8 @@ impl World<'_> {
             .ok_or_else(none)
     }
 
-    fn fixture_vessels(&self, p: Point) -> Vec<Choice> {
-        let Ok((kind, liquid, _)) = self.fixture_supply(p) else {
-            return Vec::new();
-        };
+    /// A choice for each sort of vessel in reach that takes the liquid.
+    pub(super) fn vessel_choices(&self, kind: Item, liquid: &str) -> Vec<Choice> {
         let mut found: Vec<_> = self
             .instances()
             .filter(|i| {
@@ -431,7 +459,7 @@ impl World<'_> {
             seen.push(like);
             new
         });
-        let name = liquid_name(&liquid);
+        let name = liquid_name(liquid);
         found
             .into_iter()
             .map(|i| {
@@ -519,9 +547,10 @@ pub(in crate::world) const FILL: Job = Job {
         None => Vec::new(),
     },
     plan: |world, order| {
-        let (_, _, amount) = world.fixture_fill(order)?;
+        world.fixture_fill(order)?;
+        // BN `handle_liquid` into a container.
         Ok(Plan {
-            moves: 100 * u32::from(amount),
+            moves: 100,
             ..Plan::default()
         })
     },

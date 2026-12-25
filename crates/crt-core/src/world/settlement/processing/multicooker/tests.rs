@@ -267,6 +267,35 @@ fn an_older_campaign_has_no_cooker() {
     assert!(!saved.to_string().contains("cookers"));
 }
 
+/// What: dragging a running multicooker carries its job to the new square and
+/// keeps it across a save. Why: BN moves furniture variables with the cooker.
+/// How: start cooking, move the cooker to an adjacent square, reload, finish.
+#[test]
+fn a_dragged_cooker_keeps_its_job_across_a_save() {
+    let mut w = kitchen(Wave::CURRENT, 1000);
+    let mut strong = crate::Survivor::new(data());
+    strong.strength = 12;
+    w.set_survivor(strong).unwrap();
+    run(&mut w, PLAIN, "multicooker_start", "meat_cooked", 1);
+    let finishes_at = w.cooker_job(PLAIN).unwrap().finishes_at;
+    let moved_to = Point { x: 2, y: 2 };
+    w.move_furniture(PLAIN, moved_to).unwrap();
+    assert!(w.cooker_job(PLAIN).is_none());
+    assert_eq!(w.cooker_job(moved_to).unwrap().finishes_at, finishes_at);
+
+    let snapshot = w.snapshot().unwrap();
+    let mut loaded = yard(Wave::CURRENT);
+    let mut strong = crate::Survivor::new(data());
+    strong.strength = 12;
+    loaded.set_survivor(strong).unwrap();
+    loaded
+        .restore_snapshot(&snapshot, |_| anyhow::bail!("no zone"))
+        .unwrap();
+    pass_seconds(&mut loaded, 900);
+    run(&mut loaded, moved_to, "multicooker_take", "", 0);
+    assert_eq!(count(&loaded, "meat_cooked"), 1);
+}
+
 /// A save with an impossible job is refused.
 #[test]
 fn a_tampered_job_is_refused() {

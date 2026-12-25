@@ -7,9 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{edge, is_supported_liquid, orthogonal, stored_total, FluidNetworks, FluidOmt};
+use super::{edge, index, is_supported_liquid, orthogonal, stored_total, FluidNetworks, FluidOmt};
 use super::{WATER, WATER_CLEAN};
+use crate::catalog::FluidRule;
 use crate::world::{gates, World};
+use crate::Point;
 
 /// Links and stored millilitres of the BN grids of the imported area.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -45,7 +47,7 @@ impl NativeFluids {
 
 /// BN `reduce_storage`: water goes first, then clean water, then the other
 /// liquids in the order of their ids.
-fn reduce(store: &mut BTreeMap<String, u64>, mut excess: u64) {
+pub(super) fn reduce(store: &mut BTreeMap<String, u64>, mut excess: u64) {
     let mut order = vec![WATER.to_owned(), WATER_CLEAN.to_owned()];
     order.extend(
         store
@@ -98,5 +100,64 @@ impl World<'_> {
         }
         self.prune_fluid_networks();
         Ok(())
+    }
+
+    /// BN keeps the liquid of a tank or a fixture in the variables of its
+    /// furniture (`fluid_grid_assigned_liquid`).
+    pub(in crate::world) fn install_native_fluid_names<'v>(
+        &mut self,
+        vars: impl Fn([i32; 3]) -> Option<&'v BTreeMap<String, String>>,
+    ) {
+        if self.settlement.is_none()
+            || !self.in_wave(gates::B_FLUID_STORAGE)
+            || !self.in_wave(gates::W_FLUID_NETWORK)
+        {
+            return;
+        }
+        let mut tanks = Vec::new();
+        let mut fixtures = Vec::new();
+        for zone in self.visited_zones() {
+            let Some(map) = self.zone_map(zone) else {
+                continue;
+            };
+            for y in 0..map.height() {
+                for x in 0..map.width() {
+                    let p = Point { x, y };
+                    let Some(furniture) = map.at(p).and_then(|c| c.furniture) else {
+                        continue;
+                    };
+                    let Some(liquid) = map
+                        .absolute_position(p)
+                        .and_then(&vars)
+                        .and_then(|v| v.get("fluid_grid_assigned_liquid"))
+                        .filter(|id| is_supported_liquid(self, id))
+                    else {
+                        continue;
+                    };
+                    let key = index(map, p);
+                    let row = (zone.to_owned(), key, liquid.clone());
+                    if furniture.site.tank_ml.is_some() {
+                        tanks.push(row);
+                    } else if matches!(
+                        furniture.site.fluid.as_deref(),
+                        Some(FluidRule::Fixture { liquids }) if liquids.contains(liquid)
+                    ) {
+                        fixtures.push(row);
+                    }
+                }
+            }
+        }
+        for (zone, key, liquid) in tanks {
+            self.fluid_networks_mut()
+                .assigned
+                .entry(zone)
+                .or_default()
+                .insert(key, liquid);
+        }
+        if self.in_wave(gates::W_FLUID_FIXTURES) {
+            for (zone, key, liquid) in fixtures {
+                self.install_fixture_liquid(zone, key, liquid);
+            }
+        }
     }
 }

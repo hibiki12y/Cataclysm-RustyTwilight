@@ -33,7 +33,7 @@ fn world(wave: Wave, row: &str, hour: u8) -> World<'static> {
             "K": "f_sink", "H": "f_shower", "A": "f_bathtub",
             "T": "f_standing_tank_plumbed", "P": "f_electric_well_pump_on",
             "U": "f_water_purifier_on", "R": "f_rain_collector_plumbed",
-            "B": "f_battery", "S": "f_solar_unit",
+            "B": "f_battery", "S": "f_solar_unit", "E": "f_standing_tank",
         },
     }))
     .unwrap();
@@ -167,10 +167,11 @@ fn well_pump_fills_the_tanks_while_the_grid_pays() {
 }
 
 /// The purifier turns one litre of water into clean water in each period
-/// with power, and nothing without it.
+/// with power, and nothing without it. Needs a free tank for the clean water
+/// because BN assigns the first tank to `water` on fill.
 #[test]
 fn purifier_cleans_one_litre_each_powered_period() {
-    let mut w = world(Wave::CURRENT, "UTBS", 12);
+    let mut w = world(Wave::CURRENT, "UTTBS", 12);
     let omt = w.fluid_omt_of(p(0));
     w.fluid_add_liquid_charges(omt, "water", 10).unwrap();
     let before = water(&w, "water");
@@ -181,7 +182,7 @@ fn purifier_cleans_one_litre_each_powered_period() {
     assert_eq!(water(&w, "water_clean"), before);
     assert_eq!(water(&w, "water"), 0);
 
-    let mut dark = world(Wave::CURRENT, "UTB.", 0);
+    let mut dark = world(Wave::CURRENT, "UTTB.", 0);
     dark.fluid_add_liquid_charges(omt, "water", 10).unwrap();
     dark.advance_time(2 * PERIOD).unwrap();
     assert_eq!(water(&dark, "water_clean"), 0);
@@ -270,4 +271,187 @@ fn an_older_campaign_does_not_change() {
     assert_eq!(water(&w, "water"), 0);
     let raw = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
     assert!(!raw.contains("fluid"));
+}
+
+/// A plumbed tank gives out its assigned liquid on the spot: one drink takes
+/// one charge of the network and quenches, and a bottle takes what it has
+/// room for. The menu offers neither before the tank has a liquid. A save in
+/// between keeps the store.
+#[test]
+fn a_tank_is_drunk_from_and_fills_a_bottle() {
+    let row = "T..";
+    let mut w = world(Wave::CURRENT, row, 12);
+    let omt = w.fluid_omt_of(p(0));
+    let taps = |w: &World<'_>| -> Vec<&str> {
+        w.work_offers(Worker::Survivor, &Target::Square(p(0)))
+            .into_iter()
+            .map(|o| o.job.id)
+            .filter(|&id| id == "tank_drink" || id == "tank_fill")
+            .collect()
+    };
+    assert!(taps(&w).is_empty());
+    w.fluid_assign_tank_liquid(p(0), "water_clean").unwrap();
+    w.fluid_add_liquid_charges(omt, "water_clean", 40).unwrap();
+    let full = water(&w, "water_clean");
+    let bottle = give(&mut w, "bottle_plastic");
+    assert_eq!(taps(&w), ["tank_drink", "tank_fill"]);
+    let thirst = w.needs().unwrap().thirst;
+    run(&mut w, "tank_drink", p(0));
+    assert_eq!(full - water(&w, "water_clean"), 250);
+    assert!(w.needs().unwrap().thirst < thirst);
+
+    let mut w = resumed(&w, row, 12);
+    run(&mut w, "tank_fill", p(0));
+    assert_eq!(w.contents(bottle).unwrap().charges, 2);
+    assert_eq!(full - water(&w, "water_clean"), 750);
+
+    // Gate closed: a game without the network rules has no tap.
+    let old = world(Wave::of_release("0.209.0").unwrap(), row, 12);
+    assert!(old
+        .work_offers(Worker::Survivor, &Target::Square(p(0)))
+        .iter()
+        .all(|o| !o.job.id.starts_with("tank_")));
+}
+
+/// BN per-liquid room: a tank takes the liquid that the network gets (the
+/// autofill of BN), so a pump makes a free tank drinkable without a hose, a
+/// second liquid gets only the other tank, and a broken tank loses its name
+/// and spills what the other tanks cannot hold. A save keeps the names.
+#[test]
+fn tanks_take_names_limit_liquids_and_lose_them_when_broken() {
+    let row = "PTBS";
+    let mut w = world(Wave::CURRENT, row, 12);
+    let tank = p(1);
+    assert_eq!(w.fluid_assigned_tank_liquid(tank), None);
+    w.advance_time(PERIOD).unwrap();
+    assert_eq!(w.fluid_assigned_tank_liquid(tank), Some("water"));
+    assert!(w
+        .work_offers(Worker::Survivor, &Target::Square(tank))
+        .iter()
+        .any(|o| o.job.id == "tank_drink"));
+
+    // 300 litres for each tank: the acid cannot use the water's tank.
+    let row = "TT.";
+    let mut w = world(Wave::CURRENT, row, 12);
+    let omt = w.fluid_omt_of(p(0));
+    assert_eq!(w.fluid_add_liquid_charges(omt, "water", 4).unwrap(), 4);
+    assert_eq!(w.fluid_assigned_tank_liquid(p(0)), Some("water"));
+    assert_eq!(w.fluid_assigned_tank_liquid(p(1)), None);
+    let acid = w.fluid_add_liquid_charges(omt, "acid", u32::MAX).unwrap();
+    assert_eq!(w.fluid_assigned_tank_liquid(p(1)), Some("acid"));
+    assert_eq!(w.fluid_add_liquid_charges(omt, "acid", 1).unwrap(), 0);
+    assert!(acid > 0);
+    let mut w = resumed(&w, row, 12);
+    let sledge = give(&mut w, "hammer_sledge");
+    w.wield_starting_item(sledge).unwrap();
+    for _ in 0..400 {
+        if w.map().at(p(0)).unwrap().furniture.is_none() {
+            break;
+        }
+        w.bash_at(p(0)).unwrap();
+    }
+    assert!(w.map().at(p(0)).unwrap().furniture.is_none(), "not broken");
+    w.advance_time(100).unwrap();
+    assert_eq!(water(&w, "water"), 0);
+    let spilled = data().item_kind("water").unwrap();
+    assert!(w.items_at(p(0)).iter().any(|i| i.0 == spilled));
+    let raw = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+    assert_eq!(raw.matches("\"acid\"").count(), 2, "{raw}");
+}
+
+/// BN `keg`, "Add to fluid grid" and "Disconnect": with the plumber's kit a
+/// standing tank becomes a tank of the network with its liquid in the store,
+/// and comes off again while the other tanks can hold what is stored.
+#[test]
+fn a_standing_tank_is_plumbed_and_unplumbed() {
+    let row = "ET.";
+    let mut w = world(Wave::CURRENT, row, 12);
+    let omt = w.fluid_omt_of(p(0));
+    w.place_single_by_id(p(0), "water").unwrap();
+    let kit = |w: &World<'_>, job: &str| {
+        w.work_offers(Worker::Survivor, &Target::Square(p(0)))
+            .into_iter()
+            .any(|o| o.job.id == job)
+    };
+    assert!(!kit(&w, "tank_connect"), "needs the kit");
+    give(&mut w, "plumber_toolkit");
+    run(&mut w, "tank_connect", p(0));
+    assert_eq!(
+        w.map().at(p(0)).unwrap().furniture.unwrap().id,
+        "f_standing_tank_plumbed"
+    );
+    assert_eq!(w.fluid_assigned_tank_liquid(p(0)), Some("water"));
+    let held = w.fluid_storage_stats_at(omt).stored_by_type["water"];
+    assert!(held > 0);
+
+    let mut w = resumed(&w, row, 12);
+    // The other tank takes the water over.
+    run(&mut w, "tank_disconnect", p(0));
+    assert_eq!(
+        w.map().at(p(0)).unwrap().furniture.unwrap().id,
+        "f_standing_tank"
+    );
+    assert_eq!(w.fluid_assigned_tank_liquid(p(1)), Some("water"));
+    assert_eq!(w.fluid_storage_stats_at(omt).stored_by_type["water"], held);
+}
+
+/// What: breaking a tank full of a 1 ml/charge liquid spills more than
+/// `u16::MAX` charges (up to BN's 300 L cap), and breaking an unassigned tank
+/// clamps the store on a sub-minute tick. Why: `u16::MAX` truncated gasoline
+/// spills and `clamp_fluid_stores` waited for a 60 s machine tick. How: fill
+/// one tank with gasoline, smash it, then smash one of two unassigned tanks
+/// and step 1 s.
+#[test]
+fn breaking_a_gas_tank_spills_past_u16_and_unassigned_clamps_immediately() {
+    let row = "T..";
+    let mut w = world(Wave::CURRENT, row, 12);
+    let omt = w.fluid_omt_of(p(0));
+    let added = w
+        .fluid_add_liquid_charges(omt, "gasoline", 300_000)
+        .unwrap();
+    assert_eq!(added, 300_000);
+    let sledge = give(&mut w, "hammer_sledge");
+    w.wield_starting_item(sledge).unwrap();
+    for _ in 0..400 {
+        if w.map().at(p(0)).unwrap().furniture.is_none() {
+            break;
+        }
+        w.bash_at(p(0)).unwrap();
+    }
+    assert!(w.map().at(p(0)).unwrap().furniture.is_none());
+    w.advance_time(100).unwrap();
+    let gas = data().item_kind("gasoline").unwrap();
+    let spilled: u64 = w
+        .instances()
+        .filter(|it| it.position.is_some() && it.kind == gas)
+        .map(|it| u64::from(w.pack_charges(it.id).map_or(u32::from(it.count), u32::from)))
+        .sum();
+    assert!(spilled > u64::from(u16::MAX), "spilled={spilled}");
+    assert_eq!(spilled, 300_000);
+
+    // Unassigned tank smashed: store clamps on a 1-second tick.
+    let mut u = world(Wave::CURRENT, "TT.", 12);
+    let u_omt = u.fluid_omt_of(p(0));
+    u.fluid_add_liquid_charges(u_omt, "gasoline", 350_000)
+        .unwrap();
+    u.fluid_unassign_tank_liquid(p(0)).unwrap_err();
+    let mut raw = serde_json::to_value(u.snapshot().unwrap()).unwrap();
+    raw["settlement"]["fluid_networks"]
+        .as_object_mut()
+        .unwrap()
+        .remove("assigned");
+    let mut u = world(Wave::CURRENT, "TT.", 12);
+    u.restore_snapshot(&serde_json::from_value(raw).unwrap(), |_| unreachable!())
+        .unwrap();
+    let sledge = give(&mut u, "hammer_sledge");
+    u.wield_starting_item(sledge).unwrap();
+    for _ in 0..400 {
+        if u.map().at(p(0)).unwrap().furniture.is_none() {
+            break;
+        }
+        u.bash_at(p(0)).unwrap();
+    }
+    assert!(u.map().at(p(0)).unwrap().furniture.is_none());
+    u.advance_time(100).unwrap();
+    assert_eq!(u.fluid_storage_stats_at(u_omt).stored_ml, 300_000);
 }

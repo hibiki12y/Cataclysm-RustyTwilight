@@ -90,6 +90,10 @@ pub(super) struct Nearby {
     /// Set fish traps: the square and the seconds since BN set them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) fish_traps: Vec<(Point, i64)>,
+    /// Running millstones and smoking racks: the square and the seconds
+    /// since BN started them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) runs: Vec<(Point, i64)>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -327,6 +331,9 @@ impl Nearby {
                 "invalid or duplicate BN crop"
             );
         }
+        for &(at, age) in &self.runs {
+            ensure!(saved(at) && age >= 0, "invalid BN running device");
+        }
         Ok(())
     }
 
@@ -350,6 +357,7 @@ impl Nearby {
             fleet: vec![],
             extras: None,
             fish_traps: Vec::new(),
+            runs: Vec::new(),
         };
         let mut conditions = Conditions::default();
         let mut extras = extras::Extras::default();
@@ -448,6 +456,16 @@ impl Nearby {
                                     area.fish_traps.push((pos, age));
                                 }
                             }
+                        }
+                        if inventory.runs_enabled {
+                            // CRT keeps the start of a run, not BN's marker.
+                            raw_items.retain(|it| match inventory.run_age(it) {
+                                Some(age) => {
+                                    area.runs.push((pos, age));
+                                    false
+                                }
+                                None => true,
+                            });
                         }
                         if starting {
                             for (place, it) in raw_items.iter().enumerate() {
@@ -679,6 +697,9 @@ impl BnSave {
             import_state: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_IMPORT_STATE)),
+            runs_enabled: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_FERMENTERS_MILL)),
             traps_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ANIMAL_FISHING)),
@@ -987,6 +1008,8 @@ impl BnSave {
         if let Some(fluids) = &self.fluids {
             next.install_native_fluids(fluids)?;
         }
+        next.install_native_fluid_names(|at| self.furniture_vars(at));
+        next.install_native_cooking(self.turn, |at| self.furniture_vars(at));
         self.stage_memory(&mut next)?;
         self.plant_crops(&mut next)?;
         next.tend_fuses();
@@ -1024,5 +1047,17 @@ impl Inventory<'_> {
         }
         let born = raw["bday"].as_i64().unwrap_or(self.cataclysm);
         Some(i64::from(self.turn).saturating_sub(born))
+    }
+
+    /// The seconds since BN started the millstone or smoking rack whose
+    /// marker item `raw` is.
+    fn run_age(&self, raw: &serde_json::Value) -> Option<i64> {
+        matches!(
+            raw["typeid"].as_str()?,
+            "fake_milling_item" | "fake_smoke_plume"
+        )
+        .then_some(())?;
+        let born = raw["bday"].as_i64().unwrap_or(self.cataclysm);
+        Some(i64::from(self.turn).saturating_sub(born).max(0))
     }
 }

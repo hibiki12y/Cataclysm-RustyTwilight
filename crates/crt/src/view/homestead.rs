@@ -912,13 +912,18 @@ impl View {
                             world.tank_transfer(target, it.id)
                         )));
                         if world.pour_would_contaminate(target, it.id) {
-                            lines.push(self.paint(
-                                AMBER,
-                                line(tr(
+                            let (korean, english) = if menu.confirm {
+                                (
+                                    ". 한 번 더: 섞어 붓기   다른 키: 취소",
+                                    ". again: mix it in   other key: keep",
+                                )
+                            } else {
+                                (
                                     "경고: 섞이면 깨끗한 물이 오염됩니다.",
                                     "Warning: mixing spoils the clean water.",
-                                )),
-                            ));
+                                )
+                            };
+                            lines.push(self.paint(AMBER, line(tr(korean, english))));
                         }
                     } else if pooled {
                         lines.push(line(tr(

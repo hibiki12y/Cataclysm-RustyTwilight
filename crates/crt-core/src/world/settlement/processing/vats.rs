@@ -273,7 +273,22 @@ impl World<'_> {
         }
     }
 
-    fn set_vessel_furniture(&mut self, at: Point, id: &str) {
+    /// The liquid of the keg at `at` without taking it out: its id.
+    pub(in crate::world) fn keg_liquid(&self, at: Point) -> Option<String> {
+        matches!(vessel(self, at), Some(Vessel::Keg { .. }))
+            .then(|| self.vessel_content(at).0.map(|h| h.liquid))
+            .flatten()
+    }
+
+    /// Take all out of the keg at `at`, as BN does when it plumbs it: the
+    /// liquid and its charges.
+    pub(in crate::world) fn drain_keg(&mut self, at: Point) -> Option<(String, u32)> {
+        let hold = self.take_in(at)?;
+        self.put_hold(at, None);
+        Some((hold.liquid, hold.charges))
+    }
+
+    pub(in crate::world) fn set_vessel_furniture(&mut self, at: Point, id: &str) {
         if let Some(mut cell) = self.map.at(at) {
             cell.furniture = self.map.catalog().furniture(id);
             self.edit_site(at, cell);
@@ -481,12 +496,22 @@ impl World<'_> {
         Ok(n)
     }
 
+    /// A keg, or a vat whose brew is done, which BN lets one drink from
+    /// (`handle_liquid`, "Consume").
+    fn tappable(&self, at: Point) -> bool {
+        match vessel(self, at) {
+            Some(Vessel::Keg { .. }) => true,
+            Some(Vessel::Vat { sealed: true }) => self
+                .vessel_content(at)
+                .0
+                .is_some_and(|h| brew(&h.liquid).is_none()),
+            _ => false,
+        }
+    }
+
     /// One charge of the keg as an item in hand, ready to be drunk.
     fn pour_glass(&mut self, at: Point) -> Result<(u64, Hold)> {
-        ensure!(
-            matches!(vessel(self, at), Some(Vessel::Keg { .. })),
-            "not a keg"
-        );
+        ensure!(self.tappable(at), "nothing to drink from");
         let hold = self.take_in(at).context("the keg is empty")?;
         let kind = self.liquid_kind(&hold.liquid).context("no liquid")?;
         let serving = self.insert_items(kind, 1, None)?;
@@ -501,15 +526,27 @@ impl World<'_> {
     /// What BN `Character::eat` says before the drink from the keg at `at`:
     /// the warnings that it asks about, or why it refuses.
     fn drink_doubts(&self, at: Point) -> Result<Vec<MealWarning>, Words> {
+        self.serving_doubts(|world| {
+            let (serving, hold) = world.pour_glass(at)?;
+            Ok((serving, hold.marks.dirty))
+        })
+    }
+
+    /// The same for any one serving that `pour` puts in hand. It also says
+    /// whether the liquid is dirty.
+    pub(in crate::world) fn serving_doubts(
+        &self,
+        pour: impl FnOnce(&mut Self) -> Result<(u64, bool)>,
+    ) -> Result<Vec<MealWarning>, Words> {
         let cannot = || Words::new("이 액체는 마실 수 없습니다.", "You can't drink this.");
         let mut next = self.clone();
-        let (serving, hold) = next.pour_glass(at).map_err(|_| cannot())?;
+        let (serving, dirty) = pour(&mut next).map_err(|_| cannot())?;
         let preview = next.meal_preview(serving);
         if matches!(next.consume_preview(serving), Outcome::Consumed(_)) {
             return Ok(preview.map_or_else(Vec::new, |p| p.warnings));
         }
         Err(match preview.and_then(|p| p.refusal) {
-            _ if hold.marks.dirty => Words::new(
+            _ if dirty => Words::new(
                 "땅에 떨어져 흙투성이라 마실 수 없습니다.",
                 "It is full of dirt after being on the ground.",
             ),
@@ -536,7 +573,11 @@ impl World<'_> {
             .consume_food(serving, consent)
             .map_err(|refused: Outcome| anyhow::anyhow!("cannot drink this: {refused:?}"))?;
         hold.charges -= 1;
+        let empty = hold.charges == 0;
         self.put_hold(at, Some(hold));
+        if empty && matches!(vessel(self, at), Some(Vessel::Vat { sealed: true })) {
+            self.set_vessel_furniture(at, VAT_EMPTY);
+        }
         Ok(kind)
     }
 
@@ -549,7 +590,20 @@ impl World<'_> {
 }
 
 /// The pick of a drink that the player takes in spite of the warnings.
-const ANYWAY: &str = "anyway";
+pub(in crate::world) const ANYWAY: &str = "anyway";
+
+/// The row of a drink: `text`, or the drink in spite of the warnings.
+pub(in crate::world) fn drink_choice(text: String, doubts: Vec<MealWarning>) -> Choice {
+    let (ko, en): (Vec<_>, Vec<_>) = doubts.into_iter().map(doubt_words).unzip();
+    if ko.is_empty() {
+        return labelled(String::new(), text.clone(), text);
+    }
+    labelled(
+        ANYWAY.to_owned(),
+        format!("{text}, 그래도 ({})", ko.join(", ")),
+        format!("{text}, anyway ({})", en.join(", ")),
+    )
+}
 
 fn doubt_words(warning: MealWarning) -> (&'static str, &'static str) {
     match warning {
@@ -826,7 +880,7 @@ pub(in crate::world::settlement) const DRINK: Job = Job {
     name: ("한 잔 마시기", "Have a drink"),
     interruption: Interruption::Restart,
     choices: |world, worker, target| match reach(world, worker, target) {
-        Some((at, Vessel::Keg { .. })) => world
+        Some((at, _)) if world.tappable(at) => world
             .vessel_content(at)
             .0
             .filter(|h| {
@@ -836,20 +890,7 @@ pub(in crate::world::settlement) const DRINK: Job = Job {
             })
             .map(|h| {
                 let text = format!("{} {}", h.charges, world.liquid_name(&h.liquid));
-                let (ko, en): (Vec<_>, Vec<_>) = world
-                    .drink_doubts(at)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(doubt_words)
-                    .unzip();
-                if ko.is_empty() {
-                    return labelled(String::new(), text.clone(), text);
-                }
-                labelled(
-                    ANYWAY.to_owned(),
-                    format!("{text}, 그래도 ({})", ko.join(", ")),
-                    format!("{text}, anyway ({})", en.join(", ")),
-                )
+                drink_choice(text, world.drink_doubts(at).unwrap_or_default())
             })
             .into_iter()
             .collect(),
@@ -1092,6 +1133,31 @@ mod tests {
         assert_eq!(w.contents(to).unwrap().charges, n as u16);
         assert_eq!(furniture(&w), VAT_EMPTY);
         assert!(w.features.vats.is_none());
+    }
+
+    /// What: a finished brew is drunk from the vat, one charge at a time, and
+    /// the last one leaves it empty. Why: BN lets one consume from a vat that
+    /// has finished. How: ferment, check, save, then drink all of it.
+    #[test]
+    fn a_finished_vat_is_drunk_from() {
+        let mut w = world(VAT_EMPTY, Wave::CURRENT);
+        let fresh = w.clone();
+        carry(&mut w, "bottle_glass", Some(("brew_vodka", 2)));
+        run(&mut w, &POUR, "brew_vodka");
+        run(&mut w, &FERMENT, "");
+        assert_eq!(offers(&w, &DRINK), 0, "not while it ferments");
+        w.work(6 * HOUR * MOVES_PER_TURN).unwrap();
+        run(&mut w, &CHECK, "");
+        let mut w = reload(&fresh, &w);
+        let (_, n) = held(&w).unwrap();
+        for left in (0..n).rev() {
+            let pick = (DRINK.choices)(&w, Worker::Survivor, &Target::Square(AT))
+                .remove(0)
+                .pick;
+            run(&mut w, &DRINK, &pick);
+            assert_eq!(held(&w).map_or(0, |h| h.1), left);
+        }
+        assert_eq!(furniture(&w), VAT_EMPTY);
     }
 
     /// What: a keg holds one liquid up to its size, and gives it out as drinks

@@ -611,6 +611,7 @@ impl BnSave {
             emitters_enabled: native_world && wave.reaches(super::gates::ITEMS_RUNNING_EFFECTS),
             tailoring_enabled: native_world && wave.reaches(super::gates::ITEMS_CLOTHING_MODS),
             import_state: native_world && wave.reaches(super::gates::ITEMS_IMPORT_STATE),
+            runs_enabled: false,
             traps_enabled: false,
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
@@ -1118,6 +1119,11 @@ impl BnSave {
         self.validate_extras()?;
         self.validate_wiring()?;
         self.validate_fluids()?;
+        ensure!(
+            self.in_wave(super::gates::ITEMS_FERMENTERS_MILL)
+                || self.native_areas().all(|area| area.runs.is_empty()),
+            "BN mill or smoking runs need newer rules"
+        );
         if let Some(journal) = &self.missions {
             journal.validate(self)?;
         }

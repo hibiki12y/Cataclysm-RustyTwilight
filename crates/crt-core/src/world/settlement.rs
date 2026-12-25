@@ -733,6 +733,7 @@ impl<'a> World<'a> {
         ensure!(self.movable(f, from, to, b), "cannot move furniture");
         b.furniture = a.furniture.take();
         self.carry_fire(from, to);
+        self.carry_cooker(from, to);
         self.set_site_tile(from, a);
         self.edit_site(to, b);
         self.noise(to, 65, self.elapsed_moves);

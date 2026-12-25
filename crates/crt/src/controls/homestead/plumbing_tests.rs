@@ -246,37 +246,91 @@ fn an_older_game_has_no_plumbing_work() {
     game.replay("|6f.").unwrap_err();
 }
 
-/// What: the tank's screen warns before clean water goes into regular water,
-/// shows the tank's liquid and says when there is nothing to pour. Why: the
-/// mix spoils the clean water, and every line must fit both screen sizes. How:
-/// clean water from the sink, poured into a network that already holds
-/// regular water.
+/// What: the tank's screen warns before regular water goes into clean water,
+/// asks a second `.` for it as BN does, and says when there is nothing to
+/// pour. Why: the mix spoils the clean water, and every line must fit both
+/// screen sizes. How: water drawn from the sink, poured into a tank that holds
+/// clean water too (as after a split of two tanks).
 #[test]
-fn the_tank_screen_warns_of_spoiled_water_and_shows_its_liquid() {
+fn the_tank_screen_asks_before_it_spoils_clean_water() {
     let mut game = game(Wave::CURRENT);
-    // The survivor draws one charge of clean water from the sink first.
     let mut table = Table::new(&game);
     let omt = game.mission.world.fluid_omt_of(WEST);
     game.mission
         .world
-        .fluid_add_liquid_charges(omt, "water_clean", 1)
+        .fluid_add_liquid_charges(omt, "water", 1)
         .unwrap();
     open_work(&mut table, &mut game);
-    work(&mut table, &mut game, "fixture_assign", "water_clean");
+    let fill = offers(&game, "fixture_assign").remove(0).order.pick;
+    work(&mut table, &mut game, "fixture_assign", &fill);
     open_work(&mut table, &mut game);
     let fill = offers(&game, "fixture_fill").remove(0).order.pick;
     work(&mut table, &mut game, "fixture_fill", &fill);
     let omt = game.mission.world.fluid_omt_of(EAST);
     game.mission
         .world
-        .fluid_add_liquid_charges(omt, "water", 1)
+        .fluid_assign_tank_liquid(EAST, "water")
+        .unwrap();
+    game.mission
+        .world
+        .fluid_add_liquid_charges(omt, "water_clean", 1)
         .unwrap();
     game.replay("|6f").unwrap();
     shown(&game, "Warning: mixing spoils the clean water.");
     shown(&game, "경고: 섞이면 깨끗한 물이 오염됩니다.");
+    shown(&game, "Assigned   water");
     game.replay(".").unwrap();
+    assert_eq!(stored(&game, EAST, "water_clean"), 250);
+    shown(&game, ". again: mix it in");
+    shown(&game, ". 한 번 더: 섞어 붓기");
+    // Any other key keeps the water apart.
+    game.replay("j.").unwrap();
+    assert_eq!(stored(&game, EAST, "water_clean"), 250);
+    game.replay(".").unwrap();
+    assert_eq!(stored(&game, EAST, "water_clean"), 0);
     assert_eq!(stored(&game, EAST, "water"), 500);
     game.replay("|6f").unwrap();
-    shown(&game, "Assigned   water_clean");
     shown(&game, "Nothing to pour in, or the tank is full.");
+}
+
+/// What: the player takes the tank off the grid, puts it back, drinks from it
+/// and fills the bottle, all from the list of nearby work. Why: BN offers
+/// these at the tank, and the rows must fit both screen sizes. How: the list,
+/// a save and load after the disconnection, then the two kinds of use.
+#[test]
+fn a_tank_is_unplumbed_plumbed_and_used_from_the_list() {
+    let mut game = game(Wave::CURRENT);
+    let mut table = Table::new(&game);
+    open_work(&mut table, &mut game);
+    shown(&game, "Disconnect from fluid grid");
+    shown(&game, "배관에서 떼기");
+    let pick = offers(&game, "tank_disconnect").remove(0).order.pick;
+    work(&mut table, &mut game, "tank_disconnect", &pick);
+
+    let mut game = resume(&game);
+    let mut table = Table::new(&game);
+    open_work(&mut table, &mut game);
+    shown(&game, "Add to fluid grid");
+    shown(&game, "배관에 연결하기");
+    let pick = offers(&game, "tank_connect").remove(0).order.pick;
+    work(&mut table, &mut game, "tank_connect", &pick);
+
+    let omt = game.mission.world.fluid_omt_of(EAST);
+    game.mission
+        .world
+        .fluid_assign_tank_liquid(EAST, "water")
+        .unwrap();
+    game.mission
+        .world
+        .fluid_add_liquid_charges(omt, "water", 4)
+        .unwrap();
+    let before = stored(&game, EAST, "water");
+    open_work(&mut table, &mut game);
+    let pick = offers(&game, "tank_drink").remove(0).order.pick;
+    work(&mut table, &mut game, "tank_drink", &pick);
+    assert_eq!(stored(&game, EAST, "water"), before - 250);
+    open_work(&mut table, &mut game);
+    let pick = offers(&game, "tank_fill").remove(0).order.pick;
+    work(&mut table, &mut game, "tank_fill", &pick);
+    assert!(stored(&game, EAST, "water") < before - 250);
 }

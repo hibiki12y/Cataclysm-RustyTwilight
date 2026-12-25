@@ -155,6 +155,100 @@ impl Subsystem for Cookers {
     }
 }
 
+impl World<'_> {
+    /// BN moves the variables of furniture with it, so a dragged cooker keeps
+    /// its job.
+    pub(in crate::world) fn carry_cooker(&mut self, from: Point, to: Point) {
+        let zone = self.active_zone().to_owned();
+        let Some(state) = self.features.cookers.as_deref_mut() else {
+            return;
+        };
+        for job in &mut state.jobs {
+            if job.zone == zone && job.at == from {
+                job.at = to;
+            }
+        }
+        state.jobs.sort_by(|a, b| order_key(a).cmp(&order_key(b)));
+    }
+}
+
+impl World<'_> {
+    /// Go on with what BN was cooking, from the variables of the furniture.
+    /// `turn` is BN's clock at the import.
+    pub(in crate::world) fn install_native_cooking<'v>(
+        &mut self,
+        turn: u32,
+        vars: impl Fn([i32; 3]) -> Option<&'v std::collections::BTreeMap<String, String>>,
+    ) {
+        if self.settlement.is_none() || !self.in_wave(gates::ITEMS_FURNACES_COOKER) {
+            return;
+        }
+        let mut jobs = Vec::new();
+        for zone in self.visited_zones() {
+            let Some(map) = self.zone_map(zone) else {
+                continue;
+            };
+            for y in 0..map.height() {
+                for x in 0..map.width() {
+                    let at = Point { x, y };
+                    let Some(furniture) = map.at(at).and_then(|c| c.furniture) else {
+                        continue;
+                    };
+                    let Some(vars) = MODELS
+                        .iter()
+                        .any(|m| m.furniture == furniture.id)
+                        .then(|| map.absolute_position(at).and_then(&vars))
+                        .flatten()
+                        .filter(|v| v.get("ACTIVE").is_some_and(|a| a == "true"))
+                    else {
+                        continue;
+                    };
+                    let number =
+                        |key: &str| vars.get(key)?.parse::<f64>().ok().filter(|v| v.is_finite());
+                    let (Some(recipe), Some(result), Some(start), Some(cook), Some(count)) = (
+                        vars.get("RECIPE"),
+                        vars.get("RESULT"),
+                        number("STARTTIME"),
+                        number("COOKTIME"),
+                        number("BATCHCOUNT"),
+                    ) else {
+                        continue;
+                    };
+                    if recipe.is_empty() || map.catalog().item_kind(result).is_none() || count < 1.0
+                    {
+                        continue;
+                    }
+                    let left = (start + cook - f64::from(turn))
+                        .clamp(0.0, (u64::MAX / SECOND) as f64)
+                        as u64;
+                    jobs.push(CookerJob {
+                        zone: zone.to_owned(),
+                        at,
+                        furniture: furniture.id.clone(),
+                        recipe: recipe.clone(),
+                        result: result.clone(),
+                        count: count.min(f64::from(u16::MAX)) as u16,
+                        started_at: 0,
+                        finishes_at: left.saturating_mul(SECOND),
+                        paid_per_min: number("PAID_PER_MIN")
+                            .unwrap_or(0.0)
+                            .clamp(0.0, f64::from(u32::MAX))
+                            as u32,
+                    });
+                }
+            }
+        }
+        if jobs.is_empty() {
+            return;
+        }
+        jobs.sort_by(|a, b| order_key(a).cmp(&order_key(b)));
+        self.features
+            .cookers
+            .get_or_insert_with(Default::default)
+            .jobs = jobs;
+    }
+}
+
 fn furniture_at<'a>(world: &World<'a>, at: Point) -> Option<&'a str> {
     Some(world.map().at(at)?.furniture?.id.as_str())
 }

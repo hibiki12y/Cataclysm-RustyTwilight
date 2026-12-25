@@ -344,7 +344,7 @@ impl HomesteadMenu {
                 .chars()
                 .all(|c| c == ' ' || c.is_ascii_graphic())
             || (self.editing && (self.number.is_some() || self.index != 0 || self.detail != 0))
-            || (self.confirm && self.site_square(game).is_none())
+            || (self.confirm && self.site_square(game).is_none() && !self.would_contaminate(game))
         {
             return false;
         }
@@ -362,6 +362,17 @@ impl HomesteadMenu {
             target: self.target,
             ..Self::default()
         };
+    }
+
+    /// Whether the chosen vessel would spoil the clean water of its tank. BN
+    /// asks before it pours.
+    pub(crate) fn would_contaminate(&self, game: &Mission) -> bool {
+        self.input == HomesteadInput::Fill
+            && self.square(game).is_some_and(|p| {
+                self.vessels(game)
+                    .get(self.index)
+                    .is_some_and(|v| game.world.pour_would_contaminate(p, v.id))
+            })
     }
 
     fn command(&self, game: &Mission) -> Result<String> {
@@ -385,6 +396,10 @@ impl HomesteadMenu {
             }
             HomesteadInput::Inspect => bail!("choose a task"),
             _ => {}
+        }
+        // The first `.` asked about the mixing, the second one answered.
+        if self.would_contaminate(game) {
+            key.push('.');
         }
         key.push('.');
         Ok(key)
@@ -934,6 +949,9 @@ impl Session<'_> {
                 let len = menu.detail_count(&self.mission).max(1);
                 menu.detail = (menu.detail + if key == 'a' { len - 1 } else { 1 }) % len;
                 menu.number = None;
+            }
+            '.' if !asked && menu.number != Some(0) && menu.would_contaminate(&self.mission) => {
+                menu.confirm = true;
             }
             '.' => {
                 ensure!(menu.number != Some(0), "enter a row number");

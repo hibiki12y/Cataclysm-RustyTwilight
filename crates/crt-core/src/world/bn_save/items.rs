@@ -61,6 +61,9 @@ pub(super) struct Inventory<'a> {
     pub(super) tailoring_enabled: bool,
     /// Whether `gates::ANIMAL_FISHING` goes on with the set fish traps.
     pub(super) traps_enabled: bool,
+    /// Whether `gates::ITEMS_FERMENTERS_MILL` goes on with running
+    /// millstones and smoking racks.
+    pub(super) runs_enabled: bool,
     /// BN leaves the birthday out of an item that is as old as the cataclysm.
     pub(super) cataclysm: i64,
     pub(super) data: &'a Catalog,
