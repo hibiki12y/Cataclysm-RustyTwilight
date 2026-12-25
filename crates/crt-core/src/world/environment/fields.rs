@@ -67,13 +67,62 @@ pub(super) struct Habits {
     pub(super) fuel: bool,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Fields {
     pub(super) cells: BTreeMap<u32, BTreeMap<FieldKind, Cloud>>,
+    /// Cached count of cells containing `FieldKind::Fire` for parked zones.
+    /// Recomputed when parking and after parked ticks; `None` while active or
+    /// right after deserializing.
+    fire_tiles: Option<u32>,
+}
+
+impl Serialize for Fields {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        self.cells.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Fields {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        let cells = BTreeMap::<u32, BTreeMap<FieldKind, Cloud>>::deserialize(deserializer)?;
+        Ok(Self {
+            cells,
+            fire_tiles: None,
+        })
+    }
 }
 
 impl Fields {
+    pub(super) fn refresh_fire(&mut self) {
+        let count = self
+            .cells
+            .values()
+            .filter(|c| c.contains_key(&Fire))
+            .count() as u32;
+        self.fire_tiles = Some(count);
+    }
+
+    pub(super) fn has_fire_cached(&mut self) -> bool {
+        match self.fire_tiles {
+            Some(n) => n > 0,
+            None => {
+                self.refresh_fire();
+                self.fire_tiles.unwrap_or(0) > 0
+            }
+        }
+    }
+
+    pub(super) fn has_fire(&self) -> bool {
+        self.fire_tiles.map_or_else(
+            || self.cells.values().any(|c| c.contains_key(&Fire)),
+            |n| n > 0,
+        )
+    }
     pub(super) fn new(map: &Map<'_>, fuel: bool) -> Self {
         let mut fields = Self::default();
         for y in 0..map.height() {
@@ -153,7 +202,7 @@ impl Fields {
         self.stack(map, p, kind, Cloud { intensity, age: 0 });
     }
 
-    fn add(&mut self, i: u32, kind: FieldKind, intensity: u8) {
+    pub(super) fn add(&mut self, i: u32, kind: FieldKind, intensity: u8) {
         let cloud = self
             .cells
             .entry(i)

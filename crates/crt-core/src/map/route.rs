@@ -1,10 +1,12 @@
 //! A* for the single-level movement rules supported by World::apply.
 
+use std::cell::RefCell;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap};
+use std::sync::Arc;
 
 use super::{Distance, Map};
-use crate::{Direction, Point, MOVES_PER_TURN};
+use crate::{Catalog, Cell, Direction, Point, MOVES_PER_TURN};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Route {
@@ -15,10 +17,147 @@ pub struct Route {
     pub moves: u64,
 }
 
-#[derive(Clone, Copy)]
-struct Passage {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Passage {
     cost: u16,
     opens: bool,
+}
+
+/// Cached base passability and cost-count histogram for `Map::route_with`.
+#[derive(Clone, Debug)]
+pub(super) struct PassageCache {
+    entries: Arc<Vec<Option<Passage>>>,
+    costs: BTreeMap<u16, u32>,
+}
+
+fn door_open_cell<'a>(catalog: &'a Catalog, mut cell: Cell<'a>) -> Option<Cell<'a>> {
+    if let Some(def) = cell
+        .terrain
+        .open
+        .as_deref()
+        .and_then(|id| catalog.terrain(id))
+    {
+        cell.terrain = def;
+        return Some(cell);
+    }
+    if let Some(def) = cell
+        .furniture
+        .and_then(|f| f.open.as_deref())
+        .and_then(|id| catalog.furniture(id))
+    {
+        cell.furniture = Some(def);
+        return Some(cell);
+    }
+    None
+}
+
+fn cell_passage(catalog: &Catalog, elevation: i8, cell: Cell<'_>) -> Option<Passage> {
+    let walk = |c: Cell<'_>| {
+        (elevation == 0 || !c.terrain.flags.contains("NO_FLOOR"))
+            .then(|| c.move_cost())
+            .flatten()
+    };
+    if let Some(cost) = walk(cell) {
+        Some(Passage { cost, opens: false })
+    } else if cell.can_bump_open() {
+        let cost = walk(door_open_cell(catalog, cell)?)?;
+        Some(Passage { cost, opens: true })
+    } else {
+        None
+    }
+}
+
+impl PassageCache {
+    pub(super) fn new(catalog: &Catalog, cells: &[Cell<'_>], elevation: i8) -> Self {
+        let mut entries = Vec::with_capacity(cells.len());
+        let mut costs = BTreeMap::new();
+        for &cell in cells {
+            let p = cell_passage(catalog, elevation, cell);
+            if let Some(p) = p.filter(|p| p.cost > 0) {
+                *costs.entry(p.cost).or_insert(0) += 1;
+            }
+            entries.push(p);
+        }
+        Self {
+            entries: Arc::new(entries),
+            costs,
+        }
+    }
+
+    fn sync(&mut self, index: usize, next: Option<Passage>) {
+        let prev = self.entries[index];
+        if prev == next {
+            return;
+        }
+        if let Some(old) = prev.filter(|p| p.cost > 0) {
+            if let Some(count) = self.costs.get_mut(&old.cost) {
+                *count -= 1;
+                if *count == 0 {
+                    self.costs.remove(&old.cost);
+                }
+            }
+        }
+        if let Some(added) = next.filter(|p| p.cost > 0) {
+            *self.costs.entry(added.cost).or_insert(0) += 1;
+        }
+        Arc::make_mut(&mut self.entries)[index] = next;
+    }
+
+    fn min_with(&self, overrides: &BTreeMap<usize, Option<Passage>>) -> Option<u16> {
+        let mut removed: BTreeMap<u16, u32> = BTreeMap::new();
+        let mut added_min: Option<u16> = None;
+        for (&index, &next) in overrides {
+            if let Some(old) = self.entries[index].filter(|p| p.cost > 0) {
+                *removed.entry(old.cost).or_insert(0) += 1;
+            }
+            if let Some(p) = next.filter(|p| p.cost > 0) {
+                added_min = Some(added_min.map_or(p.cost, |cur| cur.min(p.cost)));
+            }
+        }
+        let base_min = self
+            .costs
+            .iter()
+            .find(|(cost, &count)| count > removed.get(*cost).copied().unwrap_or(0))
+            .map(|(&cost, _)| cost);
+        match (base_min, added_min) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct RouteScratch {
+    epoch: u32,
+    seen: Vec<u32>,
+    costs: Vec<u64>,
+    previous: Vec<Option<(usize, Direction)>>,
+    opened: Vec<bool>,
+    queue: BinaryHeap<Reverse<(u64, u64, usize)>>,
+}
+
+impl RouteScratch {
+    fn prepare(&mut self, len: usize) -> u32 {
+        if self.seen.len() < len {
+            self.seen.resize(len, 0);
+            self.costs.resize(len, u64::MAX);
+            self.previous.resize(len, None);
+            self.opened.resize(len, false);
+        }
+        if self.epoch == u32::MAX {
+            self.seen.fill(0);
+            self.epoch = 1;
+        } else {
+            self.epoch += 1;
+        }
+        self.queue.clear();
+        self.epoch
+    }
+}
+
+thread_local! {
+    static ROUTE_SCRATCH: RefCell<RouteScratch> = RefCell::new(RouteScratch::default());
 }
 
 /// A square of a vehicle, for somebody on foot.
@@ -36,21 +175,21 @@ pub(crate) struct Deck {
 }
 
 impl<'a> Map<'a> {
+    pub(super) fn sync_passage(&mut self, index: usize) {
+        let next = cell_passage(self.catalog, self.elevation, self.cells[index]);
+        self.passages.sync(index, next);
+    }
+
+    pub(super) fn rebuild_passages(&mut self) {
+        self.passages = PassageCache::new(self.catalog, &self.cells, self.elevation);
+    }
+
     /// Apply the same door and terrain checks to short searches for
     /// supplies that we use when planning a walk through the whole map.
     pub(crate) fn can_walk_or_open(&self, at: Point) -> bool {
-        self.at(at).and_then(|cell| self.passage(cell)).is_some()
-    }
-
-    fn passage(&self, cell: crate::Cell<'a>) -> Option<Passage> {
-        if let Some(cost) = self.walk_cost(cell) {
-            Some(Passage { cost, opens: false })
-        } else if cell.can_bump_open() {
-            let cost = self.walk_cost(self.door_transition(cell, true)?)?;
-            Some(Passage { cost, opens: true })
-        } else {
-            None
-        }
+        self.index(at)
+            .and_then(|i| self.passages.entries[i])
+            .is_some()
     }
 
     /// One flood for all possible start squares, using the same doors and diagonals as A*.
@@ -84,7 +223,7 @@ impl<'a> Map<'a> {
                     continue;
                 };
                 let Some(i) = self.index(next) else { continue };
-                if !seen[i] && !closed[i] && self.passage(self.cells[i]).is_some() {
+                if !seen[i] && !closed[i] && self.passages.entries[i].is_some() {
                     seen[i] = true;
                     pending.push(next);
                 }
@@ -127,13 +266,190 @@ impl<'a> Map<'a> {
         if !decks.contains_key(&from) {
             self.walk_cost(self.cells[origin])?;
         }
-        let mut passable: Vec<_> = self.cells.iter().map(|&cell| self.passage(cell)).collect();
+        let mut overrides: BTreeMap<usize, Option<Passage>> = BTreeMap::new();
         // A vehicle square replaces the ground below it. A blocked one under
         // the walker costs nothing to leave.
         for (&at, deck) in decks {
             let Some(index) = self.index(at) else {
                 continue;
             };
+            let cost = deck.cost.filter(|_| !(deck.shut && index == origin));
+            let value = match cost {
+                Some(cost) => Some(Passage { cost, opens: false }),
+                None if index == origin => Some(Passage {
+                    cost: 0,
+                    opens: false,
+                }),
+                None => None,
+            };
+            overrides.insert(index, value);
+        }
+        // What the caller avoids stays shut, also on a vehicle square.
+        for index in avoid
+            .into_iter()
+            .filter_map(|pos| self.index(pos))
+            .filter(|i| *i != origin)
+        {
+            overrides.insert(index, None);
+        }
+        let base = &self.passages.entries;
+        let passable_at = |i: usize| overrides.get(&i).copied().unwrap_or(base[i]);
+        passable_at(target)?;
+        // Even the unobstructed route must pay the cheapest tile cost on every step.
+        let min = self.passages.min_with(&overrides)?;
+        let step_cost =
+            |start, end, diagonal| adjust(distance.cost(start, end, diagonal), diagonal);
+        let diagonal = u64::from(step_cost(min, min, true));
+        let straight = u64::from(step_cost(min, min, false));
+        let estimate = |p: Point| {
+            let (dx, dy) = (p.x.abs_diff(to.x), p.y.abs_diff(to.y));
+            u64::from(dx.min(dy)) * diagonal + u64::from(dx.abs_diff(dy)) * straight
+        };
+        let width = usize::from(self.width);
+        let len = self.cells.len();
+        ROUTE_SCRATCH.with(|cell| {
+            let mut scratch = cell.borrow_mut();
+            let epoch = scratch.prepare(len);
+            let RouteScratch {
+                seen,
+                costs,
+                previous,
+                opened,
+                queue,
+                ..
+            } = &mut *scratch;
+            seen[origin] = epoch;
+            costs[origin] = 0;
+            previous[origin] = None;
+            opened[origin] = false;
+            queue.push(Reverse((estimate(from), 0, origin)));
+            while let Some(Reverse((_, spent, current))) = queue.pop() {
+                if seen[current] != epoch || spent != costs[current] {
+                    continue;
+                }
+                if current == target {
+                    let mut path = Vec::new();
+                    let mut at = target;
+                    while at != origin {
+                        let (parent, dir) = previous[at]?;
+                        path.push((at, dir));
+                        at = parent;
+                    }
+                    let (mut steps, mut squares) = (Vec::new(), Vec::new());
+                    let mut open: BTreeSet<u32> = BTreeSet::new();
+                    let (mut before, mut moves) = (from, 0);
+                    for (at, dir) in path.into_iter().rev() {
+                        let next = before.neighbor(dir)?;
+                        let next_index = self.index(next)?;
+                        let start = passable_at(self.index(before)?)?;
+                        let end = passable_at(at)?;
+                        let diagonal = next.x != before.x && next.y != before.y;
+                        moves += u64::from(step_cost(start.cost, end.cost, diagonal));
+                        let deck = decks.get(&next);
+                        // An earlier step can have opened this door as well.
+                        let opens = end.opens || opened[at] && !open.contains(&(next_index as u32));
+                        if opens {
+                            moves += u64::from(open_cost);
+                            steps.push(dir);
+                            squares.push(before);
+                            for &leaf in deck.into_iter().flat_map(|d| &d.leaves) {
+                                if let Some(li) = self.index(leaf) {
+                                    open.insert(li as u32);
+                                }
+                            }
+                        }
+                        steps.push(dir);
+                        squares.push(next);
+                        before = next;
+                    }
+                    return Some(Route {
+                        steps,
+                        squares,
+                        moves,
+                    });
+                }
+                let pos = Point {
+                    x: (current % width) as u16,
+                    y: (current / width) as u16,
+                };
+                let start = passable_at(current)?;
+                for dir in Direction::ALL {
+                    let Some(next) = pos.neighbor(dir) else {
+                        continue;
+                    };
+                    let Some(index) = self.index(next) else {
+                        continue;
+                    };
+                    let Some(end) = passable_at(index) else {
+                        continue;
+                    };
+                    if latches && end.opens && !self.latch_yields(next, pos) {
+                        continue;
+                    }
+                    let diagonal = next.x != pos.x && next.y != pos.y;
+                    if diagonal && wall(pos, next) {
+                        continue;
+                    }
+                    let step = step_cost(start.cost, end.cost, diagonal);
+                    let mut opens = false;
+                    if let Some(deck) = decks.get(&next) {
+                        let parent = decks.get(&pos);
+                        if !(opened[current] && parent.is_some_and(|p| p.leaves.contains(&next))) {
+                            let outside = parent.map_or(true, |p| p.vehicle != deck.vehicle);
+                            opens = deck.opens[usize::from(outside)];
+                            if deck.shut && !opens {
+                                continue;
+                            }
+                        }
+                    }
+                    let door = if end.opens || opens { open_cost } else { 0 };
+                    let new_cost = spent + u64::from(step) + u64::from(door);
+                    let cur_cost = if seen[index] == epoch {
+                        costs[index]
+                    } else {
+                        u64::MAX
+                    };
+                    if new_cost < cur_cost {
+                        seen[index] = epoch;
+                        costs[index] = new_cost;
+                        previous[index] = Some((current, dir));
+                        opened[index] = opens;
+                        queue.push(Reverse((new_cost + estimate(next), new_cost, index)));
+                    }
+                }
+            }
+            None
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::data, MapSpec};
+    use serde_json::json;
+
+    fn naive_route_with(
+        map: &Map<'_>,
+        from: Point,
+        to: Point,
+        distance: Distance,
+        open_cost: u32,
+        avoid: &[Point],
+        (decks, wall): (&HashMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
+    ) -> Option<Route> {
+        let origin = map.index(from)?;
+        let target = map.index(to)?;
+        if !decks.contains_key(&from) {
+            map.walk_cost(map.cells[origin])?;
+        }
+        let mut passable: Vec<_> = map
+            .cells
+            .iter()
+            .map(|&cell| cell_passage(map.catalog, map.elevation, cell))
+            .collect();
+        for (&at, deck) in decks {
+            let Some(index) = map.index(at) else { continue };
             let cost = deck.cost.filter(|_| !(deck.shut && index == origin));
             passable[index] = match cost {
                 Some(cost) => Some(Passage { cost, opens: false }),
@@ -144,35 +460,28 @@ impl<'a> Map<'a> {
                 None => None,
             };
         }
-        // What the caller avoids stays shut, also on a vehicle square.
-        for index in avoid
-            .into_iter()
-            .filter_map(|pos| self.index(pos))
-            .filter(|i| *i != origin)
-        {
-            passable[index] = None;
+        for &pos in avoid {
+            if let Some(index) = map.index(pos).filter(|i| *i != origin) {
+                passable[index] = None;
+            }
         }
         passable[target]?;
-        // Even the unobstructed route must pay the cheapest tile cost on every step.
         let min = passable
             .iter()
             .flatten()
             .map(|p| p.cost)
-            .filter(|&cost| cost > 0)
+            .filter(|&c| c > 0)
             .min()?;
-        let step_cost =
-            |start, end, diagonal| adjust(distance.cost(start, end, diagonal), diagonal);
-        let diagonal = u64::from(step_cost(min, min, true));
-        let straight = u64::from(step_cost(min, min, false));
+        let diagonal = u64::from(distance.cost(min, min, true));
+        let straight = u64::from(distance.cost(min, min, false));
         let estimate = |p: Point| {
             let (dx, dy) = (p.x.abs_diff(to.x), p.y.abs_diff(to.y));
             u64::from(dx.min(dy)) * diagonal + u64::from(dx.abs_diff(dy)) * straight
         };
-        let width = usize::from(self.width);
-        let mut costs = vec![u64::MAX; self.cells.len()];
-        let mut previous = vec![None; self.cells.len()];
-        // Whether the step into a square opens a vehicle door there.
-        let mut opened = vec![false; self.cells.len()];
+        let width = usize::from(map.width);
+        let mut costs = vec![u64::MAX; map.cells.len()];
+        let mut previous = vec![None; map.cells.len()];
+        let mut opened = vec![false; map.cells.len()];
         let mut queue = BinaryHeap::new();
         costs[origin] = 0;
         queue.push(Reverse((estimate(from), 0, origin)));
@@ -189,22 +498,26 @@ impl<'a> Map<'a> {
                     at = parent;
                 }
                 let (mut steps, mut squares) = (Vec::new(), Vec::new());
-                let mut open: HashSet<Point> = HashSet::new();
+                let mut open: BTreeSet<u32> = BTreeSet::new();
                 let (mut before, mut moves) = (from, 0);
                 for (at, dir) in path.into_iter().rev() {
                     let next = before.neighbor(dir)?;
-                    let start = passable[self.index(before)?]?;
+                    let start = passable[map.index(before)?]?;
                     let end = passable[at]?;
-                    let diagonal = next.x != before.x && next.y != before.y;
-                    moves += u64::from(step_cost(start.cost, end.cost, diagonal));
+                    let diag = next.x != before.x && next.y != before.y;
+                    moves += u64::from(distance.cost(start.cost, end.cost, diag));
                     let deck = decks.get(&next);
-                    // An earlier step can have opened this door as well.
-                    let opens = end.opens || opened[at] && !open.contains(&next);
+                    let opens =
+                        end.opens || opened[at] && !open.contains(&(map.index(next)? as u32));
                     if opens {
                         moves += u64::from(open_cost);
                         steps.push(dir);
                         squares.push(before);
-                        open.extend(deck.into_iter().flat_map(|d| &d.leaves));
+                        for &leaf in deck.into_iter().flat_map(|d| &d.leaves) {
+                            if let Some(li) = map.index(leaf) {
+                                open.insert(li as u32);
+                            }
+                        }
                     }
                     steps.push(dir);
                     squares.push(next);
@@ -225,18 +538,15 @@ impl<'a> Map<'a> {
                 let Some(next) = pos.neighbor(dir) else {
                     continue;
                 };
-                let Some(index) = self.index(next) else {
+                let Some(index) = map.index(next) else {
                     continue;
                 };
                 let Some(end) = passable[index] else { continue };
-                if latches && end.opens && !self.latch_yields(next, pos) {
+                let diag = next.x != pos.x && next.y != pos.y;
+                if diag && wall(pos, next) {
                     continue;
                 }
-                let diagonal = next.x != pos.x && next.y != pos.y;
-                if diagonal && wall(pos, next) {
-                    continue;
-                }
-                let step = step_cost(start.cost, end.cost, diagonal);
+                let step = distance.cost(start.cost, end.cost, diag);
                 let mut opens = false;
                 if let Some(deck) = decks.get(&next) {
                     let parent = decks.get(&pos);
@@ -259,5 +569,112 @@ impl<'a> Map<'a> {
             }
         }
         None
+    }
+
+    /// What: cached `PassageCache` + generation-stamped `ROUTE_SCRATCH` match a
+    /// full-sweep reference A* across edits, doors, elevation flips, avoid sets,
+    /// and vehicle decks. Why: `[SAFE-6]` must remain bit-identical.
+    #[test]
+    fn route_with_cache_matches_naive_across_edits_and_decks() {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [
+                "................",
+                ".####.+..####...",
+                ".#..#....#..#...",
+                ".#..+..,.#..#...",
+                ".####....####...",
+                ".....,,,........",
+                "...#####........",
+                "...#...#..o.....",
+                "...#.+.#........",
+                "...#####........",
+                "................",
+                "................",
+            ],
+            "fill_ter": "t_floor",
+            "terrain": {
+                "#": "t_wall",
+                "+": "t_door_c",
+                ",": "t_dirtmound",
+                "o": "t_open_air"
+            }
+        }))
+        .unwrap();
+        let mut map = spec.build(data()).unwrap();
+        let mut decks = HashMap::new();
+        decks.insert(
+            Point { x: 11, y: 6 },
+            Deck {
+                cost: Some(1),
+                vehicle: 1,
+                shut: true,
+                opens: [true, true],
+                leaves: vec![Point { x: 12, y: 6 }],
+            },
+        );
+        decks.insert(
+            Point { x: 12, y: 6 },
+            Deck {
+                cost: Some(1),
+                vehicle: 1,
+                shut: false,
+                opens: [false, false],
+                leaves: Vec::new(),
+            },
+        );
+        let wall = |_: Point, _: Point| false;
+        let check = |map: &Map<'_>, decks: &HashMap<Point, Deck>, avoid: &[Point]| {
+            let pts = [
+                Point { x: 0, y: 0 },
+                Point { x: 2, y: 2 },
+                Point { x: 5, y: 7 },
+                Point { x: 10, y: 7 },
+                Point { x: 11, y: 6 },
+                Point { x: 14, y: 10 },
+                Point { x: 1, y: 1 },
+            ];
+            for &from in &pts {
+                for &to in &pts {
+                    for dist in [Distance::Circular, Distance::Square] {
+                        let got = map.route_with(
+                            from,
+                            to,
+                            dist,
+                            MOVES_PER_TURN,
+                            avoid.iter().copied(),
+                            false,
+                            |b, _| b,
+                            (decks, &wall),
+                        );
+                        let want = naive_route_with(
+                            map,
+                            from,
+                            to,
+                            dist,
+                            MOVES_PER_TURN,
+                            avoid,
+                            (decks, &wall),
+                        );
+                        assert_eq!(got, want, "{from:?} -> {to:?} {dist:?} z={}", map.elevation);
+                    }
+                }
+            }
+        };
+
+        let empty = HashMap::new();
+        check(&map, &empty, &[]);
+        check(&map, &decks, &[Point { x: 6, y: 1 }]);
+        assert!(map.change_door(Point { x: 6, y: 1 }, true));
+        check(&map, &decks, &[]);
+        map.set_elevation(1);
+        check(&map, &empty, &[]);
+        map.set_elevation(0);
+        check(&map, &decks, &[Point { x: 12, y: 6 }]);
+        let floor = Cell {
+            terrain: data().terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        map.rebuild_tile(Point { x: 1, y: 1 }, floor);
+        check(&map, &decks, &[]);
     }
 }

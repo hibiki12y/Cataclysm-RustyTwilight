@@ -78,15 +78,28 @@ impl World<'_> {
             (e.calendar, e.seed, e.hazards.is_some())
         };
         let fuel = self.burns_fuel();
+        // Fast path 1: no fire (or fuel disabled) and same calendar minute —
+        // skip removing from `e.parked` and skip `on_floor` swaps entirely.
+        if from / MINUTE == target / MINUTE {
+            if let Some(e) = &mut self.environment {
+                if let Some(saved) = e.parked.get_mut(zone) {
+                    if !fuel || !saved.has_fire_cached() {
+                        e.parked_at.insert(zone.into(), target);
+                        return;
+                    }
+                }
+            }
+        }
         let habits = Habits { hazards, fuel };
         let zseed = zone_seed(seed, zone);
 
         let parked_fields = {
             let e = self.environment.as_mut().expect("enabled");
-            let saved = e.parked.remove(zone).unwrap_or_else(|| {
+            let mut saved = e.parked.remove(zone).unwrap_or_else(|| {
                 let map = &self.zones.parked[zone].map;
                 Fields::new(map, fuel)
             });
+            saved.refresh_fire();
             std::mem::replace(&mut e.here, saved)
         };
 
@@ -102,6 +115,21 @@ impl World<'_> {
             if !has_fields {
                 for minute in (start_min + 1)..=end_min {
                     let weather = w.map.catalog().weather_at(calendar, seed, minute * MINUTE);
+                    let mut rain_rng = Random(zseed ^ 0x6675_6e6e_656c_7300 ^ minute);
+                    w.collect_rain_with(&weather, Some(&mut rain_rng));
+                }
+                return Ok(());
+            }
+            // Fast path 2: without fuel-burning fire, only minute boundaries
+            // run work — step by minute (<= 120 iters) instead of by second.
+            let has_burning_fire =
+                fuel && w.environment.as_ref().is_some_and(|e| e.here.has_fire());
+            if !has_burning_fire {
+                for minute in (start_min + 1)..=end_min {
+                    let weather = w.map.catalog().weather_at(calendar, seed, minute * MINUTE);
+                    let mut field_rng = Random(zseed ^ 0x6669_656c_6473_0000 ^ minute);
+                    let e = w.environment.as_mut().expect("enabled");
+                    e.here.tick(&w.map, &weather, &mut field_rng, habits);
                     let mut rain_rng = Random(zseed ^ 0x6675_6e6e_656c_7300 ^ minute);
                     w.collect_rain_with(&weather, Some(&mut rain_rng));
                 }
@@ -155,7 +183,8 @@ impl World<'_> {
         });
 
         let e = self.environment.as_mut().expect("enabled");
-        let updated = std::mem::replace(&mut e.here, parked_fields);
+        let mut updated = std::mem::replace(&mut e.here, parked_fields);
+        updated.refresh_fire();
         e.parked.insert(zone.into(), updated);
         if result.is_ok() {
             e.parked_at.insert(zone.into(), target);
@@ -206,10 +235,89 @@ impl World<'_> {
             .entry(zone.into())
             .or_insert_with(|| Fields::new(map, fuel));
         std::mem::swap(&mut e.here, fields);
+        e.parked.get_mut(zone).expect("inserted").refresh_fire();
     }
 
     /// Read-only accessor for tests and snapshot validation.
     pub fn parked_field_time(&self, zone: &str) -> Option<u64> {
         self.environment.as_ref()?.parked_at.get(zone).copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{catalog::checkout::data, Calendar, FieldKind, MapSpec, Wave};
+    use serde_json::json;
+
+    fn make_parked_world(with_fire: bool) -> World<'static> {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec!["....."; 5],
+            "fill_ter": "t_pavement",
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), crate::Point { x: 2, y: 2 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(crate::Survivor::new(data())).unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+            .unwrap();
+        let mut other = spec.build(data()).unwrap();
+        other.set_elevation(0);
+        w.zones.parked.insert(
+            "yard".into(),
+            std::sync::Arc::new(crate::world::zones::Zone {
+                map: other,
+                player: crate::Point { x: 2, y: 2 },
+                ground: Default::default(),
+                monsters: Vec::new(),
+                unplaced: 0,
+                charger: None,
+                paused_at: 0,
+            }),
+        );
+        let mut fields = Fields::default();
+        fields.add(0, FieldKind::Blood, 2);
+        fields.add(6, FieldKind::Smoke, 3);
+        if with_fire {
+            fields.add(12, FieldKind::Fire, 2);
+        }
+        fields.refresh_fire();
+        let e = w.environment.as_mut().unwrap();
+        e.parked.insert("yard".into(), fields);
+        e.parked_at.insert("yard".into(), 0);
+        w
+    }
+
+    /// What: minute-stepped and sub-minute cached `parked_tick` produce
+    /// identical `Fields` JSON and timestamps to per-second stepping.
+    /// Why: `[SAFE-2]` must not alter decay, fire, rain, or save serialization.
+    #[test]
+    fn parked_tick_fast_paths_match_per_second_stepping() {
+        for with_fire in [false, true] {
+            let mut stepped = make_parked_world(with_fire);
+            let mut jumped = make_parked_world(with_fire);
+            let end = 10 * MINUTE;
+            let mut t = 0;
+            while t < end {
+                t += SECOND;
+                stepped.parked_tick("yard", t);
+            }
+            jumped.parked_tick("yard", end);
+            let a = serde_json::to_value(stepped.environment.as_ref().unwrap().parked.get("yard"))
+                .unwrap();
+            let b = serde_json::to_value(jumped.environment.as_ref().unwrap().parked.get("yard"))
+                .unwrap();
+            assert_eq!(a, b, "with_fire={with_fire}");
+            assert_eq!(
+                stepped.parked_field_time("yard"),
+                jumped.parked_field_time("yard")
+            );
+            // Verify Fields stays a flat JSON map (no wrapper object).
+            assert!(a
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|k| k.parse::<u32>().is_ok()));
+        }
     }
 }

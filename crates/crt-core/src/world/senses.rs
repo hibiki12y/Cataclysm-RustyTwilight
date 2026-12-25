@@ -106,6 +106,7 @@ pub(super) struct Senses {
     imported: notes::Imported,
     // Transient, recomputed after loading or changing a door.
     lights: Arc<Vec<Light>>,
+    light_emitters: Arc<Vec<(Point, u16)>>,
     // Once seen, the glyph cannot change until the next map rebuild.
     recorded: Vec<bool>,
     scent: Arc<Field>,
@@ -169,6 +170,7 @@ impl Senses {
             notes: Vec::new(),
             imported: notes::Imported::default(),
             lights: Arc::default(),
+            light_emitters: Arc::default(),
             recorded: Vec::new(),
             scent: Arc::default(),
             old_scent: Arc::default(),
@@ -204,8 +206,33 @@ impl Senses {
     fn rebuild(&mut self, map: &Map<'_>, player: Point, now: u64) {
         self.observed = None;
         self.spill_at = None;
-        self.lights = Arc::new(field::lighting(map));
+        let (lights, emitters) = field::lighting(map);
+        self.lights = Arc::new(lights);
+        self.light_emitters = Arc::new(emitters);
         self.recorded = vec![false; self.lights.len()];
+        self.update_trail(map, player, now);
+        self.here
+            .sounds
+            .retain(|n| now.saturating_sub(n.at) < ACOUSTIC_WINDOW);
+        for n in &mut self.here.sounds {
+            n.field = Arc::new(Signal::Sound.spread(map, [(n.position, n.volume)]));
+        }
+    }
+
+    fn update_door(&mut self, map: &Map<'_>, door: Point, player: Point, now: u64) {
+        if self.lights.len() != usize::from(map.width()) * usize::from(map.height()) {
+            self.rebuild(map, player, now);
+            return;
+        }
+        self.observed = None;
+        self.spill_at = None;
+        field::update_door_lighting(
+            Arc::make_mut(&mut self.lights).as_mut_slice(),
+            &self.light_emitters,
+            map,
+            door,
+        );
+        self.recorded.fill(false);
         self.update_trail(map, player, now);
         self.here
             .sounds
@@ -830,7 +857,36 @@ impl World<'_> {
                 }
             }
             Outcome::Opened | Outcome::Closed => {
-                s.rebuild(&self.map, self.player, now);
+                let mut changed = Vec::new();
+                for dir in Direction::ALL {
+                    let Some(p) = self.player.neighbor(dir) else {
+                        continue;
+                    };
+                    let Some(cell) = self.map.at(p) else { continue };
+                    let idx = index(&self.map, p) as usize;
+                    if s.lights.get(idx).is_some_and(|l| {
+                        l.transparent != cell.transparent()
+                            || (l.sky == 100) != self.map.admits_daylight(p)
+                    }) {
+                        changed.push(p);
+                    }
+                }
+                if changed.is_empty() {
+                    s.observed = None;
+                    s.spill_at = None;
+                    s.update_trail(&self.map, self.player, now);
+                    s.here
+                        .sounds
+                        .retain(|n| now.saturating_sub(n.at) < ACOUSTIC_WINDOW);
+                    for n in &mut s.here.sounds {
+                        n.field =
+                            Arc::new(Signal::Sound.spread(&self.map, [(n.position, n.volume)]));
+                    }
+                } else {
+                    for door in changed {
+                        s.update_door(&self.map, door, self.player, now);
+                    }
+                }
                 65
             }
             Outcome::Hit | Outcome::Killed | Outcome::Missed => 75,
@@ -896,6 +952,13 @@ impl World<'_> {
     pub(super) fn refresh_senses(&mut self) {
         if let Some(s) = &mut self.senses {
             s.rebuild(&self.map, self.player, self.elapsed_moves);
+            self.observe();
+        }
+    }
+
+    pub(super) fn refresh_door_senses(&mut self, door: Point) {
+        if let Some(s) = &mut self.senses {
+            s.update_door(&self.map, door, self.player, self.elapsed_moves);
             self.observe();
         }
     }

@@ -153,6 +153,7 @@ pub struct Map<'a> {
     // this layout rather than trusting the destination written in a save.
     pub(crate) floor_sections: std::sync::Arc<[crate::overmap::SiteSection]>,
     cells: Vec<Cell<'a>>,
+    passages: route::PassageCache,
     /// Non-walkable structures placed above a playable floor in open air.
     pub(crate) overhead: std::collections::BTreeMap<(u16, u16), Cell<'a>>,
     elevation: i8,
@@ -171,6 +172,7 @@ impl<'a> Map<'a> {
     pub(crate) fn replace_generated(&mut self, point: Point, cell: Cell<'a>) {
         if let Some(index) = self.index(point) {
             self.cells[index] = cell;
+            self.sync_passage(index);
         }
     }
 
@@ -181,6 +183,7 @@ impl<'a> Map<'a> {
         cells: Vec<Cell<'a>>,
     ) -> Self {
         assert_eq!(cells.len(), usize::from(width) * usize::from(height));
+        let passages = route::PassageCache::new(catalog, &cells, 0);
         Self {
             catalog,
             radiation: Default::default(),
@@ -201,6 +204,7 @@ impl<'a> Map<'a> {
             width,
             height,
             cells,
+            passages,
             elevation: 0,
             native: None,
             lab: None,
@@ -212,13 +216,21 @@ impl<'a> Map<'a> {
 
     /// Put a hand-drawn floor one level under the ground, where it is dark.
     pub fn bury(&mut self) {
+        let was_ground = self.elevation == 0;
         self.elevation = -1;
+        if was_ground {
+            self.rebuild_passages();
+        }
     }
 
     /// A single-floor preview uses raw BN movement costs. On an actual
     /// upper level, air is transparent but cannot support a standing actor.
     pub(crate) fn set_elevation(&mut self, z: i8) {
+        let flip = (self.elevation == 0) != (z == 0);
         self.elevation = z;
+        if flip {
+            self.rebuild_passages();
+        }
     }
 
     /// Native imports retain signed map-square coordinates across zone swaps.
@@ -379,6 +391,7 @@ impl<'a> Map<'a> {
             let length = usize::from(site.width);
             self.cells[row..row + length].copy_from_slice(&site.cells[first..first + length]);
         }
+        self.rebuild_passages();
         self.install_annotations(origin, site);
     }
 
@@ -404,6 +417,7 @@ impl<'a> Map<'a> {
                 self.mark_blood(at(p), level);
             }
         }
+        self.rebuild_passages();
         for (p, strength) in section.irradiated_squares() {
             if keep(at(p)) {
                 self.radiation.set(at(p), strength);
@@ -524,6 +538,7 @@ impl<'a> Map<'a> {
     pub(crate) fn rebuild_tile(&mut self, point: Point, tile: Cell<'a>) -> Cell<'a> {
         let i = self.index(point).expect("validated building site");
         let prior = std::mem::replace(&mut self.cells[i], tile);
+        self.sync_passage(i);
         let door = self.originals.remove(&i);
         self.altered.remove(&i).or(door).unwrap_or(prior)
     }
@@ -533,6 +548,7 @@ impl<'a> Map<'a> {
     pub(crate) fn rebuild_furniture(&mut self, point: Point, furniture: Option<&'a Definition>) {
         let i = self.index(point).expect("validated work site");
         self.cells[i].furniture = furniture;
+        self.sync_passage(i);
         if let Some(base) = self.originals.get_mut(&i) {
             if base.terrain.id == self.cells[i].terrain.id {
                 self.originals.remove(&i);
@@ -555,6 +571,7 @@ impl<'a> Map<'a> {
     pub(crate) fn apply_spell_cell(&mut self, p: Point, cell: Cell<'a>) {
         let i = self.index(p).expect("validated spell tile");
         let before = std::mem::replace(&mut self.cells[i], cell);
+        self.sync_passage(i);
         self.altered.entry(i).or_insert(before);
     }
 
@@ -578,6 +595,7 @@ impl<'a> Map<'a> {
             self.originals.remove(&index);
         }
         self.cells[index] = changed;
+        self.sync_passage(index);
         true
     }
 
