@@ -10,7 +10,7 @@ mod ws;
 
 use std::{
     collections::BTreeMap,
-    io::{self, BufReader},
+    io::{self, BufReader, Read},
     net::{Shutdown, SocketAddr, TcpListener, TcpStream},
     path::Path,
     sync::{
@@ -43,7 +43,7 @@ use crate::{
 pub(crate) const DEFAULT_ADDR: &str = "127.0.0.1:8080";
 pub(crate) use http::{StaticRoots, DEFAULT_TILESET, TILESETS};
 
-const MAX_CONNS: usize = 64;
+pub(super) const MAX_CONNS: usize = 64;
 const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 const WS_READ_TIMEOUT: Duration = Duration::from_millis(200);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -136,6 +136,7 @@ enum Event {
         role: Role,
         key: String,
         stream: TcpStream,
+        guard: ConnGuard,
     },
     Text {
         id: u64,
@@ -201,7 +202,29 @@ fn close_viewer(viewer: &mut Viewer, code: u16) {
     let _ = viewer.writer.shutdown(Shutdown::Both);
 }
 
-fn handle_connection(mut stream: TcpStream, roots: &StaticRoots, tx: &Sender<Event>) {
+/// Sends `503 Service Unavailable`, finishes the write half, and drains a
+/// bounded slice of unread request bytes so the peer reads the response
+/// instead of hitting a TCP RST on close.
+fn reject_busy(mut stream: TcpStream) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+    let _ = http::write_error(&mut stream, 503, "Service Unavailable", "");
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+    let mut drain = [0u8; 1024];
+    for _ in 0..4 {
+        if !matches!(stream.read(&mut drain), Ok(n) if n > 0) {
+            break;
+        }
+    }
+}
+
+fn handle_connection(
+    mut stream: TcpStream,
+    roots: &StaticRoots,
+    tx: &Sender<Event>,
+    guard: ConnGuard,
+) {
     let _ = stream.set_read_timeout(Some(HTTP_READ_TIMEOUT));
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
     let req = {
@@ -230,20 +253,33 @@ fn handle_connection(mut stream: TcpStream, roots: &StaticRoots, tx: &Sender<Eve
                 return;
             }
         };
-        let _ = tx.send(Event::Upgrade { role, key, stream });
+        let _ = tx.send(Event::Upgrade {
+            role,
+            key,
+            stream,
+            guard,
+        });
         return;
     }
     let _ = http::serve_static(&mut stream, &req.method, &req.path, roots);
 }
 
-fn read_ws_loop(id: u64, mut stream: TcpStream, shutdown: &AtomicBool, tx: &Sender<Event>) {
+fn read_ws_loop(
+    id: u64,
+    mut stream: TcpStream,
+    shutdown: &AtomicBool,
+    tx: &Sender<Event>,
+    _guard: ConnGuard,
+) {
     let _ = stream.set_read_timeout(Some(WS_READ_TIMEOUT));
     let mut pending_text = None;
     loop {
         if shutdown.load(Ordering::Acquire) {
             break;
         }
-        match ws::read_frame(&mut stream, &mut pending_text) {
+        match ws::read_frame_with(&mut stream, &mut pending_text, || {
+            shutdown.load(Ordering::Acquire)
+        }) {
             Ok(ws::Frame::Text(payload)) => {
                 if tx.send(Event::Text { id, payload }).is_err() {
                     break;
@@ -256,14 +292,6 @@ fn read_ws_loop(id: u64, mut stream: TcpStream, shutdown: &AtomicBool, tx: &Send
             }
             Ok(ws::Frame::Pong(_)) => {}
             Ok(ws::Frame::Close) | Err(ws::ReadError::Eof) => break,
-            Err(ws::ReadError::Io(err))
-                if matches!(
-                    err.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                ) =>
-            {
-                continue;
-            }
             Err(ws::ReadError::TooLarge) => {
                 let _ = tx.send(Event::Disconnected {
                     id,
@@ -285,7 +313,7 @@ fn read_ws_loop(id: u64, mut stream: TcpStream, shutdown: &AtomicBool, tx: &Send
                 });
                 return;
             }
-            Err(ws::ReadError::Io(_)) => break,
+            Err(ws::ReadError::Io) => break,
         }
     }
     let _ = tx.send(Event::Disconnected {
@@ -368,18 +396,17 @@ pub(crate) fn serve_on<'a>(
         scope.spawn(move || {
             while !accept_shutdown.load(Ordering::Acquire) {
                 match listener.accept() {
-                    Ok((mut stream, _)) => {
+                    Ok((stream, _)) => {
                         let current = accept_conns.fetch_add(1, Ordering::AcqRel);
                         if current >= MAX_CONNS {
                             accept_conns.fetch_sub(1, Ordering::AcqRel);
-                            let _ = http::write_error(&mut stream, 503, "Service Unavailable", "");
+                            reject_busy(stream);
                             continue;
                         }
                         let guard = ConnGuard(Arc::clone(&accept_conns));
                         let conn_tx = accept_tx.clone();
                         scope.spawn(move || {
-                            let _guard = guard;
-                            handle_connection(stream, roots, &conn_tx);
+                            handle_connection(stream, roots, &conn_tx, guard);
                         });
                     }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
@@ -450,6 +477,7 @@ pub(crate) fn serve_on<'a>(
                     role,
                     key,
                     mut stream,
+                    guard,
                 } => {
                     if role == Role::Player && player_id.is_some() {
                         let _ = http::write_error(&mut stream, 409, "Conflict", "");
@@ -493,7 +521,7 @@ pub(crate) fn serve_on<'a>(
                     let reader_shutdown = Arc::clone(&shutdown);
                     let reader_tx = tx.clone();
                     scope.spawn(move || {
-                        read_ws_loop(id, reader_stream, &reader_shutdown, &reader_tx);
+                        read_ws_loop(id, reader_stream, &reader_shutdown, &reader_tx, guard);
                     });
                 }
                 Event::Ping { id, payload } => {
