@@ -239,6 +239,7 @@ fn an_older_campaign_does_not_change() {
     let files = source(vec![loaded_rack(), bike]);
     let mut record = serde_json::to_value(files.load().unwrap()).unwrap();
     record["wave"] = json!(2);
+    record.as_object_mut().unwrap().remove("atlas");
     let save: BnSave = serde_json::from_value(record).unwrap();
     let w = game(&save);
     assert_eq!(w.vehicles().count(), 2);

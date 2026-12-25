@@ -354,6 +354,7 @@ fn native_corpses_can_be_pulped_and_butchered() {
     // this test sees belongs to the rules of 0.209.0.
     let mut old = serde_json::to_value(files.load().unwrap()).unwrap();
     old["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("atlas");
     let save: BnSave = serde_json::from_value(old).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
     let recipes = RecipeCatalog::load(&root).unwrap();
@@ -950,6 +951,7 @@ fn native_corpses_of_an_earlier_game_ignore_bled() {
         let files = yard(&[(1, 0, body("mon_zombie", HOUR, json!({"item_tags":tags})))]);
         let mut old = serde_json::to_value(files.load().unwrap()).unwrap();
         old["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+        old.as_object_mut().unwrap().remove("atlas");
         let save: BnSave = serde_json::from_value(old).unwrap();
         let w = play(&save);
         let found = state(&resume(&save, &w));

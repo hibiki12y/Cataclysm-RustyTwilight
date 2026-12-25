@@ -379,6 +379,23 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// Rescan the active zone after unsaved submaps are drawn into it at turn 0.
+    pub(in crate::world) fn refresh_drawn_settlement(&mut self) {
+        let Some(s) = &mut self.settlement else {
+            return;
+        };
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        if let Some(existing) = s.zones.get_mut(id) {
+            let native_grid = s.networks.as_ref().is_some_and(|n| !n.is_local());
+            let mut scanned = Site::scan(&self.map);
+            scanned.stored_kj = existing.stored_kj;
+            if native_grid {
+                scanned.banks = Some(scanned.initial_banks(&self.map));
+            }
+            *existing = scanned;
+        }
+    }
+
     pub fn enable_water_sources(&mut self, seed: u64) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0

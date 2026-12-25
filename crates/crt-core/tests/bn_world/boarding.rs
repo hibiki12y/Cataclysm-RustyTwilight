@@ -370,7 +370,7 @@ fn a_native_monster_can_stand_in_its_original_vehicle_aisle() {
         assert_eq!(start(&save).monsters()[0].position, square);
         let mut old = serde_json::to_value(save).unwrap();
         let fields = old.as_object_mut().unwrap();
-        for key in ["kcal_limit", "next_try", "cough_until"] {
+        for key in ["kcal_limit", "next_try", "cough_until", "atlas"] {
             fields.remove(key);
         }
         old["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();

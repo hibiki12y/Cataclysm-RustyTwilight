@@ -1227,6 +1227,13 @@ impl BnSave {
             self.vitamins.is_empty() || self.in_wave(super::gates::SM_VITAMINS),
             "BN vitamins from a newer rule"
         );
+        if let Some(atlas) = &self.atlas {
+            ensure!(
+                self.in_wave(super::gates::B_UNSAVED_AREAS),
+                "BN overmap from a newer rule"
+            );
+            atlas.validate()?;
+        }
         ensure!(
             self.has_known_fields(),
             "BN fields need the rules of wave 1"

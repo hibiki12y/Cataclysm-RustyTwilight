@@ -206,3 +206,112 @@ fn an_import_without_the_overmap_keeps_its_rock() {
     );
     assert_eq!(w.native_exit(Direction::West), None);
 }
+
+/// What: a disconnected saved BN area adjacent to the imported world is held so drawing
+/// never overwrites it, and a tampered snapshot cannot force `redraw_native_areas` onto it.
+/// Why: BN's saved submaps must stay intact across exploration and reload. How: place a
+/// wall-enclosed saved submap in the west neighbor area, walk to the west border, check
+/// exit/draw refusal, and try redrawing that origin from a tampered snapshot.
+#[test]
+fn a_held_saved_area_is_not_overwritten_or_redrawn() {
+    let (_, maps) = checkout();
+    let files = outpost(json!([["road_ew", 32400]]), |_| {});
+    let west = json!([{"version":30,"coordinates":[-11,-1,0],"terrain":[["t_wall",144]]}]);
+    fs::write(files.0.join("maps/-1.-1.0/-6.-1.0.map"), west.to_string()).unwrap();
+    let save = import(&files);
+    assert_eq!(save.floor_heights(), [0]);
+    assert!(!save.includes_regions());
+    let mut w = drawn(&save, 7);
+    for _ in 0..65 {
+        assert_eq!(w.apply(Action::Step(Direction::West)), Outcome::Moved);
+    }
+    assert_eq!(w.native_exit(Direction::West), None);
+    w.draw_native_neighbor(maps, Direction::West).unwrap();
+    assert_eq!(w.visited_zones().count(), 1);
+    let mut snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    snap["unsaved"] = json!({"areas": [[-192, -72, 0]]});
+    let snap = serde_json::from_value(snap).unwrap();
+    let mut other = drawn(&save, 7);
+    assert!(other.redraw_native_areas(&snap, maps).is_err());
+}
+
+/// What: closed-gate saves reject `atlas`/`unsaved`, truncated overmaps fail import, and
+/// malformed `atlas` or `told` entries fail validation. Why: untrusted save records must
+/// not bypass wave gating or corrupt drawn worlds. How: tamper `BnSave` and `WorldSnapshot`
+/// JSON directly and check each rejection.
+#[test]
+fn closed_gate_and_invalid_unsaved_records_are_rejected() {
+    let (data, _) = checkout();
+    let files = outpost(fields(), |_| {});
+    let raw = serde_json::to_value(import(&files)).unwrap();
+    let mut old_with_atlas = raw.clone();
+    rewind(&mut old_with_atlas, "0.209.0");
+    old_with_atlas["atlas"] = raw["atlas"].clone();
+    assert!(serde_json::from_value::<BnSave>(old_with_atlas)
+        .unwrap()
+        .validate()
+        .is_err());
+
+    let mut bad_empty = raw.clone();
+    bad_empty["atlas"]["layers"] = json!([]);
+    assert!(serde_json::from_value::<BnSave>(bad_empty)
+        .unwrap()
+        .validate()
+        .is_err());
+    let mut bad_zero_run = raw.clone();
+    bad_zero_run["atlas"]["layers"][0][1] = json!([[0, 0], [0, 32400]]);
+    assert!(serde_json::from_value::<BnSave>(bad_zero_run)
+        .unwrap()
+        .validate()
+        .is_err());
+    let mut bad_z = raw.clone();
+    bad_z["atlas"]["layers"][0][0][2] = json!(11);
+    assert!(serde_json::from_value::<BnSave>(bad_z)
+        .unwrap()
+        .validate()
+        .is_err());
+    let mut bad_dup = raw.clone();
+    let first = bad_dup["atlas"]["layers"][0][0].clone();
+    bad_dup["atlas"]["layers"][1][0] = first;
+    assert!(serde_json::from_value::<BnSave>(bad_dup)
+        .unwrap()
+        .validate()
+        .is_err());
+    let mut bad_held = raw;
+    bad_held["atlas"]["held"] = json!([[0, 0, -11]]);
+    assert!(serde_json::from_value::<BnSave>(bad_held)
+        .unwrap()
+        .validate()
+        .is_err());
+
+    let trunc = outpost(fields(), |_| {});
+    trunc.write("o.-1.-1", json!({"layers": vec![fields(); 20]}));
+    assert!(BnSave::load_world(&trunc.0.join("test.sav"), data).is_err());
+
+    let save = import(&files);
+    let w = drawn(&save, 7);
+    let mut old_save = serde_json::to_value(&save).unwrap();
+    rewind(&mut old_save, "0.209.0");
+    let old_save: BnSave = serde_json::from_value(old_save).unwrap();
+    let mut old_world = drawn(&old_save, 7);
+    let mut bad_old_snap = serde_json::to_value(old_world.snapshot().unwrap()).unwrap();
+    bad_old_snap["unsaved"] = json!({"told": ["sewer_ns"]});
+    assert!(old_world
+        .restore_snapshot(
+            &serde_json::from_value(bad_old_snap).unwrap(),
+            |_| unreachable!()
+        )
+        .is_err());
+
+    for bad in ["", "bad\nid"] {
+        let mut bad_told = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        bad_told["unsaved"] = json!({"told": [bad]});
+        let mut other = drawn(&save, 7);
+        assert!(other
+            .restore_snapshot(
+                &serde_json::from_value(bad_told).unwrap(),
+                |_| unreachable!()
+            )
+            .is_err());
+    }
+}

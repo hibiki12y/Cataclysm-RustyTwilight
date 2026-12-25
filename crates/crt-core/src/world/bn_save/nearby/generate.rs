@@ -49,6 +49,7 @@ pub(in crate::world) struct Atlas {
 impl Atlas {
     /// Keep the 21 layers of one overmap file.
     pub(super) fn read(&mut self, [mx, my]: [i32; 2], layers: &[Vec<(String, u32)>]) -> Result<()> {
+        ensure!(layers.len() == 21, "incomplete BN overmap");
         let mut known: BTreeMap<String, u16> = self
             .ids
             .iter()
@@ -86,11 +87,18 @@ impl Atlas {
         self.capped |= capped;
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(in crate::world::bn_save) fn validate(&self) -> Result<()> {
+        let mut seen = BTreeSet::new();
         ensure!(
-            self.ids.iter().all(|id| valid_id(id))
-                && self.layers.iter().all(|(_, runs)| {
-                    runs.iter().all(|&(id, _)| usize::from(id) < self.ids.len())
+            !self.layers.is_empty()
+                && self.ids.iter().all(|id| valid_id(id))
+                && self.held.iter().all(|&[_, _, z]| (-10..=10).contains(&z))
+                && self.layers.iter().all(|(key, runs)| {
+                    (-10..=10).contains(&key[2])
+                        && seen.insert(*key)
+                        && runs
+                            .iter()
+                            .all(|&(id, n)| n > 0 && usize::from(id) < self.ids.len())
                         && runs.iter().map(|&(_, n)| u32::from(n)).sum::<u32>() == SQUARES
                 }),
             "invalid BN overmap record"
@@ -388,6 +396,10 @@ impl BnSave {
             told: BTreeSet::new(),
         }));
         let mut unsupported = drawing.fill(&mut next, area)?;
+        next.settle_found_start()?;
+        next.refresh_drawn_environment();
+        next.refresh_drawn_settlement();
+        next.refresh_senses();
         self.populate_with(&mut next, Some(&drawing), &mut unsupported)?;
         next.tell_open_ground(unsupported);
         *world = next;
@@ -425,8 +437,13 @@ impl<'a> World<'a> {
 
     /// Check a loaded save against the drawn areas and take what the player has read.
     pub(in crate::world) fn restore_unsaved(&mut self, saved: Option<&UnsavedState>) -> Result<()> {
+        const MOST_TOLD: usize = 4096;
         let none = UnsavedState::default();
         let saved = saved.unwrap_or(&none);
+        ensure!(
+            saved.told.len() <= MOST_TOLD && saved.told.iter().all(|id| valid_id(id)),
+            "invalid drawn BN terrain notice"
+        );
         let Some(unsaved) = &mut self.unsaved else {
             ensure!(
                 saved.areas.is_empty() && saved.told.is_empty(),
@@ -483,6 +500,7 @@ impl<'a> World<'a> {
         let ground = self
             .items
             .register_ground(std::mem::take::<Items>(&mut new.items), limit)?;
+        self.adopt_drop_states(&new, id);
         self.zones.parked.insert(
             id.to_owned(),
             Arc::new(Zone {
@@ -569,10 +587,14 @@ impl<'a> World<'a> {
         if areas.is_empty() {
             return Ok(());
         }
+        let unsaved = self.unsaved.as_ref().context("unexpected drawn BN areas")?;
         ensure!(
-            areas.len() < MOST_AREAS && self.unsaved.is_some(),
+            !unsaved.atlas.capped
+                && areas.len() < MOST_AREAS
+                && self.visited_zones().count() + areas.len() <= MOST_AREAS,
             "unexpected drawn BN areas"
         );
+        let held = unsaved.atlas.held.clone();
         let start = self
             .zone_map("valley")
             .and_then(|m| m.native.as_ref())
@@ -582,6 +604,7 @@ impl<'a> World<'a> {
             let [x, y, z] = origin;
             ensure!(
                 (-10..=10).contains(&z)
+                    && !held.contains(&origin)
                     && (x - start[0]) % i32::from(SIDE) == 0
                     && (y - start[1]) % i32::from(SIDE) == 0,
                 "invalid drawn BN area"
