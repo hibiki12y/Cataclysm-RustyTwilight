@@ -187,4 +187,53 @@ mod tests {
         }
         assert!(collapsed);
     }
+
+    /// What: a nearby alarm still notifies the survivor under moderate weather
+    /// sound attenuation (e.g. rain), while attenuation exceeding `VOLUME`
+    /// muffles it. Why: `record_noise` subtracts `weather.sound_attenuation`
+    /// before storing the sound volume. How: set `sound_attenuation = 8` (then
+    /// `95`) on a nearby alarmed tile and check `alarm_sounded_since(0)`.
+    #[test]
+    fn nearby_alarm_survives_weather_attenuation() {
+        let data = Catalog::from_json(
+            &json!([
+                {"type":"terrain","id":"t_dirt","name":"soil","move_cost":2,"symbol":".","flags":["TRANSPARENT"]},
+                {"type":"terrain","id":"t_glass","copy-from":"t_dirt","flags":["TRANSPARENT","ALARMED"],
+                 "bash":{"str_min":1,"str_max":10,"ter_set":"t_dirt","sound":"smash","sound_fail":"thud"}},
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let make = |attenuation: u8| {
+            let spec: MapSpec = serde_json::from_value(
+                json!({"rows":["g.."],"fill_ter":"t_dirt","terrain":{"g":"t_glass"}}),
+            )
+            .unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(&data)).unwrap();
+            let noon = Calendar::new(0, 12, 14).unwrap();
+            w.enable_settlement(noon).unwrap();
+            w.enable_lifecycle(5).unwrap();
+            w.enable_senses(noon).unwrap();
+            w.enable_environment(noon, 1).unwrap();
+            w.environment
+                .as_mut()
+                .unwrap()
+                .current
+                .as_mut()
+                .unwrap()
+                .sound_attenuation = attenuation;
+            w
+        };
+        let mut rainy = make(8);
+        rainy.bash_with_force(Point { x: 0, y: 0 }, 100).unwrap();
+        assert!(rainy.alarm_sounded_since(0));
+        assert!(rainy.event_queued(TimedEventKind::Wanted));
+
+        let mut storm = make(95);
+        storm.bash_with_force(Point { x: 0, y: 0 }, 100).unwrap();
+        assert!(!storm.alarm_sounded_since(0));
+        assert!(storm.event_queued(TimedEventKind::Wanted));
+    }
 }

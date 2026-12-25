@@ -677,6 +677,13 @@ impl World<'_> {
             .collect()
     }
 
+    fn weather_sound_attenuation(&self) -> u8 {
+        self.environment
+            .as_ref()
+            .and_then(|e| e.current.as_ref())
+            .map_or(0, |w| w.sound_attenuation)
+    }
+
     /// Heard volume of the sound emitted at `origin` with `volume` and `at`,
     /// as perceived at `target`, ignoring unrelated noises and footsteps.
     pub(in crate::world) fn noise_volume_from(
@@ -686,9 +693,16 @@ impl World<'_> {
         volume: u8,
         at: u64,
     ) -> u8 {
+        if self.silenced() {
+            return 0;
+        }
         let Some(senses) = self.senses.as_ref() else {
             return volume;
         };
+        let volume = volume.saturating_sub(self.weather_sound_attenuation());
+        if volume == 0 {
+            return 0;
+        }
         let raw = senses
             .here
             .sounds
@@ -744,12 +758,8 @@ impl World<'_> {
         if self.silenced() {
             return;
         }
+        let attenuation = self.weather_sound_attenuation();
         let Some(s) = &mut self.senses else { return };
-        let attenuation = self
-            .environment
-            .as_ref()
-            .and_then(|e| e.current.as_ref())
-            .map_or(0, |w| w.sound_attenuation);
         let volume = volume.saturating_sub(attenuation);
         if volume == 0 {
             return;
