@@ -388,7 +388,6 @@ impl BnSave {
             atlas: atlas.clone(),
             seed,
         };
-        let area = self.nearby.as_ref().context("no BN world")?;
         let mut next = world.clone();
         next.unsaved = Some(Box::new(Unsaved {
             atlas: atlas.clone(),
@@ -396,11 +395,7 @@ impl BnSave {
             areas: BTreeSet::new(),
             told: BTreeSet::new(),
         }));
-        let mut unsupported = drawing.fill(&mut next, area)?;
-        next.settle_found_start()?;
-        next.refresh_drawn_environment();
-        next.refresh_drawn_settlement();
-        next.refresh_senses();
+        let mut unsupported = BTreeSet::new();
         self.populate_with(&mut next, Some(&drawing), &mut unsupported)?;
         next.tell_open_ground(unsupported);
         *world = next;
@@ -553,6 +548,7 @@ impl<'a> World<'a> {
     /// The border square and the landing toward ground that is drawn on the way.
     pub(super) fn undrawn_exit(&self, dir: Direction) -> Option<(Point, Abs)> {
         let side = border(dir)?;
+        let unsaved = self.unsaved.as_ref()?;
         let (_, target) = self.undrawn(side)?;
         let along = if side < 4 {
             self.player.y
@@ -560,7 +556,17 @@ impl<'a> World<'a> {
             self.player.x
         };
         let n = (0..SIDE)
-            .filter(|&n| self.map.standing_cost(edge(side, n)).is_some())
+            .filter(|&n| {
+                self.map.standing_cost(edge(side, n)).is_some() && {
+                    let to = edge(side ^ 1, n);
+                    let omt = [
+                        (target[0] + i32::from(to.x)).div_euclid(24),
+                        (target[1] + i32::from(to.y)).div_euclid(24),
+                        target[2],
+                    ];
+                    !matches!(unsaved.atlas.label(omt), "empty_rock" | "rock" | "open_air")
+                }
+            })
             .min_by_key(|&n| n.abs_diff(along))?;
         let to = edge(side ^ 1, n);
         Some((

@@ -381,7 +381,15 @@ impl BnSave {
             }
             coolers.extend(area.materialize_cables(w, &mut fleet[begin..])?);
             links.extend(area.fleet.iter().map(|car| (begin, car.links.clone())));
-            if idx > 0 {
+            if idx == 0 {
+                if let Some(drawing) = drawing {
+                    unsupported.extend(drawing.fill(w, area)?);
+                    w.settle_found_start()?;
+                    w.refresh_drawn_environment();
+                    w.refresh_drawn_settlement();
+                    w.refresh_senses();
+                }
+            } else {
                 let mut other = area.parked(w.map.catalog(), &fleet[begin..], self, idx, &id)?;
                 if let Some(drawing) = drawing {
                     unsupported.extend(drawing.fill(&mut other, area)?);

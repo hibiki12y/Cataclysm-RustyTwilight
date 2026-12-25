@@ -93,6 +93,7 @@ const WARNINGS: &[(&str, &str)] = &[
     ("Unfinished construction {} can only be taken down.", "짓다 만 시설 {}은(는) 철거만 할 수 있습니다."),
     ("Unfinished constructions of an old BN version can only be taken down.", "옛 BN 버전의 짓다 만 시설은 철거만 할 수 있습니다."),
     ("Unsaved submaps are blocked with rock.", "저장되지 않은 서브맵은 암석으로 막혀 있습니다."),
+    ("Ground that BN never saved is drawn from the overmap when you reach it.", "BN이 저장하지 않은 지형은 도착할 때 오버맵에서 생성됩니다."),
     ("Only saved areas linked by walkable borders or matching stairs and ladders are imported. World history and prior trap knowledge are omitted. Power crosses overmap tiles only through saved two-way connections.", "걸어서 넘을 수 있는 경계나 서로 맞는 계단과 사다리로 이어진 저장 구역만 가져옵니다. 월드의 역사와 이미 알아낸 함정은 제외합니다. 전력은 저장된 양방향 연결로만 오버맵 칸을 넘습니다."),
     ("Only saved areas linked by walkable borders or matching stairs and ladders are imported. World history is omitted. Power crosses overmap tiles only through saved two-way connections.", "걸어서 넘을 수 있는 경계나 서로 맞는 계단과 사다리로 이어진 저장 구역만 가져옵니다. 월드의 역사는 제외합니다. 전력은 저장된 양방향 연결로만 오버맵 칸을 넘습니다."),
     ("A file of overmap notes was damaged and left out.", "오버맵 메모 파일이 손상되어 제외했습니다."),
@@ -485,6 +486,10 @@ mod tests {
         }
         for (warning, expected) in [
             ("Unsaved submaps are blocked with rock.", "저장되지 않은 서브맵은 암석으로 막혀 있습니다."),
+            (
+                "Ground that BN never saved is drawn from the overmap when you reach it.",
+                "BN이 저장하지 않은 지형은 도착할 때 오버맵에서 생성됩니다.",
+            ),
             ("backpack: nested solid items separated", "backpack: 안에 든 고체 물품을 꺼내 따로 두었습니다"),
             (
                 "BN missions kept as records only (expired deadline).",

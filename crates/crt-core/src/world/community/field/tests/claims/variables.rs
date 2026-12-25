@@ -224,12 +224,15 @@ fn a_save_cannot_move_or_lose_an_imported_variable() {
 #[test]
 fn only_the_new_rules_hand_over_imported_variables() {
     let people = [("TALK_RANCH_FOREMAN", json!({LOGGER:"no"}))];
-    let mut save = save(json!({HAPPY:"4",RANCH:"phase_1"}), &people);
+    let save = save(json!({HAPPY:"4",RANCH:"phase_1"}), &people);
     let new = imported(&save, 1);
     let vars = new.mission_variables().unwrap();
     assert_eq!((vars.player.len(), vars.residents.len()), (1, 0));
     let all = new.dialogue_variables().unwrap();
     assert_eq!((all.player.len(), all.residents.len()), (2, 1));
+    let mut raw = serde_json::to_value(&save).unwrap();
+    raw.as_object_mut().unwrap().remove("atlas");
+    let mut save: BnSave = serde_json::from_value(raw).unwrap();
     for release in ["0.206.0", "0.207.0", "0.208.0"] {
         save.wave = Wave::of_release(release);
         let old = imported(&save, 1);

@@ -441,8 +441,11 @@ fn regions_without_an_extra_are_the_same_map() {
             let plain = region(&off, coord);
             same(&plain, &region(&old, coord));
             let made = region(&new, coord);
-            // `W_MAPGEN_RULES` draws some ids from records that the older rules skip.
-            if made.extra.is_none() && !maps.redraws(data, &made.map_id) {
+            // `W_MAPGEN_RULES` draws some ids from records that the older rules skip,
+            // and `LUA_CORE_EVENTS_OTHERS` places slime pits in current campaigns.
+            if made.map_id == "slimepit_down" {
+                assert_eq!(made.seed, plain.seed);
+            } else if made.extra.is_none() && !maps.redraws(data, &made.map_id) {
                 compared += 1;
                 same(&plain, &made);
             } else {

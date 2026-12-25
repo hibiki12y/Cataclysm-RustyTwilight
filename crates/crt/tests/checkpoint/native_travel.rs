@@ -40,7 +40,13 @@ fn bn_world_walks_into_a_saved_neighbor_without_source_files() {
         SAVE,
     ]);
     assert_eq!(edge["bn_import"]["current_position"], json!([-1, -7, 0]));
-    assert_eq!(edge["exits"][0]["landing"], json!([0, -7, 0]));
+    let east_exit = edge["exits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["direction"] == "east")
+        .expect("east exit");
+    assert_eq!(east_exit["landing"], json!([0, -7, 0]));
     assert_eq!(
         edge["bn_import"]["world"]["areas"]
             .as_array()

@@ -446,7 +446,7 @@ fn a_toll_rings_at_the_survivor() {
     );
 }
 
-/// Thirty-six of BN's 49 commands run. Each other one is listed with its reason, and
+/// Thirty-nine of BN's 49 commands run. Each other one is listed with its reason, and
 /// trying to run it changes nothing.
 #[test]
 fn every_missing_command_says_why() {
@@ -455,7 +455,7 @@ fn every_missing_command_says_why() {
         ("amigara_log", None),
         ("amigara_start", None),
         ("blood_anal", None),
-        ("cascade", Some(Laboratory)),
+        ("cascade", None),
         ("complete_disable_external_power", Some(Mission)),
         ("conveyor", None),
         ("data_anal", None),
@@ -473,7 +473,7 @@ fn every_missing_command_says_why() {
         ("map_sewer", None),
         ("map_subway", None),
         ("maps", None),
-        ("miss_disarm", Some(Laboratory)),
+        ("miss_disarm", None),
         ("open", None),
         ("open_disarm", None),
         ("portal", Some(Laboratory)),
@@ -492,7 +492,7 @@ fn every_missing_command_says_why() {
         ("srcf_1_mess", None),
         ("srcf_2_mess", None),
         ("srcf_3_mess", None),
-        ("srcf_elevator", Some(Laboratory)),
+        ("srcf_elevator", None),
         ("srcf_seal", None),
         ("srcf_seal_order", None),
         ("terminate", Some(Laboratory)),
