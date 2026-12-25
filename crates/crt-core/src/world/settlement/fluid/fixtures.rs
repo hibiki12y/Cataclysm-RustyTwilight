@@ -80,6 +80,7 @@ impl Subsystem for Fixtures {
             return;
         }
         world.prune_fluid_fixtures();
+        world.prune_fluid_tanks();
         world.run_fluid_machines(start);
     }
 
@@ -136,6 +137,17 @@ impl World<'_> {
         }
     }
 
+    /// A fixture that BN had plumbed already.
+    pub(super) fn install_fixture_liquid(&mut self, zone: String, key: u32, liquid: String) {
+        self.features
+            .fluid_fixtures
+            .get_or_insert_with(Default::default)
+            .assigned
+            .entry(zone)
+            .or_default()
+            .insert(key, liquid);
+    }
+
     fn forget_fixture(&mut self, zone: &str, key: u32) {
         let Some(state) = &mut self.features.fluid_fixtures else {
             return;
@@ -162,6 +174,7 @@ impl World<'_> {
         }
         // A parked grid that does not run cannot pay for its machines.
         let parked_power = self.food_temperature_enabled() || self.has_native_networks();
+        self.clamp_fluid_stores();
         let zones: Vec<String> = self.visited_zones().map(str::to_owned).collect();
         let mut machines = Vec::new();
         for (zone, name) in zones.iter().enumerate() {

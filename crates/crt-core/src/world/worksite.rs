@@ -77,6 +77,8 @@ pub(super) const JOBS: &[&Job] = &[
     &dig::JACKHAMMER,
     &super::settlement::fluid::dispense::DRINK,
     &super::settlement::fluid::dispense::FILL,
+    &super::settlement::fluid::dispense::CONNECT,
+    &super::settlement::fluid::dispense::DISCONNECT,
     &super::settlement::fluid::fixtures::DRINK,
     &super::settlement::fluid::fixtures::FILL,
     &super::settlement::fluid::fixtures::ASSIGN,

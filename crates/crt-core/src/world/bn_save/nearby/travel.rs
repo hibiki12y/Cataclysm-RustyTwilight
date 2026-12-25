@@ -101,6 +101,7 @@ impl Candidate {
             parts: inv.parts,
             owner: inv.owner,
             shooting: inv.shooting,
+            runs_enabled: inv.runs_enabled,
             traps_enabled: inv.traps_enabled,
             carrier_scope: None,
             carrier_path: Vec::new(),

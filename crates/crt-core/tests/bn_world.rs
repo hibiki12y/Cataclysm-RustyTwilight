@@ -92,6 +92,8 @@ mod native_lua;
 mod native_map_records;
 #[path = "bn_world/native_memory.rs"]
 mod native_memory;
+#[path = "bn_world/native_mill_runs.rs"]
+mod native_mill_runs;
 #[path = "bn_world/native_options.rs"]
 mod native_options;
 #[path = "bn_world/native_packs.rs"]

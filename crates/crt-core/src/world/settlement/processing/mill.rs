@@ -59,11 +59,19 @@ struct Run {
     device: Device,
     /// Elapsed moves when the brake came off or the fire was lit.
     started_at: u64,
+    /// Moves of the run that BN had done before an import.
+    #[serde(default, skip_serializing_if = "none_done")]
+    done: u64,
+}
+
+fn none_done(done: &u64) -> bool {
+    *done == 0
 }
 
 impl Run {
     fn end(&self) -> u64 {
-        self.started_at.saturating_add(RUN_SECONDS * SECOND)
+        let left = (RUN_SECONDS * SECOND).saturating_sub(self.done);
+        self.started_at.saturating_add(left)
     }
 
     fn key(&self) -> (&str, u32, u32) {
@@ -140,6 +148,7 @@ impl World<'_> {
             at,
             device,
             started_at: self.elapsed_moves,
+            done: 0,
         };
         let timers = self
             .features
@@ -147,6 +156,26 @@ impl World<'_> {
             .get_or_insert_with(Default::default);
         timers.runs.push(run);
         timers.runs.sort_by(|a, b| a.key().cmp(&b.key()));
+    }
+
+    /// Go on with the runs of an import: square and seconds since BN's start.
+    pub(in crate::world) fn resume_runs(&mut self, saved: &[(Point, i64)]) {
+        for &(at, age) in saved {
+            // BN destroys the marker of a device that is not running.
+            let Some((device, true)) = found(self, at) else {
+                continue;
+            };
+            self.begin_run(at, device);
+            let done = (age as u64).saturating_mul(SECOND);
+            let zone = self.active_zone().to_owned();
+            if let Some(timers) = self.features.mill_smoker.as_deref_mut() {
+                for run in &mut timers.runs {
+                    if run.zone == zone && run.at == at {
+                        run.done = done;
+                    }
+                }
+            }
+        }
     }
 
     pub(super) fn end_run(&mut self, at: Point) {

@@ -381,6 +381,7 @@ impl BnSave {
                 // discovers a staircase nor creates a monster pursuit.
                 w.change_zone(&id, Some(other), None)?;
                 w.resume_fish_traps(&area.fish_traps);
+                w.resume_runs(&area.runs);
                 w.check_new_objects(w.items.last_id)?;
                 w.place_bn_residents(&area.actors.residents, self.missions.as_ref())?;
                 w.check_new_objects(w.items.last_id)?;
@@ -391,6 +392,7 @@ impl BnSave {
             w.change_zone("valley", None, None)?;
         }
         w.resume_fish_traps(&start.fish_traps);
+        w.resume_runs(&start.runs);
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
         let mut boarding = start.boarding.clone();
         let moved = w.link_bn_vehicles(&mut fleet, &links)?;

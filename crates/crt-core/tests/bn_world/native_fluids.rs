@@ -178,3 +178,48 @@ fn older_campaign_has_no_fluid_grid() {
         .unwrap()
         .contains("fluid_networks"));
 }
+
+/// What: the liquid that BN had assigned to a tank and to a sink is there
+/// after the import and after a CRT save. Why: BN keeps it in the furniture
+/// variables, and without it the player would have to plumb them again. How:
+/// write the variables into the map of a BN-shaped save.
+#[test]
+fn native_fluid_names_of_tanks_and_fixtures_are_kept() {
+    let files = grid_files(measured());
+    let mut top = map();
+    top[0]["items"] = json!([]);
+    top[0]["furniture"] = json!([[2, 2, "f_standing_tank_plumbed"], [3, 2, "f_sink"]]);
+    top[0]["furniture_vars"] = json!([
+        [2, 2], {"fluid_grid_assigned_liquid": "water_clean"},
+        [3, 2], {"fluid_grid_assigned_liquid": "water"}
+    ]);
+    files.map(&top);
+    let save = files.load().unwrap();
+    let w = layered(&save);
+    let find = |id: &str| {
+        (40..90)
+            .flat_map(|y| (40..90).map(move |x| Point { x, y }))
+            .find(|&p| {
+                w.map()
+                    .at(p)
+                    .and_then(|c| c.furniture)
+                    .is_some_and(|f| f.id == id)
+            })
+            .unwrap()
+    };
+    let (tank, sink) = (find("f_standing_tank_plumbed"), find("f_sink"));
+    assert_eq!(w.fluid_assigned_tank_liquid(tank), Some("water_clean"));
+    assert_eq!(w.fixture_assigned_liquid(sink), Some("water"));
+    let value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    let mut next = layered(&save);
+    next.restore_snapshot(
+        &serde_json::from_value(value.clone()).unwrap(),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(next.snapshot().unwrap()).unwrap(),
+        value
+    );
+    assert_eq!(next.fluid_assigned_tank_liquid(tank), Some("water_clean"));
+}
