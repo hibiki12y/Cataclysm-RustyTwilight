@@ -46,13 +46,10 @@ pub(crate) mod question;
 mod ranged;
 mod relics;
 mod rest;
-#[cfg(any(test, feature = "graphics"))]
 pub(crate) mod scene;
 pub(crate) mod screen;
 mod senses;
-#[cfg(any(test, feature = "graphics"))]
 mod sight;
-#[cfg(any(test, feature = "graphics"))]
 pub(crate) mod snapshot;
 pub(crate) mod statistics;
 mod tactics;

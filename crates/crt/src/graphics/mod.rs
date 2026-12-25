@@ -52,7 +52,8 @@ use crate::{
 };
 use audio::Audio;
 use draw::{Display, HEIGHT, WIDTH};
-use settings::{key_char, Settings, TILESETS, ZOOMS};
+pub(crate) use settings::TILESETS;
+use settings::{key_char, Settings, ZOOMS};
 use terrain::Look;
 
 /// What a button of this window does.

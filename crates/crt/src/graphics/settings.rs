@@ -22,7 +22,7 @@ fn assignable(ch: char) -> bool {
     (ch.is_ascii_lowercase() || ch.is_ascii_punctuation()) && !matches!(ch, 'p' | 'q' | 'r' | '.')
 }
 // The first three positions are persisted by earlier versions.
-pub(super) const TILESETS: [&str; 9] = [
+pub(crate) const TILESETS: [&str; 9] = [
     "UltimateCataclysm",
     "RetroDaysTileset",
     "RetroDays+Tileset",

@@ -317,7 +317,6 @@ impl View {
     }
 
     /// The same screen for a client that draws the map by itself.
-    #[cfg(any(test, feature = "graphics"))]
     pub(super) fn screen_without_map(&self, game: &Session, cols: u16, rows: u16) -> Screen {
         self.assemble(game, (cols, rows), false)
     }

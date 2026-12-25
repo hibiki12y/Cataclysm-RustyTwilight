@@ -6,9 +6,7 @@ pub(crate) mod pointer;
 #[cfg(test)]
 mod restart_tests;
 pub(crate) mod slots;
-#[cfg(any(test, feature = "graphics"))]
 pub(crate) mod sounds;
-#[cfg(any(test, feature = "graphics"))]
 pub(crate) mod status;
 pub(crate) mod walk;
 
@@ -144,7 +142,6 @@ pub(crate) enum Reply {
     /// Nothing was recorded for the refused part, and a route has ended. A
     /// refused text leaves its field as it was.
     // The terminal reads the frame alone, so only SDL and the tests open it.
-    #[cfg_attr(not(any(test, feature = "graphics")), allow(dead_code))]
     Refused(Refusal),
     /// The front end opens its main menu. The game has not changed.
     Menu,
