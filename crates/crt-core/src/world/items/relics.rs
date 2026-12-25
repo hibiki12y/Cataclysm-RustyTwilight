@@ -556,7 +556,8 @@ impl<'a> World<'a> {
                                     .native
                                     .as_ref()
                                     .and_then(|m| m.temporary_friendship)
-                                    .is_none();
+                                    .is_none()
+                                && actor.offspring.and_then(|o| o.truce()).is_none();
                             if eligible && rolls.below(601) > u64::from(actor.hp) {
                                 self.befriend(index);
                             }
