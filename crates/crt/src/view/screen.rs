@@ -60,6 +60,7 @@ pub(crate) struct Screen {
 pub(crate) fn map_mode(game: &Session) -> bool {
     !game.start_menu_visible()
         && game.stair_push.is_none()
+        && game.theft.is_none()
         && matches!(
             game.mode,
             Mode::Move | Mode::Aim | Mode::Open | Mode::Close | Mode::Reach

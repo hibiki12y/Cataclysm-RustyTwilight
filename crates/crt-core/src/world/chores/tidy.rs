@@ -70,6 +70,7 @@ impl World<'_> {
         let name = self.mark_of(worker);
         self.instances()
             .filter(|it| self.mark_on(it.id) == Some(name.as_str()))
+            .filter(|it| self.foreign_item(it.id).is_none())
             .filter_map(|it| it.position)
             .filter(|&p| {
                 u32::from(chebyshev(at, p)) <= rules::RANGE
@@ -215,7 +216,9 @@ impl World<'_> {
                 Goal::Ground(_) => {
                     let name = self.mark_of(worker);
                     let item = self.instances().find(|it| {
-                        it.position == Some(target) && self.mark_on(it.id) == Some(name.as_str())
+                        it.position == Some(target)
+                            && self.mark_on(it.id) == Some(name.as_str())
+                            && self.foreign_item(it.id).is_none()
                     })?;
                     if self.item_definition(item.kind).is_some_and(|d| d.liquid) {
                         return None;
@@ -261,7 +264,11 @@ impl World<'_> {
         let name = self.mark_of(worker);
         let item = self
             .instances()
-            .find(|it| it.position == Some(target) && self.mark_on(it.id) == Some(name.as_str()))
+            .find(|it| {
+                it.position == Some(target)
+                    && self.mark_on(it.id) == Some(name.as_str())
+                    && self.foreign_item(it.id).is_none()
+            })
             .ok_or_else(nothing)?;
         let to = self.return_to(target).ok_or_else(no_zone)?;
         Ok(self.carry_cost(self.dimensions(item).1, target, to))

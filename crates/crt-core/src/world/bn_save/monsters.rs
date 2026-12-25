@@ -1539,6 +1539,7 @@ mod named_tests {
             tailoring_enabled: false,
             import_state: false,
             runs_enabled: false,
+            ownership: false,
             traps_enabled: false,
             cataclysm: 0,
             turn: 100_000,

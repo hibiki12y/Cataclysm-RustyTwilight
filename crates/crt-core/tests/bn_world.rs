@@ -126,6 +126,8 @@ mod native_work;
 mod native_zones;
 #[path = "bn_world/old_versions.rs"]
 mod old_versions;
+#[path = "bn_world/ownership.rs"]
+mod ownership;
 #[path = "bn_world/private_training.rs"]
 mod private_training;
 #[path = "bn_world/robot_containers.rs"]

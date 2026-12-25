@@ -594,8 +594,7 @@ impl World<'_> {
         let mut candidates: Vec<_> = self
             .instances()
             .filter(|it| {
-                it.position.map_or(true, |p| self.can_access_items(p))
-                    && self.remaining_charges(it.id, kind) > 0
+                self.usable_here(it.id, it.position) && self.remaining_charges(it.id, kind) > 0
             })
             .collect();
         candidates.sort_by_key(|it| (it.position.is_none(), self.contents(it.id).is_none(), it.id));

@@ -103,7 +103,7 @@ pub(super) use water::max_water_poison;
 pub use water::WaterPurification;
 pub(super) use zones::Ground;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use anyhow::{ensure, Context, Result};
 
@@ -433,6 +433,7 @@ impl Items {
         &mut self,
         pos: Point,
         leave: impl Fn(Item) -> bool,
+        theirs: &BTreeSet<u64>,
     ) -> (Vec<(Item, u32)>, Vec<u64>) {
         let Some(mut stacks) = self.ground.remove(&pos) else {
             return Default::default();
@@ -446,9 +447,25 @@ impl Items {
                 true
             }
         });
+        // Other people's things stay on the ground with their full batch count
+        // (multi-use items such as bandages store uses in `batch.count`).
+        let mut kept = Vec::new();
+        for &id in theirs {
+            let entry = self.batches.get(&id).map(|b| (b.kind, u32::from(b.count)));
+            if let Some((kind, count)) = entry.filter(|&(kind, _)| !leave(kind)) {
+                if let Some(stack) = stacks.iter_mut().find(|s| s.0 == kind) {
+                    stack.1 = stack.1.saturating_sub(count);
+                    kept.push((kind, count));
+                }
+            }
+        }
+        stacks.retain(|&(_, count)| count > 0);
+        for (kind, count) in kept {
+            self.add_ground(pos, kind, count);
+        }
         let mut ids = Vec::new();
         for (&id, batch) in &mut self.batches {
-            if batch.position == Some(pos) && !leave(batch.kind) {
+            if batch.position == Some(pos) && !leave(batch.kind) && !theirs.contains(&id) {
                 batch.position = None;
                 ids.push(id);
             }

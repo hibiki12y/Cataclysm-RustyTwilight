@@ -702,6 +702,9 @@ impl BnSave {
             runs_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_FERMENTERS_MILL)),
+            ownership: save
+                .wave
+                .is_some_and(|wave| wave.reaches(crate::world::gates::ITEMS_OWNERSHIP)),
             traps_enabled: save
                 .wave
                 .is_some_and(|wave| wave.reaches(crate::world::gates::ANIMAL_FISHING)),

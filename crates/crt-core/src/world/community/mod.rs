@@ -3,7 +3,9 @@
 
 mod accost;
 mod aggression;
+mod steal;
 pub use accost::Disarm;
+pub use steal::{Pocketed, Steal};
 mod back_bay;
 mod bile;
 mod body;

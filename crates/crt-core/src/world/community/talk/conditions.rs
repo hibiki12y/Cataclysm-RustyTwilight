@@ -31,6 +31,8 @@ pub(super) enum Need {
 #[derive(Clone, Debug)]
 pub(super) enum Condition {
     Always,
+    /// The survivor carries what was taken from the faction of the resident.
+    StolenItem,
     /// Also what BN tests without ever setting it, and what no resident of
     /// CRT does: ride, drive, speak by radio or work at an activity.
     Never,
@@ -155,6 +157,7 @@ impl Condition {
             "u_driving" => Self::Driving,
             "u_has_weapon" | "u_can_stow_weapon" => Self::Armed(Who::Player),
             "npc_has_weapon" => Self::Armed(Who::Resident),
+            "u_has_stolen_item" => Self::StolenItem,
             "mission_failed"
             | "npc_has_destination"
             | "asked_for_item"
@@ -316,6 +319,9 @@ impl Scene<'_, '_> {
     fn simple(&self, when: &Condition) -> bool {
         let w = self.world;
         match when {
+            Condition::StolenItem => w
+                .npc(self.npc.id)
+                .is_some_and(|npc| w.has_stolen_item(&npc.faction)),
             Condition::Variable { who, key, value } => {
                 self.variable(*who, key).is_some_and(|v| v == value)
             }

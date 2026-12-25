@@ -927,7 +927,7 @@ impl View {
             ];
         }
         if let Some(npc) = menu.selected(world) {
-            if let Some([what, ask, keys]) = self.accost_question(menu, &npc.name) {
+            if let Some([what, ask, keys]) = self.accost_question(menu, world, npc) {
                 return vec![
                     title,
                     self.paint(MINT, line(&what)),

@@ -163,6 +163,9 @@ impl<'a> World<'a> {
         }
         let child = self.reachable(item)?;
         self.reachable(into)?;
+        if self.foreign_item(item).is_some() && !self.theft_allowed() {
+            return Err(NestDenial::Theirs);
+        }
         if self.items.nested.holds(item, into) {
             return Err(NestDenial::Inside);
         }
@@ -374,7 +377,7 @@ impl<'a> World<'a> {
     }
 
     /// Move one nested item out on `self`. Answer whether it went to the floor.
-    fn unnest(&mut self, item: u64) -> Result<bool, NestDenial> {
+    pub(in crate::world) fn unnest(&mut self, item: u64) -> Result<bool, NestDenial> {
         let parent = self.items.nested.parent(item).ok_or(NestDenial::Gone)?;
         let child = self.nested_instance(item).ok_or(NestDenial::Gone)?;
         // The first withdrawal breaks the seal of a package for good.
@@ -431,6 +434,12 @@ impl<'a> World<'a> {
             return Err(NestDenial::Busy);
         }
         self.reachable(container)?;
+        if (self.foreign_item(container).is_some()
+            || items.iter().any(|&id| self.foreign_item(id).is_some()))
+            && !self.theft_allowed()
+        {
+            return Err(NestDenial::Theirs);
+        }
         let mut next = self.clone();
         let mut report = NestReport {
             container,

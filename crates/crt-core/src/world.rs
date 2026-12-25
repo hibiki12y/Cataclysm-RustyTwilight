@@ -62,6 +62,7 @@ mod mutations;
 mod needs;
 mod news;
 mod option_rules;
+mod ownership;
 mod parasites;
 mod perks;
 mod ranged;
@@ -379,6 +380,8 @@ pub struct World<'a> {
     map: Map<'a>,
     zones: zones::Zones<'a>,
     wave: Option<rules::Wave>,
+    /// Consent to a theft and what witnesses said, until the client has seen it.
+    caught: ownership::Caught,
     /// calendar::start_of_cataclysm in seconds from turn zero, where it is not
     /// midnight of the first day of play. The import and the scenario set it
     /// while the world is built, so no snapshot holds it.
@@ -530,6 +533,7 @@ impl<'a> World<'a> {
             map,
             zones: zones::Zones::default(),
             wave: None,
+            caught: Default::default(),
             cataclysm: None,
             loot_zones: Default::default(),
             features: Default::default(),
@@ -885,6 +889,12 @@ impl<'a> World<'a> {
 
     /// Resolve the player action before advancing living monsters. Failed actions cost nothing.
     pub fn apply(&mut self, action: Action) -> Outcome {
+        // Somebody else's thing needs the player's agreement first.
+        if self.theft_question(action).is_some() && !self.theft_allowed() {
+            return Outcome::Blocked;
+        }
+        let theft = self.theft_stake(action);
+        let before = self.elapsed_moves;
         let outcome = match action {
             // The keys of a remote control go to its car, not to a held one.
             Action::Step(dir)
@@ -896,6 +906,10 @@ impl<'a> World<'a> {
         };
         self.settle_vehicle_grab();
         self.minirose_dead_mans_switch();
+        if let Some(stake) = theft.filter(|_| self.elapsed_moves > before) {
+            self.after_theft(stake);
+        }
+        self.forget_consent();
         outcome
     }
 

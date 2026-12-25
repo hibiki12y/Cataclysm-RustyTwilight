@@ -89,7 +89,7 @@ impl World<'_> {
         let liquid = |name: &str, units: u16| {
             self.instances()
                 .find(|it| {
-                    it.position.map_or(true, |p| self.can_access_items(p))
+                    self.usable_here(it.id, it.position)
                         && self
                             .contents(it.id)
                             .is_some_and(|s| self.item_id(s.kind) == name && s.charges >= units)
@@ -113,14 +113,13 @@ impl World<'_> {
             let mut battery = None;
             if !station
                 && self.instances().any(|it| {
-                    self.item_id(it.kind) == "autoclave"
-                        && it.position.map_or(true, |p| self.can_access_items(p))
+                    self.item_id(it.kind) == "autoclave" && self.usable_here(it.id, it.position)
                 })
             {
                 battery = self
                     .instances()
                     .find(|it| {
-                        it.position.map_or(true, |p| self.can_access_items(p))
+                        self.usable_here(it.id, it.position)
                             && matches!(
                                 self.item_id(it.kind),
                                 "medium_storage_battery"

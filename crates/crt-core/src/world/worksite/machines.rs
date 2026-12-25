@@ -450,7 +450,7 @@ impl<'a> World<'a> {
     /// puts it.
     fn dna_samples(&self) -> Vec<(u64, String)> {
         self.instances()
-            .filter(|it| it.position.map_or(true, |p| self.can_access_items(p)))
+            .filter(|it| self.usable_here(it.id, it.position))
             .filter(|it| self.item_id(it.kind) == "dna")
             .filter_map(|it| {
                 let species = self.item_var(it.id, SPECIES)?;

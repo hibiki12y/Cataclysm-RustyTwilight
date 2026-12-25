@@ -38,7 +38,9 @@ pub(crate) fn click(game: &Session, walk: Option<&Walk>, at: Point, button: Butt
     let on_map = !game.start_menu_visible() && world.map().at(at).is_some() && !occupied(world);
     match button {
         Button::Secondary if walk.is_some() => Some(Act::Command(Command::Stop {})),
-        Button::Secondary if game.mode != Mode::Move || game.stair_push.is_some() => {
+        Button::Secondary
+            if game.mode != Mode::Move || game.stair_push.is_some() || game.theft.is_some() =>
+        {
             Some(Act::Command(Command::Back {}))
         }
         Button::Secondary => {
@@ -47,6 +49,7 @@ pub(crate) fn click(game: &Session, walk: Option<&Walk>, at: Point, button: Butt
         }
         Button::Primary => (on_map
             && game.stair_push.is_none()
+            && game.theft.is_none()
             && matches!(
                 game.mode,
                 Mode::Move | Mode::Aim | Mode::Open | Mode::Close | Mode::Reach

@@ -317,7 +317,7 @@ impl<'a> World<'a> {
 
     fn firestarter_in_reach(&self) -> bool {
         self.instances()
-            .filter(|it| it.position.map_or(true, |p| self.can_access_items(p)))
+            .filter(|it| self.usable_here(it.id, it.position))
             .any(|it| self.firestarter(it.id).is_some())
     }
 

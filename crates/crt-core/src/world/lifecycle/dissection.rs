@@ -327,7 +327,7 @@ impl World<'_> {
         min_level: i16,
     ) -> bool {
         self.instances()
-            .filter(|it| it.position.map_or(true, |p| self.can_access_items(p)))
+            .filter(|it| self.usable_here(it.id, it.position))
             .any(|it| {
                 recipes
                     .quality(self.item_id(it.kind), quality)

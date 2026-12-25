@@ -189,7 +189,7 @@ impl World<'_> {
                     let gun = self.instances().find(|it| {
                         Some(it.kind) == kind
                             && !it.equipped
-                            && it.position.map_or(true, |p| self.can_access_items(p))
+                            && self.usable_here(it.id, it.position)
                     });
                     let gun = gun.with_context(|| format!("missing {}", def.item))?;
                     mounted = Some((v.parts.len() - 1, gun.id));

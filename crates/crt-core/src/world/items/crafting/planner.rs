@@ -639,7 +639,10 @@ impl World<'_> {
         );
         let mut stock = Vec::new();
         for (first, placed) in self.items.batches() {
-            if !self.within_reach(placed.position, matches!(reach, Reach::Underfoot)) {
+            // Other people's things serve no recipe, BN `form_from_map`.
+            if !self.within_reach(placed.position, matches!(reach, Reach::Underfoot))
+                || self.foreign_item(first).is_some()
+            {
                 continue;
             }
             for id in first..=first + u64::from(placed.units() - 1) {

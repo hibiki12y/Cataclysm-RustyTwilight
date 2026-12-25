@@ -8,7 +8,7 @@ pub(crate) mod orders;
 mod trade;
 #[cfg(test)]
 mod work_tests;
-pub(crate) use accost::{Accost, ATTACK, DISARM};
+pub(crate) use accost::{Accost, ATTACK, DISARM, STEAL};
 pub(crate) use markers::{AnimalJob, NativeMissionHint};
 pub(crate) use trade::{deals, Draft};
 

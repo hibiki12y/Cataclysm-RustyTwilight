@@ -528,6 +528,8 @@ impl World<'_> {
         let stored = gear.iter().flat_map(NpcGear::ids);
         #[cfg(feature = "lua")]
         let stored = stored.chain(npc.rpg.as_mut().and_then(|r| r.interface.take()));
-        self.drop_stored_items(&zone, position, stored);
+        let stored: Vec<u64> = stored.collect();
+        self.bequeath(id, &stored);
+        self.drop_stored_items(&zone, position, stored.into_iter());
     }
 }

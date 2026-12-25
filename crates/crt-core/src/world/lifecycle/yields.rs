@@ -134,7 +134,7 @@ impl World<'_> {
         };
         let tools = self
             .instances()
-            .filter(|item| item.position.map_or(true, |p| self.can_access_items(p)))
+            .filter(|item| self.usable_here(item.id, item.position))
             .map(|item| self.item_id(item.kind))
             .chain(implants)
             // Extended claws and blades are never physical items.

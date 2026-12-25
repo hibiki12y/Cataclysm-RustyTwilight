@@ -324,6 +324,7 @@ impl World<'_> {
     fn logs_on(&self, at: Point) -> Option<u64> {
         self.instances()
             .filter(|item| item.position == Some(at) && self.item_id(item.kind) == "log")
+            .filter(|item| self.foreign_item(item.id).is_none())
             .map(|item| item.id)
             .min()
     }

@@ -232,6 +232,11 @@ impl<'a> Map<'a> {
         ])
     }
 
+    /// The ground that belongs to a faction from the start.
+    pub(crate) fn territory(&self) -> Option<(String, Point, Point)> {
+        self.territory.clone()
+    }
+
     /// The faction that holds a square. A finished mission replaces the
     /// owner from the update that prepared the destination.
     pub fn faction_owner(&self, at: Point) -> Option<&str> {

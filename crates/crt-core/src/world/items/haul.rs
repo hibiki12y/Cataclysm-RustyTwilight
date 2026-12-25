@@ -174,6 +174,7 @@ impl World<'_> {
             .filter(|it| {
                 it.position == Some(p)
                     && !self.stays_on_floor(it.kind, p)
+                    && self.foreign_item(it.id).is_none()
                     && !self.item_definition(it.kind).is_some_and(|d| d.liquid)
             })
             .map(|it| it.id)

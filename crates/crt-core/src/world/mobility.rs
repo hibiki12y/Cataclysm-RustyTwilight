@@ -308,8 +308,14 @@ impl World<'_> {
     /// items there from being picked up with the step.
     pub fn pickup_barred_by(&self) -> Option<&str> {
         let here = self.player;
-        let owner = self.land_owner(here)?;
-        (self.collects_at(here) && !self.items_at(here).is_empty()).then_some(owner)
+        if !self.collects_at(here) || self.items_at(here).is_empty() {
+            return None;
+        }
+        self.land_owner(here).or_else(|| {
+            let id = self.theirs_at(here).into_iter().next()?;
+            let owner = self.foreign_item(id)?;
+            self.faction_title(owner)
+        })
     }
 
     pub(super) fn arrive(&mut self, target: Point) {
@@ -339,7 +345,10 @@ impl World<'_> {
                 .map(|&(kind, _)| kind)
                 .filter(|&kind| self.stays_on_floor(kind, target) || !self.auto_pickup_allows(kind))
                 .collect();
-            let (stacks, ids) = self.items.take_at(target, |kind| leave.contains(&kind));
+            let theirs = self.theirs_at(target);
+            let (stacks, ids) = self
+                .items
+                .take_at(target, |kind| leave.contains(&kind), &theirs);
             self.last_pickups = stacks;
             self.note_own_pickups(ids);
         }

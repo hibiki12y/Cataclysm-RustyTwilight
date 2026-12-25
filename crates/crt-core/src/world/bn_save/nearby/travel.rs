@@ -92,6 +92,7 @@ impl Candidate {
             emitters_enabled: inv.emitters_enabled,
             tailoring_enabled: inv.tailoring_enabled,
             import_state: inv.import_state,
+            ownership: inv.ownership,
             cataclysm: inv.cataclysm,
             data: inv.data,
             warnings: &mut warnings,

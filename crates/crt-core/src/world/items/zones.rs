@@ -22,6 +22,27 @@ impl Ground {
     pub(in crate::world) fn has_single(&self, id: u64) -> bool {
         self.batches.get(&id).is_some_and(|b| b.units() == 1)
     }
+
+    /// Make each unit on the chosen squares a batch of its own, and name them.
+    pub(in crate::world) fn set_apart_within(
+        &mut self,
+        inside: impl Fn(Point) -> bool,
+    ) -> Vec<(u64, Item)> {
+        let packs: Vec<_> = (self.batches.iter())
+            .filter(|(_, b)| b.position.is_some_and(&inside))
+            .map(|(&first, &b)| (first, b))
+            .collect();
+        let mut found = Vec::new();
+        for (first, batch) in packs {
+            for id in first..first + u64::from(batch.units()) {
+                if batch.units() > 1 {
+                    self.batches.insert(id, Batch { count: 1, ..batch });
+                }
+                found.push((id, batch.kind));
+            }
+        }
+        found
+    }
 }
 
 impl Items {

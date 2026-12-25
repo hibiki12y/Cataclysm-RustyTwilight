@@ -755,6 +755,8 @@ impl World<'_> {
                 .context("not in stock")?;
             stocked.remove(at);
             self.release_stocked_container(item)?;
+            // What was bought is the buyer's.
+            self.items.set_owner(item, None, None);
             report.received.push(item);
         }
         let supply = deal.take.contains_key("microcentrifuge") && self.negotiation(id).is_some();

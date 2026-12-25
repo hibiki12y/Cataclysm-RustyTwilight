@@ -620,6 +620,7 @@ impl BnSave {
             tailoring_enabled: native_world && wave.reaches(super::gates::ITEMS_CLOTHING_MODS),
             import_state: native_world && wave.reaches(super::gates::ITEMS_IMPORT_STATE),
             runs_enabled: false,
+            ownership: native_world && wave.reaches(super::gates::ITEMS_OWNERSHIP),
             traps_enabled: false,
             cataclysm: root["calendar_start"].as_i64().unwrap_or(0),
             data,
@@ -1011,7 +1012,9 @@ impl BnSave {
                             && (s.faults.is_empty()
                                 || save.in_wave(super::gates::ITEMS_GUN_UPKEEP_REPAIR))
                             && (s.radio_channel.is_none()
-                                || save.in_wave(super::gates::ITEMS_RADIO_CONTROL)))
+                                || save.in_wave(super::gates::ITEMS_RADIO_CONTROL))
+                            && ((s.owner.is_none() && s.old_owner.is_none())
+                                || save.in_wave(super::gates::ITEMS_OWNERSHIP)))
                         && (item.shield_side.is_none()
                             || (native
                                 && depth == 0

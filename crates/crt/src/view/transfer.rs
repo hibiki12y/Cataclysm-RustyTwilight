@@ -129,6 +129,7 @@ fn reason(reason: Option<TransferStays>) -> (&'static str, &'static str) {
         Some(TransferStays::TooMany) => ("물품이 너무 많습니다.", "Too many items."),
         Some(TransferStays::Fixed) => ("옮길 수 없는 물품입니다.", "Cannot be moved."),
         Some(TransferStays::Interrupted) => ("방해를 받아 멈췄습니다.", "Interrupted."),
+        Some(TransferStays::Theirs) => ("남의 물건입니다.", "Not yours."),
         None => ("옮길 물품이 없습니다.", "Nothing to move."),
     }
 }

@@ -96,6 +96,7 @@ impl<'a> World<'a> {
         let mut stacks: Vec<_> = self
             .instances()
             .filter(|it| it.position == Some(at) && burns(it.kind))
+            .filter(|it| self.foreign_item(it.id).is_none())
             .map(|it| (it.id, self.pack_charges(it.id).map_or(1, u32::from)))
             .collect();
         stacks.sort_unstable();
@@ -344,7 +345,7 @@ impl<'a> World<'a> {
         let ground = GROUND_FUELS.contains(&fuel);
         let mut sources: Vec<_> = self
             .instances()
-            .filter(|it| self.item_id(it.kind) == fuel)
+            .filter(|it| self.item_id(it.kind) == fuel && self.foreign_item(it.id).is_none())
             .filter(|it| match it.position {
                 None => true,
                 Some(p) => ground && p != at && self.can_access_items(p),
@@ -423,6 +424,7 @@ impl<'a> World<'a> {
                     && b.kind == kind
                     && b.units() == 1
                     && b.damage == 0
+                    && self.item_owner(*id).is_none()
                     && !self.items.provenance.contains_key(id)
                     && !self.items.native_tags.contains_key(id)
             })
@@ -451,7 +453,7 @@ impl<'a> World<'a> {
         let fuels = self.furniture_fuels(at);
         let mut stacks: Vec<_> = self
             .instances()
-            .filter(|it| it.position == Some(at))
+            .filter(|it| it.position == Some(at) && self.foreign_item(it.id).is_none())
             .filter_map(|it| {
                 let fuel = fuels.iter().find(|f| **f == self.item_id(it.kind))?;
                 Some((it.id, *fuel, self.pack_charges(it.id).map_or(1, u32::from)))

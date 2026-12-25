@@ -7,7 +7,7 @@ mod combat;
 pub(crate) mod community;
 mod news;
 pub(crate) use community::deals;
-pub(crate) use community::{Accost, ATTACK, DISARM};
+pub(crate) use community::{Accost, ATTACK, DISARM, STEAL};
 pub(crate) use community::{AnimalJob, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
 pub(crate) mod console;
@@ -44,6 +44,7 @@ pub use powers::{PowersMenu, PowersPage, PowersReport};
 mod sleep;
 mod statistics;
 mod tactics;
+mod theft;
 pub use tactics::{TacticsAction, TacticsMenu, TacticsPage, TacticsReport};
 pub(crate) mod panels;
 pub(crate) use panels::{MapCursor, PanelDef, PanelMenu};
@@ -327,6 +328,10 @@ pub struct Session<'a> {
     pub guide_stair: Option<crt_core::Point>,
     /// Consent applies only to the current landing and is never checkpointed.
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
+    /// The question before a theft, with the name of the owner. Never saved.
+    pub(crate) theft: Option<(theft::Held, String)>,
+    /// The answer that the action under way records.
+    theft_answer: Option<char>,
     pub sleeping: bool,
     /// The wait menu shows the hours of the alarm clock.
     pub alarm_menu: bool,
@@ -400,6 +405,8 @@ impl<'a> Session<'a> {
             guide_exit: None,
             guide_stair: None,
             stair_push: None,
+            theft: None,
+            theft_answer: None,
             sleeping: false,
             alarm_menu: false,
             notice: None,
@@ -584,6 +591,9 @@ impl<'a> Session<'a> {
     }
 
     fn act(&mut self, key: char, action: Action) {
+        if !self.may_take(key, action) {
+            return;
+        }
         let mode = self.mode;
         let alarm = self.alarm_menu;
         #[cfg(feature = "lua")]
@@ -662,6 +672,14 @@ impl<'a> Session<'a> {
         #[cfg(feature = "lua")]
         if let Some(answer) = answer {
             self.commands.push(answer);
+        }
+        if let Some(answer) = self.theft_answer.take() {
+            self.commands.push(answer);
+            // "Never" only settles what to do from now on.
+            if answer == 'v' {
+                self.commit_setting();
+                return;
+            }
         }
         // Paid aiming leaves the live sight open. Close it in the action
         // history so every following action starts in ordinary movement mode.
@@ -940,6 +958,7 @@ impl<'a> Session<'a> {
         // A death in a list or a conversation passes no action of the world.
         self.mission.world.minirose_dead_mans_switch();
         self.teach();
+        self.tell_theft();
         self.remember();
         self.leave_memorial();
         Ok(slept)
@@ -955,6 +974,9 @@ impl<'a> Session<'a> {
         }
         if self.text_field().is_some() {
             return self.panel_key(key);
+        }
+        if self.theft.is_some() && !key.eq_ignore_ascii_case(&'r') {
+            return self.theft_key(key.to_ascii_lowercase());
         }
         // BN tells `a` from `A`, so an item letter is read before the case goes.
         if self.menu.letter.is_some() && self.mode.item_list() {

@@ -84,6 +84,8 @@ pub(super) struct Inventory<'a> {
     pub(super) shooting: bool,
     /// Whether `gates::ITEMS_IMPORT_STATE` allows reading `I20` item extras.
     pub(super) import_state: bool,
+    /// Whether `gates::ITEMS_OWNERSHIP` keeps the factions of saved items.
+    pub(super) ownership: bool,
     /// Active location/path while walking profile or ground items.
     pub(super) carrier_scope: Option<CarrierScope>,
     pub(super) carrier_path: Vec<usize>,

@@ -47,6 +47,10 @@ impl World<'_> {
         Ok((at, direction))
     }
 
+    pub(super) fn resident_perception(&self, id: u32) -> u16 {
+        self.grip_of(id).1.try_into().unwrap_or(8)
+    }
+
     /// Strength, perception and melee skill of the resident who holds on.
     fn grip_of(&self, id: u32) -> (i32, i32, i32) {
         let (Some(c), Some(npc)) = (self.community.as_ref(), self.npc(id)) else {
@@ -110,6 +114,7 @@ impl World<'_> {
             .as_ref()
             .and_then(|g| g.weapon)
             .context("they hold no weapon")?;
+        let faction = npc.faction.clone();
         let kind = self.cargo_item(item).context("unknown weapon")?.kind;
         let now = self.elapsed_moves;
         let survivor = self.spell_survivor().context("no survivor")?;
@@ -154,6 +159,7 @@ impl World<'_> {
             Disarm::Missed | Disarm::Held => {}
             Disarm::Taken => {
                 self.drop_resident_weapon(id, at);
+                self.mark_resident_goods(&faction, item);
                 let held = self.instance(item).context("lost weapon")?;
                 self.items.isolate(item);
                 self.items.equip_weapon(Some(item));
@@ -169,6 +175,7 @@ impl World<'_> {
                     .map(|(x, y)| Point { x, y })
                     .filter(|&p| self.can_drop_at(p));
                 self.drop_resident_weapon(id, near.unwrap_or(at));
+                self.mark_resident_goods(&faction, item);
             }
         }
         self.anger(id);

@@ -207,7 +207,7 @@ impl World<'_> {
     /// An item with this flag that is carried or in reach.
     fn item_flag_in_reach(&self, flag: &str) -> bool {
         self.instances()
-            .filter(|it| it.position.map_or(true, |p| self.can_access_items(p)))
+            .filter(|it| self.usable_here(it.id, it.position))
             .any(|it| {
                 self.item_definition(it.kind)
                     .is_some_and(|d| d.flags.contains(flag))
