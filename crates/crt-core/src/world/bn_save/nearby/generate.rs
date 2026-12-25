@@ -476,7 +476,13 @@ impl<'a> World<'a> {
     }
 
     /// Draw the area and keep it as one that the survivor has not entered.
-    fn draw_area(&mut self, maps: &MapLibrary, id: &str, origin: Abs) -> Result<()> {
+    fn draw_area(
+        &mut self,
+        maps: &MapLibrary,
+        id: &str,
+        origin: Abs,
+        place_distant: bool,
+    ) -> Result<()> {
         let unsaved = self.unsaved.as_ref().context("no drawn ground")?;
         let area = Nearby::blank(origin);
         let data = self.map.catalog();
@@ -514,7 +520,9 @@ impl<'a> World<'a> {
                 paused_at: self.elapsed_moves,
             }),
         );
-        self.place_distant_in_zone(id, origin)?;
+        if place_distant {
+            self.place_distant_in_zone(id, origin, false)?;
+        }
         self.unsaved
             .as_mut()
             .expect("checked above")
@@ -527,7 +535,7 @@ impl<'a> World<'a> {
     /// Draw the area beyond a border of this one, if BN never saved it.
     pub fn draw_native_neighbor(&mut self, maps: &MapLibrary, dir: Direction) -> Result<()> {
         match border(dir).and_then(|side| self.undrawn(side)) {
-            Some((id, origin)) => self.draw_area(maps, &id, origin),
+            Some((id, origin)) => self.draw_area(maps, &id, origin, true),
             None => Ok(()),
         }
     }
@@ -535,7 +543,7 @@ impl<'a> World<'a> {
     /// Draw the floor that the stairs under the survivor lead to, if BN never saved it.
     pub fn draw_native_floor(&mut self, maps: &MapLibrary, dir: Vertical) -> Result<()> {
         match self.undrawn_floor(dir) {
-            Some((id, origin)) => self.draw_area(maps, &id, origin),
+            Some((id, origin)) => self.draw_area(maps, &id, origin, true),
             None => Ok(()),
         }
     }
@@ -613,7 +621,7 @@ impl<'a> World<'a> {
             );
             let id = name(origin, start);
             ensure!(self.zone_map(&id).is_none(), "duplicate drawn BN area");
-            self.draw_area(maps, &id, origin)?;
+            self.draw_area(maps, &id, origin, false)?;
         }
         Ok(())
     }

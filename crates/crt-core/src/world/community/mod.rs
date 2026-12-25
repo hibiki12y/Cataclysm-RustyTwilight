@@ -460,7 +460,16 @@ pub(super) struct Community {
     offered_refuge: Option<i32>,
     /// Unplaced distant BN residents as imported, for restore validation.
     distant_start: BTreeMap<i32, distant::Distant>,
+    /// Pre-imported parked-zone absent followers waiting for first entry.
+    waiting_start: BTreeSet<u32>,
     pub(super) state: State,
+}
+
+impl Community {
+    pub(super) fn distant_for_template(&self, template: &str) -> Option<&distant::Distant> {
+        let bn_id: i32 = template.strip_prefix("bn_resident_")?.parse().ok()?;
+        self.distant_start.get(&bn_id)
+    }
 }
 
 fn distance(from: Point, to: Point) -> u16 {
@@ -511,6 +520,7 @@ impl World<'_> {
             errands: BTreeSet::new(),
             offered_refuge: None,
             distant_start: BTreeMap::new(),
+            waiting_start: BTreeSet::new(),
             state: State {
                 rules: fingerprint.finish(),
                 factions,

@@ -429,6 +429,14 @@ impl BnSave {
         w.resume_runs(&start.runs);
         w.place_bn_residents(&start.actors.residents, self.missions.as_ref())?;
         w.register_absent_residents(&start.actors.absent, self.missions.as_ref())?;
+        if drawing.is_some() {
+            let zones: Vec<(String, [i32; 3], bool)> = self
+                .native_areas()
+                .enumerate()
+                .map(|(idx, area)| (name(area.origin, start.origin), area.origin, idx == 0))
+                .collect();
+            w.place_distant_on_import(&zones)?;
+        }
         let mut boarding = start.boarding.clone();
         let moved = w.link_bn_vehicles(&mut fleet, &links)?;
         if let Some(seats) = &mut boarding {

@@ -10,10 +10,11 @@
 use super::super::bn_save::{Absent, Journal};
 use super::super::gates;
 use super::import::ImportedMeta;
-use super::{Duty, NativeContact, Quest, State, World};
-use crate::Point;
+use super::{Duty, NativeContact, Npc, Quest, QuestStatus, State, World};
+use crate::{Point, MOVES_PER_TURN};
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Side length of one generated BN area in map squares (`5 * 24`).
 const AREA_SIDE: i32 = 120;
@@ -85,6 +86,47 @@ impl Distant {
             quest: self.quests.first().map(|q| q.id.clone()),
         }
     }
+
+    fn is_follower(&self) -> bool {
+        (self.resident.follows || self.contact.follower) && !self.resident.hostile
+    }
+
+    pub(super) fn owed_credit(&self) -> u32 {
+        self.resident
+            .state
+            .as_ref()
+            .map_or(0, |s| s.owed.max(0) as u32)
+    }
+
+    pub(super) fn owed_debt(&self) -> u32 {
+        self.resident
+            .state
+            .as_ref()
+            .map_or(0, |s| s.owed.min(0).unsigned_abs())
+    }
+
+    pub(super) fn web_walker(&self) -> bool {
+        self.resident.state.as_ref().is_some_and(|s| s.web_walker)
+    }
+
+    pub(super) fn has_native_job(&self) -> bool {
+        self.quests.first().is_some_and(|q| q.native_uid.is_some())
+    }
+
+    pub(super) fn job_baseline(&self, current: &Npc) -> Npc {
+        let mut base = current.clone();
+        let mut jobs = self.quests.iter().cloned();
+        base.quest = jobs.next();
+        base.other_quests = jobs.collect();
+        if let Some((_, remaining)) = self.resident.job {
+            if let Some(job) = base.quest.as_mut() {
+                job.status = QuestStatus::Active;
+                job.accepted_at = Some(0);
+                job.deadline = remaining.map(|t| u64::from(t) * u64::from(MOVES_PER_TURN));
+            }
+        }
+        base
+    }
 }
 
 fn covers(origin: [i32; 3], abs: [i32; 3]) -> Option<Point> {
@@ -104,6 +146,28 @@ fn same_json<T: Serialize>(a: &T, b: &T) -> bool {
 }
 
 impl World<'_> {
+    pub(super) fn distant_for_npc(&self, npc: &Npc) -> Option<&Distant> {
+        self.community.as_ref()?.distant_for_template(&npc.template)
+    }
+
+    pub(super) fn distant_profile_baseline(&self, npc: &Npc) -> Option<super::Profile> {
+        if !npc.alive() {
+            return None;
+        }
+        let raw = self
+            .distant_for_npc(npc)?
+            .resident
+            .state
+            .as_ref()?
+            .profile
+            .as_deref()?
+            .clone();
+        let (profile, _) =
+            Self::normalize_profile(raw, self.map.catalog(), self.in_wave(gates::NPC_SURVIVAL))
+                .ok()?;
+        (profile != super::Profile::default()).then_some(profile)
+    }
+
     /// All imported followers and active-mission givers not yet placed on any
     /// visited map, ordered by BN resident id.
     pub fn distant_residents(&self) -> Vec<DistantResident> {
@@ -115,12 +179,21 @@ impl World<'_> {
         out
     }
 
-    /// Imported followers not yet placed on any visited map, ordered by BN id.
+    /// Imported followers (following or guarding allies in `player.followers`)
+    /// not yet placed on any visited map, ordered by BN id.
     pub fn distant_followers(&self) -> Vec<DistantResident> {
-        self.distant_residents()
-            .into_iter()
-            .filter(|r| r.follows)
-            .collect()
+        let Some(c) = &self.community else {
+            return Vec::new();
+        };
+        let mut out: Vec<_> = c
+            .state
+            .distant
+            .iter()
+            .filter(|entry| entry.is_follower())
+            .map(Distant::summary)
+            .collect();
+        out.sort_by_key(|r| r.id);
+        out
     }
 
     /// Store absent BN residents before play starts so they wait for their
@@ -155,15 +228,44 @@ impl World<'_> {
         Ok(())
     }
 
-    /// Place any absent residents whose saved coordinate lies inside the newly
-    /// generated parked zone `zone` with BN origin `origin`.
+    /// Place any absent residents whose saved coordinate lies inside already-
+    /// drawn imported zones during initial world setup. Because they enter
+    /// `community.state.npcs` at `t = 0`, they are removed from `distant_start`.
+    pub(in crate::world) fn place_distant_on_import(
+        &mut self,
+        zones: &[(String, [i32; 3], bool)],
+    ) -> Result<()> {
+        let mut placed_any = false;
+        for (zone, origin, is_active) in zones {
+            let placed = self.place_distant_in_zone(zone, *origin, *is_active)?;
+            if !placed.is_empty() {
+                placed_any = true;
+                let community = self.community.as_mut().expect("enabled");
+                for (id, bn_id, waiting) in placed {
+                    community.distant_start.remove(&bn_id);
+                    if waiting {
+                        community.waiting_start.insert(id);
+                    }
+                }
+            }
+        }
+        if placed_any && self.in_wave(gates::NPC_DIALOGUE_PROGRESS) {
+            self.hand_over_variables();
+        }
+        Ok(())
+    }
+
+    /// Place any absent residents whose saved coordinate lies inside `zone`
+    /// with BN origin `origin`. Returns `(npc_id, bn_id, waiting)` for each
+    /// placed resident.
     pub(in crate::world) fn place_distant_in_zone(
         &mut self,
         zone: &str,
         origin: [i32; 3],
-    ) -> Result<()> {
+        is_active: bool,
+    ) -> Result<Vec<(u32, i32, bool)>> {
         let Some(community) = self.community.as_mut() else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let mut here = Vec::new();
         let mut keep = Vec::with_capacity(community.state.distant.len());
@@ -176,9 +278,10 @@ impl World<'_> {
         }
         community.state.distant = keep;
         if here.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         here.sort_by_key(|(_, entry)| entry.resident.id);
+        let mut placed = Vec::with_capacity(here.len());
         for (target, entry) in here {
             let at = self
                 .nearest_free_resident_square(zone, target)
@@ -188,11 +291,12 @@ impl World<'_> {
                 zone,
                 at,
                 entry.meta(),
-                false,
+                is_active,
                 u64::from(entry.resident.id as u32),
             )?;
             let hostile = self.npc(id).is_some_and(|n| n.hostile);
-            if entry.resident.follows && !hostile {
+            let waiting = !is_active && entry.resident.follows && !hostile;
+            if waiting {
                 self.community
                     .as_mut()
                     .expect("enabled")
@@ -200,11 +304,12 @@ impl World<'_> {
                     .waiting_followers
                     .insert(id);
             }
+            placed.push((id, entry.resident.id, waiting));
         }
         if self.in_wave(gates::NPC_DIALOGUE_PROGRESS) {
             self.hand_over_variables();
         }
-        Ok(())
+        Ok(placed)
     }
 
     /// Switch any waiting distant followers in `zone` to [`Duty::Follow`] once
@@ -247,8 +352,8 @@ impl World<'_> {
             .min_by_key(|p| (p.x.abs_diff(target.x).max(p.y.abs_diff(target.y)), p.y, p.x))
     }
 
-    /// Verify saved unplaced residents and waiting followers against the
-    /// post-redraw baseline.
+    /// Verify saved unplaced residents, dynamically placed distant residents,
+    /// and waiting followers against the post-redraw baseline and drawn zones.
     pub(super) fn validate_distant(&self, saved: &State) -> Result<()> {
         let community = self.community.as_ref().expect("enabled");
         let open = self.in_wave(gates::NPC_DISTANT_FOLLOWERS);
@@ -259,39 +364,69 @@ impl World<'_> {
         if !open {
             return Ok(());
         }
-        ensure!(
-            same_json(&saved.distant, &community.state.distant),
-            "changed distant BN residents"
-        );
-        let placed_templates: std::collections::BTreeSet<&str> =
-            saved.npcs.iter().map(|n| n.template.as_str()).collect();
+        let origins: Vec<[i32; 3]> = self
+            .visited_zones()
+            .filter_map(|zone| self.zone_map(zone)?.native.as_ref().map(|n| n.origin))
+            .collect();
+        let mut placed_distant: BTreeMap<i32, &Npc> = BTreeMap::new();
+        for (i, n) in saved.npcs.iter().enumerate() {
+            if let Some(expected) = community.distant_for_template(&n.template) {
+                ensure!(
+                    i >= community.state.npcs.len()
+                        && placed_distant.insert(expected.resident.id, n).is_none()
+                        && n.strength == expected.resident.strength
+                        && n.native_contact.as_ref() == Some(&expected.contact),
+                    "invalid or duplicated placed distant BN resident"
+                );
+            }
+        }
+        let mut saved_distant: BTreeMap<i32, &Distant> = BTreeMap::new();
         for entry in &saved.distant {
             let expected = community
                 .distant_start
                 .get(&entry.resident.id)
                 .context("unknown distant BN resident")?;
-            let template = format!("bn_resident_{}", entry.resident.id);
             ensure!(
-                same_json(entry, expected) && !placed_templates.contains(template.as_str()),
+                saved_distant.insert(entry.resident.id, entry).is_none()
+                    && same_json(entry, expected),
                 "invalid or duplicated distant BN resident"
             );
+        }
+        ensure!(
+            saved
+                .distant
+                .windows(2)
+                .all(|w| w[0].resident.id < w[1].resident.id),
+            "unsorted distant BN residents"
+        );
+        for (&bn_id, expected) in &community.distant_start {
+            let covered = origins.iter().any(|&o| covers(o, expected.abs).is_some());
+            if covered {
+                ensure!(
+                    placed_distant.contains_key(&bn_id) && !saved_distant.contains_key(&bn_id),
+                    "missing or duplicated distant BN resident in drawn area"
+                );
+            } else {
+                ensure!(
+                    saved_distant.contains_key(&bn_id) && !placed_distant.contains_key(&bn_id),
+                    "unexpectedly placed or missing distant BN resident"
+                );
+            }
         }
         for &id in &saved.waiting_followers {
             let npc = saved
                 .npcs
                 .get(id.checked_sub(1).context("invalid waiting follower")? as usize)
                 .context("missing waiting follower")?;
-            let bn_id: i32 = npc
-                .template
-                .strip_prefix("bn_resident_")
-                .and_then(|s| s.parse().ok())
-                .context("non-BN waiting follower")?;
-            let start = community
-                .distant_start
-                .get(&bn_id)
-                .context("unknown waiting follower")?;
+            let allowed = if community.waiting_start.contains(&id) {
+                true
+            } else {
+                community
+                    .distant_for_template(&npc.template)
+                    .is_some_and(|start| start.resident.follows)
+            };
             ensure!(
-                start.resident.follows
+                allowed
                     && npc.alive()
                     && !npc.hostile
                     && npc.zone != self.active_zone()
