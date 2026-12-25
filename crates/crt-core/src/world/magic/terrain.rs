@@ -297,6 +297,7 @@ mod tests {
         });
         let tank_at = Point { x: 2, y: 1 };
         let solar_at = Point { x: 3, y: 1 };
+        let battery_at = Point { x: 2, y: 2 };
         let make = || {
             let spec: MapSpec = serde_json::from_value(json!({
                 "rows": [".....", ".....", "....."],
@@ -319,6 +320,13 @@ mod tests {
                     furniture: Some(data.furniture("f_solar_unit").unwrap()),
                 },
             );
+            map.rebuild_tile(
+                battery_at,
+                Cell {
+                    terrain: floor,
+                    furniture: Some(data.furniture("f_battery").unwrap()),
+                },
+            );
             let mut w = World::new(map, Point { x: 1, y: 1 }).unwrap();
             w.enable_wave(Wave::CURRENT).unwrap();
             w.set_survivor(Survivor::new(data)).unwrap();
@@ -327,28 +335,37 @@ mod tests {
             w.enable_needs().unwrap();
             w.enable_settlement(Calendar::new(0, 12, 30).unwrap())
                 .unwrap();
+            let wiring = crate::world::settlement::Wiring {
+                nodes: Default::default(),
+                links: Vec::new(),
+            };
+            w.enable_native_networks(&wiring, Default::default())
+                .unwrap();
             w.enable_magic(20, &[("move_earth", 20)]).unwrap();
             w
         };
         let mut w = make();
-        let (tanks, devices) = w.site_fixture_counts();
-        assert!(tanks > 0 && devices > 0);
+        let (tanks, devices, banks) = w.site_fixture_counts();
+        assert!(tanks > 0 && devices > 0 && banks > 0);
         w.advance_time(100).unwrap();
         let spell = data.spell("move_earth").unwrap();
         let cast = w.preview_spell("move_earth", tank_at).unwrap();
         w.alter_terrain(spell, cast, 1).unwrap();
-        if w.map.at(solar_at).unwrap().furniture.is_some() {
-            let cast = w.preview_spell("move_earth", solar_at).unwrap();
-            w.alter_terrain(spell, cast, 1).unwrap();
+        for extra in [solar_at, battery_at] {
+            if w.map.at(extra).unwrap().furniture.is_some() {
+                let cast = w.preview_spell("move_earth", extra).unwrap();
+                w.alter_terrain(spell, cast, 1).unwrap();
+            }
         }
         assert!(w.map.at(tank_at).unwrap().furniture.is_none());
         assert!(w.map.at(solar_at).unwrap().furniture.is_none());
-        assert_eq!(w.site_fixture_counts(), (0, 0));
+        assert!(w.map.at(battery_at).unwrap().furniture.is_none());
+        assert_eq!(w.site_fixture_counts(), (0, 0, 0));
         w.advance_time(100).unwrap();
 
         let snap = w.snapshot().unwrap();
         let mut resumed = make();
         resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
-        assert_eq!(resumed.site_fixture_counts(), (0, 0));
+        assert_eq!(resumed.site_fixture_counts(), (0, 0, 0));
     }
 }

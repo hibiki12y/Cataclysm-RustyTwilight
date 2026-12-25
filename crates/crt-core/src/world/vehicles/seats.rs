@@ -399,19 +399,22 @@ impl World<'_> {
             let doors = trial.in_wave(crate::world::gates::VEH_ACCESS_DOORS);
             let mut stop = !unattended_ok;
             for (id, offset) in passengers {
-                let walkable = v.tread(&data, offset).is_some();
-                if (unattended_ok || !doors || !walkable)
-                    && trial.set_down(&v, id, offset).is_err()
-                    && !walkable
-                {
-                    return false;
-                }
-                if unattended_ok || !doors {
-                    if let Some(n) = trial.npc(id) {
-                        if n.zone == v.zone && v.occupies(n.position) {
-                            stop = true;
-                        }
+                let at = v.position(offset).expect("registered seat");
+                let can_stay = doors
+                    && (trial.vehicle_foothold(&trial.map, &v, at).is_some()
+                        || v.left_behind_a_door(&data, offset));
+                if (unattended_ok || !can_stay) && trial.set_down(&v, id, offset).is_err() {
+                    if !can_stay {
+                        return false;
                     }
+                    stop = true;
+                }
+                if (unattended_ok || !doors)
+                    && trial
+                        .npc(id)
+                        .is_some_and(|n| n.zone == v.zone && v.occupies(n.position))
+                {
+                    stop = true;
                 }
             }
             if let Some(live) = trial

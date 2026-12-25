@@ -324,4 +324,70 @@ fn leave_vehicle_on_teleport_cancels_autodrive_and_aborts_stranded_passenger() {
         .state
         .passengers
         .contains_key(&npc_id));
+
+    // Pre-VEH_ACCESS_DOORS (`!doors`): even a walkable seat cannot hold a
+    // stranded passenger without a free exit, so teleport must abort cleanly.
+    let mut old_w = {
+        let rows = vec!["......."; 7];
+        let spec: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({ "rows": rows, "fill_ter": "t_floor" }))
+                .unwrap();
+        let mut cw = World::new(spec.build(data).unwrap(), Point { x: 3, y: 2 }).unwrap();
+        cw.set_survivor(crate::Survivor::new(data)).unwrap();
+        cw.enable_injuries().unwrap();
+        cw.enable_combat().unwrap();
+        cw.enable_senses(crate::Calendar::default()).unwrap();
+        cw.enable_vehicles(data.vehicle_catalog().unwrap(), crate::Calendar::default())
+            .unwrap();
+        let comm = crate::community::CommunityCatalog::from_json(
+            &serde_json::json!([
+                {"type":"npc_class","id":"pal","name":"pal","job_description":"test"},
+                {"type":"faction","id":"your_followers","name":"followers","likes_u":0,"respects_u":0,"trusts_u":0,"known_by_u":true,"size":10,"power":10,"food_supply":{"rations":0},"wealth":0,"currency":"USD"},
+                {"type":"npc","id":"pal","name_suffix":"pal","class":"pal","faction":"your_followers"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        cw.enable_community(&comm).unwrap();
+        cw.spawn_vehicle("bicycle", Point { x: 3, y: 3 }, East, 0)
+            .unwrap();
+        cw
+    };
+    assert!(!old_w.in_wave(crate::world::gates::VEH_ACCESS_DOORS));
+    old_w.vehicle_action(1, Board).unwrap();
+    let old_v = old_w.vehicle(1).unwrap().clone();
+    let old_vdata = old_w.fleet.as_ref().unwrap().data.clone();
+    let seat_offset = [0, 0];
+    assert!(old_v.tread(&old_vdata, seat_offset).is_some());
+    let seat_pos = old_v.position(seat_offset).unwrap();
+    let old_npc = old_w.spawn_npc("pal", Point { x: 0, y: 0 }).unwrap();
+    let wall = data.terrain("t_wall").unwrap();
+    for y in 0..old_w.map.height() {
+        for x in 0..old_w.map.width() {
+            let p = Point { x, y };
+            if !old_v.occupies(p) {
+                if let Some(mut cell) = old_w.map.at(p) {
+                    cell.terrain = wall;
+                    old_w.map.rebuild_tile(p, cell);
+                }
+            }
+        }
+    }
+    old_w
+        .fleet
+        .as_mut()
+        .unwrap()
+        .state
+        .passengers
+        .insert(old_npc, seat_offset);
+    old_w.npc_mut(old_npc).position = seat_pos;
+    assert!(!old_w.leave_vehicle_on_teleport());
+    assert!(old_w.boarded_vehicle().is_some());
+    assert!(old_w
+        .fleet
+        .as_ref()
+        .unwrap()
+        .state
+        .passengers
+        .contains_key(&old_npc));
 }

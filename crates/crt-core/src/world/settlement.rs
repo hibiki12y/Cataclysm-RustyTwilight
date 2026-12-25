@@ -476,9 +476,14 @@ impl<'a> World<'a> {
     }
 
     #[cfg(test)]
-    pub(in crate::world) fn site_fixture_counts(&self) -> (usize, usize) {
-        self.site()
-            .map_or((0, 0), |s| (s.fluid_tanks.len(), s.devices.len()))
+    pub(in crate::world) fn site_fixture_counts(&self) -> (usize, usize, usize) {
+        self.site().map_or((0, 0, 0), |s| {
+            (
+                s.fluid_tanks.len(),
+                s.devices.len(),
+                s.banks.as_ref().map_or(0, |b| b.len()),
+            )
+        })
     }
 
     fn site_mut(&mut self) -> &mut Site {
@@ -584,6 +589,9 @@ impl<'a> World<'a> {
         let i = index(&self.map, p);
         let id = self.active_zone().to_owned();
         if let Some(site) = self.settlement.as_mut().and_then(|s| s.zones.get_mut(&id)) {
+            if old.furniture.map(|f| &f.id) != cell.furniture.map(|f| &f.id) {
+                site.crops.remove(&i);
+            }
             site.update_fixture(i, old, cell);
             site.stored_kj = site.stored_kj.min(site.capacity());
         }
@@ -594,19 +602,6 @@ impl<'a> World<'a> {
         {
             self.prune_fluid_tanks();
         }
-    }
-
-    /// Refresh scanned fixture indexes after `restore_spell_terrain` replays
-    /// furniture changes onto `map` following `restore_site`.
-    pub(in crate::world) fn rescan_site_fixtures(&mut self, zone: &str, map: &Map<'a>) {
-        let Some(site) = self.settlement.as_mut().and_then(|s| s.zones.get_mut(zone)) else {
-            return;
-        };
-        let scanned = Site::scan(map);
-        site.devices = scanned.devices;
-        site.countdowns = scanned.countdowns;
-        site.fluid_tanks = scanned.fluid_tanks;
-        site.fluid_rules = scanned.fluid_rules;
     }
 
     /// Change a tile of any visited floor. Crops of a tile that turns into

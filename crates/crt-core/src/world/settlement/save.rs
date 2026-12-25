@@ -139,7 +139,20 @@ impl<'a> World<'a> {
         }
     }
 
+    #[cfg(test)]
     pub(in crate::world) fn restore_site(
+        &mut self,
+        id: &str,
+        map: &mut Map<'a>,
+        now: u64,
+    ) -> Result<()> {
+        self.restore_site_edits(id, map, now)?;
+        self.finish_site_restore(id, map, now)
+    }
+
+    /// Apply saved settlement edits, overhead marks, and erased signs before
+    /// `restore_spell_terrain` replays later spell furniture/terrain changes.
+    pub(in crate::world) fn restore_site_edits(
         &mut self,
         id: &str,
         map: &mut Map<'a>,
@@ -147,12 +160,8 @@ impl<'a> World<'a> {
     ) -> Result<()> {
         self.repair_spell_edits(id, map, now);
         self.check_site_works(id, map)?;
-        let fluids = self.trap_scripts_enabled();
         let collapses = self.in_wave(super::smash::WAVE);
         let takedowns = self.takedowns_open();
-        let taint = self.in_wave(gates::B_TAINTED_FOOD);
-        let active_tiles = self.in_wave(gates::B_ACTIVE_TILES);
-        let second = self.elapsed_moves / super::SECOND;
         let Some(s) = &mut self.settlement else {
             return Ok(());
         };
@@ -198,6 +207,27 @@ impl<'a> World<'a> {
                 map.open_sky(point(map, i), *overhead == Overhead::Open);
             }
         }
+        Ok(())
+    }
+
+    /// Validate crops, tanks, scanned fixture caches, battery banks, timers,
+    /// and grid energy capacity once both site edits and spell terrain have
+    /// been replayed onto `map`.
+    pub(in crate::world) fn finish_site_restore(
+        &mut self,
+        id: &str,
+        map: &Map<'a>,
+        now: u64,
+    ) -> Result<()> {
+        let fluids = self.trap_scripts_enabled();
+        let taint = self.in_wave(gates::B_TAINTED_FOOD);
+        let active_tiles = self.in_wave(gates::B_ACTIVE_TILES);
+        let second = self.elapsed_moves / super::SECOND;
+        let Some(s) = &mut self.settlement else {
+            return Ok(());
+        };
+        let site = s.zones.get_mut(id).context("unknown settlement zone")?;
+        let len = u32::from(map.width()) * u32::from(map.height());
         for (&i, crop) in &site.crops {
             ensure!(
                 crop.taint.is_none() || taint && crop.before.is_none(),
