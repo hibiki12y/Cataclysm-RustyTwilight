@@ -524,7 +524,7 @@ impl<'a> World<'a> {
         ensure!(
             self.map.step_cost(self.player, p, self.distance).is_some()
                 && !self.deep(p)
-                && !(self.in_wave(super::gates::VEH_ACCESS_DOORS) && self.vehicle_at(p).is_some())
+                && self.vehicle_at(p).is_none()
                 && self.can_see(p),
             "animal out of reach"
         );

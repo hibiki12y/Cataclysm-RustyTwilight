@@ -239,8 +239,12 @@ impl World<'_> {
         let mut loaded = BTreeMap::<String, u32>::new();
         for (slot, &capacity) in &def.starting_ammo {
             let variants = self.map.catalog().ammo_slot_items(def, slot);
-            let mut room =
-                capacity.saturating_sub(variants.iter().filter_map(|id| loaded.get(id)).sum());
+            let mut room = capacity.saturating_sub(
+                variants
+                    .iter()
+                    .filter_map(|id| loaded.get(id).copied())
+                    .fold(0u32, u32::saturating_add),
+            );
             for id in variants {
                 if room == 0 {
                     break;
@@ -626,11 +630,28 @@ mod tests {
             .unwrap();
         let m = w.zombies.last().unwrap().clone();
         let slots = w.reload_slots(&m);
-        let count = slots
+        let slot = slots
             .iter()
-            .flat_map(|s| &s.carried)
+            .find(|s| s.carried.iter().any(|c| c.id == "9mmfmj"))
+            .unwrap();
+        let count = slot
+            .carried
+            .iter()
             .find(|c| c.id == "9mmfmj")
             .map(|c| c.count);
         assert_eq!(count, Some(expected));
+
+        // Verify `loaded` also saturates at `u32::MAX` when two compatible
+        // ammo entries exceed `u32::MAX`.
+        let mut ammo = BTreeMap::new();
+        ammo.insert("9mmfmj".to_owned(), u32::MAX - 1);
+        ammo.insert("9mm".to_owned(), 10);
+        w.zombies.last_mut().unwrap().set_ammunition(ammo);
+        let m = w.zombies.last().unwrap().clone();
+        let sat = w.reload_slots(&m);
+        assert_eq!(
+            sat.iter().find(|s| s.slot == slot.slot).unwrap().loaded,
+            u32::MAX
+        );
     }
 }

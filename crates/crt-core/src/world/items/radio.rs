@@ -265,7 +265,7 @@ impl World<'_> {
         // A canister grenade: the signal pulls the pin.
         if self.lit_canister(kind) {
             if let Some(car) = self.items.nested.parent(id) {
-                if self.unload_rc_car(car, id).is_err() {
+                if self.detach_rc_payload(car, id).is_err() {
                     return (false, false);
                 }
             }
@@ -676,5 +676,70 @@ mod tests {
         }
         assert!(w.load_rc_car(car, deep_parent).is_err());
         assert!(w.rc_car_payload(car).is_empty());
+
+        // A ground payload exceeding the survivor's carry room cannot be loaded
+        // onto a carried RC car.
+        let mut tight = world(Some(Wave::CURRENT));
+        let tight_car = give(&mut tight, "radio_car");
+        let heavy = tight.place_single_by_id(EAST, "grenade").unwrap();
+        tight
+            .update_item_state(heavy, |s| s.radio_channel = Some(RadioChannel::Red))
+            .unwrap();
+        // Fill the survivor's carry space so a ground payload does not fit.
+        let load = tight.load();
+        assert!(load.storage_ml > 0 || !load.can_store(u64::MAX, u64::MAX, false));
+        let mut anvil_count = 0;
+        let heavy_kind = tight.instance(heavy).unwrap().kind;
+        while tight.can_store(heavy_kind, 1, false) && anvil_count < 64 {
+            give(&mut tight, "anvil");
+            anvil_count += 1;
+        }
+        assert!(tight.load_rc_car(tight_car, heavy).is_err());
+        assert!(tight.rc_car_payload(tight_car).is_empty());
+
+        // unload_rc_car refuses non-RC containers and out-of-reach ground cars.
+        let bag = give(&mut w, "backpack");
+        let rock = give(&mut w, "rock");
+        w.items.isolate(rock);
+        let rock_batch = w.items.batches.remove(&rock).unwrap();
+        w.items.nested.insert(bag, rock, rock_batch);
+        assert!(w.unload_rc_car(bag, rock).is_err());
+
+        // Normal carried radio-modded grenade loads, round-trips, and unloads;
+        // once placed far away, unload_rc_car refuses until back in reach.
+        let start = world(Some(Wave::CURRENT));
+        let mut ok_world = start.clone();
+        let ok_car = give(&mut ok_world, "radio_car");
+        let ok_bomb = give(&mut ok_world, "grenade");
+        let ok_mod = give(&mut ok_world, "radio_mod");
+        ok_world
+            .install_radio_mod(ok_mod, ok_bomb, RadioChannel::Blue)
+            .unwrap();
+        ok_world.load_rc_car(ok_car, ok_bomb).unwrap();
+        assert_eq!(ok_world.rc_car_payload(ok_car), vec![ok_bomb]);
+        let saved = ok_world.snapshot().unwrap();
+        let mut restored = start;
+        restored
+            .restore_snapshot(&saved, |_| unreachable!())
+            .unwrap();
+        assert_eq!(restored.rc_car_payload(ok_car), vec![ok_bomb]);
+        assert!(matches!(
+            restored.drop_item(ok_car, 1, EAST),
+            Outcome::Dropped(_)
+        ));
+        // Place car beyond reach.
+        let batch = restored.items.isolate(ok_car);
+        let (kind, count) = (batch.kind, batch.count);
+        batch.position = Some(FAR);
+        restored.items.remove_ground(EAST, kind, count.into());
+        restored.items.add_ground(FAR, kind, count.into());
+        assert!(restored.unload_rc_car(ok_car, ok_bomb).is_err());
+        // Move back in reach and unload cleanly.
+        let batch = restored.items.isolate(ok_car);
+        batch.position = Some(EAST);
+        restored.items.remove_ground(FAR, kind, count.into());
+        restored.items.add_ground(EAST, kind, count.into());
+        restored.unload_rc_car(ok_car, ok_bomb).unwrap();
+        assert!(restored.rc_car_payload(ok_car).is_empty());
     }
 }

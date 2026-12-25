@@ -70,6 +70,10 @@ impl World<'_> {
             "item is not an RC car"
         );
         ensure!(
+            self.contents(car_id).is_none(),
+            "item cannot hold a payload"
+        );
+        ensure!(
             self.rc_car_payload(car_id).is_empty(),
             "RC car already holds a payload"
         );
@@ -89,6 +93,10 @@ impl World<'_> {
         ensure!(
             !def.flags.contains("NO_DROP") && !def.flags.contains("DIGITAL"),
             "item cannot be loaded onto an RC car"
+        );
+        ensure!(
+            self.folded_dimensions(item_id).is_none(),
+            "cannot load a folded vehicle onto an RC car"
         );
         ensure!(
             !self.holds_animal(item_id)
@@ -145,19 +153,41 @@ impl World<'_> {
         self.work(self.elapsed_cost(LOAD_MOVES))
     }
 
-    /// Remove a payload item from an RC car, placing it on the car's square
-    /// (or into the survivor's inventory if the car is carried).
+    /// Remove a payload item from an RC car within reach, placing it on the
+    /// car's square (or into the survivor's inventory if the car is carried).
     pub fn unload_rc_car(&mut self, car_id: u64, item_id: u64) -> Result<()> {
         ensure!(
             self.in_wave(gates::ITEMS_RADIO_CONTROL),
             "radio control needs wave {}",
             gates::ITEMS_RADIO_CONTROL
         );
+        let car = self.instance(car_id).context("RC car not found")?;
+        ensure!(
+            car.position.map_or(true, |p| self.can_access_items(p)),
+            "RC car is out of reach"
+        );
+        self.detach_rc_payload(car_id, item_id)
+    }
+
+    /// Detach a payload from a live RC car without a reach check (used by
+    /// remote canister detonation as well as `unload_rc_car`).
+    pub(super) fn detach_rc_payload(&mut self, car_id: u64, item_id: u64) -> Result<()> {
+        ensure!(
+            self.in_wave(gates::ITEMS_RADIO_CONTROL),
+            "radio control needs wave {}",
+            gates::ITEMS_RADIO_CONTROL
+        );
+        let car = self.instance(car_id).context("RC car not found")?;
+        ensure!(
+            self.has_use_action(car.kind, "RADIOCAR")
+                || self.has_use_action(car.kind, "RADIOCARON"),
+            "item is not an RC car"
+        );
         ensure!(
             self.items.nested.parent(item_id) == Some(car_id),
             "item is not loaded on that RC car"
         );
-        let car_pos = self.instance(car_id).and_then(|it| it.position);
+        let car_pos = car.position;
         let mut batch = self.items.nested.remove(item_id);
         batch.position = car_pos;
         match car_pos {

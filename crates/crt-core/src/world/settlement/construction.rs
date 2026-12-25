@@ -651,11 +651,12 @@ mod tests {
         );
     }
 
-    /// What: an occupied animal carrier that fits nowhere around a finished
-    /// construction site stays with the survivor instead of being discarded.
+    /// What: an occupied animal carrier (`w.carriers`) that fits nowhere
+    /// around a finished construction site stays with the survivor instead of
+    /// being discarded.
     /// Why: discarding it breaks save validation on dangling carrier ids.
     /// How: place a pet inside a carrier on `from`, wall off `spot`, call
-    /// `shift_pile`, and verify the carrier lands at the player and saves.
+    /// `shift_pile`, and verify the carrier lands at the player and reloads.
     #[test]
     fn an_occupied_carrier_that_fits_nowhere_stays_with_the_survivor() {
         let data = real();
@@ -674,12 +675,12 @@ mod tests {
             w.enable_monster_tactics().unwrap();
             w.enable_advanced_tactics().unwrap();
             w.enable_lifecycle(7).unwrap();
+            w.spawn_monster(p(11, 9), "mon_cat").unwrap();
             w
         };
         let mut w = fresh();
         let from = p(10, 9);
         let cage = w.place_single_by_id(from, "pet_carrier").unwrap();
-        w.spawn_monster(p(11, 9), "mon_cat").unwrap();
         let actor = w.zombies.pop().unwrap();
         w.carriers = std::sync::Arc::new(std::collections::BTreeMap::from([(
             cage,
@@ -702,5 +703,14 @@ mod tests {
         assert_eq!(w.shift_pile(from, spot), [p(9, 9)]);
         assert_eq!(w.instance(cage).unwrap().position, Some(p(9, 9)));
         assert!(w.carried_creature(cage).is_some());
+        let state = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+        let mut next = fresh();
+        next.restore_snapshot(&serde_json::from_slice(&state).unwrap(), |_| unreachable!())
+            .unwrap();
+        assert!(next.carried_creature(cage).is_some());
+        assert_eq!(
+            serde_json::to_vec(&next.snapshot().unwrap()).unwrap(),
+            state
+        );
     }
 }
