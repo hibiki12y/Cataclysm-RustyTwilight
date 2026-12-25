@@ -39,6 +39,7 @@ mod natural;
 mod needs;
 pub(crate) mod news;
 pub(crate) mod notices;
+mod openings;
 pub(crate) mod panels;
 mod powers;
 mod preview;
@@ -1781,6 +1782,7 @@ impl View {
             .filter(|z| z.position != player && gaze.sees_creature(z))
             .collect();
         let mut lines = Vec::new();
+        let lower = openings::by_square(gaze.openings());
         let bodies: std::collections::HashSet<_> =
             game.world.corpses().map(|c| c.position).collect();
         for y in top..top + height {
@@ -1826,6 +1828,16 @@ impl View {
                     row.push_str(&self.paint(color, symbol));
                 } else if game.world.antennae_sense(pos) {
                     row.push_str(&self.paint(AMBER, '?'));
+                } else if let Some(below) = lower.get(&(y, x)).filter(|_| {
+                    monster.is_none()
+                        && resident.is_none()
+                        && field.is_none()
+                        && !charge
+                        && !vehicle
+                        && !body
+                        && exit.is_none()
+                }) {
+                    row.push_str(&self.lower_tile(game, below));
                 } else if hidden {
                     row.push_str(&self.memory_tile(&game.world, pos));
                 } else if let Some(monster) = monster {

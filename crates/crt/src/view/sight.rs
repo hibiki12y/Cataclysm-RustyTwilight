@@ -6,7 +6,7 @@
 //! also in a game without senses, where the whole terrain is known.
 use std::cell::RefCell;
 
-use crt_core::{Direction, Gaze, Item, Point, World};
+use crt_core::{vehicles::Vehicle, Direction, Gaze, Item, Point, World};
 
 use super::{
     campaign,
@@ -21,7 +21,7 @@ use super::{
 };
 use crate::controls::Session;
 
-const SIDES: [Direction; 4] = [
+pub(super) const SIDES: [Direction; 4] = [
     Direction::North,
     Direction::East,
     Direction::South,
@@ -55,7 +55,15 @@ impl<'s, 'a> Seen<'s, 'a> {
         }
     }
 
-    fn world(&self) -> &'s World<'a> {
+    pub(super) fn mission(&self) -> &'s crate::mission::Mission<'a> {
+        &self.game.mission
+    }
+
+    pub(super) fn gaze(&self) -> &Gaze<'s, 'a> {
+        &self.gaze
+    }
+
+    pub(super) fn world(&self) -> &'s World<'a> {
         &self.game.mission.world
     }
 
@@ -72,11 +80,11 @@ impl<'s, 'a> Seen<'s, 'a> {
         !self.world().senses_enabled() || self.sees(at)
     }
 
-    fn id(&self, name: &str) -> Id {
+    pub(super) fn id(&self, name: &str) -> Id {
         self.ids.borrow_mut().id(name)
     }
 
-    fn item(&self, item: Item) -> Id {
+    pub(super) fn item(&self, item: Item) -> Id {
         self.id(self.world().item_id(item))
     }
 
@@ -144,9 +152,8 @@ impl<'s, 'a> Seen<'s, 'a> {
         })
     }
 
-    fn contents(&self, at: Point) -> Contents {
-        let world = self.world();
-        let vehicle = world.vehicle_at(at).map(|v| VehicleTile {
+    pub(super) fn vehicle_tile(&self, v: &Vehicle, at: Point) -> VehicleTile {
+        VehicleTile {
             facing: v.facing,
             parts: v
                 .parts
@@ -159,7 +166,12 @@ impl<'s, 'a> Seen<'s, 'a> {
                 })
                 .collect(),
             origin: at == v.origin,
-        });
+        }
+    }
+
+    fn contents(&self, at: Point) -> Contents {
+        let world = self.world();
+        let vehicle = world.vehicle_at(at).map(|v| self.vehicle_tile(v, at));
         // The battery that the mission asks for shows also in a container.
         let objective = matches!(world.items_at(at), [(Item::Battery, _), ..])
             && (!super::mapgen_area(&self.game.mission)

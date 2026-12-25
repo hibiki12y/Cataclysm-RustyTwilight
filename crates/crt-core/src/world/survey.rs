@@ -335,6 +335,11 @@ impl<'w, 'a> Gaze<'w, 'a> {
         })
     }
 
+    /// The floors below that the eyes look down to.
+    pub fn openings(&self) -> Vec<crate::Opening<'a>> {
+        self.eyes().openings()
+    }
+
     pub fn sees_items(&self, p: Point) -> bool {
         !self.blind() && self.sees(p) && self.open_to_view(p)
     }

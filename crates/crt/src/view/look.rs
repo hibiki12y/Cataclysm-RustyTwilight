@@ -537,6 +537,12 @@ impl<'w, 'a> Look<'w, 'a> {
             );
             lines.push((6, vec![text.clone()], text));
         }
+        let below = self.gaze.openings().into_iter().find(|o| o.at == at);
+        if let Some(below) = below {
+            let name = self.view.lower_words(self.mission, &below);
+            let floor = tr("아래층", "Below");
+            lines.push((40, vec![floor, name.clone()], name));
+        }
         lines
     }
 

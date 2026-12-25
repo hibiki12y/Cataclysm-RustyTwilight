@@ -78,6 +78,18 @@ impl World<'_> {
         false
     }
 
+    /// The same hiding places for a monster of a floor below, under its light.
+    pub(super) fn hidden_below(&self, monster: &Monster<'_>, light: u8) -> bool {
+        let dist = distance(self.player, monster.position);
+        let def = self.map.catalog().monster_definition(monster.kind.id());
+        self.in_wave(gates::COMBAT_STEALTH_AND_GLOW)
+            && dist > 1
+            && def.is_some_and(|def| {
+                def.flags.contains("NIGHT_INVISIBILITY") && light < LOW_LIGHT_LIMIT
+                    || def.flags.contains("CAMOUFLAGE") && dist > self.spotting_range()
+            })
+    }
+
     /// Whether the survivor can currently see `monster`, combining square
     /// visibility with `NIGHT_INVISIBILITY` and `CAMOUFLAGE`.
     pub fn can_see_monster(&self, monster: &Monster<'_>) -> bool {

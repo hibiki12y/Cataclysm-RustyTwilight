@@ -15,6 +15,10 @@ pub(in crate::world) struct Ground {
 }
 
 impl Ground {
+    pub(in crate::world) fn stack(&self, p: Point) -> Option<&Vec<(Item, u32)>> {
+        self.stacks.get(&p)
+    }
+
     pub(in crate::world) fn has_single(&self, id: u64) -> bool {
         self.batches.get(&id).is_some_and(|b| b.units() == 1)
     }

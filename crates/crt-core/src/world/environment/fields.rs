@@ -403,6 +403,28 @@ impl Environment {
         self.here.light(map, to, glow)
     }
 
+    /// Whether the smoke of one floor lets a look pass this square.
+    pub(in crate::world) fn clear_on(
+        &self,
+        id: &str,
+        active: bool,
+        map: &Map<'_>,
+        p: Point,
+    ) -> bool {
+        let fields = if active {
+            Some(&self.here)
+        } else {
+            self.parked.get(id)
+        };
+        fields
+            .and_then(|f| f.cells.get(&index(map, p)))
+            .map_or(true, |row| {
+                row.iter().all(|(k, c)| {
+                    !map.catalog().climate.fields[k].opaque[usize::from(c.intensity - 1)]
+                })
+            })
+    }
+
     /// Light from a parked floor uses its current fire and smoke density.
     pub(in crate::world) fn parked_light(
         &self,

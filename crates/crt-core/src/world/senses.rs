@@ -7,10 +7,13 @@ mod field;
 mod footfalls;
 mod hearing;
 mod notes;
+mod openings;
 mod passages;
 mod passive;
 mod save;
 mod traits;
+
+pub use openings::{Opening, OpeningResident};
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -987,6 +990,7 @@ impl World<'_> {
             s.here.memory.insert(i, symbol);
             s.recorded[i as usize] = true;
         }
+        self.remember_openings();
     }
 
     /// Take the scent of the survivor again. BN forgets the old trail when

@@ -57,6 +57,8 @@ mod mapgen;
 mod mapgen_neighbors;
 #[path = "../nested_mapgen.rs"]
 mod nested_mapgen;
+#[path = "../open_view.rs"]
+mod open_view;
 #[path = "../overmap.rs"]
 mod overmap;
 #[path = "../parked_fields.rs"]
