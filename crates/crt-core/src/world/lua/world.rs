@@ -11,6 +11,9 @@ impl World<'_> {
         }
         self.lua_run(Subject::default(), |session, live| {
             if let Err(e) = session.emit_mission_start(mission_id, live) {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 session.report_error(e);
             }
         });
@@ -22,6 +25,9 @@ impl World<'_> {
         }
         self.lua_run(Subject::default(), |session, live| {
             if let Err(e) = session.emit_mission_end(mission_id, success, live) {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 session.report_error(e);
             }
         });
@@ -33,6 +39,9 @@ impl World<'_> {
         }
         self.lua_run(Subject::default(), |session, live| {
             if let Err(e) = session.emit_weather_changed(weather_id, live) {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 session.report_error(e);
             }
         });
@@ -57,6 +66,9 @@ impl World<'_> {
                 fire,
                 live,
             ) {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 session.report_error(e);
             }
         });
@@ -85,7 +97,13 @@ impl World<'_> {
         let pos = (control.x.into(), control.y.into(), self.elevation().into());
         match self
             .lua_run(Subject::default(), |session, live| {
-                session.ask_live(Event::Elevator(pos, &om_terrain), Stop::Early, live)
+                let result = session.ask_live(Event::Elevator(pos, &om_terrain), Stop::Early, live);
+                if result.is_err() {
+                    if let Some(live) = live {
+                        live.fail();
+                    }
+                }
+                result
             })
             .unwrap_or_else(|| Ok(crate::mods::Reply::default()))
         {

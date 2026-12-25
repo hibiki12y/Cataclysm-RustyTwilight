@@ -318,8 +318,9 @@ fn has_technique<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
     let found = definition(c)?.techniques.contains(&technique);
     c.ret(found)
 }
-fn has_use<'lua>(c: &mut Cx<'_, '_, 'lua>, _: Args<'lua>) -> Ret<'lua> {
-    let found = !definition(c)?.use_actions.is_empty();
+fn has_use<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
+    let use_id: String = c.args(a)?;
+    let found = definition(c)?.use_actions.contains(&use_id);
     c.ret(found)
 }
 /// BN `price(practical)`, in cents.
@@ -456,8 +457,39 @@ fn get_mtype<'lua>(c: &mut Cx<'_, '_, 'lua>, _: Args<'lua>) -> Ret<'lua> {
 fn convert<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
     let to = id_of(&c.args(a)?)?;
     let id = c.item()?;
-    let kind = c.world.map.catalog().item_kind(&to);
-    let kind = kind.ok_or_else(|| c.error(format!("unknown item '{to}'")))?;
+    let item = instance(c)?;
+    let kind = c
+        .world
+        .map
+        .catalog()
+        .item_kind(&to)
+        .ok_or_else(|| c.error(format!("unknown item '{to}'")))?;
+    let from_stackable = c
+        .world
+        .item_definition(item.kind)
+        .ok_or_else(|| c.unsupported())?
+        .count_by_charges;
+    let to_stackable = c
+        .world
+        .item_definition(kind)
+        .ok_or_else(|| c.unsupported())?
+        .count_by_charges;
+    if from_stackable != to_stackable {
+        return Err(c.error("cannot convert between stackable and non-stackable items"));
+    }
+    if c.world.holds_items(id) {
+        return Err(c.error("cannot convert an item that holds liquids or other items"));
+    }
+    if c.world.fuse_burning(id)
+        || c.world
+            .item_state(id)
+            .is_some_and(|state| state.fuse.is_some())
+    {
+        return Err(c.error("cannot convert an item with a fuse"));
+    }
+    if c.world.at_quantity_limit(kind) {
+        return Err(c.error(format!("too many copies of '{to}'")));
+    }
     c.world.retype(id, kind);
     c.nil()
 }

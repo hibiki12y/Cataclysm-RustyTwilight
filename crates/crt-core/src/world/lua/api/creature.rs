@@ -8,8 +8,6 @@ use crate::{BodyPart, Dose, Point, MOVES_PER_TURN};
 use mlua::{AnyUserData, Value};
 
 const SCALE: u64 = MOVES_PER_TURN as u64;
-/// The most values that one actor keeps.
-const MAX_VALUES: usize = 64;
 
 pub(super) const METHODS: &[Method] = &[
     read("is_avatar", is_avatar),
@@ -160,14 +158,20 @@ pub(super) fn id_of(value: &Value<'_>) -> mlua::Result<String> {
     Err(mlua::Error::runtime("expected an id made with its `new`"))
 }
 
+/// Look up the monster definition, falling back to the catalog when
+/// `zombies[i].definition` is unset (e.g. valley monsters).
+fn monster_def<'c>(c: &'c Cx<'_, '_, '_>, i: usize) -> Option<&'c crate::MonsterDefinition> {
+    let m = &c.world.zombies[i];
+    m.definition
+        .or_else(|| c.world.map.catalog().monster_definition(m.kind.id()))
+}
+
 fn in_species<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
     let species = id_of(&c.args(a)?)?;
     let found = match c.who {
         Who::Monster(_) => {
             let i = c.monster()?;
-            c.world.zombies[i]
-                .definition
-                .is_some_and(|d| d.species.contains(&species))
+            monster_def(c, i).is_some_and(|d| d.species.contains(&species))
         }
         _ => false,
     };
@@ -308,7 +312,12 @@ fn get_moves<'lua>(c: &mut Cx<'_, '_, 'lua>, _: Args<'lua>) -> Ret<'lua> {
 /// BN `mod_moves`. The survivor has no pool of moves in CRT: a cost delays
 /// their next action, as the costs of traits and implants do.
 fn change_moves(c: &mut Cx<'_, '_, '_>, change: i64) -> mlua::Result<()> {
-    let size = u32::try_from(change.unsigned_abs().min(1_000_000)).expect("bounded");
+    let size = u32::try_from(
+        change
+            .unsigned_abs()
+            .min(crate::world::tactics::MAX_SCRIPT_MOVE_CHARGE),
+    )
+    .expect("bounded");
     match c.who {
         Who::Avatar if change <= 0 => {
             c.world.suffer_delay = c.world.suffer_delay.saturating_add(size);
@@ -362,7 +371,7 @@ fn get_speed_base<'lua>(c: &mut Cx<'_, '_, 'lua>, _: Args<'lua>) -> Ret<'lua> {
         Who::Avatar => c.ret(c.world.base_speed.unwrap_or(100)),
         Who::Monster(_) => {
             let i = c.monster()?;
-            let base = c.world.zombies[i].definition.map(|d| d.speed);
+            let base = monster_def(c, i).map(|d| d.speed);
             base.map_or_else(|| Err(c.unsupported()), |speed| c.ret(speed))
         }
         _ => Err(c.unsupported()),
@@ -536,8 +545,12 @@ fn set_all_parts_hp_to_max<'lua>(c: &mut Cx<'_, '_, 'lua>, _: Args<'lua>) -> Ret
 /// BN `apply_damage(source, part, amount)`: health lost past all armor.
 fn apply_damage<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
     let (_, part, amount): (Value, Value, i64) = c.args(a)?;
-    let part = part_of(c, &part)?;
-    let part = (c.who == Who::Avatar).then_some(part);
+    let part = if c.who == Who::Avatar {
+        Some(part_of(c, &part)?)
+    } else {
+        let _ = id_of(&part)?;
+        None
+    };
     change_health(c, part, -amount.max(0))?;
     c.nil()
 }
@@ -768,14 +781,19 @@ fn get_value<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
 }
 fn set_value<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
     let (key, text): (String, String) = c.args(a)?;
-    if key.is_empty() || key.len() > 128 || key.chars().any(char::is_control) || text.len() > 2048 {
+    if key.is_empty()
+        || key.len() > crate::world::tactics::MAX_SCRIPT_KEY_LEN
+        || key.chars().any(char::is_control)
+        || text.len() > crate::world::tactics::MAX_SCRIPT_VALUE_LEN
+    {
         return Err(c.error("invalid value"));
     }
     match c.who {
         Who::Avatar => shared(c)?.raw_set(key, text)?,
         _ => {
             let values = stored(c)?;
-            let full = values.len() >= MAX_VALUES && !values.contains_key(&key);
+            let full = values.len() >= crate::world::tactics::MAX_SCRIPT_VALUES
+                && !values.contains_key(&key);
             if full {
                 return Err(c.error("too many values"));
             }

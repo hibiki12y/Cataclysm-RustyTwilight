@@ -50,10 +50,13 @@ fn catalog_with_runtime(
             {"type": "MONSTER", "id": "mon_api_zombie", "name": "api zombie", "species": ["ZOMBIE"], "hp": 40, "speed": 100, "symbol": "Z", "color": "green", "flags": ["WARM", "ELECTRIC"], "melee_dice": 1, "melee_dice_sides": 2, "diff": 3},
             {"type": "GENERIC", "id": "apple", "name": "apple", "symbol": "%", "weight": "100 g", "volume": "250 ml", "price": "1 USD"},
             {"type": "GENERIC", "id": "weak_stick", "name": "weak stick", "symbol": "/", "weight": "100 g", "volume": "250 ml", "bashing": 5, "cutting": 0},
-            {"type": "GENERIC", "id": "heavy_club", "name": "heavy club", "symbol": "/", "weight": "500 g", "volume": "500 ml", "bashing": 6, "cutting": 0, "material": ["steel"], "flags": ["TEST_FLAG"]},
+            {"type": "GENERIC", "id": "heavy_club", "name": "heavy club", "symbol": "/", "weight": "500 g", "volume": "500 ml", "bashing": 6, "cutting": 0, "material": ["steel"], "flags": ["TEST_FLAG"], "use_action": ["TEST_USE"]},
+            {"type": "ammunition_type", "id": "rock", "name": "rocks", "default": "pebble"},
+            {"type": "AMMO", "id": "pebble", "name": "pebble", "symbol": ".", "weight": "10 g", "volume": "5 ml", "ammo_type": "rock", "count": 2},
             {"type": "ARMOR", "id": "compat_vest", "name": "compat vest", "symbol": "[", "weight": "500 g", "volume": "500 ml", "material": ["cotton"], "flags": ["POWERARMOR_COMPATIBLE"], "covers": ["torso"], "coverage": 80, "encumbrance": 5, "material_thickness": 2},
             {"type": "ARMOR", "id": "exo_suit", "name": "exo suit", "symbol": "[", "weight": "1000 g", "volume": "1000 ml", "material": ["steel"], "flags": ["POWERARMOR_EXO"], "covers": ["torso"], "coverage": 100, "encumbrance": 10, "material_thickness": 5},
-            {"type": "mutation", "id": "TEST_TRAIT", "name": "Test Trait", "points": 1, "description": "test"}
+            {"type": "mutation", "id": "TEST_TRAIT", "name": "Test Trait", "points": 1, "description": "test"},
+            {"type": "mutation", "id": "QUICK", "name": "Quick", "points": 2, "description": "fast"}
         ]))
         .unwrap(),
     )
@@ -659,5 +662,357 @@ game.mutation_functions.TEST_TRAIT = {
     assert_eq!(
         w.lua_messages().collect::<Vec<_>>(),
         vec!["api_test_mod: lost:TEST_TRAIT:true"]
+    );
+}
+
+fn fresh_world(
+    data: &'static Catalog,
+    wave: Wave,
+    runtime: &crate::mods::LuaRuntime,
+) -> World<'static> {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": [".....", ".....", "...6.", ".....", "....."],
+        "fill_ter": "t_floor",
+        "furniture": {"6": "f_lua_console"}
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(data).unwrap(), Point { x: 2, y: 2 }).unwrap();
+    w.enable_wave(wave).unwrap();
+    let survivor = Survivor::new(data);
+    w.set_survivor(survivor).unwrap();
+    w.enable_training(&CharacterProfile::valley(survivor, 0))
+        .unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_disease_progression().unwrap();
+    w.enable_parasites().unwrap();
+    w.enable_mutations(&[]).unwrap();
+    w.enable_bionics(&["bio_power_storage"], 100_000).unwrap();
+    w.enable_environment(Calendar::default(), 7).unwrap();
+    w.enable_radiation(0).unwrap();
+    w.enable_lua(runtime).unwrap();
+    w
+}
+
+/// What: verifies `set_mutation("QUICK")` and `unset_mutation("QUICK")`
+/// survive snapshot save/resume when `gates::LUA_LIVE_API` is open, while
+/// closed-gate (`0.209.0`) snapshots reject non-Marloss mutation entries.
+/// Why: catches non-Marloss mutations written through `marloss_mutation` being
+/// rejected by `valid_marloss` on reload.
+/// How: grants `QUICK` via Lua, saves/restores, revokes `QUICK`, saves/restores,
+/// and injects `QUICK` into a `0.209.0` snapshot.
+#[test]
+fn set_mutation_and_unset_mutation_round_trip_and_gate() {
+    let script = r#"
+game.add_hook("on_character_wake_up", function(p)
+    local q = MutationBranchId.new("QUICK")
+    if p.char:has_trait(q) then
+        p.char:unset_mutation(q)
+    else
+        p.char:set_mutation(q)
+    end
+end)
+"#;
+    let (data, runtime, mut w) = catalog_with_runtime("mut_rt", Wave::CURRENT, script);
+    w.lua_on_wake_up();
+    assert!(w.has_mutation("QUICK"));
+    let snap1: crate::WorldSnapshot =
+        serde_json::from_str(&serde_json::to_string(&w.snapshot().unwrap()).unwrap()).unwrap();
+    let mut r1 = fresh_world(data, Wave::CURRENT, &runtime);
+    r1.restore_snapshot(&snap1, |_| unreachable!("single zone"))
+        .unwrap();
+    assert!(r1.has_mutation("QUICK"));
+
+    r1.lua_on_wake_up();
+    assert!(!r1.has_mutation("QUICK"));
+    let snap2: crate::WorldSnapshot =
+        serde_json::from_str(&serde_json::to_string(&r1.snapshot().unwrap()).unwrap()).unwrap();
+    let mut r2 = fresh_world(data, Wave::CURRENT, &runtime);
+    r2.restore_snapshot(&snap2, |_| unreachable!("single zone"))
+        .unwrap();
+    assert!(!r2.has_mutation("QUICK"));
+
+    let (old_data, old_rt, old_w) =
+        catalog_with_runtime("mut_old", Wave::of_release("0.209.0").unwrap(), script);
+    let mut old_json = serde_json::to_value(old_w.snapshot().unwrap()).unwrap();
+    old_json["mutations"]["marloss"] = json!([{"at": 0, "op": {"grant": "QUICK"}}]);
+    let old_snap: crate::WorldSnapshot = serde_json::from_value(old_json).unwrap();
+    let mut old_restored = fresh_world(old_data, Wave::of_release("0.209.0").unwrap(), &old_rt);
+    assert!(old_restored
+        .restore_snapshot(&old_snap, |_| unreachable!("single zone"))
+        .is_err());
+}
+
+/// What: verifies restore rejects tampered `script_values` (size, empty/control/
+/// oversized keys, oversized values), tampered `script_owes` (`move_debt == 0` or
+/// `u64::MAX`), and any `script_values`/`script_owes` on closed-gate saves.
+/// Why: matches `set_value` bounds on reload and prevents old-save leaks.
+/// How: patches serialized monster, carrier-contained, and NPC JSON fields and
+/// asserts `restore_snapshot` returns `Err`.
+#[test]
+fn tampered_and_closed_gate_script_state_is_rejected() {
+    let script = r#"
+game.add_hook("on_monster_do_turn", function(p)
+    p.monster:set_value("seen", "yes")
+    p.monster:mod_moves(-250)
+end)
+game.add_hook("on_npc_do_turn", function(p)
+    p.npc:set_value("note", "guard")
+end)
+"#;
+    let community = crate::world::community::CommunityCatalog::from_json(
+        &serde_json::to_string(&json!([
+            {"type": "faction", "id": "api_faction", "name": "API Faction", "likes_u": 9, "respects_u": 5, "wealth": 1000},
+            {"type": "npc_class", "id": "api_class", "name": "Guard", "job_description": "guard"},
+            {"type": "npc", "id": "api_guard", "name_suffix": "Guard", "class": "api_class", "faction": "api_faction"}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let (data, runtime, mut w) = catalog_with_runtime("tamper_src", Wave::CURRENT, script);
+    w.enable_community(&community).unwrap();
+    w.spawn_monster(Point { x: 2, y: 1 }, "mon_api_zombie")
+        .unwrap();
+    let npc_id = w.spawn_npc("api_guard", Point { x: 1, y: 2 }).unwrap();
+    let slot = w.zombies[0].spawn_index;
+    let npc_name = w.npc(npc_id).unwrap().name.clone();
+    w.lua_monster_turn(slot, "mon_api_zombie");
+    w.lua_npc_turn(npc_id, &npc_name);
+    let base = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+
+    let try_load = |val: serde_json::Value| {
+        let snap: crate::WorldSnapshot = serde_json::from_value(val).unwrap();
+        let mut r = fresh_world(data, Wave::CURRENT, &runtime);
+        r.enable_community(&community).unwrap();
+        r.spawn_monster(Point { x: 2, y: 1 }, "mon_api_zombie")
+            .unwrap();
+        r.restore_snapshot(&snap, |_| unreachable!("single zone"))
+    };
+
+    let many: serde_json::Map<String, serde_json::Value> =
+        (0..65).map(|i| (format!("k{i}"), json!("v"))).collect();
+    for bad_values in [
+        serde_json::Value::Object(many.clone()),
+        json!({"": "v"}),
+        json!({"bad\nkey": "v"}),
+        json!({ "a".repeat(129): "v" }),
+        json!({"k": "v".repeat(2049)}),
+    ] {
+        let mut v = base.clone();
+        v["zones"][0]["monsters"][0]["timers"]["script_values"] = bad_values.clone();
+        assert!(
+            try_load(v).is_err(),
+            "accepted bad monster values: {bad_values}"
+        );
+
+        let mut nv = base.clone();
+        nv["community"]["npcs"][0]["script_values"] = bad_values.clone();
+        assert!(
+            try_load(nv).is_err(),
+            "accepted bad NPC values: {bad_values}"
+        );
+    }
+
+    let mut zero_debt = base.clone();
+    zero_debt["zones"][0]["monsters"][0]["timers"]["pet_push_debt"] = json!(0);
+    assert!(
+        try_load(zero_debt).is_err(),
+        "accepted script_owes with zero debt"
+    );
+
+    let mut huge_debt = base.clone();
+    huge_debt["zones"][0]["monsters"][0]["timers"]["pet_push_debt"] = json!(u64::MAX);
+    assert!(
+        try_load(huge_debt).is_err(),
+        "accepted script_owes with u64::MAX"
+    );
+
+    let (old_data, old_rt, mut old_w) =
+        catalog_with_runtime("tamper_old", Wave::of_release("0.209.0").unwrap(), script);
+    old_w.enable_community(&community).unwrap();
+    old_w
+        .spawn_monster(Point { x: 2, y: 1 }, "mon_api_zombie")
+        .unwrap();
+    old_w.spawn_npc("api_guard", Point { x: 1, y: 2 }).unwrap();
+    let old_base = serde_json::to_value(old_w.snapshot().unwrap()).unwrap();
+    let try_old = |val: serde_json::Value| {
+        let snap: crate::WorldSnapshot = serde_json::from_value(val).unwrap();
+        let mut r = fresh_world(old_data, Wave::of_release("0.209.0").unwrap(), &old_rt);
+        r.enable_community(&community).unwrap();
+        r.spawn_monster(Point { x: 2, y: 1 }, "mon_api_zombie")
+            .unwrap();
+        r.restore_snapshot(&snap, |_| unreachable!("single zone"))
+    };
+    let default_timers = |extra: &[(&str, serde_json::Value)]| {
+        let mut t = serde_json::to_value(crate::world::tactics::Timers::default()).unwrap();
+        for (k, v) in extra {
+            t[*k] = v.clone();
+        }
+        t
+    };
+    let mut om = old_base.clone();
+    om["zones"][0]["monsters"][0]["timers"] =
+        default_timers(&[("script_values", json!({"a": "b"}))]);
+    assert!(try_old(om).is_err());
+    let mut oo = old_base.clone();
+    oo["zones"][0]["monsters"][0]["timers"] =
+        default_timers(&[("script_owes", json!(true)), ("pet_push_debt", json!(100))]);
+    assert!(try_old(oo).is_err());
+    let mut on = old_base.clone();
+    on["community"]["npcs"][0]["script_values"] = json!({"a": "b"});
+    assert!(try_old(on).is_err());
+
+    let mut contained = old_base;
+    let mut actor = contained["zones"][0]["monsters"][0].clone();
+    actor["slot"] = json!(99);
+    actor["timers"] = default_timers(&[("script_values", json!({"a": "b"}))]);
+    contained["zones"][0]["contained"] = json!([{"carrier": 1, "caught_at": 0, "actor": actor}]);
+    assert!(try_old(contained).is_err());
+}
+
+/// What: verifies BN parity fixes for `Item:has_use(id)`, `Creature:apply_damage`
+/// with `bp_null` on monsters, `Character:vomit()` clearing drugs, `in_species`/
+/// `get_speed_base` fallback when `definition` is `None`, and `Item:convert`
+/// safety guards plus save/resume.
+/// Why: matches BN C++ semantics and prevents `Item:convert` save corruption.
+/// How: fires live hooks on real items, monsters, and the survivor, asserting
+/// exact values, refused conversions, and round-trip snapshot reload.
+#[test]
+fn bn_parity_has_use_apply_damage_vomit_species_speed_and_convert() {
+    let script = r#"
+game.add_hook("on_character_wield", function(p)
+    local it = p.item
+    local id = it:get_type():str()
+    if id == "heavy_club" then
+        assert(it:has_use("TEST_USE"))
+        assert(not it:has_use("OTHER_USE"))
+        gdebug.log_info("use_ok")
+    elseif id == "weak_stick" then
+        if it:has_var("convert_ok") then
+            it:convert(ItypeId.new("heavy_club"))
+            assert(it:get_type():str() == "heavy_club")
+            gdebug.log_info("converted")
+        else
+            it:convert(ItypeId.new("heavy_club"))
+            gdebug.log_info("unexpected_convert_fuse")
+        end
+    elseif id == "pebble" then
+        it:convert(ItypeId.new("weak_stick"))
+        gdebug.log_info("unexpected_convert_stack")
+    end
+end)
+game.add_hook("on_monster_do_turn", function(p)
+    assert(p.monster:in_species(SpeciesTypeId.new("ZOMBIE")))
+    assert(p.monster:get_speed_base() == 100)
+    local before = p.monster:get_hp()
+    p.monster:apply_damage(gapi.get_avatar(), BodyPartTypeId.new("bp_null"), 5)
+    assert(p.monster:get_hp() == before - 5)
+    gdebug.log_info("mon_ok")
+end)
+game.add_hook("on_character_wake_up", function(p)
+    local before = p.char:get_effect_dur(EffectTypeId.new("drunk")):to_seconds()
+    p.char:vomit()
+    local after = p.char:get_effect_dur(EffectTypeId.new("drunk")):to_seconds()
+    assert(after < before)
+    gdebug.log_info("vomit_ok")
+end)
+"#;
+    let (data, runtime, mut w) = catalog_with_runtime("parity", Wave::CURRENT, script);
+    let club = w
+        .insert_items(data.item_kind("heavy_club").unwrap(), 1, None)
+        .unwrap();
+    w.lua_on_wield(club);
+
+    let stick = w
+        .insert_items(data.item_kind("weak_stick").unwrap(), 1, None)
+        .unwrap();
+    w.update_item_state(stick, |s| {
+        s.vars.insert("convert_ok".into(), "1".into());
+    })
+    .unwrap();
+    w.lua_on_wield(stick);
+    assert_eq!(w.item_id(w.instance(stick).unwrap().kind), "heavy_club");
+
+    let fused = w
+        .insert_items(data.item_kind("weak_stick").unwrap(), 1, None)
+        .unwrap();
+    w.update_item_state(fused, |s| {
+        s.fuse = Some(10);
+    })
+    .unwrap();
+    w.lua_on_wield(fused);
+    w.dismiss_item(fused);
+
+    let pebble = w
+        .insert_items(data.item_kind("pebble").unwrap(), 1, None)
+        .unwrap();
+    w.lua_on_wield(pebble);
+
+    let snap: crate::WorldSnapshot =
+        serde_json::from_str(&serde_json::to_string(&w.snapshot().unwrap()).unwrap()).unwrap();
+    let mut restored = fresh_world(data, Wave::CURRENT, &runtime);
+    restored
+        .restore_snapshot(&snap, |_| unreachable!("single zone"))
+        .unwrap();
+    assert_eq!(
+        restored.item_id(restored.instance(stick).unwrap().kind),
+        "heavy_club"
+    );
+
+    w.spawn_monster(Point { x: 2, y: 1 }, "mon_api_zombie")
+        .unwrap();
+    w.zombies[0].definition = None;
+    let slot = w.zombies[0].spawn_index;
+    w.lua_monster_turn(slot, "mon_api_zombie");
+
+    w.take_dose(crate::Dose {
+        id: "drunk",
+        seconds: 3600,
+        part: None,
+        intensity: 1,
+    })
+    .unwrap();
+    w.lua_on_wake_up();
+
+    let msgs: Vec<_> = w.lua_messages().collect();
+    assert_eq!(msgs[0], "api_test_mod: use_ok");
+    assert_eq!(msgs[1], "api_test_mod: converted");
+    assert!(
+        msgs[2].contains("cannot convert an item with a fuse"),
+        "{msgs:?}"
+    );
+    assert!(
+        msgs[3].contains("cannot convert between stackable and non-stackable items"),
+        "{msgs:?}"
+    );
+    assert_eq!(msgs[4], "api_test_mod: mon_ok");
+    assert_eq!(msgs[5], "api_test_mod: vomit_ok");
+    assert_eq!(msgs.len(), 6);
+}
+
+/// What: verifies that a dispatch error occurring *after* `Live::call` returns
+/// `Ok` (e.g., `storage.capture` failing on a non-string key) still rolls back
+/// all prior `World` writes.
+/// Why: catches partial mutations leaking when post-call persistence fails.
+/// How: mutates pain in `on_character_wake_up` and writes an integer key to
+/// `game.mod_storage.api_test_mod`, then asserts pain stayed unchanged.
+#[test]
+fn post_call_storage_failure_rolls_back_world() {
+    let script = r#"
+game.add_hook("on_character_wake_up", function(p)
+    p.char:mod_pain(25)
+    game.mod_storage.api_test_mod[1] = "bad"
+end)
+"#;
+    let (_, mut w) = catalog_and_session("post_fail", Wave::CURRENT, script);
+    let pain_before = w.injuries().unwrap().pain();
+    w.lua_on_wake_up();
+    assert_eq!(w.injuries().unwrap().pain(), pain_before);
+    assert!(
+        w.lua_messages()
+            .any(|m| m.contains("Lua storage requires string keys")),
+        "{:?}",
+        w.lua_messages().collect::<Vec<_>>()
     );
 }

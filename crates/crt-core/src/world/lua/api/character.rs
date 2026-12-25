@@ -368,6 +368,7 @@ fn vitamin_get<'lua>(c: &mut Cx<'_, '_, 'lua>, a: Args<'lua>) -> Ret<'lua> {
 }
 fn vomit<'lua>(c: &mut Cx<'_, '_, 'lua>, _: Args<'lua>) -> Ret<'lua> {
     need(c)?.vomit();
+    c.world.vomit_drugs();
     c.nil()
 }
 

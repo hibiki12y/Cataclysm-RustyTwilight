@@ -498,7 +498,12 @@ impl<'a> World<'a> {
             "changed mutation rules"
         );
         ensure!(
-            saved.valid_marloss(self.elapsed_moves, self.in_wave(gates::SM_MARLOSS)),
+            saved.valid_marloss(
+                self.elapsed_moves,
+                self.in_wave(gates::SM_MARLOSS),
+                cfg!(feature = "lua") && self.in_wave(gates::LUA_LIVE_API),
+                self.map.catalog(),
+            ),
             "invalid marloss history"
         );
         #[cfg(feature = "lua")]

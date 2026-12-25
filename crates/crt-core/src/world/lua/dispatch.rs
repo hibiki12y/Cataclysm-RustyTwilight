@@ -24,8 +24,16 @@ impl World<'_> {
         event: Event<'_>,
         stop: Stop,
     ) -> Result<Reply> {
-        self.lua_run(subject, |session, live| session.ask_live(event, stop, live))
-            .unwrap_or_else(|| Ok(Reply::default()))
+        self.lua_run(subject, |session, live| {
+            let result = session.ask_live(event, stop, live);
+            if result.is_err() {
+                if let Some(live) = live {
+                    live.fail();
+                }
+            }
+            result
+        })
+        .unwrap_or_else(|| Ok(Reply::default()))
     }
     /// Report something that already happened. An error becomes one message.
     #[allow(dead_code)]
@@ -36,6 +44,9 @@ impl World<'_> {
     pub(in crate::world) fn lua_notify_for(&mut self, subject: Subject, event: Event<'_>) {
         self.lua_run(subject, |session, live| {
             if let Err(e) = session.ask_live(event, Stop::Never, live) {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 session.report_error(e);
             }
         });

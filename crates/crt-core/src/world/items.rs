@@ -569,6 +569,12 @@ impl World<'_> {
             u16::MAX.into()
         }
     }
+    pub(in crate::world) fn at_quantity_limit(&self, kind: Item) -> bool {
+        self.items
+            .quantities
+            .get(&kind)
+            .is_some_and(|q| q.total >= self.quantity_limit())
+    }
 }
 
 impl<'a> World<'a> {

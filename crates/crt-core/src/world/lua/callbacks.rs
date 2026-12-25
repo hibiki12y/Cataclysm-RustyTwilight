@@ -97,7 +97,7 @@ impl World<'_> {
             _ => return Ok(()),
         };
         let Some(result) = self.lua_run(Subject::default(), |s, live| {
-            s.callback_live(
+            let result = s.callback_live(
                 Callback {
                     id,
                     name,
@@ -108,7 +108,13 @@ impl World<'_> {
                 false,
                 all_mods,
                 live,
-            )
+            );
+            if result.is_err() {
+                if let Some(live) = live {
+                    live.fail();
+                }
+            }
+            result
         }) else {
             return Ok(());
         };
@@ -222,6 +228,9 @@ impl World<'_> {
             match session.callback_live(c, answer, all_mods, live) {
                 Ok((_, ok)) => ok,
                 Err(e) => {
+                    if let Some(live) = live {
+                        live.fail();
+                    }
                     session.report_error(e);
                     false
                 }
@@ -247,6 +256,9 @@ impl World<'_> {
                 damage,
             };
             if let Err(e) = session.callback_live(c, false, all_mods, live) {
+                if let Some(live) = live {
+                    live.fail();
+                }
                 session.report_error(e);
             }
         });

@@ -499,6 +499,12 @@ impl Area {
                 actor.timers.foam_slow == 0 || world.combat_tools_enabled(),
                 "invalid monster foam slow"
             );
+            ensure!(
+                actor.timers.script_values.is_empty()
+                    || (world.in_wave(super::super::gates::LUA_LIVE_API)
+                        && super::super::tactics::valid_script_values(&actor.timers.script_values)),
+                "invalid monster script values"
+            );
             world.validate_spell_effects(&actor.spell_effects, false)?;
             let restored = actor.restore(&initial, self.paused_at, world, false)?;
             #[cfg(feature = "lua")]
@@ -565,6 +571,12 @@ impl Area {
                     && (actor.timers.webbed == 0 || world.web_fields_enabled())
                     && (actor.timers.foam_slow == 0 || world.combat_tools_enabled()),
                 "invalid creature in a carrier"
+            );
+            ensure!(
+                actor.timers.script_values.is_empty()
+                    || (world.in_wave(super::super::gates::LUA_LIVE_API)
+                        && super::super::tactics::valid_script_values(&actor.timers.script_values)),
+                "invalid creature script values"
             );
             world.validate_spell_effects(&actor.spell_effects, false)?;
             let restored = actor.restore(initial, saved.caught_at, world, true)?;
