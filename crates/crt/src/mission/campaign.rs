@@ -454,29 +454,126 @@ impl<'a> Campaign<'a> {
         Ok(world)
     }
 
-    /// Saved roads may loop. All visits must be reachable from the valley
-    /// through a chain of orthogonally adjacent visited maps, above ground or
-    /// through the tunnels `below` these regions.
-    pub(crate) fn validate(&self, below: &BTreeSet<RegionCoord>) -> Result<()> {
+    /// Saved roads may loop. All visited surface maps and tunnel floors must be
+    /// reachable from the valley through real horizontal edges and vertical portals.
+    pub(crate) fn validate(&self, below: &BTreeSet<LevelCoord>) -> Result<()> {
         ensure!(
             self.building.is_none() || self.names.contains_key(&Building::REGION),
             "missing starting building"
         );
-        let mut pending = vec![RegionCoord::VALLEY];
-        let mut seen = BTreeSet::from([RegionCoord::VALLEY]);
-        while let Some(coord) = pending.pop() {
-            for next in SIDES
-                .into_iter()
-                .filter_map(|dir| self.connected(coord, dir))
-            {
-                if (self.names.contains_key(&next) || below.contains(&next)) && seen.insert(next) {
+        let start = LevelCoord::surface(RegionCoord::VALLEY);
+        let mut pending = vec![start];
+        let mut seen = BTreeSet::from([start]);
+        while let Some(at) = pending.pop() {
+            if at.z == 0 {
+                for next in SIDES
+                    .into_iter()
+                    .filter_map(|dir| self.connected(at.region, dir))
+                {
+                    let target = LevelCoord::surface(next);
+                    if self.names.contains_key(&next) && seen.insert(target) {
+                        pending.push(target);
+                    }
+                }
+                let down = LevelCoord {
+                    region: at.region,
+                    z: -1,
+                };
+                if below.contains(&down)
+                    && matches!(
+                        self.tunnel(down),
+                        Some(
+                            crt_core::overmap::Tunnel::Sewer { manhole: true, .. }
+                                | crt_core::overmap::Tunnel::Cavern { up: true, .. }
+                        )
+                    )
+                    && seen.insert(down)
+                {
+                    pending.push(down);
+                }
+                continue;
+            }
+            let Some(here) = self.tunnel(at) else {
+                continue;
+            };
+            for (side, dir) in SIDES.into_iter().enumerate() {
+                if !here.sides()[side] {
+                    continue;
+                }
+                let Some(next_region) = at.region.neighbor(dir) else {
+                    continue;
+                };
+                let next = LevelCoord {
+                    region: next_region,
+                    z: at.z,
+                };
+                if !below.contains(&next) {
+                    continue;
+                }
+                let joined = self.tunnel(next).is_some_and(|there| {
+                    std::mem::discriminant(&here) == std::mem::discriminant(&there)
+                        && there.sides()[(side + 2) % 4]
+                });
+                if joined && seen.insert(next) {
                     pending.push(next);
                 }
             }
+            if at.z == -1 {
+                let surface = LevelCoord::surface(at.region);
+                if self.names.contains_key(&at.region)
+                    && matches!(
+                        here,
+                        crt_core::overmap::Tunnel::Sewer { manhole: true, .. }
+                            | crt_core::overmap::Tunnel::Cavern { up: true, .. }
+                    )
+                    && seen.insert(surface)
+                {
+                    pending.push(surface);
+                }
+            } else {
+                let up = LevelCoord { z: at.z + 1, ..at };
+                if below.contains(&up)
+                    && matches!(
+                        (here, self.tunnel(up)),
+                        (
+                            crt_core::overmap::Tunnel::Subway { stairs: true, .. },
+                            Some(crt_core::overmap::Tunnel::Sewer { station: true, .. })
+                        ) | (
+                            crt_core::overmap::Tunnel::Cavern { up: true, .. },
+                            Some(crt_core::overmap::Tunnel::Cavern { down: true, .. })
+                        )
+                    )
+                    && seen.insert(up)
+                {
+                    pending.push(up);
+                }
+            }
+            let down = LevelCoord { z: at.z - 1, ..at };
+            if below.contains(&down)
+                && matches!(
+                    (here, self.tunnel(down)),
+                    (
+                        crt_core::overmap::Tunnel::Sewer { station: true, .. },
+                        Some(crt_core::overmap::Tunnel::Subway { stairs: true, .. })
+                    ) | (
+                        crt_core::overmap::Tunnel::Cavern { down: true, .. },
+                        Some(crt_core::overmap::Tunnel::Cavern { up: true, .. })
+                    )
+                )
+                && seen.insert(down)
+            {
+                pending.push(down);
+            }
         }
         ensure!(
-            self.names.keys().all(|coord| seen.contains(coord)),
+            self.names
+                .keys()
+                .all(|coord| seen.contains(&LevelCoord::surface(*coord))),
             "disconnected campaign map"
+        );
+        ensure!(
+            below.iter().all(|coord| seen.contains(coord)),
+            "disconnected tunnel floor"
         );
         Ok(())
     }

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use anyhow::{ensure, Context, Result};
 use crt_core::{
-    overmap::{LevelCoord, RegionCoord, Tunnel},
+    overmap::{LevelCoord, Tunnel},
     Direction, Outcome, Point, World, MOVES_PER_TURN,
 };
 
@@ -21,13 +21,12 @@ impl Campaign<'_> {
         self.plan.tunnel(coord)
     }
 
-    /// The regions that the survivor has walked through below ground.
-    pub(crate) fn tunneled(&self, world: &World<'_>) -> BTreeSet<RegionCoord> {
+    /// The tunnel floors that the survivor has visited below ground.
+    pub(crate) fn tunneled(&self, world: &World<'_>) -> BTreeSet<LevelCoord> {
         world
             .visited_zones()
             .filter_map(LevelCoord::from_zone_id)
             .filter(|&coord| self.tunnel(coord).is_some())
-            .map(|coord| coord.region)
             .collect()
     }
 }

@@ -344,3 +344,127 @@ fn a_cavern_descends_two_floors_and_resumes() {
     assert_eq!(s.mission.region_coord(), RegionCoord::new(2, 1));
     let _ = resume(&s);
 }
+
+/// What: tampered checkpoints and tunnel sets with a skipped `z = -1` floor, a distant
+/// disconnected planned tunnel, or an isolated `manhole: false` sewer section. Why: a
+/// restored campaign must reject any tunnel floor not reachable from the valley through real
+/// horizontal edges and vertical portals. How: delete `region/0/1/-1` from a real subway
+/// checkpoint before `decode_with_maps`, and pass disconnected/isolated `LevelCoord`s to
+/// `Campaign::validate`.
+#[test]
+fn disconnected_and_skipped_tunnel_zones_are_rejected() {
+    let (catalog, maps) = data();
+    let (seed, _) = subway_seeds().next().expect("a seed with a subway station");
+    let mut s = campaign(seed);
+    let exit = s.mission.region_exit(Direction::South).expect("south exit");
+    walk_to(&mut s, exit);
+    s.cross_boundary(Direction::South).unwrap();
+    let cover = squares(&s, |c| c.terrain.id == "t_manhole_cover")[0];
+    pry_manhole(&mut s, cover);
+    walk_to(&mut s, cover);
+    s.key('[').unwrap();
+    let stairs_down = squares(&s, |c| Vertical::Down.available(c))[0];
+    walk_to(&mut s, stairs_down);
+    s.key('[').unwrap();
+    assert_eq!(s.mission.world.elevation(), -2);
+
+    // Full checkpoint decode rejects skipping the intermediate z = -1 floor.
+    let bytes = checkpoint::encode(catalog, &s).unwrap();
+    let mut file: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let skipped = LevelCoord {
+        region: RegionCoord::new(0, 1),
+        z: -1,
+    }
+    .zone_id();
+    let zones = file["game"]["state"]["world"]["zones"]
+        .as_array_mut()
+        .unwrap();
+    let before = zones.len();
+    zones.retain(|z| z["id"] != skipped.as_str());
+    assert_eq!(zones.len() + 1, before);
+    for (section, field) in [
+        ("lifecycle", "zones"),
+        ("settlement", "zones"),
+        ("environment", "parked"),
+        ("environment", "parked_at"),
+        ("traps", "areas"),
+        ("senses", "zones"),
+    ] {
+        if let Some(map) = file["game"]["state"]["world"][section][field].as_object_mut() {
+            map.remove(&skipped);
+        }
+    }
+    for (section, field) in [("community", "populated"), ("vehicles", "populated")] {
+        if let Some(list) = file["game"]["state"]["world"][section][field].as_array_mut() {
+            list.retain(|id| id != skipped.as_str());
+        }
+    }
+    if let Some(passages) = file["game"]["state"]["world"]["senses"]["passages"].as_array_mut() {
+        passages.retain(|p| p["upper"] != skipped.as_str() && p["lower"] != skipped.as_str());
+    }
+    let tampered = checkpoint::signed(file).unwrap();
+    let err = match checkpoint::decode_with_maps(&tampered, catalog, maps) {
+        Ok(_) => panic!("expected skipped z=-1 checkpoint to fail"),
+        Err(err) => err,
+    };
+    assert!(
+        format!("{err:#}").contains("disconnected tunnel floor")
+            || format!("{err:#}").contains("saved perception rules changed"),
+        "unexpected error: {err:#}"
+    );
+
+    // Campaign::validate directly rejects skipping z = -1 even when (0, 1) surface is visited.
+    let campaign = s.mission.campaign.as_ref().unwrap();
+    let skipped_only = std::collections::BTreeSet::from([LevelCoord {
+        region: RegionCoord::new(0, 1),
+        z: -2,
+    }]);
+    let err = campaign.validate(&skipped_only).unwrap_err();
+    assert!(err.to_string().contains("disconnected tunnel floor"));
+
+    // Campaign::validate rejects a distant planned tunnel with no connecting path.
+    let plan = Frontier::new(seed).with_wave(Some(Wave::CURRENT));
+    let distant = (6..=12)
+        .flat_map(|y| (6..=12).map(move |x| RegionCoord::new(x, y)))
+        .map(|region| LevelCoord { region, z: -2 })
+        .find(|&coord| matches!(plan.tunnel(coord), Some(Tunnel::Subway { .. })))
+        .expect("a distant subway section");
+    let mut with_distant = campaign.tunneled(&s.mission.world);
+    with_distant.insert(distant);
+    let err = campaign.validate(&with_distant).unwrap_err();
+    assert!(err.to_string().contains("disconnected tunnel floor"));
+
+    // Campaign::validate rejects a manhole: false sewer even when its surface is visited.
+    let no_manhole_seed = (1..2000)
+        .find(|&s| {
+            matches!(
+                Frontier::new(s)
+                    .with_wave(Some(Wave::CURRENT))
+                    .tunnel(LevelCoord {
+                        region: RegionCoord::new(0, 1),
+                        z: -1,
+                    }),
+                Some(Tunnel::Sewer { manhole: false, .. })
+            )
+        })
+        .expect("a seed whose (0, 1) sewer has no manhole");
+    let mut surface_only = self::campaign(no_manhole_seed);
+    let exit = surface_only
+        .mission
+        .region_exit(Direction::South)
+        .expect("south exit");
+    walk_to(&mut surface_only, exit);
+    surface_only.cross_boundary(Direction::South).unwrap();
+    let only_isolated = std::collections::BTreeSet::from([LevelCoord {
+        region: RegionCoord::new(0, 1),
+        z: -1,
+    }]);
+    let err = surface_only
+        .mission
+        .campaign
+        .as_ref()
+        .unwrap()
+        .validate(&only_isolated)
+        .unwrap_err();
+    assert!(err.to_string().contains("disconnected tunnel floor"));
+}
