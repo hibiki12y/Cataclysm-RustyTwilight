@@ -284,6 +284,9 @@ impl<'w, 'a> Look<'w, 'a> {
     }
 
     fn whereabouts(&self, distance: u16, bearing: Option<crt_core::Direction>) -> String {
+        if distance == 0 && bearing.is_none() {
+            return self.tr("여기", "here").to_owned();
+        }
         format!(
             "{distance}  {}",
             direction_name(self.view.language, bearing)

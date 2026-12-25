@@ -545,6 +545,17 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             }
             game.continue_from(action);
         }
+        Command::Save {} if game.mission.phase == crate::mission::Phase::Dead => {
+            let msg = crate::messages::Message::new(
+                crate::view::marks::Tone::Warn,
+                "사망 후에는 저장할 수 없습니다.",
+                "Cannot save after death.",
+            );
+            game.notice = Some(Notice::Kept(msg.clone()));
+            return Err(
+                Refused::NotNow.with(anyhow::Error::new(crate::controls::panels::Said(msg)))
+            );
+        }
         Command::Save {} => match slots.apply(Action::Write, game, storage) {
             Ok(true) => {
                 game.forget_refusals();
@@ -556,6 +567,9 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
                 return Err(Refused::Slot.with(error));
             }
         },
+        Command::SaveQuit {} if game.mission.phase == crate::mission::Phase::Dead => {
+            return Ok(Reply::Quit);
+        }
         Command::SaveQuit {} => {
             slots.select(None);
             let written = slots.apply(Action::Write, game, storage);

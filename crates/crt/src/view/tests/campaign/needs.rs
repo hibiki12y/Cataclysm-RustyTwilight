@@ -701,3 +701,39 @@ fn a_raised_calorie_limit_is_shown() {
         }
     }
 }
+
+/// Checks that the sidebar HUD flags dehydration (200+ / >240) and low calorie
+/// reserves (hungry <70%, starving <50%) in both languages within 24 columns.
+#[test]
+fn sidebar_warns_on_dehydration_and_low_calories_within_width() {
+    use unicode_width::UnicodeWidthStr;
+
+    let game = campaign(None);
+    let view = |language| View {
+        language,
+        color: false,
+    };
+    let base_needs = game.mission.world.needs().unwrap().clone();
+    let cases = [
+        (201, 17_500, "탈수", "Dehydrated"),
+        (440, 17_500, "탈수", "Dehydrated"),
+        (1200, 17_500, "탈수", "Dehydrated"),
+        (0, 10_412, "허기", "Hungry"),
+        (0, 7_000, "기아", "Starving"),
+    ];
+    for (thirst, kcal, ko, en) in cases {
+        let mut n = base_needs.clone();
+        n.thirst = thirst;
+        n.fatigue = 999;
+        n.stored_kcal = kcal;
+        for (lang, label) in [(Language::Ko, ko), (Language::En, en)] {
+            let line = view(lang).needs_hud(&n);
+            assert!(line.contains(label), "{thirst} {kcal}: {line}");
+            assert!(
+                line.width() <= usize::from(valley::SIDEBAR_COLS),
+                "{thirst} {kcal}: {line} ({})",
+                line.width()
+            );
+        }
+    }
+}

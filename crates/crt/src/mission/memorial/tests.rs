@@ -154,7 +154,7 @@ fn the_same_death_is_recorded_once() {
     let mut loaded = reload(&first);
     loaded.set_export_dir(Some(&dir.0));
     loaded.set_export_language(Language::En);
-    loaded.key('m').unwrap();
+    loaded.key('i').unwrap();
     assert_eq!(dir.files(), files);
     assert_eq!(fs::read_to_string(dir.0.join(&files[0])).unwrap(), "kept");
 }
@@ -285,4 +285,54 @@ fn a_memorial_lists_marloss_events_only_when_present() {
     assert!(ko.contains("마를로스"), "{ko}");
     assert!(ko.contains("섭취 ×2"), "{ko}");
     assert!(ko.contains("마를로스 관문을 열었습니다."), "{ko}");
+}
+
+/// Checks `LP-BUG-07`: memorial text reports the campaign calendar date and
+/// daylight label alongside elapsed time, and `leave_memorial` notifies the
+/// player with the written filename fitting `56×21`.
+#[test]
+fn memorial_shows_calendar_date_and_death_notice() {
+    use unicode_width::UnicodeWidthStr;
+
+    let dir = Dir::new();
+    let mut game = with_mine(CampaignRules::default());
+    game.set_export_dir(Some(&dir.0));
+    game.set_export_language(Language::En);
+    die(&mut game);
+
+    let files = dir.files();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let text = fs::read_to_string(dir.0.join(&files[0])).unwrap();
+    let died_line = text
+        .lines()
+        .find(|line| line.starts_with("Died: "))
+        .expect("Died line");
+    assert!(
+        died_line.contains("Spring") && died_line.contains("Day 1"),
+        "{died_line}"
+    );
+    let ko = memorial::text(&game, Language::Ko);
+    let ko_died = ko
+        .lines()
+        .find(|line| line.starts_with("사망 시각: "))
+        .expect("Korean died line");
+    assert!(
+        ko_died.contains("봄") && ko_died.contains("1일"),
+        "{ko_died}"
+    );
+
+    for lang in [Language::Ko, Language::En] {
+        let frame = View {
+            language: lang,
+            color: false,
+        }
+        .frame(&game, 56, 21);
+        assert!(frame.contains(&files[0]), "{frame}");
+        assert!(frame.contains(lang.text("사망", "Dead")), "{frame}");
+        assert!(!frame.contains(lang.text("걷기", "Walking")), "{frame}");
+        assert!(
+            frame.lines().map(UnicodeWidthStr::width).max() <= Some(56),
+            "{frame}"
+        );
+    }
 }

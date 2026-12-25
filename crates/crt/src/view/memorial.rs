@@ -119,11 +119,23 @@ pub(crate) fn text(game: &Session, language: Language) -> String {
             profile.age
         ));
     }
-    out.push(format!(
-        "{}: {}",
-        tr("사망 시각", "Died"),
-        format_time(world.elapsed_moves(), language)
-    ));
+    let died = mission.clock().map_or_else(
+        || format_time(world.elapsed_moves(), language),
+        |now| {
+            let time = if world.shows_exact_time() {
+                super::rest::wall_time(now)
+            } else {
+                crt_core::World::approx_time_label(now, language.korean()).to_owned()
+            };
+            format!(
+                "{} {time} {} ({})",
+                language.calendar_date(now),
+                language.daylight(now),
+                format_time(world.elapsed_moves(), language)
+            )
+        },
+    );
+    out.push(format!("{}: {died}", tr("사망 시각", "Died")));
 
     // Cause
     let mut cause = Vec::new();

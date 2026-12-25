@@ -542,3 +542,184 @@ fn a_new_game_lights_a_fire_from_the_homestead_panel() {
         serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap()
     );
 }
+
+/// Checks `LP-BUG-08`: pressing `2` (South) in the homestead menu at the south
+/// edge of the map refuses with a localized off-map notice rather than silently
+/// flipping to North without explanation.
+#[test]
+fn south_edge_rejects_off_map_direction_with_notice() {
+    let mut game = plot();
+    let (data, _) = populated_catalog();
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": ["...", "...", "..."],
+        "fill_ter": "t_dirt"
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 1, y: 2 }).unwrap();
+    let profile = game.mission.character().unwrap().clone();
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    game.mission.world = world;
+
+    game.key('|').unwrap();
+    let before = game.homestead.target;
+    assert!(game.key('2').is_err());
+    assert_eq!(game.homestead.target, before);
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text("지도 밖 방향입니다.", "That direction is outside the map.")),
+            "{screen}"
+        );
+    });
+}
+
+/// Checks `LP-BUG-08`: standing on a sealed `f_displaycase` holding an item
+/// explains in `NEARBY` that it must be bashed open, and `Surroundings` labels
+/// distance-0 items under the survivor as `here` instead of `0`.
+#[test]
+fn sealed_displaycase_nearby_hint_and_here_bearing() {
+    let mut game = plot();
+    let (data, _) = populated_catalog();
+    let map: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": ["...", ".D.", "..."],
+        "fill_ter": "t_floor",
+        "furniture": {"D": "f_displaycase"}
+    }))
+    .unwrap();
+    let mut world = World::new(map.build(data).unwrap(), Point { x: 0, y: 1 }).unwrap();
+    let profile = game.mission.character().unwrap().clone();
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    world
+        .place_item_by_id(Point { x: 1, y: 1 }, "stick", 1)
+        .unwrap();
+    game.mission.world = world;
+    game.key('d').unwrap();
+    assert_eq!(game.mission.world.player(), Point { x: 1, y: 1 });
+
+    game.key(',').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            screen.contains(lang.text(
+                "봉인된 보관함 안입니다. | X 강타로 깨서 꺼내세요.",
+                "Sealed container here. Smash open with | X bash."
+            )),
+            "{screen}"
+        );
+    });
+    game.open_panel("look").unwrap();
+    let look_menu = crate::controls::PanelMenu {
+        id: "look".into(),
+        ..Default::default()
+    };
+    for lang in [Language::Ko, Language::En] {
+        let panel = crate::view::look::list(&game, &look_menu, lang);
+        let stick_row = panel
+            .rows
+            .iter()
+            .find(|r| r.terms.iter().any(|t| t == "stick"))
+            .expect("stick row in Surroundings");
+        assert!(
+            stick_row
+                .cells
+                .iter()
+                .any(|c| c == lang.text("여기", "here")),
+            "{:?}",
+            stick_row.cells
+        );
+    }
+
+    // Opaque sealed vending machine and unseen display case behind a wall must
+    // not leak that they hold items.
+    let opaque: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": ["...", ".V.", "..."],
+        "fill_ter": "t_floor",
+        "furniture": {"V": "f_vending_c"}
+    }))
+    .unwrap();
+    let mut world = World::new(opaque.build(data).unwrap(), Point { x: 0, y: 1 }).unwrap();
+    world.set_survivor(profile.survivor(data)).unwrap();
+    world.enable_training(&profile).unwrap();
+    world.enable_settlement(Calendar::default()).unwrap();
+    world
+        .place_item_by_id(Point { x: 1, y: 1 }, "stick", 1)
+        .unwrap();
+    game = plot();
+    game.mission.world = world;
+    game.key(',').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            !screen.contains(lang.text("봉인된 보관함", "Sealed container")),
+            "{screen}"
+        );
+    });
+
+    let temp = std::env::temp_dir().join(format!(
+        "crt-sealed-blind-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(temp.join("maps/0.0.0")).unwrap();
+    let raw = serde_json::json!({
+        "turn": 43200,
+        "player": {
+            "name": "Lin", "abs_pos": [5, 5, 0],
+            "str_max": 8, "dex_max": 8, "int_max": 8, "per_max": 8, "stamina": 8000,
+            "my_bionics": [
+                {"id": "bio_power_storage", "powered": false},
+                {"id": "bio_blindfold", "powered": false}
+            ],
+            "power_level": "90 kJ",
+            "max_power_level": "100 kJ"
+        }
+    });
+    std::fs::write(temp.join("test.sav"), format!("# version 30\n{raw}")).unwrap();
+    let map_json = serde_json::json!([{
+        "version": 30,
+        "coordinates": [0, 0, 0],
+        "terrain": [["t_floor", 144]],
+        "furniture": [[6, 5, "f_displaycase"]]
+    }]);
+    std::fs::write(temp.join("maps/0.0.0/0.0.0.map"), map_json.to_string()).unwrap();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (mut imp_data, imp_maps) = crt_core::Catalog::load_with_maps(&root).unwrap();
+    imp_data.enable_implant_rules();
+    let imp_data: &'static crt_core::Catalog = Box::leak(Box::new(imp_data));
+    let imp_maps: &'static crt_core::MapLibrary = Box::leak(Box::new(imp_maps));
+    let save = crt_core::BnSave::load_world(&temp.join("test.sav"), imp_data);
+    let _ = std::fs::remove_dir_all(&temp);
+    let save = save.unwrap();
+    let mut mission = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Start::default()
+    }
+    .build(imp_data, Some(imp_maps))
+    .unwrap();
+    let case_pos = mission.world.player().neighbor(Direction::East).unwrap();
+    mission
+        .world
+        .place_item_by_id(case_pos, "stick", 1)
+        .unwrap();
+    mission.world.set_bionic("bio_blindfold", true).unwrap();
+    let mut game = Session::new(mission);
+    assert!(!game.mission.world.can_see(case_pos));
+    assert!(game
+        .mission
+        .world
+        .instances()
+        .any(|it| it.position == Some(case_pos)));
+    game.key(',').unwrap();
+    screens(&game, |lang, screen| {
+        assert!(
+            !screen.contains(lang.text("봉인된 보관함", "Sealed container")),
+            "{screen}"
+        );
+    });
+}

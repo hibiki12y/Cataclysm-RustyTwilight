@@ -7,7 +7,7 @@ use unicode_width::UnicodeWidthStr;
 use super::{fit_name, Language, View, AMBER, DIM, MINT, PALE, RUST, WATER};
 use crate::controls::Session;
 
-fn wall_time(now: ClockReading) -> String {
+pub(super) fn wall_time(now: ClockReading) -> String {
     format!("{:02}:{:02}:{:02}", now.hour, now.minute, now.second)
 }
 
@@ -49,7 +49,7 @@ impl Language {
         ]
     }
 
-    fn calendar_date(self, now: ClockReading) -> String {
+    pub(super) fn calendar_date(self, now: ClockReading) -> String {
         let season = match now.season {
             Season::Spring => self.text("봄", "Spring"),
             Season::Summer => self.text("여름", "Summer"),
@@ -59,7 +59,7 @@ impl Language {
         format!("{season} {}{}", now.day, self.text("일", ""))
     }
 
-    fn daylight(self, now: ClockReading) -> &'static str {
+    pub(super) fn daylight(self, now: ClockReading) -> &'static str {
         // At the exact boundaries BN also reports day or night.
         if now.is_dawn {
             self.text("새벽", "Dawn")

@@ -330,6 +330,8 @@ pub struct Session<'a> {
     pub guide: bool,
     pub guide_exit: Option<Direction>,
     pub guide_stair: Option<crt_core::Point>,
+    /// Transient cache of recent `Guide` routes. Never saved.
+    pub(crate) guide_cache: std::sync::Mutex<Vec<crate::view::valley::CachedGuide>>,
     /// Consent applies only to the current landing and is never checkpointed.
     pub(crate) stair_push: Option<(crt_core::overmap::Vertical, crt_core::NativeStairPush)>,
     /// The question before a theft, with the name of the owner. Never saved.
@@ -409,6 +411,7 @@ impl<'a> Session<'a> {
             guide: false,
             guide_exit: None,
             guide_stair: None,
+            guide_cache: Default::default(),
             stair_push: None,
             theft: None,
             theft_answer: None,
@@ -1342,7 +1345,11 @@ impl<'a> Session<'a> {
                 self.act(key, Action::ToggleRun);
                 return Ok(());
             }
-            'm' if self.mission.valley.is_some() && self.mission.tutorial().is_none() => {
+            'm' if self.mission.valley.is_some()
+                && self.mission.tutorial().is_none()
+                && (self.mode == Mode::Overmap
+                    || self.mission.phase != crate::mission::Phase::Dead) =>
+            {
                 self.mode = if self.mode == Mode::Overmap {
                     Mode::Move
                 } else {
@@ -1379,6 +1386,9 @@ impl<'a> Session<'a> {
                 self.guide = false;
                 self.guide_exit = None;
                 self.guide_stair = None;
+                if let Ok(mut cache) = self.guide_cache.lock() {
+                    cache.clear();
+                }
                 self.cancel();
                 self.legacy_pickup = None;
                 self.commands.clear();

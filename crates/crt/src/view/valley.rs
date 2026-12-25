@@ -1,74 +1,249 @@
 //! Navigation aids for the continuous valley map. All predictions run on a copy.
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use crt_core::overmap::{Landscape, Overmap, Sector, Site, REGION_SIZE};
-use crt_core::{Action, Direction, Item, Point, Survivor, Zombie, PLAYER_MAX_HP};
+use crt_core::{Action, Direction, Item, Point, Survivor, World, Zombie, PLAYER_MAX_HP};
 use unicode_width::UnicodeWidthStr;
 
 use super::{seconds, Language, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER};
+use crate::controls::Session;
 use crate::mission::{Mission, Phase};
 
 pub(super) const SIDEBAR_COLS: u16 = 24;
+const MAX_GUIDE_CACHE: usize = 4;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct GuideKey {
+    zone: String,
+    elevation: i8,
+    target: Point,
+    avoid: Option<Point>,
+    adjacent_fallback: bool,
+    passages_revision: u64,
+    dynamic_sig: u64,
+    is_running: bool,
+    speed: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CachedGuide {
+    key: GuideKey,
+    /// Ordered squares: `squares[0]` is route origin, `squares[i + 1]` is after `steps[i]`.
+    squares: Vec<Point>,
+    steps: Vec<Direction>,
+    elapsed_at: Vec<u64>,
+    stamina_at: Vec<Option<u32>>,
+    walks_after_run_at: Vec<bool>,
+}
+
+fn fnv_mix(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        hash = (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+fn guide_avoid(game: &Mission, target: Point) -> Option<Point> {
+    let world = &game.world;
+    game.valley
+        .as_ref()
+        .filter(|_| !super::mapgen_area(game))
+        .and_then(|v| {
+            v.avoid_pickup.filter(|&pos| {
+                pos != target
+                    && world
+                        .items_at(pos)
+                        .iter()
+                        .any(|&(kind, _)| Some(kind) == v.shelter_item)
+            })
+        })
+}
+
+fn guide_key(game: &Mission, target: Point) -> GuideKey {
+    let world = &game.world;
+    let avoid = guide_avoid(game, target);
+    let zone = world.active_zone();
+    let mut sig = 0xcbf2_9ce4_8422_2325_u64;
+    for flag in [
+        world.hp() > 0,
+        world.boarded_vehicle().is_some(),
+        world.is_riding(),
+        world.webbed() > 0,
+        world.mount_webbed() > 0,
+        world.knocked_down(),
+        world.mutation_powered("SHELL2"),
+        world.hauling(),
+        world.swim_cost().is_some_and(|cost| cost >= 500),
+    ] {
+        sig = fnv_mix(sig, &[u8::from(flag)]);
+    }
+    sig = fnv_mix(
+        sig,
+        &world
+            .movement_cost(crt_core::MOVES_PER_TURN, false, false)
+            .to_le_bytes(),
+    );
+    sig = fnv_mix(
+        sig,
+        &world
+            .movement_cost(crt_core::MOVES_PER_TURN, true, false)
+            .to_le_bytes(),
+    );
+    for v in world.vehicles().filter(|v| v.zone == zone) {
+        sig = fnv_mix(sig, &v.id.to_le_bytes());
+        sig = fnv_mix(sig, &v.origin.x.to_le_bytes());
+        sig = fnv_mix(sig, &v.origin.y.to_le_bytes());
+        sig = fnv_mix(sig, &[v.facing as u8]);
+        let intact = v.parts.iter().filter(|p| p.hp > 0).count();
+        sig = fnv_mix(sig, &intact.to_le_bytes());
+    }
+    for (p, _) in world.known_traps() {
+        sig = fnv_mix(sig, &p.x.to_le_bytes());
+        sig = fnv_mix(sig, &p.y.to_le_bytes());
+    }
+    GuideKey {
+        zone: zone.to_owned(),
+        elevation: world.elevation(),
+        target,
+        avoid,
+        adjacent_fallback: !((game.in_sector() && game.sector_battery.is_none())
+            || game.phase != Phase::FindBattery),
+        passages_revision: world.map().passages_revision(),
+        dynamic_sig: sig,
+        is_running: world.is_running(),
+        speed: world.speed(),
+    }
+}
+
+impl CachedGuide {
+    fn slice_for(&self, world: &World<'_>) -> Option<Guide> {
+        let player = world.player();
+        let idx = self
+            .squares
+            .iter()
+            .take(self.steps.len())
+            .position(|&p| p == player)?;
+        let elapsed = world.elapsed_moves();
+        let stamina = world.survivor().map(|s| s.stamina);
+        let exact = elapsed == self.elapsed_at[idx] && stamina == self.stamina_at[idx];
+        let walk_match = !self.key.is_running
+            && !self.walks_after_run_at[idx]
+            && elapsed % u64::from(crt_core::MOVES_PER_TURN)
+                == self.elapsed_at[idx] % u64::from(crt_core::MOVES_PER_TURN);
+        if !exact && !walk_match {
+            return None;
+        }
+        let end = *self.elapsed_at.last()?;
+        Some(Guide {
+            path: self.squares[idx + 1..].iter().copied().collect(),
+            first: self.steps[idx],
+            moves: end.saturating_sub(self.elapsed_at[idx]),
+            walks_after_run: self.walks_after_run_at[idx],
+        })
+    }
+}
 
 pub(super) struct Guide {
-    pub path: HashSet<Point>,
+    pub path: BTreeSet<Point>,
     first: Direction,
     moves: u64,
     walks_after_run: bool,
 }
 
 impl Guide {
+    #[cfg(test)]
     pub fn plan(game: &Mission) -> Option<Self> {
         Self::to(game, game.target()?)
     }
 
-    pub(super) fn to(game: &Mission, target: Point) -> Option<Self> {
-        let world = &game.world;
-        let avoid = game
-            .valley
-            .as_ref()
-            .filter(|_| !super::mapgen_area(game))
-            .and_then(|v| {
-                v.avoid_pickup.filter(|&pos| {
-                    pos != target
-                        && world
-                            .items_at(pos)
-                            .iter()
-                            .any(|&(kind, _)| Some(kind) == v.shelter_item)
-                })
-            });
-        let route = world.walking_route_avoiding(target, avoid).or_else(|| {
-            // Dropped batteries can sit on a rack. Guide to the closest reachable side.
-            if (game.in_sector() && game.sector_battery.is_none())
-                || game.phase != Phase::FindBattery
-            {
-                return None;
+    pub(super) fn plan_cached(session: &Session) -> Option<Self> {
+        Self::to_cached(session, session.mission.target()?)
+    }
+
+    pub(super) fn to_cached(session: &Session, target: Point) -> Option<Self> {
+        let game = &session.mission;
+        let key = guide_key(game, target);
+        if let Ok(mut cache) = session.guide_cache.lock() {
+            if let Some(pos) = cache.iter().position(|entry| entry.key == key) {
+                if let Some(guide) = cache[pos].slice_for(&game.world) {
+                    let entry = cache.remove(pos);
+                    cache.push(entry);
+                    return Some(guide);
+                }
             }
-            Direction::ALL
-                .into_iter()
-                .filter_map(|dir| target.neighbor(dir))
-                .filter_map(|p| world.walking_route_avoiding(p, avoid))
-                .min_by_key(|route| route.moves)
-        })?;
-        let first = *route.steps.first()?;
+        }
+        let entry = Self::build_cached(game, key)?;
+        let guide = entry.slice_for(&game.world);
+        if let Ok(mut cache) = session.guide_cache.lock() {
+            cache.retain(|existing| existing.key != entry.key);
+            if cache.len() >= MAX_GUIDE_CACHE {
+                cache.remove(0);
+            }
+            cache.push(entry);
+        }
+        guide
+    }
+
+    fn build_cached(game: &Mission, key: GuideKey) -> Option<CachedGuide> {
+        let world = &game.world;
+        let avoid = key.avoid;
+        let route = world
+            .walking_route_avoiding(key.target, avoid)
+            .or_else(|| {
+                if !key.adjacent_fallback {
+                    return None;
+                }
+                Direction::ALL
+                    .into_iter()
+                    .filter_map(|dir| key.target.neighbor(dir))
+                    .filter_map(|p| world.walking_route_avoiding(p, avoid))
+                    .min_by_key(|route| route.moves)
+            })?;
+        route.steps.first()?;
         // Price the walking path with the selected pace, stamina and partial turn.
         // Enemies may move before we get there, so guidance excludes combat.
         let mut trial = world.navigation_copy();
-        let mut path = HashSet::new();
-        let mut walks_after_run = false;
-        for direction in route.steps {
+        let mut squares = Vec::with_capacity(route.steps.len() + 1);
+        let mut elapsed_at = Vec::with_capacity(route.steps.len() + 1);
+        let mut stamina_at = Vec::with_capacity(route.steps.len() + 1);
+        let mut stopped_at = Vec::with_capacity(route.steps.len());
+        squares.push(trial.player());
+        elapsed_at.push(trial.elapsed_moves());
+        stamina_at.push(trial.survivor().map(|s| s.stamina));
+        for &direction in &route.steps {
             // A stop on the last step still means we ran the entire route.
-            walks_after_run |= world.is_running() && !trial.is_running();
+            stopped_at.push(world.is_running() && !trial.is_running());
             trial.apply(Action::Step(direction));
-            path.insert(trial.player());
+            squares.push(trial.player());
+            elapsed_at.push(trial.elapsed_moves());
+            stamina_at.push(trial.survivor().map(|s| s.stamina));
         }
-        Some(Self {
-            path,
-            first,
-            moves: trial.elapsed_moves() - world.elapsed_moves(),
-            walks_after_run,
+        let mut walks_after_run_at = vec![false; route.steps.len()];
+        let mut walked = false;
+        for i in (0..route.steps.len()).rev() {
+            walked |= stopped_at[i];
+            walks_after_run_at[i] = walked;
+        }
+        Some(CachedGuide {
+            key,
+            squares,
+            steps: route.steps,
+            elapsed_at,
+            stamina_at,
+            walks_after_run_at,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn to(game: &Mission, target: Point) -> Option<Self> {
+        let entry = Self::build_cached(game, guide_key(game, target))?;
+        entry.slice_for(&game.world)
+    }
+
+    #[cfg(test)]
+    pub(super) fn first(&self) -> Direction {
+        self.first
     }
 
     pub(super) fn hint(&self, game: &Mission, language: Language) -> String {
