@@ -2050,6 +2050,8 @@ fn run() -> Result<()> {
                 )?;
             }
             mod_notice::print(&data, approved, language);
+            let interactive =
+                graphics || web_addr.is_some() || (matches!(command, Command::Play) && at_terminal);
             let mut session = match saved {
                 Some(saved) => checkpoint::restore_authorized(saved, &data, maps, approved)
                     .with_context(|| {
@@ -2094,7 +2096,8 @@ fn run() -> Result<()> {
                             game.world.add_lua_notice(line);
                         }
                     }
-                    if campaign
+                    if interactive
+                        && campaign
                         && !tutorial
                         && !manual
                         && !dangerous
@@ -2111,8 +2114,6 @@ fn run() -> Result<()> {
             };
             #[cfg(feature = "lua")]
             mod_notice::print_hooks(&session.mission.world.lua_waiting_hooks(), language);
-            let interactive =
-                graphics || web_addr.is_some() || (matches!(command, Command::Play) && at_terminal);
             let slot = checkpoint::Slot {
                 path: manual_path,
                 data_dir: &data_dir,

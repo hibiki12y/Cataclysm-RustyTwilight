@@ -170,7 +170,7 @@ impl SiteCatalog {
             .filter(|id| !self.non_surface_candidate(id))
             .cloned()
             .collect();
-        let mut site = if surface_candidates.is_empty() {
+        let mut site = if !candidates.is_empty() && surface_candidates.is_empty() {
             StartSite {
                 map: "shelter".into(),
                 position: surface.player(),
