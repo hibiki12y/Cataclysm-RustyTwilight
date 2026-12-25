@@ -329,42 +329,61 @@ fn projected_mapgen_id_sweep() {
     }
 }
 
-/// Checks: `prepare_start` never stamps non-surface candidates (`sloc_apartments_rooftop`
-/// rooftop tiles or `sloc_subway` tracks) flat onto the `Z+0` valley map.
-/// Why: BN rooftop and subway starts live on `z != 0`; placing them on `z == 0` broke
+/// Checks: `prepare_start` never stamps non-surface rooftop candidates
+/// (`sloc_apartments_rooftop`) flat onto the `Z+0` valley map, while keeping
+/// `sloc_subway` routed through `Builtins::generate` (matching `site_floors`).
+/// Why: BN rooftop starts live on `z > 0`; placing them on `z == 0` broke
 /// roads and trees on Dusk Valley.
-/// How: prepare both locations on a fresh valley with the checkout catalog and assert
-/// the chosen surface map is not a rooftop/subway candidate and falls back cleanly.
+/// How: prepare `sloc_apartments_rooftop` on a fresh valley with the checkout
+/// catalog and assert none of the `z=4` rooftop maps are stamped onto `Z+0`,
+/// and confirm `sloc_subway` still yields its procedural `"subway"` start.
 #[test]
 fn non_surface_rooftop_and_subway_never_stamp_onto_surface() {
     let (data, maps, chars) = checkout();
     let sites = data.site_catalog().unwrap();
-    for (location, forbidden) in [
-        (
+    let region = Overmap::new(42);
+
+    let forbidden = [
+        "apartments_con_tower_114",
+        "apartments_con_tower_014",
+        "apartments_con_tower_104",
+        "apartments_con_tower_004",
+    ];
+    let mut world = World::new(region.generate(data).unwrap(), point(60, 60)).unwrap();
+    let candidates = chars.start_maps("sloc_apartments_rooftop", data, maps);
+    let prepared = sites
+        .prepare_start(
+            &mut world,
+            &region,
+            maps,
             "sloc_apartments_rooftop",
-            &[
-                "apartments_con_tower_114",
-                "apartments_con_tower_014",
-                "apartments_con_tower_104",
-                "apartments_con_tower_004",
-            ][..],
-        ),
-        ("sloc_subway", &["subway"][..]),
-    ] {
-        let region = Overmap::new(42);
-        let mut world = World::new(region.generate(data).unwrap(), point(60, 60)).unwrap();
-        let candidates = chars.start_maps(location, data, maps);
-        let prepared = sites
-            .prepare_start(&mut world, &region, maps, location, &candidates)
-            .unwrap();
-        assert!(
-            !forbidden.contains(&prepared.site.map.as_str()),
-            "{location} stamped onto surface as {}",
-            prepared.site.map
-        );
-        assert!(
-            prepared.site.fallback || prepared.stairs.is_some(),
-            "{location}"
-        );
-    }
+            &candidates,
+        )
+        .unwrap();
+    let surface_map = prepared
+        .stairs
+        .as_ref()
+        .map_or(prepared.site.map.as_str(), |s| s.surface.as_str());
+    assert!(
+        !forbidden.contains(&surface_map),
+        "sloc_apartments_rooftop stamped onto surface as {surface_map}"
+    );
+    assert!(
+        prepared.site.fallback || prepared.stairs.is_some(),
+        "sloc_apartments_rooftop"
+    );
+
+    let mut subway_world = World::new(region.generate(data).unwrap(), point(60, 60)).unwrap();
+    let subway_candidates = chars.start_maps("sloc_subway", data, maps);
+    let subway = sites
+        .prepare_start(
+            &mut subway_world,
+            &region,
+            maps,
+            "sloc_subway",
+            &subway_candidates,
+        )
+        .unwrap();
+    assert_eq!(subway.site.map, "subway");
+    assert!(!subway.site.fallback);
 }
