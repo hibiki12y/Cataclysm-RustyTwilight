@@ -295,7 +295,18 @@ fn dead_session_blocks_overmap_save_and_save_quit() {
     assert!(game.key('m').is_err());
     assert_ne!(game.mode, Mode::Overmap);
 
-    table.refused(Command::Save {}, &mut game, Refused::NotNow);
+    let reply = table.send(Command::Save {}, &mut game);
+    match reply {
+        Reply::Refused(refusal) => {
+            assert_eq!(refusal.kind, Refused::NotNow);
+            let said = refusal
+                .detail
+                .downcast_ref::<crate::controls::panels::Said>()
+                .expect("Said detail for SDL");
+            assert_eq!(said.0.text(Language::En), "Cannot save after death.");
+        }
+        other => panic!("expected refused save, got {other:?}"),
+    }
     for lang in LANGUAGES {
         let frame = View {
             language: lang,

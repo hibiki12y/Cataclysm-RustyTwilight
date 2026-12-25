@@ -78,11 +78,25 @@ fn guide_key(game: &Mission, target: Point) -> GuideKey {
     ] {
         sig = fnv_mix(sig, &[u8::from(flag)]);
     }
+    sig = fnv_mix(
+        sig,
+        &world
+            .movement_cost(crt_core::MOVES_PER_TURN, false, false)
+            .to_le_bytes(),
+    );
+    sig = fnv_mix(
+        sig,
+        &world
+            .movement_cost(crt_core::MOVES_PER_TURN, true, false)
+            .to_le_bytes(),
+    );
     for v in world.vehicles().filter(|v| v.zone == zone) {
         sig = fnv_mix(sig, &v.id.to_le_bytes());
         sig = fnv_mix(sig, &v.origin.x.to_le_bytes());
         sig = fnv_mix(sig, &v.origin.y.to_le_bytes());
-        sig = fnv_mix(sig, &v.parts.len().to_le_bytes());
+        sig = fnv_mix(sig, &[v.facing as u8]);
+        let intact = v.parts.iter().filter(|p| p.hp > 0).count();
+        sig = fnv_mix(sig, &intact.to_le_bytes());
     }
     for (p, _) in world.known_traps() {
         sig = fnv_mix(sig, &p.x.to_le_bytes());

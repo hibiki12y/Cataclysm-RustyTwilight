@@ -1000,4 +1000,8 @@ fn guide_cache_reuses_route_on_walk_and_invalidates_on_map_edit() {
     let rev0 = doors.mission.world.map().passages_revision();
     doors.replay("Od").unwrap();
     assert!(doors.mission.world.map().passages_revision() > rev0);
+
+    // Restarting clears the transient guide cache.
+    game.key('r').unwrap();
+    assert!(game.guide_cache.lock().unwrap().is_empty());
 }

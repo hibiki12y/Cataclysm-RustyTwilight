@@ -149,7 +149,7 @@ impl Watch {
 /// Danger tracking during timed waits: interrupts when a visible non-hostile
 /// NPC is hurt/killed or a hostile comes within [`CLOSE`] squares.
 struct TimedWatch {
-    allies: BTreeMap<u32, (Point, u16)>,
+    allies: BTreeMap<u32, u16>,
 }
 
 impl TimedWatch {
@@ -163,16 +163,13 @@ impl TimedWatch {
     fn danger(&mut self, world: &World) -> Option<Halt> {
         let seen = Enemies::new(world);
         let allies = visible_allies(world);
-        let ally_hurt = self.allies.iter().any(|(id, &(pos, hp))| {
-            let still_seen = world.can_see(pos);
-            match allies.get(id) {
-                Some(&(_, now_hp)) => now_hp < hp,
-                None if still_seen => world
-                    .npcs()
-                    .find(|n| n.id == *id && n.zone == world.active_zone())
-                    .map_or(true, |n| !n.alive() || n.hp < hp),
-                None => false,
-            }
+        let ally_hurt = self.allies.iter().any(|(id, &hp)| match allies.get(id) {
+            Some(&now_hp) => now_hp < hp,
+            None => world.npc(*id).is_some_and(|n| {
+                n.zone == world.active_zone()
+                    && world.can_see(n.position)
+                    && (!n.alive() || n.hp < hp)
+            }),
         });
         let danger = if ally_hurt {
             Some(Halt::Fight)
@@ -184,13 +181,13 @@ impl TimedWatch {
     }
 }
 
-fn visible_allies(world: &World) -> BTreeMap<u32, (Point, u16)> {
+fn visible_allies(world: &World) -> BTreeMap<u32, u16> {
     world
         .npcs()
         .filter(|n| {
             n.alive() && !n.hostile && n.zone == world.active_zone() && world.can_see(n.position)
         })
-        .map(|n| (n.id, (n.position, n.hp)))
+        .map(|n| (n.id, n.hp))
         .collect()
 }
 
@@ -1147,7 +1144,7 @@ mod tests {
         let mut watch = TimedWatch::new(&game.mission.world, '3').unwrap();
         let ally_id = game.mission.world.npcs().next().unwrap().id;
         assert!(watch.allies.contains_key(&ally_id));
-        let prev_hp = watch.allies[&ally_id].1;
+        let prev_hp = watch.allies[&ally_id];
         let mut snap = serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap();
         for npc in snap["community"]["npcs"].as_array_mut().unwrap() {
             if npc["id"].as_u64() == Some(u64::from(ally_id)) {
@@ -1166,5 +1163,54 @@ mod tests {
         let snap = serde_json::from_value(snap).unwrap();
         fresh.restore_snapshot(&snap, |_| unreachable!()).unwrap();
         assert_eq!(watch.danger(&fresh), Some(Halt::Fight));
+
+        // If the tracked ally steps behind a wall and takes damage out of sight,
+        // TimedWatch must not leak the unseen injury or falsely halt.
+        let walled_spec: crt_core::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": [".#...", ".#...", ".#..."],
+            "fill_ter": "t_floor",
+            "terrain": {"#": "t_wall"}
+        }))
+        .unwrap();
+        let make_walled = || {
+            let mut m =
+                crt_core::World::new(walled_spec.build(data).unwrap(), Point { x: 0, y: 1 })
+                    .unwrap();
+            m.enable_wave(Wave::CURRENT).unwrap();
+            m.set_survivor(Survivor::new(data)).unwrap();
+            m.seed_combat(42);
+            m.enable_injuries().unwrap();
+            m.enable_combat().unwrap();
+            m.enable_lifecycle(42).unwrap();
+            m.enable_community(&comm).unwrap();
+            m.spawn_npc("scav", Point { x: 0, y: 0 }).unwrap();
+            m
+        };
+        let hidden_base = make_walled();
+        let mut hidden_watch = TimedWatch::new(&hidden_base, '3').unwrap();
+        let hidden_ally = hidden_base.npcs().next().unwrap().id;
+        assert!(hidden_watch.allies.contains_key(&hidden_ally));
+        let mut hsnap = serde_json::to_value(hidden_base.snapshot().unwrap()).unwrap();
+        for npc in hsnap["community"]["npcs"].as_array_mut().unwrap() {
+            if npc["id"].as_u64() == Some(u64::from(hidden_ally)) {
+                let next = hidden_watch.allies[&hidden_ally].saturating_sub(1);
+                npc["position"] = serde_json::json!({"x": 3, "y": 1});
+                npc["hp"] = serde_json::json!(next);
+                if let Some(parts) = npc
+                    .pointer_mut("/features/profile/parts")
+                    .and_then(|v| v.as_array_mut())
+                {
+                    if let Some(first) = parts.first_mut() {
+                        first["hp"] = serde_json::json!(next);
+                    }
+                }
+            }
+        }
+        let mut hidden_after = make_walled();
+        hidden_after
+            .restore_snapshot(&serde_json::from_value(hsnap).unwrap(), |_| unreachable!())
+            .unwrap();
+        assert!(!hidden_after.can_see(Point { x: 3, y: 1 }));
+        assert_eq!(hidden_watch.danger(&hidden_after), None);
     }
 }

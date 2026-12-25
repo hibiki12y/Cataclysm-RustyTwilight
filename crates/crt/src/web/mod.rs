@@ -323,6 +323,9 @@ fn read_ws_loop(
 }
 
 fn flush_saves(game: &Session<'_>, storage: &mut Storage<'_, '_>, save_on_exit: bool) {
+    if game.mission.phase == crate::mission::Phase::Dead {
+        return;
+    }
     if save_on_exit {
         if let Err(err) = storage.manual.save(game) {
             eprintln!("crt --web save failed: {err:#}");

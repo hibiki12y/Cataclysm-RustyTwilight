@@ -1386,6 +1386,9 @@ impl<'a> Session<'a> {
                 self.guide = false;
                 self.guide_exit = None;
                 self.guide_stair = None;
+                if let Ok(mut cache) = self.guide_cache.lock() {
+                    cache.clear();
+                }
                 self.cancel();
                 self.legacy_pickup = None;
                 self.commands.clear();

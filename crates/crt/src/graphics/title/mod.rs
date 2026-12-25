@@ -480,6 +480,9 @@ impl Window<'_, '_, '_> {
         self.client.language = language;
         self.client.error = super::notice_line(&notices, language).or(self.client.error.take());
         let exit = self.play(&mut game, &mut storage).and_then(|()| {
+            if game.mission.phase == crate::mission::Phase::Dead {
+                return Ok(());
+            }
             if paths.save.is_some() {
                 slot.save(&game)?;
             }

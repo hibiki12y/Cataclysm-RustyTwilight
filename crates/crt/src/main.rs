@@ -2178,7 +2178,9 @@ fn run() -> Result<()> {
                     "demo did not reach the relay"
                 );
             }
-            if interactive || !matches!(command, Command::Play) {
+            if (interactive || !matches!(command, Command::Play))
+                && (!interactive || session.mission.phase != Phase::Dead)
+            {
                 if save_path.is_some() {
                     slot.save(&session)
                         .with_context(|| format!("saving {}", slot.path.display()))?;

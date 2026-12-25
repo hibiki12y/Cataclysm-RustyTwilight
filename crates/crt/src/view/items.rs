@@ -34,12 +34,15 @@ fn sealed_item_nearby(world: &crt_core::World<'_>, here: crt_core::Point) -> boo
         let Some(pos) = it.position else {
             return false;
         };
-        if here.x.abs_diff(pos.x) > 1 || here.y.abs_diff(pos.y) > 1 {
+        if here.x.abs_diff(pos.x) > 1 || here.y.abs_diff(pos.y) > 1 || !world.can_see(pos) {
             return false;
         }
         world.map().at(pos).is_some_and(|cell| {
-            cell.terrain.flags.contains("SEALED")
-                || cell.furniture.is_some_and(|f| f.flags.contains("SEALED"))
+            if let Some(furn) = cell.furniture.filter(|f| f.flags.contains("SEALED")) {
+                furn.flags.contains("TRANSPARENT")
+            } else {
+                cell.terrain.flags.contains("SEALED") && cell.terrain.flags.contains("TRANSPARENT")
+            }
         })
     })
 }
