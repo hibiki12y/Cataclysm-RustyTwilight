@@ -799,6 +799,7 @@ mod injury_routes;
 mod lua_tables;
 mod pickup;
 mod pouring;
+mod random_npcs;
 mod ranged_routes;
 pub(crate) mod traps;
 mod weapon_wear;

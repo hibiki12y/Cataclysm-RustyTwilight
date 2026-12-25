@@ -28,6 +28,9 @@ pub(in crate::world) struct NativeOptions {
     pub eternal: Option<u8>,
     /// RAD_MUTATION off means that radiation never mutates the survivor.
     pub no_radiation_mutation: bool,
+    /// NPC_DENSITY in thousandths, if RANDOM_NPC is on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub random_npcs: Option<u32>,
 }
 
 impl Default for NativeOptions {
@@ -39,6 +42,7 @@ impl Default for NativeOptions {
             eternal: None,
             rust: None,
             no_radiation_mutation: false,
+            random_npcs: None,
         }
     }
 }
@@ -116,6 +120,39 @@ impl NativeOptions {
             .map(|name| format!("The world option {name} is read, but it has no effect here."))
             .collect();
         Ok((read, notices))
+    }
+
+    /// NPC_DENSITY in thousandths, if the world file or the data turns
+    /// RANDOM_NPC on. As in BN, a row of the data outranks the file.
+    pub(super) fn random_npcs(data: &GameOptions, file: Option<&[u8]>) -> Result<Option<u32>> {
+        let rows: Vec<Value> = match file {
+            Some(bytes) => serde_json::from_slice(bytes).context("invalid BN world options")?,
+            None => Vec::new(),
+        };
+        let mut options = data.clone();
+        for row in &rows {
+            let Some(name @ ("RANDOM_NPC" | "NPC_DENSITY")) = row["name"].as_str() else {
+                continue;
+            };
+            let default = world_default(name).context("unknown world option")?;
+            let value = &row["value"];
+            let text = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            let value = default
+                .parse(&text)
+                .map_err(|_| anyhow::anyhow!("invalid BN world option {name}"))?;
+            options.set_world(name, value, default);
+        }
+        if options.bool("RANDOM_NPC") != Some(true) {
+            return Ok(None);
+        }
+        let density = options.number("NPC_DENSITY").unwrap_or(0.1);
+        ensure!(
+            (0. ..=100.).contains(&density),
+            "invalid BN world option NPC_DENSITY"
+        );
+        Ok(Some((density * 1000.).round() as u32))
     }
 
     /// SKILL_RUST of the world file, else of the data.

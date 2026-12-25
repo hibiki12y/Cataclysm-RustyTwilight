@@ -199,3 +199,18 @@ fn zero_rot_rate_keeps_corpse_age_zero_across_restore() {
         .unwrap();
     assert!(resumed.corpses().all(|c| c.age_seconds.unwrap_or(0) == 0));
 }
+
+/// RANDOM_NPC and NPC_DENSITY of the world turn random residents on without a
+/// start option, and no notice calls them dead. BN leaves them off.
+#[test]
+fn random_residents_follow_the_world_options() {
+    let (off, mut world) = load(&[row("NPC_DENSITY", "24.00")]);
+    assert_eq!(options_of(&off), Value::Null);
+    world.start_random_npcs(false, 1).unwrap();
+    assert!(!world.random_npcs_enabled());
+    let (save, mut world) = load(&[row("RANDOM_NPC", "true"), row("NPC_DENSITY", "24.00")]);
+    assert_eq!(options_of(&save)["random_npcs"], 24000);
+    assert!(!save.warnings().iter().any(|w| w.contains("NPC_")));
+    world.start_random_npcs(false, 1).unwrap();
+    assert!(world.random_npcs_enabled() && !world.random_npcs_chosen());
+}

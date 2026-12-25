@@ -24,9 +24,10 @@ pub(super) enum Field {
     Level,
     Points,
     Hordes,
+    RandomNpcs,
 }
 impl Field {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 10] = [
         Self::Seed,
         Self::Scenario,
         Self::Profession,
@@ -36,6 +37,7 @@ impl Field {
         Self::Level,
         Self::Points,
         Self::Hordes,
+        Self::RandomNpcs,
     ];
     pub(super) fn label(self, language: Language) -> &'static str {
         use Field::*;
@@ -49,6 +51,7 @@ impl Field {
             Level => ("구매 레벨", "Buy levels"),
             Points => ("포인트 규칙", "Point rules"),
             Hordes => ("떠도는 무리", "Wandering hordes"),
+            RandomNpcs => ("무작위 주민", "Random survivors"),
         };
         language.text(ko, en)
     }
@@ -106,6 +109,7 @@ impl Creator {
             seed: Some(draft.seed()?),
             campaign: true,
             wandering_hordes: draft.wandering_hordes,
+            random_npcs: draft.random_npcs,
             combat: true,
             ranged: true,
             injury_start: Some(InjuryStart::default()),
@@ -121,6 +125,7 @@ pub(super) struct Draft {
     pub seed_input: String,
     pub editing: bool,
     pub wandering_hordes: bool,
+    pub random_npcs: bool,
     pub options: CharacterOptions,
     pub skill: String,
 }
@@ -131,6 +136,7 @@ impl Default for Draft {
             seed_input: "42".into(),
             editing: false,
             wandering_hordes: false,
+            random_npcs: false,
             options: CharacterOptions::default(),
             skill: "survival".into(),
         }
@@ -241,6 +247,7 @@ impl Draft {
             }
             Points => opts.freeform = !opts.freeform,
             Hordes => self.wandering_hordes = !self.wandering_hordes,
+            RandomNpcs => self.random_npcs = !self.random_npcs,
         }
     }
 
@@ -287,6 +294,12 @@ impl Draft {
                 tr("선택한 기술", "Selected skills"),
                 o.skills.len()
             ),
+            RandomNpcs => if self.random_npcs {
+                tr("켜짐", "On")
+            } else {
+                tr("꺼짐", "Off")
+            }
+            .into(),
             Hordes => if self.wandering_hordes {
                 tr("켜짐", "On")
             } else {

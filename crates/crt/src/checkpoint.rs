@@ -677,6 +677,8 @@ pub(crate) struct Checkpoint {
     pub(crate) campaign_rules: Option<crate::mission::CampaignRules>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     wandering_hordes: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    random_npcs: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1123,6 +1125,13 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 .campaign_rules
                 .is_some_and(|r| r >= crate::mission::CampaignRules::Hordes),
         "invalid wandering horde setting"
+    );
+    ensure!(
+        !game.random_npcs
+            || game
+                .campaign_rules
+                .is_some_and(|r| r >= crate::mission::CampaignRules::Community),
+        "invalid random survivor setting"
     );
     if let Some(rules) = game.campaign_rules {
         ensure!(
@@ -1663,6 +1672,7 @@ pub fn restore_authorized<'a>(
         seed: saved.seed,
         campaign: saved.campaign,
         wandering_hordes: saved.wandering_hordes,
+        random_npcs: saved.random_npcs,
         powers: saved.powers,
         character: saved.character.as_ref(),
         campaign_rules: saved
@@ -1839,6 +1849,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
         campaign: session.initial.campaign.is_some(),
         campaign_rules: session.initial.campaign.as_ref().map(|c| c.rules),
         wandering_hordes: session.initial.world.hordes_enabled(),
+        random_npcs: session.initial.world.random_npcs_chosen(),
         sleeping: session.sleeping,
         alarm_menu: session.alarm_menu,
         character: session

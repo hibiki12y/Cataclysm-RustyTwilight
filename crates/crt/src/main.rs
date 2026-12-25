@@ -43,7 +43,7 @@ const NAME: &str = "Cataclysm: Rusty Twilight";
 const DATA_HINT: &str = "could not load BN data. Use --data-dir PATH to select data/json";
 
 const HELP: &str =
-    "crt [--data-dir PATH] [--lang ko|en|ID] [--seed N|random] [--survival] [--campaign] [--wandering-hordes] [--encounter MAP_ID]
+    "crt [--data-dir PATH] [--lang ko|en|ID] [--seed N|random] [--survival] [--campaign] [--wandering-hordes] [--random-npcs] [--encounter MAP_ID]
     [--import-bn SAVE | --import-bn-world SAVE] [--mods ID,...] [--lua-mods ID,...] [--mods-dir PATH]
     [--profession ID] [--scenario ID] [--age N] [--female] [--start-location ID]
     [--intelligence N] [--perception N] [--trait ID] [--skill ID:LEVEL] [--freeform]
@@ -91,6 +91,9 @@ const HELP: &str =
   --survival       Start the valley with gear and three zombie types (default seed 42).
   --wandering-hordes   Enable wandering zombie hordes in a new --campaign.
                    Loud gunfire attracts nearby groups. Open m to check signs.
+                   The choice is saved in the campaign and defaults to off.
+  --random-npcs    Let new survivors arrive in a new --campaign, as BN's
+                   RANDOM_NPC does. NPC_DENSITY of the data sets how often.
                    The choice is saved in the campaign and defaults to off.
   --campaign       Explore beyond the valley without a relay deadline. Enables
                    survival, injuries, combat and ranged weapons. Default seed 42.
@@ -534,6 +537,7 @@ fn run() -> Result<()> {
     let mut survival = false;
     let mut campaign = false;
     let mut wandering_hordes = false;
+    let mut random_npcs = false;
     let mut powers = mission::PowerOptions::default();
     let mut clock = mission::ClockStart::default();
     let mut injuries = false;
@@ -885,6 +889,11 @@ fn run() -> Result<()> {
                 wandering_hordes = true;
                 continue;
             }
+            Some("--random-npcs") => {
+                ensure!(!random_npcs, "--random-npcs can only be used once");
+                random_npcs = true;
+                continue;
+            }
             Some("--campaign") => {
                 ensure!(!campaign, "--campaign can only be used once");
                 campaign = true;
@@ -1169,6 +1178,10 @@ fn run() -> Result<()> {
         !wandering_hordes || campaign && load_path.is_none() && !compatibility.world,
         "--wandering-hordes requires a new --campaign without --load or --import-bn-world"
     );
+    ensure!(
+        !random_npcs || campaign && load_path.is_none() && !compatibility.world,
+        "--random-npcs requires a new --campaign without --load or --import-bn-world"
+    );
     ensure!(site.is_none() || campaign, "--site requires --campaign");
     if campaign {
         ensure!(
@@ -1393,6 +1406,7 @@ fn run() -> Result<()> {
         campaign,
         campaign_rules: rules.unwrap_or_default(),
         wandering_hordes,
+        random_npcs,
         powers,
         hazard,
         site: site.as_deref(),

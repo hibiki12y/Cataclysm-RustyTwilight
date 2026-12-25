@@ -184,6 +184,7 @@ pub const NPC_IMPORTED_BODY_BODY: u16 = OPEN; // N04
 pub const NPC_IMPORTED_BODY_IMPORT: u16 = OPEN; // N04
 pub const NPC_MISSION_COLLAPSE: u16 = OPEN; // N03
 pub const NPC_ORDERS: u16 = OPEN; // N09
+pub const NPC_RANDOM: u16 = OPEN; // N11
 pub const NPC_STARTING_GEAR: u16 = OPEN; // N04, N08
 pub const NPC_SURVIVAL: u16 = OPEN; // N08
 pub const NPC_TRADE_BARTER: u16 = OPEN; // N02

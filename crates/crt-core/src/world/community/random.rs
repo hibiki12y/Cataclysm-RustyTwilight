@@ -1,0 +1,387 @@
+//! Residents that BN creates at random, in `game::perhaps_add_random_npc`
+//! and `npc::randomize`. BN leaves `RANDOM_NPC` off.
+//!
+//! A game keeps only the seed, the class and the time of each arrival. The
+//! person is built again from them: a template with a name and a mission, and
+//! an independent faction of their own. A restored game repeats that before
+//! it reads the residents.
+use super::data::Rules;
+use super::{Faction, Goal, MissionDefinition, NpcTemplate, Reputation, State, World, MAX_NPCS};
+use crate::{random::Random, Point, MOVES_PER_TURN};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, OnceLock};
+
+const HOUR: u64 = 3600 * MOVES_PER_TURN as u64;
+/// The default of BN for `NPC_DENSITY`, in thousandths.
+const DENSITY: u32 = 100;
+const CHANCE_TAG: u64 = 0x6e70_635f_6f64_6473;
+const BIRTH_TAG: u64 = 0x6e70_635f_626f_726e;
+const PERSON_TAG: u64 = 0x6e70_635f_7768_6f6d;
+const PLACE_TAG: u64 = 0x6e70_635f_6c61_6e64;
+const TEMPLATE: &str = "random_npc_";
+
+/// The rules of the arrivals and the people who came so far.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RandomNpcs {
+    /// `NPC_DENSITY` in thousandths.
+    density: u32,
+    seed: u64,
+    /// The player asked for them at the start of the campaign.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    chosen: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    born: Vec<Birth>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Birth {
+    npc: u32,
+    seed: u64,
+    class: String,
+    created: u64,
+}
+
+/// Given and family names of `data/names/en.json`, for women and men.
+struct Names {
+    given: [Vec<String>; 2],
+    family: Vec<String>,
+}
+
+impl Names {
+    fn get() -> &'static Self {
+        static NAMES: OnceLock<Names> = OnceLock::new();
+        #[derive(Deserialize)]
+        struct Row {
+            usage: String,
+            name: String,
+            #[serde(default)]
+            gender: String,
+        }
+        NAMES.get_or_init(|| {
+            let source = include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../data/names/en.json"
+            ));
+            let rows: Vec<Row> = serde_json::from_str(source).expect("BN name records");
+            let mut names = Self {
+                given: [Vec::new(), Vec::new()],
+                family: Vec::new(),
+            };
+            for Row {
+                usage,
+                name,
+                gender,
+            } in rows
+            {
+                match (usage.as_str(), gender.as_str()) {
+                    ("given", "female") => names.given[0].push(name),
+                    ("given", "male") => names.given[1].push(name),
+                    ("family", _) => names.family.push(name),
+                    ("universal", _) => {
+                        names.given[0].push(name.clone());
+                        names.given[1].push(name.clone());
+                        names.family.push(name);
+                    }
+                    _ => {}
+                }
+            }
+            names
+        })
+    }
+}
+
+fn pick<'a>(rolls: &mut Random, from: &'a [String]) -> &'a str {
+    &from[rolls.below(from.len() as u64) as usize]
+}
+
+/// `npc_class::random_common`: one of the common classes, and sometimes
+/// no particular one.
+fn class_of(rules: &Rules, seed: u64) -> String {
+    let common: Vec<_> = rules
+        .classes
+        .iter()
+        .filter(|(_, class)| class.common)
+        .map(|(id, _)| id)
+        .collect();
+    let mut rolls = Random(seed);
+    let plain = common.is_empty() || rolls.below(common.len() as u64) == 0;
+    if plain {
+        "NC_NONE".to_owned()
+    } else {
+        common[rolls.below(common.len() as u64) as usize].clone()
+    }
+}
+
+/// A mission of `ORIGIN_ANY_NPC` that needs nothing placed for its giver.
+/// The others want a map or a target that only the start of a game builds.
+fn offers(job: &MissionDefinition) -> bool {
+    job.any_npc
+        && matches!(
+            job.goal,
+            Goal::Item { .. } | Goal::ItemGroup { .. } | Goal::Days(_)
+        )
+        && !job.uses_mission_route()
+        && job.encounter().is_none()
+        && job.mission_item_site().is_none()
+}
+
+/// Add the person of this arrival to the definitions of the game.
+fn register(rules: &mut Rules, birth: &Birth) -> Result<()> {
+    let mut rolls = Random(birth.seed ^ PERSON_TAG);
+    let male = rolls.below(2) == 0;
+    let names = Names::get();
+    let mut name = None;
+    for _ in 0..64 {
+        let next = format!(
+            "{} {}",
+            pick(&mut rolls, &names.given[usize::from(male)]),
+            pick(&mut rolls, &names.family)
+        );
+        // A name of its own also gives a faction of its own.
+        if !rules.factions.contains_key(&format!("solo_{next}"))
+            && rules.templates.values().all(|t| t.name != next)
+        {
+            name = Some(next);
+            break;
+        }
+    }
+    let name = name.context("no free resident name")?;
+    let jobs: Vec<_> = rules
+        .missions
+        .values()
+        .filter(|job| offers(job))
+        .map(|job| job.id.clone())
+        .collect();
+    let mission = (!jobs.is_empty()).then(|| pick(&mut rolls, &jobs).to_owned());
+    let mut faction: Faction = rules
+        .factions
+        .get("no_faction")
+        .context("missing BN independent faction")?
+        .clone();
+    faction.name.clone_from(&name);
+    let faction_id = format!("solo_{name}");
+    let id = format!("{TEMPLATE}{}", birth.npc);
+    ensure!(
+        rules.classes.contains_key(&birth.class) && !rules.templates.contains_key(&id),
+        "invalid random resident"
+    );
+    rules.topics.set_man(&id, male);
+    rules.factions.insert(faction_id.clone(), faction);
+    rules.templates.insert(
+        id.clone(),
+        NpcTemplate {
+            id,
+            name,
+            class: birth.class.clone(),
+            // Nobody wrote a talk for them, so the mood picks the topic.
+            chat: "TALK_NONE".into(),
+            faction: faction_id,
+            mission,
+            hostile: false,
+            shopkeeper: false,
+            shop_class: false,
+        },
+    );
+    Ok(())
+}
+
+/// `npc_overmap::spawn_chance_in_hour`.
+fn chance(count: usize, density: f64) -> f64 {
+    if density <= 0.0 {
+        return 0.0;
+    }
+    let expected = 56.0 * density;
+    let crowding = count as f64 / expected;
+    if crowding < 1.0 {
+        (density / 24.0).min(1.0)
+    } else {
+        (1.0 / 24.0) / crowding
+    }
+}
+
+impl World<'_> {
+    /// Turn random residents on for a new game. `chosen` is the start option.
+    /// The options of the data or of an imported world can ask for them too.
+    pub fn start_random_npcs(&mut self, chosen: bool, seed: u64) -> Result<()> {
+        if !self.in_wave(super::super::gates::NPC_RANDOM) || self.community.is_none() {
+            ensure!(!chosen, "random residents need newer rules and residents");
+            return Ok(());
+        }
+        let options = self.map.catalog().options();
+        let density = self.world_options().random_npcs.or_else(|| {
+            let wanted = chosen || options.bool("RANDOM_NPC") == Some(true);
+            wanted.then(|| {
+                options
+                    .number("NPC_DENSITY")
+                    .map_or(DENSITY, |d| (d.clamp(0.0, 100.0) * 1000.0).round() as u32)
+            })
+        });
+        let Some(density) = density else {
+            return Ok(());
+        };
+        ensure!(
+            self.elapsed_moves == 0,
+            "random residents need a new campaign"
+        );
+        let community = self.community.as_mut().expect("checked");
+        ensure!(community.state.random.is_none(), "random residents twice");
+        community.state.random = Some(Box::new(RandomNpcs {
+            density,
+            seed,
+            chosen,
+            born: Vec::new(),
+        }));
+        Ok(())
+    }
+
+    fn random_npc_rules(&self) -> Option<&RandomNpcs> {
+        self.community.as_ref()?.state.random.as_deref()
+    }
+
+    pub fn random_npcs_enabled(&self) -> bool {
+        self.random_npc_rules().is_some()
+    }
+
+    /// Whether the start option asked for them.
+    pub fn random_npcs_chosen(&self) -> bool {
+        self.random_npc_rules().is_some_and(|r| r.chosen)
+    }
+
+    /// The factions that arrivals brought. They are no part of the rules that
+    /// a checkpoint compares.
+    pub(in crate::world) fn random_npc_factions(&self) -> Vec<&str> {
+        self.community
+            .iter()
+            .flat_map(|c| &c.data.0.templates)
+            .filter(|(id, _)| id.starts_with(TEMPLATE))
+            .map(|(_, t)| t.faction.as_str())
+            .collect()
+    }
+
+    /// Once for every hour that has passed, BN may add one person.
+    pub(in crate::world) fn advance_random_npcs(&mut self, start: u64) {
+        if self.random_npc_rules().is_none() {
+            return;
+        }
+        for hour in start / HOUR + 1..=self.elapsed_moves / HOUR {
+            if self.hp == 0 {
+                return;
+            }
+            self.random_npc_hour(hour);
+        }
+    }
+
+    fn random_npc_hour(&mut self, hour: u64) {
+        let rules = self.random_npc_rules().expect("checked");
+        let (seed, density) = (rules.seed, f64::from(rules.density) / 1000.0);
+        let alive = self.npcs().filter(|n| n.alive()).count();
+        let odds = chance(alive, density);
+        if Random(seed ^ CHANCE_TAG ^ hour).uniform() >= odds || self.npcs().count() >= MAX_NPCS {
+            return;
+        }
+        let Some((zone, at)) = self.random_npc_square(seed ^ PLACE_TAG ^ hour) else {
+            return;
+        };
+        let birth_seed = Random(seed ^ BIRTH_TAG ^ hour).next();
+        let community = self.community.as_mut().expect("checked");
+        let before = community.data.clone();
+        let birth = Birth {
+            npc: community.state.npcs.len() as u32 + 1,
+            seed: birth_seed,
+            class: class_of(&community.data.0, birth_seed),
+            created: hour * HOUR,
+        };
+        if register(Arc::make_mut(&mut community.data.0), &birth).is_err() {
+            return;
+        }
+        let id = format!("{TEMPLATE}{}", birth.npc);
+        let faction = community.data.templates()[&id].faction.clone();
+        let standing = Reputation::from(&community.data.factions()[&faction]);
+        community.state.factions.insert(faction.clone(), standing);
+        if self.spawn_npc_on(&id, at, birth_seed, zone).is_err() {
+            let community = self.community.as_mut().expect("checked");
+            community.data = before;
+            community.state.factions.remove(&faction);
+            return;
+        }
+        let community = self.community.as_mut().expect("checked");
+        community
+            .state
+            .random
+            .as_mut()
+            .expect("checked")
+            .born
+            .push(birth);
+    }
+
+    /// BN places them far around the player on the ground. Here that is a
+    /// free square of a visited ground map, out of the survivor's sight.
+    fn random_npc_square(&self, seed: u64) -> Option<(String, Point)> {
+        let zones: Vec<_> = self
+            .visited_zones()
+            .filter(|id| self.zone_map(id).is_some_and(|m| m.elevation() == 0))
+            .map(str::to_owned)
+            .collect();
+        if zones.is_empty() {
+            return None;
+        }
+        let mut rolls = Random(seed);
+        for _ in 0..400 {
+            let zone = &zones[rolls.below(zones.len() as u64) as usize];
+            let map = self.zone_map(zone)?;
+            let at = Point {
+                x: rolls.below(u64::from(map.width())) as u16,
+                y: rolls.below(u64::from(map.height())) as u16,
+            };
+            if self.spawn_square_free(zone, at) && (zone != self.active_zone() || !self.can_see(at))
+            {
+                return Some((zone.clone(), at));
+            }
+        }
+        None
+    }
+
+    /// Build the people of a saved game again, before its residents are read.
+    pub(super) fn restore_random_npcs(&mut self, saved: &State) -> Result<()> {
+        let now = self.elapsed_moves;
+        let community = self.community.as_mut().expect("enabled");
+        let start = community.state.random.as_deref();
+        let Some(rules) = saved.random.as_deref() else {
+            ensure!(start.is_none(), "random resident rules changed");
+            return Ok(());
+        };
+        ensure!(
+            start.is_some_and(|s| s.born.is_empty()
+                && (s.density, s.seed, s.chosen) == (rules.density, rules.seed, rules.chosen)),
+            "random resident rules changed"
+        );
+        let first = community.state.npcs.len() as u32 + 1;
+        let data = Arc::make_mut(&mut community.data.0);
+        let (mut last_id, mut last_hour) = (first - 1, 0);
+        for birth in &rules.born {
+            let hour = birth.created / HOUR;
+            ensure!(
+                birth.created % HOUR == 0
+                    && hour > last_hour
+                    && birth.created <= now
+                    && birth.npc > last_id
+                    && birth.seed == Random(rules.seed ^ BIRTH_TAG ^ hour).next()
+                    && birth.class == class_of(data, birth.seed)
+                    && saved
+                        .npcs
+                        .get(birth.npc as usize - 1)
+                        .is_some_and(|n| n.template == format!("{TEMPLATE}{}", birth.npc)),
+                "invalid random resident"
+            );
+            register(data, birth)?;
+            (last_id, last_hour) = (birth.npc, hour);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

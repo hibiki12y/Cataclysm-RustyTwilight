@@ -1356,6 +1356,7 @@ impl<'a> World<'a> {
         self.retire_combat_conditions();
         self.advance_lifecycle(start, false);
         self.advance_hordes(start);
+        self.advance_random_npcs(start);
         self.advance_timed_events(start);
         self.advance_settlement(start);
         self.spend_lamp_power(elapsed);

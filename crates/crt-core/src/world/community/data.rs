@@ -95,6 +95,9 @@ pub struct Class {
     pub description: String,
     pub shop: Option<String>,
     pub(crate) strength: [i16; 2],
+    /// A resident at random can be of this class.
+    #[serde(skip)]
+    pub(super) common: bool,
     #[serde(skip)]
     pub(super) teacher: super::teachers::Teacher,
     #[serde(skip)]
@@ -217,6 +220,9 @@ pub struct MissionDefinition {
     pub events: super::MissionEvents,
     #[serde(skip)]
     pub(super) site: super::sites::SitePlan,
+    /// `origins` names `ORIGIN_ANY_NPC`.
+    #[serde(skip)]
+    pub(super) any_npc: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -419,6 +425,9 @@ fn mission(id: &str, row: &Value) -> Result<MissionDefinition> {
         success: text(&dialogue["success"]).to_owned(),
         events: super::MissionEvents::read(row),
         site: super::sites::SitePlan::read(row),
+        any_npc: row["origins"]
+            .as_array()
+            .is_some_and(|o| o.iter().any(|v| v == "ORIGIN_ANY_NPC")),
         supplies: gifts(&row["start"]),
         rewards: gifts(&row["end"]),
         recipes: effects(&row["end"]["effect"])
@@ -744,6 +753,7 @@ impl CommunityCatalog {
                                 dexterity: super::defense::Dexterity::class(&row),
                                 instructor: super::events::tuition::Instructor::class(&row),
                                 bravery: None,
+                                common: row["common"] != false,
                             },
                         )
                         .is_some()

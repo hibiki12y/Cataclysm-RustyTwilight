@@ -29,6 +29,13 @@ pub(in crate::world::community) struct Topics {
     money: BTreeMap<String, String>,
 }
 
+impl Topics {
+    /// The gender of a resident who has a template only in this game.
+    pub(in crate::world::community) fn set_man(&mut self, template: &str, man: bool) {
+        self.people.men.insert(template.to_owned(), man);
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Topic {
     pub line: Line,

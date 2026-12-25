@@ -65,6 +65,7 @@ pub use orders::{CommandReport, Order, OrderRefusal, RestView, RuleEdit, Who};
 pub(in crate::world) mod outfit;
 mod ranch;
 mod ranch_works;
+mod random;
 pub use necropolis::VaultTopic;
 pub use ranch::{Ranch, WinchResult};
 mod restock;
@@ -430,6 +431,8 @@ pub(super) struct State {
     recipes: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     rescued: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    random: Option<Box<random::RandomNpcs>>,
 }
 
 #[derive(Debug, Clone)]
@@ -528,6 +531,7 @@ impl World<'_> {
     }
     /// Sorted `(faction_id, mon_faction)` pairs for the snapshot rules hash.
     pub(in crate::world) fn faction_monsters(&self) -> Vec<(&str, &str)> {
+        let arrivals = self.random_npc_factions();
         self.community
             .as_ref()
             .into_iter()
@@ -537,6 +541,7 @@ impl World<'_> {
                     .iter()
                     .map(|(id, f)| (id.as_str(), f.monsters.as_str()))
             })
+            .filter(|(id, _)| !arrivals.contains(id))
             .collect()
     }
     pub(super) fn npc_in_zone(&self, zone: &str, position: Point) -> Option<&Npc> {

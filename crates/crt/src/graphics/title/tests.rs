@@ -55,7 +55,10 @@ fn shortcuts_follow_the_current_page() {
     assert_eq!(title.event(key(Keycode::RETURN)), Some(Action::Confirm));
     title.page = Page::Create;
     assert_eq!(title.event(key(Keycode::KP_2)), Some(Action::Digit('2')));
-    assert_eq!(title.event(key(Keycode::UP)), Some(Action::Focus(8)));
+    assert_eq!(
+        title.event(key(Keycode::UP)),
+        Some(Action::Focus(Field::ALL.len() - 1))
+    );
     title.index = 1;
     assert_eq!(title.event(key(Keycode::KP_2)), None);
     assert_eq!(
@@ -164,6 +167,25 @@ fn new_campaign_can_choose_wandering_hordes() {
     assert_eq!(draft.preview(c).unwrap().points.skills, before);
     draft.change(c, Field::Hordes, -1);
     assert!(!c.session(&draft).unwrap().mission.world.hordes_enabled());
+}
+
+/// BN leaves `RANDOM_NPC` off. The row turns it on for the new campaign.
+#[test]
+fn new_campaign_can_choose_random_survivors() {
+    let c = creator();
+    let mut draft = Draft::default();
+    draft.normalize(c);
+    assert_eq!(draft.value(c, Field::RandomNpcs, Language::En), "Off");
+    assert!(!c
+        .session(&draft)
+        .unwrap()
+        .mission
+        .world
+        .random_npcs_enabled());
+    draft.change(c, Field::RandomNpcs, 1);
+    assert_eq!(draft.value(c, Field::RandomNpcs, Language::Ko), "켜짐");
+    let world = &c.session(&draft).unwrap().mission.world;
+    assert!(world.random_npcs_enabled() && world.random_npcs_chosen());
 }
 
 /// One key on the title screen, as Title::run takes it.
