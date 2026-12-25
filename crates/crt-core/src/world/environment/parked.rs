@@ -95,10 +95,14 @@ impl World<'_> {
 
         let parked_fields = {
             let e = self.environment.as_mut().expect("enabled");
-            let mut saved = e.parked.remove(zone).unwrap_or_else(|| {
-                let map = &self.zones.parked[zone].map;
-                Fields::new(map, fuel)
-            });
+            let mut saved = e
+                .parked
+                .remove(zone)
+                .map(|fields| std::sync::Arc::try_unwrap(fields).unwrap_or_else(|a| (*a).clone()))
+                .unwrap_or_else(|| {
+                    let map = &self.zones.parked[zone].map;
+                    Fields::new(map, fuel)
+                });
             saved.refresh_fire();
             std::mem::replace(&mut e.here, saved)
         };
@@ -185,7 +189,7 @@ impl World<'_> {
         let e = self.environment.as_mut().expect("enabled");
         let mut updated = std::mem::replace(&mut e.here, parked_fields);
         updated.refresh_fire();
-        e.parked.insert(zone.into(), updated);
+        e.parked.insert(zone.into(), std::sync::Arc::new(updated));
         if result.is_ok() {
             e.parked_at.insert(zone.into(), target);
         }
@@ -233,9 +237,9 @@ impl World<'_> {
         let fields = e
             .parked
             .entry(zone.into())
-            .or_insert_with(|| Fields::new(map, fuel));
-        std::mem::swap(&mut e.here, fields);
-        e.parked.get_mut(zone).expect("inserted").refresh_fire();
+            .or_insert_with(|| std::sync::Arc::new(Fields::new(map, fuel)));
+        std::mem::swap(&mut e.here, std::sync::Arc::make_mut(fields));
+        std::sync::Arc::make_mut(e.parked.get_mut(zone).expect("inserted")).refresh_fire();
     }
 
     /// Read-only accessor for tests and snapshot validation.
@@ -283,7 +287,7 @@ mod tests {
         }
         fields.refresh_fire();
         let e = w.environment.as_mut().unwrap();
-        e.parked.insert("yard".into(), fields);
+        e.parked.insert("yard".into(), std::sync::Arc::new(fields));
         e.parked_at.insert("yard".into(), 0);
         w
     }
@@ -303,10 +307,26 @@ mod tests {
                 stepped.parked_tick("yard", t);
             }
             jumped.parked_tick("yard", end);
-            let a = serde_json::to_value(stepped.environment.as_ref().unwrap().parked.get("yard"))
-                .unwrap();
-            let b = serde_json::to_value(jumped.environment.as_ref().unwrap().parked.get("yard"))
-                .unwrap();
+            let a = serde_json::to_value(
+                stepped
+                    .environment
+                    .as_ref()
+                    .unwrap()
+                    .parked
+                    .get("yard")
+                    .map(std::sync::Arc::as_ref),
+            )
+            .unwrap();
+            let b = serde_json::to_value(
+                jumped
+                    .environment
+                    .as_ref()
+                    .unwrap()
+                    .parked
+                    .get("yard")
+                    .map(std::sync::Arc::as_ref),
+            )
+            .unwrap();
             assert_eq!(a, b, "with_fire={with_fire}");
             assert_eq!(
                 stepped.parked_field_time("yard"),
@@ -342,13 +362,27 @@ mod tests {
             .here
             .set(12, FieldKind::Fire, initial_fire);
         reentered.enter_environment("yard", "home", 0);
-        let before_reentry =
-            serde_json::to_value(reentered.environment.as_ref().unwrap().parked.get("yard"))
-                .unwrap();
+        let before_reentry = serde_json::to_value(
+            reentered
+                .environment
+                .as_ref()
+                .unwrap()
+                .parked
+                .get("yard")
+                .map(std::sync::Arc::as_ref),
+        )
+        .unwrap();
         reentered.parked_tick("yard", 30 * SECOND);
-        let after_reentry =
-            serde_json::to_value(reentered.environment.as_ref().unwrap().parked.get("yard"))
-                .unwrap();
+        let after_reentry = serde_json::to_value(
+            reentered
+                .environment
+                .as_ref()
+                .unwrap()
+                .parked
+                .get("yard")
+                .map(std::sync::Arc::as_ref),
+        )
+        .unwrap();
         assert_ne!(
             before_reentry, after_reentry,
             "re-entered zone fire must burn within the first minute"
@@ -361,24 +395,51 @@ mod tests {
         }
         assert_eq!(
             after_reentry,
-            serde_json::to_value(ref_a.environment.as_ref().unwrap().parked.get("yard")).unwrap()
+            serde_json::to_value(
+                ref_a
+                    .environment
+                    .as_ref()
+                    .unwrap()
+                    .parked
+                    .get("yard")
+                    .map(std::sync::Arc::as_ref)
+            )
+            .unwrap()
         );
 
         // (b) direct Fields::set on a parked zone cached with fire_tiles == Some(0).
         let mut direct = make_parked_world(false);
-        direct
-            .environment
-            .as_mut()
-            .unwrap()
-            .parked
-            .get_mut("yard")
-            .unwrap()
-            .set(12, FieldKind::Fire, initial_fire);
-        let before_direct =
-            serde_json::to_value(direct.environment.as_ref().unwrap().parked.get("yard")).unwrap();
+        std::sync::Arc::make_mut(
+            direct
+                .environment
+                .as_mut()
+                .unwrap()
+                .parked
+                .get_mut("yard")
+                .unwrap(),
+        )
+        .set(12, FieldKind::Fire, initial_fire);
+        let before_direct = serde_json::to_value(
+            direct
+                .environment
+                .as_ref()
+                .unwrap()
+                .parked
+                .get("yard")
+                .map(std::sync::Arc::as_ref),
+        )
+        .unwrap();
         direct.parked_tick("yard", SECOND);
-        let after_direct =
-            serde_json::to_value(direct.environment.as_ref().unwrap().parked.get("yard")).unwrap();
+        let after_direct = serde_json::to_value(
+            direct
+                .environment
+                .as_ref()
+                .unwrap()
+                .parked
+                .get("yard")
+                .map(std::sync::Arc::as_ref),
+        )
+        .unwrap();
         assert_ne!(
             before_direct, after_direct,
             "direct parked Fire insert must invalidate fire_tiles"
@@ -387,7 +448,16 @@ mod tests {
         ref_b.parked_tick("yard", SECOND);
         assert_eq!(
             after_direct,
-            serde_json::to_value(ref_b.environment.as_ref().unwrap().parked.get("yard")).unwrap()
+            serde_json::to_value(
+                ref_b
+                    .environment
+                    .as_ref()
+                    .unwrap()
+                    .parked
+                    .get("yard")
+                    .map(std::sync::Arc::as_ref)
+            )
+            .unwrap()
         );
     }
 }

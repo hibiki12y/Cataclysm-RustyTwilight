@@ -53,14 +53,15 @@ impl Lifecycle {
 
     /// Move the record of a creature or a body, and return its new slot.
     fn rehome(&mut self, from: &str, to: &str, prior: usize) -> usize {
-        let source = self.zones.get_mut(from).expect("source population");
+        let source = std::sync::Arc::make_mut(self.zones.get_mut(from).expect("source population"));
         let home = source.visitors.remove(&prior).unwrap_or_else(|| Origin {
             zone: from.into(),
             slot: prior,
             born: source.born(prior),
         });
         let history = source.changed.remove(&prior);
-        let target = self.zones.get_mut(to).expect("destination population");
+        let target =
+            std::sync::Arc::make_mut(self.zones.get_mut(to).expect("destination population"));
         let next = if home.zone == to {
             home.slot
         } else {
@@ -117,6 +118,20 @@ impl World<'_> {
         let Some(population) = self.lifecycle.as_mut().and_then(|l| l.zones.get_mut(&zone)) else {
             return false;
         };
+        let has_body = population
+            .changed
+            .values()
+            .filter_map(|fate| fate.remains.as_ref())
+            .any(|body| body.position == from)
+            || population
+                .bodies
+                .iter()
+                .filter_map(|b| b.remains.as_ref())
+                .any(|body| body.position == from);
+        if !has_body {
+            return false;
+        }
+        let population = std::sync::Arc::make_mut(population);
         let own = population.changed.values_mut();
         let own = own.filter_map(|fate| fate.remains.as_mut());
         let mut moved = false;
@@ -147,7 +162,8 @@ impl World<'_> {
         let mut moved = Vec::new();
         for prior in life.zones[from].bodies_at(at).collect::<Vec<_>>() {
             let slot = life.rehome(from, to, prior);
-            let target = life.zones.get_mut(to).expect("destination population");
+            let target =
+                std::sync::Arc::make_mut(life.zones.get_mut(to).expect("destination population"));
             let fate = target.changed.get_mut(&slot).expect("moved body");
             let body = fate.remains.as_mut().expect("moved body");
             (body.slot, body.position) = (slot, landing);

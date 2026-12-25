@@ -277,7 +277,8 @@ pub(super) struct Lifecycle {
     flames: Vec<super::FlameDeath>,
     #[serde(skip)]
     seed: u64,
-    zones: BTreeMap<String, Population>,
+    #[serde(with = "crate::world::arc_map")]
+    zones: BTreeMap<String, std::sync::Arc<Population>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pursuits: BTreeMap<String, migration::Pursuit>,
     /// The clock and the budget of each place that was left.
@@ -288,6 +289,11 @@ pub(super) struct Lifecycle {
 }
 
 impl Lifecycle {
+    #[cfg(test)]
+    pub(super) fn zone_ptr(&self, zone: &str) -> usize {
+        std::sync::Arc::as_ptr(&self.zones[zone]) as usize
+    }
+
     pub(super) fn flames(&self) -> &[super::FlameDeath] {
         &self.flames
     }
@@ -540,7 +546,7 @@ impl World<'_> {
             flames: Vec::new(),
             fungus: None,
             seed,
-            zones: BTreeMap::from([(self.active_zone().into(), start)]),
+            zones: BTreeMap::from([(self.active_zone().into(), std::sync::Arc::new(start))]),
             pursuits: BTreeMap::new(),
             offscreen: BTreeMap::new(),
             hordes: None,
@@ -635,6 +641,18 @@ impl World<'_> {
         let Some(area) = state.zones.get_mut(&zone) else {
             return Vec::new();
         };
+        let has_corpse = area
+            .changed
+            .values()
+            .any(|life| life.remains.as_ref().is_some_and(|c| c.position == p))
+            || area
+                .bodies
+                .iter()
+                .any(|body| body.remains.as_ref().is_some_and(|c| c.position == p));
+        if !has_corpse {
+            return Vec::new();
+        }
+        let area = std::sync::Arc::make_mut(area);
         let mut buried = Vec::new();
         for life in area.changed.values_mut() {
             if life.remains.as_ref().is_some_and(|c| c.position == p) {
@@ -762,10 +780,7 @@ impl World<'_> {
         let name = actor.kind.id();
         let rules = s.corpse_rules();
         let now = self.elapsed_moves;
-        let life = s
-            .zones
-            .get_mut(id)
-            .expect("zone")
+        let life = std::sync::Arc::make_mut(s.zones.get_mut(id).expect("zone"))
             .changed
             .entry(slot)
             .or_default();
@@ -827,10 +842,7 @@ impl World<'_> {
             return;
         };
         let id = self.zones.active.as_deref().unwrap_or("valley");
-        let life = s
-            .zones
-            .get_mut(id)
-            .expect("zone")
+        let life = std::sync::Arc::make_mut(s.zones.get_mut(id).expect("zone"))
             .changed
             .entry(self.zombies[index].spawn_index)
             .or_default();
@@ -859,7 +871,7 @@ impl World<'_> {
         if let Some(s) = &mut self.lifecycle {
             s.zones
                 .entry(id.to_owned())
-                .or_insert_with(|| Population::new(self.elapsed_moves));
+                .or_insert_with(|| std::sync::Arc::new(Population::new(self.elapsed_moves)));
         }
     }
 
@@ -868,13 +880,15 @@ impl World<'_> {
             return;
         };
         let now = self.elapsed_moves;
-        let population = s.zones.entry(self.active_zone().into()).or_insert_with(|| {
-            let mut new = Population::new(now);
-            let yields = s.yield_rules.is_some();
-            let cuts = yields && self.butchery_data();
-            new.bodies = self.adopt_bodies(s.seed, yields, cuts);
-            new
-        });
+        let population = std::sync::Arc::make_mut(
+            s.zones.entry(self.active_zone().into()).or_insert_with(|| {
+                let mut new = Population::new(now);
+                let yields = s.yield_rules.is_some();
+                let cuts = yields && self.butchery_data();
+                new.bodies = self.adopt_bodies(s.seed, yields, cuts);
+                std::sync::Arc::new(new)
+            }),
+        );
         population.revive(self, now);
         let aged = |born| start.saturating_sub(born) / DAY != now.saturating_sub(born) / DAY;
         if reenter

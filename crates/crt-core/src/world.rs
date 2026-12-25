@@ -6,6 +6,7 @@ mod actor_state;
 mod addiction;
 mod ailments;
 mod allies;
+mod arc_map;
 mod atlas;
 mod backlog;
 mod bionics;
@@ -796,20 +797,134 @@ impl<'a> World<'a> {
 
     /// Simulate a terrain-only route without fighting or moving enemies in the live world.
     pub fn navigation_copy(&self) -> Self {
-        let mut copy = self.clone();
-        let ridden = copy.ridden_slot();
-        copy.zombies.retain(|m| Some(m.spawn_index) == ridden);
-        copy.community = None;
-        copy.timed_events = Default::default();
-        copy.backlog = Default::default();
-        // A preview records nothing and need not copy the counters.
-        copy.features.statistics = None;
-        // Terrain-only previews never draw or track a pursuer.
-        copy.senses = None;
-        if let Some(state) = &mut copy.traps {
-            state.preview();
+        let ridden = self.ridden_slot();
+        let zombies = ridden
+            .and_then(|slot| self.zombies.iter().find(|m| m.spawn_index == slot).cloned())
+            .into_iter()
+            .collect();
+        let traps = self.traps.as_ref().map(|state| {
+            let mut preview = state.clone();
+            preview.preview();
+            preview
+        });
+        Self {
+            map: self.map.clone(),
+            zones: self.zones.clone(),
+            wave: self.wave,
+            caught: self.caught.clone(),
+            cataclysm: self.cataclysm,
+            loot_zones: self.loot_zones.clone(),
+            features: self.features.clone_for_navigation(),
+            carriers: self.carriers.clone(),
+            drop_states: self.drop_states.clone(),
+            terminal_page: self.terminal_page.clone(),
+            community: None,
+            fleet: self.fleet.clone(),
+            lua_stats: self.lua_stats,
+            #[cfg(feature = "lua")]
+            lua_session: self.lua_session.clone(),
+            lua_import: self.lua_import.clone(),
+            player: self.player,
+            elapsed_moves: self.elapsed_moves,
+            survivor: self.survivor,
+            base_speed: self.base_speed,
+            imported_effects: self.imported_effects,
+            imported_climate: self.imported_climate,
+            native_modifiers: self.native_modifiers.clone(),
+            native_avatar_id: self.native_avatar_id,
+            training: self.training.clone(),
+            needs: self.needs.clone(),
+            senses: None,
+            settlement: self.settlement.clone(),
+            environment: self.environment.clone(),
+            traps,
+            radiation_gear: self.radiation_gear,
+            filter_gear: self.filter_gear,
+            rescue_dogs: self.rescue_dogs,
+            animal_followers: self.animal_followers,
+            pet_leashes: self.pet_leashes,
+            pet_orders: self.pet_orders,
+            pet_push: self.pet_push,
+            pet_bags: self.pet_bags,
+            pet_storage: self.pet_storage,
+            pet_stash: self.pet_stash,
+            native_stash: self.native_stash.clone(),
+            pet_stash_activity: self.pet_stash_activity.clone(),
+            animal_work: self.animal_work,
+            pet_stairs: self.pet_stairs,
+            pet_armor: self.pet_armor,
+            pet_feeding: self.pet_feeding,
+            pet_play: self.pet_play,
+            pet_training: self.pet_training,
+            native_pet_activity: self.native_pet_activity,
+            native_pet_morale: self.native_pet_morale,
+            shield_gear: self.shield_gear,
+            gun_mods_enabled: self.gun_mods_enabled,
+            fist_gear: self.fist_gear,
+            advanced_gun_mods: self.advanced_gun_mods,
+            burst_fire: self.burst_fire,
+            gun_reliability: self.gun_reliability,
+            gun_wear: self.gun_wear,
+            mobility: self.mobility.clone(),
+            mounts: self.mounts,
+            tactics: self.tactics.clone(),
+            lifecycle: self.lifecycle.clone(),
+            timed_events: Default::default(),
+            backlog: Default::default(),
+            vitamins: self.vitamins.clone(),
+            arts: self.arts.clone(),
+            magic: self.magic.clone(),
+            bionics: self.bionics.clone(),
+            mutations: self.mutations.clone(),
+            running: self.running,
+            stopped_running: self.stopped_running,
+            peeked: self.peeked,
+            distance: self.distance,
+            zombies,
+            airborne: self.airborne,
+            throw_aim: self.throw_aim,
+            ledger_clock: self.ledger_clock,
+            drop_rolls: self.drop_rolls,
+            unplaced_monsters: self.unplaced_monsters,
+            hp: self.hp,
+            suffer_delay: self.suffer_delay,
+            dose_notes: self.dose_notes.clone(),
+            shield_note: self.shield_note,
+            last_dose_refusal: self.last_dose_refusal,
+            injuries: self.injuries.clone(),
+            last_treated: self.last_treated,
+            kills: self.kills,
+            damage_taken: self.damage_taken,
+            collapse: self.collapse,
+            blocked_damage: self.blocked_damage,
+            last_hit: self.last_hit,
+            damage_dealt: self.damage_dealt,
+            last_target: self.last_target,
+            manual_pickup: self.manual_pickup,
+            dangerous_pickups: self.dangerous_pickups,
+            charger: self.charger,
+            items: self.items.clone(),
+            last_pickups: self.last_pickups.clone(),
+            last_pickup_blocked: self.last_pickup_blocked,
+            haul_report: self.haul_report,
+            own_pickups: self.own_pickups.clone(),
+            healed: self.healed,
+            combat: self.combat,
+            combat_rules: self.combat_rules.clone(),
+            ranged: self.ranged.clone(),
+            hit_rolls: self.hit_rolls,
+            wear_rolls: self.wear_rolls,
+            shield_rolls: self.shield_rolls,
+            injury_rolls: self.injury_rolls,
+            weapon_wear: self.weapon_wear,
+            last_weapon_wear: self.last_weapon_wear,
+            last_rust: self.last_rust.clone(),
+            news: self.news.clone(),
+            unsaved: self.unsaved.clone(),
+            slime_hits: self.slime_hits.clone(),
+            rising: self.rising,
+            faded: self.faded.clone(),
         }
-        copy
     }
 
     /// Manual survival play enforces carrying limits. Automatic pickup is the default.
@@ -1582,5 +1697,130 @@ impl<'a> World<'a> {
             crate::character::GrowableStat::Intelligence => growth.int_upgrade,
             crate::character::GrowableStat::Perception => growth.per_upgrade,
         }
+    }
+}
+
+#[cfg(test)]
+mod cow_tests {
+    use super::*;
+    use crate::{catalog::checkout::data, Calendar, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// Checks that `World::clone()` and `navigation_copy()` share `Map.cells`
+    /// and parked `environment`/`lifecycle`/`traps` subtrees via `Arc`, detach
+    /// cleanly on mutation, drop cold fields in `navigation_copy()`, and keep
+    /// flat JSON shapes for `arc_map` fields.
+    #[test]
+    fn cow_clone_and_navigation_copy_share_subtrees_and_preserve_json() {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [
+                ".....",
+                "..+..",
+                ".....",
+                ".....",
+                ".....",
+            ],
+            "fill_ter": "t_pavement",
+            "terrain": { "+": "t_door_c" },
+        }))
+        .unwrap();
+        let mut world = World::new(spec.build(data()).unwrap(), Point { x: 2, y: 2 }).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(data())).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
+        world
+            .enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+            .unwrap();
+        world.enable_lifecycle(42).unwrap();
+        world.enable_traps(42).unwrap();
+        world
+            .spawn_monster(Point { x: 0, y: 0 }, "mon_zombie")
+            .unwrap();
+
+        let yard_map = spec.build(data()).unwrap();
+        world.zones.parked.insert(
+            "yard".into(),
+            std::sync::Arc::new(zones::Zone {
+                map: yard_map.clone(),
+                player: Point { x: 2, y: 2 },
+                ground: Default::default(),
+                monsters: Vec::new(),
+                unplaced: 0,
+                charger: None,
+                paused_at: 0,
+            }),
+        );
+        world.register_bare_environment("yard", &yard_map);
+        world.register_bare_lifecycle("yard");
+        world.register_bare_traps("yard", &yard_map);
+
+        let before_snap = serde_json::to_value(world.snapshot().unwrap()).unwrap();
+        let decoded: crate::WorldSnapshot = serde_json::from_value(before_snap.clone()).unwrap();
+        let mut fresh = World::new(spec.build(data()).unwrap(), Point { x: 2, y: 2 }).unwrap();
+        fresh.enable_wave(Wave::CURRENT).unwrap();
+        fresh.set_survivor(Survivor::new(data())).unwrap();
+        fresh.enable_injuries().unwrap();
+        fresh.enable_combat().unwrap();
+        fresh.enable_ranged().unwrap();
+        fresh
+            .enable_environment(Calendar::new(0, 12, 14).unwrap(), 42)
+            .unwrap();
+        fresh.enable_lifecycle(42).unwrap();
+        fresh.enable_traps(42).unwrap();
+        fresh
+            .spawn_monster(Point { x: 0, y: 0 }, "mon_zombie")
+            .unwrap();
+        fresh
+            .restore_snapshot(&decoded, |id| {
+                ensure!(id == "yard", "unexpected zone {id}");
+                World::new(spec.build(data())?, Point { x: 2, y: 2 })
+            })
+            .unwrap();
+
+        // Clone shares all CoW Arcs.
+        let mut cloned = world.clone();
+        assert_eq!(world.map.cells_ptr(), cloned.map.cells_ptr());
+        assert_eq!(
+            world.environment.as_ref().unwrap().parked_ptr("yard"),
+            cloned.environment.as_ref().unwrap().parked_ptr("yard"),
+        );
+        assert_eq!(
+            world.lifecycle.as_ref().unwrap().zone_ptr("yard"),
+            cloned.lifecycle.as_ref().unwrap().zone_ptr("yard"),
+        );
+        assert_eq!(
+            world.traps.as_ref().unwrap().area_ptr("yard"),
+            cloned.traps.as_ref().unwrap().area_ptr("yard"),
+        );
+
+        // Mutating a door on the clone detaches Map.cells without changing the original.
+        let door = Point { x: 2, y: 1 };
+        assert!(cloned.map.change_door(door, true));
+        assert_ne!(world.map.cells_ptr(), cloned.map.cells_ptr());
+        assert_eq!(world.map.at(door).unwrap().terrain.id, "t_door_c");
+        assert_eq!(cloned.map.at(door).unwrap().terrain.id, "t_door_o");
+
+        // navigation_copy shares Map.cells and parked Arcs while dropping cold fields.
+        world.features.statistics = Some(Box::default());
+        let nav = world.navigation_copy();
+        assert_eq!(world.map.cells_ptr(), nav.map.cells_ptr());
+        assert!(nav.community.is_none());
+        assert!(nav.senses.is_none());
+        assert!(nav.features.statistics.is_none());
+        assert!(nav.zombies.is_empty());
+        assert!(nav.timed_events.is_empty());
+        assert!(nav.backlog.is_empty());
+        assert!(nav.traps.as_ref().unwrap().is_preview());
+        assert_eq!(
+            world.lifecycle.as_ref().unwrap().zone_ptr("yard"),
+            nav.lifecycle.as_ref().unwrap().zone_ptr("yard"),
+        );
+
+        // Serialized JSON remains flat (identical schema to plain BTreeMap<String, T>).
+        assert!(before_snap["environment"]["parked"]["yard"].is_object());
+        assert!(before_snap["lifecycle"]["zones"]["yard"].is_object());
+        assert!(before_snap["traps"]["areas"]["yard"].is_object());
     }
 }

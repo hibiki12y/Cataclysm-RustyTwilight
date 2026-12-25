@@ -145,9 +145,10 @@ impl<'a> Map<'a> {
                 "unsorted or duplicate tile change"
             );
             let cell = self.cells[index];
-            self.cells[index] = self
+            let next = self
                 .reachable_door(cell, change)
                 .context("invalid door transition")?;
+            std::sync::Arc::make_mut(&mut self.cells)[index] = next;
             self.sync_passage(index);
             self.originals.insert(index, cell);
             previous = Some(index);

@@ -91,9 +91,15 @@ impl Lifecycle {
         let Some(area) = self.zones.get_mut(zone) else {
             return Ok(None);
         };
-        if area.changed.get(&slot).is_some_and(|f| f.remains.is_some()) {
+        if area.changed.get(&slot).is_some_and(|f| f.remains.is_some())
+            || !area
+                .bodies
+                .iter()
+                .any(|b| b.remains.as_ref().is_some_and(|c| c.slot == slot))
+        {
             return Ok(None);
         }
+        let area = std::sync::Arc::make_mut(area);
         let Some(body) = area
             .bodies
             .iter_mut()
@@ -177,7 +183,7 @@ impl World<'_> {
             let fate = life
                 .zones
                 .get_mut(zone)
-                .and_then(|z| z.changed.get_mut(&slot))
+                .and_then(|z| std::sync::Arc::make_mut(z).changed.get_mut(&slot))
                 .context("no corpse record")?;
             let (monster, burnt) = {
                 let body = fate.remains.as_ref().context("corpse already gone")?;

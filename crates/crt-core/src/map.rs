@@ -9,6 +9,8 @@ pub(crate) use snapshot::MapDelta;
 pub(crate) use route::Deck;
 pub use route::Route;
 
+use std::sync::Arc;
+
 use crate::{annotations::Annotations, Catalog, Definition, Direction, FieldKind, Point};
 
 /// One BN mapgen field before weather, elapsed time and overlapping clouds are applied.
@@ -153,7 +155,7 @@ pub struct Map<'a> {
     // Regenerated with each building floor. Quest evidence is checked against
     // this layout rather than trusting the destination written in a save.
     pub(crate) floor_sections: std::sync::Arc<[crate::overmap::SiteSection]>,
-    cells: Vec<Cell<'a>>,
+    cells: Arc<Vec<Cell<'a>>>,
     passages: route::PassageCache,
     /// Non-walkable structures placed above a playable floor in open air.
     pub(crate) overhead: std::collections::BTreeMap<(u16, u16), Cell<'a>>,
@@ -172,7 +174,7 @@ impl<'a> Map<'a> {
     #[cfg(feature = "lua")]
     pub(crate) fn replace_generated(&mut self, point: Point, cell: Cell<'a>) {
         if let Some(index) = self.index(point) {
-            self.cells[index] = cell;
+            Arc::make_mut(&mut self.cells)[index] = cell;
             self.sync_passage(index);
         }
     }
@@ -204,7 +206,7 @@ impl<'a> Map<'a> {
             overhead: Default::default(),
             width,
             height,
-            cells,
+            cells: Arc::new(cells),
             passages,
             elevation: 0,
             native: None,
@@ -369,9 +371,8 @@ impl<'a> Map<'a> {
     }
 
     pub(crate) fn resolve_region(&mut self, rng: &mut crate::random::Random) {
-        self.catalog
-            .region
-            .apply(self.catalog, &mut self.cells, rng);
+        let cells: &mut Vec<Cell<'a>> = Arc::make_mut(&mut self.cells);
+        self.catalog.region.apply(self.catalog, cells, rng);
         self.rebuild_passages();
     }
 
@@ -396,11 +397,12 @@ impl<'a> Map<'a> {
             .extend(site.initial_traps.iter().map(|t| t.offset(origin)));
         self.initial_fields
             .extend(site.initial_fields.iter().map(|f| f.offset(origin)));
+        let cells = Arc::make_mut(&mut self.cells);
         for y in 0..site.height {
             let row = usize::from(origin.y + y) * usize::from(self.width) + usize::from(origin.x);
             let first = usize::from(y) * usize::from(site.width);
             let length = usize::from(site.width);
-            self.cells[row..row + length].copy_from_slice(&site.cells[first..first + length]);
+            cells[row..row + length].copy_from_slice(&site.cells[first..first + length]);
         }
         self.rebuild_passages();
         self.install_annotations(origin, site);
@@ -421,9 +423,17 @@ impl<'a> Map<'a> {
         let squares = (0..section.height)
             .flat_map(|y| (0..section.width).map(move |x| Point { x, y }))
             .filter(|&p| keep(at(p)));
+        let width = self.width;
+        let cells = Arc::make_mut(&mut self.cells);
         for p in squares {
-            let i = self.index(at(p)).expect("section inside the map");
-            self.cells[i] = section.cells[section.index(p).expect("section square")];
+            let target = at(p);
+            let i = usize::from(target.y) * usize::from(width) + usize::from(target.x);
+            cells[i] = section.cells[section.index(p).expect("section square")];
+        }
+        for p in (0..section.height)
+            .flat_map(|y| (0..section.width).map(move |x| Point { x, y }))
+            .filter(|&p| keep(at(p)))
+        {
             if let Some(&level) = section.blood.get(&(p.y, p.x)) {
                 self.mark_blood(at(p), level);
             }
@@ -454,6 +464,11 @@ impl<'a> Map<'a> {
 
     pub fn width(&self) -> u16 {
         self.width
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cells_ptr(&self) -> *const Cell<'a> {
+        self.cells.as_ptr()
     }
 
     pub fn height(&self) -> u16 {
@@ -548,7 +563,7 @@ impl<'a> Map<'a> {
     /// already cast on this tile and starts from the tile they changed.
     pub(crate) fn rebuild_tile(&mut self, point: Point, tile: Cell<'a>) -> Cell<'a> {
         let i = self.index(point).expect("validated building site");
-        let prior = std::mem::replace(&mut self.cells[i], tile);
+        let prior = std::mem::replace(&mut Arc::make_mut(&mut self.cells)[i], tile);
         self.sync_passage(i);
         let door = self.originals.remove(&i);
         self.altered.remove(&i).or(door).unwrap_or(prior)
@@ -558,10 +573,14 @@ impl<'a> Map<'a> {
     /// a permanent floor. Drop a furniture transition on the replaced layer.
     pub(crate) fn rebuild_furniture(&mut self, point: Point, furniture: Option<&'a Definition>) {
         let i = self.index(point).expect("validated work site");
-        self.cells[i].furniture = furniture;
+        let terrain_id = {
+            let cells = Arc::make_mut(&mut self.cells);
+            cells[i].furniture = furniture;
+            &cells[i].terrain.id
+        };
         self.sync_passage(i);
         if let Some(base) = self.originals.get_mut(&i) {
-            if base.terrain.id == self.cells[i].terrain.id {
+            if base.terrain.id == *terrain_id {
                 self.originals.remove(&i);
             } else {
                 base.furniture = furniture;
@@ -581,7 +600,7 @@ impl<'a> Map<'a> {
 
     pub(crate) fn apply_spell_cell(&mut self, p: Point, cell: Cell<'a>) {
         let i = self.index(p).expect("validated spell tile");
-        let before = std::mem::replace(&mut self.cells[i], cell);
+        let before = std::mem::replace(&mut Arc::make_mut(&mut self.cells)[i], cell);
         self.sync_passage(i);
         self.altered.entry(i).or_insert(before);
     }
@@ -605,7 +624,7 @@ impl<'a> Map<'a> {
         {
             self.originals.remove(&index);
         }
-        self.cells[index] = changed;
+        Arc::make_mut(&mut self.cells)[index] = changed;
         self.sync_passage(index);
         true
     }

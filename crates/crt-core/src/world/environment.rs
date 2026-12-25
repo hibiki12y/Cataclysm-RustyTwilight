@@ -26,7 +26,7 @@ pub(super) use fields::Glow;
 use fields::{Fields, Habits};
 pub use physiology::{EnvironmentalHarm, EnvironmentalProtection, Exposure};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 const SECOND: u64 = MOVES_PER_TURN as u64;
 const MINUTE: u64 = 60 * SECOND;
@@ -59,10 +59,18 @@ pub(super) struct Environment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     storm: Option<storm::StormReport>,
     here: Fields,
-    parked: BTreeMap<String, Fields>,
+    #[serde(with = "crate::world::arc_map")]
+    parked: BTreeMap<String, Arc<Fields>>,
     /// Per-zone last evaluated field/rain time in moves (`gates::SM_PARKED_FIELDS`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     parked_at: BTreeMap<String, u64>,
+}
+
+#[cfg(test)]
+impl Environment {
+    pub(super) fn parked_ptr(&self, zone: &str) -> usize {
+        Arc::as_ptr(&self.parked[zone]) as usize
+    }
 }
 
 impl World<'_> {
@@ -259,7 +267,7 @@ impl World<'_> {
                 let e = self.environment.as_mut().expect("enabled");
                 let changed = e.here.age_hazards(&self.map, seconds, fuel);
                 for (id, fields) in &mut e.parked {
-                    fields.age_hazards(&self.zones.parked[id].map, seconds, fuel);
+                    Arc::make_mut(fields).age_hazards(&self.zones.parked[id].map, seconds, fuel);
                 }
                 if changed {
                     self.invalidate_visibility();
@@ -270,7 +278,7 @@ impl World<'_> {
                 let e = self.environment.as_mut().expect("enabled");
                 let changed = e.here.age_electricity(life, seconds);
                 for fields in e.parked.values_mut() {
-                    fields.age_electricity(life, seconds);
+                    Arc::make_mut(fields).age_electricity(life, seconds);
                 }
                 if changed {
                     self.invalidate_visibility();
@@ -296,7 +304,7 @@ impl World<'_> {
                     let rain = if next.rain { next.precipitation } else { 0 };
                     for (id, fields) in &mut e.parked {
                         if !fields.cells.is_empty() {
-                            fields.age(&self.zones.parked[id].map, 1, rain, habits);
+                            Arc::make_mut(fields).age(&self.zones.parked[id].map, 1, rain, habits);
                         }
                     }
                 }
@@ -338,7 +346,7 @@ impl World<'_> {
         if let Some(e) = &mut self.environment {
             e.parked
                 .entry(id.to_owned())
-                .or_insert_with(|| Fields::new(map, fuel));
+                .or_insert_with(|| Arc::new(Fields::new(map, fuel)));
         }
         if managed && self.environment.is_some() {
             self.note_parked_zone(id, self.elapsed_moves);
@@ -363,6 +371,7 @@ impl World<'_> {
         let mut next = e
             .parked
             .remove(new)
+            .map(|fields| Arc::try_unwrap(fields).unwrap_or_else(|a| (*a).clone()))
             .unwrap_or_else(|| Fields::new(&self.map, fuel));
         // Older campaigns compute the entire absence only on return.
         if !layered && !managed {
@@ -378,7 +387,7 @@ impl World<'_> {
         }
         let mut prev = std::mem::replace(&mut e.here, next);
         prev.refresh_fire();
-        e.parked.insert(old.into(), prev);
+        e.parked.insert(old.into(), Arc::new(prev));
         if managed {
             self.clear_parked_timestamp(new);
             self.note_parked_zone(old, self.elapsed_moves);

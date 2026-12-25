@@ -49,6 +49,14 @@ pub(in crate::world) trait Subsystem {
     {
         Ok(())
     }
+
+    /// Whether [`World::navigation_copy`] preserves this subsystem's state.
+    fn for_navigation() -> bool
+    where
+        Self: Sized,
+    {
+        true
+    }
 }
 
 // Unused only until the first line that is not a test.
@@ -114,6 +122,15 @@ macro_rules! subsystems {
                         let wave = <$state as subsystem::Subsystem>::wave();
                         (stringify!($name), wave, state as &dyn subsystem::Subsystem)
                     }),)*])
+            }
+
+            pub(in crate::world) fn clone_for_navigation(&self) -> Self {
+                Self {
+                    $($(#[cfg($cfg)])?
+                    $name: self.$name.as_ref()
+                        .filter(|_| <$state as subsystem::Subsystem>::for_navigation())
+                        .cloned(),)*
+                }
             }
         }
 

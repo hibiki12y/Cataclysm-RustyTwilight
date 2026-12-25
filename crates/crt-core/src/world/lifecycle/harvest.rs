@@ -32,9 +32,12 @@ impl World<'_> {
         self.lifecycle
             .as_mut()
             .and_then(|s| s.zones.get_mut(id))
-            .and_then(|z| match SlotRange::of(slot) {
-                SlotRange::Bodies => z.imported_remains(slot),
-                _ => z.changed.get_mut(&slot).map(|fate| &mut fate.remains),
+            .and_then(|z| {
+                let z = std::sync::Arc::make_mut(z);
+                match SlotRange::of(slot) {
+                    SlotRange::Bodies => z.imported_remains(slot),
+                    _ => z.changed.get_mut(&slot).map(|fate| &mut fate.remains),
+                }
             })
             .context("unknown body")
     }

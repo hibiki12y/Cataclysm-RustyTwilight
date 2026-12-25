@@ -231,6 +231,20 @@ impl World<'_> {
         let data = self.map.catalog();
         let zombify = self.zombify_corpses_enabled();
         for (zone, pop) in &mut state.zones {
+            let has_rotting = pop.changed.values().any(|fate| {
+                fate.remains
+                    .as_ref()
+                    .is_some_and(|c| c.age_seconds.is_some())
+            }) || pop.bodies.iter().any(|found| {
+                found
+                    .remains
+                    .as_ref()
+                    .is_some_and(|c| c.age_seconds.is_some())
+            });
+            if !has_rotting {
+                continue;
+            }
+            let pop = std::sync::Arc::make_mut(pop);
             for fate in pop.changed.values_mut() {
                 if let Some(body) = fate.remains.as_mut().filter(|c| c.age_seconds.is_some()) {
                     rot(self, zone, body, fate.rots_from);

@@ -129,6 +129,10 @@ impl Subsystem for Statistics {
         gates::MISC_STATISTICS_EVENTS
     }
 
+    fn for_navigation() -> bool {
+        false
+    }
+
     /// Play only adds, so the start of the game is the least that a save has.
     fn validate(&self, world: &World<'_>, initial: &World<'_>) -> Result<()> {
         self.check()?;

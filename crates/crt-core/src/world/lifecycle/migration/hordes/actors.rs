@@ -69,7 +69,7 @@ impl World<'_> {
             if life.pursuits.contains_key(name) || zone.map.elevation() != 0 {
                 continue;
             }
-            let population = life.zones.get_mut(name).expect("registered zone");
+            let population = life.zones.get(name).expect("registered zone");
             let mut left = Vec::new();
             for (&slot, origin) in &population.visitors {
                 if origin.zone != ORIGIN || population.changed.contains_key(&slot) {
@@ -93,6 +93,7 @@ impl World<'_> {
                 Arc::make_mut(zone)
                     .monsters
                     .retain(|m| left.binary_search(&m.spawn_index).is_err());
+                let population = Arc::make_mut(life.zones.get_mut(name).expect("registered zone"));
                 for slot in left {
                     population.visitors.remove(&slot);
                 }
@@ -119,10 +120,11 @@ impl World<'_> {
         }
         let mut life = self.lifecycle.take().expect("enabled");
         let hordes = life.hordes.as_mut().expect("enabled");
-        let population = life
-            .zones
-            .get_mut(self.active_zone())
-            .expect("active population");
+        let population = Arc::make_mut(
+            life.zones
+                .get_mut(self.active_zone())
+                .expect("active population"),
+        );
         let mut arrivals = Vec::new();
         let data = self.map.catalog();
         let base = Submap::center(region);

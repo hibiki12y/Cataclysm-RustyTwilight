@@ -309,12 +309,14 @@ impl<'a> World<'a> {
             "invalid habitat for a newborn"
         );
         self.insert_monster(actor, false)?;
-        self.lifecycle
-            .as_mut()
-            .and_then(|life| life.zones.get_mut(&zone))
-            .expect("checked population")
-            .births
-            .push(birth);
+        std::sync::Arc::make_mut(
+            self.lifecycle
+                .as_mut()
+                .and_then(|life| life.zones.get_mut(&zone))
+                .expect("checked population"),
+        )
+        .births
+        .push(birth);
         Ok(slot)
     }
 
@@ -401,7 +403,7 @@ impl<'a> World<'a> {
         let fate = life
             .zones
             .get_mut(&zone)
-            .and_then(|z| z.changed.get_mut(&slot))
+            .and_then(|z| std::sync::Arc::make_mut(z).changed.get_mut(&slot))
             .expect("body record");
         let ready = self.elapsed_moves - fate.waits_from(died_at) >= after;
         if ready {
@@ -430,7 +432,7 @@ impl<'a> World<'a> {
         let turned = life
             .zones
             .get_mut(zone)
-            .and_then(|z| z.changed.get_mut(&slot))
+            .and_then(|z| std::sync::Arc::make_mut(z).changed.get_mut(&slot))
             .context("no whole body")
             .and_then(|fate| {
                 fate.turn(data, rules, now, rot_rate, cause)?;

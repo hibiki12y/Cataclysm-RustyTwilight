@@ -265,10 +265,7 @@ impl World<'_> {
         } else {
             let id = self.zones.active.as_deref().unwrap_or("valley");
             let state = self.lifecycle.as_mut().expect("enabled");
-            let history = state
-                .zones
-                .get_mut(id)
-                .expect("zone")
+            let history = std::sync::Arc::make_mut(state.zones.get_mut(id).expect("zone"))
                 .changed
                 .entry(slot)
                 .or_default();

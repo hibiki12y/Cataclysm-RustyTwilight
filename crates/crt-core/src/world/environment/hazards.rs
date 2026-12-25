@@ -215,7 +215,7 @@ impl World<'_> {
         let Some(fields) = (if active {
             Some(&e.here)
         } else {
-            e.parked.get(zone)
+            e.parked.get(zone).map(std::sync::Arc::as_ref)
         }) else {
             return (0, 0);
         };
