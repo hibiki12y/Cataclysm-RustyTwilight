@@ -569,10 +569,13 @@ fn validate_path(
         use crate::SpecialAttack::{Acid, AcidAccurate, Boomer, SpitSap};
         let origin = trail.origin;
         let range = if let Some(shot) = &trail.gun {
-            let gun = world
-                .map
-                .catalog()
-                .monster_guns()?
+            let catalog = world.map.catalog();
+            let guns = if world.in_wave(crate::world::gates::COMBAT_GUN_PAYLOADS) {
+                catalog.monster_gun_payloads()?
+            } else {
+                catalog.monster_guns()?
+            };
+            let gun = guns
                 .for_kind(id)
                 .iter()
                 .find(|gun| gun.id == shot.attack && gun.weapon == shot.weapon)

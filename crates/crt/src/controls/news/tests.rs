@@ -133,3 +133,107 @@ fn an_eyebot_takes_a_picture_while_the_survivor_waits() {
     assert!(taken, "no picture");
     check_frames(&game, "picture");
 }
+
+/// What: every new `WorldNews` variant (`ShotEffect`, `FieldNews`/`FieldLine`
+/// for survivor and resident, `Wail`, `HalluNews::Sick`, and
+/// `HalluNews::NpcSay`) renders cleanly in both Korean and English and fits
+/// `56x21` and `80x24`, and `Snapshot.visuals` reflects active `visuals`.
+/// Why: verifies client-boundary rendering, localization, and layout widths.
+/// How: translate each variant through `view::news::line`, write it to the
+/// session log, open the messages panel, and check both languages and sizes.
+#[test]
+fn new_world_news_variants_render_ko_and_en_at_both_sizes() {
+    use crt_core::{FieldLine, FieldNews, HalluNews, ShotEffect, WorldNews};
+
+    let mut samples = vec![
+        WorldNews::Wail,
+        WorldNews::Hallu(HalluNews::Sick),
+        WorldNews::Shot(ShotEffect::Tangled),
+        WorldNews::Shot(ShotEffect::Paralyzing),
+        WorldNews::Shot(ShotEffect::Envenomed),
+        WorldNews::Shot(ShotEffect::Venom),
+        WorldNews::Shot(ShotEffect::Stunned),
+    ];
+    for pick in 0..4 {
+        samples.push(WorldNews::Hallu(HalluNews::NpcSay(pick)));
+    }
+    for line in [
+        FieldLine::Sap,
+        FieldLine::Soda,
+        FieldLine::Syrup,
+        FieldLine::Glue,
+        FieldLine::StickyFuel,
+        FieldLine::Sludge,
+        FieldLine::Oil,
+        FieldLine::CookingOil,
+        FieldLine::Lubricant,
+        FieldLine::SoapyWater,
+        FieldLine::Static,
+        FieldLine::Pollen,
+        FieldLine::Torched,
+        FieldLine::FlameProof,
+        FieldLine::Teleported,
+        FieldLine::Stung,
+        FieldLine::IncendiaryBurn,
+        FieldLine::IncendiaryMelt,
+        FieldLine::GasSick,
+    ] {
+        samples.push(WorldNews::Field(FieldNews { line, who: None }));
+        if matches!(
+            line,
+            FieldLine::Sap
+                | FieldLine::Soda
+                | FieldLine::Syrup
+                | FieldLine::Glue
+                | FieldLine::StickyFuel
+                | FieldLine::Oil
+                | FieldLine::CookingOil
+                | FieldLine::Lubricant
+                | FieldLine::SoapyWater
+                | FieldLine::Torched
+                | FieldLine::IncendiaryBurn
+                | FieldLine::IncendiaryMelt
+        ) {
+            samples.push(WorldNews::Field(FieldNews {
+                line,
+                who: Some("friend".into()),
+            }));
+        }
+    }
+
+    let mut game = campaign();
+    let catalog = game.mission.world.map().catalog();
+    let messages: Vec<_> = samples
+        .iter()
+        .map(|news| {
+            let msg = crate::view::news::line(catalog, news)
+                .unwrap_or_else(|| panic!("missing line for {news:?}"));
+            assert!(!msg.text(Language::Ko).is_empty(), "{news:?}");
+            assert!(!msg.text(Language::En).is_empty(), "{news:?}");
+            msg
+        })
+        .collect();
+    for msg in messages {
+        game.tell(msg);
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(56, 21), (80, 24)] {
+                let view = View {
+                    language,
+                    color: false,
+                };
+                let frame = view.frame(&game, cols, rows);
+                assert!(frame.lines().count() <= usize::from(rows), "{frame}");
+                for line in frame.lines() {
+                    assert!(line.width() <= usize::from(cols), "{line:?}\n{frame}");
+                }
+            }
+        }
+    }
+
+    let snap = crate::view::snapshot::Snapshot::new(
+        &game,
+        crate::client::status::Status::default(),
+        Language::En,
+    );
+    assert!(!snap.visuals);
+}

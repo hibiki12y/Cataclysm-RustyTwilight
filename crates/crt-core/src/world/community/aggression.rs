@@ -40,7 +40,9 @@ impl World<'_> {
     /// Turn a resident against the survivor, once. An ally leaves first and
     /// costs the survivor's own faction; anybody else costs theirs.
     pub(in crate::world) fn anger(&mut self, id: u32) {
-        if !self.in_wave(COMBAT_LINE_OF_FIRE) && !self.in_wave(NPC_AGGRESSION) {
+        if (!self.in_wave(COMBAT_LINE_OF_FIRE) && !self.in_wave(NPC_AGGRESSION))
+            || self.is_hallu_npc_id(id)
+        {
             return;
         }
         let Some(npc) = self.npc(id).filter(|n| n.alive() && !n.hostile) else {

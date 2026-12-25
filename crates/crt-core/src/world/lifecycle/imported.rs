@@ -466,11 +466,16 @@ impl World<'_> {
         let slot = self.give_birth(cause, young).ok()?;
         let down = self.advanced_tactics_enabled();
         let until = self.elapsed_moves + DOWN;
+        let cut = body.remains.as_ref().and_then(|c| c.zlave);
+        let thrall =
+            self.in_wave(crate::world::gates::ZOMBIE_THRALLS) && cut == Some(super::Zlave::Bound);
         let index = self
             .zombies
             .binary_search_by_key(&slot, |m| m.spawn_index)
             .ok()?;
         let actor = &mut self.zombies[index];
+        // A body that was cut for this rises as a slave.
+        actor.timers.thrall = thrall;
         if !def.flags.contains("REVIVES_HEALTHY") {
             actor.hp = actor.hp.saturating_sub(state.burnt as u16).max(1);
         }

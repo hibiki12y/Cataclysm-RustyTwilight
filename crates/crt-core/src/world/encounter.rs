@@ -330,7 +330,12 @@ impl<'a> World<'a> {
         let slot = self.next_monster_slot();
         let mut actor = Monster::spawned(slot, position, def, data, seed)?;
         apply(&mut actor)?;
-        let footing = self.map.perch(position);
+        let rock = self.in_wave(crate::world::gates::COMBAT_TEMPLE_TRAPS)
+            && self
+                .map
+                .at(position)
+                .is_some_and(crate::world::traps::temple_rock);
+        let footing = rock || self.map.perch(position);
         let spared = actor
             .native
             .as_ref()

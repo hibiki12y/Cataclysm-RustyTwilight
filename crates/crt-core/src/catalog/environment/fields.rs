@@ -155,6 +155,80 @@ pub(crate) enum Threat {
     Electricity,
 }
 
+/// One row of `intensity_levels[].effects` in `field_type.json`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub(crate) struct FieldEffect {
+    pub effect_id: String,
+    pub body_part: Option<String>,
+    pub intensity: u16,
+    pub min_seconds: u32,
+    pub max_seconds: u32,
+    pub is_environmental: bool,
+    pub immune_in_vehicle: bool,
+    pub immune_inside_vehicle: bool,
+    pub immune_outside_vehicle: bool,
+    pub chance_in_vehicle: u32,
+    pub chance_inside_vehicle: u32,
+    pub chance_outside_vehicle: u32,
+}
+
+impl FieldEffect {
+    pub(super) fn read(row: &Value) -> Result<Self> {
+        let effect_id = row["effect_id"]
+            .as_str()
+            .context("missing field effect_id")?
+            .to_owned();
+        let body_part = row["body_part"]
+            .as_str()
+            .filter(|s| !s.is_empty() && *s != "num_bp")
+            .map(str::to_owned);
+        let intensity = row
+            .get("intensity")
+            .map(|v| serde_json::from_value(v.clone()))
+            .transpose()?
+            .unwrap_or(1);
+        let min_seconds = match row.get("min_duration") {
+            Some(v) => u32::try_from(duration(v).context("invalid field effect min_duration")?)?,
+            None => 1,
+        };
+        let max_seconds = match row.get("max_duration") {
+            Some(v) => u32::try_from(duration(v).context("invalid field effect max_duration")?)?,
+            None => min_seconds,
+        };
+        ensure!(min_seconds <= max_seconds, "invalid field effect duration");
+        let flag = |key| {
+            row.get(key)
+                .map(|v| v.as_bool().with_context(|| format!("invalid {key}")))
+                .transpose()
+                .map(|v| v.unwrap_or(false))
+        };
+        let odds = |key| -> Result<u32> {
+            match row.get(key) {
+                Some(v) => Ok(serde_json::from_value::<u32>(v.clone())?.max(1)),
+                None => Ok(1),
+            }
+        };
+        Ok(Self {
+            effect_id,
+            body_part,
+            intensity,
+            min_seconds,
+            max_seconds,
+            is_environmental: row
+                .get("is_environmental")
+                .map(|v| v.as_bool().context("invalid field effect is_environmental"))
+                .transpose()?
+                .unwrap_or(true),
+            immune_in_vehicle: flag("immune_in_vehicle")?,
+            immune_inside_vehicle: flag("immune_inside_vehicle")?,
+            immune_outside_vehicle: flag("immune_outside_vehicle")?,
+            chance_in_vehicle: odds("chance_in_vehicle")?,
+            chance_inside_vehicle: odds("chance_inside_vehicle")?,
+            chance_outside_vehicle: odds("chance_outside_vehicle")?,
+        })
+    }
+}
+
 /// What a field does apart from hurting: how it moves, what it leaves and
 /// whether BN draws it. The older fingerprints do not cover it.
 #[derive(Clone, Debug, Default, Serialize)]
@@ -277,7 +351,14 @@ impl FieldRules {
             light: vec![0; LEVELS],
             radiation: vec![0; LEVELS],
             burns: vec![(0, 0); LEVELS],
+            effects: vec![Vec::new(); LEVELS],
+            effects_loaded: false,
         }
+    }
+
+    /// Whether any intensity level defines JSON `effects` rows.
+    pub fn has_effects(&self) -> bool {
+        self.effects.iter().any(|rows| !rows.is_empty())
     }
 
     /// Most fields have three intensities, but some have one or two.
@@ -302,6 +383,7 @@ impl FieldRules {
         self.light = vec![0; levels];
         self.radiation = vec![0; levels];
         self.burns = vec![(0, 0); levels];
+        self.effects = vec![Vec::new(); levels];
         Ok(())
     }
 }

@@ -302,7 +302,9 @@ impl GunAttack {
                 }
             } else if matches!(gun.skill.as_str(), "archery" | "throw") {
                 GunPayload::Recoverable
-            } else if shot.damage.iter().any(|d| d.kind == DamageType::Bullet) {
+            } else if shot.damage.iter().any(|d| d.kind == DamageType::Bullet)
+                || shot.flight.disabling.tangle
+            {
                 GunPayload::Bullet
             } else {
                 GunPayload::Beam

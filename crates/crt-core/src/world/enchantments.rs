@@ -164,7 +164,7 @@ impl World<'_> {
     }
 
     /// The active effects of one carried item.
-    fn item_passives(&self, id: u64) -> impl Iterator<Item = &Passive> + '_ {
+    pub(in crate::world) fn item_passives(&self, id: u64) -> impl Iterator<Item = &Passive> + '_ {
         self.instance(id)
             .filter(|item| item.position.is_none() && self.relics_count())
             .map_or(&[][..], |item| self.map.catalog().relic_passives(item.kind))

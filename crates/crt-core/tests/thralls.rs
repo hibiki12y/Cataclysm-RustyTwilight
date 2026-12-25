@@ -3,8 +3,8 @@
 use crt_core::{
     character::CharacterProfile,
     work::{Offer, Target, WorkEnd, Worker},
-    Action, Catalog, Direction, MapSpec, MonsterAttitude, Outcome, PetBagAction, Point, Survivor,
-    Wave, World, Zlave,
+    Action, Calendar, Catalog, Direction, MapSpec, MonsterAttitude, Outcome, PetBagAction, Point,
+    Survivor, Wave, World, Zlave,
 };
 use serde_json::{json, Value};
 use std::{path::Path, sync::OnceLock};
@@ -281,6 +281,52 @@ fn a_slaughtered_thrall_leaves_a_sound_body() {
     assert_eq!((body.damage, body.pulped), (0, false));
     assert!(body.zlave.is_some());
     reload(&w, hands, items);
+}
+
+/// What: putting an animal of the wild down once it is a pet. Why: BN lists
+/// the slaughter for a tame WILDLIFE creature, not only for a thrall. How: the
+/// horse beside the survivor is fed, which tames it, and then slaughtered; a
+/// horse that nobody fed has no such row.
+#[test]
+fn a_tame_animal_of_the_wild_can_be_slaughtered() {
+    let calendar = Calendar::new(28, 12, 14).unwrap();
+    let mut w = empty();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let survivor = Survivor::new(data());
+    w.set_survivor(survivor).unwrap();
+    let mut profile = CharacterProfile::valley(survivor, 15);
+    profile.skills.insert("survival".into(), 1);
+    w.enable_training(&profile).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_lifecycle(3).unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_settlement(calendar).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.enable_environment(calendar, 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.enable_animal_mounts(175).unwrap();
+    w.enable_animal_care().unwrap();
+    for item in ["knife_butcher", "cattlefodder"] {
+        w.give_starting_item(data().item_kind(item).unwrap())
+            .unwrap();
+    }
+    w.spawn_monster(p(2, 1), "mon_horse").unwrap();
+    assert!(!w.can_slaughter_pet(Direction::East));
+    w.feed_animal(Direction::East).unwrap();
+    assert!(w.can_slaughter_pet(Direction::East));
+    let before = w.elapsed_moves();
+    w.slaughter_pet(Direction::East).unwrap();
+    assert_eq!(w.elapsed_moves() - before, 150);
+    assert!(w.monsters().is_empty());
+    let body = w.corpses().next().unwrap();
+    assert_eq!((body.monster.as_str(), body.damage), ("mon_horse", 0));
+    assert_eq!(body.zlave, None);
 }
 
 /// What: a campaign of an older release. Why: released saves must not change.

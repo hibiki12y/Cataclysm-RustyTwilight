@@ -84,6 +84,9 @@ pub(crate) struct Passive {
     /// BN special_vision INFRARED: warm creatures show in the dark.
     #[serde(skip)]
     pub(crate) infrared: bool,
+    /// BN special_vision DRONE_CAM: what a friendly eyebot marked shows.
+    #[serde(skip)]
+    pub(crate) drone_cam: bool,
     /// BN `mutations` granted while this passive applies.
     #[serde(skip)]
     pub(crate) mutations: BTreeSet<String>,
@@ -216,6 +219,11 @@ fn one(effect: &Value) -> Passive {
         .into_iter()
         .flatten()
         .any(|v| v == "INFRARED");
+    passive.drone_cam = effect["special_vision"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|v| v == "DRONE_CAM");
     for id in effect["mutations"]
         .as_array()
         .into_iter()
@@ -272,6 +280,7 @@ fn read(effects: &[Value], named: &BTreeMap<String, Value>) -> Vec<Passive> {
                 same.values.merge(&next.values);
                 same.unsupported.extend(next.unsupported);
                 same.infrared |= next.infrared;
+                same.drone_cam |= next.drone_cam;
                 same.mutations.extend(next.mutations);
                 for (id, intensity) in next.effects {
                     same.effects

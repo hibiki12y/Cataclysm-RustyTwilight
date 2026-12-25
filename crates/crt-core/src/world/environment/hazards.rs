@@ -10,6 +10,7 @@ use ThermalPart::*;
 
 mod contact;
 mod fungus;
+mod residents;
 pub use fungus::FungalInfection;
 mod monsters;
 
@@ -40,7 +41,7 @@ fn roll(rng: &mut Random, low: u16, high: u16) -> u16 {
 
 /// Creature::add_env_effect compares two pools of three-sided dice.
 /// The defender cannot lose once its minimum reaches the attacker's maximum.
-fn penetrates(rng: &mut Random, strength: u16, resistance: u16) -> bool {
+pub(in crate::world) fn penetrates(rng: &mut Random, strength: u16, resistance: u16) -> bool {
     if resistance >= strength * 3 {
         return false;
     }
@@ -568,6 +569,7 @@ impl World<'_> {
             }
         }
         self.new_field_contact(second);
+        self.resident_field_contact(second);
         if self.hp == 0 {
             self.running = false;
         }

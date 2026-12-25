@@ -6,6 +6,7 @@ mod effects;
 #[cfg(feature = "lua")]
 mod scripted;
 mod temple;
+pub(in crate::world) use temple::temple_rock;
 mod utilities;
 pub use deployment::{TrapBlock, TrapChoice};
 mod save;

@@ -136,7 +136,12 @@ impl<'a> World<'a> {
             "monster guns require a new campaign with weapon attacks"
         );
         let data = self.map.catalog();
-        let mut hash = data.monster_guns()?.rules;
+        let guns = if self.in_wave(crate::world::gates::COMBAT_GUN_PAYLOADS) {
+            data.monster_gun_payloads()?
+        } else {
+            data.monster_guns()?
+        };
+        let mut hash = guns.rules;
         if self.in_wave(crate::world::gates::COMBAT_COVER_DAMAGE) {
             hash = data.cover_hash(hash)?;
         }
@@ -144,7 +149,7 @@ impl<'a> World<'a> {
             let mut extra = crate::fingerprint::Fingerprint::new();
             extra.record(&hash)?;
             for def in data.monster_definitions() {
-                for gun in data.monster_guns()?.for_kind(&def.id) {
+                for gun in guns.for_kind(&def.id) {
                     if gun.aim.npc || gun.target_moving_vehicles {
                         extra.record(&(
                             &def.id,

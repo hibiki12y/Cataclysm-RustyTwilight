@@ -62,15 +62,29 @@ impl World<'_> {
     }
 
     /// Resolves post-flight payload effects at `landing`: explosive shells queue
-    /// a blast through [`BlastQueue::push_trap`], and arrows/thrown projectiles
-    /// drop one recoverable item on the landing tile.
-    pub(super) fn finish_gun_payload(&mut self, shot: &Shot<'_>, landing: Point) {
+    /// a blast through [`BlastQueue::push_trap`], arrows/thrown projectiles drop
+    /// one recoverable item, and monster-fired `TANGLE`/`NET_TANGLE` rounds tie
+    /// surrounding targets (`NET_TANGLE`) or drop their `drop` item when not
+    /// already kept on a tangled monster.
+    pub(super) fn finish_gun_payload(&mut self, shot: &Shot<'_>, landing: Point, held: usize) {
         if !self.in_wave(gates::COMBAT_GUN_PAYLOADS) {
             return;
         }
         let Payload::Bullet { round, .. } = shot.payload else {
             return;
         };
+        if self.in_wave(gates::COMBAT_DISABLING_AMMO) && round.shot.flight.disabling.tangle {
+            let drop = self.round_drop(round);
+            if round.shot.flight.disabling.net {
+                self.apply_net_tangle_aoe(landing, drop.as_deref());
+            }
+            if self.bound_monsters() <= held {
+                if let Some(item) = drop.and_then(|id| self.map.catalog().item_kind(&id)) {
+                    let _ = self.place_ground_stack(landing, item, 1);
+                }
+            }
+            return;
+        }
         match round.payload {
             GunPayload::Explosive => {
                 if let Some(stats) = round.shot.explosion {
@@ -88,5 +102,13 @@ impl World<'_> {
             }
             GunPayload::Bullet | GunPayload::Shot { .. } | GunPayload::Beam => {}
         }
+    }
+
+    pub(super) fn round_drop(&self, round: &Round) -> Option<String> {
+        if round.id.is_empty() {
+            return None;
+        }
+        let data = self.map.catalog();
+        data.ammo_stats(data.item_kind(&round.id)?)?.drop.clone()
     }
 }

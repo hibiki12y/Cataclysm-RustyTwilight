@@ -692,6 +692,9 @@ impl World<'_> {
     /// number. With `hurt_part` and [`World::heal_resident`] nobody else
     /// writes the health of a resident in play.
     pub(in crate::world) fn hurt_part(&mut self, id: u32, part: BodyPart, damage: u16) {
+        if self.vanish_hallu_npc(id) {
+            return;
+        }
         let n = self.npc_mut(id);
         let scale = n.max_hp();
         let profile = n.features.profile.as_deref_mut();
@@ -703,6 +706,7 @@ impl World<'_> {
             None => n.hp = n.hp.saturating_sub(damage),
         }
         if !n.alive() {
+            n.features.ails = None;
             n.features.profile = None;
             n.features.defense = None;
             self.release_resident_gear(id);

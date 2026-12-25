@@ -543,6 +543,7 @@ impl World<'_> {
         now: u64,
     ) -> Point {
         let kind = shot.special();
+        let held = self.bound_monsters();
         let mounted = self
             .ridden_animal()
             .is_some_and(|m| shot.defender == Some(Target::Monster(m.spawn_index)));
@@ -807,7 +808,7 @@ impl World<'_> {
         if kind == Some(Acid) && self.hazard_fields_enabled() {
             self.acid_splash(landing);
         }
-        self.finish_gun_payload(shot, landing);
+        self.finish_gun_payload(shot, landing, held);
         landing
     }
 
@@ -920,8 +921,11 @@ impl World<'_> {
             Target::Monster(slot) => Some(slot),
             Target::Resident(id) => {
                 report.part = Some(part);
-                self.hit_resident(id, report, impact);
-                return self.last_passed();
+                let tags = cartridge.map(|c| c.flight.disabling).unwrap_or_default();
+                let lost = self.hit_resident(id, report, impact);
+                let passed = self.last_passed();
+                self.disable_resident(id, tags, part, lost, critical);
+                return passed;
             }
             Target::Vehicle { id, part } => {
                 self.hit_vehicle(id, part, report, impact);
@@ -967,19 +971,41 @@ impl World<'_> {
             if let Some(origin) = origin {
                 self.monster_hit_reaction(slot, origin, dealt, true, now);
             }
+            if let Payload::Bullet { round, .. } = shot.payload {
+                if self.in_wave(gates::COMBAT_GUN_PAYLOADS)
+                    && self.in_wave(gates::COMBAT_DISABLING_AMMO)
+                    && self.in_wave(gates::COMBAT_CONDITIONS)
+                    && round.shot.flight.disabling.any()
+                    && self.monster_index(slot).is_some()
+                {
+                    let drop = self.round_drop(round);
+                    let mut effects = round.shot.flight.disabling.ids();
+                    if drop.is_none() {
+                        effects.remove("TANGLE");
+                    }
+                    let applied = self.apply_disabling_ammo_effects(
+                        slot,
+                        crate::DisablingAmmoHit {
+                            effects: &effects,
+                            damage_dealt: dealt,
+                            critical,
+                            head_shot: part == BodyPart::Head,
+                            drop_item: drop.as_deref(),
+                        },
+                    );
+                    debug_assert!(applied.is_ok(), "{applied:?}");
+                }
+            }
             return Some(passed);
         }
         let buffs = self.martial_bonuses(self.weapon(), now);
         let guard = self.incoming_guard(now, part, impact.units, &buffs, true);
         let part = guard.target(part);
         let previous = self.damage_taken;
-        let tangles = cartridge.is_some_and(|c| c.flight.disabling.tangle);
+        let tags = cartridge.map(|c| c.flight.disabling).unwrap_or_default();
         self.resolve_impact(report, part, impact, false, None, guard);
-        // BN deal_projectile_attack: a net or bolas downs and stuns a person.
-        if tangles && self.hp > 0 && self.in_wave(crate::world::gates::COMBAT_DISABLING_AMMO) {
-            let _ = self.entangle_survivor();
-        }
         let dealt = self.damage_taken.saturating_sub(previous);
+        self.disable_survivor(tags, part, dealt, critical);
         if kind == Some(SpitSap) {
             let protection = self
                 .worn_armor_ids()

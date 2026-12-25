@@ -4,20 +4,22 @@
 //!
 //! Matches BN `Creature::deal_projectile_attack` (`src/creature.cpp:1174-1251`)
 //! and `ballistics.cpp` (`can_be_tangled_by_net`, `tie_monster_with_net`,
-//! `apply_net_tangle_aoe`).
+//! `apply_net_tangle_aoe`). A person takes the same effects, but a net or
+//! bolas only downs and stuns them.
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result};
 
 use crate::{
-    catalog::{CreatureSize, Disabling},
+    catalog::{ContactEffect, CreatureSize, Disabling, EffectPart},
     world::{
         conditions::{Binding, MonsterCondition},
         gates,
+        news::{ShotEffect, WorldNews},
         ranged::flight::Contact,
-        World, MOVES_PER_TURN,
+        ResidentAil, World, MOVES_PER_TURN,
     },
-    AttackReport, BodyPart, MonsterDefinition, Point,
+    AttackReport, BodyPart, CombatCondition, MonsterDefinition, Point,
 };
 
 const POISON_SECONDS: u32 = 5 * 60; // BN 5_minutes
@@ -54,6 +56,16 @@ pub fn beanbag_stun_strength(large: bool, size: CreatureSize) -> u32 {
     }
 }
 
+/// A dose that takes hold every time.
+fn effect(id: &str, seconds: u32) -> ContactEffect {
+    ContactEffect {
+        id: id.to_owned(),
+        chance: 100,
+        part: EffectPart::Whole,
+        seconds,
+    }
+}
+
 /// Map a tangling item id to its `Binding` strength.
 pub fn binding_for_item(item_id: &str) -> Binding {
     match item_id {
@@ -64,7 +76,7 @@ pub fn binding_for_item(item_id: &str) -> Binding {
 }
 
 impl World<'_> {
-    pub(super) fn bound_monsters(&self) -> usize {
+    pub(in crate::world) fn bound_monsters(&self) -> usize {
         self.zombies.iter().filter(|m| m.bound().is_some()).count()
     }
 
@@ -111,6 +123,14 @@ impl World<'_> {
         debug_assert!(applied.is_ok(), "{applied:?}");
     }
 
+    fn disable_roll(&mut self, upper: u64) -> u64 {
+        if self.ranged.is_some() {
+            self.ranged_state().rolls.below(upper)
+        } else {
+            self.combat_state().rolls.below(upper)
+        }
+    }
+
     /// Apply BN disabling ammo effects (`PARALYZEPOISON`, `POISON`,
     /// `BLINDS_EYES`, `BEANBAG`, `LARGE_BEANBAG`, `TANGLE`) to monster `slot`.
     /// No-op when `gates::COMBAT_DISABLING_AMMO` is disabled.
@@ -143,9 +163,7 @@ impl World<'_> {
 
         // BLINDS_EYES: requires head/eyes hit AND damage > 0.
         if hit.effects.contains("BLINDS_EYES") && hit.head_shot && hit.damage_dealt > 0 {
-            let mut rolls = self.ranged_state().rolls;
-            let secs = 3 + rolls.below(8) as u32; // rng(3, 10)
-            self.ranged_state().rolls = rolls;
+            let secs = 3 + self.disable_roll(8) as u32; // rng(3, 10)
             let _ = self.afflict_monster(slot, MonsterCondition::Blind, secs, 1)?;
         }
 
@@ -170,9 +188,7 @@ impl World<'_> {
             if strength > 0 {
                 let min_s = strength / 2;
                 let span = u64::from(strength - min_s) + 1;
-                let mut rolls = self.ranged_state().rolls;
-                let secs = min_s + rolls.below(span) as u32;
-                self.ranged_state().rolls = rolls;
+                let secs = min_s + self.disable_roll(span) as u32;
                 let until = self
                     .elapsed_moves
                     .saturating_add(u64::from(secs) * u64::from(MOVES_PER_TURN));
@@ -183,6 +199,148 @@ impl World<'_> {
             }
         }
         Ok(())
+    }
+
+    fn survivor_env_guard(&self, part: BodyPart) -> u16 {
+        self.worn_armor_ids()
+            .filter_map(|id| {
+                let item = self.instance(id)?.kind;
+                self.armor_stats(item)?.covers(part).then_some(())?;
+                let wear = self.armor_damage(id).unwrap_or(0);
+                Some(self.armor_profile(item)?.environmental_protection(wear))
+            })
+            .fold(0u16, u16::saturating_add)
+    }
+
+    fn resident_env_guard(&self, id: u32, part: BodyPart) -> u16 {
+        self.garments_over(id, part)
+            .into_iter()
+            .map(|(worn, _, profile)| {
+                profile.environmental_protection(self.cargo_damage(worn).unwrap_or(0))
+            })
+            .fold(0u16, u16::saturating_add)
+    }
+
+    /// What a shot that struck the survivor leaves beside its damage.
+    pub(in crate::world) fn disable_survivor(
+        &mut self,
+        tags: Disabling,
+        part: BodyPart,
+        dealt: u16,
+        critical: bool,
+    ) {
+        if !tags.any()
+            || self.hp == 0
+            || !self.in_wave(gates::COMBAT_DISABLING_AMMO)
+            || !self.in_wave(gates::COMBAT_CONDITIONS)
+            || !self.combat_effects_enabled()
+        {
+            return;
+        }
+        // BN ties only animals: a person falls and staggers about.
+        if tags.tangle && matches!(self.entangle_survivor(), Ok(true)) {
+            self.tell_news(WorldNews::Shot(ShotEffect::Tangled));
+        }
+        let guard = self.survivor_env_guard(part);
+        let head = matches!(part, BodyPart::Head | BodyPart::Eyes);
+        let now = self.elapsed_moves;
+        if tags.blinds && head && dealt > 0 {
+            let eyes = self
+                .environmental_protection()
+                .map_or_else(|| self.survivor_env_guard(BodyPart::Eyes), |p| p.eyes);
+            let blind = if dealt > eyes {
+                3 + self.combat_state().rolls.below(8)
+            } else {
+                1 + self.combat_state().rolls.below(3)
+            };
+            if crate::world::environment::penetrates(&mut self.combat_state().rolls, 5, eyes) {
+                self.inflict(CombatCondition::Blinded, now, blind as u16);
+            }
+        }
+        let through = dealt > guard;
+        if tags.paralyze && through {
+            self.afflict_contact(&[effect("paralyzepoison", 300)], part, now);
+            self.tell_news(WorldNews::Shot(ShotEffect::Paralyzing));
+        }
+        if tags.poison && through {
+            if critical {
+                let both = [effect("poison", 300), effect("badpoison", 300)];
+                self.afflict_contact(&both, part, now);
+                self.tell_news(WorldNews::Shot(ShotEffect::Venom));
+            } else {
+                self.afflict_contact(&[effect("poison", 300)], part, now);
+                self.tell_news(WorldNews::Shot(ShotEffect::Envenomed));
+            }
+        }
+        if let Some(turns) = self.stun_of(tags, guard) {
+            self.inflict(CombatCondition::Dazed, now, turns);
+            self.tell_news(WorldNews::Shot(ShotEffect::Stunned));
+        }
+    }
+
+    /// BN `get_stun_srength` less the armor, then rng(s/2, s) turns.
+    fn stun_of(&mut self, tags: Disabling, guard: u16) -> Option<u16> {
+        if !tags.beanbag && !tags.large_beanbag {
+            return None;
+        }
+        let large = !tags.beanbag;
+        let strength =
+            beanbag_stun_strength(large, CreatureSize::Medium).checked_sub(u32::from(guard))?;
+        if strength == 0 {
+            return None;
+        }
+        let low = strength / 2;
+        let turns = low
+            + self
+                .combat_state()
+                .rolls
+                .below(u64::from(strength - low) + 1) as u32;
+        (turns > 0).then_some(turns as u16)
+    }
+
+    /// The same for a resident. `guard` is what their gear keeps out on the
+    /// part that was struck.
+    pub(in crate::world) fn disable_resident(
+        &mut self,
+        id: u32,
+        tags: Disabling,
+        part: BodyPart,
+        dealt: u16,
+        critical: bool,
+    ) {
+        if !tags.any()
+            || !self.disables()
+            || !self
+                .npc(id)
+                .is_some_and(crate::world::community::Npc::alive)
+        {
+            return;
+        }
+        if tags.tangle {
+            self.afflict_resident(id, ResidentAil::Downed, 1);
+            let stun = 3 + self.combat_state().rolls.below(6) as u32;
+            self.afflict_resident(id, ResidentAil::Stunned, stun);
+        }
+        let guard = self.resident_env_guard(id, part);
+        if tags.blinds && matches!(part, BodyPart::Head | BodyPart::Eyes) && dealt > 0 {
+            let eyes = self.resident_env_guard(id, BodyPart::Eyes);
+            if crate::world::environment::penetrates(&mut self.combat_state().rolls, 5, eyes) {
+                self.soil_resident(id, CombatCondition::Blinded);
+            }
+        }
+        let through = dealt > guard;
+        if tags.paralyze && through {
+            self.afflict_resident(id, ResidentAil::Paralyzed, POISON_SECONDS);
+        }
+        if tags.poison && through {
+            self.afflict_resident(id, ResidentAil::Poison, POISON_SECONDS);
+            if critical {
+                self.afflict_resident(id, ResidentAil::BadPoison, POISON_SECONDS);
+            }
+        }
+        if let Some(turns) = self.stun_of(tags, guard) {
+            self.afflict_resident(id, ResidentAil::Stunned, turns.into());
+        }
     }
 
     /// BN `apply_net_tangle_aoe` (`src/ballistics.cpp:251-277`): tie every

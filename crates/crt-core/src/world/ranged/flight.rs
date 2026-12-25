@@ -1197,7 +1197,7 @@ impl World<'_> {
         if critical {
             report.result = HitResult::Critical;
         }
-        self.hit_resident(
+        let lost = self.hit_resident(
             id,
             report,
             Impact {
@@ -1208,9 +1208,13 @@ impl World<'_> {
         );
         // Read before a death adds reports of its own.
         let passed = self.last_passed();
-        if let Some(name) = self.npc(id).filter(|n| !n.alive()).map(|n| n.name.clone()) {
-            self.happened(crate::Happening::KillPerson { name });
-            self.notify_npc_killed();
+        let tags = stats.map_or(load.thrown, |s| s.flight.disabling);
+        self.disable_resident(id, tags, part, lost, critical);
+        if !self.is_hallu_npc_id(id) {
+            if let Some(name) = self.npc(id).filter(|n| !n.alive()).map(|n| n.name.clone()) {
+                self.happened(crate::Happening::KillPerson { name });
+                self.notify_npc_killed();
+            }
         }
         passed
     }

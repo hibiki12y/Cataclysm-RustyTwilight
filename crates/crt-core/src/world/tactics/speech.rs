@@ -13,15 +13,23 @@ use super::{
     named::{always, declared, AttackText, Handles, NamedAttack, Performed, Plan, Turn},
     World,
 };
-use crate::world::{combat::Target, gates, timed_events::TimedEventKind, MOVES_PER_TURN};
+use crate::world::{
+    combat::Target, gates, timed_events::TimedEventKind, WorldNews, MOVES_PER_TURN,
+};
+use crate::MonsterAttitude;
 use std::borrow::Cow;
 
 /// Visual range of an eyebot (BN `within_visual_range( z, 6 )`).
 const EYEBOT_RANGE: u16 = 6;
 /// Volume of the robotic voice of an eyebot.
 const PHOTO_VOLUME: u8 = 80;
+/// Volume and moves of the wail of a shrieking parrot.
+const WAIL_VOLUME: u8 = 120;
+const WAIL_COST: u64 = 40;
 /// Moves that the photograph takes.
 const PHOTO_COST: u32 = 150;
+/// How far a friendly eyebot marks targets.
+const MARK_RANGE: u16 = 25;
 
 /// An officer: the trait, the badge, how often the eyebot leaves (one in this
 /// many) and what it says when it leaves or stays.
@@ -139,17 +147,32 @@ fn both((ko, en): (&'static str, &'static str)) -> AttackText {
     AttackText::new(ko, en)
 }
 
+fn is_friendly(actor: &crate::Monster<'_>) -> bool {
+    actor.on_survivors_side() || actor.mood().friendly
+}
+
 impl World<'_> {
     /// BN `parrot_common`: one line of the species, as loud as the data says.
     fn parrot(&mut self, turn: &Turn<'_>) -> Performed {
         let Some(index) = self.monster_index(turn.slot) else {
             return Performed::No;
         };
+        // BN wails while it shrieks, and the cooldown does not restart.
+        let turn_moves = u64::from(MOVES_PER_TURN);
+        let next = turn.now.div_ceil(turn_moves) * turn_moves + 1;
+        if self.shrieking(index, turn.now) {
+            let actor = &mut self.zombies[index];
+            actor.credit = actor.credit.saturating_sub(WAIL_COST * turn_moves);
+            let at = actor.position;
+            self.noise(at, WAIL_VOLUME, turn.now);
+            if distance(at, self.player) <= u16::from(WAIL_VOLUME) {
+                self.tell_news(WorldNews::Wail);
+            }
+            return Performed::Rest(next);
+        }
         // One try in a turn, however many parts its moves are paid in: after a
         // failed one the attack rests until the next turn begins.
         if self.combat_state().rolls.below(20) != 0 {
-            let turn_moves = u64::from(MOVES_PER_TURN);
-            let next = turn.now.div_ceil(turn_moves) * turn_moves + 1;
             return Performed::Rest(next);
         }
         let (at, kind) = {
@@ -191,17 +214,20 @@ impl World<'_> {
         Some(self.item_id(item.kind))
     }
 
-    /// A police eyebot that sees the survivor nearby. A friendly one only
-    /// marks targets in BN, which CRT does not have.
+    /// A police eyebot that sees the survivor nearby, or any friendly one,
+    /// which marks targets instead.
     fn photo_plan(&self, turn: &Turn<'_>) -> Option<Plan> {
         let actor = &self.zombies[self.monster_index(turn.slot)?];
+        if is_friendly(actor) {
+            return Some(Plan::default());
+        }
         let police = actor
             .definition
             .or_else(|| self.monster_definition(actor.kind))
             .is_some_and(|d| d.flags.contains("POLICE_EYEBOT"));
         let sees = distance(actor.position, self.player) <= EYEBOT_RANGE
-            && self.map.sees(actor.position, self.player);
-        if !police || !sees || actor.on_survivors_side() {
+            && self.sees(actor.position, self.player);
+        if !police || !sees {
             return None;
         }
         let officer = self.verified_officer().is_some();
@@ -215,10 +241,39 @@ impl World<'_> {
         })
     }
 
+    /// BN `photograph` of a friendly eyebot: mark every foe that it sees
+    /// within 25 squares for 15 to 30 turns.
+    fn mark_targets(&mut self, index: usize, now: u64) -> Performed {
+        let at = self.zombies[index].position;
+        let foes: Vec<usize> = (0..self.zombies.len())
+            .filter(|&i| {
+                let m = &self.zombies[i];
+                i != index
+                    && !is_friendly(m)
+                    && m.attitude(self.player) == MonsterAttitude::Attack
+                    && distance(at, m.position) <= MARK_RANGE
+                    && self.sees(at, m.position)
+            })
+            .collect();
+        for i in foes {
+            let turns = 15 + self.combat_state().rolls.below(16);
+            let end = now + turns * u64::from(MOVES_PER_TURN);
+            let timers = &mut self.zombies[i].timers;
+            timers.marked_until = timers.marked_until.max(end);
+        }
+        Performed::Saying(both((
+            "드론이 주변을 훑어봅니다.",
+            "It scans the surrounding area.",
+        )))
+    }
+
     fn photograph(&mut self, turn: &Turn<'_>) -> Performed {
         let Some(index) = self.monster_index(turn.slot) else {
             return Performed::No;
         };
+        if is_friendly(&self.zombies[index]) {
+            return self.mark_targets(index, turn.now);
+        }
         if let Some(officer) = self.verified_officer() {
             if officer.leave > 1 && self.combat_state().rolls.below(officer.leave) != 0 {
                 return Performed::Saying(both(officer.stays));

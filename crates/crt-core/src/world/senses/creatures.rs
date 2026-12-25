@@ -93,7 +93,29 @@ impl World<'_> {
     /// Whether the survivor can currently see `monster`, combining square
     /// visibility with `NIGHT_INVISIBILITY` and `CAMOUFLAGE`.
     pub fn can_see_monster(&self, monster: &Monster<'_>) -> bool {
-        self.can_see(monster.position) && !self.monster_hidden(monster)
+        self.drone_shows(monster) || self.can_see(monster.position) && !self.monster_hidden(monster)
+    }
+
+    /// BN `Character::sees`: a creature that a friendly eyebot marked shows to
+    /// whoever has a drone camera view, also through walls.
+    fn drone_shows(&self, monster: &Monster<'_>) -> bool {
+        self.in_wave(gates::ROBOT_SOCIAL)
+            && monster.timers.marked_until > self.elapsed_moves
+            && self.drone_view()
+    }
+
+    fn drone_view(&self) -> bool {
+        self.items.batches().any(|(first, batch)| {
+            batch.position.is_none()
+                && (self
+                    .item_definition(batch.kind)
+                    .is_some_and(|d| d.flags.contains("DRONE_CAM"))
+                    || (0..batch.units())
+                        .flat_map(|n| self.item_passives(first + u64::from(n)))
+                        .any(|p| p.drone_cam))
+        }) || self
+            .installed_bionics()
+            .any(|(b, _)| b.drone_cam || b.drone_cam_active && self.bionic_active(&b.id))
     }
 }
 

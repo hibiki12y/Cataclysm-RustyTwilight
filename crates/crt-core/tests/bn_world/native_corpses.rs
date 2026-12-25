@@ -964,3 +964,46 @@ fn native_corpses_of_an_earlier_game_ignore_bled() {
     assert!(!bare.1.is_null());
     assert_eq!(import(json!(["BLED"])), bare);
 }
+
+/// What: a body of a BN save that is cut into a slave rises as one, also after
+/// a save and resume in between. Why: the bodies of a save rise by their own
+/// path, which did not look at the cut. How: a skilled survivor with a scalpel
+/// stands on a zombie body, cuts it, steps away and waits for it to get up.
+#[test]
+fn a_cut_body_of_a_save_rises_as_a_slave() {
+    let bound = (0..20).find_map(|n| {
+        let files = yard(&[(0, 0, body("mon_zombie", 24 * HOUR - 300 - n, json!({})))]);
+        edit_native(&files, "test.sav", |s| {
+            s["player"]["skills"] = json!({"survival":{"level":10},"firstaid":{"level":10}});
+            s["player"]["worn"] = json!([{"typeid":"backpack"}]);
+            s["player"]["inv"] = json!([{"typeid":"scalpel"}]);
+        });
+        let save = files.load().unwrap();
+        let mut w = play(&save);
+        let slot = corpse(&w, 0, 0).unwrap().slot;
+        let offer = w
+            .work_offers(Worker::Survivor, &Target::Corpse(slot))
+            .into_iter()
+            .find(|o| o.job.id == "make_zombie_slave")
+            .expect("offered");
+        let report = w
+            .start_work("make_zombie_slave", offer.order, u32::MAX)
+            .unwrap();
+        assert_eq!(report.end, WorkEnd::Finished);
+        let cut = corpse(&w, 0, 0).and_then(|c| c.zlave) == Some(crt_core::Zlave::Bound);
+        cut.then_some((save, w))
+    });
+    let (save, mut w) = bound.expect("a bound body");
+    w = resume(&save, &w);
+    assert_eq!(
+        w.apply(crt_core::Action::Step(crt_core::Direction::East)),
+        Outcome::Moved
+    );
+    w.advance_time(3 * CHECK * SECOND).unwrap();
+    let w = resume(&save, &w);
+    assert!(corpse(&w, 0, 0).is_none(), "it got up");
+    assert_eq!(w.monsters().len(), 1);
+    let saved = state(&w);
+    let actor = saved.pointer("/zones/0/monsters/0").unwrap();
+    assert!(actor.to_string().contains("\"thrall\":true"), "{actor}");
+}

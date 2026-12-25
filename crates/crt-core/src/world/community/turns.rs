@@ -233,6 +233,8 @@ impl World<'_> {
         self.practice_swing(lesson, true);
         if self.npc(id).expect("hostile NPC").alive() {
             Outcome::Hit
+        } else if self.is_hallu_npc_id(id) {
+            Outcome::Killed
         } else {
             // A mech strikes for its pilot, and BN's event needs a
             // character as the killer (`npc.cpp:2821`).
@@ -343,6 +345,9 @@ impl World<'_> {
         report: &mut AttackReport,
         impact: Impact<'_>,
     ) -> u16 {
+        if self.vanish_hallu_npc(id) {
+            return 0;
+        }
         match report.part {
             Some(part)
                 if report.source == AttackSource::Projectile
@@ -392,6 +397,9 @@ impl World<'_> {
     /// Lost health without a report, such as from hunger. New attacks use
     /// [`World::hit_resident`].
     pub(in crate::world) fn hurt_npc(&mut self, id: u32, damage: u16) {
+        if self.vanish_hallu_npc(id) {
+            return;
+        }
         self.pain_of_loss(id, damage);
         self.hurt_part(id, BodyPart::Torso, damage);
     }
@@ -473,6 +481,9 @@ impl World<'_> {
     }
 
     fn live_on_stores(&mut self, id: u32, start: u64) {
+        if self.is_hallu_npc_id(id) {
+            return;
+        }
         if self.in_wave(crate::world::gates::NPC_SURVIVAL) {
             return self.live(id, start);
         }
@@ -607,6 +618,7 @@ impl World<'_> {
             .saturating_sub(if infection { 80 } else { 0 })
             .saturating_sub(npc.needs.speed_penalty())
             .saturating_sub(u32::from(npc.web_speed_penalty()))
+            .saturating_sub(npc.ail_speed_penalty(self.elapsed_moves))
             .max(25)
     }
 
@@ -769,6 +781,11 @@ impl World<'_> {
             self.struggle_resident_web(id, strength);
             return;
         }
+        let step = self.resident_stumble(id, from, step);
+        if step == from {
+            self.npc_mut(id).moves = 0;
+            return;
+        }
         // BN asks the wall of a slanted vehicle before it looks at who is
         // behind it.
         if self.vehicle_wall(from, step)
@@ -803,6 +820,7 @@ impl World<'_> {
                 n.position = step;
                 self.spoil_aim(id);
                 self.enter_resident_web(id);
+                self.resident_slips(id);
                 self.maybe_close_door(id, from);
             }
         } else if doors && self.vehicle_at(step).is_some() {

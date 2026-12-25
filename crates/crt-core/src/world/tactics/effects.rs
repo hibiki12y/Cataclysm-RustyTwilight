@@ -138,7 +138,9 @@ impl CombatEffects {
                 kind != Glowing || bursts,
                 "glowing goo requires bile bursts"
             );
-            let inhaled = kind == BadlyPoisoned || (kind == Poisoned && self.inhaled_poison);
+            let inhaled = kind == Poisoned && self.inhaled_poison
+                || kind == BadlyPoisoned
+                    && !world.in_wave(super::super::gates::COMBAT_DISABLING_AMMO);
             let limit = if inhaled {
                 data.gas_duration(kind)
             } else {
@@ -157,6 +159,21 @@ impl CombatEffects {
                                 && world.in_wave(super::super::gates::COMBAT_KNOCKBACK)
                             {
                                 4
+                            } else {
+                                0
+                            },
+                        )
+                        .max(
+                            if world.in_wave(super::super::gates::COMBAT_DISABLING_AMMO) {
+                                match kind {
+                                    // `TANGLE` downs for 1s and stuns 3..=8s; `LARGE_BEANBAG` stuns up to 16s;
+                                    // `POISON` lasts 300s without ailments; `BLINDS_EYES` lasts up to 10s.
+                                    Dazed => 16,
+                                    Downed => 1,
+                                    Poisoned | BadlyPoisoned => 300,
+                                    Blinded => 10,
+                                    _ => 0,
+                                }
                             } else {
                                 0
                             },
@@ -547,14 +564,30 @@ impl World<'_> {
             Leap => range > 1 && self.leap_target(actor.position, def, profile).is_some(),
             Tazer => !actor.disarmed(),
             RangedPull => actor.timers.holding_until <= now,
-            ShriekStun => actor.special_ready_at(ShriekAlert).is_some_and(|t| {
-                let cooldown = def.tactics.advanced[&ShriekAlert].cooldown;
-                let began = t.saturating_sub(u64::from(cooldown) * SECOND);
-                t > now && now.saturating_sub(began) < 60 * SECOND
-            }),
+            ShriekStun => self.shrieking(index, now),
             _ => true,
         }
     }
+    /// BN `effect_shrieking`: the minute that follows a shriek alert.
+    pub(super) fn shrieking(&self, index: usize, now: u64) -> bool {
+        let actor = &self.zombies[index];
+        let def = actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind));
+        let Some(cooldown) = def
+            .and_then(|d| d.tactics.advanced.get(&SpecialAttack::ShriekAlert))
+            .map(|a| a.cooldown)
+        else {
+            return false;
+        };
+        actor
+            .special_ready_at(SpecialAttack::ShriekAlert)
+            .is_some_and(|t| {
+                let began = t.saturating_sub(u64::from(cooldown) * SECOND);
+                t > now && now.saturating_sub(began) < 60 * SECOND
+            })
+    }
+
     /// BN's `requires_grab`: the survivor is held by anybody, or this monster
     /// has a grip. Older campaigns ask for its own grip alone.
     pub(super) fn grip_met(&self, index: usize, now: u64) -> bool {
