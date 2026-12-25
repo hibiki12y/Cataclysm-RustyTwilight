@@ -11,7 +11,7 @@ mod bile;
 pub(in crate::world) use bile::{seeps_through, BURST_DAZE};
 
 impl World<'_> {
-    pub(super) fn release_death_fields(&mut self, actor: &Monster<'_>) {
+    pub(in crate::world) fn release_death_fields(&mut self, actor: &Monster<'_>) {
         if !self.death_effects_enabled() {
             return;
         }

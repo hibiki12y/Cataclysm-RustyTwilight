@@ -1,6 +1,6 @@
 //! A migrant keeps its native map and spawn slot for regeneration, even
 //! when it dies elsewhere. A local slot orders turns and identifies bodies.
-mod hordes;
+pub(super) mod hordes;
 mod offscreen;
 mod pursuit;
 pub use hordes::HordeSighting;

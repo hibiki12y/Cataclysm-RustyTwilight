@@ -440,7 +440,12 @@ fn find_fuse_target(world: &World<'_>, actor_slot: usize) -> Option<usize> {
         return None;
     }
     world.zombies.iter().find_map(|other| {
-        if other.spawn_index == actor_slot || other.hp == 0 || distance(origin, other.position) > 1
+        if other.spawn_index == actor_slot
+            || other.hp == 0
+            || other.summon.is_some()
+            || other.is_hallucination()
+            || world.ridden_slot() == Some(other.spawn_index)
+            || distance(origin, other.position) > 1
         {
             return None;
         }
@@ -486,6 +491,13 @@ fn perform_zombie_fuse(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> P
     if actor_idx == prey_idx {
         return Performed::No;
     }
+    let prey = &world.zombies[prey_idx];
+    if prey.summon.is_some()
+        || prey.is_hallucination()
+        || world.ridden_slot() == Some(prey.spawn_index)
+    {
+        return Performed::No;
+    }
     let prey_hp = world.zombies[prey_idx].hp;
     let prey_max_hp = world.zombies[prey_idx].max_hp();
     let max_hp = world.zombies[actor_idx].max_hp();
@@ -507,7 +519,13 @@ fn perform_zombie_fuse(world: &mut World<'_>, turn: &Turn<'_>, plan: &Plan) -> P
     }
     // Remove absorbed monster cleanly with no corpse and no death drops.
     world.record_death(prey_idx, false, true, 0);
-    world.zombies.remove(prey_idx);
+    let slain = world.zombies.remove(prey_idx);
+    if let Some((uid, origin)) = slain.native.as_ref().and_then(|m| m.mission) {
+        world.record_native_kill(uid, origin);
+    }
+    world.record_horde_kill(&slain);
+    world.record_field_kill(slain.spawn_index);
+    world.release_death_fields(&slain);
     Performed::Saying(AttackText::new(
         "주변의 시체와 융합합니다.",
         "Fuses with a nearby zombie.",
@@ -577,6 +595,7 @@ fn perform_evolve_kill_strike(world: &mut World<'_>, turn: &Turn<'_>, plan: &Pla
                     if let Some(next_id) = next_id {
                         if let Some(next_def) = world.map.catalog().monster_definition(&next_id) {
                             world.zombies[idx].transform(next_def);
+                            world.zombies[idx].timers.evolved_form = Some(next_id);
                             // Acceptance: evolved HP never exceeds the new species' max_hp.
                             let max_hp = world.zombies[idx].max_hp();
                             world.zombies[idx].hp = world.zombies[idx].hp.min(max_hp);
@@ -828,5 +847,136 @@ mod tests {
         let idx = w.monster_index(drone_slot).unwrap();
         assert_eq!(w.zombies[idx].kind.id(), "mon_leech_pod_cluster");
         assert!(w.zombies[idx].hp <= w.zombies[idx].max_hp());
+    }
+
+    /// What: `ZOMBIE_FUSE` ignores summons, hallucinations, and ridden mounts.
+    /// Why: fusing any of those bypassed mount release or corrupted lifecycle
+    /// kill counts on reload. How: place each beside a hurt devourer and check
+    /// both `find_fuse_target` and `perform_zombie_fuse` leave them intact.
+    #[test]
+    fn zombie_fuse_skips_summon_hallucination_and_ridden_mount() {
+        let data = catalog();
+        let mut w = setup(
+            &data,
+            &[("mon_devourer", at(4, 7)), ("mon_zombie", at(5, 7))],
+        );
+        w.zombies[0].hp = 100;
+        let dev_slot = w.zombies[0].spawn_index;
+        let prey_slot = w.zombies[1].spawn_index;
+        let attack = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        let turn = dummy_turn(dev_slot, w.elapsed_moves, Some(Target::Player), &attack);
+        let forced = Plan {
+            cost: 200,
+            target: Some(Target::Monster(prey_slot)),
+            square: Some(at(5, 7)),
+        };
+
+        // Summon.
+        w.zombies[1].summon = Some(
+            serde_json::from_value(json!({
+                "friendly": true,
+                "spell": "summon_zombie",
+                "level": 1,
+                "cast_at": 0,
+                "until": 1000,
+            }))
+            .unwrap(),
+        );
+        assert_eq!(find_fuse_target(&w, dev_slot), None);
+        assert_eq!(perform_zombie_fuse(&mut w, &turn, &forced), Performed::No);
+        assert_eq!(w.zombies.len(), 2);
+
+        // Hallucination.
+        w.zombies[1].summon = None;
+        w.zombies[1].hallucination = Some(crate::world::hallucinations::Hallucination {
+            kind: "mon_zombie".to_owned(),
+            born_at: 0,
+        });
+        assert_eq!(find_fuse_target(&w, dev_slot), None);
+        assert_eq!(perform_zombie_fuse(&mut w, &turn, &forced), Performed::No);
+        assert_eq!(w.zombies.len(), 2);
+        w.zombies[1].hallucination = None;
+
+        // Ridden mount.
+        w.mounts = Some(
+            serde_json::from_value(json!({
+                "rules": 0,
+                "height": 175,
+                "slot": prey_slot,
+            }))
+            .unwrap(),
+        );
+        assert_eq!(find_fuse_target(&w, dev_slot), None);
+        assert_eq!(perform_zombie_fuse(&mut w, &turn, &forced), Performed::No);
+        assert_eq!(w.zombies.len(), 2);
+    }
+
+    /// What: `EVOLVE_KILL_STRIKE` persists `evolved_form` across snapshot
+    /// save/restore and rejects invalid targets or conflicting transforms.
+    /// Why: unrecorded `transform` calls failed `"monster rules changed"` on
+    /// reload. How: run the strike, round-trip snapshot, and tamper the form.
+    #[test]
+    fn evolve_kill_strike_round_trips_snapshot_and_rejects_tamper() {
+        let data = catalog();
+        let initial = setup(
+            &data,
+            &[("mon_leech_root_drone", at(4, 7)), ("mon_zombie", at(5, 7))],
+        );
+        let mut w = initial.clone();
+        let drone_slot = w.zombies[0].spawn_index;
+        let z_slot = w.zombies[1].spawn_index;
+        w.zombies[1].hp = 1;
+        let attack = w.zombies[0]
+            .definition
+            .unwrap()
+            .tactics
+            .declared
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        let turn = dummy_turn(
+            drone_slot,
+            w.elapsed_moves,
+            Some(Target::Monster(z_slot)),
+            &attack,
+        );
+        let plan = prepare_evolve_kill_strike(&w, &turn).expect("strike plan");
+        perform_evolve_kill_strike(&mut w, &turn, &plan);
+        let snap = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+        let mut back = initial.clone();
+        back.restore_snapshot(
+            &serde_json::from_value(snap.clone()).unwrap(),
+            |_| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(
+            back.zombies[back.monster_index(drone_slot).unwrap()]
+                .kind
+                .id(),
+            "mon_leech_pod_cluster"
+        );
+        let mut bad = snap.clone();
+        bad["zones"][0]["monsters"][0]["timers"]["evolved_form"] = json!("mon_devourer");
+        assert!(initial
+            .clone()
+            .restore_snapshot(&serde_json::from_value(bad).unwrap(), |_| unreachable!())
+            .is_err());
+        let mut conflict = snap;
+        conflict["zones"][0]["monsters"][0]["timers"]["boss_form"] = json!("mon_zombie_dancer");
+        assert!(initial
+            .clone()
+            .restore_snapshot(&serde_json::from_value(conflict).unwrap(), |_| {
+                unreachable!()
+            })
+            .is_err());
     }
 }

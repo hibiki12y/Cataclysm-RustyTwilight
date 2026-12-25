@@ -25,7 +25,7 @@ use std::{
 pub use sightings::HordeSighting;
 use underground::Tunnels;
 
-pub(super) const ORIGIN: &str = "horde";
+pub(in crate::world::lifecycle) const ORIGIN: &str = "horde";
 const PERIOD: u64 = 150 * MOVES_PER_TURN as u64;
 const LIMIT: usize = 1024;
 // One frontier region is two 12-square submaps on each axis. The original
