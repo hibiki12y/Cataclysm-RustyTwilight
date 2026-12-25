@@ -236,7 +236,7 @@ fn a_marker_writes_on_the_floor_and_on_an_item() {
     let mut game = reload(&game);
     keys(&mut table, &mut game, &format!("`{way}."));
     check_frames(&game, said("SAFE", "SAFE"));
-    keys(&mut table, &mut game, "\u{1b}\u{1b}");
+    keys(&mut table, &mut game, "\u{1b}");
 
     open(&mut table, &mut game);
     act(&mut table, &mut game, row, 'i');

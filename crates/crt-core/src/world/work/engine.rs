@@ -943,12 +943,15 @@ impl World<'_> {
             let before = self.watch();
             let finish = (job.finish)(self, work)?;
             report.said.extend(finish.said);
-            if self.hp == 0 || work.zone != self.active_zone() {
+            if self.hp == 0 {
                 break Ending::dropped(WorkEnd::Disturbed);
             }
             let Some(moves) = finish.next else {
                 break Ending::dropped(WorkEnd::Finished);
             };
+            if work.zone != self.active_zone() {
+                break Ending::dropped(WorkEnd::Disturbed);
+            }
             (work.total, work.worked, work.part, work.beat) = (moves, 0, 0, None);
             idle += 1;
             ensure!(idle <= IDLE_STRETCHES, "the job {} never ends", job.id);
