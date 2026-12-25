@@ -146,7 +146,10 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         ('i', _) => page(Key::First),
         ('c', Key::Item(id)) => page(Key::Compare(id)),
         ('n', Key::Item(id)) => page(Key::Places(id)),
-        ('m' | 'l', _) => Ok(Step::Square {
+        ('m', _) => Ok(Step::Square {
+            from: place(world, key).context("it has no square")?,
+        }),
+        ('l', _) => Ok(Step::ChangedSquare {
             from: place(world, key).context("it has no square")?,
         }),
         ('e', _) => {

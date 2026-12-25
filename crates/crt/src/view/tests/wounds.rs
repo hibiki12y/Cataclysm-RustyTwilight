@@ -292,3 +292,40 @@ fn treatment_on_the_last_turn_keeps_the_result_and_elapsed_time() {
         }
     }
 }
+
+/// Checks: `TREAT WOUNDS` displays a prominent danger warning when a visible hostile
+/// monster is within two tiles of the survivor, and omits it when no hostile is near.
+/// Why: guards against `B-10` multi-turn bandaging silently soaking hits with no warning.
+/// How: open `Mode::Treat` in a calm campaign shelter start (no nearby hostile) and in
+/// `prison()` (zombie adjacent at `(20, 12)`), checking both Korean and English frames.
+#[test]
+fn treatment_panel_warns_when_hostile_is_nearby() {
+    let (data, maps) = populated_catalog();
+    let mut calm = Session::new(
+        Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    calm.key('f').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&calm, lang, 80, 24);
+        assert!(
+            !screen.contains(lang.text("적 근접", "hostile nearby")),
+            "{screen}"
+        );
+    }
+    let mut threatened = injured(Some(cut(BodyPart::LegL)), true);
+    threatened.key('f').unwrap();
+    for lang in [Language::Ko, Language::En] {
+        let screen = sized_frame(&threatened, lang, 80, 24);
+        assert!(
+            screen.contains(lang.text("적 근접", "hostile nearby")),
+            "{screen}"
+        );
+    }
+}

@@ -38,7 +38,8 @@ fn percent(work: &Work) -> u64 {
 impl Language {
     pub(crate) fn work_list(self, game: &Session) -> ListPanel {
         let world = &game.mission.world;
-        self.work_rows(game, world.nearby_offers(), world.current_work())
+        let offers = crate::controls::homestead::work::nearby_menu_offers(world);
+        self.work_rows(game, offers, world.current_work())
     }
 
     /// The rows of these offers: the paused work first, then what can be done,

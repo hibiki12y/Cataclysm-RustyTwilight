@@ -328,3 +328,43 @@ fn projected_mapgen_id_sweep() {
         }
     }
 }
+
+/// Checks: `prepare_start` never stamps non-surface candidates (`sloc_apartments_rooftop`
+/// rooftop tiles or `sloc_subway` tracks) flat onto the `Z+0` valley map.
+/// Why: BN rooftop and subway starts live on `z != 0`; placing them on `z == 0` broke
+/// roads and trees on Dusk Valley.
+/// How: prepare both locations on a fresh valley with the checkout catalog and assert
+/// the chosen surface map is not a rooftop/subway candidate and falls back cleanly.
+#[test]
+fn non_surface_rooftop_and_subway_never_stamp_onto_surface() {
+    let (data, maps, chars) = checkout();
+    let sites = data.site_catalog().unwrap();
+    for (location, forbidden) in [
+        (
+            "sloc_apartments_rooftop",
+            &[
+                "apartments_con_tower_114",
+                "apartments_con_tower_014",
+                "apartments_con_tower_104",
+                "apartments_con_tower_004",
+            ][..],
+        ),
+        ("sloc_subway", &["subway"][..]),
+    ] {
+        let region = Overmap::new(42);
+        let mut world = World::new(region.generate(data).unwrap(), point(60, 60)).unwrap();
+        let candidates = chars.start_maps(location, data, maps);
+        let prepared = sites
+            .prepare_start(&mut world, &region, maps, location, &candidates)
+            .unwrap();
+        assert!(
+            !forbidden.contains(&prepared.site.map.as_str()),
+            "{location} stamped onto surface as {}",
+            prepared.site.map
+        );
+        assert!(
+            prepared.site.fallback || prepared.stairs.is_some(),
+            "{location}"
+        );
+    }
+}

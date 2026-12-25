@@ -35,7 +35,8 @@ pub(in crate::world) const LIGHT: Job = Job {
         let Some(p) = world.ignition_site(worker, target) else {
             return Vec::new();
         };
-        let burns = world.fuel_at(p).is_some() || world.refuel_spot().is_some();
+        let open = world.map.at(p).is_some_and(|c| c.move_cost().is_some());
+        let burns = open && (world.fuel_at(p).is_some() || world.refuel_spot().is_some());
         if burns && p != world.player && world.firestarter_in_reach() {
             vec![Choice::default()]
         } else {

@@ -224,6 +224,14 @@ pub(crate) fn seconds(moves: u64) -> String {
     format!("{}.{:02}", moves / rate, moves % rate)
 }
 
+fn wall_connects_east(ch: char) -> bool {
+    matches!(ch, '─' | '┌' | '└' | '├' | '┬' | '┴' | '┼')
+}
+
+fn wall_connects_west(ch: char) -> bool {
+    matches!(ch, '─' | '┐' | '┘' | '┤' | '┬' | '┴' | '┼')
+}
+
 /// Retain subgram weights so both lists and the inventory show the same total.
 fn grams(mg: u64) -> String {
     if mg % 1000 == 0 {
@@ -465,7 +473,12 @@ impl View {
         let location;
         let (color, text) = match phase {
             _ if game.tutorial().is_some() && !phase.finished() => {
-                (WATER, tr("튜토리얼", "Tutorial"))
+                location = format!(
+                    "{}  Z{:+}",
+                    tr("튜토리얼", "Tutorial"),
+                    game.world.elevation()
+                );
+                (WATER, location.as_str())
             }
             Phase::FindBattery | Phase::ReachRelay if game.in_sector() => {
                 let id = game.sector_id().expect("active sector");
@@ -1736,8 +1749,8 @@ impl View {
         // Preserve the original relay view. Follow the player on larger maps and clamp at edges.
         let wide = cols >= 76;
         // Four columns separate the map from the left edge and the sidebar.
-        let width =
-            (cols.saturating_sub(SIDEBAR_COLS + 4) / if wide { 2 } else { 1 }).min(map.width());
+        let avail_width = cols.saturating_sub(SIDEBAR_COLS + 4) / if wide { 2 } else { 1 };
+        let width = avail_width.min(map.width());
         let height = rows.saturating_sub(7).min(map.height());
         let player = game.world.player();
         let signs = panels::signs(session);
@@ -1885,14 +1898,32 @@ impl View {
                 let blazing = marker.is_none()
                     && monster.is_some_and(|m| !self.color && on_fire(&game.world, m));
                 if wide {
+                    let east_connects = pos.neighbor(Direction::East).is_some_and(|e| {
+                        let e_in_sight = !game.world.senses_enabled() || gaze.sees(e);
+                        let (here_wall, here_auto) = if !hidden {
+                            let wall = cell.terrain.connect_group.as_deref() == Some("WALL");
+                            (
+                                wall,
+                                wall && cell.terrain.flags.contains("AUTO_WALL_SYMBOL"),
+                            )
+                        } else {
+                            let sym = game.world.remembered(pos).is_some_and(wall_connects_east);
+                            (sym, sym)
+                        };
+                        let (east_wall, east_auto) = if e_in_sight {
+                            map.at(e).map_or((false, false), |c| {
+                                let wall = c.terrain.connect_group.as_deref() == Some("WALL");
+                                (wall, wall && c.terrain.flags.contains("AUTO_WALL_SYMBOL"))
+                            })
+                        } else {
+                            let sym = game.world.remembered(e).is_some_and(wall_connects_west);
+                            (sym, sym)
+                        };
+                        here_wall && east_wall && (here_auto || east_auto)
+                    });
                     if blazing {
                         row.push('▲');
-                    } else if !hidden
-                        && cell.terrain.connect_group.as_deref() == Some("WALL")
-                        && map.connects(pos, Direction::East)
-                        && (!game.world.senses_enabled()
-                            || pos.neighbor(Direction::East).is_some_and(|p| gaze.sees(p)))
-                    {
+                    } else if east_connects {
                         row.push_str(&self.paint(DIM, '─'));
                     } else {
                         row.push(' ');
@@ -1900,6 +1931,9 @@ impl View {
                 }
             }
             if let Some(label) = panel.get(usize::from(y - top)) {
+                if wide && width < avail_width && game.campaign.is_some() {
+                    row.push_str(&" ".repeat(usize::from(avail_width - width) * 2));
+                }
                 row.push_str("   ");
                 row.push_str(label);
             }

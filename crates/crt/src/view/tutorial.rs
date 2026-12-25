@@ -120,10 +120,12 @@ pub(crate) fn fill(text: &str, keys: &Keys) -> String {
 /// None while no lesson waits.
 pub(crate) fn card(game: &Session, language: Language) -> Option<Card> {
     let (lesson, keys) = game.lessons.front()?;
+    let mut keys = keys.clone();
+    keys.insert("moves", crate::controls::tutorial::move_keys(language));
     let close = keys.get("close_card").map_or("", String::as_str);
     Some(Card {
         title: language.text("튜토리얼", "Tutorial"),
-        text: fill(language.text(lesson.ko, lesson.en), keys),
+        text: fill(language.text(lesson.ko, lesson.en), &keys),
         hint: format!("{close}: {}", language.text("닫기", "Close")),
     })
 }

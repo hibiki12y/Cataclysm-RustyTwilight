@@ -311,27 +311,35 @@ impl View {
         let line = |s: &str| format!("  {}", fit_name(s, width));
         let rule = self.paint(DIM, line(&"─".repeat(width)));
         let load = world.load();
+        let header = if !game.in_sector() && !world.shows_exact_time() {
+            format!(
+                "{}   @ ({},{})   {}",
+                tr("소지품", "INVENTORY"),
+                pos.x,
+                pos.y,
+                tr("일시 정지", "PAUSED")
+            )
+        } else {
+            format!(
+                "{}   @ ({},{})   {} {}s   {}",
+                tr("소지품", "INVENTORY"),
+                pos.x,
+                pos.y,
+                if game.in_sector() {
+                    tr("남은 시간", "Time left")
+                } else {
+                    tr("경과", "Elapsed")
+                },
+                seconds(if game.in_sector() {
+                    game.remaining()
+                } else {
+                    world.elapsed_moves()
+                }),
+                tr("일시 정지", "PAUSED")
+            )
+        };
         let mut lines = vec![
-            self.paint(
-                RUST,
-                line(&format!(
-                    "{}   @ ({},{})   {} {}s   {}",
-                    tr("소지품", "INVENTORY"),
-                    pos.x,
-                    pos.y,
-                    if game.in_sector() {
-                        tr("남은 시간", "Time left")
-                    } else {
-                        tr("경과", "Elapsed")
-                    },
-                    seconds(if game.in_sector() {
-                        game.remaining()
-                    } else {
-                        world.elapsed_moves()
-                    }),
-                    tr("일시 정지", "PAUSED")
-                )),
-            ),
+            self.paint(RUST, line(&header)),
             format!("  {}    {}", self.health(game), self.combat_stats(game)),
             format!(
                 "  {}   {} {}   {} {}   {} {}",

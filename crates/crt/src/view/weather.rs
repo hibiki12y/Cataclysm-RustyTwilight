@@ -392,6 +392,8 @@ impl View {
                 symbol(kind).1,
                 self.language.field_name(kind)
             )
+        } else if world.elevation() < 0 {
+            return None;
         } else if world.shows_temperature() {
             format!(
                 "{} {:.0}°C",

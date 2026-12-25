@@ -667,6 +667,13 @@ impl Session<'_> {
         }
         match key {
             '\u{1b}' => match self.panel.pages.pop() {
+                Some(page)
+                    if self.panel.id == "look"
+                        && page.row == NO_ROW
+                        && self.panel.pages.is_empty() =>
+                {
+                    self.cancel();
+                }
                 Some(page) => {
                     self.panel.row = Some(page.row).filter(|&row| row != NO_ROW);
                     self.panel.filter.clear();
@@ -780,6 +787,9 @@ impl Session<'_> {
             return Ok(());
         }
         match (key, anchor) {
+            ('\u{1b}', _) if self.panel.id == "look" && self.panel.pages.is_empty() => {
+                self.cancel();
+            }
             ('\u{1b}', _) => self.panel.cursor = None,
             ('.', None) if area => {
                 self.panel.cursor = Some(MapCursor {

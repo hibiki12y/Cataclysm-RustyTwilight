@@ -20,6 +20,7 @@ pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
         || game.map_cursor().is_some()
         || game.panel().is_some_and(|menu| !menu.pages.is_empty())
         || game.autodriving().is_some()
+        || (game.mode == Mode::Vehicle && game.vehicle.input != VehicleInput::Drive)
     {
         Some('\u{1b}')
     } else {

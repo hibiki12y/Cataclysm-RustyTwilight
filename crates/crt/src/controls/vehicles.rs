@@ -982,6 +982,14 @@ impl Session<'_> {
             self.cancel();
             return Ok(());
         }
+        if key == '\u{1b}' {
+            if self.vehicle.input != Drive {
+                self.vehicle.select(Drive);
+            } else {
+                self.cancel();
+            }
+            return Ok(());
+        }
         ensure!(!self.mission.phase.finished(), "cannot drive after death");
         let world = &self.mission.world;
         let vehicles = VehicleMenu::nearby(world);

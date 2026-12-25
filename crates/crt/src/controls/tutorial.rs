@@ -66,7 +66,7 @@ impl Session<'_> {
         };
         let mut found = vec![&text::INTRO, &text::MOVE, &text::LOOK];
 
-        if mission.in_basement() {
+        if mission.in_basement() && !world.light_on() {
             found.push(
                 if world.instances().any(|it| {
                     it.position.is_none() && data.item_id(it.kind).starts_with("flashlight")
@@ -296,7 +296,7 @@ impl Session<'_> {
 }
 
 /// The keys of each direction, read from the table of the movement keys.
-fn move_keys(language: Language) -> String {
+pub(crate) fn move_keys(language: Language) -> String {
     let mut directions = BTreeSet::new();
     let mut lines = Vec::new();
     for (direction, ko, en) in [
