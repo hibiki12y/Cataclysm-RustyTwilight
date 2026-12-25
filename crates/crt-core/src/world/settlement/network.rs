@@ -162,7 +162,7 @@ impl Networks {
 }
 
 impl Site {
-    fn initial_banks(&self, map: &Map<'_>) -> BTreeMap<u32, u32> {
+    pub(super) fn initial_banks(&self, map: &Map<'_>) -> BTreeMap<u32, u32> {
         let mut banks = self
             .devices
             .iter()

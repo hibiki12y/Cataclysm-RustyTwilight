@@ -1,7 +1,7 @@
 //! Walk the saved BN graph, without generating any new map data. Each area
 //! covers exactly five overmap tiles per axis, even at negative coordinates.
 use super::{
-    Abs, Budget, ImportLimit, Inventory, Map, Nearby, Point, Source, World, MAX_AREAS, SIDE,
+    Abs, Atlas, Budget, ImportLimit, Inventory, Map, Nearby, Point, Source, World, MAX_AREAS, SIDE,
 };
 use crate::{overmap::Vertical, Direction};
 use anyhow::{ensure, Context, Result};
@@ -20,11 +20,11 @@ const DELTAS: [Abs; 6] = [
     [0, -WIDTH, 0],
     [0, WIDTH, 0],
 ];
-fn adjacent([x, y, z]: Abs, side: usize) -> Abs {
+pub(super) fn adjacent([x, y, z]: Abs, side: usize) -> Abs {
     let [dx, dy, dz] = DELTAS[side];
     [x + dx, y + dy, z + dz]
 }
-fn edge(side: usize, n: u16) -> Point {
+pub(super) fn edge(side: usize, n: u16) -> Point {
     match side {
         2 => Point { x: 0, y: n },
         3 => Point { x: LAST, y: n },
@@ -157,6 +157,7 @@ impl Nearby {
         source: &mut Source,
         inv: &mut Inventory,
         terminals_enabled: bool,
+        atlas: Option<&mut Atlas>,
     ) -> Result<Vec<Self>> {
         let links = self
             .map(inv.data, true)?
@@ -168,6 +169,8 @@ impl Nearby {
         let mut included = BTreeSet::from([self.origin]);
         let mut candidates = BTreeMap::new();
         let mut floors = vec![];
+        let mut capped = false;
+        let draws = atlas.is_some();
         while let Some((origin, side, mask)) = pending.pop_front() {
             let to = adjacent(origin, side);
             if included.contains(&to)
@@ -178,6 +181,7 @@ impl Nearby {
                 continue;
             }
             if included.len() == MAX_AREAS {
+                capped = true;
                 inv.warnings.insert(format!(
                     "Only the first {MAX_AREAS} connected BN areas were imported."
                 ));
@@ -187,7 +191,7 @@ impl Nearby {
                 slot.insert(Candidate::read(source, to, inv, terminals_enabled)?);
             }
             let Some(candidate) = &candidates[&to] else {
-                if side < 2 {
+                if side < 2 && !draws {
                     inv.warnings
                         .insert("Stairs without a saved destination are blocked.".into());
                 }
@@ -208,6 +212,29 @@ impl Nearby {
             included.insert(to);
             enqueue(&mut pending, to, candidate.connections);
             floors.push(candidate.area);
+        }
+        if let Some(atlas) = atlas {
+            // What BN saved but no path reaches must not be drawn over.
+            let mut held: BTreeSet<Abs> = candidates
+                .iter()
+                .filter(|(to, c)| c.is_some() && !included.contains(*to))
+                .map(|(to, _)| *to)
+                .collect();
+            if !capped {
+                for &origin in &included {
+                    for side in 0..6 {
+                        let to = adjacent(origin, side);
+                        if !included.contains(&to)
+                            && !candidates.contains_key(&to)
+                            && (-10..=10).contains(&to[2])
+                            && source.has_area(to)?
+                        {
+                            held.insert(to);
+                        }
+                    }
+                }
+            }
+            atlas.hold(held.into_iter(), capped);
         }
         floors.sort_by_key(|a| a.origin);
         Ok(floors)
@@ -304,8 +331,11 @@ impl World<'_> {
     }
     /// Source edge and absolute BN landing square, without entering it.
     pub fn native_exit(&self, dir: Direction) -> Option<(Point, Abs)> {
-        let (id, from, to) = self.native_crossing(dir)?;
-        Some((from, self.zone_map(&id)?.absolute_position(to)?))
+        match self.native_crossing(dir) {
+            Some((id, from, to)) => Some((from, self.zone_map(&id)?.absolute_position(to)?)),
+            None if self.draws_native_ground() => self.undrawn_exit(dir),
+            None => None,
+        }
     }
     fn native_horizontal_landing(&self, dir: Direction) -> Result<(String, Point)> {
         let (id, from, to) = self

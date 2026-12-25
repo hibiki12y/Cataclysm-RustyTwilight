@@ -804,7 +804,10 @@ impl Start<'_> {
             }
             if self.campaign_rules >= CampaignRules::Community {
                 if let Some(save) = nearby {
-                    save.populate_nearby(&mut game.world)?;
+                    match maps.filter(|maps| maps.has_rules()) {
+                        Some(maps) => save.populate_nearby_drawing(&mut game.world, maps, seed)?,
+                        None => save.populate_nearby(&mut game.world)?,
+                    }
                     game.populate_residents()?;
                     game.world.finish_start_observation()?;
                 } else {

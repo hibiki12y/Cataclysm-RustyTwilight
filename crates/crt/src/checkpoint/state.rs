@@ -188,6 +188,7 @@ impl MissionState {
         if let Some(region) = self.world.refuge_region() {
             game.restore_refuge(region)?;
         }
+        game.redraw_native_areas(&self.world)?;
         game.world.restore_snapshot(&self.world, |id| {
             if let Some(campaign) = &mut game.campaign {
                 return campaign.restore_region(data, id);

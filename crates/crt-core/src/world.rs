@@ -510,6 +510,8 @@ pub struct World<'a> {
     last_rust: Vec<u64>,
     /// See [`World::take_news`].
     news: Vec<news::WorldNews>,
+    /// The overmap of an imported world and what was drawn from it.
+    unsaved: Option<Box<bn_save::Unsaved>>,
     /// Hits that can still split a slimespring off, see [`World::split_slimes`].
     slime_hits: Vec<u16>,
     /// See [`World::rising`].
@@ -635,6 +637,7 @@ impl<'a> World<'a> {
             last_weapon_wear: None,
             last_rust: Vec::new(),
             news: Vec::new(),
+            unsaved: None,
             slime_hits: Vec::new(),
             rising: None,
             faded: Vec::new(),

@@ -4,6 +4,7 @@
 mod assembly;
 mod claim_reports;
 mod community;
+mod drawn_ground;
 mod route;
 mod vehicles;
 

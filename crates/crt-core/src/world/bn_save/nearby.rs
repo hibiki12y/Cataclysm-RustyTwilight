@@ -36,6 +36,9 @@ pub use lesson::NativeLesson;
 pub use study::{NativeSpellPractice, NativeSpellStudy};
 mod floors;
 pub use floors::NativeStairPush;
+mod generate;
+pub(in crate::world::bn_save) use generate::Atlas;
+pub(in crate::world) use generate::{Unsaved, UnsavedState};
 mod residents;
 mod source;
 mod spawns;
@@ -57,6 +60,7 @@ use std::{
     path::Path,
 };
 
+const UNSAVED_ROCK: &str = "Unsaved submaps are blocked with rock.";
 const SIDE: u16 = 120;
 const SUB: u16 = 12;
 type Abs = [i32; 3];
@@ -521,9 +525,7 @@ impl Nearby {
         area.resolve_vehicle_cables(inventory)?;
         area.validate(player, starting, terminals_enabled)?;
         if area.chunks.len() < 100 {
-            inventory
-                .warnings
-                .insert("Unsaved submaps are blocked with rock.".into());
+            inventory.warnings.insert(UNSAVED_ROCK.into());
         }
         Ok(Some(area))
     }
@@ -729,7 +731,17 @@ impl BnSave {
             .is_some_and(|wave| wave.reaches(crate::world::gates::B_TERMINALS));
         let mut area = Nearby::read(&mut source, player, &mut inventory, true, terminals_enabled)?
             .context("missing BN starting floor")?;
-        let mut floors = area.connected_floors(&mut source, &mut inventory, terminals_enabled)?;
+        // What BN never saved is drawn later from the overmap, which the import keeps.
+        let mut atlas = save
+            .wave
+            .is_some_and(|wave| wave.reaches(crate::world::gates::B_UNSAVED_AREAS))
+            .then(Atlas::default);
+        let mut floors = area.connected_floors(
+            &mut source,
+            &mut inventory,
+            terminals_enabled,
+            atlas.as_mut(),
+        )?;
         for (zone, current) in std::iter::once(&mut area).chain(&mut floors).enumerate() {
             for entry in current.carried.drain(..) {
                 save.carried_animals.push(super::cages::Carried {
@@ -759,7 +771,15 @@ impl BnSave {
             hordes,
             keep_hallucinations,
             fluids.as_mut(),
+            atlas.as_mut(),
         )?);
+        save.atlas = atlas.filter(|a| !a.is_empty()).map(Box::new);
+        if save.atlas.is_some() {
+            inventory.warnings.remove(UNSAVED_ROCK);
+            inventory.warnings.insert(
+                "Ground that BN never saved is drawn from the overmap when you reach it.".into(),
+            );
+        }
         save.fluids = fluids.and_then(|f| {
             let areas = std::iter::once(&area).chain(&floors);
             f.finish(areas, inventory.warnings)
@@ -998,13 +1018,22 @@ impl BnSave {
     }
     /// Populate the confirmed terrain once survivor and campaign rules exist.
     pub fn populate_nearby(&self, world: &mut World<'_>) -> Result<()> {
+        self.populate_with(world, None, &mut Default::default())
+    }
+
+    fn populate_with(
+        &self,
+        world: &mut World<'_>,
+        drawing: Option<&generate::Drawing<'_>>,
+        unsupported: &mut std::collections::BTreeSet<String>,
+    ) -> Result<()> {
         self.validate()?;
         self.validate_carried_animals(world.map.catalog())?;
         self.validate_dropped_ammo(world.map.catalog())?;
         self.validate_expansion(world.map.catalog())?;
         self.validate_crops(world.map.catalog())?;
         let mut next = world.clone();
-        self.populate_floors(&mut next)?;
+        self.populate_floors(&mut next, drawing, unsupported)?;
         if let Some(fluids) = &self.fluids {
             next.install_native_fluids(fluids)?;
         }

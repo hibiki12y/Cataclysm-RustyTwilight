@@ -113,7 +113,9 @@ impl View {
             {
                 return format!(
                     "BN  {}  ({x},{y}) Z{z:+}",
-                    save.terrain_on_map(player, game.world.map()).unwrap_or("?")
+                    save.terrain_on_map(player, game.world.map())
+                        .or_else(|| game.world.drawn_terrain(player))
+                        .unwrap_or("?")
                 );
             }
         }
@@ -445,7 +447,10 @@ impl View {
                         x: x * 24,
                         y: y * 24,
                     };
-                    let label = save.terrain_on_map(at, game.world.map()).unwrap_or("?");
+                    let label = save
+                        .terrain_on_map(at, game.world.map())
+                        .or_else(|| game.world.drawn_terrain(at))
+                        .unwrap_or("?");
                     let target = destination.is_some_and(|tile| {
                         game.world
                             .map()

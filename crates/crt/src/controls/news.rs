@@ -18,7 +18,10 @@ impl Session<'_> {
         // What the line of the action does not say also stands on the screen.
         let loud = lines.iter().find(|(news, _)| {
             use WorldNews::*;
-            matches!(news, Achievement(_) | SlimeTorn | SlimeBorn | SlimeHemmed)
+            matches!(
+                news,
+                Achievement(_) | SlimeTorn | SlimeBorn | SlimeHemmed | OpenGround(_)
+            )
         });
         // A save holds one report only, so this stands beside it as a notice.
         if let Some(message) = loud.map(|(_, message)| message.clone()) {

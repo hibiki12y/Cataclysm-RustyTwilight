@@ -108,6 +108,12 @@ pub struct WorldSnapshot {
     loot_zones: Option<super::loot_zones::LootZones>,
     #[serde(default, skip_serializing_if = "super::features::Features::empty")]
     features: super::features::Features,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    unsaved: Option<super::bn_save::UnsavedState>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     animal_followers: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -252,6 +258,10 @@ pub struct WorldSnapshot {
 }
 
 impl WorldSnapshot {
+    pub(super) fn unsaved(&self) -> Option<&super::bn_save::UnsavedState> {
+        self.unsaved.as_ref()
+    }
+
     pub const MAX_ZONES: usize = 4096;
 
     pub fn active_zone(&self) -> &str {
@@ -342,6 +352,7 @@ impl<'a> World<'a> {
             alarm_at: self.alarm_snapshot(),
             loot_zones: (!self.loot_zones.is_empty()).then(|| self.loot_zones.clone()),
             features: self.features.clone(),
+            unsaved: self.unsaved_state(),
             animal_followers: self.animal_followers,
             pet_leashes: self.pet_leashes,
             pet_orders: self.pet_orders,
@@ -531,6 +542,7 @@ impl<'a> World<'a> {
             next.zones = Default::default();
         }
         next.restore_player(s)?;
+        next.restore_unsaved(s.unsaved.as_ref())?;
         next.restore_ailments(s.ailments.as_ref())?;
         next.restore_mounts(s.mounts)?;
         // Asks for the hit points and the ridden animal of the save.

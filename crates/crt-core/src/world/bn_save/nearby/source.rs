@@ -113,6 +113,36 @@ impl Source {
         self.read_up_to(path, path, MAX_REGION_RECORD, false)
     }
 
+    /// Whether BN saved any map record inside the area at `[ox, oy, z]`.
+    pub(super) fn has_area(&self, [ox, oy, z]: super::Abs) -> Result<bool> {
+        let (x0, y0) = (ox.div_euclid(24), oy.div_euclid(24));
+        for y in y0..y0 + 5 {
+            for x in x0..x0 + 5 {
+                let path = format!(
+                    "maps/{}.{}.{z}/{x}.{y}.{z}.map",
+                    x.div_euclid(32),
+                    y.div_euclid(32)
+                );
+                #[cfg(feature = "bn-sqlite")]
+                if let Some(db) = self.db.as_ref() {
+                    let found: bool = db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM files WHERE path=?1)",
+                        [path.as_str()],
+                        |row| row.get(0),
+                    )?;
+                    if found {
+                        return Ok(true);
+                    }
+                    continue;
+                }
+                if regular(&self.root, &path)?.is_some() {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     fn read_up_to(
         &mut self,
         path: &str,

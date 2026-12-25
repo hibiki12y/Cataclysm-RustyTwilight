@@ -138,6 +138,7 @@ fn class_lessons_need_a_free_survivor_and_the_new_wave() {
     let files = school(json!([]), &[]);
     let mut old = serde_json::to_value(load(&files)).unwrap();
     old["wave"] = json!(Wave::of_release("0.209.0").unwrap());
+    old.as_object_mut().unwrap().remove("atlas");
     let initial = student(&serde_json::from_value(old).unwrap());
     let mut w = initial.clone();
     assert!(w.teachable_spells(1).unwrap().is_empty());

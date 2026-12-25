@@ -379,6 +379,23 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// Rescan the active zone after unsaved submaps are drawn into it at turn 0.
+    pub(in crate::world) fn refresh_drawn_settlement(&mut self) {
+        let Some(s) = &mut self.settlement else {
+            return;
+        };
+        let id = self.zones.active.as_deref().unwrap_or("valley");
+        if let Some(existing) = s.zones.get_mut(id) {
+            let native_grid = s.networks.as_ref().is_some_and(|n| !n.is_local());
+            let mut scanned = Site::scan(&self.map);
+            scanned.stored_kj = existing.stored_kj;
+            if native_grid {
+                scanned.banks = Some(scanned.initial_banks(&self.map));
+            }
+            *existing = scanned;
+        }
+    }
+
     pub fn enable_water_sources(&mut self, seed: u64) -> Result<()> {
         ensure!(
             self.elapsed_moves == 0
@@ -544,11 +561,15 @@ impl<'a> World<'a> {
         let Some(settlement) = &mut self.settlement else {
             return;
         };
+        let native_grid = settlement.networks.as_ref().is_some_and(|n| !n.is_local());
         let id = self.zones.active.as_deref().unwrap_or("valley");
-        settlement
-            .zones
-            .entry(id.to_owned())
-            .or_insert_with(|| Site::scan(&self.map));
+        settlement.zones.entry(id.to_owned()).or_insert_with(|| {
+            let mut site = Site::scan(&self.map);
+            if native_grid {
+                site.banks = Some(site.initial_banks(&self.map));
+            }
+            site
+        });
         // Food-temperature campaigns already ticked parked devices.
         self.tick_site(if self.food_temperature_enabled() {
             self.elapsed_moves

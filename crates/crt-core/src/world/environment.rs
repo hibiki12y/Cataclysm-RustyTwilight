@@ -114,6 +114,19 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Rescan the active zone's fields and radiation after unsaved submaps are drawn at turn 0.
+    pub(in crate::world) fn refresh_drawn_environment(&mut self) {
+        let fuel = self.burns_fuel();
+        let Some(e) = &mut self.environment else {
+            return;
+        };
+        e.here = Fields::new(&self.map, fuel);
+        if let Some(r) = &mut e.radiation {
+            let id = self.zones.active.as_deref().unwrap_or("valley");
+            r.visit(id, &self.map);
+        }
+    }
+
     pub(super) fn matches_climate(&self, calendar: Calendar) -> bool {
         self.environment
             .as_ref()

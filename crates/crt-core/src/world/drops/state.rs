@@ -252,6 +252,18 @@ impl World<'_> {
             to_slot,
         );
     }
+
+    /// Move death-drop states recorded on a freshly built zone world into this
+    /// campaign under `zone`.
+    pub(in crate::world) fn adopt_drop_states(&mut self, from: &World<'_>, zone: &str) {
+        if from.drop_states.is_empty() {
+            return;
+        }
+        let dst = Arc::make_mut(&mut self.drop_states);
+        for ((_, slot), items) in from.drop_states.iter() {
+            dst.insert((zone.to_owned(), *slot), items.clone());
+        }
+    }
 }
 
 /// Rekey a monster's stateful death drops when it migrates between zones or

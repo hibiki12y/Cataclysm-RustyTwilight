@@ -1,6 +1,8 @@
 //! Seeded tiles, loose items and monster spawns from a single-level JSON mapgen object.
 
 pub mod annotations;
+mod builtin;
+pub(crate) use builtin::{builtin_section, open_ground};
 mod cargo;
 mod convoy;
 mod encounters;
