@@ -28,6 +28,7 @@ import {
   refusalText,
   resolveInitialLanguage,
   savePreferences,
+  SceneReconstructor,
   SoundCursor,
   STRIDE_INTERVAL_MS,
   translateDomKey,
@@ -100,6 +101,7 @@ const prefs = loadPreferences(window.localStorage);
 let activeLang = prefs.language ?? 'ko';
 document.documentElement.lang = activeLang;
 const renderer = new MapRenderer(els.mapCanvas);
+const sceneReconstructor = new SceneReconstructor();
 const soundCursor = new SoundCursor();
 const keyRepeatGuard = new KeyRepeatGuard();
 
@@ -519,7 +521,10 @@ function zoomBy(delta) {
  * @param {string | null} [refusedCode=null]
  */
 function applySnapshot(nextSnapshot, refusedCode = null) {
-  snapshot = nextSnapshot;
+  snapshot =
+    nextSnapshot && typeof nextSnapshot === 'object' && nextSnapshot.scene
+      ? { ...nextSnapshot, scene: sceneReconstructor.apply(nextSnapshot.scene) }
+      : nextSnapshot;
   lastRefused = refusedCode;
   // Record shown sprites synchronously on every WS snapshot so backgrounded
   // tabs (e.g. ?role=watch with throttled rAF) stay 100% synced with Player.
@@ -554,6 +559,7 @@ function handleServerMessage(msg) {
         savePreferences(window.localStorage, prefs);
       }
       soundCursor.reset();
+      sceneReconstructor.reset();
       renderer.resetMemory();
       activeLang = resolveInitialLanguage(prefs, msg.snapshot?.language);
       document.documentElement.lang = activeLang;
@@ -572,6 +578,7 @@ function handleServerMessage(msg) {
       if (msg.reply === 'quit') {
         quitReceived = true;
         syncStrideTimer();
+        sceneReconstructor.reset();
         renderer.resetMemory();
         setStatusBanner(
           activeLang === 'ko' ? '게임이 종료되었습니다.' : 'Session ended.',
@@ -624,6 +631,7 @@ function connect() {
   ws.addEventListener('close', () => {
     connected = false;
     syncStrideTimer();
+    sceneReconstructor.reset();
     if (!quitReceived) {
       setStatusBanner(
         activeLang === 'ko'

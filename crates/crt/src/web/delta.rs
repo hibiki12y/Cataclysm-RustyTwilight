@@ -1,0 +1,890 @@
+//! Per-connection incremental `Scene` delta encoder for `crt --web`.
+//!
+//! Keeps `Welcome`, zone/floor/size transitions, action rollbacks, and large
+//! resets as full `Scene` snapshots (byte-compatible with `view::scene::Scene`),
+//! while encoding incremental same-zone turns as compact cell deltas against
+//! a stable, append-only per-connection string id table.
+
+use std::{collections::BTreeMap, fmt};
+
+use crt_core::{Direction, Point};
+use serde::{ser, Serialize};
+
+use crate::{
+    client::{sounds::Heard, status::Status},
+    controls::Mode,
+    view::{
+        marks::{Mark, Tone},
+        panels::ListPanel,
+        question::Prompt,
+        scene::{
+            Avatar, Below, Body, Cell, Contents, Creature, Field, Id, Part, Resident, Scene,
+            Sprite, Trap, VehicleTile,
+        },
+        screen::Screen,
+        snapshot::{ActionItem, Hud, Snapshot},
+        tutorial, Language,
+    },
+};
+
+/// Upper bound on a connection's append-only id table before resetting with a
+/// full snapshot so `u16` indices can never overflow in marathon sessions.
+const MAX_STABLE_IDS: usize = 4096;
+
+/// Above this many removed cells in one turn (e.g. same-zone restart or load),
+/// emit a clean full snapshot instead of a long removal list.
+const MAX_DELTA_REMOVALS: usize = 64;
+
+#[derive(Debug)]
+struct ExtractIdError;
+
+impl fmt::Display for ExtractIdError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("expected u16 id")
+    }
+}
+
+impl std::error::Error for ExtractIdError {}
+
+impl ser::Error for ExtractIdError {
+    fn custom<T: fmt::Display>(_msg: T) -> Self {
+        Self
+    }
+}
+
+struct IdExtractor;
+
+impl ser::Serializer for IdExtractor {
+    type Ok = u16;
+    type Error = ExtractIdError;
+
+    type SerializeSeq = ser::Impossible<u16, ExtractIdError>;
+    type SerializeTuple = ser::Impossible<u16, ExtractIdError>;
+    type SerializeTupleStruct = ser::Impossible<u16, ExtractIdError>;
+    type SerializeTupleVariant = ser::Impossible<u16, ExtractIdError>;
+    type SerializeMap = ser::Impossible<u16, ExtractIdError>;
+    type SerializeStruct = ser::Impossible<u16, ExtractIdError>;
+    type SerializeStructVariant = ser::Impossible<u16, ExtractIdError>;
+
+    fn serialize_bool(self, _v: bool) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_i8(self, _v: i8) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_i16(self, _v: i16) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_i32(self, _v: i32) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_i64(self, _v: i64) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_u8(self, _v: u8) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_u16(self, v: u16) -> Result<u16, ExtractIdError> {
+        Ok(v)
+    }
+    fn serialize_u32(self, _v: u32) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_u64(self, _v: u64) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_f32(self, _v: f32) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_f64(self, _v: f64) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_char(self, _v: char) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_str(self, _v: &str) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_bytes(self, _v: &[u8]) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_none(self) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_some<T: ?Sized + Serialize>(self, _value: &T) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_unit(self) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_unit_struct(self, _name: &'static str) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_unit_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+    ) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_newtype_struct<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        value: &T,
+    ) -> Result<u16, ExtractIdError> {
+        value.serialize(self)
+    }
+    fn serialize_newtype_variant<T: ?Sized + Serialize>(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _value: &T,
+    ) -> Result<u16, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_seq(self, _len: Option<usize>) -> Result<Self::SerializeSeq, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_tuple(self, _len: usize) -> Result<Self::SerializeTuple, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_tuple_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleStruct, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_tuple_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeTupleVariant, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_map(self, _len: Option<usize>) -> Result<Self::SerializeMap, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_struct(
+        self,
+        _name: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStruct, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+    fn serialize_struct_variant(
+        self,
+        _name: &'static str,
+        _variant_index: u32,
+        _variant: &'static str,
+        _len: usize,
+    ) -> Result<Self::SerializeStructVariant, ExtractIdError> {
+        Err(ExtractIdError)
+    }
+}
+
+#[inline]
+pub(super) fn extract_id(id: Id) -> u16 {
+    id.serialize(IdExtractor)
+        .expect("view::scene::Id serializes as u16")
+}
+
+#[inline]
+fn remap_id(id: Id, remap: &[u16]) -> u16 {
+    remap[usize::from(extract_id(id))]
+}
+
+fn unlinked(links: &u8) -> bool {
+    *links == 0
+}
+
+fn cell_at(cell: &Cell) -> Point {
+    match *cell {
+        Cell::Memory { at, .. } | Cell::Shown { at, .. } => at,
+    }
+}
+
+/// Wire snapshot matching `view::snapshot::Snapshot` JSON fields, with `scene`
+/// encoded either as a full snapshot or as a per-connection incremental delta.
+#[derive(Serialize)]
+pub(super) struct WireSnapshot<'a> {
+    language: Language,
+    mode: Mode,
+    action: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    question: &'a Option<Prompt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lesson: &'a Option<tutorial::Card>,
+    status: &'a Status,
+    map: bool,
+    editing: bool,
+    scrollable: bool,
+    screen: &'a Screen,
+    scene: WireScene<'a>,
+    hud: &'a Hud,
+    actions: &'a [ActionItem],
+    navigation: &'a [ActionItem],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    list: &'a Option<ListPanel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flames: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    healing: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blast_toll: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trap: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vehicle: &'a Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    visuals: bool,
+    heard: &'a Heard,
+}
+
+impl<'a> WireSnapshot<'a> {
+    fn from_snapshot(snapshot: &'a Snapshot, scene: WireScene<'a>) -> Self {
+        let Snapshot {
+            language,
+            mode,
+            action,
+            question,
+            lesson,
+            status,
+            map,
+            editing,
+            scrollable,
+            screen,
+            scene: _,
+            hud,
+            actions,
+            navigation,
+            list,
+            flames,
+            healing,
+            blast_toll,
+            trap,
+            vehicle,
+            visuals,
+            heard,
+        } = snapshot;
+        Self {
+            language: *language,
+            mode: *mode,
+            action: *action,
+            question,
+            lesson,
+            status,
+            map: *map,
+            editing: *editing,
+            scrollable: *scrollable,
+            screen,
+            scene,
+            hud,
+            actions,
+            navigation,
+            list,
+            flames,
+            healing,
+            blast_toll,
+            trap,
+            vehicle,
+            visuals: *visuals,
+            heard,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct WireScene<'a> {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    delta: bool,
+    zone: &'a str,
+    floor: i8,
+    width: u16,
+    height: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ids: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ids_append: Vec<String>,
+    cells: Vec<WireCell>,
+    /// Compact `[x, y, glyph]` entries for changed `Cell::Memory` squares in delta frames.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    mem: Vec<(u16, u16, char)>,
+    /// Compact `[x, y]` entries for cells that became unseen in delta frames.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    removed: Vec<(u16, u16)>,
+    bodies: Vec<WireBody>,
+    npcs: &'a [Resident],
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    below: Vec<WireBelow>,
+    monsters: Vec<WireCreature>,
+    player: WireAvatar,
+    marks: &'a [Mark],
+    guided: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    focus: Option<Point>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "seen", rename_all = "snake_case")]
+enum WireCell {
+    Memory {
+        at: Point,
+        glyph: char,
+    },
+    Shown {
+        at: Point,
+        terrain: WireSprite,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        furniture: Option<WireSprite>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        contents: Option<Box<WireContents>>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct WireSprite {
+    id: u16,
+    glyph: char,
+    #[serde(skip_serializing_if = "unlinked")]
+    links: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct WireContents {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vehicle: Option<WireVehicleTile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<u16>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    more_items: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trap: Option<WireTrap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    field: Option<WireField>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct WireVehicleTile {
+    facing: Direction,
+    parts: Vec<WirePart>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    origin: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct WirePart {
+    id: u16,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    broken: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    open: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct WireTrap {
+    id: u16,
+    glyph: char,
+    dangerous: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct WireField {
+    id: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fallback: Option<u16>,
+    glyph: char,
+    tone: Tone,
+    level: u8,
+    #[serde(skip_serializing_if = "unlinked")]
+    links: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct WireBelow {
+    at: Point,
+    depth: u8,
+    terrain: WireSprite,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    furniture: Option<WireSprite>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vehicle: Option<WireVehicleTile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<u16>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    more_items: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<WireBody>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    npc: Option<Resident>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    monster: Option<WireCreature>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct WireBody {
+    at: Point,
+    id: u16,
+    rises: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct WireCreature {
+    at: Point,
+    id: u16,
+    glyph: char,
+    burning: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+struct WireAvatar {
+    at: Point,
+    female: bool,
+    worn: Vec<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wielded: Option<u16>,
+}
+
+fn map_sprite(s: &Sprite, remap: &[u16]) -> WireSprite {
+    WireSprite {
+        id: remap_id(s.id, remap),
+        glyph: s.glyph,
+        links: s.links,
+    }
+}
+
+fn map_part(p: &Part, remap: &[u16]) -> WirePart {
+    WirePart {
+        id: remap_id(p.id, remap),
+        broken: p.broken,
+        open: p.open,
+    }
+}
+
+fn map_vehicle(v: &VehicleTile, remap: &[u16]) -> WireVehicleTile {
+    WireVehicleTile {
+        facing: v.facing,
+        parts: v.parts.iter().map(|p| map_part(p, remap)).collect(),
+        origin: v.origin,
+    }
+}
+
+fn map_trap(t: &Trap, remap: &[u16]) -> WireTrap {
+    WireTrap {
+        id: remap_id(t.id, remap),
+        glyph: t.glyph,
+        dangerous: t.dangerous,
+    }
+}
+
+fn map_field(f: &Field, remap: &[u16]) -> WireField {
+    WireField {
+        id: remap_id(f.id, remap),
+        fallback: f.fallback.map(|id| remap_id(id, remap)),
+        glyph: f.glyph,
+        tone: f.tone,
+        level: f.level,
+        links: f.links,
+    }
+}
+
+fn map_contents(c: &Contents, remap: &[u16]) -> WireContents {
+    WireContents {
+        vehicle: c.vehicle.as_ref().map(|v| map_vehicle(v, remap)),
+        item: c.item.map(|id| remap_id(id, remap)),
+        more_items: c.more_items,
+        trap: c.trap.as_ref().map(|t| map_trap(t, remap)),
+        field: c.field.as_ref().map(|f| map_field(f, remap)),
+    }
+}
+
+fn map_cell(cell: &Cell, remap: &[u16]) -> WireCell {
+    match cell {
+        Cell::Memory { at, glyph } => WireCell::Memory {
+            at: *at,
+            glyph: *glyph,
+        },
+        Cell::Shown {
+            at,
+            terrain,
+            furniture,
+            contents,
+        } => WireCell::Shown {
+            at: *at,
+            terrain: map_sprite(terrain, remap),
+            furniture: furniture.as_ref().map(|f| map_sprite(f, remap)),
+            contents: contents.as_ref().map(|c| Box::new(map_contents(c, remap))),
+        },
+    }
+}
+
+fn map_body(b: &Body, remap: &[u16]) -> WireBody {
+    WireBody {
+        at: b.at,
+        id: remap_id(b.id, remap),
+        rises: b.rises,
+    }
+}
+
+fn map_creature(c: &Creature, remap: &[u16]) -> WireCreature {
+    WireCreature {
+        at: c.at,
+        id: remap_id(c.id, remap),
+        glyph: c.glyph,
+        burning: c.burning,
+    }
+}
+
+fn map_avatar(a: &Avatar, remap: &[u16]) -> WireAvatar {
+    WireAvatar {
+        at: a.at,
+        female: a.female,
+        worn: a.worn.iter().map(|&id| remap_id(id, remap)).collect(),
+        wielded: a.wielded.map(|id| remap_id(id, remap)),
+    }
+}
+
+fn map_below(b: &Below, remap: &[u16]) -> WireBelow {
+    WireBelow {
+        at: b.at,
+        depth: b.depth,
+        terrain: map_sprite(&b.terrain, remap),
+        furniture: b.furniture.as_ref().map(|f| map_sprite(f, remap)),
+        vehicle: b.vehicle.as_ref().map(|v| map_vehicle(v, remap)),
+        item: b.item.map(|id| remap_id(id, remap)),
+        more_items: b.more_items,
+        body: b.body.as_ref().map(|body| map_body(body, remap)),
+        npc: b.npc,
+        monster: b.monster.as_ref().map(|m| map_creature(m, remap)),
+    }
+}
+
+fn sprite_matches(prev: &WireSprite, next: &Sprite, remap: &[u16]) -> bool {
+    prev.id == remap_id(next.id, remap) && prev.glyph == next.glyph && prev.links == next.links
+}
+
+fn opt_sprite_matches(prev: Option<&WireSprite>, next: Option<&Sprite>, remap: &[u16]) -> bool {
+    match (prev, next) {
+        (None, None) => true,
+        (Some(a), Some(b)) => sprite_matches(a, b, remap),
+        _ => false,
+    }
+}
+
+fn vehicle_matches(prev: &WireVehicleTile, next: &VehicleTile, remap: &[u16]) -> bool {
+    prev.facing == next.facing
+        && prev.origin == next.origin
+        && prev.parts.len() == next.parts.len()
+        && prev
+            .parts
+            .iter()
+            .zip(&next.parts)
+            .all(|(a, b)| a.id == remap_id(b.id, remap) && a.broken == b.broken && a.open == b.open)
+}
+
+fn contents_matches(prev: &WireContents, next: &Contents, remap: &[u16]) -> bool {
+    prev.more_items == next.more_items
+        && prev.item == next.item.map(|id| remap_id(id, remap))
+        && match (prev.trap, next.trap) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.id == remap_id(b.id, remap) && a.glyph == b.glyph && a.dangerous == b.dangerous
+            }
+            _ => false,
+        }
+        && match (prev.field, next.field) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.id == remap_id(b.id, remap)
+                    && a.fallback == b.fallback.map(|id| remap_id(id, remap))
+                    && a.glyph == b.glyph
+                    && a.tone == b.tone
+                    && a.level == b.level
+                    && a.links == b.links
+            }
+            _ => false,
+        }
+        && match (prev.vehicle.as_ref(), next.vehicle.as_ref()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => vehicle_matches(a, b, remap),
+            _ => false,
+        }
+}
+
+/// Allocation-free equality check between a previously transmitted `WireCell`
+/// and a newly produced `Cell` under `remap`.
+fn cell_matches(prev: &WireCell, next: &Cell, remap: &[u16]) -> bool {
+    match (prev, next) {
+        (
+            WireCell::Memory {
+                at: a,
+                glyph: g_prev,
+            },
+            Cell::Memory {
+                at: b,
+                glyph: g_next,
+            },
+        ) => a == b && g_prev == g_next,
+        (
+            WireCell::Shown {
+                at: a,
+                terrain: t_prev,
+                furniture: f_prev,
+                contents: c_prev,
+            },
+            Cell::Shown {
+                at: b,
+                terrain: t_next,
+                furniture: f_next,
+                contents: c_next,
+            },
+        ) => {
+            a == b
+                && sprite_matches(t_prev, t_next, remap)
+                && opt_sprite_matches(f_prev.as_ref(), f_next.as_ref(), remap)
+                && match (c_prev.as_deref(), c_next.as_ref()) {
+                    (None, None) => true,
+                    (Some(ca), Some(cb)) => contents_matches(ca, cb, remap),
+                    _ => false,
+                }
+        }
+        _ => false,
+    }
+}
+
+/// Per-connection scene state that produces full snapshots on initial connect
+/// and zone/floor/reset transitions, and compact cell deltas on incremental turns.
+pub(super) struct SceneEncoder {
+    zone: String,
+    floor: i8,
+    width: u16,
+    height: u16,
+    last_action: u64,
+    ids: Vec<String>,
+    id_index: BTreeMap<String, u16>,
+    cells: Vec<Option<WireCell>>,
+    has_state: bool,
+}
+
+impl SceneEncoder {
+    pub(super) fn new() -> Self {
+        Self {
+            zone: String::new(),
+            floor: 0,
+            width: 0,
+            height: 0,
+            last_action: 0,
+            ids: Vec::new(),
+            id_index: BTreeMap::new(),
+            cells: Vec::new(),
+            has_state: false,
+        }
+    }
+
+    /// Encodes `snapshot` for this connection, updating internal baseline state.
+    pub(super) fn encode<'a>(&mut self, snapshot: &'a Snapshot) -> WireSnapshot<'a> {
+        let scene = &snapshot.scene;
+        let total = usize::from(scene.width).checked_mul(usize::from(scene.height));
+        let same_frame = self.has_state
+            && total.is_some()
+            && self.zone == scene.zone
+            && self.floor == scene.floor
+            && self.width == scene.width
+            && self.height == scene.height
+            && snapshot.action >= self.last_action;
+
+        if same_frame {
+            if let Some(delta_scene) = self.try_encode_delta(scene, snapshot.action, total.unwrap())
+            {
+                return WireSnapshot::from_snapshot(snapshot, delta_scene);
+            }
+        }
+
+        let full_scene = self.encode_full(scene, snapshot.action, total);
+        WireSnapshot::from_snapshot(snapshot, full_scene)
+    }
+
+    fn try_encode_delta<'a>(
+        &mut self,
+        scene: &'a Scene,
+        action: u64,
+        total: usize,
+    ) -> Option<WireScene<'a>> {
+        if self.cells.len() != total {
+            return None;
+        }
+        let mut remap = Vec::with_capacity(scene.ids.len());
+        let mut ids_append = Vec::new();
+        let mut pending: BTreeMap<&str, u16> = BTreeMap::new();
+        for name in &scene.ids {
+            if let Some(&existing) = self.id_index.get(name.as_str()) {
+                remap.push(existing);
+            } else if let Some(&staged) = pending.get(name.as_str()) {
+                remap.push(staged);
+            } else {
+                let next_idx = self.ids.len().checked_add(ids_append.len())?;
+                if next_idx >= MAX_STABLE_IDS {
+                    return None;
+                }
+                let next_u16 = u16::try_from(next_idx).ok()?;
+                pending.insert(name.as_str(), next_u16);
+                ids_append.push(name.clone());
+                remap.push(next_u16);
+            }
+        }
+
+        let width_usize = usize::from(scene.width);
+        let mut present = vec![false; total];
+        let mut changed: Vec<(usize, WireCell)> = Vec::new();
+        for cell in &scene.cells {
+            let at = cell_at(cell);
+            let idx = usize::from(at.y) * width_usize + usize::from(at.x);
+            if idx >= total {
+                return None;
+            }
+            present[idx] = true;
+            let unchanged = self.cells[idx]
+                .as_ref()
+                .is_some_and(|prev| cell_matches(prev, cell, &remap));
+            if !unchanged {
+                changed.push((idx, map_cell(cell, &remap)));
+            }
+        }
+
+        let mut removed: Vec<(usize, (u16, u16))> = Vec::new();
+        for (idx, &seen_now) in present.iter().enumerate() {
+            if !seen_now && self.cells[idx].is_some() {
+                let x = (idx % width_usize) as u16;
+                let y = (idx / width_usize) as u16;
+                removed.push((idx, (x, y)));
+            }
+        }
+
+        if removed.len() > MAX_DELTA_REMOVALS {
+            return None;
+        }
+        if !scene.cells.is_empty()
+            && changed.len().saturating_add(removed.len()) >= scene.cells.len()
+        {
+            return None;
+        }
+
+        for name in &ids_append {
+            let id = self.ids.len() as u16;
+            self.ids.push(name.clone());
+            self.id_index.insert(name.clone(), id);
+        }
+        let mut changed_shown = Vec::new();
+        let mut changed_mem = Vec::new();
+        for (idx, wire_cell) in changed {
+            self.cells[idx] = Some(wire_cell.clone());
+            match wire_cell {
+                WireCell::Memory { at, glyph } => changed_mem.push((at.x, at.y, glyph)),
+                shown => changed_shown.push(shown),
+            }
+        }
+        for (idx, _) in &removed {
+            self.cells[*idx] = None;
+        }
+        self.last_action = action;
+
+        Some(WireScene {
+            delta: true,
+            zone: &scene.zone,
+            floor: scene.floor,
+            width: scene.width,
+            height: scene.height,
+            ids: None,
+            ids_append,
+            cells: changed_shown,
+            mem: changed_mem,
+            removed: removed.into_iter().map(|(_, pt)| pt).collect(),
+            bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
+            npcs: &scene.npcs,
+            below: scene.below.iter().map(|b| map_below(b, &remap)).collect(),
+            monsters: scene
+                .monsters
+                .iter()
+                .map(|m| map_creature(m, &remap))
+                .collect(),
+            player: map_avatar(&scene.player, &remap),
+            marks: &scene.marks,
+            guided: scene.guided,
+            focus: scene.focus,
+        })
+    }
+
+    fn encode_full<'a>(
+        &mut self,
+        scene: &'a Scene,
+        action: u64,
+        total: Option<usize>,
+    ) -> WireScene<'a> {
+        let remap: Vec<u16> = (0..scene.ids.len())
+            .map(|i| u16::try_from(i).expect("scene ids fit in u16"))
+            .collect();
+        let cells: Vec<WireCell> = scene.cells.iter().map(|c| map_cell(c, &remap)).collect();
+
+        self.zone.clear();
+        self.zone.push_str(&scene.zone);
+        self.floor = scene.floor;
+        self.width = scene.width;
+        self.height = scene.height;
+        self.last_action = action;
+        self.ids = scene.ids.clone();
+        self.id_index.clear();
+        for (i, name) in self.ids.iter().enumerate() {
+            self.id_index.insert(name.clone(), i as u16);
+        }
+        if let Some(total) = total {
+            let width_usize = usize::from(scene.width);
+            self.cells.clear();
+            self.cells.resize(total, None);
+            let mut valid = true;
+            for cell in &cells {
+                let at = match *cell {
+                    WireCell::Memory { at, .. } | WireCell::Shown { at, .. } => at,
+                };
+                let idx = usize::from(at.y) * width_usize + usize::from(at.x);
+                if idx < total {
+                    self.cells[idx] = Some(cell.clone());
+                } else {
+                    valid = false;
+                }
+            }
+            self.has_state = valid;
+        } else {
+            self.cells.clear();
+            self.has_state = false;
+        }
+
+        WireScene {
+            delta: false,
+            zone: &scene.zone,
+            floor: scene.floor,
+            width: scene.width,
+            height: scene.height,
+            ids: Some(&scene.ids),
+            ids_append: Vec::new(),
+            cells,
+            mem: Vec::new(),
+            removed: Vec::new(),
+            bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
+            npcs: &scene.npcs,
+            below: scene.below.iter().map(|b| map_below(b, &remap)).collect(),
+            monsters: scene
+                .monsters
+                .iter()
+                .map(|m| map_creature(m, &remap))
+                .collect(),
+            player: map_avatar(&scene.player, &remap),
+            marks: &scene.marks,
+            guided: scene.guided,
+            focus: scene.focus,
+        }
+    }
+}

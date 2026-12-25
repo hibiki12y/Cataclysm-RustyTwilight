@@ -608,16 +608,23 @@ export function localizeInspectText(text, lang) {
     .replace(/\bwalkway\b/gi, '보도');
 }
 
+/** Baseline seven-day calorie reserve matching crt-core/src/world/needs.rs CAPACITY. */
+export const DEFAULT_HEALTHY_KCAL = 17500;
+
 /**
- * Classifies Hunger / Thirst / Fatigue values using crt-core needs thresholds
- * (needs.rs: thirst speed penalty >240, fatigue sleep threshold >=192, hunger
- * calorie deficit starts at 100 and auto-eats >=250).
+ * Classifies Hunger / Thirst / Fatigue values using crt-core & view/needs.rs thresholds:
+ * - Hunger (`needs.rs:73-76`): `stored_kcal / healthy_kcal < 0.50` Starving
+ *   (`deficit * 2 > healthy_kcal`, > 8750 at 17,500), `< 0.70` Hungry
+ *   (`deficit * 10 > healthy_kcal * 3`, > 5250 at 17,500).
+ * - Thirst: speed penalty > 240 (`>= 241` Dehydrated, `>= 80` Thirsty).
+ * - Fatigue: sleep threshold >= 192 (`>= 384` Exhausted, `>= 192` Tired).
  * @param {'hunger' | 'thirst' | 'fatigue'} kind
  * @param {number} value
  * @param {'ko' | 'en'} lang
+ * @param {number | null | undefined} [healthyKcal]
  * @returns {{ label: string, text: string, status: string, level: 'ok' | 'warn' | 'danger', tooltip: string }}
  */
-export function classifyNeed(kind, value, lang) {
+export function classifyNeed(kind, value, lang, healthyKcal = DEFAULT_HEALTHY_KCAL) {
   const ko = lang === 'ko';
   const n = typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : 0;
   let label = '';
@@ -627,10 +634,14 @@ export function classifyNeed(kind, value, lang) {
 
   if (kind === 'hunger') {
     label = ko ? '허기' : 'Hunger';
-    if (n >= 1200) {
+    const cap =
+      typeof healthyKcal === 'number' && Number.isFinite(healthyKcal) && healthyKcal > 0
+        ? Math.trunc(healthyKcal)
+        : DEFAULT_HEALTHY_KCAL;
+    if (n * 2 > cap) {
       level = 'danger';
       status = ko ? '굶주림' : 'Starving';
-    } else if (n >= 500) {
+    } else if (n * 10 > cap * 3) {
       level = 'warn';
       status = ko ? '배고픔' : 'Hungry';
     }
@@ -764,4 +775,161 @@ export function prepareScreenModal(snapshot, lang) {
   }
 
   return { titleSpans, noticeSpans, rows };
+}
+
+/**
+ * Reconstructs full `Scene` state from initial full snapshots and subsequent
+ * per-connection incremental scene deltas (`scene.delta === true`).
+ *
+ * Maintains an append-only `ids` table and coordinate-keyed `cellMap` so
+ * 120×120 updates touch only changed/removed cells while keeping full-scene
+ * parity for MapRenderer and any consumer reading `scene.cells`.
+ */
+export class SceneReconstructor {
+  constructor() {
+    this.zone = '';
+    this.floor = 0;
+    this.width = 0;
+    this.height = 0;
+    /** @type {string[]} */
+    this.ids = [];
+    /** @type {Map<number, any>} */
+    this.cellMap = new Map();
+    this.initialized = false;
+  }
+
+  reset() {
+    this.zone = '';
+    this.floor = 0;
+    this.width = 0;
+    this.height = 0;
+    this.ids = [];
+    this.cellMap = new Map();
+    this.initialized = false;
+  }
+
+  /**
+   * Applies an incoming wire scene (full or delta) and returns a normalized
+   * scene object with `ids`, `cellMap`, `changedCells`, `removedKeys`, and
+   * `cells` (materialized lazily for deltas so normal turns stay O(delta)).
+   * @param {any} incoming
+   * @returns {any}
+   */
+  apply(incoming) {
+    if (!incoming || typeof incoming !== 'object') {
+      return incoming;
+    }
+
+    if (!incoming.delta) {
+      this.zone = incoming.zone ?? '';
+      this.floor = incoming.floor ?? 0;
+      this.width = incoming.width ?? 0;
+      this.height = incoming.height ?? 0;
+      this.ids = Array.isArray(incoming.ids) ? [...incoming.ids] : [];
+      this.cellMap = new Map();
+      const cells = Array.isArray(incoming.cells) ? incoming.cells : [];
+      for (const cell of cells) {
+        if (cell?.at) {
+          this.cellMap.set((cell.at.y << 16) | cell.at.x, cell);
+        }
+      }
+      this.initialized = true;
+      return {
+        ...incoming,
+        ids: this.ids,
+        cells,
+        cellMap: this.cellMap,
+        changedCells: cells,
+        removedKeys: null,
+        isFull: true,
+      };
+    }
+
+    if (
+      !this.initialized ||
+      this.zone !== (incoming.zone ?? '') ||
+      this.floor !== (incoming.floor ?? 0) ||
+      this.width !== (incoming.width ?? 0) ||
+      this.height !== (incoming.height ?? 0)
+    ) {
+      this.zone = incoming.zone ?? '';
+      this.floor = incoming.floor ?? 0;
+      this.width = incoming.width ?? 0;
+      this.height = incoming.height ?? 0;
+      this.ids = [];
+      this.cellMap = new Map();
+      this.initialized = true;
+    }
+
+    if (Array.isArray(incoming.ids_append) && incoming.ids_append.length > 0) {
+      for (const name of incoming.ids_append) {
+        this.ids.push(name);
+      }
+    }
+
+    /** @type {number[] | null} */
+    let removedKeys = null;
+    if (Array.isArray(incoming.removed) && incoming.removed.length > 0) {
+      removedKeys = [];
+      for (const pt of incoming.removed) {
+        let x;
+        let y;
+        if (Array.isArray(pt) && pt.length >= 2) {
+          [x, y] = pt;
+        } else if (pt && typeof pt.x === 'number' && typeof pt.y === 'number') {
+          ({ x, y } = pt);
+        } else {
+          continue;
+        }
+        const key = (y << 16) | x;
+        this.cellMap.delete(key);
+        removedKeys.push(key);
+      }
+    }
+
+    if (Array.isArray(incoming.mem) && incoming.mem.length > 0) {
+      for (const entry of incoming.mem) {
+        if (Array.isArray(entry) && entry.length >= 3) {
+          const [x, y, glyph] = entry;
+          this.cellMap.set((y << 16) | x, { seen: 'memory', at: { x, y }, glyph });
+        }
+      }
+    }
+
+    const changedCells = Array.isArray(incoming.cells) ? incoming.cells : [];
+    for (const cell of changedCells) {
+      if (cell?.at) {
+        this.cellMap.set((cell.at.y << 16) | cell.at.x, cell);
+      }
+    }
+
+    const out = {
+      ...incoming,
+      ids: this.ids,
+      cellMap: this.cellMap,
+      changedCells,
+      removedKeys,
+      isFull: false,
+    };
+    delete out.delta;
+    delete out.ids_append;
+    delete out.mem;
+    delete out.removed;
+    /** @type {Array<any> | null} */
+    let cachedCells = null;
+    const cellMapRef = this.cellMap;
+    Object.defineProperty(out, 'cells', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        if (cachedCells === null) {
+          cachedCells = Array.from(cellMapRef.values()).sort((a, b) =>
+            a.at.y !== b.at.y ? a.at.y - b.at.y : a.at.x - b.at.x,
+          );
+        }
+        return cachedCells;
+      },
+    });
+    return out;
+  }
 }

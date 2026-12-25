@@ -208,7 +208,7 @@ export function renderHud(els, state, handlers) {
   if (hud?.needs) {
     els.hudNeeds.hidden = false;
     const items = [
-      [els.needHunger, classifyNeed('hunger', hud.needs.hunger, lang)],
+      [els.needHunger, classifyNeed('hunger', hud.needs.hunger, lang, hud.needs.healthy_kcal)],
       [els.needThirst, classifyNeed('thirst', hud.needs.thirst, lang)],
       [els.needFatigue, classifyNeed('fatigue', hud.needs.fatigue, lang)],
     ];
