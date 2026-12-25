@@ -252,3 +252,284 @@ fn tutorial_saves_stay_separate_from_campaign_saves() {
     assert!(slot.save(&tutorial).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn step_key(from: Point, to: Point) -> char {
+    match (to.x.cmp(&from.x), to.y.cmp(&from.y)) {
+        (std::cmp::Ordering::Equal, std::cmp::Ordering::Less) => 'w',
+        (std::cmp::Ordering::Greater, std::cmp::Ordering::Less) => 'u',
+        (std::cmp::Ordering::Greater, std::cmp::Ordering::Equal) => 'd',
+        (std::cmp::Ordering::Greater, std::cmp::Ordering::Greater) => 'n',
+        (std::cmp::Ordering::Equal, std::cmp::Ordering::Greater) => 's',
+        (std::cmp::Ordering::Less, std::cmp::Ordering::Greater) => 'b',
+        (std::cmp::Ordering::Less, std::cmp::Ordering::Equal) => 'a',
+        (std::cmp::Ordering::Less, std::cmp::Ordering::Less) => 'y',
+        (std::cmp::Ordering::Equal, std::cmp::Ordering::Equal) => '.',
+    }
+}
+
+/// Checks: zombies spawned by `GOT_WEAPON` and `GUN_FIRE` are recorded in
+/// `Lifecycle::births` so mid-state checkpoints reload cleanly, melee kills
+/// trigger `HIT_MONSTER` and `BUTCHER`, and loading and firing the `uzi`
+/// triggers `GUN_FIRE` and `RECOIL`.
+/// Why: `spawn_enemy` previously bypassed births and corrupted tutorial saves
+/// with `"too many monsters"`; verifies the full combat and firearm sequence.
+/// How: walk to the rack, collect weapon/gun/ammo/magazine, save and reload
+/// after `GOT_WEAPON`, kill the zombie and step onto its corpse, load the uzi,
+/// save and reload after `GUN_FIRE`, then fire at a spawned zombie.
+#[test]
+fn combat_and_shooting_lessons_survive_post_spawn_reload() {
+    let (data, maps) = crate::client::tests::checkout();
+    let mut game = new_tutorial();
+    let seen = |g: &Session| g.mission.tutorial().unwrap().seen.clone();
+    let keys = game.lesson_keys();
+    game.lessons.clear();
+
+    // Open door at (2, 12), grab and wear backpack at (4, 13), then walk to rack at (7, 20).
+    game.replay("sssssssosssdd").unwrap();
+    let pack = game
+        .mission
+        .world
+        .instances()
+        .find(|it| {
+            it.position == Some(Point { x: 4, y: 13 }) && data.item_id(it.kind) == "backpack"
+        })
+        .expect("backpack at (4, 13)")
+        .id;
+    game.replay(&format!(",{pack}.;{pack}e")).unwrap();
+    game.replay("dddssssss").unwrap();
+    let rack = crate::mission::tutorial::RACK;
+    for id in ["machete", "uzi", "uzimag", "9mm"] {
+        let inst = game
+            .mission
+            .world
+            .instances()
+            .find(|it| it.position == Some(rack) && data.item_id(it.kind) == id)
+            .unwrap_or_else(|| panic!("{id} on rack"))
+            .id;
+        game.replay(&format!(",{inst}.")).unwrap();
+    }
+    assert!(seen(&game).contains("GOT_WEAPON"));
+    assert_eq!(game.mission.world.monsters().len(), 1);
+
+    // Save/reload right after GOT_WEAPON spawned its zombie via Lifecycle::births.
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let mut game = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(game.mission.world.monsters().len(), 1);
+    assert!(seen(&game).contains("GOT_WEAPON"));
+
+    // Wield the machete, move into and kill the zombie, then stand on its corpse.
+    let machete = game
+        .mission
+        .world
+        .instances()
+        .find(|it| it.position.is_none() && data.item_id(it.kind) == "machete")
+        .unwrap()
+        .id;
+    game.replay(&format!(";{machete}e")).unwrap();
+    for _ in 0..30 {
+        if game.mission.world.corpses().next().is_some() {
+            break;
+        }
+        let target = game.mission.world.monsters()[0].position;
+        let k = step_key(game.mission.world.player(), target);
+        game.replay(&k.to_string()).unwrap();
+    }
+    assert!(
+        seen(&game).contains("HIT_MONSTER"),
+        "expected HIT_MONSTER in {:?}",
+        seen(&game)
+    );
+    let corpse = game
+        .mission
+        .world
+        .corpses()
+        .next()
+        .expect("killed zombie corpse")
+        .position;
+    for _ in 0..20 {
+        if game.mission.world.player() == corpse {
+            break;
+        }
+        let k = step_key(game.mission.world.player(), corpse);
+        game.replay(&k.to_string()).unwrap();
+    }
+    assert_eq!(game.mission.world.player(), corpse);
+    assert!(seen(&game).contains("BUTCHER"));
+
+    // Wield the uzi and reload it to trigger GUN_FIRE and spawn 3 more zombies.
+    let uzi = game
+        .mission
+        .world
+        .instances()
+        .find(|it| it.position.is_none() && data.item_id(it.kind) == "uzi")
+        .unwrap()
+        .id;
+    game.replay(&format!(";{uzi}e")).unwrap();
+    assert!(seen(&game).contains("GUN_LOAD"));
+    let aim = &keys["aim"];
+    let reload = &keys["reload"];
+    let fire = &keys["fire"];
+    if game
+        .mission
+        .world
+        .wielded_ranged()
+        .is_some_and(|g| g.rounds == 0)
+    {
+        game.replay(&format!("{aim}{reload}")).unwrap();
+    }
+    assert!(
+        game.mission
+            .world
+            .wielded_ranged()
+            .is_some_and(|g| g.rounds > 0),
+        "uzi failed to load"
+    );
+    assert!(seen(&game).contains("GUN_FIRE"));
+    let after_fire_count = game.mission.world.monsters().len();
+    assert!(
+        after_fire_count >= 3,
+        "expected 3 GUN_FIRE zombies, got {after_fire_count}"
+    );
+
+    // Save/reload right after GUN_FIRE spawned its zombies.
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let mut game = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(game.mission.world.monsters().len(), after_fire_count);
+    assert!(seen(&game).contains("GUN_FIRE"));
+
+    // Fire at a spawned zombie and verify RECOIL triggers.
+    game.replay(&format!("{aim}{fire}")).unwrap();
+    assert!(
+        seen(&game).contains("RECOIL"),
+        "expected RECOIL in {:?}",
+        seen(&game)
+    );
+}
+
+/// Checks: descending to the tutorial basement triggers `STAIRS` and
+/// `DARK_NO_FLASH` (or `DARK` with a flashlight), and both basement and
+/// ground-floor checkpoints reload cleanly via `tutorial_floor`.
+/// Why: verifies multi-floor navigation and inactive-zone reconstruction.
+/// How: descend without a flashlight, save/reload in the basement, climb up
+/// and save/reload on the ground floor (rebuilding the basement), then collect
+/// the flashlight and descend again to trigger `DARK`.
+#[test]
+fn basement_stairs_dark_lessons_and_reload() {
+    let (data, maps) = crate::client::tests::checkout();
+    let mut game = new_tutorial();
+    let seen = |g: &Session| g.mission.tutorial().unwrap().seen.clone();
+    let down = crate::view::actions::STAIR_KEYS[0];
+    let up = crate::view::actions::STAIR_KEYS[1];
+    game.lessons.clear();
+
+    // Walk to the stairs at (10, 14).
+    game.replay("sssssssosssdddddddds").unwrap();
+    assert_eq!(
+        game.mission.world.player(),
+        crate::mission::tutorial::STAIRS
+    );
+    assert!(seen(&game).contains("STAIRS"));
+
+    // Descend without a flashlight -> DARK_NO_FLASH, then save/reload in basement.
+    game.replay(&down.to_string()).unwrap();
+    assert!(game.mission.in_basement());
+    assert!(seen(&game).contains("DARK_NO_FLASH"));
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let mut game = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert!(game.mission.in_basement());
+    assert!(seen(&game).contains("DARK_NO_FLASH"));
+
+    // Climb back up and save/reload on the ground floor so tutorial_floor rebuilds basement.
+    game.replay(&up.to_string()).unwrap();
+    assert!(!game.mission.in_basement());
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let mut game = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert!(!game.mission.in_basement());
+    assert!(game
+        .mission
+        .world
+        .zone_map(crate::mission::tutorial::BASEMENT)
+        .is_some());
+
+    // Pick up the backpack at (4, 13) so the flashlight fits, then descend -> DARK.
+    let pack_pos = Point { x: 4, y: 13 };
+    while game.mission.world.player() != pack_pos {
+        let k = step_key(game.mission.world.player(), pack_pos);
+        game.replay(&k.to_string()).unwrap();
+    }
+    let pack = game
+        .mission
+        .world
+        .instances()
+        .find(|it| it.position == Some(pack_pos) && data.item_id(it.kind) == "backpack")
+        .expect("backpack at (4, 13)")
+        .id;
+    game.replay(&format!(",{pack}.;{pack}e")).unwrap();
+
+    // Walk to the flashlight at (21, 18), pick it up, return to stairs, descend -> DARK.
+    let light_pos = Point { x: 21, y: 18 };
+    while game.mission.world.player() != light_pos {
+        let k = step_key(game.mission.world.player(), light_pos);
+        game.replay(&k.to_string()).unwrap();
+    }
+    let light = game
+        .mission
+        .world
+        .instances()
+        .find(|it| it.position == Some(light_pos) && data.item_id(it.kind) == "flashlight")
+        .expect("flashlight at (21, 18)")
+        .id;
+    game.replay(&format!(",{light}.")).unwrap();
+    assert_eq!(game.mission.world.instance(light).unwrap().position, None);
+    while game.mission.world.player() != crate::mission::tutorial::STAIRS {
+        let k = step_key(
+            game.mission.world.player(),
+            crate::mission::tutorial::STAIRS,
+        );
+        game.replay(&k.to_string()).unwrap();
+    }
+    game.replay(&down.to_string()).unwrap();
+    assert!(game.mission.in_basement());
+    assert!(seen(&game).contains("DARK"));
+}
+
+/// Checks: pressing `'r'` restarts the tutorial with opening lessons queued
+/// again, and checkpoint decoding rejects unknown lesson IDs and non-empty
+/// lessons on a closed gate.
+/// Why: guards restart UX and prevents tampered checkpoints from injecting
+/// bogus lesson IDs or bypassing the feature gate.
+/// How: clear lessons, move south, press `'r'`, assert `INTRO` is re-queued;
+/// mutate a checkpoint JSON with an unknown lesson ID and assert decode fails.
+#[test]
+fn restart_requeues_opening_lessons_and_checkpoint_rejects_unknown_lesson() {
+    let (data, maps) = crate::client::tests::checkout();
+    let mut game = new_tutorial();
+    game.lessons.clear();
+    game.replay("s").unwrap();
+    assert_ne!(
+        game.mission.world.player(),
+        crate::mission::tutorial::PLAYER
+    );
+    game.replay("r").unwrap();
+    assert_eq!(
+        game.mission.world.player(),
+        crate::mission::tutorial::PLAYER
+    );
+    assert_eq!(
+        game.lessons.front().map(|(l, _)| l.id),
+        Some("INTRO"),
+        "expected INTRO card after restart"
+    );
+
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let mut saved: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    saved["game"]["state"]["lessons"] = serde_json::json!(["INTRO", "NOT_A_LESSON"]);
+    let bad = checkpoint::signed(saved).unwrap();
+    let err = checkpoint::decode_with_maps(&bad, data, maps)
+        .err()
+        .expect("unknown lesson must be rejected");
+    assert!(
+        format!("{err:#}").contains("unknown tutorial lesson"),
+        "unexpected error: {err:#}"
+    );
+}

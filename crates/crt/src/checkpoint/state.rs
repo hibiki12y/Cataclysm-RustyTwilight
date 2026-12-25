@@ -204,7 +204,16 @@ impl MissionState {
             campaign.validate()?;
             game.world.validate_resident_zones()?;
             game.world.validate_vehicle_zones()?;
-            if game.levels_enabled() {
+            if tutorial {
+                let zones: std::collections::BTreeSet<_> = game.world.visited_zones().collect();
+                ensure!(
+                    zones.contains("valley")
+                        && zones
+                            .iter()
+                            .all(|&z| z == "valley" || z == crate::mission::tutorial::BASEMENT),
+                    "invalid tutorial floors"
+                );
+            } else if game.levels_enabled() {
                 game.world.validate_site_zones(campaign.stairs())?;
             }
         }
@@ -581,8 +590,20 @@ impl MissionState {
         game.battery = self.battery;
         game.sector_battery = self.sector_battery;
         let seen = self.lessons.clone();
+        ensure!(
+            seen.iter()
+                .all(|id| crate::view::tutorial::LESSONS.iter().any(|l| l.id == id)),
+            "unknown tutorial lesson"
+        );
+        let lessons_on = game.lessons_on();
         match game.campaign.as_mut().and_then(|c| c.tutorial.as_mut()) {
-            Some(tutorial) => tutorial.seen = seen,
+            Some(tutorial) => {
+                ensure!(
+                    seen.is_empty() || lessons_on,
+                    "tutorial lessons without their rules"
+                );
+                tutorial.seen = seen;
+            }
             None => ensure!(seen.is_empty(), "lessons without a tutorial"),
         }
         game.phase = self.phase;

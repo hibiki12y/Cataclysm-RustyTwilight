@@ -1522,3 +1522,26 @@ fn any_of_the_13_languages_can_be_named() {
         "{error}"
     );
 }
+
+/// Checks: `--tutorial` launches cleanly in CLI/non-TTY mode with its own
+/// fixed seed and refuses incompatible flags.
+/// Why: players must be able to start the tutorial from the CLI without
+/// mixing it with campaign or world-generation flags.
+/// How: run `--tutorial --lang en`, assert the tutorial screen renders, run
+/// `--tutorial --replay ""`, verify seed 1, and assert incompatible flag
+/// combinations fail.
+#[test]
+fn tutorial_cli_launches_and_rejects_incompatible_flags() {
+    let screen = success(&["--tutorial", "--lang", "en"]);
+    assert!(screen.contains("Tutorial"), "{screen}");
+    let replay: Value = serde_json::from_str(&success(&["--tutorial", "--replay", ""])).unwrap();
+    assert_eq!(replay["seed"], 1);
+    for args in [
+        &["--tutorial", "--seed", "5"][..],
+        &["--tutorial", "--campaign"],
+        &["--tutorial", "--survival"],
+        &["--tutorial", "--tutorial"],
+    ] {
+        assert!(!run(args).status.success(), "{args:?}");
+    }
+}

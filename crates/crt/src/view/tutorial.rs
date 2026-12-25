@@ -23,7 +23,6 @@ pub(crate) type Keys = BTreeMap<&'static str, String>;
 macro_rules! lessons {
     ($($name:ident: $ko:expr, $en:expr;)*) => {
         $(pub(crate) const $name: Lesson = Lesson { id: stringify!($name), ko: $ko, en: $en };)*
-        #[cfg(test)]
         pub(crate) const LESSONS: &[&Lesson] = &[$(&$name),*];
     };
 }

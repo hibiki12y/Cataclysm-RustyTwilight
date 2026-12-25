@@ -2,7 +2,7 @@
 //! `post_action`, read from the state) and the keys that they name.
 use std::collections::BTreeSet;
 
-use crt_core::{Item, Point, ZombieKind};
+use crt_core::{Item, Point};
 
 use super::{Mode, Session};
 use crate::view::{
@@ -226,7 +226,7 @@ impl Session<'_> {
                     x: x as u16,
                     y: y as u16,
                 };
-                world.spawn_enemy(at, ZombieKind::Basic).is_ok()
+                world.spawn_tutorial_zombie(at).is_ok()
             });
         }
     }

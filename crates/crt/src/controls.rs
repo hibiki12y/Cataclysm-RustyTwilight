@@ -1290,6 +1290,7 @@ impl<'a> Session<'a> {
                 self.history = Default::default();
                 self.safe_mode = Default::default();
                 self.lessons.clear();
+                self.teach();
                 return Ok(());
             }
             '.' | '5' => {
