@@ -1,0 +1,785 @@
+/**
+ * Pure ES2022 parser and multi-sheet Canvas2D sprite atlas for Cataclysm-BN
+ * tilesets, defaulting to MSX++UnDeadPeopleEdition.
+ *
+ * Mirrors crates/crt/src/graphics/atlas.rs and terrain.rs:
+ * - One global row-major sprite index space across heterogeneous sheets
+ * - Weighted deterministic variants keyed by terrain.rs variant(pos)
+ * - 4-bit N/E/S/W autotiling via additional_tiles + rotation
+ * - Color-key transparency (e.g. ASCIITileset) via offscreen canvas
+ * - fallback.png CP437 ASCII glyph fallback when an id has no sprite
+ */
+
+export const DEFAULT_TILESET = 'MSX++UnDeadPeopleEdition';
+
+/** Order matches crates/crt/src/graphics/settings.rs TILESETS. */
+export const TILESETS = Object.freeze([
+  'UltimateCataclysm',
+  'RetroDaysTileset',
+  'RetroDays+Tileset',
+  'HitButton_iso',
+  'HoderTileset',
+  'ChestHole16Tileset',
+  'BrownLikeBears',
+  'MSX++UnDeadPeopleEdition',
+  'ASCIITileset',
+]);
+
+/**
+ * Deterministic per-square hash identical to graphics/terrain.rs variant(pos).
+ * @param {{ x: number, y: number }} pos
+ * @returns {number} unsigned 32-bit integer
+ */
+export function variant(pos) {
+  const x = pos.x & 0xffff;
+  const y = pos.y & 0xffff;
+  let n = (x | (y << 16)) >>> 0;
+  n = Math.imul((n ^ (n >>> 16)) >>> 0, 0x7feb352d) >>> 0;
+  n = Math.imul((n ^ (n >>> 15)) >>> 0, 0x846ca68b) >>> 0;
+  return (n ^ (n >>> 16)) >>> 0;
+}
+
+/**
+ * Maps a 4-bit N(1)/E(2)/S(4)/W(8) link mask to BN additional_tiles id and
+ * pre-rotated sprite index. Identical to graphics/atlas.rs connection(mask).
+ * @param {number} mask
+ * @returns {[string, number]}
+ */
+export function connection(mask) {
+  switch (mask & 0x0f) {
+    case 0:
+      return ['unconnected', 0];
+    case 15:
+      return ['center', 0];
+    case 5:
+      return ['edge', 0];
+    case 10:
+      return ['edge', 1];
+    case 4:
+      return ['end_piece', 0];
+    case 2:
+      return ['end_piece', 1];
+    case 1:
+      return ['end_piece', 2];
+    case 8:
+      return ['end_piece', 3];
+    case 6:
+      return ['corner', 0];
+    case 3:
+      return ['corner', 1];
+    case 9:
+      return ['corner', 2];
+    case 12:
+      return ['corner', 3];
+    case 14:
+      return ['t_connection', 0];
+    case 7:
+      return ['t_connection', 1];
+    case 11:
+      return ['t_connection', 2];
+    default:
+      return ['t_connection', 3];
+  }
+}
+
+/**
+ * BN vehicle sprite lists are ordered north, west, south, east.
+ * Matches graphics/terrain.rs vehicle().
+ * @param {string} facing
+ * @returns {number}
+ */
+export function vehicleRotation(facing) {
+  switch (facing) {
+    case 'west':
+    case 'north_west':
+      return 1;
+    case 'south':
+    case 'south_west':
+      return 2;
+    case 'east':
+    case 'south_east':
+      return 3;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Validates that a sheet path from tile_config.json is a plain relative name.
+ * @param {unknown} file
+ * @returns {string}
+ */
+function validateSheetFile(file) {
+  if (typeof file !== 'string' || file.length === 0) {
+    throw new Error('missing sheet file');
+  }
+  if (file.startsWith('/') || file.startsWith('\\') || file.includes('\0')) {
+    throw new Error(`invalid sheet path: ${file}`);
+  }
+  const parts = file.split(/[\\/]+/);
+  if (parts.some((p) => p.length === 0 || p === '.' || p === '..')) {
+    throw new Error(`invalid sheet path: ${file}`);
+  }
+  return file;
+}
+
+/**
+ * @param {unknown} value
+ * @param {number} fallback
+ * @returns {number}
+ */
+function parseDimension(value, fallback) {
+  const n = typeof value === 'number' && Number.isInteger(value) ? value : fallback;
+  if (!Number.isInteger(n) || n < 1 || n > 2048) {
+    throw new Error(`invalid tile size: ${String(value)}`);
+  }
+  return n;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
+function parseOffset(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 0;
+  }
+  const n = Math.trunc(value);
+  return Math.max(-2048, Math.min(2048, n));
+}
+
+/**
+ * @param {unknown} value
+ * @returns {number[]}
+ */
+function readSpriteIds(value) {
+  if (Array.isArray(value)) {
+    const out = [];
+    for (const item of value) {
+      if (typeof item === 'number' && Number.isInteger(item) && item >= 0 && item <= 0xffffffff) {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 0xffffffff) {
+    return [value];
+  }
+  return [];
+}
+
+/**
+ * @typedef {{ weight: number, sprites: number[] }} SpriteVariant
+ */
+
+/**
+ * Weighted sprite list matching graphics/atlas.rs Sprites.
+ */
+export class Sprites {
+  /**
+   * @param {SpriteVariant[]} variants
+   */
+  constructor(variants = []) {
+    this.variants = variants;
+    let total = 0;
+    for (const v of variants) {
+      total += v.weight;
+    }
+    this.totalWeight = total;
+  }
+
+  /**
+   * @param {unknown} value
+   * @returns {Sprites}
+   */
+  static read(value) {
+    if (value === null || value === undefined) {
+      return new Sprites([]);
+    }
+    const variants = [];
+    if (
+      Array.isArray(value) &&
+      value.length > 0 &&
+      typeof value[0] === 'object' &&
+      value[0] !== null &&
+      !Array.isArray(value[0])
+    ) {
+      for (const entry of value) {
+        if (!entry || typeof entry !== 'object') {
+          continue;
+        }
+        const rawWeight =
+          typeof entry.weight === 'number' && Number.isInteger(entry.weight) && entry.weight >= 0
+            ? entry.weight
+            : 1;
+        const weight = Math.min(65535, rawWeight);
+        const sprites = readSpriteIds(entry.sprite);
+        if (weight > 0 && sprites.length > 0) {
+          variants.push({ weight, sprites });
+        }
+      }
+    } else {
+      const sprites = readSpriteIds(value);
+      if (sprites.length > 0) {
+        variants.push({ weight: 1, sprites });
+      }
+    }
+    return new Sprites(variants);
+  }
+
+  /**
+   * Picks a sprite index deterministically using seed and rotation.
+   * @param {number} seed
+   * @param {number} [rotation=0]
+   * @returns {number | null}
+   */
+  pick(seed = 0, rotation = 0) {
+    if (this.totalWeight <= 0) {
+      return null;
+    }
+    let pick = (seed >>> 0) % this.totalWeight;
+    const rot = rotation >>> 0;
+    for (const v of this.variants) {
+      if (pick < v.weight) {
+        return v.sprites[rot % v.sprites.length];
+      }
+      pick -= v.weight;
+    }
+    return null;
+  }
+
+  get empty() {
+    return this.totalWeight <= 0;
+  }
+}
+
+/**
+ * Recursively parses a tile entry and its additional_tiles.
+ * @param {Record<string, any>} tile
+ */
+function parseArt(tile) {
+  /** @type {Map<string, ReturnType<typeof parseArt>>} */
+  const connections = new Map();
+  if (Array.isArray(tile.additional_tiles)) {
+    for (const sub of tile.additional_tiles) {
+      if (sub && typeof sub === 'object' && typeof sub.id === 'string') {
+        connections.set(sub.id, parseArt(sub));
+      }
+    }
+  }
+  return {
+    fg: Sprites.read(tile.fg),
+    bg: Sprites.read(tile.bg),
+    rotates: tile.rotates === true,
+    connections,
+  };
+}
+
+/**
+ * @typedef {{
+ *   file: string,
+ *   width: number,
+ *   height: number,
+ *   spriteWidth: number,
+ *   spriteHeight: number,
+ *   offsetX: number,
+ *   offsetY: number,
+ *   columns: number,
+ *   rows: number,
+ *   first: number,
+ *   end: number,
+ *   transparency: { R: number, G: number, B: number } | null,
+ *   image: any,
+ * }} AtlasSheet
+ */
+
+/**
+ * Parses a BN tile_config.json together with known sheet pixel dimensions.
+ * Pure function so Node tests can validate real packs without DOM APIs.
+ *
+ * @param {any} json parsed tile_config.json
+ * @param {(file: string, page: any) => { width: number, height: number, image?: any }} getSheetInfo
+ * @param {string} [tilesetName=DEFAULT_TILESET]
+ */
+export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESET) {
+  if (!json || typeof json !== 'object') {
+    throw new Error('invalid tile_config.json');
+  }
+  const info = Array.isArray(json.tile_info) ? json.tile_info[0] : null;
+  if (!info || typeof info !== 'object') {
+    throw new Error('missing tile_info');
+  }
+  const baseWidth = parseDimension(info.width, 0);
+  const baseHeight = parseDimension(info.height, 0);
+  const projection = info.iso === true ? 'isometric' : 'square';
+
+  const pages = json['tiles-new'];
+  if (!Array.isArray(pages) || pages.length === 0) {
+    throw new Error('missing sprite sheets');
+  }
+
+  /** @type {AtlasSheet[]} */
+  const sheets = [];
+  /** @type {Map<string, number>} */
+  const index = new Map();
+  /** @type {ReturnType<typeof parseArt>[]} */
+  const art = [];
+
+  let first = 0;
+  let margin = 0;
+  /** @type {number | null} */
+  let asciiOffset = null;
+
+  for (const page of pages) {
+    if (!page || typeof page !== 'object') {
+      throw new Error('invalid sheet entry');
+    }
+    const file = validateSheetFile(page.file);
+    const spriteWidth = parseDimension(page.sprite_width, baseWidth);
+    const spriteHeight = parseDimension(page.sprite_height, baseHeight);
+    const offsetX = parseOffset(page.sprite_offset_x);
+    const offsetY = parseOffset(page.sprite_offset_y);
+
+    let transparency = null;
+    if (page.transparency && typeof page.transparency === 'object') {
+      const r = page.transparency.R;
+      const g = page.transparency.G;
+      const b = page.transparency.B;
+      if (
+        Number.isInteger(r) &&
+        Number.isInteger(g) &&
+        Number.isInteger(b) &&
+        r >= 0 &&
+        r <= 255 &&
+        g >= 0 &&
+        g <= 255 &&
+        b >= 0 &&
+        b <= 255
+      ) {
+        transparency = { R: r, G: g, B: b };
+      } else {
+        throw new Error(`invalid transparent color in ${file}`);
+      }
+    }
+
+    const sheetInfo = getSheetInfo(file, page);
+    const columns = Math.floor(sheetInfo.width / spriteWidth);
+    const rows = Math.floor(sheetInfo.height / spriteHeight);
+    if (columns <= 0 || rows <= 0) {
+      throw new Error(`empty sprite sheet: ${file}`);
+    }
+    const count = columns * rows;
+    const end = first + count;
+    if (!Number.isSafeInteger(end)) {
+      throw new Error('atlas index overflow');
+    }
+
+    if (Array.isArray(page.ascii)) {
+      for (const row of page.ascii) {
+        if (row && row.color === 'WHITE' && row.bold === true) {
+          const offset = row.offset;
+          if (Number.isInteger(offset) && offset >= 0 && offset + 256 <= count) {
+            asciiOffset = first + offset;
+          }
+        }
+      }
+    }
+
+    // Track overhang margin in base tile widths/heights (matches atlas.rs).
+    for (const [offset, size, base] of [
+      [offsetX, spriteWidth, baseWidth],
+      [offsetY, spriteHeight, baseHeight],
+    ]) {
+      const before = Math.max(0, -offset);
+      const after = Math.max(0, offset + size - base);
+      const tiles = Math.ceil(Math.max(before, after) / base);
+      if (tiles > margin) {
+        margin = tiles;
+      }
+    }
+
+    sheets.push({
+      file,
+      width: sheetInfo.width,
+      height: sheetInfo.height,
+      spriteWidth,
+      spriteHeight,
+      offsetX,
+      offsetY,
+      columns,
+      rows,
+      first,
+      end,
+      transparency,
+      image: sheetInfo.image ?? null,
+    });
+    first = end;
+
+    if (Array.isArray(page.tiles)) {
+      for (const tile of page.tiles) {
+        if (!tile || typeof tile !== 'object') {
+          continue;
+        }
+        const artIndex = art.length;
+        const ids = Array.isArray(tile.id) ? tile.id : [tile.id];
+        for (const id of ids) {
+          if (typeof id === 'string' && !index.has(id)) {
+            index.set(id, artIndex);
+          }
+        }
+        art.push(parseArt(tile));
+      }
+    }
+  }
+
+  if (index.size === 0) {
+    throw new Error('empty tileset');
+  }
+
+  return new TileAtlas({
+    name: tilesetName,
+    sheets,
+    index,
+    art,
+    baseWidth,
+    baseHeight,
+    projection,
+    margin,
+    asciiOffset,
+    totalSprites: first,
+  });
+}
+
+/**
+ * Applies a color key to an image using an offscreen canvas so transparent
+ * background pixels (e.g. ASCIITileset black) become alpha = 0.
+ * @param {HTMLImageElement} img
+ * @param {{ R: number, G: number, B: number }} key
+ * @returns {HTMLCanvasElement | HTMLImageElement}
+ */
+function applyColorKey(img, key) {
+  if (typeof document === 'undefined') {
+    return img;
+  }
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth || img.width;
+  canvas.height = img.naturalHeight || img.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return img;
+  }
+  ctx.drawImage(img, 0, 0);
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const data = imgData.data;
+  const { R, G, B } = key;
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i] === R && data[i + 1] === G && data[i + 2] === B) {
+      data[i + 3] = 0;
+    }
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return canvas;
+}
+
+/**
+ * Loads a single HTMLImageElement from URL.
+ * @param {string} url
+ * @returns {Promise<HTMLImageElement>}
+ */
+function loadImage(url) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`failed to load image: ${url}`));
+    img.src = url;
+  });
+}
+
+/**
+ * Multi-sheet sprite atlas with deterministic lookup and Canvas2D drawing.
+ */
+export class TileAtlas {
+  /**
+   * @param {{
+   *   name: string,
+   *   sheets: AtlasSheet[],
+   *   index: Map<string, number>,
+   *   art: ReturnType<typeof parseArt>[],
+   *   baseWidth: number,
+   *   baseHeight: number,
+   *   projection: 'square' | 'isometric',
+   *   margin: number,
+   *   asciiOffset: number | null,
+   *   totalSprites: number,
+   * }} data
+   */
+  constructor(data) {
+    this.name = data.name;
+    this.sheets = data.sheets;
+    this.index = data.index;
+    this.art = data.art;
+    this.baseWidth = data.baseWidth;
+    this.baseHeight = data.baseHeight;
+    this.projection = data.projection;
+    this.marginTiles = data.margin;
+    this.asciiOffset = data.asciiOffset;
+    this.totalSprites = data.totalSprites;
+  }
+
+  /**
+   * Loads a tileset from the server's /gfx/<name>/ static route.
+   * @param {string} [tilesetName=DEFAULT_TILESET]
+   * @param {{ baseUrl?: string, onProgress?: (loaded: number, total: number) => void }} [options={}]
+   * @returns {Promise<TileAtlas>}
+   */
+  static async load(tilesetName = DEFAULT_TILESET, options = {}) {
+    const baseUrl = options.baseUrl ?? '/gfx';
+    const safeName = TILESETS.includes(tilesetName) ? tilesetName : DEFAULT_TILESET;
+    const prefix = `${baseUrl}/${encodeURIComponent(safeName)}`;
+    const res = await fetch(`${prefix}/tile_config.json`);
+    if (!res.ok) {
+      throw new Error(`failed to load ${safeName}/tile_config.json (${res.status})`);
+    }
+    const json = await res.json();
+    const pages = Array.isArray(json['tiles-new']) ? json['tiles-new'] : [];
+    const total = pages.length;
+    let loaded = 0;
+
+    /** @type {Map<string, { width: number, height: number, image: any }>} */
+    const images = new Map();
+    await Promise.all(
+      pages.map(async (page) => {
+        const file = validateSheetFile(page.file);
+        const img = await loadImage(`${prefix}/${encodeURIComponent(file)}`);
+        let image = img;
+        if (page.transparency && typeof page.transparency === 'object') {
+          image = applyColorKey(img, page.transparency);
+        }
+        images.set(file, {
+          width: img.naturalWidth || img.width,
+          height: img.naturalHeight || img.height,
+          image,
+        });
+        loaded += 1;
+        if (typeof options.onProgress === 'function') {
+          options.onProgress(loaded, total);
+        }
+      }),
+    );
+
+    return parseTileConfig(
+      json,
+      (file) => {
+        const entry = images.get(file);
+        if (!entry) {
+          throw new Error(`missing loaded sheet: ${file}`);
+        }
+        return entry;
+      },
+      safeName,
+    );
+  }
+
+  /**
+   * Pixel overhang margin matching graphics/atlas.rs margin(width).
+   * @param {number} tileWidth
+   * @returns {number}
+   */
+  margin(tileWidth) {
+    return (this.marginTiles + (this.projection === 'isometric' ? 1 : 0)) * tileWidth;
+  }
+
+  /**
+   * Returns true if the given id exists in the atlas.
+   * @param {string} id
+   * @returns {boolean}
+   */
+  has(id) {
+    return this.index.has(id);
+  }
+
+  /**
+   * Returns true if the given id has autotiling additional_tiles.
+   * @param {string} id
+   * @returns {boolean}
+   */
+  connected(id) {
+    const idx = this.index.get(id);
+    if (idx === undefined) {
+      return false;
+    }
+    return this.art[idx].connections.size > 0;
+  }
+
+  /**
+   * Finds the owning sheet and source rectangle for a global sprite index.
+   * Uses binary search because sheets are strictly ordered and contiguous.
+   * @param {number} spriteIndex
+   */
+  source(spriteIndex) {
+    if (!Number.isInteger(spriteIndex) || spriteIndex < 0 || spriteIndex >= this.totalSprites) {
+      return null;
+    }
+    let lo = 0;
+    let hi = this.sheets.length - 1;
+    let sheet = null;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const candidate = this.sheets[mid];
+      if (spriteIndex < candidate.first) {
+        hi = mid - 1;
+      } else if (spriteIndex >= candidate.end) {
+        lo = mid + 1;
+      } else {
+        sheet = candidate;
+        break;
+      }
+    }
+    if (!sheet) {
+      return null;
+    }
+    const local = spriteIndex - sheet.first;
+    const col = local % sheet.columns;
+    const row = Math.floor(local / sheet.columns);
+    return {
+      sheet,
+      sx: col * sheet.spriteWidth,
+      sy: row * sheet.spriteHeight,
+      sw: sheet.spriteWidth,
+      sh: sheet.spriteHeight,
+      offsetX: sheet.offsetX,
+      offsetY: sheet.offsetY,
+    };
+  }
+
+  /**
+   * Resolves a tile id with an explicit additional_tiles name and rotation.
+   * @param {string} id
+   * @param {number} [seed=0]
+   * @param {string} [connectionName='']
+   * @param {number} [rotation=0]
+   */
+  resolveOriented(id, seed = 0, connectionName = '', rotation = 0) {
+    const idx = this.index.get(id);
+    if (idx === undefined) {
+      return null;
+    }
+    const base = this.art[idx];
+    const sub = connectionName ? base.connections.get(connectionName) : undefined;
+    const chosen = sub ?? base;
+    return {
+      bg: chosen.bg.pick(seed, rotation),
+      fg: chosen.fg.pick(seed, rotation),
+      artName: sub ? connectionName : 'base',
+      rotation,
+      rotates: base.rotates,
+    };
+  }
+
+  /**
+   * Resolves a tile id using a 4-bit N/E/S/W autotiling link mask.
+   * @param {string} id
+   * @param {number} [seed=0]
+   * @param {number} [mask=0]
+   */
+  resolve(id, seed = 0, mask = 0) {
+    const [name, rotation] = connection(mask);
+    return this.resolveOriented(id, seed, name, rotation);
+  }
+
+  /**
+   * Resolves a printable ASCII character to its fallback.png sprite index.
+   * @param {string} ch
+   * @returns {number | null}
+   */
+  glyphIndex(ch) {
+    if (this.asciiOffset === null || typeof ch !== 'string' || ch.length !== 1) {
+      return null;
+    }
+    const code = ch.charCodeAt(0);
+    if (code < 0x21 || code > 0x7e) {
+      return null;
+    }
+    const idx = this.asciiOffset + code;
+    return idx < this.totalSprites ? idx : null;
+  }
+
+  /**
+   * Draws a single global sprite index into dst, preserving sheet offsets
+   * and isometric footprints (matches graphics/atlas.rs sprite()).
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {number} spriteIndex
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @returns {boolean}
+   */
+  drawSprite(ctx, spriteIndex, dst) {
+    const src = this.source(spriteIndex);
+    if (!src || !src.sheet.image) {
+      return false;
+    }
+    const { sheet, sx, sy, sw, sh, offsetX, offsetY } = src;
+    const iso = this.projection === 'isometric' && dst.h * 2 === dst.w;
+    const height = iso ? Math.trunc((dst.w * this.baseHeight) / this.baseWidth) : dst.h;
+    const dx = dst.x + Math.trunc((offsetX * dst.w) / this.baseWidth);
+    const dy = dst.y + dst.h - height + Math.trunc((offsetY * height) / this.baseHeight);
+    const dw = Math.trunc((sw * dst.w) / this.baseWidth);
+    const dh = Math.trunc((sh * height) / this.baseHeight);
+    ctx.drawImage(sheet.image, sx, sy, sw, sh, dx, dy, dw, dh);
+    return true;
+  }
+
+  /**
+   * Draws a tile by id with a 4-bit autotile mask.
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {string} id
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {number} [seed=0]
+   * @param {number} [mask=0]
+   * @returns {boolean}
+   */
+  draw(ctx, id, dst, seed = 0, mask = 0) {
+    const [name, rotation] = connection(mask);
+    return this.drawOriented(ctx, id, dst, seed, name, rotation);
+  }
+
+  /**
+   * Draws a tile by id with explicit sub-art name and rotation.
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {string} id
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {number} [seed=0]
+   * @param {string} [connectionName='']
+   * @param {number} [rotation=0]
+   * @returns {boolean}
+   */
+  drawOriented(ctx, id, dst, seed = 0, connectionName = '', rotation = 0) {
+    const resolved = this.resolveOriented(id, seed, connectionName, rotation);
+    if (!resolved) {
+      return false;
+    }
+    let rendered = false;
+    if (resolved.bg !== null) {
+      rendered = this.drawSprite(ctx, resolved.bg, dst) || rendered;
+    }
+    if (resolved.fg !== null) {
+      rendered = this.drawSprite(ctx, resolved.fg, dst) || rendered;
+    }
+    return rendered;
+  }
+
+  /**
+   * Draws a printable ASCII fallback glyph from fallback.png when present.
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {string} ch
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @returns {boolean}
+   */
+  drawGlyph(ctx, ch, dst) {
+    const idx = this.glyphIndex(ch);
+    if (idx === null) {
+      return false;
+    }
+    return this.drawSprite(ctx, idx, dst);
+  }
+}
