@@ -82,7 +82,7 @@ impl View {
             } else {
                 ""
             };
-            let kind = world.item_id(instance.kind);
+            let kind = self.language.item_name_of(world, instance.kind);
             let color = if skipped {
                 DANGER
             } else if active {
@@ -206,8 +206,9 @@ impl View {
                 )),
             ),
         ];
+        let data = session.mission.world.map().catalog();
         for (index, entry) in task.items.iter().take(6).enumerate() {
-            let kind = fit_name(&entry.kind, 20);
+            let kind = fit_name(self.language.item_name_by_id(data, &entry.kind), 20);
             lines.push(self.paint(
                 if index == 0 { WATER } else { MINT },
                 line(&format!(

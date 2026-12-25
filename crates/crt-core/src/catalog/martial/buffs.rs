@@ -52,6 +52,10 @@ pub(crate) struct Bonus {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Buff {
     pub id: String,
+    #[serde(skip)]
+    pub name: String,
+    #[serde(skip)]
+    pub name_context: Option<String>,
     #[serde(skip_deserializing)]
     pub event: BuffEvent,
     #[serde(default)]
@@ -99,6 +103,14 @@ impl Buff {
             !buff.id.is_empty() && buff.max_stacks > 0,
             "invalid martial art buff"
         );
+        let raw_name = &row["name"];
+        buff.name = raw_name
+            .as_str()
+            .or_else(|| raw_name["str"].as_str())
+            .or_else(|| raw_name["str_sp"].as_str())
+            .unwrap_or(&buff.id)
+            .to_owned();
+        buff.name_context = raw_name["ctxt"].as_str().map(str::to_owned);
         buff.event = event;
         if event != BuffEvent::Static && buff.buff_duration == 0 {
             return Ok(None);

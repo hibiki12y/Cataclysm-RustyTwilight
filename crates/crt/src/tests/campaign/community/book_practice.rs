@@ -98,7 +98,7 @@ fn book_practice_ui_preserves_the_old_ten_minute_action() {
             assert!(selected(&run).get("duration").is_none());
             assert!(run.key(';').is_err());
             assert!(run.key(',').is_err());
-            panel(&run, &[("소요 시간 600.00s", "Duration 600.00s")]);
+            panel(&run, &[("소요 시간 10분", "Duration 10m")]);
         } else {
             run.replay(";jk").unwrap();
             assert_eq!(selected(&run)["duration"], "half_hour");

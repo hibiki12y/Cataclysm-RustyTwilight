@@ -257,13 +257,17 @@ fn arrival_gate_and_selected_direction_survive_a_round_trip() {
         );
     });
     game.key('d').unwrap();
-    let name = game.mission.region_name().to_owned();
     screens(&game, |lang, screen| {
         assert!(
             screen.contains(lang.text("도시  (1,0)", "City  (1,0)")),
             "{screen}"
         );
-        assert!(screen.contains(&name), "{screen}");
+        let title_name = lang.named(
+            game.mission.world.map().catalog(),
+            crt_core::Named::OvermapTerrain,
+            game.mission.region_name(),
+        );
+        assert!(screen.contains(title_name), "{screen}");
         assert!(
             screen.contains(lang.text("[A] ← 황혼 계곡", "[A] ← Dusk Valley")),
             "{screen}"
@@ -303,7 +307,7 @@ fn a_third_region_keeps_previous_visits_and_marks_trails() {
             screen.contains(lang.text("도로  (2,0)", "Road  (2,0)")),
             "{screen}"
         );
-        assert!(screen.contains("4way_road"), "{screen}");
+        assert!(screen.contains("road"), "{screen}");
         assert!(
             screen.contains(lang.text("[A] ← 도시", "[A] ← City")),
             "{screen}"

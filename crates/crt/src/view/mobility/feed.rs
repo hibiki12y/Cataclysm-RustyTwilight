@@ -108,7 +108,8 @@ impl View {
         lines.push(rule.clone());
         if let Some(id) = selection.food {
             let item = world.instance(id).expect("selected food");
-            let kind = world.item_id(
+            let kind = self.language.item_name_of(
+                world,
                 world
                     .contents(id)
                     .map_or(item.kind, |contents| contents.kind),

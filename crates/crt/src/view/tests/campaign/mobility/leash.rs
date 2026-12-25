@@ -80,12 +80,12 @@ fn a_selected_leash_and_all_six_commands_survive_replay() {
             ("목줄 없음", "No leash"),
             ("Juniper", "Juniper"),
             ("J 목줄 달기", "J Attach leash"),
-            ("#2 rope_6", "#2 rope_6"),
+            ("#2 short rope", "#2 short rope"),
             ("[ ] 줄 선택", "[ ] rope"),
         ],
     );
     s.replay("][]").unwrap();
-    shows(&s, &[("#3 rope_6_plastic", "#3 rope_6_plastic")]);
+    shows(&s, &[("#3 short plastic rope", "#3 short plastic rope")]);
     assert_eq!(s.mobility.rope, Some(3));
     assert!(s.commands().is_empty());
     let mut invalid = s.mobility.clone();

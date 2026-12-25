@@ -158,6 +158,85 @@ impl Language {
         }
     }
 
+    /// Look up an inline display label in the loaded translation files,
+    /// enforcing the same length and printability rules as item names.
+    pub(super) fn lookup_inline(
+        self,
+        one: &str,
+        context: Option<&str>,
+        count: Option<u64>,
+    ) -> Option<&'static str> {
+        if one.is_empty() {
+            return None;
+        }
+        let found = self.find(&Text { context, one }, count)?;
+        let end = found.char_indices().nth(128);
+        let cut = &found[..end.map_or(found.len(), |(at, _)| at)];
+        if cut.trim().is_empty()
+            || cut.chars().any(screen::unprintable)
+            || cut.contains("<color_")
+            || cut.contains("</color>")
+        {
+            return None;
+        }
+        Some(cut)
+    }
+
+    /// Translate a potentially multi-line description or dialogue string,
+    /// stripping BN color markup and unsafe control/bidi characters.
+    pub(super) fn translate_block(self, one: &str, context: Option<&str>) -> String {
+        if one.is_empty() {
+            return String::new();
+        }
+        let raw = self
+            .find(&Text { context, one }, None)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(one);
+        let stripped = crate::translate::strip_markup(raw);
+        let mut clean = String::with_capacity(stripped.len());
+        for ch in stripped.chars() {
+            if ch == '\n' {
+                clean.push('\n');
+            } else if screen::turns(ch) {
+                continue;
+            } else if screen::unprintable(ch) {
+                clean.push(' ');
+            } else {
+                clean.push(ch);
+            }
+        }
+        clean
+    }
+
+    /// Translate an inline string, falling back to `ko` when Korean, or `one`.
+    pub(super) fn translate_inline_owned(
+        self,
+        one: &str,
+        context: Option<&str>,
+        count: Option<u64>,
+        ko: Option<&str>,
+    ) -> String {
+        if let Some(found) = self.find(&Text { context, one }, count) {
+            let stripped = crate::translate::strip_markup(found);
+            let clean: String = stripped
+                .chars()
+                .take(128)
+                .filter(|&ch| !screen::turns(ch))
+                .map(|ch| if screen::unprintable(ch) { ' ' } else { ch })
+                .collect();
+            let trimmed = clean.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+        if self.korean() {
+            if let Some(ko) = ko {
+                return ko.to_owned();
+            }
+        }
+        one.to_owned()
+    }
+
     fn body_part(self, part: BodyPart) -> &'static str {
         match part {
             BodyPart::Torso => self.text("몸통", "Torso"),
@@ -280,6 +359,79 @@ fn fit_name(name: &str, width: usize) -> String {
         label.push('…');
     }
     label
+}
+
+/// Keep the rightmost suffix of `text` that fits within `max_width` terminal
+/// columns, always slicing on valid UTF-8 and double-width CJK boundaries.
+pub(super) fn fit_tail(text: &str, max_width: usize) -> &str {
+    if text.width() <= max_width {
+        return text;
+    }
+    let mut used = 0usize;
+    let mut start = text.len();
+    for (idx, ch) in text.char_indices().rev() {
+        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if used + w > max_width {
+            break;
+        }
+        used += w;
+        start = idx;
+    }
+    &text[start..]
+}
+
+/// Human-readable localized duration for long spell/mutation timers (`BUG-23`).
+pub(super) fn format_duration(language: Language, total_seconds: u64) -> String {
+    if total_seconds < 60 {
+        return if language.korean() {
+            format!("{total_seconds}초")
+        } else {
+            format!("{total_seconds}s")
+        };
+    }
+    if total_seconds < 3_600 {
+        let m = total_seconds / 60;
+        let s = total_seconds % 60;
+        return if language.korean() {
+            if s == 0 {
+                format!("{m}분")
+            } else {
+                format!("{m}분 {s:02}초")
+            }
+        } else if s == 0 {
+            format!("{m}m")
+        } else {
+            format!("{m}m {s:02}s")
+        };
+    }
+    if total_seconds < 86_400 {
+        let h = total_seconds / 3_600;
+        let m = (total_seconds % 3_600) / 60;
+        return if language.korean() {
+            if m == 0 {
+                format!("{h}시간")
+            } else {
+                format!("{h}시간 {m}분")
+            }
+        } else if m == 0 {
+            format!("{h}h")
+        } else {
+            format!("{h}h {m}m")
+        };
+    }
+    let d = total_seconds / 86_400;
+    let h = (total_seconds % 86_400) / 3_600;
+    if language.korean() {
+        if h == 0 {
+            format!("{d}일")
+        } else {
+            format!("{d}일 {h}시간")
+        }
+    } else if h == 0 {
+        format!("{d}d")
+    } else {
+        format!("{d}d {h}h")
+    }
 }
 
 impl View {
@@ -2157,7 +2309,12 @@ impl View {
                     tr(" 착지점에 적이 있습니다.", " Hostile on the landing."),
                 ),
                 fit_name(
-                    &format!(" {}   {}", tr("방해하는 적", "Blocker"), plan.blocker),
+                    &format!(
+                        " {}   {}",
+                        tr("방해하는 적", "Blocker"),
+                        self.language
+                            .monster_name_by_id(game.world.map().catalog(), &plan.blocker)
+                    ),
                     width,
                 ),
                 format!(" {}   ({x},{y}) Z{z:+}", tr("우회 위치", "Exit tile")),

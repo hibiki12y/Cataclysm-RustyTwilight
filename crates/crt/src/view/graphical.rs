@@ -20,28 +20,7 @@ pub(crate) fn heading(d: crt_core::Direction) -> char {
 impl View {
     /// The short name of a terrain or furniture.
     pub(super) fn ground_name<'a>(&self, obj: &'a crt_core::Definition) -> &'a str {
-        let tr = |ko, en| self.language.text(ko, en);
-        match obj.id.as_str() {
-            "t_floor" => tr("바닥", "Floor"),
-            "t_grass" => tr("풀밭", "Grass"),
-            "t_dirt" => tr("흙길", "Dirt"),
-            "t_wall" => tr("벽", "Wall"),
-            "t_door_c" => tr("닫힌 문", "Closed door"),
-            "t_door_o" => tr("열린 문", "Open door"),
-            "t_window" => tr("창문", "Window"),
-            "f_table" => tr("탁자", "Table"),
-            "f_bed" => tr("침대", "Bed"),
-            "f_chair" => tr("의자", "Chair"),
-            "f_counter" => tr("조리대", "Counter"),
-            "f_bookcase" => tr("책장", "Bookcase"),
-            "t_stairs_up" | "t_stairs_down" | "t_stairs_down_no_roof" => tr("계단", "Stairs"),
-            "t_stairs_up_underwater" | "t_stairs_down_underwater" => {
-                tr("물속 계단", "Underwater stairs")
-            }
-            "t_wood_stairs_up" | "t_wood_stairs_down" => tr("나무 계단", "Wooden stairs"),
-            "t_ladder_up" | "t_ladder_down" | "t_ladder_up_down" => tr("사다리", "Ladder"),
-            _ => &obj.name,
-        }
+        self.language.terrain_or_furniture_name(obj)
     }
 
     pub(crate) fn inspect(&self, mission: &Mission, pos: Point) -> String {
@@ -107,7 +86,10 @@ impl View {
                 .corpses()
                 .find(|c| c.position == pos && gaze.sees_items(pos))
             {
-                Some(format!("{}  {}", tr("시체", "Corpse"), body.monster))
+                let monster = self
+                    .language
+                    .monster_name_by_id(world.map().catalog(), &body.monster);
+                Some(format!("{}  {monster}", tr("시체", "Corpse")))
             } else if let Some(v) = world.vehicle_at(pos) {
                 let door = match world.vehicle_door(pos) {
                     Some(true) => tr("  열린 문", "  open door"),
@@ -121,7 +103,7 @@ impl View {
                     &format!(
                         "{}  {}  #{}{door}{notes}",
                         tr("차량", "Vehicle"),
-                        self.language.vehicle_name(v),
+                        self.language.vehicle_name(world, v),
                         v.id
                     ),
                     54,

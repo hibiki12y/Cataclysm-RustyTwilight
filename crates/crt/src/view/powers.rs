@@ -153,9 +153,14 @@ impl View {
                     "0 M E  Resume before time passes",
                 )
             };
-            return Some(fit_name(&format!("{hint}  {}", study.spell), width));
+            let data = game.world.map().catalog();
+            return Some(fit_name(
+                &format!("{hint}  {}", self.language.spell_name(data, study.spell)),
+                width,
+            ));
         }
         let r = game.campaign.as_ref()?.powers_report.as_ref()?;
+        let data = game.world.map().catalog();
         let text = match r.action {
             Spells if !r.complete => tr("집중 실패", "Lost concentration").into(),
             Books if r.experience.is_some() && r.complete => {
@@ -171,7 +176,8 @@ impl View {
             Purify => format!(
                 "{} {}",
                 tr("정화 완료", "Purified"),
-                game.world.last_purified()?
+                self.language
+                    .mutation_name(data, game.world.last_purified()?)
             ),
             Doses if game.world.mutation_progression() => {
                 format!("{} {}", tr("투여 후 변이 수", "Traits after dose"), r.units)
@@ -196,7 +202,11 @@ impl View {
                 } else if op.success {
                     tr("모듈 설치 완료", "CBM installed").into()
                 } else if let Some(fault) = &op.fault {
-                    format!("{} {fault}", tr("설치 후 고장", "Installed with fault"))
+                    format!(
+                        "{} {}",
+                        tr("설치 후 고장", "Installed with fault"),
+                        self.language.bionic_name(data, fault)
+                    )
                 } else {
                     let status = if op.removal {
                         tr("제거 실패", "Removal failed")
@@ -236,7 +246,10 @@ impl View {
         let mut message = text;
         // On the screen the hint above names the spell.
         if let Some(study) = study.filter(|_| r.action == Books) {
-            message.push_str(&format!("  {}", study.spell));
+            message.push_str(&format!(
+                "  {}",
+                self.language.spell_name(data, study.spell)
+            ));
         }
         if let Some(n) = r.self_damage {
             message.push_str(&format!("  -{n} HP"))
@@ -249,7 +262,12 @@ impl View {
             // A long name gives way to the numbers behind it.
             let numbers = message.trim_start();
             let room = width.saturating_sub(numbers.width() + 2);
-            let names = tally(&r.drawn);
+            let translated: Vec<String> = r
+                .drawn
+                .iter()
+                .map(|id| self.language.spell_name(data, id).to_owned())
+                .collect();
+            let names = tally(&translated);
             let label = format!("{} {names}", tr("추첨", "Drew"));
             let label = if label.width() > room { names } else { label };
             message = format!("{}  {numbers}", fit_name(&label, room));
@@ -261,7 +279,8 @@ impl View {
         use PowersPage::*;
         let game = &s.mission;
         let w = &game.world;
-        let own = |it: &crt_core::ItemInstance| self.own_name(w, it.id, w.item_id(it.kind));
+        let data = w.map().catalog();
+        let own = |it: &crt_core::ItemInstance| self.instance_name(game, *it);
         let menu = s.powers;
         let tr = |ko, en| self.language.text(ko, en);
         let width = usize::from(cols.saturating_sub(3));
@@ -607,18 +626,25 @@ impl View {
                 }
                 if w.mutation_progression() {
                     if let Some((id, tier)) = w.mutation_threshold() {
-                        details.push(format!("{} {id} · {tier}", tr("임계점", "Threshold")));
+                        let cat = self.language.mutation_category_name(data, id);
+                        details.push(format!("{} {cat} · {tier}", tr("임계점", "Threshold")));
                     } else {
                         let scores = w.mutation_scores();
                         let high = scores.iter().max_by_key(|(_, score)| *score);
                         details.push(format!(
                             "{} {}  (>50)",
                             tr("최고 계열", "Top category"),
-                            high.map_or_else(|| "—".into(), |(id, score)| format!("{id} {score}"))
+                            high.map_or_else(
+                                || "—".into(),
+                                |(id, score)| format!(
+                                    "{} {score}",
+                                    self.language.mutation_category_name(data, id)
+                                )
+                            )
                         ));
                     }
                 }
-                for m in w.mutations() {
+                for (i, m) in w.mutations().enumerate() {
                     let kind = if m.threshold {
                         tr("임계점", "Threshold")
                     } else if w.mutation_powers_enabled() && m.power.is_some() {
@@ -631,7 +657,13 @@ impl View {
                     } else {
                         tr("특성", "Trait")
                     };
-                    entries.push(format!("{}   {kind}", m.id));
+                    let label = self.language.mutation_name(data, &m.id);
+                    entries.push(format!("{label}   {kind}"));
+                    if i == menu.index {
+                        if let Some(desc) = self.language.mutation_desc(data, &m.id) {
+                            details.push(desc);
+                        }
+                    }
                 }
                 let e = w.mutation_effects();
                 details.push(format!(
@@ -667,7 +699,8 @@ impl View {
                     } else {
                         tr("끔", "Off")
                     };
-                    entries.push(format!("{label}  {id}"));
+                    let mut_name = self.language.mutation_name(data, id);
+                    entries.push(format!("{label}  {mut_name}"));
                     if i != menu.index {
                         continue;
                     }
@@ -696,7 +729,11 @@ impl View {
                         MutationAction::Web => {
                             tr("밟은 칸에 거미줄을 칩니다.", "Spin webs to slow pursuers.").into()
                         }
-                        MutationAction::Produce(item) => format!("{} {item}", tr("생성", "Create")),
+                        MutationAction::Produce(item) => format!(
+                            "{} {}",
+                            tr("생성", "Create"),
+                            self.language.item_name_by_id(data, item)
+                        ),
                         MutationAction::Bloom => tr(
                             "반경 2칸에 균류 안개를 만듭니다.",
                             "Release fungal haze within 2 tiles.",
@@ -743,16 +780,25 @@ impl View {
                         let mut duration =
                             format!("{} {}s", tr("소요", "Use"), seconds(moves.into()));
                         if let Some(left) = w.mutation_upkeep_in(id) {
+                            let left_s = left / u64::from(crt_core::MOVES_PER_TURN);
+                            let left_text = if left_s >= 60 {
+                                super::format_duration(self.language, left_s)
+                            } else {
+                                format!("{}s", seconds(left))
+                            };
                             duration.push_str(&format!(
-                                "  {} {}s",
+                                "  {} {left_text}",
                                 tr("다음 비용", "Upkeep in"),
-                                seconds(left)
                             ));
                         } else if c.time > 0 {
+                            let every = if c.time >= 60 {
+                                super::format_duration(self.language, u64::from(c.time))
+                            } else {
+                                format!("{}s", c.time)
+                            };
                             duration.push_str(&format!(
-                                "  {} {}s",
+                                "  {} {every}",
                                 tr("유지 주기", "Upkeep every"),
-                                c.time
                             ));
                         }
                         details.push(duration);
@@ -766,15 +812,18 @@ impl View {
                 tr(". 켜기 / 끄기 / 사용", ". toggle or use")
             }
             Purify => {
-                entries.extend(w.purification_targets().into_iter().map(str::to_owned));
+                let targets = w.purification_targets();
+                entries.extend(
+                    targets
+                        .iter()
+                        .map(|id| self.language.mutation_name(data, id).to_owned()),
+                );
                 if !w.accepts_mutagen() {
                     details.push(tr("몸이 변이 약물을 거부합니다.", "Mutagens rejected.").into());
                 } else if let Some(shot) = w.smart_purifier() {
-                    details.push(format!(
-                        "#{shot}  {}",
-                        w.item_id(w.instance(shot).expect("held medicine").kind)
-                    ));
-                    if let Some(cost) = entries
+                    let med = w.instance(shot).expect("held medicine");
+                    details.push(format!("#{shot}  {}", own(&med)));
+                    if let Some(cost) = targets
                         .get(menu.index)
                         .and_then(|name| w.purification_preview(shot, name))
                     {
@@ -843,8 +892,10 @@ impl View {
                                     {
                                         let low = cat.iv_min_mutations;
                                         let high = low + cat.iv_additional_mutations;
+                                        let cat_name =
+                                            self.language.mutation_category_name(data, category);
                                         details.push(format!(
-                                            "{category} {score}   {} {low}–{high}",
+                                            "{cat_name} {score}   {} {low}–{high}",
                                             tr("변이 시도", "Mutation rolls")
                                         ));
                                         details.push(format!(
@@ -872,7 +923,7 @@ impl View {
                             it.id,
                             tr("주사제", "Serum"),
                             stack.charges,
-                            def.id
+                            self.language.item_name(def)
                         ));
                         continue;
                     }
@@ -884,7 +935,9 @@ impl View {
                     };
                     entries.push(format!(
                         "#{}  {label} ×{}   {}",
-                        it.id, food.portions, definition.id
+                        it.id,
+                        food.portions,
+                        self.language.item_name(definition)
                     ));
                 }
                 if !w.accepts_mutagen() {
@@ -914,7 +967,10 @@ impl View {
                     } else {
                         tr("끔", "Off")
                     };
-                    entries.push(format!("{state}  ×{n}  {}", b.id));
+                    entries.push(format!(
+                        "{state}  ×{n}  {}",
+                        self.language.bionic_name(data, &b.id)
+                    ));
                     if i == menu.index {
                         details.push(format!(
                             "{} {} J  {} {} J",
@@ -947,7 +1003,8 @@ impl View {
                             .iter()
                             .map(|(part, _)| {
                                 format!(
-                                    "{part} {}/{}",
+                                    "{} {}/{}",
+                                    super::effects::part(self.language, part),
                                     w.bionic_slots_used(part),
                                     w.map().catalog().bionic_slots(part)
                                 )
@@ -956,6 +1013,9 @@ impl View {
                             .join("  ");
                         if !slots.is_empty() {
                             details.push(slots);
+                        }
+                        if let Some(desc) = self.language.bionic_desc(data, &b.id) {
+                            details.push(desc);
                         }
                     }
                 }
@@ -966,27 +1026,32 @@ impl View {
             }
             Install | Remove if w.surgery_enabled() => {
                 let removal = menu.page == Remove;
-                let selected = if removal {
-                    entries.extend(
+                let selected =
+                    if removal {
+                        entries.extend(w.installed_bionics().map(|(b, n)| {
+                            format!("×{n}  {}", self.language.bionic_name(data, &b.id))
+                        }));
                         w.installed_bionics()
-                            .map(|(b, n)| format!("×{n}  {}", b.id)),
-                    );
-                    w.installed_bionics()
-                        .nth(menu.index)
-                        .map(|(b, _)| b.id.as_str())
-                } else {
-                    let items = menu.items(w);
-                    entries.extend(items.iter().map(|it| format!("#{}  {}", it.id, own(it))));
-                    items.get(menu.index).map(|it| w.item_id(it.kind))
-                };
+                            .nth(menu.index)
+                            .map(|(b, _)| b.id.as_str())
+                    } else {
+                        let items = menu.items(w);
+                        entries.extend(items.iter().map(|it| format!("#{}  {}", it.id, own(it))));
+                        items.get(menu.index).map(|it| w.item_id(it.kind))
+                    };
                 if let Some(p) = selected.and_then(|id| w.surgery_preview(id, removal).ok()) {
+                    let dur_s = u64::from(p.moves) / u64::from(crt_core::MOVES_PER_TURN);
+                    let dur = if dur_s >= 60 {
+                        super::format_duration(self.language, dur_s)
+                    } else {
+                        format!("{}s", seconds(p.moves.into()))
+                    };
                     details.push(format!(
-                        "{} {}  {} {}%  {}s",
+                        "{} {}  {} {}%  {dur}",
                         tr("난이도", "Difficulty"),
                         p.difficulty,
                         tr("무사고", "Success"),
                         p.chance,
-                        seconds(p.moves.into())
                     ));
                     details.push(format!(
                         "{} {} / {}  {}",
@@ -1002,10 +1067,15 @@ impl View {
                         }
                     ));
                     if !p.cancels.is_empty() {
+                        let cancels = p
+                            .cancels
+                            .iter()
+                            .map(|id| self.language.mutation_name(data, id))
+                            .collect::<Vec<_>>()
+                            .join(", ");
                         details.push(format!(
-                            "{}: {}",
-                            tr("제거되는 변이", "Removes traits"),
-                            p.cancels.join(", ")
+                            "{}: {cancels}",
+                            tr("제거되는 변이", "Removes traits")
                         ));
                     }
                     if let Some(id) = p.assistant {
@@ -1109,7 +1179,7 @@ impl View {
                             "#{}  ×{}  {}",
                             it.id,
                             stack.charges,
-                            w.item_id(stack.kind)
+                            self.language.item_name_of(w, stack.kind)
                         ));
                         continue;
                     }
@@ -1144,13 +1214,12 @@ impl View {
                     tr("충전 단위", "charge")
                 ));
                 if unit == 1000 && !w.has_bionic("bio_batteries") {
-                    details.push(
-                        tr(
-                            "배터리 시스템이 필요합니다.",
-                            "Install bio_batteries first.",
-                        )
-                        .into(),
-                    );
+                    let bat_sys = self.language.bionic_name(data, "bio_batteries");
+                    details.push(if self.language.korean() {
+                        format!("{bat_sys}이 필요합니다.")
+                    } else {
+                        format!("Install {bat_sys} first.")
+                    });
                 }
                 if w.implant_fuel().is_some() {
                     tr(
@@ -1196,7 +1265,10 @@ impl View {
                             } else {
                                 tr("이어 읽기", "Resume")
                             };
-                            entries.push(format!("{action}  {}", study.spell));
+                            entries.push(format!(
+                                "{action}  {}",
+                                self.language.spell_name(data, study.spell)
+                            ));
                             if idx == menu.index {
                                 if let Some(practice) = study.practice {
                                     let progress =
@@ -1255,16 +1327,22 @@ impl View {
                     } else {
                         tr("학습 ", "Learn ")
                     };
-                    entries.push(format!("{action}#{id}  {name}  ({})", own(&it)));
+                    let spell_label = self.language.spell_name(data, name);
+                    entries.push(format!("{action}#{id}  {spell_label}  ({})", own(&it)));
                     if idx == menu.index && w.spell_progression() {
                         if let Some(duration) = duration {
                             let choice = self.language.practice_time(duration);
                             let text = if let Some(moves) = w.book_practice_moves(duration) {
+                                let est_s = u64::from(moves) / u64::from(crt_core::MOVES_PER_TURN);
+                                let est = if est_s >= 60 {
+                                    super::format_duration(self.language, est_s)
+                                } else {
+                                    format!("{}s", seconds(moves.into()))
+                                };
                                 format!(
-                                    "{} {choice}   {} {}s",
+                                    "{} {choice}   {} {est}",
                                     tr("연습 시간", "Practice time"),
                                     tr("예상", "Est."),
-                                    seconds(moves.into())
                                 )
                             } else {
                                 choice.to_owned()
@@ -1272,11 +1350,13 @@ impl View {
                             details.push(text);
                         } else {
                             let moves = w.spell_study_time(name).expect("known lesson");
-                            details.push(format!(
-                                "{} {}s",
-                                tr("소요 시간", "Duration"),
-                                seconds(moves.into())
-                            ));
+                            let dur_s = u64::from(moves) / u64::from(crt_core::MOVES_PER_TURN);
+                            let dur = if dur_s >= 60 {
+                                super::format_duration(self.language, dur_s)
+                            } else {
+                                format!("{}s", seconds(moves.into()))
+                            };
+                            details.push(format!("{} {dur}", tr("소요 시간", "Duration")));
                         }
                         if let Some(p) = progress {
                             let mut line = format!(
@@ -1347,7 +1427,8 @@ impl View {
                             .map_or(tr("지면", "Ground"), |m| self.live_monster(game, m).2)
                     };
                     for (idx, (spell, level)) in PowersMenu::spells(w).enumerate() {
-                        let mut row = format!("Lv {level}  {}", spell.id);
+                        let spell_label = self.language.spell_name(data, &spell.id);
+                        let mut row = format!("Lv {level}  {spell_label}");
                         if let Some(progress) = w.spell_progress(&spell.id) {
                             row.push_str(&format!(
                                 "  {} {:.1}%",
@@ -1438,13 +1519,14 @@ impl View {
                                 spell.rules.as_ref().filter(|r| r.followups().len() > 0)
                             {
                                 let (id, own) = r.followups().next().expect("has child");
+                                let follow_name = self.language.spell_name(data, id);
                                 let target = if own {
                                     tr(" · 자신", " · self")
                                 } else {
                                     ""
                                 };
                                 details.push(format!(
-                                    "{} {} · {id}{target}",
+                                    "{} {} · {follow_name}{target}",
                                     if draws {
                                         tr("무작위 후보", "Random from")
                                     } else {
@@ -1456,22 +1538,37 @@ impl View {
                                 details.push(format!(
                                     "{} {}",
                                     tr("채혈 부위", "Blood from"),
-                                    part.id()
+                                    self.language.body_part(part)
                                 ));
                             } else if let Some(r) =
                                 spell.rules.as_ref().filter(|r| r.product.is_some())
                             {
                                 let product = r.product.as_deref().expect("named product");
+                                let product_name = if spell.effect
+                                    == Some(crt_core::SpellEffect::Summon)
+                                {
+                                    self.language.monster_name_by_id(data, product)
+                                } else if spell.effect == Some(crt_core::SpellEffect::Transform) {
+                                    data.terrain(product)
+                                        .or_else(|| data.furniture(product))
+                                        .map_or(product, |d| {
+                                            self.language.terrain_or_furniture_name(d)
+                                        })
+                                } else {
+                                    self.language.item_name_by_id(data, product)
+                                };
                                 let duration = r.duration(level);
                                 let time = if spell.effect == Some(crt_core::SpellEffect::Transform)
                                 {
                                     tr("지형 변환", "terrain change").to_owned()
                                 } else if spell.flags.contains("PERMANENT") {
                                     tr("영구", "permanent").to_owned()
+                                } else if duration >= 60 {
+                                    super::format_duration(self.language, u64::from(duration))
                                 } else {
                                     format!("{duration}s")
                                 };
-                                details.push(format!("{product} · {time}"));
+                                details.push(format!("{product_name} · {time}"));
                             } else if let Some(kind) =
                                 spell.rules.as_ref().and_then(|r| r.field_kind())
                             {
@@ -1511,13 +1608,22 @@ impl View {
                                     cast.impact.y
                                 ));
                             }
+                            if let Some(desc) = self.language.spell_desc(data, &spell.id) {
+                                details.push(desc);
+                            }
                         } else if let Some(req) =
                             spell.rules.as_ref().and_then(|r| r.components.as_ref())
                         {
                             for group in req.components.iter().take(2) {
                                 let items = group
                                     .iter()
-                                    .map(|c| format!("{}×{}", c.id, c.count))
+                                    .map(|c| {
+                                        format!(
+                                            "{}×{}",
+                                            self.language.item_name_by_id(data, &c.id),
+                                            c.count
+                                        )
+                                    })
                                     .collect::<Vec<_>>()
                                     .join("/");
                                 details.push(format!("{} {items}", tr("재료", "Needs")));

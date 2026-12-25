@@ -73,7 +73,7 @@ fn barbs_and_slimespawner_are_used_from_the_powers_screen() {
     game.key('a').unwrap();
     screens(&game, |_, frame| {
         assert!(
-            frame.contains("BARBS") && frame.contains("SLIMESPAWNER"),
+            frame.contains("Assault barbs") && frame.contains("Omnicellular"),
             "{frame}"
         );
     });

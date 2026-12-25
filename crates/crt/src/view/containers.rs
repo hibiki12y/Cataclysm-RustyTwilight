@@ -10,15 +10,12 @@ use crate::{
     messages::Message,
 };
 
-fn name<'a>(world: &'a World, id: u64) -> &'a str {
+fn name<'a>(language: Language, world: &'a World, id: u64) -> &'a str {
     let kind = world.instance(id).map(|it| it.kind).or_else(|| {
         let mut all = world.instances().flat_map(|it| world.nested(it.id));
         all.find(|n| n.id == id).map(|n| n.kind)
     });
-    kind.map_or("?", |kind| {
-        let def = world.item_definition(kind);
-        def.map_or(world.item_id(kind), |def| &def.name)
-    })
+    kind.map_or("?", |kind| language.item_name_of(world, kind))
 }
 
 fn place(language: Language, it: ItemInstance) -> String {
@@ -117,7 +114,7 @@ fn entry(
     let label = format!(
         "{}{}",
         "  ".repeat(usize::from(depth.min(4))),
-        name(world, id)
+        name(language, world, id)
     );
     let room = world.container_room(id);
     let liquid_ml = world.container_liquid_ml(id);
@@ -156,14 +153,12 @@ fn entry(
     } else if room.is_some() && !holds && world.holds_items(id) {
         let mut text = denial(language, &NestDenial::HoldsLiquid);
         if let Some(stack) = world.contents(id) {
-            let liquid = world
-                .item_definition(stack.kind)
-                .map_or(world.item_id(stack.kind), |def| def.name.as_str());
+            let liquid = language.item_name_of(world, stack.kind);
             text.push_str(&format!(" ({liquid} ×{})", stack.charges));
         }
         detail.push(text);
     } else if room.is_some() && !holds && depth == 0 {
-        let item = name(world, id);
+        let item = name(language, world, id);
         detail.push(
             language
                 .text(
@@ -250,8 +245,8 @@ pub(crate) fn put_list(game: &Session, _: &PanelMenu, language: Language) -> Lis
             let (used, capacity) = world.container_room(into).unwrap_or_default();
             let volume = world.instance(item).map_or(0, |it| world.dimensions(it).1);
             let cells = [
-                name(world, item).to_owned(),
-                format!("→ {}", name(world, into)),
+                name(language, world, item).to_owned(),
+                format!("→ {}", name(language, world, into)),
                 format!("{} ml", capacity.saturating_sub(used)),
             ];
             let mut entry = PanelRow::new(row, cells);
@@ -276,17 +271,26 @@ pub(crate) fn put_list(game: &Session, _: &PanelMenu, language: Language) -> Lis
 }
 
 pub(crate) fn stowed(world: &World, report: &NestReport) -> Message {
-    let item = report.items.first().map_or("?", |i| name(world, i.0));
-    let into = name(world, report.container);
+    let ko_item = report
+        .items
+        .first()
+        .map_or("?", |i| name(Language::Ko, world, i.0));
+    let ko_into = name(Language::Ko, world, report.container);
+    let en_item = report
+        .items
+        .first()
+        .map_or("?", |i| name(Language::En, world, i.0));
+    let en_into = name(Language::En, world, report.container);
     Message::new(
         Tone::Good,
-        &format!("용기에 넣었습니다: {item} → {into}"),
-        &format!("You put the {item} in the {into}."),
+        &format!("용기에 넣었습니다: {ko_item} → {ko_into}"),
+        &format!("You put the {en_item} in the {en_into}."),
     )
 }
 
 pub(crate) fn taken(world: &World, report: &NestReport, emptied: bool) -> Message {
-    let container = name(world, report.container);
+    let ko_container = name(Language::Ko, world, report.container);
+    let en_container = name(Language::En, world, report.container);
     if emptied {
         let count = report.items.len();
         let floor = report.items.iter().filter(|i| i.2).count();
@@ -300,25 +304,26 @@ pub(crate) fn taken(world: &World, report: &NestReport, emptied: bool) -> Messag
         };
         return Message::new(
             Tone::Good,
-            &format!("비웠습니다: {container} ({count}개{ko})"),
-            &format!("You empty the {container} ({count} items{en})."),
+            &format!("비웠습니다: {ko_container} ({count}개{ko})"),
+            &format!("You empty the {en_container} ({count} items{en})."),
         );
     }
     let Some(&(id, _, floor)) = report.items.first() else {
         return Message::new(Tone::Good, "꺼냈습니다.", "Taken out.");
     };
-    let item = name(world, id);
+    let ko_item = name(Language::Ko, world, id);
+    let en_item = name(Language::En, world, id);
     if floor {
         Message::new(
             Tone::Good,
-            &format!("자리가 없어 바닥에 내려놓았습니다: {item}"),
-            &format!("No room: you put the {item} on the ground."),
+            &format!("자리가 없어 바닥에 내려놓았습니다: {ko_item}"),
+            &format!("No room: you put the {en_item} on the ground."),
         )
     } else {
         Message::new(
             Tone::Good,
-            &format!("가방에 넣었습니다: {item}"),
-            &format!("You put the {item} in your inventory."),
+            &format!("가방에 넣었습니다: {ko_item}"),
+            &format!("You put the {en_item} in your inventory."),
         )
     }
 }

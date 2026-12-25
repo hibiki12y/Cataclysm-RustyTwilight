@@ -251,7 +251,6 @@ const UNKNOWN_CONDITIONS: &[&str] = &[
     "npc_engagement_rule",
     "npc_override",
     "npc_rule",
-    "u_male",
 ];
 
 const UNKNOWN_EFFECTS: &[&str] = &[

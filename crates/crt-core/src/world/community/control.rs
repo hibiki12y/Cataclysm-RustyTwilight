@@ -493,9 +493,11 @@ impl World<'_> {
         let data = self.map.catalog();
         self.survivor = Some(body.survivor);
         let temper = self.training.as_ref().is_some_and(|t| t.temper_morale);
+        let female = self.training.as_ref().is_some_and(|t| t.female);
         self.training = body.training.clone();
         if let Some(t) = &mut self.training {
             t.temper_morale = temper;
+            t.female = female;
         }
         let alarm = self.needs.as_ref().and_then(|n| n.alarm_at);
         let mut needs = body.needs.clone();

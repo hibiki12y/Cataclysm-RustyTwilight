@@ -54,9 +54,9 @@ fn vehicle_tanks_ui_moves_one_portion_in_both_directions() {
         &run,
         &[
             ("꺼내기 #2", "Drain #2"),
-            ("water_clean ×12", "water_clean ×12"),
+            ("깨끗한 물 ×12", "clean water ×12"),
             ("* 수량 1", "* amount 1"),
-            ("bottle_plastic", "bottle_plastic"),
+            ("플라스틱 병", "plastic bottle"),
         ],
     );
     run.key('.').unwrap();
@@ -152,7 +152,7 @@ fn vehicle_tanks_ui_shows_the_stored_clock_and_contamination() {
         &run,
         &[
             ("독성 7", "Poison 7"),
-            ("water_sewage ×12", "water_sewage ×12"),
+            ("sewage water ×12", "sewage water ×12"),
         ],
     );
 }
@@ -174,7 +174,7 @@ fn vehicle_tanks_ui_shows_poison_on_the_selected_vessel() {
         &[
             ("탱크 #2  비어 있음", "Tank #2  empty"),
             ("채우기 #2", "Fill #2"),
-            ("독성 4  bottle_plastic ×2", "Poison 4  bottle_plastic ×2"),
+            ("독성 4  플라스틱 병 ×2", "Poison 4  plastic bottle ×2"),
         ],
     );
 }
@@ -197,7 +197,7 @@ fn vehicle_tanks_ui_requires_a_hose_only_when_draining() {
     check_empty_transfer(&run);
     panel(
         &run,
-        &[("호스", "hose"), ("water_clean ×12", "water_clean ×12")],
+        &[("호스", "hose"), ("깨끗한 물 ×12", "clean water ×12")],
     );
     assert_eq!(run.mission.world.elapsed_moves(), 0);
     let mut run = parked(

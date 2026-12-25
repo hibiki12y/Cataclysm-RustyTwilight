@@ -44,6 +44,9 @@ pub(crate) fn data<'g>(game: &'g Session) -> Option<&'g LootCatalog> {
 
 impl Language {
     pub(crate) fn zone_kind(self, kind: &ZoneType) -> &str {
+        if let Some(found) = self.lookup_inline(&kind.name, None, None) {
+            return found;
+        }
         self.text(korean(&kind.id).unwrap_or(&kind.name), &kind.name)
     }
 
@@ -52,10 +55,15 @@ impl Language {
         if !zone.name().is_empty() {
             return zone.name().to_owned();
         }
+        let data = game.mission.world.map().catalog();
         let own = match zone.options() {
             ZoneOptions::Filter(text) => text.clone(),
-            ZoneOptions::Plot { seed, .. } => seed.clone(),
-            ZoneOptions::Blueprint { group, .. } => plan_name(game, group),
+            ZoneOptions::Plot { seed, .. } => self.item_name_by_id(data, seed).to_owned(),
+            ZoneOptions::Blueprint { group, .. } => {
+                let raw = plan_name(game, group);
+                self.lookup_inline(&raw, None, None)
+                    .map_or(raw, str::to_owned)
+            }
             _ => String::new(),
         };
         if own.is_empty() {
@@ -82,13 +90,26 @@ impl Language {
                 tr("모든 물품", "every item").to_owned()
             }
             ZoneOptions::Filter(text) => format!("{}: {text}", tr("거르개", "filter")),
-            ZoneOptions::Plot { seed, .. } => format!("{}: {}", tr("씨앗", "seed"), known(seed)),
-            ZoneOptions::Blueprint { group, layout, .. } => format!(
-                "{}: {} · {}",
-                tr("시공", "build"),
-                known(&plan_name(game, group)),
-                self.layout(*layout)
-            ),
+            ZoneOptions::Plot { seed, .. } => {
+                let label = if seed.is_empty() {
+                    tr("정하지 않음", "not set")
+                } else {
+                    self.item_name_by_id(game.mission.world.map().catalog(), seed)
+                };
+                format!("{}: {label}", tr("씨앗", "seed"))
+            }
+            ZoneOptions::Blueprint { group, layout, .. } => {
+                let raw = plan_name(game, group);
+                let plan = self
+                    .lookup_inline(&raw, None, None)
+                    .map_or(raw, str::to_owned);
+                format!(
+                    "{}: {} · {}",
+                    tr("시공", "build"),
+                    known(&plan),
+                    self.layout(*layout)
+                )
+            }
             ZoneOptions::Categories(kinds) => {
                 let names: Vec<_> = kinds.iter().map(|id| self.kind_name(game, id)).collect();
                 format!("{}: {}", tr("종류", "kinds"), known(&names.join(", ")))
@@ -185,11 +206,12 @@ pub(crate) fn choices(game: &Session, zone: &LootZone, field: &str) -> Vec<Choic
     match field {
         KIND => kinds(data).into_iter().map(|k| kind(k, false)).collect(),
         SEED => {
+            let catalog = game.mission.world.map().catalog();
             let seeds = game.mission.world.plot_seeds().into_iter();
             let seed = |id: &str| Choice {
                 id: id.to_owned(),
-                ko: id.to_owned(),
-                en: id.to_owned(),
+                ko: Language::Ko.item_name_by_id(catalog, id).to_owned(),
+                en: Language::En.item_name_by_id(catalog, id).to_owned(),
                 set: false,
             };
             seeds.map(seed).collect()

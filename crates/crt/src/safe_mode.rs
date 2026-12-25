@@ -300,8 +300,17 @@ impl SafeMode {
             if self.check_monster(name, monster.attitude(player), distance)
                 == RuleState::Blacklisted
             {
-                let ko = format!("안전 모드: {name} 발견!");
-                let en = format!("Safe mode: spotted {name}!");
+                let data = world.map().catalog();
+                let display_en = world.monster_definition(monster.kind).map_or_else(
+                    || crate::view::Language::En.monster_name_by_id(data, monster.kind.id()),
+                    |def| crate::view::Language::En.monster_name(def),
+                );
+                let display_ko = world.monster_definition(monster.kind).map_or_else(
+                    || crate::view::Language::Ko.monster_name_by_id(data, monster.kind.id()),
+                    |def| crate::view::Language::Ko.monster_name(def),
+                );
+                let ko = format!("안전 모드: {display_ko} 발견!");
+                let en = format!("Safe mode: spotted {display_en}!");
                 self.ignored.insert(key);
                 return Some(Message::new(Tone::Danger, &ko, &en));
             }

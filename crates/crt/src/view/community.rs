@@ -16,7 +16,7 @@ use crt_core::{
         Duty, Goal, LaborKind, NativeObjective, Npc, Objective, Parts, PersonGoal, QuestStatus,
         ResidentEffect, ResidentMood, TrainingBlock, TrainingOffer, TrainingRoute,
     },
-    BodyPart, Point, World,
+    BodyPart, Catalog, Point, World,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -321,11 +321,15 @@ impl Language {
         }
     }
 
-    fn native_goal(self, objective: &NativeObjective<'_>) -> String {
+    fn native_goal(self, data: &Catalog, objective: &NativeObjective<'_>) -> String {
         use NativeObjective::*;
         match objective {
             Ready => self.text("보고 가능", "Report ready").into(),
-            Travel { terrain: Some(id) } => format!("{} {id}", self.text("방문", "Visit")),
+            Travel { terrain: Some(id) } => format!(
+                "{} {}",
+                self.text("방문", "Visit"),
+                self.named(data, crt_core::Named::OvermapTerrain, id)
+            ),
             Travel { terrain: None } => self
                 .text("의뢰 목적지로 이동", "Reach the mission area")
                 .into(),
@@ -354,18 +358,32 @@ impl Language {
         }
     }
 
-    fn mission_goal(self, goal: &Goal, kills: u32, required: u32) -> String {
+    fn mission_goal(self, data: &Catalog, goal: &Goal, kills: u32, required: u32) -> String {
         match goal {
-            Goal::Item { item, count } => format!("{item} ×{count}"),
-            Goal::ItemGroup { group, count, .. } => {
-                format!("{} {group} ×{count}", self.text("한 종류", "One type"))
+            Goal::Item { item, count } => {
+                format!("{} ×{count}", self.item_name_by_id(data, item))
+            }
+            Goal::ItemGroup {
+                group,
+                count,
+                choices,
+            } => {
+                let label = choices
+                    .first()
+                    .map(|id| self.item_name_by_id(data, id))
+                    .unwrap_or(group.as_str());
+                format!("{} {label} ×{count}", self.text("한 종류", "One type"))
             }
             Goal::Days(days) => format!(
                 "{} {days}",
                 self.text("대격변 후 경과 일수", "Days since cataclysm")
             ),
             Goal::NativeReport => self.text("BN 목표 보고", "Report BN objective").into(),
-            Goal::Visit(map) => format!("{} {map}", self.text("방문", "Visit")),
+            Goal::Visit(map) => format!(
+                "{} {}",
+                self.text("방문", "Visit"),
+                self.named(data, crt_core::Named::OvermapTerrain, map)
+            ),
             Goal::Person {
                 action,
                 template,
@@ -377,10 +395,18 @@ impl Language {
                     PersonGoal::Recruit => self.text("영입", "Recruit"),
                     PersonGoal::Eliminate => self.text("처치", "Eliminate"),
                 };
-                format!("{task} {template} @ {map}")
+                let site = self.named(data, crt_core::Named::OvermapTerrain, map);
+                let who = self.named(data, crt_core::Named::NpcClass, template);
+                format!("{task} {who} @ {site}")
             }
             Goal::Skill { skill, level } => format!("{} {level}", self.skill(skill)),
-            Goal::KillType(id) | Goal::KillSpecies(id) => format!("{id} {kills}/{required}"),
+            Goal::KillType(id) => {
+                format!("{} {kills}/{required}", self.monster_name_by_id(data, id))
+            }
+            Goal::KillSpecies(id) => {
+                let label = self.lookup_inline(id, None, None).unwrap_or(id);
+                format!("{label} {kills}/{required}")
+            }
             Goal::All(goals) | Goal::Any(goals) => {
                 let op = if matches!(goal, Goal::All(_)) {
                     " + "
@@ -389,23 +415,26 @@ impl Language {
                 };
                 goals
                     .iter()
-                    .map(|g| self.mission_goal(g, kills, required))
+                    .map(|g| self.mission_goal(data, g, kills, required))
                     .collect::<Vec<_>>()
                     .join(op)
             }
             Goal::Assignment(a) => {
                 let text = match &a.action {
                     Objective::Hunt { monster, all, .. } => format!(
-                        "{} {monster}",
+                        "{} {}",
                         if *all {
                             self.text("전부 처치", "Kill all")
                         } else {
                             self.text("처치", "Kill")
-                        }
+                        },
+                        self.monster_name_by_id(data, monster)
                     ),
-                    Objective::Rescue { monster, .. } => {
-                        format!("{} {monster}", self.text("E 구조", "E rescue"))
-                    }
+                    Objective::Rescue { monster, .. } => format!(
+                        "{} {}",
+                        self.text("E 구조", "E rescue"),
+                        self.monster_name_by_id(data, monster)
+                    ),
                     Objective::Terminal { .. } => self.text("E 단말 조작", "E computer").into(),
                     Objective::Dialogue { required, .. } => {
                         format!("{} ×{required}", self.text("I 대화", "I talk"))
@@ -422,6 +451,49 @@ impl Language {
                 .into(),
         }
     }
+}
+
+/// Wrap one localized dialogue paragraph into lines fitting `max_width` display
+/// columns (matching `controls/community.rs::wrap` at `<= 52` columns).
+fn wrap_dialogue(text: &str, max_width: usize, out: &mut Vec<String>) {
+    use unicode_width::UnicodeWidthChar;
+    let limit = max_width.clamp(1, 52);
+    for raw_line in text.lines() {
+        let mut line = String::new();
+        for word in raw_line.split_whitespace() {
+            if !line.is_empty() {
+                if line.width() + 1 + word.width() > limit {
+                    out.push(std::mem::take(&mut line));
+                } else {
+                    line.push(' ');
+                }
+            }
+            for ch in word.chars().filter(|ch| !ch.is_control()) {
+                if line.width() + ch.width().unwrap_or(0) > limit {
+                    out.push(std::mem::take(&mut line));
+                }
+                line.push(ch);
+            }
+        }
+        if !line.is_empty() {
+            out.push(line);
+        }
+    }
+}
+
+fn localized_dialogue(
+    lang: Language,
+    menu: &CommunityMenu,
+    game: &Mission,
+    npc: &Npc,
+    width: usize,
+) -> Vec<String> {
+    let mut rows = Vec::new();
+    for paragraph in menu.dialogue_paragraphs(game, npc) {
+        let translated = lang.dialogue_text(&paragraph);
+        wrap_dialogue(&translated, width, &mut rows);
+    }
+    rows
 }
 
 /// Write `words` behind `title` on as many lines as they need, but on `limit`
@@ -561,7 +633,11 @@ fn effects_note(lang: Language, effects: &[ResidentEffect<'_>], width: usize) ->
     let named: Vec<_> = shown
         .iter()
         .filter_map(|e| {
-            let mut name = e.name?.to_owned();
+            let raw = e.name?;
+            let mut name = lang
+                .lookup_inline(raw, None, None)
+                .unwrap_or(raw)
+                .to_owned();
             if e.single_name && e.level > 1 {
                 name.push_str(&format!(" [{}]", e.level));
             }
@@ -787,25 +863,25 @@ impl View {
             CommunityInput::Train | CommunityInput::PrivateLesson
         ) {
             let lesson = game.world.mission_lessons()?.get(&npc.id)?;
+            let data = game.world.map().catalog();
+            let subject = if lesson.is_spell() {
+                lang.spell_name(data, lesson.subject_id())
+            } else if lesson.is_style() {
+                lang.style_name(data, lesson.subject_id())
+            } else {
+                lang.skill(lesson.subject_id())
+            };
             if lesson.finished_at.is_some() {
                 if lesson.learned_new_spell() {
-                    format!(
-                        "{} {}",
-                        lang.text("주문 습득", "Learned spell"),
-                        lesson.subject_id()
-                    )
+                    format!("{} {subject}", lang.text("주문 습득", "Learned spell"))
                 } else if lesson.is_style() {
-                    format!(
-                        "{} {}",
-                        lang.text("무술 습득", "Learned"),
-                        lesson.subject_id()
-                    )
+                    format!("{} {subject}", lang.text("무술 습득", "Learned"))
                 } else {
-                    format!("{} +{} XP", lesson.subject_id(), lesson.xp)
+                    format!("{subject} +{} XP", lesson.xp)
                 }
             } else {
                 let hint = lang.text("  다시 대화 후 Z", "  Talk again, press Z");
-                format!("{}{}", lesson.subject_id(), place.keys(hint))
+                format!("{subject}{}", place.keys(hint))
             }
         } else if let Some(index) = followup {
             let label = lang.text("후속 의뢰", "Follow-up");
@@ -818,7 +894,9 @@ impl View {
                     .into()
             }
         } else if let Some(recipe) = report.learned.first() {
-            format!("{} {recipe}", lang.text("학습", "Learned"))
+            let data = game.world.map().catalog();
+            let name = lang.item_name_by_id(data, recipe);
+            format!("{} {name}", lang.text("학습", "Learned"))
         } else if report.input.negotiation() {
             if report.received == 1 {
                 lang.text("장비를 받았습니다.", "Instrument received.")
@@ -990,7 +1068,7 @@ impl View {
                 .and_then(|npc| Some((npc, world.dave_dialogue(npc.id)?)))
             {
                 let mut lines = vec![title, self.paint(MINT, line(&npc.name)), rule];
-                let dialogue = menu.dialogue(&session.mission, npc);
+                let dialogue = localized_dialogue(lang, menu, &session.mission, npc, width);
                 let space = usize::from(rows).saturating_sub(8 + scene.replies.len());
                 lines.extend(
                     dialogue
@@ -1310,7 +1388,7 @@ impl View {
                 line(&format!(
                     "{}   {status}   {}",
                     tr("시작 임무", "Starting mission"),
-                    lang.mission_goal(&def.goal, 0, 0)
+                    lang.mission_goal(world.map().catalog(), &def.goal, 0, 0)
                 )),
             ))
         });
@@ -1354,7 +1432,7 @@ impl View {
                 line(tr(". 의뢰 메시지 전달", ". Deliver the mission message")),
             ];
             lines.extend(
-                menu.dialogue(&session.mission, npc)
+                localized_dialogue(lang, menu, &session.mission, npc, width)
                     .iter()
                     .skip(menu.index)
                     .take(usize::from(rows.saturating_sub(9)))
@@ -1374,7 +1452,7 @@ impl View {
                     close,
                 ];
             };
-            let dialogue = menu.dialogue(&session.mission, npc);
+            let dialogue = localized_dialogue(lang, menu, &session.mission, npc, width);
             let mut risk = format!(
                 "{}  {} {:+}  {} {:+}  {} {:+}",
                 tr("발각 시", "If caught"),
@@ -1451,12 +1529,20 @@ impl View {
         };
         if menu.input == Train {
             if let Some(lesson) = world.pending_lesson(npc.id) {
+                let data = world.map().catalog();
+                let subject_label = if lesson.is_spell() {
+                    lang.spell_name(data, lesson.subject_id())
+                } else if lesson.is_style() {
+                    lang.style_name(data, lesson.subject_id())
+                } else {
+                    lang.skill(lesson.subject_id())
+                };
                 let mut lines = vec![
                     title,
                     self.paint(MINT, line(&npc.name)),
                     rule,
                     line(&format!(
-                        "{}  {}",
+                        "{}  {subject_label}",
                         if lesson.mission.is_none()
                             && !world
                                 .training_accounts()
@@ -1467,7 +1553,6 @@ impl View {
                         } else {
                             tr("수업 계속", "Resume lesson")
                         },
-                        lesson.subject_id()
                     )),
                     line(&format!(
                         "{} {}/{}",
@@ -1490,8 +1575,9 @@ impl View {
                         npc.balance()
                     )));
                     if let Some(class) = CommunityMenu::pending_class(world, npc) {
+                        let class_label = lang.mutation_name(data, class);
                         lines.push(line(&format!(
-                            "{} {class}",
+                            "{} {class_label}",
                             tr("클래스 획득", "Gain class")
                         )));
                     }
@@ -1548,6 +1634,7 @@ impl View {
                     "No skills above your level.",
                 )));
             }
+            let data = world.map().catalog();
             for index in (first..list.len()).take(page) {
                 let (marker, color) = if index == menu.index {
                     ('>', AMBER)
@@ -1558,26 +1645,22 @@ impl View {
                     let level = s
                         .student
                         .map_or_else(|| tr("신규", "New").to_owned(), |n| n.to_string());
+                    let spell_label = lang.spell_name(data, s.id);
                     format!(
-                        "{marker} {} {level} / {}  ×{}  {}  ({})",
+                        "{marker} {} {level} / {}  ×{}  {spell_label}",
                         tr("주문", "Spell"),
                         s.teacher,
                         s.expert,
-                        s.name,
-                        s.id
                     )
                 } else if let Some(style) = list.style(index) {
-                    format!(
-                        "{marker} {}   {}  ({})",
-                        tr("무술 30분", "Style 30m"),
-                        style.name,
-                        style.id
-                    )
+                    let style_label = lang.style_name(data, style.id);
+                    format!("{marker} {}   {style_label}", tr("무술 30분", "Style 30m"))
                 } else {
                     let skill = list.skill(index).expect("listed skill");
+                    let skill_label = lang.skill(skill.id);
                     format!(
-                        "{marker} {:>4}  {:>5}   {}  ({})",
-                        skill.student, skill.teacher, skill.name, skill.id
+                        "{marker} {:>4}  {:>5}   {skill_label}",
+                        skill.student, skill.teacher
                     )
                 };
                 lines.push(self.paint(color, line(&row)));
@@ -1585,13 +1668,17 @@ impl View {
             if let Some(s) = spell {
                 let minutes = s.required.div_ceil(60 * crt_core::MOVES_PER_TURN);
                 let subject = if let Some(class) = CommunityMenu::new_spell_class(world, s) {
-                    format!("{} {class}", tr("클래스 획득", "Gain class"))
+                    format!(
+                        "{} {}",
+                        tr("클래스 획득", "Gain class"),
+                        lang.mutation_name(data, class)
+                    )
                 } else {
                     format!(
                         "{} {}   {}",
                         tr("난이도", "Difficulty"),
                         s.difficulty,
-                        s.skill
+                        lang.skill(s.skill)
                     )
                 };
                 let paused = world
@@ -1693,7 +1780,8 @@ impl View {
                         Some(credit) => format!("{} {credit}¢", tr("대체할 신용", "Instead of")),
                         None => tr("거래 신용 없음", "No trade credit").to_owned(),
                     };
-                    lines.push(self.paint(AMBER, line(&format!("{amount}   {}", job.name))));
+                    let job_name = lang.dialogue_text(&job.name);
+                    lines.push(self.paint(AMBER, line(&format!("{amount}   {job_name}"))));
                 }
                 let text = if menu.blocked {
                     tr("의뢰 조건을 확인하세요.", "Check the mission requirements.")
@@ -1757,21 +1845,22 @@ impl View {
                 self.paint(MINT, line(&format!("{stage}   {}", npc.name))),
                 rule,
             ];
-            let dialogue = menu.dialogue(&session.mission, npc);
+            let dialogue = localized_dialogue(lang, menu, &session.mission, npc, width);
+            let shown_offset = menu.index.min(dialogue.len().saturating_sub(1));
             lines.extend(
                 dialogue
                     .iter()
-                    .skip(menu.index)
+                    .skip(shown_offset)
                     .take(usize::from(rows.saturating_sub(11)))
                     .map(|text| line(text)),
             );
             if let Some(next) = speech.next.and_then(|id| world.mission_definition(id)) {
+                let next_name = lang.dialogue_text(&next.name);
                 lines.push(self.paint(
                     AMBER,
                     line(&format!(
-                        "{}   {}",
+                        "{}   {next_name}",
                         tr("M 후속 의뢰", "M next mission"),
-                        next.name
                     )),
                 ));
             }
@@ -1849,8 +1938,10 @@ impl View {
                 )
             } else {
                 format!(
-                    "{}   {}   {},{}",
-                    npc.faction, npc.template, npc.position.x, npc.position.y
+                    "{}   {},{}",
+                    lang.faction_name(world, &npc.faction),
+                    npc.position.x,
+                    npc.position.y
                 )
             }),
         ];
@@ -1860,7 +1951,9 @@ impl View {
             let arm = gear
                 .weapon
                 .and_then(|id| world.cargo_item(id))
-                .map_or(tr("맨손", "Unarmed"), |item| world.item_id(item.kind));
+                .map_or(tr("맨손", "Unarmed"), |item| {
+                    lang.item_name_of(world, item.kind)
+                });
             lines.push(line(&format!(
                 "{} {arm}   {} {}   {} {}",
                 tr("무기", "Weapon"),
@@ -1875,8 +1968,9 @@ impl View {
             .negotiation(npc.id)
             .filter(|_| menu.input == Talk || menu.input.negotiation())
         {
+            let mc = lang.item_name_by_id(world.map().catalog(), "microcentrifuge");
             lines.push(line(&format!(
-                "microcentrifuge    B {} {}¢",
+                "{mc}    B {} {}¢",
                 tr("구매", "Buy"),
                 offer.price
             )));
@@ -1993,6 +2087,7 @@ impl View {
                 // What a sale takes along with a container.
                 let inside =
                     (row.physical).map_or(String::new(), |n| nested_mark(self.language, world, n));
+                let display = lang.item_name_by_id(world.map().catalog(), &row.name);
                 lines.push(self.paint(
                     color,
                     line(&format!(
@@ -2000,8 +2095,8 @@ impl View {
                         i + 1,
                         row.quantity,
                         match row.physical {
-                            Some(id) => self.own_name(world, id, &row.name).to_string(),
-                            None => row.name.clone(),
+                            Some(id) => self.own_name(world, id, display).to_string(),
+                            None => display.to_owned(),
                         }
                     )),
                 ));
@@ -2090,9 +2185,9 @@ impl View {
                     } else if session.native_tracker_job(q) {
                         tr("추적자 영입", "Recruit tracker").into()
                     } else if let Some(target) = &native {
-                        lang.native_goal(target)
+                        lang.native_goal(world.map().catalog(), target)
                     } else {
-                        lang.mission_goal(&def.goal, q.kills, def.kills)
+                        lang.mission_goal(world.map().catalog(), &def.goal, q.kills, def.kills)
                     };
                     let underground = session.mission.campaign.as_ref().and_then(|campaign| {
                         let target = def.encounter_map()?;
@@ -2200,7 +2295,7 @@ impl View {
                     )));
                 }
             }
-            let dialogue = menu.dialogue(&session.mission, npc);
+            let dialogue = localized_dialogue(lang, menu, &session.mission, npc, width);
             let prompt = if menu.input == Talk && world.quest_contact(npc.id) {
                 use crt_core::community::VaultTopic;
                 Some(match world.vault_topic(npc.id) {

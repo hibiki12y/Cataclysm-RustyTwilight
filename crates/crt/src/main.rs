@@ -86,7 +86,7 @@ const HELP: &str =
   --lua-training   Place the two stationary demonstration robots next to you in
                    a new valley --campaign with --lua-mods lua_special_attack_demo.
   --lang ko|en|ID  Display language (Korean by default). ID is one of 13, such as fr_FR.
-                   Screen text is in Korean or English, and files translate item names
+                   Screen text is in Korean or English, and files translate game names and text.
                    In the terminal press F1 for actions. Browse with arrows,
                    choose with Enter and close with Esc.
                    Esc on the map opens the main menu to save or quit.

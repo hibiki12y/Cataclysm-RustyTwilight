@@ -47,11 +47,12 @@ fn bodies<'a>(world: &'a World) -> impl Iterator<Item = (usize, &'a str, u16)> {
 fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPanel {
     let tr = |ko, en| language.text(ko, en);
     let world = &game.mission.world;
+    let data = world.map().catalog();
     let mut list = ListPanel::new("water-extract", tr("물 추출", "Water extraction"));
     list.rows = bodies(world)
         .map(|(slot, monster, water)| {
             let cells = [
-                monster.to_owned(),
+                language.monster_name_by_id(data, monster).to_owned(),
                 format!("{} {water}", tr("깨끗한 물", "Clean water")),
                 "20 kJ".to_owned(),
             ];

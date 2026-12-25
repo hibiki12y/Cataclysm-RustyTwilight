@@ -1154,7 +1154,7 @@ fn photonics_offer_displays_the_basement_in_both_languages() {
             .frame(&s, width, height);
             for expected in [
                 direction,
-                "template_photonics",
+                "nanofabricator template",
                 "B1",
                 language.text("무너진 빌딩", "Collapsed tower"),
             ] {
@@ -1196,7 +1196,7 @@ fn anomaly_destination_is_on_the_intercom_panel() {
             }
             .frame(&run, cols, rows);
             assert!(
-                frame.contains(label) && frame.contains("physics_anomaly_epsilon"),
+                frame.contains(label) && frame.contains("PROCEDURE 025-EPSILON"),
                 "{frame}"
             );
         }

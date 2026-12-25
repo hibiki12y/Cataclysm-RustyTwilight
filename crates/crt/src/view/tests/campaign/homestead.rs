@@ -36,9 +36,9 @@ fn construction_and_furniture_move_use_the_selected_sites() {
     game.replay("|6b/constr_chair.").unwrap();
     screens(&game, |lang, screen| {
         for label in [
-            "constr_chair",
+            "Build Chair",
             "1800.00s",
-            "f_chair",
+            lang.text("의자", "chair"),
             lang.text("건설 가능", "Ready to build"),
             lang.text("일시 정지", "PAUSED"),
         ] {
@@ -85,7 +85,7 @@ fn till_sow_and_harvest_charge_only_successful_field_work() {
     let mut game = plot();
     game.replay("|6s").unwrap();
     screens(&game, |_, screen| {
-        assert!(screen.contains("seed_carrot"), "{screen}")
+        assert!(screen.contains("carrot seeds"), "{screen}")
     });
     assert!(game.key('.').is_err());
     assert!(game.commands().is_empty());
@@ -127,7 +127,7 @@ fn power_switch_does_not_charge_for_an_empty_tile() {
     game.key('|').unwrap();
     screens(&game, |lang, screen| {
         for label in [
-            "f_floor_lamp_off",
+            "floor lamp (off)",
             lang.text("전력망", "Grid"),
             "0/0 kJ",
             lang.text("X 강타", "X bash"),
@@ -254,7 +254,7 @@ fn a_finished_floor_leaves_boards_that_the_report_counts() {
             let mut leaves = false;
             for _ in 0..8 {
                 let screen = sized_frame(&game, Language::En, 80, 40);
-                leaves |= screen.contains("Leaves   2x4 5–10");
+                leaves |= screen.contains("Leaves   plank 5–10");
                 game.key('d').unwrap();
                 assert!(game.homestead.valid(&game.mission, game.mode));
             }
@@ -356,11 +356,11 @@ fn a_chair_is_taken_apart_from_the_build_menu() {
     game.replay("|6b").unwrap();
     screens(&game, |lang, screen| {
         for label in [
-            "constr_deconstruct",
+            "Deconstruct Furniture",
             "1200.00s",
             lang.text("빈 바닥", "bare floor"),
             lang.text("해체 가능", "Ready to take apart"),
-            "2x4 4",
+            "plank 4",
         ] {
             assert!(screen.contains(label), "{screen}");
         }
@@ -488,8 +488,11 @@ fn the_panel_shows_the_pieces_of_the_furniture_on_top() {
     game.mission.world = world;
     game.replay("|6b/constr_remove_t_console.").unwrap();
     screens(&game, |_, screen| {
-        assert!(screen.contains("constr_remove_t_console"), "{screen}");
-        assert!(screen.contains("2x4 4"), "{screen}");
+        assert!(
+            screen.contains("Advanced Object Deconstruction"),
+            "{screen}"
+        );
+        assert!(screen.contains("plank 4"), "{screen}");
     });
 }
 

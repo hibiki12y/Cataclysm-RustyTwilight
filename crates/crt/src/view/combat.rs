@@ -357,7 +357,7 @@ impl View {
             Combatant::Vehicle(id) => {
                 let vehicle = game.world.vehicle(*id);
                 return vehicle.map_or(tr("조립 차량", "Custom vehicle"), |v| {
-                    self.language.vehicle_name(v)
+                    self.language.vehicle_name(&game.world, v)
                 });
             }
             Combatant::Monster(id) => id,

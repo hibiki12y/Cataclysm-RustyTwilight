@@ -139,13 +139,15 @@ fn good(game: &mut Session, ko: &str, en: &str) {
     game.tell(Message::new(Tone::Good, ko, en));
 }
 
-fn name(world: &World, id: u64) -> String {
+fn name(language: Language, world: &World, id: u64) -> String {
     if let Some(label) = crate::view::names::label(world, id) {
         return label;
     }
     let item = world.instance(id);
-    let def = item.and_then(|it| world.item_definition(it.kind));
-    def.map_or_else(|| "?".to_owned(), |def| def.name.clone())
+    item.map_or_else(
+        || "?".to_owned(),
+        |it| language.item_name_of(world, it.kind).to_owned(),
+    )
 }
 
 /// Whether the row belongs here: a row of a further page, or a use of a tool
@@ -252,12 +254,13 @@ pub(crate) fn choose(
             Ok(Step::Changed)
         }
         ("countdown", Deed::Act('.')) => {
-            let held = name(world, item);
+            let ko_held = name(Language::Ko, world, item);
+            let en_held = name(Language::En, world, item);
             game.mission.world.use_item_on(item, slot, None)?;
             good(
                 game,
-                &format!("{held}의 안전핀을 뽑았습니다."),
-                &format!("You pull the pin on the {held}."),
+                &format!("{ko_held}의 안전핀을 뽑았습니다."),
+                &format!("You pull the pin on the {en_held}."),
             );
             Ok(Step::Changed)
         }
@@ -482,12 +485,13 @@ fn on_page(game: &mut Session, key: Key, deed: &Deed) -> Result<Step> {
                     "You cannot put that on the car.",
                 );
             }
-            let held = name(&game.mission.world, key.payload);
+            let ko_held = name(Language::Ko, &game.mission.world, key.payload);
+            let en_held = name(Language::En, &game.mission.world, key.payload);
             game.mission.world.load_rc_car(tool, key.payload)?;
             good(
                 game,
-                &format!("무선 자동차에 {held}을(를) 실었습니다."),
-                &format!("You armed your RC car with {held}."),
+                &format!("무선 자동차에 {ko_held}을(를) 실었습니다."),
+                &format!("You armed your RC car with {en_held}."),
             );
             Ok(Step::Then(After::Map))
         }
@@ -578,7 +582,11 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
                 entry(
                     it.id,
                     0,
-                    [name(world, it.id), format!("×{}", it.count), String::new()],
+                    [
+                        name(language, world, it.id),
+                        format!("×{}", it.count),
+                        String::new(),
+                    ],
                     note,
                 )
             })
@@ -600,7 +608,7 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
                 entry(
                     it.id,
                     0,
-                    [name(world, it.id), now, String::new()],
+                    [name(language, world, it.id), now, String::new()],
                     tr(
                         "1 빨강, 2 파랑, 3 초록 신호",
                         "1 red, 2 blue, 3 green signal",
@@ -617,7 +625,7 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
                     id,
                     0,
                     [
-                        name(world, id),
+                        name(language, world, id),
                         format!("{}, {}", at.x, at.y),
                         String::new(),
                     ],
@@ -631,7 +639,11 @@ fn rows(game: &Session, key: Key, language: Language) -> Vec<PanelRow> {
                 entry(
                     it.id,
                     0,
-                    [name(world, it.id), format!("×{}", it.count), String::new()],
+                    [
+                        name(language, world, it.id),
+                        format!("×{}", it.count),
+                        String::new(),
+                    ],
                     tr("무선 자동차에 싣습니다.", "Put it on the RC car."),
                 )
             })
@@ -726,7 +738,11 @@ fn words(world: &World, it: &ItemUse, language: Language) -> Option<(String, Str
         }
         "RADIOCAR" => {
             let load = match world.rc_car_payload(it.item).first() {
-                Some(&bomb) => format!("{} {}", tr("u 떼기:", "u takes off"), name(world, bomb)),
+                Some(&bomb) => format!(
+                    "{} {}",
+                    tr("u 떼기:", "u takes off"),
+                    name(language, world, bomb)
+                ),
                 None => tr("l 폭탄 싣기", "l loads a bomb"),
             };
             (

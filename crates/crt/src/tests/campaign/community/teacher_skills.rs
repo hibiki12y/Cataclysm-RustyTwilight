@@ -29,7 +29,7 @@ fn view(s: &Session, expected: &str) {
             for needle in [
                 language.text("배울 수 있는 기술", "Teachable skills"),
                 "Carlos Isherwood",
-                expected,
+                language.skill(expected),
                 "J/K",
                 language.text(". 닫기", ". close"),
                 language.text("Q 종료", "Q quit"),

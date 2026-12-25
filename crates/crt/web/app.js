@@ -19,10 +19,14 @@ import {
 import {
   buildClientMessage,
   canSendCommand,
+  htmlLangTag,
+  isKorean,
   isTuiKeybindLine,
   KeyRepeatGuard,
   loadPreferences,
+  LOCALES,
   localizeInspectText,
+  normalizeLocale,
   parseRole,
   plainLine,
   refusalText,
@@ -53,16 +57,18 @@ const els = {
   needThirst: document.getElementById('need-thirst'),
   needFatigue: document.getElementById('need-fatigue'),
   tilesetSelect: /** @type {HTMLSelectElement} */ (document.getElementById('tileset-select')),
-  langToggle: document.getElementById('lang-toggle'),
+  langSelect: /** @type {HTMLSelectElement} */ (document.getElementById('lang-select')),
   zoomOut: document.getElementById('zoom-out'),
   zoomValue: document.getElementById('zoom-value'),
   zoomIn: document.getElementById('zoom-in'),
   cameraToggle: document.getElementById('camera-toggle'),
   cameraCenter: document.getElementById('camera-center'),
+  volumeControl: document.getElementById('volume-control'),
   volumeIcon: document.getElementById('volume-icon'),
   volumeSlider: /** @type {HTMLInputElement} */ (document.getElementById('volume-slider')),
   hudObjective: document.getElementById('hud-objective'),
   hudWarnings: document.getElementById('hud-warnings'),
+  viewportPane: document.getElementById('viewport-pane'),
   mapCanvas: /** @type {HTMLCanvasElement} */ (document.getElementById('map-canvas')),
   cursorBanner: document.getElementById('cursor-banner'),
   screenModal: document.getElementById('screen-modal'),
@@ -97,15 +103,16 @@ const els = {
 
 const role = parseRole(window.location.search);
 const prefs = loadPreferences(window.localStorage);
-/** @type {'ko' | 'en'} */
+/** @type {string} */
 let activeLang = prefs.language ?? 'ko';
-document.documentElement.lang = activeLang;
+document.documentElement.lang = htmlLangTag(activeLang);
 const renderer = new MapRenderer(els.mapCanvas);
 const sceneReconstructor = new SceneReconstructor();
 const soundCursor = new SoundCursor();
 const keyRepeatGuard = new KeyRepeatGuard();
 
 let serverTilesets = [...TILESETS];
+let serverLocales = [...LOCALES];
 /** @type {any} */
 let snapshot = null;
 /** @type {WebSocket | null} */
@@ -344,6 +351,7 @@ function updateUI() {
       role,
       prefs: { ...prefs, language: activeLang },
       tilesets: serverTilesets,
+      locales: serverLocales,
       lastRefused,
       connected,
       tilesetLoading,
@@ -440,7 +448,7 @@ async function loadTileset(name) {
   tilesetLoading = true;
   loadingTilesetName = chosen;
   tilesetError = null;
-  const ko = activeLang === 'ko';
+  const ko = isKorean(activeLang);
   setStatusBanner(ko ? `타일셋 로딩 중: ${chosen}…` : `Loading tileset: ${chosen}…`);
   updateUI();
   try {
@@ -468,20 +476,32 @@ async function loadTileset(name) {
     if (seq !== atlasLoadSeq) return;
     tilesetLoading = false;
     loadingTilesetName = '';
-    tilesetError = `Tileset load failed (${chosen}): ${err?.message ?? err}`;
+    tilesetError = isKorean(activeLang)
+      ? `타일셋 불러오기 실패 (${chosen}): ${err?.message ?? err}`
+      : `Tileset load failed (${chosen}): ${err?.message ?? err}`;
     setStatusBanner(tilesetError, true);
     updateUI();
   }
 }
 
-function toggleLanguage() {
-  activeLang = activeLang === 'ko' ? 'en' : 'ko';
+/**
+ * Switches display language for this connection (supports all 13 BN locales).
+ * @param {string} nextLang
+ */
+function setLanguage(nextLang) {
+  const normalized = normalizeLocale(nextLang);
+  if (!normalized) return;
+  activeLang = normalized;
   prefs.language = activeLang;
-  document.documentElement.lang = activeLang;
+  document.documentElement.lang = htmlLangTag(activeLang);
   savePreferences(window.localStorage, prefs);
   sendMessage({ type: 'language', language: activeLang });
   requestInspect(true);
   updateUI();
+}
+
+function toggleLanguage() {
+  setLanguage(isKorean(activeLang) ? 'en' : 'ko');
 }
 
 function toggleCamera() {
@@ -551,6 +571,9 @@ function handleServerMessage(msg) {
       if (Array.isArray(msg.tilesets) && msg.tilesets.length > 0) {
         serverTilesets = msg.tilesets;
       }
+      if (Array.isArray(msg.locales) && msg.locales.length > 0) {
+        serverLocales = msg.locales;
+      }
       const preferredTileset = serverTilesets.includes(prefs.tileset)
         ? prefs.tileset
         : (msg.default_tileset || DEFAULT_TILESET);
@@ -562,7 +585,7 @@ function handleServerMessage(msg) {
       sceneReconstructor.reset();
       renderer.resetMemory();
       activeLang = resolveInitialLanguage(prefs, msg.snapshot?.language);
-      document.documentElement.lang = activeLang;
+      document.documentElement.lang = htmlLangTag(activeLang);
       applySnapshot(msg.snapshot, null);
       if (prefs.language !== null && msg.snapshot?.language && msg.snapshot.language !== prefs.language) {
         sendMessage({ type: 'language', language: prefs.language });
@@ -581,7 +604,7 @@ function handleServerMessage(msg) {
         sceneReconstructor.reset();
         renderer.resetMemory();
         setStatusBanner(
-          activeLang === 'ko' ? '게임이 종료되었습니다.' : 'Session ended.',
+          isKorean(activeLang) ? '게임이 종료되었습니다.' : 'Session ended.',
         );
       }
       applySnapshot(msg.snapshot, null);
@@ -607,7 +630,7 @@ function handleServerMessage(msg) {
 function connect() {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const url = `${proto}//${window.location.host}/ws?role=${encodeURIComponent(role)}`;
-  setStatusBanner(activeLang === 'ko' ? '서버에 연결 중…' : 'Connecting to server…');
+  setStatusBanner(isKorean(activeLang) ? '서버에 연결 중…' : 'Connecting to server…');
   ws = new WebSocket(url);
 
   ws.addEventListener('open', () => {
@@ -634,7 +657,7 @@ function connect() {
     sceneReconstructor.reset();
     if (!quitReceived) {
       setStatusBanner(
-        activeLang === 'ko'
+        isKorean(activeLang)
           ? '연결이 끊어졌습니다. 페이지를 새로고침하세요.'
           : 'Disconnected from server. Reload the page to reconnect.',
         true,
@@ -663,8 +686,12 @@ window.addEventListener(
 // Top HUD controls
 els.tilesetSelect.addEventListener('change', () => {
   loadTileset(els.tilesetSelect.value);
+  els.tilesetSelect.blur();
 });
-els.langToggle.addEventListener('click', toggleLanguage);
+els.langSelect.addEventListener('change', () => {
+  setLanguage(els.langSelect.value);
+  els.langSelect.blur();
+});
 els.zoomOut.addEventListener('click', () => zoomBy(-1));
 els.zoomIn.addEventListener('click', () => zoomBy(1));
 els.cameraToggle.addEventListener('click', toggleCamera);

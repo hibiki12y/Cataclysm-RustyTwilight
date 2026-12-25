@@ -490,13 +490,17 @@ impl View {
             )),
             rule.clone(),
             line(&format!(
-                "{} {:.2}°C   {} {}%   {} −{}",
+                "{} {:.2}°C   {} {}%   {} {}",
                 tr("체온", "Body"),
                 f32::from(body.body_temp_centi_c) / 100.,
                 tr("젖음", "Wet"),
                 body.wetness,
                 tr("속도", "Speed"),
-                body.speed_penalty()
+                if body.speed_penalty() == 0 {
+                    "0".to_owned()
+                } else {
+                    format!("−{}", body.speed_penalty())
+                }
             )),
             line(&format!(
                 "{} {}   {} {}   {} {}",

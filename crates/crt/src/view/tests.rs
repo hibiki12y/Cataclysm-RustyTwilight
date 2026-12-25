@@ -9,6 +9,7 @@ mod scene;
 mod screen;
 mod sector;
 mod timed_events;
+mod translation;
 mod underground_hordes;
 mod wounds;
 
@@ -1160,7 +1161,7 @@ fn encounter_tracks_target_and_loot_without_relay_hints() {
             session.replay(",25").unwrap();
             let nearby = screen(&session);
             assert!(
-                nearby.contains("> #25") && nearby.contains("striped_shirt"),
+                nearby.contains("> #25") && nearby.contains(tr("줄무늬 셔츠", "striped shirt")),
                 "{nearby}"
             );
             session.replay(",s").unwrap();
@@ -1178,7 +1179,9 @@ fn encounter_tracks_target_and_loot_without_relay_hints() {
             assert!(bag.contains("#25") && bag.contains("#26") && bag.contains("[;]"));
             session.replay(";26").unwrap();
             let carried = screen(&session);
-            assert!(carried.contains("> #26") && carried.contains("striped_pants"));
+            assert!(
+                carried.contains("> #26") && carried.contains(tr("줄무늬 바지", "striped pants"))
+            );
             session.replay("r").unwrap();
             assert_eq!(screen(&session), start);
         }

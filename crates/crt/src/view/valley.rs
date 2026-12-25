@@ -402,7 +402,7 @@ impl View {
             MINT
         };
         let health = if game.world.injuries().is_some() {
-            format!("{} {hp}%", self.language.text("급소", "Vitals"))
+            format!("{} {hp}%", self.language.text("생명력", "Vitals"))
         } else {
             format!("HP {hp}/{PLAYER_MAX_HP}")
         };

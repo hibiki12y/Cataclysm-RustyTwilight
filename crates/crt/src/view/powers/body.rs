@@ -13,9 +13,11 @@ impl View {
     ) {
         let tr = |ko, en| self.language.text(ko, en);
         let w = &game.world;
+        let data = w.map().catalog();
         for id in w.split_powers() {
             let chosen = entries.len() == menu.index;
-            entries.push(format!("{}  {id}", tr("사용", "Use")));
+            let name = self.language.mutation_name(data, id);
+            entries.push(format!("{}  {name}", tr("사용", "Use")));
             if !chosen {
                 continue;
             }

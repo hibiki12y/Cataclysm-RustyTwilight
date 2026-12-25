@@ -166,9 +166,11 @@ impl View {
             } else {
                 (' ', WATER)
             };
+            let data = world.map().catalog();
+            let display = lang.item_name_by_id(data, &row.name);
             let (chosen, id, name) = match row.physical {
                 Some(id) => {
-                    let mut name = self.own_name(world, id, &row.name).to_string();
+                    let mut name = self.own_name(world, id, display).to_string();
                     if world.weapon_instance() == Some(id) {
                         name = format!("{name} {}", tr("(손에 듦)", "(in hand)"));
                     }
@@ -178,7 +180,7 @@ impl View {
                 None => (
                     draft.take.get(&row.name).copied().unwrap_or(0),
                     String::new(),
-                    row.name.clone(),
+                    display.to_owned(),
                 ),
             };
             let price = row.price.map_or(String::new(), |n| format!("{n}¢ "));

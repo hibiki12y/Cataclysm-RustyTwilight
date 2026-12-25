@@ -11,9 +11,8 @@ use crate::{
     messages::Message,
 };
 
-fn name<'a>(world: &'a World, kind: Item) -> &'a str {
-    let def = world.item_definition(kind);
-    def.map_or(world.item_id(kind), |def| &def.name)
+fn name<'a>(language: Language, world: &'a World, kind: Item) -> &'a str {
+    language.item_name_of(world, kind)
 }
 
 fn denial(language: Language, denial: ToolModDenial) -> String {
@@ -99,8 +98,8 @@ pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> List
             (None, ToolModJob::Remove) => language.text("분리", "Remove"),
         };
         let cells = [
-            name(world, offer.kind).to_owned(),
-            name(world, offer.part).to_owned(),
+            name(language, world, offer.kind).to_owned(),
+            name(language, world, offer.part).to_owned(),
             state.to_owned(),
         ];
         let mut entry = PanelRow::new(id, cells);
@@ -121,20 +120,22 @@ pub(crate) fn content(game: &Session, _: &PanelMenu, language: Language) -> List
 }
 
 pub(crate) fn done(world: &World, report: &ToolModReport) -> Message {
-    let tool = name(world, report.tool);
-    let part = name(world, report.part);
+    let ko_tool = name(Language::Ko, world, report.tool);
+    let ko_part = name(Language::Ko, world, report.part);
+    let en_tool = name(Language::En, world, report.tool);
+    let en_part = name(Language::En, world, report.part);
     let (ko, en) = match report.job {
         ToolModJob::Fit { .. } => (
-            format!("개조를 달았습니다: {part} → {tool}"),
-            format!("You fit the {part} to the {tool}."),
+            format!("개조를 달았습니다: {ko_part} → {ko_tool}"),
+            format!("You fit the {en_part} to the {en_tool}."),
         ),
         ToolModJob::Remove if report.dropped => (
-            format!("개조를 떼어 바닥에 놓았습니다: {part}"),
-            format!("You take off the {part} and put it down."),
+            format!("개조를 떼어 바닥에 놓았습니다: {ko_part}"),
+            format!("You take off the {en_part} and put it down."),
         ),
         ToolModJob::Remove => (
-            format!("개조를 떼었습니다: {part}"),
-            format!("You take the {part} off the {tool}."),
+            format!("개조를 떼었습니다: {ko_part}"),
+            format!("You take the {en_part} off the {en_tool}."),
         ),
     };
     Message::new(Tone::Good, &ko, &en)

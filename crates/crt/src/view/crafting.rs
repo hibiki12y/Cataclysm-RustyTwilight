@@ -6,13 +6,13 @@ use crt_core::{
         Component, CraftOutcome, CraftReport, CraftSpeed, CraftStop, Recipe, Requirements,
         WorkPlace,
     },
-    World,
+    Catalog, Named, World,
 };
 use std::collections::BTreeMap;
 use unicode_width::UnicodeWidthStr;
 
 use super::{
-    fit_name, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
+    fit_name, fit_tail, seconds, Language, Place, View, AMBER, DANGER, DIM, MINT, PALE, RUST, WATER,
 };
 use crate::controls::Session;
 use crate::mission::Mission;
@@ -25,16 +25,20 @@ impl Language {
     /// The name of what a recipe makes.
     pub(super) fn result_name<'a>(self, world: &'a World, recipe: &'a Recipe) -> &'a str {
         let data = world.map().catalog();
-        let name = data
-            .item_definition(&recipe.result)
-            .map_or(recipe.result.as_str(), |def| def.name.as_str());
-        match recipe.result.as_str() {
-            "water_clean" => self.text("깨끗한 물", name),
-            "pointy_stick" => self.text("뾰족한 막대기", name),
-            "bandages" => self.text("붕대", name),
-            "rag" => self.text("헝겊", name),
-            _ => name,
+        if let Some(def) = data.item_definition(&recipe.result) {
+            let translated = self.item_name(def);
+            if translated != def.name {
+                return translated;
+            }
+            return match recipe.result.as_str() {
+                "water_clean" => self.text("깨끗한 물", translated),
+                "pointy_stick" => self.text("뾰족한 막대기", translated),
+                "bandages" => self.text("붕대", translated),
+                "rag" => self.text("헝겊", translated),
+                _ => translated,
+            };
         }
+        recipe.result.as_str()
     }
 
     pub(super) fn craft_problem(self, reason: &str) -> &'static str {
@@ -86,10 +90,14 @@ impl Language {
         }
     }
 
-    pub(super) fn amounts<'a>(self, parts: impl IntoIterator<Item = (&'a String, u32)>) -> String {
+    pub(super) fn amounts<'a>(
+        self,
+        data: &Catalog,
+        parts: impl IntoIterator<Item = (&'a String, u32)>,
+    ) -> String {
         let parts: Vec<_> = parts
             .into_iter()
-            .map(|(id, count)| format!("{id} ×{count}"))
+            .map(|(id, count)| format!("{} ×{count}", self.item_name_by_id(data, id)))
             .collect();
         parts.join(", ")
     }
@@ -123,8 +131,8 @@ impl Language {
     }
 
     /// What went wrong, and why the work stopped.
-    fn craft_outcome(self, outcome: &CraftOutcome) -> String {
-        let lost = self.amounts(outcome.lost.iter().map(|(id, &n)| (id, n)));
+    fn craft_outcome(self, data: &Catalog, outcome: &CraftOutcome) -> String {
+        let lost = self.amounts(data, outcome.lost.iter().map(|(id, &n)| (id, n)));
         match outcome.stop {
             Some(CraftStop::Materials) => format!("{} {lost}", self.text("재료 손실", "Destroyed")),
             Some(CraftStop::Ruined) => {
@@ -145,14 +153,14 @@ impl Language {
     }
 
     /// The outcome for a status line without much room.
-    fn short_outcome(self, outcome: &CraftOutcome) -> String {
+    fn short_outcome(self, data: &Catalog, outcome: &CraftOutcome) -> String {
         match outcome.stop {
             None => format!(
                 "{} −{}%",
                 self.text("실수", "Mistake"),
                 outcome.setback.div_ceil(100)
             ),
-            Some(_) => self.craft_outcome(outcome),
+            Some(_) => self.craft_outcome(data, outcome),
         }
     }
 
@@ -173,6 +181,7 @@ impl Language {
     /// alternatives, so even long lists of substitute heat sources can be read.
     pub(super) fn requirement_rows(
         self,
+        data: &Catalog,
         req: &Requirements,
         skills: &BTreeMap<String, u8>,
         batch: u16,
@@ -200,16 +209,18 @@ impl Language {
                 for (j, entry) in choices.iter().enumerate() {
                     let name = group(label, i, j, choices.len());
                     let amount = self.input_amount(entry, batch, tool);
-                    rows.push(format!("{name}  {amount}   {}", entry.id));
+                    let item = self.item_name_by_id(data, &entry.id);
+                    rows.push(format!("{name}  {amount}   {item}"));
                 }
             }
         }
         for (i, choices) in req.qualities.iter().enumerate() {
             for (j, entry) in choices.iter().enumerate() {
                 let name = group(self.text("기능", "Quality"), i, j, choices.len());
+                let quality = self.named(data, Named::Quality, &entry.id);
                 rows.push(format!(
-                    "{name}  ×{}   {} {}",
-                    entry.amount, entry.id, entry.level
+                    "{name}  ×{}   {quality} {}",
+                    entry.amount, entry.level
                 ));
             }
         }
@@ -401,11 +412,12 @@ impl View {
         }
         let report = game.craft_report()?;
         let recipe = game.recipes()?.get(&report.recipe)?;
+        let data = game.world.map().catalog();
         let product = self.language.product(game, recipe);
         let note = |CraftReport { outcome, .. }: &CraftReport| {
             outcome
                 .as_ref()
-                .map_or_else(String::new, |o| self.language.craft_outcome(o))
+                .map_or_else(String::new, |o| self.language.craft_outcome(data, o))
         };
         if report.completed {
             let time = seconds(u64::from(report.moves));
@@ -449,7 +461,7 @@ impl View {
                     // then the words about the outcome get shorter.
                     let outcome = report.outcome.as_ref();
                     let short =
-                        outcome.map_or_else(String::new, |o| self.language.short_outcome(o));
+                        outcome.map_or_else(String::new, |o| self.language.short_outcome(data, o));
                     let kept = resume.width() + product.width().min(NAME_ROOM) + 4;
                     let short = fit_name(&short, width.saturating_sub(kept));
                     spaced(&[&short, resume, product])
@@ -501,8 +513,7 @@ impl View {
             let prefix = tr("/ 검색  ", "/ Filter  ");
             let suffix = if menu.editing { "_" } else { "" };
             let room = width.saturating_sub(prefix.width() + suffix.len());
-            let offset = menu.filter.len().saturating_sub(room);
-            format!("{prefix}{}{suffix}", &menu.filter[offset..])
+            format!("{prefix}{}{suffix}", fit_tail(&menu.filter, room))
         };
         let mut lines = vec![
             self.paint(
@@ -541,11 +552,7 @@ impl View {
                 let mark = guide(&recipe.id).map_or("", |_| tr("[책] ", "[B] "));
                 lines.push(self.paint(
                     color,
-                    line(&format!(
-                        "{pointer} {:>4}   {mark}{}   {name}",
-                        index + 1,
-                        recipe.id
-                    )),
+                    line(&format!("{pointer} {:>4}   {mark}{name}", index + 1)),
                 ));
             } else if index == 0 {
                 lines.push(line(tr(
@@ -604,7 +611,7 @@ impl View {
             let missing = world.craft_missing(catalog);
             let missing = self
                 .language
-                .amounts(missing.iter().map(|(id, count)| (id, *count)));
+                .amounts(data, missing.iter().map(|(id, count)| (id, *count)));
             let availability = match world.craft_availability(catalog, &recipe.id, batch) {
                 Ok(_) if !missing.is_empty() => self.paint(
                     MINT,
@@ -618,9 +625,7 @@ impl View {
                     }
                     .to_owned();
                     if let Some(guide) = guide(&recipe.id) {
-                        let name = data
-                            .item_definition(&guide.book)
-                            .map_or(guide.book.as_str(), |def| def.name.as_str());
+                        let name = self.language.item_name_by_id(data, &guide.book);
                         text.push_str(&format!("   {}: {name}", tr("책", "Book")));
                     }
                     self.paint(MINT, line(&text))
@@ -640,6 +645,7 @@ impl View {
             };
             lines.push(availability);
             let details = self.language.requirement_rows(
+                data,
                 &recipe.requirements,
                 &recipe.required_skills,
                 batch,

@@ -186,6 +186,13 @@ impl PathSettings {
 pub struct MonsterDefinition {
     pub id: String,
     pub name: String,
+    /// The gettext context of `name`. Not part of the rules, so no save
+    /// knows it.
+    #[serde(skip)]
+    pub name_context: Option<String>,
+    /// The plural English form of `name`, when BN gives `str_pl`.
+    #[serde(skip)]
+    pub name_plural: Option<String>,
     pub symbol: String,
     /// BN computes these during loading, before final armor and mod adjustments.
     #[serde(skip)]
@@ -311,6 +318,8 @@ impl MonsterDefinition {
         Self {
             id: String::new(),
             name: String::new(),
+            name_context: None,
+            name_plural: None,
             symbol: "?".into(),
             difficulty: 0,
             difficulty_base: 0,
@@ -363,14 +372,16 @@ impl MonsterDefinition {
     }
 
     fn apply(&mut self, record: &Value) -> Result<()> {
-        if let Some(name) = record.get("name") {
-            let name = name
+        if let Some(raw) = record.get("name") {
+            let name = raw
                 .as_str()
-                .or_else(|| name["str"].as_str())
-                .or_else(|| name["str_sp"].as_str())
+                .or_else(|| raw["str"].as_str())
+                .or_else(|| raw["str_sp"].as_str())
                 .context("invalid name")?;
             ensure!(!name.chars().any(char::is_control), "invalid name");
             name.clone_into(&mut self.name);
+            self.name_context = raw["ctxt"].as_str().map(str::to_owned);
+            self.name_plural = raw["str_pl"].as_str().map(str::to_owned);
         }
         if let Some(symbol) = record.get("symbol") {
             let symbol = symbol

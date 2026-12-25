@@ -71,10 +71,13 @@ pub(crate) fn list(game: &Session, _: &PanelMenu, language: Language) -> ListPan
     list.rows = shown(&entries)
         .into_iter()
         .map(|(at, entry)| {
-            let cells = [badge(entry.state, language).to_owned(), entry.name.clone()];
+            let name = language.translate_inline_owned(&entry.name, None, None, None);
+            let cells = [badge(entry.state, language).to_owned(), name.clone()];
             let mut row = PanelRow::new(at as u64 + 1, cells);
-            let mut detail = vec![entry.name.clone()];
-            detail.extend(entry.description.clone());
+            let mut detail = vec![name];
+            if let Some(desc) = entry.description.as_deref() {
+                detail.push(language.translate_inline_owned(desc, None, None, None));
+            }
             if let AchievementState::Achieved { at_seconds } = entry.state {
                 detail.push(when(at_seconds, language));
             }

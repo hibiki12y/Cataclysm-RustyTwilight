@@ -4,6 +4,7 @@
 mod catalog;
 
 use std::{
+    borrow::Cow,
     fmt, fs,
     path::{Path, PathBuf},
 };
@@ -19,7 +20,7 @@ use crate::{compat::Notice, view::Language};
 const MAX_FILE: u64 = 128 << 20;
 
 /// One record of data/raw/languages.json.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct Locale {
     pub id: &'static str,
     pub name: &'static str,
@@ -100,6 +101,13 @@ impl Tongue {
     #[cfg(test)]
     pub fn from_po(id: &str, po: &str) -> Language {
         let catalog = catalog::Catalog::from_po(po).expect("PO text");
+        Self::leak(Locale::named(id).expect("id"), Library::new(vec![catalog]))
+    }
+
+    /// A loaded language from the bytes of one MO file.
+    #[cfg(test)]
+    pub fn from_mo(id: &str, bytes: &[u8]) -> Language {
+        let catalog = catalog::Catalog::from_mo(bytes).expect("MO bytes");
         Self::leak(Locale::named(id).expect("id"), Library::new(vec![catalog]))
     }
 
@@ -255,6 +263,119 @@ fn read_file(path: &Path) -> Result<catalog::Catalog> {
         let text = std::str::from_utf8(&bytes).context("not UTF-8")?;
         catalog::Catalog::from_po(text)
     }
+}
+
+/// Strip BN `<color_...>` and `</color>` markup tags from translated strings
+/// so mod PO/MO entries never leak raw tag syntax onto terminal or web views.
+pub(crate) fn strip_markup(text: &str) -> Cow<'_, str> {
+    if !text.contains("<color_") && !text.contains("</color>") {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("</color>") {
+            rest = after;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("<color_") {
+            if let Some(end) = after.find('>') {
+                if after[..end]
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    rest = &after[end + 1..];
+                    continue;
+                }
+            }
+        }
+        let step = rest.chars().next().map_or(1, char::len_utf8);
+        let next = rest[step..].find('<').map_or(rest.len(), |idx| idx + step);
+        out.push_str(&rest[..next]);
+        rest = &rest[next..];
+    }
+    Cow::Owned(out)
+}
+
+/// Safe printf-style placeholder formatting (`%s`, `%d`, `%i`, `%u`, `%f`,
+/// positional `%1$s` / `%2$d`, and `%%`) for translated templates. Never
+/// panics on malformed, reordered, or out-of-range specifiers in PO files.
+pub(crate) fn format_printf(template: &str, args: &[&str]) -> String {
+    let mut out = String::with_capacity(template.len());
+    let bytes = template.as_bytes();
+    let mut i = 0;
+    let mut seq = 0usize;
+    while i < bytes.len() {
+        if bytes[i] != b'%' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && bytes[i] != b'%' {
+                i += 1;
+            }
+            out.push_str(&template[start..i]);
+            continue;
+        }
+        if i + 1 >= bytes.len() {
+            out.push('%');
+            break;
+        }
+        if bytes[i + 1] == b'%' {
+            out.push('%');
+            i += 2;
+            continue;
+        }
+        // Optional positional index: `%<digits>$`.
+        let mut cursor = i + 1;
+        let mut pos_index: Option<usize> = None;
+        let digits_start = cursor;
+        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+            cursor += 1;
+        }
+        if cursor > digits_start && cursor < bytes.len() && bytes[cursor] == b'$' {
+            if let Ok(n) = template[digits_start..cursor].parse::<usize>() {
+                if n > 0 {
+                    pos_index = Some(n - 1);
+                    cursor += 1;
+                }
+            }
+        } else {
+            cursor = i + 1;
+        }
+        // Skip optional printf flags / width / precision (e.g. `02`, `.1`, `+`).
+        while cursor < bytes.len()
+            && matches!(
+                bytes[cursor],
+                b'-' | b'+' | b' ' | b'#' | b'0'..=b'9' | b'.' | b'l' | b'h' | b'z'
+            )
+        {
+            cursor += 1;
+        }
+        if cursor < bytes.len()
+            && matches!(
+                bytes[cursor],
+                b's' | b'd' | b'i' | b'u' | b'f' | b'g' | b'x' | b'X'
+            )
+        {
+            let idx = match pos_index {
+                Some(idx) => idx,
+                None => {
+                    let cur = seq;
+                    seq = seq.saturating_add(1);
+                    cur
+                }
+            };
+            if let Some(arg) = args.get(idx) {
+                out.push_str(arg);
+            } else {
+                out.push_str(&template[i..=cursor]);
+            }
+            i = cursor + 1;
+        } else {
+            out.push('%');
+            i += 1;
+        }
+    }
+    out
 }
 
 #[cfg(test)]

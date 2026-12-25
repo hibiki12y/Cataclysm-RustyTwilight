@@ -20,11 +20,13 @@ pub(crate) fn line(catalog: &Catalog, news: &WorldNews) -> Option<Message> {
             Message::new(tone, ko, en)
         }
         WorldNews::PhantomHit(id) => {
-            let name = &catalog.monster_definition(id)?.name;
+            let def = catalog.monster_definition(id)?;
+            let ko_name = Language::Ko.monster_name(def);
+            let en_name = Language::En.monster_name(def);
             Message::new(
                 Tone::Danger,
-                &format!("{name}에게 맞았습니다!"),
-                &format!("The {name} hits you!"),
+                &format!("{ko_name}에게 맞았습니다!"),
+                &format!("The {en_name} hits you!"),
             )
         }
         WorldNews::SlimeTorn => Message::new(

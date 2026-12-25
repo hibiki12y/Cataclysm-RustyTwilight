@@ -1529,11 +1529,11 @@ fn wreck_and_magazines_keep_separate_labels_on_the_floor_and_in_the_pack() {
             &[
                 ("보안 로봇 잔해", "broken M16A4 TALON"),
                 ("손상 125", "wear 125"),
-                ("556 ×1", "556 ×1"),
+                ("5.56x45mm… ×1", "5.56x45mm… ×1"),
             ],
         );
         screens(s, |lang, frame| {
-            assert_eq!(frame.matches("556 ×30").count(), 2, "{frame}");
+            assert_eq!(frame.matches("5.56x45mm… ×30").count(), 2, "{frame}");
             assert!(
                 !frame.contains(lang.text("A 로봇 배치", "A deploy robot")),
                 "{frame}"

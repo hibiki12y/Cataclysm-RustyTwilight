@@ -180,7 +180,7 @@ impl View {
                 let p = world.player().neighbor(dir)?;
                 let cell = world.map().at(p)?;
                 let target = if world.can_see(p) {
-                    cell.furniture.unwrap_or(cell.terrain).id.as_str()
+                    self.ground_name(cell.furniture.unwrap_or(cell.terrain))
                 } else {
                     tr("보이지 않음", "Out of sight")
                 };
@@ -330,11 +330,9 @@ impl View {
             } else {
                 tr("맨등", "Bareback")
             };
-            let animal = world.pet_display_name(m).unwrap_or_else(|| {
-                world
-                    .monster_definition(m.kind)
-                    .map_or(m.kind.id(), |d| d.name.as_str())
-            });
+            let animal = world
+                .pet_display_name(m)
+                .unwrap_or_else(|| self.enemy(&session.mission, m.kind).2);
             let ready = mounted.is_some() || menu.direction.is_some_and(|d| world.can_mount(d));
             lines.push(self.paint(
                 if ready { MINT } else { DANGER },
@@ -377,11 +375,7 @@ impl View {
                         }
                         Some(id) => {
                             let item = world.instance(id).expect("carried animal feed");
-                            let name = world
-                                .item_definition(item.kind)
-                                .expect("animal feed")
-                                .name
-                                .as_str();
+                            let name = self.language.item_name_of(world, item.kind);
                             format!(
                                 "{} #{id} {}",
                                 if care.tame {
@@ -440,7 +434,10 @@ impl View {
             } else {
                 String::new()
             };
-            lines.push(self.paint(WATER, line(&format!("{label}{source}   {}", pet.name))));
+            let pet_name = pet
+                .custom_name
+                .unwrap_or_else(|| self.enemy(&session.mission, pet.kind).2);
+            lines.push(self.paint(WATER, line(&format!("{label}{source}   {pet_name}"))));
             let mut hints = pet
                 .actions
                 .iter()
@@ -457,7 +454,10 @@ impl View {
                     hints.push(tr("[ ] 줄 선택", "[ ] rope").to_owned());
                 }
                 if let Some(rope) = world.instance(id) {
-                    hints.push(format!("#{id} {}", world.item_id(rope.kind)));
+                    hints.push(format!(
+                        "#{id} {}",
+                        self.instance_name(&session.mission, rope)
+                    ));
                 }
             }
             if hints.is_empty() {

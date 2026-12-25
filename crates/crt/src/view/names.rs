@@ -5,7 +5,7 @@ mod korean;
 use crt_core::ToolStop;
 use std::fmt;
 
-use crt_core::{Item, ItemDefinition, ItemInstance, World};
+use crt_core::{Catalog, Item, ItemDefinition, ItemInstance, MonsterDefinition, Named, World};
 use unicode_width::UnicodeWidthStr;
 
 use super::{
@@ -94,6 +94,11 @@ pub(crate) fn label(world: &World, id: u64) -> Option<String> {
 impl Language {
     /// The files of the language, then the built-in Korean names, then English.
     pub(super) fn item_name(self, def: &ItemDefinition) -> &str {
+        self.item_name_count(def, 1)
+    }
+
+    /// Quantity-aware item name lookup (uses gettext plural forms when loaded).
+    pub(super) fn item_name_count(self, def: &ItemDefinition, count: u64) -> &str {
         if def.id == "generic_folded_vehicle" {
             return self.text("접은 차량", "folded vehicle");
         }
@@ -101,8 +106,8 @@ impl Language {
             context: def.name_context.as_deref(),
             one: &def.name,
         };
-        // BN asks the plural getter for the quantity 1.
-        let translated = self.find(&text, Some(1)).map(|name| {
+        // BN asks the plural getter with the displayed quantity.
+        let translated = self.find(&text, Some(count)).map(|name| {
             let end = name.char_indices().nth(LETTERS);
             &name[..end.map_or(name.len(), |(at, _)| at)]
         });
@@ -115,7 +120,299 @@ impl Language {
             .korean()
             .then(|| korean::ITEMS.iter().find(|(id, _)| *id == def.id))
             .flatten();
-        built_in.map_or(&def.name, |&(_, name)| name)
+        if let Some(&(_, name)) = built_in {
+            return name;
+        }
+        if count != 1 {
+            if let Some(plural) = def.name_plural.as_deref() {
+                return plural;
+            }
+        }
+        &def.name
+    }
+
+    /// Resolve a BN item id into its localized display name.
+    pub(crate) fn item_name_by_id<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        data.item_definition(id)
+            .map_or(id, |def| self.item_name(def))
+    }
+
+    /// Resolve a concrete [`Item`] variant into its localized display name.
+    pub(crate) fn item_name_of<'a>(self, world: &'a World, kind: Item) -> &'a str {
+        match kind {
+            Item::Battery => self.text("배터리", "Battery"),
+            Item::Bandage => self.text("붕대", "Bandages"),
+            Item::Bat => self.text("야구 방망이", "Bat"),
+            Item::Cudgel => self.text("곤봉", "Cudgel"),
+            Item::Flail => self.text("도리깨", "Flail"),
+            Item::Jacket => self.text("재킷", "Jacket"),
+            Item::Kevlar => self.text("케블라 조끼", "Kevlar vest"),
+            Item::Dynamic(_) => world
+                .item_definition(kind)
+                .map_or(world.item_id(kind), |def| self.item_name(def)),
+        }
+    }
+
+    /// Localized monster name: PO/MO catalog -> built-in Korean fallback -> EN.
+    pub(crate) fn monster_name(self, def: &MonsterDefinition) -> &str {
+        if let Some(found) = self.lookup_inline(&def.name, def.name_context.as_deref(), Some(1)) {
+            return found;
+        }
+        if self.korean() {
+            let ko = match def.id.as_str() {
+                "mon_zombie_prisoner" => Some("죄수 좀비"),
+                "mon_broken_cyborg" => Some("고장 난 사이보그"),
+                "mon_dog_pup" => Some("강아지"),
+                "mon_rabbit" => Some("토끼"),
+                "mon_zombie" => Some("좀비"),
+                "mon_zombie_rot" => Some("부패한 좀비"),
+                "mon_zombie_tough" => Some("강인한 좀비"),
+                "mon_dog" => Some("개"),
+                "mon_cat" => Some("고양이"),
+                "mon_cow" => Some("소"),
+                "mon_sheep" => Some("양"),
+                "mon_horse" => Some("말"),
+                _ => None,
+            };
+            if let Some(ko) = ko {
+                return ko;
+            }
+        }
+        &def.name
+    }
+
+    /// Localized monster name from a BN monster id (for corpses, safe mode, etc.).
+    pub(crate) fn monster_name_by_id<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        data.monster_definition(id)
+            .map_or(id, |def| self.monster_name(def))
+    }
+
+    /// Localized species name of a live monster or carried creature.
+    pub(crate) fn creature_name<'a>(
+        self,
+        world: &'a World,
+        m: &'a crt_core::Monster<'_>,
+    ) -> &'a str {
+        world
+            .monster_definition(m.kind)
+            .map_or(m.kind.id(), |def| self.monster_name(def))
+    }
+
+    /// Localized terrain or furniture name: PO/MO catalog -> Korean table -> EN.
+    pub(super) fn terrain_or_furniture_name(self, obj: &crt_core::Definition) -> &str {
+        if let Some(found) = self.lookup_inline(&obj.name, None, None) {
+            return found;
+        }
+        if let Some((ko, en)) = match obj.id.as_str() {
+            "t_stairs_up" | "t_stairs_down" | "t_stairs_down_no_roof" => Some(("계단", "Stairs")),
+            "t_stairs_up_underwater" | "t_stairs_down_underwater" => Some(("물속 계단", "Stairs")),
+            "t_wood_stairs_up" | "t_wood_stairs_down" => Some(("나무 계단", "Wooden stairs")),
+            "t_ladder_up" | "t_ladder_down" | "t_ladder_up_down" => Some(("사다리", "Ladder")),
+            _ => None,
+        } {
+            return self.text(ko, en);
+        }
+        if self.korean() {
+            let ko = match obj.id.as_str() {
+                "t_floor" => Some("바닥"),
+                "t_grass" => Some("풀밭"),
+                "t_dirt" => Some("흙길"),
+                "t_wall" => Some("벽"),
+                "t_door_c" => Some("닫힌 문"),
+                "t_door_o" => Some("열린 문"),
+                "t_window" => Some("창문"),
+                "t_pavement" => Some("포장도로"),
+                "t_sidewalk" => Some("보도"),
+                "t_open_air" => Some("허공"),
+                "t_underbrush" => Some("덤불"),
+                "t_tree_maple" => Some("단풍나무"),
+                "f_table" => Some("탁자"),
+                "f_bed" => Some("침대"),
+                "f_chair" => Some("의자"),
+                "f_counter" => Some("조리대"),
+                "f_bookcase" => Some("책장"),
+                _ => None,
+            };
+            if let Some(ko) = ko {
+                return ko;
+            }
+        }
+        if !obj.name.is_empty() {
+            &obj.name
+        } else {
+            &obj.id
+        }
+    }
+
+    /// Localized mutation / trait display name.
+    pub(super) fn mutation_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        let Some(m) = data.mutation(id) else {
+            return id;
+        };
+        let raw = if m.name.is_empty() {
+            m.id.as_str()
+        } else {
+            m.name.as_str()
+        };
+        self.lookup_inline(raw, m.name_context.as_deref(), None)
+            .unwrap_or(raw)
+    }
+
+    /// Localized mutation / trait description (for detail panes).
+    pub(super) fn mutation_desc(self, data: &Catalog, id: &str) -> Option<String> {
+        let m = data.mutation(id)?;
+        (!m.description.is_empty())
+            .then(|| self.translate_block(&m.description, m.description_context.as_deref()))
+    }
+
+    /// Localized mutation category name.
+    pub(super) fn mutation_category_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        let Some(cat) = data.mutation_category(id) else {
+            return id;
+        };
+        let raw = if cat.name.is_empty() {
+            cat.id.as_str()
+        } else {
+            cat.name.as_str()
+        };
+        self.lookup_inline(raw, cat.name_context.as_deref(), None)
+            .unwrap_or(raw)
+    }
+
+    /// Localized bionic display name (falls back to matching CBM item name).
+    pub(super) fn bionic_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        if let Some(b) = data.bionic(id) {
+            if !b.name.is_empty() {
+                return self
+                    .lookup_inline(&b.name, b.name_context.as_deref(), None)
+                    .unwrap_or(b.name.as_str());
+            }
+        }
+        self.item_name_by_id(data, id)
+    }
+
+    /// Localized bionic description (for detail panes).
+    pub(super) fn bionic_desc(self, data: &Catalog, id: &str) -> Option<String> {
+        let b = data.bionic(id)?;
+        (!b.description.is_empty())
+            .then(|| self.translate_block(&b.description, b.description_context.as_deref()))
+    }
+
+    /// Localized spell display name.
+    pub(super) fn spell_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        let Some(spell) = data.spell(id) else {
+            return id;
+        };
+        let (name, context) = spell.display_name();
+        self.lookup_inline(name, context, None).unwrap_or(name)
+    }
+
+    /// Localized spell description.
+    pub(super) fn spell_desc(self, data: &Catalog, id: &str) -> Option<String> {
+        let (text, context) = data.spell(id)?.description()?;
+        Some(self.translate_block(text, context))
+    }
+
+    /// Localized lazy BN display name for qualities, materials, skills, sites,
+    /// professions, scenarios, constructions, overmap terrains, and factions.
+    pub(super) fn named<'a>(self, data: &'a Catalog, kind: Named, id: &'a str) -> &'a str {
+        if kind == Named::Faction {
+            if id == "no_faction" {
+                return self
+                    .lookup_inline("No Faction", None, None)
+                    .unwrap_or_else(|| self.text("무소속", "No Faction"));
+            }
+            if id == "your_followers" {
+                return self
+                    .lookup_inline("Your Followers", None, None)
+                    .unwrap_or_else(|| self.text("내 동료", "Your Followers"));
+            }
+        }
+        if let Some((raw, context)) = data.display_name_entry(kind, id) {
+            return self.lookup_inline(raw, context, None).unwrap_or(raw);
+        }
+        if kind == Named::StartLocation && id == "shelter" {
+            if let Some((raw, context)) = data.display_name_entry(kind, "sloc_shelter") {
+                return self.lookup_inline(raw, context, None).unwrap_or(raw);
+            }
+            return self.text("대피소", "Shelter");
+        }
+        id
+    }
+
+    /// Localized martial art style display name.
+    pub(super) fn style_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        let Some(style) = data.martial_style(id) else {
+            return id;
+        };
+        let raw = if style.name.is_empty() {
+            style.id.as_str()
+        } else {
+            style.name.as_str()
+        };
+        self.lookup_inline(raw, style.name_context.as_deref(), None)
+            .unwrap_or(raw)
+    }
+
+    /// Localized martial art technique display name.
+    pub(super) fn technique_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        let Some(tech) = data.technique(id) else {
+            return id;
+        };
+        let raw = if tech.name.is_empty() {
+            tech.id.as_str()
+        } else {
+            tech.name.as_str()
+        };
+        self.lookup_inline(raw, tech.name_context.as_deref(), None)
+            .unwrap_or(raw)
+    }
+
+    /// Localized martial art buff display name.
+    pub(super) fn buff_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+        let Some((raw, context)) = data.martial_buff_name(id) else {
+            return id;
+        };
+        self.lookup_inline(raw, context, None).unwrap_or(raw)
+    }
+
+    /// Localized vehicle prototype display name.
+    pub(super) fn vehicle_prototype_name<'a>(
+        self,
+        world: &'a World,
+        prototype: &'a str,
+    ) -> &'a str {
+        let raw = world.vehicle_prototype_name(prototype).unwrap_or(prototype);
+        self.lookup_inline(raw, None, None).unwrap_or(raw)
+    }
+
+    /// Localized vehicle part display name.
+    pub(super) fn vehicle_part_name<'a>(self, world: &'a World, part_id: &'a str) -> &'a str {
+        let Some((raw, context)) = world.vehicle_part_name(part_id) else {
+            return part_id;
+        };
+        self.lookup_inline(raw, context, None).unwrap_or(raw)
+    }
+
+    /// Localized faction display name (from world factions or lazy catalog).
+    pub(super) fn faction_name(self, world: &World, faction_id: &str) -> String {
+        let from_catalog = self.named(world.map().catalog(), Named::Faction, faction_id);
+        if from_catalog != faction_id {
+            return from_catalog.to_owned();
+        }
+        let raw = world.faction_name(faction_id);
+        self.translate_inline_owned(&raw, None, None, None)
+    }
+
+    /// Localized NPC dialogue / mission text (handles multi-line blocks and
+    /// strips color markup or unsafe control characters).
+    pub(super) fn dialogue_text(self, raw: &str) -> String {
+        self.translate_block(raw, None)
+    }
+
+    /// Localized BN description text with optional gettext context.
+    pub(super) fn description_text(self, raw: &str, context: Option<&str>) -> String {
+        self.translate_block(raw, context)
     }
 }
 
@@ -182,14 +479,10 @@ impl View {
         }
     }
 
-    /// The name below a list and in the lists of a vehicle. They give the id
-    /// of a type, but a lit explosive has its name there as in the pack.
+    /// The name below a list and in the lists of a vehicle. Uses the localized
+    /// item name rather than the raw internal id.
     pub(super) fn line_name(&self, game: &Mission, it: ItemInstance) -> String {
-        if game.world.fuse_burning(it.id) {
-            return self.instance_name(game, it).to_string();
-        }
-        let id = game.world.item_id(it.kind);
-        self.own_name(&game.world, it.id, id).to_string()
+        self.instance_name(game, it).to_string()
     }
 
     pub(super) fn instance_name(&self, game: &Mission, it: ItemInstance) -> ItemName {

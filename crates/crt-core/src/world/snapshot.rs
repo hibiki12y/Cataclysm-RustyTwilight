@@ -896,9 +896,11 @@ impl<'a> World<'a> {
             }
         }
         self.needs = s.needs.clone();
+        let female = self.training.as_ref().is_some_and(|t| t.female);
         self.training = s.training.clone();
         if let Some(t) = &mut self.training {
             t.temper_morale = self.pet_play.is_some();
+            t.female = female;
             // News of one action, which no save holds either.
             t.gains.clear();
         }

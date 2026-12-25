@@ -104,16 +104,21 @@ impl View {
         let result = match block {
             None => "—",
             Some(b) => match (&b.furniture, &b.terrain) {
-                (Some(id), _) => id,
+                (Some(id), _) => data
+                    .furniture(id)
+                    .map_or(id.as_str(), |f| lang.terrain_or_furniture_name(f)),
                 (None, Some(id)) if id == "t_null" => tr("아래층 지붕", "roof below"),
-                (None, Some(id)) => id,
+                (None, Some(id)) => data
+                    .terrain(id)
+                    .map_or(id.as_str(), |t| lang.terrain_or_furniture_name(t)),
                 (None, None) => tr("빈 바닥", "bare floor"),
             },
         };
+        let title = lang.named(data, crt_core::Named::Construction, &plan.id);
         let mut lines = vec![
             self.paint(
                 AMBER,
-                line(&format!("J/K {}/{total}   {}", menu.index + 1, plan.id)),
+                line(&format!("J/K {}/{total}   {title}", menu.index + 1)),
             ),
             line(&format!(
                 "{}s  →  {result}",
@@ -153,13 +158,15 @@ impl View {
         let pieces = if ranges.is_empty() {
             tr("나오는 물건이 없습니다.", "It yields nothing.").to_owned()
         } else {
+            let data = world.map().catalog();
             let names: Vec<_> = ranges
                 .iter()
                 .map(|(id, lo, hi)| {
+                    let name = lang.item_name_by_id(data, id);
                     if lo == hi {
-                        format!("{id} {lo}")
+                        format!("{name} {lo}")
                     } else {
-                        format!("{id} {lo}–{hi}")
+                        format!("{name} {lo}–{hi}")
                     }
                 })
                 .collect();
@@ -169,7 +176,7 @@ impl View {
             lines.push(line(&pieces));
             return lines;
         };
-        let mut details = lang.requirement_rows(&req, &plan.skills, 1);
+        let mut details = lang.requirement_rows(world.map().catalog(), &req, &plan.skills, 1);
         if details.is_empty() {
             lines.push(line(&pieces));
             return lines;

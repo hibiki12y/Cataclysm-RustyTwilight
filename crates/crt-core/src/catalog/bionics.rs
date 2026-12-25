@@ -34,6 +34,15 @@ pub struct Bionic {
     /// `FLASH_PROTECTION`. Only the rules of bombs fingerprint it.
     #[serde(skip)]
     pub(crate) flash: Vec<super::FlashRow>,
+    /// Display text stays out of every fingerprint.
+    #[serde(skip)]
+    pub name: String,
+    #[serde(skip)]
+    pub name_context: Option<String>,
+    #[serde(skip)]
+    pub description: String,
+    #[serde(skip)]
+    pub description_context: Option<String>,
     pub id: String,
     pub flags: BTreeSet<String>,
     pub occupied_bodyparts: Vec<(String, u16)>,
@@ -223,6 +232,20 @@ impl Implants {
         let row: Value = serde_json::from_str(text)?;
         let mut b: Bionic = serde_json::from_value(row.clone())?;
         ensure!(!b.id.is_empty(), "missing bionic id");
+        let name = &row["name"];
+        b.name = [name, &name["str"], &name["str_sp"]]
+            .into_iter()
+            .find_map(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        b.name_context = name["ctxt"].as_str().map(str::to_owned);
+        let desc = &row["description"];
+        b.description = [desc, &desc["str"], &desc["str_sp"]]
+            .into_iter()
+            .find_map(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        b.description_context = desc["ctxt"].as_str().map(str::to_owned);
         b.capacity_j = joules(&row["capacity"])?;
         b.remote_j = joules(&row["remote_fuel_draw"])?;
         let food_enchantments = &row["bio_enchantments"];

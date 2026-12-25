@@ -50,7 +50,7 @@ fn an_equipped_bag_keeps_its_item_number_when_removed() {
         ],
     );
     s.key(']').unwrap();
-    shows(&s, &[("#2 fanny", "#2 fanny")]);
+    shows(&s, &[("#2 fanny pack", "#2 fanny pack")]);
     s.key(']').unwrap();
     shows(&s, &[("#3 purse", "#3 purse")]);
     let mut invalid = s.mobility.clone();
@@ -151,7 +151,7 @@ fn closing_the_bag_returns_to_the_same_pet_and_rope() {
         &s,
         &[
             ("Juniper", "Juniper"),
-            ("#3 rope_6_plastic", "#3 rope_6_plastic"),
+            ("#3 short plastic rope", "#3 short plastic rope"),
         ],
     );
     assert_eq!(s.mission.world.elapsed_moves(), 0);

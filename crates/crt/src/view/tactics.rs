@@ -249,16 +249,18 @@ impl View {
                 Study if report.complete => tr("유파 습득", "Style learned"),
                 Butcher => tr("도축 작업 중단", "Interrupted butchering"),
                 Study => tr("유파 익히기 작업 중단", "Interrupted study"),
-                Style => w
-                    .martial_style()
-                    .map_or(tr("유파 해제", "No style"), |s| s.id.as_str()),
+                Style => w.martial_style().map_or(tr("유파 해제", "No style"), |s| {
+                    self.language.style_name(w.map().catalog(), &s.id)
+                }),
                 WeaponAttack => w
                     .selected_weapon_attack()
                     .map_or(tr("자동 선택", "Auto select"), |a| a.id.as_str()),
                 Technique if w.automatic_techniques() => tr("기술 자동 선택", "Auto technique"),
                 Technique => w
                     .active_technique()
-                    .map_or(tr("기본 공격", "Basic attack"), |t| t.id.as_str()),
+                    .map_or(tr("기본 공격", "Basic attack"), |t| {
+                        self.language.technique_name(w.map().catalog(), &t.id)
+                    }),
             };
             text.push(format!("{action}  {}s", seconds(report.moves)));
             if report.products != 0 {
@@ -279,7 +281,10 @@ impl View {
             }
         }
         if let Some(reaction) = w.last_counter().filter(|_| live) {
-            text.push(format!("{} {}", tr("반격", "Counter"), reaction.id));
+            let name = self
+                .language
+                .technique_name(w.map().catalog(), &reaction.id);
+            text.push(format!("{} {name}", tr("반격", "Counter")));
         }
         let pursuing = w.approaching_monsters();
         if live && pursuing > 0 {
@@ -361,15 +366,20 @@ impl View {
                 lines.push(self.paint(DANGER, line(&condition)));
             }
         }
+        let data = world.map().catalog();
         let style = world
             .martial_style()
-            .map_or(tr("유파 없음", "No style"), |s| s.id.as_str());
+            .map_or(tr("유파 없음", "No style"), |s| {
+                self.language.style_name(data, &s.id)
+            });
         let move_id = if world.automatic_techniques() {
             tr("기술 자동 선택", "Auto technique")
         } else {
             world
                 .active_technique()
-                .map_or(tr("기본 공격", "Basic attack"), |t| t.id.as_str())
+                .map_or(tr("기본 공격", "Basic attack"), |t| {
+                    self.language.technique_name(data, &t.id)
+                })
         };
         if let Some(t) = world
             .selected_technique()
@@ -378,7 +388,7 @@ impl View {
             lines.push(line(&format!(
                 "{style}   {} {}",
                 tr("대기 중", "Inactive"),
-                t.id
+                self.language.technique_name(data, &t.id)
             )));
         } else {
             lines.push(line(&format!("{style}   {move_id}")));
@@ -387,9 +397,12 @@ impl View {
         if !buffs.is_empty() {
             let names = buffs
                 .iter()
-                .map(|b| match b.remaining {
-                    Some(moves) => format!("{} ×{} {}s", b.id, b.stacks, seconds(moves)),
-                    None => b.id.to_owned(),
+                .map(|b| {
+                    let bname = self.language.buff_name(data, b.id);
+                    match b.remaining {
+                        Some(moves) => format!("{bname} ×{} {}s", b.stacks, seconds(moves)),
+                        None => bname.to_owned(),
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join("  ");
@@ -647,10 +660,15 @@ impl View {
                             details.push(cut.join(" · "));
                         }
                     }
+                    let butcher_q = self.language.named(
+                        world.map().catalog(),
+                        crt_core::Named::Quality,
+                        "BUTCHER",
+                    );
                     let level = game.recipes().and_then(|r| world.butcher_level(r).ok());
                     details.push(match level {
                         Some(Some(quality)) => {
-                            format!("{}   BUTCHER {quality}", tr("도구", "Tool"))
+                            format!("{}   {butcher_q} {quality}", tr("도구", "Tool"))
                         }
                         Some(None) => format!("{}   {}", tr("도구", "Tool"), tr("발톱", "Claws")),
                         None => tr(
@@ -660,6 +678,11 @@ impl View {
                         .into(),
                     });
                 } else {
+                    let butcher_q = self.language.named(
+                        world.map().catalog(),
+                        crt_core::Named::Quality,
+                        "BUTCHER",
+                    );
                     let best = game.recipes().and_then(|r| {
                         world
                             .instances()
@@ -674,11 +697,13 @@ impl View {
                         || {
                             tr(
                                 "도축 도구를 소지해야 합니다.",
-                                "Carry a tool with BUTCHER quality.",
+                                "Carry a tool with butchering quality.",
                             )
                             .into()
                         },
-                        |(quality, id)| format!("{} #{id}   BUTCHER {quality}", tr("도구", "Tool")),
+                        |(quality, id)| {
+                            format!("{} #{id}   {butcher_q} {quality}", tr("도구", "Tool"))
+                        },
                     ));
                 }
                 if world.butchery_methods_enabled() {
@@ -694,11 +719,12 @@ impl View {
                 }
             }
             Styles => {
+                let data = world.map().catalog();
                 choices.push(tr("유파 해제", "No style").into());
                 for s in world.known_styles() {
+                    let style_label = self.language.style_name(data, &s.id);
                     choices.push(format!(
-                        "{}  {} {}",
-                        s.id,
+                        "{style_label}  {} {}",
                         tr("기술", "Techniques"),
                         s.techniques.len()
                     ));
@@ -747,6 +773,7 @@ impl View {
                 )
             }
             Techniques => {
+                let data = world.map().catalog();
                 choices.push(tr("기본 공격", "Basic attack").into());
                 for t in world.technique_choices() {
                     let locked = world.martial_techniques_enabled()
@@ -769,7 +796,8 @@ impl View {
                     } else {
                         tr("공격", "Attack")
                     };
-                    choices.push(format!("{kind}  {}", t.id));
+                    let tech_label = self.language.technique_name(data, &t.id);
+                    choices.push(format!("{kind}  {tech_label}"));
                     if menu.index + 1 == choices.len() {
                         if world.martial_techniques_enabled() {
                             let req = &t.requirements;
@@ -802,7 +830,9 @@ impl View {
                                 details.push(format!("{} {}", tr("근접", "Melee"), t.melee));
                             }
                             for buff in &req.req_buffs {
-                                details.push(format!("{} {buff}", tr("필요 효과", "Requires")));
+                                let buff_label = self.language.buff_name(data, buff);
+                                details
+                                    .push(format!("{} {buff_label}", tr("필요 효과", "Requires")));
                             }
                             if req.wall_adjacent {
                                 details.push(
@@ -938,7 +968,7 @@ impl View {
                         );
                         let ids = world
                             .weapon_techniques()
-                            .map(|t| t.id.as_str())
+                            .map(|t| self.language.technique_name(data, &t.id))
                             .collect::<Vec<_>>();
                         if !ids.is_empty() {
                             details.push(format!("{} {}", tr("무기", "Weapon"), ids.join("/")));
@@ -1038,11 +1068,13 @@ impl View {
                     );
                     details.push(warning.into());
                 }
+                let data = world.map().catalog();
                 for it in TacticsMenu::manuals(world) {
                     let def = world.item_definition(it.kind).expect("book");
                     let id = def.martial_art.as_deref().expect("manual");
+                    let style_label = self.language.style_name(data, id);
                     choices.push(format!(
-                        "#{}  {}  {id}",
+                        "#{}  {}  {style_label}",
                         it.id,
                         self.instance_name(game, it)
                     ));

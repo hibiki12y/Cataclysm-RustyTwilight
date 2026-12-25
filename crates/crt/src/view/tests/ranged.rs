@@ -599,14 +599,14 @@ fn detached_magazine_and_loose_ammo_have_separate_remaining_counts() {
         &game,
         &[
             ("잔탄 14", "Rounds left 14"),
-            ("9mm ×14", "9mm ×14"),
+            ("9mm 탄약 ×14", "9x19mm JHP ×14"),
             ("35발", "35 rd"),
         ],
     );
     game.cancel();
     game.replay("-;4").unwrap();
     check_views(&game, &[("49발", "49 rd")]);
-    assert!(!frame(&game, Language::En).contains("9mm ×14"));
+    assert!(!frame(&game, Language::En).contains("9x19mm JHP ×14"));
     assert!(game.mission.world.magazine_load(2).is_none());
     assert_eq!(game.mission.world.loose_rounds(4), Some(49));
 }

@@ -180,7 +180,7 @@ fn style_training_menu_keeps_the_same_subject_through_replay_and_reload() {
         &run,
         &[
             ("수업 계속", "Resume lesson"),
-            ("style_karate", "style_karate"),
+            ("Karate", "Karate"),
             ("최대 60초", "up to 60s"),
         ],
     );

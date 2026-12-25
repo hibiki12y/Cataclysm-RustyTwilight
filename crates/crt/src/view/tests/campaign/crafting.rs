@@ -46,9 +46,9 @@ fn batch_selection_and_canonical_replay_use_the_same_recipe() {
     game.replay("+/pointy_stick.]").unwrap();
     screens(&game, |lang, screen| {
         for label in [
-            "pointy_stick",
+            "pointy stick",
             "×2   96.00s",
-            "×2   stick",
+            "×2   heavy stick",
             lang.text("제작 가능", "Ready to craft"),
             lang.text("일시 정지", "PAUSED"),
         ] {
@@ -57,7 +57,7 @@ fn batch_selection_and_canonical_replay_use_the_same_recipe() {
     });
     game.key('a').unwrap();
     screens(&game, |_, screen| {
-        assert!(screen.contains("CUT 1"), "{screen}")
+        assert!(screen.contains("cutting 1"), "{screen}")
     });
     assert!(game.commands().is_empty());
     game.key('.').unwrap();
@@ -163,7 +163,7 @@ fn the_menu_names_the_speed_and_what_changes_it() {
             ("속도 80%   조명 80%", "Speed 80%   Light 80%"),
             ("×2   120.00s", "×2   120.00s"),
             ("제작 가능", "Ready to craft"),
-            ("(1/4)  ×2   stick", "(1/4)  ×2   stick"),
+            ("(1/4)  ×2   heavy stick", "(1/4)  ×2   heavy stick"),
         ],
     );
     let mut lit = shelter();
@@ -381,7 +381,14 @@ fn a_mistake_shows_the_lost_ingredient_and_takes_a_new_one() {
     let outcome = report.outcome.clone().unwrap();
     assert!(!report.completed && outcome.setback > 0, "{report:?}");
     let (id, count) = outcome.lost.first_key_value().unwrap();
-    let part = format!("{id} ×{count}");
+    let part_name = game
+        .mission
+        .world
+        .map()
+        .catalog()
+        .item_definition(id)
+        .map_or(id.as_str(), |d| d.name.as_str());
+    let part = format!("{part_name} ×{count}");
     screens(&game, |lang, screen| {
         let line = format!("{} {part}", lang.text("재료 손실", "Destroyed"));
         assert!(screen.contains(&line), "{screen}");
@@ -459,7 +466,7 @@ fn missing_supplies_and_search_navigation_are_free() {
     assert_eq!(frame(&game, Language::En), before);
     game.key('a').unwrap();
     screens(&game, |_, screen| {
-        assert!(screen.contains("BOIL 1"), "{screen}");
+        assert!(screen.contains("boiling 1"), "{screen}");
     });
     game.replay("d/no_such_recipe.").unwrap();
     screens(&game, |lang, screen| {
@@ -537,7 +544,12 @@ fn repair_preview_and_original_components_fit_the_item_menu() {
     }
     game.replay(";2").unwrap();
     screens(&game, |lang, screen| {
-        for hint in [lang.text("M 수리", "M repair"), "0.0%", "5.4%", "splinter"] {
+        for hint in [
+            lang.text("M 수리", "M repair"),
+            "0.0%",
+            "5.4%",
+            "splintered wood",
+        ] {
             assert!(screen.contains(hint), "{screen}");
         }
     });
@@ -558,7 +570,7 @@ fn repair_preview_and_original_components_fit_the_item_menu() {
         for hint in [
             lang.text("제작할 때 쓴 재료", "original inputs"),
             lang.text("M 보강", "M reinforce"),
-            "sewing_kit −1",
+            "sewing kit −1",
             "10.00s",
         ] {
             assert!(screen.contains(hint), "{hint}\n{screen}");
@@ -594,7 +606,7 @@ fn fitting_shows_risk_supplies_and_cost_before_spending_thread() {
             "7.4%",
             "rag×2",
             "12→6",
-            "sewing_kit −1",
+            "sewing kit −1",
             "10.00s",
         ] {
             assert!(screen.contains(hint), "{hint}\n{screen}");
@@ -733,7 +745,7 @@ fn gun_maintenance_menu_shows_tools_and_preserves_live_rounds() {
     });
     game.key('a').unwrap();
     screens(&game, |_, screen| {
-        assert!(screen.contains("SCREW 1"), "{screen}")
+        assert!(screen.contains("screw driving 1"), "{screen}")
     });
     assert!(game.key('.').is_err());
     assert_eq!(game.mission.world.elapsed_moves(), 0);

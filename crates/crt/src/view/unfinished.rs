@@ -126,7 +126,8 @@ fn row(game: &Mission, language: Language, item: &UnfinishedItem) -> PanelRow {
                 format!("{time}s left")
             });
             if !item.missing.is_empty() {
-                let parts = language.amounts(item.missing.iter().map(|(id, n)| (id, *n)));
+                let data = world.map().catalog();
+                let parts = language.amounts(data, item.missing.iter().map(|(id, n)| (id, *n)));
                 detail.push(format!("{}: {parts}", tr("보충할 재료", "Will add")));
             }
             if item.charges > 0 {

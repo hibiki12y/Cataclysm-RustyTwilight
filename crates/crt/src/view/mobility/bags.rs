@@ -93,7 +93,9 @@ impl View {
             let kind = state
                 .kind
                 .as_deref()
-                .unwrap_or(tr("실물 없음", "Missing item"));
+                .map_or(tr("실물 없음", "Missing item"), |id| {
+                    self.language.item_name_by_id(world.map().catalog(), id)
+                });
             lines.push(self.paint(WATER, line(&format!("{source}   {kind}"))));
             lines.push(line(&format!(
                 "{} {}/{} ml",
@@ -105,7 +107,7 @@ impl View {
             if let Some(PetBagAction::Store(id)) = action {
                 let item = world.instance(id).expect("selected supply");
                 let (mass, volume) = world.dimensions(item);
-                let kind = world.item_id(item.kind);
+                let kind = self.language.item_name_of(world, item.kind);
                 lines.push(self.paint(
                     WATER,
                     line(&format!(
@@ -144,9 +146,12 @@ impl View {
                         }
                         crt_core::PetBagSlot::Native(_) => Default::default(),
                     };
+                    let item_label = self
+                        .language
+                        .item_name_by_id(world.map().catalog(), &item.kind);
                     lines.push(line(&format!(
                         "{mark} {id}{} ×{}{inside}   {} ml",
-                        fit_name(&item.kind, 24),
+                        fit_name(item_label, 24),
                         item.count,
                         item.volume_ml
                     )));
@@ -154,7 +159,7 @@ impl View {
             }
         } else if let Some(PetBagAction::Attach(id)) = action {
             let bag = world.instance(id).expect("selectable bag");
-            let kind = world.item_id(bag.kind);
+            let kind = self.language.item_name_of(world, bag.kind);
             let source = if let Some(p) = bag.position {
                 format!("{} ({},{})", tr("바닥", "Ground"), p.x, p.y)
             } else if bag.equipped {

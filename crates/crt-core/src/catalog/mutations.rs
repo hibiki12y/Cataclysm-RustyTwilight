@@ -74,6 +74,12 @@ pub struct Mutation {
     // Labels change no rule, so they stay out of every fingerprint.
     #[serde(skip)]
     pub name: String,
+    #[serde(skip)]
+    pub name_context: Option<String>,
+    #[serde(skip)]
+    pub description: String,
+    #[serde(skip)]
+    pub description_context: Option<String>,
     /// False for a mark that only steers conversations and missions.
     #[serde(skip)]
     pub player_display: bool,

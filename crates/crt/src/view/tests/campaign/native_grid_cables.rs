@@ -63,7 +63,7 @@ fn a_grid_cable_is_shown_and_recovered() {
     s.replay("$=").unwrap();
     screens(&s, |lang, screen| {
         assert!(
-            screen.contains(lang.text("회수 전력망  jumper_cable", "Recover grid  jumper_cable")),
+            screen.contains(lang.text("회수 전력망  jumper cable", "Recover grid  jumper cable")),
             "{screen}"
         );
         assert!(

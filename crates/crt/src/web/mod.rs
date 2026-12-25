@@ -37,7 +37,7 @@ use crate::{
         Desk, Refused, Reply,
     },
     controls::Session,
-    translate::{Languages, Locale},
+    translate::{Languages, Locale, LOCALES},
     view::{snapshot::Snapshot, Language, View},
 };
 
@@ -72,21 +72,13 @@ enum Role {
     Watch,
 }
 
-/// Display language choice sent over WebSocket.
-#[derive(Clone, Copy, Debug, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum ClientLang {
-    Ko,
-    En,
-}
-
 /// Client-to-server WebSocket JSON envelope.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum ClientMsg {
     Command { command: client::Command },
     Inspect { x: u16, y: u16 },
-    Language { language: ClientLang },
+    Language { language: String },
 }
 
 /// Non-refused `client::Reply` outcome sent alongside a snapshot.
@@ -109,6 +101,7 @@ enum ServerMsg<'a> {
         role: Role,
         default_tileset: &'static str,
         tilesets: &'static [&'static str; 9],
+        locales: &'static [Locale; 13],
         snapshot: WireSnapshot<'a>,
     },
     Snapshot {
@@ -520,6 +513,7 @@ pub(crate) fn serve_on<'a>(
                         role,
                         default_tileset: DEFAULT_TILESET,
                         tilesets: &TILESETS,
+                        locales: &LOCALES,
                         snapshot: encoder.encode(&snap),
                     };
                     if !send_json(&mut stream, &welcome) {
@@ -625,11 +619,33 @@ pub(crate) fn serve_on<'a>(
                             }
                         }
                         ClientMsg::Language { language } => {
-                            let lang_id = match language {
-                                ClientLang::Ko => "ko_KR",
-                                ClientLang::En => "en_US",
+                            let Some(target) = Locale::named(&language) else {
+                                if let Some(viewer) = viewers.get_mut(&id) {
+                                    let snap = snapshot_for(
+                                        game,
+                                        &slots,
+                                        walk.as_ref(),
+                                        last_reply.as_ref(),
+                                        viewer.language,
+                                    );
+                                    let refused = ServerMsg::Refused {
+                                        code: Refused::NotNow,
+                                        snapshot: viewer.encoder.encode(&snap),
+                                    };
+                                    if !send_json(&mut viewer.writer, &refused) {
+                                        remove_viewer(
+                                            id,
+                                            1000,
+                                            &mut viewers,
+                                            &mut player_id,
+                                            &mut walk,
+                                            game,
+                                            storage,
+                                        );
+                                    }
+                                }
+                                continue;
                             };
-                            let target = Locale::named(lang_id).expect("listed language");
                             let (opened, notices) = config.languages.open(target);
                             for notice in notices {
                                 eprintln!("{}", notice.text(opened));

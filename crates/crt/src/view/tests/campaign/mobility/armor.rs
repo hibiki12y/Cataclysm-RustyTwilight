@@ -5,8 +5,8 @@ use crate::{checkpoint, mission::CampaignRules};
 use crt_core::PetArmorAction;
 use serde_json::json;
 
-const LEATHER: &str = "leather_armor_small_quadruped";
-const KEVLAR: &str = "kevlar_armor_small_quadruped";
+const LEATHER_NAME: &str = "boiled leather small quadruped";
+const KEVLAR_NAME: &str = "Kevlar-lined small quadruped";
 
 fn kennel(name: &str, native: bool) -> Session<'static> {
     pen_with(name, Start::default(), |save| {
@@ -18,12 +18,15 @@ fn kennel(name: &str, native: bool) -> Session<'static> {
             pet["effects"][id] = json!({"12":{"eff_type":id,"bp":"num_bp","duration":1,"permanent":true,"intensity":1}});
         }
         if native {
-            pet["armor_item"] = json!({"typeid":LEATHER});
+            pet["armor_item"] = json!({"typeid":"leather_armor_small_quadruped"});
             pet["effects"]["monster_armor"] =
                 json!({"12":{"eff_type":"monster_armor","bp":"num_bp","duration":1,"intensity":1}});
             save["player"]["inv"] = json!([]);
         } else {
-            save["player"]["inv"] = json!([{"typeid":KEVLAR},{"typeid":LEATHER}]);
+            save["player"]["inv"] = json!([
+                {"typeid":"kevlar_armor_small_quadruped"},
+                {"typeid":"leather_armor_small_quadruped"}
+            ]);
         }
     })
 }
@@ -58,14 +61,14 @@ fn armor_is_a_separate_slot_and_returns_to_the_pet_tile() {
         &[
             ("동물 방어구", "PET ARMOR"),
             ("772/9000 g", "772/9000 g"),
-            (KEVLAR, KEVLAR),
+            (KEVLAR_NAME, KEVLAR_NAME),
         ],
     );
     s.key(']').unwrap();
     shows(
         &s,
         &[
-            (LEATHER, LEATHER),
+            (LEATHER_NAME, LEATHER_NAME),
             ("+3000 g", "+3000 g"),
             ("200 행동력", "200 moves"),
         ],
@@ -135,7 +138,13 @@ fn armor_is_a_separate_slot_and_returns_to_the_pet_tile() {
 fn removing_and_refitting_native_armor_preserves_one_copy() {
     let mut s = kennel("native-suit", true);
     s.replay("_6i").unwrap();
-    shows(&s, &[("원래 방어구", "Original armor"), (LEATHER, LEATHER)]);
+    shows(
+        &s,
+        &[
+            ("원래 방어구", "Original armor"),
+            (LEATHER_NAME, LEATHER_NAME),
+        ],
+    );
     s.replay("._6i").unwrap();
     shows(&s, &[("바닥", "Ground"), ("방어구 입히기", "Equip armor")]);
     let Some(PetArmorAction::Equip(id)) = s.mobility.armor.unwrap().action else {
@@ -158,7 +167,7 @@ fn removing_and_refitting_native_armor_preserves_one_copy() {
 fn a_suit_at_the_load_limit_is_not_a_valid_choice() {
     let mut s = pen_with("heavy-suit", Start::default(), |save| {
         save["active_monsters"][0]["inv"] = json!(vec![json!({"typeid":"rock","charges":1}); 12]);
-        save["player"]["inv"] = json!([{"typeid":LEATHER}]);
+        save["player"]["inv"] = json!([{"typeid":"leather_armor_small_quadruped"}]);
     });
     s.replay("_6i").unwrap();
     armor_keys(&s, "i");

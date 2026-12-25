@@ -646,6 +646,26 @@ impl World<'_> {
     pub fn boarded_vehicle(&self) -> Option<&Vehicle> {
         self.vehicle(self.fleet.as_ref()?.state.boarded?)
     }
+    /// Display name of a vehicle prototype from BN data.
+    pub fn vehicle_prototype_name(&self, prototype: &str) -> Option<&str> {
+        self.fleet
+            .as_ref()?
+            .data
+            .prototypes()
+            .get(prototype)
+            .map(|p| p.name.as_str())
+            .filter(|s| !s.is_empty())
+    }
+    /// Display name and optional gettext context of a vehicle part (falling
+    /// back to its underlying item definition, matching BN `vpart_info::name`).
+    pub fn vehicle_part_name(&self, part_id: &str) -> Option<(&str, Option<&str>)> {
+        let def = self.fleet.as_ref()?.data.parts().get(part_id)?;
+        if let Some(named) = def.display_name() {
+            return Some(named);
+        }
+        let item = self.map.catalog().item_definition(&def.item)?;
+        Some((item.name.as_str(), item.name_context.as_deref()))
+    }
     pub fn vehicle_capacity(&self, id: u32) -> Option<u64> {
         Some(
             self.vehicle(id)?

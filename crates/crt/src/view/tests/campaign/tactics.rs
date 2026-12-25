@@ -200,7 +200,7 @@ fn a_carried_manual_teaches_a_replayable_attack() {
     let mut s = Session::new(initial.clone());
     s.replay("@m").unwrap();
     screens(&s, |lang, screen| {
-        assert!(screen.contains("style_boxing"), "{screen}");
+        assert!(screen.contains("Boxing"), "{screen}");
         assert!(
             screen.contains(lang.text("학습 시간 10", "Study time 10")),
             "{screen}"
@@ -541,7 +541,7 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     screens(&session, |lang, screen| {
         for (ko, en) in [
             ("잔액 -321¢", "Credit -321¢"),
-            ("무기 bat", "Weapon bat"),
+            ("무기 야구 방망이", "Weapon Bat"),
             ("착용 1", "Worn 1"),
             ("신뢰 +9", "Trust +9"),
             ("두려움 -2", "Fear -2"),
@@ -567,7 +567,7 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
             screen.contains(lang.text("N 다음 2/2", "N next 2/2")),
             "{screen}"
         );
-        assert!(screen.contains("badge_deputy"), "{screen}");
+        assert!(screen.contains("deputy badge"), "{screen}");
         assert!(!screen.contains("800.00s"), "{screen}");
     });
     session.key('"').unwrap();
@@ -588,7 +588,7 @@ fn native_threats_show_saved_speed_bleeding_and_disabled_attacks() {
     session.key('$').unwrap();
     screens(&session, |lang, screen| {
         assert!(
-            screen.contains(lang.text("소유 Your Followers", "Owner Your Followers")),
+            screen.contains(lang.text("소유 내 동료", "Owner Your Followers")),
             "{screen}"
         );
         assert!(screen.contains("Road bike"), "{screen}");
@@ -627,17 +627,11 @@ fn momentum_controls_the_sweep_in_the_live_technique_menu() {
     s.replay(&format!("@t{}", index(&s))).unwrap();
     screens(&s, |lang, screen| {
         assert!(
-            screen.contains(lang.text(
-                "조건 미충족  tec_capoeira_sweepkick",
-                "Locked  tec_capoeira_sweepkick"
-            )),
+            screen.contains(lang.text("조건 미충족  Sweep Kick", "Locked  Sweep Kick")),
             "{screen}"
         );
         assert!(
-            screen.contains(lang.text(
-                "필요 효과 buff_capoeira_onmove",
-                "Requires buff_capoeira_onmove"
-            )),
+            screen.contains(lang.text("필요 효과 Capoeira Momentum", "Requires Capoeira Momentum")),
             "{screen}"
         );
     });
@@ -648,10 +642,7 @@ fn momentum_controls_the_sweep_in_the_live_technique_menu() {
     s.replay(&format!("@t{}", index(&s))).unwrap();
     screens(&s, |lang, screen| {
         assert!(
-            screen.contains(lang.text(
-                "공격  tec_capoeira_sweepkick",
-                "Attack  tec_capoeira_sweepkick"
-            )),
+            screen.contains(lang.text("공격  Sweep Kick", "Attack  Sweep Kick")),
             "{screen}"
         );
         assert!(
@@ -662,10 +653,7 @@ fn momentum_controls_the_sweep_in_the_live_technique_menu() {
     s.replay("....@t").unwrap();
     screens(&s, |lang, screen| {
         assert!(
-            screen.contains(lang.text(
-                "대기 중 tec_capoeira_sweepkick",
-                "Inactive tec_capoeira_sweepkick"
-            )),
+            screen.contains(lang.text("대기 중 Sweep Kick", "Inactive Sweep Kick")),
             "{screen}"
         );
     });
@@ -740,16 +728,13 @@ fn automatic_and_manual_techniques_share_the_live_menu() {
             screen.contains(lang.text("가중치 2", "Weight 2")),
             "{screen}"
         );
-        assert!(screen.contains("tec_capoeira_sweepkick"), "{screen}");
+        assert!(screen.contains("Sweep Kick"), "{screen}");
         assert!(
             screen.contains(lang.text("시간 75%", "Cost 75%")),
             "{screen}"
         );
         assert!(
-            screen.contains(lang.text(
-                "필요 효과 buff_capoeira_onmove",
-                "Requires buff_capoeira_onmove"
-            )),
+            screen.contains(lang.text("필요 효과 Capoeira Momentum", "Requires Capoeira Momentum")),
             "{screen}"
         );
     });
@@ -1518,7 +1503,7 @@ fn an_unseen_shooter_stays_unknown_and_a_struck_car_is_named() {
         shot["defender"] = serde_json::json!({"vehicle":1});
         shot["part"] = serde_json::Value::Null;
     }) {
-        assert!(page.contains("→ car"), "{page}");
+        assert!(page.contains("→ Car"), "{page}");
     }
 }
 

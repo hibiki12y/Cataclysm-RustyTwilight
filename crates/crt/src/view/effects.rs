@@ -30,6 +30,7 @@ const NAMES: &[Names] = &[
         ],
     ),
     ("antitoxin", &[("해독제", "Antitoxin")]),
+    ("assisted", &[("보조 받음", "Assisted")]),
     (
         "asthma",
         &[
@@ -40,6 +41,7 @@ const NAMES: &[Names] = &[
             ("심한 천식", "Heavy Asthma"),
         ],
     ),
+    ("attention", &[("주시당함", "Being Watched")]),
     ("badpoison", &[("심한 중독", "Badly Poisoned")]),
     ("blind", &[("실명", "Blind")]),
     ("blisters", &[("물집", "Blisters")]),
@@ -58,6 +60,7 @@ const NAMES: &[Names] = &[
             ("청력 상실", "Deaf"),
         ],
     ),
+    ("downed", &[("쓰러짐", "Downed")]),
     (
         "drunk",
         &[
@@ -68,6 +71,7 @@ const NAMES: &[Names] = &[
             ("곤드레만드레", "Dead Drunk"),
         ],
     ),
+    ("fearparalyze", &[("공포에 질림", "Feared")]),
     ("fetid_goop", &[("악취 점액 범벅", "Covered in fetid goop")]),
     (
         "formication",
@@ -78,6 +82,7 @@ const NAMES: &[Names] = &[
         ],
     ),
     ("glare", &[("눈부심", "Glare")]),
+    ("got_checked", &[("검진 받음", "Got a check-up")]),
     ("grabbed", &[("붙잡힘", "Grabbed")]),
     ("hypervitaminosis", &[("비타민 과다증", "Hypervitaminosis")]),
     (
@@ -104,6 +109,7 @@ const NAMES: &[Names] = &[
             ("회복 불능", "No healing"),
         ],
     ),
+    ("iodine", &[("요오드화칼륨 복용", "Took potassium iodide")]),
     (
         "jetinjector",
         &[
@@ -112,6 +118,8 @@ const NAMES: &[Names] = &[
         ],
     ),
     ("lack_sleep", &[("수면 부족", "Lacking Sleep")]),
+    ("lactaid", &[("락타아제 보충제", "Lactase Supplement")]),
+    ("melatonin", &[("멜라토닌 보충제", "Melatonin Supplements")]),
     ("meth", &[("필로폰 도취", "High on Meth")]),
     (
         "migo_atmosphere",
@@ -123,6 +131,15 @@ const NAMES: &[Names] = &[
         ],
     ),
     ("motor_seizure", &[("발작", "Seizure")]),
+    (
+        "mutating",
+        &[
+            ("근질거리는 피부", "Crawling skin"),
+            ("꿈틀거리는 살결", "Crawling flesh"),
+            ("뒤틀리는 육신", "Twisting flesh"),
+        ],
+    ),
+    ("nausea", &[("메스꺼움", "Nausea")]),
     ("onfire", &[("불붙음", "On Fire")]),
     ("panacea", &[("만병통치약", "Panacea")]),
     (
@@ -146,6 +163,7 @@ const NAMES: &[Names] = &[
             ("완전 마비", "Totally Paralyzed"),
         ],
     ),
+    ("pblue", &[("프러시안 블루 복용", "Took Prussian blue")]),
     ("pkill", PAINKILLERS),
     ("pkill1", PAINKILLERS),
     ("pkill2", PAINKILLERS),
@@ -185,6 +203,18 @@ const NAMES: &[Names] = &[
     ("stung", &[("벌에 쏘임", "Stung")]),
     ("supercharged", &[("과충전", "Supercharged")]),
     ("teargas", &[("최루 가스", "Tear gas")]),
+    ("teleglow", &[("차원 왜곡 후유증", "Dimensional Stress")]),
+    (
+        "took_antiasthmatic",
+        &[("천식약 복용", "Took antiasthmatic drugs")],
+    ),
+    ("took_antinarcoleptic", &[("기면증약 복용", "Took GHB")]),
+    ("took_prozac", &[("프로작 복용", "Took Prozac")]),
+    (
+        "took_prozac_bad",
+        &[("프로작 부작용", "Prozac adverse reaction")],
+    ),
+    ("took_xanax", &[("자낙스 복용", "Took Xanax")]),
     (
         "toxin_buildup",
         &[
@@ -195,6 +225,7 @@ const NAMES: &[Names] = &[
         ],
     ),
     ("tpollen", &[("꽃가루 흡입", "Pollen Inhalation")]),
+    ("tummy_tablet", &[("속이 진정됨", "Soothed stomach")]),
     ("venom_dmg", &[("독에 부은 상처", "Poisoned Wound")]),
     ("venom_weaken", &[("쇠약 독", "Weakening Poison")]),
     ("visuals", &[("환각", "Hallucinating")]),
@@ -202,13 +233,21 @@ const NAMES: &[Names] = &[
     ("zapped", &[("감전", "Zapped")]),
 ];
 
-/// The name of an effect at this level. An effect without one keeps its id.
+/// The name of an effect at this level. Checks loaded translation files first,
+/// then the built-in Korean/English table. An unknown effect keeps its id.
 pub(super) fn name(language: Language, id: &str, level: u16) -> &str {
     let Some((_, levels)) = NAMES.iter().find(|(known, _)| *known == id) else {
         return id;
     };
     let at = usize::from(level.max(1) - 1).min(levels.len() - 1);
-    language.text(levels[at].0, levels[at].1)
+    let (ko, en) = levels[at];
+    if !en.is_empty() {
+        let context = (id == "smoke").then_some("inhaled");
+        if let Some(found) = language.lookup_inline(en, context, None) {
+            return found;
+        }
+    }
+    language.text(ko, en)
 }
 
 /// The name of one of BN's body parts.
@@ -262,6 +301,19 @@ mod tests {
                 found += 1;
             }
         }
+        for &(id, _) in NAMES {
+            let Some(row) = rows.iter().find(|r| r["id"] == id) else {
+                continue;
+            };
+            let names = row["name"].as_array().into_iter().flatten();
+            for (level, bn) in (1..).zip(names) {
+                let bn = bn.as_str().or_else(|| bn["str"].as_str()).unwrap();
+                assert_eq!(name(Language::En, id, level), bn, "{id} {level}");
+            }
+        }
+        assert_eq!(name(Language::En, "mutating", 1), "Crawling skin");
+        assert_eq!(name(Language::En, "mutating", 2), "Crawling flesh");
+        assert_eq!(name(Language::En, "mutating", 3), "Twisting flesh");
         assert!(found > 60, "{found}");
         assert_eq!(name(Language::En, "drunk", 0), "Tipsy");
         assert_eq!(name(Language::En, "drunk", 90), "Dead Drunk");

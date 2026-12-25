@@ -175,6 +175,20 @@ pub struct PartDefinition {
     pub extra: Extra,
 }
 
+impl PartDefinition {
+    /// Explicit BN display name and optional gettext context from JSON `name`,
+    /// if declared on the vehicle part itself (otherwise BN uses `self.item`).
+    pub fn display_name(&self) -> Option<(&str, Option<&str>)> {
+        let raw = self.extra.0.get("name")?;
+        let text = raw
+            .as_str()
+            .or_else(|| raw["str"].as_str())
+            .or_else(|| raw["str_sp"].as_str())
+            .filter(|s| !s.is_empty())?;
+        Some((text, raw["ctxt"].as_str()))
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Mount {
     pub part: String,

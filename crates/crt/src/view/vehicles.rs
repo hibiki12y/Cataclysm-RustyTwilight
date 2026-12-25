@@ -44,13 +44,13 @@ impl Language {
         }
     }
 
-    pub(super) fn vehicle_name(self, v: &Vehicle) -> &str {
+    pub(super) fn vehicle_name<'a>(self, world: &'a World, v: &'a Vehicle) -> &'a str {
         if v.is_wreck() {
             self.text("잔해", "Wreckage")
         } else if v.prototype == "none" {
             self.text("조립 차량", "Custom vehicle")
         } else {
-            &v.prototype
+            self.vehicle_prototype_name(world, &v.prototype)
         }
     }
 
@@ -61,7 +61,9 @@ impl Language {
         } else if part.charges == 0 {
             self.text("비어 있음", "empty")
         } else {
-            part.fuel.as_deref().unwrap_or("?")
+            part.fuel
+                .as_deref()
+                .map_or("?", |id| self.item_name_by_id(world.map().catalog(), id))
         };
         let mut status = format!(
             "{} #{}  {kind} ×{}   {}°C",
@@ -378,7 +380,13 @@ impl View {
                 world
                     .initial_frames()
                     .into_iter()
-                    .map(|(part, item)| format!("{part}   {item}"))
+                    .map(|(part, item)| {
+                        format!(
+                            "{}   {}",
+                            lang.vehicle_part_name(world, part),
+                            lang.item_name_by_id(world.map().catalog(), item)
+                        )
+                    })
                     .collect::<Vec<_>>()
             } else {
                 world
@@ -388,7 +396,7 @@ impl View {
                         format!(
                             "#{}  {}   {} g   {ml} ml",
                             item.id,
-                            lang.vehicle_name(v),
+                            lang.vehicle_name(world, v),
                             mg / 1000
                         )
                     })
@@ -461,12 +469,15 @@ impl View {
         let (used, storage) = world.vehicle_storage(v.id).unwrap_or_default();
         let holds = world.cargo_holds(v.id);
         let coolers = world.vehicle_coolers(v.id);
+        let data = world.map().catalog();
         let fuel = v
             .parts
             .iter()
             .filter_map(|part| part.fuel.as_deref())
             .next()
-            .map_or(String::new(), |id| format!("   {id} {}", v.fuel(id)));
+            .map_or(String::new(), |id| {
+                format!("   {} {}", lang.item_name_by_id(data, id), v.fuel(id))
+            });
         let mut lines = vec![
             title,
             self.paint(
@@ -476,7 +487,7 @@ impl View {
                     menu.vehicle + 1,
                     vehicles.len(),
                     v.id,
-                    lang.vehicle_name(v)
+                    lang.vehicle_name(world, v)
                 )),
             ),
             line(&lang.vehicle_state(world, v)),
@@ -488,15 +499,16 @@ impl View {
         ];
         let mut empty_transfer = false;
         if let Some(identity) = &v.identity {
-            let owner = identity.owner.as_deref().map(|id| {
-                if world.ownership_enabled() {
-                    world.faction_name(id)
-                } else {
-                    id.to_owned()
-                }
-            });
+            let owner = identity
+                .owner
+                .as_deref()
+                .map(|id| lang.faction_name(world, id));
             let owner = owner.unwrap_or_else(|| tr("없음", "None").to_owned());
-            let name = identity.name.as_deref().unwrap_or(&v.prototype);
+            let name = identity
+                .name
+                .as_deref()
+                .map(|n| lang.lookup_inline(n, None, None).unwrap_or(n))
+                .unwrap_or_else(|| lang.vehicle_name(world, v));
             lines.push(line(&format!("{} {owner}   {name}", tr("소유", "Owner"))));
         }
         if menu.input == Drive {
@@ -650,7 +662,7 @@ impl View {
                     Some(h) => format!(
                         "#{} {}  {}/{} ml  {}°C",
                         h.part + 1,
-                        h.name,
+                        lang.lookup_inline(h.name, None, None).unwrap_or(h.name),
                         h.used_ml,
                         h.capacity_ml,
                         h.temperature.temperature_c
@@ -687,13 +699,13 @@ impl View {
                         tr("채우기", "Fill")
                     };
                     let arrow = if choice.drain { '→' } else { '←' };
+                    let liquid_name = lang.item_name_by_id(data, &choice.liquid);
                     row(
                         i,
                         format!(
-                            "{action} #{} {arrow} #{}  {} ×{}",
+                            "{action} #{} {arrow} #{}  {liquid_name} ×{}",
                             choice.part + 1,
                             choice.item,
-                            choice.liquid,
                             choice.available
                         ),
                     );
@@ -726,7 +738,7 @@ impl View {
                             "{} #{}   {place}{poison}  {} ×{count}",
                             tr("용기", "Vessel"),
                             item.id,
-                            world.item_id(item.kind)
+                            lang.item_name_of(world, item.kind)
                         )));
                     }
                 } else {
@@ -762,12 +774,13 @@ impl View {
                         (true, true) => tr("견인 해제", "Untow"),
                         (true, false) => tr("견인", "Tow"),
                     };
+                    let cable_name = lang.item_name_by_id(data, &choice.cable);
                     let text = if choice.other == v.id {
-                        format!("{action} {}  {}", tr("전력망", "grid"), choice.cable)
+                        format!("{action} {}  {cable_name}", tr("전력망", "grid"))
                     } else {
                         format!(
-                            "{action} #{}  {}/{}  {}",
-                            choice.other, choice.distance, choice.reach, choice.cable
+                            "{action} #{}  {}/{}  {cable_name}",
+                            choice.other, choice.distance, choice.reach
                         )
                     };
                     row(i, text);
@@ -785,7 +798,8 @@ impl View {
                             .identity
                             .as_ref()
                             .and_then(|v| v.name.as_deref())
-                            .unwrap_or_else(|| lang.vehicle_name(other));
+                            .map(|n| lang.lookup_inline(n, None, None).unwrap_or(n))
+                            .unwrap_or_else(|| lang.vehicle_name(world, other));
                         lines.push(line(&format!(
                             "{} #{}   {} kJ   {name}",
                             tr("물품", "Item"),
@@ -816,7 +830,7 @@ impl View {
                             h.part + 1,
                             h.watts,
                             h.temperature.temperature_c,
-                            h.name
+                            lang.lookup_inline(h.name, None, None).unwrap_or(h.name)
                         ),
                     );
                 }
@@ -829,10 +843,8 @@ impl View {
                     if world.door_fittings_enabled() && part.systems.is_locked() {
                         notes.push_str(tr("  잠김", "  locked"));
                     }
-                    row(
-                        i,
-                        format!("({x},{y})  HP {}   {}{notes}", part.hp, part.part),
-                    );
+                    let part_name = lang.vehicle_part_name(world, &part.part);
+                    row(i, format!("({x},{y})  HP {}   {part_name}{notes}", part.hp));
                 }
             } else {
                 let items = menu.items(world, v);
@@ -841,7 +853,11 @@ impl View {
                     let name = self.line_name(game, *it);
                     let liquid = world.contents(id).or_else(|| world.cargo_contents(id));
                     let liquid = liquid.map_or_else(String::new, |liquid| {
-                        format!(" {} ×{}", world.item_id(liquid.kind), liquid.charges)
+                        format!(
+                            " {} ×{}",
+                            lang.item_name_of(world, liquid.kind),
+                            liquid.charges
+                        )
                     });
                     let detail = if let Some(h) = holds.iter().find(|h| h.items.contains(&id)) {
                         let age = h
@@ -852,7 +868,7 @@ impl View {
                         format!(
                             "{liquid}  #{} {} {}°C{age}",
                             h.part + 1,
-                            h.name,
+                            lang.lookup_inline(h.name, None, None).unwrap_or(h.name),
                             h.temperature.temperature_c
                         )
                     } else if let Some(cell) = world.battery(id) {
@@ -879,11 +895,10 @@ impl View {
             }
             if matches!(menu.input, Install | Extend) {
                 let cursor = if menu.editing { "_" } else { "" };
-                let offset = menu.part.len().saturating_sub(width.saturating_sub(16));
+                let tail = super::fit_tail(&menu.part, width.saturating_sub(16));
                 lines.push(line(&format!(
-                    "{} {}{cursor}",
+                    "{} {tail}{cursor}",
                     tr("< > 부품  / ID", "< > parts  / ID"),
-                    &menu.part[offset..]
                 )));
                 if !menu.part.is_empty() && menu.input == Install {
                     if let Some(target) = v.parts.get(menu.index) {

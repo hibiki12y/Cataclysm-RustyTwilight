@@ -80,8 +80,8 @@ fn profession_skills_and_traits_scroll_and_reset_on_page_change() {
     game.key('%').unwrap();
     screens(&game, |lang, screen| {
         for (ko, en) in [
-            ("직업 ID   soldier", "Profession ID   soldier"),
-            ("시나리오   evacuee", "Scenario   evacuee"),
+            ("직업   Military Rifleman", "Profession   Military Rifleman"),
+            ("시나리오   Evacuee", "Scenario   Evacuee"),
             ("여성", "Female"),
             ("지능 10   지각 9", "INT 10   PER 9"),
             ("학습 시 110", "Effective 110"),
@@ -108,14 +108,14 @@ fn profession_skills_and_traits_scroll_and_reset_on_page_change() {
     });
     game.key(']').unwrap();
     screens(&game, |_, screen| {
-        for id in ["ASTHMA", "MYOPIC", "PROF_MILITARY"] {
-            assert!(screen.contains(id), "{screen}");
+        for name in ["Asthmatic", "Near-Sighted", "Military Remnant"] {
+            assert!(screen.contains(name), "{screen}");
         }
     });
     game.key('s').unwrap();
     screens(&game, |_, screen| {
         assert!(
-            !screen.contains("ASTHMA") && screen.contains("MYOPIC"),
+            !screen.contains("Asthmatic") && screen.contains("Near-Sighted"),
             "{screen}"
         );
     });

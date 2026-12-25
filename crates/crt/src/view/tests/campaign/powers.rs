@@ -151,7 +151,7 @@ fn physical_doses_preserve_empty_flasks() {
     s.replay("0d").unwrap();
     screens(&s, |lang, screen| {
         assert!(
-            screen.contains(lang.text("유발제", "Mutagen")) && screen.contains("mutagen_beast"),
+            screen.contains(lang.text("유발제", "Mutagen")) && screen.contains("beast mutagen"),
             "{screen}"
         )
     });
@@ -193,7 +193,7 @@ fn install_fuel_and_switch_a_real_cbm() {
     s.replay("0i").unwrap();
     screens(&s, |lang, screen| {
         assert!(
-            screen.contains("bio_flashlight")
+            screen.contains("Cranial Flashlight")
                 && screen.contains(lang.text("설치 시간", "Install time")),
             "{screen}"
         )
@@ -236,7 +236,7 @@ fn study_from_a_real_book_and_restore() {
     s.replay("0m").unwrap();
     screens(&s, |lang, screen| {
         assert!(
-            screen.contains("magic_missile")
+            screen.contains("Magic Missile")
                 && screen.contains(lang.text("주문 교재", "Spellbooks")),
             "{screen}"
         );
@@ -279,7 +279,7 @@ fn cast_preview_and_target_survive_replay() {
     screens(&s, |lang, screen| {
         assert!(
             screen.contains(lang.text("대상 2/2", "Target 2/2"))
-                && screen.contains("magic_missile"),
+                && screen.contains("Magic Missile"),
             "{screen}"
         );
         assert!(
@@ -365,7 +365,7 @@ fn horns_count_as_effective_only_with_the_natural_body() {
         let mut s = Session::new(mission);
         s.key('0').unwrap();
         screens(&s, |lang, screen| {
-            let row = format!("HORNS_CURLED   {}", lang.text(ko, en));
+            let row = format!("Curled Horns   {}", lang.text(ko, en));
             assert!(screen.contains(&row), "{row}: {screen}");
         });
     }
@@ -382,7 +382,7 @@ fn practice_and_ground_cursor_are_replayable() {
         assert!(
             screen.contains(lang.text("연습 ", "Practice "))
                 && screen.contains("XP ")
-                && screen.contains("burning_hands"),
+                && screen.contains("Burning Hands"),
             "{screen}"
         );
     });
@@ -425,10 +425,10 @@ fn operation_tabs_and_fuel_are_visible_at_minimum_size() {
     s.replay("0i").unwrap();
     screens(&s, |lang, screen| {
         for label in [
-            "bio_flashlight",
+            "Cranial Flashlight",
             "20%",
             "84 / 3000",
-            "2400.00s",
+            lang.text("40분", "40m"),
             lang.text("수술대 준비됨", "Autodoc ready"),
             lang.text("X 제거", "X remove"),
         ] {
@@ -474,10 +474,10 @@ fn serum_and_threshold_fit_at_minimum_size() {
     s.replay("0d").unwrap();
     screens(&s, |lang, screen| {
         for value in [
-            "iv_mutagen_alpha",
+            "alpha serum",
             lang.text("주사기 준비됨", "Syringe ready"),
             lang.text("한 번 주사", "inject one dose"),
-            "ALPHA 0",
+            "Alpha 0",
             "-50 kcal",
         ] {
             assert!(screen.contains(value), "{value} missing from {screen}");
@@ -487,7 +487,7 @@ fn serum_and_threshold_fit_at_minimum_size() {
     s.replay(".0d.0d.0d.0d.0d.0v").unwrap();
     screens(&s, |lang, screen| {
         assert!(
-            screen.contains(lang.text("임계점 ALPHA", "Threshold ALPHA")),
+            screen.contains(lang.text("임계점 Alpha", "Threshold Alpha")),
             "{screen}"
         );
     });
@@ -545,10 +545,10 @@ fn active_web_cost_and_maintenance() {
     s.replay("0a").unwrap();
     screens(&s, |lang, screen| {
         for word in [
-            "WEB_WEAVER",
+            "Web Weaver",
             "-48 kcal",
             lang.text("갈증 +8", "Thirst +8"),
-            lang.text("유지 주기 100s", "Upkeep every 100s"),
+            lang.text("유지 주기 1분 40초", "Upkeep every 1m 40s"),
             lang.text(". 켜기 / 끄기 / 사용", ". toggle or use"),
         ] {
             assert!(screen.contains(word), "{word} missing from {screen}");
@@ -558,7 +558,7 @@ fn active_web_cost_and_maintenance() {
     s.replay(".~10a").unwrap();
     screens(&s, |lang, screen| {
         for word in [
-            lang.text("켬  WEB_WEAVER", "On  WEB_WEAVER"),
+            lang.text("켬  Web Weaver", "On  Web Weaver"),
             lang.text("다음 비용 40.00s", "Upkeep in 40.00s"),
             "-69 kcal",
         ] {
@@ -582,7 +582,7 @@ fn active_empty_stomach_is_refused() {
     assert!(s.key('.').is_err());
     screens(&s, |lang, screen| {
         for word in [
-            "NAUSEA",
+            "Nausea",
             lang.text("현재 사용할 수 없습니다.", "Unavailable in current state."),
             lang.text("시간은 흐르지 않았습니다", "No time spent"),
         ] {
@@ -637,9 +637,9 @@ fn smart_shot_cost_selection_and_replay() {
     s.replay("0d.0yj").unwrap();
     screens(&s, |lang, screen| {
         for word in [
-            "purifier_smart_shot",
-            "WEAKSTOMACH",
-            "QUICK",
+            "purifier smart shot",
+            "Weak Stomach",
+            "Quick",
             "2.48s",
             lang.text("선택 2/2", "Selection 2/2"),
             lang.text("빈 주사기 반환", "Returns a syringe"),
@@ -692,7 +692,7 @@ fn generator_and_sterilization_screen() {
     s.replay("0f*7.0b....0b").unwrap();
     screens(&s, |lang, screen| {
         for word in [
-            "bio_batteries",
+            "Battery System",
             lang.text("체내 연료 5/2000", "Tank 5/2000"),
             lang.text("발열 0", "Heat 0"),
             lang.text("Z 멸균", "Z sterilize"),
@@ -728,7 +728,7 @@ fn spell_effects_describe_cost_target_and_child() {
     screens(&s, |lang, screen| {
         for label in [
             lang.text("추가 효과 1", "Follow-ups 1"),
-            "light_healing",
+            "Cure Light Wounds",
             lang.text("자신", "self"),
         ] {
             assert!(screen.contains(label), "{label} in {screen}");
@@ -1145,7 +1145,8 @@ fn a_random_spell_names_what_it_drew() {
         screens(&s, |lang, screen| {
             let hits = screen.contains(lang.text("명중 1  피해", "Hits 1  Damage"));
             assert_eq!(hits, drawn == "druid_veggrasp", "{screen}");
-            assert!(screen.contains(drawn), "{drawn} in {screen}");
+            let drawn_name = lang.spell_name(s.mission.world.map().catalog(), drawn);
+            assert!(screen.contains(drawn_name), "{drawn_name} in {screen}");
             assert!(
                 !screen.contains(lang.text("명중 0  피해 0", "Hits 0  Damage 0")),
                 "{screen}"
@@ -1178,7 +1179,7 @@ fn many_draws_leave_room_for_the_numbers() {
         fuel_j: None,
         drawn: vec![],
     };
-    let line = |report: &PowersReport| {
+    let line_at = |report: &PowersReport, width: usize| {
         let mut game = game.clone();
         assert!(report.valid(&game.world));
         game.campaign.as_mut().unwrap().powers_report = Some(report.clone());
@@ -1186,24 +1187,25 @@ fn many_draws_leave_room_for_the_numbers() {
             language: Language::En,
             color: false,
         };
-        view.powers_feedback(&game, 54).unwrap()
+        view.powers_feedback(&game, width).unwrap()
     };
+    let line = |report: &PowersReport| line_at(report, 54);
     assert_eq!(line(&report), "Hits 0  Damage 0  +0 XP  1.00s");
     assert!(serde_json::to_value(&report)
         .unwrap()
         .get("drawn")
         .is_none());
     report.drawn = vec![bolt(), bolt(), bolt()];
-    assert_eq!(line(&report), "Drew AEA_STORM_bolt ×3  +0 XP  1.00s");
+    assert_eq!(line(&report), "Drew Bolt ×3  +0 XP  1.00s");
     (report.hits, report.units) = (2, 34);
     assert_eq!(
         line(&report),
-        "AEA_STORM_bolt ×3  Hits 2  Damage 34  +0 XP  1.00s"
+        "Drew Bolt ×3  Hits 2  Damage 34  +0 XP  1.00s"
     );
     report.experience = Some(4281);
     report.self_damage = Some(12);
-    let long = line(&report);
-    assert!(long.starts_with("AEA_"), "{long}");
+    let long = line_at(&report, 47);
+    assert!(long.starts_with("Bo"), "{long}");
     assert!(
         long.ends_with("…  Hits 2  Damage 34  -12 HP  +4281 XP  1.00s"),
         "{long}"

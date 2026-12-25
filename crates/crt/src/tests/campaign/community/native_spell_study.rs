@@ -76,7 +76,7 @@ fn native_spell_study_ui_resumes_after_inspection_and_reload() {
     panel(
         &run,
         &[
-            ("이어 읽기  magic_missile", "Resume  magic_missile"),
+            ("이어 읽기  Magic Missile", "Resume  Magic Missile"),
             ("남은 작업 100/360000", "Work left 100/360000"),
             ("예상 1.00s", "Est. 1.00s"),
             ("시간이 흐르면 취소", "takes time cancels"),
