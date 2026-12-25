@@ -739,10 +739,27 @@ fn clean(text: &mut String) {
     text.retain(|ch| !unprintable(ch));
 }
 
+/// Destination marker shown on the map while auto-driving.
+pub(crate) fn autodrive_mark(game: &Session) -> Option<Mark> {
+    let id = game.autodriving()?;
+    let (zone, at) = game.mission.world.vehicle_autodrive_destination(id)?;
+    (zone == game.mission.world.active_zone() && at != game.mission.world.player()).then_some(
+        Mark {
+            at,
+            shape: Shape::Frame,
+            tone: Tone::Good,
+            glyph: None,
+        },
+    )
+}
+
 /// The marks of the open list and its cursor, in drawing order.
 pub(crate) fn signs(game: &Session) -> Vec<Mark> {
     let list = content(game, Language::default());
     let mut marks = list.map(|list| list.marks).unwrap_or_default();
+    if let Some(mark) = autodrive_mark(game) {
+        marks.push(mark);
+    }
     if let Some(cursor) = game.map_cursor() {
         marks.extend(cursor_marks(cursor));
     }

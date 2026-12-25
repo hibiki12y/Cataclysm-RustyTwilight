@@ -433,6 +433,7 @@ impl<'s, 'a> Seen<'s, 'a> {
                     .into_iter()
                     .map(|at| frame(at, Tone::Warn, Some('?'))),
             )
+            .chain(super::panels::autodrive_mark(self.game))
             .collect()
     }
 }

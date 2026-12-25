@@ -56,12 +56,18 @@ pub(super) fn drive_to(game: &mut Mission, vehicle: u32, goal: Point) -> Result<
     Ok(())
 }
 
-/// What the player reads while the car drives.
-pub(super) fn under_way() -> Message {
+/// What the player reads while the car drives toward `goal`.
+pub(super) fn under_way(goal: Point) -> Message {
     Message::new(
         Tone::Good,
-        "자동 주행 중입니다. 키를 누르면 멈춥니다.",
-        "Auto-driving. Press a key to stop.",
+        &format!(
+            "자동 주행 중 ({},{}) · 아무 키나 누르면 멈춥니다.",
+            goal.x, goal.y
+        ),
+        &format!(
+            "Auto-driving to ({},{}). Press a key to stop.",
+            goal.x, goal.y
+        ),
     )
 }
 
@@ -82,10 +88,16 @@ impl Session<'_> {
         self.autodriving().is_some() && !matches!(key, 'm' | 'i' | '%' | '?' | '#' | 'r')
     }
 
-    /// '.' or '5' lets one turn of the drive pass. Any other key stops the car,
-    /// which the history keeps as Esc.
+    /// `Command::Stride {}` sends `'.'` to advance one turn of the drive;
+    /// `keys::interrupt` maps any manual player key (including `'.'` and `Esc`)
+    /// to `'\u{1b}'` so it stops the car and is recorded as Esc.
     pub(crate) fn autodrive_key(&mut self, key: char) -> Result<()> {
         let vehicle = self.autodriving().context("not auto-driving")?;
+        let goal = self
+            .mission
+            .world
+            .vehicle_autodrive_destination(vehicle)
+            .map(|(_, at)| at);
         let before = self.mission.world.elapsed_moves();
         self.mission.last = None;
         self.mission.clear_work_reports();
@@ -112,10 +124,16 @@ impl Session<'_> {
         let cost = self.mission.world.elapsed_moves() - before;
         self.mission.last = Some((Outcome::Moved, cost));
         self.commit_commands();
-        let message = stop.map_or_else(under_way, |stop| {
-            let (ko, en) = stop_text(stop);
-            Message::new(Tone::Good, ko, en)
-        });
+        let message = stop.map_or_else(
+            || {
+                let target = goal.unwrap_or_else(|| self.mission.world.player());
+                under_way(target)
+            },
+            |stop| {
+                let (ko, en) = stop_text(stop);
+                Message::new(Tone::Good, ko, en)
+            },
+        );
         self.tell(message);
         if self.mission.world.hp() == 0 {
             self.mission.phase = Phase::Dead;
@@ -441,5 +459,113 @@ mod tests {
             .unwrap()
             .validate(&Default::default())
             .unwrap();
+    }
+
+    /// What: an active auto-drive displays a destination marker in both TUI
+    /// (`panels::signs`) and graphical/web (`Snapshot.scene.marks`) views and
+    /// keeps a persistent header status indicator even after inspection keys
+    /// clear `session.notice`, and clears both when canceled.
+    /// Why: `play-crt-2` `BUG-15`.
+    /// How: start auto-drive on a humvee, assert mark & notice, press `m`
+    /// twice to clear the one-shot notice, check header & mark persist, then
+    /// cancel with `Esc` and verify both disappear.
+    #[test]
+    fn autodrive_shows_destination_mark_and_persistent_header() {
+        let (mut game, _id) = parked(None);
+        game.open_panel("vehicle-handling").unwrap();
+        let row = row_of(&game) as u64;
+        game.choose("vehicle-handling", row, Deed::Act('.'))
+            .unwrap();
+        let goal = Point { x: 24, y: 10 };
+        game.choose("vehicle-handling", row, Deed::Square(goal))
+            .unwrap();
+        assert!(crate::view::panels::signs(&game)
+            .iter()
+            .any(|m| m.at == goal));
+        let snap = crate::view::snapshot::Snapshot::new(
+            &game,
+            crate::client::status::Status::default(),
+            Language::En,
+        );
+        assert!(snap.scene.marks.iter().any(|m| m.at == goal));
+        let mut table = Table::new(&game);
+        // Opening and closing the overmap clears the one-shot notice; the
+        // persistent header and map marker must still reflect auto-drive.
+        table.press(Input::Char('m'), &mut game);
+        table.press(Input::Char('m'), &mut game);
+        assert!(game.notice.is_none());
+        assert!(game.autodriving().is_some());
+        assert!(crate::view::panels::signs(&game)
+            .iter()
+            .any(|m| m.at == goal));
+        for frame in frames(&game) {
+            assert!(
+                frame.contains("24,10")
+                    && (frame.contains("자동 주행 중") || frame.contains("Auto-driving")),
+                "{frame}"
+            );
+        }
+        // Canceling clears both marker and header.
+        table.press(Input::Esc, &mut game);
+        assert!(game.autodriving().is_none());
+        assert!(!crate::view::panels::signs(&game)
+            .iter()
+            .any(|m| m.at == goal));
+    }
+
+    /// What: a pedal-powered bicycle on the Dusk Valley map auto-drives
+    /// multiple tiles cleanly via `Command::Stride {}` to its destination.
+    /// Why: `play-crt-2` `BUG-15` repro used a Dusk Valley bicycle.
+    /// How: spawn a bicycle on clear pavement beside the survivor, board,
+    /// start, pick a square 6 tiles east, drive with `Command::Stride {}`, and
+    /// assert arrival with clear marker teardown.
+    #[test]
+    fn dusk_valley_bicycle_autodrives_via_stride() {
+        let (data, maps) = checkout();
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        };
+        let mut initial = start.build(data, Some(maps)).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(json!({"rows":vec![".".repeat(40);40],"fill_ter":"t_pavement"}))
+                .unwrap();
+        let mut world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 9 }).unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        world.set_survivor(Survivor::new(data)).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_ranged().unwrap();
+        world
+            .enable_vehicles(data.vehicle_catalog().unwrap(), initial.calendar().unwrap())
+            .unwrap();
+        let id = world
+            .spawn_vehicle("bicycle", Point { x: 10, y: 10 }, Direction::East, 0)
+            .unwrap();
+        world.vehicle_action(id, VehicleAction::Board).unwrap();
+        world.vehicle_action(id, VehicleAction::Start).unwrap();
+        initial.world = world;
+        let mut game = Session::new(initial);
+        game.open_panel("vehicle-handling").unwrap();
+        let row = row_of(&game) as u64;
+        game.choose("vehicle-handling", row, Deed::Act('.'))
+            .unwrap();
+        let goal = Point { x: 16, y: 10 };
+        game.choose("vehicle-handling", row, Deed::Square(goal))
+            .unwrap();
+        let mut table = Table::new(&game);
+        for _ in 0..40 {
+            if game.autodriving().is_none() {
+                break;
+            }
+            table.done(Command::Stride {}, &mut game);
+        }
+        assert_eq!(
+            game.mission.world.vehicle_autodrive_stop_reason(id),
+            Some(AutodriveStop::Arrived),
+        );
+        assert_eq!(game.mission.world.vehicle(id).unwrap().origin, goal);
     }
 }
