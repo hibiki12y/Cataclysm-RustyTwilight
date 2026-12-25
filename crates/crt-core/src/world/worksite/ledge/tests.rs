@@ -275,3 +275,57 @@ fn an_older_campaign_has_no_ledge_jobs() {
         assert!(w.start_work(job, order(EDGE, ""), 1000).is_err(), "{job}");
     }
 }
+
+/// What: leaping over a closed bashable window warns, smashes the window into
+/// a broken frame, and crosses to the far side. Why: BN `jump_over_tile`
+/// allows crashing through windows with sufficient strength. How: place
+/// `t_window` at `EDGE`, verify the warning note, leap with STR 12, and check
+/// position and terrain across save/resume.
+#[test]
+fn a_leap_can_crash_through_a_closed_window() {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": [".....", "..w..", "....."],
+        "fill_ter": "t_floor",
+        "terrain": {"w": "t_window"}
+    }))
+    .unwrap();
+    let mut map = spec.build(data()).unwrap();
+    map.set_elevation(0);
+    let mut w = World::new(map, HERE).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let strong = Survivor {
+        strength: 12,
+        ..survivor()
+    };
+    w.set_survivor(strong).unwrap();
+    w.seed_combat(7);
+    w.enable_injuries().unwrap();
+    w.enable_settlement(Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    let note = line(&w, "leap", EDGE, "").unwrap().unwrap();
+    assert!(note.contains("window"), "{note}");
+    let mut broken = false;
+    for _ in 0..10 {
+        let mut try_w = w.clone();
+        let report = try_w.start_work("leap", order(EDGE, ""), 100_000).unwrap();
+        assert_eq!(report.end, WorkEnd::Finished);
+        if try_w.player() == BEYOND {
+            assert_ne!(try_w.map().at(EDGE).unwrap().terrain.id, "t_window");
+            broken = true;
+            let snap = try_w.snapshot().unwrap();
+            let mut resumed = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+            resumed.enable_wave(Wave::CURRENT).unwrap();
+            resumed.set_survivor(strong).unwrap();
+            resumed.enable_injuries().unwrap();
+            resumed
+                .enable_settlement(Calendar::new(0, 12, 14).unwrap())
+                .unwrap();
+            resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+            assert_eq!(resumed.player(), BEYOND);
+            assert_ne!(resumed.map().at(EDGE).unwrap().terrain.id, "t_window");
+            break;
+        }
+        w.apply(crate::Action::Wait);
+    }
+    assert!(broken);
+}

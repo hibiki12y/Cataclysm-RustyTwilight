@@ -216,6 +216,29 @@ impl World<'_> {
     }
 
     /// The square and the landing of a leap, or why it cannot be made.
+    fn window_bashable(&self, over: Point) -> bool {
+        let Some(cell) = self.map.at(over) else {
+            return false;
+        };
+        if cell.move_cost().is_some() || !cell.terrain.flags.contains("WINDOW") {
+            return false;
+        }
+        let Some(bash) = cell.terrain.site.bash.as_ref() else {
+            return false;
+        };
+        let Some(next_id) = bash.terrain.as_deref().filter(|&id| id != "t_null") else {
+            return false;
+        };
+        let Some(next) = self.map.catalog().terrain(next_id) else {
+            return false;
+        };
+        let passable = next.cost > 0
+            || next.flags.contains("THIN_OBSTACLE")
+            || next.flags.contains("SMALL_PASSAGE");
+        let strength = u16::from(self.survivor.map_or(8, |s| s.strength));
+        passable && strength >= bash.min
+    }
+
     fn leap_path(&self, over: Point) -> Result<(Point, Option<Footing>), Words> {
         self.can_leap_from_here()?;
         let zone = self.active_zone();
@@ -233,7 +256,10 @@ impl World<'_> {
                 .is_some_and(|f| f.flags.contains("CLIMB_SIMPLE"));
         let creature =
             self.zombies.iter().any(|m| m.position == over) || self.npc_at(over).is_some();
-        if creature || self.vehicle_at(over).is_some() || cell.move_cost().is_none() && !simple {
+        if creature
+            || self.vehicle_at(over).is_some()
+            || cell.move_cost().is_none() && !simple && !self.window_bashable(over)
+        {
             return Err(words(
                 "그 너머로는 뛸 수 없습니다.",
                 "You cannot jump over that.",
@@ -263,6 +289,7 @@ impl World<'_> {
                     || flag("CLIMB_SIMPLE")
                     || flag("SHARP")
                     || flag("WINDOW") && c.move_cost().is_some()
+                    || self.window_bashable(over)
             })
     }
 
@@ -293,7 +320,11 @@ impl World<'_> {
             cell.terrain.flags.contains(name)
                 || cell.furniture.is_some_and(|f| f.flags.contains(name))
         };
-        let (sharp, tripping) = (flag("SHARP"), flag("WINDOW") || cell.furniture.is_some());
+        let bashes_window = self.window_bashable(over);
+        let (sharp, tripping) = (
+            flag("SHARP"),
+            bashes_window || flag("WINDOW") || cell.furniture.is_some(),
+        );
         let dexterity = u64::from(self.survivor.context("missing survivor")?.dexterity);
         let freerun = self.mutation_effects().movecost_obstacle_modifier;
         let mut dice = |n: u64| work.rolls.below(n.max(1));
@@ -307,15 +338,43 @@ impl World<'_> {
             }
             dice(climb) == 0
         };
-        let cut = sharp
-            && !(dice(3) == 0
+        let exposed: Vec<BodyPart> = if bashes_window {
+            [
+                BodyPart::ArmL,
+                BodyPart::ArmR,
+                BodyPart::LegL,
+                BodyPart::LegR,
+                BodyPart::Torso,
+            ]
+            .into_iter()
+            .filter(|&part| {
+                !self.worn_armor_ids().any(|id| {
+                    self.instance(id)
+                        .and_then(|it| self.armor_stats(it.kind))
+                        .is_some_and(|stats| stats.covers(part))
+                })
+            })
+            .collect()
+        } else {
+            Vec::new()
+        };
+        let mut cut_skip = || {
+            dice(3) == 0
                 || dice(40) < 1 + dexterity / 2
                 || freerun <= 0.5 && dice(4) != 0
-                || self.has_mutation("THICKSKIN") && dice(8) == 0);
-        let cut = cut.then(|| {
-            let part = BodyPart::MAIN[dice(BodyPart::MAIN.len() as u64) as usize];
-            (part, 1 + dice(10))
-        });
+                || self.has_mutation("THICKSKIN") && dice(8) == 0
+        };
+        let cut = if bashes_window {
+            (!exposed.is_empty() && !cut_skip()).then(|| {
+                let part = exposed[dice(exposed.len() as u64) as usize];
+                (part, 1 + dice(10))
+            })
+        } else {
+            (sharp && !cut_skip()).then(|| {
+                let part = BodyPart::MAIN[dice(BodyPart::MAIN.len() as u64) as usize];
+                (part, 1 + dice(10))
+            })
+        };
         let trip = [
             BodyPart::ArmL,
             BodyPart::ArmR,
@@ -325,19 +384,42 @@ impl World<'_> {
         .map(|part| (part, 1 + dice(2)));
         let downed = 2 + dice(2) as u16;
 
+        let strength = u16::from(self.survivor.context("missing survivor")?.strength).max(1);
         if let Some(s) = self.survivor.as_mut() {
             s.stamina = s.stamina.saturating_sub(stamina);
         }
         self.clear_action_feedback();
         self.reset_aim();
         self.running = false;
-        let mut said = vec![words("건너뛰었습니다.", "You leap across.")];
+        if bashes_window {
+            let broken = self.bash_with_force(over, strength).unwrap_or(false)
+                && self.map.at(over).is_some_and(|c| c.move_cost().is_some());
+            if !broken {
+                self.advance_travel(elapsed)?;
+                return Ok(vec![words(
+                    "창문을 깨고 뛰는 데 실패했습니다.",
+                    "You fail to crash through the window.",
+                )]);
+            }
+        }
+        let mut said = vec![if bashes_window {
+            words("창문을 깨고 뛰어듭니다.", "You crash through the window.")
+        } else {
+            words("건너뛰었습니다.", "You leap across.")
+        }];
         if let Some((part, amount)) = cut {
             self.hurt(part, DamageType::Cut, amount);
-            said.push(words(
-                "뛰어넘다가 날카로운 것에 베였습니다.",
-                "You cut yourself as you leap over it!",
-            ));
+            said.push(if bashes_window {
+                words(
+                    "창문을 깨다 유리 조각에 베였습니다.",
+                    "You smash through the window and cut yourself on the broken glass!",
+                )
+            } else {
+                words(
+                    "뛰어넘다가 날카로운 것에 베였습니다.",
+                    "You cut yourself as you leap over it!",
+                )
+            });
         }
         match &below {
             None => {
@@ -626,12 +708,17 @@ pub(super) const LEAP: Job = Job {
         let p =
             square(&order.target).ok_or_else(|| words("뛸 곳이 없습니다.", "Nowhere to jump."))?;
         let (_, below) = w.leap_path(p)?;
-        let note = below.map(|_| {
-            words(
-                "착지할 바닥이 없어 떨어집니다.",
-                "There is no floor to land on. You will fall.",
-            )
-        });
+        let note = below
+            .map(|_| {
+                words(
+                    "착지할 바닥이 없어 떨어집니다.",
+                    "There is no floor to land on. You will fall.",
+                )
+            })
+            .or_else(|| {
+                w.window_bashable(p)
+                    .then(|| words("창문을 깨고 뛰어들까요?", "Crash through the window?"))
+            });
         Ok(Plan { moves: 0, note })
     },
     finish: |w: &mut World<'_>, work: &mut Work| {
