@@ -126,9 +126,10 @@ impl Nearby {
                 actor.hp = saved_health(actor, id, *hp)?;
                 continue;
             }
+            let wave = save.wave();
             let apply = |actor: &mut Monster<'a>| {
                 if let Some(state) = state {
-                    state.apply(actor, data, clocks)?;
+                    state.apply(actor, data, clocks, wave)?;
                     if *hp > actor.max_hp() {
                         if let Some(maximum) = state.fragment_health(actor) {
                             actor.stats.hp = maximum;

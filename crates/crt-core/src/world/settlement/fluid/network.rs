@@ -438,7 +438,7 @@ impl World<'_> {
     /// Tanks that are gone lose their liquid name (BN drops the variables of
     /// the furniture). What their liquid cannot stay in runs out onto the
     /// square (BN `on_tank_removed`).
-    pub(super) fn prune_fluid_tanks(&mut self) {
+    pub(in crate::world::settlement) fn prune_fluid_tanks(&mut self) {
         let Some(net) = self.fluid_networks() else {
             return;
         };

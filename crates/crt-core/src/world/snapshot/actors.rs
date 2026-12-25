@@ -481,8 +481,9 @@ impl Area {
                 && (!active || self.paused_at == world.elapsed_moves),
             "invalid zone clock"
         );
-        world.restore_site(&self.id, &mut initial.map, self.paused_at)?;
+        world.restore_site_edits(&self.id, &mut initial.map, self.paused_at)?;
         world.restore_spell_terrain(&self.id, &mut initial.map, self.paused_at)?;
+        world.finish_site_restore(&self.id, &initial.map, self.paused_at)?;
         initial.map.restore_delta(&self.map)?;
         // The snapshot holds every phantasm that is left, imported ones too.
         initial.zombies.retain(|m| !m.is_hallucination());

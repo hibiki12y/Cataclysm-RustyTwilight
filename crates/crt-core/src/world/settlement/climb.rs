@@ -16,6 +16,10 @@ impl World<'_> {
     /// Toggle a straight gate following gates::toggle_gate. Refuse to crush an
     /// occupant or an item when closing. Returns true when the passage opens.
     pub fn toggle_gate(&mut self, control: Point) -> Result<bool> {
+        ensure!(
+            !self.is_riding() && self.boarded_vehicle().is_none(),
+            "dismount before operating the gate"
+        );
         let kind = &self.work_square(control)?.terrain.id;
         let data = self.map.catalog();
         let gate = data
@@ -292,5 +296,74 @@ impl World<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        vehicles::VehicleAction::Board, Calendar, Catalog, Direction, MapSpec, Survivor, Wave,
+    };
+    use serde_json::json;
+    use std::sync::OnceLock;
+
+    fn gate_data() -> &'static Catalog {
+        static DATA: OnceLock<Catalog> = OnceLock::new();
+        DATA.get_or_init(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load(&root).unwrap()
+        })
+    }
+
+    /// What: a survivor boarded on a vehicle cannot trigger `toggle_gate` and
+    /// is never displaced by `forced_close_gate_tile`. Why: Pass 2 `#319` P0-3
+    /// (`toggle_gate` / `forced_close_gate_tile` desynced `fleet.state.boarded`).
+    /// How: board a bicycle parked on a gate tile, assert `toggle_gate` returns
+    /// `Err`, call `forced_close_gate_tile`, assert `false` and unchanged player
+    /// position, and round-trip the snapshot.
+    #[test]
+    fn toggle_gate_refuses_boarded_and_forced_close_spares_driver() {
+        let data = gate_data();
+        let make = || {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": ["....", "c#_.", "...."],
+                "fill_ter": "t_floor",
+                "terrain": {
+                    "#": "t_wall",
+                    "c": "t_gate_metal_c",
+                    "_": "t_floor",
+                }
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_settlement(Calendar::new(0, 12, 30).unwrap())
+                .unwrap();
+            w.enable_vehicles(data.vehicle_catalog().unwrap(), Calendar::default())
+                .unwrap();
+            w.spawn_vehicle("bicycle", Point { x: 2, y: 1 }, Direction::South, 0)
+                .unwrap();
+            w
+        };
+        let mut w = make();
+        w.vehicle_action(1, Board).unwrap();
+        assert_eq!(w.player(), Point { x: 2, y: 1 });
+        assert!(w.boarded_vehicle().is_some());
+        assert!(w.toggle_gate(Point { x: 0, y: 1 }).is_err());
+        let closed = w.forced_close_gate_tile(
+            Point { x: 2, y: 1 },
+            Point { x: 0, y: 1 },
+            &[Point { x: 2, y: 1 }],
+            10,
+        );
+        assert!(!closed);
+        assert_eq!(w.player(), Point { x: 2, y: 1 });
+        assert!(w.boarded_vehicle().is_some());
+        let snap = w.snapshot().unwrap();
+        make().restore_snapshot(&snap, |_| unreachable!()).unwrap();
     }
 }

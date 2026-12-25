@@ -118,7 +118,7 @@ impl ContainedCat {
             None => Actor::from_definition(0, at, def),
         };
         actor.hp = self.hp;
-        self.state.apply(&mut actor, data, false)?;
+        self.state.apply(&mut actor, data, false, None)?;
         ensure!(
             actor.bleeding == 0 && actor.bleed_seconds == 0,
             "unsupported bleeding BN occupant"
@@ -211,7 +211,7 @@ impl ContainedAnimal {
             None => Actor::from_definition(slot, at, def),
         };
         actor.hp = self.hp;
-        self.state.apply(&mut actor, data, false)?;
+        self.state.apply(&mut actor, data, false, None)?;
         Ok(actor)
     }
 

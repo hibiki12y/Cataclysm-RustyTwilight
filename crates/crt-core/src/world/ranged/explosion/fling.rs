@@ -277,7 +277,7 @@ impl World<'_> {
             let Some(dest) = landing else {
                 return false;
             };
-            if self.hp == 0 {
+            if self.hp == 0 || self.is_riding() || self.boarded_vehicle().is_some() {
                 return false;
             }
             self.player = dest;

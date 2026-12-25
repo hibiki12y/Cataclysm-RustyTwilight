@@ -937,7 +937,7 @@ impl NativeMonster {
                 .insert("Unsupported monster attack timers were omitted.".into());
             return;
         };
-        let rule = crate::world::tactics::import_limit(inventory.data, def, attack);
+        let rule = crate::world::tactics::import_limit(inventory.data, def, attack, None);
         let longest = rule.unwrap_or(attack.cooldown).max(1);
         if raw.left() > longest {
             inventory.warnings.insert(
@@ -1248,7 +1248,7 @@ impl NativeMonster {
         // As the other attacks, each one with a rule starts on cooldown.
         if named {
             let rows = def.tactics.declared.iter().filter_map(|(id, attack)| {
-                let cooldown = crate::world::tactics::import_limit(data, def, attack)?;
+                let cooldown = crate::world::tactics::import_limit(data, def, attack, None)?;
                 let row = SavedAttack {
                     cooldown,
                     off: false,
@@ -1331,6 +1331,7 @@ impl NativeMonster {
         actor: &mut Monster<'_>,
         data: &Catalog,
         clocks: bool,
+        wave: Option<crate::Wave>,
     ) -> Result<()> {
         let def = actor.definition.context("missing BN monster definition")?;
         ensure!(
@@ -1398,14 +1399,20 @@ impl NativeMonster {
                 .declared
                 .get(id)
                 .context("unknown BN monster attack")?;
+            let wave_limit = if row.played {
+                crate::world::tactics::import_limit(data, def, attack, wave)
+            } else {
+                None
+            };
             let longest = if row.played {
-                crate::world::tactics::import_limit(data, def, attack)
+                wave_limit
+                    .or_else(|| crate::world::tactics::import_limit(data, def, attack, None))
                     .context("invalid BN monster attack clock")?
             } else {
                 attack.cooldown.max(1)
             };
             ensure!(row.cooldown <= longest, "invalid BN monster attack clock");
-            if row.played {
+            if row.played && wave_limit.is_some() {
                 let ready_at = u64::from(row.cooldown) * u64::from(MOVES_PER_TURN);
                 actor.import_named_attack(id, ready_at);
             }
@@ -1566,7 +1573,9 @@ mod named_tests {
     fn play(state: &NativeMonster) -> (Value, bool) {
         let def = data().monster_definition("bomber").unwrap();
         let mut actor = Monster::from_definition(0, Point { x: 1, y: 0 }, def);
-        state.apply(&mut actor, data(), false).unwrap();
+        state
+            .apply(&mut actor, data(), false, Some(crate::Wave::CURRENT))
+            .unwrap();
         actor.native = Some(std::sync::Arc::new(state.clone()));
         let timers = serde_json::to_value(&actor.timers).unwrap();
         (
@@ -1683,7 +1692,9 @@ mod named_tests {
             )]);
             let mut actor = Monster::from_definition(0, Point { x: 1, y: 0 }, def);
             assert!(
-                forged.apply(&mut actor, data(), false).is_err(),
+                forged
+                    .apply(&mut actor, data(), false, Some(crate::Wave::CURRENT))
+                    .is_err(),
                 "{id} {cooldown}"
             );
         }
@@ -1718,7 +1729,33 @@ mod named_tests {
         let (state, _) = read_raw(json!({"underwater":true,"monster_flags":["CAN_DIG"]}));
         let def = data().monster_definition("bomber").unwrap();
         let mut actor = Monster::from_definition(0, Point { x: 1, y: 0 }, def);
-        state.apply(&mut actor, data(), false).unwrap();
+        state
+            .apply(&mut actor, data(), false, Some(crate::Wave::CURRENT))
+            .unwrap();
         assert!(actor.timers.state.buried.is_some());
+    }
+
+    /// What: `import_limit` passes `wave` through `rule_in_wave` and
+    /// `NativeMonster::apply` skips importing named attack clocks for rules
+    /// inactive in older waves. Why: `#200` follow-up (`bn_save/monsters.rs:1402`).
+    /// How: compare `import_limit` on `Wave::of_release("0.209.0")` vs
+    /// `Wave::CURRENT` and run `NativeMonster::apply` with the older wave.
+    #[test]
+    fn import_limit_and_apply_filter_by_wave() {
+        let def = data().monster_definition("bomber").unwrap();
+        let attack = def.tactics.declared.get("TEST_FUSE").unwrap();
+        let old = crate::Wave::of_release("0.209.0").unwrap();
+        assert_eq!(
+            crate::world::tactics::import_limit(data(), def, attack, Some(old)),
+            None
+        );
+        assert_eq!(
+            crate::world::tactics::import_limit(data(), def, attack, Some(crate::Wave::CURRENT)),
+            Some(5)
+        );
+        let (state, _) = read("TEST_FUSE", 3, true);
+        let mut actor = Monster::from_definition(0, Point { x: 1, y: 0 }, def);
+        state.apply(&mut actor, data(), false, Some(old)).unwrap();
+        assert!(actor.timers.state.attacks.is_none());
     }
 }
