@@ -124,6 +124,30 @@ fn non_food_timer_counts_down_and_ends_once() {
     assert_eq!(w.item_counter(cig), Some(5));
 }
 
+/// Checks that an active runnable tool carrying `item_counter > 0` imports
+/// with both `running` and `counter` preserved instead of turning it off.
+#[test]
+fn active_tool_with_counter_keeps_both_running_and_counter() {
+    let pack = json!([
+        {
+            "typeid": "torch_lit",
+            "active": true,
+            "charges": 5,
+            "turns_active": 7,
+            "item_counter": 11
+        }
+    ]);
+    let save = save_with_pack(pack);
+    let w = layered(&save);
+    let torch = one(&w, "torch_lit");
+    assert!(w.tool_running(torch), "torch_lit should remain running");
+    assert_eq!(w.item_state(torch).and_then(|s| s.running), Some(7));
+    assert_eq!(w.item_counter(torch), Some(11));
+    let again = resume(&save, &w);
+    assert!(again.tool_running(torch));
+    assert_eq!(again.item_counter(torch), Some(11));
+}
+
 /// Checks that active tools without a CRT rule preserve their state and record
 /// a warning containing the tool's name.
 #[test]

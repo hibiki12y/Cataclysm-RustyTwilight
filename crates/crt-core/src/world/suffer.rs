@@ -10,7 +10,7 @@ mod exhaustion;
 mod radiation;
 pub use radiation::{rad_badge_color, RadiationStatMods};
 mod sunlight;
-mod traits;
+pub(in crate::world) mod traits;
 
 use super::{World, MOVES_PER_TURN};
 use crate::random::Random;

@@ -109,9 +109,16 @@ impl<'a> World<'a> {
         Ok(())
     }
 
-    /// The farthest square that weak eyes make out.
+    /// The farthest square that weak eyes or `PER_SLIME` make out.
     pub(super) fn sight_limit(&self) -> Option<u16> {
-        self.nearsighted().then_some(NEARSIGHT)
+        let near = self.nearsighted().then_some(NEARSIGHT);
+        let slime = (self.in_wave(crate::world::gates::SM_TRAIT_SYMPTOMS)
+            && self.has_mutation("PER_SLIME"))
+        .then_some(crate::world::suffer::traits::PER_SLIME_SIGHT_LIMIT);
+        match (near, slime) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// BN's sum of how ugly the traits make the survivor. NPCs and animals
@@ -207,5 +214,45 @@ impl<'a> World<'a> {
                 .environment
                 .as_ref()
                 .map_or(true, |e| e.unobscured(&self.map, self.player, p))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// What: `PER_SLIME` caps sight distance at 6 (BN `character.cpp:2121`) and
+    /// scales hearing deterministically by `1.0` or `2.0` (`character.cpp:12397`)
+    /// only when `SM_TRAIT_SYMPTOMS` is open. How: compare `Wave::CURRENT` and
+    /// `0.209.0` worlds with `PER_SLIME` (and `MYOPIC` for `min(4, 6)`).
+    #[test]
+    fn per_slime_caps_sight_at_six_and_scales_hearing_one_or_two() {
+        let data = crate::catalog::checkout::data();
+        let make = |wave, traits: &[&str]| {
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows": ["..."], "fill_ter": "t_floor"})).unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            let calendar = Calendar::new(0, 12, 30).unwrap();
+            w.enable_senses(calendar).unwrap();
+            w.enable_environment(calendar, 42).unwrap();
+            w.enable_mutations(traits).unwrap();
+            w
+        };
+        let slime = make(Wave::CURRENT, &["PER_SLIME"]);
+        assert_eq!(slime.sight_limit(), Some(6));
+        let h = slime.hearing_ability();
+        assert!(h == 1.0 || h == 2.0, "unexpected hearing_ability={h}");
+        assert_eq!(slime.hearing_ability(), h);
+
+        let both = make(Wave::CURRENT, &["PER_SLIME", "MYOPIC"]);
+        assert_eq!(both.sight_limit(), Some(4));
+
+        let old = make(Wave::of_release("0.209.0").unwrap(), &["PER_SLIME"]);
+        assert_eq!(old.sight_limit(), None);
+        assert_eq!(old.hearing_ability(), 1.0);
     }
 }

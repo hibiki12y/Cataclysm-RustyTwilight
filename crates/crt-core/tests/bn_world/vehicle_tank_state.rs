@@ -408,3 +408,22 @@ fn vehicle_tank_uses_the_forecast_at_the_native_check() {
         );
     }
 }
+
+/// BN omits `last_rot_check` when it equals `calendar_start`; importing such
+/// a tank liquid must use `calendar_start` rather than forgiving rot up to `turn`.
+#[test]
+fn vehicle_tank_missing_last_rot_check_defaults_to_cataclysm_start() {
+    let mut input = row();
+    input[0]["vehicles"][0]["parts"][1]["base"]["contents"]["items"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("last_rot_check");
+    let files = source(input);
+    edit_native(&files, "test.sav", |s| {
+        s["calendar_start"] = json!(START - 500);
+        s["turn"] = json!(START + 600);
+    });
+    let save = files.load().unwrap();
+    let w = game(&save, true).unwrap();
+    assert_eq!(liquid(&w, 1).last_rot_check, START - 500);
+}

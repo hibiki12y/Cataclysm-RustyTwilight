@@ -64,6 +64,7 @@ const PLAYED: &[(&str, u16)] = &[
     ("pkill_l", 2),
     ("hallu", gates::SM_SLEEP),
     ("onfire", gates::SM_ABLAZE),
+    // Also used by COMBAT_CONTROL_ATTACKS.
     ("downed", gates::SM_ABLAZE),
     ("blind", gates::COMBAT_CONDITIONS),
     ("deaf", gates::COMBAT_CONDITIONS),
@@ -78,9 +79,10 @@ const PLAYED: &[(&str, u16)] = &[
     ("attention", gates::COMBAT_CONTROL_ATTACKS),
     ("teleglow", gates::COMBAT_CONTROL_ATTACKS),
     ("fearparalyze", gates::COMBAT_CONTROL_ATTACKS),
-    ("downed", gates::COMBAT_CONTROL_ATTACKS),
     ("nausea", gates::COMBAT_CONTROL_ATTACKS),
     ("amigara", gates::COMBAT_BOSS_POWERS),
+    ("darkness", gates::COMBAT_BOSS_POWERS),
+    ("mutating", gates::SM_VITAMINS),
     ("took_xanax", gates::SM_DRUGS),
     ("took_prozac", gates::SM_DRUGS),
     ("took_prozac_bad", gates::SM_DRUGS),
@@ -303,7 +305,7 @@ impl ModifierRule {
         let Some(wave) = played.or_else(|| known.then_some(FIRST_DOSE)) else {
             return Ok(());
         };
-        if raw["permanent"] == true && !pseudo {
+        if raw["permanent"] == true && !pseudo && id != "darkness" {
             table.remove(id);
             return Ok(());
         }
@@ -522,10 +524,23 @@ mod tests {
     /// Load a new effect and check that only the play side can see it.
     #[test]
     fn played_effects_stay_out_of_the_import() {
+        let mut seen = std::collections::BTreeSet::new();
         for (id, wave) in PLAYED {
+            assert!(seen.insert(*id), "duplicate PLAYED entry: {id}");
             assert!(!IDS.contains(id), "{id}");
             assert_eq!(rule(id, json!({})).wave, *wave);
         }
         assert_eq!(rule("dazed", json!({})).wave, FIRST_DOSE);
+        let bn = crate::catalog::checkout::data();
+        assert_eq!(
+            bn.effect_rule("mutating").map(|r| r.wave),
+            Some(gates::SM_VITAMINS)
+        );
+        assert_eq!(
+            bn.effect_rule("darkness").map(|r| r.wave),
+            Some(gates::COMBAT_BOSS_POWERS)
+        );
+        assert!(bn.modifier_rule("mutating").is_none());
+        assert!(bn.modifier_rule("darkness").is_none());
     }
 }

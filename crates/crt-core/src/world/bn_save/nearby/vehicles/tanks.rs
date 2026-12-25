@@ -54,11 +54,12 @@ pub(super) fn read(row: &Value, inv: &Inventory<'_>) -> Result<Option<TankLiquid
         return Ok(None);
     }
     let now = u64::from(inv.turn);
+    let default_check = u64::try_from(inv.cataclysm.clamp(0, i64::from(inv.turn))).unwrap_or(0);
     let liquid = TankLiquid {
         poison,
         marks,
         rot_seconds: u64::from(age.unwrap_or(0)),
-        last_rot_check: u64::from(check.unwrap_or(inv.turn)),
+        last_rot_check: check.map_or(default_check, u64::from),
     };
     ensure!(
         liquid.valid_source(inv.data, id, now, true),

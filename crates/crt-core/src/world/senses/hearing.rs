@@ -87,7 +87,18 @@ impl World<'_> {
         } else {
             1.
         };
-        (ears * self.mutation_modifiers().hearing_modifier * self.hearing_factor() * worn).max(0.)
+        let slime = if self.in_wave(crate::world::gates::SM_TRAIT_SYMPTOMS)
+            && self.has_mutation("PER_SLIME")
+        {
+            let seed = self.environment.as_ref().map_or(0, |e| e.seed);
+            let second = self.elapsed_moves / SECOND;
+            let mut rng = Random(seed ^ 0x5045_5253 ^ second);
+            crate::world::suffer::traits::per_slime_hearing_mult(&mut rng)
+        } else {
+            1.
+        };
+        (ears * slime * self.mutation_modifiers().hearing_modifier * self.hearing_factor() * worn)
+            .max(0.)
     }
 
     /// What the survivor hears of a sound that arrives this loud.
