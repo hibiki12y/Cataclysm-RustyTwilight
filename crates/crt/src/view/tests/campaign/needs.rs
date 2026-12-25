@@ -197,6 +197,7 @@ fn fatal_thirst_names_the_cause_and_keeps_restart_visible() {
     let mut game = campaign(None);
     // Sleep debt drops the survivor into naps, and each nap ends its wait.
     game.replay(&"~7".repeat(12)).unwrap();
+    let exact = game.mission.world.shows_exact_time();
     shows(
         &game,
         &[
@@ -204,7 +205,11 @@ fn fatal_thirst_names_the_cause_and_keeps_restart_visible() {
                 "탈수로 사망했습니다. R 재시작",
                 "Died of dehydration. R to restart.",
             ),
-            ("12:00:00", "12:00:00"),
+            if exact {
+                ("12:00:00", "12:00:00")
+            } else {
+                ("한낮", "Midday")
+            },
         ],
     );
 }

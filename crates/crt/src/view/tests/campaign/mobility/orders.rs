@@ -195,3 +195,72 @@ fn invalid_histories_and_old_campaigns_cannot_commit_a_name() {
     s.key('j').unwrap();
     assert_eq!(s.commands(), "_6j");
 }
+
+/// A companion in the active zone that is not currently visible hides its live
+/// Chebyshev distance behind a localized out-of-sight label.
+#[test]
+fn unseen_companion_hides_live_distance() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (mut data, maps) = crt_core::Catalog::load_with_maps(&root).unwrap();
+    data.enable_implant_rules();
+    let data: &'static crt_core::Catalog = Box::leak(Box::new(data));
+    let maps: &'static crt_core::MapLibrary = Box::leak(Box::new(maps));
+    let temp = std::env::temp_dir().join(format!("crt-blind-orders-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(temp.join("maps/0.0.0")).unwrap();
+    let raw = json!({
+        "turn": 43200,
+        "player": {
+            "name": "Explorer",
+            "abs_pos": [4, 4, 0],
+            "str_max": 8,
+            "dex_max": 8,
+            "int_max": 8,
+            "per_max": 8,
+            "stamina": 8000,
+            "my_bionics": [
+                {"id": "bio_power_storage", "powered": false},
+                {"id": "bio_blindfold", "powered": false}
+            ],
+            "power_level": "90 kJ",
+            "max_power_level": "100 kJ"
+        }
+    });
+    std::fs::write(temp.join("test.sav"), format!("# version 30\n{raw}")).unwrap();
+    let map = json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_floor",144]]}]);
+    std::fs::write(temp.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+    let save = crt_core::BnSave::load_world(&temp.join("test.sav"), data);
+    let _ = std::fs::remove_dir_all(&temp);
+    let save = save.unwrap();
+    let mut mission = Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Start::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let companion_at = mission.world.player().neighbor(Direction::East).unwrap();
+    let npc_id = mission
+        .world
+        .spawn_npc("NPC_evac_shelter_survivor", companion_at)
+        .unwrap();
+    mission
+        .world
+        .interact_npc(npc_id, crt_core::community::NpcAction::Follow)
+        .unwrap();
+    mission.world.set_bionic("bio_blindfold", true).unwrap();
+    assert!(!mission.world.can_see(companion_at));
+    let mut s = Session::new(mission);
+    s.open_panel(crate::controls::community::orders::ORDERS.id)
+        .unwrap();
+    for language in [Language::Ko, Language::En] {
+        for (cols, rows) in [(MIN_COLS, MIN_ROWS), (80, 24)] {
+            let screen = sized_frame(&s, language, cols, rows);
+            assert!(
+                screen.contains(language.text("시야 밖", "Out of sight")),
+                "{language:?} {cols}x{rows}\n{screen}"
+            );
+        }
+    }
+}

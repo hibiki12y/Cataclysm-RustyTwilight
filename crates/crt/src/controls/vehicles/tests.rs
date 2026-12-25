@@ -393,3 +393,62 @@ fn a_heavy_part_removal_names_its_lift() {
     assert!(ko.iter().all(|f| f.contains("필요: 인양기")), "{}", ko[0]);
     assert!(en.iter().all(|f| f.contains("Needs lift")), "{}", en[0]);
 }
+
+/// `VehicleMenu::nearby` excludes an adjacent vehicle hidden behind opaque
+/// walls when senses are enabled, while still listing a visible one.
+#[test]
+fn nearby_excludes_vehicle_behind_opaque_walls() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+    let (mut data, maps) = crt_core::Catalog::load_with_maps(&root).unwrap();
+    data.enable_implant_rules();
+    let data: &'static crt_core::Catalog = Box::leak(Box::new(data));
+    let maps: &'static crt_core::MapLibrary = Box::leak(Box::new(maps));
+    let temp = std::env::temp_dir().join(format!("crt-blind-vehicles-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&temp);
+    std::fs::create_dir_all(temp.join("maps/0.0.0")).unwrap();
+    let raw = serde_json::json!({
+        "turn": 43200,
+        "player": {
+            "name": "Explorer",
+            "abs_pos": [4, 4, 0],
+            "str_max": 8,
+            "dex_max": 8,
+            "int_max": 8,
+            "per_max": 8,
+            "stamina": 8000,
+            "my_bionics": [
+                {"id": "bio_power_storage", "powered": false},
+                {"id": "bio_blindfold", "powered": false}
+            ],
+            "power_level": "90 kJ",
+            "max_power_level": "100 kJ"
+        }
+    });
+    std::fs::write(temp.join("test.sav"), format!("# version 30\n{raw}")).unwrap();
+    let map =
+        serde_json::json!([{"version":30,"coordinates":[0,0,0],"terrain":[["t_pavement",144]]}]);
+    std::fs::write(temp.join("maps/0.0.0/0.0.0.map"), map.to_string()).unwrap();
+    let save = crt_core::BnSave::load_world(&temp.join("test.sav"), data);
+    let _ = std::fs::remove_dir_all(&temp);
+    let save = save.unwrap();
+    let mut mission = crate::mission::Start {
+        campaign: true,
+        seed: Some(42),
+        bn_import: Some(&save),
+        ..Default::default()
+    }
+    .build(data, Some(maps))
+    .unwrap();
+    let cart_at = mission.world.player().neighbor(Direction::East).unwrap();
+    let cart = mission
+        .world
+        .spawn_vehicle("shopping_cart", cart_at, Direction::East, 0)
+        .unwrap();
+    assert!(mission.world.can_see(cart_at));
+    assert!(VehicleMenu::nearby(&mission.world)
+        .iter()
+        .any(|v| v.id == cart));
+    mission.world.set_bionic("bio_blindfold", true).unwrap();
+    assert!(!mission.world.can_see(cart_at));
+    assert!(VehicleMenu::nearby(&mission.world).is_empty());
+}

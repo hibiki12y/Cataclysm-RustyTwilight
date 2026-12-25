@@ -158,6 +158,9 @@ struct Enemies {
 impl Enemies {
     fn new(world: &World) -> Self {
         let monsters = world.monsters().iter().filter_map(|m| {
+            if !world.can_see_monster(m) {
+                return None;
+            }
             let mood = m.attitude(world.player());
             matches!(mood, MonsterAttitude::Attack | MonsterAttitude::Follow).then_some((
                 m.position,
@@ -167,10 +170,12 @@ impl Enemies {
         });
         let residents = world
             .npcs()
-            .filter(|n| n.alive() && n.hostile && n.zone == world.active_zone())
+            .filter(|n| {
+                n.alive() && n.hostile && n.zone == world.active_zone() && world.can_see(n.position)
+            })
             .map(|n| (n.position, true, true));
         let mut enemies = Self::default();
-        for (at, attacks, survivor) in monsters.chain(residents).filter(|e| world.can_see(e.0)) {
+        for (at, attacks, survivor) in monsters.chain(residents) {
             enemies.count += 1;
             enemies.survivors += usize::from(survivor);
             if attacks && near(world.player(), at) {
@@ -964,5 +969,53 @@ mod tests {
             }
         }
         assert_eq!(game.mission.world.elapsed_moves(), 0);
+    }
+
+    /// `Enemies::new` must ignore a camouflaged monster on a visible tile
+    /// while still counting a visible hostile monster.
+    #[test]
+    fn enemies_new_ignores_hidden_camouflage_monster() {
+        let (data, _) = checkout();
+        let spec: crt_core::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": vec![".".repeat(15); 15],
+            "fill_ter": "t_floor",
+        }))
+        .unwrap();
+        let mut world =
+            crt_core::World::new(spec.build(data).unwrap(), crt_core::Point { x: 7, y: 7 })
+                .unwrap();
+        world.enable_wave(Wave::CURRENT).unwrap();
+        let base = Survivor::new(data);
+        world.set_survivor(base).unwrap();
+        let mut profile = crt_core::character::CharacterProfile::valley(base, 15);
+        profile.stats.perception = 1;
+        world.enable_training(&profile).unwrap();
+        world.enable_injuries().unwrap();
+        world.enable_combat().unwrap();
+        world.enable_lifecycle(42).unwrap();
+        world
+            .enable_senses(crt_core::Calendar::new(0, 12, 14).unwrap())
+            .unwrap();
+        world
+            .spawn_monster(crt_core::Point { x: 9, y: 7 }, "mon_zombie_soldier_camo_2")
+            .unwrap();
+        assert!(world.can_see(world.monsters()[0].position));
+        assert!(!world.can_see_monster(&world.monsters()[0]));
+        assert_eq!(Enemies::new(&world).count, 0);
+        world
+            .spawn_zombie(
+                crt_core::Point { x: 8, y: 7 },
+                crt_core::ZombieStats {
+                    hp: 20,
+                    speed: 100,
+                    vision_night: 10,
+                    melee_dice: 1,
+                    melee_dice_sides: 2,
+                    attack_cost: 100,
+                },
+            )
+            .unwrap();
+        assert!(world.can_see_monster(&world.monsters()[1]));
+        assert_eq!(Enemies::new(&world).count, 1);
     }
 }

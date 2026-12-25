@@ -74,6 +74,8 @@ pub(crate) struct Hud {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clock: Option<Clock>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub approx_clock: Option<ApproxClock>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
     pub health: Gauge,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -100,6 +102,12 @@ pub(crate) struct Clock {
     pub hour: u8,
     pub minute: u8,
     pub second: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ApproxClock {
+    pub day: u8,
+    pub label: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -146,7 +154,7 @@ fn is_still(speed: &i8) -> bool {
 }
 
 impl Hud {
-    fn new(game: &Session, screen: &Screen) -> Self {
+    fn new(game: &Session, screen: &Screen, language: Language) -> Self {
         let mission = &game.mission;
         let world = &mission.world;
         let pace = if world.passenger_only() {
@@ -177,12 +185,18 @@ impl Hud {
             let row = screen.body.get(index).filter(|_| map_mode(game))?;
             Some(plain(&row.line))
         };
+        let exact = world.shows_exact_time();
+        let now = mission.clock();
         Self {
-            clock: mission.clock().map(|now| Clock {
+            clock: now.filter(|_| exact).map(|now| Clock {
                 day: now.day,
                 hour: now.hour,
                 minute: now.minute,
                 second: now.second,
+            }),
+            approx_clock: now.filter(|_| !exact).map(|now| ApproxClock {
+                day: now.day,
+                label: crt_core::World::approx_time_label(now, language.korean()).to_owned(),
             }),
             seed: mission.seed(),
             health: Gauge {
@@ -233,7 +247,7 @@ impl Snapshot {
             editing: game.editing(),
             scrollable: scrollable(game),
             scene,
-            hud: Hud::new(game, &screen),
+            hud: Hud::new(game, &screen, language),
             screen,
             actions: language.choices(game),
             navigation: language.navigation(game),

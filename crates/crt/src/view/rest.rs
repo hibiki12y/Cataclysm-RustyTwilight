@@ -93,6 +93,7 @@ impl View {
     pub(super) fn clock_title(
         &self,
         now: ClockReading,
+        exact: bool,
         can_wait: bool,
         seed: &str,
         cols: u16,
@@ -102,11 +103,12 @@ impl View {
         } else {
             ""
         };
-        let text = format!(
-            "{} {}{hint}",
-            self.language.calendar_date(now),
+        let time = if exact {
             wall_time(now)
-        );
+        } else {
+            crt_core::World::approx_time_label(now, self.language.korean()).to_owned()
+        };
+        let text = format!("{} {time}{hint}", self.language.calendar_date(now));
         let available = usize::from(cols).saturating_sub(" CATACLYSM  RUSTY TWILIGHT    ".len());
         let full = format!("{text}   {seed}");
         if full.width() <= available {

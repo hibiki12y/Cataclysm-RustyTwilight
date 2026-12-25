@@ -278,7 +278,7 @@ impl SafeMode {
         let zone = world.active_zone();
         let player = world.player();
         for monster in world.monsters() {
-            if monster.hp == 0 || !world.can_see(monster.position) {
+            if monster.hp == 0 || !world.can_see_monster(monster) {
                 continue;
             }
             let distance = player

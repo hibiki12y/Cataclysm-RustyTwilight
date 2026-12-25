@@ -329,6 +329,7 @@ impl<'s, 'a> Seen<'s, 'a> {
         let charges = world
             .active_explosives()
             .iter()
+            .filter(|charge| self.sees(charge.position))
             .map(|charge| frame(charge.position, Tone::Danger, Some('!')));
         let aim = self.focus();
         let line = aim.map(|target| world.shot_line(target));

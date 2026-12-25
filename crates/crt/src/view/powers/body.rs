@@ -30,9 +30,14 @@ impl View {
                 details.push(tr(", ; 대상  hjklun 조준", ", ; targets  hjklun aim").into());
                 details.push(match menu.barb_target(w) {
                     Some(p) => {
-                        let name = w.monsters().iter().find(|m| m.position == p);
-                        let name =
-                            name.map_or(tr("지면", "Ground"), |m| self.live_monster(game, m).2);
+                        let name = if !w.can_see(p) {
+                            tr("미확인", "Unseen")
+                        } else {
+                            w.monsters()
+                                .iter()
+                                .find(|m| m.position == p && w.can_see_monster(m))
+                                .map_or(tr("지면", "Ground"), |m| self.live_monster(game, m).2)
+                        };
                         format!("{} {name} ({},{})", tr("대상", "Target"), p.x, p.y)
                     }
                     None => tr("대상이 없습니다.", "No target.").into(),

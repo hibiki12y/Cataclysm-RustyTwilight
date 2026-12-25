@@ -595,3 +595,27 @@ fn a_creature_that_does_not_attack_avoids_sharp_ground() {
     assert_eq!(open("mon_dog"), (false, true, false));
     assert_eq!(open("mon_fungal_wolf"), (true, true, true));
 }
+
+/// An adjacent creature hidden from sight must be excluded by both
+/// `carrier_targets` and `carrier_refusal`.
+#[test]
+fn carrier_excludes_unseen_adjacent_creature() {
+    static DATA: OnceLock<Catalog> = OnceLock::new();
+    let cat = DATA.get_or_init(|| {
+        let mut c = Catalog::load(&data_root().join("json")).unwrap();
+        c.enable_implant_rules();
+        c
+    });
+    let (mut w, ids) = yard(cat, Wave::CURRENT, &[("mon_cat", EAST)], &["pet_carrier"]);
+    w.enable_senses(crate::Calendar::new(0, 12, 14).unwrap())
+        .unwrap();
+    w.enable_surgery(&["bio_power_storage", "bio_blindfold"], 1000, 8)
+        .unwrap();
+    w.set_bionic("bio_blindfold", true).unwrap();
+    assert!(!w.can_see(EAST));
+    assert_eq!(w.carrier_targets(ids[0]), Err(CarrierDenial::NoCreature));
+    assert_eq!(
+        w.carrier_refusal(ids[0], EAST),
+        Some(CarrierDenial::NoCreature)
+    );
+}
