@@ -205,7 +205,7 @@ impl MissionState {
             Ok(sector.context("missing linked sector")?.world.clone())
         })?;
         if let Some(campaign) = &game.campaign {
-            campaign.validate()?;
+            campaign.validate(&campaign.tunneled(&game.world))?;
             game.world.validate_resident_zones()?;
             game.world.validate_vehicle_zones()?;
             if tutorial {

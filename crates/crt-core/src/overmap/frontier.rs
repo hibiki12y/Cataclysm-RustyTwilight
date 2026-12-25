@@ -2,6 +2,7 @@
 //! depend on how many other regions have already been visited.
 
 mod bridges;
+mod manholes;
 mod reveal;
 pub(super) mod roads;
 
@@ -11,7 +12,7 @@ pub use reveal::{any_target, OterMatch, TerrainTarget};
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::{levels::closest, Overmap, Vertical, REGION_SIZE, SECTOR_SIZE};
+use super::{levels::closest, LevelCoord, Overmap, Vertical, REGION_SIZE, SECTOR_SIZE};
 use crate::{
     random::Random, world::gates, Catalog, Direction, Distance, GeneratedMap, Map, MapLibrary,
     Point, Surroundings, Wave, World,
@@ -200,6 +201,10 @@ impl Frontier {
         Self { wave, ..self }
     }
 
+    pub(super) fn reaches(&self, number: u16) -> bool {
+        self.wave.is_some_and(|w| w.reaches(number))
+    }
+
     pub(crate) fn world_seed(&self) -> u64 {
         self.seed
     }
@@ -363,6 +368,21 @@ impl Frontier {
         if let Some(part) = bridge {
             candidates = vec![part.id()];
         }
+        // Keep a cellar from replacing a sewer or cavern below when non-cellar sites exist.
+        let below = LevelCoord {
+            region: coord,
+            z: -1,
+        };
+        if self.tunnel(below).is_some() {
+            let without_cellar: Vec<_> = candidates
+                .iter()
+                .copied()
+                .filter(|id| maps.level_id(id, -1).is_none())
+                .collect();
+            if !without_cellar.is_empty() {
+                candidates = without_cellar;
+            }
+        }
         let mut failure = None;
         for id in candidates {
             let attempt = || -> Result<_> {
@@ -404,7 +424,10 @@ impl Frontier {
                 })
             };
             match attempt() {
-                Ok(region) => return self.add_extra(catalog, maps, region),
+                Ok(region) => {
+                    let region = self.add_extra(catalog, maps, region)?;
+                    return self.add_entrance(catalog, maps, region);
+                }
                 Err(e) => failure = Some(e),
             }
         }

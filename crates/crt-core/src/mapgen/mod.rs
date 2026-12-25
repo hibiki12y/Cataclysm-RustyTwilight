@@ -34,6 +34,7 @@ mod slimepit;
 mod spawn;
 pub(crate) mod spawn_rates;
 mod start;
+mod tunnels;
 pub(crate) mod weights;
 
 use std::collections::BTreeMap;
@@ -59,6 +60,7 @@ pub use sites::{SiteCatalog, SiteFloor, SiteSection, SiteStairs, SiteStart};
 pub use slimepit::SlimePit;
 use spawn::SpawnRule;
 pub use spawn::{Spawn, SpawnKind};
+pub(crate) use tunnels::linear_id;
 
 /// Check every alternative before sampling, even one with a very small weight.
 /// The caller verifies terminal ids. They need no outgoing edges here.

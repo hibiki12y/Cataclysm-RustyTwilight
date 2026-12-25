@@ -5,6 +5,7 @@ mod complex;
 pub use complex::Building;
 mod frontier;
 pub(crate) mod levels;
+mod procedural;
 mod terrain;
 
 pub use frontier::{
@@ -12,6 +13,7 @@ pub use frontier::{
     TerrainTarget,
 };
 pub use levels::{LevelCoord, LevelRegion, Vertical};
+pub use procedural::Tunnel;
 
 use serde::Deserialize;
 

@@ -220,7 +220,7 @@ impl<'a> World<'a> {
     }
 
     /// The new terrain or furniture of a square, by its id.
-    pub(super) fn reshape(&mut self, at: Point, furniture: bool, id: &str) -> Result<()> {
+    pub(crate) fn reshape(&mut self, at: Point, furniture: bool, id: &str) -> Result<()> {
         let data = self.map.catalog();
         let mut cell = self.map.at(at).context("outside the map")?;
         if furniture {
