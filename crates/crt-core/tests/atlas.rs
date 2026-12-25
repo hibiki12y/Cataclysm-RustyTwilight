@@ -254,4 +254,32 @@ fn reading_a_map_uses_reveal_map_center_omt_when_present() {
     let (slot2, _) = offered(&resumed, bad).unwrap();
     resumed.use_item(bad, slot2).unwrap();
     assert!(resumed.charts().any(|c| c.center == [0, 0]));
+
+    let bad_z = resumed.give_starting_item(kind("subwaymap")).unwrap();
+    resumed
+        .update_item_state(bad_z, |state| {
+            state
+                .vars
+                .insert("reveal_map_center_omt".into(), "(12,-7,bad)".into());
+        })
+        .unwrap();
+    let (slot3, _) = offered(&resumed, bad_z).unwrap();
+    resumed.use_item(bad_z, slot3).unwrap();
+    assert!(resumed
+        .charts()
+        .any(|c| c.center == [0, 0] && c.terrain == targets("subwaymap").1));
+
+    let extra = resumed.give_starting_item(kind("cavemap")).unwrap();
+    resumed
+        .update_item_state(extra, |state| {
+            state
+                .vars
+                .insert("reveal_map_center_omt".into(), "(12,-7,0,1)".into());
+        })
+        .unwrap();
+    let (slot4, _) = offered(&resumed, extra).unwrap();
+    resumed.use_item(extra, slot4).unwrap();
+    assert!(resumed
+        .charts()
+        .any(|c| c.center == [0, 0] && c.terrain == targets("cavemap").1));
 }

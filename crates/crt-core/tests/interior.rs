@@ -233,3 +233,28 @@ fn smashing_a_sign_clears_text_and_illiterate_gets_warning() {
     let saved = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
     assert!(!saved.contains("Hazard"), "{saved}");
 }
+
+/// What: smashing a mapgen sign on a pre-wave-3 (`0.209.0`) save leaves
+/// `site.erased` empty so the snapshot still reloads. Why: `settlement/save.rs`
+/// rejects non-empty `site.erased` before `takedowns_open()`. How: build a
+/// `0.209.0` world with `f_sign`, smash it, snapshot, and restore.
+#[test]
+fn smashing_a_sign_on_older_save_still_reloads() {
+    let mut w = furnished(Wave::of_release("0.209.0").unwrap());
+    let strong = Survivor {
+        strength: 20,
+        ..Survivor::new(data())
+    };
+    w.set_survivor(strong).unwrap();
+    for _ in 0..30 {
+        if w.map().at(SIGN).unwrap().furniture.is_none() {
+            break;
+        }
+        let _ = w.bash_at(SIGN);
+    }
+    assert!(w.map().at(SIGN).unwrap().furniture.is_none());
+    let snap = w.snapshot().unwrap();
+    let mut fresh = furnished(Wave::of_release("0.209.0").unwrap());
+    fresh.set_survivor(strong).unwrap();
+    fresh.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+}

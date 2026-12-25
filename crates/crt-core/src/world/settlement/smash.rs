@@ -1071,10 +1071,14 @@ impl<'a> World<'a> {
     }
 
     fn clear_sign(&mut self, zone: &str, at: Point) {
-        self.forget_sign(zone, at);
-        let (map, site) = self.floor_parts(zone).expect("visited floor");
-        if map.erase_sign(at) {
-            site.erased.insert(index(map, at));
+        if self.in_wave(super::gates::W_INTERIOR) {
+            self.forget_sign(zone, at);
+        }
+        if self.takedowns_open() {
+            let (map, site) = self.floor_parts(zone).expect("visited floor");
+            if map.erase_sign(at) {
+                site.erased.insert(index(map, at));
+            }
         }
     }
 

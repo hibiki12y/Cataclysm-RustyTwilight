@@ -107,6 +107,12 @@ impl<'a> World<'a> {
         let mut parts = trimmed.split(',');
         let x: i32 = parts.next()?.trim().parse().ok()?;
         let y: i32 = parts.next()?.trim().parse().ok()?;
+        if let Some(z) = parts.next() {
+            let _: i32 = z.trim().parse().ok()?;
+        }
+        if parts.next().is_some() {
+            return None;
+        }
         Some([x, y])
     }
 

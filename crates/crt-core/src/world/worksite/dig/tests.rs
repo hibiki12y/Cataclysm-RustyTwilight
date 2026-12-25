@@ -358,9 +358,22 @@ fn an_older_campaign_has_no_earth_work() {
 /// `dig_activity_actor::finish` support exhuming `t_grave`. How: save midway
 /// through exhuming `t_grave`, resume, finish, and check coffin, stat, and
 /// morale.
+fn profile() -> crate::character::CharacterProfile {
+    serde_json::from_value(serde_json::json!({
+        "scenario":"test","profession":"test","title":"test","female":false,"age":30,
+        "cash":0,"start_day":0,"location":"test",
+        "stats":{"strength":8,"dexterity":8,"intelligence":8,"perception":8},
+        "traits":[],"skills":{},"items":[],
+        "known_books":[],"points":{"stats":0,"traits":0,"skills":0}
+    }))
+    .unwrap()
+}
+
 #[test]
 fn a_grave_can_be_exhumed_across_a_save() {
     let mut world = yard();
+    let profile = profile();
+    world.enable_training(&profile).unwrap();
     set(&mut world, HOME, "t_grave");
     let weak = (DIG_PIT.plan)(
         &world,
@@ -382,7 +395,9 @@ fn a_grave_can_be_exhumed_across_a_save() {
     let report = run(&mut world, &DIG_PIT, HOME, Some(EASTWARD), 6_100);
     assert_eq!(report.end, WorkEnd::Spent);
     let saved = save(&world);
-    let mut world = load(yard(), &saved);
+    let mut fresh = yard();
+    fresh.enable_training(&profile).unwrap();
+    let mut world = load(fresh, &saved);
     let done = world.continue_work(LONG).unwrap();
     assert_eq!(done.end, WorkEnd::Finished);
     assert_eq!(at(&world, HOME), "t_pit_shallow");
@@ -396,6 +411,10 @@ fn a_grave_can_be_exhumed_across_a_save() {
         .unwrap()
         .rows()
         .any(|(e, n)| *e == Happening::ExhumesGrave && n == 1));
+    assert!(
+        save(&world).to_string().contains("morale_gravedigger"),
+        "missing morale_gravedigger in snapshot"
+    );
 }
 
 /// What: BN `ACT_DIG`, `ACT_DIG_CHANNEL`, and `ACT_CLEAR_RUBBLE` rows resume
@@ -447,22 +466,27 @@ fn act_dig_and_clear_rubble_import_and_burrow() {
         (CLEAR_RUBBLE.activities[0].read)(&world, Worker::Survivor, &saved_rubble).unwrap();
     assert_eq!(resumed_rub.order.target, Target::Square(EAST));
 
-    // BURROW clears rubble at DIG 3 speed even with no shovel tool.
+    // BURROW clears rubble at DIG 3 speed through the real work engine with no
+    // shovel, and survives a save/resume mid-job.
     let mut burrower = yard();
     burrower.enable_mutations(&["BURROW"]).unwrap();
     let mut cell = tile("t_dirt");
     cell.furniture = Some(data().furniture("f_rubble_rock").unwrap());
     burrower.edit_site(EAST, cell);
-    let plan = (CLEAR_RUBBLE.plan)(
-        &burrower,
-        &Order {
-            worker: Worker::Survivor,
-            target: Target::Square(EAST),
-            pick: String::new(),
-            tool: None,
-            answer: Answer::None,
-        },
-    )
-    .unwrap();
-    assert_eq!(plan.moves, 1_500);
+    let offer = line(&burrower, &CLEAR_RUBBLE, EAST).unwrap();
+    assert_eq!(offer.plan.unwrap().moves, 1_500);
+    assert_eq!(offer.order.tool, None);
+    let rep = burrower
+        .start_work(CLEAR_RUBBLE.id, offer.order, 500)
+        .unwrap();
+    assert_eq!(rep.end, WorkEnd::Spent);
+    let mut fresh = yard();
+    fresh.enable_mutations(&["BURROW"]).unwrap();
+    let mut resumed = load(fresh, &save(&burrower));
+    assert_eq!(resumed.continue_work(LONG).unwrap().end, WorkEnd::Finished);
+    assert!(resumed.map.at(EAST).unwrap().furniture.is_none());
+
+    // Pre-wave-3 saves record neither ExhumesGrave nor TriggersAlarm.
+    let old = yard_of(Wave::of_release("0.209.0").unwrap());
+    assert!(old.statistics().is_none());
 }

@@ -754,4 +754,110 @@ mod tests {
             .rows()
             .any(|(e, n)| *e == Happening::TriggersAlarm && n == 1));
     }
+
+    /// What: hacking a `pay_gas` console runs end-to-end through `start_work` /
+    /// `continue_work` across a save/resume, routes all tank fuel to the pump
+    /// on success, respects closed wave `0.209.0`, and `GAS_PAY` shows an
+    /// `ILLITERATE` warning note. Why: unit helpers alone do not cover the
+    /// full job dispatch and persistence path. How: run `hack_lock` with high
+    /// computer skill, save midway, resume, and verify fuel transfer.
+    #[test]
+    fn hacking_pay_gas_end_to_end_and_illiterate_note() {
+        let data = Catalog::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json"),
+        )
+        .unwrap();
+        let make = |wave: Wave, illiterate: bool| {
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": ["p.c.t"],
+                "fill_ter": "t_floor",
+                "terrain": {"p": "t_gas_pump", "t": "t_gas_tank"},
+                "furniture": {"c": "f_aut_gas_console"}
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+            w.enable_wave(wave).unwrap();
+            w.set_survivor(crate::Survivor::new(&data)).unwrap();
+            let bag = StartingItem {
+                id: "backpack".into(),
+                count: 1,
+                ..StartingItem::default()
+            };
+            let tool = StartingItem {
+                id: "electrohack".into(),
+                count: 1,
+                flags: ["no_auto_equip".into()].into(),
+                ..StartingItem::default()
+            };
+            let cell = StartingItem {
+                id: "light_battery_cell".into(),
+                count: 1,
+                charges: Some(100),
+                flags: ["no_auto_equip".into()].into(),
+                ..StartingItem::default()
+            };
+            let profile: crate::character::CharacterProfile =
+                serde_json::from_value(serde_json::json!({
+                    "scenario":"test","profession":"test","title":"test","female":false,"age":30,
+                    "cash":0,"start_day":0,"location":"test",
+                    "stats":{"strength":8,"dexterity":8,"intelligence":8,"perception":8},
+                    "traits": if illiterate { vec!["ILLITERATE"] } else { vec![] },
+                    "skills":{"computer":20},
+                    "items":[bag, tool, cell],
+                    "known_books":[],"points":{"stats":0,"traits":0,"skills":0}
+                }))
+                .unwrap();
+            w.equip_profile(&profile).unwrap();
+            let cell = data.item_kind("light_battery_cell").unwrap();
+            let cid = w.instances().find(|it| it.kind == cell).unwrap().id;
+            w.set_initial_charge(cid, 100).unwrap();
+            if illiterate {
+                w.enable_mutations(&["ILLITERATE"]).unwrap();
+            }
+            w.enable_training(&profile).unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.enable_lifecycle(5).unwrap();
+            w.enable_senses(Calendar::default()).unwrap();
+            let fuel = data.item_kind("gasoline").unwrap();
+            w.place_loose_liquid(Point { x: 4, y: 0 }, fuel, 5_000, None)
+                .unwrap();
+            w
+        };
+        let console = Point { x: 2, y: 0 };
+        let old = make(Wave::of_release("0.209.0").unwrap(), false);
+        assert!(old
+            .work_offers(Worker::Survivor, &Target::Square(console))
+            .iter()
+            .all(|o| o.job.id != "hack_lock"));
+
+        let mut illit = make(Wave::CURRENT, true);
+        let cash = data.item_kind("cash_card").unwrap();
+        let card = illit.give_starting_item(cash).unwrap();
+        illit.set_initial_charge(card, 10_000).unwrap();
+        let gas_offer = illit
+            .work_offers(Worker::Survivor, &Target::Square(console))
+            .into_iter()
+            .find(|o| o.job.id == "pay_gas" && o.order.pick == "buy/1")
+            .unwrap();
+        let mut ord = gas_offer.order;
+        ord.answer = crate::work::Answer::Amount(1);
+        let note = (gas_offer.job.plan)(&illit, &ord).unwrap().note.unwrap().en;
+        assert!(note.contains("illiterate"), "{note}");
+
+        let mut w = make(Wave::CURRENT, false);
+        let offer = w
+            .work_offers(Worker::Survivor, &Target::Square(console))
+            .into_iter()
+            .find(|o| o.job.id == "hack_lock")
+            .unwrap();
+        let rep = w.start_work("hack_lock", offer.order, 1_000).unwrap();
+        assert_eq!(rep.end, crate::work::WorkEnd::Spent);
+        let snap = w.snapshot().unwrap();
+        let mut resumed = make(Wave::CURRENT, false);
+        resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        let done = resumed.continue_work(100_000).unwrap();
+        assert_eq!(done.end, crate::work::WorkEnd::Finished);
+        assert_eq!(resumed.fuel_units(Point { x: 0, y: 0 }), 5_000);
+        assert_eq!(resumed.fuel_units(Point { x: 4, y: 0 }), 0);
+    }
 }

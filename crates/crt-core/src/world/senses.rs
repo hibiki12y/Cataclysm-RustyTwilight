@@ -677,6 +677,35 @@ impl World<'_> {
             .collect()
     }
 
+    /// Heard volume of the sound emitted at `origin` with `volume` and `at`,
+    /// as perceived at `target`, ignoring unrelated noises and footsteps.
+    pub(in crate::world) fn noise_volume_from(
+        &self,
+        origin: Point,
+        target: Point,
+        volume: u8,
+        at: u64,
+    ) -> u8 {
+        let Some(senses) = self.senses.as_ref() else {
+            return volume;
+        };
+        let raw = senses
+            .here
+            .sounds
+            .iter()
+            .filter(|n| n.at == at && n.position == origin && n.volume == volume)
+            .filter_map(|n| n.field.get(&target).copied())
+            .max()
+            .unwrap_or(0);
+        if target != self.player {
+            raw
+        } else if self.keen_senses() {
+            self.heard_volume(raw)
+        } else {
+            (f32::from(raw) * self.mutation_modifiers().hearing_modifier) as u8
+        }
+    }
+
     pub(in crate::world) fn noise(&mut self, position: Point, volume: u8, at: u64) {
         self.noises(position, volume, at, 1);
     }

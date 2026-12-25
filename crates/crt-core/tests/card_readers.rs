@@ -219,6 +219,61 @@ fn the_hub_reader_swallows_a_science_card_and_breaks() {
     assert!(offer(&w, "swipe_id").is_none());
 }
 
+/// What: swiping the Hub 01 reader reports an intercom reply when a
+/// `robofac_intercom` NPC stands within 10 tiles, and silence when at distance
+/// 10 or more. Why: BN `iexamine::cardreader_robofac` calls `intercom()`
+/// which checks `rl_dist < 10`. How: spawn `robofac_intercom` at `(13, 3)`
+/// (distance 9 from `AT`) and `(14, 3)` (distance 10) on a wide map.
+#[test]
+fn the_hub_reader_answers_only_when_intercom_is_within_ten_tiles() {
+    let build = |npc_x: u16| {
+        let rows = vec![".".repeat(18); 7];
+        let mut rows = rows;
+        rows[3].replace_range(4..5, "R");
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": rows,
+            "fill_ter": "t_floor",
+            "terrain": {"R": "t_card_robofac"},
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), HOME).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.enable_settlement(Calendar::default()).unwrap();
+        w.set_survivor(Survivor::new(data())).unwrap();
+        let profile: CharacterProfile = serde_json::from_value(json!({
+            "scenario":"test","profession":"test","title":"test","female":false,"age":30,
+            "cash":0,"start_day":0,"location":"test",
+            "stats":{"strength":8,"dexterity":8,"intelligence":8,"perception":8},
+            "traits":[],"skills":{},"items":[],
+            "known_books":[],"points":{"stats":0,"traits":0,"skills":0}
+        }))
+        .unwrap();
+        w.enable_training(&profile).unwrap();
+        w.enable_community(data().community_catalog().unwrap())
+            .unwrap();
+        let card = data().item_kind("id_science").unwrap();
+        w.give_starting_item(card).unwrap();
+        w.spawn_npc("robofac_intercom", Point { x: npc_x, y: 3 })
+            .unwrap();
+        w
+    };
+    let mut near = build(13);
+    let r_near = run(&mut near, "swipe_id");
+    assert_eq!(
+        said(&r_near),
+        [
+            "The card reader short circuits!",
+            "Someone responds through the intercom."
+        ]
+    );
+    let mut far = build(14);
+    let r_far = run(&mut far, "swipe_id");
+    assert_eq!(
+        said(&r_far),
+        ["The card reader short circuits!", "No one responds."]
+    );
+}
+
 /// What: a military card releases a plutonium generator. Why: BN
 /// `cardreader_plutgen`. How: without the card first, then with it.
 #[test]

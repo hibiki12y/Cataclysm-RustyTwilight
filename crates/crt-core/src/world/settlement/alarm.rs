@@ -41,7 +41,7 @@ impl World<'_> {
             && self.map.at(p).is_some_and(|c| has_flag(c, "ALARMED"));
         if rings {
             self.noise(p, VOLUME, self.elapsed_moves);
-            if self.senses.is_none() || self.sound_at(self.player) > 0 {
+            if self.noise_volume_from(p, self.player, VOLUME, self.elapsed_moves) > 0 {
                 self.note_alarm();
             }
         }
@@ -130,9 +130,16 @@ mod tests {
         w.enable_settlement(noon).unwrap();
         w.enable_lifecycle(5).unwrap();
         w.enable_senses(noon).unwrap();
+        // Unrelated loud noise right at the survivor must not make the distant
+        // alarm appear audible.
+        w.noise(player, 90, w.elapsed_moves);
+        assert!(w.sound_at(player) > 0);
         w.bash_with_force(Point { x: 0, y: 0 }, 100).unwrap();
         assert!(w.sound_at(Point { x: 0, y: 0 }) > 0);
-        assert_eq!(w.sound_at(player), 0);
+        assert_eq!(
+            w.noise_volume_from(Point { x: 0, y: 0 }, player, super::VOLUME, w.elapsed_moves),
+            0
+        );
         assert!(!w.alarm_sounded_since(0));
         assert!(!w.event_queued(TimedEventKind::Wanted));
     }

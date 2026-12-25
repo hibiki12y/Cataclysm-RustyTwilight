@@ -305,22 +305,24 @@ impl Map<'_> {
             .map(|entry| &entry.note)
     }
 
-    /// Remove and return every vehicle placement noted on this map.
+    /// Remove and return every vehicle placement noted on this map, preserving
+    /// the original order of both taken and remaining entries.
     pub(crate) fn take_vehicles(&mut self) -> Vec<Annotation> {
         let is_vehicle = |a: &Annotation| matches!(a.note, Note::Vehicle(_));
         if !self.annotations.0.iter().any(is_vehicle) {
             return Vec::new();
         }
-        let mut taken = Vec::new();
         let all = Arc::make_mut(&mut self.annotations.0);
-        let mut i = 0;
-        while i < all.len() {
-            if is_vehicle(&all[i]) {
-                taken.push(all.swap_remove(i));
+        let mut kept = Vec::with_capacity(all.len());
+        let mut taken = Vec::new();
+        for entry in std::mem::take(all) {
+            if is_vehicle(&entry) {
+                taken.push(entry);
             } else {
-                i += 1;
+                kept.push(entry);
             }
         }
+        *all = kept;
         taken
     }
 

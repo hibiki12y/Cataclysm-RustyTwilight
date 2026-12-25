@@ -123,8 +123,8 @@ fn dry(world: &World<'_>) -> Result<(), Words> {
     Ok(())
 }
 
-/// The DIG level of the tool of the order, or the best carried tool when an
-/// imported BN activity did not record a tool id.
+/// The DIG level of the tool of the order, or the best reachable tool when
+/// an imported BN activity or `BURROW` rubble clear did not record a tool id.
 fn dig_level(world: &World<'_>, order: &Order) -> Option<i16> {
     let recipes = world.map.catalog().recipe_catalog().ok()?;
     if let Some(id) = order.tool {
@@ -133,7 +133,7 @@ fn dig_level(world: &World<'_>, order: &Order) -> Option<i16> {
     }
     world
         .instances()
-        .filter(|it| it.position.is_none())
+        .filter(|it| it.position.map_or(true, |p| world.can_access_items(p)))
         .filter_map(|it| recipes.quality(world.item_id(it.kind), "DIG"))
         .max()
 }
@@ -815,7 +815,9 @@ pub(super) const CLEAR_RUBBLE: Job = Job {
             })
         },
     }],
-    tools: &[Tool::Quality("DIG", 2)],
+    // Leave `tools` empty so `BURROW` can clear rubble without a shovel;
+    // `plan` enforces either `BURROW` or a reachable `DIG >= 2` tool.
+    tools: &[],
     choices: |world, worker, target| offered(world, worker, target, Ask::Nothing, rubble),
     plan: |world, order| {
         fit(world)?;
