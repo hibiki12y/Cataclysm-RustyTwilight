@@ -194,3 +194,42 @@ fn an_older_campaign_has_no_interior_jobs() {
     let jobs = ["light_switch", "write_sign", "slot_machine"];
     assert!(w.nearby_offers().iter().all(|o| !jobs.contains(&o.job.id)));
 }
+
+/// What: smashing a sign clears its player-written text so a rebuilt sign
+/// does not show stale graffiti, and an illiterate survivor sees a warning
+/// note when planning to interact with a sign that has text. Why: BN
+/// `delete_signage` runs on destruction and `iexamine::sign` warns
+/// `ILLITERATE` players. How: write on `SIGN`, smash it, replace `f_sign`,
+/// verify `written_sign` is `None`, and check the `Plan.note` for
+/// `ILLITERATE`.
+#[test]
+fn smashing_a_sign_clears_text_and_illiterate_gets_warning() {
+    let mut w = furnished(Wave::CURRENT);
+    let strong = Survivor {
+        strength: 20,
+        ..Survivor::new(data())
+    };
+    w.set_survivor(strong).unwrap();
+    w.enable_mutations(&["ILLITERATE"]).unwrap();
+    let pen = data().item_kind("pen").unwrap();
+    w.give_starting_item(pen).unwrap();
+    act(&mut w, "write_sign", SIGN, Answer::Text("Hazard".into()));
+    assert_eq!(w.written_sign(SIGN), Some("Hazard"));
+    let offer = w
+        .nearby_offers()
+        .into_iter()
+        .find(|o| o.job.id == "write_sign" && o.order.target == Target::Square(SIGN))
+        .unwrap();
+    let note = offer.plan.unwrap().note.unwrap().en;
+    assert!(note.contains("illiterate"), "{note}");
+    for _ in 0..30 {
+        if w.map().at(SIGN).unwrap().furniture.is_none() {
+            break;
+        }
+        let _ = w.bash_at(SIGN);
+    }
+    assert!(w.map().at(SIGN).unwrap().furniture.is_none());
+    assert_eq!(w.written_sign(SIGN), None);
+    let saved = serde_json::to_string(&w.snapshot().unwrap()).unwrap();
+    assert!(!saved.contains("Hazard"), "{saved}");
+}

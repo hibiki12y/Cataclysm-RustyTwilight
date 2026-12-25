@@ -186,3 +186,51 @@ fn an_earlier_campaign_keeps_its_silence() {
     assert!(!w.alarm_sounded_since(0));
     assert!(police(&w).is_empty());
 }
+
+/// What: smashing a nearby alarmed tile increments `triggers_alarm`, while
+/// shooting does not. Why: BN records `triggers_alarm` in `bash_ter_furn`
+/// (when `rl_dist <= 3`), whereas `map::shoot` does not send the event. How:
+/// trigger each path and check the statistic catalog value across a save.
+#[test]
+fn triggers_alarm_stat_matches_bn_bash_and_shot() {
+    let triggers = |w: &World<'_>| {
+        w.statistics()
+            .unwrap()
+            .rows()
+            .find(|(e, _)| **e == crt_core::Happening::TriggersAlarm)
+            .map_or(0, |(_, n)| n)
+    };
+    let mut w = door(Wave::CURRENT);
+    assert_eq!(triggers(&w), 0);
+    w.bash_at(AT).unwrap();
+    assert_eq!(triggers(&w), 1);
+    let mut resumed = door(Wave::CURRENT);
+    resumed
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    assert_eq!(triggers(&resumed), 1);
+
+    // Shooting calls the police without recording `triggers_alarm`.
+    let from = Point { x: 0, y: 3 };
+    let mut shooter = world_at("t_window_alarm", None, Wave::CURRENT, from);
+    let beside = Point { x: 0, y: 2 };
+    for id in ["glock_19", "glockmag", "9mm"] {
+        let item = shooter.place_single_by_id(beside, id).unwrap();
+        shooter.apply(Action::Pickup(item));
+        if id == "glock_19" && !shooter.instance(item).unwrap().equipped {
+            shooter.apply(Action::ToggleInstance(item));
+        }
+    }
+    for _ in 0..3 {
+        shooter.apply(Action::Reload);
+    }
+    for _ in 0..5 {
+        let start = shooter.elapsed_moves();
+        assert_eq!(shooter.apply(Action::Shoot(AT)), Outcome::Fired);
+        if shooter.alarm_sounded_since(start) {
+            assert_eq!(triggers(&shooter), 0);
+            return;
+        }
+    }
+    panic!("no shot touched the alarmed glass");
+}
