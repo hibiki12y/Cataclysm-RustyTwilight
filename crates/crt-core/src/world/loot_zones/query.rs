@@ -366,6 +366,41 @@ impl World<'_> {
         with.iter().any(takes) && without.iter().all(takes)
     }
 
+    /// Evaluate `filters × items` in row-major order, parallelizing when the
+    /// matrix reaches `256` pairs and `opts.threads > 1`.
+    pub fn filter_matches_matrix(&self, filters: &[&str], items: &[LootItem]) -> Vec<bool> {
+        self.filter_matches_matrix_with_options(
+            filters,
+            items,
+            crate::parallel::Options::new(crate::parallel::PoolKind::Turn),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn filter_matches_matrix_with_options(
+        &self,
+        filters: &[&str],
+        items: &[LootItem],
+        opts: crate::parallel::Options,
+    ) -> Vec<bool> {
+        let total = filters.len().saturating_mul(items.len());
+        if total < 256 || items.is_empty() || opts.threads <= 1 {
+            let mut out = Vec::with_capacity(total);
+            for &filter in filters {
+                for item in items {
+                    out.push(self.filter_matches(filter, item));
+                }
+            }
+            return out;
+        }
+        let cols = items.len();
+        crate::parallel::par_map_range(total, opts, |idx| {
+            let filter = filters[idx / cols];
+            let item = &items[idx % cols];
+            self.filter_matches(filter, item)
+        })
+    }
+
     fn term_matches(&self, term: &str, item: &LootItem) -> bool {
         let catalog: &Catalog = self.map().catalog();
         let id = self.item_id(item.item);
@@ -470,5 +505,60 @@ mod tests {
         let found = w.loot_item(id).unwrap();
         assert!(found.corpse);
         assert_eq!(found.name, "zombie corpse");
+    }
+
+    /// What: parallel `filter_matches_matrix_with_options` matches sequential
+    /// `filter_matches` bit-for-bit across `T in [1, 2, 7, 32]` and
+    /// `DispatchOrder::Reverse` above the 256-pair grain threshold.
+    /// Why: `[SAFE-PARALLEL-9]` batches loot-filter matrices deterministically.
+    #[test]
+    fn filter_matches_matrix_matches_single_thread_across_thread_counts() {
+        use crate::parallel::{DispatchOrder, Options, PoolKind};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+        let data = Catalog::load(&root).unwrap();
+        let spec: MapSpec =
+            serde_json::from_value(serde_json::json!({"rows":["...."],"fill_ter":"t_floor"}))
+                .unwrap();
+        let mut w = World::new(spec.build(&data).unwrap(), Point { x: 1, y: 0 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&data)).unwrap();
+        let mut items = Vec::new();
+        for name in ["rock", "rag", "2x4", "bottle_plastic"] {
+            let id = w.give_starting_item(data.item_kind(name).unwrap()).unwrap();
+            let base = w.loot_item(id).unwrap();
+            for _ in 0..8 {
+                items.push(base.clone());
+            }
+        }
+        let filters = [
+            "rock",
+            "-rock",
+            "rag, 2x4",
+            "m:wood",
+            "M:plastic",
+            "c:other",
+            "rock, bottle",
+            "-rag, -2x4",
+            "b:bottle;plastic",
+        ];
+        assert!(filters.len() * items.len() >= 256);
+        let baseline = w.filter_matches_matrix_with_options(
+            &filters,
+            &items,
+            Options::new(PoolKind::Turn).with_threads(1),
+        );
+        for threads in [1, 2, 7, 32] {
+            for order in [DispatchOrder::Forward, DispatchOrder::Reverse] {
+                let got = w.filter_matches_matrix_with_options(
+                    &filters,
+                    &items,
+                    Options::new(PoolKind::Turn)
+                        .with_threads(threads)
+                        .with_order(order)
+                        .with_grain(17),
+                );
+                assert_eq!(got, baseline, "threads={threads} order={order:?}");
+            }
+        }
     }
 }

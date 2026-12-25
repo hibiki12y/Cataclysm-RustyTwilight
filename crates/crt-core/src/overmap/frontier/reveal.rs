@@ -85,11 +85,112 @@ impl Frontier {
                 .select_base(catalog, maps, coord)
                 .is_ok_and(|region| any_target(targets, &region.map_id))
     }
+
+    /// Evaluate [`Self::shows`] across a batch of coordinates, returning the
+    /// matching coordinates in their exact input order.
+    pub fn shows_batch(
+        &self,
+        catalog: &Catalog,
+        maps: &MapLibrary,
+        coords: &[RegionCoord],
+        targets: &[TerrainTarget],
+    ) -> Vec<RegionCoord> {
+        self.shows_batch_with_options(
+            catalog,
+            maps,
+            coords,
+            targets,
+            crate::parallel::Options::new(crate::parallel::PoolKind::Batch),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn shows_batch_with_options(
+        &self,
+        catalog: &Catalog,
+        maps: &MapLibrary,
+        coords: &[RegionCoord],
+        targets: &[TerrainTarget],
+        opts: crate::parallel::Options,
+    ) -> Vec<RegionCoord> {
+        if coords.len() < 4 || opts.threads <= 1 {
+            return coords
+                .iter()
+                .copied()
+                .filter(|&coord| self.shows(catalog, maps, coord, targets))
+                .collect();
+        }
+        let hits = crate::parallel::par_map_indexed(coords, opts, |_, &coord| {
+            self.shows(catalog, maps, coord, targets)
+        });
+        coords
+            .iter()
+            .copied()
+            .zip(hits)
+            .filter_map(|(coord, hit)| hit.then_some(coord))
+            .collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parallel::{DispatchOrder, Options, PoolKind};
+    use std::{path::Path, sync::OnceLock};
+
+    fn data() -> (&'static Catalog, &'static MapLibrary) {
+        static LOADED: OnceLock<(Catalog, MapLibrary)> = OnceLock::new();
+        let (catalog, maps) = LOADED.get_or_init(|| {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/json");
+            Catalog::load_with_start_maps(&root).unwrap()
+        });
+        (catalog, maps)
+    }
+
+    /// What: parallel `shows_batch_with_options` returns the exact same ordered
+    /// coordinates as sequential `shows` across `T in [1, 2, 7, 32]` and
+    /// `DispatchOrder::Reverse`.
+    /// Why: `[SAFE-PARALLEL-8]` evaluates region candidates concurrently while
+    /// preserving canonical coordinate order.
+    #[test]
+    fn shows_batch_matches_single_thread_across_thread_counts() {
+        let (catalog, maps) = data();
+        let frontier = Frontier::new(42);
+        let targets = [
+            target("road", OterMatch::Contains),
+            target("house", OterMatch::Contains),
+            target("forest", OterMatch::Prefix),
+        ];
+        let mut coords = Vec::new();
+        for y in -4..=4 {
+            for x in -4..=4 {
+                coords.push(RegionCoord { x, y });
+            }
+        }
+        let baseline = frontier.shows_batch_with_options(
+            catalog,
+            maps,
+            &coords,
+            &targets,
+            Options::new(PoolKind::Batch).with_threads(1),
+        );
+        assert!(!baseline.is_empty());
+        for threads in [1, 2, 7, 32] {
+            for order in [DispatchOrder::Forward, DispatchOrder::Reverse] {
+                let got = frontier.shows_batch_with_options(
+                    catalog,
+                    maps,
+                    &coords,
+                    &targets,
+                    Options::new(PoolKind::Batch)
+                        .with_threads(threads)
+                        .with_order(order)
+                        .with_grain(3),
+                );
+                assert_eq!(got, baseline, "threads={threads} order={order:?}");
+            }
+        }
+    }
 
     fn target(name: &str, matching: OterMatch) -> TerrainTarget {
         TerrainTarget {

@@ -113,6 +113,11 @@ impl Ground {
         self.batches.get(&id).is_some_and(|b| b.units() == 1)
     }
 
+    /// True if any parked ground batch satisfies `pred`.
+    pub(in crate::world) fn has_ground_batch(&self, pred: impl Fn(&Batch) -> bool) -> bool {
+        self.batches.values().any(pred)
+    }
+
     /// Make each unit on the chosen squares a batch of its own, and name them.
     pub(in crate::world) fn set_apart_within(
         &mut self,

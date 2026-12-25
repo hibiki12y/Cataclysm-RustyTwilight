@@ -36,6 +36,20 @@ impl World<'_> {
     /// Advance up to [`MAX_PARKED_ZONES`] parked zones that are behind `to`,
     /// picking the oldest timestamps first (tie-broken by zone id).
     pub(super) fn advance_parked_fields(&mut self, to: u64) {
+        self.advance_parked_fields_with_options(
+            to,
+            crate::parallel::Options::new(crate::parallel::PoolKind::Turn),
+        );
+    }
+
+    /// Parallel-capable variant of [`Self::advance_parked_fields`]. Detached
+    /// non-fire, rain-no-op zones step concurrently using their independent
+    /// per-zone `zone_seed` streams when at least `4` zones qualify.
+    pub(super) fn advance_parked_fields_with_options(
+        &mut self,
+        to: u64,
+        opts: crate::parallel::Options,
+    ) {
         if !self.in_wave(gates::SM_PARKED_FIELDS)
             || self.environment.is_none()
             || self.zones.parked.is_empty()
@@ -53,7 +67,122 @@ impl World<'_> {
             .collect();
         due.sort();
         due.truncate(MAX_PARKED_ZONES);
-        for (_, id) in due {
+        if opts.threads <= 1 || due.len() < 4 {
+            for (_, id) in due {
+                self.parked_tick(&id, to);
+            }
+            return;
+        }
+
+        struct ParkedJob {
+            id: String,
+            from: u64,
+            target: u64,
+            fields: Fields,
+        }
+
+        let (calendar, seed, hazards) = {
+            let e = self.environment.as_ref().expect("enabled");
+            (e.calendar, e.seed, e.hazards.is_some())
+        };
+        let fuel = self.burns_fuel();
+        let habits = Habits { hazards, fuel };
+        let trap_rain = self.trap_effects_enabled();
+        let catalog = self.map.catalog();
+        let mut parallel_jobs = Vec::new();
+        let mut serial_due: Vec<(u64, String)> = Vec::new();
+        for (from, id) in due {
+            let cap = (from / MINUTE).saturating_add(MAX_PARKED_MINUTES) * MINUTE;
+            let target = to.min(cap);
+            if from / MINUTE == target / MINUTE {
+                if let Some(e) = &mut self.environment {
+                    if let Some(saved) = e.parked.get(&id) {
+                        if !fuel || !saved.has_fire_cached() {
+                            e.parked_at.insert(id, target);
+                            continue;
+                        }
+                    }
+                }
+                serial_due.push((from, id));
+                continue;
+            }
+            let may_collect_rain = trap_rain
+                && self.zones.parked[&id].ground.has_ground_batch(|b| {
+                    b.position.is_some()
+                        && self
+                            .item_definition(b.kind)
+                            .is_some_and(|d| d.container.is_some())
+                });
+            if may_collect_rain {
+                serial_due.push((from, id));
+                continue;
+            }
+            let existing = self
+                .environment
+                .as_mut()
+                .expect("enabled")
+                .parked
+                .remove(&id);
+            let mut saved = match existing {
+                Some(fields) => std::sync::Arc::try_unwrap(fields).unwrap_or_else(|a| (*a).clone()),
+                None => Fields::new(&self.zones.parked[&id].map, fuel),
+            };
+            saved.refresh_fire();
+            if fuel && saved.has_fire() {
+                self.environment
+                    .as_mut()
+                    .expect("enabled")
+                    .parked
+                    .insert(id.clone(), std::sync::Arc::new(saved));
+                serial_due.push((from, id));
+                continue;
+            }
+            if saved.cells.is_empty() {
+                let e = self.environment.as_mut().expect("enabled");
+                e.parked.insert(id.clone(), std::sync::Arc::new(saved));
+                e.parked_at.insert(id, target);
+                continue;
+            }
+            parallel_jobs.push(ParkedJob {
+                id,
+                from,
+                target,
+                fields: saved,
+            });
+        }
+
+        if parallel_jobs.len() >= 4 {
+            let parked_zones = &self.zones.parked;
+            crate::parallel::par_for_chunks_mut(&mut parallel_jobs, opts, |_, chunk| {
+                for job in chunk {
+                    let start_min = job.from / MINUTE;
+                    let end_min = job.target / MINUTE;
+                    let zseed = zone_seed(seed, &job.id);
+                    let map = &parked_zones[&job.id].map;
+                    for minute in (start_min + 1)..=end_min {
+                        let weather = catalog.weather_at(calendar, seed, minute * MINUTE);
+                        let mut field_rng = Random(zseed ^ 0x6669_656c_6473_0000 ^ minute);
+                        job.fields.tick(map, &weather, &mut field_rng, habits);
+                    }
+                    job.fields.refresh_fire();
+                }
+            });
+            let e = self.environment.as_mut().expect("enabled");
+            for job in parallel_jobs {
+                e.parked
+                    .insert(job.id.clone(), std::sync::Arc::new(job.fields));
+                e.parked_at.insert(job.id, job.target);
+            }
+        } else {
+            let e = self.environment.as_mut().expect("enabled");
+            for job in parallel_jobs {
+                e.parked
+                    .insert(job.id.clone(), std::sync::Arc::new(job.fields));
+                serial_due.push((job.from, job.id));
+            }
+            serial_due.sort();
+        }
+        for (_, id) in serial_due {
             self.parked_tick(&id, to);
         }
     }
@@ -459,5 +588,77 @@ mod tests {
             )
             .unwrap()
         );
+    }
+
+    /// What: advancing 10 parked zones (8 non-fire, 1 burning fire, 1 empty)
+    /// across 2 hours via `advance_parked_fields_with_options` yields
+    /// byte-identical `Fields` and `WorldSnapshot` JSON for
+    /// `T in [1, 2, 7, 32]` and `DispatchOrder::Reverse`.
+    /// Why: `[SAFE-PARALLEL-7]` steps detached non-fire, rain-no-op zones
+    /// concurrently using their independent `zone_seed` PRNG streams.
+    #[test]
+    fn parallel_parked_fields_matches_single_thread_across_thread_counts() {
+        use crate::parallel::{DispatchOrder, Options, PoolKind};
+        let make_multi = || {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": vec!["....."; 5],
+                "fill_ter": "t_pavement",
+            }))
+            .unwrap();
+            let mut w =
+                World::new(spec.build(data()).unwrap(), crate::Point { x: 2, y: 2 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(crate::Survivor::new(data())).unwrap();
+            w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 99)
+                .unwrap();
+            for i in 0..10_usize {
+                let id = format!("zone_{i:02}");
+                let mut other = spec.build(data()).unwrap();
+                other.set_elevation(0);
+                w.zones.parked.insert(
+                    id.clone(),
+                    std::sync::Arc::new(crate::world::zones::Zone {
+                        map: other,
+                        player: crate::Point { x: 2, y: 2 },
+                        ground: Default::default(),
+                        monsters: Vec::new(),
+                        unplaced: 0,
+                        charger: None,
+                        paused_at: 0,
+                    }),
+                );
+                let mut fields = Fields::default();
+                if i < 8 {
+                    fields.add(i as u32 % 25, FieldKind::Blood, 2);
+                    fields.add((i as u32 + 3) % 25, FieldKind::Smoke, 3);
+                } else if i == 8 {
+                    fields.add(12, FieldKind::Fire, 2);
+                }
+                fields.refresh_fire();
+                let e = w.environment.as_mut().unwrap();
+                e.parked.insert(id.clone(), std::sync::Arc::new(fields));
+                e.parked_at.insert(id, 0);
+            }
+            w
+        };
+        let end = 120 * MINUTE;
+        let mut baseline = make_multi();
+        baseline
+            .advance_parked_fields_with_options(end, Options::new(PoolKind::Turn).with_threads(1));
+        let baseline_json = serde_json::to_vec(&baseline.snapshot().unwrap()).unwrap();
+        for threads in [1, 2, 7, 32] {
+            for order in [DispatchOrder::Forward, DispatchOrder::Reverse] {
+                let mut w = make_multi();
+                w.advance_parked_fields_with_options(
+                    end,
+                    Options::new(PoolKind::Turn)
+                        .with_threads(threads)
+                        .with_order(order)
+                        .with_grain(2),
+                );
+                let got_json = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+                assert_eq!(got_json, baseline_json, "threads={threads} order={order:?}");
+            }
+        }
     }
 }
