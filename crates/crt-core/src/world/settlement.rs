@@ -475,6 +475,12 @@ impl<'a> World<'a> {
         self.settlement.as_ref()?.zones.get(self.active_zone())
     }
 
+    #[cfg(test)]
+    pub(in crate::world) fn site_fixture_counts(&self) -> (usize, usize) {
+        self.site()
+            .map_or((0, 0), |s| (s.fluid_tanks.len(), s.devices.len()))
+    }
+
     fn site_mut(&mut self) -> &mut Site {
         let id = self.zones.active.as_deref().unwrap_or("valley");
         self.settlement
@@ -567,6 +573,40 @@ impl<'a> World<'a> {
     pub(in crate::world) fn set_site_tile(&mut self, p: Point, cell: Cell<'a>) {
         let id = self.active_zone().to_owned();
         self.edit_floor(&id, p, cell).expect("visited zone");
+    }
+
+    /// Synchronize settlement fixture caches after a spell edits `p` directly
+    /// on `self.map` (without going through `Site::set_tile`).
+    pub(in crate::world) fn sync_site_fixture(&mut self, p: Point, old: Cell<'a>, cell: Cell<'a>) {
+        if self.settlement.is_none() {
+            return;
+        }
+        let i = index(&self.map, p);
+        let id = self.active_zone().to_owned();
+        if let Some(site) = self.settlement.as_mut().and_then(|s| s.zones.get_mut(&id)) {
+            site.update_fixture(i, old, cell);
+            site.stored_kj = site.stored_kj.min(site.capacity());
+        }
+        if self
+            .settlement
+            .as_ref()
+            .is_some_and(|s| s.fluid_networks.is_some())
+        {
+            self.prune_fluid_tanks();
+        }
+    }
+
+    /// Refresh scanned fixture indexes after `restore_spell_terrain` replays
+    /// furniture changes onto `map` following `restore_site`.
+    pub(in crate::world) fn rescan_site_fixtures(&mut self, zone: &str, map: &Map<'a>) {
+        let Some(site) = self.settlement.as_mut().and_then(|s| s.zones.get_mut(zone)) else {
+            return;
+        };
+        let scanned = Site::scan(map);
+        site.devices = scanned.devices;
+        site.countdowns = scanned.countdowns;
+        site.fluid_tanks = scanned.fluid_tanks;
+        site.fluid_rules = scanned.fluid_rules;
     }
 
     /// Change a tile of any visited floor. Crops of a tile that turns into

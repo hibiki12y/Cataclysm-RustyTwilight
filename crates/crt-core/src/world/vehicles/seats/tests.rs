@@ -197,3 +197,131 @@ fn teleport_from_coasting_vehicle_clears_coast_and_restores() {
     assert!(restored.boarded_vehicle().is_none());
     assert!(restored.vehicle(1).unwrap().systems.coast.is_none());
 }
+
+/// What: `leave_vehicle_on_teleport` cancels active `autodrive` when
+/// unboarding, and aborts cleanly (leaving driver and passenger unchanged) if
+/// a passenger on a non-treadable seat has no free exit tile. Why: Pass 2
+/// `#319` P1-1(b) (`seats.rs` left `autodrive` active and ignored `set_down`
+/// errors). How: (a) start autodrive on a bicycle and teleport off, checking
+/// `autodrive.is_none()` and snapshot restore; (b) surround a bicycle seat
+/// holding a passenger on a non-treadable seat (`unwalkable`) and confirm
+/// `leave_vehicle_on_teleport()` returns `false` with state intact.
+#[test]
+fn leave_vehicle_on_teleport_cancels_autodrive_and_aborts_stranded_passenger() {
+    let data = crate::catalog::checkout::data();
+    let initial = || {
+        let rows = vec!["........................."; 25];
+        let spec: crate::MapSpec =
+            serde_json::from_value(serde_json::json!({ "rows": rows, "fill_ter": "t_floor" }))
+                .unwrap();
+        let mut w = World::new(spec.build(data).unwrap(), Point { x: 12, y: 11 }).unwrap();
+        w.enable_wave(crate::Wave::CURRENT).unwrap();
+        w.seed_combat(42);
+        w.set_survivor(crate::Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_combat().unwrap();
+        w.enable_ranged().unwrap();
+        w.enable_lifecycle(42).unwrap();
+        w.enable_senses(crate::Calendar::default()).unwrap();
+        w.enable_vehicles(data.vehicle_catalog().unwrap(), crate::Calendar::default())
+            .unwrap();
+        w.spawn_vehicle("bicycle", Point { x: 12, y: 12 }, East, 0)
+            .unwrap();
+        w
+    };
+    let mut w = initial();
+    w.vehicle_action(1, Board).unwrap();
+    w.vehicle_action(1, Start).unwrap();
+    w.start_autodrive(1, Point { x: 20, y: 12 }).unwrap();
+    assert!(w.vehicle(1).unwrap().systems.autodrive.is_some());
+    assert!(w.leave_vehicle_on_teleport());
+    assert!(w.boarded_vehicle().is_none());
+    assert!(w.vehicle(1).unwrap().systems.autodrive.is_none());
+    let snap = w.snapshot().unwrap();
+    initial()
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+
+    // Boxed-in passenger on a non-treadable mount aborts teleport atomically.
+    let mut w = {
+        let rows = vec!["###########"; 11];
+        let spec: crate::MapSpec = serde_json::from_value(serde_json::json!({
+            "rows": rows,
+            "fill_ter": "t_floor",
+        }))
+        .unwrap();
+        let mut cw = World::new(spec.build(data).unwrap(), Point { x: 5, y: 3 }).unwrap();
+        cw.enable_wave(crate::Wave::CURRENT).unwrap();
+        cw.seed_combat(42);
+        cw.set_survivor(crate::Survivor::new(data)).unwrap();
+        cw.enable_injuries().unwrap();
+        cw.enable_combat().unwrap();
+        cw.enable_senses(crate::Calendar::default()).unwrap();
+        cw.enable_vehicles(data.vehicle_catalog().unwrap(), crate::Calendar::default())
+            .unwrap();
+        let comm = crate::community::CommunityCatalog::from_json(
+            &serde_json::json!([
+                {"type":"npc_class","id":"pal","name":"pal","job_description":"test"},
+                {"type":"faction","id":"your_followers","name":"followers","likes_u":0,"respects_u":0,"trusts_u":0,"known_by_u":true,"size":10,"power":10,"food_supply":{"rations":0},"wealth":0,"currency":"USD"},
+                {"type":"npc","id":"pal","name_suffix":"pal","class":"pal","faction":"your_followers"}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        cw.enable_community(&comm).unwrap();
+        cw.spawn_vehicle("car", Point { x: 5, y: 5 }, East, 0)
+            .unwrap();
+        cw
+    };
+    w.vehicle_action(1, Board).unwrap();
+    let (v, vdata) = (
+        w.vehicle(1).unwrap().clone(),
+        w.fleet.as_ref().unwrap().data.clone(),
+    );
+    let blocked_offset = v
+        .parts
+        .iter()
+        .map(|p| p.offset)
+        .find(|&off| v.tread(&vdata, off).is_none())
+        .expect("car has a non-treadable mount");
+    let blocked_pos = v.position(blocked_offset).unwrap();
+    let npc_id = w.spawn_npc("pal", Point { x: 0, y: 0 }).unwrap();
+    // Surround the entire car footprint with walls so `exit_square` fails.
+    let wall = data.terrain("t_wall").unwrap();
+    for y in 0..w.map.height() {
+        for x in 0..w.map.width() {
+            let p = Point { x, y };
+            if !v.occupies(p) {
+                if let Some(mut cell) = w.map.at(p) {
+                    cell.terrain = wall;
+                    w.map.rebuild_tile(p, cell);
+                }
+            }
+        }
+    }
+    w.fleet
+        .as_mut()
+        .unwrap()
+        .state
+        .passengers
+        .insert(npc_id, blocked_offset);
+    w.npc_mut(npc_id).position = blocked_pos;
+    assert!(w.boarded_vehicle().is_some());
+    assert!(v.tread(&vdata, blocked_offset).is_none());
+    assert!(
+        w.exit_square(&v, blocked_pos).is_err(),
+        "unexpected exit: {:?} player={:?} blocked={:?}",
+        w.exit_square(&v, blocked_pos),
+        w.player(),
+        blocked_pos
+    );
+    assert!(!w.leave_vehicle_on_teleport());
+    assert!(w.boarded_vehicle().is_some());
+    assert!(w
+        .fleet
+        .as_ref()
+        .unwrap()
+        .state
+        .passengers
+        .contains_key(&npc_id));
+}

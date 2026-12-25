@@ -194,7 +194,7 @@ impl World<'_> {
             blasts.resolve(self);
             return;
         }
-        if self.current_bonuses().throw_immune {
+        if self.current_bonuses().throw_immune || self.boarded_vehicle().is_some() {
             return;
         }
         let Some(dir) = Direction::ALL
@@ -268,5 +268,38 @@ mod tests {
         assert_eq!(w.player(), here);
         assert!(!w.hauling());
         assert!(w.haul_report().unwrap().stopped);
+    }
+
+    /// What: `knock_player_back` does not move a survivor who is boarded in a
+    /// vehicle. Why: Pass 2 `#319` P1-1(a) (`knock_player_back` could displace
+    /// `self.player` off `boarded_vehicle`). How: board a bicycle, call
+    /// `knock_player_back`, verify unchanged position and boarded state, and
+    /// restore the snapshot.
+    #[test]
+    fn knock_player_back_leaves_boarded_driver_in_vehicle() {
+        let data = checkout::data();
+        let make = || {
+            let spec: MapSpec = serde_json::from_value(
+                json!({"rows": [".....", ".....", "....."], "fill_ter": "t_floor"}),
+            )
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 2, y: 0 }).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.enable_vehicles(data.vehicle_catalog().unwrap(), crate::Calendar::default())
+                .unwrap();
+            w.spawn_vehicle("bicycle", Point { x: 2, y: 1 }, Direction::East, 0)
+                .unwrap();
+            w
+        };
+        let mut w = make();
+        w.vehicle_action(1, crate::vehicles::VehicleAction::Board)
+            .unwrap();
+        assert_eq!(w.player(), Point { x: 2, y: 1 });
+        w.knock_player_back(Point { x: 3, y: 1 }, 100);
+        assert_eq!(w.player(), Point { x: 2, y: 1 });
+        assert!(w.boarded_vehicle().is_some());
+        let snap = w.snapshot().unwrap();
+        make().restore_snapshot(&snap, |_| unreachable!()).unwrap();
     }
 }

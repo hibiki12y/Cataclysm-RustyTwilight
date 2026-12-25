@@ -119,6 +119,14 @@ fn side_of(actor: &Monster<'_>, player: Point) -> Side {
     }
 }
 
+fn can_place_tree(world: &World<'_>, p: Point) -> bool {
+    p != world.player
+        && world.vehicle_at(p).is_none()
+        && world.npc_at(p).is_none()
+        && !world.zombies.iter().any(|m| m.position == p)
+        && !world.instances().any(|item| item.position == Some(p))
+}
+
 fn set_terrain(world: &mut World<'_>, p: Point, ter_id: &str) {
     if !world.settlement_enabled() {
         return;
@@ -330,7 +338,9 @@ impl World<'_> {
                     continue;
                 }
                 if ter_id == "t_tree_young" {
-                    set_terrain(self, p, "t_tree");
+                    if can_place_tree(self, p) {
+                        set_terrain(self, p, "t_tree");
+                    }
                 } else {
                     set_terrain(self, p, "t_tree_young");
                     if p == self.player
@@ -581,5 +591,61 @@ mod tests {
         let mut resumed = start(Point { x: 0, y: 0 }, &spawns);
         resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
         assert_eq!(resumed.zombies[0].kind.id(), "mon_triffid");
+    }
+
+    /// What: `grow_plants` leaves `t_tree_young` alone when a player, monster,
+    /// or item occupies the square, preventing impassable `t_tree` overwrites
+    /// that break snapshot restore. Why: Pass 2 `#319` P0-1. How: place
+    /// `t_tree_young` under the player, a monster, an item, and on an empty
+    /// square; run `grow_plants` until the tree-promotion roll fires; assert
+    /// occupied squares stay `t_tree_young` while the empty one becomes `t_tree`
+    /// and the snapshot restores cleanly.
+    #[test]
+    fn grow_plants_does_not_place_tree_on_occupied_tiles_and_restores() {
+        let data = data();
+        let make = || {
+            let rows = vec!["......."; 7];
+            let spec: MapSpec =
+                serde_json::from_value(json!({"rows": rows, "fill_ter": "t_tree_young"})).unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), Point { x: 3, y: 3 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_settlement(crate::Calendar::new(0, 12, 30).unwrap())
+                .unwrap();
+            w.spawn_monster(Point { x: 2, y: 3 }, "mon_zombie").unwrap();
+            let rock = data.item_kind("rock").unwrap();
+            w.place_ground_stack(Point { x: 4, y: 3 }, rock, 1).unwrap();
+            w
+        };
+        let mut hit = None;
+        for seed in 0..100_u64 {
+            let mut w = make();
+            let mut rolls = crate::random::Random(seed);
+            w.grow_plants(Point { x: 3, y: 3 }, "mon_triffid", false, &mut rolls);
+            if w.map
+                .at(Point { x: 1, y: 1 })
+                .is_some_and(|c| c.terrain.id == "t_tree")
+            {
+                hit = Some(w);
+                break;
+            }
+        }
+        let w = hit.expect("seed promoting empty t_tree_young to t_tree");
+        assert_eq!(
+            w.map.at(Point { x: 3, y: 3 }).unwrap().terrain.id,
+            "t_tree_young"
+        );
+        assert_eq!(
+            w.map.at(Point { x: 2, y: 3 }).unwrap().terrain.id,
+            "t_tree_young"
+        );
+        assert_eq!(
+            w.map.at(Point { x: 4, y: 3 }).unwrap().terrain.id,
+            "t_tree_young"
+        );
+        let snap = w.snapshot().unwrap();
+        make().restore_snapshot(&snap, |_| unreachable!()).unwrap();
     }
 }

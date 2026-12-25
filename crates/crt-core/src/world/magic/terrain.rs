@@ -112,41 +112,56 @@ impl<'a> World<'a> {
             .spell_terrain_targets(spell, cast.level, cast.target)
             .collect();
         let zone = self.active_zone().to_owned();
-        let state = self.magic.as_mut().expect("magic");
         for p in tiles {
-            if power > 1 && state.rolls.below(power as u64) != 0 {
-                continue;
-            }
-            let rows = options(&self.map, spell, p);
-            let mut roll = if rows.len() <= 1 {
-                0
-            } else {
-                state.rolls.below(rows.iter().map(|r| r.1).sum())
+            let (old, cell, changes_to_push) = {
+                let state = self.magic.as_mut().expect("magic");
+                if power > 1 && state.rolls.below(power as u64) != 0 {
+                    continue;
+                }
+                let rows = options(&self.map, spell, p);
+                let mut roll = if rows.len() <= 1 {
+                    0
+                } else {
+                    state.rolls.below(rows.iter().map(|r| r.1).sum())
+                };
+                let (cell, _) = rows
+                    .into_iter()
+                    .find(|(_, weight)| {
+                        if roll < *weight {
+                            return true;
+                        }
+                        roll -= *weight;
+                        false
+                    })
+                    .context("missing terrain change")?;
+                let old = self.map.at(p);
+                let changes = state.terrain.entry(zone.clone()).or_default();
+                // An edit since the last spell already holds its result.
+                if !self.map.spell_changed(p) {
+                    changes.retain(|change| change.tile != p);
+                }
+                self.map.apply_spell_cell(p, cell);
+                let entry = Alteration {
+                    spell: spell.id.clone(),
+                    at: self.elapsed_moves,
+                    level: cast.level,
+                    center: cast.target,
+                    tile: p,
+                    result: cell.terrain.id.clone(),
+                };
+                changes.push(entry);
+                (
+                    old,
+                    cell,
+                    old.map(|o| o.furniture.map(|f| &f.id) != cell.furniture.map(|f| &f.id))
+                        .unwrap_or(false),
+                )
             };
-            let (cell, _) = rows
-                .into_iter()
-                .find(|(_, weight)| {
-                    if roll < *weight {
-                        return true;
-                    }
-                    roll -= *weight;
-                    false
-                })
-                .context("missing terrain change")?;
-            let changes = state.terrain.entry(zone.clone()).or_default();
-            // An edit since the last spell already holds its result.
-            if !self.map.spell_changed(p) {
-                changes.retain(|change| change.tile != p);
+            if changes_to_push {
+                if let Some(old) = old {
+                    self.sync_site_fixture(p, old, cell);
+                }
             }
-            self.map.apply_spell_cell(p, cell);
-            changes.push(Alteration {
-                spell: spell.id.clone(),
-                at: self.elapsed_moves,
-                level: cast.level,
-                center: cast.target,
-                tile: p,
-                result: cell.terrain.id.clone(),
-            });
         }
         self.refresh_senses();
         Ok(())
@@ -243,5 +258,97 @@ impl<'a> World<'a> {
             previous = Some(key);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Calendar, MapSpec, Survivor, Wave};
+    use serde_json::json;
+
+    /// What: casting a furniture-clearing `SpellEffect::Transform` spell
+    /// (`alter_terrain`) on `f_standing_tank` and `f_solar_unit` removes them
+    /// from `Site` fixture caches immediately and keeps those caches clear
+    /// after `restore_snapshot` replays the spell. Why: Pass 2 `#319` P0-2
+    /// (`alter_terrain` bypassed `Site::update_fixture` and `restore_site` ran
+    /// before `restore_spell_terrain`). How: override `move_earth`'s transform
+    /// table to clear `TRANSPARENT` furniture (matching `earthshaper_pillar`),
+    /// run `alter_terrain` on `f_standing_tank` and `f_solar_unit`, check
+    /// `site_fixture_counts()` immediately and after `restore_snapshot`.
+    #[test]
+    fn alter_terrain_clears_site_fixtures_and_rescans_on_restore() {
+        static DATA: std::sync::OnceLock<crate::Catalog> = std::sync::OnceLock::new();
+        let data = DATA.get_or_init(|| {
+            let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
+            let pack = root.join("mods/MagicalNights");
+            let mut cat = crate::Catalog::load(&root.join("json")).unwrap();
+            cat.load_spells(&pack.join("Spells")).unwrap();
+            cat.enable_spell_effects(&pack).unwrap();
+            cat.set_spell_transform(
+                "move_earth",
+                json!({
+                    "type": "ter_furn_transform",
+                    "id": "move_earth",
+                    "furniture": [{"result": "f_null", "valid_flags": ["TRANSPARENT"]}]
+                }),
+            );
+            cat
+        });
+        let tank_at = Point { x: 2, y: 1 };
+        let solar_at = Point { x: 3, y: 1 };
+        let make = || {
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": [".....", ".....", "....."],
+                "fill_ter": "t_floor"
+            }))
+            .unwrap();
+            let mut map = spec.build(data).unwrap();
+            let floor = data.terrain("t_floor").unwrap();
+            map.rebuild_tile(
+                tank_at,
+                Cell {
+                    terrain: floor,
+                    furniture: Some(data.furniture("f_standing_tank_plumbed").unwrap()),
+                },
+            );
+            map.rebuild_tile(
+                solar_at,
+                Cell {
+                    terrain: floor,
+                    furniture: Some(data.furniture("f_solar_unit").unwrap()),
+                },
+            );
+            let mut w = World::new(map, Point { x: 1, y: 1 }).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.set_survivor(Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_needs().unwrap();
+            w.enable_settlement(Calendar::new(0, 12, 30).unwrap())
+                .unwrap();
+            w.enable_magic(20, &[("move_earth", 20)]).unwrap();
+            w
+        };
+        let mut w = make();
+        let (tanks, devices) = w.site_fixture_counts();
+        assert!(tanks > 0 && devices > 0);
+        w.advance_time(100).unwrap();
+        let spell = data.spell("move_earth").unwrap();
+        let cast = w.preview_spell("move_earth", tank_at).unwrap();
+        w.alter_terrain(spell, cast, 1).unwrap();
+        if w.map.at(solar_at).unwrap().furniture.is_some() {
+            let cast = w.preview_spell("move_earth", solar_at).unwrap();
+            w.alter_terrain(spell, cast, 1).unwrap();
+        }
+        assert!(w.map.at(tank_at).unwrap().furniture.is_none());
+        assert!(w.map.at(solar_at).unwrap().furniture.is_none());
+        assert_eq!(w.site_fixture_counts(), (0, 0));
+        w.advance_time(100).unwrap();
+
+        let snap = w.snapshot().unwrap();
+        let mut resumed = make();
+        resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+        assert_eq!(resumed.site_fixture_counts(), (0, 0));
     }
 }

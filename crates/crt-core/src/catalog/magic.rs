@@ -383,6 +383,10 @@ impl Catalog {
     pub(crate) fn spell_transform(&self, id: &str) -> Option<&Value> {
         self.magic.transformations.get(id)
     }
+    #[cfg(test)]
+    pub(crate) fn set_spell_transform(&mut self, id: &str, row: Value) {
+        self.magic.transformations.insert(id.to_owned(), row);
+    }
     pub fn arcana_enabled(&self) -> bool {
         self.magic.progression.is_some_and(|v| v >= 2)
     }

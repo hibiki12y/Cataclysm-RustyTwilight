@@ -278,13 +278,15 @@ pub(in crate::world) fn rule_in_wave(
     })
 }
 
-/// The longest clock that a BN import may give an attack that has a rule.
+/// The longest clock that a BN import may give an attack that has a rule in
+/// `wave` (or in any wave when `wave` is `None`).
 pub(in crate::world) fn import_limit(
     data: &Catalog,
     def: &MonsterDefinition,
     attack: &AttackDeclaration,
+    wave: Option<Wave>,
 ) -> Option<u32> {
-    rule(data, def, attack).map(|rule| longest_wait(rule, attack))
+    rule_in_wave(data, def, attack, wave).map(|rule| longest_wait(rule, attack))
 }
 
 impl Catalog {
