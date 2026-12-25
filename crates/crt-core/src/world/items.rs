@@ -22,6 +22,8 @@ pub(in crate::world) use crafting::ItemProgress;
 pub(in crate::world) use crafting::Unfinished;
 pub use crafting::{ResumeDenial, UnfinishedItem};
 mod durability;
+mod exchange;
+pub(in crate::world) use exchange::Outfit;
 mod fire;
 pub(in crate::world) use fire::jobs::{FINGER, LIGHT};
 mod firing;

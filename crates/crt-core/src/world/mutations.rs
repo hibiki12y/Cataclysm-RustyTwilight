@@ -105,6 +105,41 @@ impl Mutations {
         self.acquired.push(m.id.clone());
     }
 
+    /// The record of another body with only these traits, in the same game.
+    pub(in crate::world) fn for_body(
+        &self,
+        data: &Catalog,
+        base: BTreeSet<String>,
+    ) -> Result<Self> {
+        let mut next = self.clone();
+        next.base = base;
+        next.imported.clear();
+        next.spell_classes.clear();
+        next.acquired.clear();
+        next.marloss.clear();
+        #[cfg(feature = "lua")]
+        next.appearance.clear();
+        next.progression = next.progression.map(|_| Vec::new());
+        next.powered = next.powered.map(|_| Default::default());
+        next.resumed.clear();
+        next.body_powers = Default::default();
+        next.phobias = Default::default();
+        next.rebuild(data)?;
+        Ok(next)
+    }
+
+    /// The traits that the body shows now, and whether it was born with each.
+    pub(in crate::world) fn held(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.active
+            .iter()
+            .map(|id| (id.as_str(), self.base.contains(id)))
+    }
+
+    /// Restore what a save leaves out.
+    pub(in crate::world) fn refresh(&mut self, data: &Catalog) -> Result<()> {
+        self.rebuild(data)
+    }
+
     fn rebuild(&mut self, data: &Catalog) -> Result<()> {
         self.active.clone_from(&self.base);
         for id in &self.imported {

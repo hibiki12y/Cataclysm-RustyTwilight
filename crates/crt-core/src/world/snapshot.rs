@@ -519,7 +519,14 @@ impl<'a> World<'a> {
             s.mods == self.map.catalog().mod_hash(),
             "changed BN mod identities, order or content"
         );
-        ensure!(s.base_speed == self.base_speed, "changed BN base speed");
+        ensure!(
+            s.base_speed
+                == s.features
+                    .control
+                    .as_ref()
+                    .map_or(self.base_speed, |_| s.features.handed_speed()),
+            "changed BN base speed"
+        );
         ensure!(
             s.imported_effects == self.imported_effects
                 && s.native_modifiers == self.native_modifiers.as_ref().and_then(|m| m.rules),
@@ -535,6 +542,8 @@ impl<'a> World<'a> {
         next.drop_states = Default::default();
         next.features = s.features.clone();
         next.check_feature_waves()?;
+        // The rules below compare the save with the body as it was handed over.
+        next.control_baseline()?;
         next.pet_feeding = s.pet_feeding;
         next.pet_play = s.pet_play;
         next.pet_training = s.pet_training;
@@ -703,7 +712,8 @@ impl<'a> World<'a> {
         if native {
             next.validate_native_floors()?;
         }
-        next.restore_community(s.community.as_ref(), self.training())?;
+        let own = next.control_training().cloned();
+        next.restore_community(s.community.as_ref(), self.training(), own.as_ref())?;
         // A carried animal may have been caught or released since import.
         // Use the restored carrier contents for the two-hand check.
         ensure!(

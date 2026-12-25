@@ -52,6 +52,34 @@ pub(super) struct Arts {
     pub(super) last_counter: Option<String>,
 }
 
+impl Arts {
+    /// The record of a body with this unarmed skill and these styles.
+    pub(in crate::world) fn unarmed(&self) -> u8 {
+        self.unarmed
+    }
+
+    pub(in crate::world) fn styles(&self) -> impl Iterator<Item = &String> {
+        self.known.iter()
+    }
+
+    /// The record of a body with this unarmed skill and these styles.
+    pub(in crate::world) fn for_body(&self, unarmed: u8, known: BTreeSet<String>) -> Self {
+        let mut next = self.clone();
+        next.unarmed = unarmed;
+        next.known = known;
+        next.manuals.clear();
+        next.study_moves.clear();
+        next.style = None;
+        next.attack = None;
+        next.guarded = None;
+        next.buffs.clear();
+        next.extra_guards = 0;
+        next.countered = None;
+        next.last_counter = None;
+        next
+    }
+}
+
 impl<'a> World<'a> {
     pub fn enable_martial_arts(&mut self, unarmed: u8, styles: &[&str]) -> Result<()> {
         ensure!(

@@ -125,6 +125,48 @@ impl Needs {
         }
     }
 
+    /// The record of a body that has been ill with nothing, in a game with
+    /// the rules of this one.
+    pub(in crate::world) fn for_body(&self, seed: u64) -> Self {
+        let mut next = self.clone();
+        next.sickness_seconds = 0;
+        next.bloated_seconds = 0;
+        next.parasites = false;
+        next.disease = next.disease.map(|_| Default::default());
+        if let Some(i) = &mut next.infestation {
+            i.tapeworm = false;
+            i.bloodworms = false;
+            i.brainworms = false;
+            i.paincysts = false;
+            i.nausea_seconds = 0;
+            i.cough_suppress_seconds = 0;
+            i.blind_seconds = 0;
+            i.last_cough_turn = 0;
+            i.last_vomit_turn = 0;
+        }
+        next.effect_symptoms = next
+            .effect_symptoms
+            .map(|_| super::EffectSymptoms::new(seed, 0, 0));
+        next.death = None;
+        next.sleep = Default::default();
+        next
+    }
+
+    /// Hunger, thirst, tiredness and health are what a resident has too.
+    /// Each side keeps its own calorie capacity (`CAPACITY` on residents,
+    /// mutation-scaled capacity on survivors).
+    pub(in crate::world) fn take_physiology(&mut self, other: &Self) {
+        self.stored_kcal = other.stored_kcal.min(self.healthy_kcal);
+        self.stomach_kcal = other.stomach_kcal;
+        self.hunger = self.deficit();
+        self.thirst = other.thirst;
+        self.fatigue = other.fatigue;
+        self.sleep_deprivation = other.sleep_deprivation;
+        self.health = other.health;
+        self.stimulant = other.stimulant;
+        self.death = other.death;
+    }
+
     pub(super) fn reseed(&mut self, seed: u64) {
         self.rolls = Random(seed ^ NEEDS_SEED);
         if let Some(s) = &mut self.effect_symptoms {

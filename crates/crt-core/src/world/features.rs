@@ -47,4 +47,5 @@ subsystems! {
     conjured: super::magic::Conjured,
     cloning_vats: super::worksite::machines::Vats,
     ownership: super::ownership::Ownership,
+    control: super::community::Control,
 }

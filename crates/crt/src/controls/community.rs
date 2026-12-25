@@ -2,6 +2,7 @@
 //! action changes the world and enters the replay history.
 
 mod accost;
+pub(crate) mod control;
 mod dialogue;
 mod markers;
 pub(crate) mod orders;

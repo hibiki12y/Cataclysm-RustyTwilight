@@ -269,6 +269,28 @@ impl Injuries {
         self.pain
     }
 
+    /// For the exchange of bodies, see `community::control`.
+    pub(in crate::world) fn parts_mut(&mut self) -> &mut [PartHealth; BodyPart::MAIN.len()] {
+        &mut self.parts
+    }
+
+    pub(in crate::world) fn set_pain(&mut self, pain: u16) {
+        self.pain = pain;
+    }
+
+    /// An unhurt body with these limits.
+    pub(in crate::world) fn whole(max: [u16; BodyPart::MAIN.len()]) -> Self {
+        Self {
+            parts: max.map(|hp| PartHealth {
+                hp,
+                max_hp: hp,
+                ..PartHealth::default()
+            }),
+            pain: 0,
+            mended: 0,
+        }
+    }
+
     /// Character::body_window prioritizes bleeding, untreated damage, then worn wraps.
     pub fn treatment_target(&self) -> Option<BodyPart> {
         self.parts()
@@ -1356,7 +1378,12 @@ impl Injuries {
 
 impl crate::MutationModifiers {
     /// The strength already contains the change by these mutations.
-    fn part_limit(self, rules: &InjuryRules, part: BodyPart, strength: u8) -> u16 {
+    pub(in crate::world) fn part_limit(
+        self,
+        rules: &InjuryRules,
+        part: BodyPart,
+        strength: u8,
+    ) -> u16 {
         let hp = rules.max_hp(part, strength);
         ((f32::from(hp) + f32::from(self.hp_adjustment))
             * (1. + self.hp_modifier + self.hp_modifier_secondary))

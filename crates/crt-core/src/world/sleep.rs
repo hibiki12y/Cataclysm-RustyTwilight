@@ -279,7 +279,7 @@ impl World<'_> {
     }
 
     /// Apply a new limit at once. BN cuts the reserve at its next change.
-    pub(super) fn resize_reserve(&mut self) {
+    pub(in crate::world) fn resize_reserve(&mut self) {
         if !self.in_wave(super::gates::SM_SLEEP) || self.needs.is_none() {
             return;
         }

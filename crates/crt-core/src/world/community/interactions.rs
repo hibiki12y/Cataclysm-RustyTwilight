@@ -132,6 +132,7 @@ impl World<'_> {
 
     fn check_npc_range(&self, id: u32, speech: bool) -> Result<()> {
         let npc = self.npc(id).context("unknown NPC")?;
+        ensure!(!self.is_left_body(id), "your own body cannot talk");
         ensure!(
             self.hp > 0
                 && npc.alive()

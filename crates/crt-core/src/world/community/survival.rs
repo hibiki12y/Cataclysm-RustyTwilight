@@ -69,6 +69,17 @@ pub(in crate::world) struct Survival {
     cured: BTreeSet<(String, String)>,
 }
 
+/// One dressing with its end on the world clock in moves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct DressingState {
+    /// The place of the part in [`BodyPart::MAIN`].
+    pub part: u8,
+    pub bandaged_until: u64,
+    pub bandage_wounds: u16,
+    pub disinfected_until: u64,
+    pub disinfect_wounds: u16,
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Dressing {
@@ -115,7 +126,48 @@ struct Dose {
     until: u64,
 }
 
+/// Pain and dressings of one body in the form of a resident, for the
+/// exchange of bodies in `control`.
 impl Survival {
+    pub(super) fn pain(&self) -> u16 {
+        self.pain
+    }
+
+    pub(super) fn is_blank(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// A body brings its own pain and dressings. What the resident took from
+    /// its stock stays with the resident's record.
+    pub(super) fn set_body(&mut self, pain: u16, dressings: &[DressingState]) {
+        self.pain = pain;
+        self.dressings = dressings
+            .iter()
+            .map(|d| {
+                let value = Dressing {
+                    bandaged_until: d.bandaged_until,
+                    bandage_wounds: d.bandage_wounds,
+                    disinfected_until: d.disinfected_until,
+                    disinfect_wounds: d.disinfect_wounds,
+                };
+                (d.part, value)
+            })
+            .collect();
+    }
+
+    pub(super) fn dressings(&self) -> Vec<DressingState> {
+        self.dressings
+            .iter()
+            .map(|(&part, d)| DressingState {
+                part,
+                bandaged_until: d.bandaged_until,
+                bandage_wounds: d.bandage_wounds,
+                disinfected_until: d.disinfected_until,
+                disinfect_wounds: d.disinfect_wounds,
+            })
+            .collect()
+    }
+
     pub(super) fn cured(&self) -> &BTreeSet<(String, String)> {
         &self.cured
     }

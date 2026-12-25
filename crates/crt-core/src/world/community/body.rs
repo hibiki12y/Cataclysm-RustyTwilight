@@ -389,7 +389,7 @@ impl Parts {
 
     /// The one health value: the worse of torso and head on the scale of the
     /// resident, rounded up, so that only a part at zero means death.
-    fn vital(&self, scale: u16) -> u16 {
+    pub(super) fn vital(&self, scale: u16) -> u16 {
         self.iter()
             .filter(|(part, _)| part.is_vital())
             .map(|(_, p)| (u32::from(p.hp) * u32::from(scale)).div_ceil(u32::from(p.max)) as u16)

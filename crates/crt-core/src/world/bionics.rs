@@ -69,6 +69,30 @@ impl Bionics {
         self.filtered
     }
 
+    /// The record of a body without implants, in the same game.
+    pub(in crate::world) fn for_body(&self, data: &Catalog) -> Result<Self> {
+        let mut next = self.clone();
+        next.installed.clear();
+        next.active.clear();
+        next.power = 0;
+        next.filtered = false;
+        next.sign = None;
+        next.defense = None;
+        next.validate(data)?;
+        Ok(next)
+    }
+
+    /// Restore what a save leaves out, from the record of the running game.
+    pub(in crate::world) fn refresh(&mut self, data: &Catalog, game: &Self) -> Result<()> {
+        self.social.clone_from(&game.social);
+        #[cfg(feature = "lua")]
+        {
+            self.callback_kit = game.callback_kit;
+        }
+        self.wave = game.wave;
+        self.validate(data)
+    }
+
     fn validate(&mut self, data: &Catalog) -> Result<()> {
         if let Some(def) = self.defense {
             def.validate(self.wave)?;

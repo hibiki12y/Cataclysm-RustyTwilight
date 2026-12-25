@@ -951,7 +951,7 @@ impl World<'_> {
         }
         self.observe();
     }
-    pub(super) fn invalidate_visibility(&mut self) {
+    pub(in crate::world) fn invalidate_visibility(&mut self) {
         if let Some(s) = &mut self.senses {
             s.observed = None;
         }
@@ -982,7 +982,7 @@ impl World<'_> {
         true
     }
 
-    pub(super) fn observe(&mut self) {
+    pub(in crate::world) fn observe(&mut self) {
         self.update_passage_light();
         let sky = self.ambient_light();
         let sight = self.sight();
