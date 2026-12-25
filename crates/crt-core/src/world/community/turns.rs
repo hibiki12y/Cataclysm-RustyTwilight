@@ -476,7 +476,15 @@ impl World<'_> {
                 self.forget_move_debt(id);
                 self.spoil_aim(id);
             } else {
+                let hostile = self.resident(id).hostile;
                 self.npc_mut(id).duty = Duty::Guard;
+                if orders
+                    && !hostile
+                    && self.companion_place(id).is_none()
+                    && self.zone_map(old).is_some_and(|m| m.at(at).is_some())
+                {
+                    self.set_order_place(id, Some(at));
+                }
             }
         }
     }

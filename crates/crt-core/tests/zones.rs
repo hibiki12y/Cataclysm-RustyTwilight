@@ -5,9 +5,9 @@ use std::path::Path;
 use crt_core::{
     overmap::{Overmap, Site},
     Action::{Aim, Drop, Open, Pickup, Reload, Shoot, Step, Throw, ToggleInstance, Unload, Wait},
-    BodyPart, Catalog,
+    BodyPart, Calendar, Catalog,
     Direction::East,
-    GeneratedMap, Item, MapSpec, Outcome, Point, Spawn, SpawnKind, Survivor, World,
+    GeneratedMap, Item, MapSpec, Outcome, Point, Spawn, SpawnKind, Survivor, Wave, World,
 };
 use serde_json::json;
 
@@ -332,4 +332,64 @@ fn a_round_trip_keeps_the_next_combat_rolls() {
         assert_eq!(w.injuries(), baseline.injuries());
         assert_eq!(w.combat_report(), baseline.combat_report());
     }
+}
+
+/// What: returning from a smaller zone to a larger zone while an unpulped
+/// corpse revives must not panic in `Senses::light_with`. Why: `advance_lifecycle`
+/// calls `note_rising` -> `can_see` against the larger map's coordinates, so
+/// `change_senses_zone` must swap and rebuild `senses.lights` first. How: kill a
+/// `REVIVES` monster at a high linear index in a 20x20 valley, enter a 3x3
+/// cellar, wait past revival time, and return to the valley.
+#[test]
+fn reviving_corpse_on_return_from_smaller_zone_does_not_panic() {
+    let data = Catalog::from_json(
+        &json!([
+            {"type":"terrain","id":"floor","name":"floor","move_cost":2,"symbol":".","flags":"TRANSPARENT"},
+            {"type":"material","id":"flesh","rotting":true,"chip_resist":1},
+            {"type":"MONSTER","id":"riser","material":"flesh","hp":25,"speed":0,
+                "weight":"2 kg","species":["ZOMBIE"],"death_function":["NORMAL"],
+                "flags":["REVIVES","IMMOBILE"]}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let grid = |size: usize| {
+        let row = ".".repeat(size);
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": vec![row; size],
+            "fill_ter": "floor"
+        }))
+        .unwrap();
+        spec.build(&data).unwrap()
+    };
+    let start = Point { x: 10, y: 9 };
+    let corpse_at = Point { x: 11, y: 9 };
+    let mut w = World::new(grid(20), start).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.enable_senses(Calendar::default()).unwrap();
+    w.enable_lifecycle(17).unwrap();
+    w.spawn_monster(corpse_at, "riser").unwrap();
+    while !w.monsters().is_empty() {
+        assert!(matches!(
+            w.apply(Step(East)),
+            Outcome::Hit | Outcome::Killed
+        ));
+    }
+    assert_eq!(w.corpses().count(), 1);
+    assert!(w.corpses().next().unwrap().revive_at.is_some());
+
+    let cellar = World::new(grid(3), Point { x: 1, y: 1 }).unwrap();
+    w.enter_zone("cellar", Some(cellar)).unwrap();
+    assert_eq!(w.map().width(), 3);
+    // Past the 6-hour revival timer so returning triggers `population.revive`.
+    w.advance_time(7 * 3600 * 100).unwrap();
+
+    // Linear index of `corpse_at` on the 20x20 map is 9 * 20 + 11 = 191 >> 9.
+    w.enter_zone("valley", None).unwrap();
+    assert_eq!(w.active_zone(), "valley");
+    assert_eq!(w.monsters().len(), 1);
+    assert_eq!(w.monsters()[0].position, corpse_at);
+    assert_eq!(w.corpses().count(), 0);
+    assert!(w.can_see(corpse_at));
+    assert!(w.zone_map("cellar").is_some());
 }

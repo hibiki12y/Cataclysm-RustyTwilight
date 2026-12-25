@@ -450,6 +450,53 @@ impl<'a> Campaign<'a> {
         Ok((world, region.map_id))
     }
 
+    /// Build a frontier region without knowing which edge the survivor first
+    /// crossed, trying every open cardinal entrance before falling back to a
+    /// passable tile so river bridgeheads restore regardless of orientation.
+    fn generate_for_restore(
+        &self,
+        data: &'a Catalog,
+        coord: RegionCoord,
+    ) -> Result<(World<'a>, String)> {
+        ensure!(
+            coord != RegionCoord::VALLEY,
+            "the valley must already be loaded"
+        );
+        if let Some(building) = self.building_at(coord) {
+            return Ok((building.fresh(0)?, building.id.clone()));
+        }
+        let region = self.plan.generate(data, self.maps, coord)?;
+        let at = [
+            Direction::South,
+            Direction::North,
+            Direction::East,
+            Direction::West,
+        ]
+        .into_iter()
+        .find_map(|dir| self.plan.entry(coord, &region.generated.map, dir))
+        .or_else(|| {
+            let map = &region.generated.map;
+            let spawned: BTreeSet<Point> =
+                region.generated.spawns.iter().map(|s| s.position).collect();
+            let mut fallback = None;
+            for y in 0..map.height() {
+                for x in 0..map.width() {
+                    let p = Point { x, y };
+                    if map.standing_cost(p).is_some() {
+                        if !spawned.contains(&p) {
+                            return Some(p);
+                        }
+                        fallback.get_or_insert(p);
+                    }
+                }
+            }
+            fallback
+        })
+        .context("missing arrival tile")?;
+        let world = World::from_frontier(region.generated, region.seed, at)?;
+        Ok((world, region.map_id))
+    }
+
     /// Whether this campaign wraps an imported BN world rather than generated maps.
     pub(crate) fn is_imported(&self) -> bool {
         self.imported
@@ -491,7 +538,7 @@ impl<'a> Campaign<'a> {
             }
         }
         let coord = RegionCoord::from_zone_id(id).context("noncanonical region id")?;
-        let (world, name) = self.generate(data, coord, Direction::South)?;
+        let (world, name) = self.generate_for_restore(data, coord)?;
         Ok((world, Some((coord, name))))
     }
 
@@ -1037,7 +1084,7 @@ impl Mission<'_> {
                 .context("missing surface destination")?;
             if !campaign.names.contains_key(&coord) {
                 let data = self.world.map().catalog();
-                let (_, name) = campaign.generate(data, coord, Direction::South)?;
+                let (_, name) = campaign.generate_for_restore(data, coord)?;
                 campaign.names.insert(coord, name);
             }
         }

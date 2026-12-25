@@ -466,7 +466,6 @@ impl ItemGroups {
     }
 
     pub(crate) fn members(&self, name: &str) -> Option<Vec<String>> {
-        use std::collections::BTreeSet;
         let mut seen = BTreeSet::from([name]);
         let mut todo = vec![self.0.get(name)?];
         let mut members = BTreeSet::new();
