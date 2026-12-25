@@ -135,20 +135,27 @@ impl World<'_> {
                 });
             }
         }
+        let occ = crate::world::occupancy::BoxGrid::for_points(self, &line.reach);
         line.meets = line
             .reach
             .iter()
             .copied()
             .filter(|&at| at != target && self.can_see(at))
             .find_map(|at| {
-                if self.zombies.iter().any(|m| m.position == at) {
+                let has_monster = occ.has_monster(at);
+                let has_npc = occ.has_npc(at);
+                debug_assert_eq!(has_monster, self.zombies.iter().any(|m| m.position == at));
+                debug_assert_eq!(has_npc, self.npc_at(at).is_some());
+                if has_monster {
                     Some(Meeting {
                         at,
                         resident: false,
                     })
-                } else {
+                } else if has_npc {
                     self.resident_in_line(self.player, at, target)
                         .map(|_| Meeting { at, resident: true })
+                } else {
+                    None
                 }
             });
         line

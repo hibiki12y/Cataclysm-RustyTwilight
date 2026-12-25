@@ -254,6 +254,11 @@ impl<'a> World<'a> {
         self.mounts?.slot
     }
 
+    #[cfg(test)]
+    pub(super) fn set_ridden_slot_for_test(&mut self, slot: Option<usize>) {
+        self.mounts.as_mut().expect("mounts").slot = slot;
+    }
+
     pub(super) fn ridden_index(&self) -> Option<usize> {
         let slot = self.ridden_slot()?;
         self.zombies
