@@ -460,6 +460,7 @@ impl World<'_> {
             m.refresh(data)?;
         }
         self.mutations = mutations;
+        self.resize_reserve();
         let mut bionics = body.bionics.clone();
         if let (Some(next), Some(game)) = (&mut bionics, &self.bionics) {
             next.refresh(data, game)?;
@@ -912,10 +913,10 @@ impl World<'_> {
 }
 
 fn keep_controller_needs(dest: &mut Body, controller: &Body) {
-    dest.needs.stored_kcal = controller.needs.stored_kcal;
-    dest.needs.healthy_kcal = controller.needs.healthy_kcal;
+    dest.needs.stored_kcal = controller.needs.stored_kcal.min(dest.needs.healthy_kcal);
     dest.needs.stomach_kcal = controller.needs.stomach_kcal;
-    dest.needs.hunger = controller.needs.hunger;
+    dest.needs.hunger =
+        (dest.needs.healthy_kcal - dest.needs.stored_kcal - dest.needs.stomach_kcal).max(0);
     dest.needs.thirst = controller.needs.thirst;
     dest.needs.fatigue = controller.needs.fatigue;
     dest.needs.sleep_deprivation = controller.needs.sleep_deprivation;
@@ -925,7 +926,8 @@ fn keep_controller_needs(dest: &mut Body, controller: &Body) {
 fn sated_npc_needs(npc: &mut Npc) {
     npc.needs.stored_kcal = npc.needs.healthy_kcal.saturating_sub(100);
     npc.needs.stomach_kcal = 0;
-    npc.needs.hunger = 0;
+    npc.needs.hunger =
+        (npc.needs.healthy_kcal - npc.needs.stored_kcal - npc.needs.stomach_kcal).max(0);
     npc.needs.thirst = 0;
     npc.needs.fatigue = 0;
     npc.needs.sleep_deprivation = 0;

@@ -153,11 +153,12 @@ impl Needs {
     }
 
     /// Hunger, thirst, tiredness and health are what a resident has too.
+    /// Each side keeps its own calorie capacity (`CAPACITY` on residents,
+    /// mutation-scaled capacity on survivors).
     pub(in crate::world) fn take_physiology(&mut self, other: &Self) {
-        self.stored_kcal = other.stored_kcal;
-        self.healthy_kcal = other.healthy_kcal;
+        self.stored_kcal = other.stored_kcal.min(self.healthy_kcal);
         self.stomach_kcal = other.stomach_kcal;
-        self.hunger = other.hunger;
+        self.hunger = self.deficit();
         self.thirst = other.thirst;
         self.fatigue = other.fatigue;
         self.sleep_deprivation = other.sleep_deprivation;

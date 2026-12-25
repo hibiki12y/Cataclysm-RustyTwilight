@@ -350,12 +350,14 @@ fn visibility_refreshes_immediately_after_swap() {
 
 /// With BN `NO_NPC_FOOD`, food, water, fatigue, and sleep debt stay with the
 /// controller across swaps while the left body is reset to sated values.
+/// Calorie capacity stays with each body's mutations so snapshots restore.
 #[test]
 fn no_npc_food_keeps_controller_needs_across_swap() {
     let things = Catalog::from_json(
         &json!([
             {"type":"terrain","id":"t_floor","name":"floor","symbol":".","move_cost":2,"flags":["TRANSPARENT"]},
-            {"type":"EXTERNAL_OPTION","name":"NO_NPC_FOOD","stype":"bool","value":true}
+            {"type":"EXTERNAL_OPTION","name":"NO_NPC_FOOD","stype":"bool","value":true},
+            {"type":"mutation","id":"EATHEALTH","name":{"str":"Hyper-Metabolism"},"description":"more kcal","points":15,"kcal_scale":0.3}
         ])
         .to_string(),
     )
@@ -374,47 +376,62 @@ fn no_npc_food_keeps_controller_needs_across_swap() {
         "fill_ter": "t_floor"
     }))
     .unwrap();
-    let mut w = World::new(spec.build(&things).unwrap(), p(1, 1)).unwrap();
-    w.enable_wave(Wave::CURRENT).unwrap();
-    w.set_survivor(Survivor::new(&things)).unwrap();
-    w.enable_injuries().unwrap();
-    w.enable_needs().unwrap();
-    w.enable_community(&comm).unwrap();
+    let make = || {
+        let mut w = World::new(spec.build(&things).unwrap(), p(1, 1)).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(&things)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_mutations(&["EATHEALTH"]).unwrap();
+        w.enable_community(&comm).unwrap();
+        w
+    };
+    let check_resume = |w: &World<'_>| {
+        let text = serde_json::to_vec(&w.snapshot().unwrap()).unwrap();
+        let mut fresh = make();
+        fresh
+            .restore_snapshot(&serde_json::from_slice(&text).unwrap(), |_| unreachable!())
+            .unwrap();
+        fresh
+    };
+    let mut w = make();
     let id = w.spawn_npc("buddy", p(2, 1)).unwrap();
     w.interact_npc(id, NpcAction::Follow).unwrap();
     let mut snap: Value = serde_json::to_value(w.snapshot().unwrap()).unwrap();
     let healthy = snap["needs"]["healthy_kcal"].as_i64().unwrap();
+    assert_eq!(healthy, 22_750);
     let stomach = snap["needs"]["stomach_kcal"].as_i64().unwrap();
-    let target_kcal = healthy / 2;
+    let target_kcal = 20_000;
     snap["needs"]["stored_kcal"] = json!(target_kcal);
     snap["needs"]["hunger"] = json!((healthy - target_kcal - stomach).max(0));
     snap["needs"]["thirst"] = json!(350);
     snap["needs"]["fatigue"] = json!(420);
     snap["needs"]["sleep_deprivation"] = json!(180);
-    let fresh = World::new(spec.build(&things).unwrap(), p(1, 1)).unwrap();
-    let mut w = fresh;
-    w.enable_wave(Wave::CURRENT).unwrap();
-    w.set_survivor(Survivor::new(&things)).unwrap();
-    w.enable_injuries().unwrap();
-    w.enable_needs().unwrap();
-    w.enable_community(&comm).unwrap();
+    let mut w = make();
     w.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| unreachable!())
         .unwrap();
 
     w.control_npc(id).unwrap();
+    let mut w = check_resume(&w);
     let needs = w.needs().unwrap();
-    assert_eq!(i64::from(needs.stored_kcal), target_kcal);
+    assert_eq!(needs.healthy_kcal, 17_500);
+    assert_eq!(needs.stored_kcal, 17_500);
+    assert_eq!(needs.hunger, 0);
     assert_eq!(needs.thirst, 350);
     assert_eq!(needs.fatigue, 420);
     assert_eq!(needs.sleep_deprivation, 180);
     let left_needs = &w.npc(id).unwrap().needs;
+    assert_eq!(left_needs.hunger, 100);
     assert_eq!(left_needs.thirst, 0);
     assert_eq!(left_needs.fatigue, 0);
     assert_eq!(left_needs.sleep_deprivation, 0);
 
     w.control_npc(id).unwrap();
+    let w = check_resume(&w);
     let needs = w.needs().unwrap();
-    assert_eq!(i64::from(needs.stored_kcal), target_kcal);
+    assert_eq!(needs.healthy_kcal, 22_750);
+    assert_eq!(needs.stored_kcal, 17_500);
+    assert_eq!(needs.hunger, 5_250);
     assert_eq!(needs.thirst, 350);
     assert_eq!(needs.fatigue, 420);
     assert_eq!(needs.sleep_deprivation, 180);
