@@ -16,7 +16,10 @@ import { ZOOMS } from './protocol.js';
 const PALETTE = Object.freeze({
   bg: '#0c1216',
   unseenOdd: '#0f161a',
+  openAirBg: '#0d1926',
+  openAirEdge: 'rgba(111, 218, 201, 0.12)',
   memoryFill: '#202a30',
+  memoryFog: 'rgba(12, 18, 22, 0.58)',
   memoryGlyph: '#70858f',
   fallbackGround: '#394343',
   white: '#e7ede8',
@@ -25,6 +28,14 @@ const PALETTE = Object.freeze({
   red: '#fc7665',
   muted: '#99aeb7',
 });
+
+/**
+ * Open-air terrain ids whose MSX++ sprites are opaque black (rgba 0,0,0,253).
+ * Skipped so lower floors and recessed sky void remain visible instead of black.
+ */
+export const OPEN_AIR_TERRAINS = Object.freeze(
+  new Set(['t_open_air', 't_open_air_rooved', 't_open_air_rooved_outside']),
+);
 
 /**
  * Maps a Mark Tone string to CSS RGB/hex.
@@ -424,6 +435,78 @@ export class MapRenderer {
     this.cellCache = null;
     /** @type {{ ref: any, map: Map<number, any> } | null} */
     this.belowCache = null;
+    /**
+     * Client-side sprite memory per `zone:floor` containing only terrain and
+     * furniture already revealed in `Cell::Shown` during this session.
+     * Stores string id names so reordering `scene.ids` never mis-maps sprites.
+     * @type {Map<string, Map<number, { terrain: { name: string, links: number, glyph: string }, furniture: { name: string, links: number, glyph: string } | null }>>}
+     */
+    this.memorySprites = new Map();
+    /** @type {number | null} */
+    this.lastAction = null;
+  }
+
+  /**
+   * Clears cached out-of-FOV sprites (e.g. on restart, new session, or reconnect).
+   */
+  resetMemory() {
+    this.memorySprites.clear();
+    this.lastAction = null;
+  }
+
+  /**
+   * Returns (creating if needed) the sprite memory map for a zone and floor.
+   * @param {string} zone
+   * @param {number} floor
+   */
+  zoneMemory(zone, floor) {
+    const key = `${zone}:${floor ?? 0}`;
+    let map = this.memorySprites.get(key);
+    if (!map) {
+      map = new Map();
+      this.memorySprites.set(key, map);
+    }
+    return map;
+  }
+
+  /**
+   * Records static terrain/furniture sprites from already-shown cells only.
+   * @param {any} scene
+   * @param {number | null | undefined} action
+   */
+  rememberShownCells(scene, action) {
+    if (!scene || !Array.isArray(scene.cells)) {
+      return;
+    }
+    if (typeof action === 'number') {
+      if (this.lastAction !== null && action < this.lastAction) {
+        this.memorySprites.clear();
+      }
+      this.lastAction = action;
+    }
+    const mem = this.zoneMemory(scene.zone ?? '', scene.floor ?? 0);
+    for (const cell of scene.cells) {
+      if (!cell || cell.seen !== 'shown' || !cell.at || !cell.terrain) {
+        continue;
+      }
+      const key = (cell.at.y << 16) | cell.at.x;
+      const terrainName = this.idName(scene, cell.terrain.id);
+      const furn = cell.furniture
+        ? {
+            name: this.idName(scene, cell.furniture.id),
+            links: cell.furniture.links ?? 0,
+            glyph: cell.furniture.glyph ?? '',
+          }
+        : null;
+      mem.set(key, {
+        terrain: {
+          name: terrainName,
+          links: cell.terrain.links ?? 0,
+          glyph: cell.terrain.glyph ?? '',
+        },
+        furniture: furn,
+      });
+    }
   }
 
   /**
@@ -712,12 +795,53 @@ export class MapRenderer {
   }
 
   /**
+   * Draws a recessed open-air backdrop instead of opaque black sprites.
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {boolean} hasBelow
+   */
+  drawOpenAir(dst, hasBelow) {
+    this.fillGround(dst, PALETTE.openAirBg);
+    if (hasBelow) {
+      return;
+    }
+    const ctx = this.ctx;
+    if (!this.atlas || this.atlas.projection === 'square') {
+      ctx.strokeStyle = PALETTE.openAirEdge;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(dst.x + 4, dst.y + dst.h - 4);
+      ctx.lineTo(dst.x + dst.w - 4, dst.y + 4);
+      ctx.stroke();
+    } else {
+      this.strokeOutline(dst, PALETTE.openAirEdge, 1);
+    }
+  }
+
+  /**
+   * @param {string} name
+   * @param {number} links
+   * @param {string} glyph
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {{ x: number, y: number }} pos
+   * @returns {boolean}
+   */
+  drawNamedSprite(name, links, glyph, dst, pos) {
+    if (!this.atlas || !name) {
+      return false;
+    }
+    const mask = this.atlas.connected(name) ? links : 0;
+    return this.atlas.draw(this.ctx, name, dst, variant(pos), mask);
+  }
+
+  /**
    * @param {any} scene
    * @param {any} cell
    * @param {{ x: number, y: number }} pos
    * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {{ terrain: { name: string, links: number, glyph: string }, furniture: { name: string, links: number, glyph: string } | null } | null} [memEntry=null]
+   * @param {boolean} [hasBelow=false]
    */
-  drawGround(scene, cell, pos, dst) {
+  drawGround(scene, cell, pos, dst, memEntry = null, hasBelow = false) {
     if (!cell) {
       if (((pos.x ^ pos.y) & 1) === 1) {
         this.fillGround(dst, PALETTE.unseenOdd);
@@ -725,8 +849,44 @@ export class MapRenderer {
       return;
     }
     if (cell.seen === 'memory') {
+      if (memEntry?.terrain && this.atlas) {
+        if (OPEN_AIR_TERRAINS.has(memEntry.terrain.name)) {
+          this.drawOpenAir(dst, hasBelow);
+        } else if (
+          !this.drawNamedSprite(
+            memEntry.terrain.name,
+            memEntry.terrain.links,
+            memEntry.terrain.glyph,
+            dst,
+            pos,
+          )
+        ) {
+          this.fillGround(dst, PALETTE.fallbackGround);
+          this.drawSymbol(memEntry.terrain.glyph || cell.glyph, dst, PALETTE.muted);
+        }
+        if (memEntry.furniture) {
+          if (
+            !this.drawNamedSprite(
+              memEntry.furniture.name,
+              memEntry.furniture.links,
+              memEntry.furniture.glyph,
+              dst,
+              pos,
+            )
+          ) {
+            this.drawSymbol(memEntry.furniture.glyph, dst, PALETTE.muted);
+          }
+        }
+        this.fillGround(dst, PALETTE.memoryFog);
+        return;
+      }
       this.fillGround(dst, PALETTE.memoryFill);
       this.drawCenteredText(dst, cell.glyph, PALETTE.memoryGlyph, 0.5);
+      return;
+    }
+    const terrainName = this.idName(scene, cell.terrain.id);
+    if (OPEN_AIR_TERRAINS.has(terrainName)) {
+      this.drawOpenAir(dst, hasBelow);
       return;
     }
     if (!this.drawSpriteObj(scene, cell.terrain, dst, pos)) {
@@ -1083,6 +1243,8 @@ export class MapRenderer {
       };
     }
     const cellMap = this.cellCache.map;
+    this.rememberShownCells(scene, snapshot.action);
+    const zoneMem = this.zoneMemory(scene.zone ?? '', scene.floor ?? 0);
 
     let belowMap = null;
     if (Array.isArray(scene.below) && scene.below.length > 0) {
@@ -1116,9 +1278,11 @@ export class MapRenderer {
         case 'below':
           this.drawBelow(scene, data, dst);
           break;
-        case 'ground':
-          this.drawGround(scene, data, pos, dst);
+        case 'ground': {
+          const key = (pos.y << 16) | pos.x;
+          this.drawGround(scene, data, pos, dst, zoneMem.get(key) ?? null, Boolean(belowMap?.has(key)));
           break;
+        }
         case 'objects':
           if (data.furniture && !this.drawSpriteObj(scene, data.furniture, dst, pos)) {
             this.drawSymbol(data.furniture.glyph, dst, PALETTE.white);

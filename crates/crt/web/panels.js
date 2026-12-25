@@ -8,8 +8,12 @@
 
 import {
   canSendCommand,
+  cleanObjectiveLine,
   formatShortcut,
+  isTuiKeybindLine,
   plainLine,
+  redactApproxClockSpans,
+  redactApproxClockText,
   refusalText,
   TILESETS,
   utf8ByteLength,
@@ -69,12 +73,14 @@ function formatPace(pace, lang) {
 /**
  * Formats a Screen Line (array of xterm-256 Spans) into a DocumentFragment.
  * @param {Array<{ text: string, fg?: number, bg?: number }>} line
+ * @param {boolean} [approxActive=false]
  * @returns {DocumentFragment}
  */
-function renderSpans(line) {
+function renderSpans(line, approxActive = false) {
   const frag = document.createDocumentFragment();
   if (!Array.isArray(line)) return frag;
-  for (const span of line) {
+  const spans = redactApproxClockSpans(line, approxActive);
+  for (const span of spans) {
     const node = document.createElement('span');
     node.textContent = span?.text ?? '';
     const fg = xtermColor(span?.fg);
@@ -205,9 +211,11 @@ export function renderHud(els, state, handlers) {
     els.hudNeeds.hidden = true;
   }
 
-  const objectiveLine =
+  const approxActive = Boolean(hud?.approx_clock && !hud?.clock);
+  const rawObjective =
     plainLine(snapshot.screen?.objective).trim() ||
     plainLine(snapshot.screen?.body?.[0]?.line).trim();
+  const objectiveLine = redactApproxClockText(cleanObjectiveLine(rawObjective), approxActive);
   els.hudObjective.textContent = objectiveLine;
 
   els.hudWarnings.textContent = '';
@@ -226,11 +234,17 @@ export function renderHud(els, state, handlers) {
 
   // Footer notice & route bar
   const refusedCode = snapshot.status?.refused ?? lastRefused;
-  const noticeLine = plainLine(snapshot.screen?.notice).trim();
-  const mapFooter =
+  const rawNotice = plainLine(snapshot.screen?.notice).trim();
+  const noticeLine = isTuiKeybindLine(rawNotice)
+    ? ''
+    : redactApproxClockText(rawNotice, approxActive);
+  const rawMapFooter =
     snapshot.map && snapshot.mode === 'move'
       ? (snapshot.flames || snapshot.trap || snapshot.vehicle || hud?.message || '').trim()
       : '';
+  const mapFooter = isTuiKeybindLine(rawMapFooter)
+    ? ''
+    : redactApproxClockText(rawMapFooter, approxActive);
   let statusText = '';
   if (state.tilesetError) {
     statusText = state.tilesetError;
@@ -651,12 +665,13 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   }
   const canMutate = canSendCommand(role);
   const screen = snapshot.screen;
+  const approxActive = Boolean(snapshot.hud?.approx_clock && !snapshot.hud?.clock);
   screenModal.hidden = false;
   screenModal.textContent = '';
 
   const header = el('div', 'modal-header');
   const titleEl = el('div', 'modal-title');
-  titleEl.appendChild(renderSpans(screen?.title));
+  titleEl.appendChild(renderSpans(screen?.title, approxActive));
   header.appendChild(titleEl);
   header.appendChild(el('span', 'modal-meta mono', `${screen?.cols ?? 84}×${screen?.rows ?? 24}`));
   screenModal.appendChild(header);
@@ -664,12 +679,12 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   const pre = el('div', 'screen-pre');
   if (screen?.objective) {
     const objRow = el('div', 'screen-row');
-    objRow.appendChild(renderSpans(screen.objective));
+    objRow.appendChild(renderSpans(screen.objective, approxActive));
     pre.appendChild(objRow);
   }
   if (screen?.notice) {
     const noticeRow = el('div', 'screen-row');
-    noticeRow.appendChild(renderSpans(screen.notice));
+    noticeRow.appendChild(renderSpans(screen.notice, approxActive));
     pre.appendChild(noticeRow);
   }
   for (const row of screen?.body ?? []) {
@@ -678,12 +693,12 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
       btn.type = 'button';
       btn.className = `screen-row${row.selected ? ' selected' : ''}`;
       btn.disabled = !canMutate;
-      btn.appendChild(renderSpans(row.line));
+      btn.appendChild(renderSpans(row.line, approxActive));
       btn.addEventListener('click', () => handlers.onCommand(row.pick));
       pre.appendChild(btn);
     } else {
       const div = el('div', `screen-row${row.selected ? ' selected' : ''}`);
-      div.appendChild(renderSpans(row.line));
+      div.appendChild(renderSpans(row.line, approxActive));
       pre.appendChild(div);
     }
   }

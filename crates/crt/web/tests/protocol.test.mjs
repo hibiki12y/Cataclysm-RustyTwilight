@@ -4,14 +4,20 @@ import test from 'node:test';
 import {
   buildClientMessage,
   canSendCommand,
+  cleanObjectiveLine,
   DEFAULT_TILESET,
   DEFAULT_ZOOM_INDEX,
   formatShortcut,
+  isTuiKeybindLine,
   KeyRepeatGuard,
   loadPreferences,
+  localizeInspectText,
   parseRole,
   plainLine,
+  redactApproxClockSpans,
+  redactApproxClockText,
   refusalText,
+  resolveInitialLanguage,
   sanitizePreferences,
   savePreferences,
   SoundCursor,
@@ -25,6 +31,7 @@ import {
   buildRenderLayers,
   directionArrow,
   MapRenderer,
+  OPEN_AIR_TERRAINS,
   reprojectPan,
   Viewport,
 } from '../renderer.js';
@@ -216,8 +223,11 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
   assert.equal(defaults.tileset, DEFAULT_TILESET);
   assert.equal(defaults.zoom, DEFAULT_ZOOM_INDEX);
   assert.equal(defaults.fixed_camera, false);
-  assert.equal(defaults.language, 'ko');
+  assert.equal(defaults.language, null);
   assert.equal(defaults.volume, 50);
+  assert.equal(resolveInitialLanguage(defaults, 'en'), 'en');
+  assert.equal(resolveInitialLanguage(defaults, 'ko'), 'ko');
+  assert.equal(resolveInitialLanguage(defaults, undefined), 'ko');
 
   savePreferences(storage, {
     tileset: 'HitButton_iso',
@@ -233,6 +243,7 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     language: 'en',
     volume: 80,
   });
+  assert.equal(resolveInitialLanguage(loadPreferences(storage), 'ko'), 'en');
 
   const clean = sanitizePreferences({
     tileset: '../evil',
@@ -245,7 +256,7 @@ test('localStorage preferences default to MSX++UnDeadPeopleEdition and sanitize 
     tileset: DEFAULT_TILESET,
     zoom: DEFAULT_ZOOM_INDEX,
     fixed_camera: false,
-    language: 'ko',
+    language: null,
     volume: 100,
   });
 });
@@ -428,4 +439,168 @@ test('scene.below renders after ground with furniture, contents, actors, and dep
   assert.equal(belowShadeAlpha(9), (70 + 80) / 255);
   const lastFill = fills[fills.length - 1];
   assert.equal(lastFill.style, `rgba(12, 24, 40, ${expectedAlpha.toFixed(4)})`);
+});
+
+test('BUG-02 style.css enforces [hidden] and orders .dialog-card-wide after .dialog-card', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const url = await import('node:url');
+  const cssPath = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '../style.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  const cardIdx = css.indexOf('.dialog-card {');
+  const wideIdx = css.indexOf('.dialog-card-wide {');
+  assert.ok(cardIdx >= 0 && wideIdx > cardIdx, '.dialog-card-wide must follow .dialog-card');
+});
+
+test('BUG-07 memorySprites preserves dimmed tileset sprites for out-of-FOV cells', () => {
+  const drawn = [];
+  const fills = [];
+  const texts = [];
+  const fakeCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+    fillRect(x, y, w, h) {
+      fills.push({ style: this.fillStyle, x, y, w, h });
+    },
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    fill() {
+      fills.push({ style: this.fillStyle });
+    },
+    stroke() {},
+    fillText(t) {
+      texts.push(t);
+    },
+  };
+  const renderer = new MapRenderer({ getContext: () => fakeCtx });
+  renderer.atlas = {
+    projection: 'square',
+    connected: () => true,
+    draw(_ctx, id, _dst, _seed, mask) {
+      drawn.push({ id, mask });
+      return true;
+    },
+    drawGlyph() {
+      return false;
+    },
+  };
+
+  const pos = { x: 3, y: 4 };
+  const shownScene = {
+    zone: 'valley',
+    floor: 0,
+    ids: ['t_floor', 'f_chair'],
+    cells: [
+      {
+        seen: 'shown',
+        at: pos,
+        terrain: { id: 0, glyph: '.', links: 5 },
+        furniture: { id: 1, glyph: 'h', links: 0 },
+      },
+    ],
+  };
+  renderer.rememberShownCells(shownScene, 1);
+
+  // Even after scene.ids changes completely, cached string id names draw cleanly.
+  const memScene = { zone: 'valley', floor: 0, ids: ['mon_zombie'], cells: [] };
+  const memCell = { seen: 'memory', at: pos, glyph: 'h' };
+  const memEntry = renderer.zoneMemory('valley', 0).get((pos.y << 16) | pos.x);
+  renderer.drawGround(memScene, memCell, pos, { x: 0, y: 0, w: 48, h: 48 }, memEntry, false);
+
+  assert.deepEqual(drawn, [
+    { id: 't_floor', mask: 5 },
+    { id: 'f_chair', mask: 0 },
+  ]);
+  assert.equal(fills[fills.length - 1].style, 'rgba(12, 18, 22, 0.58)');
+  assert.equal(texts.length, 0);
+
+  // Action reset clears memory cache (e.g. restart / older save load).
+  renderer.rememberShownCells({ zone: 'valley', floor: 0, ids: [], cells: [] }, 0);
+  assert.equal(renderer.zoneMemory('valley', 0).size, 0);
+});
+
+test('BUG-08, BUG-16, and BUG-24 clean TUI legends, open-air void/labels, and approx_clock', () => {
+  assert.equal(isTuiKeybindLine('[,] 주변 0 [;] @ 투척 + 제작 | 거점 _ 이동'), true);
+  assert.equal(isTuiKeybindLine('[,] Nearby 0 [;] @ throw + craft | site _ move'), true);
+  assert.equal(isTuiKeybindLine('@ 전술·무술 @C 시체 0 변이·생체공학'), true);
+  assert.equal(isTuiKeybindLine('@ tactics @C corpses 0 mutations / CBMs'), true);
+  assert.equal(isTuiKeybindLine('[,] Pick up battery'), true);
+  assert.equal(isTuiKeybindLine('P save R restart Q quit'), true);
+  assert.equal(isTuiKeybindLine('Spotted ledge 8,15'), false);
+  assert.equal(isTuiKeybindLine('함정 발견 낭떠러지 8,15'), false);
+  assert.equal(isTuiKeybindLine('Moved 0.91 s'), false);
+  assert.equal(isTuiKeybindLine('이동 0.91 s'), false);
+  assert.equal(isTuiKeybindLine('You hit the zombie for 12 damage.'), false);
+
+  assert.equal(
+    cleanObjectiveLine('Tutorial                                                           Walking  [!] Run'),
+    'Tutorial Walking',
+  );
+  assert.equal(
+    cleanObjectiveLine('도시 (1,0) Z+4 water_tower 걷기 [!] 달리기'),
+    '도시 (1,0) Z+4 water_tower 걷기',
+  );
+
+  // BUG-16 open air skips opaque black sprite and translates Korean inspect tokens.
+  assert.equal(OPEN_AIR_TERRAINS.has('t_open_air'), true);
+  assert.equal(OPEN_AIR_TERRAINS.has('t_open_air_rooved'), true);
+  let drewSprite = false;
+  const fills = [];
+  const fakeCtx = {
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    fillRect() {
+      fills.push(this.fillStyle);
+    },
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    stroke() {},
+  };
+  const r = new MapRenderer({ getContext: () => fakeCtx });
+  r.atlas = {
+    projection: 'square',
+    connected: () => false,
+    draw() {
+      drewSprite = true;
+      return true;
+    },
+  };
+  r.drawGround(
+    { ids: ['t_open_air'] },
+    { seen: 'shown', at: { x: 1, y: 1 }, terrain: { id: 0, glyph: ' ' } },
+    { x: 1, y: 1 },
+    { x: 0, y: 0, w: 48, h: 48 },
+    null,
+    true,
+  );
+  assert.equal(drewSprite, false);
+  assert.equal(fills[0], '#0d1926');
+  assert.equal(localizeInspectText('낭떠러지 / open air', 'ko'), '낭떠러지 / 허공');
+  assert.equal(localizeInspectText('walkway', 'ko'), '보도');
+  assert.equal(localizeInspectText('ledge / open air', 'en'), 'ledge / open air');
+
+  // BUG-24 redacts exact elapsed seconds when approx_clock is active (incl. split spans).
+  assert.equal(redactApproxClockText('Vitals 100%  Kills 0  Elapsed 6.37s', true), 'Vitals 100%  Kills 0');
+  assert.equal(redactApproxClockText('급소 100%  처치 0  경과 6.37s', true), '급소 100%  처치 0');
+  assert.equal(redactApproxClockText('Vitals 100%  Kills 0  Elapsed 6.37s', false), 'Vitals 100%  Kills 0  Elapsed 6.37s');
+  assert.deepEqual(
+    redactApproxClockSpans(
+      [
+        { text: 'Vitals 100%  ', fg: 114 },
+        { text: 'Elapsed ', fg: 244 },
+        { text: '6.37s', fg: 209 },
+      ],
+      true,
+    ),
+    [{ text: 'Vitals 100%', fg: 114 }],
+  );
 });

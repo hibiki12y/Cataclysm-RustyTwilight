@@ -284,12 +284,14 @@ export class SoundCursor {
  *   tileset: string,
  *   zoom: number,
  *   fixed_camera: boolean,
- *   language: 'ko' | 'en',
+ *   language: 'ko' | 'en' | null,
  *   volume: number,
  * }} ClientPrefs
  */
 
 /**
+ * Returns default client preferences. `language` stays null until the user
+ * explicitly picks one so the client respects the server's CLI --lang flag.
  * @returns {ClientPrefs}
  */
 export function defaultPreferences() {
@@ -297,9 +299,26 @@ export function defaultPreferences() {
     tileset: DEFAULT_TILESET,
     zoom: DEFAULT_ZOOM_INDEX,
     fixed_camera: false,
-    language: 'ko',
+    language: null,
     volume: 50,
   };
+}
+
+/**
+ * Resolves the active display language from explicit user preference or server
+ * welcome snapshot language.
+ * @param {ClientPrefs} prefs
+ * @param {string | null | undefined} serverLang
+ * @returns {'ko' | 'en'}
+ */
+export function resolveInitialLanguage(prefs, serverLang) {
+  if (prefs?.language === 'ko' || prefs?.language === 'en') {
+    return prefs.language;
+  }
+  if (serverLang === 'ko' || serverLang === 'en') {
+    return serverLang;
+  }
+  return 'ko';
 }
 
 /**
@@ -322,7 +341,7 @@ export function sanitizePreferences(raw) {
       ? raw.zoom
       : base.zoom;
   const fixed_camera = typeof raw.fixed_camera === 'boolean' ? raw.fixed_camera : base.fixed_camera;
-  const language = raw.language === 'en' || raw.language === 'ko' ? raw.language : base.language;
+  const language = raw.language === 'en' || raw.language === 'ko' ? raw.language : null;
   const volume =
     typeof raw.volume === 'number' && Number.isFinite(raw.volume)
       ? Math.max(0, Math.min(100, Math.round(raw.volume)))
@@ -480,4 +499,111 @@ export function utf8ByteLength(text) {
     }
   }
   return bytes;
+}
+
+/**
+ * Detects TUI-only footer keybind legend lines (e.g. `[,] Nearby 0 [;] @ ...`
+ * or `@ tactics @C corpses ...`) so they never spam the Web LOG or footer.
+ * @param {string | null | undefined} text
+ * @returns {boolean}
+ */
+export function isTuiKeybindLine(text) {
+  if (typeof text !== 'string') return false;
+  const s = text.trim();
+  if (!s) return false;
+  return (
+    /^\[.\]\s/.test(s) ||
+    /\[;\]\s/.test(s) ||
+    /\s\[!\]\s/.test(s) ||
+    /^@\s+(?:tactics\b|전술)/.test(s) ||
+    /(?:^|\s)@C\s+(?:corpses\b|시체)/.test(s) ||
+    /\bP\s+save\s+R\s+restart\s+Q\s+quit\b/i.test(s) ||
+    /P\s+저장\s+R\s+다시시작\s+Q\s+종료/.test(s)
+  );
+}
+
+/**
+ * Normalizes a TUI objective header line for the Web HUD by collapsing padding
+ * whitespace and stripping the redundant `[!] Run` key hint.
+ * @param {string | null | undefined} text
+ * @returns {string}
+ */
+export function cleanObjectiveLine(text) {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(/\s*\[!\]\s*(?:Run\b|달리기)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+const APPROX_ELAPSED_RE = /\s*(?:Elapsed|경과)\s+\d+(?:(?:\.\d+\s*s)|(?::\d{2}(?::\d{2})?))/gi;
+
+/**
+ * Strips exact second-level elapsed timestamps when `approx_clock` is active.
+ * @param {string | null | undefined} text
+ * @param {boolean} approxActive
+ * @returns {string}
+ */
+export function redactApproxClockText(text, approxActive) {
+  if (!approxActive || typeof text !== 'string' || !text) return text ?? '';
+  return text.replace(APPROX_ELAPSED_RE, '').replace(/\s{2,}$/g, '');
+}
+
+/**
+ * Redacts exact elapsed timestamps across a styled Screen Line without losing
+ * xterm-256 span colors (handles timestamps split across adjacent spans).
+ * @param {Array<{ text: string, fg?: number, bg?: number }>} line
+ * @param {boolean} approxActive
+ * @returns {Array<{ text: string, fg?: number, bg?: number }>}
+ */
+export function redactApproxClockSpans(line, approxActive) {
+  if (!approxActive || !Array.isArray(line) || line.length === 0) {
+    return Array.isArray(line) ? line : [];
+  }
+  const full = plainLine(line);
+  const ranges = [];
+  APPROX_ELAPSED_RE.lastIndex = 0;
+  let match;
+  while ((match = APPROX_ELAPSED_RE.exec(full)) !== null) {
+    ranges.push([match.index, match.index + match[0].length]);
+  }
+  if (ranges.length === 0) {
+    return line;
+  }
+  const out = [];
+  let cursor = 0;
+  for (const span of line) {
+    const text = typeof span?.text === 'string' ? span.text : '';
+    const end = cursor + text.length;
+    let kept = '';
+    for (let i = 0; i < text.length; i += 1) {
+      const pos = cursor + i;
+      const hidden = ranges.some(([start, stop]) => pos >= start && pos < stop);
+      if (!hidden) {
+        kept += text[i];
+      }
+    }
+    if (kept.length > 0) {
+      out.push({ ...span, text: kept });
+    }
+    cursor = end;
+  }
+  return out;
+}
+
+/**
+ * Fixes known bilingual terrain tokens in Korean View::inspect output (e.g.
+ * `낭떠러지 / open air` -> `낭떠러지 / 허공`).
+ * @param {string | null | undefined} text
+ * @param {'ko' | 'en'} lang
+ * @returns {string}
+ */
+export function localizeInspectText(text, lang) {
+  if (typeof text !== 'string' || !text) return '';
+  if (lang !== 'ko') return text;
+  return text
+    .replace(/\bopen air \(roofed outside\)\b/gi, '처마 아래 허공')
+    .replace(/\bopen air \(roofed\)\b/gi, '지붕 아래 허공')
+    .replace(/\bopen air\b/gi, '허공')
+    .replace(/\bwalkway\b/gi, '보도');
 }
