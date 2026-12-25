@@ -1373,7 +1373,23 @@ def horde(world):
 
 
 def east_road(world, end, *, cat_cabin=None):
-    """Keep both edges of each saved neighborhood passable on the way east."""
+    """Keep both edges of each saved neighborhood passable on the way east,
+    bordered by saved rock so generated fields neither scatter items nor let
+    fleeing cats escape the road corridor."""
+    for x in range(98, end + 3):
+        for y in range(98, 103):
+            if y == 100 and 100 <= x <= end:
+                continue
+            border = [
+                dict(
+                    version=30,
+                    coordinates=[2 * x + dx, 2 * y + dy, 0],
+                    terrain=[["t_rock", 144]],
+                )
+                for dy in (0, 1)
+                for dx in (0, 1)
+            ]
+            map_tile(world, x, y, 0, border)
     for x in range(100, end + 1):
         cells = [
             dict(

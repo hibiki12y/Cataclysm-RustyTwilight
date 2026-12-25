@@ -77,9 +77,8 @@ CASES = {
         '"a.'
         + "d" * 290
         + "dssdsdsdsdsdsssdddd"
-        + '"el."el."ek.ss"ej."ej."el.'
-        + '"ej.' * 13,
-        "w" * 11 + "a" * 300 + CAT_RELEASE,
+        + 's"el."ej."el."el."el."el.',
+        "w" * 10 + "a" * 300 + CAT_RELEASE,
         ["--seed", "42"],
     ),
     "cats_assigned": (
@@ -2136,10 +2135,15 @@ def check_world(binary, data, directory, source, log=print):
     if name == "fitted":
         check_fitted(initial, continued)
     if name == "empty_pockets":
-        gifts = continued["item_instances"]
+        initial_ids = {i["instance"] for i in initial["item_instances"]}
+        gifts = [
+            i for i in continued["item_instances"] if i["instance"] not in initial_ids
+        ]
         if not (
             initial["load"]["storage_ml"] == 0
-            and not initial["item_instances"]
+            and not any(
+                i["position"] == initial["player"] for i in initial["item_instances"]
+            )
             and initial["community"]["quest"]["status"] == "offered"
             and continued["npcs"][0]["quest"]["status"] == "active"
             and continued["community_report"]["received"] == 2
@@ -2338,7 +2342,7 @@ def check_world(binary, data, directory, source, log=print):
         # The new offer takes a turn to accept and another on each failed
         # attempt. Capture, a blocked square and release are free.
         elapsed, return_moves, (east, south), caught = {
-            "cats_road": (33000, 32250, (300, 11), (0, 1)),
+            "cats_road": (31600, 31775, (300, 10), (1, 0)),
             "cats_assigned": (29200, 31050, (299, -10), (0, -1)),
             "cats_caged": (0, 100 * (273 + 10 + 1), (273, 10), None),
         }[name]

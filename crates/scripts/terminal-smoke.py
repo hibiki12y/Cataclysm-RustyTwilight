@@ -1557,10 +1557,9 @@ FROM_CABIN = "w" * 10 + "a" * 273
 CAT_ROAD_OUT = (
     "d" * 290
     + "dssdsdsdsdsdsssdddd"
-    + '"el."el."ek.ss"ej."ej."el.'
-    + '"ej.' * 13
+    + 's"el."ej."el."el."el."el.'
 )
-CAT_ROAD_BACK = "w" * 11 + "a" * 300
+CAT_ROAD_BACK = "w" * 10 + "a" * 300
 CAT_ASSIGNED_OUT = (
     "!"
     + "d" * 300
@@ -2339,7 +2338,7 @@ def check(binary, data, directory, jobs):
     roads = directory / "roads"
     demo["pack_jobs"](roads)
     for folder, scenario, outbound, back, elapsed in [
-        ("cats_road", accept_cat, '"a.' + CAT_ROAD_OUT, CAT_ROAD_BACK, 65250),
+        ("cats_road", accept_cat, '"a.' + CAT_ROAD_OUT, CAT_ROAD_BACK, 63375),
         ("cats_assigned", rescue_cat, CAT_ASSIGNED_OUT, CAT_ASSIGNED_BACK, 60250),
         ("cats_caged", bring_cat, "", FROM_CABIN, 28400),
     ]:
