@@ -115,6 +115,7 @@ name = "crt-core"
 version = "0.210.0"
 dependencies = [
  "anyhow",
+ "crt-kernel",
  "json-strip-comments",
  "miniz_oxide",
  "mlua",

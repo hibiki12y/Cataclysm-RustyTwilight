@@ -2,7 +2,7 @@
 //! A scent needs a path and cannot pass a sealed diagonal corner.
 
 use super::{distance, index, points, square};
-use crate::{world::items::has_flag, Direction, Map, Point};
+use crate::{world::items::has_flag, Map, Point};
 
 #[derive(Clone, Copy)]
 pub(super) enum Signal {
@@ -45,6 +45,7 @@ impl Signal {
         }
     }
 
+    #[cfg(test)]
     fn loss(self, map: &Map<'_>, from: Point, p: Point) -> Option<u8> {
         let cell = map.at(p)?;
         match self {
@@ -124,45 +125,97 @@ impl Signal {
             height,
             values: vec![0; usize::from(width) * usize::from(height)],
         };
-        let slot = |p: Point| usize::from(p.y - y0) * usize::from(width) + usize::from(p.x - x0);
-        // Process equal strengths together, from strongest to weakest.
-        // Every edge costs at least three, so no later path can improve
-        // the square being expanded and a stale entry can be discarded.
-        let mut pending: [Vec<Point>; 256] = std::array::from_fn(|_| Vec::new());
-        for (p, strength) in seeds {
-            let level = &mut field.values[slot(p)];
-            if strength > *level {
-                *level = strength;
-                pending[usize::from(strength)].push(p);
+        if matches!(self, Self::Scent) && width <= 30 && height <= 30 {
+            let w = usize::from(width);
+            let h = usize::from(height);
+            let mut box32 = crt_kernel::ScentBox32 {
+                active_rows: h as u8,
+                ..Default::default()
+            };
+            for ly in 0..h {
+                let y = y0 + ly as u16;
+                for lx in 0..w {
+                    let x = x0 + lx as u16;
+                    if let Some(cell) = map.at(Point { x, y }).filter(|c| c.move_cost().is_some()) {
+                        box32.pass[ly + 1][lx + 1] = 0xFF;
+                        box32.loss[ly + 1][lx + 1] = if has_flag(cell, "REDUCE_SCENT") {
+                            52
+                        } else {
+                            26
+                        };
+                    }
+                }
             }
+            for (p, strength) in seeds {
+                let lx = usize::from(p.x - x0) + 1;
+                let ly = usize::from(p.y - y0) + 1;
+                box32.state[ly][lx] = box32.state[ly][lx].max(strength);
+            }
+            crt_kernel::spread_scent_box32(&mut box32);
+            for ly in 0..h {
+                let row = ly * w;
+                field.values[row..row + w].copy_from_slice(&box32.state[ly + 1][1..=w]);
+            }
+            return field;
         }
-        for value in (1..=strongest).rev() {
-            while let Some(p) = pending[usize::from(value)].pop() {
-                if field.values[slot(p)] != value {
+        let w = usize::from(width);
+        let h = usize::from(height);
+        let mut costs = crt_kernel::SignalCostSoA::new(w, h);
+        let mut state = crt_kernel::SignalStateSoA::new(w, h);
+        let seal_diagonals = matches!(self, Self::Scent);
+        for ly in 0..h {
+            let y = y0 + ly as u16;
+            let row = ly * w;
+            for lx in 0..w {
+                let x = x0 + lx as u16;
+                let idx = row + lx;
+                let Some(cell) = map.at(Point { x, y }) else {
                     continue;
-                }
-                for dir in Direction::ALL {
-                    let Some(next) = p.neighbor(dir) else {
-                        continue;
-                    };
-                    if next.x < x0 || next.x > x1 || next.y < y0 || next.y > y1 {
-                        continue;
+                };
+                match self {
+                    Self::Sound => {
+                        let obstacle = if cell.move_cost().is_none() {
+                            if cell.terrain.open.is_some() || cell.transparent() {
+                                10
+                            } else {
+                                24
+                            }
+                        } else {
+                            0
+                        };
+                        costs.card_loss[idx] = obstacle + 3;
+                        costs.diag_loss[idx] = obstacle + 4;
+                        costs.pass[idx] = 0xFF;
                     }
-                    let best = &mut field.values[slot(next)];
-                    if *best >= value {
-                        continue;
-                    }
-                    let Some(loss) = self.loss(map, p, next) else {
-                        continue;
-                    };
-                    let next_value = value.saturating_sub(loss);
-                    if next_value > *best {
-                        *best = next_value;
-                        pending[usize::from(next_value)].push(next);
+                    Self::Scent => {
+                        if cell.move_cost().is_some() {
+                            let loss = if has_flag(cell, "REDUCE_SCENT") {
+                                52
+                            } else {
+                                26
+                            };
+                            costs.card_loss[idx] = loss;
+                            costs.diag_loss[idx] = loss;
+                            costs.pass[idx] = 0xFF;
+                        }
                     }
                 }
             }
         }
+        for (p, strength) in seeds {
+            let idx = usize::from(p.y - y0) * w + usize::from(p.x - x0);
+            state.values[idx] = state.values[idx].max(strength);
+        }
+        let bbox = crt_kernel::BBox {
+            x0: 0,
+            y0: 0,
+            x1: width,
+            y1: height,
+        };
+        while crt_kernel::spread_signal(&costs, &mut state, bbox, u8::MAX, seal_diagonals)
+            == u32::from(u8::MAX)
+        {}
+        field.values = state.values;
         field
     }
 }
@@ -291,7 +344,7 @@ pub(super) fn falloff(power: u16, range: u16) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{catalog::checkout::data, MapSpec};
+    use crate::{catalog::checkout::data, Direction, MapSpec};
     use serde_json::json;
 
     fn naive_spread(
@@ -437,5 +490,30 @@ mod tests {
         assert!(map.change_door(door, true));
         update_door_lighting(&mut under, &under_emitters, &map, door);
         assert_eq!(under, naive_lighting(&map));
+
+        // Also cover the >30x30 Signal::Scent path (`crt_kernel::spread_signal` with seal_diagonals=true).
+        let mut grid: Vec<String> = vec![".".repeat(40); 40];
+        grid[20].replace_range(18..22, "####");
+        grid[19].replace_range(18..19, "#");
+        let big_map: MapSpec = serde_json::from_value(json!({
+            "rows": grid,
+            "fill_ter": "t_floor",
+            "terrain": {"#": "t_wall"}
+        }))
+        .unwrap();
+        let big_map = big_map.build(data()).unwrap();
+        let big_seeds = [
+            (Point { x: 2, y: 20 }, 255u8),
+            (Point { x: 37, y: 20 }, 255u8),
+        ];
+        let big_fast = Signal::Scent.spread(&big_map, big_seeds);
+        let big_want = naive_spread(Signal::Scent, &big_map, big_seeds);
+        for p in points(&big_map) {
+            assert_eq!(
+                big_fast.get(&p).copied().unwrap_or(0),
+                big_want[index(&big_map, p) as usize],
+                "big scent {p:?}"
+            );
+        }
     }
 }

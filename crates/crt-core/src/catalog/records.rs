@@ -411,13 +411,8 @@ impl<'a> Scanner<'a> {
 
     /// Skip white space without consuming the byte after it.
     fn peek(&mut self) -> Option<u8> {
-        loop {
-            let byte = *self.text.get(self.at)?;
-            if !matches!(byte, b' ' | b'\n' | b'\t' | b'\r') {
-                return Some(byte);
-            }
-            self.at += 1;
-        }
+        self.at += crt_kernel::skip_json_ws(self.text.get(self.at..)?);
+        self.text.get(self.at).copied()
     }
 
     fn next(&mut self) -> Option<u8> {
@@ -524,7 +519,7 @@ impl<'a> Scanner<'a> {
     /// The rest of a string, after its opening quote.
     fn string(&mut self) -> Option<()> {
         loop {
-            self.at += plain(&self.text[self.at..]);
+            self.at += crt_kernel::scan_json_plain(self.text.get(self.at..)?);
             let byte = *self.text.get(self.at)?;
             self.at += 1;
             match byte {
@@ -552,27 +547,6 @@ impl<'a> Scanner<'a> {
             _ => None,
         }
     }
-}
-
-/// Length of the start of `text` without a quote, a backslash or a control
-/// character. Eight bytes are compared at once.
-fn plain(text: &[u8]) -> usize {
-    const ONES: u64 = 0x0101_0101_0101_0101;
-    const HIGH: u64 = 0x8080_8080_8080_8080;
-    let below = |word: u64, limit: u64| word.wrapping_sub(ONES * limit) & !word & HIGH;
-    let equal = |word: u64, byte: u8| below(word ^ (ONES * u64::from(byte)), 1);
-    let mut at = 0;
-    while let Some(chunk) = text.get(at..at + 8) {
-        let word = u64::from_le_bytes(chunk.try_into().expect("eight bytes"));
-        let stop = below(word, 0x20) | equal(word, b'"') | equal(word, b'\\');
-        if stop != 0 {
-            return at + stop.trailing_zeros() as usize / 8;
-        }
-        at += 8;
-    }
-    let special = |&b: &u8| b < 0x20 || b == b'"' || b == b'\\';
-    let rest = &text[at..];
-    at + rest.iter().position(special).unwrap_or(rest.len())
 }
 
 #[cfg(test)]
