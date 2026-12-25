@@ -64,6 +64,66 @@ const BARE_MODIFIERS = new Set([
   'AltGraph',
 ]);
 
+const REPEATABLE_KEYS = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Backspace',
+]);
+
+/**
+ * Tracks a held key that answered Snapshot.question and suppresses its repeats
+ * even after the question closes (matching graphics/mod.rs key_down()).
+ * Outside questions, only movement arrows and Backspace repeat while held.
+ */
+export class KeyRepeatGuard {
+  constructor() {
+    /** @type {string | null} */
+    this.answered = null;
+  }
+
+  /**
+   * @param {{ key: string, code?: string, repeat?: boolean, isComposing?: boolean }} event
+   * @param {{ question?: any } | null} snapshot
+   * @returns {boolean} true if this keydown must be dropped without sending a command
+   */
+  shouldIgnore(event, snapshot) {
+    if (!event || typeof event.key !== 'string' || event.isComposing) {
+      return true;
+    }
+    const id = event.code || event.key;
+    const asked = Boolean(snapshot?.question);
+    const repeat = Boolean(event.repeat);
+    if (repeat && (asked || this.answered === id || !REPEATABLE_KEYS.has(event.key))) {
+      return true;
+    }
+    if (!repeat) {
+      if (asked && !BARE_MODIFIERS.has(event.key)) {
+        this.answered = id;
+      } else if (!asked) {
+        this.answered = null;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * @param {{ key: string, code?: string }} event
+   */
+  onKeyUp(event) {
+    if (!event) return;
+    const id = event.code || event.key;
+    if (this.answered === id) {
+      this.answered = null;
+    }
+  }
+
+  reset() {
+    this.answered = null;
+  }
+}
+
 /**
  * Converts a DOM KeyboardEvent-like object into a client/keys.rs Input value.
  * @param {{ key: string, code?: string }} event

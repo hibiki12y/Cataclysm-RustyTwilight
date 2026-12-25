@@ -7,6 +7,7 @@ import {
   DEFAULT_TILESET,
   DEFAULT_ZOOM_INDEX,
   formatShortcut,
+  KeyRepeatGuard,
   loadPreferences,
   parseRole,
   plainLine,
@@ -127,6 +128,35 @@ test('Snapshot.question suppresses event.repeat and maps Y vs everything else', 
       command: { cmd: 'answer', yes: false },
     });
   }
+});
+
+test('KeyRepeatGuard suppresses held-key repeats after Snapshot.question closes', () => {
+  const guard = new KeyRepeatGuard();
+  const qSnap = {
+    map: true,
+    mode: 'move',
+    question: { id: 'restart', title: 'Restart?', detail: '', answers: [], hint: '' },
+  };
+  const liveSnap = { map: true, mode: 'move', question: null };
+
+  // Held ArrowRight cancels question, then repeats must remain ignored after question clears.
+  assert.equal(guard.shouldIgnore({ key: 'ArrowRight', code: 'ArrowRight', repeat: false }, qSnap), false);
+  assert.equal(guard.shouldIgnore({ key: 'ArrowRight', code: 'ArrowRight', repeat: true }, qSnap), true);
+  assert.equal(guard.shouldIgnore({ key: 'ArrowRight', code: 'ArrowRight', repeat: true }, liveSnap), true);
+
+  // Releasing ArrowRight allows subsequent movement + held repeat.
+  guard.onKeyUp({ key: 'ArrowRight', code: 'ArrowRight' });
+  assert.equal(guard.shouldIgnore({ key: 'ArrowRight', code: 'ArrowRight', repeat: false }, liveSnap), false);
+  assert.equal(guard.shouldIgnore({ key: 'ArrowRight', code: 'ArrowRight', repeat: true }, liveSnap), false);
+
+  // Non-movement keys (r, p, q, y) never repeat outside questions; Shift+Y keeps code tracking.
+  assert.equal(guard.shouldIgnore({ key: 'r', code: 'KeyR', repeat: false }, liveSnap), false);
+  assert.equal(guard.shouldIgnore({ key: 'r', code: 'KeyR', repeat: true }, liveSnap), true);
+  assert.equal(guard.shouldIgnore({ key: 'Shift', code: 'ShiftLeft', repeat: false }, qSnap), false);
+  assert.equal(guard.shouldIgnore({ key: 'Y', code: 'KeyY', repeat: false }, qSnap), false);
+  assert.equal(guard.shouldIgnore({ key: 'y', code: 'KeyY', repeat: true }, liveSnap), true);
+  guard.reset();
+  assert.equal(guard.shouldIgnore({ key: 'ArrowLeft', code: 'ArrowLeft', repeat: true }, liveSnap), false);
 });
 
 test('watcher read-only role guard blocks all command messages', () => {

@@ -669,7 +669,7 @@ export class MapRenderer {
       }
     }
     if (!drawn) {
-      this.drawSymbol(field.glyph, dst, color);
+      this.drawCenteredText(dst, field.glyph, color, 0.65);
     }
     this.ctx.fillStyle = color;
     const level = Math.min(3, Math.max(0, field.level ?? 0));
@@ -713,7 +713,7 @@ export class MapRenderer {
       const color = trap.dangerous ? PALETTE.red : PALETTE.amber;
       const id = this.idName(scene, trap.id);
       if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, seed, 0)) {
-        this.drawSymbol(trap.glyph, dst, color);
+        this.drawCenteredText(dst, trap.glyph, color, 0.65);
       }
       if (trap.dangerous) {
         this.drawBrackets(dst, PALETTE.red);
@@ -1076,10 +1076,6 @@ export class MapRenderer {
     }
 
     this.drawMarks(view, marks);
-
-    if (scene.focus) {
-      this.drawBrackets(view.square(scene.focus), PALETTE.amber);
-    }
 
     if (
       this.hovered &&

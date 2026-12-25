@@ -18,6 +18,7 @@ import {
 import {
   buildClientMessage,
   canSendCommand,
+  KeyRepeatGuard,
   loadPreferences,
   parseRole,
   plainLine,
@@ -92,6 +93,7 @@ const role = parseRole(window.location.search);
 const prefs = loadPreferences(window.localStorage);
 const renderer = new MapRenderer(els.mapCanvas);
 const soundCursor = new SoundCursor();
+const keyRepeatGuard = new KeyRepeatGuard();
 
 let serverTilesets = [...TILESETS];
 /** @type {any} */
@@ -725,6 +727,24 @@ els.mapCanvas.addEventListener(
   { passive: false },
 );
 
+// Blur mouse-clicked HUD/sidebar/footer buttons so Enter/Space stay on the game.
+document.addEventListener('click', (ev) => {
+  if (ev.detail > 0 && ev.target instanceof Element) {
+    const btn = ev.target.closest('button');
+    if (btn && (btn.closest('.hud-bar') || btn.closest('.sidebar') || btn.closest('.footer-bar'))) {
+      btn.blur();
+    }
+  }
+});
+
+window.addEventListener('keyup', (ev) => {
+  keyRepeatGuard.onKeyUp(ev);
+});
+
+window.addEventListener('blur', () => {
+  keyRepeatGuard.reset();
+});
+
 // Keyboard handling with strict Snapshot.question repeat suppression.
 window.addEventListener('keydown', (ev) => {
   const target = ev.target;
@@ -736,6 +756,9 @@ window.addEventListener('keydown', (ev) => {
   // Top-priority confirmation modal always intercepts keys, ignoring repeats.
   if (snapshot?.question) {
     ev.preventDefault();
+    if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
+      return;
+    }
     const mapped = translateDomKey(ev, snapshot);
     if (mapped?.kind === 'command') {
       sendCommand(mapped.command);
@@ -747,6 +770,9 @@ window.addEventListener('keydown', (ev) => {
     return;
   }
   if (target instanceof HTMLButtonElement && (ev.key === 'Enter' || ev.key === ' ')) {
+    return;
+  }
+  if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
     return;
   }
 
