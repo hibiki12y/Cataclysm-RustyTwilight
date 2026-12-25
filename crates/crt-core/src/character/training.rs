@@ -190,6 +190,34 @@ pub fn equilibrium(morale: i32, fatigue: i32) -> u16 {
 }
 
 impl Training {
+    /// The record of another body in the same game. It has learned these
+    /// levels and nothing else.
+    pub(crate) fn for_body(
+        &self,
+        skills: BTreeMap<String, u8>,
+        strength: u8,
+        dexterity: u8,
+    ) -> Self {
+        let mut next = self.clone();
+        next.skills = skills;
+        next.practice.clear();
+        next.recovery.clear();
+        next.practiced.clear();
+        next.experience = 0;
+        next.focus = 100;
+        next.morale = 0;
+        next.fungicide_morale = None;
+        next.pet_play_morale = None;
+        next.ledger = next.ledger.map(|_| Default::default());
+        next.stats.strength = strength;
+        next.stats.dexterity = dexterity;
+        next.stat_growth = None;
+        next.traits.clear();
+        next.next_decay = 10;
+        next.gains.clear();
+        next
+    }
+
     pub fn new(profile: &CharacterProfile, seed: u64) -> Self {
         let mut state = Self {
             skills: profile.skills.clone(),

@@ -167,6 +167,26 @@ pub(super) fn learning_moves(difficulty: u8, intelligence: u8, skill: u8) -> u32
 }
 
 impl Magic {
+    /// The spell book of a body that knows nothing, in the same game.
+    pub(in crate::world) fn for_body(&self) -> Self {
+        let mut next = self.clone();
+        next.known.clear();
+        next.studied.clear();
+        next.mana = 0;
+        next.remainder = 0;
+        next.progression = next.progression.map(|_| Default::default());
+        next
+    }
+
+    /// What spells did to the world stays where it is when the body changes.
+    pub(in crate::world) fn keep_world(&mut self, current: &Self) {
+        self.allies.clone_from(&current.allies);
+        self.creations.clone_from(&current.creations);
+        self.terrain.clone_from(&current.terrain);
+    }
+}
+
+impl Magic {
     fn maximum(&self) -> u32 {
         maximum_mana(self.intelligence)
     }

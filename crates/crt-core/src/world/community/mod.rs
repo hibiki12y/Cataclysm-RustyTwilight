@@ -15,7 +15,10 @@ mod camp_upgrades;
 mod chains;
 mod collapse;
 mod combat;
+mod control;
 pub use combat::ResidentMood;
+pub(in crate::world) use control::Control;
+pub use control::ControlRefusal;
 mod convoy;
 pub use convoy::ConvoyStatus;
 mod data;
@@ -112,6 +115,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// Everything residents do, in the order in which it takes their turn.
 const FEATURES: &[features::Feature] = &[
+    control::STAND,
     turns::NEEDS,
     orders::ORDERS,
     defense::DEFENSE,
@@ -252,6 +256,8 @@ struct Features {
     survival: Option<Box<survival::Survival>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     labor: Option<work::Labor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stand: Option<Box<control::Stand>>,
     #[cfg(test)]
     #[serde(skip_serializing_if = "Option::is_none")]
     drill: Option<features::tests::Drill>,

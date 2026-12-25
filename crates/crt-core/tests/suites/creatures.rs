@@ -37,6 +37,8 @@ mod monster_mood;
 mod monster_traits;
 #[path = "../monsters.rs"]
 mod monsters;
+#[path = "../npc_control.rs"]
+mod npc_control;
 #[path = "../pet_habits.rs"]
 mod pet_habits;
 #[path = "../plant_attacks.rs"]

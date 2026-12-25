@@ -137,6 +137,9 @@ impl World<'_> {
         let Some(class) = class.and_then(|class| c.data.classes().get(class)) else {
             return 8;
         };
+        if let Some(own) = npc.stand_dexterity() {
+            return own.into();
+        }
         let seed = c.teacher_seed.unwrap_or(0);
         class
             .dexterity

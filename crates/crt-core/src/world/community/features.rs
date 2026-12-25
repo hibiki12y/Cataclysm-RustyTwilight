@@ -103,6 +103,10 @@ impl Case<'_, '_> {
                 "resident state {name} needs the rules of wave {wave}"
             );
         }
+        // A body that was controlled no longer follows from the start.
+        if self.npc.features.stand.is_some() {
+            return Ok(());
+        }
         FEATURES
             .iter()
             .filter_map(|feature| feature.check)

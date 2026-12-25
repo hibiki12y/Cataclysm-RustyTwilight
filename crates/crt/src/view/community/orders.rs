@@ -10,6 +10,7 @@ use super::super::{
     Language,
 };
 use crate::controls::{
+    community::control,
     community::orders::{EVERYONE_ROW, GEAR, GEAR_SHIFT, ORDERS, RULE_SLOTS},
     PanelMenu, Session,
 };
@@ -126,7 +127,11 @@ pub(crate) fn orders_list(game: &Session, menu: &PanelMenu, language: Language) 
         };
         list.rows.push(PanelRow::new(
             u64::from(npc.id) * RULE_SLOTS,
-            [npc.name.clone(), state, where_text],
+            [
+                control::shown_name(world, npc.id, &npc.name, language),
+                state,
+                where_text,
+            ],
         ));
         if selected_npc == Some(npc.id) {
             if let Some(place) = world.companion_place(npc.id) {
@@ -187,6 +192,9 @@ pub(crate) fn orders_list(game: &Session, menu: &PanelMenu, language: Language) 
             list.action('n', tr("깨우기", "Stay awake"));
         }
         list.action('c', tr("임시 명령 해제", "As you were"));
+        if active_row != EVERYONE_ROW {
+            control::offer(&mut list, world, (active_row / RULE_SLOTS) as u32, language);
+        }
         if active_row != EVERYONE_ROW && companions.len() > 1 {
             list.action('y', tr("규칙을 모두에게", "Copy rules to all"));
         }

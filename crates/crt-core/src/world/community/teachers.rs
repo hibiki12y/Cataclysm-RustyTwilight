@@ -204,8 +204,11 @@ impl World<'_> {
 }
 
 impl super::Community {
-    pub(super) fn teacher_styles(&self, npc: &super::Npc) -> Option<&[String]> {
+    pub(super) fn teacher_styles<'a>(&'a self, npc: &'a super::Npc) -> Option<&'a [String]> {
         self.teacher_seed?;
+        if let Some(styles) = npc.stand_styles() {
+            return Some(styles);
+        }
         let class = &self.data.templates().get(&npc.template)?.class;
         Some(&self.data.classes().get(class)?.teacher.styles)
     }
@@ -228,8 +231,13 @@ impl super::Community {
         let class = &self.data.templates().get(&npc.template)?.class;
         let source = &self.data.classes().get(class)?.teacher;
         let mut rolls = Random(seed ^ 0x7465_6163_6865_7273 ^ u64::from(npc.id));
+        let own = npc.stand_skills().cloned();
         Some(self.data.0.skills.iter().filter_map(move |(id, name)| {
-            let level = source.level(id, &mut rolls)?;
+            let rolled = source.level(id, &mut rolls);
+            let level = match own {
+                Some(ref own) => own.get(id).copied().unwrap_or(0),
+                None => rolled?,
+            };
             Some((id.as_str(), name.as_str(), level))
         }))
     }

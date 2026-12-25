@@ -45,6 +45,7 @@ impl World<'_> {
         &mut self,
         saved: Option<&State>,
         initial: Option<&crate::character::Training>,
+        own: Option<&crate::character::Training>,
     ) -> Result<()> {
         ensure!(
             saved.is_some() == self.community.is_some(),
@@ -71,7 +72,7 @@ impl World<'_> {
             community.state.npcs.iter().all(|n| {
                 saved.npcs.get(n.id as usize - 1).is_some_and(|saved| {
                     n.template == saved.template
-                        && n.strength == saved.strength
+                        && (saved.exchanged() || n.strength == saved.strength)
                         && saved.native_contact == n.native_contact
                 })
             }),
@@ -119,7 +120,9 @@ impl World<'_> {
                 npc: n,
                 start,
             };
-            let gear_ok = if start.is_none() && self.in_wave(super::super::gates::NPC_STARTING_GEAR)
+            let exchanged = n.exchanged();
+            let gear_ok = if exchanged
+                || start.is_none() && self.in_wave(super::super::gates::NPC_STARTING_GEAR)
             {
                 n.gear.as_ref().map_or(true, |g| {
                     n.alive() && g.ids().all(|id| self.cargo_item(id).is_some())
@@ -129,7 +132,7 @@ impl World<'_> {
             };
             ensure!(
                 n.id as usize == i + 1
-                    && template.name == n.name
+                    && (exchanged || template.name == n.name)
                     && n.faction == saved.expected_faction(n.id, initial)
                     && n.hostile
                         == case.hostile(
@@ -146,7 +149,7 @@ impl World<'_> {
                                 || saved.challenged(n.id)
                         )
                     && gear_ok
-                    && (low..=high).contains(&n.strength)
+                    && (exchanged || (low..=high).contains(&n.strength))
                     && n.hp <= n.max_hp()
                     && n.moves <= 5_000_000
                     && (n.credit == 0 || n.debt == 0)
@@ -304,7 +307,7 @@ impl World<'_> {
             community,
             self.elapsed_moves,
             &starting_factions,
-            [initial, self.training()],
+            [initial, own.or_else(|| self.training())],
             self.map.catalog(),
             self.in_wave(super::super::gates::NPC_CLASS_LESSON),
         )?;

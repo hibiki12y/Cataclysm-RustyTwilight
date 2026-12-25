@@ -7,6 +7,7 @@ use super::super::{
     panels::{Deed, PanelDef, Step},
     Session,
 };
+use super::control;
 use crate::{
     messages::Message,
     view::{
@@ -100,6 +101,9 @@ fn choose_order(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
         bail!("no such companion");
     }
     if slot == 0 {
+        if matches!(deed, Deed::Act(control::KEY)) {
+            return control::choose(game, npc_id);
+        }
         if matches!(deed, Deed::Act('y')) {
             let others: Vec<u32> = world
                 .npcs()

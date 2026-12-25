@@ -472,7 +472,6 @@ impl World<'_> {
     }
 
     /// Notify `on_control_npc`.
-    #[allow(dead_code)]
     pub(in crate::world) fn lua_on_control_npc(&mut self, npc_name: &str) {
         if !self.char_hooks_active() {
             return;
