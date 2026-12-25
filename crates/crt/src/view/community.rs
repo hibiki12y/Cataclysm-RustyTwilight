@@ -70,7 +70,12 @@ impl Language {
             LaborKind::Sort => self.text("물품 정리", "Sort items"),
             LaborKind::Till => self.text("밭 갈기", "Till plots"),
             LaborKind::ChopTrees => self.text("벌목", "Chop trees"),
+            LaborKind::ChopPlanks => self.text("판자 켜기", "Chop planks"),
             LaborKind::Fish => self.text("낚시", "Fish"),
+            LaborKind::Mine => self.text("채광", "Mine"),
+            LaborKind::Butcher => self.text("도축", "Butcher"),
+            LaborKind::Dissect => self.text("해부", "Dissect"),
+            LaborKind::Build => self.text("건설", "Build"),
         }
     }
 
@@ -448,10 +453,15 @@ impl View {
     /// The keys of the work that `npc` can take up now, and the one that ends it.
     fn labor_orders(&self, world: &World, npc: &Npc) -> Vec<String> {
         let kinds = [
-            (5, LaborKind::Sort),
-            (6, LaborKind::Till),
-            (7, LaborKind::ChopTrees),
-            (8, LaborKind::Fish),
+            ('5', LaborKind::Sort),
+            ('6', LaborKind::Till),
+            ('7', LaborKind::ChopTrees),
+            ('#', LaborKind::ChopPlanks),
+            ('8', LaborKind::Fish),
+            ('$', LaborKind::Mine),
+            ('%', LaborKind::Butcher),
+            ('&', LaborKind::Dissect),
+            ('^', LaborKind::Build),
         ];
         let mut orders: Vec<_> = kinds
             .into_iter()

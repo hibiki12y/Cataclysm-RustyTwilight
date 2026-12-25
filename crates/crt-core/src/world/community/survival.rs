@@ -936,6 +936,14 @@ impl<'a> World<'a> {
         }
         let &Actor { id, at, .. } = actor;
         let npc = self.npc(id).expect("resident");
+        if self.in_wave(gates::NPC_WORK) && npc.features.labor.is_some() {
+            self.community
+                .as_mut()
+                .expect("enabled")
+                .errands
+                .remove(&id);
+            return None;
+        }
         let Some(plan) = self.resident_plan(npc) else {
             self.community
                 .as_mut()
@@ -1076,27 +1084,32 @@ impl<'a> World<'a> {
                 }
             }
             &Supply::Held(item) => {
-                if self.spend_stored(item, food) {
-                    return;
+                if !self.spend_stored(item, food) {
+                    self.drop_spent_gear(id, item);
                 }
-                let npc = self.npc_mut(id);
-                if let Some(gear) = &mut npc.gear {
-                    gear.weapon = gear.weapon.filter(|&i| i != item);
-                    gear.worn.retain(|&i| i != item);
-                    gear.carried.retain(|&i| i != item);
-                    if gear.ids().next().is_none() {
-                        npc.gear = None;
-                    }
-                }
-                let state = self.state_mut(id);
-                match state.found.iter().position(|&i| i == item) {
-                    Some(index) => {
-                        state.found.remove(index);
-                    }
-                    None => {
-                        state.spent.insert(item);
-                    }
-                }
+            }
+        }
+    }
+
+    /// Take an item that no longer exists out of the resident's gear, and
+    /// remember it so that the rebuilt gear stays without it.
+    pub(in crate::world) fn drop_spent_gear(&mut self, id: u32, item: u64) {
+        let npc = self.npc_mut(id);
+        if let Some(gear) = &mut npc.gear {
+            gear.weapon = gear.weapon.filter(|&i| i != item);
+            gear.worn.retain(|&i| i != item);
+            gear.carried.retain(|&i| i != item);
+            if gear.ids().next().is_none() {
+                npc.gear = None;
+            }
+        }
+        let state = self.state_mut(id);
+        match state.found.iter().position(|&i| i == item) {
+            Some(index) => {
+                state.found.remove(index);
+            }
+            None => {
+                state.spent.insert(item);
             }
         }
     }

@@ -369,6 +369,55 @@ pub(super) fn read_body(save: &mut BnSave, job: &Job<'_>) -> Result<()> {
     Ok(())
 }
 
+/// In-progress BN `ACT_MULTIPLE_*` zone chore. BN stores no target state and
+/// re-scans nearby zones on resume.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::world::bn_save) struct MultiTask {
+    job: String,
+}
+
+fn multi_job_id(activity: &str) -> Option<&'static str> {
+    match activity {
+        "ACT_MULTIPLE_BUTCHER" => Some("multi_butcher"),
+        "ACT_MULTIPLE_DISSECT" => Some("multi_dissect"),
+        "ACT_MULTIPLE_CHOP_PLANKS" => Some("multi_chop_planks"),
+        "ACT_MULTIPLE_CHOP_TREES" => Some("multi_chop_trees"),
+        "ACT_MULTIPLE_CONSTRUCTION" => Some("build_blueprint"),
+        "ACT_MULTIPLE_FARM" => Some("farm_plots"),
+        "ACT_MULTIPLE_FISH" => Some("multi_fish"),
+        "ACT_MULTIPLE_MINE" => Some("multi_mine"),
+        _ => None,
+    }
+}
+
+pub(super) fn read_multi(save: &mut BnSave, job: &Job<'_>) -> Result<()> {
+    if !save.in_wave(gates::B_ACTIVITY_WORK) {
+        return Ok(());
+    }
+    no_lua_callback(job.activity)?;
+    let act = job.activity;
+    ensure!(act["actor"].is_null(), "unexpected multi activity actor");
+    let kind = act["type"]
+        .as_str()
+        .context("missing multi activity type")?;
+    let job_id = multi_job_id(kind).context("unknown multi activity")?;
+    let site_job = SiteJob::named(job_id).context("missing multi job")?;
+    if !save.in_wave(site_job.wave) {
+        return Ok(());
+    }
+    if job_id == "multi_dissect" && !save.in_wave(gates::ITEMS_DISSECTION) {
+        return Ok(());
+    }
+    let mut next = save.clone();
+    next.multi_task = Some(MultiTask {
+        job: job_id.to_owned(),
+    });
+    next.validate_tasks()?;
+    *save = next;
+    Ok(())
+}
+
 pub(super) fn read_site(save: &mut BnSave, job: &Job<'_>) -> Result<()> {
     if !save.in_wave(gates::B_ACTIVITY_WORK) {
         return Ok(());
@@ -444,11 +493,66 @@ impl BnSave {
                 "BN target is not a butcherable corpse"
             );
         }
+        if let Some(task) = &self.multi_task {
+            let site_job = SiteJob::named(&task.job).context("unknown BN multi job")?;
+            ensure!(
+                self.in_wave(gates::B_ACTIVITY_WORK)
+                    && self.in_wave(site_job.wave)
+                    && (task.job != "multi_dissect" || self.in_wave(gates::ITEMS_DISSECTION))
+                    && matches!(
+                        task.job.as_str(),
+                        "multi_butcher"
+                            | "multi_dissect"
+                            | "multi_chop_planks"
+                            | "multi_chop_trees"
+                            | "build_blueprint"
+                            | "farm_plots"
+                            | "multi_fish"
+                            | "multi_mine"
+                    ),
+                "invalid BN multi activity task"
+            );
+        }
         Ok(())
     }
 }
 
 impl World<'_> {
+    pub(in crate::world::bn_save) fn bind_multi_work(&mut self, task: &MultiTask) -> Result<()> {
+        if self.current_work().is_some() {
+            return Ok(());
+        }
+        let Some(job) = SiteJob::named(&task.job) else {
+            return Ok(());
+        };
+        if !self.in_wave(job.wave)
+            || (task.job == "multi_dissect" && !self.in_wave(gates::ITEMS_DISSECTION))
+        {
+            return Ok(());
+        }
+        let order = Order {
+            worker: Worker::Survivor,
+            target: Target::Here,
+            pick: String::new(),
+            tool: None,
+            answer: Default::default(),
+        };
+        if (job.choices)(self, Worker::Survivor, &order.target).is_empty() {
+            return Ok(());
+        }
+        let Ok(plan) = (job.plan)(self, &order) else {
+            return Ok(());
+        };
+        let mut trial = self.clone();
+        let mut work = Work::new(&trial, job, order, &plan);
+        if (job.start)(&mut trial, &mut work).is_err() {
+            return Ok(());
+        }
+        if (job.check)(&trial, &work).is_ok() {
+            self.set_imported_work(work);
+        }
+        Ok(())
+    }
     pub(in crate::world::bn_save) fn bind_body_work(&mut self, task: &BodyTask) -> Result<()> {
         let slot = self.items.imported_targets.slot.take();
         let Some(slot) = slot else {

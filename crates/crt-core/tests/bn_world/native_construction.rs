@@ -740,3 +740,66 @@ fn the_work_of_all_sites_fits_into_the_elapsed_time() {
         "{found:#}"
     );
 }
+
+/// What: `build_blueprint` finishes a live BN unfinished construction with no
+/// blueprint zone, and importing `ACT_MULTIPLE_CONSTRUCTION` binds straight
+/// into `build_blueprint` without advancing the clock; an older release
+/// ignores it. Why: `ui-multi-work-build` unfinished sites and BN
+/// `ACT_MULTIPLE_*` import. How: reuse the `sites()` fixture with and without
+/// `ACT_MULTIPLE_CONSTRUCTION` in `player.activity`.
+#[test]
+fn blueprint_chore_finishes_unfinished_site_and_imports_multi_activity() {
+    let files = sites(None);
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["skills"] = json!({"fabrication": {"level": 2}});
+        s["player"]["activity"] = json!({
+            "type": "ACT_MULTIPLE_CONSTRUCTION",
+            "actor": null,
+            "index": 0,
+            "str_values": []
+        });
+    });
+    let save = files.load().unwrap();
+    let w = begin(&save);
+    assert_eq!(w.elapsed_moves(), 0);
+    assert_eq!(
+        w.current_work().map(|job| job.job.as_str()),
+        Some("build_blueprint")
+    );
+    let mut world = w;
+    let first = world.continue_work(10_000).unwrap();
+    assert_eq!(first.end, crt_core::work::WorkEnd::Spent);
+    let mut reloaded = begin(&save);
+    reloaded
+        .restore_snapshot(&world.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    let done = reloaded.continue_work(u32::MAX).unwrap();
+    assert_eq!(done.end, crt_core::work::WorkEnd::Finished);
+    assert!(reloaded.build_site_gone(WALL));
+    assert_eq!(reloaded.map().at(WALL).unwrap().terrain.id, "t_wall_half");
+
+    // Earlier release does not bind `ACT_MULTIPLE_CONSTRUCTION`.
+    let old_files = native_column();
+    edit_native(&old_files, "test.sav", |s| {
+        s["player"]["skills"] = json!({"fabrication": {"level": 2}});
+        s["player"]["activity"] = json!({
+            "type": "ACT_MULTIPLE_CONSTRUCTION",
+            "actor": null,
+            "index": 0,
+            "str_values": []
+        });
+    });
+    let mut old_raw = serde_json::to_value(old_files.load().unwrap()).unwrap();
+    old_raw.as_object_mut().unwrap().remove("multi_task");
+    rewind(&mut old_raw, "0.209.0");
+    let old_save: BnSave = serde_json::from_value(old_raw).unwrap();
+    let mut old = old_save.build_nearby(data()).unwrap();
+    old.enable_wave(Wave::of_release("0.209.0").unwrap())
+        .unwrap();
+    old.import_bn_save(&old_save).unwrap();
+    old.enable_vehicles(data().vehicle_catalog().unwrap(), old_save.calendar())
+        .unwrap();
+    old.enable_lifecycle(42).unwrap();
+    old_save.populate_nearby(&mut old).unwrap();
+    assert!(old.current_work().is_none());
+}

@@ -63,6 +63,25 @@ fn neighbors(p: Point) -> impl Iterator<Item = Point> {
 }
 
 impl World<'_> {
+    /// The things a worker has on them, without what is worn or wielded by
+    /// the survivor.
+    pub(in crate::world) fn carried_by(&self, worker: Worker) -> Vec<(u64, crate::Item)> {
+        match worker {
+            Worker::Survivor => self
+                .instances()
+                .filter(|it| it.position.is_none() && !it.equipped)
+                .map(|it| (it.id, it.kind))
+                .collect(),
+            Worker::Resident(id) => self
+                .npc(id)
+                .and_then(|npc| npc.gear.as_ref())
+                .into_iter()
+                .flat_map(|gear| gear.ids())
+                .filter_map(|item| Some((item, self.cargo_item(item)?.kind)))
+                .collect(),
+        }
+    }
+
     /// Where a worker is, unless dead or on another floor.
     pub(in crate::world) fn place_of(&self, worker: Worker) -> Option<Point> {
         match worker {

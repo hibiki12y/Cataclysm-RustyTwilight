@@ -791,7 +791,12 @@ impl Language {
                         ('5', LaborKind::Sort, "정리 맡기기", "Sort items"),
                         ('6', LaborKind::Till, "밭 갈기", "Till plots"),
                         ('7', LaborKind::ChopTrees, "벌목 맡기기", "Chop trees"),
+                        ('#', LaborKind::ChopPlanks, "판자 켜기", "Chop planks"),
                         ('8', LaborKind::Fish, "낚시 맡기기", "Go fishing"),
+                        ('$', LaborKind::Mine, "채광 맡기기", "Mine"),
+                        ('%', LaborKind::Butcher, "도축 맡기기", "Butcher"),
+                        ('&', LaborKind::Dissect, "해부 맡기기", "Dissect"),
+                        ('^', LaborKind::Build, "건설 맡기기", "Build"),
                     ] {
                         if world.labor_ready(npc.id, kind) {
                             options.push((key, tr(ko, en)));

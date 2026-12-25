@@ -203,6 +203,18 @@ impl World<'_> {
     }
 }
 
+impl World<'_> {
+    /// A resident's level of a skill, from the class as in the lessons.
+    pub(in crate::world) fn resident_skill(&self, id: u32, skill: &str) -> u8 {
+        let Some((c, npc)) = self.community.as_ref().zip(self.npc(id)) else {
+            return 0;
+        };
+        c.skill_levels(npc, c.teacher_seed.unwrap_or(0))
+            .and_then(|mut levels| levels.find(|(name, ..)| *name == skill))
+            .map_or(0, |(.., level)| level)
+    }
+}
+
 impl super::Community {
     pub(super) fn teacher_styles(&self, npc: &super::Npc) -> Option<&[String]> {
         self.teacher_seed?;

@@ -493,21 +493,86 @@ impl<'a> World<'a> {
         })
     }
 
+    /// Whether takedown `id` could start on `p` from `self.player`, materials
+    /// aside. `Ok(false)` means only light is lacking.
+    pub(in crate::world) fn takedown_fit_at(
+        &self,
+        p: Point,
+        id: &str,
+        skills: &BTreeMap<String, u8>,
+        check_light: bool,
+    ) -> Result<bool> {
+        let plan = self
+            .takedown_plan(id)
+            .context("unknown deconstruction plan")?;
+        let recipes = self.map.catalog().recipe_catalog()?;
+        self.takedown_start(p, plan, skills, recipes)?;
+        Ok(!check_light || self.takedown_light(plan, false).is_ok())
+    }
+
+    /// Finish takedown `id` whose time a chore has already paid. When
+    /// `resident` is `Some`, consumes strictly from those ids (plus cargo
+    /// carried by that resident) and skips survivor practice.
+    pub(in crate::world) fn take_apart_now(
+        &mut self,
+        p: Point,
+        id: &str,
+        stand: Point,
+        skills: &BTreeMap<String, u8>,
+        resident: Option<(u32, &[u64])>,
+    ) -> Result<()> {
+        let mut next = self.clone();
+        let plan = next
+            .takedown_plan(id)
+            .context("unknown deconstruction plan")?;
+        let recipes = next.map.catalog().recipe_catalog()?;
+        let probe = next.standing_at(stand);
+        probe.takedown_start(p, plan, skills, recipes)?;
+        if resident.is_none() {
+            probe.takedown_light(plan, true)?;
+        }
+        let needs = recipes.resolve(&plan.requirements)?;
+        match resident {
+            Some((npc, ids)) => {
+                next.consume_from_ids(recipes, &needs, npc, ids)?;
+            }
+            None => {
+                next.consume_requirements(recipes, &needs, 1)?;
+            }
+        }
+        if !next.work_site_clear(p) || next.takedown_held(p).is_err() {
+            anyhow::bail!("deconstruction blocked");
+        }
+        next.done_deconstruct(p, plan, resident.is_some())?;
+        if next.current_build().is_some_and(|job| job.target == p) {
+            next.cancel_build();
+        }
+        *self = next;
+        Ok(())
+    }
+
     /// BN `complete_construction` and `done_deconstruct`. The dice differ from
     /// BN only in their order: the upper square before the lower one, on each
     /// square the rows of the collection, then the neighbor, the falls last.
     pub(crate) fn take_apart(&mut self, p: Point, plan: &Takedown) -> Result<Takedowned> {
         match plan.special {
-            Special::TakeApart => self.done_deconstruct(p, plan),
+            Special::TakeApart => self.done_deconstruct(p, plan, false),
         }
     }
 
-    fn done_deconstruct(&mut self, p: Point, plan: &Takedown) -> Result<Takedowned> {
-        for (skill, &level) in &plan.skills {
-            let base = f64::from(10 + 15 * u32::from(level));
-            let amount = base * (1. + f64::from(plan.duration_moves) / 60000.);
-            let cap = (f64::from(level) * 1.25) as u8;
-            self.practice(skill, amount as u32, cap);
+    fn done_deconstruct(
+        &mut self,
+        p: Point,
+        plan: &Takedown,
+        resident: bool,
+    ) -> Result<Takedowned> {
+        if !resident {
+            for (skill, &level) in &plan.skills {
+                let base = f64::from(10 + 15 * u32::from(level));
+                let amount = base * (1. + f64::from(plan.duration_moves) / 60000.);
+                let cap = (f64::from(level) * 1.25) as u8;
+                self.practice(skill, amount as u32, cap);
+            }
         }
         let mut work = Work {
             rolls: self.settlement.as_ref().context("no settlement")?.rolls,
@@ -525,7 +590,7 @@ impl<'a> World<'a> {
             Some(furniture) => match self.takedown_block(cell) {
                 None => Some(TakedownFailure::NoBlock),
                 Some(block) => {
-                    if furniture.site.powered {
+                    if furniture.site.powered && !resident {
                         self.practice("electronics", 20, 4);
                     }
                     let new = Cell {

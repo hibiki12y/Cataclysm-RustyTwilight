@@ -252,6 +252,18 @@ impl World<'_> {
         share: &mut dyn FnMut(Part, i32, &mut Random) -> Share,
         rolls: &mut Random,
     ) -> Result<Taken> {
+        self.take_products_at(self.player, body, hands, share, rolls)
+    }
+
+    /// The same as [`Self::take_products`], placing dropped items at `at`.
+    pub(super) fn take_products_at(
+        &mut self,
+        at: Point,
+        body: &Corpse,
+        hands: &mut Hands,
+        share: &mut dyn FnMut(Part, i32, &mut Random) -> Share,
+        rolls: &mut Random,
+    ) -> Result<Taken> {
         let data = self.map.catalog();
         let def = data
             .monster_definition(&body.monster)
@@ -302,7 +314,7 @@ impl World<'_> {
                 taken.failed.push(entry.drop.clone());
                 continue;
             }
-            self.drop_cut(entry, count as u32, body, &mut taken.items)?;
+            self.drop_cut(entry, count as u32, body, at, &mut taken.items)?;
             taken.practice = taken.practice.map(|p| p + 1);
         }
         Ok(taken)
@@ -373,6 +385,16 @@ impl World<'_> {
         roll: i32,
         rolls: &mut Random,
     ) -> Result<(Vec<u64>, usize)> {
+        self.take_bionics_at(self.player, body, roll, rolls)
+    }
+
+    pub(super) fn take_bionics_at(
+        &mut self,
+        at: Point,
+        body: &Corpse,
+        roll: i32,
+        rolls: &mut Random,
+    ) -> Result<(Vec<u64>, usize)> {
         let data = self.map.catalog();
         let def = data
             .monster_definition(&body.monster)
@@ -411,7 +433,7 @@ impl World<'_> {
                     if is_bionic {
                         if success && !faulty {
                             if let Some(kind) = data.item_kind(&item_id) {
-                                let id = self.insert_items(kind, 1, Some(self.player))?;
+                                let id = self.insert_items(kind, 1, Some(at))?;
                                 self.update_item_state(id, |s| {
                                     s.faults.insert("fault_bionic_nonsterile".into());
                                     s.faults.insert("fault_bionic_salvaged".into());
@@ -419,12 +441,12 @@ impl World<'_> {
                                 out.push(id);
                             }
                         } else if let Some(kind) = burnt_kind {
-                            let id = self.insert_items(kind, 1, Some(self.player))?;
+                            let id = self.insert_items(kind, 1, Some(at))?;
                             out.push(id);
                         }
                     } else if success {
                         if let Some(kind) = data.item_kind(&item_id) {
-                            let id = self.insert_items(kind, 1, Some(self.player))?;
+                            let id = self.insert_items(kind, 1, Some(at))?;
                             out.push(id);
                         }
                     }
@@ -440,6 +462,7 @@ impl World<'_> {
         entry: &Yield,
         mut count: u32,
         body: &Corpse,
+        at: Point,
         out: &mut Vec<u64>,
     ) -> Result<()> {
         let data = self.map.catalog();
@@ -452,7 +475,7 @@ impl World<'_> {
         let age = age.min(i32::MAX as u64);
         while count > 0 {
             let n = count.min(u32::from(u16::MAX));
-            self.make_aged_product(&entry.drop, n, self.player, None, age, out)?;
+            self.make_aged_product(&entry.drop, n, at, None, age, out)?;
             count -= n;
         }
         Ok(())

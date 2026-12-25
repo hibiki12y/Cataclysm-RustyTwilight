@@ -3,7 +3,7 @@
 mod activities;
 mod actors;
 pub(super) use activities::omitted;
-pub(in crate::world::bn_save) use activities::{BodyTask, ItemTask};
+pub(in crate::world::bn_save) use activities::{BodyTask, ItemTask, MultiTask};
 pub(super) use actors::{ContainedAnimal, ContainedCat, UNPLACED};
 mod boarding;
 mod consoles;
@@ -980,6 +980,9 @@ impl BnSave {
         next.tend_fuses();
         if let Some(task) = &self.body_task {
             next.bind_body_work(task)?;
+        }
+        if let Some(task) = &self.multi_task {
+            next.bind_multi_work(task)?;
         }
         next.items.imported_targets = Default::default();
         if let Some(clock) = self.native_evolution() {

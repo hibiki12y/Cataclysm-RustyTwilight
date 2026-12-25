@@ -417,3 +417,78 @@ fn spell_lessons_ui_asks_before_a_class_locks_out_another() {
         assert_eq!(crate::report(&again.mission), crate::report(&run.mission));
     }
 }
+
+fn locking_barter_tutor() -> Session<'static> {
+    let mut run = imported_with_catalog(
+        CampaignRules::default(),
+        locking_data(),
+        powers(),
+        |player, npc| {
+            npc["chatbin"]["first_topic"] = json!("TALK_REFUGEE_Uyen_1");
+            npc["op_of_u"] = json!({"owed":0});
+            npc["worn"] = json!([{"typeid":"backpack"}]);
+            npc["magic"] = json!({"mana":700,"spellbook":[{"id":"phase_door","xp":0}]});
+            player["magic"] = json!({"mana":700,"spellbook":[]});
+        },
+    );
+    let world = &mut run.mission.world;
+    let home = world.player();
+    assert_eq!(
+        world.apply(crt_core::Action::Step(Direction::South)),
+        crt_core::Outcome::Moved
+    );
+    world.place_single_by_id(home, "knife_combat").unwrap();
+    assert_eq!(
+        world.apply(crt_core::Action::Step(Direction::North)),
+        crt_core::Outcome::Moved
+    );
+    run
+}
+
+/// What: paying for a class-locking spell lesson with barter goods shows the
+/// class lockout confirmation after any surplus warning, keeps the draft and
+/// prompt across a save, renders in Korean and English at 56x21 and 80x24,
+/// cancels for free on `n`, and replays identically on `y`. Why:
+/// `npc-class-lesson` confirmation screen coverage for item-paid lessons.
+/// How: start `locking_barter_tutor` with zero credit and a `knife_combat`.
+#[test]
+fn spell_lessons_barter_ui_asks_before_a_class_locks_out_another() {
+    let mut run = locking_barter_tutor();
+    run.replay("\"wsl").unwrap();
+    let before = crate::report(&run.mission);
+    run.key('.').unwrap();
+    // If the knife exceeds tuition, the surplus warning comes before lockout.
+    if run.community.draft().warned && run.community_info().get("confirm_class").is_none() {
+        run.key('.').unwrap();
+    }
+    assert_eq!(crate::report(&run.mission), before);
+    assert_eq!(
+        run.community_info()["confirm_class"],
+        json!({"class":"Magus","locks_out":["Animist"]})
+    );
+    let mut run = locking_reload(&run);
+    panel(
+        &run,
+        &[
+            (
+                "이 주문을 배우면 다음 클래스가 됩니다:",
+                "Learning this spell makes you this class:",
+            ),
+            ("Magus", "Magus"),
+            ("Animist", "Animist"),
+            (
+                "Y 배우기   N 취소 (비용 없음)",
+                "Y learn   N cancel (no cost)",
+            ),
+        ],
+    );
+    run.key('n').unwrap();
+    assert_eq!(crate::report(&run.mission), before);
+    assert!(run.community_info().get("confirm_class").is_none());
+    run.key('.').unwrap();
+    run.key('y').unwrap();
+    assert!(run.mission.world.pending_lesson(1).is_some());
+    let mut again = locking_barter_tutor();
+    again.replay(run.commands()).unwrap();
+    assert_eq!(crate::report(&again.mission), crate::report(&run.mission));
+}
