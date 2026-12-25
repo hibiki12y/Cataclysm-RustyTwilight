@@ -4,16 +4,20 @@ import test from 'node:test';
 import {
   buildClientMessage,
   canSendCommand,
+  classifyNeed,
   cleanObjectiveLine,
   DEFAULT_TILESET,
   DEFAULT_ZOOM_INDEX,
   formatShortcut,
+  isRedundantVitalsNotice,
   isTuiKeybindLine,
+  isTuiModalFooterLine,
   KeyRepeatGuard,
   loadPreferences,
   localizeInspectText,
   parseRole,
   plainLine,
+  prepareScreenModal,
   redactApproxClockSpans,
   redactApproxClockText,
   refusalText,
@@ -33,6 +37,7 @@ import {
   MapRenderer,
   OPEN_AIR_TERRAINS,
   reprojectPan,
+  resolveMemoryGlyphFallback,
   Viewport,
 } from '../renderer.js';
 
@@ -603,4 +608,153 @@ test('BUG-08, BUG-16, and BUG-24 clean TUI legends, open-air void/labels, and ap
     ),
     [{ text: 'Vitals 100%', fg: 114 }],
   );
+});
+
+test('LPB-15 memory glyph fallback renders dimmed sprites without ASCII boxes for uncached FoW', () => {
+  const knownIds = new Set(['t_wall', 't_floor', 't_grass', 'f_rack', 't_door_c']);
+  const msxAtlas = { name: 'MSX++UnDeadPeopleEdition', has: (id) => knownIds.has(id) };
+  const asciiAtlas = { name: 'ASCIITileset', has: (id) => knownIds.has(id) };
+
+  const pos = { x: 4, y: 5 };
+  const cellMap = new Map([
+    [((pos.y - 1) << 16) | pos.x, { seen: 'memory', at: { x: 4, y: 4 }, glyph: '#' }],
+    [(pos.y << 16) | (pos.x + 1), { seen: 'shown', at: { x: 5, y: 5 }, terrain: { id: 0, glyph: '#' } }],
+  ]);
+  const scene = { ids: ['t_wall'] };
+
+  // Wall box-drawing glyphs resolve to t_wall with N(1)|E(2)=3 links computed strictly from known neighbors.
+  const wall = resolveMemoryGlyphFallback('├', cellMap, scene, pos, msxAtlas);
+  assert.deepEqual(wall, { terrain: { name: 't_wall', links: 3, glyph: '├' }, furniture: null });
+
+  // Shelf `{` resolves to t_floor + f_rack; `.` -> t_floor; `,` -> t_grass.
+  assert.deepEqual(resolveMemoryGlyphFallback('{', cellMap, scene, pos, msxAtlas), {
+    terrain: { name: 't_floor', links: 0, glyph: '{' },
+    furniture: { name: 'f_rack', links: 0, glyph: '{' },
+  });
+  assert.equal(resolveMemoryGlyphFallback('.', cellMap, scene, pos, msxAtlas).terrain.name, 't_floor');
+  assert.equal(resolveMemoryGlyphFallback(',', cellMap, scene, pos, msxAtlas).terrain.name, 't_grass');
+
+  // ASCIITileset intentionally stays on ASCII glyphs.
+  assert.equal(resolveMemoryGlyphFallback('{', cellMap, scene, pos, asciiAtlas), null);
+
+  // Drawing an uncached memory tile (e.g. loaded save or late watcher) draws sprites + fog, zero ASCII text.
+  const drawn = [];
+  const fills = [];
+  const texts = [];
+  const fakeCtx = {
+    fillStyle: '',
+    fillRect() {
+      fills.push(this.fillStyle);
+    },
+    fillText(t) {
+      texts.push(t);
+    },
+  };
+  const renderer = new MapRenderer({ getContext: () => fakeCtx });
+  renderer.atlas = {
+    name: 'MSX++UnDeadPeopleEdition',
+    projection: 'square',
+    has: (id) => knownIds.has(id),
+    connected: (id) => id === 't_wall',
+    draw(_ctx, id, _dst, _seed, mask) {
+      drawn.push({ id, mask });
+      return true;
+    },
+  };
+  renderer.drawGround(
+    scene,
+    { seen: 'memory', at: pos, glyph: '{' },
+    pos,
+    { x: 0, y: 0, w: 48, h: 48 },
+    null,
+    false,
+    cellMap,
+  );
+  assert.deepEqual(drawn, [
+    { id: 't_floor', mask: 0 },
+    { id: 'f_rack', mask: 0 },
+  ]);
+  assert.equal(fills[fills.length - 1], 'rgba(12, 18, 22, 0.58)');
+  assert.equal(texts.length, 0);
+});
+
+test('LUX-03 & LUX-04 widen tileset select and format needs with thresholds and labels', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const url = await import('node:url');
+  const cssPath = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '../style.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+  assert.match(css, /\.control-select\s*\{[^}]*min-width:\s*214px;[^}]*max-width:\s*248px;/s);
+  assert.match(css, /\.need-item\.need-warn\b/);
+  assert.match(css, /\.need-item\.need-danger\b/);
+
+  assert.deepEqual(classifyNeed('hunger', 100, 'en').level, 'ok');
+  assert.equal(classifyNeed('hunger', 600, 'en').level, 'warn');
+  assert.equal(classifyNeed('hunger', 1393, 'en').level, 'danger');
+  assert.equal(classifyNeed('hunger', 1393, 'en').text, 'Hunger 1393');
+  assert.equal(classifyNeed('hunger', 1393, 'ko').text, '허기 1393');
+
+  assert.equal(classifyNeed('thirst', 0, 'en').level, 'ok');
+  assert.equal(classifyNeed('thirst', 150, 'en').level, 'warn');
+  assert.equal(classifyNeed('thirst', 250, 'en').level, 'danger');
+
+  assert.equal(classifyNeed('fatigue', 150, 'en').level, 'ok');
+  assert.equal(classifyNeed('fatigue', 200, 'en').level, 'warn');
+  assert.equal(classifyNeed('fatigue', 400, 'en').level, 'danger');
+});
+
+test('prepareScreenModal strips raw CATACLYSM/Seed headers, vitals notice, and TUI save/quit footers', () => {
+  assert.equal(isRedundantVitalsNotice('  Vitals 100%  Kills 0  Elapsed 14.40s'), true);
+  assert.equal(isRedundantVitalsNotice('  급소 100%  처치 0  경과 14.40s'), true);
+  assert.equal(isRedundantVitalsNotice('You cannot do that now.'), false);
+  assert.equal(isTuiModalFooterLine('  Esc cancel   P save   R restart   Q quit'), true);
+  assert.equal(isTuiModalFooterLine('  P save   R restart   Q quit'), true);
+  assert.equal(isTuiModalFooterLine('  Enter / . drop   D direction   E equip'), false);
+
+  const powersSnap = {
+    mode: 'powers',
+    screen: {
+      cols: 84,
+      rows: 24,
+      title: [{ text: ' CATACLYSM  RUSTY TWILIGHT  Spring 16 17:00:14  Seed 42' }],
+      objective: [{ text: '  Dusk Valley  (0,0)  Z+0   Walking' }],
+      notice: [{ text: '  Vitals 100%  Kills 0  Elapsed 14.40s' }],
+      body: [
+        { line: [{ text: '  POWERS / Mutations   PAUSED', fg: 215 }], selected: false },
+        { line: [{ text: '  > 1  BIOLUM1  A ability', fg: 81 }], selected: true, pick: { cmd: 'scroll', rows: 0 } },
+        { line: [{ text: '  P save   R restart   Q quit' }], selected: false },
+        { line: [{ text: '   ' }], selected: false },
+      ],
+    },
+  };
+  const prep = prepareScreenModal(powersSnap, 'en');
+  assert.equal(plainLine(prep.titleSpans).trim(), 'POWERS / Mutations   PAUSED');
+  assert.equal(prep.noticeSpans, null);
+  assert.equal(prep.rows.length, 1);
+  assert.equal(prep.rows[0].selected, true);
+
+  // Real notice lines (e.g. refusal/feedback) and Lua start menu titles are preserved.
+  const refusalSnap = {
+    mode: 'carried',
+    screen: {
+      title: [{ text: ' CATACLYSM  RUSTY TWILIGHT  Seed 42' }],
+      notice: [{ text: 'You cannot drop that.' }],
+      body: [{ line: [{ text: '  > #1  Bat' }], selected: true, pick: { cmd: 'scroll', rows: 0 } }],
+    },
+  };
+  const prepRef = prepareScreenModal(refusalSnap, 'en');
+  assert.equal(plainLine(prepRef.titleSpans), 'CARRIED');
+  assert.equal(plainLine(prepRef.noticeSpans), 'You cannot drop that.');
+  assert.equal(prepRef.rows.length, 1);
+
+  const luaStartSnap = {
+    mode: 'move',
+    screen: {
+      title: [{ text: 'Choose Starting Mod Option' }],
+      body: [{ line: [{ text: '  1  Option A' }], selected: false, pick: { cmd: 'key', key: '1' } }],
+    },
+  };
+  const prepLua = prepareScreenModal(luaStartSnap, 'en');
+  assert.equal(plainLine(prepLua.titleSpans), 'Choose Starting Mod Option');
+  assert.equal(prepLua.rows.length, 1);
 });

@@ -214,8 +214,22 @@ body {
 .need-item {
   background: var(--bg-deep);
   border: 1px solid var(--line-soft);
-  padding: 1px 5px;
-  border-radius: 2px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  color: var(--white);
+}
+
+.need-item.need-warn {
+  color: var(--amber);
+  border-color: rgba(255, 185, 105, 0.6);
+  background: rgba(255, 185, 105, 0.14);
+}
+
+.need-item.need-danger {
+  color: var(--red);
+  border-color: rgba(252, 118, 101, 0.65);
+  background: rgba(252, 118, 101, 0.16);
+  font-weight: 700;
 }
 
 .hud-controls {
@@ -263,8 +277,9 @@ body {
 }
 
 .control-select {
-  padding-right: 10px;
-  max-width: 175px;
+  padding-right: 12px;
+  min-width: 214px;
+  max-width: 248px;
 }
 
 .icon-btn {
@@ -973,7 +988,13 @@ button.screen-row:hover:not(:disabled) {
   }
 
   .control-select {
-    max-width: 145px;
+    min-width: 0;
+    max-width: 196px;
+  }
+
+  .need-item {
+    padding: 1px 4px;
+    font-size: 10px;
   }
 
   .volume-control input[type="range"] {

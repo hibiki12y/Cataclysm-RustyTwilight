@@ -607,3 +607,161 @@ export function localizeInspectText(text, lang) {
     .replace(/\bopen air\b/gi, '허공')
     .replace(/\bwalkway\b/gi, '보도');
 }
+
+/**
+ * Classifies Hunger / Thirst / Fatigue values using crt-core needs thresholds
+ * (needs.rs: thirst speed penalty >240, fatigue sleep threshold >=192, hunger
+ * calorie deficit starts at 100 and auto-eats >=250).
+ * @param {'hunger' | 'thirst' | 'fatigue'} kind
+ * @param {number} value
+ * @param {'ko' | 'en'} lang
+ * @returns {{ label: string, text: string, status: string, level: 'ok' | 'warn' | 'danger', tooltip: string }}
+ */
+export function classifyNeed(kind, value, lang) {
+  const ko = lang === 'ko';
+  const n = typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : 0;
+  let label = '';
+  let status = ko ? '보통' : 'OK';
+  /** @type {'ok' | 'warn' | 'danger'} */
+  let level = 'ok';
+
+  if (kind === 'hunger') {
+    label = ko ? '허기' : 'Hunger';
+    if (n >= 1200) {
+      level = 'danger';
+      status = ko ? '굶주림' : 'Starving';
+    } else if (n >= 500) {
+      level = 'warn';
+      status = ko ? '배고픔' : 'Hungry';
+    }
+  } else if (kind === 'thirst') {
+    label = ko ? '갈증' : 'Thirst';
+    if (n >= 241) {
+      level = 'danger';
+      status = ko ? '탈수' : 'Dehydrated';
+    } else if (n >= 80) {
+      level = 'warn';
+      status = ko ? '목마름' : 'Thirsty';
+    }
+  } else {
+    label = ko ? '피로' : 'Fatigue';
+    if (n >= 384) {
+      level = 'danger';
+      status = ko ? '탈진' : 'Exhausted';
+    } else if (n >= 192) {
+      level = 'warn';
+      status = ko ? '피곤함' : 'Tired';
+    }
+  }
+
+  const text = `${label} ${n}`;
+  const tooltip = ko ? `${label}: ${n} (${status})` : `${label}: ${n} (${status})`;
+  return { label, text, status, level, tooltip };
+}
+
+/**
+ * Detects the redundant TUI vitals summary notice (`Vitals 100% Kills 0 ...`).
+ * @param {string | null | undefined} text
+ * @returns {boolean}
+ */
+export function isRedundantVitalsNotice(text) {
+  if (typeof text !== 'string') return false;
+  return /^(?:Vitals|급소)\s+\d+%\s+(?:Kills|처치)\s+\d+/i.test(text.trim());
+}
+
+/**
+ * Detects trailing TUI-only save/restart/quit footer hint rows inside modals.
+ * @param {string | null | undefined} text
+ * @returns {boolean}
+ */
+export function isTuiModalFooterLine(text) {
+  if (typeof text !== 'string') return false;
+  const s = text.trim();
+  if (!s) return false;
+  return (
+    /\bP\s+save\s+R\s+restart\s+Q\s+quit\b/i.test(s) ||
+    /P\s+저장\s+R\s+다시시작\s+Q\s+종료/.test(s)
+  );
+}
+
+const MODE_TITLES = Object.freeze({
+  carried: ['소지품', 'CARRIED'],
+  nearby: ['주변 물품', 'NEARBY'],
+  inventory: ['소지품 요약', 'INVENTORY'],
+  character: ['캐릭터', 'CHARACTER'],
+  crafting: ['제작', 'CRAFTING'],
+  homestead: ['거점', 'HOMESTEAD'],
+  community: ['이웃', 'COMMUNITY'],
+  mobility: ['이동 방식', 'MOBILITY'],
+  vehicle: ['차량', 'VEHICLE'],
+  powers: ['능력', 'POWERS'],
+  tactics: ['전술', 'TACTICS'],
+  weather: ['날씨', 'WEATHER'],
+  combat: ['전투 기록', 'COMBAT LOG'],
+  overmap: ['지역 지도', 'OVERMAP'],
+  rest: ['휴식', 'REST'],
+  treat: ['치료', 'TREAT WOUNDS'],
+});
+
+/**
+ * Prepares a `!snapshot.map` xterm-256 Screen for the Web modal by replacing
+ * the redundant `CATACLYSM RUSTY TWILIGHT ... Seed N` title banner and `84×24`
+ * badge with the real panel heading, stripping duplicate objective/vitals/TUI
+ * save-quit footer lines while preserving every clickable row and real notice.
+ *
+ * @param {any} snapshot
+ * @param {'ko' | 'en'} lang
+ * @returns {{
+ *   titleSpans: Array<{ text: string, fg?: number, bg?: number }>,
+ *   noticeSpans: Array<{ text: string, fg?: number, bg?: number }> | null,
+ *   rows: Array<any>,
+ * }}
+ */
+export function prepareScreenModal(snapshot, lang) {
+  const screen = snapshot?.screen ?? {};
+  const rawTitle = Array.isArray(screen.title) ? screen.title : [];
+  const rawBody = Array.isArray(screen.body) ? screen.body : [];
+  const titlePlain = plainLine(rawTitle).trim();
+  const isBanner = /^CATACLYSM\b/i.test(titlePlain);
+
+  let titleSpans = rawTitle;
+  let startIdx = 0;
+
+  if (isBanner) {
+    // Promote the first non-empty, non-clickable body row (e.g. `POWERS / Mutations`)
+    // into the Web modal header so the panel names itself cleanly.
+    const firstIdx = rawBody.findIndex((row) => plainLine(row?.line).trim().length > 0);
+    if (firstIdx >= 0 && !rawBody[firstIdx]?.pick && !rawBody[firstIdx]?.selected) {
+      titleSpans = rawBody[firstIdx].line;
+      startIdx = firstIdx + 1;
+    } else {
+      const pair = MODE_TITLES[snapshot?.mode];
+      const fallback = pair ? (lang === 'ko' ? pair[0] : pair[1]) : titlePlain;
+      titleSpans = [{ text: fallback }];
+    }
+  }
+
+  let noticeSpans = null;
+  if (Array.isArray(screen.notice) && screen.notice.length > 0) {
+    const noticePlain = plainLine(screen.notice).trim();
+    if (noticePlain && !isRedundantVitalsNotice(noticePlain) && !isTuiKeybindLine(noticePlain)) {
+      noticeSpans = screen.notice;
+    }
+  }
+
+  // Strip non-clickable trailing TUI save/restart/quit hint rows & trailing blanks.
+  const rows = [];
+  for (let i = startIdx; i < rawBody.length; i += 1) {
+    const row = rawBody[i];
+    if (!row) continue;
+    if (!row.pick && !row.selected && isTuiModalFooterLine(plainLine(row.line))) {
+      continue;
+    }
+    rows.push(row);
+  }
+  while (rows.length > 0 && !rows[rows.length - 1].pick && plainLine(rows[rows.length - 1].line).trim() === '') {
+    rows.pop();
+  }
+
+  return { titleSpans, noticeSpans, rows };
+}
