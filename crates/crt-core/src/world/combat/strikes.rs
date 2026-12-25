@@ -1440,7 +1440,7 @@ impl<'a> World<'a> {
     fn forget_attack(&mut self, index: usize) {
         let state = self.combat_state();
         if let Some(log) = &mut state.report {
-            log.attacks.remove(index);
+            log.attacks.truncate(index);
             if log.attacks.is_empty() && log.armor_damage.is_empty() {
                 state.report = None;
             }

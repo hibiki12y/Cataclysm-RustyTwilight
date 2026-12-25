@@ -509,3 +509,112 @@ fn native_evolution_keeps_initial_deaths_in_the_source_population() {
     copy.advance_time(100).unwrap();
     reload(&save, &copy);
 }
+
+/// What: a BN-imported monster with a native evolution clock that dies,
+/// revives (clearing `native`), and later evolves on CRT's clock reloads
+/// cleanly, while tampering `Raises` to a later stage still rejects with
+/// `"mixed evolution clocks"`.
+/// Why: fixes `#46` P0-2 (`todo.md:1970`).
+/// How: import a `mon_zombie` with `upgrade_time` far in the future so
+/// `native_checks` stays empty, kill it, advance past the 6h revival and CRT
+/// evolution days, reload, and verify moving `Raises` to stage 1 fails.
+#[test]
+fn revived_native_monster_evolves_on_crt_clock_and_reloads() {
+    let files = Files::new();
+    calendar(&files, 0, 0);
+    options(
+        &files,
+        json!([{"name":"MONSTER_UPGRADE_FACTOR","value":"1.00"},
+        {"name":"EVOLVE_MAX_ITERS","value":0},{"name":"ALWAYS_EVOLVE","value":false}]),
+    );
+    let mut tiles = map();
+    tiles[0]["terrain"] = json!([
+        ["t_floor", 48],
+        ["t_wall", 5],
+        "t_door_o",
+        ["t_wall", 6],
+        ["t_floor", 84]
+    ]);
+    tiles[0]["furniture"] = json!([]);
+    tiles[0]["vehicles"] = json!([]);
+    tiles[0]["items"] = json!([]);
+    files.map(&tiles);
+    edit_native(&files, "test.sav", |s| {
+        s["player"]["stored_calories"] = json!(100_000);
+        s["player"]["inv"] = json!([
+            {"typeid":"55gal_drum","contents":{"items":[{"typeid":"water_clean","charges":800}]}},
+            {"typeid":"pemmican","charges":200}
+        ]);
+    });
+    edit_native(&files, "o.-1.-1", |o| o["npcs"] = json!([]));
+    actors(
+        &files,
+        json!([{"typeid":"mon_zombie","pos_abs":[-7,-9,0],"hp":1,"speed":1,
+            "upgrades":true,"upgrade_time":10_000,"last_updated":0}]),
+    );
+    let save = files.load().unwrap();
+    let mut w = tactical(&save);
+    assert!(w.monsters()[0].native_upgrades_enabled());
+    // Step into the open doorway at (-7,-8), strike the 1-HP zombie at (-7,-9),
+    // step back and shut the door so the revived zombie waits safely behind it.
+    use crt_core::{Action, Direction, Outcome};
+    assert_eq!(w.apply(Action::Step(Direction::North)), Outcome::Moved);
+    for _ in 0..20 {
+        if w.monsters().is_empty() {
+            break;
+        }
+        w.apply(Action::Step(Direction::North));
+    }
+    assert!(w.monsters().is_empty());
+    assert_eq!(w.corpses().count(), 1);
+    assert_eq!(w.apply(Action::Step(Direction::South)), Outcome::Moved);
+    assert_eq!(w.apply(Action::Close(Direction::North)), Outcome::Closed);
+    let find_item = |world: &World<'_>, name: &str| {
+        world
+            .instances()
+            .find(|it| world.item_id(it.kind) == name)
+            .map(|it| it.id)
+    };
+    let quarter_day = 6 * 3600 * crt_core::MOVES_PER_TURN;
+    let mut evolved = false;
+    for _ in 0..720 {
+        while w.needs().is_some_and(|n| n.thirst >= 200) {
+            let before = w.needs().unwrap().thirst;
+            let water = find_item(&w, "55gal_drum").expect("55gal_drum");
+            let outcome = w.apply(Action::Consume(water));
+            assert!(
+                w.needs().unwrap().thirst < before,
+                "water failed: {outcome:?}"
+            );
+        }
+        if w.needs()
+            .is_some_and(|n| n.stored_kcal + n.stomach_kcal < 40_000)
+        {
+            if let Some(food) = find_item(&w, "pemmican") {
+                w.apply(Action::Consume(food));
+            }
+        }
+        w.advance_time(quarter_day).unwrap();
+        if w.monsters()
+            .first()
+            .is_some_and(|m| m.kind.id() != "mon_zombie")
+        {
+            evolved = true;
+            break;
+        }
+    }
+    assert!(evolved, "revived zombie never evolved: {:?}", w.monsters());
+    let copy = reload(&save, &w);
+    assert_eq!(copy.monsters()[0].kind.id(), w.monsters()[0].kind.id());
+
+    let mut tampered = serde_json::to_value(w.snapshot().unwrap()).unwrap();
+    tampered["lifecycle"]["zones"]["valley"]["changed"]["0"]["body"][0]["stage"] = json!(1);
+    let snap = serde_json::from_value(tampered).unwrap();
+    let err = tactical(&save)
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("mixed evolution clocks"),
+        "{err:#}"
+    );
+}

@@ -776,7 +776,12 @@ impl World<'_> {
                     flared: crate::world::Flared::None,
                 });
                 hit.trajectory = Some(path.clone());
-                self.record_blow(hit);
+                let seen_vehicle = !self.faction_fights()
+                    || (!self.asleep()
+                        && (!self.attacker_unseen(shot.origin) || !self.attacker_unseen(p)));
+                if seen_vehicle {
+                    self.record_blow(hit);
+                }
                 reported = true;
             }
             let left = energy.total();
@@ -794,7 +799,15 @@ impl World<'_> {
         let landing = path.landing;
         if !reported {
             report.trajectory = Some(path);
-            let witnessed = !is_resident || !self.asleep() && !self.attacker_unseen(shot.origin);
+            let other_target = !mounted && shot.defender != Some(Target::Player);
+            let witnessed = if is_resident {
+                !self.asleep() && !self.attacker_unseen(shot.origin)
+            } else if self.faction_fights() && other_target {
+                !self.asleep()
+                    && (!self.attacker_unseen(shot.origin) || !self.attacker_unseen(landing))
+            } else {
+                true
+            };
             if let Some((defender, error)) = contact {
                 self.projectile_contact(shot, report, defender, error, now, None);
             } else if witnessed && (!is_resident || shot.defender.is_some()) {

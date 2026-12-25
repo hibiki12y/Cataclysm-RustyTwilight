@@ -198,3 +198,30 @@ fn the_screen_names_a_critical_shot() {
         }
     }
 }
+
+/// What: shot grade labels (`Critical shot!`, `Grazing shot.`) are suppressed
+/// when the impact tile is unseen. Why: matches BN FoW gating (`#44` P0-1).
+/// How: pass `seen = false` and `seen = true` to `super::result_text_seen` for
+/// critical and grazing player projectile reports.
+#[test]
+fn unseen_impact_hides_critical_and_grazing_grades() {
+    use super::result_text_seen;
+    let crit = [attack(Combatant::Player, HitResult::Critical)];
+    let hit = [attack(Combatant::Player, HitResult::Hit)];
+    assert_eq!(
+        result_text_seen(crit.iter(), true, false, false, |_| false).1,
+        "Shot hit."
+    );
+    assert_eq!(
+        result_text_seen(crit.iter(), true, false, false, |_| true).1,
+        "Critical shot!"
+    );
+    assert_eq!(
+        result_text_seen(hit.iter(), true, true, false, |_| false).1,
+        "Shot hit."
+    );
+    assert_eq!(
+        result_text_seen(hit.iter(), true, true, false, |_| true).1,
+        "Grazing shot."
+    );
+}

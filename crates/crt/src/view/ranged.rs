@@ -706,7 +706,11 @@ impl View {
         if let Some(text) = self.cover_message(game, thrown).filter(|_| !struck) {
             return Err(Cow::Owned(text));
         }
-        let (ko, en) = result_text(attacks.into_iter(), graded, grazed, thrown);
+        let (ko, en) = result_text_seen(attacks.into_iter(), graded, grazed, thrown, |a| {
+            a.trajectory
+                .as_ref()
+                .map_or(true, |t| game.world.can_see(t.landing))
+        });
         Ok(tr(ko, en))
     }
 
@@ -1212,25 +1216,37 @@ fn shooters<'a>(
 /// The Korean and English line for what a shot or throw did. A graded
 /// campaign looks only at the player's own attacks, because the log also holds
 /// what the monsters did in answer.
+#[cfg(test)]
 fn result_text<'a>(
     attacks: impl Iterator<Item = &'a AttackReport>,
     graded: bool,
     grazed: bool,
     thrown: bool,
 ) -> (&'static str, &'static str) {
-    let (mut hit, mut missed, mut dodged) = (false, false, false);
+    result_text_seen(attacks, graded, grazed, thrown, |_| true)
+}
+
+fn result_text_seen<'a>(
+    attacks: impl Iterator<Item = &'a AttackReport>,
+    graded: bool,
+    grazed: bool,
+    thrown: bool,
+    seen: impl Fn(&AttackReport) -> bool,
+) -> (&'static str, &'static str) {
+    let (mut hit, mut seen_hit, mut missed, mut dodged) = (false, false, false, false);
     for attack in attacks.filter(|a| {
         a.source == AttackSource::Projectile
             && (!graded || a.attacker == Combatant::Player && a.spell.is_none())
     }) {
         let struck = matches!(attack.result, HitResult::Hit | HitResult::Critical);
+        let visible = seen(attack);
         if struck
             && attack.attacker == Combatant::Player
             && matches!(attack.defender, Combatant::Resident(_))
         {
             return ("주민이 맞았습니다.", "You hit a resident.");
         }
-        if graded && attack.result == HitResult::Critical {
+        if graded && visible && attack.result == HitResult::Critical {
             return if thrown {
                 ("투척 치명타!", "Critical throw!")
             } else {
@@ -1239,13 +1255,14 @@ fn result_text<'a>(
         }
         if struck {
             hit = true;
+            seen_hit |= visible;
         } else {
             missed = true;
             dodged |= matches!(attack.result, HitResult::Dodge);
         }
     }
     if hit {
-        return match (thrown, graded && grazed) {
+        return match (thrown, seen_hit && graded && grazed) {
             (true, true) => ("투척이 스쳤습니다.", "Grazing throw."),
             (false, true) => ("사격이 스쳤습니다.", "Grazing shot."),
             (true, false) => ("투척 명중", "Throw hit."),

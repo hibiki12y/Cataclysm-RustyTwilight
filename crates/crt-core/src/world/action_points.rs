@@ -105,8 +105,8 @@ impl World<'_> {
                     .max(gun_cost)
                     .max(special_cost)
                     .max(extinguisher)
-                    .saturating_add(daze)
-                    .max(gait);
+                    .max(gait)
+                    .saturating_add(daze);
         let ceiling = if script_owes {
             crate::world::tactics::MAX_SCRIPT_MOVE_DEBT
         } else {

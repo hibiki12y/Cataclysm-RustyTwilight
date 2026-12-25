@@ -33,6 +33,7 @@ impl<'a> Monster<'a> {
         at: u64,
         origin: [i32; 3],
         resets: Resets,
+        max_bursts: &mut u64,
     ) -> bool {
         let Some(native) = self.native.as_ref() else {
             return false;
@@ -55,6 +56,7 @@ impl<'a> Monster<'a> {
             return false;
         }
         for form in forms {
+            *max_bursts = (*max_bursts).max(form.bile_bursts());
             let fraction = f64::from(self.hp) / f64::from(self.max_hp());
             let timers = self.timers.clone();
             self.transform(form);
@@ -126,7 +128,7 @@ impl World<'_> {
                 super::migration::origin(&population.visitors, &id, slot, population.born(slot));
             let key = identity(home, original);
             let mut next = actor.clone();
-            if !next.age_native(self.map.catalog(), clock, at, key, resets) {
+            if !next.age_native(self.map.catalog(), clock, at, key, resets, &mut 0) {
                 continue;
             }
             // A refused upgrade stays due. The placement of an import is not
@@ -174,7 +176,7 @@ impl World<'_> {
             // actor. Only the change itself may be taken back below.
             let actor = &mut self.zombies[index];
             let before = actor.clone();
-            actor.age_native(self.map.catalog(), clock, at, key, resets);
+            actor.age_native(self.map.catalog(), clock, at, key, resets, &mut 0);
             let body = (at == 0).then(|| self.zombies[index].clone());
             if self.hit_in(
                 index,
@@ -215,22 +217,10 @@ impl World<'_> {
             .map(Fate::ended_lives)
             .sum()
     }
-
-    /// Bile bursts in one zone. `area` holds the last form of its dead.
-    pub(in crate::world) fn bile_bursts(&self, id: &str, area: &World<'_>) -> u64 {
-        let Some(zone) = self.lifecycle.as_ref().and_then(|s| s.zones.get(id)) else {
-            return 0;
-        };
-        area.zombies
-            .iter()
-            .filter_map(|m| Some((zone.changed.get(&m.spawn_index)?, m.definition?)))
-            .map(|(fate, def)| fate.ended_lives() * def.bile_bursts())
-            .sum()
-    }
 }
 
 impl Fate {
-    fn ended_lives(&self) -> u64 {
+    pub(super) fn ended_lives(&self) -> u64 {
         u64::from(self.dead) + u64::from(self.revivals)
     }
 
@@ -244,9 +234,12 @@ impl Fate {
         at: u64,
         origin: (&str, usize),
         lua_hooks: bool,
-    ) -> Result<()> {
+    ) -> Result<u64> {
+        let mut max_bursts = actor
+            .definition
+            .map_or(0, crate::MonsterDefinition::bile_bursts);
         if self.native_checks.is_empty() {
-            return Ok(());
+            return Ok(max_bursts);
         }
         let clock = clock.ok_or_else(|| anyhow::anyhow!("missing native evolution clock"))?;
         let last = self.remains.as_ref().map_or(at, |body| body.died_at);
@@ -278,13 +271,14 @@ impl Fate {
                 "invalid initial BN evolution"
             );
             ensure!(
-                actor.age_native(data, clock, when, key, replay),
+                actor.age_native(data, clock, when, key, replay, &mut max_bursts),
                 "invalid native evolution time"
             );
             if let Some(name) = self.forms.get(&index) {
                 let def = data
                     .monster_definition(name)
                     .context("unknown redirected monster")?;
+                max_bursts = max_bursts.max(def.bile_bursts());
                 actor.transform(def);
                 actor
                     .timers
@@ -292,7 +286,7 @@ impl Fate {
                 actor.restart_named_attacks(data, when, replay.wave);
             }
         }
-        Ok(())
+        Ok(max_bursts)
     }
 }
 
