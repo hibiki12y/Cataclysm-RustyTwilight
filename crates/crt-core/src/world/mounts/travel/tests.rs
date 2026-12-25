@@ -252,3 +252,50 @@ fn mounted_travel_charges_a_landing_trap_to_the_live_mount() {
     assert_eq!(start.ridden_animal().unwrap().hp, wound);
     assert_eq!(start.hp(), health);
 }
+
+/// What: mounting an animal that stands on a passable vehicle tile is refused
+/// on the current wave.
+/// Why: `vehicles/save.rs` rejects saves where the rider overlaps a vehicle.
+/// How: spawn a passable vehicle frame on `HOME` beside the survivor and call
+/// `mount_animal(Direction::East)`.
+#[test]
+fn cannot_mount_animal_on_vehicle_tile() {
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows":[".......",".......","......."],"fill_ter":"t_floor"
+    }))
+    .unwrap();
+    let mut w = World::new(spec.build(data()).unwrap(), Point { x: 2, y: 1 }).unwrap();
+    w.enable_wave(crate::Wave::CURRENT).unwrap();
+    let survivor = Survivor::new(data());
+    w.set_survivor(survivor).unwrap();
+    let mut profile = CharacterProfile::valley(survivor, 0);
+    profile.skills.insert("survival".into(), 1);
+    w.enable_training(&profile).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_needs().unwrap();
+    w.enable_monster_tactics().unwrap();
+    w.enable_advanced_tactics().unwrap();
+    w.enable_lifecycle(42).unwrap();
+    let calendar = Calendar::new(0, 12, 30).unwrap();
+    w.enable_senses(calendar).unwrap();
+    w.enable_mobility(0).unwrap();
+    w.enable_environment(calendar, 42).unwrap();
+    w.enable_thermoregulation().unwrap();
+    w.enable_hazard_fields().unwrap();
+    w.enable_web_fields().unwrap();
+    w.enable_animal_mounts(175).unwrap();
+    w.enable_animal_care().unwrap();
+    w.enable_vehicles(data().vehicle_catalog().unwrap(), calendar)
+        .unwrap();
+    let bike = Point { x: 4, y: 1 };
+    let seat = Point { x: 3, y: 1 };
+    w.spawn_vehicle("bicycle_plastic", bike, Direction::East, 0)
+        .unwrap();
+    w.spawn_monster(Point { x: 0, y: 0 }, "mon_horse").unwrap();
+    w.zombies.last_mut().unwrap().position = seat;
+    assert!(w.vehicle_at(seat).is_some());
+    let err = w.mount_animal(Direction::East).unwrap_err().to_string();
+    assert!(err.contains("animal out of reach"), "{err}");
+    assert!(!w.is_riding());
+}

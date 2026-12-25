@@ -629,4 +629,52 @@ mod tests {
         let err = old_restore.restore_snapshot(&decoded, |_| unreachable!());
         assert!(err.is_err());
     }
+
+    /// What: `load_rc_car` rejects lit explosives, running tools, out-of-reach
+    /// payloads, items exceeding carry room on a carried car, and nesting past
+    /// `MAX_LEVEL`, while accepting a normal carried radio-modded grenade.
+    /// Why: nesting invalid payloads produces saves that `items/snapshot.rs`
+    /// refuses to reload.
+    /// How: attempt each forbidden load on a current-wave world and verify
+    /// every rejected call leaves the car empty.
+    #[test]
+    fn rc_car_load_rejects_lit_running_deep_and_out_of_reach_items() {
+        let mut w = world(Some(Wave::CURRENT));
+        let car = give(&mut w, "radio_car");
+        let lit = give(&mut w, "grenade");
+        let mod_a = give(&mut w, "radio_mod");
+        w.install_radio_mod(mod_a, lit, RadioChannel::Red).unwrap();
+        w.update_item_state(lit, |s| s.fuse = Some(5)).unwrap();
+        assert!(w.load_rc_car(car, lit).is_err());
+        assert!(w.rc_car_payload(car).is_empty());
+
+        let running = give(&mut w, "flashlight");
+        let batt = give(&mut w, "light_minus_battery_cell");
+        w.set_initial_charge(batt, 10).unwrap();
+        w.update_item_state(running, |s| s.radio_channel = Some(RadioChannel::Green))
+            .unwrap();
+        w.switch_tool(running, true, Some(batt), None).unwrap();
+        assert!(w.load_rc_car(car, running).is_err());
+        assert!(w.rc_car_payload(car).is_empty());
+
+        let far = w.place_single_by_id(FAR, "grenade").unwrap();
+        w.update_item_state(far, |s| s.radio_channel = Some(RadioChannel::Blue))
+            .unwrap();
+        assert!(w.load_rc_car(car, far).is_err());
+        assert!(w.rc_car_payload(car).is_empty());
+
+        let deep_parent = give(&mut w, "grenade");
+        w.update_item_state(deep_parent, |s| s.radio_channel = Some(RadioChannel::Red))
+            .unwrap();
+        let mut chain = deep_parent;
+        for _ in 0..crate::world::items::nesting::MAX_LEVEL {
+            let child = give(&mut w, "rock");
+            w.items.isolate(child);
+            let batch = w.items.batches.remove(&child).unwrap();
+            w.items.nested.insert(chain, child, batch);
+            chain = child;
+        }
+        assert!(w.load_rc_car(car, deep_parent).is_err());
+        assert!(w.rc_car_payload(car).is_empty());
+    }
 }

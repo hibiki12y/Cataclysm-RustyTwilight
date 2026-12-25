@@ -55,6 +55,16 @@ impl World<'_> {
         ensure!(car_id != item_id, "cannot load an RC car onto itself");
         let car = self.instance(car_id).context("RC car not found")?;
         ensure!(
+            car.position.map_or(true, |p| self.can_access_items(p)),
+            "RC car is out of reach"
+        );
+        ensure!(
+            !self
+                .item_definition(car.kind)
+                .is_some_and(|d| d.count_by_charges),
+            "item cannot hold a payload"
+        );
+        ensure!(
             self.has_use_action(car.kind, "RADIOCAR")
                 || self.has_use_action(car.kind, "RADIOCARON"),
             "item is not an RC car"
@@ -65,9 +75,42 @@ impl World<'_> {
         );
         let payload = self.instance(item_id).context("payload item not found")?;
         ensure!(!payload.equipped, "cannot load an equipped item");
+        ensure!(
+            payload.position.map_or(true, |p| self.can_access_items(p)),
+            "payload is out of reach"
+        );
         let def = self
             .item_definition(payload.kind)
             .context("payload definition missing")?;
+        ensure!(
+            !(def.liquid && def.count_by_charges),
+            "cannot load loose liquid onto an RC car"
+        );
+        ensure!(
+            !def.flags.contains("NO_DROP") && !def.flags.contains("DIGITAL"),
+            "item cannot be loaded onto an RC car"
+        );
+        ensure!(
+            !self.holds_animal(item_id)
+                && self.conjured_seconds(item_id).is_none()
+                && self.conjured_seconds(car_id).is_none(),
+            "item cannot be loaded onto an RC car"
+        );
+        ensure!(
+            !self.fuse_burning(item_id)
+                && !self.item_state(item_id).is_some_and(|s| s.fuse.is_some()),
+            "a lit explosive cannot be loaded onto an RC car"
+        );
+        ensure!(
+            !self.tool_running(item_id),
+            "a running tool cannot be loaded onto an RC car"
+        );
+        ensure!(
+            !self.items.nested.holds(item_id, car_id)
+                && self.items.nested.level(car_id) + 1 + self.items.nested.height(item_id)
+                    < super::super::nesting::MAX_LEVEL,
+            "items are nested too deep"
+        );
         ensure!(
             def.flags.contains("RADIOCARITEM") || self.radio_channel(item_id).is_some(),
             "item cannot be loaded onto an RC car"
@@ -76,6 +119,14 @@ impl World<'_> {
             def.volume_ml <= MAX_PAYLOAD_VOLUME_ML || def.weight_mg <= MAX_PAYLOAD_WEIGHT_MG,
             "item is too large and heavy for an RC car"
         );
+        if car.position.is_none() && payload.position.is_some() {
+            let (weight, volume) = self.dimensions(payload);
+            let load = self.load();
+            ensure!(
+                self.survivor.is_none() || load.can_store(weight, volume, false),
+                "not enough room to carry that payload"
+            );
+        }
         let mut batch = self.items.remove_batch_for_rc(item_id);
         match batch.position.take() {
             Some(at) => self

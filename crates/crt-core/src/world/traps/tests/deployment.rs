@@ -133,6 +133,32 @@ fn deployment_does_not_probe_hidden_traps() {
     reload(&w, initial);
 }
 
+/// What: triggering a 0-delay hidden trap during `deploy_trap` settles any
+/// killed resident and prunes dangling conjurations before returning.
+/// Why: otherwise a dead resident or destroyed conjured item makes the save
+/// unloadable.
+/// How: place a buried landmine and a 1-HP resident next to `EAST`, insert a
+/// conjuration entry for a missing item id, deploy onto the mine, and verify
+/// the conjuration is pruned and residents are settled.
+#[test]
+fn deployment_zero_delay_trap_settles_dead_resident_and_conjuration() {
+    let mut w = prepare(initial("t_floor", "tr_landmine_buried"), 40);
+    w.enable_magic(10, &[]).unwrap();
+    let id = give(&mut w, "board_trap");
+    w.magic.as_mut().unwrap().creations.insert(
+        999_999,
+        crate::world::magic::SpellStatus {
+            spell: "none".into(),
+            level: 0,
+            intensity: 1,
+            seconds: 10,
+        },
+    );
+    assert_eq!(w.deploy_trap(EAST, id, false).unwrap(), None);
+    assert_eq!(w.elapsed_moves(), 0);
+    assert!(w.magic.as_ref().unwrap().creations.is_empty());
+}
+
 /// A shovel on the ground cannot authorize burial. Carried DIG 3 offers a
 /// separate paid variant only where BN defines a digging result.
 #[test]

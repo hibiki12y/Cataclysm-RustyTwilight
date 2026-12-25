@@ -650,4 +650,57 @@ mod tests {
             state
         );
     }
+
+    /// What: an occupied animal carrier that fits nowhere around a finished
+    /// construction site stays with the survivor instead of being discarded.
+    /// Why: discarding it breaks save validation on dangling carrier ids.
+    /// How: place a pet inside a carrier on `from`, wall off `spot`, call
+    /// `shift_pile`, and verify the carrier lands at the player and saves.
+    #[test]
+    fn an_occupied_carrier_that_fits_nowhere_stays_with_the_survivor() {
+        let data = real();
+        let fresh = || {
+            let spec: MapSpec = serde_json::from_value(serde_json::json!({
+                "rows": vec![".".repeat(24); 24], "fill_ter": "t_pavement",
+            }))
+            .unwrap();
+            let mut w = World::new(spec.build(data).unwrap(), p(9, 9)).unwrap();
+            w.enable_wave(Wave::CURRENT).unwrap();
+            w.enable_settlement(Calendar::default()).unwrap();
+            w.set_manual_pickup(true);
+            w.set_survivor(crate::Survivor::new(data)).unwrap();
+            w.enable_injuries().unwrap();
+            w.enable_combat().unwrap();
+            w.enable_monster_tactics().unwrap();
+            w.enable_advanced_tactics().unwrap();
+            w.enable_lifecycle(7).unwrap();
+            w
+        };
+        let mut w = fresh();
+        let from = p(10, 9);
+        let cage = w.place_single_by_id(from, "pet_carrier").unwrap();
+        w.spawn_monster(p(11, 9), "mon_cat").unwrap();
+        let actor = w.zombies.pop().unwrap();
+        w.carriers = std::sync::Arc::new(std::collections::BTreeMap::from([(
+            cage,
+            crate::world::carriers::Occupant {
+                zone: w.active_zone().to_owned(),
+                actor,
+                caught_at: 0,
+            },
+        )]));
+        let spot = p(14, 9);
+        let wall = crate::Cell {
+            terrain: data.terrain("t_wall").unwrap(),
+            furniture: None,
+        };
+        for y in spot.y - 2..=spot.y + 2 {
+            for x in spot.x - 2..=spot.x + 2 {
+                w.set_site_tile(Point { x, y }, wall);
+            }
+        }
+        assert_eq!(w.shift_pile(from, spot), [p(9, 9)]);
+        assert_eq!(w.instance(cage).unwrap().position, Some(p(9, 9)));
+        assert!(w.carried_creature(cage).is_some());
+    }
 }

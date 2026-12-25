@@ -619,19 +619,26 @@ impl World<'_> {
             self.move_loose(id, from, to);
             let square = self.arrival_square(to, id);
             // BN loses an item that fits nowhere, a folded vehicle too. CRT
-            // numbers vehicles by their place in the list and cannot remove
-            // one, so the package stays with the survivor.
-            if square.is_none() && self.folded_dimensions(id).is_some() {
+            // tracks folded vehicles, quest cat cages and occupied carriers by
+            // physical id and cannot drop them without breaking the save.
+            let keep = self.folded_dimensions(id).is_some()
+                || self.occupied_carrier(id)
+                || self.carried_creature(id).is_some();
+            if square.is_none() && keep {
                 self.move_loose(id, to, self.player);
                 ends.push(self.player);
                 continue;
             }
-            if square.is_some_and(|at| self.dropped_away(at, id)) {
+            if !keep && square.is_some_and(|at| self.dropped_away(at, id)) {
                 self.discard(id);
                 continue;
             }
             match self.settle_overflowing(to, &[id], false) {
                 ItemDrop::Placed { at, .. } | ItemDrop::Merged { at, .. } => ends.push(at),
+                ItemDrop::Destroyed | ItemDrop::Refused if keep => {
+                    self.move_loose(id, to, self.player);
+                    ends.push(self.player);
+                }
                 ItemDrop::Destroyed | ItemDrop::Refused => self.discard(id),
             }
         }
