@@ -575,6 +575,28 @@ impl World<'_> {
     }
 
     pub(in crate::world) fn advance_npc_turn(&mut self) {
+        const NPC_PARALLEL_THRESHOLD: usize = 3;
+        struct NpcSpecPlan {
+            id: u32,
+            combat: Option<super::combat::CombatSpec>,
+            way_to: Option<super::survival::WayToSpec>,
+        }
+        let eligible: Vec<u32> = (1..=self.npcs().count() as u32)
+            .filter(|&id| {
+                let npc = self.resident(id);
+                self.takes_turns(npc) && !self.is_hallu_npc_id(id)
+            })
+            .collect();
+        let speculative: Vec<NpcSpecPlan> = if eligible.len() >= NPC_PARALLEL_THRESHOLD {
+            let opts = self.parallel_options().with_grain(1);
+            crate::parallel::par_map_indexed(&eligible, opts, |_, &id| NpcSpecPlan {
+                id,
+                combat: self.speculate_combat(id),
+                way_to: self.speculate_way_to(id),
+            })
+        } else {
+            Vec::new()
+        };
         for id in 1..=self.npcs().count() as u32 {
             let npc = self.resident(id);
             if !self.takes_turns(npc) {
@@ -601,13 +623,23 @@ impl World<'_> {
                 at,
                 strength: strength.saturating_add(might),
             };
+            let spec = speculative
+                .binary_search_by_key(&id, |s| s.id)
+                .ok()
+                .map(|i| &speculative[i]);
             if low {
-                if (super::combat::COMBAT.act)(self, &actor) == Some(Turn::Murder) {
+                if self.combat_turn_with(&actor, spec.and_then(|s| s.combat.as_ref()))
+                    == Some(Turn::Murder)
+                {
                     return;
                 }
                 continue;
             }
-            match FEATURES.iter().find_map(|f| (f.act)(self, &actor)) {
+            match FEATURES.iter().find_map(|f| match f.name {
+                "combat" => self.combat_turn_with(&actor, spec.and_then(|s| s.combat.as_ref())),
+                "survival" => self.look_after_with(&actor, spec.and_then(|s| s.way_to.as_ref())),
+                _ => (f.act)(self, &actor),
+            }) {
                 Some(Turn::Done) => {}
                 Some(Turn::Murder) => return,
                 None => {

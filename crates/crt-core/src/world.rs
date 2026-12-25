@@ -523,6 +523,14 @@ pub struct World<'a> {
     slime_hits: Vec<u16>,
     /// See [`World::rising`].
     rising: Option<lifecycle::Rising>,
+    /// Monotonic counter bumped on active-zone trap or vehicle-sight mutations. Transient.
+    world_topology_epoch: u64,
+    /// Monotonic counter bumped on active-zone sound emissions. Transient.
+    sound_epoch: u64,
+    /// Monotonic counter bumped on field/light/visibility changes. Transient.
+    sight_epoch: u64,
+    /// Optional override for speculative parallel AI read phases. Transient.
+    parallel_opts: Option<crate::parallel::Options>,
     /// See [`World::faded_items`].
     faded: Vec<(u64, Item)>,
 }
@@ -650,6 +658,10 @@ impl<'a> World<'a> {
             slime_hits: Vec::new(),
             rising: None,
             faded: Vec::new(),
+            world_topology_epoch: 0,
+            sound_epoch: 0,
+            sight_epoch: 0,
+            parallel_opts: None,
         })
     }
 
@@ -925,7 +937,53 @@ impl<'a> World<'a> {
             slime_hits: self.slime_hits.clone(),
             rising: self.rising,
             faded: self.faded.clone(),
+            world_topology_epoch: 0,
+            sound_epoch: 0,
+            sight_epoch: 0,
+            parallel_opts: None,
         }
+    }
+
+    /// Monotonic epoch combining map cell/passage edits and active-zone trap/vehicle updates.
+    pub fn map_topology_epoch(&self) -> u64 {
+        self.map
+            .topology_epoch()
+            .wrapping_add(self.world_topology_epoch)
+    }
+
+    pub(in crate::world) fn topology_epoch_pair(&self) -> (u64, u64) {
+        (self.map.topology_epoch(), self.world_topology_epoch)
+    }
+
+    /// Monotonic epoch bumped whenever an active-zone sound is recorded.
+    pub fn sound_epoch(&self) -> u64 {
+        self.sound_epoch
+    }
+
+    pub(in crate::world) fn sight_epoch(&self) -> u64 {
+        self.sight_epoch
+    }
+
+    pub(in crate::world) fn bump_topology_epoch(&mut self) {
+        self.world_topology_epoch = self.world_topology_epoch.wrapping_add(1);
+    }
+
+    pub(in crate::world) fn bump_sound_epoch(&mut self) {
+        self.sound_epoch = self.sound_epoch.wrapping_add(1);
+    }
+
+    pub(in crate::world) fn bump_sight_epoch(&mut self) {
+        self.sight_epoch = self.sight_epoch.wrapping_add(1);
+    }
+
+    #[doc(hidden)]
+    pub fn set_parallel_options(&mut self, opts: crate::parallel::Options) {
+        self.parallel_opts = Some(opts);
+    }
+
+    pub(in crate::world) fn parallel_options(&self) -> crate::parallel::Options {
+        self.parallel_opts
+            .unwrap_or_else(|| crate::parallel::Options::new(crate::parallel::PoolKind::Turn))
     }
 
     /// Manual survival play enforces carrying limits. Automatic pickup is the default.

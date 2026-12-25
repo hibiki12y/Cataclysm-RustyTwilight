@@ -302,6 +302,7 @@ impl<'a> World<'a> {
             .map(std::sync::Arc::as_ref)
     }
     fn trap_area_mut(&mut self) -> &mut Area {
+        self.bump_topology_epoch();
         let id = self.zones.active.as_deref().unwrap_or("valley");
         std::sync::Arc::make_mut(
             self.traps

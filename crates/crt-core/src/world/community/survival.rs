@@ -892,9 +892,38 @@ impl<'a> World<'a> {
         let (w, v) = self.physical_dimensions(id, item.kind, item.count, self.contents(id));
         (w <= room.0 && v <= room.1).then(|| (room.0 - w, room.1 - v))
     }
+}
 
-    /// The best thing in sight that is worth fetching.
-    fn fetch_plan(&self, npc: &Npc) -> Option<Plan> {
+/// Speculatively computed `SURVIVAL` `way_to` route (`[SAFE-PARALLEL-6]`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct WayToSpec {
+    topology: (u64, u64),
+    from: Point,
+    at: Point,
+    walk_square: Option<Point>,
+}
+
+impl World<'_> {
+    /// Precompute the pure `&World` `way_to` path for a resident's fetch target.
+    pub(super) fn speculate_way_to(&self, id: u32) -> Option<WayToSpec> {
+        if !self.in_wave(gates::NPC_SURVIVAL) {
+            return None;
+        }
+        let npc = self.npc(id)?;
+        if !npc.alive() || npc.hostile || npc.zone != self.active_zone() || self.threatened(npc) {
+            return None;
+        }
+        let (at, _) = self.fetch_target(npc)?;
+        let walk_square = self.way_to(npc.position, at);
+        Some(WayToSpec {
+            topology: self.topology_epoch_pair(),
+            from: npc.position,
+            at,
+            walk_square,
+        })
+    }
+
+    fn fetch_target(&self, npc: &Npc) -> Option<(Point, Item)> {
         let may = if self.player_ally(npc) {
             npc.duty == Duty::Follow && npc.rules().allows(AllyRule::AllowPickUp)
         } else {
@@ -934,8 +963,22 @@ impl<'a> World<'a> {
                 wanted = Some((at, item));
             }
         }
-        let (at, item) = wanted?;
-        let walk_square = self.way_to(npc.position, at)?;
+        wanted
+    }
+
+    /// The best thing in sight that is worth fetching.
+    fn fetch_plan(&self, npc: &Npc, way: Option<&WayToSpec>) -> Option<Plan> {
+        let (at, item) = self.fetch_target(npc)?;
+        let walk_square = match way.filter(|w| {
+            w.topology == self.topology_epoch_pair() && w.from == npc.position && w.at == at
+        }) {
+            Some(w) => {
+                #[cfg(test)]
+                debug_assert_eq!(w.walk_square, self.way_to(npc.position, at));
+                w.walk_square?
+            }
+            None => self.way_to(npc.position, at)?,
+        };
         Some(Plan::Fetch {
             at,
             walk_square,
@@ -945,13 +988,17 @@ impl<'a> World<'a> {
 
     /// What this resident would do now. It draws nothing.
     fn resident_plan(&self, npc: &Npc) -> Option<Plan> {
+        self.resident_plan_with(npc, None)
+    }
+
+    fn resident_plan_with(&self, npc: &Npc, way: Option<&WayToSpec>) -> Option<Plan> {
         if !npc.alive() || npc.hostile || npc.zone != self.active_zone() || self.threatened(npc) {
             return None;
         }
         let supplies = self.supplies(npc);
         self.care_plan(npc, &supplies)
             .or_else(|| self.relief_plan(npc, &supplies))
-            .or_else(|| self.fetch_plan(npc))
+            .or_else(|| self.fetch_plan(npc, way))
     }
 
     fn state_mut(&mut self, id: u32) -> &mut Survival {
@@ -1000,6 +1047,14 @@ impl<'a> World<'a> {
     }
 
     pub(super) fn look_after(&mut self, actor: &Actor) -> Option<Turn> {
+        self.look_after_with(actor, None)
+    }
+
+    pub(super) fn look_after_with(
+        &mut self,
+        actor: &Actor,
+        way: Option<&WayToSpec>,
+    ) -> Option<Turn> {
         if !self.in_wave(gates::NPC_SURVIVAL) {
             return None;
         }
@@ -1013,7 +1068,7 @@ impl<'a> World<'a> {
                 .remove(&id);
             return None;
         }
-        let Some(plan) = self.resident_plan(npc) else {
+        let Some(plan) = self.resident_plan_with(npc, way) else {
             self.community
                 .as_mut()
                 .expect("enabled")

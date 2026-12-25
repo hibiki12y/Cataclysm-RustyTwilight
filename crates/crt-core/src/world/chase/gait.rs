@@ -51,7 +51,7 @@ enum Step {
     Fail,
 }
 
-fn offset(p: Point, (x, y): (i32, i32)) -> Option<Point> {
+pub(super) fn offset(p: Point, (x, y): (i32, i32)) -> Option<Point> {
     Some(Point {
         x: u16::try_from(i32::from(p.x) + x).ok()?,
         y: u16::try_from(i32::from(p.y) + y).ok()?,
@@ -65,7 +65,7 @@ fn gap(a: Point, b: Point) -> (i32, i32) {
     )
 }
 
-fn adjacent(a: Point, b: Point) -> bool {
+pub(super) fn adjacent(a: Point, b: Point) -> bool {
     a.x.abs_diff(b.x).max(a.y.abs_diff(b.y)) == 1
 }
 
@@ -432,7 +432,7 @@ impl<'a> World<'a> {
     }
 
     /// Whether this monster ever plans a way round.
-    fn plans(&self, index: usize) -> bool {
+    pub(super) fn plans(&self, index: usize) -> bool {
         self.gait_definition(&self.zombies[index])
             .is_some_and(|d| d.path.max_dist > 0)
     }
@@ -470,7 +470,7 @@ impl<'a> World<'a> {
 
     /// BN's default planner with its weights: the shortest sum from the goal
     /// back to the monster. None if the species cannot reach it by plan.
-    fn plan_route(&self, index: usize, goal: Point) -> Option<Vec<Point>> {
+    pub(super) fn plan_route(&self, index: usize, goal: Point) -> Option<Vec<Point>> {
         let actor = &self.zombies[index];
         let def = self.gait_definition(actor)?;
         let path = def.path;
@@ -724,11 +724,12 @@ impl<'a> World<'a> {
     /// What a fleeing monster gets away from. BN takes the nearest creature
     /// in sight, a resident too (monmove.cpp 661-681); the survivor keeps a
     /// tie. Without a resident in sight the clue stays.
-    pub(super) fn flight_source(
+    pub(super) fn flight_source_with(
         &self,
         index: usize,
         clue: Option<Point>,
         now: u64,
+        cached_sees: Option<bool>,
     ) -> Option<Point> {
         let actor = &self.zombies[index];
         let near = |p: Point| {
@@ -738,7 +739,8 @@ impl<'a> World<'a> {
                 .abs_diff(p.x)
                 .max(actor.position.y.abs_diff(p.y))
         };
-        let survivor = self.sees_survivor(actor, now).then(|| near(self.player));
+        let sees = cached_sees.unwrap_or_else(|| self.sees_survivor(actor, now));
+        let survivor = sees.then(|| near(self.player));
         self.npcs()
             .filter(|n| n.alive() && n.zone == self.active_zone())
             .filter(|n| self.sees_actor_at(actor, n.position, 100, now))
@@ -759,6 +761,20 @@ impl<'a> World<'a> {
         flee: bool,
         now: u64,
         free: &mut u64,
+    ) -> bool {
+        self.gait_act_with_plan(index, target, seen, flee, now, free, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn gait_act_with_plan(
+        &mut self,
+        index: usize,
+        target: Point,
+        seen: bool,
+        flee: bool,
+        now: u64,
+        free: &mut u64,
+        planned: Option<&super::speculative::RoutePlan>,
     ) -> bool {
         if self.zombies[index].credit < 50 * SECOND {
             return false;
@@ -803,7 +819,14 @@ impl<'a> World<'a> {
             step = Step::Idle;
         }
         if let (true, Some(goal_square)) = (replan, on_map) {
-            let way = self.plan_route(index, goal_square);
+            let way = match planned.filter(|p| p.matches(self, index, goal_square)) {
+                Some(p) => {
+                    #[cfg(test)]
+                    debug_assert_eq!(p.route, self.plan_route(index, goal_square));
+                    p.route.clone()
+                }
+                None => self.plan_route(index, goal_square),
+            };
             let route = self.zombies[index]
                 .timers
                 .state

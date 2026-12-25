@@ -600,7 +600,9 @@ impl World<'_> {
         let s = self.senses.as_mut().expect("senses enabled");
         s.light_on = !s.light_on;
         s.battery_moves = reserve;
-        Ok(if s.light_on {
+        let light_on = s.light_on;
+        self.bump_sight_epoch();
+        Ok(if light_on {
             Outcome::LightOn
         } else {
             Outcome::LightOff
@@ -608,11 +610,16 @@ impl World<'_> {
     }
 
     pub(super) fn spend_lamp_power(&mut self, elapsed: u32) {
+        let mut turned_off = false;
         if let Some(s) = &mut self.senses {
             if s.light_on {
                 s.battery_moves = s.battery_moves.saturating_sub(elapsed);
                 s.light_on = s.battery_moves > 0;
+                turned_off = !s.light_on;
             }
+        }
+        if turned_off {
+            self.bump_sight_epoch();
         }
     }
 
@@ -923,7 +930,9 @@ impl World<'_> {
             maker: maker.clone(),
             field: Arc::clone(&field),
         });
-        if s.layered && volume > passages::STAIR_LOSS {
+        let layered = s.layered;
+        self.bump_sound_epoch();
+        if layered && volume > passages::STAIR_LOSS {
             self.pass_sound(&field, at, maker.as_deref());
         }
         if volume >= 110 {
@@ -1081,6 +1090,7 @@ impl World<'_> {
     pub(super) fn refresh_senses(&mut self) {
         if let Some(s) = &mut self.senses {
             s.rebuild(&self.map, self.player, self.elapsed_moves);
+            self.bump_sight_epoch();
             self.observe();
         }
     }
@@ -1088,6 +1098,7 @@ impl World<'_> {
     pub(super) fn refresh_door_senses(&mut self, door: Point) {
         if let Some(s) = &mut self.senses {
             s.update_door(&self.map, door, self.player, self.elapsed_moves);
+            self.bump_sight_epoch();
             self.observe();
         }
     }
@@ -1109,6 +1120,7 @@ impl World<'_> {
             s.here = Arc::try_unwrap(previous).unwrap_or_else(|shared| (*shared).clone());
         }
         s.rebuild(&self.map, self.player, self.elapsed_moves);
+        self.bump_sight_epoch();
         self.observe();
     }
 
@@ -1141,9 +1153,11 @@ impl World<'_> {
             s.recorded.fill(false);
             s.observed = None;
         }
+        self.bump_sight_epoch();
         self.observe();
     }
     pub(in crate::world) fn invalidate_visibility(&mut self) {
+        self.bump_sight_epoch();
         if let Some(s) = &mut self.senses {
             s.observed = None;
         }
@@ -1469,8 +1483,31 @@ impl World<'_> {
         false
     }
 
+    pub(in crate::world) fn scent_timestamp(&self) -> u64 {
+        self.senses.as_ref().map_or(0, |s| s.scent_at)
+    }
+
+    pub(super) fn sees_survivor_with_pass(
+        &self,
+        actor: &Monster<'_>,
+        target: Point,
+        pass: &SightPass,
+        now: u64,
+    ) -> bool {
+        self.sees_survivor_with(actor, target, Some(pass), now)
+    }
+
     pub(super) fn perceived_target(&self, actor: &Monster<'_>, now: u64) -> Option<Point> {
-        if self.sees_survivor(actor, now) {
+        self.perceived_target_with_seen(actor, now, self.sees_survivor(actor, now))
+    }
+
+    pub(super) fn perceived_target_with_seen(
+        &self,
+        actor: &Monster<'_>,
+        now: u64,
+        sees_player: bool,
+    ) -> Option<Point> {
+        if sees_player {
             return Some(self.player);
         }
         let pos = actor.position;

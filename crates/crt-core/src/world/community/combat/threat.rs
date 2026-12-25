@@ -37,7 +37,7 @@ pub(super) fn octant(from: Point, to: Point) -> usize {
 }
 
 /// The numbers of the resident that judges.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Own {
     pub weapon: f64,
     pub percent: i32,
