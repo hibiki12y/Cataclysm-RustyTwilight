@@ -43,6 +43,19 @@ impl Language {
     /// Everything that F1 and the sidebar offer now: the actions of the open
     /// screen, or the ways into every screen and every list and the restart.
     pub(crate) fn choices(self, game: &Session) -> Vec<ActionItem> {
+        if game.text_field().is_none() && game.map_cursor().is_none() && game.mode == Mode::Panel {
+            let panel = panels::current(game, self);
+            return self.choices_with(game, panel.as_ref());
+        }
+        self.choices_with(game, None)
+    }
+
+    /// Variant that reuses an already-prepared open list from `Snapshot::new`.
+    pub(crate) fn choices_with(
+        self,
+        game: &Session,
+        panel: Option<&panels::ListPanel>,
+    ) -> Vec<ActionItem> {
         let item = |key, label: &str, pick| ActionItem {
             key,
             label: label.to_owned(),
@@ -56,7 +69,7 @@ impl Language {
             return confirm('.', self.text("이 칸 선택", "Choose this square"));
         }
         if game.mode == Mode::Panel {
-            return panels::current(game, self).map_or(Vec::new(), |list| list.actions);
+            return panel.map_or(Vec::new(), |list| list.actions.clone());
         }
         let (current, keys) = self.actions(game);
         // A seated survivor has the driving actions in place of the main list.

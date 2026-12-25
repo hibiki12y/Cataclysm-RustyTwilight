@@ -354,6 +354,18 @@ fn answer_refusal(game: &mut Session, before: Option<Notice>, submit: bool, kind
 /// Whether the open panel draws a reason for this refusal. The picture without
 /// its reasons then differs. Panels set their flags also where they draw none.
 fn panel_says_why(game: &mut Session) -> bool {
+    if !matches!(
+        game.mode,
+        Mode::Tactics
+            | Mode::Community
+            | Mode::Homestead
+            | Mode::Vehicle
+            | Mode::Powers
+            | Mode::Mobility
+    ) || !game.blocked_flags().into_iter().any(|flag| *flag)
+    {
+        return false;
+    }
     let draw = |game: &Session| {
         let view = View {
             language: Language::default(),

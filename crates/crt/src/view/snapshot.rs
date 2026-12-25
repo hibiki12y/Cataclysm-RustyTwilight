@@ -9,7 +9,7 @@ use super::{
     panels::{self, ListPanel},
     question::{self, Prompt},
     scene::Scene,
-    screen::{map_mode, plain, scrollable, Screen},
+    screen::{map_mode, plain, scrollable_with, Screen},
     sight::Seen,
     tutorial, Language, View,
 };
@@ -227,18 +227,21 @@ impl Hud {
 
 impl Snapshot {
     pub fn new(game: &Session, status: Status, language: Language) -> Self {
+        let prepared = panels::PreparedPanel::new(game, language);
         let screen = View {
             language,
             color: true,
         }
-        .screen_without_map(game, 84, 24);
+        .screen_without_map_with(game, 84, 24, &prepared);
         let view = View {
             language,
             color: false,
         };
         let mut scene = Scene::new(Seen::new(game));
-        scene.marks.extend(panels::signs(game));
+        scene.marks.extend(prepared.marks);
         scene.focus = scene.focus.or(game.map_cursor().map(|cursor| cursor.at));
+        let actions = language.choices_with(game, prepared.list.as_ref());
+        let scrollable = scrollable_with(game, prepared.has_rows);
         Self {
             language,
             mode: game.mode,
@@ -248,13 +251,13 @@ impl Snapshot {
             status,
             map: map_mode(game),
             editing: game.editing(),
-            scrollable: scrollable(game),
+            scrollable,
             scene,
             hud: Hud::new(game, &screen, language),
             screen,
-            actions: language.choices(game),
+            actions,
             navigation: language.navigation(game),
-            list: panels::current(game, language),
+            list: prepared.list,
             flames: view.flame_line(&game.mission, 95),
             healing: view
                 .sunburn_line(&game.mission, 95)

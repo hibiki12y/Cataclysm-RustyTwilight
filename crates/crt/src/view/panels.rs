@@ -139,55 +139,150 @@ impl PanelRow {
     }
 }
 
+/// One panel build shared by `Snapshot`, `Screen`, `actions`, `scrollable`,
+/// and `marks` so `(def.content)` runs once per input instead of five times.
+pub(crate) struct PreparedPanel {
+    pub list: Option<ListPanel>,
+    pub marks: Vec<Mark>,
+    pub has_rows: bool,
+}
+
+impl PreparedPanel {
+    pub(crate) fn new(game: &Session, language: Language) -> Self {
+        let cursor_marks = game.map_cursor().map(cursor_marks).unwrap_or_default();
+        let (Some(menu), Some(def)) = (game.panel(), game.open_list()) else {
+            return Self {
+                list: None,
+                marks: cursor_marks,
+                has_rows: false,
+            };
+        };
+        let (mut list, found, prebuilt_both, adjusted_menu) =
+            build_panel(def, game, menu, language);
+        let has_rows = !list.rows.is_empty();
+        let mut marks = list.marks.clone();
+        marks.extend(cursor_marks);
+        let active_menu = adjusted_menu.as_ref().unwrap_or(menu);
+        finalize_list(
+            &mut list,
+            def,
+            game,
+            menu,
+            active_menu,
+            language,
+            found.as_ref(),
+            prebuilt_both,
+        );
+        Self {
+            list: Some(list),
+            marks,
+            has_rows,
+        }
+    }
+}
+
+fn row_matches(row: &PanelRow, wanted: &str) -> bool {
+    let shown = row.cells.iter().chain([&row.detail]);
+    let mut texts = shown.chain(&row.terms);
+    texts.any(|text| text.to_lowercase().contains(wanted))
+}
+
 /// The filter looks at both languages. Which rows the cursor can reach must
 /// not depend on the language of the screen, because the game does not know it.
-fn matches(def: &PanelDef, game: &Session, menu: &PanelMenu) -> Option<BTreeSet<u64>> {
+fn matched_ids(both: [&ListPanel; 2], wanted: &str) -> BTreeSet<u64> {
+    both.into_iter()
+        .flat_map(|list| list.rows.iter().filter(|row| row_matches(row, wanted)))
+        .map(|row| row.id)
+        .collect()
+}
+
+fn kept_row_id(menu: &PanelMenu, rows: &[PanelRow]) -> u64 {
+    let kept = menu
+        .row
+        .filter(|&id| id == NO_ROW || rows.iter().any(|row| row.id == id));
+    kept.or(rows.first().map(|row| row.id)).unwrap_or(0)
+}
+
+fn filtered_panel(
+    def: &PanelDef,
+    game: &Session,
+    menu: &PanelMenu,
+    language: Language,
+    found: Option<&BTreeSet<u64>>,
+) -> ListPanel {
+    let mut list = (def.content)(game, menu, language);
+    if let Some(found) = found {
+        list.rows.retain(|row| found.contains(&row.id));
+    }
+    list
+}
+
+type PanelBuild = (
+    ListPanel,
+    Option<BTreeSet<u64>>,
+    Option<[ListPanel; 2]>,
+    Option<PanelMenu>,
+);
+
+/// Build the filtered rows once, reusing the `Ko`/`En` lists produced for
+/// filtering so paged dialogues never re-run `matches()` or `(def.content)`.
+fn build_panel(def: &PanelDef, game: &Session, menu: &PanelMenu, language: Language) -> PanelBuild {
+    // The rows below a text field help to type. The filter must not hide them.
+    if menu.edit.as_ref().is_some_and(|edit| !edit.is_filter()) {
+        return ((def.content)(game, menu, language), None, None, None);
+    }
     let wanted = menu.filter.trim().to_lowercase();
     if wanted.is_empty() {
-        return None;
-    }
-    let found = [Language::Ko, Language::En]
-        .into_iter()
-        .flat_map(|language| {
-            let rows = (def.content)(game, menu, language).rows;
-            rows.into_iter().filter(|row| {
-                let shown = row.cells.iter().chain([&row.detail]);
-                let mut texts = shown.chain(&row.terms);
-                texts.any(|text| text.to_lowercase().contains(&wanted))
-            })
+        let mut list = (def.content)(game, menu, language);
+        let row = kept_row_id(menu, &list.rows);
+        let adjusted = (menu.row != Some(row)).then(|| PanelMenu {
+            row: Some(row),
+            ..menu.clone()
         });
-    Some(found.map(|row| row.id).collect())
+        if let Some(adjusted) = &adjusted {
+            list = (def.content)(game, adjusted, language);
+        }
+        return (list, None, None, adjusted);
+    }
+    let mut ko = (def.content)(game, menu, Language::Ko);
+    let mut en = (def.content)(game, menu, Language::En);
+    let found = matched_ids([&ko, &en], &wanted);
+    ko.rows.retain(|row| found.contains(&row.id));
+    en.rows.retain(|row| found.contains(&row.id));
+    let row = kept_row_id(menu, &ko.rows);
+    let adjusted = (menu.row != Some(row)).then(|| PanelMenu {
+        row: Some(row),
+        ..menu.clone()
+    });
+    if let Some(adjusted) = &adjusted {
+        ko = filtered_panel(def, game, adjusted, Language::Ko, Some(&found));
+        en = filtered_panel(def, game, adjusted, Language::En, Some(&found));
+    }
+    let active = adjusted.as_ref().unwrap_or(menu);
+    let (list, both) = if ko.passage.is_some() {
+        let list = match language {
+            Language::Ko => ko.clone(),
+            Language::En => en.clone(),
+            Language::Loaded(_) => filtered_panel(def, game, active, language, Some(&found)),
+        };
+        (list, Some([ko, en]))
+    } else {
+        let list = match language {
+            Language::Ko => ko,
+            Language::En => en,
+            Language::Loaded(_) => filtered_panel(def, game, active, language, Some(&found)),
+        };
+        (list, None)
+    };
+    // When `passage` is absent, `ko`/`en` was moved into `list` above.
+    (list, Some(found), both, adjusted)
 }
 
 /// The rows of a list that the filter leaves. The list sees the row under
 /// the cursor, or 0 when there is none, so its actions and marks fit it.
 fn content(game: &Session, language: Language) -> Option<ListPanel> {
     let (menu, def) = (game.panel()?, game.open_list()?);
-    // The rows below a text field help to type. The filter must not hide them.
-    if menu.edit.as_ref().is_some_and(|edit| !edit.is_filter()) {
-        return Some((def.content)(game, menu, language));
-    }
-    let found = matches(def, game, menu);
-    let filtered = |menu: &PanelMenu| {
-        let mut list = (def.content)(game, menu, language);
-        if let Some(found) = &found {
-            list.rows.retain(|row| found.contains(&row.id));
-        }
-        list
-    };
-    let mut list = filtered(menu);
-    let kept = menu
-        .row
-        .filter(|&id| id == NO_ROW || list.rows.iter().any(|row| row.id == id));
-    let row = kept.or(list.rows.first().map(|row| row.id)).unwrap_or(0);
-    if menu.row != Some(row) {
-        let menu = PanelMenu {
-            row: Some(row),
-            ..menu.clone()
-        };
-        list = filtered(&menu);
-    }
-    Some(list)
+    Some(build_panel(def, game, menu, language).0)
 }
 
 /// The ids of the shown rows from top to bottom.
@@ -195,6 +290,11 @@ pub(crate) fn visible(game: &Session) -> Vec<u64> {
     content(game, Language::default())
         .map(|list| list.rows.iter().map(|row| row.id).collect())
         .unwrap_or_default()
+}
+
+/// Pick the chosen row id from an already-computed list of visible ids.
+pub(crate) fn chosen_id(row: Option<u64>, ids: &[u64]) -> Option<u64> {
+    chosen(row, ids.iter().copied())
 }
 
 /// The chosen row, or the first one when that is gone. None after an action
@@ -214,8 +314,20 @@ fn chosen(row: Option<u64>, mut ids: impl Iterator<Item = u64> + Clone) -> Optio
 
 /// The open list with everything that a client shows and sends back.
 pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
-    let menu = game.panel()?;
-    let mut list = content(game, language)?;
+    PreparedPanel::new(game, language).list
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finalize_list(
+    list: &mut ListPanel,
+    def: &PanelDef,
+    game: &Session,
+    menu: &PanelMenu,
+    active_menu: &PanelMenu,
+    language: Language,
+    found: Option<&BTreeSet<u64>>,
+    prebuilt_both: Option<[ListPanel; 2]>,
+) {
     let selected = chosen(menu.row, list.rows.iter().map(|row| row.id));
     let id = list.id;
     let choose = |row, action| Command::Choose {
@@ -223,26 +335,37 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
         row,
         action,
     };
+    let passage_both = list.passage.is_some().then(|| {
+        let mut both = match prebuilt_both {
+            Some(both) => both,
+            None => {
+                let ko = match language {
+                    Language::Ko => list.clone(),
+                    _ => filtered_panel(def, game, active_menu, Language::Ko, found),
+                };
+                let en = match language {
+                    Language::En => list.clone(),
+                    _ => filtered_panel(def, game, active_menu, Language::En, found),
+                };
+                [ko, en]
+            }
+        };
+        tidy(&mut both[0]);
+        tidy(&mut both[1]);
+        both
+    });
     // Enter confirms the chosen row. Without one it would do nothing.
     if selected.is_none() {
         list.actions.retain(|item| item.key != Some('.'));
     }
     let confirms = list.actions.iter().any(|item| item.key == Some('.'));
-    tidy(&mut list);
+    tidy(list);
     for row in &mut list.rows {
         row.selected = Some(row.id) == selected;
         let confirm = row.selected && row.enabled && confirms && !row.danger;
         row.command = choose(row.id, if confirm { '.' } else { SELECT });
     }
-    if list.passage.is_some() {
-        // The game does not know the language of the screen, so a page must
-        // not depend on it. The files of a language can change names.
-        let plain = |language| {
-            let mut list = content(game, language)?;
-            tidy(&mut list);
-            Some(list)
-        };
-        let both = [plain(Language::Ko)?, plain(Language::En)?];
+    if let Some(both) = &passage_both {
         // The rest of a long report stands above the rows and takes their
         // lines. The keys need the same pages, so count it here.
         let news = [Language::Ko, Language::En].map(|language| {
@@ -252,7 +375,7 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
             };
             view.report_rest(game, SMALL.0).len() as u16
         });
-        paginate(&mut list, &both, SMALL.1 - news[0].max(news[1]));
+        paginate(list, both, SMALL.1 - news[0].max(news[1]));
     }
     // Enter does not say a dangerous reply.
     if list.rows.iter().any(|row| row.selected && row.danger) {
@@ -277,7 +400,6 @@ pub(crate) fn current(game: &Session, language: Language) -> Option<ListPanel> {
         text: edit.text.clone(),
         limit: edit.limit,
     });
-    Some(list)
 }
 
 fn tidy(list: &mut ListPanel) {
@@ -366,9 +488,7 @@ fn free(height: u16, below: usize, detail: usize) -> usize {
 
 /// Pages of whole rows for the smallest screen in both languages, and the
 /// height of the rows area there. The list has `lines` lines there.
-fn pages(both: [&ListPanel; 2], lines: u16) -> (Vec<Range<usize>>, usize) {
-    let [a, b] = both.map(|list| measure(list, SMALL.0));
-    let size = larger(a, &b);
+fn pages(size: &Measure, lines: u16) -> (Vec<Range<usize>>, usize) {
     let free = free(lines, size.actions, size.detail);
     let all: usize = size.rows.iter().sum();
     // One step of reading on must not be more than the text can show.
@@ -405,9 +525,9 @@ fn tallest(pages: &[Range<usize>], rows: &[usize], height: usize) -> usize {
 /// hold to the passage, and find where reading on ends.
 fn paginate(list: &mut ListPanel, both: &[ListPanel; 2], lines: u16) {
     let [ko, en] = both;
-    let (pages, height) = pages([ko, en], lines);
     let [a, b] = [ko, en].map(|list| measure(list, SMALL.0));
     let mut size = larger(a, &b);
+    let (pages, height) = pages(&size, lines);
     let chosen = list.rows.iter().position(|row| row.selected);
     if let Some(i) = chosen.filter(|&i| size.rows[i] > height) {
         let width = usize::from(SMALL.0 - 2);
@@ -529,7 +649,7 @@ fn below(list: &ListPanel, width: usize) -> Vec<Row> {
 }
 
 /// A line that cannot be clicked.
-fn plain_row(line: Line) -> Row {
+pub(super) fn plain_row(line: Line) -> Row {
     Row {
         line,
         selected: false,
@@ -703,7 +823,7 @@ fn columns(rows: &[PanelRow], width: usize) -> Vec<usize> {
     sizes
 }
 
-fn line(text: impl Into<String>, fg: Option<u8>) -> Line {
+pub(super) fn line(text: impl Into<String>, fg: Option<u8>) -> Line {
     vec![Span {
         text: text.into(),
         fg,
@@ -826,21 +946,24 @@ impl View {
         }
     }
 
-    /// The rows of the open list. None while the player uses the map.
-    pub(super) fn list_rows(&self, game: &Session, cols: u16, height: u16) -> Option<Vec<Row>> {
-        if game.mode != Mode::Panel || game.map_cursor().is_some() {
-            return None;
-        }
-        let Some(list) = current(game, self.language) else {
+    /// The rows of an already-prepared open list, or `unavailable` when `list` is `None`.
+    pub(super) fn list_rows_from(
+        &self,
+        game: &Session,
+        list: Option<&ListPanel>,
+        cols: u16,
+        height: u16,
+    ) -> Vec<Row> {
+        let Some(list) = list else {
             let text = self.language.text(
                 " 이 목록은 지금 볼 수 없습니다.",
                 " This list is not available.",
             );
-            return Some(vec![Row {
+            return vec![Row {
                 line: line(text, None),
                 selected: false,
                 pick: None,
-            }]);
+            }];
         };
         let news = self.report_rest(game, cols).into_iter().map(|text| Row {
             line: line(format!(" {text}"), None),
@@ -850,8 +973,17 @@ impl View {
         let mut shown: Vec<_> = news.collect();
         // Three lines above and one line of keys below belong to the screen.
         let room = height.saturating_sub(4 + shown.len() as u16);
-        shown.extend(rows(&list, cols, room));
-        Some(shown)
+        shown.extend(rows(list, cols, room));
+        shown
+    }
+
+    /// The rows of the open list. None while the player uses the map.
+    pub(super) fn list_rows(&self, game: &Session, cols: u16, height: u16) -> Option<Vec<Row>> {
+        if game.mode != Mode::Panel || game.map_cursor().is_some() {
+            return None;
+        }
+        let list = current(game, self.language);
+        Some(self.list_rows_from(game, list.as_ref(), cols, height))
     }
 
     pub(super) fn list_keys(&self, game: &Session) -> String {
@@ -1031,6 +1163,161 @@ mod tests {
                 words = words.max(passage_lines(&list, cols).len());
             }
             assert_eq!(seen.len(), words, "{cols}x{height}");
+        }
+    }
+
+    /// Building and finalizing a panel must call `(def.content)` once when
+    /// unfiltered, and only twice (`Ko` + `En`) when filtered and paged,
+    /// reusing the same lists for `matches()` and `paginate()`.
+    /// Why: `Snapshot::new` previously rebuilt lists 5x-60x per input.
+    /// How: instrument a counting `PanelDef` through `build_panel` + `finalize_list`.
+    #[test]
+    fn build_and_finalize_minimizes_content_calls() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn count_plain(_: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            let mut list = ListPanel::new("count", "Count");
+            list.action('.', language.text("확인", "Confirm"));
+            list.rows.push(PanelRow::new(1, ["alpha"]));
+            list.rows.push(PanelRow::new(2, ["beta"]));
+            list
+        }
+        fn count_paged(_: &Session, _: &PanelMenu, language: Language) -> ListPanel {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            let mut list = ListPanel::new("count", "Count");
+            list.action('.', language.text("확인", "Confirm"));
+            list.passage = Some(Passage {
+                paragraphs: vec!["Hello".into()],
+                words: ["Line".into(), "Page".into()],
+                ..Passage::default()
+            });
+            list.rows.push(PanelRow::new(1, ["alpha"]));
+            list.rows.push(PanelRow::new(2, ["beta"]));
+            list
+        }
+        fn stub_available(_: &Session) -> bool {
+            true
+        }
+        fn stub_open(_: &Session) -> crate::controls::panels::Step {
+            crate::controls::panels::Step::Free
+        }
+        fn stub_choose(
+            _: &mut Session,
+            _: u64,
+            _: &crate::controls::panels::Deed,
+        ) -> anyhow::Result<crate::controls::panels::Step> {
+            Ok(crate::controls::panels::Step::Free)
+        }
+
+        let game = crate::controls::panels::tests::game();
+        let plain_def = PanelDef {
+            id: "count",
+            key: None,
+            label: ("셈", "Count"),
+            available: stub_available,
+            open: stub_open,
+            content: count_plain,
+            choose: stub_choose,
+        };
+        let paged_def = PanelDef {
+            content: count_paged,
+            ..plain_def
+        };
+
+        let run = |def: &PanelDef, menu: &PanelMenu| {
+            CALLS.store(0, Ordering::Relaxed);
+            let (mut list, found, prebuilt, adjusted) = build_panel(def, &game, menu, Language::En);
+            let active = adjusted.as_ref().unwrap_or(menu);
+            finalize_list(
+                &mut list,
+                def,
+                &game,
+                menu,
+                active,
+                Language::En,
+                found.as_ref(),
+                prebuilt,
+            );
+            (list, CALLS.load(Ordering::Relaxed))
+        };
+
+        let unfiltered = PanelMenu {
+            id: "count".into(),
+            row: Some(1),
+            ..PanelMenu::default()
+        };
+        assert_eq!(run(&plain_def, &unfiltered).1, 1);
+
+        let filtered = PanelMenu {
+            filter: "alpha".into(),
+            ..unfiltered.clone()
+        };
+        let (list, calls) = run(&plain_def, &filtered);
+        assert_eq!(list.rows.len(), 1);
+        assert_eq!(calls, 2);
+
+        let (list, calls) = run(&paged_def, &filtered);
+        assert_eq!(list.rows.len(), 1);
+        assert!(list.passage.is_some());
+        assert_eq!(calls, 2);
+    }
+
+    /// The direct `Mode::Panel` screen path in `View::assemble` produces the
+    /// exact same `Screen` (spans, colours, selections, picks) as serializing
+    /// `list_rows` through `frame_content` and reparsing with `Screen::parse`,
+    /// in both languages and sizes, including refusal banners and filtered lists.
+    /// Why: bypassing the ANSI round-trip must stay 100% byte-identical.
+    /// How: compare `screen` and `screen_without_map_with` against the legacy
+    /// `frame_content` + `Screen::parse` pipeline.
+    #[test]
+    fn direct_panel_screen_matches_parsed_frame_byte_for_byte() {
+        for filter in ["", "zzzz-missing"] {
+            let mut game = crate::controls::panels::tests::game();
+            game.open_panel("diary").unwrap();
+            if !filter.is_empty() {
+                game.key('/').unwrap();
+                for ch in filter.chars() {
+                    game.key(ch).unwrap();
+                }
+                game.key('\n').unwrap();
+            }
+            for refused in [None, Some(Some(crate::client::Refused::NotNow))] {
+                game.refused = refused;
+                for language in [Language::Ko, Language::En] {
+                    let prepared = PreparedPanel::new(&game, language);
+                    for (cols, rows) in [(56, 21), (80, 24)] {
+                        let view = View {
+                            language,
+                            color: true,
+                        };
+                        let fast = view.screen_without_map_with(&game, cols, rows, &prepared);
+                        let raw = view.frame_content(&game, cols, rows, false);
+                        let mut slow =
+                            super::super::screen::Screen::parse(&raw, &game, (cols, rows));
+                        if let Some(Some(kind)) = game.refused {
+                            let (tone, text) = view.refusal(kind);
+                            let painted =
+                                view.paint(tone.ink(), fit_name(&text, usize::from(cols)));
+                            let parsed = super::super::screen::Screen::parse(
+                                &format!("\n\n{painted}"),
+                                &game,
+                                (cols, rows),
+                            );
+                            slow.notice = parsed.notice;
+                        }
+                        if let Some(made) = view.list_rows(&game, cols, rows) {
+                            for (row, made) in slow.body.iter_mut().zip(made) {
+                                (row.selected, row.pick) = (made.selected, made.pick);
+                            }
+                        }
+                        assert_eq!(fast, slow, "{language:?} {cols}x{rows} filter={filter:?}");
+                        assert_eq!(fast.render(true), slow.render(true));
+                        assert_eq!(fast.render(false), slow.render(false));
+                    }
+                }
+            }
         }
     }
 }
