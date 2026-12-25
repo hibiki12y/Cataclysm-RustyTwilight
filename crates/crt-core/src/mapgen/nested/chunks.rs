@@ -143,6 +143,7 @@ impl Library {
         }
     }
 
+    #[cfg(feature = "lua")]
     pub(in crate::mapgen) fn has_chunk(&self, catalog: &Catalog, id: &str) -> bool {
         self.chunk(catalog, id).is_some()
     }

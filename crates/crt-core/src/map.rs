@@ -167,6 +167,7 @@ pub struct Map<'a> {
 }
 
 impl<'a> Map<'a> {
+    #[cfg(feature = "lua")]
     pub(crate) fn replace_generated(&mut self, point: Point, cell: Cell<'a>) {
         if let Some(index) = self.index(point) {
             self.cells[index] = cell;
