@@ -150,6 +150,7 @@ fn sleeping_survivor_wakes_on_alarm() {
 fn a_deaf_sleeper_sleeps_through_and_hears_of_it() {
     let deaf = || {
         let mut w = world(Some(Wave::CURRENT));
+        w.enable_senses(Calendar::default()).unwrap();
         let traits = json!({"mutations": {"DEAF": {}}});
         import_person(&mut w, json!([{"typeid": "wristwatch"}]), traits);
         assert!(w.is_deaf());
@@ -166,6 +167,12 @@ fn a_deaf_sleeper_sleeps_through_and_hears_of_it() {
     let snoozed = u64::from(hour) + u64::from(hour) / 6;
     assert_eq!(w.alarm_at(), Some(snoozed));
     assert!(w.needs.as_ref().unwrap().sleeping);
+    assert!(
+        w.heard_between(HOME, u64::from(hour), u64::from(hour) + 1)
+            .iter()
+            .any(|heard| heard.emitted == 70),
+        "expected volume 70 alarm noise when deaf sleeper snoozes"
+    );
 
     let mut resumed = deaf();
     resumed
@@ -175,4 +182,37 @@ fn a_deaf_sleeper_sleeps_through_and_hears_of_it() {
     let news = resumed.take_body_news();
     assert!(news.slept_through && !news.early, "{news:?}");
     assert_eq!(resumed.alarm_at(), None);
+}
+
+/// What: tampered `slept_through: true` without a scheduled alarm is refused
+/// on both current and closed-gate saves, and resident `Needs::validate` also
+/// rejects it. Why: `slept_through` is only meaningful behind an active snooze.
+/// How: mutate a snapshot's `needs.slept_through` and test `restore_snapshot`
+/// and `Needs::validate`.
+#[test]
+fn slept_through_without_alarm_and_on_residents_is_rejected() {
+    let mut resident = crate::world::needs::Needs::new(7);
+    resident.slept_through = true;
+    assert!(resident.validate(84).is_err());
+
+    let mut current = world(Some(Wave::CURRENT));
+    import_items(&mut current, json!([{"typeid": "wristwatch"}]));
+    let mut raw: Value = serde_json::to_value(current.snapshot().unwrap()).unwrap();
+    raw["needs"]["slept_through"] = json!(true);
+    let tampered: crate::WorldSnapshot = serde_json::from_value(raw.clone()).unwrap();
+    let mut into = world(Some(Wave::CURRENT));
+    import_items(&mut into, json!([{"typeid": "wristwatch"}]));
+    assert!(into
+        .restore_snapshot(&tampered, |_| unreachable!())
+        .is_err());
+
+    let mut old = world(Some(Wave::of_release("0.209.0").unwrap()));
+    old.set_survivor(crate::Survivor::new(data())).unwrap();
+    old.enable_injuries().unwrap();
+    old.enable_needs().unwrap();
+    raw["wave"] = serde_json::to_value(Wave::of_release("0.209.0").unwrap()).unwrap();
+    let old_tampered: crate::WorldSnapshot = serde_json::from_value(raw).unwrap();
+    assert!(old
+        .restore_snapshot(&old_tampered, |_| unreachable!())
+        .is_err());
 }

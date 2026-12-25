@@ -593,9 +593,7 @@ impl<'a> World<'a> {
             .ok_or(GearDenial::NotBandolier)?;
         let inst = self.instance(ammo).ok_or(GearDenial::Gone)?;
         // BN `nearby`: the bag, the own square and the ones beside it.
-        let far =
-            |at: crate::Point| at.x.abs_diff(self.player.x) > 1 || at.y.abs_diff(self.player.y) > 1;
-        if inst.position.is_some_and(far) {
+        if inst.position.is_some_and(|at| !self.can_pick_up_at(at)) {
             return Err(GearDenial::NotCarried);
         }
         if self.items.equipped(ammo) {
@@ -914,5 +912,39 @@ mod tests {
             .bandolier_source(|_, _| true)
             .expect("restored arrows");
         assert_eq!(found_after.3, 2);
+    }
+
+    /// What: `bandolier_room` refuses ground ammo inside an adjacent `SEALED`
+    /// furniture square while accepting ammo on an open adjacent square. Why:
+    /// bandolier reloads must share pickup reach rules instead of raw Chebyshev
+    /// distance. How: place `f_cloning_vat` at `(4, 3)` and compare with `(2, 3)`.
+    #[test]
+    fn bandolier_refuses_ammo_behind_sealed_tile() {
+        let data = catalog();
+        let floor = Cell {
+            terrain: data.terrain("t_floor").unwrap(),
+            furniture: None,
+        };
+        let mut cells = vec![floor; 49];
+        cells[3 * 7 + 4].furniture = Some(data.furniture("f_cloning_vat").unwrap());
+        let mut w = World::new(Map::from_cells(data, 7, 7, cells), Point { x: 3, y: 3 }).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.set_survivor(Survivor::new(data)).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_senses(Calendar::default()).unwrap();
+
+        let quiver = give(&mut w, "quiver");
+        let sealed_arrow = w
+            .place_single_by_id(Point { x: 4, y: 3 }, "arrow_wood")
+            .unwrap();
+        let open_arrow = w
+            .place_single_by_id(Point { x: 2, y: 3 }, "arrow_wood")
+            .unwrap();
+
+        assert_eq!(
+            w.bandolier_room(quiver, sealed_arrow),
+            Err(GearDenial::NotCarried)
+        );
+        assert_eq!(w.bandolier_room(quiver, open_arrow), Ok(10));
     }
 }

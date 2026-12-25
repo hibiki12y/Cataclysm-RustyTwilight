@@ -395,3 +395,34 @@ fn a_suit_does_not_go_over_shoes() {
     wear(&mut w, "exosuit_military");
     wear(&mut w, "socks");
 }
+
+/// What: two items with flag `EXOSUIT` cannot be worn together, whether
+/// identical or different, inactive or active, while a closed-gate `0.209.0`
+/// campaign skips the power-armor wear denial rule. Why: BN `Character::can_wear`
+/// rejects a second `EXOSUIT` so STR/SPEED bonuses cannot stack. How: wear
+/// `exosuit_military`, try another `exosuit_military` and `exosuit_industrial`
+/// before and after activating it, and check `0.209.0`.
+#[test]
+fn exosuits_cannot_be_stacked() {
+    let mut w = current();
+    take(&mut w, "adv_UPS_off");
+    let mil = wear(&mut w, "exosuit_military");
+    assert_eq!(
+        refused(&mut w, "exosuit_military"),
+        Some(WearDenial::SecondExoskeleton)
+    );
+    assert_eq!(
+        refused(&mut w, "exosuit_industrial"),
+        Some(WearDenial::SecondExoskeleton)
+    );
+    assert!(switch(&mut w, mil));
+    assert_eq!(name(&w, mil), "exosuit_military_on");
+    assert_eq!(
+        refused(&mut w, "exosuit_industrial"),
+        Some(WearDenial::SecondExoskeleton)
+    );
+
+    let mut old = start(earlier(), &[], 0);
+    let old_mil = take(&mut old, "exosuit_military");
+    assert_eq!(old.wear_denial(old_mil), None);
+}

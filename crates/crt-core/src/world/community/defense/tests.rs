@@ -620,4 +620,12 @@ fn sewn_padding_protects_a_resident_too() {
         w.combat_report().unwrap().attacks.last().unwrap().damage[0].blocked
     };
     assert!(blocked(Wave::CURRENT, true) > blocked(Wave::CURRENT, false));
+
+    let mut old = yard(Wave::of_release("0.209.0"), &["fencing_jacket"]);
+    let worn = old.npc(1).unwrap().gear.as_ref().unwrap().worn[0];
+    assert!(old
+        .update_item_state(worn, |s| {
+            s.clothing_mods.insert("leather_padded".into());
+        })
+        .is_err());
 }

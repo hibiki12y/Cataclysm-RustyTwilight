@@ -228,4 +228,13 @@ fn a_modded_blanket_on_the_floor_is_warmer() {
     })
     .unwrap();
     assert!(w.bedding_mod_warmth(at) > 0);
+
+    let mut old = yard(Wave::of_release("0.209.0"));
+    let old_blanket = old.place_single_by_id(at, "blanket").unwrap();
+    assert_eq!(old.bedding_mod_warmth(at), 0);
+    assert!(old
+        .update_item_state(old_blanket, |s| {
+            s.clothing_mods.insert("furred".into());
+        })
+        .is_err());
 }

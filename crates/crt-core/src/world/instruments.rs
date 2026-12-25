@@ -174,6 +174,7 @@ impl World<'_> {
             let needs = self.needs.as_mut().expect("an alarm needs needs");
             needs.alarm_at = needs.alarm_at.map(|at| at + SNOOZE_MOVES);
             needs.slept_through = true;
+            self.noise(self.player, ALARM_VOLUME, self.elapsed_moves);
             return;
         }
         if !self.check_alarm() || !in_bed && !self.has_alarm_clock() {
@@ -228,6 +229,10 @@ impl World<'_> {
 
     pub(in crate::world) fn restore_alarm(&mut self, saved: Option<u64>) -> Result<()> {
         let Some(at) = saved else {
+            ensure!(
+                self.needs.as_ref().map_or(true, |n| !n.slept_through),
+                "slept_through requires a scheduled alarm"
+            );
             self.clear_alarm();
             return Ok(());
         };

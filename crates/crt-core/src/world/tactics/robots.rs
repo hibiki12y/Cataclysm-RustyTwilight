@@ -108,12 +108,17 @@ impl World<'_> {
     /// Answer the order to be cuffed. BN asks it in a menu that cannot be
     /// closed, during the turn of the robot.
     pub fn answer_arrest(&mut self, answer: ArrestAnswer) -> Result<ArrestOutcome> {
+        ensure!(
+            self.hp > 0 && self.combat_enabled(),
+            "cannot answer arrest right now"
+        );
         let (slot, mut state) = self.arresting_robot().context("no robot asks")?;
         ensure!(
             answer != ArrestAnswer::FeignDeath || state.feign,
             "no such answer"
         );
         state.asked = false;
+        state.feign = false;
         let mut outcome = ArrestOutcome::Gassed;
         let mut moves = 0;
         match answer {
@@ -195,11 +200,31 @@ impl World<'_> {
 impl Memory for LawState {
     fn validate(
         &self,
-        _world: &World<'_>,
+        world: &World<'_>,
         _map: &Map<'_>,
-        _actor: &Monster<'_>,
-        _now: u64,
+        actor: &Monster<'_>,
+        now: u64,
     ) -> Result<()> {
+        if self.asked || self.feign || self.calm_until != 0 {
+            ensure!(
+                world.in_wave(gates::MISC_SURFACE_TOOLS),
+                "riotbot arrest state requires misc-surface-tools wave"
+            );
+            ensure!(
+                actor
+                    .definition
+                    .is_some_and(|def| def.tactics.declared.contains_key("RIOTBOT")),
+                "arrest state belongs only to RIOTBOT"
+            );
+            ensure!(
+                !self.feign || self.asked,
+                "feign flag requires pending arrest question"
+            );
+            ensure!(
+                self.calm_until <= now.saturating_add(70 * SECOND),
+                "invalid riotbot calm_until timestamp"
+            );
+        }
         Ok(())
     }
 }
@@ -894,5 +919,110 @@ mod tests {
             .unwrap()
             .reaches(gates::ROBOT_LAW));
         let _ = w;
+    }
+
+    /// What: `answer_arrest` rejects dead/uninitialized callers and clears both
+    /// `asked` and `feign`, while `LawState::validate` rejects closed-gate,
+    /// non-`RIOTBOT`, dangling-`feign`, and overlong `calm_until` records. Why:
+    /// stale or tampered arrest memory must not survive restore. How: answer a
+    /// pending question, then mutate saved `memory` fields and restore.
+    #[test]
+    fn law_state_validates_arrest_flags_and_clears_feign() {
+        let riot_spawns = [("mon_riotbot", Point { x: 1, y: 2 })];
+        let mut w = start(Point { x: 0, y: 2 }, &riot_spawns);
+        let slot = w.zombies[0].spawn_index;
+        let pending = LawState {
+            warnings: 1,
+            cuffed: false,
+            asked: true,
+            feign: true,
+            calm_until: 0,
+        };
+        w.set_attack_memory(slot, "RIOTBOT", Some(&pending));
+        let mut dead = w.clone();
+        dead.hp = 0;
+        assert!(dead.answer_arrest(ArrestAnswer::Resist).is_err());
+
+        assert_eq!(
+            w.answer_arrest(ArrestAnswer::Resist).unwrap(),
+            ArrestOutcome::Gassed
+        );
+        let after = w.zombies[0].recall::<LawState>("RIOTBOT").unwrap();
+        assert!(!after.asked && !after.feign);
+
+        let restore_mut = |base: &World<'static>,
+                           spawns: &[(&str, Point)],
+                           wave: Wave,
+                           mem: &str,
+                           state: Value| {
+            let mut snap: Value = serde_json::to_value(base.snapshot().unwrap()).unwrap();
+            snap["wave"] = serde_json::to_value(wave).unwrap();
+            snap["zones"][0]["monsters"][0]["timers"] = json!({
+                "ready": {},
+                "holding_until": 0,
+                "state": { "attacks": { mem: { "ready_at": 0, "memory": state } } }
+            });
+            let mut into = bare(Point { x: 0, y: 2 }, spawns);
+            into.enable_wave(wave).unwrap();
+            into.enable_injuries().unwrap();
+            into.enable_combat().unwrap();
+            into.enable_environment(Calendar::default(), 42).unwrap();
+            into.enable_senses(Calendar::default()).unwrap();
+            into.restore_snapshot(&serde_json::from_value(snap).unwrap(), |_| {
+                Ok(bare(Point { x: 0, y: 2 }, spawns))
+            })
+        };
+
+        // Valid current-wave calm_until at the exact 70s cap restores cleanly.
+        assert!(restore_mut(
+            &w,
+            &riot_spawns,
+            Wave::CURRENT,
+            "RIOTBOT",
+            json!({"warnings": 1, "cuffed": false, "calm_until": 70 * SECOND}),
+        )
+        .is_ok());
+
+        // Overlong calm_until (> now + 70s) is rejected.
+        assert!(restore_mut(
+            &w,
+            &riot_spawns,
+            Wave::CURRENT,
+            "RIOTBOT",
+            json!({"warnings": 1, "cuffed": false, "calm_until": 70 * SECOND + 1}),
+        )
+        .is_err());
+
+        // Dangling feign without asked is rejected.
+        assert!(restore_mut(
+            &w,
+            &riot_spawns,
+            Wave::CURRENT,
+            "RIOTBOT",
+            json!({"warnings": 1, "cuffed": false, "asked": false, "feign": true}),
+        )
+        .is_err());
+
+        // Closed-gate save rejects arrest fields.
+        assert!(restore_mut(
+            &w,
+            &riot_spawns,
+            Wave::of_release("0.209.0").unwrap(),
+            "RIOTBOT",
+            json!({"warnings": 1, "cuffed": false, "asked": true}),
+        )
+        .is_err());
+
+        // COPBOT shares LawState but must reject RIOTBOT arrest fields.
+        let cop_spawns = [("mon_copbot", Point { x: 1, y: 2 })];
+        let cop = start(Point { x: 0, y: 2 }, &cop_spawns);
+        assert!(restore_mut(
+            &cop,
+            &cop_spawns,
+            Wave::CURRENT,
+            "COPBOT",
+            json!({"warnings": 1, "cuffed": false, "asked": true}),
+        )
+        .is_err());
     }
 }

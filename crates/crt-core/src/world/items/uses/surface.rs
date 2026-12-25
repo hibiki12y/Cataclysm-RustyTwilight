@@ -421,10 +421,13 @@ impl World<'_> {
                 }
             })?;
             next = paid;
-            changed += 1;
+            changed += usize::from(units);
         }
         ensure!(changed > 0, "there is nothing to paint");
-        next.mark_time(changed as u32 * PAINT_MOVES)?;
+        let moves = u32::try_from(changed)?
+            .checked_mul(PAINT_MOVES)
+            .context("too many painted items")?;
+        next.mark_time(moves)?;
         *self = next;
         Ok(changed)
     }

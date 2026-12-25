@@ -136,6 +136,10 @@ impl World<'_> {
         if !self.in_wave(gates::ITEMS_POWER_ARMOR) {
             return None;
         }
+        if self.gear_flag(kind, "EXOSUIT") && worn.iter().any(|&old| self.gear_flag(old, "EXOSUIT"))
+        {
+            return Some(No::SecondExoskeleton);
+        }
         let new = cover(self.armor_stats(kind)?);
         let worn: Vec<_> = worn
             .iter()

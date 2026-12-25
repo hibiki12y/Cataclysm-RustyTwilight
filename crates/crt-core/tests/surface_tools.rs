@@ -232,3 +232,89 @@ fn ladder_places_furniture_consumes_item_and_spends_5_seconds() {
     assert_eq!(w.map().at(EAST).unwrap().furniture.unwrap().id, "f_ladder");
     assert!(w.instance(ladder).is_none());
 }
+
+/// What: painting a ground stack charges one paint unit and 30 moves per
+/// painted item, stops cleanly where charges end, refuses `COMESTIBLE`
+/// `bandages`, and persists across snapshot restore. Why: non-bandage stacks
+/// yield one id per unit and isolate each painted copy, while `Item::Bandage`
+/// is `COMESTIBLE` and excluded by BN `item_painter::can_paint`. How: drop 3
+/// crowbars and paint with 2 charges, then confirm a 3-count bandage batch is
+/// not paintable.
+#[test]
+fn paint_items_handles_stacked_items_partial_charges_and_restores() {
+    let mut w = world(Some(Wave::CURRENT));
+    import_items(
+        &mut w,
+        json!([
+            {"typeid": "spray_can", "charges": 2},
+            {"typeid": "crowbar"},
+            {"typeid": "crowbar"},
+            {"typeid": "crowbar"}
+        ]),
+    );
+    let spray = item_id_by_name(&w, "spray_can");
+    let bars: Vec<u64> = w
+        .instances()
+        .filter(|it| w.item_id(it.kind) == "crowbar")
+        .map(|it| it.id)
+        .collect();
+    assert_eq!(bars.len(), 3);
+    for &id in &bars {
+        w.apply(crt_core::Action::Drop {
+            id,
+            count: 1,
+            position: EAST,
+        });
+    }
+    let before = w.elapsed_moves();
+    assert_eq!(w.paint_items(spray, EAST, "blue").unwrap(), 2);
+    assert_eq!(w.elapsed_moves() - before, 60);
+    let painted: Vec<bool> = bars
+        .iter()
+        .map(|&id| w.item_tint(id) == Some("blue"))
+        .collect();
+    assert_eq!(painted, vec![true, true, false]);
+
+    let snap = w.snapshot().unwrap();
+    let mut resumed = world(Some(Wave::CURRENT));
+    import_items(
+        &mut resumed,
+        json!([
+            {"typeid": "spray_can", "charges": 2},
+            {"typeid": "crowbar"},
+            {"typeid": "crowbar"},
+            {"typeid": "crowbar"}
+        ]),
+    );
+    resumed.restore_snapshot(&snap, |_| unreachable!()).unwrap();
+    assert_eq!(
+        bars.iter()
+            .map(|&id| resumed.item_tint(id))
+            .collect::<Vec<_>>(),
+        vec![Some("blue"), Some("blue"), None]
+    );
+
+    // Bandages have `type: "COMESTIBLE"` so BN `item_painter::can_paint`
+    // excludes them even though they share one batch id for `count > 1`.
+    let mut b = world(Some(Wave::CURRENT));
+    import_items(
+        &mut b,
+        json!([
+            {"typeid": "spray_can", "charges": 3},
+            {"typeid": "bandages", "charges": 3}
+        ]),
+    );
+    let can = item_id_by_name(&b, "spray_can");
+    let band = item_id_by_name(&b, "bandages");
+    assert_eq!(b.instance(band).unwrap().count, 3);
+    b.apply(crt_core::Action::Drop {
+        id: band,
+        count: 3,
+        position: EAST,
+    });
+    assert!(!b.paintable_items(EAST).contains(&band));
+    let t0 = b.elapsed_moves();
+    assert!(b.paint_items(can, EAST, "red").is_err());
+    assert_eq!(b.elapsed_moves(), t0);
+    assert_eq!(b.item_tint(band), None);
+}

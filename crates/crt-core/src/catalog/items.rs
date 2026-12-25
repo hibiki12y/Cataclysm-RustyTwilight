@@ -1146,7 +1146,7 @@ impl Sources {
                         }
                     }
                 }
-                if armor.is_none() {
+                if armor.is_none() && !catalog.split.contains_key(&item) {
                     if let Some(stats) = ArmorStats::plain(def, &loaded.slot)
                         .with_context(|| format!("{}: {id}", loaded.location))?
                     {
