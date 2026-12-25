@@ -244,3 +244,45 @@ fn the_score_list_shows_the_scores_of_the_data() {
     loaded.open_panel(memorial::PANEL.id).unwrap();
     assert_eq!(rows(&loaded, Language::En), english);
 }
+
+/// What: memorials omit the marloss section when no marloss events exist and
+/// show both Korean and English lines once marloss events are recorded. Why:
+/// ordinary memorials must stay unchanged while marloss runs record BN's
+/// `consumes_marloss_item` and `crosses_marloss_threshold` entries. How: check
+/// a clean game, then restore a snapshot carrying both statistics rows.
+#[test]
+fn a_memorial_lists_marloss_events_only_when_present() {
+    let clean = with_mine(CampaignRules::default());
+    assert!(!memorial::text(&clean, Language::En).contains("Marloss"));
+    assert!(!memorial::text(&clean, Language::Ko).contains("마를로스"));
+
+    let mut game = with_mine(CampaignRules::default());
+    let mut value = serde_json::to_value(game.mission.world.snapshot().unwrap()).unwrap();
+    let features = value
+        .as_object_mut()
+        .unwrap()
+        .entry("features")
+        .or_insert_with(|| serde_json::json!({}));
+    let stats = features
+        .as_object_mut()
+        .unwrap()
+        .entry("statistics")
+        .or_insert_with(|| serde_json::json!({}));
+    stats["rows"] = serde_json::json!([
+        [{"marloss_item": {"item": "marloss_berry"}}, 2],
+        ["marloss_threshold", 1]
+    ]);
+    let snap = serde_json::from_value(value).unwrap();
+    game.mission
+        .world
+        .restore_snapshot(&snap, |_| unreachable!())
+        .unwrap();
+    let en = memorial::text(&game, Language::En);
+    assert!(en.contains("Marloss"), "{en}");
+    assert!(en.contains("Consumed a marloss berry. ×2"), "{en}");
+    assert!(en.contains("Opened the Marloss Gateway."), "{en}");
+    let ko = memorial::text(&game, Language::Ko);
+    assert!(ko.contains("마를로스"), "{ko}");
+    assert!(ko.contains("섭취 ×2"), "{ko}");
+    assert!(ko.contains("마를로스 관문을 열었습니다."), "{ko}");
+}

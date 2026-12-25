@@ -215,6 +215,21 @@ pub(in crate::world::bn_save) fn read_item_extras(
     gear: &mut StartingItem,
 ) -> Result<()> {
     let components = read_components(raw, id)?;
+    let recipe_charges = match raw.get("recipe_charges") {
+        Some(v) => {
+            let n = v
+                .as_i64()
+                .filter(|&n| n >= 1)
+                .map(|n| n.min(i64::from(u32::MAX)) as u32)
+                .with_context(|| format!("invalid BN item {id}: recipe_charges"))?;
+            if n > 1 {
+                n
+            } else {
+                0
+            }
+        }
+        None => 0,
+    };
     let irradiation = match raw.get(IRRADIATION) {
         Some(v) => {
             let n = v
@@ -246,6 +261,7 @@ pub(in crate::world::bn_save) fn read_item_extras(
     let bonuses = read_bonuses(raw, id)?;
 
     if components.is_empty()
+        && recipe_charges == 0
         && irradiation == 0
         && techniques.is_empty()
         && light.is_none()
@@ -257,6 +273,7 @@ pub(in crate::world::bn_save) fn read_item_extras(
     }
     let state = gear.native.get_or_insert_with(NativeItemState::default);
     state.components = components;
+    state.recipe_charges = recipe_charges;
     state.irradiation = irradiation;
     state.techniques = techniques;
     state.light = light;

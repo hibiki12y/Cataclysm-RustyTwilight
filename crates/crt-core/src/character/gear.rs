@@ -213,6 +213,10 @@ pub struct NativeItemState {
     /// Saved crafting component types and counts from BN `item::components`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub components: Vec<ItemComponent>,
+    /// Number of charges produced by the recipe when above 1 (BN
+    /// `item::recipe_charges`; 0 means the default 1).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub recipe_charges: u32,
     /// BN `item::irradiation`.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub irradiation: u32,
@@ -471,6 +475,7 @@ impl NativeItemState {
     /// Whether this record carries any `ITEMS_IMPORT_STATE` (`I20`) fields.
     pub(crate) fn carries_import_state(&self) -> bool {
         !self.components.is_empty()
+            || self.recipe_charges > 1
             || self.irradiation > 0
             || !self.techniques.is_empty()
             || self.light.is_some()

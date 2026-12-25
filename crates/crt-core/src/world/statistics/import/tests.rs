@@ -234,3 +234,37 @@ fn a_negative_healing_row_is_kept() {
     assert_eq!(serde_json::from_str::<Statistics>(&text).unwrap(), stats);
     stats.check().unwrap();
 }
+
+/// What: marloss consumption and threshold events import from BN
+/// `stats_tracker`, validate, and round-trip through JSON. Why: BN tracks
+/// `consumes_marloss_item` and `crosses_marloss_threshold` for scores and
+/// memorials. How: import both events for avatar 1 and another character.
+#[test]
+fn marloss_events_are_imported_and_round_trip() {
+    let root = save(json!({
+        "consumes_marloss_item": [
+            event(&[("character", "character_id", "1"), ("itype", "itype_id", "marloss_berry")], 2),
+            event(&[("character", "character_id", "2"), ("itype", "itype_id", "marloss_gel")], 1),
+        ],
+        "crosses_marloss_threshold": [
+            event(&[("character", "character_id", "1")], 1),
+        ],
+    }));
+    let (stats, warnings) = run(&root);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        lines(&stats),
+        [
+            (
+                Happening::MarlossItem {
+                    item: "marloss_berry".into(),
+                },
+                2,
+            ),
+            (Happening::MarlossThreshold, 1),
+        ]
+    );
+    let text = serde_json::to_string(&stats).unwrap();
+    assert_eq!(serde_json::from_str::<Statistics>(&text).unwrap(), stats);
+    stats.check().unwrap();
+}

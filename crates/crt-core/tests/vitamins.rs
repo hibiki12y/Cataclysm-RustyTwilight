@@ -411,37 +411,178 @@ fn a_deficiency_is_told_when_it_comes_and_goes() {
 }
 
 /// What: roots in bare soil draw iron and calcium, both for `ROOTS3` and for a
-/// wait with `ROOTS2`. Why: BN `suffer` and `Character::rooted`. How: wait two
-/// hours on soil and on a floor, and compare the iron.
+/// wait with `ROOTS2`, matching an unbroken wait across save/resume and staying
+/// off before `gates::SM_VITAMINS`. Why: BN `suffer` and `Character::rooted`
+/// tick per slice during waits (`src/player_activity.cpp:633-634`). How: wait
+/// two hours on soil and on a floor, repeat split at 23 minutes with a reload
+/// near the zero cap, and check the closed gate.
 #[test]
 fn roots_draw_minerals_from_soil() {
-    for traits in [&["ROOTS3"][..], &["ROOTS2"]] {
-        let iron = |fill: &str| {
-            let spec: MapSpec = serde_json::from_value(json!({
-                "rows": [".....", ".....", ".....", ".....", "....."],
-                "fill_ter": fill
-            }))
+    let make = |fill: &str, wave: Wave, traits: &[&str]| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".....", ".....", ".....", ".....", "....."],
+            "fill_ter": fill
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+        w.enable_wave(wave).unwrap();
+        w.seed_combat(7);
+        let survivor = Survivor::new(data());
+        w.set_survivor(survivor).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_training(&CharacterProfile::valley(survivor, 0))
             .unwrap();
-            let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
-            w.enable_wave(Wave::CURRENT).unwrap();
-            w.seed_combat(7);
-            let survivor = Survivor::new(data());
-            w.set_survivor(survivor).unwrap();
-            w.enable_injuries().unwrap();
-            w.enable_needs().unwrap();
-            w.enable_training(&CharacterProfile::valley(survivor, 0))
-                .unwrap();
-            w.enable_combat().unwrap();
-            w.enable_disease_progression().unwrap();
-            w.enable_parasites().unwrap();
-            w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 7)
-                .unwrap();
-            w.enable_mutations(traits).unwrap();
-            let mut w = with_levels(&w, &[("iron", -2000)]);
-            w.advance_wait(120 * MINUTE).unwrap();
-            stored(&w, "levels", "iron")
-        };
-        let (soil, floor) = (iron("t_dirt"), iron("t_floor"));
-        assert!(soil > floor, "{traits:?}: soil {soil}, floor {floor}");
+        w.enable_combat().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), 7)
+            .unwrap();
+        w.enable_mutations(traits).unwrap();
+        w
+    };
+    for traits in [&["ROOTS3"][..], &["ROOTS2"]] {
+        let base_soil = with_levels(&make("t_dirt", Wave::CURRENT, traits), &[("iron", -2000)]);
+        let base_floor = with_levels(&make("t_floor", Wave::CURRENT, traits), &[("iron", -2000)]);
+        let mut whole = base_soil.clone();
+        let mut floor = base_floor.clone();
+        whole.advance_wait(120 * MINUTE).unwrap();
+        floor.advance_wait(120 * MINUTE).unwrap();
+        assert!(
+            stored(&whole, "levels", "iron") > stored(&floor, "levels", "iron"),
+            "{traits:?}: soil {}, floor {}",
+            stored(&whole, "levels", "iron"),
+            stored(&floor, "levels", "iron")
+        );
+
+        let mut split = with_levels(&make("t_dirt", Wave::CURRENT, traits), &[("iron", -1)]);
+        let mut unbroken = split.clone();
+        unbroken.advance_wait(120 * MINUTE).unwrap();
+        split.advance_wait(23 * MINUTE).unwrap();
+        let mut resumed = load(&base_soil, &state(&split)).unwrap();
+        resumed.advance_wait(97 * MINUTE).unwrap();
+        assert_eq!(state(&resumed), state(&unbroken), "{traits:?}");
     }
+    let mut old = make("t_dirt", Wave::of_release("0.209.0").unwrap(), &["ROOTS3"]);
+    old.advance_wait(120 * MINUTE).unwrap();
+    assert!(state(&old).get("vitamins").is_none());
+}
+
+/// What: `ROOTS3` still draws minerals through `SKINTIGHT` footwraps, while
+/// shoes block it. Why: BN `src/suffer.cpp:1181` uses `is_wearing_shoes`, which
+/// ignores `SKINTIGHT` (`src/character.cpp:10703-10729`). How: wear `footrags`
+/// (note: `socks` carries `POWERARMOR_COMPATIBLE`, which `catalog/body.rs:727`
+/// currently excludes from `extremity_gear`) versus `sneakers` on plowable
+/// soil across a wait long enough for `ROOTS3`'s 1/576 tick.
+#[test]
+fn roots3_allows_socks_and_stops_for_shoes() {
+    let run = |wear: &str, seed: u64| {
+        let spec: MapSpec = serde_json::from_value(json!({
+            "rows": [".....", ".....", ".....", ".....", "....."],
+            "fill_ter": "t_dirt"
+        }))
+        .unwrap();
+        let mut w = World::new(spec.build(data()).unwrap(), HERE).unwrap();
+        w.enable_wave(Wave::CURRENT).unwrap();
+        w.seed_combat(seed);
+        let survivor = Survivor::new(data());
+        w.set_survivor(survivor).unwrap();
+        w.enable_injuries().unwrap();
+        w.enable_needs().unwrap();
+        w.enable_training(&CharacterProfile::valley(survivor, 0))
+            .unwrap();
+        w.enable_combat().unwrap();
+        w.enable_disease_progression().unwrap();
+        w.enable_parasites().unwrap();
+        w.enable_environment(Calendar::new(0, 12, 14).unwrap(), seed)
+            .unwrap();
+        w.enable_thermoregulation().unwrap();
+        w.enable_mutations(&["ROOTS3"]).unwrap();
+        let mut w = with_levels(&w, &[("iron", -2000)]);
+        let item = w.place_single_by_id(BESIDE, wear).unwrap();
+        assert!(matches!(w.apply(Pickup(item)), Outcome::PickedUp(_)));
+        if !w.worn_armor_ids().any(|id| id == item) {
+            let outcome = w.apply(crt_core::Action::ToggleInstance(item));
+            assert!(
+                matches!(outcome, Outcome::Worn(_)),
+                "{wear} was not worn: {outcome:?}"
+            );
+        }
+        assert!(w.worn_armor_ids().any(|id| id == item), "{wear} not worn");
+        w.advance_wait(12 * 60 * MINUTE).unwrap();
+        stored(&w, "levels", "iron")
+    };
+    let (wraps, shoes) = (run("footrags", 0), run("sneakers", 0));
+    assert!(wraps > shoes, "footrags {wraps}, sneakers {shoes}");
+}
+
+/// What: eating a food with saved crafting components sums component vitamins
+/// divided by `recipe_charges` (rounding up), ignores components on
+/// `NUTRIENT_OVERRIDE` items, survives save/resume mid-digestion, and stays off
+/// on older releases. Why: BN `compute_effective_nutrients`
+/// (`src/consumption.cpp:345-366`, `src/item.cpp:6310-6322`). How: attach saved
+/// `components` and `recipe_charges` to an `orange` and a `salsify_omelette`,
+/// eat each, and compare stomach `vitC`.
+#[test]
+fn component_vitamins_are_summed_divided_and_gated() {
+    let berry_vit_c = data()
+        .item_kind("blueberries")
+        .and_then(|k| data().food_details(k))
+        .and_then(|d| d.vitamins.get("vitC").copied())
+        .unwrap();
+    let omelette_vit_c = data()
+        .item_kind("salsify_omelette")
+        .and_then(|k| data().food_details(k))
+        .and_then(|d| d.vitamins.get("vitC").copied())
+        .unwrap();
+    assert!(berry_vit_c > 0 && omelette_vit_c > 0);
+
+    let eat_with = |wave: Wave, dish: &str, comps: &[(&str, u32)], charges: u32| {
+        let start = build(data(), wave, &[]);
+        let mut w = hungry(&start);
+        let item = w.place_single_by_id(BESIDE, dish).unwrap();
+        w.update_item_state(item, |s| {
+            s.components = comps
+                .iter()
+                .map(|&(id, count)| crt_core::character::ItemComponent {
+                    id: id.into(),
+                    count,
+                })
+                .collect();
+            s.recipe_charges = charges;
+        })
+        .unwrap();
+        assert!(matches!(w.apply(Pickup(item)), Outcome::PickedUp(_)));
+        let mut done = w.apply(Consume(item));
+        if done == Outcome::MealNeedsConsent {
+            done = w.apply(ConsumeAnyway(item));
+        }
+        assert!(matches!(done, Outcome::Consumed(_)), "{dish}: {done:?}");
+        let copy = load(&start, &state(&w)).unwrap();
+        assert_eq!(state(&copy), state(&w));
+        stored(&w, "stomach", "vitC")
+    };
+
+    let two = i64::from(berry_vit_c) * 2;
+    assert_eq!(
+        eat_with(Wave::CURRENT, "orange", &[("blueberries", 2)], 2),
+        (two + 1) / 2
+    );
+    assert_eq!(
+        eat_with(Wave::CURRENT, "orange", &[("blueberries", 2)], 3),
+        (two + 2) / 3
+    );
+    assert_eq!(
+        eat_with(Wave::CURRENT, "salsify_omelette", &[("blueberries", 5)], 0),
+        i64::from(omelette_vit_c)
+    );
+    assert_eq!(
+        eat_with(
+            Wave::of_release("0.209.0").unwrap(),
+            "orange",
+            &[("blueberries", 2)],
+            2
+        ),
+        0
+    );
 }

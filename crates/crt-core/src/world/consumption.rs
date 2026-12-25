@@ -278,7 +278,7 @@ impl World<'_> {
         gate.map_or(true, |gate| self.in_wave(gate))
     }
 
-    fn has_item_flag(&self, kind: Item, flag: &str) -> bool {
+    pub(super) fn has_item_flag(&self, kind: Item, flag: &str) -> bool {
         self.item_definition(kind)
             .is_some_and(|d| d.flags.contains(flag))
     }
@@ -407,14 +407,18 @@ impl World<'_> {
         }
     }
 
-    pub(in crate::world) fn digest(&mut self, serving: &Serving) {
+    pub(in crate::world) fn digest(
+        &mut self,
+        serving: &Serving,
+        dish_vitamins: Option<std::collections::BTreeMap<String, i32>>,
+    ) {
         let no_bloat = self.has_item_flag(serving.kind, "NO_BLOAT")
             || self
                 .needs()
                 .is_some_and(|needs| self.diet_no_bloat(serving, needs));
         let bypass = self.bypasses_stomach(serving.kind);
         if !bypass {
-            self.ingest_vitamins(serving.kind);
+            self.ingest_vitamins(serving.kind, dish_vitamins);
         }
         let drug = self.in_wave(gates::SM_DRUGS) && self.is_drug_comestible(serving.kind);
         let rates = self.map.catalog().needs_rates();
@@ -574,7 +578,7 @@ mod tests {
         let before = w.needs().unwrap().clone();
         let mut shown = before.clone();
         w.preview_digestion(&shot, &mut shown);
-        w.digest(&shot);
+        w.digest(&shot, None);
         for needs in [&shown, w.needs().unwrap()] {
             assert_eq!(needs.health, before.health - 3);
             assert_eq!(needs.stomach_kcal, before.stomach_kcal);
