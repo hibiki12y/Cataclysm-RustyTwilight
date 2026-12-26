@@ -12,6 +12,7 @@ writing one. Keep the requested behavior and visible content when fixing a bug.
 - Use the [BN compatibility fixtures](tests/data/bn/README.md) to compare behavior.
   Keep the former C++ engine, test producer and build products in a separate checkout.
   Preserve provenance and investigate differences before replacing any recorded value.
+  Recreate earlier package states in test fixtures. Keep the completed port plan unchanged.
 - Use real bound objects in Lua integration tests. Annotate function parameters with
   `---@param` and use `---@class` and `---@field` for table shapes. Fix binding metadata at
   its source. Check both the supported and unsupported BN methods when adding a binding.

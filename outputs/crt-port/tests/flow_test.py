@@ -15,7 +15,18 @@ import flow, jobs, plan
 
 lane = types.ModuleType("lane")
 sys.modules["lane"] = lane
-WAVE_2 = sorted(plan.status("todo") - set(plan.cfg["order"]))
+# Initial state of the simulation at b9754b55f3. The live plan has since finished.
+# Keep the original dependencies, role definitions and write sets from packages.json.
+WAVE_2 = """
+animal-menu b-corpses b-live-explosives b-map-foundation b-stat-range combat-attack-registry-contract
+f-client-status f-native-cases f-planned-modules f-site-work-contract f-targets-reports f-world-table
+items-craft-outcome items-map-loot items-use-core npc-dialogue-engine sm-morale-ledger sm-timed-effects
+ui-messages ui-zones veh-foundation w-events w-mapgen-notes w-smash
+""".split()
+HELD = """
+b-old-versions b-unsaved-areas combat-offscreen-floors items-ownership items-relic-active misc-tutorial
+npc-direct-control npc-random ui-translation-apply w-mapgen-levels w-open-view
+""".split()
 REAL = {name: getattr(flow, name) for name in ("git", "machine", "clock")}
 
 
@@ -93,6 +104,11 @@ class Flow(unittest.TestCase):
         for role in "COMMON build fix review second confirm train capture settle play".split():
             (flow.ROLES / f"{role}.md").write_text(f"{role} $id $x\n")
         plan.load()
+        # Restore statuses only in memory. No test should reopen real work.
+        for name in [*plan.cfg["order"], *WAVE_2]:
+            plan.pk[name]["status"] = "todo"
+        for name in HELD:
+            plan.pk[name]["status"] = "hold"
         self.load, plan.load = plan.load, lambda: None  # so that a test can change the policy
         plan.cfg["flow"] |= {"models": {"port": "sonnet"}, "opus_build": "none", "width_max": 48, "second_review": "high", "play": True, "last_start": None, "last_train": None, "deadline": None, "take": ["crt-port/wave-02"]}
         self.base = self.git.commit()
