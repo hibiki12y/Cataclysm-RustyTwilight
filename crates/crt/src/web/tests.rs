@@ -15,7 +15,7 @@ use crt_core::{Catalog, Point, Survivor};
 use serde_json::{json, Value};
 
 use super::{
-    http::{self, Asset, StaticRoots, DEFAULT_TILESET, TILESETS},
+    http::{self, AllowedHosts, Asset, StaticRoots, DEFAULT_TILESET, TILESETS},
     serve_on,
     ws::{self, Frame, ReadError, MAX_PAYLOAD},
     WebConfig,
@@ -535,6 +535,7 @@ fn live_loopback_ws_player_watcher_inspect_restart_and_saves() {
     };
     let config = WebConfig {
         roots: StaticRoots::from_data_dir(&data_dir),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: true,
@@ -773,6 +774,7 @@ fn ws_snapshot_and_inspect_hide_unseen_objects() {
     };
     let config = WebConfig {
         roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -876,6 +878,7 @@ fn ws_frame_survives_mid_frame_timeouts_and_fragmentation() {
     };
     let config = WebConfig {
         roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -944,6 +947,7 @@ fn ws_max_conns_caps_upgraded_sockets_and_reclaims_closed_slots() {
     };
     let config = WebConfig {
         roots: StaticRoots::from_data_dir(&data_dir),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -1336,6 +1340,7 @@ fn live_loopback_ws_delta_saves_bandwidth_and_preserves_watcher_parity() {
     };
     let config = WebConfig {
         roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -1568,6 +1573,7 @@ fn ws_and_http_block_utf8_origin_panic_and_dns_rebinding() {
     };
     let config = WebConfig {
         roots: StaticRoots::from_data_dir(&data_dir),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -1657,6 +1663,7 @@ fn http_parser_rejects_smuggling_headers_and_preserves_ws_bufreader_tail() {
     };
     let config = WebConfig {
         roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -1944,6 +1951,7 @@ fn slowloris_header_drip_and_partial_ws_frame_hit_deadlines() {
     };
     let config = WebConfig {
         roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -2024,6 +2032,7 @@ fn dead_player_evicted_by_ping_keepalive_clears_409_lockout() {
     };
     let config = WebConfig {
         roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -2110,6 +2119,7 @@ fn slow_watcher_and_watcher_abuse_do_not_freeze_player_or_rebuild_snapshots() {
     };
     let config = WebConfig {
         roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -2233,6 +2243,7 @@ fn watcher_snapshots_redact_rng_seed_while_player_keeps_hud_seed() {
     };
     let config = WebConfig {
         roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: false,
@@ -2366,6 +2377,7 @@ fn disconnect_skips_redundant_save_and_throttles_manual_save_spam() {
     };
     let config = WebConfig {
         roots: StaticRoots::new(None, None, None),
+        allowed_hosts: AllowedHosts::default(),
         languages: Languages::new(&data_dir, None),
         locale: None,
         save_on_exit: true,
@@ -2452,6 +2464,156 @@ fn disconnect_skips_redundant_save_and_throttles_manual_save_spam() {
 
         p2.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
         let _ = p2.recv_json();
+        server.join().unwrap();
+    });
+}
+
+/// Checks `AllowedHosts::parse_with_invalid` accepts valid domains, mapped ports,
+/// IPv4/IPv6 literals with case-folding and deduplication, and rejects wildcards,
+/// schemes, paths, invalid ports, and malformed DNS labels.
+///
+/// Why: `CRT_WEB_ALLOWED_HOSTS` relaxes DNS-rebinding checks only for explicitly
+/// configured authorities, so malformed entries must fail closed.
+#[test]
+fn allowed_hosts_parse_rejects_wildcards_schemes_and_paths() {
+    let (allowed, invalid) = http::AllowedHosts::parse_with_invalid(
+        "CRT.Example.com, crt.example.com, localhost:18080, [::1]:18080, 192.168.1.5:18080, \
+         , *, *.example.com, https://crt.example.com, crt.example.com/path, \
+         crt.example.com:0, crt.example.com:08080, -bad.example, bad..example, bad.example.",
+    );
+    assert!(allowed.matches("crt.example.com"));
+    assert!(allowed.matches("CRT.EXAMPLE.COM"));
+    assert!(allowed.matches("localhost:18080"));
+    assert!(allowed.matches("[::1]:18080"));
+    assert!(allowed.matches("192.168.1.5:18080"));
+    assert!(!allowed.matches("evil.example"));
+    assert!(!allowed.matches("sub.crt.example.com"));
+    assert!(!allowed.matches("localhost:9999"));
+    assert_eq!(
+        invalid,
+        vec![
+            "*",
+            "*.example.com",
+            "https://crt.example.com",
+            "crt.example.com/path",
+            "crt.example.com:0",
+            "crt.example.com:08080",
+            "-bad.example",
+            "bad..example",
+            "bad.example.",
+        ]
+    );
+}
+
+/// Checks a live `serve_on` server configured with `AllowedHosts` serves HTTP and
+/// WebSocket upgrades for listed proxy domains and mapped ports while still
+/// rejecting unlisted hosts and cross-origin WebSocket handshakes with 403.
+///
+/// Why: containerized and reverse-proxied deployments send external `Host` and
+/// `Origin` values that differ from the bound socket address.
+#[test]
+fn allowed_hosts_accepts_proxied_domain_and_mapped_port_for_http_and_ws() {
+    let dir = TempDir::new("allowed-hosts");
+    let manual_path = dir.path().join("manual.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::from_data_dir(&data_dir),
+        allowed_hosts: AllowedHosts::parse("crt.example.com,localhost:18080"),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: false,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            serve_on(listener, &mut game, config, &mut storage, server_shutdown).unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let (st, _, _) = http_request(
+            addr,
+            "GET / HTTP/1.1\r\nHost: crt.example.com\r\nConnection: close\r\n\r\n",
+        );
+        assert!(st.starts_with("HTTP/1.1 200 "), "got {st}");
+
+        let (st, _, _) = http_request(
+            addr,
+            "GET / HTTP/1.1\r\nHost: localhost:18080\r\nConnection: close\r\n\r\n",
+        );
+        assert!(st.starts_with("HTTP/1.1 200 "), "got {st}");
+
+        let (st, _, _) = http_request(
+            addr,
+            "GET / HTTP/1.1\r\nHost: evil.example\r\nConnection: close\r\n\r\n",
+        );
+        assert!(st.starts_with("HTTP/1.1 403 "), "got {st}");
+
+        let (st, _, _) = http_request(
+            addr,
+            "GET /ws?role=player HTTP/1.1\r\n\
+             Host: crt.example.com\r\n\
+             Origin: https://evil.example\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Sec-WebSocket-Version: 13\r\n\r\n",
+        );
+        assert!(st.starts_with("HTTP/1.1 403 "), "got {st}");
+
+        let mut stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .write_all(
+                b"GET /ws?role=player HTTP/1.1\r\n\
+                  Host: crt.example.com\r\n\
+                  Origin: https://crt.example.com\r\n\
+                  Upgrade: websocket\r\n\
+                  Connection: Upgrade\r\n\
+                  Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+                  Sec-WebSocket-Version: 13\r\n\r\n",
+            )
+            .unwrap();
+        stream.flush().unwrap();
+        let mut head = Vec::new();
+        let mut buf = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut buf).unwrap();
+            head.push(buf[0]);
+            assert!(head.len() < 4096);
+        }
+        let head_str = String::from_utf8(head).unwrap();
+        assert!(head_str.starts_with("HTTP/1.1 101 "), "got {head_str}");
+        let (opcode, payload) = read_server_frame(&mut stream);
+        assert_eq!(opcode, 0x01);
+        let welcome: Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(welcome["type"], "welcome");
+        let close = masked_frame(true, 0x08, &1000u16.to_be_bytes(), [1, 2, 3, 4]);
+        let _ = stream.write_all(&close);
+        let _ = stream.flush();
+        drop(stream);
+
+        shutdown.store(true, Ordering::Release);
         server.join().unwrap();
     });
 }

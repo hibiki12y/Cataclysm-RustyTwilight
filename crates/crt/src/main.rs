@@ -2150,6 +2150,7 @@ fn run() -> Result<()> {
                 if let Some(addr) = web_addr.as_deref() {
                     let config = web::WebConfig {
                         roots: web::StaticRoots::from_data_dir(&data_dir),
+                        allowed_hosts: web::AllowedHosts::from_env(),
                         languages: Languages::new(&data_dir, plan.as_ref()),
                         locale,
                         save_on_exit: save_path.is_some(),

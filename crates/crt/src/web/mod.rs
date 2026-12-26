@@ -45,7 +45,7 @@ use crate::{
 use delta::{SceneEncoder, WireSnapshot};
 
 pub(crate) const DEFAULT_ADDR: &str = "127.0.0.1:8080";
-pub(crate) use http::{StaticRoots, DEFAULT_TILESET, TILESETS};
+pub(crate) use http::{AllowedHosts, StaticRoots, DEFAULT_TILESET, TILESETS};
 
 pub(super) const MAX_CONNS: usize = 64;
 /// Separate cap on concurrent `?role=watch` spectators, reserving slots for
@@ -175,6 +175,7 @@ enum ServerMsg<'a> {
 /// Server configuration passed into [`serve`] or [`serve_on`].
 pub(crate) struct WebConfig {
     pub roots: StaticRoots,
+    pub allowed_hosts: AllowedHosts,
     pub languages: Languages,
     pub locale: Option<&'static Locale>,
     pub save_on_exit: bool,
@@ -446,6 +447,7 @@ fn handle_connection(
     mut stream: TcpStream,
     local_addr: SocketAddr,
     roots: &StaticRoots,
+    allowed_hosts: &AllowedHosts,
     tx: &SyncSender<Event>,
     http_read_timeout: Duration,
     guard: ConnGuard,
@@ -473,12 +475,12 @@ fn handle_connection(
         let _ = http::write_error(&mut stream, 400, "Bad Request", "");
         return;
     };
-    if !http::is_allowed_host(host, local_addr) {
+    if !http::is_allowed_host_with_extra(host, local_addr, allowed_hosts) {
         let _ = http::write_error(&mut stream, 403, "Forbidden", "");
         return;
     }
     if req.path == "/ws" {
-        let key = match ws::validate_upgrade(&req, local_addr) {
+        let key = match ws::validate_upgrade_with_hosts(&req, local_addr, allowed_hosts) {
             Ok(key) => key,
             Err((code, reason)) => {
                 let _ = http::write_error(&mut stream, code, reason, "");
@@ -737,6 +739,7 @@ fn serve_on_with_timeouts<'a>(
     let mut last_manual_save: Option<Instant> = None;
     let active_conns = Arc::new(AtomicUsize::new(0));
     let roots = &config.roots;
+    let allowed_hosts = &config.allowed_hosts;
     let started = Instant::now();
     let mut snapshot_cache = SnapshotCache::new(
         #[cfg(test)]
@@ -770,6 +773,7 @@ fn serve_on_with_timeouts<'a>(
                                     stream,
                                     local_addr,
                                     roots,
+                                    allowed_hosts,
                                     &conn_tx,
                                     http_read_timeout,
                                     guard,

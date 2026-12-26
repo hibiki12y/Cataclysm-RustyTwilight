@@ -216,6 +216,105 @@ fn parse_host_header(raw: &str) -> Option<(HostTarget, Option<u16>)> {
     }
 }
 
+/// Explicit opt-in allowlist of extra `Host` / `Origin` authorities loaded from
+/// `CRT_WEB_ALLOWED_HOSTS` (for reverse-proxy domains or remapped Docker ports).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AllowedHosts {
+    entries: Vec<String>,
+}
+
+fn is_valid_dns_hostname(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 || !host.is_ascii() {
+        return false;
+    }
+    host.split('.').all(|label| {
+        let bytes = label.as_bytes();
+        !bytes.is_empty()
+            && bytes.len() <= 63
+            && bytes[0].is_ascii_alphanumeric()
+            && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+    })
+}
+
+fn is_valid_allowed_host_token(raw: &str) -> bool {
+    if raw.is_empty()
+        || !raw.bytes().all(|b| b.is_ascii_graphic())
+        || raw
+            .bytes()
+            .any(|b| matches!(b, b'/' | b'\\' | b'?' | b'#' | b'@' | b',' | b'*'))
+    {
+        return false;
+    }
+    if raw.starts_with('[') {
+        return parse_host_header(raw).is_some();
+    }
+    let (host_part, port_ok) = if let Some((h, p_str)) = raw.split_once(':') {
+        (h, parse_port(p_str).is_some())
+    } else {
+        (raw, true)
+    };
+    if !port_ok || host_part.contains(']') || host_part.contains('[') {
+        return false;
+    }
+    host_part.parse::<Ipv4Addr>().is_ok() || is_valid_dns_hostname(host_part)
+}
+
+impl AllowedHosts {
+    /// Parses a comma-separated host[:port] allowlist, ignoring empty items and
+    /// dropping invalid tokens (which are returned separately for diagnostics).
+    pub fn parse_with_invalid(raw: &str) -> (Self, Vec<String>) {
+        let mut entries: Vec<String> = Vec::new();
+        let mut invalid: Vec<String> = Vec::new();
+        for token in raw.split(',') {
+            let trimmed = token.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !is_valid_allowed_host_token(trimmed) {
+                invalid.push(trimmed.to_owned());
+                continue;
+            }
+            let lower = trimmed.to_ascii_lowercase();
+            if !entries.contains(&lower) {
+                entries.push(lower);
+            }
+        }
+        (Self { entries }, invalid)
+    }
+
+    /// Parses a comma-separated host[:port] allowlist, failing closed on invalid tokens.
+    #[cfg(test)]
+    pub fn parse(raw: &str) -> Self {
+        Self::parse_with_invalid(raw).0
+    }
+
+    /// Loads `CRT_WEB_ALLOWED_HOSTS` from the environment, warning on invalid entries.
+    pub fn from_env() -> Self {
+        let Ok(raw) = std::env::var("CRT_WEB_ALLOWED_HOSTS") else {
+            return Self::default();
+        };
+        let (allowed, invalid) = Self::parse_with_invalid(&raw);
+        for bad in invalid {
+            eprintln!("warning: ignoring invalid CRT_WEB_ALLOWED_HOSTS entry {bad:?}");
+        }
+        allowed
+    }
+
+    /// Returns whether `raw_host` exactly matches an allowlisted entry (ASCII case-insensitive).
+    pub fn matches(&self, raw_host: &str) -> bool {
+        let trimmed = raw_host.trim();
+        if !is_valid_allowed_host_token(trimmed) {
+            return false;
+        }
+        self.entries
+            .iter()
+            .any(|entry| entry.eq_ignore_ascii_case(trimmed))
+    }
+}
+
 /// Validates an HTTP `Host` (or WebSocket `Origin` authority) against the
 /// listener's bound `SocketAddr` to block DNS rebinding and cross-port attacks.
 pub(crate) fn is_allowed_host(raw_host: &str, local_addr: SocketAddr) -> bool {
@@ -252,6 +351,16 @@ pub(crate) fn is_allowed_host(raw_host: &str, local_addr: SocketAddr) -> bool {
             matches!(target, HostTarget::Ip(ip) if ip == bound_ip)
         }
     }
+}
+
+/// Validates `raw_host` against the bound listener address or an explicit
+/// opt-in [`AllowedHosts`] list.
+pub(crate) fn is_allowed_host_with_extra(
+    raw_host: &str,
+    local_addr: SocketAddr,
+    extra: &AllowedHosts,
+) -> bool {
+    is_allowed_host(raw_host, local_addr) || extra.matches(raw_host)
 }
 
 fn read_bounded_line(

@@ -177,7 +177,12 @@ fn is_valid_ws_key(key: &str) -> bool {
     b[..21].iter().copied().all(is_b64) && matches!(b[21], b'A' | b'Q' | b'g' | b'w')
 }
 
-fn origin_matches_host(origin: &str, host: &str, local_addr: SocketAddr) -> bool {
+fn origin_matches_host(
+    origin: &str,
+    host: &str,
+    local_addr: SocketAddr,
+    extra: &http::AllowedHosts,
+) -> bool {
     let Some(authority) = strip_origin_scheme(origin) else {
         return false;
     };
@@ -189,14 +194,17 @@ fn origin_matches_host(origin: &str, host: &str, local_addr: SocketAddr) -> bool
     {
         return false;
     }
-    authority.eq_ignore_ascii_case(host.trim()) && http::is_allowed_host(authority, local_addr)
+    authority.eq_ignore_ascii_case(host.trim())
+        && http::is_allowed_host_with_extra(authority, local_addr, extra)
 }
 
-/// Validates RFC 6455 HTTP upgrade headers, strict `Host` allowlist, and
-/// mandatory same-origin `Origin` header, returning the client key.
-pub(crate) fn validate_upgrade(
+/// Validates RFC 6455 HTTP upgrade headers, strict `Host` allowlist (including
+/// optional `CRT_WEB_ALLOWED_HOSTS` entries), and mandatory same-origin `Origin`
+/// header, returning the client key.
+pub(crate) fn validate_upgrade_with_hosts(
     req: &Request,
     local_addr: SocketAddr,
+    extra: &http::AllowedHosts,
 ) -> Result<String, (u16, &'static str)> {
     if req.method != "GET" {
         return Err((405, "Method Not Allowed"));
@@ -207,7 +215,7 @@ pub(crate) fn validate_upgrade(
     let Some(host) = req.header("host").map(str::trim) else {
         return Err((400, "Bad Request"));
     };
-    if !http::is_allowed_host(host, local_addr) {
+    if !http::is_allowed_host_with_extra(host, local_addr, extra) {
         return Err((403, "Forbidden"));
     }
     if !req
@@ -231,10 +239,20 @@ pub(crate) fn validate_upgrade(
     let Some(origin) = req.header("origin").map(str::trim) else {
         return Err((403, "Forbidden"));
     };
-    if !origin_matches_host(origin, host, local_addr) {
+    if !origin_matches_host(origin, host, local_addr, extra) {
         return Err((403, "Forbidden"));
     }
     Ok(key.to_owned())
+}
+
+/// Validates RFC 6455 HTTP upgrade headers, strict `Host` allowlist, and
+/// mandatory same-origin `Origin` header, returning the client key.
+#[cfg(test)]
+pub(crate) fn validate_upgrade(
+    req: &Request,
+    local_addr: SocketAddr,
+) -> Result<String, (u16, &'static str)> {
+    validate_upgrade_with_hosts(req, local_addr, &http::AllowedHosts::default())
 }
 
 /// Encodes the HTTP 101 Switching Protocols handshake reply bytes.
