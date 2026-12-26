@@ -1,19 +1,20 @@
-/* DCSS WebTiles ("돌죽")-inspired dark roguelike lobby styling */
+/* Cataclysm: BN dark terminal lobby styling */
 
 :root {
-  --bg: #0b0e11;
-  --panel: #12171d;
-  --panel-alt: #161d25;
-  --border: #28323e;
-  --border-hi: #425366;
+  --bg: #000000;
+  --panel: #080808;
+  --panel-alt: #111111;
+  --border: #3a3a3a;
+  --border-hi: #636363;
   --text: #e2e8f0;
-  --muted: #8b99a8;
-  --accent: #38bdf8;
-  --accent-dim: #0f3a4e;
-  --gold: #f5b942;
-  --green: #34d399;
-  --red: #f87171;
-  --mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --muted: #969696;
+  --accent: #00f0ff;
+  --accent-dim: #00353b;
+  --gold: #ffff00;
+  --green: #00ff00;
+  --red: #ff6b6b;
+  --mono: "JetBrains Mono", "Noto Sans Mono CJK KR", "D2Coding", "Unifont",
+    ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
 }
 
