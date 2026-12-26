@@ -8,15 +8,17 @@
 
 import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js';
 import {
+  renderActionMenuModal,
   renderHelpModal,
-  renderHud,
   renderLessonModal,
   renderListModal,
+  renderLogModal,
   renderMenuModal,
   renderQuestionModal,
   renderScreenModal,
   renderSidebar,
   renderSlotModal,
+  renderUtilityBar,
 } from './panels.js';
 import {
   accessEndedMessage,
@@ -24,6 +26,8 @@ import {
   buildRoomEndpoints,
   canSendCommand,
   computeReconnectDelayMs,
+  cycleSidebarStyle,
+  detectStairUnderPlayer,
   getSafeStorage,
   htmlLangTag,
   isFramedWindow,
@@ -33,12 +37,16 @@ import {
   loadPreferences,
   LOCALES,
   localizeInspectText,
+  MAX_LOG_ENTRIES,
   MAX_RECONNECT_ATTEMPTS,
+  normalizeKeymapMode,
   normalizeLocale,
   normalizeServerLocales,
+  normalizeSidebarStyle,
   parseRole,
   parseServerMessage,
   planEditSubmission,
+  redactApproxClockText,
   refusalText,
   resolveEffectiveRole,
   resolveInitialLanguage,
@@ -55,26 +63,12 @@ import { MapRenderer } from './renderer.js';
 
 const els = {
   appShell: document.getElementById('app'),
+  utilityToggle: document.getElementById('utility-toggle'),
+  utilityStrip: document.getElementById('utility-strip'),
   roleBadge: document.getElementById('role-badge'),
-  hudClock: document.getElementById('hud-clock'),
   hudSeed: document.getElementById('hud-seed'),
-  gaugeHp: document.getElementById('gauge-hp'),
-  hpLabel: document.getElementById('hp-label'),
-  hpValue: document.getElementById('hp-value'),
-  hpFill: document.getElementById('hp-fill'),
-  gaugeStamina: document.getElementById('gauge-stamina'),
-  staminaLabel: document.getElementById('stamina-label'),
-  staminaValue: document.getElementById('stamina-value'),
-  staminaFill: document.getElementById('stamina-fill'),
-  hudPower: document.getElementById('hud-power'),
-  hudMana: document.getElementById('hud-mana'),
-  hudPace: document.getElementById('hud-pace'),
-  hudNeeds: document.getElementById('hud-needs'),
-  needHunger: document.getElementById('need-hunger'),
-  needThirst: document.getElementById('need-thirst'),
-  needFatigue: document.getElementById('need-fatigue'),
-  tilesetSelect: /** @type {HTMLSelectElement} */ (document.getElementById('tileset-select')),
-  langSelect: /** @type {HTMLSelectElement} */ (document.getElementById('lang-select')),
+  tilesetSelect: /** @type {HTMLSelectElement | null} */ (document.getElementById('tileset-select')),
+  langSelect: /** @type {HTMLSelectElement | null} */ (document.getElementById('lang-select')),
   zoomOut: document.getElementById('zoom-out'),
   zoomValue: document.getElementById('zoom-value'),
   zoomIn: document.getElementById('zoom-in'),
@@ -82,42 +76,46 @@ const els = {
   cameraCenter: document.getElementById('camera-center'),
   volumeControl: document.getElementById('volume-control'),
   volumeIcon: document.getElementById('volume-icon'),
-  volumeSlider: /** @type {HTMLInputElement} */ (document.getElementById('volume-slider')),
-  hudObjective: document.getElementById('hud-objective'),
-  hudWarnings: document.getElementById('hud-warnings'),
+  volumeSlider: /** @type {HTMLInputElement | null} */ (document.getElementById('volume-slider')),
+  btnStripMenu: document.getElementById('btn-strip-menu'),
+  btnStripHelp: document.getElementById('btn-strip-help'),
+  btnLobby: document.getElementById('btn-lobby'),
+  btnLogout: /** @type {HTMLButtonElement | null} */ (document.getElementById('btn-logout')),
   viewportPane: document.getElementById('viewport-pane'),
   mapCanvas: /** @type {HTMLCanvasElement} */ (document.getElementById('map-canvas')),
   cursorBanner: document.getElementById('cursor-banner'),
   screenModal: document.getElementById('screen-modal'),
   listModal: document.getElementById('list-modal'),
   statusBanner: document.getElementById('status-banner'),
-  inspectTitle: document.getElementById('inspect-title'),
-  inspectCoords: document.getElementById('inspect-coords'),
-  inspectText: document.getElementById('inspect-text'),
-  actionsTitle: document.getElementById('actions-title'),
-  playerCoords: document.getElementById('player-coords'),
-  actionsGrid: document.getElementById('actions-grid'),
-  logTitle: document.getElementById('log-title'),
-  messageLog: document.getElementById('message-log'),
-  slotsTitle: document.getElementById('slots-title'),
-  slotsActive: document.getElementById('slots-active'),
-  slotsRow: document.getElementById('slots-row'),
-  slotsPending: document.getElementById('slots-pending'),
-  btnSave: document.getElementById('btn-save'),
-  btnLoad: document.getElementById('btn-load'),
-  btnRestart: document.getElementById('btn-restart'),
-  btnQuit: document.getElementById('btn-quit'),
-  btnLobby: document.getElementById('btn-lobby'),
-  btnLogout: document.getElementById('btn-logout'),
+  viewportFooter: document.getElementById('viewport-footer'),
   noticeText: document.getElementById('notice-text'),
-  hintText: document.getElementById('hint-text'),
   routeBar: document.getElementById('route-bar'),
   routeText: document.getElementById('route-text'),
   btnWalk: document.getElementById('btn-walk'),
   btnStop: document.getElementById('btn-stop'),
+  bnSidebar: document.getElementById('bn-sidebar'),
+  bnOvermap: document.getElementById('bn-overmap'),
+  bnPlace: document.getElementById('bn-place'),
+  bnCoords: document.getElementById('bn-coords'),
+  bnLimbs: document.getElementById('bn-limbs'),
+  bnVitals: document.getElementById('bn-vitals'),
+  bnStats: document.getElementById('bn-stats'),
+  bnNeeds: document.getElementById('bn-needs'),
+  bnWield: document.getElementById('bn-wield'),
+  bnEnv: document.getElementById('bn-env'),
+  bnAlerts: document.getElementById('bn-alerts'),
+  bnInspect: document.getElementById('bn-inspect'),
+  inspectCoords: document.getElementById('inspect-coords'),
+  inspectText: document.getElementById('inspect-text'),
+  bnCompass: document.getElementById('bn-compass'),
+  bnVehicle: document.getElementById('bn-vehicle'),
+  logTitle: document.getElementById('log-title'),
+  messageLog: document.getElementById('message-log'),
   slotModal: document.getElementById('slot-modal'),
   helpModal: document.getElementById('help-modal'),
   menuModal: document.getElementById('menu-modal'),
+  logModal: document.getElementById('log-modal'),
+  actionMenuModal: document.getElementById('action-menu-modal'),
   lessonModal: document.getElementById('lesson-modal'),
   questionModal: document.getElementById('question-modal'),
 };
@@ -130,6 +128,9 @@ const prefs = loadPreferences(getSafeStorage(window));
 /** @type {string} */
 let activeLang = prefs.language ?? 'ko';
 document.documentElement.lang = htmlLangTag(activeLang);
+if (els.appShell) {
+  els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
+}
 const renderer = new MapRenderer(els.mapCanvas);
 const sceneReconstructor = new SceneReconstructor();
 const soundCursor = new SoundCursor();
@@ -148,6 +149,9 @@ let welcomed = false;
 let quitReceived = false;
 let playerConflict = false;
 let helpOpen = false;
+let logOpen = false;
+let actionMenuOpen = false;
+let actionMenuIndex = 0;
 let menuOpen = false;
 /** @type {boolean[] | null} */
 let cachedSlotsUsed = null;
@@ -340,7 +344,7 @@ function requestInspect(force = false) {
   if (!scene) return;
   const target =
     (snapshot.map && !snapshot.question && !snapshot.lesson && renderer.hovered) ||
-    ((snapshot.mode === 'panel' || snapshot.mode === 'aim') && scene.focus) ||
+    ((snapshot.mode === 'panel' || snapshot.mode === 'aim' || Boolean(scene.focus)) && scene.focus) ||
     scene.player?.at;
   if (!target) return;
   const key = `${snapshot.action}:${activeLang}:${target.x},${target.y}`;
@@ -392,10 +396,54 @@ function pushLog(kind, text) {
     return;
   }
   logs.push({ kind, baseText: text, count: 1, text });
-  if (logs.length > 60) {
-    logs.splice(0, logs.length - 60);
+  if (logs.length > MAX_LOG_ENTRIES) {
+    logs.splice(0, logs.length - MAX_LOG_ENTRIES);
   }
 }
+
+function approxClockActive() {
+  return Boolean(snapshot?.hud?.approx_clock && !snapshot?.hud?.clock);
+}
+
+/**
+ * Prefers server-backed colored `snapshot.messages` (oldest-first) when present
+ * and falls back to the client rolling log buffer.
+ * @returns {Array<{ id?: number, kind?: string, tone?: string, count?: number, text: string }>}
+ */
+function effectiveLogs() {
+  const approx = approxClockActive();
+  if (Array.isArray(snapshot?.messages) && snapshot.messages.length > 0) {
+    return snapshot.messages.slice(-MAX_LOG_ENTRIES).map((entry) => ({
+      id: entry.id,
+      tone: entry.tone,
+      count: entry.count ?? 1,
+      text: redactApproxClockText(entry.text ?? '', approx),
+    }));
+  }
+  return logs.map((entry) => ({
+    kind: entry.kind,
+    tone: entry.kind === 'refused' ? 'danger' : entry.kind === 'event' ? 'good' : 'neutral',
+    count: entry.count,
+    text: redactApproxClockText(entry.text, approx),
+  }));
+}
+
+function sidebarState() {
+  return {
+    snapshot,
+    role,
+    prefs: { ...prefs, language: activeLang },
+    logs: effectiveLogs(),
+    inspectState,
+    tilesetLoading,
+    tilesetError,
+  };
+}
+
+const sidebarHandlers = {
+  onOpenLog: () => toggleLog(),
+  onCycleSidebarStyle: () => cycleSidebarStyleLocal(),
+};
 
 /**
  * Triggers a Canvas2D frame draw (looping only while camera easing is active).
@@ -425,14 +473,18 @@ function scheduleRender() {
  */
 function updateUI() {
   if (accessEnded) return;
-  if (els.btnLobby) {
-    els.btnLobby.hidden = !(roomEndpoints.roomId !== null && !gateway);
-    els.btnLobby.textContent = isKorean(activeLang) ? '로비' : 'Lobby';
+  if (els.appShell) {
+    els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
   }
-  els.btnLogout.hidden = !gateway;
-  els.btnLogout.textContent = isKorean(activeLang) ? '로그아웃' : 'Sign out';
-  els.tilesetSelect.hidden = gateway || !welcomed;
-  renderHud(
+  const showLobby = roomEndpoints.roomId !== null && !gateway;
+  const showLogout = gateway;
+  const approx = approxClockActive();
+  const logEntries = effectiveLogs();
+
+  if (els.tilesetSelect) {
+    els.tilesetSelect.hidden = gateway || !welcomed;
+  }
+  renderUtilityBar(
     els,
     {
       snapshot,
@@ -444,28 +496,24 @@ function updateUI() {
       connected,
       tilesetLoading,
       tilesetError,
+      gateway,
+      welcomed,
+      showLobby,
+      showLogout,
+      showUtilityBar: prefs.show_utility_bar,
     },
     {
       onWalk: () => sendCommand({ cmd: 'walk' }),
       onStop: () => sendCommand({ cmd: 'stop' }),
+      onToggleUtilityBar: () => toggleUtilityBar(),
+      onOpenMenu: () => toggleMenu(),
+      onOpenHelp: () => toggleHelp(),
+      onLobby: () => performLobbyNav(),
+      onLogout: () => performLogout(),
     },
   );
 
-  renderSidebar(
-    els,
-    {
-      snapshot,
-      role,
-      lang: activeLang,
-      inspect: inspectState,
-      logs,
-      usedSlots: cachedSlotsUsed,
-    },
-    {
-      onCommand: sendCommand,
-      onSelectSlot: (index) => sendCommand({ cmd: 'slot', index }),
-    },
-  );
+  renderSidebar(els, sidebarState(), sidebarHandlers);
 
   renderListModal(els.listModal, els.cursorBanner, snapshot, role, activeLang, {
     onCommand: sendCommand,
@@ -482,38 +530,118 @@ function updateUI() {
     onCommand: sendCommand,
   });
 
-  renderHelpModal(els.helpModal, helpOpen, activeLang, {
+  renderHelpModal(els.helpModal, helpOpen, activeLang, prefs.keymap, {
     onClose: () => {
       helpOpen = false;
       updateUI();
     },
   });
 
-  renderMenuModal(els.menuModal, menuOpen && !snapshot?.question, role, activeLang, {
-    onResume: () => {
-      menuOpen = false;
-      updateUI();
-    },
-    onSlots: () => {
-      menuOpen = false;
-      toggleSlots();
-    },
-    onHelp: () => {
-      menuOpen = false;
-      helpOpen = true;
-      updateUI();
-    },
-    onRestart: () => {
-      menuOpen = false;
-      sendCommand({ cmd: 'restart' });
-      updateUI();
-    },
-    onQuit: () => {
-      menuOpen = false;
-      sendCommand({ cmd: 'quit' });
+  renderLogModal(els.logModal, logOpen, logEntries, activeLang, approx, {
+    onClose: () => {
+      logOpen = false;
       updateUI();
     },
   });
+
+  renderActionMenuModal(
+    els.actionMenuModal,
+    actionMenuOpen && !snapshot?.question && !snapshot?.lesson && canSendCommand(role),
+    snapshot,
+    role,
+    activeLang,
+    actionMenuIndex,
+    {
+      onClose: () => {
+        actionMenuOpen = false;
+        updateUI();
+      },
+      onSelect: (index) => {
+        actionMenuIndex = index;
+        updateUI();
+      },
+      onCommand: (cmd) => {
+        actionMenuOpen = false;
+        sendCommand(cmd);
+        updateUI();
+      },
+    },
+  );
+
+  renderMenuModal(
+    els.menuModal,
+    {
+      open: menuOpen && !snapshot?.question && !snapshot?.lesson,
+      role,
+      prefs: { ...prefs, language: activeLang },
+      tilesets: serverTilesets,
+      locales: serverLocales,
+      sidebarStyle: prefs.sidebar_style,
+      keymapMode: prefs.keymap,
+      showUtilityBar: prefs.show_utility_bar,
+      gateway,
+      roomId: roomEndpoints.roomId,
+      connected,
+      usedSlots: cachedSlotsUsed,
+      snapshot,
+    },
+    {
+      onResume: () => {
+        menuOpen = false;
+        updateUI();
+      },
+      onSlots: () => {
+        menuOpen = false;
+        toggleSlots();
+      },
+      onSave: () => {
+        menuOpen = false;
+        sendCommand({ cmd: 'save' });
+        updateUI();
+      },
+      onLoad: () => {
+        menuOpen = false;
+        sendCommand({ cmd: 'load' });
+        updateUI();
+      },
+      onHelp: () => {
+        menuOpen = false;
+        helpOpen = true;
+        updateUI();
+      },
+      onLog: () => {
+        menuOpen = false;
+        logOpen = true;
+        updateUI();
+      },
+      onRestart: () => {
+        menuOpen = false;
+        sendCommand({ cmd: 'restart' });
+        updateUI();
+      },
+      onQuit: () => {
+        menuOpen = false;
+        sendCommand({ cmd: 'quit' });
+        updateUI();
+      },
+      onLobby: () => performLobbyNav(),
+      onLogout: () => performLogout(),
+      onTileset: (name) => loadTileset(name),
+      onLanguage: (nextLang) => setLanguage(nextLang),
+      onZoomIn: () => zoomBy(1),
+      onZoomOut: () => zoomBy(-1),
+      onCameraToggle: () => toggleCamera(),
+      onCameraCenter: () => centerCamera(),
+      onVolume: (nextVol) => setVolume(nextVol),
+      onSidebarStyle: (next) =>
+        typeof next === 'string' ? setSidebarStyle(next) : cycleSidebarStyleLocal(),
+      onKeymapMode: (next) =>
+        typeof next === 'string'
+          ? setKeymapMode(next)
+          : setKeymapMode(prefs.keymap === 'bn' ? 'crt' : 'bn'),
+      onToggleUtilityBar: () => toggleUtilityBar(),
+    },
+  );
 
   renderLessonModal(els.lessonModal, snapshot, role, {
     onCommand: sendCommand,
@@ -622,7 +750,43 @@ function setLanguage(nextLang) {
 
 function toggleHelp() {
   helpOpen = !helpOpen;
-  if (helpOpen) menuOpen = false;
+  if (helpOpen) {
+    menuOpen = false;
+    logOpen = false;
+    actionMenuOpen = false;
+  }
+  updateUI();
+}
+
+function toggleLog() {
+  logOpen = !logOpen;
+  if (logOpen) {
+    menuOpen = false;
+    helpOpen = false;
+    actionMenuOpen = false;
+  }
+  updateUI();
+}
+
+function toggleMenu() {
+  menuOpen = !menuOpen;
+  if (menuOpen) {
+    helpOpen = false;
+    logOpen = false;
+    actionMenuOpen = false;
+  }
+  updateUI();
+}
+
+function toggleActionMenu() {
+  if (!canSendCommand(role) || !snapshot?.map || snapshot?.mode !== 'move') return;
+  actionMenuOpen = !actionMenuOpen;
+  if (actionMenuOpen) {
+    actionMenuIndex = 0;
+    menuOpen = false;
+    helpOpen = false;
+    logOpen = false;
+  }
   updateUI();
 }
 
@@ -631,8 +795,48 @@ function toggleSlots() {
   const open = snapshot.status?.slots?.selected != null;
   const target = open ? null : (snapshot.status?.slots?.active ?? 0);
   helpOpen = false;
+  logOpen = false;
+  actionMenuOpen = false;
   menuOpen = false;
   sendCommand({ cmd: 'slot', index: target });
+}
+
+function setSidebarStyle(next) {
+  prefs.sidebar_style = normalizeSidebarStyle(next);
+  if (els.appShell) {
+    els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
+  }
+  savePreferences(getSafeStorage(window), prefs);
+  updateUI();
+  scheduleRender();
+}
+
+function cycleSidebarStyleLocal() {
+  setSidebarStyle(cycleSidebarStyle(prefs.sidebar_style));
+}
+
+function setKeymapMode(next) {
+  prefs.keymap = normalizeKeymapMode(next);
+  savePreferences(getSafeStorage(window), prefs);
+  updateUI();
+}
+
+function toggleUtilityBar() {
+  prefs.show_utility_bar = !prefs.show_utility_bar;
+  savePreferences(getSafeStorage(window), prefs);
+  updateUI();
+  scheduleRender();
+}
+
+function setVolume(raw) {
+  prefs.volume = Math.max(0, Math.min(100, Number(raw) || 0));
+  savePreferences(getSafeStorage(window), prefs);
+  if (els.volumeIcon) {
+    els.volumeIcon.textContent = prefs.volume > 0 ? '♪' : '✕';
+  }
+  if (els.volumeSlider && els.volumeSlider.value !== String(prefs.volume)) {
+    els.volumeSlider.value = String(prefs.volume);
+  }
 }
 
 function showPlayerConflictBanner() {
@@ -734,10 +938,11 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
   ) {
     if (
       document.activeElement instanceof HTMLElement &&
-      els.actionsGrid.contains(document.activeElement)
+      els.bnSidebar?.contains(document.activeElement)
     ) {
       document.activeElement.blur();
     }
+    actionMenuOpen = false;
   }
   lastMode = snapshot?.mode ?? null;
   hadModalOpen = modalOpen;
@@ -773,6 +978,9 @@ function handleServerMessage(msg) {
       reconnectAttempt = 0;
       playerConflict = false;
       helpOpen = false;
+      logOpen = false;
+      actionMenuOpen = false;
+      actionMenuIndex = 0;
       menuOpen = false;
       pendingStopSuppress = false;
       prevSnapshotAction = null;
@@ -829,7 +1037,11 @@ function handleServerMessage(msg) {
     case 'snapshot': {
       if (msg.reply === 'menu') {
         menuOpen = !menuOpen;
-        if (menuOpen) helpOpen = false;
+        if (menuOpen) {
+          helpOpen = false;
+          logOpen = false;
+          actionMenuOpen = false;
+        }
         applySnapshot(msg.snapshot, null);
         break;
       }
@@ -837,6 +1049,8 @@ function handleServerMessage(msg) {
         quitReceived = true;
         menuOpen = false;
         helpOpen = false;
+        logOpen = false;
+        actionMenuOpen = false;
         if (reconnectTimer !== null) {
           window.clearTimeout(reconnectTimer);
           reconnectTimer = null;
@@ -877,8 +1091,7 @@ function handleServerMessage(msg) {
         y: msg.y,
         text: localizeInspectText(msg.text ?? '', activeLang),
       };
-      els.inspectCoords.textContent = `${inspectState.x}, ${inspectState.y}`;
-      els.inspectText.textContent = inspectState.text || '—';
+      renderSidebar(els, sidebarState(), sidebarHandlers);
       break;
     }
   }
@@ -925,7 +1138,7 @@ function endAccess(message) {
   document.body.replaceChildren(panel);
 }
 
-els.btnLobby?.addEventListener('click', () => {
+function performLobbyNav() {
   quitReceived = true;
   if (reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
@@ -939,7 +1152,27 @@ els.btnLobby?.addEventListener('click', () => {
     }
   }
   window.location.assign('/');
-});
+}
+
+async function performLogout() {
+  if (!gateway || accessEnded) return;
+  if (els.btnLogout) els.btnLogout.disabled = true;
+  try {
+    const result = await fetch('/auth/logout', {
+      method: 'POST', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin',
+    });
+    const message = accessEndedMessage(result.ok ? 401 : result.status, activeLang);
+    if (message) {
+      endAccess(message);
+      return;
+    }
+  } catch {
+    // A lost request is not proof that the server retired this session.
+  }
+  if (els.btnLogout) els.btnLogout.disabled = false;
+  setStatusBanner(isKorean(activeLang) ? '로그아웃을 확인하지 못했습니다. 다시 시도하세요.'
+    : 'Could not confirm sign-out. Try again.', true);
+}
 
 // A history restore must authenticate again before drawing private state.
 window.addEventListener('pagehide', (event) => {
@@ -966,26 +1199,6 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted && !gateway && roomEndpoints.roomId !== null && !ws && !accessEnded && !quitReceived) {
     connect();
   }
-});
-
-els.btnLogout.addEventListener('click', async () => {
-  if (!gateway || accessEnded) return;
-  els.btnLogout.disabled = true;
-  try {
-    const result = await fetch('/auth/logout', {
-      method: 'POST', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin',
-    });
-    const message = accessEndedMessage(result.ok ? 401 : result.status, activeLang);
-    if (message) {
-      endAccess(message);
-      return;
-    }
-  } catch {
-    // A lost request is not proof that the server retired this session.
-  }
-  els.btnLogout.disabled = false;
-  setStatusBanner(isKorean(activeLang) ? '로그아웃을 확인하지 못했습니다. 다시 시도하세요.'
-    : 'Could not confirm sign-out. Try again.', true);
 });
 
 function connect() {
@@ -1154,30 +1367,25 @@ window.addEventListener(
   { passive: true },
 );
 
-// Top HUD controls
-els.tilesetSelect.addEventListener('change', () => {
+// Utility strip controls (toggle/menu/help/lobby/logout wired via renderUtilityBar .onclick)
+els.tilesetSelect?.addEventListener('change', () => {
+  if (!els.tilesetSelect) return;
   loadTileset(els.tilesetSelect.value);
   els.tilesetSelect.blur();
 });
-els.langSelect.addEventListener('change', () => {
+els.langSelect?.addEventListener('change', () => {
+  if (!els.langSelect) return;
   setLanguage(els.langSelect.value);
   els.langSelect.blur();
 });
-els.zoomOut.addEventListener('click', () => zoomBy(-1));
-els.zoomIn.addEventListener('click', () => zoomBy(1));
-els.cameraToggle.addEventListener('click', toggleCamera);
-els.cameraCenter.addEventListener('click', centerCamera);
-els.volumeSlider.addEventListener('input', () => {
-  prefs.volume = Math.max(0, Math.min(100, Number(els.volumeSlider.value) || 0));
-  savePreferences(getSafeStorage(window), prefs);
-  els.volumeIcon.textContent = prefs.volume > 0 ? '♪' : '✕';
+els.zoomOut?.addEventListener('click', () => zoomBy(-1));
+els.zoomIn?.addEventListener('click', () => zoomBy(1));
+els.cameraToggle?.addEventListener('click', toggleCamera);
+els.cameraCenter?.addEventListener('click', centerCamera);
+els.volumeSlider?.addEventListener('input', () => {
+  if (!els.volumeSlider) return;
+  setVolume(els.volumeSlider.value);
 });
-
-// Sidebar system buttons
-els.btnSave.addEventListener('click', () => sendCommand({ cmd: 'save' }));
-els.btnLoad.addEventListener('click', () => sendCommand({ cmd: 'load' }));
-els.btnRestart.addEventListener('click', () => sendCommand({ cmd: 'restart' }));
-els.btnQuit.addEventListener('click', () => sendCommand({ cmd: 'quit' }));
 
 // Canvas pointer interactions (hover inspect, drag-pan, click, wheel-zoom)
 els.mapCanvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
@@ -1262,11 +1470,21 @@ els.mapCanvas.addEventListener(
   { passive: false },
 );
 
-// Blur mouse-clicked HUD/sidebar/footer buttons so Enter/Space stay on the game.
+// Blur mouse-clicked utility/sidebar/footer buttons so Enter/Space stay on the game.
 document.addEventListener('click', (ev) => {
   if (ev.detail > 0 && ev.target instanceof Element) {
     const btn = ev.target.closest('button');
-    if (btn && (btn.closest('.hud-bar') || btn.closest('.sidebar') || btn.closest('.footer-bar'))) {
+    if (
+      btn &&
+      (btn.closest('.utility-strip') ||
+        btn.closest('.corner-bar') ||
+        btn.closest('.utility-corner') ||
+        btn.closest('.viewport-footer') ||
+        btn.closest('.bn-sidebar') ||
+        btn.closest('.sidebar') ||
+        btn.closest('.hud-bar') ||
+        btn.closest('.footer-bar'))
+    ) {
       btn.blur();
     }
   }
@@ -1279,6 +1497,116 @@ window.addEventListener('keyup', (ev) => {
 window.addEventListener('blur', () => {
   keyRepeatGuard.reset();
 });
+
+function closeTopLocalOverlay() {
+  if (helpOpen) {
+    helpOpen = false;
+    updateUI();
+    return true;
+  }
+  if (logOpen) {
+    logOpen = false;
+    updateUI();
+    return true;
+  }
+  if (actionMenuOpen) {
+    actionMenuOpen = false;
+    updateUI();
+    return true;
+  }
+  if (menuOpen) {
+    menuOpen = false;
+    updateUI();
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Handles keyboard navigation when the local Enter Action Menu is open.
+ * @param {KeyboardEvent} ev
+ */
+function handleActionMenuKey(ev) {
+  const actions = Array.isArray(snapshot?.actions) ? snapshot.actions : [];
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    actionMenuOpen = false;
+    updateUI();
+    return;
+  }
+  if (ev.key === 'ArrowUp' || ev.key === 'k') {
+    ev.preventDefault();
+    if (actions.length > 0) {
+      actionMenuIndex = (actionMenuIndex - 1 + actions.length) % actions.length;
+      updateUI();
+    }
+    return;
+  }
+  if (ev.key === 'ArrowDown' || ev.key === 'j') {
+    ev.preventDefault();
+    if (actions.length > 0) {
+      actionMenuIndex = (actionMenuIndex + 1) % actions.length;
+      updateUI();
+    }
+    return;
+  }
+  if (ev.key === 'Enter' || ev.key === '.') {
+    ev.preventDefault();
+    const chosen = actions[actionMenuIndex];
+    actionMenuOpen = false;
+    if (chosen?.pick) {
+      sendCommand(chosen.pick);
+    }
+    updateUI();
+    return;
+  }
+  if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    const matched = actions.find((a) => a?.key === ev.key);
+    if (matched?.pick) {
+      ev.preventDefault();
+      actionMenuOpen = false;
+      sendCommand(matched.pick);
+      updateUI();
+    }
+  }
+}
+
+function dispatchLocalAction(action) {
+  switch (action) {
+    case 'toggle_help':
+      toggleHelp();
+      break;
+    case 'toggle_log':
+      toggleLog();
+      break;
+    case 'toggle_action_menu':
+      toggleActionMenu();
+      break;
+    case 'open_menu':
+      toggleMenu();
+      break;
+    case 'toggle_language':
+      toggleLanguage();
+      break;
+    case 'toggle_slots':
+      toggleSlots();
+      break;
+    case 'toggle_camera':
+      toggleCamera();
+      break;
+    case 'cycle_tileset':
+      cycleTileset();
+      break;
+    case 'cycle_sidebar_style':
+      cycleSidebarStyleLocal();
+      break;
+    case 'center_camera':
+      centerCamera();
+      break;
+    case 'noop':
+      break;
+  }
+}
 
 // Keyboard handling with strict Snapshot.question repeat suppression.
 window.addEventListener('keydown', (ev) => {
@@ -1302,40 +1630,15 @@ window.addEventListener('keydown', (ev) => {
       return;
     }
     ev.preventDefault();
-    switch (action) {
-      case 'toggle_help':
-        toggleHelp();
-        break;
-      case 'toggle_language':
-        toggleLanguage();
-        break;
-      case 'toggle_camera':
-        toggleCamera();
-        break;
-      case 'cycle_tileset':
-        cycleTileset();
-        break;
-      case 'center_camera':
-        centerCamera();
-        break;
+    if (action === 'escape') {
+      if (!closeTopLocalOverlay()) {
+        menuOpen = true;
+        updateUI();
+      }
+      return;
     }
+    dispatchLocalAction(action);
     return;
-  }
-
-  // Close client-owned help/menu overlays on Escape or F1 before game commands.
-  if ((helpOpen || menuOpen) && !snapshot?.question) {
-    if (ev.key === 'Escape') {
-      ev.preventDefault();
-      helpOpen = false;
-      menuOpen = false;
-      updateUI();
-      return;
-    }
-    if (ev.key === 'F1') {
-      ev.preventDefault();
-      toggleHelp();
-      return;
-    }
   }
 
   // Top-priority confirmation modal always intercepts keys, ignoring repeats.
@@ -1344,7 +1647,7 @@ window.addEventListener('keydown', (ev) => {
     if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
       return;
     }
-    const mapped = translateDomKey(ev, snapshot);
+    const mapped = translateDomKey(ev, snapshot, { keymap: prefs.keymap });
     if (mapped?.kind === 'command') {
       sendCommand(mapped.command);
     }
@@ -1357,7 +1660,7 @@ window.addEventListener('keydown', (ev) => {
     if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
       return;
     }
-    const mapped = translateDomKey(ev, snapshot);
+    const mapped = translateDomKey(ev, snapshot, { keymap: prefs.keymap });
     if (mapped?.kind === 'command') {
       sendCommand(mapped.command);
     }
@@ -1367,42 +1670,89 @@ window.addEventListener('keydown', (ev) => {
   if (inInput) {
     return;
   }
-  if (target instanceof HTMLButtonElement && (ev.key === 'Enter' || ev.key === ' ')) {
-    return;
-  }
-  if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
+
+  // Local Action Menu navigation (opened via Enter on idle map in BN mode).
+  if (actionMenuOpen) {
+    handleActionMenuKey(ev);
     return;
   }
 
-  const mapped = translateDomKey(ev, snapshot);
+  // Unified cancel stack for client-owned overlays before server commands.
+  if (helpOpen || logOpen || menuOpen) {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeTopLocalOverlay();
+      return;
+    }
+    if (ev.key === 'F1' || (prefs.keymap === 'bn' && ev.key === '?')) {
+      ev.preventDefault();
+      toggleHelp();
+      return;
+    }
+    if (prefs.keymap === 'bn' && ev.key === 'P') {
+      ev.preventDefault();
+      toggleLog();
+      return;
+    }
+    if (ev.key === '}') {
+      ev.preventDefault();
+      cycleSidebarStyleLocal();
+      return;
+    }
+    if (menuOpen) {
+      return;
+    }
+  }
+
+  if (target instanceof HTMLButtonElement && (ev.key === 'Enter' || ev.key === ' ')) {
+    return;
+  }
+  if (
+    keyRepeatGuard.shouldIgnore(ev, snapshot, {
+      allowImePhysical: prefs.keymap === 'bn',
+    })
+  ) {
+    return;
+  }
+
+  // On Escape with active slot modal or auto-walk route, cancel those before menu.
+  if (ev.key === 'Escape') {
+    if (snapshot?.status?.slots?.selected != null) {
+      ev.preventDefault();
+      sendCommand({ cmd: 'slot', index: null });
+      return;
+    }
+    if (snapshot?.status?.route?.moving === true) {
+      ev.preventDefault();
+      sendCommand({ cmd: 'stop' });
+      return;
+    }
+  }
+
+  const mapped = translateDomKey(ev, snapshot, {
+    keymap: prefs.keymap,
+    onStairsDown: detectStairUnderPlayer(snapshot?.scene, 'down'),
+    onStairsUp: detectStairUnderPlayer(snapshot?.scene, 'up'),
+  });
   if (!mapped) return;
 
   if (mapped.kind === 'local') {
     ev.preventDefault();
-    switch (mapped.action) {
-      case 'toggle_help':
-        toggleHelp();
-        break;
-      case 'toggle_language':
-        toggleLanguage();
-        break;
-      case 'toggle_slots':
-        toggleSlots();
-        break;
-      case 'toggle_camera':
-        toggleCamera();
-        break;
-      case 'cycle_tileset':
-        cycleTileset();
-        break;
-      case 'center_camera':
-        centerCamera();
-        break;
-    }
+    dispatchLocalAction(mapped.action);
     return;
   }
 
-  if (ev.key.startsWith('Arrow') || ev.key === ' ' || ev.key === 'PageUp' || ev.key === 'PageDown' || ev.key === 'Home' || ev.key === 'End' || ev.key === 'Escape' || ev.key === 'Backspace') {
+  if (
+    ev.key.startsWith('Arrow') ||
+    ev.key === ' ' ||
+    ev.key === 'PageUp' ||
+    ev.key === 'PageDown' ||
+    ev.key === 'Home' ||
+    ev.key === 'End' ||
+    ev.key === 'Escape' ||
+    ev.key === 'Backspace' ||
+    ev.key === 'Tab'
+  ) {
     ev.preventDefault();
   }
   sendCommand(mapped.command);
@@ -1412,11 +1762,19 @@ window.addEventListener('resize', () => {
   scheduleRender();
 });
 
-if (typeof ResizeObserver === 'function' && els.messageLog) {
-  const logResizeObserver = new ResizeObserver(() => {
-    els.messageLog.scrollTop = els.messageLog.scrollHeight;
-  });
-  logResizeObserver.observe(els.messageLog);
+if (typeof ResizeObserver === 'function') {
+  if (els.viewportPane) {
+    const vpResizeObserver = new ResizeObserver(() => {
+      scheduleRender();
+    });
+    vpResizeObserver.observe(els.viewportPane);
+  }
+  if (els.messageLog) {
+    const logResizeObserver = new ResizeObserver(() => {
+      els.messageLog.scrollTop = els.messageLog.scrollHeight;
+    });
+    logResizeObserver.observe(els.messageLog);
+  }
 }
 
 // Refuse interactive gameplay & WebSocket connections when embedded in a frame.
