@@ -214,9 +214,8 @@ impl Languages {
         (language, notices)
     }
 
-    /// The base file, then each mod. Each is the first candidate that is a
-    /// regular file, and a broken one is reported and passed over.
-    fn read(&self, locale: &Locale, notices: &mut Vec<Notice>) -> Vec<catalog::Catalog> {
+    /// Candidate catalog folders and relative file paths for `locale`.
+    fn candidates(&self, locale: &Locale) -> Vec<(PathBuf, Vec<String>)> {
         let Some(root) = &self.root else {
             return Vec::new();
         };
@@ -233,6 +232,20 @@ impl Languages {
             let po = names.iter().map(|n| format!("{n}.po"));
             found.push((folder.join("lang"), mo.chain(po).collect()));
         }
+        found
+    }
+
+    /// Returns whether at least one `.mo` or `.po` catalog file exists on disk for `locale`.
+    pub fn has_catalog(&self, locale: &Locale) -> bool {
+        self.candidates(locale)
+            .into_iter()
+            .any(|(folder, names)| names.iter().any(|n| folder.join(n).is_file()))
+    }
+
+    /// The base file, then each mod. Each is the first candidate that is a
+    /// regular file, and a broken one is reported and passed over.
+    fn read(&self, locale: &Locale, notices: &mut Vec<Notice>) -> Vec<catalog::Catalog> {
+        let found = self.candidates(locale);
         let mut catalogs = Vec::new();
         for (folder, candidates) in found {
             let Some(name) = candidates.iter().find(|n| folder.join(n).is_file()) else {

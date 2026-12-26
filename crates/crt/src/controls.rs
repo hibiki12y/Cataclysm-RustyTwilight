@@ -1376,6 +1376,16 @@ impl<'a> Session<'a> {
                     self.next_exit();
                 } else {
                     self.guide = !self.guide;
+                    let (ko, en) = if self.guide {
+                        ("목표 경로 안내: 켬", "Objective guide: ON")
+                    } else {
+                        ("목표 경로 안내: 끔", "Objective guide: OFF")
+                    };
+                    self.notice = Some(Notice::Kept(crate::messages::Message::new(
+                        crate::view::marks::Tone::Good,
+                        ko,
+                        en,
+                    )));
                 }
                 self.mode = Mode::Move;
                 return Ok(());

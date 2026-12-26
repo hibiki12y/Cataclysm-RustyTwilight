@@ -20,7 +20,7 @@ impl Language {
             Regular => self.text("일반", "Regular"),
             Waist => self.text("허리", "Waist"),
             Outer => self.text("겉옷", "Outer"),
-            Belted => self.text("벨트", "Belted"),
+            Belted => self.text("외부 장착", "Belted"),
             Aura => self.text("오라", "Aura"),
         }
     }

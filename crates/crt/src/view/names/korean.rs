@@ -75,6 +75,13 @@ pub(super) const ITEMS: &[(&str, &str)] = &[
     ("grenade_emp", "EMP 수류탄"),
     ("EMPbomb", "EMP 폭탄"),
     ("scrambler", "스크램블러 수류탄"),
+    ("pockknife", "주머니칼"),
+    ("pants_cargo", "카고 바지"),
+    ("machete", "마체테"),
+    ("helmet_bike", "자전거 헬멧"),
+    ("iv_mutagen", "돌연변이 혈청"),
+    ("iv_mutagen_beast", "야수 혈청"),
+    ("iv_purifier", "정화 혈청"),
 ];
 
 #[cfg(test)]
@@ -142,7 +149,7 @@ mod tests {
         let mut ids: Vec<_> = ITEMS.iter().map(|(id, _)| *id).collect();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 73);
+        assert_eq!(ids.len(), 80);
         for id in ids {
             assert!(checkout().0.has_item(id), "{id}");
         }

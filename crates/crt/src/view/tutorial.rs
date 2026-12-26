@@ -30,12 +30,12 @@ macro_rules! lessons {
 lessons! {
     INTRO: "카타클리즘 튜토리얼에 오신 것을 환영합니다! 게임을 하는 동안 이런 안내가 나와 기본 조작을 알려 줍니다. {close_card} 키로 닫습니다.",
         "Welcome to the Cataclysm tutorial! As you play, notes like this one will guide you through the basic actions. Press {close_card} to close a note.";
-    MOVE: "화면의 '@'가 당신입니다. 이동 키: {moves}. 화살표 키도 됩니다. 제자리에서 기다리려면 '{wait}' 키를 누르십시오.",
-        "The '@' on the screen is you. Move with these keys: {moves}. The arrow keys work too. To wait in place, press '{wait}'.";
-    LOOK: "주변의 기호가 무엇인지 보려면 '{look}' 키로 둘러보십시오. 지형, 괴물, 물건을 알려 줍니다. '{menu}' 키는 지금 할 수 있는 행동을 모두 보여 줍니다.",
-        "To learn what the symbols mean, press '{look}' to look around: terrain, monsters and items. The '{menu}' key lists everything you can do now.";
-    OPEN: "옆의 '+'는 닫힌 문입니다. 그쪽으로 걸어가거나, '{open}' 키와 이동 키를 차례로 누르면 열립니다.",
-        "The '+' next to you is a closed door. Walk into it, or press '{open}' and then a movement key.";
+    MOVE: "캐릭터('@')가 당신입니다. 이동: {moves}·화살표·클릭. 대기: '{wait}'.",
+        "You are '@'. Move: {moves}, arrows, or click. Wait: '{wait}'.";
+    LOOK: "'{look}' 키로 주변을 살펴봅니다(웹: 마우스 올리기·우클릭). '{menu}': 행동 목록.",
+        "Press '{look}' to inspect tiles (browser: hover/right-click). '{menu}' lists actions.";
+    OPEN: "옆 닫힌 문('+')은 걸어가거나 '{open}'+이동 키로 엽니다.",
+        "Walk into the door ('+') or press '{open}' then a move key to open it.";
     CLOSE: "열린 문은 '{shut}' 키와 이동 키로 닫습니다. 문을 닫아 두면 괴물 무리를 크게 늦출 수 있습니다.",
         "Close an open door with '{shut}' and then a movement key. A closed door slows a crowd of monsters down a lot.";
     SMASH: "괴물은 대부분 닫힌 문을 부숴야 지나옵니다. 잠기거나 끼인 문은 거점 화면 '{homestead}'에서 '{bash}' 키와 방향으로 부술 수 있습니다.",
@@ -52,10 +52,10 @@ lessons! {
         "Damage often causes pain. As it grows, your stats drop and you slow down. Take a painkiller such as codeine, or wait it out.";
     RECOIL: "총을 쏘면 반동이 남아 명중률이 크게 떨어집니다. '{wait}' 키로 한 턴 쉬거나 걸으면 줄어듭니다. 힘이 셀수록 반동이 작습니다.",
         "Firing leaves recoil, which lowers your chance to hit. Wait a turn with '{wait}' or walk to shed it. Strength lowers recoil.";
-    BUTCHER: "죽인 괴물은 시체를 남기곤 합니다. 시체 위에서 전술 화면 '{tactics}'의 '{butcher}' 키로 도축합니다. 날붙이가 필요합니다. 좀비 고기는 대개 상해 있습니다.",
-        "A kill often leaves a corpse. Stand on it, open '{tactics}' and press '{butcher}' to butcher it. You need a blade. Zombie meat is tainted.";
-    STAIRS: "옆의 '>'는 내려가는 계단입니다. 계단에 올라서서 '{down}' 키를 누르면 내려갑니다. '<'는 올라가는 계단이며 '{up}' 키를 씁니다.",
-        "The '>' next to you leads down. Stand on it and press '{down}'. A '<' leads up; use '{up}' there.";
+    BUTCHER: "시체 위에서 '{tactics}' → 'C'(시체) → '{butcher}'로 시체 해체를 합니다. 날붙이 필요.",
+        "On a corpse, open '{tactics}' → 'C' (Corpses) → '{butcher}' to butcher. Blade needed.";
+    STAIRS: "내려가는 계단('>')에서 '{down}', 올라가는 계단('<')에서 '{up}' 키를 누르십시오.",
+        "Stand on '>' and press '{down}' to go down, or '<' and '{up}' to go up.";
     DARK_NO_FLASH: "이 아래는 캄캄합니다! 빛이 없으면 바로 옆 칸만 보입니다. '{up}' 키로 위로 올라가 손전등을 찾으십시오.",
         "It is dark down here! Without light you see one square around you. Press '{up}' to go back up and find a flashlight.";
     DARK: "이 아래는 캄캄합니다! 다행히 손전등이 있습니다. '{light}' 키로 켜십시오.",
@@ -80,7 +80,7 @@ lessons! {
         "A firearm! Guns are strong but need ammunition. They change its damage, and their dispersion affects hits. Some fire bursts.";
     GOT_AMMO: "탄약을 얻었습니다. 피해량은 보통 명중의 최대치이며 급소는 더 아픕니다. 방어구는 피해를 줄이고, 관통력이 높으면 덜 줄입니다. 사거리와 산포도 있습니다.",
         "Ammunition. Its damage is the most of a normal hit; critical hits do more. Armor lowers it, less so with high pierce. It has range and dispersion.";
-    WORE_ARMOR: "몸을 지켜 주는 옷을 입었습니다. 옷이 막는 피해는 타격과 베기입니다. 괴물은 대부분 타격이지만 베기가 더 치명적이며, 총알도 베기로 칩니다.",
+    WORE_ARMOR: "몸을 지켜 주는 옷을 입었습니다. 옷이 막는 피해는 타격과 절단입니다. 괴물은 대부분 타격이지만 절단이 더 치명적이며, 총알도 절단으로 칩니다.",
         "You put on protective clothing. It defends against bashing and cutting. Most monsters bash, but cutting is deadlier. Bullets count as cutting.";
     WORE_STORAGE: "수납 공간이 큰 옷을 입었습니다. 훨씬 많이 지닐 수 있지만 무게 한도는 힘에 달려 있습니다. 몸놀림은 조금 둔해집니다. 캐릭터 화면: '{character}'.",
         "You put on clothing with ample storage. You can carry much more, though strength limits the weight. It also encumbers you. See '{character}'.";

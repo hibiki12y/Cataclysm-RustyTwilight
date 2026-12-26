@@ -302,13 +302,13 @@ impl View {
                 )
             } else if w.smart_purification_enabled() {
                 tr(
-                    "V 변이  A 능동  D 투약  Y 선택 정화  [ ] 이동",
-                    "V traits A abilities D doses Y purify [ ] tabs",
+                    "V 변이 A 능동 D 투약 Y 선택 정화 B/I/F S/M [ ]",
+                    "V traits A abil D doses Y purify B/I/F S/M [ ]",
                 )
             } else if w.mutation_powers_enabled() {
                 tr(
-                    "V 변이  A 능동 변이  D 투약  B 생체  [ ] 이동",
-                    "V traits A abilities D doses B implants [ ] tabs",
+                    "V 변이  A 능동  D 투약  B/I/F 생체  S/M 마법  [ ] 탭",
+                    "V traits A abil D doses B/I/F CBM S/M magic [ ] tabs",
                 )
             } else if w.surgery_enabled() && w.magic_enabled() {
                 tr(
@@ -334,21 +334,24 @@ impl View {
             self.paint(
                 MINT,
                 line(&{
-                    let mut text = format!(
-                        "{} {}/{} J",
-                        tr("전력", "Power"),
-                        w.bionic_power_j(),
-                        w.bionic_capacity_j()
-                    );
+                    let mut parts = Vec::new();
+                    if w.bionic_capacity_j() > 0 {
+                        parts.push(format!(
+                            "{} {}/{} J",
+                            tr("전력", "Power"),
+                            w.bionic_power_j(),
+                            w.bionic_capacity_j()
+                        ));
+                    }
                     if w.magic_enabled() {
-                        text.push_str(&format!(
-                            "   {} {}/{}",
+                        parts.push(format!(
+                            "{} {}/{}",
                             tr("마나", "Mana"),
                             w.mana(),
                             w.max_mana()
                         ));
                     }
-                    text
+                    parts.join("   ")
                 }),
             ),
         ];
@@ -685,7 +688,7 @@ impl View {
                     e.weight_capacity_modifier
                 ));
                 tr(
-                    "변이 효과는 자동 적용됩니다. D 섭취",
+                    "변이 효과는 자동 적용됩니다. D 투약",
                     "Traits apply automatically. D for doses",
                 )
             }
@@ -900,7 +903,7 @@ impl View {
                                         ));
                                         details.push(format!(
                                             "{} -{} kcal  {} +{}  {} +{}",
-                                            tr("회당", "Each"),
+                                            tr("시도당", "Per roll"),
                                             cat.iv_hunger.saturating_mul(10),
                                             tr("갈증", "Thirst"),
                                             cat.iv_thirst,
@@ -1685,17 +1688,41 @@ impl View {
             };
             lines.push(self.paint(color, line(&format!("{marker} {}   {label}", i + 1))));
         }
-        for detail in details.into_iter().take(3) {
-            lines.push(line(&detail));
+        let reserved = 6 + usize::from(menu.blocked);
+        let detail_budget = usize::from(rows).saturating_sub(lines.len() + reserved);
+        let mut detail_used = 0usize;
+        for detail in details {
+            for wrapped in super::panels::wrap(&detail, width) {
+                if detail_used >= detail_budget {
+                    break;
+                }
+                lines.push(format!("  {wrapped}"));
+                detail_used += 1;
+            }
+            if detail_used >= detail_budget {
+                break;
+            }
         }
         if menu.blocked {
-            lines.push(self.paint(
-                DANGER,
-                line(tr(
+            let reason = match menu.blocked_reason {
+                Some("passive") => tr(
+                    "사용할 수 없습니다. 패시브 모듈입니다. 시간은 흐르지 않았습니다.",
+                    "Action unavailable. Passive implant. No time spent.",
+                ),
+                Some("power") => tr(
+                    "사용할 수 없습니다. 전력이 부족합니다. 시간은 흐르지 않았습니다.",
+                    "Action unavailable. Not enough power. No time spent.",
+                ),
+                Some("target") => tr(
+                    "사용할 수 없습니다. 유효한 대상이 없습니다. 시간은 흐르지 않았습니다.",
+                    "Action unavailable. No valid target. No time spent.",
+                ),
+                _ => tr(
                     "사용할 수 없습니다. 시간은 흐르지 않았습니다.",
                     "Action unavailable. No time spent.",
-                )),
-            ));
+                ),
+            };
+            lines.push(self.paint(DANGER, line(reason)));
         }
         #[cfg(feature = "lua")]
         let lua_help = (menu.device.is_some() || menu.hair.is_some()).then(|| {
@@ -1710,7 +1737,7 @@ impl View {
         let help = lua_help.as_deref().unwrap_or(help);
         lines.push(self.paint(MINT, line(help)));
         lines.push(line(tr(
-            "[ ] 페이지   J/K 또는 번호 선택   Esc 닫기",
+            "[ ] 탭 이동   J/K 또는 번호 선택   Esc 닫기",
             "[ ] tabs   J/K or number select   Esc close",
         )));
         lines.push(line(tr(

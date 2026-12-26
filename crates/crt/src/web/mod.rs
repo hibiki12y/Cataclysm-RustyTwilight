@@ -37,6 +37,7 @@ use crate::{
         walk::Walk,
         Desk, Refused, Reply,
     },
+    compat::Notice,
     controls::Session,
     translate::{Languages, Locale, LOCALES},
     view::{snapshot::Snapshot, Language, View},
@@ -146,6 +147,15 @@ enum ReplyCode {
     Quit,
 }
 
+/// Locale metadata advertised in `ServerMsg::Welcome`, including whether a
+/// local translation catalog is present on disk (`en_US` and `ko_KR` are built-in).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct LocaleInfo {
+    id: &'static str,
+    name: &'static str,
+    available: bool,
+}
+
 /// Server-to-client WebSocket JSON envelope.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -154,7 +164,7 @@ enum ServerMsg<'a> {
         role: Role,
         default_tileset: &'static str,
         tilesets: &'static [&'static str; 9],
-        locales: &'static [Locale; 13],
+        locales: &'a [LocaleInfo],
         snapshot: WireSnapshot<'a>,
     },
     Snapshot {
@@ -218,7 +228,7 @@ enum Outbound {
     Frame(Arc<[u8]>),
     Ping,
     Pong(Vec<u8>),
-    Close(u16),
+    Close(u16, &'static str),
 }
 
 struct Viewer {
@@ -355,8 +365,21 @@ fn send_json(viewer: &Viewer, msg: &ServerMsg<'_>) -> bool {
     viewer.try_send(Outbound::Frame(Arc::from(bytes)))
 }
 
+fn close_reason(code: u16) -> &'static str {
+    match code {
+        1000 => "closing",
+        1001 => "idle timeout",
+        1002 => "protocol error",
+        1003 => "unsupported command",
+        1007 => "invalid utf-8",
+        1008 => "rate limit",
+        1009 => "message too large",
+        _ => "",
+    }
+}
+
 fn close_viewer(viewer: &mut Viewer, code: u16, graceful: bool) {
-    if graceful && viewer.try_send(Outbound::Close(code)) {
+    if graceful && viewer.try_send(Outbound::Close(code, close_reason(code))) {
         viewer.graceful_close = true;
         viewer.out_tx.take();
     } else {
@@ -409,8 +432,12 @@ fn write_ws_loop(
             Outbound::Pong(payload) => {
                 write_all_deadline(&mut stream, &ws::encode_pong(&payload), deadline)
             }
-            Outbound::Close(code) => {
-                let _ = write_all_deadline(&mut stream, &ws::encode_close(code), deadline);
+            Outbound::Close(code, reason) => {
+                let _ = write_all_deadline(
+                    &mut stream,
+                    &ws::encode_close_reason(code, reason),
+                    deadline,
+                );
                 let _ = stream.shutdown(Shutdown::Write);
                 return;
             }
@@ -443,15 +470,29 @@ fn reject_busy(stream: TcpStream) {
     reject_status(stream, 503, "Service Unavailable");
 }
 
+struct ConnCtx<'a> {
+    local_addr: SocketAddr,
+    roots: &'a StaticRoots,
+    allowed_hosts: &'a AllowedHosts,
+    player_connected: &'a AtomicBool,
+    default_locale_id: &'static str,
+    http_read_timeout: Duration,
+}
+
 fn handle_connection(
     mut stream: TcpStream,
-    local_addr: SocketAddr,
-    roots: &StaticRoots,
-    allowed_hosts: &AllowedHosts,
+    ctx: ConnCtx<'_>,
     tx: &SyncSender<Event>,
-    http_read_timeout: Duration,
     guard: ConnGuard,
 ) {
+    let ConnCtx {
+        local_addr,
+        roots,
+        allowed_hosts,
+        player_connected,
+        default_locale_id,
+        http_read_timeout,
+    } = ctx;
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(http_read_timeout));
     let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
@@ -477,6 +518,12 @@ fn handle_connection(
     };
     if !http::is_allowed_host_with_extra(host, local_addr, allowed_hosts) {
         let _ = http::write_error(&mut stream, 403, "Forbidden", "");
+        return;
+    }
+    if req.path == "/api/status" {
+        let connected = player_connected.load(Ordering::Acquire);
+        let body = format!("{{\"player_connected\":{connected},\"lang\":\"{default_locale_id}\"}}");
+        let _ = http::serve_json(&mut stream, &req.method, &body);
         return;
     }
     if req.path == "/ws" {
@@ -642,40 +689,91 @@ fn read_ws_loop(ctx: ReadLoopCtx<'_>) {
     });
 }
 
-fn flush_saves(game: &Session<'_>, storage: &mut Storage<'_, '_>, save_on_exit: bool) {
-    if let Err(err) = storage.autosave.flush() {
-        eprintln!("crt --web autosave flush failed: {err:#}");
+/// Keep automatic checkpoints separate from every named web slot and its backup.
+fn check_web_saves(storage: &Storage<'_, '_>) -> Result<()> {
+    for path in &Slots::new(storage.manual.path).paths {
+        storage
+            .autosave
+            .check_alternate(path, None)
+            .context("--web requires separate manual and automatic save paths")?;
     }
+    Ok(())
+}
+
+/// A resumed autosave has no record of the previous manual slot. Wait for a
+/// successful manual save or load before writing to a manual slot on exit.
+fn save_active(game: &Session<'_>, slots: &Slots, storage: &Storage<'_, '_>) -> Result<()> {
+    if !slots.manual_chosen && storage.autosave.loaded_from_auto(storage.load)? {
+        return Ok(());
+    }
+    let path = slots.active_path();
+    if path != storage.manual.path {
+        storage.autosave.check_alternate(path, storage.load)?;
+    }
+    let target = checkpoint::Slot {
+        path,
+        ..*storage.manual
+    };
+    storage.autosave.save_slot(&target, game)
+}
+
+/// Attempt both destinations even after an error. A failed disconnect stays
+/// dirty for a retry, and a failed final write must reach the launching process.
+fn flush_saves(
+    game: &Session<'_>,
+    slots: &Slots,
+    storage: &Storage<'_, '_>,
+    save_on_exit: bool,
+) -> Result<()> {
+    let pending = storage.autosave.flush().context("flushing web autosave");
     if game.mission.phase == crate::mission::Phase::Dead {
-        return;
+        return pending;
     }
-    if save_on_exit {
-        if let Err(err) = storage.autosave.save_slot(storage.manual, game) {
-            eprintln!("crt --web save failed: {err:#}");
+    let manual = if save_on_exit {
+        save_active(game, slots, storage).context("saving active web slot")
+    } else {
+        Ok(())
+    };
+    let automatic = storage.autosave.save(game);
+    pending.and(manual).and(automatic)
+}
+
+/// A listener address approved before loading a world or opening a socket.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct WebBind(SocketAddr);
+
+impl WebBind {
+    /// Require a separate opt-in for every non-loopback address, including wildcards.
+    pub(crate) fn from_cli(
+        addr: Option<SocketAddr>,
+        allow_remote: bool,
+    ) -> Result<Option<Self>, Notice> {
+        match addr {
+            None if allow_remote => Err(Notice::new(
+                "--web-allow-remote는 --web과 함께 사용하세요",
+                "--web-allow-remote requires --web",
+            )),
+            Some(addr) if !addr.ip().is_loopback() && !allow_remote => Err(Notice::new(
+                "웹 서버에는 인증과 TLS가 없습니다. 로컬 플레이에는 --web을 쓰세요. 루프백 외 주소에는 --web-allow-remote가 필요합니다",
+                "crt --web has no authentication or TLS. Use --web for local play. Non-loopback addresses require --web-allow-remote",
+            )),
+            _ => Ok(addr.map(Self)),
         }
     }
-    if let Err(err) = storage.autosave.save(game) {
-        eprintln!("crt --web autosave failed: {err:#}");
-    }
 }
 
-/// Binds a TCP listener for the web server (supports `:0` ephemeral port).
-pub(crate) fn bind(addr: SocketAddr) -> io::Result<TcpListener> {
-    TcpListener::bind(addr)
-}
-
-/// Runs the HTTP/WebSocket server loop on `addr_str`, printing the listening
-/// URL to `stderr` only.
+/// Runs the HTTP/WebSocket server, printing the listening URL to `stderr` only.
 pub(crate) fn serve<'a>(
-    addr_str: &str,
+    WebBind(addr): WebBind,
     game: &mut Session<'a>,
     config: WebConfig,
     storage: &mut Storage<'a, '_>,
 ) -> Result<()> {
-    let addr: SocketAddr = addr_str
-        .parse()
-        .with_context(|| format!("invalid --web address {addr_str:?} (expected HOST:PORT)"))?;
-    let listener = bind(addr).with_context(|| format!("cannot bind --web on {addr}"))?;
+    if config.save_on_exit {
+        check_web_saves(storage)?;
+    }
+    let listener =
+        TcpListener::bind(addr).with_context(|| format!("cannot bind --web on {addr}"))?;
     let local = listener.local_addr()?;
     if let Some(warning) = non_loopback_warning(local) {
         eprintln!("{warning}");
@@ -691,7 +789,7 @@ pub(crate) fn serve<'a>(
 }
 
 /// Runs the server on an already-bound listener until `Quit` or `shutdown`.
-pub(crate) fn serve_on<'a>(
+fn serve_on<'a>(
     listener: TcpListener,
     game: &mut Session<'a>,
     config: WebConfig,
@@ -728,12 +826,21 @@ fn serve_on_with_timeouts<'a>(
     for notice in notices {
         eprintln!("{}", notice.text(default_lang));
     }
+    let locale_infos: Vec<LocaleInfo> = LOCALES
+        .iter()
+        .map(|l| LocaleInfo {
+            id: l.id,
+            name: l.name,
+            available: matches!(l.id, "en_US" | "ko_KR") || config.languages.has_catalog(l),
+        })
+        .collect();
     game.set_export_language(default_lang);
 
     let mut slots = Slots::new(storage.manual.path);
     let mut walk: Option<Walk> = None;
     let mut last_reply: Option<Reply> = None;
     let mut player_id: Option<u64> = None;
+    let player_connected = Arc::new(AtomicBool::new(false));
     let mut next_id: u64 = 1;
     let mut needs_flush = true;
     let mut last_manual_save: Option<Instant> = None;
@@ -754,7 +861,9 @@ fn serve_on_with_timeouts<'a>(
         let accept_shutdown = Arc::clone(&shutdown);
         let accept_tx = tx.clone();
         let accept_conns = Arc::clone(&active_conns);
+        let accept_player_connected = Arc::clone(&player_connected);
         let http_read_timeout = timeouts.http_read_timeout;
+        let default_locale_id = initial_locale.id;
         scope.spawn(move || {
             while !accept_shutdown.load(Ordering::Acquire) {
                 match listener.accept() {
@@ -767,15 +876,20 @@ fn serve_on_with_timeouts<'a>(
                         }
                         let guard = ConnGuard(Arc::clone(&accept_conns));
                         let conn_tx = accept_tx.clone();
+                        let conn_player = Arc::clone(&accept_player_connected);
                         scope.spawn(move || {
                             let _ = catch_unwind(AssertUnwindSafe(move || {
                                 handle_connection(
                                     stream,
-                                    local_addr,
-                                    roots,
-                                    allowed_hosts,
+                                    ConnCtx {
+                                        local_addr,
+                                        roots,
+                                        allowed_hosts,
+                                        player_connected: &conn_player,
+                                        default_locale_id,
+                                        http_read_timeout,
+                                    },
                                     &conn_tx,
-                                    http_read_timeout,
                                     guard,
                                 );
                             }));
@@ -800,16 +914,20 @@ fn serve_on_with_timeouts<'a>(
                              needs_flush: &mut bool,
                              snapshot_cache: &mut SnapshotCache,
                              game: &Session<'a>,
+                             slots: &Slots,
                              storage: &mut Storage<'a, '_>| {
             if let Some(mut viewer) = viewers.remove(&id) {
                 close_viewer(&mut viewer, close_code, graceful);
             }
             if *player_id == Some(id) {
                 *player_id = None;
+                player_connected.store(false, Ordering::Release);
                 *walk = None;
                 if *needs_flush {
-                    flush_saves(game, storage, config.save_on_exit);
-                    *needs_flush = false;
+                    match flush_saves(game, slots, storage, config.save_on_exit) {
+                        Ok(()) => *needs_flush = false,
+                        Err(err) => eprintln!("crt --web save failed: {err:#}"),
+                    }
                 }
                 snapshot_cache.clear();
             }
@@ -890,6 +1008,7 @@ fn serve_on_with_timeouts<'a>(
                         &mut needs_flush,
                         &mut snapshot_cache,
                         game,
+                        &slots,
                         storage,
                     );
                 }
@@ -948,7 +1067,7 @@ fn serve_on_with_timeouts<'a>(
                         role,
                         default_tileset: DEFAULT_TILESET,
                         tilesets: &TILESETS,
-                        locales: &LOCALES,
+                        locales: &locale_infos,
                         snapshot: encoder.encode_for_role(snap, role == Role::Watch),
                     };
                     let Some(welcome_frame) = encode_json_frame(&welcome) else {
@@ -962,6 +1081,7 @@ fn serve_on_with_timeouts<'a>(
                     }
                     if role == Role::Player {
                         player_id = Some(id);
+                        player_connected.store(true, Ordering::Release);
                     }
                     let now = Instant::now();
                     let last_seen_ms = Arc::new(AtomicU64::new(elapsed_ms(started)));
@@ -1025,6 +1145,7 @@ fn serve_on_with_timeouts<'a>(
                             &mut needs_flush,
                             &mut snapshot_cache,
                             game,
+                            &slots,
                             storage,
                         );
                     }
@@ -1040,6 +1161,7 @@ fn serve_on_with_timeouts<'a>(
                         &mut needs_flush,
                         &mut snapshot_cache,
                         game,
+                        &slots,
                         storage,
                     );
                 }
@@ -1063,6 +1185,7 @@ fn serve_on_with_timeouts<'a>(
                                 &mut needs_flush,
                                 &mut snapshot_cache,
                                 game,
+                                &slots,
                                 storage,
                             );
                             continue;
@@ -1090,6 +1213,7 @@ fn serve_on_with_timeouts<'a>(
                                     &mut needs_flush,
                                     &mut snapshot_cache,
                                     game,
+                                    &slots,
                                     storage,
                                 );
                             }
@@ -1118,6 +1242,7 @@ fn serve_on_with_timeouts<'a>(
                                     &mut needs_flush,
                                     &mut snapshot_cache,
                                     game,
+                                    &slots,
                                     storage,
                                 );
                             }
@@ -1149,6 +1274,7 @@ fn serve_on_with_timeouts<'a>(
                                             &mut needs_flush,
                                             &mut snapshot_cache,
                                             game,
+                                            &slots,
                                             storage,
                                         );
                                     }
@@ -1192,6 +1318,7 @@ fn serve_on_with_timeouts<'a>(
                                     &mut needs_flush,
                                     &mut snapshot_cache,
                                     game,
+                                    &slots,
                                     storage,
                                 );
                             }
@@ -1213,7 +1340,7 @@ fn serve_on_with_timeouts<'a>(
                                             viewer.language,
                                         );
                                         let refused = ServerMsg::Refused {
-                                            code: Refused::NotNow,
+                                            code: Refused::ReadOnly,
                                             snapshot: viewer.encoder.encode_for_role(snap, true),
                                         };
                                         if !send_json(viewer, &refused) {
@@ -1232,6 +1359,7 @@ fn serve_on_with_timeouts<'a>(
                                         &mut needs_flush,
                                         &mut snapshot_cache,
                                         game,
+                                        &slots,
                                         storage,
                                     );
                                 }
@@ -1268,6 +1396,7 @@ fn serve_on_with_timeouts<'a>(
                                             &mut needs_flush,
                                             &mut snapshot_cache,
                                             game,
+                                            &slots,
                                             storage,
                                         );
                                     }
@@ -1332,6 +1461,7 @@ fn serve_on_with_timeouts<'a>(
                                             &mut needs_flush,
                                             &mut snapshot_cache,
                                             game,
+                                            &slots,
                                             storage,
                                         );
                                     }
@@ -1363,6 +1493,7 @@ fn serve_on_with_timeouts<'a>(
                                                 &mut needs_flush,
                                                 &mut snapshot_cache,
                                                 game,
+                                                &slots,
                                                 storage,
                                             );
                                         }
@@ -1407,6 +1538,7 @@ fn serve_on_with_timeouts<'a>(
                                             &mut needs_flush,
                                             &mut snapshot_cache,
                                             game,
+                                            &slots,
                                             storage,
                                         );
                                     }
@@ -1430,7 +1562,7 @@ fn serve_on_with_timeouts<'a>(
     });
 
     if needs_flush {
-        flush_saves(game, storage, config.save_on_exit);
+        flush_saves(game, &slots, storage, config.save_on_exit)?;
     }
     result
 }

@@ -480,11 +480,15 @@ impl View {
                 now.precipitation
             )),
             line(&format!(
-                "{} {:+}   {} −{}   {} +{}",
+                "{} {:+}   {} {}   {} +{}",
                 tr("광량", "Light"),
                 now.light_modifier,
                 tr("소음", "Sound"),
-                now.sound_attenuation,
+                if now.sound_attenuation == 0 {
+                    "0".to_owned()
+                } else {
+                    format!("−{}", now.sound_attenuation)
+                },
                 tr("산포", "Dispersion"),
                 now.ranged_penalty
             )),
@@ -631,8 +635,7 @@ impl View {
             let time_text = if world.shows_exact_time() {
                 format!("{:02}:{:02}", time.hour, time.minute)
             } else {
-                crt_core::World::approx_time_label(time, matches!(self.language, Language::Ko))
-                    .to_owned()
+                crt_core::World::approx_time_label(time, self.language.korean()).to_owned()
             };
             let temp_text = if world.shows_temperature() {
                 format!("{:.1}°C", forecast.temperature_c)

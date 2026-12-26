@@ -409,6 +409,8 @@ impl View {
                 format!("({},{})", p.x, p.y)
             } else if it.equipped {
                 tr("장착", "Equipped").into()
+            } else if world.load().storage_ml == 0 {
+                tr("휴대", "Carried").into()
             } else {
                 tr("가방", "Bag").into()
             };
@@ -597,7 +599,12 @@ impl View {
                 let tool = self
                     .language
                     .item_name_by_id(world.map().catalog(), &c.tool);
-                let cost = format!("  {tool} −{} {}s", t.charges, seconds(u64::from(t.moves)));
+                let cost = format!(
+                    "  | M {} {tool} −{} {}s",
+                    tr("수선", "Mend"),
+                    t.charges,
+                    seconds(u64::from(t.moves))
+                );
                 let name = fit_name(name, width.saturating_sub(prefix.width() + cost.width()));
                 format!("{prefix}{name}{cost}")
             } else {

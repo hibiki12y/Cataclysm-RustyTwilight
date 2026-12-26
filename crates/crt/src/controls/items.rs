@@ -796,8 +796,20 @@ impl Session<'_> {
                     self.menu.typing_id = false;
                     self.menu.count = None;
                     self.menu.confirm_meal = true;
-                } else {
+                } else if world.consume_cost(id).is_some()
+                    || world.food(id).is_some()
+                    || world
+                        .instance(id)
+                        .and_then(|it| world.item_definition(it.kind))
+                        .is_some_and(|d| d.kind == "COMESTIBLE")
+                {
                     self.act(key, Action::Consume(id));
+                } else {
+                    self.announce(super::Notice::Kept(crate::messages::Message::new(
+                        crate::view::marks::Tone::Warn,
+                        "먹거나 마실 수 없는 물건입니다.",
+                        "That item cannot be eaten or drunk.",
+                    )));
                 }
             }
             ('@', None) if carried && world.ranged_enabled() => {

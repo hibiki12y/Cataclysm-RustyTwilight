@@ -477,7 +477,12 @@ impl View {
 
     /// A missing detachable magazine has no capacity. A bow with a ready
     /// pack instead draws its next arrow directly from inventory.
-    fn ammo_text(&self, world: &World, gun: &RangedWeaponState, compact: bool) -> String {
+    pub(super) fn ammo_text(
+        &self,
+        world: &World,
+        gun: &RangedWeaponState,
+        compact: bool,
+    ) -> String {
         let tr = |ko, en| self.language.text(ko, en);
         if world.mech_weapon() == Some(world.item_id(gun.weapon)) {
             let charge = world.mech_charge().unwrap_or(0);

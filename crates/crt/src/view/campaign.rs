@@ -589,7 +589,7 @@ impl View {
             if game.stair_guide_enabled() {
                 self.paint(AMBER, tr("* 선택한 계단", "* Selected stairs"))
             } else {
-                self.paint(AMBER, tr("[ ] 선택한 출구", "[ ] Selected exit"))
+                self.paint(AMBER, tr("[*] 선택한 출구", "[*] Selected exit"))
             },
             if game.levels_enabled() {
                 tr("[ 아래로   ] 위로", "[ down   ] up").into()

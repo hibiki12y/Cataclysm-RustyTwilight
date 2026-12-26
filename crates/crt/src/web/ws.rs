@@ -357,7 +357,7 @@ pub(crate) fn read_frame_with(
     read_frame_with_deadline(reader, pending_text, WS_MESSAGE_DEADLINE, should_stop)
 }
 
-/// Configurable-deadline variant of [`read_frame_with`].
+/// Reads a WebSocket frame with a configurable deadline for each message.
 pub(crate) fn read_frame_with_deadline(
     reader: &mut impl Read,
     pending_text: &mut Option<PendingText>,
@@ -534,8 +534,17 @@ pub(crate) fn encode_pong(payload: &[u8]) -> Vec<u8> {
     encode_frame(0x0a, &payload[..len])
 }
 
-pub(crate) fn encode_close(code: u16) -> Vec<u8> {
-    encode_frame(0x08, &code.to_be_bytes())
+/// Encodes an RFC 6455 Close frame with a code and optional UTF-8 reason
+/// (truncated to 123 bytes so the control frame fits in 125 bytes).
+pub(crate) fn encode_close_reason(code: u16, reason: &str) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(2 + reason.len().min(123));
+    payload.extend_from_slice(&code.to_be_bytes());
+    let mut end = reason.len().min(123);
+    while end > 0 && !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    payload.extend_from_slice(&reason.as_bytes()[..end]);
+    encode_frame(0x08, &payload)
 }
 
 /// Writes an unmasked server-to-client frame per RFC 6455.

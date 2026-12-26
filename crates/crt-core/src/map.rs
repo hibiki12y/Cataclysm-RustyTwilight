@@ -309,6 +309,22 @@ impl<'a> Map<'a> {
         }
     }
 
+    /// Marks every tile on a synthetic indoor floor (such as the Z0 tutorial
+    /// house) as receiving ambient daylight without altering terrain IDs.
+    pub fn light_interior(&mut self) {
+        let mut changed = false;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                if self.daylit.insert((x, y)) {
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.topology_epoch = self.topology_epoch.wrapping_add(1);
+        }
+    }
+
     pub(crate) fn outdoors(&self, p: Point) -> bool {
         self.elevation >= 0 && self.admits_daylight(p) && self.overhead_at(p).is_none()
     }

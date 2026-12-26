@@ -2342,12 +2342,21 @@ impl View {
             if let Some(hint) = prompt {
                 lines.push(line(hint));
             }
-            for text in dialogue
-                .iter()
-                .skip(menu.index)
-                .take(space.saturating_sub(2 + usize::from(prompt.is_some())))
-            {
+            let max_lines = space.saturating_sub(2 + usize::from(prompt.is_some()));
+            let shown_slice: Vec<_> = dialogue.iter().skip(menu.index).take(max_lines).collect();
+            for text in &shown_slice {
                 lines.push(line(text));
+            }
+            if menu.index + shown_slice.len() < dialogue.len() {
+                lines.push(self.paint(
+                    DIM,
+                    line(&format!(
+                        "… ({}/{}, {})",
+                        menu.index + shown_slice.len(),
+                        dialogue.len(),
+                        tr("J/K 스크롤", "J/K scroll")
+                    )),
+                ));
             }
         }
         if menu.blocked {

@@ -580,6 +580,21 @@ fn live_loopback_ws_player_watcher_inspect_restart_and_saves() {
         assert_eq!(welcome["default_tileset"], DEFAULT_TILESET);
         assert_eq!(welcome["tilesets"], json!(TILESETS));
         assert_eq!(welcome["locales"].as_array().unwrap().len(), 13);
+        let en_entry = welcome["locales"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == "en_US")
+            .unwrap();
+        assert_eq!(en_entry["available"], true);
+        let (st_status, _, st_body) = http_request(
+            addr,
+            "GET /api/status HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        assert!(st_status.starts_with("HTTP/1.1 200 "), "{st_status}");
+        let status_json: Value = serde_json::from_slice(&st_body).unwrap();
+        assert_eq!(status_json["player_connected"], true);
+        assert!(status_json["lang"].is_string());
         assert_no_path_leak(&welcome, &secrets);
         let start_action = welcome["snapshot"]["action"].as_u64().unwrap();
 
@@ -593,11 +608,11 @@ fn live_loopback_ws_player_watcher_inspect_restart_and_saves() {
         assert_eq!(watch1.recv_json()["role"], "watch");
         assert_eq!(watch2.recv_json()["role"], "watch");
 
-        // Watcher command is refused without touching game state.
+        // Watcher command is refused with `read_only` without touching game state.
         watch1.send_json(&json!({"type": "command", "command": {"cmd": "key", "key": "5"}}));
         let refused = watch1.recv_json();
         assert_eq!(refused["type"], "refused");
-        assert_eq!(refused["code"], "not_now");
+        assert_eq!(refused["code"], "read_only");
         assert_eq!(refused["snapshot"]["action"], start_action);
         assert_no_path_leak(&refused, &secrets);
 
@@ -811,6 +826,86 @@ fn ws_snapshot_and_inspect_hide_unseen_objects() {
     });
 }
 
+/// Checks that `Snapshot.aim` never leaks unseen monster identity or HP behind
+/// thick smoke, and that watcher encoding still redacts the RNG seed when
+/// `grabbed`, `injuries_alert`, `aim`, and `guide` are serialized.
+#[test]
+fn aim_info_hides_unseen_monster_and_watcher_redacts_seed_with_new_fields() {
+    let seed = 987_654_321_012_345u64;
+    let seed_str = seed.to_string();
+    let (data, maps) = crate::client::tests::checkout();
+    let mut game = Session::new(
+        Start {
+            campaign: true,
+            campaign_rules: CampaignRules::default(),
+            seed: Some(seed),
+            survivor: Some(Survivor::new(data)),
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap(),
+    );
+    let player_at = game.mission.world.player();
+    let hidden_at = (0..game.mission.world.map().height())
+        .flat_map(|y| (0..game.mission.world.map().width()).map(move |x| Point { x, y }))
+        .find(|&at| at != player_at && at.x.abs_diff(player_at.x) == 2 && at.y == player_at.y)
+        .expect("tile two steps east");
+    for offset in [
+        (-1i32, -1i32),
+        (0, -1),
+        (1, -1),
+        (-1, 0),
+        (1, 0),
+        (-1, 1),
+        (0, 1),
+        (1, 1),
+    ] {
+        let at = Point {
+            x: (i32::from(player_at.x) + offset.0) as u16,
+            y: (i32::from(player_at.y) + offset.1) as u16,
+        };
+        if game.mission.world.map().at(at).is_some() {
+            game.mission
+                .world
+                .add_field(at, crt_core::FieldKind::Smoke, 3)
+                .unwrap();
+        }
+    }
+    game.mission
+        .world
+        .spawn_monster(hidden_at, "mon_zombie")
+        .unwrap();
+    assert!(!game.mission.world.can_see(hidden_at));
+
+    game.mode = crate::controls::Mode::Aim;
+    game.aim = Some(crate::controls::AimCursor {
+        target: hidden_at,
+        thrown: None,
+    });
+    let mut snap = crate::view::snapshot::Snapshot::new(
+        &game,
+        crate::client::status::Status::default(),
+        crate::view::Language::En,
+    );
+    let aim = snap.aim.as_ref().expect("aim telemetry present");
+    assert_eq!(aim.target_name.as_deref(), Some("Out of sight"));
+    assert_eq!(aim.target_hp, None);
+
+    snap.grabbed = Some("Grabbed! @ -> G break free".into());
+    snap.injuries_alert = Some("Pain 10".into());
+    snap.guide = Some("East exit (> walk)".into());
+    let mut encoder = super::delta::SceneEncoder::new();
+    let wire = encoder.encode_for_role(&snap, true);
+    let wire_json = serde_json::to_value(&wire).unwrap();
+    assert!(wire_json["hud"].get("seed").is_none());
+    assert!(wire_json["aim"].is_object());
+    assert_eq!(wire_json["aim"]["target_name"], "Out of sight");
+    assert!(wire_json["grabbed"].is_string());
+    assert!(wire_json["injuries_alert"].is_string());
+    assert!(wire_json["guide"].is_string());
+    assert!(!wire_json.to_string().contains(&seed_str));
+}
+
 /// Checks that `read_frame_with` keeps partial header, mask, and payload bytes
 /// across `TimedOut`/`WouldBlock` pauses, and that a live WebSocket command
 /// split across pauses longer than `WS_READ_TIMEOUT` (200 ms) decodes intact.
@@ -1007,6 +1102,162 @@ fn ws_max_conns_caps_upgraded_sockets_and_reclaims_closed_slots() {
         shutdown.store(true, Ordering::Release);
         server.join().unwrap();
     });
+}
+
+/// Exit must save the active slot even if the player was browsing a different
+/// one. Select each alternate, leave a pending choice, then compare real files.
+#[test]
+fn web_flush_preserves_inactive_slots() {
+    use crate::client::slots::{Action, Slots};
+
+    let dir = TempDir::new("active-web-slot");
+    let primary = dir.path().join("manual");
+    let auto = dir.path().join("auto");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &primary,
+        data_dir: dir.path(),
+        data,
+    };
+    manual.save(&game).unwrap();
+    let initial = fs::read(&primary).unwrap();
+    let mut autosave = Autosave::new(&manual, Some(&auto), None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let mut slots = Slots::new(&primary);
+    super::check_web_saves(&storage).unwrap();
+
+    for index in 1..=3 {
+        slots.select(Some(index));
+        assert!(slots.apply(Action::Write, &mut game, &mut storage).unwrap());
+        game.replay("5").unwrap();
+        slots.select(Some(0));
+        assert!(!slots.apply(Action::Write, &mut game, &mut storage).unwrap());
+        super::flush_saves(&game, &slots, &storage, true).unwrap();
+        let current = crate::checkpoint::encode(data, &game).unwrap();
+        assert_ne!(current, initial);
+        assert_eq!(fs::read(&slots.paths[index]).unwrap(), current);
+        assert_eq!(fs::read(&auto).unwrap(), current);
+        assert_eq!(fs::read(&primary).unwrap(), initial);
+        assert!(!dir.path().join("manual.bak").exists());
+    }
+}
+
+/// Resuming an autosave must not silently replace slot one. A confirmed
+/// manual write makes the new target eligible for later exit saves.
+#[test]
+fn web_autosave_resume_waits_for_manual_choice() {
+    use crate::client::slots::{Action, Slots};
+
+    let dir = TempDir::new("resume-web-auto");
+    let primary = dir.path().join("manual");
+    let auto = dir.path().join("auto");
+    let load = dir.path().join(".").join("auto");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &primary,
+        data_dir: dir.path(),
+        data,
+    };
+    manual.save(&game).unwrap();
+    let initial = fs::read(&primary).unwrap();
+    game.replay("5").unwrap();
+    let mut autosave = Autosave::new(&manual, Some(&auto), Some(&load), &game).unwrap();
+    autosave.save(&game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: Some(&load),
+    };
+    let mut slots = Slots::new(&primary);
+    slots.select(Some(0));
+    assert!(!slots.apply(Action::Write, &mut game, &mut storage).unwrap());
+    super::flush_saves(&game, &slots, &storage, true).unwrap();
+    assert_eq!(fs::read(&primary).unwrap(), initial);
+    assert_eq!(
+        fs::read(&auto).unwrap(),
+        crate::checkpoint::encode(data, &game).unwrap()
+    );
+    assert!(slots.apply(Action::Write, &mut game, &mut storage).unwrap());
+    let chosen = fs::read(&primary).unwrap();
+    assert_ne!(chosen, initial);
+    game.replay("5").unwrap();
+    super::flush_saves(&game, &slots, &storage, true).unwrap();
+    let current = crate::checkpoint::encode(data, &game).unwrap();
+    assert_ne!(chosen, current);
+    assert_eq!(fs::read(&primary).unwrap(), current);
+    assert_eq!(fs::read(&auto).unwrap(), current);
+}
+
+/// An unavailable manual destination must fail the flush without losing the
+/// independent autosave. Repair the fixture and check that a retry succeeds.
+#[test]
+fn web_exit_reports_write_failure_and_keeps_autosave() {
+    use crate::client::slots::Slots;
+
+    let dir = TempDir::new("web-write-failure");
+    let primary = dir.path().join("manual");
+    let auto = dir.path().join("auto");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &primary,
+        data_dir: dir.path(),
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, Some(&auto), None, &game).unwrap();
+    let storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let slots = Slots::new(&primary);
+    fs::create_dir(&primary).unwrap();
+    let err = super::flush_saves(&game, &slots, &storage, true).unwrap_err();
+    assert!(err.to_string().contains("saving active web slot"));
+    let initial = fs::read(&auto).unwrap();
+    assert_eq!(initial, crate::checkpoint::encode(data, &game).unwrap());
+    fs::remove_dir(&primary).unwrap();
+    super::flush_saves(&game, &slots, &storage, false).unwrap();
+    assert!(!primary.exists());
+    super::flush_saves(&game, &slots, &storage, true).unwrap();
+    assert_eq!(fs::read(&primary).unwrap(), initial);
+    game.mission.phase = crate::mission::Phase::Dead;
+    super::flush_saves(&game, &slots, &storage, true).unwrap();
+    assert_eq!(fs::read(&primary).unwrap(), initial);
+    assert_eq!(fs::read(&auto).unwrap(), initial);
+}
+
+/// An autosave must not overwrite a manual checkpoint or one of its backups.
+/// Resolve the parent directory before comparing the configured file names.
+#[test]
+fn web_rejects_autosave_aliases_for_all_slots() {
+    let dir = TempDir::new("web-save-alias");
+    let primary = dir.path().join("manual");
+    let (data, maps, game) = new_campaign();
+    let manual = Slot {
+        path: &primary,
+        data_dir: dir.path(),
+        data,
+    };
+    for name in ["manual", "manual.slot2", "manual.slot3.bak", "manual.slot4"] {
+        let auto = dir.path().join(".").join(name);
+        let mut autosave = Autosave::new(&manual, Some(&auto), None, &game).unwrap();
+        let storage = Storage {
+            manual: &manual,
+            autosave: &mut autosave,
+            maps: Some(maps),
+            load: None,
+        };
+        let err = super::check_web_saves(&storage).unwrap_err();
+        assert!(err.to_string().contains("separate manual and automatic"));
+        assert!(!auto.exists());
+    }
 }
 
 /// Guards the client boundary and determinism rules inside `crates/crt/src/web/`.
@@ -1863,7 +2114,9 @@ fn http_emits_security_headers_hides_tests_dotfiles_and_bounds_root_walk() {
     }
 
     let expected_headers = [
-        "content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        "content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "cross-origin-opener-policy: same-origin",
+        "permissions-policy: camera=(), microphone=(), geolocation=()",
         "x-content-type-options: nosniff",
         "x-frame-options: deny",
         "cross-origin-resource-policy: same-origin",
@@ -1875,7 +2128,7 @@ fn http_emits_security_headers_hides_tests_dotfiles_and_bounds_root_walk() {
     let ok_head = String::from_utf8(ok_out).unwrap().to_ascii_lowercase();
     for expected in expected_headers {
         assert!(
-            ok_head.contains(expected),
+            ok_head.lines().any(|line| line == expected),
             "missing {expected:?} in:\n{ok_head}"
         );
     }
@@ -1885,7 +2138,7 @@ fn http_emits_security_headers_hides_tests_dotfiles_and_bounds_root_walk() {
     let err_head = String::from_utf8(err_out).unwrap().to_ascii_lowercase();
     for expected in expected_headers {
         assert!(
-            err_head.contains(expected),
+            err_head.lines().any(|line| line == expected),
             "missing {expected:?} in:\n{err_head}"
         );
     }
@@ -2180,6 +2433,10 @@ fn slow_watcher_and_watcher_abuse_do_not_freeze_player_or_rebuild_snapshots() {
         let (close_op, close_body) = abusive_watch.recv_raw();
         assert_eq!(close_op, 0x08);
         assert_eq!(u16::from_be_bytes([close_body[0], close_body[1]]), 1003);
+        assert_eq!(
+            std::str::from_utf8(&close_body[2..]).unwrap(),
+            "unsupported command"
+        );
         assert_eq!(builds.load(Ordering::Relaxed), baseline_builds);
 
         // Now stop reading on `stalled_watch` completely and hammer 20 Player turns.
@@ -2290,6 +2547,43 @@ fn watcher_snapshots_redact_rng_seed_while_player_keeps_hud_seed() {
         let _ = watch.recv_json();
         server.join().unwrap();
     });
+}
+
+/// Confirm the default and IPv4/IPv6 loopback work without extra consent.
+/// Check wildcard and non-local policy as values so no network listener is opened.
+#[test]
+fn web_bind_requires_explicit_consent_outside_loopback() {
+    use super::WebBind;
+
+    assert_eq!(WebBind::from_cli(None, false), Ok(None));
+    assert!(WebBind::from_cli(None, true).is_err());
+    for raw in [
+        super::DEFAULT_ADDR,
+        "127.0.0.1:0",
+        "127.0.0.2:80",
+        "[::1]:0",
+    ] {
+        let addr = raw.parse().unwrap();
+        for consent in [false, true] {
+            assert_eq!(
+                WebBind::from_cli(Some(addr), consent),
+                Ok(Some(WebBind(addr)))
+            );
+        }
+    }
+    for raw in [
+        "0.0.0.0:0",
+        "[::]:8080",
+        "192.0.2.1:8080",
+        "[2001:db8::1]:0",
+    ] {
+        let addr = raw.parse().unwrap();
+        let error = WebBind::from_cli(Some(addr), false).unwrap_err();
+        for message in [error.en, error.ko] {
+            assert!(message.contains("--web-allow-remote") && message.contains("TLS"));
+        }
+        assert_eq!(WebBind::from_cli(Some(addr), true), Ok(Some(WebBind(addr))));
+    }
 }
 
 /// What: non-loopback bindings emit a clear warning, `parse_role` rejects
@@ -2612,6 +2906,91 @@ fn allowed_hosts_accepts_proxied_domain_and_mapped_port_for_http_and_ws() {
         let _ = stream.write_all(&close);
         let _ = stream.flush();
         drop(stream);
+
+        shutdown.store(true, Ordering::Release);
+        server.join().unwrap();
+    });
+}
+
+/// What: disconnecting while Slot 2 is active flushes to `manual.save.slot2`
+/// without overwriting Slot 1 (`manual.save`).
+/// Why: `SIGTERM` and disconnect flushes previously wrote to `storage.manual`
+/// (Slot 1), clobbering the user's primary save when playing from Slots 2–4.
+/// How: start a live server, save Slot 1, switch to and save Slot 2, advance
+/// time, disconnect the player, and assert Slot 1 bytes match the original save
+/// while Slot 2 bytes changed.
+#[test]
+fn disconnect_flush_on_slot2_preserves_slot1() {
+    let dir = TempDir::new("flush-slot2");
+    let manual_path = dir.path().join("manual.save");
+    let slot2_path = dir.path().join("manual.save.slot2");
+    let auto_path = dir.path().join("auto.save");
+    let data_dir = repo_root().join("data/json");
+    let (data, maps, mut game) = new_campaign();
+    let manual = Slot {
+        path: &manual_path,
+        data_dir: &data_dir,
+        data,
+    };
+    let mut autosave = Autosave::new(&manual, Some(&auto_path), None, &game).unwrap();
+    let mut storage = Storage {
+        manual: &manual,
+        autosave: &mut autosave,
+        maps: Some(maps),
+        load: None,
+    };
+    let config = WebConfig {
+        roots: StaticRoots::from_data_dir(&data_dir),
+        allowed_hosts: AllowedHosts::default(),
+        languages: Languages::new(&data_dir, None),
+        locale: None,
+        save_on_exit: true,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    thread::scope(|scope| {
+        let server_shutdown = Arc::clone(&shutdown);
+        let server = scope.spawn(move || {
+            serve_on(listener, &mut game, config, &mut storage, server_shutdown).unwrap();
+        });
+        let _stop_on_exit = DropShutdown(Arc::clone(&shutdown));
+
+        let mut player = WsClient::connect(addr, "/ws?role=player").unwrap();
+        let _welcome = player.recv_json();
+
+        // Save initial state to Slot 1.
+        player.send_json(&json!({"type": "command", "command": {"cmd": "save"}}));
+        let _ = player.recv_json();
+        assert!(wait_for_file(&manual_path));
+        let slot1_before = fs::read(&manual_path).unwrap();
+
+        // Select Slot 2, save it, advance one wait turn, and disconnect.
+        player.send_json(&json!({"type": "command", "command": {"cmd": "slot", "index": 1}}));
+        let _ = player.recv_json();
+        player.send_json(&json!({"type": "command", "command": {"cmd": "save"}}));
+        let _ = player.recv_json();
+        assert!(wait_for_file(&slot2_path));
+        let slot2_initial = fs::read(&slot2_path).unwrap();
+
+        player.send_json(&json!({"type": "command", "command": {"cmd": "key", "key": "5"}}));
+        let _ = player.recv_json();
+        player.send_close();
+        drop(player);
+
+        // Give the server loop a moment to flush the active slot on disconnect.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if fs::read(&slot2_path).ok().as_deref() != Some(slot2_initial.as_slice()) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+
+        let slot1_after = fs::read(&manual_path).unwrap();
+        let slot2_after = fs::read(&slot2_path).unwrap();
+        assert_eq!(slot1_after, slot1_before, "Slot 1 must stay untouched");
+        assert_ne!(slot2_after, slot2_initial, "Slot 2 must receive flush");
 
         shutdown.store(true, Ordering::Release);
         server.join().unwrap();

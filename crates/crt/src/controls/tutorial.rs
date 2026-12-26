@@ -263,7 +263,6 @@ impl Session<'_> {
             ("pick", Mode::Nearby, "Pick up"),
             ("equip", Mode::Carried, "Equip"),
             ("drop", Mode::Carried, "Drop"),
-            ("eat", Mode::Carried, "Consume"),
             ("throw", Mode::Carried, "Throw"),
             ("fire", Mode::Aim, "Fire"),
             ("reload", Mode::Aim, "Reload"),
@@ -274,6 +273,9 @@ impl Session<'_> {
         for (name, mode, label) in table {
             let key = self.key_in(mode, label);
             keys.insert(name, key);
+        }
+        if self.mission.world.needs().is_some() {
+            keys.insert("eat", "!".into());
         }
         if let Some(key) = crate::controls::look::PANEL.key {
             keys.insert("look", key.to_string());

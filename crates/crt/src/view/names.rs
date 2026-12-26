@@ -215,17 +215,22 @@ impl Language {
         if self.korean() {
             let ko = match obj.id.as_str() {
                 "t_floor" => Some("바닥"),
+                "t_rock_floor" => Some("암반 바닥"),
                 "t_grass" => Some("풀밭"),
                 "t_dirt" => Some("흙길"),
                 "t_wall" => Some("벽"),
+                "t_wall_log" => Some("통나무 벽"),
                 "t_door_c" => Some("닫힌 문"),
                 "t_door_o" => Some("열린 문"),
                 "t_window" => Some("창문"),
+                "t_window_domestic" => Some("커튼 창문"),
                 "t_pavement" => Some("포장도로"),
+                "t_pavement_y" => Some("황색선 도로"),
                 "t_sidewalk" => Some("보도"),
                 "t_open_air" => Some("허공"),
                 "t_underbrush" => Some("덤불"),
                 "t_tree_maple" => Some("단풍나무"),
+                "t_tree_dead" => Some("고사목"),
                 "f_table" => Some("탁자"),
                 "f_bed" => Some("침대"),
                 "f_chair" => Some("의자"),
@@ -326,6 +331,20 @@ impl Language {
                 return self
                     .lookup_inline("Your Followers", None, None)
                     .unwrap_or_else(|| self.text("내 동료", "Your Followers"));
+            }
+        }
+        if self.korean() {
+            let ko = match (kind, id) {
+                (Named::Profession, "unemployed") => Some("생존자"),
+                (Named::Profession, "soldier") => Some("군인"),
+                (Named::StartLocation, "shelter" | "sloc_shelter") => Some("대피소"),
+                _ => None,
+            };
+            if let Some(ko) = ko {
+                let (raw, ctx) = data
+                    .display_name_entry(kind, id)
+                    .map_or((id, None), |(r, c)| (r, c));
+                return self.lookup_inline(raw, ctx, None).unwrap_or(ko);
             }
         }
         if let Some((raw, context)) = data.display_name_entry(kind, id) {

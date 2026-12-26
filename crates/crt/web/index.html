@@ -6,7 +6,7 @@
     <meta name="referrer" content="no-referrer" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Cataclysm: Rusty Twilight</title>
     <link rel="icon" href="data:," />
@@ -39,6 +39,8 @@
               </div>
               <div class="gauge-track"><div id="stamina-fill" class="gauge-fill fill-amber"></div></div>
             </div>
+            <span id="hud-power" class="stat-chip mono" hidden></span>
+            <span id="hud-mana" class="stat-chip mono" hidden></span>
             <span id="hud-pace" class="stat-chip"></span>
             <div id="hud-needs" class="needs-strip" hidden>
               <span id="need-hunger" class="need-item mono"></span>
@@ -134,6 +136,8 @@
     </div>
 
     <div id="slot-modal" class="overlay-backdrop" hidden></div>
+    <div id="help-modal" class="overlay-backdrop overlay-help" hidden></div>
+    <div id="menu-modal" class="overlay-backdrop overlay-menu" hidden></div>
     <div id="lesson-modal" class="overlay-backdrop overlay-lesson" hidden></div>
     <div id="question-modal" class="overlay-backdrop overlay-top" hidden></div>
 

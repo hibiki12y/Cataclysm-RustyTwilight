@@ -200,6 +200,9 @@ impl Language {
         if mapped {
             items.push(('g', tr("경로", "Route")));
         }
+        if mapped && game.guide_exit.is_some() && !mission.phase.finished() {
+            items.push(('>', tr("출구로 이동", "Walk to exit")));
+        }
         if world.weather().is_some() {
             items.push(('#', tr("날씨", "Weather")));
         }
@@ -375,10 +378,15 @@ impl Language {
                 } else {
                     vec![('.', tr("줍기", "Pick up"))]
                 };
-                if world.needs().is_some() {
+                if world.needs().is_some()
+                    && selected.is_some_and(|r| {
+                        world.consume_cost(r.id).is_some()
+                            || world.carried_remedy_use(r.id).is_some()
+                    })
+                {
                     actions.push(('!', tr("먹기·마시기", "Consume")));
                 }
-                if mission.survival {
+                if mission.survival && selected.is_some_and(|r| world.contents(r.id).is_some()) {
                     actions.push(('f', tr("따르기", "Pour")));
                 }
                 actions.extend([('t', tr("정렬", "Sort")), ('/', tr("검색", "Search"))]);
@@ -612,7 +620,7 @@ impl Language {
                             (',', tr("이전 연습 시간", "Prev duration")),
                             (';', tr("다음 연습 시간", "Next duration")),
                         ]);
-                    } else if game.powers.page != crate::controls::PowersPage::Books {
+                    } else if game.powers.page == crate::controls::PowersPage::Spells {
                         tabs.extend([
                             (',', tr("이전 대상", "Prev target")),
                             (';', tr("다음 대상", "Next target")),
@@ -1114,16 +1122,17 @@ impl Language {
         if !game.editing() && !game.conversation_prompt() {
             if confirming_claim {
                 commands.push(('m', tr("취소", "Cancel")));
+            } else if game.mode == Mode::Crafting && scrollable(game) {
+                commands.extend([('[', tr("수량−", "Batch −")), (']', tr("수량+", "Batch +"))]);
+            } else if game.mode == Mode::Powers {
+                commands.extend([
+                    ('[', tr("탭 이전", "Prev tab")),
+                    (']', tr("탭 다음", "Next tab")),
+                ]);
             } else if matches!(
                 game.mode,
-                Mode::Combat
-                    | Mode::Character
-                    | Mode::Community
-                    | Mode::Powers
-                    | Mode::Tactics
-                    | Mode::Vehicle
-            ) || (game.mode == Mode::Crafting && scrollable(game))
-            {
+                Mode::Combat | Mode::Character | Mode::Community | Mode::Tactics | Mode::Vehicle
+            ) {
                 commands.extend([('[', tr("이전", "Prev")), (']', tr("다음", "Next"))]);
             }
             if scrollable(game) && !empty_transfer {

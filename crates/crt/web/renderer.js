@@ -41,6 +41,98 @@ export const OPEN_AIR_TERRAINS = Object.freeze(
   new Set(['t_open_air', 't_open_air_rooved', 't_open_air_rooved_outside']),
 );
 
+/** Prototype-safe sprite fallback aliases for tiles missing from smaller packs. */
+export const TERRAIN_LOOKS_LIKE = Object.freeze(
+  Object.assign(Object.create(null), {
+    t_mud: ['t_dirt', 't_floor'],
+    t_walkway: ['t_sidewalk', 't_pavement', 't_floor'],
+  }),
+);
+
+/** Prototype-safe sprite fallback aliases for items missing from smaller packs. */
+export const ITEM_LOOKS_LIKE = Object.freeze(
+  Object.assign(Object.create(null), {
+    bat_metal_bolted: ['bat_metal', 'bat'],
+    medium_battery_cell: ['battery', 'light_battery_cell'],
+    heavy_battery_cell: ['battery'],
+  }),
+);
+
+/**
+ * Semantic ASCII color name for `ASCIITileset` terrain/glyph cells.
+ * @param {string} id
+ * @param {string} glyph
+ * @returns {string}
+ */
+export function asciiColorForTerrain(id, glyph) {
+  if (
+    id.includes('water') ||
+    id.includes('river') ||
+    id.includes('pool') ||
+    glyph === '~'
+  ) {
+    return 'BLUE';
+  }
+  if (
+    id.includes('grass') ||
+    id.includes('tree') ||
+    id.includes('shrub') ||
+    id.includes('bush') ||
+    id.includes('forest') ||
+    id.includes('hedge') ||
+    glyph === ',' ||
+    glyph === '1' ||
+    glyph === '4' ||
+    glyph === '7' ||
+    glyph === 'T' ||
+    glyph === '♣'
+  ) {
+    return 'GREEN';
+  }
+  if (
+    id.includes('dirt') ||
+    id.includes('mud') ||
+    id.includes('sand') ||
+    id.includes('wood') ||
+    id.includes('door') ||
+    id.includes('stair') ||
+    id.includes('window') ||
+    glyph === '+' ||
+    glyph === "'" ||
+    glyph === '"' ||
+    glyph === '<' ||
+    glyph === '>' ||
+    glyph === ';' ||
+    glyph === ':'
+  ) {
+    return 'YELLOW';
+  }
+  return 'WHITE';
+}
+
+/**
+ * @param {string} color
+ * @returns {string}
+ */
+function asciiCssColor(color) {
+  switch (color) {
+    case 'GREEN':
+      return '#5fd787';
+    case 'BLUE':
+      return '#5fa8ff';
+    case 'YELLOW':
+      return PALETTE.amber;
+    case 'CYAN':
+      return PALETTE.aqua;
+    case 'RED':
+      return PALETTE.red;
+    case 'MAGENTA':
+      return '#d787ff';
+    default:
+      return PALETTE.white;
+  }
+}
+
 const WALL_GLYPHS = Object.freeze(
   new Set(['#', '|', '─', '│', '┌', '┐', '└', '┘', '├', '┤', '┬', '┴', '┼']),
 );
@@ -947,30 +1039,69 @@ export class MapRenderer {
   }
 
   /**
+   * Draws a sprite id or its prototype-safe fallback aliases from `aliasTable`.
+   * @param {string} id
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {number} seed
+   * @param {number} links
+   * @param {Record<string, string[]> | null} [aliasTable=null]
+   * @returns {boolean}
+   */
+  drawWithAliases(id, dst, seed, links = 0, aliasTable = null) {
+    if (!this.atlas || !id) {
+      return false;
+    }
+    if (this.atlas.draw(this.ctx, id, dst, seed, links)) {
+      return true;
+    }
+    if (aliasTable && Object.hasOwn(aliasTable, id)) {
+      for (const alt of aliasTable[id]) {
+        const altLinks = this.atlas.connected(alt) ? links : 0;
+        if (this.atlas.draw(this.ctx, alt, dst, seed, altLinks)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
    * @param {any} scene
    * @param {{ id: number, glyph: string, links?: number }} sprite
    * @param {{ x: number, y: number, w: number, h: number }} dst
    * @param {{ x: number, y: number }} pos
+   * @param {Record<string, string[]> | null} [aliasTable=null]
    * @returns {boolean}
    */
-  drawSpriteObj(scene, sprite, dst, pos) {
+  drawSpriteObj(scene, sprite, dst, pos, aliasTable = null) {
     if (!this.atlas) {
       return false;
     }
     const id = this.idName(scene, sprite.id);
     const links = this.atlas.connected(id) ? (sprite.links ?? 0) : 0;
-    return this.atlas.draw(this.ctx, id, dst, variant(pos), links);
+    return this.drawWithAliases(id, dst, variant(pos), links, aliasTable);
   }
 
   /**
-   * Draws an ASCII symbol via fallback.png or canvas text.
+   * Draws an ASCII symbol via fallback.png (strictly for ASCIITileset) or colored text.
+   * Graphical packs never pull opaque black squares from fallback.png.
    * @param {string} glyph
    * @param {{ x: number, y: number, w: number, h: number }} dst
    * @param {string} [color=PALETTE.white]
+   * @param {string} [asciiColor='WHITE']
+   * @param {boolean} [bold=true]
    */
-  drawSymbol(glyph, dst, color = PALETTE.white) {
-    if (this.atlas && this.atlas.drawGlyph(this.ctx, glyph, dst)) {
-      return;
+  drawSymbol(glyph, dst, color = PALETTE.white, asciiColor = 'WHITE', bold = true) {
+    if (this.atlas && this.atlas.name === 'ASCIITileset') {
+      if (
+        typeof this.atlas.drawGlyphColor === 'function' &&
+        this.atlas.drawGlyphColor(this.ctx, glyph, dst, asciiColor, bold)
+      ) {
+        return;
+      }
+      if (this.atlas.drawGlyph(this.ctx, glyph, dst)) {
+        return;
+      }
     }
     this.drawCenteredText(dst, glyph, color, 0.55);
   }
@@ -1037,7 +1168,7 @@ export class MapRenderer {
       return false;
     }
     const mask = this.atlas.connected(name) ? links : 0;
-    return this.atlas.draw(this.ctx, name, dst, variant(pos), mask);
+    return this.drawWithAliases(name, dst, variant(pos), mask, TERRAIN_LOOKS_LIKE);
   }
 
   /**
@@ -1101,7 +1232,13 @@ export class MapRenderer {
       this.drawOpenAir(dst, hasBelow);
       return;
     }
-    if (!this.drawSpriteObj(scene, cell.terrain, dst, pos)) {
+    if (this.atlas?.name === 'ASCIITileset') {
+      this.fillGround(dst, PALETTE.bg);
+      const col = asciiColorForTerrain(terrainName, cell.terrain.glyph);
+      this.drawSymbol(cell.terrain.glyph, dst, asciiCssColor(col), col, false);
+      return;
+    }
+    if (!this.drawSpriteObj(scene, cell.terrain, dst, pos, TERRAIN_LOOKS_LIKE)) {
       this.fillGround(dst, PALETTE.fallbackGround);
       this.drawSymbol(cell.terrain.glyph, dst, PALETTE.white);
     }
@@ -1121,7 +1258,28 @@ export class MapRenderer {
       for (const part of vehicle.parts) {
         const id = `vp_${this.idName(scene, part.id)}`;
         const state = part.open ? 'open' : part.broken ? 'broken' : '';
-        drew = this.atlas.drawOriented(this.ctx, id, dst, seed, state, rotation) || drew;
+        if (typeof this.atlas.resolveOriented === 'function') {
+          const resolved = this.atlas.resolveOriented(id, seed, state, rotation);
+          if (!resolved) {
+            continue;
+          }
+          const isUnknown = (idx) =>
+            idx === null ||
+            (typeof this.atlas.isUnknownSprite === 'function' && this.atlas.isUnknownSprite(idx));
+          const bgUnknown = isUnknown(resolved.bg);
+          const fgUnknown = isUnknown(resolved.fg);
+          if (bgUnknown && fgUnknown) {
+            continue;
+          }
+          if (!bgUnknown) {
+            drew = this.atlas.drawSprite(this.ctx, resolved.bg, dst) || drew;
+          }
+          if (!fgUnknown) {
+            drew = this.atlas.drawSprite(this.ctx, resolved.fg, dst) || drew;
+          }
+        } else {
+          drew = this.atlas.drawOriented(this.ctx, id, dst, seed, state, rotation) || drew;
+        }
       }
     }
     if (!drew) {
@@ -1179,7 +1337,9 @@ export class MapRenderer {
     }
     if (contents.item !== undefined && contents.item !== null) {
       const id = this.idName(scene, contents.item);
-      if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, seed, 0)) {
+      if (this.atlas?.name === 'ASCIITileset') {
+        this.drawSymbol('*', dst, PALETTE.aqua, 'CYAN', true);
+      } else if (!this.drawWithAliases(id, dst, seed, 0, ITEM_LOOKS_LIKE)) {
         this.drawCenteredText(dst, '*', PALETTE.aqua, 0.65);
       }
       const ctx = this.ctx;
@@ -1236,6 +1396,10 @@ export class MapRenderer {
    */
   drawAvatar(scene, avatar, dst) {
     const sex = avatar.female ? 'female' : 'male';
+    if (this.atlas?.name === 'ASCIITileset') {
+      this.drawSymbol('@', dst, PALETTE.amber, 'YELLOW', true);
+      return;
+    }
     if (!this.atlas || !this.atlas.draw(this.ctx, `player_${sex}`, dst, 0, 0)) {
       this.drawCenteredText(dst, '@', PALETTE.amber, 0.7);
       return;
@@ -1316,7 +1480,9 @@ export class MapRenderer {
    */
   drawBody(scene, body, dst) {
     const id = `corpse_${this.idName(scene, body.id)}`;
-    if (
+    if (this.atlas?.name === 'ASCIITileset') {
+      this.drawSymbol('%', dst, '#d787ff', 'MAGENTA', true);
+    } else if (
       !this.atlas ||
       (!this.atlas.draw(this.ctx, id, dst, 0, 0) &&
         !this.atlas.draw(this.ctx, 'corpse', dst, 0, 0))
@@ -1335,7 +1501,9 @@ export class MapRenderer {
    */
   drawNpc(npc, dst) {
     const color = npc.hostile ? PALETTE.red : PALETTE.aqua;
-    if (!this.atlas || !this.atlas.draw(this.ctx, 'npc_male', dst, npc.seed, 0)) {
+    if (this.atlas?.name === 'ASCIITileset') {
+      this.drawSymbol('@', dst, color, npc.hostile ? 'RED' : 'CYAN', true);
+    } else if (!this.atlas || !this.atlas.draw(this.ctx, 'npc_male', dst, npc.seed, 0)) {
       this.drawCenteredText(dst, '@', color, 0.65);
     } else {
       this.drawUnderlayers('male', dst, npc.seed);
@@ -1354,11 +1522,17 @@ export class MapRenderer {
    */
   drawMonster(scene, pos, monster, dst) {
     const id = this.idName(scene, monster.id);
-    if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, 0, 0)) {
+    if (this.atlas?.name === 'ASCIITileset') {
+      this.drawSymbol(monster.glyph || 'Z', dst, PALETTE.red, 'RED', true);
+    } else if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, 0, 0)) {
       this.drawCenteredText(dst, monster.glyph || 'Z', PALETTE.red, 0.65);
     }
+    const barX = Math.round(dst.x + dst.w / 2 - 7);
+    const barY = dst.y + dst.h - 4;
+    this.ctx.fillStyle = 'rgba(12, 18, 22, 0.85)';
+    this.ctx.fillRect(barX, barY, 14, 4);
     this.ctx.fillStyle = PALETTE.red;
-    this.ctx.fillRect(Math.round(dst.x + dst.w / 2 - 6), dst.y + dst.h - 3, 12, 3);
+    this.ctx.fillRect(barX + 1, barY + 1, 12, 2);
     if (monster.burning) {
       this.drawFlame(pos, dst);
     }
@@ -1517,8 +1691,12 @@ export class MapRenderer {
           break;
         }
         case 'objects':
-          if (data.furniture && !this.drawSpriteObj(scene, data.furniture, dst, pos)) {
-            this.drawSymbol(data.furniture.glyph, dst, PALETTE.white);
+          if (data.furniture) {
+            if (this.atlas?.name === 'ASCIITileset') {
+              this.drawSymbol(data.furniture.glyph, dst, PALETTE.amber, 'YELLOW', true);
+            } else if (!this.drawSpriteObj(scene, data.furniture, dst, pos)) {
+              this.drawSymbol(data.furniture.glyph, dst, PALETTE.white);
+            }
           }
           if (data.contents) {
             this.drawContents(scene, pos, data.contents, dst);
@@ -1550,8 +1728,19 @@ export class MapRenderer {
       for (const step of route.steps) {
         const sr = view.square(step);
         if (sr.x < rect.w && sr.x + sr.w > 0 && sr.y < rect.h && sr.y + sr.h > 0) {
-          ctx.fillStyle = PALETTE.aqua;
-          ctx.fillRect(Math.round(sr.x + sr.w / 2 - 4), Math.round(sr.y + sr.h / 2 - 4), 8, 8);
+          const cx = Math.round(sr.x + sr.w / 2);
+          const cy = Math.round(sr.y + sr.h / 2);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - 6);
+          ctx.lineTo(cx + 6, cy);
+          ctx.lineTo(cx, cy + 6);
+          ctx.lineTo(cx - 6, cy);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(12, 18, 22, 0.72)';
+          ctx.fill();
+          ctx.strokeStyle = PALETTE.aqua;
+          ctx.lineWidth = 2;
+          ctx.stroke();
           if (route.target && step.x === route.target.x && step.y === route.target.y) {
             this.drawBrackets(sr, PALETTE.amber);
           }

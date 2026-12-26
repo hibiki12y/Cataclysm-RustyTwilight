@@ -8,9 +8,11 @@
 
 import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js';
 import {
+  renderHelpModal,
   renderHud,
   renderLessonModal,
   renderListModal,
+  renderMenuModal,
   renderQuestionModal,
   renderScreenModal,
   renderSidebar,
@@ -31,6 +33,7 @@ import {
   localizeInspectText,
   MAX_RECONNECT_ATTEMPTS,
   normalizeLocale,
+  normalizeServerLocales,
   parseRole,
   parseServerMessage,
   planEditSubmission,
@@ -53,6 +56,7 @@ const els = {
   roleBadge: document.getElementById('role-badge'),
   hudClock: document.getElementById('hud-clock'),
   hudSeed: document.getElementById('hud-seed'),
+  gaugeHp: document.getElementById('gauge-hp'),
   hpLabel: document.getElementById('hp-label'),
   hpValue: document.getElementById('hp-value'),
   hpFill: document.getElementById('hp-fill'),
@@ -60,6 +64,8 @@ const els = {
   staminaLabel: document.getElementById('stamina-label'),
   staminaValue: document.getElementById('stamina-value'),
   staminaFill: document.getElementById('stamina-fill'),
+  hudPower: document.getElementById('hud-power'),
+  hudMana: document.getElementById('hud-mana'),
   hudPace: document.getElementById('hud-pace'),
   hudNeeds: document.getElementById('hud-needs'),
   needHunger: document.getElementById('need-hunger'),
@@ -106,6 +112,8 @@ const els = {
   btnWalk: document.getElementById('btn-walk'),
   btnStop: document.getElementById('btn-stop'),
   slotModal: document.getElementById('slot-modal'),
+  helpModal: document.getElementById('help-modal'),
+  menuModal: document.getElementById('menu-modal'),
   lessonModal: document.getElementById('lesson-modal'),
   questionModal: document.getElementById('question-modal'),
 };
@@ -123,13 +131,23 @@ const soundCursor = new SoundCursor();
 const keyRepeatGuard = new KeyRepeatGuard();
 
 let serverTilesets = [...TILESETS];
-let serverLocales = [...LOCALES];
+let serverLocales = normalizeServerLocales(LOCALES);
 /** @type {any} */
 let snapshot = null;
 /** @type {WebSocket | null} */
 let ws = null;
 let connected = false;
 let quitReceived = false;
+let playerConflict = false;
+let helpOpen = false;
+let menuOpen = false;
+/** @type {boolean[] | null} */
+let cachedSlotsUsed = null;
+/** @type {number | null} */
+let prevSnapshotAction = null;
+let pendingStopSuppress = false;
+let lastMode = null;
+let hadModalOpen = false;
 let reconnectAttempt = 0;
 /** @type {number | null} */
 let reconnectTimer = null;
@@ -138,7 +156,7 @@ let lastRefused = null;
 /** @type {{ x: number, y: number, text: string } | null} */
 let inspectState = null;
 let lastInspectKey = '';
-/** @type {Array<{ kind: 'event' | 'msg' | 'refused', text: string }>} */
+/** @type {Array<{ kind: 'event' | 'msg' | 'refused', baseText: string, count: number, text: string }>} */
 const logs = [];
 let lastLogKey = '';
 let tilesetLoading = false;
@@ -168,6 +186,9 @@ let panStart = [0, 0];
  * @param {boolean} [isError=false]
  */
 function setStatusBanner(text, isError = false) {
+  if (playerConflict) {
+    return;
+  }
   if (!text) {
     els.statusBanner.hidden = true;
     els.statusBanner.textContent = '';
@@ -199,6 +220,19 @@ function sendMessage(message) {
  * @param {Record<string, any>} command
  */
 function sendCommand(command) {
+  if (
+    command &&
+    snapshot?.status?.route?.moving === true &&
+    (command.cmd === 'stop' ||
+      command.cmd === 'back' ||
+      (command.cmd === 'press' && command.key === 'esc'))
+  ) {
+    if (strideTimer !== null) {
+      window.clearTimeout(strideTimer);
+      strideTimer = null;
+    }
+    pendingStopSuppress = true;
+  }
   return sendMessage({ type: 'command', command });
 }
 
@@ -298,7 +332,7 @@ function requestInspect(force = false) {
   if (!scene) return;
   const target =
     (snapshot.map && !snapshot.question && !snapshot.lesson && renderer.hovered) ||
-    (snapshot.mode === 'panel' && scene.focus) ||
+    ((snapshot.mode === 'panel' || snapshot.mode === 'aim') && scene.focus) ||
     scene.player?.at;
   if (!target) return;
   const key = `${snapshot.action}:${activeLang}:${target.x},${target.y}`;
@@ -309,16 +343,28 @@ function requestInspect(force = false) {
 
 /**
  * Appends new event/message entries to the rolling sidebar log without duplicating
- * across language toggles or unchanged snapshots.
+ * across zero-time modal toggles or language switches, collapsing repeats with ×N.
  * @param {any} snap
  */
 function recordSnapshotLogs(snap) {
   if (!snap) return;
+  if (
+    prevSnapshotAction !== null &&
+    typeof snap.action === 'number' &&
+    snap.action < prevSnapshotAction
+  ) {
+    logs.length = 0;
+    lastLogKey = '';
+    pushLog('event', isKorean(activeLang) ? '--- 저장 상태 불러옴 ---' : '--- Loaded save ---');
+  }
+  if (typeof snap.action === 'number') {
+    prevSnapshotAction = snap.action;
+  }
   const rawEvent = typeof snap.hud?.event === 'string' ? snap.hud.event.trim() : '';
   const rawMsg = typeof snap.hud?.message === 'string' ? snap.hud.message.trim() : '';
   const event = isTuiKeybindLine(rawEvent) ? '' : rawEvent;
   const msg = isTuiKeybindLine(rawMsg) ? '' : rawMsg;
-  const key = `${snap.action}|${event}|${msg}`;
+  const key = `${event}|${msg}`;
   if (key === lastLogKey) return;
   lastLogKey = key;
   if (event) pushLog('event', event);
@@ -332,8 +378,12 @@ function recordSnapshotLogs(snap) {
 function pushLog(kind, text) {
   if (!text) return;
   const last = logs[logs.length - 1];
-  if (last && last.kind === kind && last.text === text) return;
-  logs.push({ kind, text });
+  if (last && last.kind === kind && last.baseText === text) {
+    last.count += 1;
+    last.text = `${text} ×${last.count}`;
+    return;
+  }
+  logs.push({ kind, baseText: text, count: 1, text });
   if (logs.length > 60) {
     logs.splice(0, logs.length - 60);
   }
@@ -393,6 +443,7 @@ function updateUI() {
       lang: activeLang,
       inspect: inspectState,
       logs,
+      usedSlots: cachedSlotsUsed,
     },
     {
       onCommand: sendCommand,
@@ -413,6 +464,39 @@ function updateUI() {
 
   renderSlotModal(els.slotModal, snapshot, role, activeLang, {
     onCommand: sendCommand,
+  });
+
+  renderHelpModal(els.helpModal, helpOpen, activeLang, {
+    onClose: () => {
+      helpOpen = false;
+      updateUI();
+    },
+  });
+
+  renderMenuModal(els.menuModal, menuOpen && !snapshot?.question, role, activeLang, {
+    onResume: () => {
+      menuOpen = false;
+      updateUI();
+    },
+    onSlots: () => {
+      menuOpen = false;
+      toggleSlots();
+    },
+    onHelp: () => {
+      menuOpen = false;
+      helpOpen = true;
+      updateUI();
+    },
+    onRestart: () => {
+      menuOpen = false;
+      sendCommand({ cmd: 'restart' });
+      updateUI();
+    },
+    onQuit: () => {
+      menuOpen = false;
+      sendCommand({ cmd: 'quit' });
+      updateUI();
+    },
   });
 
   renderLessonModal(els.lessonModal, snapshot, role, {
@@ -520,6 +604,59 @@ function setLanguage(nextLang) {
   updateUI();
 }
 
+function toggleHelp() {
+  helpOpen = !helpOpen;
+  if (helpOpen) menuOpen = false;
+  updateUI();
+}
+
+function toggleSlots() {
+  if (!canSendCommand(role) || !snapshot) return;
+  const open = snapshot.status?.slots?.selected != null;
+  const target = open ? null : (snapshot.status?.slots?.active ?? 0);
+  helpOpen = false;
+  menuOpen = false;
+  sendCommand({ cmd: 'slot', index: target });
+}
+
+function showPlayerConflictBanner() {
+  if (atlasAbortController) {
+    atlasAbortController.abort();
+    atlasAbortController = null;
+    tilesetLoading = false;
+    loadingTilesetName = '';
+  }
+  els.statusBanner.hidden = false;
+  els.statusBanner.className = 'status-banner error';
+  els.statusBanner.textContent = '';
+  const msg = document.createElement('div');
+  msg.textContent = isKorean(activeLang)
+    ? '다른 플레이어가 이미 접속 중입니다. 관전 모드로 보거나 연결이 해제된 뒤 다시 시도하세요.'
+    : 'Another player is already connected. Open watch mode or retry after they disconnect.';
+  const actions = document.createElement('div');
+  actions.className = 'status-actions';
+  const watchBtn = document.createElement('button');
+  watchBtn.type = 'button';
+  watchBtn.className = 'control-btn btn-accent';
+  watchBtn.textContent = isKorean(activeLang) ? '관전 모드로 열기' : 'Open Watch Mode';
+  watchBtn.addEventListener('click', () => {
+    window.location.assign('?role=watch');
+  });
+  const retryBtn = document.createElement('button');
+  retryBtn.type = 'button';
+  retryBtn.className = 'control-btn';
+  retryBtn.textContent = isKorean(activeLang) ? '다시 시도' : 'Retry';
+  retryBtn.addEventListener('click', () => {
+    playerConflict = false;
+    reconnectAttempt = 0;
+    connect();
+  });
+  actions.appendChild(watchBtn);
+  actions.appendChild(retryBtn);
+  els.statusBanner.appendChild(msg);
+  els.statusBanner.appendChild(actions);
+}
+
 function toggleLanguage() {
   setLanguage(isKorean(activeLang) ? 'en' : 'ko');
 }
@@ -565,6 +702,35 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
     nextSnapshot && typeof nextSnapshot === 'object' && nextSnapshot.scene
       ? { ...nextSnapshot, scene: sceneReconstructor.apply(nextSnapshot.scene) }
       : nextSnapshot;
+  if (Array.isArray(snapshot?.status?.slots?.used)) {
+    cachedSlotsUsed = snapshot.status.slots.used.slice(0, 4);
+  }
+  const modalOpen = Boolean(
+    !snapshot?.map ||
+      snapshot?.list ||
+      snapshot?.question ||
+      snapshot?.lesson ||
+      snapshot?.status?.slots?.selected != null,
+  );
+  if (
+    (lastMode !== null && lastMode !== snapshot?.mode) ||
+    modalOpen !== hadModalOpen
+  ) {
+    if (
+      document.activeElement instanceof HTMLElement &&
+      els.actionsGrid.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
+  }
+  lastMode = snapshot?.mode ?? null;
+  hadModalOpen = modalOpen;
+  if (!snapshot?.map || snapshot?.question || snapshot?.lesson) {
+    renderer.hovered = null;
+  }
+  if (snapshot?.status?.route?.moving === true) {
+    pendingStopSuppress = false;
+  }
   lastRefused = refusedCode;
   // Record shown sprites synchronously on every WS snapshot so backgrounded
   // tabs (e.g. ?role=watch with throttled rAF) stay 100% synced with Player.
@@ -589,16 +755,21 @@ function handleServerMessage(msg) {
   switch (msg.type) {
     case 'welcome': {
       reconnectAttempt = 0;
+      playerConflict = false;
+      helpOpen = false;
+      menuOpen = false;
+      pendingStopSuppress = false;
+      prevSnapshotAction = null;
+      cachedSlotsUsed = null;
+      logs.length = 0;
+      lastLogKey = '';
       role = resolveEffectiveRole(requestedRole, msg.role);
       if (Array.isArray(msg.tilesets)) {
         const allowed = msg.tilesets.filter((t) => typeof t === 'string' && TILESETS.includes(t));
         serverTilesets = allowed.length > 0 ? allowed : [...TILESETS];
       }
       if (Array.isArray(msg.locales)) {
-        const allowedLocales = msg.locales.filter(
-          (l) => typeof l === 'string' && LOCALES.includes(l),
-        );
-        serverLocales = allowedLocales.length > 0 ? allowedLocales : [...LOCALES];
+        serverLocales = normalizeServerLocales(msg.locales);
       }
       const fallbackTileset =
         typeof msg.default_tileset === 'string' && serverTilesets.includes(msg.default_tileset)
@@ -630,8 +801,16 @@ function handleServerMessage(msg) {
       break;
     }
     case 'snapshot': {
+      if (msg.reply === 'menu') {
+        menuOpen = !menuOpen;
+        if (menuOpen) helpOpen = false;
+        applySnapshot(msg.snapshot, null);
+        break;
+      }
       if (msg.reply === 'quit') {
         quitReceived = true;
+        menuOpen = false;
+        helpOpen = false;
         if (reconnectTimer !== null) {
           window.clearTimeout(reconnectTimer);
           reconnectTimer = null;
@@ -647,7 +826,18 @@ function handleServerMessage(msg) {
       break;
     }
     case 'refused': {
-      applySnapshot(msg.snapshot, msg.code ?? 'not_now');
+      const code = msg.code ?? 'not_now';
+      if (
+        pendingStopSuppress &&
+        code === 'not_now' &&
+        !msg.snapshot?.status?.route?.moving
+      ) {
+        pendingStopSuppress = false;
+        applySnapshot(msg.snapshot, null);
+        break;
+      }
+      pendingStopSuppress = false;
+      applySnapshot(msg.snapshot, code);
       break;
     }
     case 'inspect': {
@@ -683,11 +873,14 @@ function connect() {
   setStatusBanner(isKorean(activeLang) ? '서버에 연결 중…' : 'Connecting to server…');
   const socket = new WebSocket(url);
   ws = socket;
+  let opened = false;
 
   socket.addEventListener('open', () => {
     if (ws !== socket) return;
+    opened = true;
     connected = true;
     quitReceived = false;
+    playerConflict = false;
     if (!tilesetLoading && !tilesetError) {
       setStatusBanner(null);
     }
@@ -702,7 +895,7 @@ function connect() {
     }
   });
 
-  socket.addEventListener('close', () => {
+  socket.addEventListener('close', async () => {
     if (ws !== socket) return;
     ws = null;
     connected = false;
@@ -712,7 +905,30 @@ function connect() {
     sceneReconstructor.reset();
     renderer.resetMemory();
     keyRepeatGuard.reset();
-    if (!quitReceived && !framed) {
+    if (!quitReceived && !framed && !opened) {
+      try {
+        const res = await fetch('/api/status', { cache: 'no-store' });
+        if (res.ok) {
+          const st = await res.json();
+          if (prefs.language === null) {
+            const srvLang = normalizeLocale(st?.lang);
+            if (srvLang) {
+              activeLang = srvLang;
+              document.documentElement.lang = htmlLangTag(activeLang);
+            }
+          }
+          if (requestedRole === 'player' && st?.player_connected === true) {
+            playerConflict = true;
+            showPlayerConflictBanner();
+            updateUI();
+            return;
+          }
+        }
+      } catch {
+        // Fall through to standard reconnect backoff.
+      }
+    }
+    if (!quitReceived && !framed && !playerConflict) {
       const delay = computeReconnectDelayMs(reconnectAttempt);
       if (delay !== null) {
         reconnectAttempt += 1;
@@ -905,6 +1121,9 @@ window.addEventListener('keydown', (ev) => {
     }
     ev.preventDefault();
     switch (action) {
+      case 'toggle_help':
+        toggleHelp();
+        break;
       case 'toggle_language':
         toggleLanguage();
         break;
@@ -919,6 +1138,22 @@ window.addEventListener('keydown', (ev) => {
         break;
     }
     return;
+  }
+
+  // Close client-owned help/menu overlays on Escape or F1 before game commands.
+  if ((helpOpen || menuOpen) && !snapshot?.question) {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      helpOpen = false;
+      menuOpen = false;
+      updateUI();
+      return;
+    }
+    if (ev.key === 'F1') {
+      ev.preventDefault();
+      toggleHelp();
+      return;
+    }
   }
 
   // Top-priority confirmation modal always intercepts keys, ignoring repeats.
@@ -963,8 +1198,14 @@ window.addEventListener('keydown', (ev) => {
   if (mapped.kind === 'local') {
     ev.preventDefault();
     switch (mapped.action) {
+      case 'toggle_help':
+        toggleHelp();
+        break;
       case 'toggle_language':
         toggleLanguage();
+        break;
+      case 'toggle_slots':
+        toggleSlots();
         break;
       case 'toggle_camera':
         toggleCamera();
@@ -988,6 +1229,13 @@ window.addEventListener('keydown', (ev) => {
 window.addEventListener('resize', () => {
   scheduleRender();
 });
+
+if (typeof ResizeObserver === 'function' && els.messageLog) {
+  const logResizeObserver = new ResizeObserver(() => {
+    els.messageLog.scrollTop = els.messageLog.scrollHeight;
+  });
+  logResizeObserver.observe(els.messageLog);
+}
 
 // Refuse interactive gameplay & WebSocket connections when embedded in a frame.
 if (framed) {

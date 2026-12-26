@@ -167,6 +167,8 @@ pub(crate) enum Refused {
     Text,
     /// The list is closed or not available, or the row is no longer in it.
     Gone,
+    /// Read-only spectator connection attempted to send a mutating command.
+    ReadOnly,
 }
 
 impl Refused {

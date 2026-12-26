@@ -132,7 +132,7 @@ test('WEB-CLIENT-02: frame-busting detects iframes, index.html satisfies strict 
   assert.match(html, /http-equiv="Content-Security-Policy"/i);
   assert.match(
     html,
-    /default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'/,
+    /http-equiv="Content-Security-Policy"\s+content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"/,
   );
   assert.doesNotMatch(html, /\son[a-z]+\s*=/i, 'no inline event handlers');
   assert.doesNotMatch(html, /<style\b/i, 'no inline <style>');
@@ -143,7 +143,9 @@ test('WEB-CLIENT-02: frame-busting detects iframes, index.html satisfies strict 
   assert.equal(scripts[0][2].trim(), '');
 
   // Verify zero dangerous DOM/eval sinks across all web JS modules and no <form> creation in panels.js.
-  for (const file of ['app.js', 'atlas.js', 'panels.js', 'protocol.js', 'renderer.js']) {
+  const modules = fs.readdirSync(WEB_DIR).filter((file) => file.endsWith('.js'));
+  assert.ok(modules.includes('app.js'));
+  for (const file of modules) {
     const src = fs.readFileSync(path.join(WEB_DIR, file), 'utf8');
     assert.doesNotMatch(
       src,

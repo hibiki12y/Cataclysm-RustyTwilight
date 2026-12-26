@@ -614,6 +614,14 @@ impl<'a> Autosave<'a> {
         sent
     }
 
+    /// A checkpoint restored from the automatic path has no manual slot identity.
+    pub(crate) fn loaded_from_auto(&self, load: Option<&Path>) -> Result<bool> {
+        match (&self.slot, load) {
+            (Some(auto), Some(source)) => Ok(absolute(auto.path)? == absolute(source)?),
+            _ => Ok(false),
+        }
+    }
+
     /// An alternate slot must never overwrite an autosave or
     /// silently turn a backup into a primary checkpoint.
     pub(crate) fn check_alternate(&self, path: &Path, load: Option<&Path>) -> Result<()> {

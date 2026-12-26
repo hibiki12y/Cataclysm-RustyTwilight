@@ -551,6 +551,11 @@ impl Client {
                         "The list has changed. Choose again.",
                     )
                     .into(),
+                    (Refused::ReadOnly, _) => tr(
+                        "관전자 모드에서는 조작할 수 없습니다.",
+                        "Watch mode is read-only.",
+                    )
+                    .into(),
                     (Refused::Slot, _) => {
                         eprintln!("slot error: {:#}", refusal.detail);
                         tr(

@@ -67,7 +67,7 @@ fn layer_name(lang: Language, layer: ArmorLayer) -> &'static str {
         ArmorLayer::Regular => lang.text("일반", "regular"),
         ArmorLayer::Waist => lang.text("허리", "waist"),
         ArmorLayer::Outer => lang.text("겉옷", "outer"),
-        ArmorLayer::Belted => lang.text("벨트", "belted"),
+        ArmorLayer::Belted => lang.text("외부 장착", "belted"),
         ArmorLayer::Aura => lang.text("오라", "aura"),
     }
 }

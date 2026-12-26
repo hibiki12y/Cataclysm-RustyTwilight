@@ -30,6 +30,8 @@ pub(crate) enum Action {
 pub(crate) struct Slots {
     pub paths: [PathBuf; 4],
     pub active: usize,
+    /// True only after a successful manual save or load, never a pending choice.
+    pub manual_chosen: bool,
     pub selected: Option<usize>,
     pub pending: Option<Action>,
 }
@@ -46,9 +48,15 @@ impl Slots {
         Self {
             paths,
             active: 0,
+            manual_chosen: false,
             selected: None,
             pending: None,
         }
+    }
+
+    /// Path of the currently active save slot.
+    pub fn active_path(&self) -> &Path {
+        &self.paths[self.active]
     }
 
     pub fn select(&mut self, selected: Option<usize>) {
@@ -83,7 +91,7 @@ impl Slots {
     }
 
     /// A failed read leaves both the live session and the quick-save target
-    /// untouched. The CLI's explicit --save still owns its exit destination.
+    /// untouched. A confirmed action selects the web exit checkpoint.
     pub fn apply<'a>(
         &mut self,
         action: Action,
@@ -94,6 +102,10 @@ impl Slots {
         let path = self.paths.get(index).context("invalid save slot")?;
         if path != storage.manual.path {
             storage.autosave.check_alternate(path, storage.load)?;
+        }
+        if action == Action::Read && !path.try_exists()? {
+            self.pending = None;
+            anyhow::bail!("save slot is empty");
         }
         if self.selected.is_some()
             && (action == Action::Read || path.try_exists()?)
@@ -146,6 +158,7 @@ impl Slots {
             }
         }
         self.active = index;
+        self.manual_chosen = true;
         self.select(None);
         Ok(true)
     }
@@ -403,6 +416,51 @@ mod tests {
         assert_eq!(game.export_dir(), Some(root.as_path()));
         assert_eq!(game.export_language(), Language::En);
 
+        drop(autosave);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// What: reading an empty save slot fails immediately without setting `pending`.
+    /// Why: players should not be asked to confirm discarding progress for a slot
+    /// that has no save file on disk.
+    /// How: point `Slots` at an empty temp dir, select slot 1, call `apply(Read)`,
+    /// and assert an immediate error with `pending == None` and `active == 0`.
+    #[test]
+    fn empty_slot_read_fails_immediately_without_pending() {
+        let root = std::env::temp_dir().join(format!("crt-slots-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let data = crate::tests::catalog();
+        let path = root.join("manual");
+        let manual = Slot {
+            path: &path,
+            data_dir: &root,
+            data,
+        };
+        let mut slots = Slots::new(&path);
+        let mut game = Session::new(
+            crate::mission::Start {
+                seed: Some(42),
+                survivor: Some(crt_core::Survivor::new(data)),
+                ..Default::default()
+            }
+            .build(data, None)
+            .unwrap(),
+        );
+        let mut autosave = Autosave::new(&manual, None, None, &game).unwrap();
+        let mut storage = Storage {
+            manual: &manual,
+            autosave: &mut autosave,
+            maps: None,
+            load: None,
+        };
+        slots.select(Some(1));
+        let err = slots
+            .apply(Action::Read, &mut game, &mut storage)
+            .unwrap_err();
+        assert!(format!("{err:#}").contains("empty"), "got: {err:#}");
+        assert_eq!(slots.pending, None);
+        assert_eq!(slots.active, 0);
         drop(autosave);
         std::fs::remove_dir_all(&root).unwrap();
     }

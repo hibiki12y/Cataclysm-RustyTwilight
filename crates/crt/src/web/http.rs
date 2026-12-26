@@ -40,7 +40,9 @@ const SECURITY_HEADERS: &str = "\
     X-Frame-Options: DENY\r\n\
     Referrer-Policy: no-referrer\r\n\
     Cross-Origin-Resource-Policy: same-origin\r\n\
-    Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'\r\n";
+    Cross-Origin-Opener-Policy: same-origin\r\n\
+    Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n\
+    Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n";
 
 /// Parsed HTTP/1.x request head.
 #[derive(Debug, PartialEq, Eq)]
@@ -263,7 +265,7 @@ fn is_valid_allowed_host_token(raw: &str) -> bool {
 }
 
 impl AllowedHosts {
-    /// Parses a comma-separated host[:port] allowlist, ignoring empty items and
+    /// Parses a comma-separated `host[:port]` allowlist, ignoring empty items and
     /// dropping invalid tokens (which are returned separately for diagnostics).
     pub fn parse_with_invalid(raw: &str) -> (Self, Vec<String>) {
         let mut entries: Vec<String> = Vec::new();
@@ -285,7 +287,7 @@ impl AllowedHosts {
         (Self { entries }, invalid)
     }
 
-    /// Parses a comma-separated host[:port] allowlist, failing closed on invalid tokens.
+    /// Parses a comma-separated `host[:port]` allowlist, failing closed on invalid tokens.
     #[cfg(test)]
     pub fn parse(raw: &str) -> Self {
         Self::parse_with_invalid(raw).0
@@ -744,6 +746,27 @@ pub(crate) fn write_error(
          {body}",
         body.len()
     )?;
+    writer.flush()
+}
+
+/// Serves a small JSON response for `GET`/`HEAD` endpoints with full security headers.
+pub(crate) fn serve_json(writer: &mut impl Write, method: &str, body: &str) -> io::Result<()> {
+    if !matches!(method, "GET" | "HEAD") {
+        return write_error(writer, 405, "Method Not Allowed", "Allow: GET, HEAD\r\n");
+    }
+    write!(
+        writer,
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: application/json; charset=utf-8\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: no-store\r\n\
+         {SECURITY_HEADERS}\
+         Connection: close\r\n\r\n",
+        body.len()
+    )?;
+    if method == "GET" {
+        writer.write_all(body.as_bytes())?;
+    }
     writer.flush()
 }
 

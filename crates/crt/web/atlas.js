@@ -459,6 +459,10 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
   let totalPixels = 0;
   /** @type {number | null} */
   let asciiOffset = null;
+  /** @type {Map<string, number>} */
+  const asciiColors = new Map();
+  /** @type {number | null} */
+  let unknownIndex = null;
 
   for (const page of pages) {
     if (!page || typeof page !== 'object') {
@@ -498,9 +502,15 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
 
     if (Array.isArray(page.ascii)) {
       for (const row of page.ascii) {
-        if (row && row.color === 'WHITE' && row.bold === true) {
-          const offset = row.offset;
-          if (Number.isInteger(offset) && offset >= 0 && offset + 256 <= count) {
+        if (!row || typeof row.color !== 'string') {
+          continue;
+        }
+        const offset = row.offset;
+        if (Number.isInteger(offset) && offset >= 0 && offset + 256 <= count) {
+          const isBold = row.bold === true;
+          const colorKey = `${row.color}:${isBold ? 'bold' : 'normal'}`;
+          asciiColors.set(colorKey, first + offset);
+          if (row.color === 'WHITE' && isBold) {
             asciiOffset = first + offset;
           }
         }
@@ -547,7 +557,14 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
             index.set(id, artIndex);
           }
         }
-        art.push(parseArt(tile));
+        const parsed = parseArt(tile);
+        if (unknownIndex === null && ids.includes('unknown')) {
+          const fg = parsed.fg.pick(0, 0);
+          if (fg !== null) {
+            unknownIndex = fg;
+          }
+        }
+        art.push(parsed);
       }
     }
   }
@@ -566,6 +583,8 @@ export function parseTileConfig(json, getSheetInfo, tilesetName = DEFAULT_TILESE
     projection,
     margin,
     asciiOffset,
+    asciiColors,
+    unknownIndex,
     totalSprites: first,
   });
 }
@@ -671,6 +690,8 @@ export class TileAtlas {
    *   projection: 'square' | 'isometric',
    *   margin: number,
    *   asciiOffset: number | null,
+   *   asciiColors?: Map<string, number>,
+   *   unknownIndex?: number | null,
    *   totalSprites: number,
    * }} data
    */
@@ -687,6 +708,8 @@ export class TileAtlas {
       Math.min(MAX_MARGIN_TILES, Number.isFinite(data.margin) ? Math.trunc(data.margin) : 0),
     );
     this.asciiOffset = data.asciiOffset;
+    this.asciiColors = data.asciiColors instanceof Map ? data.asciiColors : new Map();
+    this.unknownIndex = Number.isInteger(data.unknownIndex) ? data.unknownIndex : null;
     this.totalSprites = data.totalSprites;
   }
 
@@ -907,6 +930,43 @@ export class TileAtlas {
   }
 
   /**
+   * Returns true when a sprite index refers to the tileset's placeholder "unknown" tile.
+   * @param {number | null | undefined} spriteIndex
+   * @returns {boolean}
+   */
+  isUnknownSprite(spriteIndex) {
+    return this.unknownIndex !== null && spriteIndex === this.unknownIndex;
+  }
+
+  /**
+   * Resolves a printable ASCII character to a color/bold fallback.png sprite index.
+   * Falls back to bold/normal WHITE when the requested color block is absent.
+   * @param {string} ch
+   * @param {string} [color='WHITE']
+   * @param {boolean} [bold=true]
+   * @returns {number | null}
+   */
+  glyphIndexColor(ch, color = 'WHITE', bold = true) {
+    if (typeof ch !== 'string' || ch.length !== 1) {
+      return null;
+    }
+    const code = ch.charCodeAt(0);
+    if (code < 0x21 || code > 0x7e) {
+      return null;
+    }
+    const base =
+      this.asciiColors.get(`${color}:${bold ? 'bold' : 'normal'}`) ??
+      this.asciiColors.get(`${color}:${bold ? 'normal' : 'bold'}`) ??
+      this.asciiColors.get(`${color}:normal`) ??
+      this.asciiOffset;
+    if (base === null || base === undefined) {
+      return null;
+    }
+    const idx = base + code;
+    return idx < this.totalSprites ? idx : null;
+  }
+
+  /**
    * Resolves a printable ASCII character to its fallback.png sprite index.
    * @param {string} ch
    * @returns {number | null}
@@ -984,6 +1044,23 @@ export class TileAtlas {
       rendered = this.drawSprite(ctx, resolved.fg, dst) || rendered;
     }
     return rendered;
+  }
+
+  /**
+   * Draws a printable ASCII fallback glyph from fallback.png using a semantic color block.
+   * @param {CanvasRenderingContext2D} ctx
+   * @param {string} ch
+   * @param {{ x: number, y: number, w: number, h: number }} dst
+   * @param {string} [color='WHITE']
+   * @param {boolean} [bold=true]
+   * @returns {boolean}
+   */
+  drawGlyphColor(ctx, ch, dst, color = 'WHITE', bold = true) {
+    const idx = this.glyphIndexColor(ch, color, bold);
+    if (idx === null) {
+      return false;
+    }
+    return this.drawSprite(ctx, idx, dst);
   }
 
   /**

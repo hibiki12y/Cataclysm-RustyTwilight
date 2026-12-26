@@ -269,3 +269,19 @@ test('parseTileConfig rejects path traversal in sheet filenames', () => {
     /invalid sheet path/,
   );
 });
+
+test('HitButton_iso captures unknownIndex and ASCIITileset parses multiple ASCII color blocks', () => {
+  const iso = loadRealAtlas('HitButton_iso');
+  assert.notEqual(iso.unknownIndex, null);
+  assert.equal(iso.isUnknownSprite(iso.unknownIndex), true);
+  assert.equal(iso.isUnknownSprite(iso.unknownIndex + 1), false);
+
+  const ascii = loadRealAtlas('ASCIITileset');
+  assert.ok(ascii.asciiColors.size >= 8, `expected multi-color blocks, got ${ascii.asciiColors.size}`);
+  const green = ascii.glyphIndexColor(',', 'GREEN', false);
+  const red = ascii.glyphIndexColor('Z', 'RED', true);
+  const white = ascii.glyphIndex('#');
+  assert.ok(green !== null && red !== null && white !== null);
+  assert.notEqual(green, white);
+  assert.notEqual(red, white);
+});

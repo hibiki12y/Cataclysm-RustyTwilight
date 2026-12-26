@@ -123,6 +123,17 @@ impl Session<'_> {
                 self.commands.truncate(self.committed);
                 self.commands.push_str("*m*");
                 self.commit_setting();
+                let mode_label = self
+                    .mission
+                    .world
+                    .weapon_instance()
+                    .and_then(|id| self.mission.world.fire_mode(id))
+                    .unwrap_or("default");
+                self.notice = Some(super::Notice::Kept(crate::messages::Message::new(
+                    crate::view::marks::Tone::Good,
+                    &format!("사격 방식: {mode_label}"),
+                    &format!("Fire mode: {mode_label}"),
+                )));
             }
             ':' | '-' if cursor.thrown.is_none() => {
                 self.act(

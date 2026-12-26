@@ -76,18 +76,19 @@ fn floor(data: &Catalog, basement: bool) -> Result<Map<'_>> {
                     (2 | 3, 2 | 3) if basement => '~',
                     _ if x == 0 || y == 0 || x == SIZE - 1 || y == SIZE - 1 => '#',
                     (_, 12) if x % 4 == 2 => '+',
-                    (_, 12) if x % 5 == 3 => '"',
+                    (_, 12) if !basement && x % 5 == 3 => '"',
                     (_, 12) => '#',
                     (7, 20) => 'R',
-                    (22, 20) => 'G',
+                    (22, 20) if !basement => 'G',
                     _ => '.',
                 })
                 .collect()
         })
         .collect();
+    let fill = if basement { "t_rock_floor" } else { "t_floor" };
     let spec: MapSpec = serde_json::from_value(serde_json::json!({
         "rows": rows,
-        "fill_ter": "t_floor",
+        "fill_ter": fill,
         "terrain": {
             "#": "t_wall", "+": "t_door_c", "\"": "t_window_domestic",
             "<": "t_stairs_up", ">": "t_stairs_down", "~": "t_water_sh",
@@ -98,6 +99,8 @@ fn floor(data: &Catalog, basement: bool) -> Result<Map<'_>> {
     let mut map = spec.build(data)?;
     if basement {
         map.bury();
+    } else {
+        map.light_interior();
     }
     Ok(map)
 }

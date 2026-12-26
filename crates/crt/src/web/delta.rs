@@ -329,6 +329,14 @@ pub(super) struct WireSnapshot<'a> {
     trap: &'a Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     vehicle: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    grabbed: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    injuries_alert: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    aim: &'a Option<crate::view::snapshot::AimInfo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guide: &'a Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     visuals: bool,
     heard: &'a Heard,
@@ -357,6 +365,10 @@ impl<'a> WireSnapshot<'a> {
             blast_toll,
             trap,
             vehicle,
+            grabbed,
+            injuries_alert,
+            aim,
+            guide,
             visuals,
             heard,
         } = snapshot;
@@ -395,6 +407,10 @@ impl<'a> WireSnapshot<'a> {
             blast_toll,
             trap,
             vehicle,
+            grabbed,
+            injuries_alert,
+            aim,
+            guide,
             visuals: *visuals,
             heard,
         }

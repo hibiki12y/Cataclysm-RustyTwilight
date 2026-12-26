@@ -9,6 +9,7 @@ import {
   DEFAULT_HEALTHY_KCAL,
   DEFAULT_TILESET,
   DEFAULT_ZOOM_INDEX,
+  formatHudNeed,
   formatShortcut,
   htmlLangTag,
   isKorean,
@@ -20,6 +21,7 @@ import {
   LOCALES,
   localizeInspectText,
   normalizeLocale,
+  normalizeServerLocales,
   parseRole,
   plainLine,
   prepareScreenModal,
@@ -37,13 +39,16 @@ import {
   ZOOMS,
 } from '../protocol.js';
 import {
+  asciiColorForTerrain,
   belowShadeAlpha,
   buildRenderLayers,
   directionArrow,
+  ITEM_LOOKS_LIKE,
   MapRenderer,
   OPEN_AIR_TERRAINS,
   reprojectPan,
   resolveMemoryGlyphFallback,
+  TERRAIN_LOOKS_LIKE,
   Viewport,
 } from '../renderer.js';
 
@@ -959,4 +964,80 @@ test('13-locale support, BCP-47 tags, Korean prose keep-all, and R 재시작 foo
   const cssPath = path.join(path.dirname(url.fileURLToPath(import.meta.url)), '../style.css');
   const css = fs.readFileSync(cssPath, 'utf8');
   assert.match(css, /:lang\(ko\)\s+\.dialog-detail[^}]*word-break:\s*keep-all;/s);
+});
+
+test('Phase 4 helpers cover F1/F3, Walk strip, read_only, formatHudNeed, locales, LOOKS_LIKE, unknown vehicle skip, and screen-line', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const url = await import('node:url');
+  const webDir = path.dirname(url.fileURLToPath(import.meta.url));
+  const panelsSrc = fs.readFileSync(path.join(webDir, '../panels.js'), 'utf8');
+
+  const mapSnap = { map: true, mode: 'move', editing: false, question: null };
+  assert.deepEqual(translateDomKey({ key: 'F1' }, mapSnap), { kind: 'local', action: 'toggle_help' });
+  assert.deepEqual(translateDomKey({ key: 'F3' }, mapSnap), { kind: 'local', action: 'toggle_slots' });
+
+  assert.equal(cleanObjectiveLine('Tutorial  Running  [!] Walk'), 'Tutorial Running');
+  assert.equal(cleanObjectiveLine('튜토리얼  달리기  [!] 걷기'), '튜토리얼 달리기');
+  assert.match(refusalText('read_only', 'en'), /read-only/i);
+  assert.match(refusalText('read_only', 'ko'), /관전자/);
+
+  assert.equal(formatHudNeed('hunger', 0, 'ko').text, '포만 100%');
+  assert.equal(formatHudNeed('hunger', 8750, 'en').text, 'Full 50%');
+  assert.equal(formatHudNeed('thirst', -20, 'ko').text, '수분 충분');
+  assert.equal(formatHudNeed('thirst', -20, 'en').text, 'Hydrated');
+  assert.equal(formatHudNeed('fatigue', 250, 'en').text, 'Fatigue Tired');
+
+  const normalized = normalizeServerLocales([
+    { id: 'en_US', name: 'English', available: true },
+    { id: 'de_DE', name: 'Deutsch', available: false },
+  ]);
+  assert.deepEqual(normalized, [
+    { id: 'en_US', name: 'English', available: true },
+    { id: 'de_DE', name: 'Deutsch', available: false },
+  ]);
+  assert.equal(normalizeServerLocales(['ko_KR'])[0].available, true);
+
+  assert.deepEqual(TERRAIN_LOOKS_LIKE.t_mud, ['t_dirt', 't_floor']);
+  assert.deepEqual(ITEM_LOOKS_LIKE.bat_metal_bolted, ['bat_metal', 'bat']);
+  assert.equal(asciiColorForTerrain('t_grass', ','), 'GREEN');
+  assert.equal(asciiColorForTerrain('t_water_sh', '~'), 'BLUE');
+  assert.equal(asciiColorForTerrain('t_dirt', '.'), 'YELLOW');
+
+  // Vehicle skips parts whose fg resolves to unknownIndex (HitButton_iso ??? fix).
+  const drawnSprites = [];
+  const fakeCtx = {
+    fillStyle: '',
+    fillRect() {},
+    font: '',
+    textAlign: '',
+    textBaseline: '',
+    fillText() {},
+  };
+  const r = new MapRenderer({ getContext: () => fakeCtx });
+  r.atlas = {
+    projection: 'isometric',
+    connected: () => false,
+    resolveOriented(id) {
+      if (id === 'vp_missing') return { bg: null, fg: 7 };
+      return { bg: null, fg: 42 };
+    },
+    isUnknownSprite: (idx) => idx === 7,
+    drawSprite(_ctx, idx) {
+      drawnSprites.push(idx);
+      return true;
+    },
+  };
+  r.drawVehicle(
+    { ids: ['missing', 'wheel'] },
+    { x: 1, y: 1 },
+    { facing: 'north', origin: false, parts: [{ id: 0 }, { id: 1 }] },
+    { x: 0, y: 0, w: 48, h: 24 },
+  );
+  assert.deepEqual(drawnSprites, [42]);
+
+  // Non-clickable screen rows use .screen-line while clickable buttons use .screen-row.
+  assert.match(panelsSrc, /el\('div',\s*'screen-line'/);
+  assert.match(panelsSrc, /el\('div',\s*`screen-line\$\{/);
+  assert.match(panelsSrc, /btn\.className\s*=\s*`screen-row\$\{/);
 });

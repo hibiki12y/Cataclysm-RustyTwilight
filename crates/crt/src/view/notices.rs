@@ -61,6 +61,10 @@ impl View {
                     " 목록이 바뀌었습니다. 다시 고르세요.",
                     " The list has changed. Choose again.",
                 ),
+                Refused::ReadOnly => tr(
+                    " 관전자 모드에서는 조작할 수 없습니다.",
+                    " Watch mode is read-only.",
+                ),
             },
         )
     }

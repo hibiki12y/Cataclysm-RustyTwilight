@@ -358,15 +358,28 @@ impl View {
             ),
             self.paint(
                 WATER,
-                line(&format!(
-                    "{} / {} g    {} / {} ml    {} {}",
-                    grams(load.weight_mg),
-                    load.capacity_mg / 1000,
-                    load.volume_ml,
-                    load.storage_ml,
-                    tr("속도", "Speed"),
-                    world.speed()
-                )),
+                line(&if load.storage_ml == 0 {
+                    format!(
+                        "{} / {} g    {} {} ml ({})    {} {}",
+                        grams(load.weight_mg),
+                        load.capacity_mg / 1000,
+                        tr("부피", "Vol"),
+                        load.volume_ml,
+                        tr("수납 의류 없음", "no storage worn"),
+                        tr("속도", "Speed"),
+                        world.speed()
+                    )
+                } else {
+                    format!(
+                        "{} / {} g    {} / {} ml    {} {}",
+                        grams(load.weight_mg),
+                        load.capacity_mg / 1000,
+                        load.volume_ml,
+                        load.storage_ml,
+                        tr("속도", "Speed"),
+                        world.speed()
+                    )
+                }),
             ),
             rule.clone(),
         ];
@@ -379,10 +392,17 @@ impl View {
         if let Some(needs) = world.needs() {
             lines.extend(self.needs_inventory(needs, world, width));
         }
-        let mut carried = world
+        let mut carried_vec: Vec<_> = world
             .instances()
             .filter(|it| it.position.is_none())
-            .peekable();
+            .collect();
+        if let Some(wielded) = world.weapon_instance() {
+            if let Some(pos) = carried_vec.iter().position(|it| it.id == wielded) {
+                let gun = carried_vec.remove(pos);
+                carried_vec.insert(0, gun);
+            }
+        }
+        let mut carried = carried_vec.into_iter().peekable();
         if carried.peek().is_none() {
             lines.push(line(tr("소지품이 없습니다.", "Nothing carried.")));
         }

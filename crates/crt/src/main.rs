@@ -531,6 +531,7 @@ fn tutorial_allows_flag(arg: Option<&str>) -> bool {
             "--tutorial"
                 | "--graphics"
                 | "--web"
+                | "--web-allow-remote"
                 | "--lang"
                 | "--data-dir"
                 | "--save"
@@ -549,7 +550,8 @@ fn main() -> Result<()> {
 fn run() -> Result<()> {
     let mut command = Command::Play;
     let mut graphics = false;
-    let mut web_addr: Option<String> = None;
+    let mut web_addr = None;
+    let mut web_allow_remote = false;
     #[cfg(feature = "graphics")]
     let mut title = true;
     let mut tutorial = false;
@@ -603,6 +605,7 @@ fn run() -> Result<()> {
             Some("-h" | "--help") => {
                 println!("{NAME}\n\n{HELP}");
                 println!("  --web [HOST:PORT]  Serve the pure-Rust HTTP/WebSocket web client (default {}).", web::DEFAULT_ADDR);
+                println!("  --web-allow-remote  Allow --web on a non-loopback IP. This provides no authentication or TLS.");
                 #[cfg(feature = "graphics")]
                 println!("  --graphics       Open the SDL title screen. Add --campaign or --load PATH to play directly.\n                   F1 settings, F2 language, F3 save slots, F4 more actions.\n                   Click a distant tile twice to walk. Right-click or Esc stops.\n                   Click adjacent people or vehicles. Right-click items or a known trap to inspect.");
                 return Ok(());
@@ -620,9 +623,21 @@ fn run() -> Result<()> {
                 } else {
                     web::DEFAULT_ADDR.to_owned()
                 };
-                addr.parse::<std::net::SocketAddr>()
-                    .with_context(|| format!("--web requires HOST:PORT, got {addr:?}"))?;
-                web_addr = Some(addr);
+                web_addr = Some(
+                    addr.parse::<std::net::SocketAddr>()
+                        .with_context(|| format!("--web requires HOST:PORT, got {addr:?}"))?,
+                );
+                continue;
+            }
+            Some("--web-allow-remote") => {
+                if web_allow_remote {
+                    return Err(Notice::new(
+                        "--web-allow-remote는 한 번만 지정할 수 있습니다",
+                        "--web-allow-remote can only be used once",
+                    )
+                    .into());
+                }
+                web_allow_remote = true;
                 continue;
             }
             Some("-V" | "--version") => {
@@ -1134,8 +1149,8 @@ fn run() -> Result<()> {
     if tutorial {
         if !tutorial_alone {
             return Err(Notice::new(
-                "--tutorial은 --graphics, --web, --lang, --data-dir, --save, --autosave, --replay와만 함께 씁니다",
-                "--tutorial only takes --graphics, --web, --lang, --data-dir, --save, --autosave and --replay",
+                "--tutorial은 --graphics, --web, --web-allow-remote, --lang, --data-dir, --save, --autosave, --replay와만 함께 씁니다",
+                "--tutorial only takes --graphics, --web, --web-allow-remote, --lang, --data-dir, --save, --autosave and --replay",
             )
             .into());
         }
@@ -1212,6 +1227,7 @@ fn run() -> Result<()> {
         !(graphics && web_addr.is_some()),
         "choose either --web or --graphics"
     );
+    let web_addr = web::WebBind::from_cli(web_addr, web_allow_remote)?;
     ensure!(
         spawns.is_none() || matches!(command, Command::Mapgen(_)),
         "--spawns requires --mapgen ID"
@@ -2147,7 +2163,7 @@ fn run() -> Result<()> {
                         .and_then(|p| p.parent())
                         .filter(|p| !p.as_os_str().is_empty()),
                 );
-                if let Some(addr) = web_addr.as_deref() {
+                if let Some(addr) = web_addr {
                     let config = web::WebConfig {
                         roots: web::StaticRoots::from_data_dir(&data_dir),
                         allowed_hosts: web::AllowedHosts::from_env(),
@@ -2155,7 +2171,9 @@ fn run() -> Result<()> {
                         locale,
                         save_on_exit: save_path.is_some(),
                     };
-                    web::serve(addr, &mut session, config, &mut storage)?;
+                    // The web loop owns the active slot and reports any final write error.
+                    // The generic exit handler below would always write the primary path.
+                    return web::serve(addr, &mut session, config, &mut storage);
                 } else if graphics {
                     #[cfg(feature = "graphics")]
                     graphics::play(
@@ -3934,6 +3952,7 @@ mod cli_tests {
     #[test]
     fn tutorial_allows_web_flag() {
         assert!(tutorial_allows_flag(Some("--web")));
+        assert!(tutorial_allows_flag(Some("--web-allow-remote")));
         assert!(tutorial_allows_flag(Some("--graphics")));
         assert!(tutorial_allows_flag(Some("--lang")));
         assert!(!tutorial_allows_flag(Some("--campaign")));

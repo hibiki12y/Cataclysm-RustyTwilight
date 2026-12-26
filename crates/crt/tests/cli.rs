@@ -888,6 +888,43 @@ fn invalid_arguments_return_failure() {
     }
 }
 
+/// Check web consent errors before game data is loaded. A path below a regular
+/// file prevents a server from starting even if CLI validation regresses.
+#[test]
+fn web_cli_checks_remote_consent_before_loading_data() {
+    let help = success(&["--help"]);
+    assert!(help.contains("--web-allow-remote") && help.contains("127.0.0.1:8080"));
+
+    let unavailable = "Cargo.toml/no-data";
+    for (args, expected) in [
+        (&["--web-allow-remote"][..], "requires --web"),
+        (
+            &["--web", "--web-allow-remote", "--web-allow-remote"],
+            "only be used once",
+        ),
+        (&["--web", "0.0.0.0:0"], "--web-allow-remote"),
+        (&["--web", "[::]:0", "--lang", "ko"], "인증과 TLS"),
+        (&["--web", "127.0.0.1:0"], unavailable),
+        (&["--web-allow-remote", "--web", "127.0.0.1:0"], unavailable),
+        (
+            &["--web", "[::1]:0", "--web-allow-remote", "--tutorial"],
+            unavailable,
+        ),
+    ] {
+        let args = [&["--lang", "en", "--data-dir", unavailable][..], args].concat();
+        let output = run(&args);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{args:?}"
+        );
+        assert!(
+            error.contains(expected) && !error.contains("listening on"),
+            "{args:?} {error}"
+        );
+    }
+}
+
 /// Redirecting the default command should yield one Korean frame without control sequences.
 #[test]
 fn non_interactive_start_is_a_snapshot() {

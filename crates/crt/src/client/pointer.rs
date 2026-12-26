@@ -115,6 +115,9 @@ pub(super) fn interaction(world: &World, pos: Point, items: bool) -> Option<Act>
     if (world.senses_enabled() && !world.can_see(pos)) || !world.can_access_items(pos) {
         return None;
     }
+    if let Some(i) = CommunityMenu::neighbors(world).position(|npc| npc.position == pos) {
+        return Some(Act::Inspect('"', i as u64));
+    }
     if items {
         if world.can_disarm_trap(pos) {
             if pos == world.player() {
@@ -132,9 +135,6 @@ pub(super) fn interaction(world: &World, pos: Point, items: bool) -> Option<Act>
         {
             return Some(Act::Inspect(',', it.id));
         }
-    }
-    if let Some(i) = CommunityMenu::neighbors(world).position(|npc| npc.position == pos) {
-        return Some(Act::Inspect('"', i as u64));
     }
     if let Some(i) = VehicleMenu::nearby(world)
         .iter()

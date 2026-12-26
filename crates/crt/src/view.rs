@@ -1345,6 +1345,17 @@ impl View {
             );
         }
         if session.mode == Mode::Move && !game.phase.finished() && game.world.grabbed() {
+            if matches!(
+                game.last,
+                Some((Outcome::Hit | Outcome::Killed | Outcome::Missed, _))
+            ) {
+                if let Some(words) = self.report_words(session, cols) {
+                    let suffix = tr("  ·  붙잡힘! @ → G 탈출", "  ·  Grabbed! @ → G break free");
+                    let room = words.room.saturating_sub(suffix.width());
+                    let text = format!("{}{suffix}", fit_name(&words.text, room));
+                    return self.paint(words.ink, text);
+                }
+            }
             return tr(
                 "붙잡힘! @G 탈출 시도 · 적 방향으로 공격",
                 "Grabbed! @G break free or attack the holder",
@@ -1640,8 +1651,44 @@ impl View {
                 Some(Item::Dynamic(_)) => tr("보급품 획득", "Supplies collected."),
                 None => tr("이동", "Moved"),
             },
-            Outcome::Opened => tr("문을 열었습니다.", "Opened the door."),
-            Outcome::Closed => tr("문을 닫았습니다.", "Closed the door."),
+            Outcome::Opened => {
+                let is_window = session
+                    .commands()
+                    .bytes()
+                    .rev()
+                    .take(2)
+                    .next()
+                    .and_then(|b| crate::controls::direction_for_key(b as char))
+                    .and_then(|dir| game.world.player().neighbor(dir))
+                    .and_then(|pos| game.world.map().at(pos))
+                    .is_some_and(|cell| {
+                        cell.terrain.id.contains("window") || cell.terrain.id.contains("curtain")
+                    });
+                if is_window {
+                    tr("창문을 열었습니다.", "Opened the window.")
+                } else {
+                    tr("문을 열었습니다.", "Opened the door.")
+                }
+            }
+            Outcome::Closed => {
+                let is_window = session
+                    .commands()
+                    .bytes()
+                    .rev()
+                    .take(2)
+                    .next()
+                    .and_then(|b| crate::controls::direction_for_key(b as char))
+                    .and_then(|dir| game.world.player().neighbor(dir))
+                    .and_then(|pos| game.world.map().at(pos))
+                    .is_some_and(|cell| {
+                        cell.terrain.id.contains("window") || cell.terrain.id.contains("curtain")
+                    });
+                if is_window {
+                    tr("창문을 닫았습니다.", "Closed the window.")
+                } else {
+                    tr("문을 닫았습니다.", "Closed the door.")
+                }
+            }
             Outcome::Blocked if game.world.last_mount_refusal() => tr(
                 "탈것이 적에게 다가가기를 거부합니다.",
                 "Mount refuses to approach the enemy.",

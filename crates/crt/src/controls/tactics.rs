@@ -335,7 +335,14 @@ impl Session<'_> {
             .into_iter()
             .filter(|page| match page {
                 TacticsPage::Weapons => world.weapon_attacks_enabled(),
-                TacticsPage::Effects => world.native_modifiers().next().is_some(),
+                TacticsPage::Effects => {
+                    world.native_modifiers().next().is_some()
+                        || world.grabbed()
+                        || world.injuries().is_some_and(|inj| {
+                            inj.parts()
+                                .any(|(_, s)| s.bitten || s.infected || s.bleeding > 0)
+                        })
+                }
                 _ => true,
             })
             .collect();
@@ -371,6 +378,15 @@ impl Session<'_> {
                 ensure!((1..=count).contains(&row), "invalid tactics row");
                 menu.index = row - 1;
                 menu.typing = true;
+            }
+            // Allow direct butcher/pulp shortcut from the default Threats tab.
+            'b' | 'x'
+                if menu.page == TacticsPage::Threats && !TacticsMenu::bodies(world).is_empty() =>
+            {
+                menu.page = TacticsPage::Corpses;
+                menu.index = 0;
+                menu.typing = false;
+                return self.tactics_key(key);
             }
             // The list of methods opens free and records nothing.
             'b' if menu.page == TacticsPage::Corpses

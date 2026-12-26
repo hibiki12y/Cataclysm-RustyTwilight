@@ -460,15 +460,61 @@ impl View {
                         }
                     }
                 }
+                if world.grabbed() {
+                    choices
+                        .push(tr("붙잡힘! (@ → G 탈출)", "Grabbed! (@ → G break free)").to_owned());
+                }
+                if let Some(injuries) = world.injuries() {
+                    for (part, state) in injuries.parts() {
+                        let part_name = self.language.body_part(part);
+                        if state.bitten {
+                            choices
+                                .push(format!("{}  {part_name}", tr("교상(물림)", "Bite wound")));
+                        }
+                        if state.infected {
+                            choices.push(format!("{}  {part_name}", tr("감염", "Infected")));
+                        }
+                        if state.bleeding > 0 {
+                            choices.push(format!(
+                                "{} ×{}  {part_name}",
+                                tr("출혈", "Bleeding"),
+                                state.bleeding
+                            ));
+                        }
+                    }
+                }
                 tr(
                     "지속 시간과 내성을 반영한 능력치 변화",
                     "Duration and modifiers after resistance",
                 )
             }
             Threats => {
+                let player = world.player();
                 for (i, m) in TacticsMenu::visible(world).into_iter().enumerate() {
+                    let dx = i32::from(m.position.x) - i32::from(player.x);
+                    let dy = i32::from(m.position.y) - i32::from(player.y);
+                    let dist = dx.abs().max(dy.abs());
+                    let ns = if dy < 0 {
+                        "N"
+                    } else if dy > 0 {
+                        "S"
+                    } else {
+                        ""
+                    };
+                    let ew = if dx < 0 {
+                        "W"
+                    } else if dx > 0 {
+                        "E"
+                    } else {
+                        ""
+                    };
+                    let bearing = if ns.is_empty() && ew.is_empty() {
+                        "@".to_owned()
+                    } else {
+                        format!("{ns}{ew} {dist}")
+                    };
                     choices.push(format!(
-                        "({},{}) {} HP  {}",
+                        "{bearing} ({},{}) {} HP  {}",
                         m.position.x,
                         m.position.y,
                         m.hp,

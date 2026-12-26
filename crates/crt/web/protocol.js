@@ -227,7 +227,7 @@ export function computeReconnectDelayMs(attempt, random = Math.random) {
  * Returns null for all other keys so watcher tabs never hijack modals or browser shortcuts.
  * @param {{ key?: string, ctrlKey?: boolean, altKey?: boolean, metaKey?: boolean, repeat?: boolean, isComposing?: boolean }} event
  * @param {{ map?: boolean, mode?: string, editing?: boolean } | null} snapshot
- * @returns {'toggle_language' | 'toggle_camera' | 'cycle_tileset' | 'center_camera' | null}
+ * @returns {'toggle_help' | 'toggle_language' | 'toggle_camera' | 'cycle_tileset' | 'center_camera' | null}
  */
 export function resolveWatcherKeyAction(event, snapshot) {
   if (!event || typeof event.key !== 'string' || event.isComposing || event.repeat) {
@@ -236,6 +236,7 @@ export function resolveWatcherKeyAction(event, snapshot) {
   if (event.ctrlKey || event.altKey || event.metaKey) {
     return null;
   }
+  if (event.key === 'F1') return 'toggle_help';
   if (event.key === 'F2') return 'toggle_language';
   if (event.key === 'F5') return 'toggle_camera';
   if (event.key === 'F6') return 'cycle_tileset';
@@ -437,8 +438,14 @@ export function translateDomKey(event, snapshot) {
 
   // Client-only function shortcuts outside modal questions.
   if (!hasModifier) {
+    if (event.key === 'F1') {
+      return { kind: 'local', action: 'toggle_help' };
+    }
     if (event.key === 'F2') {
       return { kind: 'local', action: 'toggle_language' };
+    }
+    if (event.key === 'F3') {
+      return { kind: 'local', action: 'toggle_slots' };
     }
     if (event.key === 'F5') {
       return { kind: 'local', action: 'toggle_camera' };
@@ -695,6 +702,8 @@ export function refusalText(code, lang) {
       return ko ? '입력이 거부되었습니다.' : 'Input text was rejected.';
     case 'gone':
       return ko ? '대상이 이미 사라졌거나 목록이 닫혔습니다.' : 'That row or list is no longer available.';
+    case 'read_only':
+      return ko ? '관전자 모드에서는 조작할 수 없습니다.' : 'Watch mode is read-only.';
     default:
       return ko ? `거절됨: ${code}` : `Refused: ${code}`;
   }
@@ -753,7 +762,7 @@ export function isTuiKeybindLine(text) {
 export function cleanObjectiveLine(text) {
   if (typeof text !== 'string') return '';
   return text
-    .replace(/\[!\][ \t]{0,32}(?:Run\b|달리기)/g, '')
+    .replace(/\[!\][ \t]{0,32}(?:Run\b|Walk\b|달리기|걷기)/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -1031,6 +1040,97 @@ export function classifyNeed(kind, value, lang, healthyKcal = DEFAULT_HEALTHY_KC
   const text = `${label} ${n}`;
   const tooltip = ko ? `${label}: ${n} (${status})` : `${label}: ${n} (${status})`;
   return { label, text, status, level, tooltip };
+}
+
+/**
+ * Formats HUD need chips for players while delegating severity classification
+ * directly to `classifyNeed` so threshold rules stay single-sourced.
+ * - Hunger displays fullness percentage (`포만 N%` / `Full N%`).
+ * - Negative thirst values display `수분 충분` / `Hydrated` rather than `-20`.
+ * @param {'hunger' | 'thirst' | 'fatigue'} kind
+ * @param {number} value
+ * @param {string} lang
+ * @param {number | null | undefined} [healthyKcal]
+ * @returns {{ label: string, text: string, status: string, level: 'ok' | 'warn' | 'danger', tooltip: string }}
+ */
+export function formatHudNeed(kind, value, lang, healthyKcal = DEFAULT_HEALTHY_KCAL) {
+  const ko = isKorean(lang);
+  const info = classifyNeed(kind, value, lang, healthyKcal);
+  const n = typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : 0;
+  if (kind === 'hunger') {
+    const cap =
+      typeof healthyKcal === 'number' && Number.isFinite(healthyKcal) && healthyKcal > 0
+        ? Math.trunc(healthyKcal)
+        : DEFAULT_HEALTHY_KCAL;
+    const pct = Math.max(0, Math.min(100, Math.round(((cap - n) / cap) * 100)));
+    return {
+      ...info,
+      text: ko ? `포만 ${pct}%` : `Full ${pct}%`,
+      tooltip: ko ? `${info.label} ${n} kcal · ${info.status} (${pct}%)` : `${info.label} ${n} kcal · ${info.status} (${pct}%)`,
+    };
+  }
+  if (kind === 'thirst' && n <= 0) {
+    return {
+      ...info,
+      text: ko ? '수분 충분' : 'Hydrated',
+      tooltip: ko ? `갈증: ${n} (수분 충분)` : `Thirst: ${n} (Hydrated)`,
+    };
+  }
+  if (kind === 'fatigue' && info.level !== 'ok') {
+    return {
+      ...info,
+      text: `${info.label} ${info.status}`,
+    };
+  }
+  return info;
+}
+
+/**
+ * Normalizes `welcome.locales` accepting either `{ id, name, available }` objects
+ * (current server wire format) or legacy string locale ids.
+ * @param {unknown} raw
+ * @returns {Array<{ id: string, name: string, available: boolean }>}
+ */
+export function normalizeServerLocales(raw) {
+  const fallback = LOCALES.map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    available: entry.id === 'en_US' || entry.id === 'ko_KR',
+  }));
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return fallback;
+  }
+  /** @type {Array<{ id: string, name: string, available: boolean }>} */
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    let id = null;
+    let name = null;
+    let available = true;
+    if (typeof item === 'string') {
+      const known = LOCALES.find((entry) => entry.id === item);
+      if (known) {
+        id = known.id;
+        name = known.name;
+        available = known.id === 'en_US' || known.id === 'ko_KR';
+      }
+    } else if (item && typeof item === 'object' && typeof item.id === 'string') {
+      const known = LOCALES.find((entry) => entry.id === item.id);
+      if (known) {
+        id = known.id;
+        name = typeof item.name === 'string' && item.name.trim() ? item.name : known.name;
+        available =
+          typeof item.available === 'boolean'
+            ? item.available
+            : known.id === 'en_US' || known.id === 'ko_KR';
+      }
+    }
+    if (id && name && !seen.has(id)) {
+      seen.add(id);
+      out.push({ id, name, available });
+    }
+  }
+  return out.length > 0 ? out : fallback;
 }
 
 /**

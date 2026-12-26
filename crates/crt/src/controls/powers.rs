@@ -115,6 +115,8 @@ pub struct PowersMenu {
     pub(super) typing: bool,
     #[serde(skip)]
     pub blocked: bool,
+    #[serde(skip)]
+    pub blocked_reason: Option<&'static str>,
 }
 
 #[cfg(feature = "lua")]
@@ -878,6 +880,7 @@ impl Session<'_> {
         }
         let menu = &mut self.powers;
         menu.blocked = false;
+        menu.blocked_reason = None;
         // P is reserved for saving in both live clients. Preserve the old
         // selection key and canonical command spelling in replay files.
         let key = if key == 'y' {
@@ -993,11 +996,18 @@ impl Session<'_> {
                             .context("too many charges")?,
                     );
                 } else {
-                    let row = if menu.typing {
-                        (menu.index + 1) * 10
+                    let typed = if menu.typing {
+                        (menu.index + 1) * 10 + digit as usize
                     } else {
-                        0
-                    } + digit as usize;
+                        digit as usize
+                    };
+                    let row = if (1..=count).contains(&typed) {
+                        typed
+                    } else if (1..=count).contains(&(digit as usize)) {
+                        digit as usize
+                    } else {
+                        typed
+                    };
                     ensure!((1..=count).contains(&row), "invalid powers row");
                     menu.index = row - 1;
                     menu.duration = None;
@@ -1024,6 +1034,28 @@ impl Session<'_> {
                     menu.apply(&mut self.mission)
                 };
                 menu.blocked = result.is_err();
+                menu.blocked_reason = if count > 0 && menu.page == PowersPage::Implants {
+                    result.as_ref().err().and_then(|err| {
+                        let msg = err.to_string().to_ascii_lowercase();
+                        if msg.contains("passive") {
+                            Some("passive")
+                        } else if msg.contains("power")
+                            || msg.contains("energy")
+                            || msg.contains("mana")
+                        {
+                            Some("power")
+                        } else if msg.contains("no body")
+                            || msg.contains("no target")
+                            || msg.contains("invalid target")
+                        {
+                            Some("target")
+                        } else {
+                            None
+                        }
+                    })
+                } else {
+                    None
+                };
                 let command = result?;
                 self.cancel();
                 self.legacy_pickup = None;

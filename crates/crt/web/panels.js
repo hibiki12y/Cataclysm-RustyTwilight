@@ -8,8 +8,8 @@
 
 import {
   canSendCommand,
-  classifyNeed,
   cleanObjectiveLine,
+  formatHudNeed,
   formatShortcut,
   isKorean,
   isRedundantVitalsNotice,
@@ -146,20 +146,31 @@ export function syncTilesetOptions(select, tilesets, active) {
 }
 
 /**
- * Populates the language <select> with all 13 BN locales.
+ * Populates the language <select> with all 13 BN locales, marking English fallbacks.
  * @param {HTMLSelectElement} select
- * @param {Array<{ id: string, name: string }>} locales
+ * @param {Array<{ id: string, name: string, available?: boolean }>} locales
  * @param {string} active
  */
 export function syncLocaleOptions(select, locales, active) {
   const list = Array.isArray(locales) && locales.length > 0 ? locales : LOCALES;
-  if (select.options.length !== list.length) {
+  const labelFor = (entry) =>
+    entry.available === false ? `${entry.name} (EN)` : entry.name;
+  const needsRebuild =
+    select.options.length !== list.length ||
+    list.some((entry, i) => {
+      const value = normalizeLocale(entry.id) ?? entry.id;
+      return (
+        select.options[i]?.value !== value ||
+        select.options[i]?.textContent !== labelFor(entry)
+      );
+    });
+  if (needsRebuild) {
     select.textContent = '';
     for (const entry of list) {
       const value = normalizeLocale(entry.id) ?? entry.id;
       const opt = document.createElement('option');
       opt.value = value;
-      opt.textContent = entry.name;
+      opt.textContent = labelFor(entry);
       select.appendChild(opt);
     }
   }
@@ -244,6 +255,11 @@ export function renderHud(els, state, handlers) {
     const pad = (n) => String(n).padStart(2, '0');
     const day = isKorean(lang) ? `${a.day}일차` : `D${pad(a.day)}`;
     els.hudClock.textContent = `${day} ${a.label}`;
+  } else if (typeof hud?.countdown_seconds === 'number' && Number.isFinite(hud.countdown_seconds)) {
+    const sec = Math.max(0, Math.trunc(hud.countdown_seconds));
+    const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+    const ss = String(sec % 60).padStart(2, '0');
+    els.hudClock.textContent = isKorean(lang) ? `남은 시간 ${mm}:${ss}` : `Time left ${mm}:${ss}`;
   } else {
     els.hudClock.textContent = '—';
   }
@@ -252,10 +268,19 @@ export function renderHud(els, state, handlers) {
   const hpVal = Number.isFinite(hud?.health?.value) ? hud.health.value : 0;
   const hpMax = Math.max(1, Number.isFinite(hud?.health?.max) ? hud.health.max : 1);
   const hpPct = Math.max(0, Math.min(100, Math.round((hpVal / hpMax) * 100)));
-  els.hpLabel.textContent = tr(lang, '생명력', 'HP');
-  els.hpValue.textContent = `${hpVal}/${hpMax}`;
+  if (hud?.vitals_only) {
+    els.hpLabel.textContent = tr(lang, '급소', 'Vitals');
+    els.hpValue.textContent = hud.worst_limb
+      ? `${hpPct}% · ${hud.worst_limb.label} ${hud.worst_limb.value}/${hud.worst_limb.max}`
+      : `${hpPct}%`;
+    els.gaugeHp?.setAttribute('title', `${tr(lang, '급소', 'Vitals')} ${hpVal}/${hpMax}`);
+  } else {
+    els.hpLabel.textContent = tr(lang, '생명력', 'HP');
+    els.hpValue.textContent = `${hpVal}/${hpMax}`;
+    els.gaugeHp?.setAttribute('title', `${hpVal}/${hpMax}`);
+  }
   els.hpFill.style.width = `${hpPct}%`;
-  els.hpFill.className = `gauge-fill ${hpVal <= 25 ? 'fill-red' : 'fill-aqua'}`;
+  els.hpFill.className = `gauge-fill ${hpPct <= 25 ? 'fill-red' : 'fill-aqua'}`;
 
   if (hud?.stamina) {
     const stVal = Number.isFinite(hud.stamina.value) ? hud.stamina.value : 0;
@@ -263,10 +288,28 @@ export function renderHud(els, state, handlers) {
     const stPct = Math.max(0, Math.min(100, Math.round((stVal / stMax) * 100)));
     els.gaugeStamina.hidden = false;
     els.staminaLabel.textContent = tr(lang, '지구력', 'STA');
-    els.staminaValue.textContent = `${stVal}/${stMax}`;
+    els.staminaValue.textContent = `${stPct}%`;
+    els.gaugeStamina.title = `${stVal}/${stMax}`;
     els.staminaFill.style.width = `${stPct}%`;
   } else {
     els.gaugeStamina.hidden = true;
+  }
+
+  if (els.hudPower) {
+    if (hud?.power && hud.power.max > 0) {
+      els.hudPower.hidden = false;
+      els.hudPower.textContent = `${tr(lang, '전력', 'PWR')} ${hud.power.value}/${hud.power.max}J`;
+    } else {
+      els.hudPower.hidden = true;
+    }
+  }
+  if (els.hudMana) {
+    if (hud?.mana && hud.mana.max > 0) {
+      els.hudMana.hidden = false;
+      els.hudMana.textContent = `${tr(lang, '마나', 'MP')} ${hud.mana.value}/${hud.mana.max}`;
+    } else {
+      els.hudMana.hidden = true;
+    }
   }
 
   els.hudPace.textContent = formatPace(hud?.pace, lang);
@@ -274,9 +317,9 @@ export function renderHud(els, state, handlers) {
   if (hud?.needs) {
     els.hudNeeds.hidden = false;
     const items = [
-      [els.needHunger, classifyNeed('hunger', hud.needs.hunger, lang, hud.needs.healthy_kcal)],
-      [els.needThirst, classifyNeed('thirst', hud.needs.thirst, lang)],
-      [els.needFatigue, classifyNeed('fatigue', hud.needs.fatigue, lang)],
+      [els.needHunger, formatHudNeed('hunger', hud.needs.hunger, lang, hud.needs.healthy_kcal)],
+      [els.needThirst, formatHudNeed('thirst', hud.needs.thirst, lang)],
+      [els.needFatigue, formatHudNeed('fatigue', hud.needs.fatigue, lang)],
     ];
     for (const [node, info] of items) {
       node.textContent = info.text;
@@ -296,10 +339,13 @@ export function renderHud(els, state, handlers) {
 
   els.hudWarnings.textContent = '';
   const warnPairs = [
+    [snapshot.grabbed, ''],
     [snapshot.flames, ''],
     [snapshot.trap, ''],
+    [snapshot.injuries_alert, 'warn-amber'],
     [snapshot.blast_toll, 'warn-amber'],
     [snapshot.healing, 'warn-aqua'],
+    [snapshot.guide, 'warn-aqua'],
     [snapshot.vehicle, 'warn-aqua'],
   ];
   for (const [text, extra] of warnPairs) {
@@ -358,8 +404,8 @@ export function renderHud(els, state, handlers) {
   } else if (!snapshot.map) {
     els.hintText.textContent = tr(
       lang,
-      'Esc 돌아가기 · 항목 클릭 또는 단축키 · P 저장 · Q 종료',
-      'Esc back · Click row or press key · P save · Q quit',
+      'Esc 돌아가기 · 항목 클릭 또는 단축키',
+      'Esc back · Click row or press key',
     );
   } else if (snapshot.hud?.pace?.by === 'driving') {
     els.hintText.textContent = tr(
@@ -407,7 +453,7 @@ export function renderHud(els, state, handlers) {
  * }} handlers
  */
 export function renderSidebar(els, state, handlers) {
-  const { snapshot, role, lang, inspect, logs } = state;
+  const { snapshot, role, lang, inspect, logs, usedSlots } = state;
   const canMutate = canSendCommand(role);
 
   els.inspectTitle.textContent = tr(lang, '살펴보기', 'INSPECT');
@@ -437,8 +483,15 @@ export function renderSidebar(els, state, handlers) {
     if (item.key) {
       btn.appendChild(el('span', 'action-key', formatShortcut(item.key)));
     }
-    btn.appendChild(el('span', 'action-label', item.label ?? ''));
-    btn.title = item.label ?? '';
+    let label = item.label ?? '';
+    if (item.key === '!' && snapshot?.map && snapshot?.mode === 'move') {
+      label =
+        snapshot.hud?.pace?.by === 'running'
+          ? tr(lang, '걷기', 'Walk')
+          : tr(lang, '달리기', 'Run');
+    }
+    btn.appendChild(el('span', 'action-label', label));
+    btn.title = label;
     btn.addEventListener('click', () => {
       if (item.pick) {
         handlers.onCommand(item.pick);
@@ -456,10 +509,15 @@ export function renderSidebar(els, state, handlers) {
   }
   els.messageLog.scrollTop = els.messageLog.scrollHeight;
 
-  els.slotsTitle.textContent = tr(lang, '저장 슬롯', 'SAVES');
+  els.slotsTitle.textContent = tr(lang, '저장 슬롯 (F3)', 'SAVES (F3)');
   const slots = snapshot?.status?.slots;
   const active = slots?.active ?? 0;
   const selected = slots?.selected ?? null;
+  const knownUsed = Array.isArray(slots?.used)
+    ? slots.used
+    : Array.isArray(usedSlots)
+      ? usedSlots
+      : null;
   els.slotsActive.textContent = `${tr(lang, '활성', 'Active')} #${active + 1}`;
   els.slotsRow.textContent = '';
   for (let i = 0; i < 4; i += 1) {
@@ -470,7 +528,7 @@ export function renderSidebar(els, state, handlers) {
     if (i === selected) classes.push('slot-selected');
     btn.className = classes.join(' ');
     btn.disabled = !canMutate;
-    const used = Array.isArray(slots?.used) ? (slots.used[i] ? '●' : '○') : '';
+    const used = knownUsed ? (knownUsed[i] ? '●' : '○') : '';
     btn.textContent = `${i + 1}${i === active ? '*' : ''}${used ? ` ${used}` : ''}`;
     btn.title = `${tr(lang, '슬롯', 'Slot')} ${i + 1}`;
     btn.addEventListener('click', () => handlers.onSelectSlot(i));
@@ -497,12 +555,14 @@ export function renderSidebar(els, state, handlers) {
 
   els.btnSave.textContent = tr(lang, '저장', 'Save');
   els.btnLoad.textContent = tr(lang, '불러오기', 'Load');
-  els.btnRestart.textContent = tr(lang, '다시시작', 'Restart');
+  els.btnRestart.textContent = tr(lang, '다시 시작', 'Restart');
   els.btnQuit.textContent = tr(lang, '종료', 'Quit');
 
   const hasSnapshot = Boolean(snapshot);
+  const selectedEmpty =
+    selected !== null && Array.isArray(knownUsed) && knownUsed[selected] === false;
   els.btnSave.disabled = !canMutate || !hasSnapshot;
-  els.btnLoad.disabled = !canMutate || !hasSnapshot || selected === null;
+  els.btnLoad.disabled = !canMutate || !hasSnapshot || selected === null || selectedEmpty;
   els.btnRestart.disabled = !canMutate || !hasSnapshot;
   els.btnQuit.disabled = !canMutate || !hasSnapshot;
 }
@@ -529,6 +589,47 @@ export function renderListModal(listModal, cursorBanner, snapshot, role, lang, h
     listModal.hidden = true;
     listModal.textContent = '';
     listModal.dataset.editKey = '';
+    const aim = snapshot?.aim;
+    if (aim && snapshot?.map) {
+      cursorBanner.hidden = false;
+      cursorBanner.textContent = '';
+      const parts = [];
+      if (aim.weapon) parts.push(aim.weapon);
+      if (aim.ammo) parts.push(aim.ammo);
+      if (aim.fire_mode) parts.push(aim.fire_mode);
+      parts.push(`${tr(lang, '거리', 'Dist')} ${aim.distance}`);
+      if (typeof aim.recoil === 'number') parts.push(`${tr(lang, '반동', 'Recoil')} ${aim.recoil}`);
+      if (aim.target_name) {
+        parts.push(
+          aim.target_hp != null
+            ? `${aim.target_name} (${aim.target_hp} HP)`
+            : aim.target_name,
+        );
+      }
+      if (aim.blocked) {
+        parts.push(tr(lang, '사선 차단', 'Line blocked'));
+      }
+      const summary = parts.join('  ·  ');
+      const wrap = el('div', '');
+      wrap.appendChild(el('span', 'mono', summary));
+      if (aim.hint) {
+        wrap.appendChild(el('span', 'muted', `  —  ${aim.hint}`));
+      }
+      cursorBanner.appendChild(wrap);
+      const btnRow = el('div', 'modal-btn-row');
+      const fireBtn = el('button', 'control-btn btn-accent', tr(lang, '발사 (.)', 'Fire (.)'));
+      fireBtn.type = 'button';
+      fireBtn.disabled = !canMutate;
+      fireBtn.addEventListener('click', () => handlers.onCommand({ cmd: 'key', key: '.' }));
+      const cancelBtn = el('button', 'control-btn', tr(lang, 'Esc 취소', 'Esc Cancel'));
+      cancelBtn.type = 'button';
+      cancelBtn.disabled = !canMutate;
+      cancelBtn.addEventListener('click', handlers.onBack);
+      btnRow.appendChild(fireBtn);
+      btnRow.appendChild(cancelBtn);
+      cursorBanner.appendChild(btnRow);
+      return;
+    }
     cursorBanner.hidden = true;
     cursorBanner.textContent = '';
     return;
@@ -760,7 +861,7 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
 
   const pre = el('div', 'screen-pre');
   if (prepared.noticeSpans) {
-    const noticeRow = el('div', 'screen-row');
+    const noticeRow = el('div', 'screen-line');
     noticeRow.appendChild(renderSpans(prepared.noticeSpans, approxActive));
     pre.appendChild(noticeRow);
   }
@@ -775,7 +876,7 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
       btn.addEventListener('click', () => handlers.onCommand(row.pick));
       pre.appendChild(btn);
     } else {
-      const div = el('div', `screen-row${row.selected ? ' selected' : ''}`);
+      const div = el('div', `screen-line${row.selected ? ' selected' : ''}`);
       div.appendChild(renderSpans(row.line, approxActive));
       pre.appendChild(div);
     }
@@ -835,7 +936,7 @@ export function renderSlotModal(slotModal, snapshot, role, lang, handlers) {
     btn.type = 'button';
     btn.className = `slot-card${slots.selected === i ? ' selected' : ''}`;
     btn.disabled = !canMutate;
-    const label = `${tr(lang, '슬롯', 'Slot')} ${i + 1}${i === slots.active ? ' (P)' : ''}`;
+    const label = `${tr(lang, '슬롯', 'Slot')} ${i + 1}${i === slots.active ? tr(lang, ' · 활성', ' · Active') : ''}`;
     const state = used[i] ? tr(lang, '저장됨', 'Saved') : tr(lang, '비어 있음', 'Empty');
     btn.appendChild(el('span', 'mono', label));
     btn.appendChild(el('span', 'muted', state));
@@ -869,7 +970,7 @@ export function renderSlotModal(slotModal, snapshot, role, lang, handlers) {
   saveBtn.addEventListener('click', () => handlers.onCommand({ cmd: 'save' }));
   const loadBtn = el('button', 'control-btn dialog-btn', tr(lang, 'L 불러오기', 'L Load'));
   loadBtn.type = 'button';
-  loadBtn.disabled = !canMutate;
+  loadBtn.disabled = !canMutate || !used[slots.selected];
   loadBtn.addEventListener('click', () => handlers.onCommand({ cmd: 'load' }));
   actions.appendChild(saveBtn);
   actions.appendChild(loadBtn);
@@ -966,4 +1067,100 @@ export function renderQuestionModal(questionModal, snapshot, role, handlers) {
   card.appendChild(actions);
   card.appendChild(el('p', 'dialog-hint', prompt.hint ?? ''));
   questionModal.appendChild(card);
+}
+
+/**
+ * Renders the keyboard shortcut help modal (`F1`).
+ * @param {HTMLElement | null} helpModal
+ * @param {boolean} open
+ * @param {string} lang
+ * @param {{ onClose: () => void }} handlers
+ */
+export function renderHelpModal(helpModal, open, lang, handlers) {
+  if (!helpModal) return;
+  if (!open) {
+    helpModal.hidden = true;
+    helpModal.textContent = '';
+    return;
+  }
+  helpModal.hidden = false;
+  helpModal.textContent = '';
+  const card = el('div', 'dialog-card dialog-card-wide');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.appendChild(el('h2', 'dialog-title', tr(lang, '조작 도움말 (F1)', 'Controls & Shortcuts (F1)')));
+  const grid = el('div', 'help-grid');
+  const entries = [
+    ['F1', tr(lang, '도움말 열기/닫기', 'Toggle help')],
+    ['F2', tr(lang, '한국어 / 영어 전환', 'Toggle KO / EN')],
+    ['F3', tr(lang, '저장 슬롯 열기/닫기', 'Toggle save slots')],
+    ['F5', tr(lang, '카메라 추적 / 고정', 'Follow / Fixed camera')],
+    ['F6', tr(lang, '타일셋 순환 전환', 'Cycle tileset')],
+    ['Home', tr(lang, '카메라 중앙 정렬', 'Center camera')],
+    ['!', tr(lang, '걷기 / 달리기 전환', 'Toggle Walk / Run')],
+    ['i / ; / ,', tr(lang, '소지품 / 장비 / 주변', 'Inventory / Gear / Nearby')],
+    ['* / + / m', tr(lang, '조준 / 정밀조준 / 발사 모드', 'Aim / Precise / Fire mode')],
+    ['@ / 0', tr(lang, '전술·부상 / 능력·마법', 'Tactics / Powers')],
+    ['o / c / .', tr(lang, '문 열기 / 닫기 / 대기', 'Open / Close / Wait')],
+    ['Esc', tr(lang, '창 닫기 / 메뉴', 'Back / Game menu')],
+  ];
+  for (const [k, desc] of entries) {
+    const row = el('div', 'help-row');
+    row.appendChild(el('span', 'action-key', k));
+    row.appendChild(el('span', '', desc));
+    grid.appendChild(row);
+  }
+  card.appendChild(grid);
+  const closeBtn = el('button', 'control-btn dialog-btn btn-accent', tr(lang, 'Esc / F1 닫기', 'Esc / F1 Close'));
+  closeBtn.type = 'button';
+  closeBtn.addEventListener('click', handlers.onClose);
+  card.appendChild(closeBtn);
+  helpModal.appendChild(card);
+}
+
+/**
+ * Renders the game menu opened by pressing Escape while idle on the map.
+ * @param {HTMLElement | null} menuModal
+ * @param {boolean} open
+ * @param {'player' | 'watch'} role
+ * @param {string} lang
+ * @param {{
+ *   onResume: () => void,
+ *   onSlots: () => void,
+ *   onHelp: () => void,
+ *   onRestart: () => void,
+ *   onQuit: () => void,
+ * }} handlers
+ */
+export function renderMenuModal(menuModal, open, role, lang, handlers) {
+  if (!menuModal) return;
+  if (!open) {
+    menuModal.hidden = true;
+    menuModal.textContent = '';
+    return;
+  }
+  const canMutate = canSendCommand(role);
+  menuModal.hidden = false;
+  menuModal.textContent = '';
+  const card = el('div', 'dialog-card');
+  card.setAttribute('role', 'dialog');
+  card.setAttribute('aria-modal', 'true');
+  card.appendChild(el('h2', 'dialog-title', tr(lang, '게임 메뉴', 'Game Menu')));
+  const list = el('div', 'menu-actions');
+  const items = [
+    [tr(lang, '계속하기 (Esc)', 'Resume (Esc)'), 'btn-accent', false, handlers.onResume],
+    [tr(lang, '저장 슬롯 (F3)', 'Save slots (F3)'), '', !canMutate, handlers.onSlots],
+    [tr(lang, '도움말 (F1)', 'Help (F1)'), '', false, handlers.onHelp],
+    [tr(lang, '다시 시작', 'Restart'), 'btn-warn', !canMutate, handlers.onRestart],
+    [tr(lang, '종료', 'Quit'), 'btn-danger', !canMutate, handlers.onQuit],
+  ];
+  for (const [label, extra, disabled, fn] of items) {
+    const btn = el('button', `control-btn dialog-btn ${extra}`.trim(), label);
+    btn.type = 'button';
+    btn.disabled = disabled;
+    btn.addEventListener('click', fn);
+    list.appendChild(btn);
+  }
+  card.appendChild(list);
+  menuModal.appendChild(card);
 }
