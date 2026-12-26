@@ -180,6 +180,10 @@ fn imported(data: &Catalog, weapon: Value, skills: Value) -> Result<World<'_>> {
     let spec: MapSpec =
         serde_json::from_value(json!({"rows":["...................."],"fill_ter":"t_floor"}))?;
     let mut w = World::new(spec.build(data)?, Point { x: 1, y: 0 })?;
+    // The workshop records the recipe rules when prepare enables repairs.
+    if let Some(wave) = save.wave() {
+        w.enable_wave(wave)?;
+    }
     prepare(&mut w)?;
     w.import_bn_save(&save)?;
     if w.training().is_none() {

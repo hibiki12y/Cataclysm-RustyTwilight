@@ -70,6 +70,9 @@
   transparency are independent. An open cardboard door is passable and still blocks sight.
   For reach attacks, check the occupant of a passable square before testing whether its
   opacity hides the next square. Test both the destination and an intermediate door.
+- In import fixtures, select the save's wave before enabling repair outcomes.
+  The workshop records its recipe rules at setup. Run the firearm comparison in
+  `compare_bn` to check that gun maintenance uses those same rules.
 - Match each new assignment to its original BN goal in `compare_bn`.
   A named monster hunt and an NPC assassination use different predicates.
 - Put indexed BN activity fields such as `ACT_TRAIN.values[0]` in code
