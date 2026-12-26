@@ -23,6 +23,32 @@
   would compile again. `crt-core/src/save_formats.rs` compiles it once for the save types. Add a
   large type there when many test files read or write it.
 - Keep BN map rules in `crt-core`. Keep terminal I/O, controls and the relay scenario in `crt`.
+- Test the documented gateway setup with disposable certificates. Check that a failed
+  directory creation or a wrong issuer stops setup. Duplicate invites and failed
+  cancellations must leave the active access file and permissions unchanged.
+- Announce gateway readiness only after binding. Hold a port open to check
+  failed startup, then send an immediate HTTPS request without a retry.
+- A reconnecting player's welcome follows the disconnect flush. Synchronize
+  web save tests on that event, then check the saved actions and file bytes.
+  A fixed wait for a file can race a successful slow sync.
+- Revoke a gateway session while a browser write is blocked and while a delivered frame
+  is returning from the TLS writer. Check the game disconnect and explicit close code.
+  A static retry must recheck access without restarting the overall request deadline.
+- Keep the first successful start layout stable. Exercise exhausted layout rolls in
+  both modes (lab 104, 161, 297 and plant 397), including stairs and snapshot restore.
+- When changing autopilot, check the boarded, nearby and remote cases after
+  reload. Run Clippy on 1.75 as well as stable. Its default errors differ.
+- For non-surface starts, check `projected_start_maps` and the actual floor, travel in both
+  directions, and resume an older checkpoint. Keep the ordinary basement count independent
+  of buildings. Run `all_linked_starts` and `all_expedition_locations` with `--ignored`.
+- Resume fresh multi-floor campaigns in a new process, including seed 66 of the lab
+  concourse. Roll loot with the installed factory parts on parked floors and in cargo.
+  Check both converted calibers and the base gun. Keep the invalid-magazine rejection.
+- Exercise gateway changes with disposable certificates and two independent saves. Check
+  revocation on idle sockets, denied reconnects and the last accepted turn. A recovery
+  test must write to a new path and compare both input files after the process exits.
+  Check the whole private image for media. Both `data/json` and `data/mods` include
+  sprite sheets outside `gfx`. Verify the local image still has its full assets separately.
 - Check CLI defaults against `--help` when combining modes. For example, `--overmap` uses seed 0
   on its own and seed 42 with `--survival`. An explicit `--seed` takes precedence in both modes.
 - Check both languages at 56×21 and 80×24 after sidebar changes. At the minimum size only
