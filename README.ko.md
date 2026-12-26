@@ -100,6 +100,19 @@ cargo run --release --locked -- --web --tutorial --lang ko
 - **다국어와 한국어 가독성**: 저장소·모드 `lang/` 카탈로그와 연동되는 13개 언어 선택기, 실시간 **F2** 한·영 전환, 한국어 단어 단위 줄바꿈(`word-break: keep-all`)을 지원합니다.
 - **보안**: HTTP와 `/ws` 모두에 엄격한 `Host` 및 동일 출처 `Origin` 검증(DNS 리바인딩·CSWSH 차단), CSP(`default-src 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, 유계 송수신 큐·타임아웃·관전자 상한, `/tests/` 및 숨김 파일 접근 차단을 적용합니다. 루프백 외 주소에 `--web`을 바인딩하면 인증·TLS가 없음을 `stderr`에 경고합니다(외부 공개 시 인증된 TLS 리버스 프록시 뒤에 두세요).
 
+### Docker로 서비스 실행하기
+
+Docker Compose로 보안 강화된 헤드리스 웹 서버를 빌드하고 실행합니다:
+
+```sh
+docker compose up -d --build
+```
+
+컨테이너는 비루트 사용자 `crt`와 읽기 전용 루트 파일시스템으로 동작하며, `crt-saves` 볼륨의 `/var/lib/crt/campaign.json`에 저장 파일을 유지하고, `SIGTERM`(`docker compose down`) 시 저장을 플러시한 뒤 재시작할 때 자동으로 `--load`로 이어서 실행합니다.
+
+- **주요 환경 변수**: `CRT_LANG`(`ko`/`en`/로케일 ID, 기본 `ko`), `CRT_MODE`(`campaign`/`survival`/`tutorial`, 기본 `campaign`), `CRT_SEED`, `CRT_HOST_PORT`(기본 `8080`), `CRT_PUBLISH_ADDR`(기본 `127.0.0.1`), `CRT_WANDERING_HORDES=1`, `CRT_RANDOM_NPCS=1`, `CRT_MODS`, `CRT_LUA_MODS`, `CRT_THREADS`, `CRT_KERNEL_BACKEND`, 빌드 인자 `CRT_FEATURES`(기본 `lua,bn-sqlite,asm-kernels`).
+- **리버스 프록시 및 포트 매핑**: 외부 도메인이나 다른 호스트 포트를 사용할 때는 `CRT_WEB_ALLOWED_HOSTS`에 정확한 `host[:port]` 목록을 쉼표로 구분해 지정하세요(예: `CRT_WEB_ALLOWED_HOSTS=crt.example.com` 또는 `localhost:18080`). 비워 두면 기본 엄격 `Host` 검증이 유지됩니다. 외부 공개 시 인증과 TLS를 담당하는 리버스 프록시 뒤에 배치하고 `/ws` 요청에 `Host`, `Upgrade`, `Connection` 헤더를 전달하세요.
+
 ## 튜토리얼, 캠페인 옵션과 선택 기능
 
 - **튜토리얼**: `crt --tutorial`(터미널·`--graphics`·`--web` 모두 지원)로 BN 튜토리얼 집에서 기본 조작을 익힙니다(기본 저장 파일 `crt-tutorial.json`).

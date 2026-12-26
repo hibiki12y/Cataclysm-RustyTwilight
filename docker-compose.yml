@@ -1,0 +1,41 @@
+services:
+  crt:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        CRT_FEATURES: ${CRT_FEATURES:-lua,bn-sqlite,asm-kernels}
+    image: ${CRT_IMAGE:-crt-web:latest}
+    restart: unless-stopped
+    stop_grace_period: 15s
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${CRT_PUBLISH_ADDR:-127.0.0.1}:${CRT_HOST_PORT:-8080}:8080"
+    environment:
+      CRT_PORT: "8080"
+      CRT_BIND: "0.0.0.0"
+      CRT_LANG: ${CRT_LANG:-ko}
+      CRT_MODE: ${CRT_MODE:-campaign}
+      CRT_SEED: ${CRT_SEED:-}
+      CRT_WANDERING_HORDES: ${CRT_WANDERING_HORDES:-0}
+      CRT_RANDOM_NPCS: ${CRT_RANDOM_NPCS:-0}
+      CRT_MODS: ${CRT_MODS:-}
+      CRT_LUA_MODS: ${CRT_LUA_MODS:-}
+      CRT_THREADS: ${CRT_THREADS:-}
+      CRT_KERNEL_BACKEND: ${CRT_KERNEL_BACKEND:-}
+      # Comma-separated exact host[:port] allowlist for reverse proxies or remapped host ports.
+      # Example: CRT_WEB_ALLOWED_HOSTS=crt.example.com,localhost:18080
+      CRT_WEB_ALLOWED_HOSTS: ${CRT_WEB_ALLOWED_HOSTS:-}
+    volumes:
+      - crt-saves:/var/lib/crt
+      # Optional: mount custom offline BN .po/.mo translations read-only.
+      # - ./lang:/opt/crt/lang:ro
+
+volumes:
+  crt-saves: {}

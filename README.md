@@ -101,6 +101,19 @@ Open the printed URL (for example `http://127.0.0.1:8080/`) in a browser to play
 - **Languages**: Includes a 13-locale selector matching the repo/mod `lang/` catalogs, live **F2** KO/EN toggle, and Korean word-preserving wrapping (`word-break: keep-all`).
 - **Security**: Enforces strict `Host` and same-origin `Origin` checks on HTTP and `/ws` (blocking DNS rebinding and CSWSH), strict CSP (`default-src 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, bounded inbound/outbound queues and deadlines, watcher caps, and blocking of `/tests/` and dotfiles. Binding `--web` to a non-loopback address emits a warning on `stderr` because authentication and TLS are intentionally left to an external reverse proxy.
 
+### Run with Docker
+
+Build and start the hardened headless web server with Docker Compose:
+
+```sh
+docker compose up -d --build
+```
+
+The container runs as non-root user `crt` on a read-only root filesystem, persists saves under `/var/lib/crt/campaign.json` in the `crt-saves` volume, flushes saves cleanly on `SIGTERM` (`docker compose down`), and automatically resumes with `--load` on restart.
+
+- **Key environment variables**: `CRT_LANG` (`ko`/`en`/locale ID, default `ko`), `CRT_MODE` (`campaign`/`survival`/`tutorial`, default `campaign`), `CRT_SEED`, `CRT_HOST_PORT` (default `8080`), `CRT_PUBLISH_ADDR` (default `127.0.0.1`), `CRT_WANDERING_HORDES=1`, `CRT_RANDOM_NPCS=1`, `CRT_MODS`, `CRT_LUA_MODS`, `CRT_THREADS`, `CRT_KERNEL_BACKEND`, and build arg `CRT_FEATURES` (default `lua,bn-sqlite,asm-kernels`).
+- **Reverse proxy & remapped ports**: Set `CRT_WEB_ALLOWED_HOSTS` to a comma-separated list of exact `host[:port]` entries (for example `CRT_WEB_ALLOWED_HOSTS=crt.example.com` or `localhost:18080`). Leave it unset to keep strict loopback/bound-address `Host` checks. Put a TLS + authentication reverse proxy in front of the container and forward `Host`, `Upgrade`, and `Connection` headers for `/ws`.
+
 ## Tutorial, campaign options and optional features
 
 - **Tutorial**: Run `crt --tutorial` (terminal, `--graphics`, or `--web`) to learn basic actions in BN's tutorial house (`crt-tutorial.json` by default).
