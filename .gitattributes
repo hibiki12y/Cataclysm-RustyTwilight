@@ -58,3 +58,4 @@ crates/crt-core/src/world/exports.rs merge=union
 crates/crt/src/controls/panel_list.rs merge=union
 crates/crt/src/controls/vehicles/device_list.rs merge=union
 crates/crt/src/controls/mobility/companions/action_list.rs merge=union
+tests/data/bn/native-captures.txt merge=union

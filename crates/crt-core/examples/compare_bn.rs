@@ -1,4 +1,4 @@
-//! Compare Rust behavior with the BN test executable. Run from the root via `just crt-compare`.
+//! Compare Rust behavior with a recorded BN run. Run from the root via `just crt-compare`.
 
 #[path = "compare_bn/firearms.rs"]
 mod firearms;

@@ -122,15 +122,22 @@ pull-po *LANGS:
 
 check: lint
 
-# Compare Rust tiles, stats, sight lines, step costs, generated maps and placements with BN.
+# Compare CRT with the saved output of the BN test suite.
 crt-compare:
-    {{ quote(just_executable()) }} test tiles '[crt]' --user-dir=./test_user_dir_crt/
-    cargo run --locked -p crt-core --example compare_bn -- test_user_dir_crt/crt-reference.json
+    bash crates/scripts/compare-bn.sh --features bn-sqlite
 
-# Import real BN worlds, then upgrade checkpoints written by the prior CRT release: just crt-check-saves [--jobs N].
+# Import real BN saves using an external runner. Pass --bn-tests /path/to/cata_test-tiles.
 [positional-arguments]
 crt-check-saves *args:
-    {{ quote(just_executable()) }} build tiles --tests --keep-sound
-    cargo build --locked --release --bin crt --features bn-sqlite
-    python3 crates/scripts/native-save-smoke.py --bn-tests out/build/{{preset}}/tests/cata_test-tiles --crt "${CARGO_TARGET_DIR:-target}/release/crt" "$@"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --locked --release --bin crt --features bn-sqlite,lua
+    python3 crates/scripts/native-save-smoke.py --crt "${CARGO_TARGET_DIR:-target}/release/crt" "$@"
+
+# Upgrade saves created by the preceding CRT release in the current Git history.
+[positional-arguments]
+crt-upgrade *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --locked --release --bin crt
     bash crates/scripts/upgrade-history.sh "${CARGO_TARGET_DIR:-target}/release/crt" "$@"

@@ -1133,12 +1133,19 @@
   the death function: the inventory drops first and can change the result.
 - Use an armored target and one behind a wall in every damage capture.
   Unarmored zombies cannot tell flat penetration from a multiplier.
-- Each capture `[crt_native_NAME]` needs the scenario `scripts/native_cases/NAME.py`.
+- Use the BN revision and refresh steps in `tests/data/bn/README.md` at the repository
+  root. Keep its source and test executable in a separate checkout. Run `just crt-compare`
+  against the recorded output before changing reference data.
+- Each external capture `[crt_native_NAME]` needs a row in `tests/data/bn/native-captures.txt`
+  and the scenario `scripts/native_cases/NAME.py`.
   `native-save-smoke.py` finds the file and explains its parts. Set `GFX = True`
   when the BN test calls `use_real_mapgen()`. Put a helper in `native_shared` only
   when a second scenario uses it. `native-save-smoke.py --list` counts the
   scenarios and stages and finds a capture without a scenario. Rebuild the release binary after the
   last code change and before the smoke scripts: they test the file given.
+- An unoptimized external BN runner can take over 900 seconds for the fungal and plant
+  attack trials. Use `--bn-timeout` for the producer only. Keep the CRT timeout and all
+  stage comparisons intact.
 - `flame_deaths` covers the last action, like the combat log. One long wait
   and the same wait in parts can differ there after a fire death; compare
   the rest of the snapshot.

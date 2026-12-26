@@ -287,7 +287,10 @@ class Lanes(unittest.TestCase):
 
         def added(**files):
             for name, text in files.items():
-                path = checkout / (f"tests/rusty_twilight/{name}.cpp" if text else f"crates/scripts/native_cases/{name}.py")
+                if name == "manifest":
+                    path = checkout / "tests/data/bn/native-captures.txt"
+                else:
+                    path = checkout / (f"tests/rusty_twilight/{name}.cpp" if text else f"crates/scripts/native_cases/{name}.py")
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
             sh("git", "add", "-A", cwd=checkout)
@@ -300,6 +303,9 @@ class Lanes(unittest.TestCase):
         self.assertIn("crt_native_eggs", added(eggs=""))
         self.assertEqual(added(egg_test=capture, eggs=""), "")
         self.assertEqual(added(egg_test=capture.replace("crt_native_", "")), "")
+        self.assertIn("native_cases/eggs.py", added(manifest="eggs\n"))
+        self.assertIn("crt_native_eggs", added(manifest="", eggs=""))
+        self.assertEqual(added(manifest="eggs\n", eggs=""), "")
 
     def test_the_guard_on_the_real_trunk(self):
         """The guard must know the forms that the real code uses, and stay quiet about what is there. Take the sources of crt-port/trunk, change them as a package would and ask the guard."""
