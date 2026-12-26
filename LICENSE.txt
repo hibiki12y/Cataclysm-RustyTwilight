@@ -4,17 +4,21 @@ The mod Magical Nights is licensed under the Creative Commons Attribution-ShareA
 
 Documentation site (doc/*, docs/*, excluding docs/{en,ko,ru,de}/*) is licensed under the AGPL 3.0-only license, see docs/LICENSE for text of license.
 
-Scripts (scripts/*) are licensed under the AGPL 3.0-only license, see doc/LICENSE for text of license.
+Scripts (scripts/*) are licensed under the AGPL 3.0-only license, see docs/LICENSE for text of license.
 
 GNU Unifont (data/font/unifont.ttf) is licensed under GNU General Public License v2+ with the GNU font embedding exception. Visit http://unifoundry.com/LICENSE.txt for details.
 
 Terminus Font (data/font/terminus.ttf) is licensed under the SIL Open Font License (see LICENSE-OFL-Terminus-Font.txt).
 
+Historical notices for components in the former Bright Nights engine (archived at https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69)
+
 CATCH unit-test framework (tests/catch/catch.hpp) is licensed under the Boost Software License. Visit https://github.com/philsquared/Catch/blob/master/LICENSE.txt to read the license.
 
-Lua (src/lua/*) is licensed under the MIT license, see src_lua/LICENSE.md for text of license.
+Lua (src/lua/*) is licensed under the MIT license, see licenses/bn-lua.md for text of license.
 
-sol2 (src/sol/*) is licensed under the MIT license, see src/sol/sol.hpp for text of license.
+sol2 (src/sol/*) is licensed under the MIT license, see licenses/bn-sol2.txt for text of license.
+
+See licenses/bn-pinyin.txt for the Unicode data and software license included with the former pinyin source.
 
 libbacktrace is licensed under a BSD license (https://github.com/ianlancetaylor/libbacktrace/blob/master/LICENSE). The full license text is as follows:
 

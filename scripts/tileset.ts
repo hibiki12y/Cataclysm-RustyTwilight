@@ -72,10 +72,14 @@ interface TileSheetConfig {
   filler?: boolean
 }
 
+// Sprite names become indices on pack, and indices become names on unpack.
+type Sprite = number | string | Record<string, unknown>
+type TileLayer = Sprite | Sprite[]
+
 interface TileEntry {
   id: string | string[]
-  fg?: number | number[] | Record<string, unknown>[] | Record<string, unknown>
-  bg?: number | number[] | Record<string, unknown>[] | Record<string, unknown>
+  fg?: TileLayer
+  bg?: TileLayer
   additional_tiles?: TileEntry[]
   [key: string]: unknown
 }
@@ -250,7 +254,7 @@ class Tileset {
       const sheet = new Tilesheet(this, config)
 
       if (!addedFirstNull) {
-        sheet.sprites.push(await sheet.nullImage())
+        sheet.sprites.push(sheet.nullImage())
         addedFirstNull = true
       }
 
@@ -377,9 +381,8 @@ class Tileset {
 
     createTileEntriesForUnused(this.handleUnreferencedSprites("filler"), true)
 
-    const tilesNew = Array.from(tilesNewDict.values())
     const fallback = { ...FALLBACK_TEMPLATE, file: fallbackName }
-    tilesNew.push(fallback)
+    const tilesNew = [...tilesNewDict.values(), fallback]
 
     const outputConf = {
       tile_info: [{
@@ -465,8 +468,8 @@ class Tilesheet {
     this.maxIndex = this.tileset.pngnum
   }
 
-  async nullImage(): Promise<sharp.Sharp> {
-    const buffer = Buffer.alloc(this.spriteWidth * this.spriteHeight * 4)
+  nullImage(): sharp.Sharp {
+    const buffer = new Uint8Array(this.spriteWidth * this.spriteHeight * 4)
     return sharp(buffer, {
       raw: {
         width: this.spriteWidth,
@@ -595,7 +598,7 @@ class Tilesheet {
     for (let i = 0; i < this.sprites.length; i += this.spritesAcross) {
       const rowSprites = this.sprites.slice(i, i + this.spritesAcross)
       while (rowSprites.length < this.spritesAcross) {
-        rowSprites.push(await this.nullImage())
+        rowSprites.push(this.nullImage())
       }
 
       const buffers = await Promise.all(
@@ -729,13 +732,7 @@ class TileEntryHandler {
   }
 
   convertEntryLayer(
-    entryLayer:
-      | number
-      | number[]
-      | Record<string, unknown>[]
-      | Record<string, unknown>
-      | string
-      | string[],
+    entryLayer: TileLayer,
   ): (number | Record<string, unknown>)[] {
     const output: (number | Record<string, unknown>)[] = []
 
@@ -953,7 +950,7 @@ class TileSheetData {
   }
 
   parseIndex(
-    readPngnums: number | number[] | Record<string, unknown> | Record<string, unknown>[],
+    readPngnums: TileLayer,
     allPngnums: number[],
     refs: PngRefs,
   ): number[] {
@@ -1016,7 +1013,7 @@ class TileSheetData {
   parseTileEntry(tileEntry: DecomposeTileEntry, refs: PngRefs): string | null {
     if (this.checkForExpansion(tileEntry)) return null
 
-    const [tileId, allTileIds] = this.parseId(tileEntry)
+    const [tileId] = this.parseId(tileEntry)
     if (!tileId) return null
 
     const safeTileId = tileId.replace(/\//g, "_")
@@ -1245,7 +1242,7 @@ class PngRefs {
     if (typeof pngnum !== "number") return
     if (this.pngnumToTsPathname.has(pngnum)) return
 
-    for (const [tsFilename, tsData] of this.tsData) {
+    for (const tsData of this.tsData.values()) {
       if (pngnum >= tsData.pngnumMin && pngnum <= tsData.pngnumMax) {
         this.pngnumToTsPathname.set(pngnum, tsData.tsPathname)
         return
@@ -1256,7 +1253,7 @@ class PngRefs {
   }
 
   convertIndex(
-    readPngnums: number | number[] | Record<string, unknown> | Record<string, unknown>[],
+    readPngnums: TileLayer,
     newIndex: (string | Record<string, unknown>)[],
   ): void {
     if (Array.isArray(readPngnums)) {
@@ -1396,7 +1393,7 @@ async function unpack(tilesetDir: string, deleteFile?: string): Promise<void> {
     if (!outData.valid) continue
     await outData.writeExpansions()
 
-    for (const [tileId, tileEntries] of Object.entries(outData.tsData.tileIdToTileEntries)) {
+    for (const tileEntries of Object.values(outData.tsData.tileIdToTileEntries)) {
       for (let idx = 0; idx < tileEntries.length; idx++) {
         const tileEntry = tileEntries[idx]
         const subdirPathname = outData.incrementDir()
@@ -1422,7 +1419,7 @@ async function unpack(tilesetDir: string, deleteFile?: string): Promise<void> {
 await new Command()
   .name("tileset")
   .version("0.1.0")
-  .description("Pack and unpack tileset atlases for Cataclysm: Bright Nights")
+  .description("Pack and unpack Bright Nights tileset atlases for CRT")
   .option("--pack", "Pack individual folders into tileset atlas")
   .option("--unpack", "Unpack tileset atlas into individual folders")
   .option("--use-all", "Add unused images with id being their basename")

@@ -4,24 +4,16 @@
 
 # Explicitly normalize files with these extensions in
 # case Git doesn't detect them as text for some reason.
-*.c       text
-*.cbp     text
-*.cpp     text
-*.h       text
+*.rs      text
+*.go      text
 *.json    text
+*.jsonc   text
 *.md      text
 *.py      text
-*.rc      text
 *.sh      text
 *.txt     text
 *.yml     text
-
-# Visual Studio project files, leave them alone.
-*.cmd     -text
-*.filters -text
-*.sln     -text
-*.user    -text
-*.vcxproj -text
+*.yaml    text
 
 # Generated translation text, don't mess with them.
 *.mo      -text
@@ -36,8 +28,6 @@
 *.ico     binary
 *.png     binary
 *.ttf     binary
-
-lua_annotations.txt linguist-generated=true
 
 # Each branch with a new job adds a row here. Keep the rows of both.
 crates/crt-core/src/world/work/table.rs merge=union

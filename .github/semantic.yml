@@ -6,7 +6,8 @@
 # Validate the PR title, and ignore all commit messages
 enabled: true
 titleOnly: true
-targetUrl: "https://docs.cataclysmbn.org/contribute/changelog_guidelines/"
+targetUrl: >-
+  https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/main/docs/en/contribute/changelog_guidelines.md
 types:
   - feat
   - fix
@@ -20,6 +21,12 @@ types:
   - chore
   - revert
 scopes:
+  - crt
+  - core
+  - kernel
+  - web
+  - gateway
+  - docker
   - UI
   - i18n
   - balance

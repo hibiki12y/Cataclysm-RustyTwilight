@@ -1,10 +1,10 @@
 #!/usr/bin/env -S deno run --allow-read=data/mods --allow-write=.github/semantic.yml
 /**
- * Generates allowed semantic PR title schema for project.
+ * @module Generate the semantic PR title schema for Rusty Twilight.
  *
  * 1. collects list of all mod IDs
  * 2. generate list of allowed scopes using mod IDs
- * 3. write to `.github/semantic.yaml` file
+ * 3. write to `.github/semantic.yml` file
  */
 
 import { walk } from "@std/fs"
@@ -82,7 +82,19 @@ export const allModIds = await asynciter(walk("data/mods", {
  */
 export const scopes = {
   /** Default allowed scopes */
-  base: ["UI", "i18n", "balance", "port", "lua"],
+  base: [
+    "crt",
+    "core",
+    "kernel",
+    "web",
+    "gateway",
+    "docker",
+    "UI",
+    "i18n",
+    "balance",
+    "port",
+    "lua",
+  ],
   /** List of `mods/<MOD_ID>` */
   mods: allModIds.toSorted().map((x) => `mods/${x}`).concat("mods"),
 }
@@ -91,7 +103,8 @@ export const scopes = {
 const config: Partial<Config> = {
   enabled: true,
   titleOnly: true,
-  targetUrl: "https://docs.cataclysmbn.org/contribute/changelog_guidelines/",
+  targetUrl:
+    "https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/main/docs/en/contribute/changelog_guidelines.md",
 
   types,
   scopes: Object.values(scopes).flat(),

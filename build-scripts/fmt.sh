@@ -1,134 +1,70 @@
 #!/usr/bin/env bash
+# Format exactly the selected files. Never stage unrelated edits.
 set -euo pipefail
-
-repo_root="$(git rev-parse --show-toplevel)"
-cd "$repo_root"
+cd "$(git rev-parse --show-toplevel)"
 
 usage() {
-    cat >&2 <<'USAGE'
-usage: build-scripts/fmt.sh [--all|--stdin path|files...]
-  no arguments  format the staged files
-  --all         format every file
-  files...      format these files
-USAGE
+    echo 'usage: build-scripts/fmt.sh [--all | --stdin path | files...]' >&2
+    exit 2
 }
 
-mode=staged
 case "${1:-}" in
-    "")
-        ;;
     --all)
-        mode=all
-        shift
+        [[ $# == 1 ]] || usage
+        cargo fmt --all
+        gofmt -w docker/gateway/*.go
+        exec dprint fmt
         ;;
     --stdin)
-        mode=stdin
-        shift
+        [[ $# == 2 ]] || usage
+        case "$2" in
+            *.rs) exec rustfmt --edition 2021 --config skip_children=true --emit stdout ;;
+            *.go) exec gofmt ;;
+            *) exec dprint fmt --stdin "$(realpath -m -- "$2")" ;;
+        esac
         ;;
-    -*)
-        usage
-        exit 2
-        ;;
-    *)
-        mode=files
-        ;;
+    -*) usage ;;
 esac
 
-if (( $# > 0 )) && [[ "$mode" == all ]]; then
-    usage
-    exit 2
-fi
-
-# Print stdin formatted as the repository file at the given path.
-if [[ "$mode" == stdin ]]; then
-    if (( $# != 1 )); then
-        usage
-        exit 2
-    fi
-    file="$1"
-    if [[ "$file" == *.cpp || "$file" == *.h || "$file" == *.hpp ]]; then
-        exec build-scripts/format-cpp.sh --stdin "$file"
-    fi
-    # dprint applies its excludes only to the absolute path of a file that exists.
-    if [[ -e "$file" ]]; then
-        file="$(realpath -- "$file")"
-    fi
-    exec dprint fmt --stdin "$file"
-fi
-
-if [[ "$mode" == files ]]; then
-    cpp_files=()
-    other_files=()
-    for file in "$@"; do
-        case "$file" in
-            *.cpp|*.h|*.hpp) cpp_files+=( "$file" ) ;;
-            *) other_files+=( "$file" ) ;;
-        esac
-    done
-    if (( ${#cpp_files[@]} > 0 )); then
-        build-scripts/format-cpp.sh "${cpp_files[@]}"
-    fi
-    if (( ${#other_files[@]} > 0 )); then
-        dprint fmt --allow-no-files "${other_files[@]}"
-    fi
-    exit 0
-fi
-
-cpp_files=()
-stage_files=()
-
-append_stage_file() {
-    local file="$1"
-    for staged in "${stage_files[@]}"; do
-        if [[ "$staged" == "$file" ]]; then
-            return
-        fi
-    done
-    stage_files+=( "$file" )
-}
-
-# Print staged files. In a merge, skip files that match a parent.
+# During a merge, skip files that already match one parent.
 staged_files() {
-    if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+        comm -z -12 \
+            <(git diff --cached --name-only --diff-filter=ACMR -z | sort -z) \
+            <(git diff --cached --name-only --diff-filter=ACMR -z MERGE_HEAD | sort -z)
+    else
         git diff --cached --name-only --diff-filter=ACMR -z
-        return
     fi
-    comm -z -12 \
-        <(git diff --cached --name-only --diff-filter=ACMR -z | sort -z) \
-        <(git diff --cached --name-only --diff-filter=ACMR -z MERGE_HEAD | sort -z)
 }
 
-if [[ "$mode" == staged ]]; then
+staged=false
+if (( $# == 0 )); then
+    staged=true
+    while IFS= read -r -d '' file; do
+        if ! git diff --quiet -- "$file"; then
+            printf 'Partially staged file. Format it explicitly and select the changes to stage: %s\n' "$file" >&2
+            exit 1
+        fi
+    done < <(staged_files)
     if ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
         build-scripts/rename-new-json.sh --cached
     fi
-    while IFS= read -r -d '' file; do
-        file="${file#./}"
-        if [[ ! -f "$file" ]]; then
-            continue
-        fi
-
-        case "$file" in
-            *.cpp|*.h|*.hpp)
-                cpp_files+=( "$file" )
-                append_stage_file "$file"
-                ;;
-            *.css|*.js|*.json|*.jsonc|*.lua|*.md|*.ts|*.yml)
-                append_stage_file "$file"
-                ;;
-        esac
-    done < <(staged_files)
+    mapfile -d '' -t files < <(staged_files)
+    set -- "${files[@]}"
 fi
 
-if [[ "$mode" == all ]]; then
-    dprint fmt
-    build-scripts/format-cpp.sh
-else
-    dprint fmt --staged --allow-no-files
-    if (( ${#cpp_files[@]} > 0 )); then
-        build-scripts/format-cpp.sh "${cpp_files[@]}"
-    fi
-    if (( ${#stage_files[@]} > 0 )); then
-        git add -f -- "${stage_files[@]}"
-    fi
+rust=() go=() other=()
+for file in "$@"; do
+    [[ -f "$file" && ! -L "$file" ]] || continue
+    case "$file" in
+        *.rs) rust+=("$file") ;;
+        *.go) go+=("$file") ;;
+        *.css|*.js|*.json|*.jsonc|*.lua|*.md|*.ts|*.yaml|*.yml) other+=("$file") ;;
+    esac
+done
+if (( ${#rust[@]} )); then rustfmt --edition 2021 --config skip_children=true -- "${rust[@]}"; fi
+if (( ${#go[@]} )); then gofmt -w "${go[@]}"; fi
+if (( ${#other[@]} )); then dprint fmt --allow-no-files "${other[@]}"; fi
+if $staged && (( ${#rust[@]} + ${#go[@]} + ${#other[@]} )); then
+    git add -- "${rust[@]}" "${go[@]}" "${other[@]}"
 fi

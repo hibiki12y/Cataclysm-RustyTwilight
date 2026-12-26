@@ -1,11 +1,11 @@
 ---
 name: deno-script
-description: Write or modify Cataclysm-BN Deno/TypeScript scripts. Use for scripts, tools, migrations, generators, git hooks, and CLI utilities.
+description: Write or modify Rusty Twilight Deno/TypeScript scripts. Use for scripts, tools, migrations, generators, git hooks, and CLI utilities.
 ---
 
 # Deno Script Development
 
-Write Deno/TypeScript scripts following Cataclysm: Bright Nights conventions.
+Write Deno/TypeScript scripts following Rusty Twilight conventions.
 
 ## Use When
 
@@ -48,9 +48,9 @@ Add a module-level JSDoc comment explaining the script's purpose:
 
 This pattern is used in existing scripts like:
 
-- `scripts/playtest.ts`
-- `scripts/check_test_data_ids.ts`
-- `scripts/affected_files.ts`
+- `scripts/tileset.ts`
+- `scripts/semantic.ts`
+- `scripts/changelog/main.ts`
 
 ### 3. Import Conventions
 
@@ -122,7 +122,7 @@ if (await exists("path/to/file")) {
   const content = await Deno.readTextFile("path/to/file")
 }
 
-for await (const entry of walk("src", { exts: [".ts"] })) {
+for await (const entry of walk("scripts", { exts: [".ts"] })) {
   console.log(entry.path)
 }
 ```
@@ -179,16 +179,14 @@ console.error(colors.red("[ERROR] Failed"))
 
 Look at these existing scripts for patterns:
 
-1. **CLI Tool**: `scripts/playtest.ts`
+1. **CLI Tool**: `scripts/tileset.ts`
    - Shows proper shebang, module docs, CLI parsing
 2. **Data Processing**: `scripts/semantic.ts`
    - Shows Valibot usage
-3. **GitHub API**: `scripts/affected_files.ts`
+3. **GitHub API**: `scripts/changelog/main.ts`
    - Shows async iteration, external API calls
-4. **Git Hooks**: `tools/hooks/pre-commit.ts`
-   - Shows command execution, file categorization
-5. **Installer**: `tools/hooks/install-hooks.ts`
-   - Shows user interaction, file manipulation
+4. **Git status**: `scripts/git_changed_files.ts`
+   - Parses file names and statuses for review
 
 ## Project Structure
 
@@ -196,7 +194,7 @@ Scripts location:
 
 - General utilities: `scripts/`
 - Build/development tools: `tools/`
-- Git hooks: `tools/hooks/`
+- Git hooks: `.pre-commit-config.yaml`
 
 ## Testing
 
@@ -315,6 +313,6 @@ Use Deno scripts for:
 
 Don't use Deno scripts for:
 
-- Core game logic (use C++)
-- Performance-critical operations (use C++)
+- Core game logic (use Rust)
+- Performance-critical operations (use Rust)
 - Things that should be in-game (use Lua bindings)

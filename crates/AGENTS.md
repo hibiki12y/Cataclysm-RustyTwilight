@@ -1,7 +1,7 @@
 # Rusty Twilight development
 
 - CRT rewrites BN's C++ in idiomatic Rust; it is not a transliteration.
-  Read BN for what happens (behaviour, numbers, save contents), then put
+  Read the archived BN revision in `tests/data/bn/README.md` for behaviour, numbers and save contents, then put
   the rule in the right `crt-core` domain module. Do not copy BN's
   function shapes, flags, globals or control flow, and do not add layers
   named after work packages. Match accidental BN behaviour only where
@@ -142,7 +142,7 @@
 - Keep large objects such as `broken_uafv_xm246e1` collectible. Its bashing value is
   positive but its swing exceeds the move limit. Only legacy weapon fixtures may omit
   both dimensions and still be wielded.
-- For C++ mapgen comparisons, set `disable_mapgen = false` after `clear_all_state()` with
+- For mapgen comparisons in that separate BN checkout, set `disable_mapgen = false` after `clear_all_state()` with
   `restore_on_out_of_scope`. Otherwise the Catch runner substitutes a grass field for every id.
   In native captures call `use_real_mapgen()` instead. It first finishes the map border that
   workers load in the background, or a late job could put a real lake beside the test field.
@@ -156,7 +156,8 @@
   `place_loot`, and one in N for `monsters`. Probe monster passability before regional replacement.
 - Catch resets the clock to turn zero. For deterministic monster group comparisons, restore the
   clock on scope exit and set it to eight hours after the cataclysm for the sample.
-- For an isolated BN data check, run `just run tiles --userdir PATH --check-mods`. The game
+- For a BN data check in the separate reference checkout, run
+  `just run tiles --userdir PATH --check-mods`. The game
   treats arguments after `--check-mods` as mod IDs. Catch2 spells its option `--user-dir=PATH`.
 - Give each concrete `GENERIC` item in BN comparison data its own `name`, including
   children that use `copy-from` with a named abstract parent.

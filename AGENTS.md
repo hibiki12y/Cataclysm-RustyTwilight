@@ -1,89 +1,52 @@
-# Cataclysm: Bright Nights - Agent Guidelines
+# Cataclysm: Rusty Twilight
 
-Read `docs/` and `justfile` first. Large legacy codebase: search for an existing solution before writing one.
+Read [the development guide](docs/README.md), [justfile](justfile) and
+[the Rust workspace guidelines](crates/AGENTS.md) first. Search for an existing solution before
+writing one. Keep the requested behavior and visible content when fixing a bug.
 
-## C++ Conventions (NEVER VIOLATE)
+## Code and data
 
-```c++
-const auto foo = 3; //< **MUST** use `auto`; `const` before `auto`.
-
-auto bar() -> int; //< **MUST** use trailing return types, also in aliases: std::function<auto( int ) -> bool>.
-auto baz() -> int&; // *NOPAD*  //< **MUST** append `// *NOPAD*` to reference/pointer returns and `<=>` in astyle files (`src/*.cpp`, `src/*.h`; astyle bug). Never in clang-format files (subdirectories, `tests/`).
-auto qux() -> int { return 42; } //< **MUST** use single-line functions and lambdas whenever possible.
-
-auto qux = my_struct{ .a = 1, .b = 2 }; //< **MUST** use designated initializers.
-auto two_value() -> my_data; //< **SHOULD NOT** return std::pair/std::tuple; use a struct.
-auto may_have_value() -> std::optional<int>; //< **MUST** use std::optional when a value may be absent.
-auto may_fail() -> std::expected<int, std::string>; //< **MUST** use std::expected when it may fail.
-
-/// **MUST** use triple slash doc comments and snake_case names.
-struct comparable {
-  int x;
-  int y;
-  auto operator<=>( const comparable & ) const = default; // *NOPAD* //< **MUST** use `<=>` for comparisons.
-}
-
-auto values = xs
-  | filter( []( const auto & v ) { return v.is_valid(); } ) //< **SHOULD** use `auto` lambda params
-  | transform( &value::get ) //< prefer member/function references over lambdas
-  | ranges::to<std::vector>();
-
-namespace { // **MUST** use anonymous namespace over `static`.
-
-struct button_options { //< **MUST** use an options struct for >3 parameters.
-  point pos;
-  std::string text;
-  nc_color fg = c_white;
-};
-auto print_button( const catacurses::window &w, const button_options &opts ) -> void;
-// call site: print_button( w, { .pos = p, .text = "OK" } ); //< **MUST** use designated initializers; never spell button_options{ ... } when inferable.
-
-} // namespace
-```
-
-- Collections: **MUST** use `std::ranges`/`std::views`/`ranges::to`/`src/utils/algo.h` (`cata::ranges::flat_map`, `for_each`, `min_by`/`max_by`, `fold_left`) with function-local `using namespace std::views;` and `namespace ranges = std::ranges;`. No manual `it++` loops unless mutation requires it; keep a plain `for` when index access, early break, mutation, or nesting is clearer (no `iota` + `for_each` to avoid loops).
-- Modern C++23. Keep unused parameter names as comments: `bool /*is_avatar*/`.
-- Avoid modifying headers with >10 usages (SHOULD NOT); add a new header with pure functions.
-- New files go in a subdirectory so clang-format covers them.
-- After you move code into a subdirectory, run `just fmt-return <paths>` and `just fmt-auto <paths>` on the moved files.
-- Check matcher semantics before using string prefixes: `OtMatchType.PREFIX` / `is_ot_match` take the base token without trailing `_` (`"robofachq"`); the matcher itself requires the `_`.
-- Bug fixes keep requested behavior and visible content; fix the cause instead of disabling the feature, unless the user asks to remove it.
-
-## Lua
-
-- Type every function parameter with EmmyLua/LuaLS `---@param` (`---@class`/`---@field` for table shapes), including existing and local helpers; match the file's style. No `---@return` only for enforcement when inferable.
-- Fix missing binding types at the binding/doc-generation source, never by hard-coding classes in `data/raw/generate_types.lua`.
-- Test C++ Lua bindings with real bound objects; Lua-only mocks are supplementary.
+- Put game rules, BN data loading, save compatibility and deterministic simulation in
+  `crates/crt-core`. Keep SIMD kernels in `crates/crt-kernel` and user interfaces in `crates/crt`.
+  Follow the [client boundary](outputs/crt-port/client-boundary.md) for all three clients.
+- Use the [BN compatibility fixtures](tests/data/bn/README.md) to compare behavior.
+  Keep the former C++ engine, test producer and build products in a separate checkout.
+  Preserve provenance and investigate differences before replacing any recorded value.
+- Use real bound objects in Lua integration tests. Annotate function parameters with
+  `---@param` and use `---@class` and `---@field` for table shapes. Fix binding metadata at
+  its source. Check both the supported and unsupported BN methods when adding a binding.
+- Preserve field semantics in JSON and JSONC, including inheritance and units. Digital files,
+  including scanned books, need at least 1 ml of volume.
+- Keep translation context and every requested meaning. Consult the locale glossary before
+  translating. Check modified catalogs with `msgfmt -f -c -o /dev/null PATH` and
+  `./tools/check_po_printf_format.py`. Fix every reported error.
 
 ## Workflow
 
-1. Issue link: fetch it with `gh`, then `git gtr new <type>/<issue-id>/<slug>` (`feat`, `fix`, `refactor`, `chore`, `build`, `ci`).
-2. Format touched files before building or testing (`just fmt <files>`). If only a broad target fits (`cmake --build build --target format`), revert unrelated formatter changes. Before merging into `main`, run `dprint check --excludes '.github/**'` to catch formatting issues in root Markdown files that Rust CI does not check.
-3. Build the game: `just build [tiles|curses|all] [--tests] [--no-sound]`. Add `--tests` to build the tests instead. Use `just run [tiles|curses] [game args...]` and `just test` to rebuild and run.
-4. Add/update Catch2 tests in `tests/` and run checks:
-   ```sh
-   just test tiles "[optional-filter]"  # rebuild the tests, then run them
-   ./build-scripts/lint-json.sh
-   just run tiles --check-mods
-   just build tiles  # regenerates lua_annotations.lua and docs/en/mod/lua/reference/lua.md when the binary relinks
-   ```
-   UI regression tests follow the production refresh path; do not prepare layout or paging manually.
-   Each new test needs a short `///` comment that a developer new to that code can follow: what it checks, why, and how.
-5. Commit atomically with [Conventional Commits](./docs/en/contribute/changelog_guidelines.md); no body/footer unless critical.
-6. PR: [template](./.github/pull_request_template.md), no fluff, **SHOULD** use ASD-STE100 Simplified Technical English. `git push && gh pr create --web --fill`. Track `gh pr checks` until done; fix branch-owned failures, rerun or report transient ones with the failing job.
+1. Work on the requested branch. For a linked issue, inspect it with `gh` and use an isolated
+   worktree. Preserve user changes and local configuration.
+2. Format touched files with `just fmt <paths>`. Use `cargo fmt --all` for the Rust workspace.
+   Review the diff for unrelated edits. The staged formatter stops on partially staged files.
+3. Use `just build`, `just run --campaign` or `just tiles`. Run `just check` for formatting,
+   JSON, dialogue, Clippy, browser modules and the default workspace tests. Stable Rust is
+   required for the optional feature suite and `just crt-compare`. Keep default features
+   compatible with Rust 1.75.
+4. Add a short `///` comment to each new Rust test describing the behavior, reason and setup.
+   Use the production refresh and input path for UI tests. Reproduce regressions with fixed
+   seeds, temporary directories and the exact failing CI command.
+5. Review [the CI checks](.github/workflows/rust.yml). Keep checkout credentials disabled,
+   permissions read-only and action references pinned. Run `actionlint` and `dprint check`.
+   Check both Docker build contexts with `just check-images` after changing image inputs.
+6. Use atomic [Conventional Commits](docs/en/contribute/changelog_guidelines.md), with a body
+   or footer only when essential. Use the [PR template](.github/pull_request_template.md).
+   Track requested pushes and PR checks to completion. Fix branch failures, then rerun
+   or report transient failures with the job name.
+7. If you find a mistake, fix it and update the applicable guidance for the next contributor.
 
-If a mistake is found during a task, update AGENTS.md or the skill and fix the current branch before summarizing.
+## Private data
 
-## i18n / PO
-
-- Do not reduce requested string/context coverage; handle every named meaning. Add loader support when JSON context needs it.
-- After touching PO files, fix every error from `msgfmt -f -c -o /tmp/ko.mo lang/po/ko.po` (Korean) and `./tools/check_po_printf_format.py`; never dismiss them as pre-existing.
-- Translating docs: look up the glossary first, e.g. `rg -C2 -i 'speedway' lang/po/ko.po | rg -v '^(#:|--)' | head -n 20`.
-
-## Data and Review
-
-- Digital files keep at least 1 ml volume; zero-volume items are rejected, including scanned books.
-- Run the BN save comparison with stable Rust. The Rust 1.75 check covers default features, and the optional `bn-sqlite` dependencies require Rust 1.89 or newer.
-- Keep the web and Linux CI image build contexts separate. Check each Dockerfile’s `COPY` sources against its own ignore rules when changing build inputs.
-- When generated or pulled files stop being tracked, verify ignore rules (`git status --ignored` or run the generator) and that every CI and release consumer still gets them.
-- References: [Code Style](./docs/en/dev/code/code_style.md), [Building](./docs/en/dev/building/cmake.md), [Formatting](./docs/en/dev/workflow/formatting.md), [Dev Index](./docs/en/dev/), [LLM Review Guide](./.github/llm_review_guide.md). Use `_( "text" )` for L10n.
+Use loopback and disposable credentials, volumes and saves for testing. Keep gateway keys,
+lobby account files, local environment files and handoff notes out of Git, CI output and
+container contexts. Check ignore rules when generated inputs change, then test every remaining
+consumer from a fresh checkout. CI validates local builds only. Publishing or deploying needs
+an explicit decision by the project owner.

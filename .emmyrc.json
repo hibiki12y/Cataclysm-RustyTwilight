@@ -7,18 +7,42 @@
     "postfix": "@"
   },
   "runtime": {
-    "requirePattern": [ "?.lua", "?/init.lua", "./?.lua", "./?/init.lua", "../?.lua", "../?/init.lua" ]
+    "requirePattern": [
+      "?.lua",
+      "?/init.lua",
+      "./?.lua",
+      "./?/init.lua",
+      "../?.lua",
+      "../?/init.lua"
+    ]
   },
   "workspace": {
-    "ignoreDir": [ "src", "build", "out", "android/app/build" ],
-    "ignoreGlobs": [ "tests/lua/**" ],
-    "library": [ "./lua_annotations.lua" ],
-    "workspaceRoots": [ "data/json", "data/mods/test_lua_require" ],
-    "moduleMap": [ { "pattern": "^\\./(.*)$", "replace": "$1" }, { "pattern": "^\\.\\./(.*)$", "replace": "$1" } ]
+    "ignoreDir": [
+      "target",
+      "out",
+      "node_modules",
+      "crt-lobby"
+    ],
+    "workspaceRoots": [
+      "data/json",
+      "data/mods/test_lua_require"
+    ],
+    "moduleMap": [
+      {
+        "pattern": "^\\./(.*)$",
+        "replace": "$1"
+      },
+      {
+        "pattern": "^\\.\\./(.*)$",
+        "replace": "$1"
+      }
+    ]
   },
   "diagnostics": {
     "enable": true,
-    "globals": [ "test_data", "catadoc", "doc_gen_func" ],
+    "globals": [
+      "test_data"
+    ],
     "severity": {
       "param-type-mismatch": "error",
       "undefined-field": "error"

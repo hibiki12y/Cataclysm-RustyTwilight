@@ -1,3 +1,6 @@
+#!/usr/bin/env -S deno run --allow-run=git --allow-env=GH_TOKEN,GITHUB_TOKEN --allow-net=api.github.com
+/** @module Build a local CRT changelog from Git and GitHub pull request metadata. */
+
 import { Command } from "@cliffy/command"
 import { mapValues, maxBy, minBy } from "jsr:@std/collections"
 
@@ -61,63 +64,26 @@ const authorsSection = (changelog: Commit[]) => {
     .join("\n")
 }
 
-const changelogImage =
-  "https://preview.redd.it/kukz23r0cszb1.png?width=660&format=png&auto=webp&s=8039aa5748462b40570b8ba98600f5f7359f5320"
-
 const isoDate = (date: Date | string) => new Date(date).toISOString().split("T")[0]
 
 const redditTemplate = (commits: Commit[]) => {
+  if (!commits.length) return "- no changes"
   const begin = minBy(commits, (x) => x.date)!.date
   const end = maxBy(commits, (x) => x.date)!.date
-
   return /*md*/ `
-# CBN Changelog: ${isoDate(end)}. {TITLE GOES HERE}
+# Cataclysm: Rusty Twilight
 
-${changelogImage}
+Changes from ${isoDate(begin)} to ${isoDate(end)}.
 
-**Changelog for Cataclysm: Bright Nights.**
-
-**Changes for:** ${isoDate(begin)}/${isoDate(end)}.
-
-- **Bright Nights discord server link:** https://discord.gg/XW7XhXuZ89
-- **Bright Nights launcher/updater (also works for DDA!) by qrrk:** https://github.com/qrrk/Catapult/releases
-- **Bright Nights launcher/updater by 4nonch:** https://github.com/4nonch/BN---Primitive-Launcher/releases
-- **TheAwesomeBoophis' UDP revival project:** https://discord.gg/mSATZeZmjz
-
-{DESRIPTION GOES HERE}
-
-## With thanks to
+## Contributors
 
 ${authorsSection(commits)}
 
-And to all others who contributed to making these updates possible!
-
-## Changelog
+## Changes
 
 ${commitsSection(commits)}
 
-## Links
-
-- **Previous changelog:** https://www.reddit.com/r/cataclysmbn/comments/17t44xk/cbn_changelog_november_11_2023_item_identity/
-- **Changes so far:** https://github.com/cataclysmbn/Cataclysm-BN/wiki/Changes-so-far
-- **Download:** https://github.com/cataclysmbn/Cataclysm-BN/releases
-- **Bugs and suggestions can be posted here:** https://github.com/cataclysmbn/Cataclysm-BN/issues
-
-## How to help:
-
-https://docs.cataclysmbn.org/contribute/contributing/
-
-- **Translations!** https://www.transifex.com/bn-team/cataclysm-bright-nights/
-- **Contributing via code changes.**
-- **Contributing via JSON changes.** Yes, we need modders and content makers help.
-- **Contributing via rebalancing content.**
-- **Reporting bugs. Including ones inherited from DDA.**
-- Identifying problems that aren't bugs. Misleading descriptions, values that are clearly off compared to similar cases, grammar mistakes, UI wonkiness that has an obvious solution.
-- Making useless things useful or putting them on a blacklist. Adding deconstruction recipes for things that should have them but don't, replacing completely redundant items with their generic versions (say, "tiny marked bottle" with just "tiny bottle") in spawn lists.
-- Tileset work. We're occasionally adding new objects, like the new electric grid elements, and they could use new tiles.
-- Balance analysis. Those should be rather in depth or "obviously correct". Obviously correct would be things like: "weapon x has strictly better stats than y, but y requires rarer components and has otherwise identical requirements".
-- Identifying performance bottlenecks with a profiler.
-- Code quality help.
+[Project and player guide](https://github.com/hibiki12y/Cataclysm-RustyTwilight) · [Issues](https://github.com/hibiki12y/Cataclysm-RustyTwilight/issues)
 `
 }
 
@@ -156,7 +122,7 @@ const main = new Command()
     const log = quiet ? () => {} : console.log
 
     const raw = await readCommits(range ? { range } : { since, until })
-    const index = await fetchPrIndex({ repo: "cataclysmbn/Cataclysm-BN", commits: raw })
+    const index = await fetchPrIndex({ repo: "hibiki12y/Cataclysm-RustyTwilight", commits: raw })
     const commits = groupRebaseMerges({ commits: raw, ...index })
     log(`${commits.length} commits found`)
 
