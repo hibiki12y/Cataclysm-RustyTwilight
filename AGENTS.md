@@ -37,6 +37,8 @@ writing one. Keep the requested behavior and visible content when fixing a bug.
 5. Review [the CI checks](.github/workflows/rust.yml). Keep checkout credentials disabled,
    permissions read-only and action references pinned. Run `actionlint` and `dprint check`.
    Check both Docker build contexts with `just check-images` after changing image inputs.
+   Include installed catalogs, generated translation templates and local backups in the
+   context test. Only files the game reads belong in the image.
 6. Use atomic [Conventional Commits](docs/en/contribute/changelog_guidelines.md), with a body
    or footer only when essential. Use the [PR template](.github/pull_request_template.md).
    Track requested pushes and PR checks to completion. Fix branch failures, then rerun

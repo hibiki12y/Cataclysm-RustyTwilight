@@ -16,10 +16,10 @@ gfx/tile_config.json
 gfx/tile_config_template.json
 gfx/tinytile.png
 !lang/
-lang/*
-!lang/mo/
-!lang/po/
-lang/po/_DO_NOT_EDIT_FILES_IN_THIS_DIR_BY_HAND
+lang/**
+# Include only the two catalog layouts read by the Rust client.
+!lang/po/*.po
+!lang/mo/*/LC_MESSAGES/cataclysm-bn.mo
 !docker/entrypoint.sh
 !docker/healthcheck.sh
 # Exclude local environment files even inside allowed directories.
