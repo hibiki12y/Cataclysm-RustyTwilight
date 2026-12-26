@@ -187,9 +187,10 @@ impl Vehicle {
 }
 
 fn load(v: &Vehicle, data: &VehicleCatalog) -> u64 {
-    v.working(data)
-        .filter(|(p, _)| p.systems.lit == Some(Current::Battery))
-        .map(|(_, d)| u64::from(d.epower.unsigned_abs()))
+    v.parts
+        .iter()
+        .filter(|p| p.hp > 0 && p.systems.lit == Some(Current::Battery))
+        .map(|p| u64::from(data.part_def(p).epower.unsigned_abs()))
         .sum()
 }
 

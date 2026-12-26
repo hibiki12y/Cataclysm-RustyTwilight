@@ -515,13 +515,20 @@ impl World<'_> {
             .map
             .catalog()
             .vitamin_kinds()
-            .filter_map(|(id, _)| {
-                let rate = self.vitamin_rate(id);
+            .filter_map(|(id, kind)| {
+                let rate = self
+                    .mutations()
+                    .filter_map(|m| m.traits.vitamin_rates.get(id))
+                    .fold(i64::from(kind.rate), |r, &n| r + i64::from(n));
                 let step = rate.unsigned_abs();
                 if step == 0 {
                     return None;
                 }
-                let times = i32::try_from(to / step - from / step).unwrap_or(MOST);
+                let elapsed = to / step - from / step;
+                if elapsed == 0 {
+                    return None;
+                }
+                let times = i32::try_from(elapsed).unwrap_or(MOST);
                 Some((id.to_owned(), -times * rate.signum() as i32))
             })
             .collect();

@@ -819,17 +819,20 @@ impl World<'_> {
             return;
         }
         let ridden = self.ridden_slot();
+        let has_sounds = self.has_sounds();
         for index in 0..self.zombies.len() {
             let Some(def) = self.kind_definition(index) else {
                 continue;
             };
             let slot = self.zombies[index].spawn_index;
-            let mut rolls = self.mood_rolls(slot, second, b"mood");
-            self.hear(index, def, second);
-            if ridden != Some(slot) && !self.zombies[index].is_pet() {
-                self.regard(index, def, &mut rolls);
+            let mut rolls = None;
+            if has_sounds {
+                self.hear(index, def, second);
             }
-            self.upkeep(index, def, &mut rolls);
+            if ridden != Some(slot) && !self.zombies[index].is_pet() {
+                self.regard_lazy(index, def, slot, second, &mut rolls);
+            }
+            self.upkeep_lazy(index, def, slot, second, &mut rolls);
         }
     }
 
@@ -907,7 +910,23 @@ impl World<'_> {
 
     /// The part of `monster::compute_plan` that moves the mood: people, then
     /// monsters of hostile factions, then the own faction.
+    #[cfg(test)]
     fn regard(&mut self, index: usize, def: &MonsterDefinition, rolls: &mut crate::random::Random) {
+        let mut opt = Some(*rolls);
+        self.regard_lazy(index, def, 0, 0, &mut opt);
+        if let Some(next) = opt {
+            *rolls = next;
+        }
+    }
+
+    fn regard_lazy(
+        &mut self,
+        index: usize,
+        def: &MonsterDefinition,
+        slot: usize,
+        second: u64,
+        rolls: &mut Option<crate::random::Random>,
+    ) {
         const PLANNED: [&str; 4] = [
             "PLAYER_CLOSE",
             "MATING_SEASON",
@@ -940,8 +959,12 @@ impl World<'_> {
                 def.traits.young.seasons.contains(season)
             });
         let near_fear = def.fear_triggers.contains("PLAYER_CLOSE");
-        let draw = |anger: i32, rolls: &mut crate::random::Random| {
-            anger > 0 && (rolls.below(100) as i32) < anger
+        let draw = |anger: i32, rolls: &mut Option<crate::random::Random>| {
+            anger > 0
+                && (rolls
+                    .get_or_insert_with(|| self.mood_rolls(slot, second, b"mood"))
+                    .below(100) as i32)
+                    < anger
         };
         let mut raise = |new: &mut Temperament, faction, amount: i32| {
             if memory {
@@ -1159,8 +1182,8 @@ impl World<'_> {
 
     pub(super) fn kind_of_batch(&self, id: u64) -> Option<crate::Item> {
         self.items
-            .batches()
-            .find(|&(first, _)| first == id)
+            .batch(id)
+            .filter(|&(first, _)| first == id)
             .map(|(_, batch)| batch.kind)
     }
 
@@ -1214,7 +1237,23 @@ impl World<'_> {
     }
 
     /// `monster::process_triggers`.
+    #[cfg(test)]
     fn upkeep(&mut self, index: usize, def: &MonsterDefinition, rolls: &mut crate::random::Random) {
+        let mut opt = Some(*rolls);
+        self.upkeep_lazy(index, def, 0, 0, &mut opt);
+        if let Some(next) = opt {
+            *rolls = next;
+        }
+    }
+
+    fn upkeep_lazy(
+        &mut self,
+        index: usize,
+        def: &MonsterDefinition,
+        slot: usize,
+        second: u64,
+        rolls: &mut Option<crate::random::Random>,
+    ) {
         let has = |trigger: &str| {
             def.traits.temper.anger.contains(trigger)
                 || def.traits.temper.placate.contains(trigger)
@@ -1222,7 +1261,13 @@ impl World<'_> {
         };
         if has("STALK") {
             let anger = self.zombies[index].temperament(def).anger;
-            let amount = i32::from(anger > 0 && rolls.below(5) == 0);
+            let amount = i32::from(
+                anger > 0
+                    && rolls
+                        .get_or_insert_with(|| self.mood_rolls(slot, second, b"mood"))
+                        .below(5)
+                        == 0,
+            );
             if amount > 0 {
                 self.zombies[index].provoke(def, "STALK", amount, &Culprit::Nobody);
             }
@@ -1236,22 +1281,32 @@ impl World<'_> {
                 self.zombies[index].provoke(def, "FIRE", amount, &Culprit::Nobody);
             }
         }
+        let needs_roll = {
+            let actor = &self.zombies[index];
+            let old = actor.temperament(def);
+            old.morale != def.morale
+                || (!actor.flagged(def, "FACTION_MEMORY") && old.anger != def.aggression)
+                || (old.anger == def.aggression && old.aggro && !def.aggro_character)
+        };
+        if needs_roll && rolls.is_none() {
+            *rolls = Some(self.mood_rolls(slot, second, b"mood"));
+        }
         let actor = &mut self.zombies[index];
         let old = actor.temperament(def);
         let mut new = old;
-        if new.morale != def.morale && rolls.below(10) == 0 {
+        if new.morale != def.morale && rolls.as_mut().expect("rolls").below(10) == 0 {
             new.morale = rules::step_towards(new.morale, def.morale);
         }
         if !actor.flagged(def, "FACTION_MEMORY")
             && new.anger != def.aggression
-            && rolls.below(10) == 0
+            && rolls.as_mut().expect("rolls").below(10) == 0
         {
             new.anger = rules::step_towards(new.anger, def.aggression);
         }
         if new.anger == def.aggression
             && new.aggro
             && !def.aggro_character
-            && !(new.anger > 0 && (rolls.below(100) as i32) < new.anger)
+            && !(new.anger > 0 && (rolls.as_mut().expect("rolls").below(100) as i32) < new.anger)
         {
             new.aggro = false;
         }

@@ -161,7 +161,7 @@ impl<'a> World<'a> {
         if !self.turrets_enabled() || v.zone != self.active_zone() || v.folded_item.is_some() {
             return Vec::new();
         }
-        let is_turret = |p: &VehiclePart| fleet.data.parts()[&p.part].flags.contains("TURRET");
+        let is_turret = |p: &VehiclePart| fleet.data.part_def(p).flags.contains("TURRET");
         v.parts
             .iter()
             .enumerate()

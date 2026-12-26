@@ -995,10 +995,33 @@ impl World<'_> {
         if !npc.alive() || npc.hostile || npc.zone != self.active_zone() || self.threatened(npc) {
             return None;
         }
-        let supplies = self.supplies(npc);
-        self.care_plan(npc, &supplies)
-            .or_else(|| self.relief_plan(npc, &supplies))
-            .or_else(|| self.fetch_plan(npc, way))
+        let (pain, painkiller) = self.resident_pain_of(npc);
+        let wants_relief = pain.saturating_sub(painkiller) >= 15 && !self.took_painkiller(npc);
+        let wants_care = assess(&self.limbs(npc)).any()
+            || (self.first_aid(npc) > 0 && {
+                let ally = self.player_ally(npc);
+                let here =
+                    |at: Point| self.sees(npc.position, at) && self.can_walk(npc.position, at);
+                (ally && here(self.player) && assess(&self.survivor_limbs()).any())
+                    || self.npcs().any(|o| {
+                        o.id != npc.id
+                            && o.alive()
+                            && o.zone == npc.zone
+                            && (o.faction == npc.faction || ally && self.player_ally(o))
+                            && assess(&self.limbs(o)).any()
+                            && here(o.position)
+                    })
+            });
+        if wants_care || wants_relief {
+            let supplies = self.supplies(npc);
+            if let Some(plan) = self
+                .care_plan(npc, &supplies)
+                .or_else(|| self.relief_plan(npc, &supplies))
+            {
+                return Some(plan);
+            }
+        }
+        self.fetch_plan(npc, way)
     }
 
     fn state_mut(&mut self, id: u32) -> &mut Survival {

@@ -31,6 +31,19 @@ impl World<'_> {
         out
     }
 
+    /// Whether any carried item has a relic passive that can grant a mutation.
+    pub(in crate::world) fn has_any_carried_relic_mutation(&self) -> bool {
+        if !self.relic_grants_enabled() {
+            return false;
+        }
+        let data = self.map.catalog();
+        self.items.carried_batch_entries().any(|(_, b)| {
+            data.relic_passives(b.kind)
+                .iter()
+                .any(|p| !p.mutations.is_empty())
+        })
+    }
+
     /// Whether an active relic currently grants the mutation `id`.
     pub fn relic_has_mutation(&self, id: &str) -> bool {
         if !self.relic_grants_enabled() {

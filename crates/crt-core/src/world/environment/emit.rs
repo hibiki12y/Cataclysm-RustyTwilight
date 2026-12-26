@@ -203,7 +203,7 @@ impl World<'_> {
     }
 
     /// The furniture of the active floor that puffs between `start` and now.
-    pub(super) fn vents(&self, start: u64) -> Vec<Point> {
+    pub(super) fn vents(&mut self, start: u64) -> Vec<Point> {
         let Some(e) = &self.environment else {
             return Vec::new();
         };
@@ -214,8 +214,18 @@ impl World<'_> {
         {
             return Vec::new();
         }
+        let epoch = self.map.topology_epoch();
+        let active = self.active_zone();
+        if let Some((_, _, cached)) = e
+            .vents_cache
+            .as_ref()
+            .filter(|(ep, zone, _)| *ep == epoch && zone.as_str() == active)
+        {
+            return cached.clone();
+        }
+        let active = active.to_owned();
         let tiles = u32::from(self.map.width()) * u32::from(self.map.height());
-        (0..tiles)
+        let found: Vec<Point> = (0..tiles)
             .map(|i| point(&self.map, i))
             .filter(|&p| {
                 self.map
@@ -223,7 +233,11 @@ impl World<'_> {
                     .and_then(|cell| cell.furniture)
                     .is_some_and(|f| !f.emissions.is_empty() && f.flags.contains("EMITTER"))
             })
-            .collect()
+            .collect();
+        if let Some(e) = &mut self.environment {
+            e.vents_cache = Some((epoch, active, found.clone()));
+        }
+        found
     }
 
     /// The seconds after `previous` to stop at: `tick`, or an earlier puff.

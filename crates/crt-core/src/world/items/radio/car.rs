@@ -389,14 +389,19 @@ impl World<'_> {
 
     /// The buzz of the cars that are on (BN `iuse::radiocaron`).
     pub(in crate::world) fn tick_radio_cars(&mut self) {
-        if !self.in_wave(gates::ITEMS_RADIO_CONTROL) {
+        if !self.in_wave(gates::ITEMS_RADIO_CONTROL) || !self.items.native.has_running() {
             return;
         }
         let cars: Vec<Point> = self
-            .active_rc_cars()
-            .into_iter()
-            .filter(|&id| self.tool_running(id))
-            .filter_map(|id| self.instance(id)?.position)
+            .items
+            .native
+            .ids_running()
+            .filter_map(|id| {
+                let it = self.instance(id)?;
+                (it.position.is_some() && self.has_use_action(it.kind, "RADIOCARON"))
+                    .then_some(it.position)
+                    .flatten()
+            })
             .collect();
         for at in cars {
             self.noise(at, RADIO_SOUND_VOLUME, self.elapsed_moves);

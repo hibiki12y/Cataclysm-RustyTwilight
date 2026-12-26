@@ -130,10 +130,7 @@ impl<'a> World<'a> {
             return found;
         }
         let data = self.map.catalog();
-        for (first, batch) in self.items.batches() {
-            if batch.position.is_some() {
-                continue;
-            }
+        for (first, batch) in self.items.carried_batch_entries() {
             let Some(art) = data.artifact(batch.kind) else {
                 continue;
             };
@@ -155,7 +152,33 @@ impl<'a> World<'a> {
 
     /// BN `has_artifact_with`: copies of one effect do not add up.
     pub(in crate::world) fn has_artifact_effect(&self, effect: Passive) -> bool {
-        self.artifact_passives().iter().any(|p| p.0 == effect)
+        if !self.artifacts_act() {
+            return false;
+        }
+        let data = self.map.catalog();
+        let weapon = self.weapon_instance();
+        self.items.carried_batch_entries().any(|(first, batch)| {
+            let Some(art) = data.artifact(batch.kind) else {
+                return false;
+            };
+            let units = batch.units();
+            if units == 0 {
+                return false;
+            }
+            if art.carried.contains(&effect) {
+                return true;
+            }
+            let check_wielded = art.wielded.contains(&effect);
+            let check_worn = art.worn.contains(&effect);
+            if !check_wielded && !check_worn {
+                return false;
+            }
+            (0..units).any(|n| {
+                let id = first + u64::from(n);
+                (check_wielded && weapon == Some(id))
+                    || (check_worn && self.worn_armor_ids().any(|worn| worn == id))
+            })
+        })
     }
 
     pub(in crate::world) fn artifact_invisible(&self) -> bool {

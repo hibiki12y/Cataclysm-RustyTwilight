@@ -864,7 +864,6 @@ impl World<'_> {
         let hostile = npc.hostile;
         let follows = npc.duty == Duty::Follow;
         let ally = self.is_resident_ally_of(npc);
-        let held = self.held_by_resident(npc.gear.as_ref().and_then(|g| g.weapon));
         let mut state = npc.features.combat.clone().unwrap_or_default();
         state.run_until = state.run_until.filter(|&until| until > now);
         state.shy_until = state.shy_until.filter(|&until| until > now);
@@ -941,7 +940,8 @@ impl World<'_> {
             } else {
                 None
             };
-            let range = gun_range.unwrap_or_else(|| u16::from(self.reach_of(held)));
+            let range = gun_range
+                .unwrap_or_else(|| u16::from(self.reach_of(self.held_by_resident(held_id))));
             let mut near = if follow_close { gap } else { 6 };
             if engagement == Engagement::FreeFire {
                 near = 6.max(range);

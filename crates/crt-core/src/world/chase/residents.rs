@@ -84,7 +84,7 @@ impl World<'_> {
         now: u64,
     ) -> Option<(u32, Rating, bool)> {
         let actor = &self.zombies[index];
-        let def = self.monster_definition(actor.kind)?;
+        let def = self.monster_def(actor)?;
         let sight = def.vision_day.max(def.vision_night);
         let clever = actor.has_monster_flag("PRIORITIZE_TARGETS");
         let zone = self.active_zone();
@@ -155,7 +155,7 @@ impl World<'_> {
             actor.disarmed(),
             actor.melee_stats(),
         );
-        let def = self.monster_definition(actor.kind);
+        let def = self.monster_def(actor);
         let mut report = AttackReport::landed(
             self.combatant(Target::Monster(slot)),
             self.combatant(Target::Resident(id)),

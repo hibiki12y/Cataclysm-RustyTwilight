@@ -28,9 +28,9 @@ impl World<'_> {
         let (Some(fleet), Ok((v, part))) = (&self.fleet, self.turret_part(at)) else {
             return false;
         };
-        v.parts.iter().any(|p| {
-            p.offset == part.offset && fleet.data.parts()[&p.part].flags.contains("MANUAL")
-        })
+        v.parts
+            .iter()
+            .any(|p| p.offset == part.offset && fleet.data.part_def(p).flags.contains("MANUAL"))
     }
 
     /// True when automatic targeting is enabled on `at`.
@@ -151,6 +151,13 @@ pub(super) fn pass(world: &mut World<'_>, vehicle: u32, start: u64) {
     }
     let (from, to) = (start / SECOND, world.elapsed_moves / SECOND);
     if to == from {
+        return;
+    }
+    if !world.vehicle(vehicle).is_some_and(|v| {
+        v.parts
+            .iter()
+            .any(|p| p.systems.turret.as_ref().is_some_and(|t| t.auto_fire))
+    }) {
         return;
     }
     let turrets = world.vehicle_turrets(vehicle);

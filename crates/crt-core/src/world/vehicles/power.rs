@@ -51,8 +51,8 @@ impl Vehicle {
         } else {
             self.working(data)
                 .filter(|(p, d)| {
-                    d.flags.contains("SOLAR_PANEL")
-                        && d.epower > 0
+                    d.epower > 0
+                        && d.flags.contains("SOLAR_PANEL")
                         && self
                             .position(p.offset)
                             .and_then(|p| map.at(p))
@@ -251,6 +251,10 @@ impl World<'_> {
         };
         let second = u64::from(MOVES_PER_TURN);
         let end = end / second;
+        if start / second >= end {
+            self.fleet = Some(fleet);
+            return blackouts;
+        }
         let systems = self.systems();
         let generators = self.in_wave(crate::world::gates::VEH_GENERATORS);
         let (linked, banks, mut darkened) =
@@ -272,9 +276,12 @@ impl World<'_> {
             let mut load = v.accessory_watts(data, systems);
             let panels = v.panel_watts(self, data);
             let steady = panels == 0 && systems.supply(self, v, data, time / 60 * 60).is_none();
-            let capacity = v.capacity(data, self.map.catalog());
             let reactor = generators && super::generators::running(v, data);
-            if steady && load == 0 && !(reactor && v.battery_j < capacity) {
+            if steady && load == 0 && !reactor {
+                continue;
+            }
+            let capacity = v.capacity(data, self.map.catalog());
+            if steady && load == 0 && v.battery_j >= capacity {
                 continue;
             }
             let mut sampled = None;

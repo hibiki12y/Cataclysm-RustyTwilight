@@ -173,32 +173,21 @@ impl World<'_> {
     }
 
     /// Visit carried outer instances of items having any passive matching
-    /// `keep`, stopping early once `visit` returns `true` or every carried
-    /// unit counted in `Items::quantities` has been visited.
+    /// `keep`, stopping early once `visit` returns `true`.
     fn visit_carried_relics(
         &self,
         keep: impl Fn(&Passive) -> bool,
         mut visit: impl FnMut(u64) -> bool,
     ) -> bool {
         let data = self.map.catalog();
-        let mut remaining = self
-            .items
-            .carried_quantity_sum(|kind| data.relic_passives(kind).iter().any(&keep));
-        if remaining == 0 {
-            return false;
-        }
-        for (first, batch) in self.items.batches() {
-            if batch.position.is_some() || !data.relic_passives(batch.kind).iter().any(&keep) {
+        for (first, batch) in self.items.carried_batch_entries() {
+            if !data.relic_passives(batch.kind).iter().any(&keep) {
                 continue;
             }
             for n in 0..batch.units() {
                 if visit(first + u64::from(n)) {
                     return true;
                 }
-            }
-            remaining = remaining.saturating_sub(u32::from(batch.count));
-            if remaining == 0 {
-                break;
             }
         }
         false

@@ -96,6 +96,8 @@ pub(super) struct Senses {
     spill: Vec<(Point, u8)>,
     spill_at: Option<(u64, u8)>,
     passive: Option<passive::Lights>,
+    /// Precomputed non-timed tool kinds that emit constant passive light.
+    pub(in crate::world) fixed_tool_lights: BTreeMap<crate::Item, u16>,
     light_on: bool,
     battery_moves: u32,
     here: Trace,
@@ -116,6 +118,10 @@ pub(super) struct Senses {
     /// The survivor's own scent, taken again at every observation.
     own_scent: traits::Scent,
     trail_life: u8,
+    /// Cached `(player, vis_radius, unrecorded_los_tiles)` from the last
+    /// `fov_bresenham_box` pass. Invalidated whenever `opaque` changes or
+    /// `recorded` is cleared.
+    fov_unrecorded: Option<(Point, u16, Vec<Point>)>,
     /// What the last observation depended on. Sight can return, and a lamp or
     /// a glowing resident can come closer, without a move of the survivor.
     observed: Option<(Point, bool, u8, bool, Option<u16>, passive::Sources)>,
@@ -164,6 +170,7 @@ impl Senses {
             spill: Vec::new(),
             spill_at: None,
             passive: None,
+            fixed_tool_lights: BTreeMap::new(),
             light_on: false,
             battery_moves: LAMP_CAPACITY,
             here: Trace::default(),
@@ -179,6 +186,7 @@ impl Senses {
             scent_at: 0,
             own_scent: traits::Scent::default(),
             trail_life: SCENT,
+            fov_unrecorded: None,
             observed: None,
         }
     }
@@ -207,6 +215,7 @@ impl Senses {
 
     fn rebuild(&mut self, map: &Map<'_>, player: Point, now: u64) {
         self.observed = None;
+        self.fov_unrecorded = None;
         self.spill_at = None;
         let (lights, emitters) = field::lighting(map);
         let opaque = if usize::from(map.width()) <= crt_kernel::BIT_GRID_SIDE
@@ -261,6 +270,7 @@ impl Senses {
             return;
         }
         self.observed = None;
+        self.fov_unrecorded = None;
         self.spill_at = None;
         field::update_door_lighting(
             Arc::make_mut(&mut self.lights).as_mut_slice(),
@@ -526,6 +536,7 @@ impl World<'_> {
             "perception requires a new world"
         );
         let mut senses = Senses::new(calendar);
+        senses.fixed_tool_lights = super::items::active::fixed_tool_lights(self.map.catalog());
         senses.rebuild(&self.map, self.player, self.elapsed_moves);
         self.senses = Some(senses);
         self.observe();
@@ -831,6 +842,12 @@ impl World<'_> {
     }
 
     /// The noises that began in this span of moves and reached the square.
+    pub(in crate::world) fn has_sounds(&self) -> bool {
+        self.senses
+            .as_ref()
+            .is_some_and(|s| !s.here.sounds.is_empty())
+    }
+
     pub(super) fn heard_between(&self, p: Point, from: u64, to: u64) -> Vec<Heard> {
         let Some(s) = &self.senses else {
             return Vec::new();
@@ -1024,6 +1041,7 @@ impl World<'_> {
                     s.rebuild(&self.map, self.player, now);
                 } else if changed.is_empty() {
                     s.observed = None;
+                    s.fov_unrecorded = None;
                     s.spill_at = None;
                     s.recorded.fill(false);
                     s.update_trail(&self.map, self.player, now);
@@ -1158,6 +1176,9 @@ impl World<'_> {
         } else {
             moves
         };
+        if u64::from(moves) <= SECOND - self.elapsed_moves % SECOND {
+            return moves;
+        }
         let until = s.calendar.next_tick(self.elapsed_moves, 3600);
         until.map_or(moves, |tick| {
             (tick - self.elapsed_moves).min(u64::from(moves)) as u32
@@ -1168,6 +1189,7 @@ impl World<'_> {
         if let Some(s) = &mut self.senses {
             s.here.memory.clear();
             s.recorded.fill(false);
+            s.fov_unrecorded = None;
             s.observed = None;
         }
         self.bump_sight_epoch();
@@ -1210,8 +1232,6 @@ impl World<'_> {
             return;
         }
         self.update_passage_light();
-        let sky = self.ambient_light();
-        let sight = self.sight();
         self.refresh_scent();
         let Some(s) = &mut self.senses else { return };
         let life = s.trail_life;
@@ -1224,6 +1244,16 @@ impl World<'_> {
         if self.needs.as_ref().is_some_and(|n| n.sleeping) {
             return;
         }
+        if self.zones.parked.is_empty()
+            && s.fov_unrecorded
+                .as_ref()
+                .is_some_and(|(p, r, u)| *p == self.player && *r == VIEW && u.is_empty())
+        {
+            return;
+        }
+        let sky = self.ambient_light();
+        let sight = self.sight();
+        let Some(s) = &mut self.senses else { return };
 
         let lit = sight.passive.clone();
         let key = Some((
@@ -1277,27 +1307,45 @@ impl World<'_> {
                 && o.width == self.map.width()
                 && o.height == self.map.height()
         }) {
-            thread_local! {
-                static VIS_BUF: std::cell::RefCell<Box<crt_kernel::BitGrid256>> =
-                    std::cell::RefCell::new(Box::new(crt_kernel::BitGrid256::default()));
-            }
-            VIS_BUF.with(|buf| {
-                let mut vis = buf.borrow_mut();
-                vis.width = opaque.width;
-                vis.height = opaque.height;
-                crt_kernel::fov_bresenham_box(
-                    &opaque,
-                    [self.player.x, self.player.y],
-                    vis_radius,
-                    &mut vis,
-                );
-                for p in square(&self.map, self.player, vis_radius) {
-                    if !vis.get(p.x, p.y) {
-                        continue;
+            let cached = s.fov_unrecorded.take();
+            if let Some((cp, cr, mut unrec)) =
+                cached.filter(|(cp, cr, _)| *cp == self.player && vis_radius <= *cr)
+            {
+                for &p in &unrec {
+                    if distance(self.player, p) <= vis_radius {
+                        mark_seen(s, p);
                     }
-                    mark_seen(s, p);
                 }
-            });
+                unrec.retain(|&p| !s.recorded[index(&self.map, p) as usize]);
+                s.fov_unrecorded = Some((cp, cr, unrec));
+            } else {
+                let mut unrec = Vec::new();
+                thread_local! {
+                    static VIS_BUF: std::cell::RefCell<Box<crt_kernel::BitGrid256>> =
+                        std::cell::RefCell::new(Box::new(crt_kernel::BitGrid256::default()));
+                }
+                VIS_BUF.with(|buf| {
+                    let mut vis = buf.borrow_mut();
+                    vis.width = opaque.width;
+                    vis.height = opaque.height;
+                    crt_kernel::fov_bresenham_box(
+                        &opaque,
+                        [self.player.x, self.player.y],
+                        vis_radius,
+                        &mut vis,
+                    );
+                    for p in square(&self.map, self.player, vis_radius) {
+                        if !vis.get(p.x, p.y) {
+                            continue;
+                        }
+                        mark_seen(s, p);
+                        if !s.recorded[index(&self.map, p) as usize] {
+                            unrec.push(p);
+                        }
+                    }
+                });
+                s.fov_unrecorded = Some((self.player, vis_radius, unrec));
+            }
         } else {
             for p in square(&self.map, self.player, vis_radius) {
                 mark_seen(s, p);
@@ -1403,6 +1451,20 @@ impl World<'_> {
         } else {
             100
         };
+        let penalty = self.weather().map_or(1., |w| w.sight_penalty);
+        let max_range = u32::from(VIEW) * visibility / 100;
+        if (d > 2 && f32::from(d) * penalty > max_range as f32)
+            || !self.sees(pos, target)
+            || !self
+                .environment
+                .as_ref()
+                .map_or(true, |e| e.unobscured(&self.map, pos, target))
+        {
+            return false;
+        }
+        if d <= 2 {
+            return true;
+        }
         let light = self.senses.as_ref().map_or(100, |s| {
             let pass = self.sight_pass();
             s.light_with(
@@ -1415,13 +1477,7 @@ impl World<'_> {
             .min(100)
         });
         let range = u32::from(2 + u16::from(light) * (VIEW - 2) / 100) * visibility / 100;
-        let penalty = self.weather().map_or(1., |w| w.sight_penalty);
-        (d <= 2 || f32::from(d) * penalty <= range as f32)
-            && self.sees(pos, target)
-            && self
-                .environment
-                .as_ref()
-                .map_or(true, |e| e.unobscured(&self.map, pos, target))
+        f32::from(d) * penalty <= range as f32
     }
 
     /// Use the light on the target square. Only the survivor has a
@@ -1462,12 +1518,21 @@ impl World<'_> {
                     .map_or(true, |def| def.flags.contains("SEES"))
                 && self.sees(pos, target);
         };
-        let def = actor
-            .definition
-            .or_else(|| self.monster_definition(actor.kind));
+        let def = self.monster_def(actor);
         let has = |flag: &str| def.is_some_and(|d| d.flags.contains(flag));
         if def.is_none() || has("SEES") {
             let day = def.map_or(actor.stats.vision_night, |d| d.vision_day);
+            let max_range = u32::from(day.max(actor.stats.vision_night)) * visibility / 100;
+            let penalty = self.weather().map_or(1., |w| w.sight_penalty);
+            if f32::from(d) * penalty > max_range as f32
+                || !self.sees(pos, target)
+                || !self
+                    .environment
+                    .as_ref()
+                    .map_or(true, |e| e.unobscured(&self.map, pos, target))
+            {
+                return false;
+            }
             let built;
             let pass = match pass {
                 Some(p) => p,
@@ -1489,14 +1554,7 @@ impl World<'_> {
                 + u32::from(100 - light) * u32::from(actor.stats.vision_night))
                 / 100;
             let range = range * visibility / 100;
-            let penalty = self.weather().map_or(1., |w| w.sight_penalty);
-            if f32::from(d) * penalty <= range as f32
-                && self.sees(pos, target)
-                && self
-                    .environment
-                    .as_ref()
-                    .map_or(true, |e| e.unobscured(&self.map, pos, target))
-            {
+            if f32::from(d) * penalty <= range as f32 {
                 return true;
             }
         }
