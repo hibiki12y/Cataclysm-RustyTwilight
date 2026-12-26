@@ -1,9 +1,10 @@
-"""Tests of prepare-trunk.py on a copy of the committed crates. Needs cargo fmt in PATH and the plan of the wide port.
+"""Tests of prepare-trunk.py on a copy of the committed crates. Needs cargo fmt in PATH.
 
 python3 -B outputs/crt-port/tests/prepare_trunk_test.py          a few seconds
 CRT_COMPILE=1 python3 -B outputs/crt-port/tests/prepare_trunk_test.py   also compiles the merged branches
 """
 import json, os, pathlib, re, subprocess, sys, tempfile, unittest
+from port_fixture import restore_pending_work
 
 TOOL = pathlib.Path(__file__).resolve().parent.parent / "prepare-trunk.py"
 REPO = TOOL.parents[2]
@@ -27,6 +28,11 @@ class Prepared(unittest.TestCase):
         run("git", "clone", "-q", "--shared", str(REPO), str(self.root), cwd=REPO)
         self.git("config", "user.name", "test")
         self.git("config", "user.email", "test@localhost")
+        # A checkout need not contain an operator's private port directory.
+        self.plan = self.root.parent / "pending.json"
+        pending = json.loads(TOOL.with_name("packages.json").read_text())
+        restore_pending_work(pending)
+        self.plan.write_text(json.dumps(pending))
         self.prepare()
         self.git("add", "-A")
         self.git("commit", "-q", "--allow-empty", "-m", "prepared")
@@ -38,8 +44,8 @@ class Prepared(unittest.TestCase):
         if os.environ.get("CRT_COMPILE"):
             return run(sys.executable, "-B", str(TOOL.with_name("jobs.py")), "cargo", *command, "--locked", cwd=self.root).stdout
 
-    def prepare(self, *plan, check=True):
-        return run(sys.executable, "-B", str(TOOL), str(self.root), *plan, cwd=REPO, check=check)
+    def prepare(self, plan=None, check=True):
+        return run(sys.executable, "-B", str(TOOL), str(self.root), plan or self.plan, cwd=REPO, check=check)
 
     def read(self, name):
         return (self.root / name).read_text()
@@ -62,8 +68,10 @@ class Prepared(unittest.TestCase):
         run("cargo", "fmt", "--all", "--check", cwd=self.fresh_clone())
 
     def test_a_planned_file_that_git_ignores_is_refused(self):
-        """The .gitignore of BN has names like `build.*` and `stage`. The first has an exception for the crates."""
+        """Allow Rust build modules and refuse an ignored source before writing any files."""
         name = f"{CORE}/world/stage/part.rs"
+        with (self.root / ".gitignore").open("a") as rules:
+            rules.write(f"\n/{name}\n")
         plan = self.root.parent / "plan.json"
         for files, code in (([f"{CORE}/world/build.rs", f"{CORE}/world/build/part.rs"], 0), ([name], 1)):
             plan.write_text(json.dumps({"packages": {f"new-{code}": {"status": "todo", "needs": [], "items": [], "new_files": files}}}))
@@ -72,8 +80,10 @@ class Prepared(unittest.TestCase):
             self.assertEqual(done.returncode, code, done.stdout)
             now = self.git("status", "--short", "--ignored", "-uall")
             if code:
+                self.assertIn("Git ignores these planned files", done.stdout)
                 self.assertIn(name, done.stdout)
                 self.assertEqual(now, before)
+                self.assertFalse((self.root / name).exists())
             for file in files if not code else []:
                 self.assertIn(f"?? {file}\n", now)
 
