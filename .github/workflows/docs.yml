@@ -23,6 +23,8 @@ jobs:
   build:
     if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
+    env:
+      PUBLISH_PAGES: ${{ github.event_name == 'workflow_dispatch' || github.repository == 'cataclysmbn/Cataclysm-BN' }}
 
     steps:
       - name: Clone repository
@@ -94,14 +96,17 @@ jobs:
           mdbook build
 
       - name: Setup Pages
+        if: env.PUBLISH_PAGES == 'true'
         uses: actions/configure-pages@v6
 
       - name: Upload artifact
+        if: env.PUBLISH_PAGES == 'true'
         uses: actions/upload-pages-artifact@v5
         with:
           # https://github.com/actions/upload-pages-artifact/issues/74
           path: "docs/_site"
 
       - name: Deploy to GitHub Pages
+        if: env.PUBLISH_PAGES == 'true'
         id: deployment
         uses: actions/deploy-pages@v5

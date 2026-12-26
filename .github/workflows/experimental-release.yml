@@ -22,5 +22,5 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       version-label: experimental
-      upload-to-release: true
+      upload-to-release: ${{ github.repository == 'cataclysmbn/Cataclysm-BN' }}
     secrets: inherit

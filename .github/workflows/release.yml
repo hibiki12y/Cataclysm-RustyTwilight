@@ -19,6 +19,7 @@ jobs:
     uses: ./.github/workflows/registry-mods-summary.yml
 
   metadata:
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'cataclysmbn/Cataclysm-BN'
     runs-on: ubuntu-slim
     outputs:
       count: ${{ steps.env_vars.outputs.count }}
