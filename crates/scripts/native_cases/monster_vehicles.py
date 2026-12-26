@@ -13,7 +13,10 @@ from native_shared.common import check
 
 STAGES = ("closed", "weak", "crowd", "bed", "shove")
 GFX = True
-WAITS = "~1"
+# Timed waits halt after 1 s when a nearby hostile is visible (WAIT_DANGER_INTERRUPT),
+# so repeat `~1` enough times for both fast hulks (130 speed) and slower zombie crowds
+# (70 speed) to clear their initial move debt and land a bash.
+WAITS = "~1" * 5
 
 
 def state(slot):
