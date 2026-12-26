@@ -456,13 +456,27 @@ pub(crate) fn parse_request(
 }
 
 /// Parses an HTTP/1.x request head under a total wall-clock `deadline`,
-/// updating the underlying socket timeout via `set_timeout` on every read to
-/// defeat single-line and multi-line Slowloris drips.
+/// rejecting any non-zero `Content-Length`.
 pub(crate) fn parse_request_with_deadline(
     reader: &mut impl BufRead,
     deadline: Option<Instant>,
-    mut set_timeout: impl FnMut(Duration),
+    set_timeout: impl FnMut(Duration),
 ) -> Result<Option<Request>, (u16, &'static str)> {
+    parse_request_with_body_limit(reader, deadline, 0, set_timeout)
+        .map(|opt| opt.map(|(req, _)| req))
+}
+
+type RequestWithBody = Option<(Request, Vec<u8>)>;
+
+/// Parses an HTTP/1.x request head and optional bounded `POST` body under a
+/// total wall-clock `deadline`. When `max_body == 0`, non-zero `Content-Length`
+/// is rejected with `400 Bad Request`.
+pub(crate) fn parse_request_with_body_limit(
+    reader: &mut impl BufRead,
+    deadline: Option<Instant>,
+    max_body: usize,
+    mut set_timeout: impl FnMut(Duration),
+) -> Result<RequestWithBody, (u16, &'static str)> {
     let Some(first) = read_bounded_line(reader, MAX_REQUEST_LINE, deadline, &mut set_timeout)
         .map_err(|e| {
             if e.kind() == io::ErrorKind::InvalidData {
@@ -513,13 +527,57 @@ pub(crate) fn parse_request_with_deadline(
             return Err((400, "Bad Request"));
         };
         if line.is_empty() {
-            return Ok(Some(Request {
-                method: method.to_owned(),
-                path,
-                query,
-                version: version.to_owned(),
-                headers,
-            }));
+            let content_len = match headers.get("content-length").map(String::as_str) {
+                None => 0usize,
+                Some("0") => 0usize,
+                Some(raw) => {
+                    if max_body == 0 || !raw.bytes().all(|b| b.is_ascii_digit()) {
+                        return Err((400, "Bad Request"));
+                    }
+                    let parsed = raw
+                        .parse::<usize>()
+                        .map_err(|_| (413, "Payload Too Large"))?;
+                    if method != "POST" {
+                        return Err((400, "Bad Request"));
+                    }
+                    if parsed > max_body {
+                        return Err((413, "Payload Too Large"));
+                    }
+                    parsed
+                }
+            };
+            let mut body = Vec::with_capacity(content_len);
+            if content_len > 0 {
+                let mut tmp = [0u8; 4096];
+                while body.len() < content_len {
+                    if let Some(dl) = deadline {
+                        let Some(rem) = dl.checked_duration_since(Instant::now()) else {
+                            return Err((408, "Request Timeout"));
+                        };
+                        if rem.is_zero() {
+                            return Err((408, "Request Timeout"));
+                        }
+                        set_timeout(rem);
+                    }
+                    let need = (content_len - body.len()).min(tmp.len());
+                    match reader.read(&mut tmp[..need]) {
+                        Ok(0) => return Err((400, "Bad Request")),
+                        Ok(n) => body.extend_from_slice(&tmp[..n]),
+                        Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(_) => return Err((408, "Request Timeout")),
+                    }
+                }
+            }
+            return Ok(Some((
+                Request {
+                    method: method.to_owned(),
+                    path,
+                    query,
+                    version: version.to_owned(),
+                    headers,
+                },
+                body,
+            )));
         }
         total = total.saturating_add(line.len());
         if total > MAX_HEADER_BYTES || headers.len() >= MAX_HEADERS {
@@ -540,7 +598,7 @@ pub(crate) fn parse_request_with_deadline(
         if key == "transfer-encoding" {
             return Err((400, "Bad Request"));
         }
-        if key == "content-length" && val != "0" {
+        if key == "content-length" && (val.is_empty() || !val.bytes().all(|b| b.is_ascii_digit())) {
             return Err((400, "Bad Request"));
         }
         if is_singleton_header(&key) && headers.contains_key(&key) {
@@ -766,6 +824,78 @@ pub(crate) fn serve_json(writer: &mut impl Write, method: &str, body: &str) -> i
     )?;
     if method == "GET" {
         writer.write_all(body.as_bytes())?;
+    }
+    writer.flush()
+}
+
+/// Serves a small JSON response with arbitrary HTTP status and optional extra
+/// headers (such as `Set-Cookie`), always emitting full security headers.
+pub(crate) fn serve_json_status(
+    writer: &mut impl Write,
+    method: &str,
+    status: u16,
+    reason: &str,
+    body: &str,
+    extra_headers: &[(&str, &str)],
+) -> io::Result<()> {
+    write!(
+        writer,
+        "HTTP/1.1 {status} {reason}\r\n\
+         Content-Type: application/json; charset=utf-8\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: no-store\r\n\
+         {SECURITY_HEADERS}\
+         Connection: close\r\n",
+        body.len()
+    )?;
+    for (name, value) in extra_headers {
+        write!(writer, "{name}: {value}\r\n")?;
+    }
+    write!(writer, "\r\n")?;
+    if method != "HEAD" {
+        writer.write_all(body.as_bytes())?;
+    }
+    writer.flush()
+}
+
+/// Serves a single named file directly inside `roots.web` (such as `lobby.html`
+/// or `index.html`) with strict canonical containment and security headers.
+pub(crate) fn serve_web_file(
+    writer: &mut impl Write,
+    method: &str,
+    filename: &str,
+    roots: &StaticRoots,
+) -> io::Result<()> {
+    if !matches!(method, "GET" | "HEAD") {
+        return write_error(writer, 405, "Method Not Allowed", "Allow: GET, HEAD\r\n");
+    }
+    let Some(web_root) = roots.web.as_deref() else {
+        return write_error(writer, 404, "Not Found", "");
+    };
+    let (path, mime, cache) = match canonical_contained_file(web_root, &[filename], "no-cache") {
+        Asset::File { path, mime, cache } => (path, mime, cache),
+        Asset::Error(status, reason) => return write_error(writer, status, reason, ""),
+    };
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(_) => return write_error(writer, 404, "Not Found", ""),
+    };
+    let len = match file.metadata() {
+        Ok(meta) if meta.is_file() => meta.len(),
+        _ => return write_error(writer, 404, "Not Found", ""),
+    };
+    write!(
+        writer,
+        "HTTP/1.1 200 OK\r\n\
+         Content-Type: {mime}\r\n\
+         Content-Length: {len}\r\n\
+         Cache-Control: {cache}\r\n\
+         {SECURITY_HEADERS}\
+         Connection: close\r\n\r\n"
+    )?;
+    if method == "GET" {
+        let mut bounded = file.take(len);
+        io::copy(&mut bounded, writer)?;
     }
     writer.flush()
 }

@@ -925,6 +925,53 @@ fn web_cli_checks_remote_consent_before_loading_data() {
     }
 }
 
+/// Checks: `--lobby` enforces non-loopback `--web-allow-remote`, rejects
+/// invalid `--max-users` (`0` or `33`), rejects combining with `--web` or
+/// `--save`, and rejects lobby flags without `--lobby` before loading data.
+#[test]
+fn lobby_cli_checks_remote_consent_and_max_users() {
+    let help = success(&["--help"]);
+    assert!(help.contains("--lobby [HOST:PORT]") && help.contains("up to 32 users"));
+
+    let unavailable = "Cargo.toml/no-data";
+    for (args, expected) in [
+        (&["--lobby", "0.0.0.0:0"][..], "--web-allow-remote"),
+        (
+            &["--lobby", "127.0.0.1:0", "--max-users", "0"][..],
+            "1 and 32",
+        ),
+        (
+            &["--lobby", "127.0.0.1:0", "--max-users", "33"][..],
+            "1 and 32",
+        ),
+        (
+            &["--lobby", "127.0.0.1:0", "--web", "127.0.0.1:0"][..],
+            "either --web or --lobby",
+        ),
+        (
+            &["--lobby", "127.0.0.1:0", "--save", "x.json"][..],
+            "omit --load, --save and --autosave",
+        ),
+        (&["--max-users", "16"][..], "require --lobby"),
+        (
+            &["--lobby", "127.0.0.1:0", "--max-users", "32"][..],
+            unavailable,
+        ),
+    ] {
+        let args = [&["--lang", "en", "--data-dir", unavailable][..], args].concat();
+        let output = run(&args);
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success() && output.stdout.is_empty(),
+            "{args:?}: {error}"
+        );
+        assert!(
+            error.contains(expected) && !error.contains("listening on"),
+            "{args:?}: {error}"
+        );
+    }
+}
+
 /// Redirecting the default command should yield one Korean frame without control sequences.
 #[test]
 fn non_interactive_start_is_a_snapshot() {

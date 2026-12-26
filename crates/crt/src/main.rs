@@ -551,6 +551,11 @@ fn run() -> Result<()> {
     let mut command = Command::Play;
     let mut graphics = false;
     let mut web_addr = None;
+    let mut lobby_addr = None;
+    let mut lobby_dir: Option<PathBuf> = None;
+    let mut max_users: Option<usize> = None;
+    let mut lobby_motd: Option<String> = None;
+    let mut lobby_secure_cookie = false;
     let mut web_allow_remote = false;
     #[cfg(feature = "graphics")]
     let mut title = true;
@@ -605,7 +610,14 @@ fn run() -> Result<()> {
             Some("-h" | "--help") => {
                 println!("{NAME}\n\n{HELP}");
                 println!("  --web [HOST:PORT]  Serve the pure-Rust HTTP/WebSocket web client (default {}).", web::DEFAULT_ADDR);
-                println!("  --web-allow-remote  Allow --web on a non-loopback IP. This provides no authentication or TLS.");
+                println!("  --lobby [HOST:PORT] Serve the DCSS-style multi-user web lobby (default {}, up to {} users).", web::DEFAULT_ADDR, web::MAX_LOBBY_USERS);
+                println!("  --lobby-dir PATH   Account, morgue, and per-user save directory for --lobby (default crt-lobby).");
+                println!("  --max-users N      Maximum concurrent WebSocket users for --lobby (1..={}, default {}).", web::MAX_LOBBY_USERS, web::DEFAULT_MAX_USERS);
+                println!(
+                    "  --lobby-motd TEXT  Message of the day displayed in the --lobby header."
+                );
+                println!("  --lobby-secure-cookie  Mark --lobby session cookies Secure (use behind HTTPS/TLS).");
+                println!("  --web-allow-remote  Allow --web or --lobby on a non-loopback IP. This provides no TLS.");
                 #[cfg(feature = "graphics")]
                 println!("  --graphics       Open the SDL title screen. Add --campaign or --load PATH to play directly.\n                   F1 settings, F2 language, F3 save slots, F4 more actions.\n                   Click a distant tile twice to walk. Right-click or Esc stops.\n                   Click adjacent people or vehicles. Right-click items or a known trap to inspect.");
                 return Ok(());
@@ -638,6 +650,55 @@ fn run() -> Result<()> {
                     .into());
                 }
                 web_allow_remote = true;
+                continue;
+            }
+            Some("--lobby") => {
+                ensure!(lobby_addr.is_none(), "--lobby can only be used once");
+                let next_addr = args
+                    .peek()
+                    .and_then(|v| v.to_str())
+                    .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                    .map(str::to_owned);
+                let addr = if let Some(addr) = next_addr {
+                    let _ = args.next();
+                    addr
+                } else {
+                    web::DEFAULT_ADDR.to_owned()
+                };
+                lobby_addr = Some(
+                    addr.parse::<std::net::SocketAddr>()
+                        .with_context(|| format!("--lobby requires HOST:PORT, got {addr:?}"))?,
+                );
+                continue;
+            }
+            Some("--lobby-dir") => {
+                lobby_dir = Some(PathBuf::from(
+                    args.next().context("--lobby-dir requires a path")?,
+                ));
+                continue;
+            }
+            Some("--max-users") => {
+                let raw = args.next().context("--max-users requires a number")?;
+                let text = raw
+                    .to_str()
+                    .context("--max-users requires an ASCII integer")?;
+                let parsed: usize = text.parse().with_context(|| {
+                    format!(
+                        "--max-users requires 1..={}, got {text:?}",
+                        web::MAX_LOBBY_USERS
+                    )
+                })?;
+                max_users = Some(parsed);
+                continue;
+            }
+            Some("--lobby-motd") => {
+                let raw = args.next().context("--lobby-motd requires text")?;
+                let text = raw.to_str().context("--lobby-motd requires UTF-8 text")?;
+                lobby_motd = Some(text.to_owned());
+                continue;
+            }
+            Some("--lobby-secure-cookie") => {
+                lobby_secure_cookie = true;
                 continue;
             }
             Some("-V" | "--version") => {
@@ -1224,10 +1285,50 @@ fn run() -> Result<()> {
         "--web requires interactive play"
     );
     ensure!(
+        !(web_addr.is_some() && lobby_addr.is_some()),
+        "choose either --web or --lobby"
+    );
+    ensure!(
         !(graphics && web_addr.is_some()),
         "choose either --web or --graphics"
     );
-    let web_addr = web::WebBind::from_cli(web_addr, web_allow_remote)?;
+    ensure!(
+        !(graphics && lobby_addr.is_some()),
+        "choose either --lobby or --graphics"
+    );
+    ensure!(
+        lobby_addr.is_none() || matches!(command, Command::Play),
+        "--lobby requires interactive play"
+    );
+    if lobby_addr.is_none() {
+        ensure!(
+            lobby_dir.is_none()
+                && max_users.is_none()
+                && lobby_motd.is_none()
+                && !lobby_secure_cookie,
+            "--lobby-dir, --max-users, --lobby-motd and --lobby-secure-cookie require --lobby"
+        );
+    } else {
+        ensure!(
+            load_path.is_none() && save_path.is_none() && autosave_path.is_none(),
+            "--lobby manages per-user saves under --lobby-dir; omit --load, --save and --autosave"
+        );
+    }
+    if let Some(n) = max_users {
+        ensure!(
+            (1..=web::MAX_LOBBY_USERS).contains(&n),
+            "--max-users must be between 1 and {}",
+            web::MAX_LOBBY_USERS
+        );
+    }
+    let (web_addr, lobby_bind) = if lobby_addr.is_some() {
+        (
+            None,
+            web::WebBind::from_lobby_cli(lobby_addr, web_allow_remote)?,
+        )
+    } else {
+        (web::WebBind::from_cli(web_addr, web_allow_remote)?, None)
+    };
     ensure!(
         spawns.is_none() || matches!(command, Command::Mapgen(_)),
         "--spawns requires --mapgen ID"
@@ -1479,6 +1580,25 @@ fn run() -> Result<()> {
         None => Catalog::load_with_maps(&data_dir).context(DATA_HINT),
     };
     let load_start_maps = || compat::start_maps(&data_dir, plan.as_ref());
+    if let Some(lobby_bind) = lobby_bind {
+        let (data, maps) = load_start_maps()?;
+        let data = ManuallyDrop::new(data);
+        let maps = ManuallyDrop::new(maps);
+        let lobby_config = web::LobbyConfig {
+            roots: web::StaticRoots::from_data_dir(&data_dir),
+            allowed_hosts: web::AllowedHosts::from_env(),
+            languages: Languages::new(&data_dir, plan.as_ref()),
+            locale,
+            lobby_dir: lobby_dir.unwrap_or_else(|| PathBuf::from("crt-lobby")),
+            max_users: max_users.unwrap_or(web::DEFAULT_MAX_USERS),
+            motd: lobby_motd.unwrap_or_else(|| {
+                "Cataclysm: Rusty Twilight — DCSS WebTiles 스타일 다중 접속 로비 (최대 32명)"
+                    .to_owned()
+            }),
+            secure_cookie: lobby_secure_cookie,
+        };
+        return web::serve_lobby(lobby_bind, &data, &maps, &data_dir, lobby_config);
+    }
     let load = || match &plan {
         Some(plan) => {
             let catalog = plan.load_for_mission()?;

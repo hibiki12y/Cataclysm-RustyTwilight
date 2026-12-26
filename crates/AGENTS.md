@@ -36,6 +36,9 @@
   A static retry must recheck access without restarting the overall request deadline.
 - Keep the first successful start layout stable. Exercise exhausted layout rolls in
   both modes (lab 104, 161, 297 and plant 397), including stairs and snapshot restore.
+- Check `thread_local!` initializers with both the minimum and current Rust versions.
+  Rust 1.75 accepts the macro's `const { ... }` form. Verify that turn overrides
+  restore nested settings and leave batch workers and other threads unchanged.
 - When changing autopilot, check the boarded, nearby and remote cases after
   reload. Run Clippy on 1.75 as well as stable. Its default errors differ.
 - For non-surface starts, check `projected_start_maps` and the actual floor, travel in both
@@ -49,6 +52,14 @@
   test must write to a new path and compare both input files after the process exits.
   Check the whole private image for media. Both `data/json` and `data/mods` include
   sprite sheets outside `gfx`. Verify the local image still has its full assets separately.
+- Keep new lobby accounts private until the account file has been replaced.
+  Check a failed write and a retry, and delay the first account sync during
+  both lobby tests. Wait for the registration response without repeating it.
+- In the lobby, queue HTTP 101 and the welcome message before the first update. Check
+  spectator refusal with a valid key command and account for other users joining.
+  Keep the default `crt-lobby/` directory out of Git and Docker build contexts.
+- Run client tests with `cargo test --locked --test checkpoint` or `--bin crt`.
+  The Cargo package name is `cataclysm-rusty-twilight`.
 - Check CLI defaults against `--help` when combining modes. For example, `--overmap` uses seed 0
   on its own and seed 42 with `--survival`. An explicit `--seed` takes precedence in both modes.
 - Check both languages at 56×21 and 80×24 after sidebar changes. At the minimum size only

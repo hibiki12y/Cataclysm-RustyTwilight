@@ -61,6 +61,10 @@ COPY --chmod=a+rX \
     crates/crt/web/panels.js \
     crates/crt/web/protocol.js \
     crates/crt/web/renderer.js \
+    crates/crt/web/lobby.html \
+    crates/crt/web/lobby.css \
+    crates/crt/web/lobby.js \
+    crates/crt/web/lobby-protocol.js \
     /opt/crt/crates/crt/web/
 
 RUN mkdir -p /opt/crt/lang/mo /opt/crt/lang/po && chmod -R a+rX /opt/crt/lang

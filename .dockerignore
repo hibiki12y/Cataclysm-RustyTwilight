@@ -25,6 +25,7 @@ lang/po/_DO_NOT_EDIT_FILES_IN_THIS_DIR_BY_HAND
 # Exclude local environment files even inside allowed directories.
 **/.env
 **/.env.*
+**/crt-lobby/
 **/.crt-gateway/
 **/.crt-gateway.*/
 **/*.key

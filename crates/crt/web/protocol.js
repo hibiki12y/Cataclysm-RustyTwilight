@@ -206,6 +206,71 @@ export function parseServerMessage(raw, maxChars = MAX_WS_MESSAGE_CHARS) {
 }
 
 /**
+ * Extracts a validated lower-case lobby room ID from `?room=...`.
+ * Returns `null` when absent (standalone `crt --web`), `''` when malformed.
+ * @param {string} [search='']
+ * @returns {string | null}
+ */
+export function parseRoomId(search = '') {
+  if (typeof search !== 'string' || !search) {
+    return null;
+  }
+  const params = new URLSearchParams(search.startsWith('?') ? search : `?${search}`);
+  const values = [];
+  for (const [k, v] of params.entries()) {
+    if (k.toLowerCase() === 'room') {
+      values.push(v.trim().toLowerCase());
+    }
+  }
+  if (values.length === 0) {
+    return null;
+  }
+  if (values.length !== 1) {
+    return '';
+  }
+  const id = values[0];
+  return /^[a-z0-9][a-z0-9_-]{1,23}$/.test(id) ? id : '';
+}
+
+/**
+ * Builds WebSocket, status, and watch URLs for either standalone `crt --web`
+ * or lobby-hosted `/play?room=<id>&role=<role>`.
+ * @param {string} search
+ * @param {'player' | 'watch'} role
+ * @returns {{ roomId: string | null, invalid: boolean, wsPath: string | null, statusPath: string | null, watchHref: string }}
+ */
+export function buildRoomEndpoints(search, role) {
+  const roomId = parseRoomId(search);
+  const safeRole = role === 'player' ? 'player' : 'watch';
+  if (roomId === null) {
+    return {
+      roomId: null,
+      invalid: false,
+      wsPath: `/ws?role=${encodeURIComponent(safeRole)}`,
+      statusPath: `/api/status?role=${encodeURIComponent(safeRole)}`,
+      watchHref: '?role=watch',
+    };
+  }
+  if (roomId === '') {
+    return {
+      roomId: '',
+      invalid: true,
+      wsPath: null,
+      statusPath: null,
+      watchHref: '/',
+    };
+  }
+  const encRoom = encodeURIComponent(roomId);
+  return {
+    roomId,
+    invalid: false,
+    wsPath: `/ws/room/${encRoom}?role=${encodeURIComponent(safeRole)}`,
+    statusPath: `/api/rooms/${encRoom}/status?role=${encodeURIComponent(safeRole)}`,
+    watchHref: `/play?room=${encRoom}&role=watch`,
+  };
+}
+
+/**
  * Browsers hide the HTTP status of a failed upgrade. The gateway sends
  * the same decision through the authenticated status endpoint or a WS close.
  * @param {number} status

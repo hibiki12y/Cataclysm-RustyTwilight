@@ -21,6 +21,7 @@ import {
 import {
   accessEndedMessage,
   buildClientMessage,
+  buildRoomEndpoints,
   canSendCommand,
   computeReconnectDelayMs,
   getSafeStorage,
@@ -106,6 +107,7 @@ const els = {
   btnLoad: document.getElementById('btn-load'),
   btnRestart: document.getElementById('btn-restart'),
   btnQuit: document.getElementById('btn-quit'),
+  btnLobby: document.getElementById('btn-lobby'),
   btnLogout: document.getElementById('btn-logout'),
   noticeText: document.getElementById('notice-text'),
   hintText: document.getElementById('hint-text'),
@@ -122,6 +124,7 @@ const els = {
 
 const framed = isFramedWindow(window);
 const requestedRole = parseRole(window.location.search);
+const roomEndpoints = buildRoomEndpoints(window.location.search, requestedRole);
 let role = requestedRole;
 const prefs = loadPreferences(getSafeStorage(window));
 /** @type {string} */
@@ -422,6 +425,10 @@ function scheduleRender() {
  */
 function updateUI() {
   if (accessEnded) return;
+  if (els.btnLobby) {
+    els.btnLobby.hidden = !(roomEndpoints.roomId !== null && !gateway);
+    els.btnLobby.textContent = isKorean(activeLang) ? '로비' : 'Lobby';
+  }
   els.btnLogout.hidden = !gateway;
   els.btnLogout.textContent = isKorean(activeLang) ? '로그아웃' : 'Sign out';
   els.tilesetSelect.hidden = gateway || !welcomed;
@@ -649,7 +656,7 @@ function showPlayerConflictBanner() {
   watchBtn.className = 'control-btn btn-accent';
   watchBtn.textContent = isKorean(activeLang) ? '관전 모드로 열기' : 'Open Watch Mode';
   watchBtn.addEventListener('click', () => {
-    window.location.assign('?role=watch');
+    window.location.assign(roomEndpoints.watchHref);
   });
   const retryBtn = document.createElement('button');
   retryBtn.type = 'button';
@@ -908,12 +915,57 @@ function endAccess(message) {
   retry.textContent = isKorean(activeLang) ? '다시 접속' : 'Reconnect';
   retry.addEventListener('click', () => window.location.reload());
   panel.append(notice, retry);
+  if (roomEndpoints.roomId !== null) {
+    const back = document.createElement('button');
+    back.className = 'control-btn btn-accent';
+    back.textContent = isKorean(activeLang) ? '로비로 돌아가기' : 'Back to Lobby';
+    back.addEventListener('click', () => window.location.assign('/'));
+    panel.append(back);
+  }
   document.body.replaceChildren(panel);
 }
 
+els.btnLobby?.addEventListener('click', () => {
+  quitReceived = true;
+  if (reconnectTimer !== null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (ws) {
+    const prev = ws;
+    ws = null;
+    if (prev.readyState === WebSocket.OPEN || prev.readyState === WebSocket.CONNECTING) {
+      prev.close();
+    }
+  }
+  window.location.assign('/');
+});
+
 // A history restore must authenticate again before drawing private state.
 window.addEventListener('pagehide', (event) => {
-  if (event.persisted && gateway) endAccess(accessEndedMessage(401, activeLang));
+  if (event.persisted && gateway) {
+    endAccess(accessEndedMessage(401, activeLang));
+    return;
+  }
+  if (!gateway && roomEndpoints.roomId !== null) {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (ws) {
+      const prev = ws;
+      ws = null;
+      if (prev.readyState === WebSocket.OPEN || prev.readyState === WebSocket.CONNECTING) {
+        prev.close();
+      }
+    }
+  }
+});
+
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && !gateway && roomEndpoints.roomId !== null && !ws && !accessEnded && !quitReceived) {
+    connect();
+  }
 });
 
 els.btnLogout.addEventListener('click', async () => {
@@ -940,6 +992,14 @@ function connect() {
   if (framed || quitReceived || accessEnded) {
     return;
   }
+  if (roomEndpoints.invalid || !roomEndpoints.wsPath) {
+    endAccess(
+      isKorean(activeLang)
+        ? '잘못된 방 주소입니다. 로비에서 다시 입장하세요.'
+        : 'Invalid room link. Enter from the lobby.',
+    );
+    return;
+  }
   if (reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -952,7 +1012,7 @@ function connect() {
     }
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const url = `${proto}//${window.location.host}/ws?role=${encodeURIComponent(requestedRole)}`;
+  const url = `${proto}//${window.location.host}${roomEndpoints.wsPath}`;
   setStatusBanner(isKorean(activeLang) ? '서버에 연결 중…' : 'Connecting to server…');
   const socket = new WebSocket(url);
   ws = socket;
@@ -995,13 +1055,21 @@ function connect() {
     }
     if (!quitReceived && !framed && (!opened || gateway)) {
       try {
-        const res = await fetch(`/api/status?role=${requestedRole}`, {
+        const res = await fetch(roomEndpoints.statusPath, {
           cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
         });
         if (accessEnded || ws !== null) return;
         // No welcome arrives when the owner slot is busy. Keep sign-out
         // available on that page without treating local capacity as logout.
         if (res.headers.get('X-CRT-Gateway') === '1') gateway = true;
+        if (!gateway && roomEndpoints.roomId !== null && res.status === 404) {
+          endAccess(
+            isKorean(activeLang)
+              ? '방이 종료되었거나 존재하지 않습니다.'
+              : 'This room has closed or does not exist.',
+          );
+          return;
+        }
         const message = gateway || res.status !== 503
           ? accessEndedMessage(res.status, activeLang) : null;
         if (message) {
@@ -1021,6 +1089,20 @@ function connect() {
             playerConflict = true;
             showPlayerConflictBanner();
             updateUI();
+            return;
+          }
+          if (
+            !opened
+            && roomEndpoints.roomId !== null
+            && Number.isFinite(st?.connected_users)
+            && Number.isFinite(st?.max_users)
+            && st.connected_users >= st.max_users
+          ) {
+            endAccess(
+              isKorean(activeLang)
+                ? `서버 정원이 가득 찼습니다 (${st.connected_users}/${st.max_users}). 잠시 후 다시 시도하세요.`
+                : `Server is full (${st.connected_users}/${st.max_users}). Please retry shortly.`,
+            );
             return;
           }
         }

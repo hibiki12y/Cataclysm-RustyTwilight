@@ -5,6 +5,7 @@
 
 mod delta;
 mod http;
+pub(crate) mod lobby;
 #[cfg(test)]
 mod tests;
 mod ws;
@@ -47,32 +48,33 @@ use delta::{SceneEncoder, WireSnapshot};
 
 pub(crate) const DEFAULT_ADDR: &str = "127.0.0.1:8080";
 pub(crate) use http::{AllowedHosts, StaticRoots, DEFAULT_TILESET, TILESETS};
+pub(crate) use lobby::{serve_lobby, LobbyConfig, DEFAULT_MAX_USERS, MAX_LOBBY_USERS};
 
 pub(super) const MAX_CONNS: usize = 64;
 /// Separate cap on concurrent `?role=watch` spectators, reserving slots for
 /// `GET /`, tilesets, and `Role::Player`.
 const MAX_WATCHERS: usize = 16;
 /// Global bound on queued inbound server events.
-const EVENT_CHANNEL_CAP: usize = 512;
+pub(super) const EVENT_CHANNEL_CAP: usize = 512;
 /// Maximum unconsumed inbound `Text`/`Ping` events per upgraded connection.
-const MAX_IN_FLIGHT_PER_CONN: usize = 16;
+pub(super) const MAX_IN_FLIGHT_PER_CONN: usize = 16;
 /// Per-viewer bounded outbound WebSocket frame queue depth.
-const OUTBOUND_QUEUE_CAP: usize = 8;
+pub(super) const OUTBOUND_QUEUE_CAP: usize = 8;
 /// Consecutive refused commands before a spamming watcher is disconnected.
-const MAX_WATCHER_REFUSED: usize = 8;
-const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(5);
-const WS_READ_TIMEOUT: Duration = Duration::from_millis(200);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const MAX_WATCHER_REFUSED: usize = 8;
+pub(super) const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const WS_READ_TIMEOUT: Duration = Duration::from_millis(200);
+pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const WS_WRITE_DEADLINE: Duration = Duration::from_secs(2);
 const WS_PING_INTERVAL: Duration = Duration::from_secs(15);
 const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
 const MIN_WEB_SAVE_INTERVAL: Duration = Duration::from_millis(250);
-const LOOP_TICK: Duration = Duration::from_millis(50);
+pub(super) const LOOP_TICK: Duration = Duration::from_millis(50);
 
 /// Tunable transport deadlines for `serve_on_with_timeouts` (production uses
 /// `ServerTimeouts::default()`; tests override intervals for fast coverage).
 #[derive(Clone, Copy, Debug)]
-struct ServerTimeouts {
+pub(super) struct ServerTimeouts {
     pub http_read_timeout: Duration,
     pub ws_message_deadline: Duration,
     pub ws_write_deadline: Duration,
@@ -121,7 +123,7 @@ pub(crate) fn protect_slots(
 /// Connection role selected via `/ws?role=player|watch`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Role {
+pub(super) enum Role {
     Player,
     Watch,
 }
@@ -129,7 +131,7 @@ enum Role {
 /// Client-to-server WebSocket JSON envelope.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-enum ClientMsg {
+pub(super) enum ClientMsg {
     Command { command: client::Command },
     Inspect { x: u16, y: u16 },
     Language { language: String },
@@ -138,7 +140,7 @@ enum ClientMsg {
 /// Non-refused `client::Reply` outcome sent alongside a snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum ReplyCode {
+pub(super) enum ReplyCode {
     Done,
     Unsaved,
     Ignored,
@@ -150,16 +152,16 @@ enum ReplyCode {
 /// Locale metadata advertised in `ServerMsg::Welcome`, including whether a
 /// local translation catalog is present on disk (`en_US` and `ko_KR` are built-in).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-struct LocaleInfo {
-    id: &'static str,
-    name: &'static str,
-    available: bool,
+pub(super) struct LocaleInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub available: bool,
 }
 
 /// Server-to-client WebSocket JSON envelope.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum ServerMsg<'a> {
+pub(in crate::web) enum ServerMsg<'a> {
     Welcome {
         role: Role,
         default_tileset: &'static str,
@@ -191,7 +193,7 @@ pub(crate) struct WebConfig {
     pub save_on_exit: bool,
 }
 
-struct EventPermit(Arc<AtomicUsize>);
+pub(super) struct EventPermit(Arc<AtomicUsize>);
 
 impl Drop for EventPermit {
     fn drop(&mut self) {
@@ -223,7 +225,7 @@ enum Event {
     },
 }
 
-enum Outbound {
+pub(super) enum Outbound {
     Raw(Vec<u8>),
     Frame(Arc<[u8]>),
     Ping,
@@ -231,20 +233,20 @@ enum Outbound {
     Close(u16, &'static str),
 }
 
-struct Viewer {
-    role: Role,
-    language: Language,
-    out_tx: Option<SyncSender<Outbound>>,
-    socket: TcpStream,
-    encoder: SceneEncoder,
-    last_seen_ms: Arc<AtomicU64>,
-    last_ping: Instant,
-    refused_commands: usize,
-    graceful_close: bool,
+pub(in crate::web) struct Viewer {
+    pub role: Role,
+    pub language: Language,
+    pub out_tx: Option<SyncSender<Outbound>>,
+    pub socket: TcpStream,
+    pub encoder: SceneEncoder,
+    pub last_seen_ms: Arc<AtomicU64>,
+    pub last_ping: Instant,
+    pub refused_commands: usize,
+    pub graceful_close: bool,
 }
 
 impl Viewer {
-    fn try_send(&self, item: Outbound) -> bool {
+    pub(super) fn try_send(&self, item: Outbound) -> bool {
         self.out_tx
             .as_ref()
             .is_some_and(|tx| tx.try_send(item).is_ok())
@@ -260,7 +262,7 @@ impl Drop for Viewer {
     }
 }
 
-struct ConnGuard(Arc<AtomicUsize>);
+pub(super) struct ConnGuard(pub(super) Arc<AtomicUsize>);
 
 impl Drop for ConnGuard {
     fn drop(&mut self) {
@@ -270,7 +272,7 @@ impl Drop for ConnGuard {
 
 /// RAII guard ensuring `shutdown` is set even when `serve_on`'s `thread::scope`
 /// unwinds, preventing scope-join deadlocks before `flush_saves`.
-struct ScopeShutdown<'a>(&'a AtomicBool);
+pub(super) struct ScopeShutdown<'a>(pub(super) &'a AtomicBool);
 
 impl Drop for ScopeShutdown<'_> {
     fn drop(&mut self) {
@@ -281,14 +283,14 @@ impl Drop for ScopeShutdown<'_> {
 /// State-keyed cache of `Snapshot`s built for the current game/desk state so
 /// multi-watcher connects, no-op `Language` frames, refused watcher commands,
 /// and malformed JSON do not trigger redundant `Snapshot::new` passes.
-struct SnapshotCache {
+pub(super) struct SnapshotCache {
     entries: Vec<(Language, Snapshot)>,
     #[cfg(test)]
     builds: Arc<AtomicUsize>,
 }
 
 impl SnapshotCache {
-    fn new(#[cfg(test)] builds: Arc<AtomicUsize>) -> Self {
+    pub(super) fn new(#[cfg(test)] builds: Arc<AtomicUsize>) -> Self {
         Self {
             entries: Vec::new(),
             #[cfg(test)]
@@ -296,11 +298,11 @@ impl SnapshotCache {
         }
     }
 
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.entries.clear();
     }
 
-    fn get_or_build(
+    pub(super) fn get_or_build(
         &mut self,
         game: &Session<'_>,
         slots: &Slots,
@@ -321,11 +323,11 @@ impl SnapshotCache {
     }
 }
 
-fn elapsed_ms(since: Instant) -> u64 {
+pub(super) fn elapsed_ms(since: Instant) -> u64 {
     u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-fn parse_role(query: &str) -> Result<Role, (u16, &'static str)> {
+pub(super) fn parse_role(query: &str) -> Result<Role, (u16, &'static str)> {
     if query.is_empty() {
         return Ok(Role::Player);
     }
@@ -352,13 +354,13 @@ fn parse_role(query: &str) -> Result<Role, (u16, &'static str)> {
     Ok(role.unwrap_or(Role::Player))
 }
 
-fn encode_json_frame(msg: &ServerMsg<'_>) -> Option<Vec<u8>> {
+pub(in crate::web) fn encode_json_frame(msg: &ServerMsg<'_>) -> Option<Vec<u8>> {
     serde_json::to_string(msg)
         .ok()
         .map(|text| ws::encode_text(&text))
 }
 
-fn send_json(viewer: &Viewer, msg: &ServerMsg<'_>) -> bool {
+pub(in crate::web) fn send_json(viewer: &Viewer, msg: &ServerMsg<'_>) -> bool {
     let Some(bytes) = encode_json_frame(msg) else {
         return false;
     };
@@ -374,11 +376,14 @@ fn close_reason(code: u16) -> &'static str {
         1007 => "invalid utf-8",
         1008 => "rate limit",
         1009 => "message too large",
+        4401 => "access ended",
+        4403 => "forbidden",
+        4503 => "service unavailable",
         _ => "",
     }
 }
 
-fn close_viewer(viewer: &mut Viewer, code: u16, graceful: bool) {
+pub(in crate::web) fn close_viewer(viewer: &mut Viewer, code: u16, graceful: bool) {
     if graceful && viewer.try_send(Outbound::Close(code, close_reason(code))) {
         viewer.graceful_close = true;
         viewer.out_tx.take();
@@ -417,11 +422,11 @@ fn write_all_deadline(
     Ok(())
 }
 
-fn write_ws_loop(
+pub(super) fn write_ws_loop<G: Send + 'static>(
     mut stream: TcpStream,
     out_rx: mpsc::Receiver<Outbound>,
     write_deadline: Duration,
-    _guard: Arc<ConnGuard>,
+    _guard: Arc<G>,
 ) {
     while let Ok(item) = out_rx.recv() {
         let deadline = Instant::now() + write_deadline;
@@ -452,7 +457,7 @@ fn write_ws_loop(
 
 /// Sends an HTTP error status with bounded write/drain timeouts so the peer
 /// reads the response instead of hitting a TCP RST on close.
-fn reject_status(mut stream: TcpStream, code: u16, reason: &str) {
+pub(super) fn reject_status(mut stream: TcpStream, code: u16, reason: &str) {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
     let _ = http::write_error(&mut stream, code, reason, "");
@@ -466,7 +471,7 @@ fn reject_status(mut stream: TcpStream, code: u16, reason: &str) {
     }
 }
 
-fn reject_busy(stream: TcpStream) {
+pub(super) fn reject_busy(stream: TcpStream) {
     reject_status(stream, 503, "Service Unavailable");
 }
 
@@ -557,19 +562,40 @@ fn handle_connection(
     let _ = http::serve_static(&mut stream, &req.method, &req.path, roots);
 }
 
-struct ReadLoopCtx<'a> {
-    id: u64,
-    stream: TcpStream,
-    leftover: Vec<u8>,
-    started: Instant,
-    last_seen_ms: Arc<AtomicU64>,
-    message_budget: Duration,
-    shutdown: &'a AtomicBool,
-    tx: &'a SyncSender<Event>,
-    _guard: Arc<ConnGuard>,
+/// Inbound WebSocket frame events emitted by [`read_ws_into`].
+pub(super) enum WsFrameEvent {
+    Text {
+        id: u64,
+        payload: String,
+        _permit: EventPermit,
+    },
+    Ping {
+        id: u64,
+        payload: Vec<u8>,
+        _permit: EventPermit,
+    },
+    Disconnected {
+        id: u64,
+        close_code: u16,
+    },
 }
 
-fn read_ws_loop(ctx: ReadLoopCtx<'_>) {
+pub(super) struct ReadLoopCtx<'a, E, G> {
+    pub id: u64,
+    pub stream: TcpStream,
+    pub leftover: Vec<u8>,
+    pub started: Instant,
+    pub last_seen_ms: Arc<AtomicU64>,
+    pub message_budget: Duration,
+    pub shutdown: &'a AtomicBool,
+    pub tx: &'a SyncSender<E>,
+    pub _guard: Arc<G>,
+}
+
+pub(super) fn read_ws_into<E: Send + 'static, G: Send + 'static>(
+    ctx: ReadLoopCtx<'_, E, G>,
+    wrap: impl Fn(WsFrameEvent) -> E,
+) {
     let ReadLoopCtx {
         id,
         stream,
@@ -597,24 +623,24 @@ fn read_ws_loop(ctx: ReadLoopCtx<'_>) {
                 let prev = in_flight.fetch_add(1, Ordering::AcqRel);
                 if prev >= MAX_IN_FLIGHT_PER_CONN {
                     in_flight.fetch_sub(1, Ordering::AcqRel);
-                    let _ = tx.send(Event::Disconnected {
+                    let _ = tx.send(wrap(WsFrameEvent::Disconnected {
                         id,
                         close_code: 1008,
-                    });
+                    }));
                     return;
                 }
                 let permit = EventPermit(Arc::clone(&in_flight));
-                match tx.try_send(Event::Text {
+                match tx.try_send(wrap(WsFrameEvent::Text {
                     id,
                     payload,
                     _permit: permit,
-                }) {
+                })) {
                     Ok(()) => {}
                     Err(TrySendError::Full(_)) => {
-                        let _ = tx.send(Event::Disconnected {
+                        let _ = tx.send(wrap(WsFrameEvent::Disconnected {
                             id,
                             close_code: 1008,
-                        });
+                        }));
                         return;
                     }
                     Err(TrySendError::Disconnected(_)) => break,
@@ -625,24 +651,24 @@ fn read_ws_loop(ctx: ReadLoopCtx<'_>) {
                 let prev = in_flight.fetch_add(1, Ordering::AcqRel);
                 if prev >= MAX_IN_FLIGHT_PER_CONN {
                     in_flight.fetch_sub(1, Ordering::AcqRel);
-                    let _ = tx.send(Event::Disconnected {
+                    let _ = tx.send(wrap(WsFrameEvent::Disconnected {
                         id,
                         close_code: 1008,
-                    });
+                    }));
                     return;
                 }
                 let permit = EventPermit(Arc::clone(&in_flight));
-                match tx.try_send(Event::Ping {
+                match tx.try_send(wrap(WsFrameEvent::Ping {
                     id,
                     payload,
                     _permit: permit,
-                }) {
+                })) {
                     Ok(()) => {}
                     Err(TrySendError::Full(_)) => {
-                        let _ = tx.send(Event::Disconnected {
+                        let _ = tx.send(wrap(WsFrameEvent::Disconnected {
                             id,
                             close_code: 1008,
-                        });
+                        }));
                         return;
                     }
                     Err(TrySendError::Disconnected(_)) => break,
@@ -653,44 +679,68 @@ fn read_ws_loop(ctx: ReadLoopCtx<'_>) {
             }
             Ok(ws::Frame::Close) | Err(ws::ReadError::Eof) => break,
             Err(ws::ReadError::TooLarge) => {
-                let _ = tx.send(Event::Disconnected {
+                let _ = tx.send(wrap(WsFrameEvent::Disconnected {
                     id,
                     close_code: 1009,
-                });
+                }));
                 return;
             }
             Err(ws::ReadError::InvalidUtf8) => {
-                let _ = tx.send(Event::Disconnected {
+                let _ = tx.send(wrap(WsFrameEvent::Disconnected {
                     id,
                     close_code: 1007,
-                });
+                }));
                 return;
             }
             Err(ws::ReadError::Unsupported) => {
-                let _ = tx.send(Event::Disconnected {
+                let _ = tx.send(wrap(WsFrameEvent::Disconnected {
                     id,
                     close_code: 1003,
-                });
+                }));
                 return;
             }
             Err(ws::ReadError::Protocol) => {
-                let _ = tx.send(Event::Disconnected {
+                let _ = tx.send(wrap(WsFrameEvent::Disconnected {
                     id,
                     close_code: 1002,
-                });
+                }));
                 return;
             }
             Err(ws::ReadError::Io) => break,
         }
     }
-    let _ = tx.send(Event::Disconnected {
+    let _ = tx.send(wrap(WsFrameEvent::Disconnected {
         id,
         close_code: 1000,
+    }));
+}
+
+fn read_ws_loop(ctx: ReadLoopCtx<'_, Event, ConnGuard>) {
+    read_ws_into(ctx, |ev| match ev {
+        WsFrameEvent::Text {
+            id,
+            payload,
+            _permit,
+        } => Event::Text {
+            id,
+            payload,
+            _permit,
+        },
+        WsFrameEvent::Ping {
+            id,
+            payload,
+            _permit,
+        } => Event::Ping {
+            id,
+            payload,
+            _permit,
+        },
+        WsFrameEvent::Disconnected { id, close_code } => Event::Disconnected { id, close_code },
     });
 }
 
 /// Keep automatic checkpoints separate from every named web slot and its backup.
-fn check_web_saves(storage: &Storage<'_, '_>) -> Result<()> {
+pub(super) fn check_web_saves(storage: &Storage<'_, '_>) -> Result<()> {
     for path in &Slots::new(storage.manual.path).paths {
         storage
             .autosave
@@ -719,7 +769,7 @@ fn save_active(game: &Session<'_>, slots: &Slots, storage: &Storage<'_, '_>) -> 
 
 /// Attempt both destinations even after an error. A failed disconnect stays
 /// dirty for a retry, and a failed final write must reach the launching process.
-fn flush_saves(
+pub(super) fn flush_saves(
     game: &Session<'_>,
     slots: &Slots,
     storage: &Storage<'_, '_>,
@@ -756,6 +806,24 @@ impl WebBind {
             Some(addr) if !addr.ip().is_loopback() && !allow_remote => Err(Notice::new(
                 "웹 서버에는 인증과 TLS가 없습니다. 로컬 플레이에는 --web을 쓰세요. 루프백 외 주소에는 --web-allow-remote가 필요합니다",
                 "crt --web has no authentication or TLS. Use --web for local play. Non-loopback addresses require --web-allow-remote",
+            )),
+            _ => Ok(addr.map(Self)),
+        }
+    }
+
+    /// Require explicit opt-in before exposing `--lobby` outside loopback.
+    pub(crate) fn from_lobby_cli(
+        addr: Option<SocketAddr>,
+        allow_remote: bool,
+    ) -> Result<Option<Self>, Notice> {
+        match addr {
+            None if allow_remote => Err(Notice::new(
+                "--web-allow-remote는 --web 또는 --lobby와 함께 사용하세요",
+                "--web-allow-remote requires --web or --lobby",
+            )),
+            Some(addr) if !addr.ip().is_loopback() && !allow_remote => Err(Notice::new(
+                "로비 서버에는 TLS가 없습니다. 로컬 실행에는 --lobby 127.0.0.1:8080을 쓰세요. 루프백 외 주소에는 --web-allow-remote가 필요합니다",
+                "crt --lobby has no TLS termination. Use --lobby 127.0.0.1:8080 for local use. Non-loopback addresses require --web-allow-remote",
             )),
             _ => Ok(addr.map(Self)),
         }

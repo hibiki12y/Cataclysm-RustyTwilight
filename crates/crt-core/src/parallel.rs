@@ -138,11 +138,44 @@ pub struct Options {
     pub order: DispatchOrder,
 }
 
+thread_local! {
+    static SCOPED_TURN_THREADS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Restores the calling thread's previous `PoolKind::Turn` override on drop.
+pub struct TurnThreadsGuard {
+    prev: Option<usize>,
+}
+
+impl Drop for TurnThreadsGuard {
+    fn drop(&mut self) {
+        SCOPED_TURN_THREADS.with(|cell| cell.set(self.prev));
+    }
+}
+
+/// Temporarily overrides `Options::new(PoolKind::Turn).threads` on the calling
+/// thread only, leaving `PoolKind::Batch`, `ParallelConfig::current()`, and
+/// sibling threads unchanged.
+pub fn scoped_turn_threads(threads: usize) -> TurnThreadsGuard {
+    let clamped = threads.clamp(1, MAX_THREADS);
+    let prev = SCOPED_TURN_THREADS.with(|cell| {
+        let old = cell.get();
+        cell.set(Some(clamped));
+        old
+    });
+    TurnThreadsGuard { prev }
+}
+
 impl Options {
     /// Build options using the resolved [`ParallelConfig`] default for `kind`.
     pub fn new(kind: PoolKind) -> Self {
+        let scoped = if kind == PoolKind::Turn {
+            SCOPED_TURN_THREADS.with(std::cell::Cell::get)
+        } else {
+            None
+        };
         Self {
-            threads: ParallelConfig::current().threads_for(kind),
+            threads: scoped.unwrap_or_else(|| ParallelConfig::current().threads_for(kind)),
             grain: 1,
             order: DispatchOrder::Forward,
         }
@@ -1125,5 +1158,29 @@ mod tests {
             })
             .next()
         );
+    }
+
+    /// Verify `scoped_turn_threads` isolates `PoolKind::Turn` overrides to the
+    /// calling thread, restores nested guards, leaves `PoolKind::Batch` untouched,
+    /// and resets cleanly on drop.
+    #[test]
+    fn scoped_turn_threads_isolates_thread_and_restores_on_drop() {
+        let base_turn = Options::new(PoolKind::Turn).threads;
+        let base_batch = Options::new(PoolKind::Batch).threads;
+        {
+            let _g1 = scoped_turn_threads(1);
+            assert_eq!(Options::new(PoolKind::Turn).threads, 1);
+            assert_eq!(Options::new(PoolKind::Batch).threads, base_batch);
+            let other = thread::spawn(|| Options::new(PoolKind::Turn).threads)
+                .join()
+                .unwrap();
+            assert_eq!(other, base_turn);
+            {
+                let _g2 = scoped_turn_threads(4);
+                assert_eq!(Options::new(PoolKind::Turn).threads, 4);
+            }
+            assert_eq!(Options::new(PoolKind::Turn).threads, 1);
+        }
+        assert_eq!(Options::new(PoolKind::Turn).threads, base_turn);
     }
 }

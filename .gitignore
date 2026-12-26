@@ -258,6 +258,9 @@ __cmake_systeminformation/
 !.env.sample
 !.env.template
 
+# The default --lobby directory holds account records, histories and personal saves.
+crt-lobby/
+
 # Gateway configuration belongs outside the checkout.
 .crt-gateway/
 .crt-gateway.*/

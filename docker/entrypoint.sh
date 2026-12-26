@@ -31,6 +31,31 @@ CRT_MODS_DIR="${CRT_MODS_DIR:-}"
 CRT_SAVE_FILE="${CRT_SAVE_FILE:-/var/lib/crt/campaign.json}"
 CRT_AUTOSAVE_FILE="${CRT_AUTOSAVE_FILE:-/var/lib/crt/autosave.json}"
 
+if [[ "${CRT_MODE}" == "lobby" ]]; then
+  lobby_args=(
+    --data-dir "${CRT_DATA_DIR}"
+    --lobby "${CRT_BIND}:${CRT_PORT}"
+    --lobby-dir "${CRT_LOBBY_DIR:-/var/lib/crt/lobby}"
+    --max-users "${CRT_MAX_USERS:-32}"
+    --lang "${CRT_LANG}"
+  )
+  if [[ -n "${CRT_PUBLISH_ADDR:-}" && "$CRT_BIND" == 0.0.0.0 ]]; then
+    lobby_args+=(--web-allow-remote)
+  fi
+  [[ -n "${CRT_MODS_DIR}" ]] && lobby_args+=(--mods-dir "${CRT_MODS_DIR}")
+  [[ -n "${CRT_MODS:-}" ]] && lobby_args+=(--mods "${CRT_MODS}")
+  [[ -n "${CRT_LUA_MODS:-}" ]] && lobby_args+=(--lua-mods "${CRT_LUA_MODS}")
+  [[ -n "${CRT_LOBBY_MOTD:-}" ]] && lobby_args+=(--lobby-motd "${CRT_LOBBY_MOTD}")
+  [[ "${CRT_LOBBY_SECURE_COOKIE:-0}" == "1" ]] && lobby_args+=(--lobby-secure-cookie)
+  if [[ -n "${CRT_EXTRA_ARGS:-}" ]]; then
+    read -r -a extra_args <<< "${CRT_EXTRA_ARGS}"
+    if (( ${#extra_args[@]} > 0 )); then
+      lobby_args+=("${extra_args[@]}")
+    fi
+  fi
+  exec /usr/local/bin/crt "${lobby_args[@]}"
+fi
+
 args=(
   --data-dir "${CRT_DATA_DIR}"
   --web "${CRT_BIND}:${CRT_PORT}"
