@@ -434,6 +434,8 @@ function syncChoiceOptions(select, options, active) {
  *   tilesetError: string | null,
  *   gateway?: boolean,
  *   roomId?: string | null,
+ *   showLobby?: boolean,
+ *   showLogout?: boolean,
  * }} state
  * @param {{
  *   onWalk?: () => void,
@@ -463,19 +465,32 @@ export function renderUtilityBar(els, state, handlers = {}) {
     els.roleBadge.className = `badge ${role === 'watch' ? 'badge-watch' : 'badge-player'}`;
   }
 
+  const showLobby =
+    state.showLobby !== undefined
+      ? Boolean(state.showLobby)
+      : state.roomId !== undefined && state.gateway !== undefined
+        ? state.roomId !== null && !state.gateway
+        : undefined;
+  const showLogout =
+    state.showLogout !== undefined
+      ? Boolean(state.showLogout)
+      : state.gateway !== undefined
+        ? Boolean(state.gateway)
+        : undefined;
+
   if (els.btnLobby) {
     els.btnLobby.textContent = tr(lang, '로비', 'Lobby');
     els.btnLobby.title = tr(lang, '로비로 이동', 'Return to lobby');
-    if (state.gateway !== undefined) {
-      els.btnLobby.hidden = !state.gateway;
+    if (showLobby !== undefined) {
+      els.btnLobby.hidden = !showLobby;
     }
     if (handlers.onLobby) els.btnLobby.onclick = handlers.onLobby;
   }
   if (els.btnLogout) {
     els.btnLogout.textContent = tr(lang, '로그아웃', 'Logout');
     els.btnLogout.title = tr(lang, '로그아웃', 'Sign out');
-    if (state.gateway !== undefined) {
-      els.btnLogout.hidden = !state.gateway;
+    if (showLogout !== undefined) {
+      els.btnLogout.hidden = !showLogout;
     }
     if (handlers.onLogout) els.btnLogout.onclick = handlers.onLogout;
   }
@@ -1942,10 +1957,19 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
       ? state.usedSlots
       : null;
   const canLoadActive = used ? Boolean(used[activeSlot]) : hasSnapshot;
+  const showLobby =
+    state.showLobby !== undefined
+      ? Boolean(state.showLobby)
+      : state.roomId != null && !state.gateway;
+  const showLogout =
+    state.showLogout !== undefined
+      ? Boolean(state.showLogout)
+      : Boolean(state.gateway);
   const structKey = [
     lang,
     state.role,
-    Boolean(state.gateway),
+    showLobby,
+    showLogout,
     hasSnapshot,
     canLoadActive,
     activeSlot,
@@ -1990,11 +2014,15 @@ export function renderMenuModal(menuModal, state, handlers = {}) {
   infoRow.appendChild(mkBtn(tr(lang, '도움말 (?)', 'Help (?)'), '', false, handlers.onHelp));
   actList.appendChild(infoRow);
 
-  if (state.gateway) {
+  if (showLobby && showLogout) {
     const gwRow = el('div', 'menu-actions-row');
     gwRow.appendChild(mkBtn(tr(lang, '로비', 'Lobby'), '', false, handlers.onLobby));
     gwRow.appendChild(mkBtn(tr(lang, '로그아웃', 'Logout'), '', false, handlers.onLogout));
     actList.appendChild(gwRow);
+  } else if (showLobby) {
+    actList.appendChild(mkBtn(tr(lang, '로비', 'Lobby'), '', false, handlers.onLobby));
+  } else if (showLogout) {
+    actList.appendChild(mkBtn(tr(lang, '로그아웃', 'Logout'), '', false, handlers.onLogout));
   }
 
   const endRow = el('div', 'menu-actions-row');
