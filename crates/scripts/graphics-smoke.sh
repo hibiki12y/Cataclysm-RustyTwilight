@@ -41,20 +41,34 @@ focus_game() {
     echo 'SDL window did not open or keep focus' >&2
     return 1
 }
+wait_for_save() {
+    local attempt
+    for ((attempt = 0; attempt < 600; ++attempt)); do
+        [[ -s window.json ]] && return 0
+        kill -0 "$pid" || { wait "$pid"; return 1; }
+        sleep 0.1
+    done
+    echo 'SDL save was not written' >&2
+    return 1
+}
+# F2 opens the language list. Select English from Korean and confirm.
 focus_game
-xdotool key --delay 120 F2 period p
-for ((attempt = 0; attempt < 600; ++attempt)); do
-    [[ -s window.json ]] && break
-    kill -0 "$pid" || { wait "$pid"; exit 1; }
-    sleep 0.1
-done
-[[ -s window.json ]] || { echo 'SDL save was not written' >&2; exit 1; }
+xdotool key --delay 120 F2 Left Return p
+wait_for_save
+# Only interactive campaigns enable pickup capacity by default. Replay
+# both paths from the same initial rules, before the first game action.
+mv window.json start.json
+focus_game
+xdotool key --delay 120 period p
+wait_for_save
 focus_game
 xdotool key q
 wait "$pid"
 pid=
+"$binary" --data-dir "$data" --load start.json --replay . --save first.json >/dev/null
+cmp first.json window.json
 "$binary" --data-dir "$data" --load window.json --replay d --save resumed.json >resumed.txt
-"$binary" --data-dir "$data" --campaign --replay .d --save direct.json >direct.txt
+"$binary" --data-dir "$data" --load start.json --replay .d --save direct.json >direct.txt
 cmp direct.txt resumed.txt
 cmp direct.json resumed.json
 echo 'SDL input, saved state and resumed CLI replay agree.'
