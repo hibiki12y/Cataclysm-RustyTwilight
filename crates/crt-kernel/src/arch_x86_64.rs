@@ -3,7 +3,7 @@
 //!
 //! All dimension checks happen in safe Rust before entering `arch_x86_64`.
 
-#![allow(unsafe_code)]
+#![allow(unsafe_code, unused_unsafe)]
 
 use core::arch::{
     asm,
@@ -271,7 +271,7 @@ unsafe fn los_batch8_avx2(opaque: &BitGrid256, origin: [u16; 2], x_start: u16, t
             // vpgatherdd requires distinct dst (ymm10), idx (ymm8), mask (ymm11)
             "vpxor    ymm10, ymm10, ymm10",
             "vmovdqa  ymm11, ymm4",
-            "vpgatherdd ymm10, dword ptr [{rows} + ymm8*4], ymm11",
+            "vpgatherdd ymm10, [{rows} + ymm8*4], ymm11",
             // bit = (word >> (x & 31)) & 1
             "vpand    ymm9, ymm0, ymm15",
             "vpsrlvd  ymm10, ymm10, ymm9",
@@ -818,8 +818,11 @@ pub(crate) fn dijkstra_grid(
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn cmplt_epu32(a: __m256i, b: __m256i) -> __m256i {
-    let sign = _mm256_set1_epi32(i32::MIN);
-    _mm256_cmpgt_epi32(_mm256_xor_si256(b, sign), _mm256_xor_si256(a, sign))
+    // Safety: caller verified AVX2 via `detected()` / `#[target_feature(enable = "avx2")]`.
+    unsafe {
+        let sign = _mm256_set1_epi32(i32::MIN);
+        _mm256_cmpgt_epi32(_mm256_xor_si256(b, sign), _mm256_xor_si256(a, sign))
+    }
 }
 
 /// Reverse Dijkstra using an exact 33-bucket monotone radix heap (`u32` keys)
@@ -846,10 +849,15 @@ unsafe fn dijkstra_grid_avx2(
     let mut last_pop = 0_u32;
     buckets[0].push((0, goal[0], goal[1]));
 
-    let mult = _mm256_setr_epi32(50, 75, 50, 75, 50, 75, 50, 75);
-    let all_max = _mm256_set1_epi32(-1);
-    let v_limit = _mm256_set1_epi32(limit as i32);
-    let v_one = _mm256_set1_epi32(1);
+    // Safety: caller verified AVX2 via `detected()` / `#[target_feature]`.
+    let (mult, all_max, v_limit, v_one) = unsafe {
+        (
+            _mm256_setr_epi32(50, 75, 50, 75, 50, 75, 50, 75),
+            _mm256_set1_epi32(-1),
+            _mm256_set1_epi32(limit as i32),
+            _mm256_set1_epi32(1),
+        )
+    };
     let v_in_bounds_base = [
         (0_i32, -1_i32),
         (1, -1),
@@ -894,31 +902,31 @@ unsafe fn dijkstra_grid_avx2(
             continue;
         }
         let base = sum.saturating_add(extra);
-        let v_base = _mm256_set1_epi32(base as i32);
-
-        // Gather 8 neighbor move_costs and best values (1-tile border keeps reads in bounds).
-        let mc = _mm256_setr_epi32(
-            i32::from(costs.move_cost[yi - 1][xi]),
-            i32::from(costs.move_cost[yi - 1][xi + 1]),
-            i32::from(costs.move_cost[yi][xi + 1]),
-            i32::from(costs.move_cost[yi + 1][xi + 1]),
-            i32::from(costs.move_cost[yi + 1][xi]),
-            i32::from(costs.move_cost[yi + 1][xi - 1]),
-            i32::from(costs.move_cost[yi][xi - 1]),
-            i32::from(costs.move_cost[yi - 1][xi - 1]),
-        );
-        let old_best = _mm256_setr_epi32(
-            scratch.best[yi - 1][xi] as i32,
-            scratch.best[yi - 1][xi + 1] as i32,
-            scratch.best[yi][xi + 1] as i32,
-            scratch.best[yi + 1][xi + 1] as i32,
-            scratch.best[yi + 1][xi] as i32,
-            scratch.best[yi + 1][xi - 1] as i32,
-            scratch.best[yi][xi - 1] as i32,
-            scratch.best[yi - 1][xi - 1] as i32,
-        );
-        // Safety: all intrinsics are AVX2-enabled by `#[target_feature]`.
+        // Safety: all intrinsics are AVX2-enabled by `#[target_feature]`, and the
+        // 1-tile border keeps neighbor reads strictly within bounds.
         let (v_total, mut mask) = unsafe {
+            let v_base = _mm256_set1_epi32(base as i32);
+            // Gather 8 neighbor move_costs and best values (1-tile border keeps reads in bounds).
+            let mc = _mm256_setr_epi32(
+                i32::from(costs.move_cost[yi - 1][xi]),
+                i32::from(costs.move_cost[yi - 1][xi + 1]),
+                i32::from(costs.move_cost[yi][xi + 1]),
+                i32::from(costs.move_cost[yi + 1][xi + 1]),
+                i32::from(costs.move_cost[yi + 1][xi]),
+                i32::from(costs.move_cost[yi + 1][xi - 1]),
+                i32::from(costs.move_cost[yi][xi - 1]),
+                i32::from(costs.move_cost[yi - 1][xi - 1]),
+            );
+            let old_best = _mm256_setr_epi32(
+                scratch.best[yi - 1][xi] as i32,
+                scratch.best[yi - 1][xi + 1] as i32,
+                scratch.best[yi][xi + 1] as i32,
+                scratch.best[yi + 1][xi + 1] as i32,
+                scratch.best[yi + 1][xi] as i32,
+                scratch.best[yi + 1][xi - 1] as i32,
+                scratch.best[yi][xi - 1] as i32,
+                scratch.best[yi - 1][xi - 1] as i32,
+            );
             let v_step = core::arch::x86_64::_mm256_mullo_epi32(mc, mult);
             let raw_sum = _mm256_add_epi32(v_base, v_step);
             let wrapped = cmplt_epu32(raw_sum, v_base);
@@ -974,9 +982,14 @@ pub(crate) fn scan_json_plain(text: &[u8]) -> usize {
 unsafe fn scan_json_plain_avx2(text: &[u8]) -> usize {
     let mut at = 0_usize;
     let len = text.len();
-    let v_ctrl = _mm256_set1_epi8(0x1F);
-    let v_quote = _mm256_set1_epi8(b'"' as i8);
-    let v_slash = _mm256_set1_epi8(b'\\' as i8);
+    // Safety: caller verified AVX2 via `detected()` / `#[target_feature]`.
+    let (v_ctrl, v_quote, v_slash) = unsafe {
+        (
+            _mm256_set1_epi8(0x1F),
+            _mm256_set1_epi8(b'"' as i8),
+            _mm256_set1_epi8(b'\\' as i8),
+        )
+    };
     while at + 32 <= len {
         // Safety: `at + 32 <= len`, so the unaligned load is in bounds.
         let mask = unsafe {
@@ -1006,10 +1019,13 @@ unsafe fn skip_json_ws_avx2(text: &[u8]) -> usize {
     let mut at = 0_usize;
     let len = text.len();
     // Low-nibble LUT: 0->0x20 (' '), 9->0x09 ('\t'), 10->0x0A ('\n'), 13->0x0D ('\r').
-    let lut = _mm256_setr_epi8(
-        0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0x09, 0x0A, 0, 0, 0x0D, 0, 0, 0x20, 0, 0, 0, 0, 0, 0, 0, 0,
-        0x09, 0x0A, 0, 0, 0x0D, 0, 0,
-    );
+    // Safety: caller verified AVX2 via `detected()` / `#[target_feature]`.
+    let lut = unsafe {
+        _mm256_setr_epi8(
+            0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0x09, 0x0A, 0, 0, 0x0D, 0, 0, 0x20, 0, 0, 0, 0, 0, 0, 0,
+            0, 0x09, 0x0A, 0, 0, 0x0D, 0, 0,
+        )
+    };
     while at + 32 <= len {
         // Safety: `at + 32 <= len`, so the unaligned load is in bounds.
         let non_ws = unsafe {
