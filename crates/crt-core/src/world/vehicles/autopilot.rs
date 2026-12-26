@@ -784,11 +784,8 @@ impl World<'_> {
         match mode {
             AutopilotMode::Off => {
                 v.stop_autopilot_if_active();
-                if aboard {
-                    // Stopping autopilot from inside keeps aboard rules valid.
-                    v.speed = 0;
-                    v.engine_on = false;
-                } else if !v.is_remote() {
+                // Only a remote operator outside the vehicle can keep driving.
+                if aboard || !v.is_remote() {
                     v.speed = 0;
                     v.engine_on = false;
                 }

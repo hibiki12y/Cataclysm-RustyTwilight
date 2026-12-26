@@ -172,6 +172,48 @@ fn cruise_control_matches_target_speed_and_spends_power() {
     assert_eq!(w.vehicle(id).unwrap().speed, 0);
 }
 
+/// Turning autopilot off stops a nearby or boarded car, but a remote
+/// operator must keep control. Compare all three states after reloading.
+#[test]
+fn switching_off_only_leaves_a_remote_operator_driving() {
+    let setup = Setup::default();
+    let mut nearby = setup.build();
+    let id = nearby
+        .spawn_vehicle("t_auto_car", Point { x: 11, y: 10 }, Direction::East, 100)
+        .unwrap();
+    let mut aboard = nearby.clone();
+    aboard.vehicle_action(id, VehicleAction::Board).unwrap();
+    aboard.vehicle_action(id, VehicleAction::Start).unwrap();
+    let mut remote = nearby.clone();
+    let (controller, _) = give_remote(&mut remote, id);
+    remote.start_remote_control(id, controller).unwrap();
+
+    for w in [&mut aboard, &mut remote] {
+        w.vehicle_action(
+            id,
+            VehicleAction::Drive {
+                steer: 0,
+                throttle: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(w.vehicle(id).unwrap().speed, 1);
+    }
+    for (mut w, controlled) in [(nearby, false), (aboard, false), (remote, true)] {
+        w.set_vehicle_autopilot(id, AutopilotMode::Follow, Some(2), None)
+            .unwrap();
+        assert!(w.vehicle(id).unwrap().engine_on);
+        assert_eq!(w.vehicle_autopilot_mode(id), AutopilotMode::Follow);
+        w.set_vehicle_autopilot(id, AutopilotMode::Off, None, None)
+            .unwrap();
+        let resumed = reload(&w, &setup);
+        assert_eq!(resumed.vehicle_autopilot_mode(id), AutopilotMode::Off);
+        assert_eq!(resumed.vehicle_remote_controlled(id), controlled);
+        assert_eq!(resumed.vehicle(id).unwrap().engine_on, controlled);
+        assert_eq!(resumed.vehicle(id).unwrap().speed, i8::from(controlled));
+    }
+}
+
 /// What: an empty vehicle with AUTOPILOT + CTRL_ELECTRONIC follows the
 /// survivor, draws 15W epower, holds distance, and stops at an obstacle or when
 /// the survivor boards. Why: acceptance 2. How: enable Follow beside the car,
