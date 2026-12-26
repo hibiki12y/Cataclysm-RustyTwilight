@@ -113,12 +113,12 @@ impl Source {
             let mut query = db.prepare(
                 "SELECT compression, length(data), CASE WHEN length(data) <= ?2 THEN data END FROM files WHERE path=?1 LIMIT 2",
             )?;
-            let mut rows = query.query(rusqlite::params![path, max])?;
+            let mut rows = query.query(rusqlite::params![path, i64::try_from(max)?])?;
             let Some(row) = rows.next()? else {
                 return Ok(None);
             };
             let compression: Option<String> = row.get(0)?;
-            if row.get::<_, usize>(1)? > max {
+            if usize::try_from(row.get::<_, i64>(1)?)? > max {
                 return Ok(Some(RawRecord {
                     file: None,
                     blob: None,
@@ -333,12 +333,12 @@ impl Source {
                 .filter(|_| !matches!(path, "master.gsav" | "worldoptions.json"))
         } {
             let mut query=db.prepare("SELECT compression, length(data), CASE WHEN length(data) <= ?2 THEN data END FROM files WHERE path=?1 LIMIT 2")?;
-            let mut rows = query.query(rusqlite::params![path, limit])?;
+            let mut rows = query.query(rusqlite::params![path, i64::try_from(limit)?])?;
             let Some(row) = rows.next()? else {
                 return Ok(None);
             };
             let compression: Option<String> = row.get(0)?;
-            if row.get::<_, usize>(1)? > limit {
+            if usize::try_from(row.get::<_, i64>(1)?)? > limit {
                 return Err(too_large().into());
             }
             let data = row.get_ref(2)?.as_blob()?;
@@ -411,7 +411,7 @@ fn open_db(root: &Path, path: &Path, name: &str) -> Result<rusqlite::Connection>
     db.set_limit(
         rusqlite::limits::Limit::SQLITE_LIMIT_LENGTH,
         (MAX_REGION_RECORD + 4096) as i32,
-    );
+    )?;
     let found:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_list WHERE schema='main' AND name='files' AND type='table')",[],|row|row.get(0))?;
     ensure!(found, "missing BN files table");
     Ok(db)

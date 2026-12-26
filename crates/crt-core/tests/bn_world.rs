@@ -350,6 +350,18 @@ fn sqlite_requires_explicit_build_support() {
     assert!(format!("{:#}", f.load().unwrap_err()).contains("bn-sqlite"));
 }
 
+/// Check the SQLite library loaded by the importer. RUSTSEC-2026-0459 was
+/// fixed in SQLite 3.54.0. Query the runtime so the check covers linked builds.
+#[cfg(feature = "bn-sqlite")]
+#[test]
+fn sqlite_import_uses_a_patched_library() {
+    assert!(
+        rusqlite::version_number() >= 3_054_000,
+        "{}",
+        rusqlite::version()
+    );
+}
+
 /// Use both compressed and raw records in a real SQLite database. The import
 /// must not create journals or accept oversized, corrupt or uncommitted rows.
 #[cfg(feature = "bn-sqlite")]
