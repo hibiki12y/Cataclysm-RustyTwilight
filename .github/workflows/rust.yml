@@ -60,6 +60,14 @@ jobs:
           python3 crates/scripts/native-save-smoke.py --list
           python3 crates/scripts/native_cases_test.py
           python3 crates/scripts/upgrade_history_test.py
+      - name: Check port records and merge shared Rust lists in temporary clones
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          rustup component add rustfmt --toolchain stable
+          python3 -B outputs/crt-port/tests/plan_test.py
+          python3 -B outputs/crt-port/tests/flow_test.py
+          python3 -B outputs/crt-port/tests/prepare_trunk_test.py
 
   rust:
     runs-on: ubuntu-24.04
