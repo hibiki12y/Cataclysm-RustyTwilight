@@ -8,7 +8,9 @@
 
 ## 이어서 작업하는 에이전트에게
 
-2026년 12월 26일 기준 **계획된 이식 묶음 325/325개(500/500점, 100%)** 구현과 통합 검증이 완료되었고, Stage 5 최종 릴리스 E2E 검증과 `rusty-twilight` 로컬 반영 단계에 있다.
+`main`은 Rust 워크스페이스로 빌드한다. **계획된 이식 묶음 325/325개**는 당시 계획의 완료 수다.
+[남은 미구현 요소](#남은-미구현-요소)와 원본의 동작 차이는 별도로 추적한다.
+기존 C++ 코드와 원본 측정 프로그램은 [별도 보관 커밋](https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69)에서 확인한다.
 
 ### 먼저 읽을 것
 
@@ -16,14 +18,14 @@
 2. 이 문서의 [v0.210.0](#v02100-전체-이식-완료-최적화-웹-클라이언트와-다국어-번역), [남은 미구현 요소](#남은-미구현-요소)와 [의도적으로 다르게 두는 규칙](#의도적으로-다르게-두는-규칙).
 3. [이식 현황과 검증 방법](crates/README.md)과 [클라이언트 경계](outputs/crt-port/client-boundary.md).
 
-### 현재 상태
+### 통합 당시 기록 (2026년 12월 26일)
 
 - 통합 브랜치는 `crt-port/train-10`(로컬 반영 대상 `rusty-twilight`)이다. 계획된 묶음 325/325개(Stage 1 잔여 12개 보류 묶음 + 11개 갭 클로저, Wave O1/O2 최적화, Stage 3.5A `crates/crt-kernel` + `--features asm-kernels`, Stage 3.5B `crt_core::parallel` + `CRT_THREADS`, Stage 3.6 초장기 플레이 안정화·UX 수정, 순수 Rust 웹 클라이언트 `crt --web` + 보안 강화 `sec-fix-server`/`sec-fix-client`, Stage 4 `ui-translation-apply` / `U03:apply` 325번째 묶음)가 모두 통합·검증되었다.
 - 통합 직전 `crt-port/train-10`에서 기본 전체 시험 7,769/7,769건, 전체 기능(`graphics,lua,bn-sqlite,asm-kernels`) 시험 1,764/1,764건, `crt-kernel` 기본·`asm-kernels` 12/12건, 웹 JS 단위 시험 34/34건, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings` 0경고가 통과했다.
 - **Stage 5 통합 담당(`@integrator`) 로컬 반영 메모**: `outputs/crt-port/packages.json`의 로컬 메모리 제한 조정(`policy.flow`: `reserve: 12, shed: 8, shed_all: 5`)을 보존한 채, 최종 로컬 반영 시 아래 13개 묶음을 `plan.py done`으로 마감하고 `plan.py check`가 `ok: 0 open items, 325 packages, 0 waves, 0 on hold`를 출력하는지 확인한다:
   `b-old-versions b-unsaved-areas combat-offscreen-floors items-ownership items-relic-active misc-tutorial npc-distant-followers npc-direct-control npc-random ui-translation-apply w-console-actions w-mapgen-levels w-open-view`.
 - 원격 `origin`은 `hibiki12y/Cataclysm-RustyTwilight`이며 소유자 요청 없이 푸시·PR·릴리스하지 않는다. `upstream`은 BN 공식 저장소이므로 푸시하지 않는다.
-- `/home/deepsky/workspace/crt-port`의 `integration`은 BN 시험 프로그램을 담고 있으므로 지우지 않는다.
+- 기존에 운영 중인 이식 작업용 `integration` 체크아웃과 BN 시험 프로그램은 보존한다.
 
 ### 소유자가 정한 것
 
@@ -35,28 +37,27 @@
 
 ### 빌드와 점검
 
-저장소 루트에서 실행한다. 시스템의 `cargo`는 1.75.0(MSRV)이고 `cargo fmt`가 없으므로 안정 툴체인을 `PATH` 앞에 둔다.
+[개발 안내](docs/README.md)와 [현재 CI](.github/workflows/rust.yml)를 기준으로 저장소 루트에서 실행한다.
+기본 기능의 최소 버전은 Rust 1.75.0이다. SQLite와 전체 기능에는 Rust 1.89 이상이 필요하다.
 
 ```sh
-export PATH=/home/deepsky/workspace/crt-port/tools/stable/bin:$PATH
-export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=0
-cargo fmt --all -- --check
-/usr/bin/cargo check --workspace --all-targets --locked
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo +stable fmt --all -- --check
+cargo +1.75.0 check --workspace --all-targets --locked
+cargo +stable clippy --workspace --all-targets --all-features --locked -- -D warnings
 bash crates/scripts/check-web.sh
-python3 outputs/crt-port/run-tests.py
-python3 outputs/crt-port/run-tests.py -p cataclysm-rusty-twilight --features graphics,lua,bn-sqlite,asm-kernels
+cargo +stable test --workspace --locked
+cargo +stable test --workspace --locked --all-features --release
+just crt-compare
 ```
 
-`run-tests.py`는 [공용 분배 도구](outputs/crt-port/jobs.py)를 거쳐 빈 메모리에 맞게 병렬 수를 정한다. 릴리스 통합 검증은 다음 명령으로 실행한다.
+릴리스 검증에서는 전체 기능 실행 파일을 다시 빌드한다. [BN 원본 월드 검사](tests/data/bn/README.md)는 별도 체크아웃의 실행 파일을 사용한다.
 
 ```sh
-cargo build --release --locked -p cataclysm-rusty-twilight --bin crt --features graphics,lua,bn-sqlite,asm-kernels
+cargo +stable build --release --locked --bin crt --all-features
 python3 crates/scripts/import-smoke.py target/release/crt data/json -j 8
-bash crates/scripts/upgrade-history.sh -j 8 target/release/crt 5c317efe48
-python3 crates/scripts/native-save-smoke.py --crt target/release/crt -j 4 \
-  --bn-tests /home/deepsky/workspace/crt-port/integration/out/build/linux-full/tests/cata_test-tiles
-python3 crates/scripts/terminal-smoke.py target/release/crt -j 8
+bash crates/scripts/upgrade-history.sh -j 8 target/release/crt
+python3 crates/scripts/native-save-smoke.py --crt target/release/crt -j 4 --bn-tests /path/to/cata_test-tiles
+python3 crates/scripts/terminal-smoke.py target/release/crt data/json -j 8
 ```
 
 ### 자주 걸리는 곳
@@ -90,7 +91,7 @@ BN 대조는 이동 관련 60건을 추가해 8,869건을 통과했다. v0.10 �
 
 ## v0.12 아이템 정의와 개별 인스턴스
 
-- [x] [BN 아이템 로더](src/item_factory.cpp)에 맞춰 일반 ID와 `abstract`를 구분한다. 앞서 정의된 `cable_instrument`의 재정의와 뒤에서 정의되는 `hammer`를 참조하는 `DEBUG_hammer`를 검증한다. 누락·순환 참조를 구별해 보고한다.
+- [x] [BN 아이템 로더](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/item_factory.cpp)에 맞춰 일반 ID와 `abstract`를 구분한다. 앞서 정의된 `cable_instrument`의 재정의와 뒤에서 정의되는 `hammer`를 참조하는 `DEBUG_hammer`를 검증한다. 누락·순환 참조를 구별해 보고한다.
 - [x] `copy-from`으로 타입이 달라도 공통 속성을 상속한다. 숫자 필드의 `relative`·`proportional`과 플래그의 교체·`extend`·`delete`를 대조한다. `bat_metal_bolted`의 무게 850g, 부피 1,750ml, 타격 33, 명중 2와 `battleaxe_fake`의 플래그를 확인한다.
 - [x] 생성 가능한 BN 종류 ID와 개별 물건의 ID를 분리한다. 추상 정의는 생성에서 제외하고 기존 7종의 장비·소모품 동작과 간이 임무 데이터 지원을 유지한다.
 - [x] `--spawns json`의 종류, ID, 지역 좌표, 배치 순서와 수량을 보존한다. 미리보기의 `u32` 수량을 플레이에 옮길 때 값이 잘리지 않는지 검사한다.
@@ -105,11 +106,11 @@ Rust 기본 281개와 확장 3개, BN C++ 대조 8,941건을 통과했다. 조�
 
 - [x] 같은 무기 세 개 중 두 번째 물건만 골라 장착한다. 첫 번째를 주웠다가 내려놓아도 두 번째가 손에 남고, 저장 후 재개해도 번호가 유지되는지 확인한다.
 - [x] 붕대 3회분 중 1회분만 분리해 내려놓는다. 다시 줍고 한 번 치료하면 2회분이 남아야 한다. 남긴 묶음의 번호는 유지하고 분리한 부분에만 새 번호를 준다.
-- [x] [BN 습득](src/pickup.cpp)과 [아이템 배치 조건](src/map/map.cpp)을 대조한다. 인접한 선반과 사물함, 잠긴 금고, 물건을 놓을 수 없는 칸을 구분한다. 배터리를 버리면 실제 위치로 목표를 갱신한다.
+- [x] [BN 습득](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/pickup.cpp)과 [아이템 배치 조건](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/map/map.cpp)을 대조한다. 인접한 선반과 사물함, 잠긴 금고, 물건을 놓을 수 없는 칸을 구분한다. 배터리를 버리면 실제 위치로 목표를 갱신한다.
 - [x] 수동 습득·버리기의 소요 시간과 취소 동작을 검증한다. 자동 습득을 쓰지 않는 경우에도 `--route`와 `--demo`가 첫 장비를 챙기고 배터리를 전달해야 한다.
 - [x] [붕대 정의](data/json/items/comestibles/med.json)의 사용 횟수에 따른 무게와 부피를 C++과 대조한다. 3회분에서 1회분으로 줄 때 210g·84ml, 140g·56ml, 70g·28ml가 되는지 확인한다.
 - [x] 착용·장착한 물건은 무게에 한 번만 포함한다. 가죽 재킷과 방망이, 배터리로 손에 든 물건과 수납한 물건의 부피를 구분한다. 수납 공간이 없는 시작 상태에서도 첫 장비를 들거나 입을 수 있게 한다.
-- [x] 힘 8 기준 한도 45kg 전후에서 [과적에 따른 지구력과 속도 변화](src/character.cpp)를 대조한다.
+- [x] 힘 8 기준 한도 45kg 전후에서 [과적에 따른 지구력과 속도 변화](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)를 대조한다.
 - [x] 주변 물건과 소지품을 BN ID나 영문 이름으로 검색하고 번호·이름·무게·부피 순으로 정렬한다. 검색어나 물건 번호, 내려놓을 방향을 입력하다가 저장해도 같은 선택을 이어간다.
 - [x] 수량을 지정한 뒤 재정렬해도 같은 붕대 묶음을 나눈다. 수동 생존 모드에서 용기 없이 주울 수 없는 `NO_DROP` 아이템이 임무 배터리의 수납공간을 차지하지 않도록 한다.
 
@@ -165,7 +166,7 @@ Rust 1.75.0과 1.100.1에서 각각 기본 359개와 확장 6개를 통과했다
 ## v0.13.3 무기별 손상과 파괴
 
 - [x] 장착할 수 있는 무기 717종의 손상 한도와 [재료별 저항](data/json/materials.json)을 읽는다. 재료가 여럿이면 가장 큰 저항을 쓴다. 기본 능력치에서 나무 방망이는 명중할 때마다 1/480, 철조망 방망이는 1/960 확률로 손상된다.
-- [x] [야구 방망이](data/json/items/melee/bludgeons.json)의 손상 0~4단계별 타격치 26→23→20→18→15를 [BN 계산](src/item.cpp)과 대조한다. 네 번째 손상까지는 계속 들고 쓸 수 있다. 다섯 번째 손상을 입으면 손에 든 방망이만 부서진다.
+- [x] [야구 방망이](data/json/items/melee/bludgeons.json)의 손상 0~4단계별 타격치 26→23→20→18→15를 [BN 계산](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/item.cpp)과 대조한다. 네 번째 손상까지는 계속 들고 쓸 수 있다. 다섯 번째 손상을 입으면 손에 든 방망이만 부서진다.
 - [x] [개별 무기](crates/crt-core/tests/weapon_durability.rs)를 내려놓고 다시 주워도 번호와 손상 상태를 유지한다. 물이 든 용기를 휘두르다 깨뜨리면 용기와 물의 무게가 함께 빠진다. 쏟아진 물은 바닥에 남지 않는다.
 - [x] [인접 공격과 사거리 공격](crates/crt-core/tests/melee_wear.rs)이 명중할 때만 마모를 판정한다. 부서지는 순간까지 무기의 타격치·공격 시간·지구력 비용을 적용하고 다음 공격부터 맨손으로 전환한다.
 - [x] [소지품 화면](crates/crt/src/tests/weapon_wear.rs)에서 무기별 손상·타격치·마모 확률을 비교한다. 사망 후에도 가방에 넣은 무기의 공격력이 그대로 표시되는지 확인한다.
@@ -204,9 +205,9 @@ Rust 1.75.0과 1.100.1에서 각각 기본 412개와 확장 8개를 통과했다
 
 ## v0.14.0 몬스터 상속과 구역 탐험
 
-- [x] [BN의 몬스터 로더](src/monstergenerator.cpp)를 기준으로 [죄수 좀비](data/json/monsters/zed_prisoner.json)(`mon_zombie_prisoner`)가 `mon_zombie`의 속도 70, 야간 시야 3, 공격 비용 100을 유지하고 체력 90, 근접 공격 3d4를 쓰는지 확인한다.
+- [x] [BN의 몬스터 로더](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monstergenerator.cpp)를 기준으로 [죄수 좀비](data/json/monsters/zed_prisoner.json)(`mon_zombie_prisoner`)가 `mon_zombie`의 속도 70, 야간 시야 3, 공격 비용 100을 유지하고 체력 90, 근접 공격 3d4를 쓰는지 확인한다.
 - [x] [강아지](data/json/monsters/mammal.json)(`mon_dog_pup`)가 `mon_dog`에서 `dog` 진영과 `ANIMAL`을 물려받고 `NO_BREED`를 추가하는지 확인한다. 체력 8, 속도 98, 공격성 −13, 사기 8을 대조한다. 토끼(`mon_rabbit`)처럼 근접 주사위 수와 면수가 모두 0인 정의도 허용한다.
-- [x] [몬스터의 태도](src/monster.cpp)와 [진영 관계](src/game/monfaction.cpp)를 대조한다. 기본 생존자를 만나면 죄수 좀비는 공격하고 강아지는 무시하고 토끼는 도망가는지 확인한다.
+- [x] [몬스터의 태도](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monster.cpp)와 [진영 관계](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/game/monfaction.cpp)를 대조한다. 기본 생존자를 만나면 죄수 좀비는 공격하고 강아지는 무시하고 토끼는 도망가는지 확인한다.
 - [x] 시드 42의 `prison_1_b_9_hidden` 미리보기에 나오는 죄수 좀비(20, 12)를 실제로 생성한다. 처치 후 [사망 전리품](data/json/monsterdrops/zombie_prisoner.json)에서 `striped_shirt`와 `striped_pants`가 생성되고 직접 주울 수 있는지 검증한다.
 - [x] [몬스터 631종](crates/crt-core/tests/monsters.rs)의 상속과 종별 플래그를 읽고 `--list-monsters`, `--monster-info ID`로 조회한다. 야간 시야가 0인 좀비도 인접한 생존자를 감지한다.
 - [x] [탐험 구역](crates/crt-core/tests/encounter.rs)의 무리와 겹친 배치를 반경 세 칸까지 분산한다. [수중 이동 조건](crates/crt-core/tests/encounter_water.rs)을 생성·추적·도주에 적용한다. [벽 위의 아이템](crates/crt-core/tests/encounter_items.rs)은 두 칸 안의 적합한 칸으로 옮긴다.
@@ -224,9 +225,9 @@ Rust 1.75.0과 1.100.1에서 각각 기본 456개와 확장 9개를 통과했다
 
 ## v0.15.0 부위별 체력과 출혈·치료
 
-- [x] [신체 부위 정의](data/json/body_parts.json)와 [BN의 최대 체력 계산](src/character.cpp)을 확인한다. 힘 1·8·20에서 부위별 최대 체력을 대조하고 눈을 맞았을 때 피해가 적용되는 부위를 검증한다.
+- [x] [신체 부위 정의](data/json/body_parts.json)와 [BN의 최대 체력 계산](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)을 확인한다. 힘 1·8·20에서 부위별 최대 체력을 대조하고 눈을 맞았을 때 피해가 적용되는 부위를 검증한다.
 - [x] 기존 피격 가중치와 방어구 피복 판정을 유지하면서 방어 후 남은 피해를 해당 부위에 적용한다. 머리·몸통의 치명상과 팔다리의 부상, 다리 부상에 따른 이동 비용을 구분한다.
-- [x] [출혈 효과](data/json/effects.json)와 [붕대의 치료 규칙](src/iuse_actor.cpp)을 대조한다. 다친 부위를 골라 치료하고 다른 부위의 상태와 붕대 잔여 횟수를 확인한다.
+- [x] [출혈 효과](data/json/effects.json)와 [붕대의 치료 규칙](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse_actor.cpp)을 대조한다. 다친 부위를 골라 치료하고 다른 부위의 상태와 붕대 잔여 횟수를 확인한다.
 - [x] 계곡과 구역 탐험에서 피격 직후와 치료 대상 선택 중에 저장한다. 재개 결과를 연속 플레이와 대조하고 기존 체력 규칙으로 저장한 임무의 호환성을 확인한다.
 
 - [x] [골절·통증과 감염](crates/crt-core/tests/injuries.rs)을 처리한다. 다리 골절은 달리기를 막고 통증과 과적은 함께 행동 속도를 낮춘다. 깊은 교상의 회복·감염·사망과 치료 도중의 피격도 검증한다.
@@ -1634,8 +1635,8 @@ BN이 직접 만든 48개 시나리오의 301개 저장 시점을 원본 월드 
 
 ## v0.198.0 기승 동물 피격, 가축 작업과 탑승형 로봇
 
-- [x] [기승 동물을 직접 겨냥한 공격](src/creature.cpp)이 기수에게 맞는 조건을 대조한다. [전투 기록](crates/crt-core/src/world/combat/mounted.rs)에 처음 조준한 동물과 실제 방어자를 구분하고, 적이 죽인 탈것은 생존자의 처치 수에서 제외한다.
-- [x] [착유와 털 깎기](crates/crt-core/src/world/mounts/husbandry.rs)를 시작하고 BN의 [진행 중인 작업](crates/crt-core/src/world/bn_save/nearby/husbandry.rs)인 `ACT_MILK`와 `ACT_SHEAR`를 이어 간다. [작업 완료](src/activity_handlers.cpp) 후 생산량, 용기와 가위의 실물 번호, 전력 소모와 임시 줄 해제를 대조한다.
+- [x] [기승 동물을 직접 겨냥한 공격](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/creature.cpp)이 기수에게 맞는 조건을 대조한다. [전투 기록](crates/crt-core/src/world/combat/mounted.rs)에 처음 조준한 동물과 실제 방어자를 구분하고, 적이 죽인 탈것은 생존자의 처치 수에서 제외한다.
+- [x] [착유와 털 깎기](crates/crt-core/src/world/mounts/husbandry.rs)를 시작하고 BN의 [진행 중인 작업](crates/crt-core/src/world/bn_save/nearby/husbandry.rs)인 `ACT_MILK`와 `ACT_SHEAR`를 이어 간다. [작업 완료](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/activity_handlers.cpp) 후 생산량, 용기와 가위의 실물 번호, 전력 소모와 임시 줄 해제를 대조한다.
 - [x] [탑승형 로봇](crates/crt-core/src/world/mounts/mechs.rs)의 전지 장착·분리, 승하차와 공격을 이식한다. 다른 층에 같은 번호의 기체가 있을 때도 조종 중인 기체의 전지만 소모하는지, 저장 전후에 사격 모드와 조종사 보호 효과가 유지되는지 확인한다.
 
 [말 피격 예제](crates/README.md#말이-공격받을-때)에서 첫 공격은 기수에게 전이된다. 두 공격 사이에서 저장하고 다시 열면 두 번째 공격은 말이 받는다. 체력 90인 말은 근접 공격을 받으면 89, 산성액을 맞으면 85가 된다.
@@ -1648,9 +1649,9 @@ Rust 1.75.0과 1.100.1에서 각각 기본 2,547건과 확장 33건, Clippy, API
 
 ## v0.199.0 기승 투사체, 착유한 젖 처리, 유압 충돌과 원자 전지
 
-- [x] [투사체의 경로와 빗나감](src/ballistics.cpp)을 기승 상태에서 대조한다. 산성액과 부머 공격 외에도 사선상의 다른 몬스터가 맞는 경우를 확인한다. 사선상 NPC의 피해는 [남은 미구현 요소](#남은-미구현-요소)에 남긴다.
-- [x] [착유한 액체 처리](src/handle_liquid.cpp)에 바로 마시기와 바닥에 붓기를 추가한다. 남은 양과 작업 취소 시 줄의 상태를 대조한다.
-- [x] [유압 공격](src/monattack.cpp)으로 밀려난 생물이 [벽이나 다른 생물에 부딪힐 때](src/game.cpp)의 피해와 착지 위치를 비교한다.
+- [x] [투사체의 경로와 빗나감](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/ballistics.cpp)을 기승 상태에서 대조한다. 산성액과 부머 공격 외에도 사선상의 다른 몬스터가 맞는 경우를 확인한다. 사선상 NPC의 피해는 [남은 미구현 요소](#남은-미구현-요소)에 남긴다.
+- [x] [착유한 액체 처리](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/handle_liquid.cpp)에 바로 마시기와 바닥에 붓기를 추가한다. 남은 양과 작업 취소 시 줄의 상태를 대조한다.
+- [x] [유압 공격](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monattack.cpp)으로 밀려난 생물이 [벽이나 다른 생물에 부딪힐 때](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/game.cpp)의 피해와 착지 위치를 비교한다.
 - [x] [로봇 전지](data/json/items/battery.json)의 자가 충전 시점과 충전 상한을 대조한다. 장착 중이거나 다른 층에 둔 전지도 확인한다.
 
 [`mech_charge`](crates/README.md#탑승형-로봇-조종)에서 `._`로 한 턴 기다리면 원자 전지가 99,701에서 99,901로 차고, 다음 충전량은 99로 표시된다. [`milk_pour`](crates/README.md#착유와-털-깎기)에서 `_6,g2]]`로 2회분을 고른 뒤 저장하고, 다시 열어 `.`으로 확정하면 양에게 3회분이 남는다. 욕조, 변기, 저장 탱크와 주유기처럼 `LIQUIDCONT`가 있는 칸에 BN이 저장한 액체는 새 리비전에서 용기 없이 가져온다. 주유기의 휘발유 30,000회분도 한 번에 가져온다. 임무 표시가 붙은 액체와 이전 리비전의 저장은 이전처럼 기본 용기에 담는다.
@@ -1663,9 +1664,9 @@ Rust 1.75.0에서 기본 2,572건과 확장 33건, Clippy를 통과했다. stabl
 
 ## v0.200.0 보안 카드 기동, 식료품 로봇 결제와 우호 로봇 끄기
 
-- [x] [보안 카드](src/monexamine.cpp)로 적대하지 않는 비활성 탑승형 로봇과 `CARD_OVERRIDE` 로봇을 기동한다. `MILITARY_MECH` 플래그가 있으면 `id_military`, 그 밖에는 `id_industrial` 한 장을 쓰고 100행동점이 든다. 카드가 없거나 기체가 적대적인 경우를 구분한다.
-- [x] [식료품 로봇](data/json/monsters/utility_bot.json)의 `PAY_BOT` 친선 관계를 현금 카드로 연장한다. 10센트당 1분씩 `pet`과 `paid` 효과가 늘어난다. [만료](src/monattack.cpp)되면 가방 속 물건을 내려놓고 다시 중립이 되는지 확인한다.
-- [x] [반려 로봇을 비활성화](src/monexamine.cpp)해 `revert_to_itype` 아이템으로 되돌린다. 가방·방어구·목줄·안장·전지를 먼저 분리한다. `INTERIOR_AMMO`가 없는 로봇은 남은 탄약을 바닥에 내려놓는다.
+- [x] [보안 카드](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monexamine.cpp)로 적대하지 않는 비활성 탑승형 로봇과 `CARD_OVERRIDE` 로봇을 기동한다. `MILITARY_MECH` 플래그가 있으면 `id_military`, 그 밖에는 `id_industrial` 한 장을 쓰고 100행동점이 든다. 카드가 없거나 기체가 적대적인 경우를 구분한다.
+- [x] [식료품 로봇](data/json/monsters/utility_bot.json)의 `PAY_BOT` 친선 관계를 현금 카드로 연장한다. 10센트당 1분씩 `pet`과 `paid` 효과가 늘어난다. [만료](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monattack.cpp)되면 가방 속 물건을 내려놓고 다시 중립이 되는지 확인한다.
+- [x] [반려 로봇을 비활성화](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monexamine.cpp)해 `revert_to_itype` 아이템으로 되돌린다. 가방·방어구·목줄·안장·전지를 먼저 분리한다. `INTERIOR_AMMO`가 없는 로봇은 남은 탄약을 바닥에 내려놓는다.
 - [x] BN에서 기동, 결제와 비활성화 직후 저장한 원본 월드를 가져와 효과의 남은 시간, 소모한 카드와 바닥 물건을 대조한다.
 
 [`mech_card`](crates/README.md#탑승형-로봇-조종)에서 `_6-._6-._6m`을 입력하면 산업용 카드로 운반형 기체를 깨우고 전지를 넣은 뒤 탑승한다. `bot_card`에서는 군용 카드가 없어 남쪽 운반 로봇을 깨우지 못하고 시간도 지나지 않는다. 동쪽 청소 로봇은 산업용 카드로 깨어나 생존자를 따라온다. [`grocery_pay`](crates/README.md#식료품-로봇의-친선-관계)는 $17.34 중 $1.50으로 15분을 사고, 남은 $15.84로 158분을 더 산다. `grocery_expire`의 로봇은 31번째 대기에서 망치와 돌을 제 칸에 떨어뜨리고 중립이 된다. [`bot_off`](crates/README.md#우호-로봇-끄기)에서 경량 터렛은 100행동점에 `bot_turret_light`가 되고 9mm 탄 90발을 남긴다. 애완 청소 로봇은 500행동점에 꺼지며 가방과 돌은 발밑에, 목줄은 소지품에 들어간다.
@@ -1679,7 +1680,7 @@ Rust 1.75.0과 stable 1.100.1에서 각각 기본 2,611건과 확장 33건, Clip
 ## v0.201.0 비활성 로봇 배치, 장전과 탄약 회수
 
 - [x] [비활성 로봇 41종](data/json/items/corpses/inactive_bots.json)을 [다시 배치](crates/crt-core/src/world/lifecycle/deployment.rs)한다. 소지품과 접근 가능한 바닥에서 실물 한 개를 고른다. 33종은 방향을 지정하고 8종은 인접한 빈칸을 자동으로 고른다. 자리가 막히면 시간, 로봇과 탄약을 그대로 둔다.
-- [x] [BN의 배치 동작](src/iuse_actor.cpp)에 맞춰 이름표, 손상도와 우호 표시를 적용한다. 체력은 `max(1, 최대 체력 × (4,001 − 손상도) / 4,001)`에서 소수점 아래를 버린다. `SPAWN_HOSTILE`이 우선하고 그다음은 `SPAWN_FRIENDLY`이다. 둘 다 없으면 `rng(0, 지능) + 지정 기술 레벨의 합 >= rng(0, 2 × 난이도)`일 때 우호가 된다. 이때 5종은 `pet` 효과도 얻는다.
+- [x] [BN의 배치 동작](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse_actor.cpp)에 맞춰 이름표, 손상도와 우호 표시를 적용한다. 체력은 `max(1, 최대 체력 × (4,001 − 손상도) / 4,001)`에서 소수점 아래를 버린다. `SPAWN_HOSTILE`이 우선하고 그다음은 `SPAWN_FRIENDLY`이다. 둘 다 없으면 `rng(0, 지능) + 지정 기술 레벨의 합 >= rng(0, 2 × 난이도)`일 때 우호가 된다. 이때 5종은 `pet` 효과도 얻는다.
 - [x] 배치할 때 소지한 호환 탄약을 우호 판정 전에 채운다. 적대로 깨어난 터렛도 100발 중 90발을 가져간다. 수류탄 드론은 소지 탄을 쓰지 않고 내장 수류탄 1발과 함께 60행동점에 배치된다.
 - [x] [우호 로봇 장전과 탄약 빼기](crates/crt-core/src/world/mounts/robots/ammo.rs)에 각각 100행동점을 쓴다. 의뢰 대상도 장전할 수 있다. 40/90발인 경량 터렛에 80발을 가져가면 50발을 채우고 30발이 남는다. 가득 찬 상태에서 다시 시도하면 시간이 지나지 않는다. 모두 빼면 소지 탄이 120발이 된다.
 - [x] 로봇을 끄거나 탄을 뺄 때 [바닥에 놓을 자리](crates/crt-core/src/world/items/overflow.rs)를 찾는다. 부피와 4,096개 한도, 지형과 가구의 금지 표시를 확인한다. 넘치면 동쪽부터 시계 방향으로 거리 2 이내에서 경로 길이 8 이하로 닿는 칸을 찾는다. 10 L 화분에서 30 L 터렛을 끄면 터렛만 남쪽으로 옮겨가고 90발은 화분의 10발과 합쳐진다. 용암에서는 터렛이 동쪽으로 옮겨가고 탄약은 사라진다.
@@ -1688,7 +1689,7 @@ Rust 1.75.0과 stable 1.100.1에서 각각 기본 2,611건과 확장 33건, Clip
 
 `bot_deploy`에서 `_6-.,/bot_turret_light.a6`을 입력하면 체력이 15/30인 경량 터렛이 손상도 2,001의 물품이 된다. 다시 놓은 터렛은 체력이 14이고 소지한 80발만 장전한다. 바닥의 90발은 그대로 남는다. `bot_hauler`는 동쪽 바닥의 360 kg짜리 운반 로봇을 집지 않고 남쪽에 배치한다. 이름 Bolt와 반려 표시가 남는다. 방향을 고르다가 저장해도 같은 실물로 이어서 진행한다.
 
-[BN 원본 저장](tests/rusty_twilight/pet_test.cpp)을 [직접 대조](crates/scripts/native-save-smoke.py)했다. 재배치 12단계, 장전과 빼기 6단계, 가득 찬 칸과 용암에서 끄기 4단계에서 우호 값과 반려 효과, 위치, 이름, 체력, 탄약, 칸별 물품과 쓴 행동점을 확인했다. 원본을 지운 뒤에도 각 조작의 결과가 같았다. [저장 승격 검사](crates/scripts/upgrade-history.sh)는 v0.200.0의 마지막 커밋으로 만든 저장 137건을 확인했다. 이전 캠페인은 승격해도 기존 로봇 규칙을 유지한다. 구버전이 재배치 기록이 있는 새 저장을 거부하고 원본과 대상 파일을 보존하는 것도 확인했다.
+[BN 원본 저장](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/pet_test.cpp)을 [직접 대조](crates/scripts/native-save-smoke.py)했다. 재배치 12단계, 장전과 빼기 6단계, 가득 찬 칸과 용암에서 끄기 4단계에서 우호 값과 반려 효과, 위치, 이름, 체력, 탄약, 칸별 물품과 쓴 행동점을 확인했다. 원본을 지운 뒤에도 각 조작의 결과가 같았다. [저장 승격 검사](crates/scripts/upgrade-history.sh)는 v0.200.0의 마지막 커밋으로 만든 저장 137건을 확인했다. 이전 캠페인은 승격해도 기존 로봇 규칙을 유지한다. 구버전이 재배치 기록이 있는 새 저장을 거부하고 원본과 대상 파일을 보존하는 것도 확인했다.
 
 Rust 1.75.0과 stable 1.100.1에서 기본 검사 2,679건, 확장 검사 33건, Clippy와 API 문서 빌드를 통과했다. stable에서 전체 기능 검사 2,841건과 확장 검사 33건, Windows x64와 macOS ARM64 교차 검사를 통과했다. BN C++ `[crt]` 검사는 8개 사례의 단언 851건을 확인했고, 기준값 131,592건과 원본 저장 56개 시나리오의 389단계를 대조했다. 가져오기 예제 153개에서 원본 파일 543개를 보존했다. 한영 문서의 실행 예제 1,678건과 터미널 320건을 확인했다. SDL 창과 명령줄 결과는 한영 60건에서 같았다.
 
@@ -1700,7 +1701,7 @@ Rust 1.75.0과 stable 1.100.1에서 기본 검사 2,679건, 확장 검사 33건,
 - [x] [공통 행동 비용](crates/crt-core/src/world/action_points.rs)을 사용한다. 미지급 비용은 다음 턴에 먼저 갚는다. 한 턴을 짧은 행동 여러 번으로 쪼개도 사격이 빨라지지 않는다.
 - [x] [표적 선택과 사격](crates/crt-core/src/world/monster_guns/action.rs)을 분리했다. 조준에는 시야와 열린 사선이 모두 필요하다. 우호 사수는 안전한 표적 중 가장 가까운 적을 고른다. 연사 중에는 생성 번호로 표적과 사수를 다시 확인한다.
 - [x] [투사체](crates/crt-core/src/world/combat/projectile.rs)와 [방어 계산](crates/crt-core/src/world/combat/armor.rs)을 공유한다. 한 발마다 빗나감, 회피, 부위별 방어, 피해와 출혈을 처리한다. 장전, 회수와 로봇 끄기에도 같은 잔탄을 쓴다.
-- [x] [BN 사격 저장](tests/rusty_twilight/pet_test.cpp) 13단계를 [가져와](crates/scripts/native-save-smoke.py) 조준, 재사용 대기 시간, 행동점, 탄 수와 상처를 대조했다. 원본 파일을 삭제한 뒤 조준 전, 조준 중, 발사 직전부터 각각 재개한다.
+- [x] [BN 사격 저장](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/pet_test.cpp) 13단계를 [가져와](crates/scripts/native-save-smoke.py) 조준, 재사용 대기 시간, 행동점, 탄 수와 상처를 대조했다. 원본 파일을 삭제한 뒤 조준 전, 조준 중, 발사 직전부터 각각 재개한다.
 - [x] [저장 복원 검사](crates/crt-core/tests/bn_world/mounts/companions/gunfire.rs)로 금지된 공격, 변조된 대기 시간과 탄약, 잘못된 탄도 기록과 변경된 총기 규칙을 거부한다. v0.201.0 이전부터 진행하던 캠페인에 새 사격 규칙을 소급 적용하지 않는다.
 - [x] [실행 예제](crates/README.md#터렛의-조준과-사격)에 조준 경고와 전투 기록, 아군 사선에서 비켜서기를 추가했다. 시드 10 연구소에서는 지상에 올라온 직후 달려서 조준을 피한 뒤 출입증으로 터렛을 끈다.
 
@@ -1713,7 +1714,7 @@ Rust 1.75.0과 stable 1.100.1에서 기본 2,699건과 확장 33건을 통과했
 - [x] [폭발 도구](crates/crt-core/src/catalog/ranged/pulses.rs)는 보통 수류탄과 신관 처리를 공유한다. EMP 폭탄의 폭압 반경 7칸과 전자기파 반경 10칸은 분리한다. 벽과 반경 0도 [검사](crates/crt-core/tests/bn_world/mounts/companions/pulse_tools.rs)한다.
 - [x] [EMP](crates/crt-core/src/world/ranged/pulse.rs)는 전자 개체를 꺼서 기체와 잔탄을 돌려주거나 전기 피해를 준다. 노출된 일체형 전기 도구와 생체 전력을 방전한다. 스크램블러는 소유권을 건드리지 않고 우호 시간을 연장한다.
 - [x] BN의 양수 `friendly`를 남은 시간으로 가져온다. [임시 아군](crates/crt-core/src/world/allies.rs)은 보이는 적에게 접근하거나 사격한다. 탄약과 행동 비용은 보존하고, 적대 관계가 바뀔 때는 예전 표적을 해제한다. 임시 우호만으로 장전, 탑승이나 해체가 허용되지 않는다.
-- [x] [원본 저장](tests/rusty_twilight/pet_test.cpp) 11단계에서 손상도 2,001의 경량 터렛, 9 mm 탄약 17발, 남은 전력, 우호 7초와 24초, 드론의 접근과 타격을 대조했다. 원본을 지운 뒤 신관과 우호 만료 직전부터 이어간다.
+- [x] [원본 저장](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/pet_test.cpp) 11단계에서 손상도 2,001의 경량 터렛, 9 mm 탄약 17발, 남은 전력, 우호 7초와 24초, 드론의 접근과 타격을 대조했다. 원본을 지운 뒤 신관과 우호 만료 직전부터 이어간다.
 - [x] [한영 조작 예제](crates/README.md#emp와-스크램블러)와 [저장 검사](crates/crt-core/tests/bn_world/mounts/companions/pulses.rs)로 우호 시간과 새 조준 경고의 전환, 다른 층에서의 만료, 변조된 시한과 규칙 거부를 확인했다. v0.202.0 캠페인의 투척과 기존 개체 목록은 바뀌지 않는다.
 
 시드 2에서 `demo/pulse_emp`의 EMP를 던지면 50 kJ 중 7 kJ가 남고, 터렛이 있던 칸에 기체와 탄약이 놓인다. 시드 317의 `demo/pulse_scramble`에서는 신관이 끝난 뒤 19초간 우호가 유지된다. 새 난수 상태는 일반 투척 오차와 분리해 저장한다.
@@ -1727,7 +1728,7 @@ Rust 1.75.0과 stable 1.100.1에서 각각 기본 2,720건과 확장 33건을 �
 - [x] [사망 처리](crates/crt-core/src/world/death.rs)에서 방어구를 통과한 피해와 사라진 HP, 처치한 주체를 구분한다. 전리품·장비·잔탄을 놓다가 실패하면 이미 놓은 물건과 물품 번호를 함께 되돌린다.
 - [x] [잔해](crates/crt-core/src/world/death/salvage.rs)는 기본 데이터의 상속을 푼 45종에서 파괴된 기체의 손상도와 남은 탄약을 보존한다. 빈 탄창이나 봉인된 폭발물을 추가하지 않는다. 재배치할 수 있는 비활성 기체와 구분한다.
 - [x] [시체 여부](crates/crt-core/src/catalog/lifecycle/death.rs)는 `NORMAL` 병기, `NO_CORPSE`, 녹거나 사라지는 개체와 필드를 구분한다. [산·연기·독가스·균류 안개·담즙](crates/crt-core/src/world/death/clouds.rs)은 기존 필드의 노출과 소멸 처리를 공유한다.
-- [x] [원본 저장](tests/rusty_twilight/salvage_test.cpp)에서 잔해 7단계와 사망 필드 10단계를 대조했다. 원본을 지운 후에도 신관·마지막 공격·습득을 이어갈 수 있다. v0.203.0 저장은 기존 시체 규칙을 유지한다.
+- [x] [원본 저장](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/salvage_test.cpp)에서 잔해 7단계와 사망 필드 10단계를 대조했다. 원본을 지운 후에도 신관·마지막 공격·습득을 이어갈 수 있다. v0.203.0 저장은 기존 시체 규칙을 유지한다.
 - [x] [한영 예제](crates/README.md#로봇-잔해와-사망-지점의-위험)에서 보안 로봇의 손상도 125와 탄창 30·30·1발, 산에 노출된 양발과 공격자에게 닿는 연기를 확인했다. 56열 물품 목록에서도 잔해 이름과 무게, 부피, 손상도를 함께 표시한다.
 
 Rust 1.75.0과 stable 1.100.1에서 각각 기본 2,739건과 확장 33건을 통과했다. stable 전체 기능 디버그와 릴리스는 각각 기본 2,901건과 확장 33건을 통과했다. BN C++ `[crt]` 8개 사례의 단언 851건과 기준값 131,592건을 확인하고 원본 저장 60개 시나리오의 430단계를 대조했다. 새 예제 세 개는 한영 터미널 두 크기와 SDL 창에서 확인했다.
@@ -1737,7 +1738,7 @@ Rust 1.75.0과 stable 1.100.1에서 각각 기본 2,739건과 확장 33건을 �
 - [x] [상속을 푼 사망 규칙](crates/crt-core/src/catalog/lifecycle/death.rs) 다섯 가지가 적용되는 10종을 처리한다. 지렁이, 쥐의 왕, 임신한 거대 바퀴벌레와 블롭의 생성 수와 시체, 점액을 구분한다.
 - [x] [생성 기록](crates/crt-core/src/world/lifecycle/offspring.rs)에서 각 자식의 능력치와 전리품을 재구성한 뒤 구역 이동을 적용한다. [구역을 건넌 부모와 자식](crates/crt-core/tests/migration.rs)의 출생 시각, 원래 생성 번호와 처치 수를 보존한다.
 - [x] [개체 생성](crates/crt-core/src/world/encounter.rs)을 통합해 부활 때만 체력을 절반으로 줄인다. 범위 공격은 원래 대상만 처리하고, [물품을 놓지 못하면](crates/crt-core/src/world/death/tests/offspring.rs) 분열도 취소한다. 긴 행동 도중 태어난 개체는 그 전의 행동점을 받지 않는다.
-- [x] [BN 원본 저장](tests/rusty_twilight/offspring_test.cpp) 여덟 장면의 처치 전후 16단계를 가져온다. [작은 블롭의 체력 48과 속도 48](crates/crt-core/tests/bn_world/native_spawns.rs), 영구 우호와 임시 우호의 만료 시각을 대조한다. 소유권은 물려주지 않는다.
+- [x] [BN 원본 저장](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/offspring_test.cpp) 여덟 장면의 처치 전후 16단계를 가져온다. [작은 블롭의 체력 48과 속도 48](crates/crt-core/tests/bn_world/native_spawns.rs), 영구 우호와 임시 우호의 만료 시각을 대조한다. 소유권은 물려주지 않는다.
 - [x] [한영 조작 예제](crates/README.md#한-마리를-쓰러뜨린-뒤-여러-마리가-나타날-때)에서 두 번째 분열 직전과 임시 우호가 0.27초 남은 시점에 저장하고 이어간다. v0.204.0 저장은 승격해도 지렁이가 시체를 남긴다.
 
 ## v0.206.0 사망 시 폭발과 화재
@@ -1749,8 +1750,8 @@ Rust 1.75.0과 stable 1.100.1에서 각각 기본 2,739건과 확장 33건을 �
 - [x] 처치로 세지 않은 [의뢰 대상의 사망](crates/crt-core/src/world/community/native.rs)도 저장 검사에서 인정한다. 의뢰 대상이 불이나 다른 몬스터의 폭발에 죽어도 저장을 다시 열고 보고할 수 있다.
 - [x] 두 화면에서 [불타는 몬스터](crates/crt/src/view/flames.rs)를 표시하고, 직전 행동에서 [본 화재 사망](crates/crt-core/src/world/death/flames.rs)을 한 줄로 알린다. 두 언어의 56×21과 80×24 화면을 검사한다.
 - [x] [지형 주문을 쓴 칸을 부순 뒤](crates/crt-core/src/world/settlement/save.rs)에도 저장을 다시 연다. 이 순서 때문에 열리지 않던 예전 저장도 복구한다.
-- [x] [깊은 물에 떠 있는 빈 배](crates/crt-core/src/world/vehicles/save.rs)가 있는 BN 월드를 가져온다. BN 원본 검사는 [지도 가장자리가 모두 만들어진 뒤](tests/rusty_twilight/native_saves.h) 실제 지도로 바꿔, 같은 시드에서 이런 배가 가끔 나타나던 문제를 없앴다.
-- [x] [BN 원본 저장](tests/rusty_twilight/detonation_test.cpp) 여섯 시나리오를 [재개 검사](crates/scripts/native-save-smoke.py)에서 대조한다. v0.205.0 저장은 승격해도 폭발하지 않고 시체를 남긴다.
+- [x] [깊은 물에 떠 있는 빈 배](crates/crt-core/src/world/vehicles/save.rs)가 있는 BN 월드를 가져온다. BN 원본 검사는 [지도 가장자리가 모두 만들어진 뒤](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/native_saves.h) 실제 지도로 바꿔, 같은 시드에서 이런 배가 가끔 나타나던 문제를 없앴다.
+- [x] [BN 원본 저장](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/detonation_test.cpp) 여섯 시나리오를 [재개 검사](crates/scripts/native-save-smoke.py)에서 대조한다. v0.205.0 저장은 승격해도 폭발하지 않고 시체를 남긴다.
 - [x] [한영 조작 예제](crates/README.md#죽는-몬스터가-폭발하거나-불을-낼-때)에서 연쇄 폭발, 전차가 뚫은 벽, 휘발유 화재와 불타는 좀비를 확인했다.
 
 Rust 1.75.0에서 기본 2,796건과 확장 33건을 통과했다. Clippy는 1.75.0의 기본 기능과 stable의 전체 기능에서, API 문서 빌드는 stable의 전체 기능에서 통과했다. BN 원본 저장 67개 시나리오의 484단계를 대조했다. v0.205.0 저장 137건을 승계했고 가져오기 예제 171개에서 원본 파일 579개를 보존했다. 터미널 예제는 한영 두 크기에서 CLI 재생과 일치했다. stable과 전체 기능의 테스트, BN C++ `[crt]` 기준값 대조, Windows와 macOS 교차 검사는 실행하지 않았다. SDL 창 검사는 이 컴퓨터에 `xdotool`이 없어 끝까지 실행하지 못했다.
@@ -2087,148 +2088,148 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 
 ### 전투와 몬스터
 
-- [x] **C01** [몬스터 총기 공격](src/mattack_actors.cpp)의 남은 특수 탄종과 표적을 처리한다.
+- [x] **C01** [몬스터 총기 공격](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mattack_actors.cpp)의 남은 특수 탄종과 표적을 처리한다.
   - BN: `gun_actor`가 사거리, 조준과 탄약 수를 보고 쏜다. 쏠 때마다 `ammo`를 줄인다. `gun` 공격은 `special_attacks`에서 55회, `extend.special_attacks`에서 4회 선언된다. 총 59회 중 22회는 [야생화 인간](data/json/monsters/feral_humans.jsonc), 4회는 `obsoletion`에 있다.
   - CRT는 일반 실탄을 발사한다. 산탄 다중 투사체, 폭발탄, 빔, 투척물과 화살, 특수 탄환의 부가 효과와 차량·NPC 조준이 남았다. [지원 범위](crates/README.md#몬스터-총기-규칙과-원본-대조)를 참고한다.
   - 산탄 한 발의 탄약 소모와 펠릿별 명중, 폭발과 광선의 사거리, 비실탄 공격의 부가 효과를 각각 대조한다.
-- [x] **C02** [섬광탄](data/json/items/tool/explosives.json)과 [`fields_type` 폭발](src/iuse_actor.cpp)을 처리한다.
+- [x] **C02** [섬광탄](data/json/items/tool/explosives.json)과 [`fields_type` 폭발](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse_actor.cpp)을 처리한다.
   - 섬광에 따른 실명, 기절과 청력 저하를 거리·시야·보호 장비별로 확인한다. 가스·연기는 신관 만료 뒤 필드 종류, 범위와 강도를 대조한다.
-  - [EMP](src/explosion.cpp)에 맞은 단말기와 카드 판독기의 반응도 남았다.
+  - [EMP](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/explosion.cpp)에 맞은 단말기와 카드 판독기의 반응도 남았다.
   - v0.210.0까지 합친 부분: 섬광탄, 가스·연기 폭발, EMP와 기계 처리(`combat-emp-machines`).
-- [x] **C03** [사망 함수](src/mondeath.cpp)의 남은 효과를 이식한다.
+- [x] **C03** [사망 함수](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mondeath.cpp)의 남은 효과를 이식한다.
   - 기본 JSON·JSONC에서 상속을 푼 631종 중 `NORMAL` 단독이 아닌 몬스터는 171종이다. 한 종류가 둘 이상의 효과를 가질 수 있다.
   - v0.206.0까지 잔해·잔탄, 시체의 유무, 산과 구름, 분열과 새 개체 생성, 폭발·발화(EXPLODE, FOCUSEDBEAM, CONFLAGRATION, FIREBALL)를 처리했다. [지원 범위와 원본 대조](crates/README.md#사망-처리와-원본-대조)와 [폭발과 화재의 규칙](crates/README.md#사망-시-폭발과-화재의-규칙)을 참고한다.
   - DETONATE의 내장 폭탄, 뇌 블롭의 지배 해제, 균류의 지형 변화와 포자가 남았다. 담즙 폭발(BOOMER, BOOMER_GLOW)은 생존자와 주민의 실명과 발광까지 처리했다. 몬스터에게 효과를 저장하는 것, 담즙과 점액으로 인한 구토, 수건과 안약으로 닦아 내는 동작이 남았다. 연결된 개체를 없애는 KILL_VINES, VINE_CUT, TRIFFID_HEART, KILL_BREATHERS와 임무·보스용 GAMEOVER, AMIGARA, JABBERWOCKY, JACKSON, DARKMAN도 남았다.
-- [x] **C04** [이동·표적 플래그](src/monmove.cpp)를 반영한다 (`combat-monster-gait`, `combat-monster-vehicles` `f19c37b97a`).
-- [x] **C05** [깨물기·할퀴기·강타](src/mattack_actors.cpp)의 개체별 값과 부가 효과를 읽는다 (`combat-contact-attacks`, `49761ef67e`).
-- [x] **C06** [몬스터 주문 시전](src/mattack_actors.cpp)을 이식한다. `spell` 공격은 33번 선언된다.
-- [x] **C07** [EAT_FOOD와 EAT_CROP](src/monattack.cpp)을 이식한다. 각각 29번과 10번 선언된다. CRT는 난이도 계산에서 빼기만 한다.
-- [x] **C08** [균류·식물 공격](src/monattack.cpp)을 이식한다.
+- [x] **C04** [이동·표적 플래그](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monmove.cpp)를 반영한다 (`combat-monster-gait`, `combat-monster-vehicles` `f19c37b97a`).
+- [x] **C05** [깨물기·할퀴기·강타](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mattack_actors.cpp)의 개체별 값과 부가 효과를 읽는다 (`combat-contact-attacks`, `49761ef67e`).
+- [x] **C06** [몬스터 주문 시전](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mattack_actors.cpp)을 이식한다. `spell` 공격은 33번 선언된다.
+- [x] **C07** [EAT_FOOD와 EAT_CROP](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monattack.cpp)을 이식한다. 각각 29번과 10번 선언된다. CRT는 난이도 계산에서 빼기만 한다.
+- [x] **C08** [균류·식물 공격](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monattack.cpp)을 이식한다.
   - 대상: FUNGUS 계열, FUNGAL_TRAIL, PLANT, GROWPLANTS, VINE, TRIFFID_*.
   - CRT: 균류 안개를 맞은 몬스터의 균류화만 있다.
-- [x] **C09** [자폭과 수류탄 투척](src/monattack.cpp)을 이식한다. 대상은 KAMIKAZE 7, SUICIDE 6, `deployer` 2, GRENADIER, GRENADIER_ELITE이다.
-- [x] **C10** [그 밖의 특수 공격](src/monattack.cpp)을 차례로 이식한다.
+- [x] **C09** [자폭과 수류탄 투척](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monattack.cpp)을 이식한다. 대상은 KAMIKAZE 7, SUICIDE 6, `deployer` 2, GRENADIER, GRENADIER_ELITE이다.
+- [x] **C10** [그 밖의 특수 공격](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monattack.cpp)을 차례로 이식한다.
   - 대상: DISAPPEAR, FEAR_PARALYZE, PARA_STING, PULL_METAL_WEAPON, SHOCKSTORM, FORMBLOB, FLESH_GOLEM, BIO_OP_TAKEDOWN, CALLBLOBS, ABSORB_MEAT, ANTQUEEN, LEECH_SPAWNER, EVOLVE_KILL_STRIKE, STARE, BREATHE, TINDALOS_TELEPORT, COMMAND_BUFF, RESURRECT, GENERATOR, DANCE 등.
   - CRT: [특수 공격](crates/crt-core/src/catalog/tactics.rs)은 33종이다. 나머지는 가져올 때 타이머를 버린다.
   - v0.210.0까지 합친 부분: 몬스터 특성 블록과 이름 기반 특수 공격 등록부, 제압·보스 공격(`combat-control-attacks`, `combat-boss-powers`), Train 5(`combat-swarm-attacks`), Train 6(`combat-support-attacks`).
-- [x] **C11** [독·은신·흔적·방출 플래그](src/monster.cpp)를 반영한다.
+- [x] **C11** [독·은신·흔적·방출 플래그](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monster.cpp)를 반영한다.
   - 몬스터 수: VENOM 11, NIGHT_INVISIBILITY 9, BADVENOM 6, PARALYZEVENOM 5, UNCANNY_DODGE 4, CAMOUFLAGE 3.
   - 흔적과 방출: ACIDTRAIL, SHORTACIDTRAIL, SLUDGETRAIL, DRIPS_*와 몬스터 21종의 `emit_fields`가 있다.
-- [x] **C12** [분노·진정 트리거](src/monster.cpp)와 몬스터 재생을 반영한다(`eaa11be23b`). `HOSTILE_CLOSE`/`HOSTILE_WEAK`를 적대 세력과 연결하고 원형 거리 계산(`Distance::Circular`)과 재생을 넣었다.
-- [x] **C13** [피격 반응](src/mondefense.cpp) RETURN_FIRE와 REVENGE_AGGRO를 이식한다. CRT는 ZAPBACK과 ACIDSPLASH만 읽는다.
+- [x] **C12** [분노·진정 트리거](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monster.cpp)와 몬스터 재생을 반영한다(`eaa11be23b`). `HOSTILE_CLOSE`/`HOSTILE_WEAK`를 적대 세력과 연결하고 원형 거리 계산(`Distance::Circular`)과 재생을 넣었다.
+- [x] **C13** [피격 반응](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mondefense.cpp) RETURN_FIRE와 REVENGE_AGGRO를 이식한다. CRT는 ZAPBACK과 ACIDSPLASH만 읽는다.
 - [x] **C14** [환각 몬스터](data/json/effects.json)와 `hallu` 효과를 이식한다. CRT는 가져올 때 환각을 건너뛴다. Lua `is_hallucination`은 늘 거짓이다.
-- [x] **C15** [투척 폭발물과 전투 보조 도구](src/iuse.cpp)를 이식한다.
+- [x] **C15** [투척 폭발물과 전투 보조 도구](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse.cpp)를 이식한다.
   - 투척 폭발물: MOLOTOV_LIT, FIRECRACKER*, ACIDBOMB_ACT, GRENADE_INC_ACT.
   - 무기 켜기와 소음: fireweapon_on/off, passivenoise, manualnoise.
   - 그 밖: TAZER, EHANDCUFFS, EXTINGUISHER, PHEROMONE.
-- [x] **C16** [함정 동작](src/trapfunc.cpp) 9종을 이식한다.
+- [x] **C16** [함정 동작](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/trapfunc.cpp) 9종을 이식한다.
   - 대상: goo, portal, temple_flood, temple_toggle, glow, hum, shadow, drain, snake와 연쇄 폭발.
   - CRT: 지금은 아무 일도 하지 않는다.
 - [x] **C19** 비활성 층과 플레이어가 없는 지역에서도 몬스터 이동과 전투를 계산한다 (`combat-offscreen-floors`).
   - CRT: 이미 지나온 통로로 쫓아오는 추적자만 움직인다. 한 번에 32마리, 24칸, 60초까지다. 무리는 `--wandering-hordes`를 켠 새 캠페인의 지상, 하수도와 지하철에서 움직인다. 층 전체의 몬스터 계산이 남았다.
-- [x] **C20** [플레이어 사격과 투척의 명중 등급](src/creature.cpp)을 피해에 반영한다.
+- [x] **C20** [플레이어 사격과 투척의 명중 등급](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/creature.cpp)을 피해에 반영한다.
   - BN: 빗맞음은 피해를 줄이고, 정확한 명중은 늘린다. 배율의 상한은 보통 팔다리 1.25배, 몸통 1.5배, 머리 2배이다. NOHEAD, 작은 머리와 PROJECTILE_RESISTANT 플래그도 따진다.
   - CRT: 맞으면 늘 같은 피해를 준다. 몬스터의 사격에만 등급이 있다.
   - v0.210.0까지 합친 부분: 플레이어 사격과 투척의 명중 등급, 사격·투척 경로(`combat-shot-paths`).
-- [x] **C21** 플레이어가 쏘는 [특수 탄약의 효과](src/ballistics.cpp)를 이식한다.
+- [x] **C21** 플레이어가 쏘는 [특수 탄약의 효과](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/ballistics.cpp)를 이식한다.
   - BN: 탄약의 `effects`에 INCENDIARY 12개, TRAIL 9개, FLAME 7개, STREAM 6개, PARALYZEPOISON 3개, TANGLE 3개, BEANBAG 2개가 있다. 발화, 화염 방사, 독, 얽힘, 기절과 가스를 일으킨다.
-  - BN: [열 피해](src/creature.cpp)는 피해량에 비례한 확률로 몬스터에게 불을 붙인다. VOLATILE 몬스터 3종은 열 피해에 늘 불이 붙고, 총에 맞으면 16분의 1, 전기에 맞으면 8분의 1 확률로 불이 붙으며 그 피해가 10배가 된다. CRT에서는 강도 2 이상의 불 필드에 닿아야만 불이 붙는다.
+  - BN: [열 피해](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/creature.cpp)는 피해량에 비례한 확률로 몬스터에게 불을 붙인다. VOLATILE 몬스터 3종은 열 피해에 늘 불이 붙고, 총에 맞으면 16분의 1, 전기에 맞으면 8분의 1 확률로 불이 붙으며 그 피해가 10배가 된다. CRT에서는 강도 2 이상의 불 필드에 닿아야만 불이 붙는다.
   - CRT: 폭발, 재생탄, 흑색 화약과 총기 오염 여부만 읽는다. 나머지는 일반 탄으로 쏜다.
-- [x] **C22** [폭발](src/explosion.cpp)이 주변을 부수고 밀쳐내게 한다.
+- [x] **C22** [폭발](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/explosion.cpp)이 주변을 부수고 밀쳐내게 한다.
   - BN: 폭압이 벽, 가구, 차량과 바닥 물품을 부순다. 생물과 물품을 날려 보내고 연기와 불을 남긴다.
   - CRT: 투척 폭발물과 폭발탄은 몬스터와 플레이어만 다치게 하고 중심 칸에 연기를 남긴다. 벽, 물품, 차량과 주민은 그대로다. 몬스터가 죽으며 내는 폭발은 길을 막은 벽과 가구를 부수고 주변에 연기를 남기지만, 바닥 물품, 차량과 주민은 역시 그대로다. 어느 폭발도 생물이나 물품을 날려 보내지 않는다.
   - 아이템 그룹 `wall_bash_results`를 쓰는 `t_wall` 같은 벽은 부서져도 잔해를 놓지 않는다.
   - v0.210.0까지 합친 부분: 폭발이 벽, 물품, 차량과 주민에 주는 피해 및 폭발 밀쳐내기(`combat-blast-fling`).
-- [x] **C23** [몬스터가 다른 세력의 몬스터, 주민과 반려동물을 노리게](src/monmove.cpp) 한다 (`combat-resident-targets`, `3b3c11de98`).
-- [x] **C24** [몬스터가 차량을 부수고 올라타게](src/monmove.cpp) 한다 (`combat-monster-vehicles`, `f19c37b97a`).
-- [x] **C26** [총알이 엄폐물을 부수고 뚫는 규칙](src/map/map.cpp)을 이식한다 (`combat-cover-damage`, `3a42182b53`).
+- [x] **C23** [몬스터가 다른 세력의 몬스터, 주민과 반려동물을 노리게](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monmove.cpp) 한다 (`combat-resident-targets`, `3b3c11de98`).
+- [x] **C24** [몬스터가 차량을 부수고 올라타게](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monmove.cpp) 한다 (`combat-monster-vehicles`, `f19c37b97a`).
+- [x] **C26** [총알이 엄폐물을 부수고 뚫는 규칙](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/map/map.cpp)을 이식한다 (`combat-cover-damage`, `3a42182b53`).
   - BN: `map::shoot`이 창문, 문, 가구와 차량 부품에 피해를 준다. 힘이 남은 탄은 뚫고 나가 뒤의 표적을 맞힌다. 경보가 달린 칸을 쏘면 경보가 울린다.
   - v0.210.0에서 `tile_drops`가 지형/가구 파괴 시 `bash.items`를 뽑는다. 후속: `view/ranged.rs:56-61`(`Sight::marker`)의 `cover_at` `can_see` 재확인, `smash.rs::shot_bash`의 `shatter_under` 연결.
-- [x] **C28** [썩은 시체가 좀비로 바뀌는 규칙](src/item.cpp)을 이식한다.
+- [x] **C28** [썩은 시체가 좀비로 바뀌는 규칙](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/item.cpp)을 이식한다.
   - BN: 몬스터 30종이 `zombify_into`를 가진다. 대부분 야생화 인간이다. 으깨지 않은 시체가 썩으면 좀비 시체가 되고, 그 뒤 되살아날 수 있다. 불에 탄 시체는 `burn_into`(70종)로 바뀐다.
   - CRT: 두 값을 읽지 않는다.
-- [x] **C29** [무기의 타격 부가 효과](src/melee.cpp)를 이식한다.
+- [x] **C29** [무기의 타격 부가 효과](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/melee.cpp)를 이식한다.
   - BN: 유리 무기와 SHATTERS 물품 21개는 때리다 깨져 양쪽을 벤다. HURT_WHEN_WIELDED 5개는 쥔 손을 벤다.
   - CRT: 이 플래그를 읽지 않는다.
-- [x] **C30** [몬스터가 내는 빛](src/map/lightmap.cpp)을 조명에 더한다. BN에는 `luminance`를 가진 몬스터가 55종 있다. CRT는 이 값을 읽지 않아 어두운 곳에서 빛나는 적이 보이지 않는다. BN에서는 불타는 몬스터도 밝기 8의 빛을 낸다. CRT에서는 불타는 몬스터가 빛을 내지 않는다.
+- [x] **C30** [몬스터가 내는 빛](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/map/lightmap.cpp)을 조명에 더한다. BN에는 `luminance`를 가진 몬스터가 55종 있다. CRT는 이 값을 읽지 않아 어두운 곳에서 빛나는 적이 보이지 않는다. BN에서는 불타는 몬스터도 밝기 8의 빛을 낸다. CRT에서는 불타는 몬스터가 빛을 내지 않는다.
 
 ### 생존과 건강
 
-- [x] **S01** [중독과 금단](src/addiction.cpp)을 이식한다.
+- [x] **S01** [중독과 금단](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/addiction.cpp)을 이식한다.
   - BN: [중독 종류](data/json/addiction_types.json)는 13개이고, 중독성 식품은 106개이다. 가져온 저장의 `addictions`도 읽는다.
   - CRT: 관련 코드가 없다.
-- [x] **S02** [약물 복용](src/iuse_actor.cpp)을 이식한다 (`sm-drugs`, `9f3877f54e`).
-- [x] **S03** [술과 취기](src/iuse.cpp)를 이식한다 (`sm-drugs`, `9f3877f54e`).
+- [x] **S02** [약물 복용](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse_actor.cpp)을 이식한다 (`sm-drugs`, `9f3877f54e`).
+- [x] **S03** [술과 취기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse.cpp)를 이식한다 (`sm-drugs`, `9f3877f54e`).
 - [x] **S06** [사기 항목](data/json/morale_types.json)을 만드는 섭취 기록과 오락 활동을 이식한다.
   - 오락 활동: PLAY_GAME 16, PORTABLE_GAME 11, musical_instrument 15, MP3_ON 7, MEDITATE 5.
   - CRT: 사기 항목의 종류를 모두 읽고 가져와 장부로 계산한다. `consumption_history`와 오락 활동은 없다.
   - v0.210.0까지 합친 부분: 일반 사기 장부와 사기 항목 가져오기, 음식의 맛, 식성, 알레르기와 섭취 기록, `sm-recreation` 완료.
-- [x] **S07** [운동 기구](src/iuse_actor.cpp)(`train_skill` 17개)와 [기술 감퇴](src/character.cpp)를 이식한다.
+- [x] **S07** [운동 기구](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse_actor.cpp)(`train_skill` 17개)와 [기술 감퇴](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)를 이식한다.
 - [x] **S08** [비타민](data/json/vitamin.json) 17종의 결핍과 과다를 이식하고, 가져온 저장의 `vitamin_levels`를 읽는다.
 - [x] **S09** 새로 더한 [필드](data/json/field_type.json) 71종이 생물에게 주는 효과와 필드에서 생겨나는 몬스터를 이식한다.
   - CRT: `fd_null`을 뺀 85종을 읽고 번짐, 반감기와 강도를 계산하며 BN 저장에서 가져온다. 접촉 효과는 기존 14종에만 있다.
   - 장애물이 되는 `fd_foamcrete`, `fd_shadow`의 어둠, 바람, 소금물을 지나는 전기와 아래층으로 내려가는 가스도 없다.
 - [x] **S10** [꿈](data/json/dreams.json) 94개를 이식한다.
-- [x] **S12** [처치 경험치로 능력치를 올리는 규칙](src/avatar.cpp)을 이식한다. CRT는 `*_max`만 읽는다.
-- [x] **S13** [몸 씻기와 옷 빨기](src/activity_handlers.cpp), 면도를 이식한다. CRT는 FILTHY를 가져올 때만 읽는다.
+- [x] **S12** [처치 경험치로 능력치를 올리는 규칙](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/avatar.cpp)을 이식한다. CRT는 `*_max`만 읽는다.
+- [x] **S13** [몸 씻기와 옷 빨기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/activity_handlers.cpp), 면도를 이식한다. CRT는 FILTHY를 가져올 때만 읽는다.
 - [x] **S14** 잠수 장비(DIVE_TANK, OXYGEN_BOTTLE)를 이식하고, 가져온 저장의 수중 상태와 산소를 읽는다.
 - [x] **S15** [특성](data/json/mutations/mutations.json) 765종의 개별 효과를 마저 이식한다.
   - CRT: 속도, 행동 비용, 대사, 능력치, 청력, 체력, 회복과 적재량 보정은 처리한다.
-  - [주기 증상](src/suffer.cpp)이 없다. ALBINO, SUNBURN, ASTHMA, CHEMIMBALANCE, JITTERY, MOODSWINGS, SCHIZOPHRENIC, NARCOLEPTIC, SHOUT1~3이 대상이다.
+  - [주기 증상](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/suffer.cpp)이 없다. ALBINO, SUNBURN, ASTHMA, CHEMIMBALANCE, JITTERY, MOODSWINGS, SCHIZOPHRENIC, NARCOLEPTIC, SHOUT1~3이 대상이다.
   - 근시와 원시(MYOPIC, HYPEROPIC), 적외선 시야, 체취(`scent_type`, `scent_intensity`, `scent_mask`)가 없다.
   - 외모(`ugliness` 162개), 젖음 보호(`wet_protection` 42개)와 체온 보정(`bodytemp_modifiers` 28개)도 반영한다. 체온 보정은 Lua RPG 특성에서만 쓴다.
   - 방어구, 공격, 부담, 젖음 보호, 체온, 체취, 외모, 비타민, 식성과 특수 시야 필드는 `Mutation::traits`로 읽는다. 아직 규칙에는 쓰지 않는다.
   - v0.210.0까지 합친 부분: 시력·적외선·체취·외모(`sm-senses`, `6685319370`), 주머니·후드·옷깃 보온과 방수(`sm-climate-gear`), `sm-trait-symptoms` 완료.
-- [x] **S16** [방사선](src/suffer.cpp)의 남은 증상과 치료를 이식한다.
+- [x] **S16** [방사선](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/suffer.cpp)의 남은 증상과 치료를 이식한다.
   - BN: 피폭량에 따라 구토와 돌연변이가 생기고 능력치 4종이 낮아진다. RADIOGENIC은 피폭으로 회복한다. 아이오딘은 흡수를 줄이고, 방사능 배지는 피폭을 기록한다.
   - CRT: 누적, 보호복, 시간에 따른 감소, 속도와 건강 저하는 처리한다. 위의 증상과 치료는 없다.
   - 피해 기준도 다르다. CRT는 100 이상이면 1분마다 1을 준다. BN은 200을 넘으면 10분마다 확률로 모든 부위에 1을 준다.
 - [x] **S17** 정지한 구역에서도 [필드](crates/crt-core/src/world/environment/fields.rs)가 번지고 빗물이 모이게 한다.
   - CRT: 층을 함께 계산하는 캠페인은 정지한 구역의 필드도 1분마다 약하게 하고, 비로 불을 줄인다.
   - 확산, 발화, 새 연기와 빗물 수집은 현재 구역에서만 처리한다.
-- [x] **S20** [큰 소리에 따른 청력 손상](src/sounds.cpp)과 귀 보호를 이식한다 (`sm-senses`, `6685319370`).
+- [x] **S20** [큰 소리에 따른 청력 손상](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/sounds.cpp)과 귀 보호를 이식한다 (`sm-senses`, `6685319370`).
   - BN: 총성처럼 큰 소리가 귀 보호량을 넘으면 `deaf`가 생긴다. 이미 들리지 않아도 더 나빠질 수 있다.
   - v0.210.0에서 `hearing.rs::ring_ears`는 `seconds <= 0`일 때 BN처럼 `shorten_effect`를 따르며 건강한 귀에 1초짜리 `deaf`를 넣지 않는다. `bio_ears` 시험은 `sm-bionic-senses`가 `catalog/bionics/`에 등록할 때까지 기다린다. 섬광탄 시험의 `powered_earmuffs_on`은 `adv_hearing_protection: 40`을 덮는다.
-- [x] **S21** 생존자에게 [불이 옮겨붙는 상태](src/creature.cpp)를 이식한다.
+- [x] **S21** 생존자에게 [불이 옮겨붙는 상태](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/creature.cpp)를 이식한다.
   - BN: 열 피해를 받으면 피해량에 따른 확률로 `onfire`가 생겨 불을 벗어나도 계속 탄다. 턴마다 불을 털어 끄고, 넘어져 구르면 더 빨리 끈다.
   - CRT: 불이 있는 칸에 있는 동안에만 열 피해를 준다. 가져온 `onfire`도 버린다.
-- [x] **S22** 옷의 [주머니, 후드, 옷깃 보온](src/character.cpp)과 [우비의 방수](src/weather/weather.cpp)를 이식한다.
+- [x] **S22** 옷의 [주머니, 후드, 옷깃 보온](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)과 [우비의 방수](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/weather/weather.cpp)를 이식한다.
   - BN: 손이 비면 주머니가 손을, 머리가 가벼우면 후드가 머리를 데운다. RAINPROOF 옷은 비를 거의 막는다.
   - CRT: 부위별 보온, 방풍과 WATERPROOF만 읽는다.
 
 ### 아이템과 제작
 
-- [x] **I01** [도구 켜기·끄기](src/iuse_actor.cpp)를 이식한다.
+- [x] **I01** [도구 켜기·끄기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse_actor.cpp)를 이식한다.
   - BN: `transform`은 263개, `set_transform`은 12개이다. 배터리 조명 도구도 포함한다.
   - CRT: 전원을 쓰지 않는 전환은 사용 목록에서 한다. 켜진 동안의 전력 소모, 자동 꺼짐과 조명이 남았고, 켜진 도구는 기본 손전등만 있다. 숯가마 점화처럼 `delayed_transform`이 필요한 동작과 용기의 개봉도 남았다.
   - v0.210.0까지 합친 부분: 물품 사용 동작 등록부, 개별 상태, 사용 메뉴와 무전원 도구 전환, 켜 둔 도구의 전력 소모, 자동 꺼짐과 조명, `items-running-effects` 완료.
-- [x] **I02** [권총집·칼집](src/iuse_actor.cpp)(`holster` 56개)과 탄띠(`bandolier` 17개)에 넣고 빼기를 이식한다.
-- [x] **I06** [가공 가구](src/iexamine.cpp)와 `delayed_transform` 25개를 이식한다. 숯가마, 아크로, 발효통, 케그, 맷돌, 훈연대, 멀티쿠커와 압축기가 대상이다.
-- [x] **I07** [음식 데우기와 해동](src/iuse.cpp)을 이식한다.
+- [x] **I02** [권총집·칼집](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse_actor.cpp)(`holster` 56개)과 탄띠(`bandolier` 17개)에 넣고 빼기를 이식한다.
+- [x] **I06** [가공 가구](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iexamine.cpp)와 `delayed_transform` 25개를 이식한다. 숯가마, 아크로, 발효통, 케그, 맷돌, 훈연대, 멀티쿠커와 압축기가 대상이다.
+- [x] **I07** [음식 데우기와 해동](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse.cpp)을 이식한다.
   - BN: HEAT_FOOD는 13개, HOTPLATE는 15개이다. HEATPACK과 ACT_HEATING도 있다.
   - CRT: 물품별 온도가 없다.
 - [x] **I09** 고체나 다른 용기를 용기에 넣는 중첩 수납을 이식한다. CRT는 가져올 때 내용물을 분리한다.
   - v0.210.0까지 합친 부분: 중첩 용기 넣기·꺼내기·한도·무게·거래·구역 이동·BN 저장 및 사용(`items-nested-storage-use`).
-- [x] **I10** [가구·텐트 펼치기](src/iuse_actor.cpp)를 이식한다. `deploy_furn`은 22개, `deploy_tent`는 3개, 펼친 가구 조사는 15개이다.
+- [x] **I10** [가구·텐트 펼치기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse_actor.cpp)를 이식한다. `deploy_furn`은 22개, `deploy_tent`는 3개, 펼친 가구 조사는 15개이다.
 - [x] **I11** [의류 개조](data/json/clothing_mods.json) 14종, `sew_advanced` 9개와 연습만 하는 재봉 단계를 이식한다.
   - CRT 가져오기는 음수 손상을 버리고 보강을 지운다.
-- [x] **I12** [분할 방어구, 파워 아머와 장갑판](src/item_factory.cpp)을 착용할 수 있게 한다. CRT는 이런 물품을 일반 전리품으로 둔다.
+- [x] **I12** [분할 방어구, 파워 아머와 장갑판](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/item_factory.cpp)을 착용할 수 있게 한다. CRT는 이런 물품을 일반 전리품으로 둔다.
   - v0.210.0까지 합친 부분: 부위별 값이 다른 분할 방어구와 부담 효과(`items-encumbrance-effects`), Train 7(`items-power-armor`).
-- [x] **I13** [건설](src/construction.cpp)의 남은 부분을 이식한다.
+- [x] **I13** [건설](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/construction.cpp)의 남은 부분을 이식한다.
   - 대상: 가구·지형 537개의 해체, 다층 건설, 지붕 지지, 계단과 경사로, `done_*`·`pre_special` 특수 처리, `post_flags` 49개와 `deny_flags` 3개.
   - 함께 할 것: 건설 부산물(`byproducts` 94개), 팔 수 있는 땅 조건(`needs_diggable` 16개), 어두운 곳에서의 건설 제한(`dark_craftable` 96개).
   - CRT: 특수 처리가 있는 건설은 읽지 않는다. 부산물, 두 조건과 플래그는 알림 없이 무시한다.
   - v0.210.0까지 합친 부분: 가구와 지형 해체, 건설 부산물과 조건 플래그, 특수 처리가 있는 건설, 지붕 지지, 계단과 경사로, 작업 도우미. 남은 차이는 [게임에서 부르지 않는 규칙](#게임에서-부르지-않는-규칙)에 적었다.
-- [x] **I14** [유물](src/relic.cpp) 효과(`relic_data` 47개)와 legacy artifact를 이식한다 (`items-relic-passive-grants`, `items-relic-active`).
+- [x] **I14** [유물](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/relic.cpp) 효과(`relic_data` 47개)와 legacy artifact를 이식한다 (`items-relic-passive-grants`, `items-relic-active`).
   - v0.210.0까지 합친 부분: 유물의 지속 수치(`items-relic-passive-grants`)와 유물 발동·마법 부여(`items-relic-active`) 완료.
 - [x] **I16** 보조 총열 사격과 전력을 쓰는 총기를 이식한다. CRT는 하부 총열의 장착만 판정하고, UPS 총기는 제외하거나 가져오기에서 거부한다.
-- [x] **I17** [공구 개조 장착](src/activity_handlers.cpp), [꾸러미 풀기와 탄띠 만들기](src/iuse_actor.cpp)를 이식한다. `unpack`과 `ammobelt`는 각각 8개이다.
+- [x] **I17** [공구 개조 장착](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/activity_handlers.cpp), [꾸러미 풀기와 탄띠 만들기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse_actor.cpp)를 이식한다. `unpack`과 `ammobelt`는 각각 8개이다.
   - v0.210.0까지 합친 부분: 공구 개조 장착과 분리, 꾸러미와 탄띠(`items-packages`).
-- [x] **I18** [해체](src/activity_handlers.cpp)의 세부를 이식한다.
+- [x] **I18** [해체](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/activity_handlers.cpp)의 세부를 이식한다.
   - 대상: 완전 해체, 현장 손질, 가죽 벗기기, 4등분, 절단, 해부, 초기 편차, 내장 제거에 따른 감속, 생체 부품 회수.
   - CRT: 단순 해체만 있다.
   - v0.210.0까지 합친 부분: 도축 방법 6종, 도축 산출물, 몸의 상태와 해부(`items-dissection`).
-- [x] **I20** 가져온 물품의 [재료 이력과 부가 상태](src/savegame_json.cpp)를 보존한다.
+- [x] **I20** 가져온 물품의 [재료 이력과 부가 상태](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/savegame_json.cpp)를 보존한다.
   - 대상: `components`, `burnt`, `irridation`, `techniques`, `name`, `light`, `snip_id`, `frequency`와 개별 피해·사거리·분산·반동 보너스.
   - CRT: 직접 만든 가역 제작품의 재료 이력만 유지한다. BN 저장의 이 값들은 읽지 않는다.
 - [x] **I21** 남은 결함을 이식한다. BN에는 결함이 16종 있다.
@@ -2236,90 +2237,90 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
   - CRT: 총기 결함 4종과 비멸균 생체 장치만 다룬다.
   - v0.210.0까지 합친 부분: 총기 수리·개량과 총기 모드 정비, 무기 강화와 부서진 무기의 부품, 총기 막힘, 해부(`items-dissection`), Train 5(`items-engine-faults`).
 - [x] **I22** 물품과 차량의 소유권과 절도를 이식한다 (`items-ownership`).
-- [x] **I23** 사망 전리품의 생성을 BN [`place_items`](src/mapgen/mapgen_constructor.cpp)에 맞춘다.
-  - 대상: 물품 손상, 포장과 내용물, 충전량, 수량 합치기, [전체·분류별 출현율](src/monster.cpp).
+- [x] **I23** 사망 전리품의 생성을 BN [`place_items`](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mapgen/mapgen_constructor.cpp)에 맞춘다.
+  - 대상: 물품 손상, 포장과 내용물, 충전량, 수량 합치기, [전체·분류별 출현율](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monster.cpp).
   - CRT: 지도 물품은 손상, 포장, 충전량과 출현율까지 따른다. 사망 전리품은 물품 ID와 수량, 총기의 탄약·탄창 확률만 쓴다. 공구의 탄창, 옷의 맞춤 여부와 고체의 중첩도 남았다.
 - [x] **I24** 무기 강화, 부서진 무기의 부품 회수, 쏟은 액체 회수와 모드 전용 정비 방식을 이식한다.
   - CRT: 보강은 옷만 된다. 부서진 무기는 그냥 사라지고, 바닥의 액체는 용기에 다시 담을 수 없다. 총기 정비는 정해진 6가지 방식만 읽는다.
   - v0.210.0까지 합친 부분: 총기 수리·개량과 총기 모드 정비, 무기 강화와 부서진 무기의 부품, 총기 막힘, 쏟은 액체 회수(`items-spill-recovery`).
-- [x] **I28** [무선 기폭과 무선 조종 자동차](src/iuse.cpp)를 이식한다.
+- [x] **I28** [무선 기폭과 무선 조종 자동차](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse.cpp)를 이식한다.
   - BN: RADIO_MOD로 물품에 수신기를 달고, RADIOCONTROL로 같은 채널의 물품을 작동시킨다. RADIOCAR는 물건을 싣고 움직인다.
   - CRT: 로봇 물품에 RADIO_MOD가 있으면 켤 수 없게 표시하기만 한다.
-- [x] **I29** [UPS 전력을 쓰는 도구와 착용 장비](src/character.cpp)를 이식한다.
+- [x] **I29** [UPS 전력을 쓰는 도구와 착용 장비](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)를 이식한다.
   - 대상: 파워 아머를 뺀 USE_UPS 물품 9개. 외골격 3종, 광학 위장 망토, 손목 컴퓨터 4종과 `battery_ups` 개조이다.
   - CRT: 도구 자체의 충전량과 생체 전력만 쓴다.
 
 ### 지도와 월드
 
-- [x] **W02** [커튼](src/iexamine.cpp)과 그 밖의 조사 동작을 이식한다.
+- [x] **W02** [커튼](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iexamine.cpp)과 그 밖의 조사 동작을 이식한다.
   - 대상: 커튼 43개, 엿보기 구멍 8개, 전등 스위치, fswitch, 표지판, 슬롯머신, 나노 제작기, 복제 탱크, 알주머니, 받침대, 포털.
-- [x] **W04** [땅 파기](src/iuse.cpp)를 이식한다. 구덩이 메우기, 수로, 곡괭이, 착암기와 잔해 치우기가 대상이다.
-- [x] **W06** [금고 따기와 전자 총기 금고](src/iexamine.cpp)를 이식한다. CRT는 잠긴 금고를 SEALED로 막는다.
+- [x] **W04** [땅 파기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse.cpp)를 이식한다. 구덩이 메우기, 수로, 곡괭이, 착암기와 잔해 치우기가 대상이다.
+- [x] **W06** [금고 따기와 전자 총기 금고](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iexamine.cpp)를 이식한다. CRT는 잠긴 금고를 SEALED로 막는다.
   - v0.210.0까지 합친 부분: 쇠지렛대, 자물쇠와 금고 따기, Train 8(`w-hacking`).
-- [x] **W07** [자판기, 현금인출기와 주유기 결제](src/iexamine.cpp)를 이식한다. CRT는 이 가구를 배치만 한다.
-- [x] **W08** [지도를 읽어 지역을 공개](src/iuse_actor.cpp)한다. `reveal_map`은 16개이다.
+- [x] **W07** [자판기, 현금인출기와 주유기 결제](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iexamine.cpp)를 이식한다. CRT는 이 가구를 배치만 한다.
+- [x] **W08** [지도를 읽어 지역을 공개](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse_actor.cpp)한다. `reveal_map`은 16개이다.
 - [x] **W09** mapgen의 남은 부분을 이식한다 (`w-mapgen-rules`, `w-mapgen-levels`).
   - 대상: 이웃 조건, 지원하지 않는 팔레트, 절차적 다층 배치, `predecessor_mapgen` 레코드 47개.
   - 차량 배치: 기호로 차량을 놓는 `vehicles`(mapgen 73개, 팔레트 8개)와 중첩 mapgen의 `place_vehicles` 레코드 55개.
   - CRT: `om_terrain`이 있는 레코드의 `place_vehicles`만 배치한다. 기호와 중첩 mapgen의 차량 요청, 낙서와 표지판의 글, 단말기와 주유량은 칸마다 보존하지만 쓰는 화면이 없다. 위아래로 이어 만든 일부 층은 이 기록이 없다.
   - v0.210.0까지 합친 부분: mapgen의 글, 단말기와 주유량 보존, 기호와 중첩 mapgen의 차량 배치, 이웃 조건(`neighbors`/`connections`/`else_chunks`), `predecessor_mapgen` 47개와 다리/지뢰밭(`w-mapgen-rules`, `366105bb24`), 절차적 다층 배치(`w-mapgen-levels`) 완료.
 - [x] **W10** 다른 층을 직접 보는 시야를 이식한다 (`w-open-view`).
-- [x] **W11** [지도 특수 요소](src/mapgen/map_extras.cpp)를 이식한다. `map_extra`는 68개이다.
+- [x] **W11** [지도 특수 요소](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mapgen/map_extras.cpp)를 이식한다. `map_extra`는 68개이다.
   - 대상: 추락한 헬기와 항공기, 지뢰밭, 보급 투하, 도로 봉쇄, 군인과 과학자 시신, 포털, 구덩이, 말벌과 거미가 차지한 집.
   - CRT: 지역을 만들 때 `map_extra`를 읽지 않는다.
   - v0.210.0까지 합친 부분: 지도 특수 요소의 뼈대와 update_mapgen, 난파선(`w-extras-wrecks`, `6a98711927`), Train 7(`w-extras-nature`).
-- [x] **W12** [불이 물건과 지형을 태우게](src/map/map_field.cpp) 한다.
+- [x] **W12** [불이 물건과 지형을 태우게](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/map/map_field.cpp) 한다.
   - BN: 불은 칸의 물품을 연료로 태운다. 탈 수 있는 가구와 벽을 없애고, 연료가 있으면 오래 타며 커진다. 위층으로도 번진다.
   - CRT: 불은 가연성 칸으로 번지지만 물품, 가구와 벽은 그대로 남는다. 수명은 연료와 관계없이 줄어든다.
   - 불에 닿은 탄약도 터진다. `COOKOFF` 탄약은 76개이다.
   - v0.210.0까지 합친 부분: 물품과 지형을 태우는 불, Train 7(`w-cookoff`).
-- [x] **W13** 새로 생성한 지역의 [컴퓨터 단말기](src/computer_session.cpp)를 쓰게 한다 (`w-console-actions`).
+- [x] **W13** 새로 생성한 지역의 [컴퓨터 단말기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/computer_session.cpp)를 쓰게 한다 (`w-console-actions`).
   - BN: mapgen 레코드 96개가 명령과 보안을 가진 단말기를 놓는다.
   - CRT: `t_console`만 놓고 명령과 보안을 버린다. 연구소 방화벽과 무기고, 의뢰, 가져온 저장의 단말기만 작동한다.
   - v0.210.0까지 합친 부분: 단말기 화면과 기본 명령, 단말기 해킹과 실패의 대가, 연구소·벙커 단말기 명령 및 Amigara(`w-console-actions`) 완료.
-- [x] **W14** 과학자 카드 외의 [카드 판독기](src/iexamine.cpp)와 판독기 해킹을 이식한다. 군용, 산업용, Hub 01, 푸드플레이스와 `cardreader_plutgen` 판독기가 대상이다. CRT는 `t_card_science`만 연다.
-- [x] **W15** [유체 그리드](src/fluid_grid.cpp)의 배관과 설비를 이식한다.
+- [x] **W14** 과학자 카드 외의 [카드 판독기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iexamine.cpp)와 판독기 해킹을 이식한다. 군용, 산업용, Hub 01, 푸드플레이스와 `cardreader_plutgen` 판독기가 대상이다. CRT는 `t_card_science`만 연다.
+- [x] **W15** [유체 그리드](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/fluid_grid.cpp)의 배관과 설비를 이식한다.
   - 대상: 싱크대, 욕조와 샤워기, 정수기, 전기 우물 펌프, 빗물받이, 배관 연결.
   - CRT: 배관된 저장 탱크만 24×24칸 안에서 연결한다.
-- [x] **W17** [난간에서 뛰어넘기와 내려가기](src/iexamine.cpp), 밧줄과 갈고리를 이식한다. CRT는 정해진 건물의 가장자리에서만 오르내린다.
-- [x] **W18** [경보가 달린 문과 유리](src/map/map.cpp)를 이식한다. ALARMED 지형과 가구는 9개이다.
+- [x] **W17** [난간에서 뛰어넘기와 내려가기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iexamine.cpp), 밧줄과 갈고리를 이식한다. CRT는 정해진 건물의 가장자리에서만 오르내린다.
+- [x] **W18** [경보가 달린 문과 유리](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/map/map.cpp)를 이식한다. ALARMED 지형과 가구는 9개이다.
   - BN: 부수거나 쏘면 경보음이 나고, 뒤에 감시 로봇이 올 수 있다.
   - CRT: 경보 없이 부서진다.
-- [x] **W21** [예약된 사건](src/timed_event.cpp)을 이식한다 (`w-temple`, `w-console-actions`).
+- [x] **W21** [예약된 사건](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/timed_event.cpp)을 이식한다 (`w-temple`, `w-console-actions`).
   - 대상: 사원의 개방·침수·괴물 출현(TEMPLE_*), SPAWN_WYRMS, AMIGARA.
   - CRT: 사건의 대기열과 WANTED, ROBOT_ATTACK, ROOTS_DIE, DIM, ARTIFACT_LIGHT의 결과는 있다. 사건을 시작하는 단말기, 경보, 해킹, 트리피드 심장과 유물이 없어 플레이 중에는 일어나지 않는다.
 
 ### 차량
 
-- [x] **V01** [차량 문 열고 닫기](src/vehicle/vehicle_use.cpp)를 이식한다. OPENABLE 부품은 17개이다. CRT는 차량 장치를 등록하는 목록과 공용 부품 파손만 갖췄다. OBSTACLE 부품은 늘 길을 막는다.
+- [x] **V01** [차량 문 열고 닫기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/vehicle/vehicle_use.cpp)를 이식한다. OPENABLE 부품은 17개이다. CRT는 차량 장치를 등록하는 목록과 공용 부품 파손만 갖췄다. OBSTACLE 부품은 늘 길을 막는다.
   - v0.210.0까지 합친 부분: 차량 확장 지점과 공용 부품 파손, 차량 문과 통행 규칙, 차 안 보행과 동승석(`veh-access-seats`, `c87ffb3285`), Train 6(`veh-door-fittings`).
-- [x] **V02** [순항 제어, 자동 조종의 따라오기와 순찰, 원격 조작](src/vehicle/vehicle_use.cpp)과 [자율 주행](src/vehicle/vehicle_autodrive.cpp)을 이식한다.
-- [x] **V03** [차량 포탑](src/vehicle/turret.cpp)의 조준, 자동 사격과 탄약 공급을 이식한다.
-- [x] **V05** [엔진 시동 시간, 냉간 시동과 시동 실패](src/vehicle/vehicle_use.cpp)를 이식한다 (`veh-ignition`, `a29bd8186a`).
-- [x] **V06** [보안 장치, 도난 경보와 점화선 직결](src/vehicle/vehicle_use.cpp)을 이식한다 (`veh-ignition`, `a29bd8186a`).
-- [x] **V07** [수상·회전익·레일 차량](src/vehicle/vehicle.cpp)과 미끄러짐을 이식한다. FLOATS 부품은 11개, ROTOR 부품은 3개이다. CRT는 이런 차량의 속도를 0으로 둔다.
-- [x] **V08** [경적과 음향 장치](src/vehicle/vehicle_use.cpp), [손으로 차량 밀고 끌기](src/vehicle/vehicle_grab.cpp)를 이식한다.
+- [x] **V02** [순항 제어, 자동 조종의 따라오기와 순찰, 원격 조작](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/vehicle/vehicle_use.cpp)과 [자율 주행](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/vehicle/vehicle_autodrive.cpp)을 이식한다.
+- [x] **V03** [차량 포탑](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/vehicle/turret.cpp)의 조준, 자동 사격과 탄약 공급을 이식한다.
+- [x] **V05** [엔진 시동 시간, 냉간 시동과 시동 실패](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/vehicle/vehicle_use.cpp)를 이식한다 (`veh-ignition`, `a29bd8186a`).
+- [x] **V06** [보안 장치, 도난 경보와 점화선 직결](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/vehicle/vehicle_use.cpp)을 이식한다 (`veh-ignition`, `a29bd8186a`).
+- [x] **V07** [수상·회전익·레일 차량](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/vehicle/vehicle.cpp)과 미끄러짐을 이식한다. FLOATS 부품은 11개, ROTOR 부품은 3개이다. CRT는 이런 차량의 속도를 0으로 둔다.
+- [x] **V08** [경적과 음향 장치](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/vehicle/vehicle_use.cpp), [손으로 차량 밀고 끌기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/vehicle/vehicle_grab.cpp)를 이식한다.
   - v0.210.0까지 합친 부분: 엔진 소음, 배기 연기와 경적, Train 6(`veh-shove`).
 - [x] **V09** 정비용 잭이 필요한 부품(NEEDS_JACKING 18개)의 작업 조건을 반영한다.
 - [x] **V10** 차량 생활 설비와 농업 부품을 이식한다.
   - 생활 설비: CRAFTER 15, WORKBENCH 5, FAUCET 5, BED 3, CURTAIN, CAMERA, SHOWER, SPACE_HEATER, COOLER, 자전거 거치대.
   - 농업 부품: PLANTER, REAPER, PLOW, SCOOP.
 - [x] **V11** BN의 접이식 탈것 아이템(`unfold_vehicle` 7개)을 펼친다. CRT는 자기가 접은 차량만 펼친다.
-- [x] **V12** [동물 마구](src/monexamine.cpp)를 장착하고 해제한다.
-- [x] **V13** [탑승형 로봇으로 앞을 막은 차량을 민다](src/game.cpp). CRT는 탄 채로 차량 칸으로 가는 걸음을 막는다.
-- [x] **V15** 차량 칸을 걸어서 드나들고 [운전석이 아닌 좌석에 앉는다](src/map/map.cpp) (`veh-access-seats`, `c87ffb3285`).
+- [x] **V12** [동물 마구](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monexamine.cpp)를 장착하고 해제한다.
+- [x] **V13** [탑승형 로봇으로 앞을 막은 차량을 민다](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/game.cpp). CRT는 탄 채로 차량 칸으로 가는 걸음을 막는다.
+- [x] **V15** 차량 칸을 걸어서 드나들고 [운전석이 아닌 좌석에 앉는다](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/map/map.cpp) (`veh-access-seats`, `c87ffb3285`).
   - BN: 막히지 않은 차량 칸을 걸어서 지난다. 좌석에 서면 탑승한다.
   - 후속: `view/campaign.rs:158,467`의 BN 테두리 사이드바는 아직 동승자에게 `"$B 하차"` / `"$B exit"`만 보여 준다(지도 바/메뉴는 `"$B 운전대·하차"` / `"B 운전대 잡기"` 표시).
-- [x] **V17** 부서진 [차량 연료 탱크의 누출과 폭발](src/vehicle/vehicle.cpp)을 이식한다.
+- [x] **V17** 부서진 [차량 연료 탱크의 누출과 폭발](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/vehicle/vehicle.cpp)을 이식한다.
   - BN: 부서진 탱크의 액체 연료는 주변 칸으로 샌다. 탱크가 피해를 받으면 연료의 양에 따라 폭발할 수 있다.
   - CRT: 연료 탱크가 부서지면 연료만 없앤다.
 
 ### 동물과 로봇
 
-- [x] **A01** [로봇 전용 공격](src/monattack.cpp)과 반응 대사를 이식한다.
+- [x] **A01** [로봇 전용 공격](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monattack.cpp)과 반응 대사를 이식한다.
   - 공격: COPBOT, RIOTBOT, MULTI_ROBOT, FLAMETHROWER, SEARCHLIGHT, 간호 로봇의 CHECK_UP·ASSIST·OPERATE, SCIENCE.
   - 대사와 신고: PHOTOGRAPH, PARROT, PARROT_AT_DANGER.
-- [x] **A03** [로봇 배치와 끄기](src/monexamine.cpp)의 남은 부분을 이식한다.
+- [x] **A03** [로봇 배치와 끄기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monexamine.cpp)의 남은 부분을 이식한다.
   - 메뉴 훅: `on_monster_get_examine_menu_entries`, `on_monster_examine_menu_entry`.
   - 배치: 던진 로봇 물품의 작동, 활성 상태, `RADIO_MOD`, `place_monster_override`, 배양조가 남았다.
   - 메뉴: 동작 20종을 반려동물·로봇 목록에 등록했다. 목록에서 먹이 주기, 가방에 넣고 꺼내기와 우유 붓기는 남았다. 이 동작은 이동 메뉴에 있다.
@@ -2329,42 +2330,42 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
   - BN: `pet_carrier`, `petpack`, `livestock_carrier`, CAPTURE_MONSTER_ACT/VEH가 있다.
   - CRT: 클레어 의뢰의 닭장 속 고양이만 다룬다. 다른 운반함 속 동물은 가져오기에서 거부한다.
   - v0.210.0까지 합친 부분: 운반함과 일반 포획, 운반함 가져오기(`animal-carrier-import`, `f2a60bffef`), Train 5(`animal-carrier-vehicle`).
-- [x] **A06** [좀비 노예](src/activity_handlers.cpp) 만들기와 처치, 애완동물 도축을 이식한다. 밀기는 반려동물용으로 이미 구현했다.
-- [x] **A07** [낚시, 통발과 물고기 개체수](src/iuse.cpp)를 이식한다(`6a55b24302`). 5시간 활동 낚시(초당 투척·시간당 생존 훈련·시각 장애 체크), 통발 배치·수거(3시간 후 0~4마리)와 남은 시간 표시를 넣었다. (`b-active-tools` 메모: `age > 0`인 `resume_fish_trap`에서 `died_at = set_at + second < z.arrived`가 될 수 있으므로 `restore.rs:290` 검증 시 유의한다.)
-- [x] **A08** 반려동물의 [무작위 배회](src/monmove.cpp)와, 주민·환각에게 [먹이 주기](src/iuse.cpp)를 이식한다. CRT의 우호 개체는 쫓을 적이나 따라갈 생존자가 없으면 제자리에 머문다.
+- [x] **A06** [좀비 노예](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/activity_handlers.cpp) 만들기와 처치, 애완동물 도축을 이식한다. 밀기는 반려동물용으로 이미 구현했다.
+- [x] **A07** [낚시, 통발과 물고기 개체수](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse.cpp)를 이식한다(`6a55b24302`). 5시간 활동 낚시(초당 투척·시간당 생존 훈련·시각 장애 체크), 통발 배치·수거(3시간 후 0~4마리)와 남은 시간 표시를 넣었다. (`b-active-tools` 메모: `age > 0`인 `resume_fish_trap`에서 `died_at = set_at + second < z.arrived`가 될 수 있으므로 `restore.rs:290` 검증 시 유의한다.)
+- [x] **A08** 반려동물의 [무작위 배회](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/monmove.cpp)와, 주민·환각에게 [먹이 주기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse.cpp)를 이식한다. CRT의 우호 개체는 쫓을 적이나 따라갈 생존자가 없으면 제자리에 머문다.
 
 ### 주민, 의뢰와 세력
 
-- [x] **N01** [대화](src/npctalk.cpp) 전체 트리와 진행 상태를 이식한다.
+- [x] **N01** [대화](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/npctalk.cpp) 전체 트리와 진행 상태를 이식한다.
   - BN: `talk_topic`은 1,065개이다.
   - CRT: 주제, 조건과 효과를 해석하지만 답변을 고르는 화면이 없어 첫 인사말만 보인다. `u_male`처럼 지원하지 않는 조건도 있다. 의뢰 177개 중 163개만 대화로 보이고, 직접 시작할 수 있는 의뢰는 175개이다. 가져올 때 다른 대화 진행은 초기화한다.
   - v0.210.0까지 합친 부분: BN 대화 주제, 조건과 효과의 해석기, 전체 대화 트리를 고르는 화면, Train 5(`npc-dialogue-progress`).
-- [x] **N03** 의뢰 지도 갱신의 남은 부분을 이식한다. 대상은 본부 [승강기](src/iexamine_elevator.cpp)의 차량 운반과 외곽 철도 연결부, 무너진 빌딩의 연쇄 붕괴와 잔해 전리품이다.
-- [x] **N04** 가져온 [주민](src/savegame_json.cpp)의 남은 상태를 읽는다.
+- [x] **N03** 의뢰 지도 갱신의 남은 부분을 이식한다. 대상은 본부 [승강기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iexamine_elevator.cpp)의 차량 운반과 외곽 철도 연결부, 무너진 빌딩의 연쇄 붕괴와 잔해 전리품이다.
+- [x] **N04** 가져온 [주민](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/savegame_json.cpp)의 남은 상태를 읽는다.
   - 대상: 몸통 외 부위의 체력, 나머지 효과, 생체 장치, 변이, 동료 규칙(`rules`), 경비 위치, 재입고 시각(`restock`)과 동료 임무.
   - CRT: 몸통 체력, 허기·갈증·피로, 기술, 무술, 주문, 장비와 빚을 읽는다. 효과는 `webbed`와 `asked_to_train`, 변이는 WEB_WALKER만 읽는다.
   - v0.210.0까지 합친 부분: 주민의 부위별 체력, 효과와 규칙, BN 저장에서 주민의 몸 상태 읽기, Train 5(`npc-starting-gear`).
 - [x] **N05** 활동 대기열(`backlog`)을 복원한다.
-  - BN: 중단한 활동을 [대기열](src/character.cpp)에 쌓고 같은 활동을 다시 시작하면 이어 간다. `no_resume` 활동은 이어 가지 않는다.
+  - BN: 중단한 활동을 [대기열](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)에 쌓고 같은 활동을 다시 시작하면 이어 간다. `no_resume` 활동은 이어 가지 않는다.
   - CRT: 맨 앞의 ACT_TRAIN, ACT_PLAY_WITH_PET과 ACT_TRAIN_PET만 읽는다. ACT_READ 등 나머지는 버린다.
   - 반대 클래스를 이미 가진 생존자에게는 그 주문 수업을 제안하지 않는다. BN도 같다. 클래스가 없는 생존자의 수업은 `npc-class-lesson`이 다룬다.
 - [x] **N06** 가져온 지역 밖에 있는 동료와 의뢰를 이어 간다 (`npc-distant-followers`).
-- [x] **N07** [주민이 공격받을 때의 판정](src/creature.cpp)을 이식한다.
+- [x] **N07** [주민이 공격받을 때의 판정](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/creature.cpp)을 이식한다.
   - v0.210.0(`npc-defense`)부터 주민도 회피하고, 맞은 부위의 방어구로 피해를 줄이며, 출혈과 부위별 체력을 갖는다. 이전 저장의 규칙은 그대로 둔다.
-- [x] **N08** [주민의 전투와 생존 행동](src/npcmove.cpp)을 이식한다.
+- [x] **N08** [주민의 전투와 생존 행동](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/npcmove.cpp)을 이식한다.
   - BN: 위험을 평가해 싸우거나 달아난다. 무기를 고르고, 사격과 재장전을 하고, 자신과 동료를 치료하고, 먹고, 물건을 줍는다.
   - v0.210.0까지 합친 부분: 위험 판단, 도주와 무기 선택(`npc-combat-threat`, `406fee9b04`), 자연 회복·치료·식사와 줍기(`npc-survival`, `f30cd9866c`; `eff_fun_bleed` 통증 포함), 사격과 재장전(`npc-combat-shooting`), Train 5(`npc-starting-gear`).
-- [x] **N09** [동료 명령과 행동 규칙](src/npctalk.cpp)을 이식한다 (`npc-orders`, `npc-work`, `npc-direct-control`).
+- [x] **N09** [동료 명령과 행동 규칙](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/npctalk.cpp)을 이식한다 (`npc-orders`, `npc-work`, `npc-direct-control`).
   - BN: 교전 범위, 조준, 총기 사용과 수면 규칙을 정한다. 지정한 곳으로 보내고, 장비를 건네고, 제작·건설·채광·벌목·도축·농사 같은 [작업](data/json/npcs/TALK_COMMON_ALLY.json)을 맡긴다. 동료를 직접 조종할 수도 있다.
   - CRT: 동행, 경비, 정착과 채집만 지시한다.
-- [x] **N10** 적대적이지 않은 [주민을 공격](src/melee.cpp)하고 무기를 빼앗는 동작을 이식한다. CRT는 이미 적대적인 주민만 공격할 수 있고, 그 밖의 주민과는 자리를 바꾸거나 대화한다.
-- [x] **N11** [무작위 주민](src/game.cpp)을 생성한다 (`npc-random`).
+- [x] **N10** 적대적이지 않은 [주민을 공격](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/melee.cpp)하고 무기를 빼앗는 동작을 이식한다. CRT는 이미 적대적인 주민만 공격할 수 있고, 그 밖의 주민과는 자리를 바꾸거나 대화한다.
+- [x] **N11** [무작위 주민](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/game.cpp)을 생성한다 (`npc-random`).
   - BN: RANDOM_NPC 옵션을 켜면 한 시간마다 확률을 굴려 주변에 새 생존자를 만들고 의뢰를 하나 준다. 이 옵션은 기본으로 꺼져 있다. 빈도는 NPC_DENSITY로 정한다.
   - CRT: 지도와 의뢰에 정해진 주민만 놓는다.
 
 ### 마법, 변이와 생체 장치
 
-- [x] **M01** [주문 효과](src/magic/magic_spell_effect.cpp)의 나머지 104개를 이식한다.
+- [x] **M01** [주문 효과](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/magic/magic_spell_effect.cpp)의 나머지 104개를 이식한다.
   - 지원 범위: 기본 데이터와 Magical Nights의 288개 중 184개이다. 웨이브 1 이전의 캠페인은 180개를 유지한다.
   - 없는 효과: `charm_monster`, `timed_event`, `translocate`, `summon_vehicle`, `flashbang`, `explosion`, `mod_moves`, `morale`, `mutate`, `bash`, `vomit`, `map`. 정의는 읽고 검증하지만 실행하지 않는다.
   - 함정 주문의 `onfire`, `heavysnare`, `emp`와 AEA_BUGS의 `pet` 효과도 없다.
@@ -2372,39 +2373,39 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 - [x] **M02** 가져오기에서 빠지는 [생체 모듈과 변이 상태](crates/crt-core/src/world/bn_save/progress.rs)를 읽는다.
   - CRT: 지원하는 장치의 켜짐, 발전기의 시동·자동 시작 값과 연료는 읽는다.
   - 지원하지 않는 모듈은 버리고, 장치 탄약과 나머지 작동 상태는 초기화한다. 변이는 이름만 남기고 켜짐과 타이머를 초기화한다.
-- [x] **M03** [균류·마를로스 섭취](src/iuse.cpp)를 이식한다. MYCUS, MARLOSS*, DATURA, HONEYCOMB이 대상이다.
+- [x] **M03** [균류·마를로스 섭취](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/iuse.cpp)를 이식한다. MYCUS, MARLOSS*, DATURA, HONEYCOMB이 대상이다.
 - [x] **M04** 차원 이동, 포켓 차원, 포털과 translocator를 이식한다. CRT는 다른 차원의 저장을 거부한다.
-- [x] **M05** [생체 장치](src/bionics.cpp)의 나머지 효과를 이식한다.
+- [x] **M05** [생체 장치](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/bionics.cpp)의 나머지 효과를 이식한다.
   - 전투: 사격 장치(bio_laser, bio_railgun, bio_chain_lightning), bio_shockwave, bio_ads, bio_uncanny_dodge, bio_time_freeze.
   - 생존: bio_recycler, bio_water_extractor, bio_purifier, bio_blood_filter, bio_leukocyte, bio_radscrubber.
   - 감각과 이동: bio_ground_sonar, bio_scent_mask, bio_earplugs, bio_teleport, bio_probability_travel, bio_magnet.
   - 결함: bio_itchy, bio_shakes, bio_spasm, bio_trip.
   - CRT: 이 장치는 수술 대상이 아니고, 가져올 때 버린다.
   - v0.210.0까지 합친 부분: 생체 장치 지원표, 생존 장치와 결함, 감각 장치(`sm-bionic-senses`), Train 5(`sm-bionic-combat`).
-- [x] **M06** 변이의 [자연 방어구](src/character.cpp)와 [자연 공격](src/melee.cpp)을 이식한다 (`sm-natural-body`, `50787fec49`).
+- [x] **M06** 변이의 [자연 방어구](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)와 [자연 공격](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/melee.cpp)을 이식한다 (`sm-natural-body`, `50787fec49`).
   - BN: 비늘, 키틴, 나무껍질, 털 같은 `armor`는 38개이다. 송곳니, 뿔, 꼬리, 촉수의 추가 타격인 `attacks`는 27개이다. `encumbrance_always`는 19개이다.
   - v0.210.0에서 `SHELL2`는 켜진 동안 BN처럼 몸통만 막는다. 산성 방울(`ACIDSPLASH`)과 차량 충돌의 `LIGHT_BONES`/`HOLLOW_BONES`는 범위 밖이다.
-- [x] **M07** [변이 능력](src/mutation.cpp)의 나머지를 이식한다.
+- [x] **M07** [변이 능력](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mutation.cpp)의 나머지를 이식한다.
   - BN: `active` 변이는 28개이다. 그중 2개는 `obsoletion`에 있다.
   - CRT: 발광, 거미줄과 밧줄·덩굴 생성, M_BLOOM, 구토, WINGS_INSECT와 SHELL2만 켤 수 있다.
   - BARBS의 가시 발사, SLIMESPAWNER, M_FERTILE, M_PROVENANCE, HIBERNATE, RUMINANT와 GRAZER의 풀 먹기, ANTENNAE의 감지와 나머지 날개가 남았다. `transform`으로 SUBDERMALARMOR와 CHIMERAARMOR를 오가는 능력도 없다.
 
 ### BN 저장 가져오기
 
-- [x] **B01** [진행 중인 활동](src/savegame_json.cpp)을 가져온다 (`b-activity-work`, `d227474f12`, `b-craft-in-progress-import`, `6797a44b37`).
-- [x] **B02** [진행 중인 제작물](src/item.cpp)(`craft_data`)을 재료, 진행도와 함께 가져온다 (`b-craft-in-progress-import`, `6797a44b37`).
+- [x] **B01** [진행 중인 활동](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/savegame_json.cpp)을 가져온다 (`b-activity-work`, `d227474f12`, `b-craft-in-progress-import`, `6797a44b37`).
+- [x] **B02** [진행 중인 제작물](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/item.cpp)(`craft_data`)을 재료, 진행도와 함께 가져온다 (`b-craft-in-progress-import`, `6797a44b37`).
 - [x] **B04** 작동 중인 도구와 비식품 타이머를 이어 간다. 지금은 버린다. 점화된 폭발물은 남은 신관 시간으로 가져온다. 가스, 화염, 섬광 수류탄은 효과가 없어 터지지 않는다.
 - [x] **B05** 숨은 독·환각 식품, 방사능·오염 식품과 오염된 탱크 액체를 가져온다(`725534a461`). 숨은 독은 먹기 전 드러나지 않고, 나누거나 빈 용기에 따르거나 제작해도 오염을 유지한다.
-- [x] **B06** 고체가 든 [밀봉 통조림](src/savegame_json.cpp)을 밀봉한 채 가져온다 (`b-sealed-cans`, `173606e4b3`).
-- [x] **B07** 몬스터의 남은 상태를 [가져온다](src/savegame_json.cpp).
+- [x] **B06** 고체가 든 [밀봉 통조림](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/savegame_json.cpp)을 밀봉한 채 가져온다 (`b-sealed-cans`, `173606e4b3`).
+- [x] **B07** 몬스터의 남은 상태를 [가져온다](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/savegame_json.cpp).
   - 대상: 지원하지 않는 효과, 지원하지 않는 특수 공격의 타이머, 소환 시한(`summon_time_limit`), `dragged_foe_id`, `stair_monsters`, `wander_pos_abs`, 총이 없는 적대 몬스터의 밀린 행동점, 개체의 세력(`faction`), 수중 여부(`underwater`), `fish_population`과 `baby_timer`.
   - CRT: 일시 우호 시간과 지원하는 특수 공격·총기의 타이머는 [읽는다](crates/crt-core/src/world/bn_save/monsters.rs). 지원하지 않는 효과와 타이머는 알림을 남기고, 소환 시한, 끌고 가던 대상, 계단 추격과 배회 목표는 알림 없이 버린다.
-- [x] **B09** 차량의 남은 상태를 [가져온다](src/savegame_json.cpp).
+- [x] **B09** 차량의 남은 상태를 [가져온다](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/savegame_json.cpp).
   - 대상: 비연료 부품 내용물(포탑 탄약, 원자로 연료 포함), 열린 문, 거치대에 실은 차량(`carry`), 견인 상태, 경보, 차량 안 구역, 혈흔, 승무원, 라벨, 소환 차량 시한, 다층 차량 피벗, 켜 둔 조명과 장치.
   - 지금: 다층 피벗과 깊은 물 위의 배에 탄 생존자는 거부하고, 조명은 끈 상태로 가져온다. 켜 둔 부품은 냉장·냉동 부품만 이어 간다. 문, 거치 차량, 견인, 경보, 구역과 라벨은 알림 없이 버린다.
 - [x] **B10** 서브맵 상태를 가져온다. 건설 중인 구조물, 낙서, 냄새, 지도 기억(`.mm1`), 개관도 메모와 함정 지식이 대상이다.
   - v0.210.0까지 합친 부분: 건설 중인 구조물과 지도 기억(`b-map-memory`), Train 6(`b-map-records`).
-- [x] **B11** [활성 타일](src/active_tile_data.cpp)과 [유체 그리드](src/fluid_grid.cpp)의 저장 상태를 가져온다.
+- [x] **B11** [활성 타일](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/active_tile_data.cpp)과 [유체 그리드](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/fluid_grid.cpp)의 저장 상태를 가져온다.
   - 대상: 마지막 갱신 시각(`last_updated`) 이후의 발전과 충전, 연결된 차량, 그리드 링크와 포털의 대상, 카운트다운, 유체 그리드의 저장량과 연결.
   - CRT: 배터리 저장량과 오버맵 사이의 전력망 연결은 읽는다. 다른 활성 타일은 알림을 남기고 정의의 초기값으로 [다시 시작한다](crates/crt-core/src/world/bn_save/nearby/fixtures.rs).
   - v0.210.0까지 합친 부분: 활성 타일의 저장 상태, Train 7(`b-fluid-storage`).
@@ -2414,40 +2415,40 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 - [x] **B14** 월드 옵션을 더 읽는다. ROT_RATE, CONSTRUCTION_SCALING, CRAFTING_SPEED_MULT, ETERNAL_SEASON, RAD_MUTATION 등이 대상이다. CRT는 5개만 읽는다.
 - [x] **B16** 오래된 저장 버전을 받아들인다 (`b-old-versions`). 능력치는 1–100을 받는다.
 - [x] **B17** 마모를 정확히 가져온다 (`b-exact-wear`, `29f75a3c7f`). 부분 마모를 반올림하지 않고, 장착 탄창과 액체 용기의 마모도 읽는다.
-- [x] **B18** [단말기 명령](src/computer.h) 49종을 가져온다. CRT는 3종만 가져오고 보안 단말기는 알림 없이 건너뛴다.
-- [x] **B21** 생존자의 부위별 [체온, 젖음과 동상 진행도](src/game/bodypart.cpp)를 가져온다 (`b-body-climate`, `55d6380c3f`).
-- [x] **B22** 물품에 저장된 [변수](src/savegame_json.cpp)(`item_vars`)를 화면에 보이고 사용한다 (`b-item-labels`, `5c09e3a6c8`).
-- [x] **B23** 모드가 저장한 Lua 값을 가져온다. 월드의 [`lua_state.json`](src/catalua.cpp)과 캐릭터 변수(`values`)가 대상이다. CRT는 [`npctalk_var_`로 시작하는 변수](crates/crt-core/src/world/bn_save/nearby/journal.rs)만 읽어 RPG 모드의 레벨과 경험치 등을 알림 없이 버린다.
-- [x] **B24** 세력의 식량(`food_supply`)과 세력 사이의 관계(`relations`)를 [가져온다](src/savegame_json.cpp). 지금은 알림 없이 버린다. 가구와 지형에 저장된 변수(`furniture_vars`, `terrain_vars`)는 가져와 보관한다.
+- [x] **B18** [단말기 명령](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/computer.h) 49종을 가져온다. CRT는 3종만 가져오고 보안 단말기는 알림 없이 건너뛴다.
+- [x] **B21** 생존자의 부위별 [체온, 젖음과 동상 진행도](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/game/bodypart.cpp)를 가져온다 (`b-body-climate`, `55d6380c3f`).
+- [x] **B22** 물품에 저장된 [변수](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/savegame_json.cpp)(`item_vars`)를 화면에 보이고 사용한다 (`b-item-labels`, `5c09e3a6c8`).
+- [x] **B23** 모드가 저장한 Lua 값을 가져온다. 월드의 [`lua_state.json`](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/catalua.cpp)과 캐릭터 변수(`values`)가 대상이다. CRT는 [`npctalk_var_`로 시작하는 변수](crates/crt-core/src/world/bn_save/nearby/journal.rs)만 읽어 RPG 모드의 레벨과 경험치 등을 알림 없이 버린다.
+- [x] **B24** 세력의 식량(`food_supply`)과 세력 사이의 관계(`relations`)를 [가져온다](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/savegame_json.cpp). 지금은 알림 없이 버린다. 가구와 지형에 저장된 변수(`furniture_vars`, `terrain_vars`)는 가져와 보관한다.
 
 ### 화면과 조작
 
-- [x] **U01** [구역](src/clzones.cpp)에서 하는 자동 작업을 이식한다. MOVE_LOOT, TIDY_UP, MULTIPLE_*, FETCH_REQUIRED가 대상이다. CRT는 구역을 만들고 고치고 가져오기만 한다.
+- [x] **U01** [구역](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/clzones.cpp)에서 하는 자동 작업을 이식한다. MOVE_LOOT, TIDY_UP, MULTIPLE_*, FETCH_REQUIRED가 대상이다. CRT는 구역을 만들고 고치고 가져오기만 한다.
   - v0.210.0까지 합친 부분: 구역 관리자, 물품 자동 정리와 재료 가져오기, Train 5(`ui-multi-work-farm`), Train 7(`ui-multi-work-build`, `ui-multi-work-gather`).
-- [x] **U02** [자동 줍기](src/auto_pickup.cpp) 규칙, 안전 모드, 인벤토리 문자, 즐겨찾기와 지도 메모를 이식한다. CRT의 `--manual-pickup`은 다른 기능이다.
+- [x] **U02** [자동 줍기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/auto_pickup.cpp) 규칙, 안전 모드, 인벤토리 문자, 즐겨찾기와 지도 메모를 이식한다. CRT의 `--manual-pickup`은 다른 기능이다.
   - 자동 이동: 그래픽 화면에서는 본 칸을 눌러 걸어간다. 개관도에서 목적지를 골라 여러 지역을 지나는 이동은 남았다.
-- [x] **U03** 물품, 몬스터, 특성과 대화의 [번역](src/translations.cpp)을 불러온다 (`ui-translation-apply`, 325번째 묶음).
+- [x] **U03** 물품, 몬스터, 특성과 대화의 [번역](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/translations.cpp)을 불러온다 (`ui-translation-apply`, 325번째 묶음).
   - BN: [언어](data/raw/languages.json) 13종을 지원하고 게임 데이터의 문장도 번역한다.
   - CRT: 한국어와 영어 화면 문구만 [코드에](crates/crt/src/view.rs) 있다. 한국어 물품 이름도 일부만 적어 두었고 나머지는 영어로 나온다.
   - v0.210.0까지 합친 부분: 번역 파일 읽기와 언어 13종, 전 화면·웹 UI 오프라인 PO/MO 번역 적용(`ui-translation-apply`) 완료.
-- [x] **U06** [시계, 온도계와 알람](src/handle_action.cpp)의 효과를 이식한다. BN은 시계가 있어야 정확한 시각을, 온도계가 있어야 기온을 보여 준다. 알람 시계로 잠에서 깰 시각을 정한다. CRT는 물품과 관계없이 시각을 보여 준다.
-- [x] **U07** 전투와 환경의 [효과음](src/sounds.cpp)과 외부 사운드팩을 이식한다. CRT의 그래픽 화면은 [메뉴 음 두 개와 내장 곡 하나](crates/crt/src/graphics/audio.rs)만 재생한다.
+- [x] **U06** [시계, 온도계와 알람](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/handle_action.cpp)의 효과를 이식한다. BN은 시계가 있어야 정확한 시각을, 온도계가 있어야 기온을 보여 준다. 알람 시계로 잠에서 깰 시각을 정한다. CRT는 물품과 관계없이 시각을 보여 준다.
+- [x] **U07** 전투와 환경의 [효과음](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/sounds.cpp)과 외부 사운드팩을 이식한다. CRT의 그래픽 화면은 [메뉴 음 두 개와 내장 곡 하나](crates/crt/src/graphics/audio.rs)만 재생한다.
 
 ### 모드와 Lua
 
-- [x] **L01** 지원하지 않는 [Lua 훅](src/catalua_hooks.cpp)과 API를 이식한다.
+- [x] **L01** 지원하지 않는 [Lua 훅](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/catalua_hooks.cpp)과 API를 이식한다.
   - BN: 훅은 68종, `game.*_functions` 표는 24종이다.
   - CRT: 훅 21종과 표 9종을 받는다. 일부 표는 정해진 모드에서만 동작한다. 모르는 훅을 등록하면 모드를 거부한다.
   - 남은 훅: 섭취, 착용·탈의, 효과, 이동, 공격·회피, 투척·사격, 주문, 제작·건설, 의뢰 시작과 종료 등 47종.
   - 남은 표: `examine`, `activity`, `mapgen`, `dialogue`, `recipe`, `spell`, `mutation`, `npc_ai` 등 15종.
   - v0.210.0까지 합친 부분: Lua 훅 68종의 이름, 순서와 호출, Train 5(`lua-creature-hooks`, `lua-data-tables-actions`, `lua-hook-bus-items`, `lua-world-hooks`), Train 7(`lua-data-tables-mapgen`).
 - [x] **L02** [BN 퍽](data/json/perks.json)과 저장의 `my_perks`를 이식한다.
-- [x] **L03** [CONSOLE_DESPAWN](src/computer_session.cpp)과 MECH_RECON_VISION의 동작을 이식한다.
+- [x] **L03** [CONSOLE_DESPAWN](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/computer_session.cpp)과 MECH_RECON_VISION의 동작을 이식한다.
 - [x] **L04** BN 본체의 [Lua 기능](data/json/preload.lua)을 이식한다. CRT는 본체 스크립트 중 `traps.lua`만 실행한다.
   - 특성: 어둠 공포, 폐소 공포, 광장 공포, 어수선함 혐오, 양모 알레르기.
   - 도구와 가구: 유물 분석기, 손상된 파일, CVD 장치, 제련로, 스프레이 캔의 색 선택, 샤워기와 욕조.
   - 그 밖: 요리 기술에 따른 음식 맛 보정, 대걸레를 들고 걸을 때의 자동 청소, 큰 폭발로 생기는 핵 균열, `bio_minirose`, 마를로스 전도사, `slimepit` 지형.
-- [x] **L05** 모드가 바꾸는 [게임 옵션](src/options.cpp)을 적용한다. `data/mods`에는 `EXTERNAL_OPTION`이 34개 있다.
+- [x] **L05** 모드가 바꾸는 [게임 옵션](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/options.cpp)을 적용한다. `data/mods`에는 `EXTERNAL_OPTION`이 34개 있다.
   - CRT: 옵션을 모드 순서대로 이름별로 모으고 효과가 없는 옵션의 이름을 알린다. 지구력, 욕구, 회복, 마나, 총기 분산 등 일부 옵션만 효과가 있다.
   - 남은 옵션: CBM_SLOTS_ENABLED, MANUAL_BIONIC_INSTALLATION, VEHICLE_LOCKS, NO_NPC_FOOD, BALANCED_MUTATIONS, DISABLE_ROBOT_RESPONSE, 균류 확산과 PATHFINDING_* 등.
 
@@ -2457,9 +2458,9 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
   - v0.210.0까지 합친 부분: 행동 통계(`misc-statistics-events`, `297aca2bcd`; 헤드샷, 사람 처치, 탑승 로봇/동료/소환수 처치 분리), Train 7(`misc-scores-memorial`).
 - [x] **X02** 소수 도구를 이식한다. WEATHER_TOOL, TOGGLE_UPS_CHARGING, CAMERA, gps_device, RADGLOVE, TOWEL, VOLTMETER, MOP, inscribe, paint_stuff, prospect_pick, dna_editor, BLOOD_DRAW, RADIO, sonar_scan, weigh_self, SOLARPACK, LADDER, HAIRKIT, reveal_contents 등이 대상이다.
   - CRT: VOLTMETER로 전력망을 잇고 끊는 기능은 가져온 저장에서만 작동한다.
-- [x] **X03** [기타 활동](src/activity_handlers.cpp)을 이식한다 (`misc-activities`, `items-power-armor`, `items-relic-active`). BURROW, TREE_COMMUNION, HAND_CRANK, CHURN, ARMOR_LAYERS, SCAN_BOOK, ENCHANT가 대상이다.
+- [x] **X03** [기타 활동](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/activity_handlers.cpp)을 이식한다 (`misc-activities`, `items-power-armor`, `items-relic-active`). BURROW, TREE_COMMUNION, HAND_CRANK, CHURN, ARMOR_LAYERS, SCAN_BOOK, ENCHANT가 대상이다.
   - CRT: 정해진 시간, 일출·일몰과 자정까지 기다리기, 숨 고르기와 날씨가 바뀔 때까지 기다리기는 된다.
-- [x] **X04** [일지](src/diary.cpp)와 [튜토리얼](src/gamemode_tutorial.cpp)을 이식한다 (`misc-diary`, `misc-tutorial`).
+- [x] **X04** [일지](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/diary.cpp)와 [튜토리얼](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/gamemode_tutorial.cpp)을 이식한다 (`misc-diary`, `misc-tutorial`).
 
 ### 의도적으로 다르게 두는 규칙
 
@@ -2552,7 +2553,7 @@ Rust 1.75.0에서 기본 시험 2,855건을 통과했다. `graphics`와 `lua` �
 - 감각·청력(`sm-senses`)은 `seconds <= 0`일 때 BN의 `shorten_effect`를 따르며 건강한 귀에 1초짜리 `deaf`를 넣지 않는다. 주민 청력 손상과 `PER_SLIME` 시간당 청력 상실은 없으며, `SMELLY`/`SMELLY2` 체취는 1바이트 상한을 두고 적외선 칸의 `can_see`는 `false`로 유지한다.
 - 대피소 충전기의 충전 비용은 CRT의 간소화된 규칙이다.
 - 새 규칙은 새로 시작한 캠페인과 새로 가져온 월드에만 적용한다. 진행 중인 게임은 새 버전에서 이어 해도 시작할 때의 규칙을 유지한다.
-- BN의 [방어 모드](src/gamemode_defense.cpp)는 버려진 기능이므로 이식하지 않는다.
+- BN의 [방어 모드](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/gamemode_defense.cpp)는 버려진 기능이므로 이식하지 않는다.
 - 한 월드에서 여럿이 함께 플레이하는 기능은 만들지 않는다. 단일 세션 순수 Rust 웹 서버(`crt --web`)와 관전자 모드(`?role=watch`)는 v0.210.0에 구현되었으며, 다중 로비·계정·인증·TLS 종단은 포트 범위 밖으로 둔다.
 
 ## 여러 단계에 걸친 작업

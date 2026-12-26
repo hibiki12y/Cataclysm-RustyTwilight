@@ -54,6 +54,10 @@ check-images:
 
 check: fmt-check lint check-web test
 
+# Serve the inherited data and mod reference locally.
+docs:
+    mdbook serve docs --hostname 127.0.0.1
+
 hooks-setup:
     prek install
 

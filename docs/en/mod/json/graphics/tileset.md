@@ -606,7 +606,6 @@ It may be hard to notice, but the pixels just below the character have been adju
 <img src="./img/uv_crouch.png" width="256" height="256">
 <img src="./img/uv_crouch_result.png" width="256" height="256">
 </details>
-</details>
 
 <details><summary>Lying Down</summary>
 This is dead simple. There are some small adjustements to the back to lie flatter, but this largely boils down to rotating the entire UV image and moving it down slightly.

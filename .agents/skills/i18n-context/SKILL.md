@@ -19,13 +19,12 @@ Use this when one English msgid has multiple meanings and a locale needs differe
 
 - Find every shared msgid before editing:
   - `rg -n 'msgid "<word>"|msgctxt .*\nmsgid "<word>"' lang/po/<lang>.po`
-  - `rg -n '"<word>"|translate_marker\( "<word>" \)|_\( "<word>" \)' data src`
-- Split meanings at the source, following #8729 and #8741:
-  - C++ runtime strings: `pgettext( "short specific context", "text" )`.
-  - C++ marker-only strings: `translate_marker_context( "short specific context", "text" )`.
+  - `rg -n -F '"<word>"' data crates`
+- Split meanings at the source. Keep the context through loading and display.
+  - For Rust, check `Text.context` and the lookup in `crates/crt/src/translate/catalog.rs`.
   - JSON translated strings: `{ "ctxt": "short specific context", "str": "text" }` or matching plural fields.
   - Snippet arrays: `{ "text": { "ctxt": "short specific context", "str": "text" } }`.
-  - If a JSON field is currently `std::string`, convert it to `translation` so contextual JSON can load.
+  - If a loader drops `ctxt`, preserve it and test two translations of the same msgid in one catalog.
 - Keep context names terse and UI-specific, e.g. `time format`, `map extra`, `music genre`, `damage type`.
 - Update `lang/po/<lang>.po` for each new `msgctxt`; do not rely on the old shared `msgstr`.
 - Preserve old uncontexted entries only when some source still uses the shared msgid.
@@ -36,8 +35,3 @@ Use this when one English msgid has multiple meanings and a locale needs differe
   - `msgfmt -f -c -o /tmp/ko.mo lang/po/ko.po`
   - `./tools/check_po_printf_format.py`
   - If JSON changed, run `./build-scripts/lint-json.sh`.
-
-## PR references
-
-- #8729 split ambiguous yes/no labels in C++ with `pgettext` and `translate_marker_context`.
-- #8741 split ambiguous animal/action/species/fish names in JSON with `ctxt` and updated PO entries.

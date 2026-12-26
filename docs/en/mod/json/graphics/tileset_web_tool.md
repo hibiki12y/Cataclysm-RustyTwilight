@@ -72,4 +72,4 @@ result.
   <pre id="tileset-log" style="white-space: pre-wrap; max-height: 22rem; overflow: auto;"></pre>
 </div>
 
-<script type="module" src="/tools/tileset_web_tool.js"></script>
+<script type="module" src="../../../tools/tileset_web_tool.js"></script>

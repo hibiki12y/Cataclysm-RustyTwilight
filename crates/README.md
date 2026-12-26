@@ -4,7 +4,7 @@
 
 CRT 0.210.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
 워크스페이스는 `crt-core`(결정적 시뮬레이션), `crt-kernel`(의존성·게임 규칙 0의 SoA 연산 커널), `crt`(터미널·SDL·웹 클라이언트) 세 크레이트로 구성됩니다.
-원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 `#![forbid(unsafe_code)]` 순수 안전 Rust만 필요하며, 선택 기능은 SDL2(`graphics`), Lua 5.4(`lua`), SQLite(`bn-sqlite`) 또는 SIMD 커널(`asm-kernels`)을 사용합니다.
+원본 C++ 엔진은 [보관 커밋](https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69)에서 확인할 수 있습니다. [호환성 검사](../tests/data/bn/README.md)는 원본 실행 결과를 사용합니다. 기본 빌드는 `#![forbid(unsafe_code)]` 순수 안전 Rust만 필요하며, 선택 기능은 SDL2(`graphics`), Lua 5.4(`lua`), SQLite(`bn-sqlite`) 또는 SIMD 커널(`asm-kernels`)을 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
 ## 타일 창에서 플레이하기
@@ -903,7 +903,7 @@ cargo run --quiet --locked -- --load noise-v063.json --replay '~3'
 
 웨이브 1의 [지하 무리](crt-core/src/world/lifecycle/migration/hordes/underground.rs)는 하수도(z -1)와 지하철(z -2)의 무리를 따로 저장하고 별도 난수열을 씁니다. 지상 무리의 난수 순서는 그대로입니다. 뚫린 지역만 지나며 암반은 돌아갑니다.
 
-BN 월드를 가져올 때는 오버맵에 저장된 [무리](crt-core/src/world/bn_save/nearby/hordes.rs)도 읽습니다. 저장된 구획에 있는 `horde` 그룹만 가져오고, 구획 밖 그룹과 일반 그룹은 건너뜁니다. 그룹 이름, 구획 위치, 규모, 목표와 관심도를 `hordes`에 남깁니다. 규모는 개체를 직접 저장한 그룹이면 그 수이고, 아니면 BN의 `population`입니다. `population`은 무리가 쓰는 예산이므로 나타나는 수와 다를 수 있습니다. [BN 캡처](../tests/rusty_twilight/horde_test.cpp)에서 `GROUP_ZOMBIE` 12는 5마리, `GROUP_BEE` 10은 5마리였습니다. 개체를 저장한 그룹은 그 개체만 만들고 `population`은 무시하므로 같은 개체가 두 번 나타나지 않습니다. 이미 나타나 그룹이 비워진 저장은 몬스터를 더하지 않습니다. 몬스터는 그 구획의 빈 칸에 무작위로 놓이고, 칸이 없으면 놓지 않습니다. 원본의 목표 지점으로 걸어가는 동작은 아직 옮기지 않았습니다. 이 규칙은 `gates::B_OVERMAP_HORDES` 이후의 가져오기에만 적용되고, 무리가 없는 저장은 달라지지 않습니다. [가져오기 시험](crt-core/tests/bn_world/native_hordes.rs)과 [원본 대조](scripts/native_cases/overmap_horde.py)가 이를 확인합니다.
+BN 월드를 가져올 때는 오버맵에 저장된 [무리](crt-core/src/world/bn_save/nearby/hordes.rs)도 읽습니다. 저장된 구획에 있는 `horde` 그룹만 가져오고, 구획 밖 그룹과 일반 그룹은 건너뜁니다. 그룹 이름, 구획 위치, 규모, 목표와 관심도를 `hordes`에 남깁니다. 규모는 개체를 직접 저장한 그룹이면 그 수이고, 아니면 BN의 `population`입니다. `population`은 무리가 쓰는 예산이므로 나타나는 수와 다를 수 있습니다. [BN 캡처](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/horde_test.cpp)에서 `GROUP_ZOMBIE` 12는 5마리, `GROUP_BEE` 10은 5마리였습니다. 개체를 저장한 그룹은 그 개체만 만들고 `population`은 무시하므로 같은 개체가 두 번 나타나지 않습니다. 이미 나타나 그룹이 비워진 저장은 몬스터를 더하지 않습니다. 몬스터는 그 구획의 빈 칸에 무작위로 놓이고, 칸이 없으면 놓지 않습니다. 원본의 목표 지점으로 걸어가는 동작은 아직 옮기지 않았습니다. 이 규칙은 `gates::B_OVERMAP_HORDES` 이후의 가져오기에만 적용되고, 무리가 없는 저장은 달라지지 않습니다. [가져오기 시험](crt-core/tests/bn_world/native_hordes.rs)과 [원본 대조](scripts/native_cases/overmap_horde.py)가 이를 확인합니다.
 
 ## 주민의 여러 의뢰 중 하나를 완료하기
 
@@ -2685,7 +2685,7 @@ cargo run --quiet --locked -- --import-bn-world demo/pulse_emp/test.sav --seed 3
 
 대각선 한 걸음은 1.4칸입니다. BN에서 이미 생성된 필드는 각 칸의 위치, 강도와 나이를 보존합니다. CRT에서 새로 생기는 구름은 전투와 기상 난수를 소비하지 않도록 독립적으로 계산하므로 외곽의 모양과 총량이 달라질 수 있습니다. 이후에는 기존 대기 시뮬레이션이 노출, 확산과 소멸을 맡습니다.
 
-[BN 원본 저장](../tests/rusty_twilight/salvage_test.cpp)과 [재개 검사](scripts/native-save-smoke.py)에서 `robot_salvage` 7단계와 `death_fields` 10단계를 확인했습니다. BN의 EMP는 손상도 4,000, 예제의 EMP는 3,166을 남겼습니다. 양쪽 모두 17발을 회수했습니다. 동일한 초과 피해를 직접 주면 잔해 손상도도 일치합니다. v0.203.0까지의 저장은 원래 시체 규칙을 유지합니다.
+[BN 원본 저장](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/salvage_test.cpp)과 [재개 검사](scripts/native-save-smoke.py)에서 `robot_salvage` 7단계와 `death_fields` 10단계를 확인했습니다. BN의 EMP는 손상도 4,000, 예제의 EMP는 3,166을 남겼습니다. 양쪽 모두 17발을 회수했습니다. 동일한 초과 피해를 직접 주면 잔해 손상도도 일치합니다. v0.203.0까지의 저장은 원래 시체 규칙을 유지합니다.
 
 ## 한 마리를 쓰러뜨린 뒤 여러 마리가 나타날 때
 
@@ -2720,7 +2720,7 @@ cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 
 
 [생애 기록](crt-core/src/world/lifecycle.rs)에 부모의 생성 번호, 사망 시각과 위치, 분열에 사용한 값과 생성된 칸을 기록합니다. 저장을 열 때는 이 정보와 시드, 데이터 정의에서 개체별 능력치와 전리품을 다시 계산한 다음 [구역 이동](crt-core/tests/migration.rs)을 반영합니다. 범위 공격은 시작할 때의 대상에게 한 번씩만 적용됩니다. 긴 행동 도중 태어난 개체는 태어난 시각 이후부터 행동점을 얻습니다.
 
-[BN 원본 저장](../tests/rusty_twilight/offspring_test.cpp) 16개에서 처치 전후를 비교했습니다. 원본 폴더를 지운 뒤에도 [여덟 장면의 마지막 일격](scripts/native-save-smoke.py)을 재개합니다. BN에서 갈라진 작은 블롭은 종의 기본 체력 40보다 큰 체력 48과 속도 48을 가질 수 있습니다. [가져오기와 복원](crt-core/tests/bn_world/native_spawns.rs)에서 이 개체의 체력 상한은 48입니다. 새로 분열할 때 쓰는 난수는 별도라서 BN과 조각의 크기와 자리가 달라질 수 있습니다.
+[BN 원본 저장](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/offspring_test.cpp) 16개에서 처치 전후를 비교했습니다. 원본 폴더를 지운 뒤에도 [여덟 장면의 마지막 일격](scripts/native-save-smoke.py)을 재개합니다. BN에서 갈라진 작은 블롭은 종의 기본 체력 40보다 큰 체력 48과 속도 48을 가질 수 있습니다. [가져오기와 복원](crt-core/tests/bn_world/native_spawns.rs)에서 이 개체의 체력 상한은 48입니다. 새로 분열할 때 쓰는 난수는 별도라서 BN과 조각의 크기와 자리가 달라질 수 있습니다.
 
 v0.204.0까지의 저장은 기존 사망 규칙을 유지합니다. v0.209.0부터 새로 가져온 월드에서는 바닥에 놓인 BN 시체도 [종류, 부패와 부활 시각](crt-core/src/world/lifecycle/imported.rs)을 유지합니다. 그전에 가져온 월드에서는 일반 물품입니다. 뇌 블롭 사망 시 다른 블롭의 지배를 해제하는 동작, 균류의 포자 방출과 지형 변화는 남아 있습니다.
 
@@ -2781,7 +2781,7 @@ BN과 다르게 둔 점은 다음과 같습니다.
 
 * BN은 폭발 도중 죽은 몬스터의 폭발을 그 자리에서 먼저 처리합니다. CRT는 진행 중인 폭발이 끝난 뒤에 처리합니다. 측정한 연쇄 폭발에서는 두 순서의 피해 합계가 같아, 순서가 결과를 바꾸는 장면은 아직 대조하지 못했습니다.
 * BN은 약해지는 힘으로 같은 칸을 여러 번 때리고 난수를 더합니다. CRT는 폭발마다 한 번, `str_min`과 비교합니다.
-* BN의 `conflagration`은 아홉 칸에서 불을 퍼뜨려 겹치는 정도에 따라 총량이 달라집니다. CRT는 [BN 측정](../tests/rusty_twilight/detonation_test.cpp)에서 나온 83단계로 고정합니다. 놓을 칸이 모자라면 남은 양은 버립니다.
+* BN의 `conflagration`은 아홉 칸에서 불을 퍼뜨려 겹치는 정도에 따라 총량이 달라집니다. CRT는 [BN 측정](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/detonation_test.cpp)에서 나온 83단계로 고정합니다. 놓을 칸이 모자라면 남은 양은 버립니다.
 * BN의 `focused_beam`에는 조준한 방향으로 `fd_dazzling`을 놓는 코드가 있습니다. 측정에서는 조준값을 담은 `processor`가 먼저 떨어져 광선이 생기지 않았습니다. CRT는 광선을 만들지 않고 그 칸의 `processor`를 없앱니다.
 * BN은 보이지 않는 휘발유 좀비가 죽어도 불이 붙거나 꺼졌다는 문장을 냅니다. CRT는 본 것만 알립니다. BN이 소리로만 알리는 폭발도 보였다면 같은 줄에 적습니다.
 
@@ -2789,7 +2789,7 @@ BN과 다르게 둔 점은 다음과 같습니다.
 
 지형을 바꾸는 주문을 쓴 칸을 나중에 부수면 v0.205.0까지는 저장을 다시 열지 못했습니다. v0.206.0은 [이런 저장](crt-core/src/world/death/tests/breach.rs)도 엽니다.
 
-[BN 원본 저장](../tests/rusty_twilight/detonation_test.cpp)과 [재개 검사](scripts/native-save-smoke.py)는 폭발, 방어구, 연쇄 폭발, 탐조등, 사망 시 화재와 불타는 몬스터의 여섯 시나리오를 다룹니다. [폭발](crt-core/src/world/death/tests/bursts.rs), [벽 붕괴](crt-core/src/world/death/tests/breach.rs)와 [불](crt-core/src/world/death/tests/burning.rs)의 회귀 검사는 생존자가 폭발로 죽은 저장까지 다시 엽니다. v0.205.0까지의 저장은 폭발과 새 불 규칙 없이 기존 사망 규칙을 유지합니다.
+[BN 원본 저장](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/detonation_test.cpp)과 [재개 검사](scripts/native-save-smoke.py)는 폭발, 방어구, 연쇄 폭발, 탐조등, 사망 시 화재와 불타는 몬스터의 여섯 시나리오를 다룹니다. [폭발](crt-core/src/world/death/tests/bursts.rs), [벽 붕괴](crt-core/src/world/death/tests/breach.rs)와 [불](crt-core/src/world/death/tests/burning.rs)의 회귀 검사는 생존자가 폭발로 죽은 저장까지 다시 엽니다. v0.205.0까지의 저장은 폭발과 새 불 규칙 없이 기존 사망 규칙을 유지합니다.
 
 ## 원래 월드에서 농가 방문 의뢰 이어가기
 
@@ -3407,7 +3407,7 @@ cargo run --quiet --locked -- --survival --replay "$keys"
 
 생존 모드의 이동 화면에서 `!`를 누르면 걷기와 달리기를 전환합니다. 전환 자체에는 시간과 지구력이 들지 않습니다.
 처음에는 걷고, 지구력이 최대치의 **10%를 넘을 때** 달리기를 시작할 수 있습니다.
-한 칸 이동한 직후 지구력이 10% 이하면 [BN의 이동 후 처리](../src/game.cpp)와 같이 회복 전에 걷기로 돌아갑니다.
+한 칸 이동한 직후 지구력이 10% 이하면 [BN의 이동 후 처리](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/game.cpp)와 같이 회복 전에 걷기로 돌아갑니다.
 회복 후 다시 달리려면 `!`를 누르세요. 제자리 공격으로 지구력이 10% 이하가 되어도 자동 전환은 다음 이동 직후에 판정합니다.
 
 `!`를 포함한 키 입력은 셸에서 작은따옴표로 감싸세요. 시드 42에서 왼쪽 한 칸을 달려갔다가 돌아오는 예입니다.
@@ -3452,7 +3452,7 @@ cargo run --quiet --locked -- --survival --strength 12 --dexterity 14 --melee 6 
 
 - [게임 밸런스 데이터](../data/json/game_balance.jsonc)에서 최대 지구력 `PLAYER_MAX_STAMINA`(10,000), 턴당 회복량 `PLAYER_BASE_STAMINA_REGEN_RATE`(20), 이동 점수 100당 기본 소모량 `PLAYER_BASE_STAMINA_BURN_RATE`(15)를 읽습니다.
   [카탈로그](crt-core/src/catalog/stamina.rs)는 일부만 지정한 경우 빠진 값에 위 기본값을 씁니다. 세 값 모두 양의 정수만 지원합니다.
-- [걷기](../src/character.cpp)는 이동 점수에 비례한 기본 소모량에 `(1 + 현재 지구력 / 최대 지구력) / 2`를 곱하고 소수부를 버립니다.
+- [걷기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)는 이동 점수에 비례한 기본 소모량에 `(1 + 현재 지구력 / 최대 지구력) / 2`를 곱하고 소수부를 버립니다.
   달릴 때는 기본 소모율을 7배로, 지구력에 따른 보정치를 2배로 늘린 뒤 실제로 쓴 이동 점수에 적용합니다.
   예를 들어 지구력 1,250에서 100점짜리 한 걸음을 걸으면 8을 쓰고 20을 회복해 1,262가 됩니다. 지구력은 걷는 속도에 영향을 주지 않습니다.
 - [월드](crt-core/src/world.rs)는 지구력을 먼저 차감하고, 누적 이동 점수가 100의 배수를 지날 때마다 회복량을 더합니다. 차감 후에는 0 미만으로, 회복 후에는 최대치보다 높아지지 않습니다.
@@ -3588,7 +3588,7 @@ cargo run --quiet --locked -- --survival --weapon-wear always --shelter-item bat
 | `always` | 부서질 수 있는 무기라면 매번 손상을 1씩 더합니다. 짧은 임무에서 파괴를 확인할 때 사용합니다. |
 | `off` | 무기가 닳지 않습니다. v0.13.0~v0.13.2 저장 파일의 임무는 이 설정을 유지합니다. |
 
-[근접 공격의 마모 판정](crt-core/src/world/wear.rs)은 [BN의 `Character::handle_melee_wear`](../src/melee.cpp)를 따릅니다.
+[근접 공격의 마모 판정](crt-core/src/world/wear.rs)은 [BN의 `Character::handle_melee_wear`](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/melee.cpp)를 따릅니다.
 
 BN은 물품 손상을 1/1000 단위로 저장하므로, 규칙 파동 `B_EXACT_WEAR`부터 CRT는 가장 가까운 정수 단계를 물품에 두고 나머지를 `native.wear`(−999~999)에 함께 저장합니다. 정확한 값은 `damage × 1000 + wear`이며, 이후의 손상과 수리는 이 값에서 한 단계(1000)씩 더하거나 빼고 다시 나눕니다. 장착한 탄창과 액체 용기의 마모도 읽으며, 탄창을 분리하거나 용기를 비워도 물품 번호에 붙은 기록이 그대로 남습니다. 정수 단계의 손상에는 필드가 생기지 않고, 이전 파동의 저장에 `wear`가 있으면 거부합니다. 의도적으로 다르게 두는 규칙: 강화(음수 손상)의 1/1000 단위는 읽지 않고, 무기는 정확한 손상 값이 한도를 넘으면 BN처럼 즉시 파괴됩니다. 제작 재료로 들어간 물품은 `wear`를 잃습니다.
 인접 공격과 사거리 공격 모두 적을 맞히면 처치 여부와 관계없이 한 번 판정합니다. 빈칸을 향한 공격이나 맨손 공격으로는 무기가 닳지 않습니다.
@@ -3600,7 +3600,7 @@ BN은 물품 손상을 1/1000 단위로 저장하므로, 규칙 파동 `B_EXACT_
 3. 두 값을 곱하고 소수부를 버린 다음 `DURABLE_MELEE`이면 4배로 늘립니다. 결과가 N이면 손상 확률은 1/N이며 N이 1 이하면 항상 손상됩니다.
    `UNBREAKABLE_MELEE` 무기는 `always`에서도 손상되지 않습니다.
 
-[무기별 손상](crt-core/src/world/items/durability.rs)은 [BN의 `item::inc_damage()`](../src/item.cpp) 한 번을 1로 셉니다.
+[무기별 손상](crt-core/src/world/items/durability.rs)은 [BN의 `item::inc_damage()`](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/item.cpp) 한 번을 1로 셉니다.
 `damage_states`의 두 번째 수가 한도이고 생략하면 4입니다. 손상 단계는 BN처럼 내부 단위 1,000점으로 환산해 0~4로 계산합니다.
 예를 들어 한도가 2라면 단계가 0→2→4로 오릅니다. 한 단계마다 원래 타격치의 10%씩 빼고 소수부를 버립니다. `REDUCED_BASHING`이면 그 결과를 다시 절반으로 줄입니다.
 
@@ -3611,7 +3611,7 @@ BN은 물품 손상을 1/1000 단위로 저장하므로, 규칙 파동 `B_EXACT_
 ### 피격 부위와 방어구
 
 적의 공격마다 [BN의 인체 데이터](../data/json/body_parts.json)에서 가져온 가중치로 피격 부위를 뽑습니다.
-[BN의 부위 선택 코드](../src/anatomy.cpp)에서 공격자와 방어자의 크기가 같고 명중 보정이 없는 경우를 사용합니다.
+[BN의 부위 선택 코드](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/anatomy.cpp)에서 공격자와 방어자의 크기가 같고 명중 보정이 없는 경우를 사용합니다.
 `hit_size_relative[1]`에 100을 곱해 정수로 저장합니다. 아래 가중치의 합은 9,999입니다.
 
 | 피격 부위 | 가중치 | 가죽 재킷 피복률 | 케블라 조끼 피복률 |
@@ -3719,14 +3719,14 @@ cargo run --quiet --locked -- --survival --manual-pickup --demo
 `,14.`로 다시 주워도 두 묶음의 번호는 유지됩니다. 여기까지 5.01초가 걸립니다. 이어서 `sssssssf`로 첫 좀비를 처치하고 한 번 치료하면 15.07초에 체력 100과 붕대 2회분이 남습니다.
 묶음 전체를 내려놓으면 번호는 바뀌지 않습니다. 배터리를 내려놓으면 그 칸이 다시 임무 목표가 됩니다.
 
-- [주변 물건 찾기](../src/pickup.cpp)와 [내려놓을 수 있는 칸](../src/map/map.cpp)은 보행 가능 여부와 별개입니다.
+- [주변 물건 찾기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/pickup.cpp)와 [내려놓을 수 있는 칸](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/map/map.cpp)은 보행 가능 여부와 별개입니다.
   선반(`f_rack`)과 사물함(`f_locker`)은 올라설 수 없어도 옆에서 물건을 꺼내거나 놓을 수 있습니다.
   디지털 파일과 일부 이식형 무기는 [`NO_DROP`](../docs/en/mod/json/json_flags.md) 플래그가 있어 바닥에 따로 내려놓을 수 없습니다.
   수동 생존 모드에서는 이런 물건이 수납공간을 영구히 차지하지 않도록 낱개 습득도 막습니다. 목록에 ‘용기 필요’라고 표시되며 시도해도 시간이 흐르지 않습니다.
   지형이나 가구에 `SEALED`가 있으면 잠긴 금고(`f_safe_l`)처럼 둘 다 막힙니다. `NOITEM`만 있으면 꺼낼 수 있지만 놓을 수 없습니다.
   잠기지 않은 금고(`f_safe_c`)는 닫혀 있을 때 옆에서 **O**와 방향키로 먼저 엽니다. 금고 쪽으로 걸어가면 자동으로 열리지 않습니다.
-- 수동 습득은 선택한 물건이나 묶음 하나에 100점이 듭니다. [내려놓을 때](../src/activity_item_handling.cpp) 손에 든 무기는 0점, 입은 방어구는 250점이 듭니다.
-  [수납한 물건](../src/character.cpp)은 `100 + min(200, floor(내려놓을 부피(ml) / 20)) + 손 부담`점이며 상한은 400점입니다.
+- 수동 습득은 선택한 물건이나 묶음 하나에 100점이 듭니다. [내려놓을 때](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/activity_item_handling.cpp) 손에 든 무기는 0점, 입은 방어구는 250점이 듭니다.
+  [수납한 물건](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)은 `100 + min(200, floor(내려놓을 부피(ml) / 20)) + 손 부담`점이며 상한은 400점입니다.
   한 손이면 좌우 손 부담 중 작은 값, 양손이면 합계를 씁니다. 손 부담이 없을 때 붕대 1회분은 101점, 2회분은 102점, 중형 배터리는 125점입니다.
   허용되지 않는 위치나 운반 한도 때문에 실패한 행동은 시간을 쓰지 않습니다.
 
@@ -3741,7 +3741,7 @@ cargo run --quiet --locked -- --survival --manual-pickup --demo
 [붕대](../data/json/items/comestibles/med.json)는 1회분이 70g이고 9회분이 250ml입니다. 부피는 묶음마다 `ceil(250 × 횟수 / 9)`ml로 계산합니다.
 3회분은 210g·84ml, 2회분은 140g·56ml, 1회분은 70g·28ml입니다. 3회분 두 묶음은 168ml, 6회분 한 묶음은 167ml입니다.
 
-[안전 한도](../src/character.cpp)는 `(13 + 힘 × 4)`kg입니다. 힘 8에서는 45kg이고 `--dangerous-pickups`를 함께 쓰면 4배인 180kg까지 허용합니다.
+[안전 한도](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)는 `(13 + 힘 × 4)`kg입니다. 힘 8에서는 45kg이고 `--dangerous-pickups`를 함께 쓰면 4배인 180kg까지 허용합니다.
 수납공간은 그대로입니다. 아래 예에서는 54kg 모루를 든 뒤 동쪽으로 한 칸 걷습니다. 2.06초가 지나고 속도는 95, 지구력은 9,985입니다.
 
 ```sh
@@ -3749,7 +3749,7 @@ cargo run --quiet --locked -- --survival --manual-pickup --dangerous-pickups --s
 ```
 
 - 과적이면 기본 지구력 소모율에 `floor(초과 무게 × 100 / 안전 한도)`를 더합니다. 지구력이 가득 찬 상태에서 45.45kg을 들고 평지 한 칸을 걸으면 16, 달리면 112를 씁니다.
-- [속도](../src/character_turn.cpp)는 100에서 `floor(초과 무게 × 25 / 안전 한도)`를 빼고 최소 25로 제한합니다. 46.8kg에서 99, 67.5kg에서 88입니다.
+- [속도](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character_turn.cpp)는 100에서 `floor(초과 무게 × 25 / 안전 한도)`를 빼고 최소 25로 제한합니다. 46.8kg에서 99, 67.5kg에서 88입니다.
   CRT는 행동을 시작할 때의 속도를 기준으로 `ceil(행동 비용 × 100 / 속도)`만큼 경과 점수를 더해 BN의 턴별 행동 점수 지급을 근사합니다.
   속도 88에서 100점짜리 한 걸음은 1.14초가 걸립니다. 이동 지구력은 속도 보정 전 비용으로 계산합니다.
 
@@ -3801,7 +3801,7 @@ cargo run --quiet --locked -- --survival --manual-pickup --water-kit --replay ',
 `;12.`으로 병을 내려놓은 뒤 `,12f13.`으로 남은 물을 옮길 수 있습니다. 이 수납 한도는 수동 습득을 쓰는 생존 모드에서 적용합니다.
 
 [CRT의 액체 이동](crt-core/src/world/items/liquids.rs)은 한 번에 1회분을 옮깁니다. 성공하면 100점이 들고 실패하면 시간과 내용물이 그대로입니다.
-[BN의 일반 용기 간 이동](../src/handle_liquid.cpp)은 한 번에 들어가는 양을 따르고 100점을 씁니다. 바닥의 빈 수액 주머니에 500ml를 옮기는 데 BN은 한 번, CRT는 두 번이 필요합니다.
+[BN의 일반 용기 간 이동](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/handle_liquid.cpp)은 한 번에 들어가는 양을 따르고 100점을 씁니다. 바닥의 빈 수액 주머니에 500ml를 옮기는 데 BN은 한 번, CRT는 두 번이 필요합니다.
 CRT는 방수·밀폐되는 용기 하나에 한 종류의 액체만 담습니다. 캠페인에서 물을 마실 수 있습니다. 서로 다른 액체를 섞거나 열린 양동이에 담을 수는 없습니다.
 
 #### 대피소에 다른 아이템 놓기
@@ -4028,8 +4028,8 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 `--data-dir 경로`를 지정하면 해당 폴더만 읽습니다. `.json`과 `.jsonc`에서 최상위 객체 또는 배열을 읽습니다.
 [BN의 JSONC 규칙](../docs/en/mod/json/json_style.md)에 따라 `.jsonc`에서만 `//`와 `/* */` 주석, 후행 쉼표를 허용합니다.
 이 형식으로 정의된 [야생화한 인간](../data/json/monsters/feral_humans.jsonc) 중 하나가 `mil_barracks_roof_2`의 저격수입니다.
-[BN의 지형·가구 정의](../src/map/mapdata.cpp)에서 `copy-from`은 파일 순서에 관계없이 해석합니다.
-[플래그 규칙](../src/utils/assign.h)에 따라 `flags`는 교체하고 `extend.flags`를 추가한 뒤 `delete.flags`를 제거합니다. 가구의 `abstract` 9개는 상속에만 사용합니다.
+[BN의 지형·가구 정의](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/map/mapdata.cpp)에서 `copy-from`은 파일 순서에 관계없이 해석합니다.
+[플래그 규칙](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/utils/assign.h)에 따라 `flags`는 교체하고 `extend.flags`를 추가한 뒤 `delete.flags`를 제거합니다. 가구의 `abstract` 9개는 상속에만 사용합니다.
 
 ### 몬스터 상속과 태도
 
@@ -4057,7 +4057,7 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 
 ### 아이템 상속과 무기 판정
 
-[아이템 로더](crt-core/src/catalog/items.rs)는 [BN의 정의 처리](../src/item_factory.cpp) 순서에 맞춰 `copy-from`의 부모를 일반 ID, 상속 전용 ID 순으로 찾습니다.
+[아이템 로더](crt-core/src/catalog/items.rs)는 [BN의 정의 처리](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/item_factory.cpp) 순서에 맞춰 `copy-from`의 부모를 일반 ID, 상속 전용 ID 순으로 찾습니다.
 부모가 아직 없으면 나중에 다시 시도하고, 진전이 없을 때 누락과 순환을 구분해 보고합니다. 타입이 다른 경우에도 공통 속성을 상속합니다.
 예를 들어 `disinrag`는 `COMESTIBLE`이면서 `GENERIC` 템플릿 `rag_abstract`에서 무게 80g과 부피 250ml를 물려받습니다.
 `cable_instrument`처럼 같은 ID가 다시 등장하면 이후의 참조부터 새 정의를 사용합니다. 기존 임무용 7종은 중복 정의를 계속 오류로 처리합니다.
@@ -4082,14 +4082,14 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
   새 무기는 `GENERIC` 중 타격치·무게·부피가 양수이고 무게와 공격 비용을 표현할 수 있는 경우에 한합니다.
   기준 데이터에서 기존 무기 3종과 추가 714종이 이 조건을 충족합니다. 자동 습득에서는 45톤짜리 잔해 `broken_uafv_xm246e1`처럼 무기 비용 한도를 넘는 물건도 소지할 수 있습니다.
 
-[`WeaponStats`](crt-core/src/catalog/weapon.rs)는 [BN의 `item::attack_cost()`](../src/item.cpp)와 같은 방식으로 무기 한 개의 기본 공격 비용을 계산합니다.
+[`WeaponStats`](crt-core/src/catalog/weapon.rs)는 [BN의 `item::attack_cost()`](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/item.cpp)와 같은 방식으로 무기 한 개의 기본 공격 비용을 계산합니다.
 무게를 mg, 부피를 ml로 환산하면 `65 + floor(무게 / 60000) + floor(부피 × 2 / 125)`점입니다.
 방망이는 1,133g·1,750ml로 111점, 곤봉은 400g·600ml로 80점, 도리깨는 1,600g·1,850ml로 120점입니다.
 `REACH_ATTACK` 플래그가 있으면 사거리는 2칸이고 `REACH3`도 있으면 3칸입니다. 나머지는 1칸입니다.
 `--check-data --survival`에서 무기별 기본 비용과 무게(mg), 타격 수치, 사거리, 방어구 두께와 피복률, 부담, 지구력 설정을 확인할 수 있습니다.
 기존 무기 3종의 간이 정의에 무게와 부피가 모두 없으면 100점을 사용합니다. 한쪽만 있거나 값이 양수가 아니거나 계산 결과가 65,535점을 넘으면 로딩 오류입니다.
 
-[생존자](crt-core/src/world/survivor.rs)는 [BN의 근접 공격 계산](../src/melee.cpp)을 양팔을 쓸 수 있는 중간 크기 사람에게 적용합니다.
+[생존자](crt-core/src/world/survivor.rs)는 [BN의 근접 공격 계산](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/melee.cpp)을 양팔을 쓸 수 있는 중간 크기 사람에게 적용합니다.
 아래에서 `B`는 무기의 기본 공격 비용을 2로 나눠 소수부를 버린 값입니다. 맨손의 기본 비용은 65점이므로 `B`는 32입니다.
 
 1. `B`에 몸통 부담과 `floor((왼손 부담 + 오른손 부담) / 2)`를 더한 뒤 지구력 비율이 25%에서 0%까지 내려감에 따라 1배에서 2배까지 선형으로 늘리고 소수부를 버립니다.
@@ -4123,7 +4123,7 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 
 ### 아이템과 몬스터 배치
 
-[BN 지도 생성기](../src/mapgen/mapgen.cpp)의 기호형 규칙은 이름 있는 팔레트, 지도 자체의 `mapping`과 기호별 사전에서 읽습니다.
+[BN 지도 생성기](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mapgen/mapgen.cpp)의 기호형 규칙은 이름 있는 팔레트, 지도 자체의 `mapping`과 기호별 사전에서 읽습니다.
 한 기호에 객체 배열이 있으면 각 규칙을 차례로 적용합니다. 좌표형은 `x`, `y`를 지정하며 범위의 양 끝을 포함합니다.
 
 | 기호형 | 좌표형 | `chance` 기본값 | 한 번 성공할 때의 결과 |
@@ -4148,7 +4148,7 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
   10에서 50 사이의 난수에 밀도를 곱하고 소수부를 올림할 확률로 사용해 초기 예산을 정합니다. 예를 들어 3.2라면 20% 확률로 4, 나머지 80% 확률로 3이 됩니다.
   무리마다 `pack_size × cost_multiplier`만큼 최소 1씩 차감하며, 마지막 무리는 예산을 넘겨도 줄이지 않습니다.
   복수형 규칙에서는 하위 그룹도 여러 번 추첨할 수 있습니다.
-- 몬스터 무리를 놓을 위치는 [BN의 배치 코드](../src/mapgen/mapgen_constructor.cpp)처럼 지역 지형·가구를 치환하기 전에 검사합니다.
+- 몬스터 무리를 놓을 위치는 [BN의 배치 코드](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/mapgen/mapgen_constructor.cpp)처럼 지역 지형·가구를 치환하기 전에 검사합니다.
   지정한 범위에서 막힌 칸이 나오면 다시 뽑고, 열 번째에도 막혀 있으면 그 칸을 사용합니다. 미리보기에서는 이 좌표를 그대로 표시합니다.
   전체 지도 밖에서 시작하는 `place_monsters` 규칙은 무시합니다. 그 밖의 좌표 오류나 24칸 구역 경계를 가로지르는 범위는 거부합니다.
 - [구역 탐험](crt-core/src/world/encounter.rs)에서는 각 배치 지점에 설 수 있는 첫 번째 몬스터의 자리를 예약합니다. 나머지는 반경 세 칸 안에서 서식 조건에 맞는 가까운 빈칸으로 옮깁니다.
@@ -4172,9 +4172,9 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 
 - [좌표](crt-core/src/geometry.rs)는 왼쪽 위가 `[0, 0]`이며 오른쪽과 아래로 증가합니다.
 - 지형 비용이 0이거나 가구 비용이 음수이면 통과할 수 없습니다. 나머지는 두 비용을 합칩니다.
-  [BN 이동 규칙](../src/map/map.cpp)에 따라 출발지와 도착지의 비용 합에 상하좌우 이동은 50, 대각선 이동은 71을 곱한 뒤 2로 나눠 나머지를 버립니다.
+  [BN 이동 규칙](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/map/map.cpp)에 따라 출발지와 도착지의 비용 합에 상하좌우 이동은 50, 대각선 이동은 71을 곱한 뒤 2로 나눠 나머지를 버립니다.
   `Distance::Square`에서는 대각선에도 50을 곱합니다. 평화 모드와 고정 임무는 이 지도 비용을 그대로 씁니다.
-- [생존자의 이동 비용](crt-core/src/world/movement.rs)은 [BN의 `Character::run_cost`](../src/character.cpp)를 따릅니다.
+- [생존자의 이동 비용](crt-core/src/world/movement.rs)은 [BN의 `Character::run_cost`](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/character.cpp)를 따릅니다.
   원형 거리의 대각선은 지도 비용에 `0.7071f`를 곱합니다. 달릴 때는 직선과 대각선 모두 이 단계에서 비용을 반으로 줄입니다.
   최소 이동 비용 `MIN_MOVE_COST`를 적용한 뒤 대각선은 다시 √2를 곱하고, 최종 결과에서 소수부를 버립니다.
   `--check-data --survival`의 `min_move_cost`는 기본 20입니다. 1보다 작은 정수는 1로 올리고 65,535를 초과하면 로딩 오류입니다.
@@ -4186,7 +4186,7 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
   | 대각선 | 142 | 141 | 70 | 21 | 147 |
 
   지구력 소모는 회복 전 값입니다. 예를 들어 `!a`로 50점만 썼을 때는 지구력이 9,895 남고 `!ad`로 100점을 쓰면 20을 회복해 9,811이 남습니다.
-- [시야 선분](../src/math/line.cpp)의 중간 칸마다 지형과 가구의 `TRANSPARENT`를 따로 확인합니다.
+- [시야 선분](https://github.com/hibiki12y/Cataclysm-RustyTwilight/blob/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/src/math/line.cpp)의 중간 칸마다 지형과 가구의 `TRANSPARENT`를 따로 확인합니다.
   불투명한 칸 자체는 보입니다. 열린 골판지 문은 걸어서 통과할 수 있어도 시야를 가립니다.
   임무와 탐험 모두 평면도를 알고 시작하며, 색상 모드에서는 시야 밖을 어둡게 표시합니다. `NO_COLOR=1`로 색상을 끌 수 있습니다.
 
@@ -4209,24 +4209,28 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 
 ### BN 월드 가져오기와 이전 CRT 저장 승격
 
-Linux에서 [BN 타일 테스트 환경](../docs/en/dev/building/cmake.md), Python 3, Rust와 Git 이력이 있으면 저장소 최상위에서 다음 명령으로 두 검사를 실행할 수 있습니다.
+저장소 최상위에서 Python 3과 안정판 Rust로 검사합니다. `--list`는 저장 시나리오와 검증 코드가 서로 대응하는지 확인합니다.
+실제 월드 생성에는 [별도 체크아웃에서 빌드한 BN 실행 파일](../tests/data/bn/README.md)이 필요합니다.
+이전 CRT 저장 승격에는 전체 Git 이력이 필요합니다.
 
 ```sh
-just crt-check-saves
+python3 crates/scripts/native-save-smoke.py --list
+just crt-check-saves --bn-tests /path/to/cata_test-tiles --jobs 4
+just crt-upgrade --jobs 4
 ```
 
-[원본 월드 검사](scripts/native-save-smoke.py)는 [BN 테스트](../tests/rusty_twilight/)로 임시 월드를 직접 저장합니다. 사례마다 [파일](scripts/native_cases/)이 하나씩 있고, `--list`는 BN 없이 사례와 저장 단계의 수를 보여 줍니다. SQLite 지도와 기록을 복사해 CRT로 옮긴 뒤, 원본 월드가 없는 상태에서 각 단계를 다시 열어 결과와 저장 파일을 비교합니다. 주문 교습을 확인할 때는 BN에서 Magical Nights를 켭니다. 특정 사례만 조사하려면 빌드 후 다음처럼 실행하세요.
+[원본 월드 검사](scripts/native-save-smoke.py)는 [BN 테스트](https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69/tests/rusty_twilight/)로 임시 월드를 직접 저장합니다. 사례마다 [파일](scripts/native_cases/)이 하나씩 있고, `--list`는 BN 없이 사례와 저장 단계의 수를 보여 줍니다. SQLite 지도와 기록을 복사해 CRT로 옮긴 뒤, 원본 월드가 없는 상태에서 각 단계를 다시 열어 결과와 저장 파일을 비교합니다. 주문 교습을 확인할 때는 BN에서 Magical Nights를 켭니다. 특정 사례만 조사하려면 빌드 후 다음처럼 실행하세요.
 
 ```sh
-python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/tests/cata_test-tiles --case pet_push
-python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/tests/cata_test-tiles --case robot_pulses
+just crt-check-saves --bn-tests /path/to/cata_test-tiles --case pet_push
+just crt-check-saves --bn-tests /path/to/cata_test-tiles --case robot_pulses
 ```
 
 [이전 버전 선택](scripts/upgrade-history.sh)은 Git 이력에서 지금 실행하는 CRT보다 버전이 낮은 가장 최근의 릴리스를 찾습니다. 현재 버전으로 올리기 직전의 커밋을 빌드하므로 이전 릴리스에 나중에 들어간 수정도 포함됩니다. 버전을 올린 브랜치가 그 뒤의 이전 릴리스 커밋을 병합했으면 병합한 것 가운데 가장 새로운 커밋을 빌드합니다. 신뢰하는 체크아웃에서 사용하세요. [승격 검사](scripts/upgrade-smoke.py)는 이전 실행 파일로 만든 저장 파일의 복사본을 새 버전에서 다시 저장하고 엽니다. 양쪽에 같은 입력을 보내 결과를 비교하고 원본이 바뀌지 않았는지 확인합니다. 두 실행 파일 모두 현재 체크아웃의 BN 데이터를 사용합니다.
 
 [예제 검사](scripts/import-smoke.py), [원본 월드 검사](scripts/native-save-smoke.py), [터미널 검사](scripts/terminal-smoke.py)와 [승격 검사](scripts/upgrade-smoke.py)는 `--jobs N`(`-j N`)으로 동시에 실행할 사례 수를 정합니다. 기본값은 CPU 수와 16 중 작은 값입니다. 원본 월드 검사는 사용 가능한 메모리 3 GB마다 하나로도 제한합니다. 출력은 항상 사례 순서를 따르고, `--jobs 1`은 사례를 하나씩 차례로 실행합니다. `upgrade-history.sh`와 `just crt-check-saves`도 `--jobs N`을 받아 이 검사들에 넘깁니다.
 
-[BN 빌드 작업](../.github/workflows/matrix.yml)은 원본 저장과 C++ 기준값을 대조합니다. [Rust 작업](../.github/workflows/rust.yml)은 저장 승격, 생성한 예제 월드, 터미널과 SDL 창에서의 재개, 의뢰 지형과 확장 검사를 실행합니다.
+[CRT 작업](../.github/workflows/rust.yml)은 BN 기준값과 시나리오 목록, 저장 승격, 예제 월드, 터미널과 SDL 창, 웹 브라우저 3종, TLS 게이트웨이와 컨테이너를 확인합니다. 새 BN 월드를 생성하는 전수 검사는 위의 외부 실행 파일로 별도로 실행합니다.
 
 ### Rust 엔진, 커널과 화면
 
@@ -4301,17 +4305,15 @@ cargo test --locked --release --workspace -- --ignored
 cargo run --quiet --locked -- --replay "dd wwwww wwwww dddddd dddddd dddddd"
 ```
 
-### C++ 원본과 대조하기
+### BN에서 측정한 기준값과 대조하기
 
-[BN C++ 빌드 환경](../docs/en/dev/building/cmake.md)과 [just](https://just.systems/)가 필요합니다.
-[Catch2 테스트](../tests/rusty_twilight_reference_test.cpp)는 실행할 때마다 `test_user_dir_crt/`의 내용을 지우고
-`crt-reference.json`에 새 기준값을 씁니다. 이 폴더는 테스트 전용으로 사용하세요.
+안정판 Rust, gzip과 [just](https://just.systems/)로 실행합니다. 압축된 JSON을 임시 파일로 풀어 비교하고 실행이 끝나면 임시 파일을 지웁니다.
 
 ```sh
 just crt-compare
 ```
 
-[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 개체별 몬스터 플래그 번호 148건을 포함해 총 131,592건을 대조합니다. 총기 기준 7,877건은 기본 총기 331종의 수치 2,979건, 부품 11종과의 장착 조건 3,641건, 장착 후 효과 902건, 마모·소음 18건, 전리품 68건, 사격 170건, 정비 99건입니다. 과거 기준 파일은 `just crt-compare`로 다시 만듭니다.
+[Rust 비교 프로그램](crt-core/examples/compare_bn.rs)은 기준 커밋에서 개체별 몬스터 플래그 번호 148건을 포함해 총 131,592건을 대조합니다. 총기 기준 7,877건은 기본 총기 331종의 수치 2,979건, 부품 11종과의 장착 조건 3,641건, 장착 후 효과 902건, 마모·소음 18건, 전리품 68건, 사격 170건, 정비 99건입니다. 기준값을 갱신하기 전에 [생성 절차와 출처](../tests/data/bn/README.md)를 확인하세요.
 
 일시 효과 39종의 능력치와 속도 변화 1,890건, 증상 규칙 648건, 제작법 42,055건과 분해법 8,828건, 캐릭터 생성 1,627건을 포함합니다. 그중 165건은 사기·피로에 따른 집중력과 기술 성장 경계값입니다.
 음식과 음료 992종 각각의 열량, 갈증 변화, 분량, 보존 시간 등 12개 값을 비교합니다.
@@ -4353,16 +4355,16 @@ BN `walk_move`로 직접 왕복한 두 사례의 경과 점수·지구력·이�
 칸을 순회하는 순서가 달라 종류별로 좌표·ID·수량을 정렬해 중복 횟수까지 확인합니다.
 두 엔진은 난수열이 달라 무작위 배치와 `place_monsters`의 밀도별 수량은 Rust 테스트에서 별도로 검사합니다.
 
-원본 엔진과 기준 데이터가 그대로라면 기존 파일로 다시 비교할 수 있습니다.
+별도 BN 실행에서 생성한 압축 전 JSON 파일도 직접 비교할 수 있습니다.
 
 ```sh
-cargo run --locked -p crt-core --example compare_bn -- test_user_dir_crt/crt-reference.json
+cargo run --locked --release -p crt-core --example compare_bn -- /path/to/crt-reference.json
 ```
 
 ## 다음 이식 단위
 
 [이식 계획](../todo.md)에서 각 버전의 검증 결과와 다음 이식 대상을 확인할 수 있습니다.
 
-원본을 갱신할 때는 `git fetch upstream` 후 기준 커밋과 새 `upstream/main` 사이의
+별도 BN 체크아웃에서 원본을 갱신할 때는 `git fetch upstream` 후 기준 커밋과 새 `upstream/main` 사이의
 `src/map`, `src/mapgen`, `src/regional_settings.cpp`, `src/math`, `data/json` 변경을 확인합니다.
 카탈로그 수나 재생 결과가 달라지면 관련 BN 정의와 규칙을 검토한 뒤 테스트와 문서를 함께 갱신합니다.

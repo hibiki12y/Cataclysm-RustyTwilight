@@ -444,7 +444,7 @@ value of the statistic will be inserted.
 Note that even though most statistics yield an integer, you should still use `%s`.
 
 If the underlying statistic has a description, then the score description is optional. It defaults
-to "<statistic description>: <value>".
+to `<statistic description>: <value>`.
 
 ```json
 "id": "score_headshots",

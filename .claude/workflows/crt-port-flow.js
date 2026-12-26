@@ -1,7 +1,7 @@
 export const meta = {
   name: 'crt-port-flow',
   description: 'Give agents to the CRT port: each place asks flow.py for one task after the other until nothing is left',
-  whenToUse: 'Only when the user asks to run the port. Pass the JSON printed by outputs/crt-port/plan.py start TRACK as args. The tracks (port-a, port-b, review-a, trunk) run at the same time, each as its own workflow.',
+  whenToUse: 'Only for a requested port run on an existing integration branch with both engines. Pass the JSON printed by outputs/crt-port/plan.py start TRACK as args. The tracks (port-a, port-b, review-a, trunk) run at the same time, each as its own workflow.',
   phases: [
     { title: 'Port', detail: 'captures, building and fixing of packages' },
     { title: 'Review', detail: 'reviews, second reviews, briefs and the check of GPT findings' },

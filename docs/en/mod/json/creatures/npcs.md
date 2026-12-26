@@ -516,18 +516,18 @@ Talk tags are special strings held between '<' and '>' characters that get dynam
 
 These are hard-coded to be dynamically filled in.
 
-|
-|----------------------------------------------------------------| ---------------------------------------------------------------------------------------------------------------- |
-| '<yrwp>' | Name of your primary weapon, with 'none' as default if none found. |
-| '<mywp>' | Name of the npcs' primary weapon, with 'fists' as default if none found. |
-| '<ammo>' | Name of your primary weapons' ammo, with 'BADAMMO' as default if not a gun. |
-| '<current_activity>' | Npcs' current activity as a verb, with 'doing this and that' if not doing anything. |
-| '<mypronoun>' | Npcs' pronoun, uppercase. eg. 'He' / 'She' |
-| '<topic_item>' | Item from a repeat response. |
-| '<topic_item_price>' | Price of item from a repeat response. |
-| '<topic_item_my_total_price>' | Price of all items of this type from a repeat response, using the npcs' inventory. |
-| '<topic_item_your_total_price>' | Price of all items of this type from a repeat response, using the players' inventory. |
-| '<interval>' | The time until this npc restocks their item shop |
+| Tag                             | Meaning                                                                               |
+| ------------------------------- | ------------------------------------------------------------------------------------- |
+| `<yrwp>`                        | Name of your primary weapon, with 'none' as default if none found.                    |
+| `<mywp>`                        | Name of the npcs' primary weapon, with 'fists' as default if none found.              |
+| `<ammo>`                        | Name of your primary weapons' ammo, with 'BADAMMO' as default if not a gun.           |
+| `<current_activity>`            | Npcs' current activity as a verb, with 'doing this and that' if not doing anything.   |
+| `<mypronoun>`                   | Npcs' pronoun, uppercase. eg. 'He' / 'She'                                            |
+| `<topic_item>`                  | Item from a repeat response.                                                          |
+| `<topic_item_price>`            | Price of item from a repeat response.                                                 |
+| `<topic_item_my_total_price>`   | Price of all items of this type from a repeat response, using the npcs' inventory.    |
+| `<topic_item_your_total_price>` | Price of all items of this type from a repeat response, using the players' inventory. |
+| `<interval>`                    | The time until this npc restocks their item shop                                      |
 
 ### Snippets
 
