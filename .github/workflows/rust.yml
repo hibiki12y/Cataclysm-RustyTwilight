@@ -1,59 +1,79 @@
 name: Rusty Twilight
 
 on:
-  pull_request:
-    paths:
-      - "Cargo.*"
-      - "crates/**"
-      - "data/json/**"
-      - "data/names/en.json"
-      - "data/mods/**"
-      - "data/font/**"
-      - "data/sound/Basic/**"
-      - "gfx/**"
-      - "Dockerfile"
-      - ".dockerignore"
-      - "docker/**"
-      - "docker-compose.gateway.yml"
-      - ".github/workflows/rust.yml"
   push:
-    paths:
-      - "Cargo.*"
-      - "crates/**"
-      - "data/json/**"
-      - "data/names/en.json"
-      - "data/mods/**"
-      - "data/font/**"
-      - "data/sound/Basic/**"
-      - "gfx/**"
-      - "Dockerfile"
-      - ".dockerignore"
-      - "docker/**"
-      - "docker-compose.gateway.yml"
-      - ".github/workflows/rust.yml"
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: crt-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
 env:
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+  GOTOOLCHAIN: go1.27.5
 
 jobs:
+  checks:
+    name: Data, web modules and CI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Check scripts, workflows and formatting
+        run: |
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.9
+          git ls-files -z '*.sh' | xargs -0 -n 1 bash -n
+          npm ci --prefix crates/scripts/ci --ignore-scripts --no-audit --no-fund
+          crates/scripts/ci/node_modules/.bin/dprint check
+      - name: Check the game data, dialogue and mission sites
+        run: |
+          build-scripts/lint-json.sh
+          tools/dialogue_validator.py data/json/npcs/* data/json/npcs/*/* data/json/npcs/*/*/*
+          python3 crates/scripts/check-mission-mapgen.py --self-test
+      - name: Check translation formats when catalogs are present
+        run: |
+          if compgen -G 'lang/po/*.po' >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y gettext python3-polib
+            /usr/bin/python3 tools/check_po_printf_format.py
+            for catalog in lang/po/*.po; do msgfmt -f -c -o /dev/null "$catalog"; done
+          fi
+      - name: Test the web client, capture inventory and upgrade history
+        run: |
+          bash crates/scripts/check-web.sh
+          python3 crates/scripts/native-save-smoke.py --list
+          python3 crates/scripts/native_cases_test.py
+          python3 crates/scripts/upgrade_history_test.py
+
   rust:
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     strategy:
+      fail-fast: false
       matrix:
         rust: ["1.75.0", "stable"]
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Set up Rust
         run: rustup toolchain install ${{ matrix.rust }} --profile minimal --component rustfmt,clippy
-      - name: Check browser modules and run web client tests
-        if: matrix.rust == 'stable'
-        run: bash crates/scripts/check-web.sh
       - name: Format and lint
         if: matrix.rust == 'stable'
         run: |
@@ -64,43 +84,31 @@ jobs:
       - name: Replay extended seed, map, save and mission checks
         if: matrix.rust == 'stable'
         run: cargo +stable test --locked --release --workspace -- --ignored
-      - name: Verify BN mission sites and detect changes to the source data
-        if: matrix.rust == 'stable'
-        run: python3 crates/scripts/check-mission-mapgen.py --self-test
-      - name: Test the choice of the previous release and its options
-        if: matrix.rust == 'stable'
-        run: python3 crates/scripts/upgrade_history_test.py
-      - name: Test that every BN capture has a scenario
-        if: matrix.rust == 'stable'
-        run: python3 crates/scripts/native_cases_test.py
+
+  portable:
+    name: Windows x64 and macOS ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Cross-check the default features
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu,aarch64-apple-darwin
+          cargo +stable check --locked --workspace --all-targets --target x86_64-pc-windows-gnu --target aarch64-apple-darwin
 
   upgrade:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # A release can have many documentation and data commits.
+          # Rebuild the last commit before the current release, including late fixes.
           fetch-depth: 0
-          filter: blob:none
       - name: Build the current client
         run: cargo +stable build --release --locked --bin crt
-      - name: Validate the private world configuration
-        env:
-          CRT_GATEWAY_WORLD: ci
-          CRT_GATEWAY_CONFIG: ${{ runner.temp }}
-          CRT_GATEWAY_AUTHORITY: "127.0.0.1:18443"
-        run: docker compose --env-file /dev/null -f docker-compose.gateway.yml config --quiet
-      - name: Verify TLS access, revocation and world isolation with two local games
-        working-directory: docker/gateway
-        env:
-          GOTOOLCHAIN: go1.27.5
-          CRT_TEST_BIN: ${{ github.workspace }}/target/release/crt
-          CRT_TEST_DATA: ${{ github.workspace }}/data/json
-        run: |
-          go mod verify
-          go vet -mod=readonly ./...
-          go test -mod=readonly -race -count=1 -timeout=4m ./...
       - name: Resume saves from the preceding CRT release
         env:
           CRT_TIP: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -109,8 +117,9 @@ jobs:
 
   optional-features:
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: Install graphics dependencies and a virtual display
@@ -127,6 +136,10 @@ jobs:
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo +stable doc --workspace --locked --all-features --no-deps
+      - name: Compare the engine with recorded BN measurements
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: bash crates/scripts/compare-bn.sh --all-features
       - name: Resume a graphical save in the terminal client
         run: |
           cargo +stable build --locked --release --all-features --bin crt
@@ -135,3 +148,51 @@ jobs:
         run: python3 crates/scripts/terminal-smoke.py target/release/crt data/json
       - name: Import sample worlds and resume without the original save folders
         run: python3 crates/scripts/import-smoke.py target/release/crt data/json
+
+  web:
+    name: Browser saves and TLS gateway
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CRT_TEST_BIN: ${{ github.workspace }}/target/release/crt
+      CRT_TEST_DATA: ${{ github.workspace }}/data/json
+      CRT_PLAYWRIGHT_DIR: ${{ github.workspace }}/crates/scripts/ci/node_modules/playwright
+      CRT_CHROME_BIN: /usr/bin/google-chrome
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Build the web client and server
+        run: cargo +stable build --locked --release --bin crt
+      - name: Verify TLS access, revocation and world isolation with two local games
+        working-directory: docker/gateway
+        run: |
+          go mod verify
+          go vet -mod=readonly ./...
+          go test -mod=readonly -race -count=1 -timeout=4m ./...
+          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/gateway" .
+      - name: Install Firefox and WebKit and use the runner's sandboxed Chrome
+        working-directory: crates/scripts/ci
+        run: |
+          test -x "$CRT_CHROME_BIN"
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/playwright install --with-deps firefox webkit
+      - name: Test HTTPS and WebSocket permissions with disposable certificates
+        run: node crates/scripts/check-web-gateway.mjs "$CRT_TEST_BIN" "$RUNNER_TEMP/gateway"
+      - name: Test manual saves, autosave, backups, disconnects and shutdown
+        run: node crates/scripts/check-web-slots.mjs "$CRT_TEST_BIN"
+
+  containers:
+    name: Local, lobby and private world containers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Validate Compose, inspect all image layers and test isolated servers
+        run: bash crates/scripts/check-images.sh

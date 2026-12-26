@@ -1,4 +1,0 @@
-# The web image has a separate allowlist in the root .dockerignore.
-**
-!build-scripts/Shadercross.cmake
-!build-scripts/shadercross/CMakeLists.txt

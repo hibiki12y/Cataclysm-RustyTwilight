@@ -1,0 +1,9 @@
+{
+    "private": true,
+    "name": "crt-ci",
+    "version": "1.0.0",
+    "devDependencies": {
+        "dprint": "0.66.3",
+        "playwright": "1.66.1"
+    }
+}
