@@ -15,15 +15,20 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crt_core::{Catalog, MapLibrary};
+use crt_core::{Action, Catalog, Direction, MapLibrary, Outcome};
 use serde_json::Value;
 
 use super::{
-    auth::{hex_encode, pbkdf2_hmac_sha256, sha256, validate_username, AuthStore},
-    serve_lobby_on, LobbyConfig, DEFAULT_MAX_USERS,
+    auth::{hex_encode, pbkdf2_hmac_sha256, set_mode, sha256, validate_username, AuthStore},
+    room::create_or_load_session,
+    serve_lobby_on,
+    state::GameMode,
+    LobbyConfig, DEFAULT_MAX_USERS,
 };
 use crate::{
+    checkpoint,
     translate::Languages,
+    view::Language,
     web::{AllowedHosts, ServerTimeouts, StaticRoots},
 };
 
@@ -694,4 +699,320 @@ fn lobby_coalesces_rapid_summary_and_watcher_bursts_without_losing_final_state()
     drop(lobby_ws);
     server.join().unwrap();
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn opposite_dir(dir: Direction) -> Direction {
+    match dir {
+        Direction::North => Direction::South,
+        Direction::South => Direction::North,
+        Direction::East => Direction::West,
+        Direction::West => Direction::East,
+        Direction::NorthEast => Direction::SouthWest,
+        Direction::NorthWest => Direction::SouthEast,
+        Direction::SouthEast => Direction::NorthWest,
+        Direction::SouthWest => Direction::NorthEast,
+    }
+}
+
+/// Reproducible `#[ignore]` save seeder for the 16-worker 250-300 day lobby
+/// stress test. Creates `worker1..worker16` saves under `CRT_STRESS16_DIR`
+/// (default `/tmp/crt-stress16-lobby`) with full campaign/horde rules and real
+/// surface valley monsters/NPCs intact as a parked zone (`Z+0`). Each survivor
+/// descends the real shelter stairs into the concrete, monster-free basement
+/// (`shelter_under`, `Z-1`) with an `atomic_lamp`, seasonal bedding/clothes,
+/// 2,500 non-perishable pemmican, 12×60L metal tanks of clean water, and
+/// perishable aging probes (`apple`, `meat_cooked`).
+#[test]
+#[ignore]
+fn seed_16_longplay_lobby_saves() {
+    use std::collections::{BTreeMap, VecDeque};
+
+    let base = std::env::var_os("CRT_STRESS16_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp/crt-stress16-lobby"));
+    let saves_root = base.join("saves");
+    let _ = fs::remove_dir_all(&saves_root);
+    fs::create_dir_all(&saves_root).unwrap();
+    set_mode(&base, 0o700);
+    set_mode(&saves_root, 0o700);
+
+    let (data, maps) = world_data();
+    let water_clean = data.item_kind("water_clean").expect("water_clean item");
+    let dd = data_dir();
+
+    for i in 1..=16usize {
+        let user = format!("worker{i}");
+        let mode = if (9..=12).contains(&i) || (15..=16).contains(&i) {
+            GameMode::CampaignHordes
+        } else {
+            GameMode::Campaign
+        };
+        let seed = 3000 + i as u64;
+        let user_dir = saves_root.join(&user);
+        let save_dir = user_dir.join(mode.id());
+
+        let (mut session, manual_path, _, _) =
+            create_or_load_session(data, maps, mode, Some(seed), true, &save_dir, Language::Ko)
+                .expect("create session");
+        let prev_manual_pickup = session.mission.world.manual_pickup();
+        session.mission.world.set_manual_pickup(true);
+        let surface_monsters = session.mission.world.monsters().len();
+        let visible_monsters = session
+            .mission
+            .world
+            .monsters()
+            .iter()
+            .filter(|m| session.mission.world.can_see_monster(m))
+            .count();
+        assert_eq!(
+            visible_monsters, 0,
+            "{user} starting shelter must have 0 visible monsters"
+        );
+
+        // Walk to the real valley shelter stairs down and descend into Z-1.
+        let stairs_pos = crt_core::overmap::Overmap::new(seed)
+            .vertical_access(crt_core::overmap::Vertical::Down)
+            .expect("valley shelter stairs down");
+        let origin = session.mission.world.player();
+        let path: Vec<Direction> = {
+            let map = session.mission.world.map();
+            let mut queue = VecDeque::from([origin]);
+            let mut came_from: BTreeMap<(u16, u16), ((u16, u16), Direction)> = BTreeMap::new();
+            let mut found = false;
+            while let Some(cur) = queue.pop_front() {
+                if cur == stairs_pos {
+                    found = true;
+                    break;
+                }
+                for dir in [
+                    Direction::East,
+                    Direction::West,
+                    Direction::South,
+                    Direction::North,
+                ] {
+                    let Some(next) = cur.neighbor(dir) else {
+                        continue;
+                    };
+                    if next == origin || came_from.contains_key(&(next.x, next.y)) {
+                        continue;
+                    }
+                    let passable = map.at(next).is_some_and(|c| {
+                        c.move_cost().is_some()
+                            || c.terrain.flags.contains("DOOR")
+                            || c.terrain.id.contains("door")
+                    });
+                    if !passable {
+                        continue;
+                    }
+                    came_from.insert((next.x, next.y), ((cur.x, cur.y), dir));
+                    queue.push_back(next);
+                }
+            }
+            assert!(
+                found,
+                "{user} BFS failed from {origin:?} to stairs {stairs_pos:?}"
+            );
+            let mut steps = Vec::new();
+            let mut cursor = (stairs_pos.x, stairs_pos.y);
+            while cursor != (origin.x, origin.y) {
+                let (prev, dir) = came_from[&cursor];
+                steps.push(dir);
+                cursor = prev;
+            }
+            steps.reverse();
+            steps
+        };
+        for dir in path {
+            let outcome = session.mission.world.apply(Action::Step(dir));
+            if !matches!(outcome, Outcome::Moved) {
+                let opened = session.mission.world.apply(Action::Open(dir));
+                assert!(
+                    matches!(opened, Outcome::Opened),
+                    "{user} open {dir:?}: {opened:?} (step was {outcome:?})"
+                );
+                let stepped = session.mission.world.apply(Action::Step(dir));
+                assert!(
+                    matches!(stepped, Outcome::Moved),
+                    "{user} step {dir:?} after open: {stepped:?}"
+                );
+            }
+        }
+        assert_eq!(session.mission.world.player(), stairs_pos);
+        session
+            .mission
+            .travel_vertical(crt_core::overmap::Vertical::Down)
+            .expect("descend into shelter basement");
+        assert_eq!(session.mission.world.elevation(), -1);
+        assert!(
+            session.mission.world.monsters().is_empty(),
+            "{user} shelter_under basement must be monster-free"
+        );
+
+        let start_pos = session.mission.world.player();
+        let mut step_dir = None;
+        for dir in [
+            Direction::East,
+            Direction::West,
+            Direction::South,
+            Direction::North,
+        ] {
+            if matches!(
+                session.mission.world.apply(Action::Step(dir)),
+                Outcome::Moved
+            ) {
+                step_dir = Some(dir);
+                break;
+            }
+        }
+        let dir = step_dir.expect("walkable tile adjacent to basement start");
+        let pantry_pos = session.mission.world.player();
+        let _ = session
+            .mission
+            .world
+            .place_single_by_id(start_pos, "atomic_lamp")
+            .unwrap();
+        let _ = session
+            .mission
+            .world
+            .place_single_by_id(start_pos, "sleeping_bag")
+            .unwrap();
+        let _ = session
+            .mission
+            .world
+            .place_single_by_id(start_pos, "down_blanket")
+            .unwrap();
+        assert!(matches!(
+            session.mission.world.apply(Action::Step(opposite_dir(dir))),
+            Outcome::Moved
+        ));
+        assert_eq!(session.mission.world.player(), start_pos);
+
+        // Equip everyday shelter clothing.
+        for item_id in ["backpack", "jeans", "tshirt", "socks"] {
+            let kind = data.item_kind(item_id).unwrap();
+            if session.mission.world.armor_stats(kind).is_none() {
+                continue;
+            }
+            let id = session
+                .mission
+                .world
+                .place_single_by_id(pantry_pos, item_id)
+                .unwrap();
+            let picked = session.mission.world.apply(Action::Pickup(id));
+            assert!(
+                matches!(picked, Outcome::PickedUp(_)),
+                "{user} pickup {item_id}: {picked:?}"
+            );
+            if !session.mission.world.instance(id).unwrap().equipped {
+                let worn = session.mission.world.apply(Action::ToggleInstance(id));
+                assert!(
+                    matches!(worn, Outcome::Worn(_)),
+                    "{user} wear {item_id}: {worn:?}"
+                );
+            }
+        }
+
+        // Gather winter gear into inventory (stowed initially) or pantry if pack is full.
+        let mut winter_carried = 0usize;
+        let mut winter_pantry = 0usize;
+        for item_id in [
+            "coat_winter",
+            "boots_winter",
+            "gloves_winter",
+            "hat_knit",
+            "scarf",
+            "long_underpants",
+        ] {
+            let kind = data.item_kind(item_id).unwrap();
+            if session.mission.world.armor_stats(kind).is_none() {
+                continue;
+            }
+            let id = session
+                .mission
+                .world
+                .place_single_by_id(pantry_pos, item_id)
+                .unwrap();
+            if matches!(
+                session.mission.world.apply(Action::Pickup(id)),
+                Outcome::PickedUp(_)
+            ) {
+                if session.mission.world.instance(id).unwrap().equipped {
+                    let _ = session.mission.world.apply(Action::ToggleInstance(id));
+                }
+                winter_carried += 1;
+            } else {
+                winter_pantry += 1;
+            }
+        }
+
+        // Place durable rations, 12×60L clean-water tanks, and perishable probes.
+        session
+            .mission
+            .world
+            .place_item_by_id(pantry_pos, "pemmican", 2500)
+            .unwrap();
+        for _ in 0..12 {
+            let tank = session
+                .mission
+                .world
+                .place_single_by_id(pantry_pos, "metal_tank")
+                .unwrap();
+            let _ = session
+                .mission
+                .world
+                .place_liquid(tank, water_clean, 240)
+                .unwrap();
+        }
+        for _ in 0..2 {
+            let _ = session
+                .mission
+                .world
+                .place_single_by_id(pantry_pos, "apple")
+                .unwrap();
+            let _ = session
+                .mission
+                .world
+                .place_single_by_id(pantry_pos, "meat_cooked")
+                .unwrap();
+        }
+
+        // Restore initial pickup mode so checkpoint rule validation matches.
+        session.mission.world.set_manual_pickup(prev_manual_pickup);
+        let clock = session.mission.clock();
+        checkpoint::Slot {
+            path: &manual_path,
+            data_dir: &dd,
+            data,
+        }
+        .save(&session)
+        .expect("save seeded campaign");
+
+        set_mode(&user_dir, 0o700);
+        set_mode(&save_dir, 0o700);
+        set_mode(&manual_path, 0o600);
+
+        // Verify load + restore_authorized round-trip.
+        let loaded = checkpoint::load(&manual_path).expect("verify load");
+        let restored = checkpoint::restore_authorized(loaded, data, Some(maps), &[])
+            .expect("verify restore_authorized");
+        assert_eq!(restored.mission.seed(), Some(seed));
+        assert_eq!(restored.mission.world.elevation(), -1);
+        assert_eq!(restored.mission.world.visited_zones().count(), 2);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&manual_path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+
+        println!(
+            "seeded {user} mode={} seed={seed} surface_monsters={surface_monsters} z={} zones={} start={start_pos:?} pantry={pantry_pos:?} winter=({winter_carried} carried, {winter_pantry} pantry) clock={clock:?} -> {}",
+            mode.id(),
+            restored.mission.world.elevation(),
+            restored.mission.world.visited_zones().count(),
+            manual_path.display()
+        );
+    }
 }
