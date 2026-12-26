@@ -43,8 +43,8 @@ jobs:
           crates/scripts/ci/node_modules/.bin/dprint check
       - name: Check the game data, dialogue and mission sites
         run: |
-          build-scripts/lint-json.sh
-          tools/dialogue_validator.py data/json/npcs/* data/json/npcs/*/* data/json/npcs/*/*/*
+          build-scripts/lint-all.sh
+          python3 tools/dialogue_validator_test.py
           python3 crates/scripts/check-mission-mapgen.py --self-test
       - name: Check translation formats when catalogs are present
         run: |

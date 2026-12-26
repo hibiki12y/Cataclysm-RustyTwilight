@@ -12,6 +12,12 @@ Normal builds and CI use the recorded data. They need no BN checkout or test exe
 - `native-captures.txt` records the 149 distinct `[crt_native_NAME]` tags from
   `tests/rusty_twilight/*.cpp`, one NAME per line. Each needs a matching Python scenario.
   `python3 crates/scripts/native-save-smoke.py --list` checks the inventory without generating saves.
+- `missing-dialogue-topics.txt` lists seven undefined topic IDs from the same checkout.
+  Six come from NPC chat and reply targets. An `npc_first_topic` effect references
+  `TALK_MARLOSS_EVAN_Sera_1a` while the data defines `TALK_MARLOSS_EVAN_SERA_1a`.
+  Compare the complete `data/json` directory, including obsolete records used by old saves.
+  `just lint-dialogue` reports new and resolved IDs. Investigate each change before updating
+  the list. Reachability diagnostics are advisory because scripts can change the entry topic.
 
 ## Reproduce the measurements
 

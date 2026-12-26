@@ -43,7 +43,7 @@ lint-json:
     build-scripts/lint-json.sh
 
 lint-dialogue:
-    tools/dialogue_validator.py data/json/npcs/* data/json/npcs/*/* data/json/npcs/*/*/*
+    tools/dialogue_validator.py --check-missing tests/data/bn/missing-dialogue-topics.txt data/json
 
 check-web:
     bash crates/scripts/check-web.sh
