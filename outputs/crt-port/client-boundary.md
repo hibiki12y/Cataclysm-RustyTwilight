@@ -1,12 +1,13 @@
 # Client boundary
 
-Decision: a later web server runs one game process per player, each with its own world, and others may watch.
-Several players in one world is excluded. The server itself is not part of the port.
-The packages `f-client-input`, `f-client-output`, `f-client-panel` and `f-client-status` build the boundary. Every later package follows the rules below.
+Decision: the web server runs one game process per player, each with its own world, and others may watch (`?role=watch`).
+Several players in one world is excluded.
+The packages `f-client-input`, `f-client-output`, `f-client-panel` and `f-client-status` build the boundary, and v0.210.0 implements the single-session pure-Rust HTTP/1.1 + RFC 6455 WebSocket front end (`crates/crt/src/web/` + `crates/crt/web/`, invoked via `crt --web`) and the offline translation layer (`crates/crt/src/translate.rs`, `U03:apply`) strictly on top of it. Multi-room lobby, user accounts/authentication, and TLS termination remain outside the port. Every package follows the rules below.
 
 ## Rules for every package that touches the client
 
-- A front end changes the game only through client::apply(Command) and shows only Snapshot, Screen and View::inspect. Code in terminal.rs and graphics/ never calls Session::key or Session::cancel and never reads World.
+- A front end changes the game only through client::apply(Command) and shows only Snapshot, Screen and View::inspect. Code in terminal.rs, graphics/ and web/ never calls Session::key or Session::cancel and never reads World.
+- Display language (`Language`, including all 13 offline PO/MO `LOCALES`) is strictly a view parameter passed into `Snapshot::new`, `View`, and `View::inspect`. All `crt-core` translation metadata is `#[serde(skip)]`, `Session::export_language` is never saved, and switching languages never changes simulation state, saves, or recorded command transcripts.
 - A new screen is one PanelDef in your own file, one line in controls/panel_list.rs, the `mod` lines, and a function that returns ListPanel data. Do not add a Mode, a text panel, a Command variant or a drawing branch. An old text screen becomes a ListPanel only when your package rewrites it anyway.
 - A package that registers a list has crates/crt/src/controls/panel_list.rs in its seam_files. If it is missing, correct packages.json and run plan.py check before the wave starts.
 - Lists open by id. Only the five keys ' ` \ ( ) are given out, and their owners are fixed in f-client-panel. Do not take another key.
@@ -311,22 +312,26 @@ pub(crate) fn status(slots: &Slots, walk: Option<&Walk>, last: Option<&Reply>) -
 pub(crate) struct Heard { pub action: u64, pub sounds: Vec<Sound> }
 ```
 
-## Left for later
+## Status of items left for later
 
-- Web server, accounts, lobby, WebSocket, browser client, message format and distribution to watchers. They need only Command as input and Snapshot as output. Several players in one world stays excluded.
-- One shared path to open or resume a game for the command line, the SDL title and a later web process (main.rs:1701-1860, graphics/title/mod.rs:258-347). No planned package has to change when it comes.
-- Small separate fix: the SDL title resumes a save without load_teachers (graphics/title/mod.rs:299 against main.rs:1773-1782). First test it with a spell-teacher save.
-- Small separate fix: play without a terminal draws one frame and replaces the --save file with a new game (main.rs:1811-1859). At the latest before a server starts the process with pipes.
-- Saving after a hang-up, a termination signal or a terminal error, machine-readable exit reasons, and a lock against two processes with one save.
+Implemented in v0.210.0:
+- Single-session pure-Rust HTTP/1.1 + RFC 6455 WebSocket server and browser Canvas2D client (`crt --web`, `crates/crt/src/web/{mod.rs,http.rs,ws.rs,delta.rs}`, `crates/crt/web/`), with Player (`/ws?role=player`) and read-only Watcher (`/ws?role=watch`, `hud.seed` and screen seed redacted) roles, `MSX++UnDeadPeopleEdition` default tileset, strict `Host`/`Origin`/CSP/queue/timeout hardening, and non-loopback bind warnings.
+- Incremental scene deltas between consecutive snapshots (`crates/crt/src/web/delta.rs::SceneEncoder` + browser `SceneReconstructor`).
+- SDL title resume now runs `load_teachers` consistently with `main.rs`, and non-TTY play no longer overwrites `--save` with a fresh game.
+- Graceful signal handling and save flushing (`SIGHUP` in `terminal.rs`; `SIGINT`/`SIGTERM` + `ScopeShutdown` drop guard in `web/mod.rs`).
+
+Still left for later:
+- Multi-room lobby, user accounts/authentication, and TLS termination (put `crt --web` behind an authenticated TLS reverse proxy if exposed beyond loopback). Several players in one world stays excluded.
+- One shared path to open or resume a game for the command line, the SDL title and the web server (main.rs, graphics/title/mod.rs).
+- Machine-readable exit reasons and a file lock against two processes sharing one save.
 - Turning the present text screens into lists. They stay coloured rows with clickable lines.
 - The terminal map from Scene data. It stays text so that frames remain equal.
 - A slot screen in the terminal, and character creation outside SDL. The Slot command exists, but the terminal does not show it.
 - Lists with two columns or tabs. Trade and moving items use one list with a column for the side or place.
 - Decisions about hidden facts that both clients already show as text: attacker names in old reports, Pursuers, Unplaced, warnings about unseen charges, the enemy on the other floor in the stair prompt, and the guide time over unseen ground.
 - Automatic walking stops before unseen radiation and so reveals it. An existing test requires this (graphics/travel.rs, auto_walk_stops_before_lingering_radiation).
-- Sprites for remembered terrain. The world stores one character per square, so this needs a change to the core and the save format.
-- Differences between snapshots. A server can compute them from two complete snapshots.
-- Licence check of the tilesets before a server offers them for download.
+- Sprites for remembered terrain in core saves (Web client preserves last-seen tileset sprites client-side in `memorySprites`; core checkpoints still store one remembered glyph per square).
+- Licence check of the tilesets before a public internet server offers them for download.
 
 ## Known risks
 

@@ -2,8 +2,9 @@
 
 [한국어 실행 안내](../README.ko.md) · [English quick start](../README.md) · [이식 계획](../todo.md) · [v0.5 장비와 전투](docs/gear.ko.webp) · [v0.4 저장과 재개](docs/inventory.ko.webp) · [v0.3 생존 모드](docs/survival.ko.webp) · [v0.2 평화 모드](docs/valley.ko.webp) · [라이선스](../LICENSE.txt)
 
-CRT 0.209.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
-원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 Rust만 필요합니다. 선택 기능은 SDL2나 C 컴파일러를 사용합니다.
+CRT 0.210.0의 기준은 [Cataclysm: Bright Nights의 `97f2756c01`](https://github.com/cataclysmbn/Cataclysm-BN/commit/97f2756c013934d2ba88c40d64114ca5dfbc09e9)입니다.
+워크스페이스는 `crt-core`(결정적 시뮬레이션), `crt-kernel`(의존성·게임 규칙 0의 SoA 연산 커널), `crt`(터미널·SDL·웹 클라이언트) 세 크레이트로 구성됩니다.
+원본 C++ 엔진은 동작을 비교할 수 있도록 기존 위치에 두었습니다. 기본 빌드는 `#![forbid(unsafe_code)]` 순수 안전 Rust만 필요하며, 선택 기능은 SDL2(`graphics`), Lua 5.4(`lua`), SQLite(`bn-sqlite`) 또는 SIMD 커널(`asm-kernels`)을 사용합니다.
 임무와 구역 탐험은 실행할 때 이 저장소의 [BN 데이터](../data/json)를 읽습니다.
 
 ## 타일 창에서 플레이하기
@@ -38,14 +39,26 @@ Lua 모드가 필요한 저장 파일은 명령줄에서 허용할 모드를 함
 **R**이나 행동 목록 끝의 **다시 시작**을 고르면 마지막으로 저장한 뒤의 진행이 사라진다고 알리고 확인을 묻습니다. **Y**를 누르거나 버튼을 클릭해야 다시 시작합니다.
 **N**, **Esc**, 다시 누른 **R**을 포함한 다른 키와 버튼 밖 클릭은 취소만 하고 게임에 영향을 주지 않습니다. 질문에는 게임 시간이 들지 않습니다.
 
-- 타일 창에서 **F1**로 이동 키 4개, 행동 키 8개, 타일셋, 애니메이션, 효과음과 음악, 음량을 설정합니다.
-- **F2**로 한국어와 영어를 전환합니다. BN의 이름과 대사는 원문을 유지합니다.
+- 타일 창에서 **F1**로 이동 키 4개, 행동 키 8개, 타일셋(SDL 기본 `UltimateCataclysm`), 애니메이션, 효과음과 음악, 음량을 설정합니다.
+- **F2**로 한국어와 영어를 전환하며, `--lang ID`로 Bright Nights 13개 언어를 모두 지원합니다. 물품·몬스터·특성·생체 장치·주문·효과·함정·지형/가구·차량·세력과 NPC 대사는 로컬 `lang/` 및 모드 `lang/`의 `.po`/`.mo` 파일에서 오프라인으로 번역합니다. 언어를 바꿔도 시뮬레이션 결과, 저장 파일과 입력 기록은 바이트 단위로 동일합니다.
 - **F3**으로 슬롯을 열어 **1–4**로 선택한 뒤 **P**로 저장하거나 **L**로 불러옵니다. 확인 창이 뜨면 Enter를 누릅니다.
-- 평소 **P**를 누르면 현재 슬롯에 저장합니다. 나머지 슬롯은 기본 경로에 `.slot2`, `.slot3`, `.slot4`를 붙입니다. 터미널과 그래픽 창에서 같은 저장 파일을 사용할 수 있습니다.
+- 평소 **P**를 누르면 현재 슬롯에 저장합니다. 나머지 슬롯은 기본 경로에 `.slot2`, `.slot3`, `.slot4`를 붙입니다. 터미널, 그래픽 창, 웹 클라이언트에서 같은 저장 파일을 사용할 수 있습니다.
 
 [렌더러](crt/src/graphics/draw.rs)는 `HitButton_iso`를 포함한 타일셋 9종과 확대 배율 7개를 지원합니다.
 [음향](crt/src/graphics/audio.rs)은 메뉴·오류 효과음과 자체 생성한 스테레오 음악을 출력합니다. 장치를 열 수 없으면 음향 없이 계속 실행합니다.
 그래픽 설정은 플랫폼의 SDL 사용자 설정 경로에 있는 `CataclysmRT/RustyTwilight/graphics.json`에 기록합니다. 월드 규칙과 별개입니다.
+
+## 웹 브라우저에서 플레이하기
+
+[웹 서버](crt/src/web/mod.rs)는 외부 웹 프레임워크 없이 Rust 표준 라이브러리만으로 HTTP/1.1([`http.rs`](crt/src/web/http.rs))과 RFC 6455 WebSocket([`ws.rs`](crt/src/web/ws.rs)), 증분 장면 델타([`delta.rs`](crt/src/web/delta.rs))를 제공합니다. 정적 브라우저 자산은 [`crates/crt/web/`](crt/web/index.html)에 있습니다.
+
+```sh
+cargo run --release --locked -- --web --campaign --lang ko --save twilight.json
+cargo run --release --locked -- --web 127.0.0.1:0 --tutorial --lang ko
+```
+
+- **클라이언트 경계**: `client::apply`, `client::status::status`, `Snapshot::new`, `View::inspect`만 사용합니다. 플레이어(`/ws?role=player`)와 읽기 전용 관전자(`/ws?role=watch`, 명령 차단·`hud.seed` 및 화면 시드 가림)를 구분하며, 기본 웹 타일셋은 `MSX++UnDeadPeopleEdition`(9종 전체 지원)입니다.
+- **보안과 리소스 한도**: HTTP·`/ws`에 엄격한 `Host`/`Origin` 검증(DNS 리바인딩·CSWSH 차단), CSP(`default-src 'self'`)·`X-Frame-Options: DENY`·`X-Content-Type-Options: nosniff`·`Cross-Origin-Resource-Policy: same-origin`·`Referrer-Policy: no-referrer`, `/tests/`·숨김 파일 차단, 연결 상한(`MAX_CONNS = 64`, `MAX_WATCHERS = 16`), 유계 송수신 큐·타임아웃·핑/유휴 정리, 비-루프백 바인딩 경고를 적용합니다.
 
 ## 계곡 밖으로 탐험하기
 
@@ -3850,12 +3863,19 @@ CRT는 `bandages_power` 4에 5를 곱해 최대 20 HP를 먼저 회복한 뒤 `m
 - [전투 보고](crt-core/src/world/combat/targets.rs): 주민의 타격과 주민이 맞은 타격도 기록합니다.
 - [구역](crt-core/src/world/loot_zones.rs): BN의 구역 69종과 `.zones.json`을 읽습니다. 차량에 붙은 구역은 가져오지 않습니다.
 
-다음은 준비만 됐고 플레이에서 쓰지 않습니다.
+다음은 웨이브 2에서 준비만 됐던 기반이며, **v0.210.0(웨이브 3 및 Stage 1–4)**에서 모두 플레이 화면·규칙에 연결되었습니다.
 
-- [예약된 사건](crt-core/src/world/timed_events.rs) 다섯 종(WANTED, ROBOT_ATTACK, ROOTS_DIE, DIM, ARTIFACT_LIGHT)은 시작하는 기능이 없습니다.
-- [대화 해석기](crt-core/src/world/community/talk.rs)는 BN의 주제, 조건과 효과를 처리하지만 답변을 고르는 화면이 없습니다.
-- [mapgen의 기록](crt-core/src/mapgen/annotations.rs)(표지판과 낙서, 단말기, 주유량, 차량 요청)과 [지형·가구 변수](crt-core/src/world/bn_save/nearby/extras.rs)는 보관만 합니다.
-- 차량 [장치 목록](crt/src/controls/vehicles.rs)에 등록된 장치가 없습니다.
+- [예약된 사건](crt-core/src/world/timed_events.rs), [대화 화면](crt/src/view/community/topics.rs), [mapgen의 기록](crt-core/src/mapgen/annotations.rs), [지형·가구 변수](crt-core/src/world/bn_save/nearby/extras.rs), 차량 [장치 목록](crt/src/controls/vehicles.rs)이 모두 활성화되었습니다.
+
+## v0.210.0 전체 이식 완료, 최적화, 웹 클라이언트와 다국어 번역
+
+계획된 **325/325개 묶음(100%)**을 모두 이식하고, 성능 최적화·초장기 플레이 안정화·순수 Rust 웹 클라이언트·다국어 번역을 완료했습니다.
+
+- **Stage 1 완전 이식 (잔여 12개 보류 묶음 + 11개 갭 클로저)**: 비활성 층·구역 몬스터 계산(`C19:floors`), 유물 발동·마법 부여(`I14:active`, `X03:enchant`), 소유권·절도 목격(`I22`), BN 튜토리얼(`X04:tutorial`), 절차적 다층 배치(`W09:levels`), 열린 공간 층간 시야(`W10:view`), 단말기 명령·Amigara(`W13:actions`, `W21:amigara`), 무작위 주민(`N11`), 지역 밖 동료·의뢰(`N06`), 동료 직접 조종(`N09:control`), 미저장 구역 생성(`B13:generate`), 구버전 저장(`B16:versions`)과 Train 7·8 보완 항목을 모두 완료했습니다.
+- **SoA 연산 커널 ([`crates/crt-kernel`](crt-kernel/src/lib.rs))**: 시선(`los_ray`), 시야(`fov_bresenham_box`, `fov_shadowcast60`), 냄새·소리 확산(`spread_scent_box32`, `spread_signal`), 경로 격자(`dijkstra_grid`), JSON 스캔(`scan_json_plain`, `skip_json_ws`)을 의존성 0 크레이트로 분리했습니다. 기본 빌드는 `#![forbid(unsafe_code)]` 스칼라 구현이며, `--features asm-kernels`로 런타임 CPUID 분기 x86_64 AVX2/BMI2 커널을 활성화합니다(`CRT_KERNEL_BACKEND=scalar`로 강제 전환 가능, 스칼라와 비트 단위 동일).
+- **결정적 병렬 실행 ([`crates/crt-core/src/parallel.rs`](crt-core/src/parallel.rs))**: `SessionPool`과 인덱스 기반 병렬 매핑(`par_map_indexed`, `par_try_map_indexed`, `par_for_chunks_mut`)을 도입해 로딩, 지도 생성, 정지 구역 갱신, 뷰·AI 읽기 단계를 병렬화했습니다. `CRT_THREADS=N`(`1..=64`; 실행 기본 상한 배치 `DEFAULT_BATCH_CAP = 16`, 턴 `DEFAULT_TURN_CAP = 8`, 테스트 기본 `1`)으로 제어하며 모든 스레드 수에서 비트 단위 동일성을 보장합니다.
+- **Wave O1/O2 · Stage 3.5B · Stage 3.6 최적화 및 안정화**: 지도·정지 구역의 CoW `Arc` 공유, 조밀 점유 격자(`occupancy`), `BTreeMap` 지상 물품 색인, 차량·작업 구역 캐시, 정지 식품 온도 캐시 및 1–2년 초장기 소크 테스트, 에포크 검증 투기적 읽기-단계 AI, 비동기 자동 저장([`checkpoint/slot.rs`](crt/src/checkpoint/slot.rs)), WS 증분 델타 인코딩([`web/delta.rs`](crt/src/web/delta.rs)), 추위/패혈증/낚싯대/소지품 신선도 태그 등 초장기 플레이 UX 수정을 반영했습니다.
+- **다국어 번역 적용 (`ui-translation-apply` / `U03:apply`, 325번째 묶음)**: [`translate.rs`](crt/src/translate.rs), [`view/names.rs`](crt/src/view/names.rs), [`view/effects.rs`](crt/src/view/effects.rs)에서 로컬 `lang/` 및 모드 `lang/` `.po`/`.mo` 파일을 오프라인으로 읽어 13개 언어 전체에 물품·몬스터·특성·생체 장치·주문·효과(전체 명명 효과 + `mutating` 1~3·`smoke` `msgctxt="inhaled"`)·함정·지형/가구·차량·세력·대사를 적용합니다. `u_male`/`u_female` 성별 대화 조건을 지원하고 한국어 HUD `Vitals`를 `생명력`으로 바로잡았으며, `unicode_width` 기반 `fit_name`/`fit_tail`/`wrap_dialogue`로 56×21·80×24 CJK 정렬을 보장합니다. 모든 추가 `crt-core` 메타데이터는 `#[serde(skip)]`이며 언어 전환 시 저장·리플레이가 바이트 단위로 동일합니다.
 
 ## 저장과 재개
 
@@ -3877,8 +3897,8 @@ cargo run --quiet --locked -- --load trip.json.bak --replay ''
 상태가 바뀌었을 때만 직전의 정상 파일을 `.bak`에 보관합니다. 원본이 사라지거나 손상되면 경고를 표시하고 백업으로 재개합니다.
 손상된 원본은 보존하므로 복구한 임무는 다른 경로에 저장하세요. 지원하지 않는 버전이나 BN 규칙 변경은 백업으로 우회하지 않습니다.
 
-v0.209.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.208.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
-v0.207.0부터 시작한 캠페인과 새로 가져온 BN 월드는 규칙을 [웨이브 번호](crt-core/src/world/rules.rs) 하나로 기록합니다. 번호는 바뀌지 않으므로 나중에 추가된 규칙은 진행 중인 게임에 적용되지 않습니다. v0.206.0 이하에서 시작한 게임에는 번호가 없고, 다시 저장해도 생기지 않습니다. 가져온 데이터, 캠페인과 월드의 번호가 서로 다르거나 이 버전이 모르는 번호이면 불러오기를 거부합니다. v0.207.0의 웨이브 0에는 새 게임 규칙이 없습니다. 이 문서에서 웨이브 1이라고 적은 규칙은 v0.208.0부터, 웨이브 2라고 적은 규칙은 v0.209.0부터 새로 시작하거나 가져온 게임에만 적용됩니다.
+v0.210.0은 저장 당시의 BN 데이터로 v0.13.0부터 v0.209.0까지의 파일을 불러옵니다. 이전 버전의 선택 규칙을 유지합니다.
+v0.207.0부터 시작한 캠페인과 새로 가져온 BN 월드는 규칙을 [웨이브 번호](crt-core/src/world/rules.rs) 하나로 기록합니다. 번호는 바뀌지 않으므로 나중에 추가된 규칙은 진행 중인 게임에 적용되지 않습니다. v0.206.0 이하에서 시작한 게임에는 번호가 없고, 다시 저장해도 생기지 않습니다. 가져온 데이터, 캠페인과 월드의 번호가 서로 다르거나 이 버전이 모르는 번호이면 불러오기를 거부합니다. v0.207.0의 웨이브 0에는 새 게임 규칙이 없습니다. 이 문서에서 웨이브 1이라고 적은 규칙은 v0.208.0부터, 웨이브 2라고 적은 규칙은 v0.209.0부터, 웨이브 3 이후의 규칙은 v0.210.0부터 새로 시작하거나 가져온 게임에만 적용됩니다.
 v0.13.3 이후 임무는 저장한 무기 마모 설정을 유지합니다. 이전에 수납공간이 부족해 장갑이나 방패를 줍지 못한 경우, 재개하거나 다시 저장해도 시간과 장비는 그대로입니다.
 직접 다시 주울 때부터 빈 장비 칸과 양손 무기 제한을 확인합니다.
 v0.13.0부터 v0.13.2까지의 임무는 마모를 끄고 `REDUCED_BASHING` 무기에도 예전 타격치를 그대로 적용합니다. 다시 저장할 때 이 규칙을 `legacy`로 기록하며 리플레이에는 마모 설정이 `off`로 나옵니다.
@@ -4170,17 +4190,14 @@ JSON의 최상위 필드는 지도 ID `id`, 실제 사용한 `seed`, 구역 크�
 
 ## 화면과 입력의 경계
 
-터미널과 SDL 창은 같은 명령과 화면 자료를 씁니다. 나중에 웹 화면을 붙일 때도 이 경계를 사용합니다. 자세한 규칙은 [클라이언트 경계](../outputs/crt-port/client-boundary.md)에 있습니다.
+터미널, SDL 창, 웹 클라이언트(`crt --web`) 모두 같은 명령과 화면 자료를 씁니다. 자세한 규칙은 [클라이언트 경계](../outputs/crt-port/client-boundary.md)에 있습니다.
 
 - [명령](crt/src/client.rs)은 JSON으로 바꿀 수 있습니다. 화면에서 게임 상태를 바꾸는 함수는 `client::apply` 하나입니다. [키 표](crt/src/client/keys.rs)와 [지도 클릭의 뜻](crt/src/client/pointer.rs)도 함께 씁니다.
 - 다시 시작은 [질문](crt/src/view/question.rs)을 거칩니다. 명령 `restart`는 질문만 열고, 화면 자료의 `question`에 문구와 답할 명령이 담깁니다. `answer`에 `yes`를 담아 보내야 다시 시작합니다. 저장, 불러오기, 슬롯, 종료 명령은 질문을 닫고 제 일을 하며, 나머지 명령은 취소만 합니다. 질문은 저장 파일과 행동 기록에 남지 않습니다.
 - [화면 문구](crt/src/view/screen.rs)는 색과 선택할 수 있는 줄을, [지도](crt/src/view/scene.rs)는 보이거나 기억하는 칸을 담습니다. 월드의 정보는 [시야 검사](crt/src/view/sight.rs)를 거쳐야만 지도 자료에 들어갑니다. 조준 커서만 보이지 않는 칸에 놓일 수 있습니다.
-- [전체 화면 자료](crt/src/view/snapshot.rs)는 문구, 지도, 상태 수치와 버튼의 명령을 묶습니다. 지도에 새 표시를 넣을 때는 `sight.rs`에서 [표시](crt/src/view/marks.rs)를 더하고 SDL의 `terrain.rs`는 고치지 않습니다.
-
-- [공용 목록](crt/src/controls/panels.rs)은 새 목록 화면의 틀입니다. 목록마다 파일 하나에 정의를 쓰고 `controls/panel_list.rs`에 한 줄을 더하면 두 클라이언트에서 열립니다. 검색, 글자 입력, 지도에서 칸이나 구역 고르기, 저장과 재개가 함께 따라옵니다. 아직 등록된 목록은 없습니다.
+- [전체 화면 자료](crt/src/view/snapshot.rs)는 문구, 지도, 상태 수치와 버튼의 명령을 묶습니다. 지도에 새 표시를 넣을 때는 `sight.rs`에서 [표시](crt/src/view/marks.rs)를 더하고 SDL의 `terrain.rs`는 고치지 않습니다. [웹 서버](crt/src/web/mod.rs)는 `Snapshot`을 직렬화하고 `delta.rs`로 연속 장면 델타를 전송합니다.
+- [공용 목록](crt/src/controls/panels.rs)은 새 목록 화면의 틀입니다. [`controls/panel_list.rs`](crt/src/controls/panel_list.rs)에 등록된 목록(구역 관리자, 물품 사용, 반려동물·로봇, 메시지 기록, 둘러보기, 안전 모드, 대화, 일지 등)은 터미널·SDL·웹 세 클라이언트에서 동일하게 열립니다. 검색, 글자 입력, 지도에서 칸이나 구역 고르기, 저장과 재개가 함께 따라옵니다.
 - 목록에서 고른 것은 `{목록:줄:행동}` [한 형식으로 기록](crt/src/controls/panels/record.rs)합니다. 입력한 글자는 16진수로 적으므로 다른 명령으로 읽히지 않습니다. 저장에 잘리거나 고친 기록이 있으면 게임을 바꾸기 전에 거부합니다. 행동의 결과는 [공용 알림](crt/src/messages.rs)으로 알리며 저장에도 남습니다.
-
-SDL 창은 입력을 해석하거나 마우스를 올린 칸의 설명을 보일 때 아직 세션을 직접 읽습니다. 화면 자료의 JSON을 내보내는 명령은 아직 없습니다.
 
 ## 검증
 
@@ -4205,14 +4222,27 @@ python3 crates/scripts/native-save-smoke.py --bn-tests out/build/linux-full/test
 
 [BN 빌드 작업](../.github/workflows/matrix.yml)은 원본 저장과 C++ 기준값을 대조합니다. [Rust 작업](../.github/workflows/rust.yml)은 저장 승격, 생성한 예제 월드, 터미널과 SDL 창에서의 재개, 의뢰 지형과 확장 검사를 실행합니다.
 
-### Rust 엔진과 화면
+### Rust 엔진, 커널과 화면
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
+cargo test --locked -p crt-kernel --features asm-kernels
+CRT_KERNEL_BACKEND=scalar cargo test --locked -p crt-kernel --features asm-kernels
+cargo test --locked --features graphics,lua,bn-sqlite,asm-kernels -p cataclysm-rusty-twilight --bin crt
+node --check crates/crt/web/*.js crates/crt/web/tests/*.test.mjs
+node --test crates/crt/web/tests/*.test.mjs
 cargo test --locked --release --workspace -- --ignored
 ```
+
+| 기능 플래그 | 대상 크레이트 | 역할 |
+| --- | --- | --- |
+| 기본(플래그 없음) | `crt-core`, `crt-kernel`, `crt` | `#![forbid(unsafe_code)]` 안전 Rust, 터미널 + 순수 Rust 웹 클라이언트(`--web`) |
+| `graphics` | `crt` | SDL2 타일 창·음향(`--graphics`) |
+| `lua` | `crt-core`, `crt` | 내장 Lua 5.4 모드 실행(`--lua-mods`) |
+| `bn-sqlite` | `crt-core`, `crt` | BN SQLite 월드 가져오기(`--import-bn-world`) |
+| `asm-kernels` | `crt-kernel`, `crt-core`, `crt` | 런타임 CPUID 분기 x86_64 AVX2/BMI2 SoA 커널(`CRT_KERNEL_BACKEND=scalar`로 비활성화 가능) |
 
 - [캠페인 경로 검사](crt/src/tests/campaign.rs)는 시드 1,024개에 네 방향을 번갈아 적용하고 이웃 지역에서 재개한 뒤 계곡으로 돌아옵니다.
 - [부상 경로 검사](crt/src/tests/injury_routes.rs)는 1,024개 시드에서 자동·수동 습득을 번갈아 적용합니다. 왼쪽 다리를 치료하기 직전 저장하고 재개해 송신까지 연속 플레이와 대조합니다.

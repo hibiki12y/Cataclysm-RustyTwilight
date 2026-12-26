@@ -3,12 +3,15 @@
 [한국어](README.ko.md) · [Rust porting notes (한국어)](crates/README.md) · [Roadmap (한국어)](todo.md) · [Bright Nights upstream](https://github.com/cataclysmbn/Cataclysm-BN)
 
 Rusty Twilight (CRT) is an incremental Rust rewrite of Cataclysm: Bright Nights.
-In **v0.209.0**, create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
-Both clients can [open the same save](#save-and-resume-a-mission).
+In **v0.210.0**, play in your [web browser](#play-in-a-web-browser), create a survivor in the [tile window](#play-in-a-tile-window) or start a campaign in your terminal.
+All three clients [open the same save](#save-and-resume-a-mission) and share the exact same deterministic rules.
 
 ```sh
 cargo run --release --locked -- --campaign --lang en --save twilight.json
+cargo run --release --locked -- --web --campaign --lang en --save twilight.json
 ```
+
+- [Play in a web browser](#play-in-a-web-browser), [play in a tile window](#play-in-a-tile-window) or start the [tutorial and optional build features](#tutorial-campaign-options-and-optional-features).
 
 - [Explore](#explore-beyond-the-valley), [find food](#eat-drink-and-sleep), [craft](#craft-and-cook-in-the-shelter) and [build a home](#build-power-the-shelter-and-grow-food).
 - [Recruit a companion](#travel-with-a-survivor), [take a job](#visit-a-mission-site-and-report-back), [bluff on a hunt](#make-a-false-report-on-a-hunt) or [drive](#drive-and-service-a-vehicle).
@@ -78,10 +81,38 @@ In the terminal, press **F1** to choose an action with the arrow keys and **Ente
 On the map, **Esc** opens the main menu, where you can save, or save and quit. No game time passes. Press **Esc** again to close it.
 **R**, or **Restart** at the end of the action list, asks before it restarts, because progress since the last save is lost. **Y** restarts. Any other key, or a click outside the two buttons, only cancels.
 
-- **F1** in the tile window opens settings for four movement keys, eight action keys, tile sets, animation, sound effects, music and volume.
-- **F2** switches between Korean and English. Names and dialogue from BN keep their original text.
+- **F1** in the tile window opens settings for four movement keys, eight action keys, tile sets (default `UltimateCataclysm` in SDL for settings compatibility), animation, sound effects, music and volume.
+- **F2** switches between Korean and English; pass `--lang ID` to start in any of the 13 Bright Nights locales (such as `ko_KR`, `ja_JP`, `fr_FR`, `de_DE`). Items, monsters, traits, bionics, spells, effects, traps, terrain/furniture, vehicles, factions, and NPC dialogue localize offline from local `lang/` and mod `lang/` `.po`/`.mo` files (no network downloads). Switching languages keeps simulation results, saves, and input transcripts byte-identical.
 - **F3** opens four slots. Select **1–4** and press **P** to save or **L** to load. Confirm with Enter when prompted.
-- **P** saves to the active slot. The other files append `.slot2`, `.slot3` and `.slot4` to the main path. The terminal and graphical clients share the same saves.
+- **P** saves to the active slot. The other files append `.slot2`, `.slot3` and `.slot4` to the main path. The terminal, graphical, and web clients share the same saves.
+
+## Play in a web browser
+
+Start the built-in pure-Rust HTTP/1.1 + WebSocket client with `--web [HOST:PORT]` (default `127.0.0.1:8080`, or `127.0.0.1:0` for an ephemeral port). It needs no SDL libraries, no Node runtime, and no third-party web framework.
+
+```sh
+cargo run --release --locked -- --web --campaign --lang en --save twilight.json
+cargo run --release --locked -- --web --tutorial --lang en
+```
+
+Open the printed URL (for example `http://127.0.0.1:8080/`) in a browser to play, or open `/?role=watch` for a read-only spectator view (which blocks all commands and redacts the campaign seed from the HUD and screen text).
+
+- **Graphics & tilesets**: Renders in Canvas2D using the same visibility-checked `Scene` data as SDL, with incremental WebSocket scene deltas, open-air lower-floor depth (`scene.below`), dimmed out-of-FOV memory sprites, and **`MSX++UnDeadPeopleEdition`** as the default web tileset. All 9 shipped tilesets (including `HitButton_iso` and `ASCIITileset`) are selectable in the toolbar or via **F6**.
+- **Languages**: Includes a 13-locale selector matching the repo/mod `lang/` catalogs, live **F2** KO/EN toggle, and Korean word-preserving wrapping (`word-break: keep-all`).
+- **Security**: Enforces strict `Host` and same-origin `Origin` checks on HTTP and `/ws` (blocking DNS rebinding and CSWSH), strict CSP (`default-src 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, bounded inbound/outbound queues and deadlines, watcher caps, and blocking of `/tests/` and dotfiles. Binding `--web` to a non-loopback address emits a warning on `stderr` because authentication and TLS are intentionally left to an external reverse proxy.
+
+## Tutorial, campaign options and optional features
+
+- **Tutorial**: Run `crt --tutorial` (terminal, `--graphics`, or `--web`) to learn basic actions in BN's tutorial house (`crt-tutorial.json` by default).
+- **World & campaign toggles**: `--wandering-hordes` enables wandering zombie hordes, `--random-npcs` enables periodic random survivor arrivals (matching BN's `RANDOM_NPC` / `NPC_DENSITY`), and `--rules RELEASE` starts a campaign under an earlier release's rules (such as `0.209.0`).
+- **Localization files**: Built-in Korean and English UI chrome and fallback names work out of the box. Standard BN `.po` (`lang/po/<locale>.po`) and `.mo` (`lang/mo/<locale>/LC_MESSAGES/cataclysm-bn.mo`) catalogs plus mod `lang/` catalogs are loaded offline automatically when present.
+- **Cargo feature flags**:
+  - Default build: enforces `#![forbid(unsafe_code)]` across all three workspace crates (`crt-core`, `crt-kernel`, `crt`) using pure safe Rust.
+  - `--features graphics`: SDL2 tile window and audio (`libsdl2-dev`, `image`, `ttf`, `mixer`).
+  - `--features lua`: vendored Lua 5.4 runtime for BN Lua mods (`--lua-mods ID,...`).
+  - `--features bn-sqlite`: bundled SQLite + `miniz_oxide` support for importing BN SQLite worlds (`--import-bn-world`).
+  - `--features asm-kernels`: opt-in runtime-dispatched AVX2/BMI2 SoA compute kernels in `crates/crt-kernel` (LOS, FOV, scent/sound diffusion, Dijkstra grid, JSON scanning), bit-identical to the safe scalar backend. Set `CRT_KERNEL_BACKEND=scalar` to force the scalar backend at runtime.
+- **Deterministic parallelism**: Set `CRT_THREADS=N` (`1..=64`) to override thread count for parallel loading, mapgen, parked-zone updates, and per-turn simulation (production defaults cap batch work at `16` and per-turn loops at `8`; tests default to `1`). Simulation results, saves, and replays remain bit-identical across all thread counts.
 
 ## Explore beyond the valley
 
@@ -3005,7 +3036,7 @@ Each slot keeps the previous distinct save at `PATH.bak`. If the main file is mi
 and prints a warning. To keep a damaged file intact, save your recovered game to a different path.
 An unsupported CRT version or changed BN rules stop the load.
 
-CRT v0.209.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB.
+CRT v0.210.0 restores the survivor and all visited maps directly from a snapshot of up to 32 MiB (compatible with saves from v0.13.0 through v0.209.0).
 A game keeps the rules of the release it started in, also after an upgrade.
 CRT can also replay saves of up to 1 MiB from v0.13.0 through v0.18.0 with their original BN data. Saving again upgrades the file.
 Missions from v0.13.0 through v0.13.2 keep weapon wear set to `off`. Later missions keep their saved wear setting. Older saves keep the shared HP bar.

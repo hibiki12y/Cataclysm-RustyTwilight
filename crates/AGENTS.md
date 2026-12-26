@@ -228,8 +228,9 @@
   the dairy can trigger a grab off the walking line. Escape before the
   next step and send a trained fighter for a marked bandit in the cabin.
 - When a workspace version matches a dependency version, update only
-  the two workspace package records in Cargo.lock. Keep SDL and its
-  bindings at the versions resolved by the feature manifest.
+  the three workspace package records (`crt-core`, `crt-kernel`, `crt`)
+  in Cargo.lock. Keep SDL and its bindings at the versions resolved by
+  the feature manifest.
 - In a surgery campaign, walk onto the Autodoc shelf in automatic pickup mode
   and save there. Check that the 120 kg machine and 100 kg couch stay on the
   map, the kit and flask move into inventory, and the station still works.
@@ -1007,8 +1008,9 @@
   Pin the number from a BN capture, and give each compared stage a
   non-empty value on the BN side.
 - Build `target/release/crt` with `--features bn-sqlite,lua,graphics`
-  after `cargo test --release`, which rebuilds the binary without them
-  and makes the import, native-save and SDL checks fail. Do not link a
+  (or add `,asm-kernels` when benchmarking/testing SIMD kernels) after
+  `cargo test --release`, which rebuilds the binary without them and
+  makes the import, native-save and SDL checks fail. Do not link a
   public item's docs to a private one: stable `cargo doc` with
   `RUSTDOCFLAGS="-D warnings"` rejects it, and Rust 1.75 Clippy does not.
 - Cross-check the release on Windows x64 and macOS ARM64 with
@@ -1101,3 +1103,40 @@
   a new rule, plays by an earlier release: `Sandbox::pinned` in
   `tests/checkpoint.rs`, `CampaignRules::pinned()` in unit tests. The release is
   in `crt/tests/common/pinned.rs`. A test of a new rule must not pin.
+- `crates/crt-kernel` contains zero-dependency, zero-game-logic SoA compute
+  kernels. Default builds (`not(feature = "asm-kernels")`) MUST keep
+  `#![forbid(unsafe_code)]`. Any `unsafe` SIMD/assembly code is strictly
+  confined to private `arch_*` modules behind `--features asm-kernels` with
+  `deny(unsafe_op_in_unsafe_fn)`, runtime CPUID detection, `CRT_KERNEL_BACKEND=scalar`
+  fallback, and differential tests proving bit-exact parity with `scalar::*`.
+- Parallel execution in `crates/crt-core/src/parallel.rs` MUST remain
+  bit-identical across every thread count `T` (`CRT_THREADS`, `1..=64`;
+  production defaults `DEFAULT_BATCH_CAP = 16`, `DEFAULT_TURN_CAP = 8`;
+  `cfg(test)` defaults to `1`). Never depend on `HashMap`/`HashSet` iteration
+  order or thread scheduling for RNG draws, floating-point reductions, or error
+  selection; write into pre-allocated indexed slots and reduce in canonical
+  ascending order. Verify changes with `determinism_parallel` (`T ∈ {1, 2, 7, 32}`
+  and reverse chunk order).
+- The pure-Rust Web front end (`crates/crt/src/web/{mod.rs,http.rs,ws.rs,delta.rs}`
+  and `crates/crt/web/`) uses only Rust `std` for HTTP/1.1 + RFC 6455 WebSocket
+  (no web framework dependencies) and obeys `outputs/crt-port/client-boundary.md`:
+  mutate state exclusively via `client::apply`, read via `client::status::status`
+  / `Snapshot::new` / `View::inspect`, enforce strict `Host`/`Origin` validation,
+  CSP/`nosniff`/`DENY`/`same-origin`/`no-referrer` headers, bounded inbound/outbound
+  queues and deadlines, `/tests/` and dotfile blocking, `?role=watch` read-only
+  enforcement with `hud.seed`/screen seed redaction, and `MSX++UnDeadPeopleEdition`
+  as the default web tileset. Never send `Refusal.detail` or host file paths over
+  WebSocket, never write to `stdout` during play, and never use `innerHTML` or
+  `eval` in `crates/crt/web/`. Run `node --check crates/crt/web/*.js crates/crt/web/tests/*.test.mjs`
+  and `node --test crates/crt/web/tests/*.test.mjs` whenever touching web files.
+- Display translation (`crates/crt/src/translate.rs`, `view/names.rs`,
+  `view/effects.rs`) is strictly view-layer and offline-only (reads local repo
+  and mod `lang/` `.po`/`.mo` files; zero network requests). Never print raw
+  `.name` fields or internal BN IDs on player screens; route through `Language::*`
+  accessors and keep Korean HUD `Vitals` as `생명력`. Mark all `crt-core`
+  translation metadata `#[serde(skip)]`, keep `Message::new` strictly static
+  (`Language::Ko`/`Language::En`), and keep menu row IDs, sorting, and filter
+  indices language-independent so switching languages leaves simulation state,
+  saves, and transcripts byte-identical. Truncate and align CJK strings using
+  `unicode_width` (`fit_name`, `fit_tail`, `wrap_dialogue`) and verify both
+  `56×21` and `80×24` in `En`, `Ko`, `ko_KR`, and `ja_JP`.
