@@ -11,7 +11,7 @@ use super::{settlement::Construction, Catalog};
 use crate::{fingerprint::Fingerprint, mapgen::ItemSource};
 
 /// The part of a construction that games of the gate read. Bound by
-/// [`Catalog::construction_hash`].
+/// `Catalog::construction_hash`.
 #[derive(Clone, Debug, Default)]
 pub struct BuildRules {
     pub group: String,

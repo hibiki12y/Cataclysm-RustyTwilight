@@ -96,7 +96,7 @@ pub struct Technique {
     pub block_counter: bool,
     pub grab_break: bool,
     pub knockback: u8,
-    /// Not part of [`Catalog::art_hash`]: released campaigns keep theirs.
+    /// Excluded from `Catalog::art_hash` so released campaigns retain their hash.
     #[serde(skip)]
     pub push: Push,
     pub supported: bool,

@@ -540,6 +540,57 @@ mod lua {
         only_jack(&w, later[0]);
     }
 
+    /// Let the real map hook expand two one-tile cars. Each replacement may
+    /// reuse the old tiles, but a collision between new mounts must roll back
+    /// the entire batch and leave both original cars in the tile index.
+    #[test]
+    fn replacement_batch_reuses_old_tiles_and_rejects_new_overlaps() {
+        let data = modded();
+        let runtime = data.start_lua(&["gunchair"]).unwrap();
+        let cars = VehicleCatalog::from_json(
+            &json!([
+                {"type":"vehicle_part","id":"frame","item":"frame","durability":40},
+                {"type":"vehicle","id":"car","parts":[{"x":0,"y":0,"part":"frame"}]},
+                {"type":"vehicle","id":"swivel_chair","parts":[
+                    {"x":0,"y":0,"part":"frame"},{"x":1,"y":0,"part":"frame"}]}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+        let at = |x| Point { x, y: 10 };
+        let pair = |second| {
+            let mut w = room(data);
+            w.enable_vehicles(&cars, Calendar::default()).unwrap();
+            for x in [10, second] {
+                w.spawn_vehicle("car", at(x), Direction::East, 0).unwrap();
+            }
+            w
+        };
+
+        let mut spaced = pair(12);
+        spaced.enable_lua(&runtime).unwrap();
+        for (x, id) in [(10, 1), (11, 1), (12, 2), (13, 2)] {
+            let vehicle = spaced.vehicle_at(at(x)).unwrap();
+            assert_eq!(
+                (vehicle.id, vehicle.prototype.as_str()),
+                (id, "swivel_chair")
+            );
+        }
+
+        let mut adjacent = pair(11);
+        let before = serde_json::to_vec(&adjacent.snapshot().unwrap()).unwrap();
+        assert!(adjacent.enable_lua(&runtime).is_err());
+        assert_eq!(
+            before,
+            serde_json::to_vec(&adjacent.snapshot().unwrap()).unwrap()
+        );
+        for (x, id) in [(10, 1), (11, 2)] {
+            let vehicle = adjacent.vehicle_at(at(x)).unwrap();
+            assert_eq!((vehicle.id, vehicle.prototype.as_str()), (id, "car"));
+        }
+        assert!(adjacent.vehicle_at(at(12)).is_none());
+    }
+
     /// The checkout car of the client with its real loot also starts.
     #[test]
     fn gunchair_starts_with_a_stocked_checkout_car() {

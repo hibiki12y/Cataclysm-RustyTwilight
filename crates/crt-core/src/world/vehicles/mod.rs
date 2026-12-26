@@ -896,6 +896,9 @@ impl World<'_> {
             self.discard_cargo(&old);
         }
         for (&id, model) in edits {
+            // Collision checks read the tile index. Drop the old footprints before
+            // the first spawn and index each prior replacement under its final id.
+            self.refresh_vehicle_sight();
             let v = self.vehicle(id).expect("checked");
             let prev_ignition = v.systems.ignition.clone();
             let (origin, facing) = (v.origin, v.facing);
