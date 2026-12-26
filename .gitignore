@@ -54,7 +54,8 @@ VERSION.txt
 /memorial/
 /mods/*
 !/mods/put-your-third-party-mods-here.txt
-/sound/
+/sound/*
+!/sound/put-your-soundpacks-here.txt
 /templates/
 /data/*.template
 /data/shaders/
