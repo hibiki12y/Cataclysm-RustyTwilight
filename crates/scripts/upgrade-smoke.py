@@ -1156,6 +1156,19 @@ def verify(folder, data, old, new, case, options, first, second, log=flushed):
         (turret,) = expected["monsters"]
         if expected["combat_report"] or turret["robot_ammo"] != {"9mmfmj": 1}:
             raise RuntimeError("the previous campaign enabled monster guns")
+    # CRT 0.210 evaluates u_male for Carlos. These default male characters
+    # previously saw the fallback line. Keep every other report field exact.
+    if case in {"declined_offer", "tutor", "fixed_reward"} and (
+        version(old), version(new)
+    ) == (209, 210):
+        compare(case + " on old reload", opening, replay(old, ["--load", source], ""))
+        # The fixed reward opens Carlos's greeting only after continuing.
+        reports = (expected,) if case == "fixed_reward" else (opening, expected)
+        for report in reports:
+            talk = report["community"]["conversation"]
+            if talk["greeting"] != "Hello Ma'am, what brings you here?":
+                raise RuntimeError(f"{case} got an unexpected greeting in CRT 0.209")
+            talk["greeting"] = "Hello Sir, what brings you here?"
     compare(case + " on import", opening, replay(new, ["--load", source], "", migrated))
     # Continuing straight from the old format and upgrading first must agree.
     compare(
