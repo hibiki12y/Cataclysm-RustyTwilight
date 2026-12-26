@@ -473,10 +473,12 @@ mod tests {
         let mut rng = Random(7);
         let (mut ones, mut twos) = (0usize, 0usize);
         for _ in 0..1000 {
-            match per_slime_hearing_mult(&mut rng) {
-                1.0 => ones += 1,
-                2.0 => twos += 1,
-                m => panic!("unexpected PER_SLIME hearing multiplier: {m}"),
+            let multiplier = per_slime_hearing_mult(&mut rng);
+            if multiplier == 1.0 {
+                ones += 1;
+            } else {
+                assert_eq!(multiplier, 2.0, "unexpected PER_SLIME hearing multiplier");
+                twos += 1;
             }
         }
         assert!(ones > 0 && twos > 0, "ones={ones}, twos={twos}");
