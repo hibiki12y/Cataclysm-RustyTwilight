@@ -53,7 +53,4 @@ RUN cmake -S /tmp/shadercross-src/build-scripts/shadercross -B /tmp/shadercross-
   && rm -rf /tmp/shadercross-src /tmp/shadercross-build \
   && git config --system --add safe.directory '*'
 
-ENV SHADERCROSS=/usr/local/bin/shadercross \
-    GIT_CONFIG_COUNT=1 \
-    GIT_CONFIG_KEY_0=safe.directory \
-    GIT_CONFIG_VALUE_0=*
+ENV SHADERCROSS=/usr/local/bin/shadercross
