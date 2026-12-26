@@ -57,7 +57,7 @@ fn load(vehicle: &Vehicle, data: &VehicleCatalog) -> u64 {
         .parts
         .iter()
         .filter(|p| p.hp > 0 && p.systems.comfort_on)
-        .filter_map(|p| data.parts().get(&p.part))
+        .map(|p| data.part_def(p))
         .map(|def| (-i64::from(def.epower)).max(0) as u64)
         .sum()
 }

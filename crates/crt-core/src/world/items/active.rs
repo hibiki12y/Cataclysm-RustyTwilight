@@ -167,12 +167,23 @@ fn dependency(def: &ItemDefinition) -> Option<&str> {
     })
 }
 
-fn light(def: &ItemDefinition) -> u16 {
+pub(in crate::world) fn light(def: &ItemDefinition) -> u16 {
     let flags = def.flags.iter();
     flags
         .filter_map(|f| f.strip_prefix("LIGHT_")?.parse().ok())
         .max()
         .unwrap_or(0)
+}
+
+/// Precompute all non-timed tool kinds that emit constant passive light.
+pub(in crate::world) fn fixed_tool_lights(catalog: &Catalog) -> BTreeMap<Item, u16> {
+    catalog
+        .item_entries()
+        .filter_map(|(kind, def)| {
+            let power = light(def);
+            (is_tool(def) && !timed(def) && power > 0).then_some((kind, power))
+        })
+        .collect()
 }
 
 /// Why a tool went out by itself.
@@ -462,6 +473,12 @@ impl World<'_> {
     pub(in crate::world) fn advance_running_tools(&mut self, start: u64) {
         let (from, to) = (start / SECOND, self.elapsed_moves / SECOND);
         if to == from {
+            return;
+        }
+        if !self.items.native.has_running() {
+            if self.items.native.has_cuffed() {
+                self.tick_combat_tools(from, to);
+            }
             return;
         }
         let mut steps: Vec<_> = self
@@ -943,29 +960,45 @@ impl World<'_> {
             }
         }
         // A tool that never runs shines by its type, like a covered lamp.
-        let fixed: BTreeMap<Item, u16> = self
-            .items
-            .quantities
-            .iter()
-            .filter(|(_, q)| q.total > 0)
-            .filter_map(|(&kind, _)| {
-                let def = self.item_definition(kind)?;
-                let power = light(def);
-                (is_tool(def) && !timed(def) && power > 0).then_some((kind, power))
-            })
-            .collect();
-        if !fixed.is_empty() {
-            let held = fixed.iter().filter(|(&kind, _)| self.count(kind) > 0);
-            carried = held.map(|(_, &p)| p).fold(carried, u16::max);
-            ground.extend(self.items.ground_lights(&fixed));
-            ground.extend(self.items.cargo.iter().filter_map(|(&id, batch)| {
-                let &power = fixed.get(&batch.kind)?;
-                let (at, covered) = self.cargo_tile(id)?;
-                (!covered).then_some((at, power))
-            }));
-            let (nested_carried, nested_ground) = self.nested_lights(&fixed);
-            carried = carried.max(nested_carried);
-            ground.extend(nested_ground);
+        let cached = self.senses.as_ref().map(|s| &s.fixed_tool_lights);
+        let any_fixed = match cached {
+            Some(fixed) => fixed
+                .keys()
+                .any(|kind| self.items.quantities.get(kind).is_some_and(|q| q.total > 0)),
+            None => true,
+        };
+        if any_fixed {
+            let owned;
+            let fixed = match cached {
+                Some(fixed) => fixed,
+                None => {
+                    owned = self
+                        .items
+                        .quantities
+                        .iter()
+                        .filter(|(_, q)| q.total > 0)
+                        .filter_map(|(&kind, _)| {
+                            let def = self.item_definition(kind)?;
+                            let power = light(def);
+                            (is_tool(def) && !timed(def) && power > 0).then_some((kind, power))
+                        })
+                        .collect();
+                    &owned
+                }
+            };
+            if !fixed.is_empty() {
+                let held = fixed.iter().filter(|(&kind, _)| self.count(kind) > 0);
+                carried = held.map(|(_, &p)| p).fold(carried, u16::max);
+                ground.extend(self.items.ground_lights(fixed));
+                ground.extend(self.items.cargo.iter().filter_map(|(&id, batch)| {
+                    let &power = fixed.get(&batch.kind)?;
+                    let (at, covered) = self.cargo_tile(id)?;
+                    (!covered).then_some((at, power))
+                }));
+                let (nested_carried, nested_ground) = self.nested_lights(fixed);
+                carried = carried.max(nested_carried);
+                ground.extend(nested_ground);
+            }
         }
         ground.sort_unstable_by_key(|&(p, power)| (p.x, p.y, power));
         (carried, ground)

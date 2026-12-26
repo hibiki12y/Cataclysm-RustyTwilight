@@ -191,7 +191,7 @@ fn weather_at(world: &World<'_>, second: u64) -> Option<crate::Weather> {
 }
 
 fn has_flag(v: &Vehicle, data: &VehicleCatalog, flag: &str) -> bool {
-    v.parts.iter().any(|p| data.parts()[&p.part].has_flag(flag))
+    v.parts.iter().any(|p| data.part_def(p).has_flag(flag))
 }
 
 /// BN `open_windpower` halves the wind on the overmap terrain `forest` and
@@ -261,8 +261,15 @@ fn wheel_watts(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog) -> u64 {
 }
 
 fn supply(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog, second: u64) -> Option<u64> {
-    let wind = has_flag(v, data, "WIND_TURBINE");
-    let water = has_flag(v, data, "WATER_WHEEL");
+    let (mut wind, mut water) = (false, false);
+    for p in &v.parts {
+        let def = data.part_def(p);
+        wind |= def.has_flag("WIND_TURBINE");
+        water |= def.has_flag("WATER_WHEEL");
+        if wind && water {
+            break;
+        }
+    }
     (wind || water).then(|| {
         let wind = if wind {
             wind_watts(world, v, data, second)
@@ -275,7 +282,7 @@ fn supply(world: &World<'_>, v: &Vehicle, data: &VehicleCatalog, second: u64) ->
 
 /// Whether a reactor of this vehicle is switched on.
 pub(super) fn running(v: &Vehicle, data: &VehicleCatalog) -> bool {
-    v.parts.iter().any(|p| is_on(p, &data.parts()[&p.part]))
+    v.parts.iter().any(|p| is_on(p, data.part_def(p)))
 }
 
 /// One second of the reactors (BN `vehicle::power_parts`): the joules that

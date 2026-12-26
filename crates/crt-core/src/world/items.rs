@@ -448,9 +448,17 @@ impl Items {
         self.batches.iter().map(|(&first, &batch)| (first, batch))
     }
 
+    /// Every carried outer batch in id order (`batch.position.is_none()`).
+    pub(super) fn carried_batch_entries(&self) -> impl Iterator<Item = (u64, Batch)> + '_ {
+        self.carried_batches
+            .iter()
+            .filter_map(|&first| Some((first, *self.batches.get(&first)?)))
+    }
+
     /// Sum of carried outer counts across item kinds satisfying `pred`.
     /// Uses `quantities` so callers skip scanning all zone batches when none
     /// are carried, while staying in sync with direct `holsters.rs` moves.
+    #[cfg(test)]
     pub(in crate::world) fn carried_quantity_sum(&self, pred: impl Fn(Item) -> bool) -> u32 {
         self.quantities
             .iter()

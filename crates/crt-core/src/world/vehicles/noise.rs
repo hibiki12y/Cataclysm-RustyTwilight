@@ -488,9 +488,10 @@ fn pass(world: &mut World<'_>, id: u32, start: u64) {
 }
 
 fn load(v: &Vehicle, data: &VehicleCatalog) -> u64 {
-    acoustics::active(v, data)
-        .filter(|(p, _)| p.systems.noise.is_some())
-        .map(|(_, d)| u64::from(d.epower.unsigned_abs()))
+    v.parts
+        .iter()
+        .filter(|p| p.hp > 0 && p.systems.noise.is_some())
+        .map(|p| u64::from(data.part_def(p).epower.unsigned_abs()))
         .sum()
 }
 

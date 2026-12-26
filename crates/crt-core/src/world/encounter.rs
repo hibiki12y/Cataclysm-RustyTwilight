@@ -311,6 +311,19 @@ impl<'a> World<'a> {
         self.map.catalog().monster_definition(kind.id())
     }
 
+    /// Return the cached definition on `actor`, falling back to catalog lookup.
+    pub(in crate::world) fn monster_def<'b>(
+        &self,
+        actor: &Monster<'b>,
+    ) -> Option<&'b MonsterDefinition>
+    where
+        'a: 'b,
+    {
+        actor
+            .definition
+            .or_else(|| self.monster_definition(actor.kind))
+    }
+
     /// Number of requested actors with no open tile in the three-square radius.
     pub fn unplaced_monsters(&self) -> u64 {
         self.unplaced_monsters

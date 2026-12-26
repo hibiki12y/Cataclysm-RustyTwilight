@@ -1127,6 +1127,8 @@ impl World<'_> {
         let fallen = self.last_mount_fall().is_some();
         let noticed = self.timed_event_report();
         while moves > 0 && self.hp > 0 {
+            let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
+            let one_turn = moves.min(MOVES_PER_TURN - partial as u32);
             // Advancing time can be interrupted by a fatal wound or enemy attack.
             let slice = if self.oxygen().is_none()
                 && self.zombies.is_empty()
@@ -1142,21 +1144,40 @@ impl World<'_> {
             {
                 moves
             } else {
-                let partial = self.elapsed_moves % u64::from(MOVES_PER_TURN);
-                moves.min(MOVES_PER_TURN - partial as u32)
+                one_turn
             };
-            let slice = self.until_condition_tick(slice);
-            let slice = self.until_needs_tick(slice);
-            let slice = self.until_injury_tick(slice);
-            let slice = self.until_feature(slice);
-            let slice = self.until_light_tick(slice);
-            let slice = self.until_tool_tick(slice);
-            let slice = self.until_environment_tick(slice);
-            let slice = self.until_revival(slice);
-            let slice = self.until_horde_tick(slice);
-            let slice = self.until_timed_event(slice);
-            let slice = self.until_detonation(self.elapsed_moves, slice);
-            let slice = self.until_implant_event(slice);
+            let slice = if slice > one_turn {
+                let slice = self.until_condition_tick(slice);
+                let slice = self.until_needs_tick(slice);
+                let slice = self.until_injury_tick(slice);
+                let slice = self.until_feature(slice);
+                let slice = self.until_light_tick(slice);
+                let slice = self.until_tool_tick(slice);
+                let slice = self.until_environment_tick(slice);
+                let slice = self.until_revival(slice);
+                let slice = self.until_horde_tick(slice);
+                let slice = self.until_timed_event(slice);
+                let slice = self.until_detonation(self.elapsed_moves, slice);
+                self.until_implant_event(slice)
+            } else {
+                let slice = self.until_condition_tick(slice);
+                let slice = if self.needs().is_some_and(|n| n.sleeping || n.live.trying) {
+                    self.until_sleep_event(slice)
+                } else {
+                    slice
+                };
+                let slice = self
+                    .until_alarm()
+                    .map_or(slice, |left| u64::from(slice).min(left) as u32);
+                let slice = self.until_feature(slice);
+                let slice = self.until_light_tick(slice);
+                let slice = if self.corpses().next().is_some() {
+                    self.until_revival(slice)
+                } else {
+                    slice
+                };
+                self.until_detonation(self.elapsed_moves, slice)
+            };
             // Last, because it feeds the fire at the end of the slice.
             let slice = self.until_refuel(tends, slice);
             let start = self.elapsed_moves;

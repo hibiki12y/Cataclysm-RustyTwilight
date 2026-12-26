@@ -412,7 +412,7 @@ impl World<'_> {
             let typed_attack = self.combat_enabled()
                 && self.zombies[index].stats.melee_dice_sides == 0
                 && self
-                    .monster_definition(self.zombies[index].kind)
+                    .monster_def(&self.zombies[index])
                     .is_some_and(|def| def.combat.melee_damage.iter().any(|unit| unit.amount > 0));
             let rally = self.zombies[index].rally_destination(now);
             let wander = self.wander_goal(index);

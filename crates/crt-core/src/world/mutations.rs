@@ -482,6 +482,19 @@ impl<'a> World<'a> {
             .map(|(id, _)| id);
         active.chain(added).filter_map(|id| data.mutation(id))
     }
+    /// Conservative check whether the survivor has any source that could grant
+    /// a mutation or trait.
+    pub(in crate::world) fn has_any_mutation_source(&self) -> bool {
+        self.mission_rewards()
+            .is_some_and(|r| r.player_traits.values().any(|&v| v))
+            || self
+                .mutations
+                .as_ref()
+                .is_some_and(|s| !s.active.is_empty() || !s.spell_classes.is_empty())
+            || self.has_any_taught_class()
+            || self.has_any_carried_relic_mutation()
+    }
+
     pub fn has_mutation(&self, id: &str) -> bool {
         if self.trait_cancelled(id) {
             return false;

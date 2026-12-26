@@ -105,6 +105,14 @@ impl NativeStates {
         parts.map(|part| part.id.as_str())
     }
 
+    pub(super) fn has_running(&self) -> bool {
+        !self.running.is_empty()
+    }
+
+    pub(super) fn has_cuffed(&self) -> bool {
+        !self.cuffed.is_empty()
+    }
+
     /// The ids of the running tools, in order.
     pub(super) fn ids_running(&self) -> impl Iterator<Item = u64> + '_ {
         self.running.iter().copied()

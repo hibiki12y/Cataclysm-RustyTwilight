@@ -64,6 +64,8 @@ pub(super) struct Environment {
     /// Per-zone last evaluated field/rain time in moves (`gates::SM_PARKED_FIELDS`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     parked_at: BTreeMap<String, u64>,
+    #[serde(skip)]
+    pub(super) vents_cache: Option<(u64, String, Vec<Point>)>,
 }
 
 #[cfg(test)]
@@ -118,6 +120,7 @@ impl World<'_> {
             here: Fields::new(&self.map, fuel),
             parked: BTreeMap::new(),
             parked_at: BTreeMap::new(),
+            vents_cache: None,
         });
         self.initialize_sky();
         Ok(())

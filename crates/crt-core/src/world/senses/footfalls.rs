@@ -36,7 +36,11 @@ impl World<'_> {
         volume: u8,
         now: u64,
     ) {
-        if self.senses.is_none() || self.asleep() || self.cannot_hear() {
+        if self.senses.is_none()
+            || self.asleep()
+            || u32::from(volume) <= 3 * u32::from(distance(source, self.player))
+            || self.cannot_hear()
+        {
             return;
         }
         let volume = volume.saturating_sub(

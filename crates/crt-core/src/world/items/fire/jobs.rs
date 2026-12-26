@@ -988,6 +988,7 @@ impl<'a> World<'a> {
     pub(in crate::world) fn until_refuel(&mut self, tends: bool, slice: u32) -> u32 {
         let near_fire = tends
             && self.in_wave(gates::ITEMS_FIRESTARTING)
+            && self.zone_has_fields(self.active_zone())
             && around(self.player).any(|p| self.field_at(p, FieldKind::Fire) > 0)
             && self.refuel_spot().is_some();
         if !near_fire {

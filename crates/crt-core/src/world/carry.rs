@@ -236,7 +236,7 @@ impl World<'_> {
         {
             load.storage_ml = (load.storage_ml as f64 * f64::from(modifier)) as u64;
         }
-        for (first, batch) in self.items.batches().filter(|(_, b)| b.position.is_none()) {
+        for (first, batch) in self.items.carried_batch_entries() {
             if dropped == Some(first) {
                 continue;
             }

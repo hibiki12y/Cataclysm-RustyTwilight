@@ -25,7 +25,6 @@ impl World<'_> {
         if !self.in_wave(gates::COMBAT_STEALTH_AND_GLOW) {
             return Vec::new();
         }
-        let data = self.map.catalog();
         let now = self.elapsed_moves;
         self.zombies
             .iter()
@@ -33,10 +32,7 @@ impl World<'_> {
                 if m.hp == 0 {
                     return None;
                 }
-                let species_glow = m
-                    .definition
-                    .or_else(|| data.monster_definition(m.kind.id()))
-                    .map_or(0, |d| d.traits.glow);
+                let species_glow = self.monster_def(m).map_or(0, |d| d.traits.glow);
                 let fire_glow = if m.burning_until() > now {
                     BURNING_GLOW
                 } else {
@@ -99,6 +95,25 @@ impl World<'_> {
     /// Whether the survivor can currently see `monster`, combining square
     /// visibility with `NIGHT_INVISIBILITY` and `CAMOUFLAGE`.
     pub fn can_see_monster(&self, monster: &Monster<'_>) -> bool {
+        if self.drone_shows(monster) {
+            return true;
+        }
+        if let Some(s) = &self.senses {
+            let d = distance(self.player, monster.position);
+            if d > super::VIEW
+                || self.map.at(monster.position).is_none()
+                || !s.unobstructed(&self.map, self.player, monster.position)
+                || !self
+                    .fleet
+                    .as_ref()
+                    .map_or(true, |f| f.sight.clear(self.player, monster.position))
+                || !self.environment.as_ref().map_or(true, |e| {
+                    e.unobscured(&self.map, self.player, monster.position)
+                })
+            {
+                return false;
+            }
+        }
         let pass = self.sight_pass();
         self.can_see_monster_with(&pass, monster)
     }

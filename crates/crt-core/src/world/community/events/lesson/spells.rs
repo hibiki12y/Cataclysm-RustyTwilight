@@ -350,6 +350,10 @@ impl World<'_> {
         self.spell_lessons().is_some_and(|s| s.classes.contains(id))
     }
 
+    pub(in crate::world) fn has_any_taught_class(&self) -> bool {
+        self.spell_lessons().is_some_and(|s| !s.classes.is_empty())
+    }
+
     pub fn spell_classes(&self) -> Option<&BTreeSet<String>> {
         self.spell_lessons()
             .map(|s| &s.classes)

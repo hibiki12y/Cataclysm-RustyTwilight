@@ -149,18 +149,18 @@ impl<'a> World<'a> {
             return;
         }
         let turns = u32::try_from(turns).unwrap_or(u32::MAX);
-        let weapon = self.weapon_instance();
-        let worn: std::collections::BTreeSet<u64> = self.worn_armor_ids().collect();
         let mut targets: Vec<u64> = self
             .items
-            .batches()
-            .filter(|(_, batch)| batch.position.is_none())
-            .map(|(id, _)| id)
+            .carried_batches
+            .iter()
+            .copied()
             .filter(|&id| self.uses_ups(id))
             .collect();
         if targets.is_empty() {
             return;
         }
+        let weapon = self.weapon_instance();
+        let worn: std::collections::BTreeSet<u64> = self.worn_armor_ids().collect();
         targets.sort_by_key(|&id| (Some(id) != weapon, worn.contains(&id), id));
         let data = self.map.catalog();
         let mut budget =
