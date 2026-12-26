@@ -13,6 +13,9 @@
 
 - Run `cargo fmt --all`, `cargo clippy --workspace --all-targets --locked -- -D warnings` and
   `cargo test --workspace --locked` from the repository root for Rust changes.
+- Keep one re-export per line in both `crt-core` exports files. Git merges these lists
+  with `merge=union`. Check the exported paths and aliases before and after splitting
+  a group, then run `outputs/crt-port/tests/prepare_trunk_test.py` to exercise a merge.
 - A file `crates/crt-core/tests/NAME.rs` is a module of one suite in `tests/suites/`. For a new
   file, add `#[path = "../NAME.rs"]` and `mod NAME;` to the suite whose first comment fits, in
   alphabetical order. Do not add a `[[test]]` entry: each executable compiles and links by itself.
