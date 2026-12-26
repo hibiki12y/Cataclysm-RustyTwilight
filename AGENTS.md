@@ -83,6 +83,7 @@ If a mistake is found during a task, update AGENTS.md or the skill and fix the c
 ## Data and Review
 
 - Digital files keep at least 1 ml volume; zero-volume items are rejected, including scanned books.
+- Run the BN save comparison with stable Rust. The Rust 1.75 check covers default features, and the optional `bn-sqlite` dependencies require Rust 1.89 or newer.
 - Keep the web and Linux CI image build contexts separate. Check each Dockerfile’s `COPY` sources against its own ignore rules when changing build inputs.
 - When generated or pulled files stop being tracked, verify ignore rules (`git status --ignored` or run the generator) and that every CI and release consumer still gets them.
 - References: [Code Style](./docs/en/dev/code/code_style.md), [Building](./docs/en/dev/building/cmake.md), [Formatting](./docs/en/dev/workflow/formatting.md), [Dev Index](./docs/en/dev/), [LLM Review Guide](./.github/llm_review_guide.md). Use `_( "text" )` for L10n.

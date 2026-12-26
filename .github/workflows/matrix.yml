@@ -244,8 +244,10 @@ jobs:
       - name: Build CRT with SQLite support
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends cargo rustc
-          cargo build --locked --release --bin crt --features bn-sqlite
+          # Ubuntu 24.04 provides Cargo 1.75. The locked SQLite dependencies need Rust 1.89 or newer.
+          apt-get install -y --no-install-recommends rustup
+          rustup toolchain install stable --profile minimal --no-self-update
+          cargo +stable build --locked --release --bin crt --features bn-sqlite
       - name: Compare Rust rules with the C++ reference
         env:
           SDL_VIDEO_DRIVER: offscreen
@@ -254,7 +256,7 @@ jobs:
         run: |
           tar --zstd -xf cata-test.tar.zst
           build/tests/cata_test-tiles '[crt]' -w NoTests --rng-seed 42 --user-dir=./test_user_dir_crt/
-          cargo run --locked --release -p crt-core --features bn-sqlite --example compare_bn -- test_user_dir_crt/crt-reference.json
+          cargo +stable run --locked --release -p crt-core --features bn-sqlite --example compare_bn -- test_user_dir_crt/crt-reference.json
       - name: Import saved worlds and resume after removing their original files
         run: |
           python3 crates/scripts/native-save-smoke.py --bn-tests build/tests/cata_test-tiles
