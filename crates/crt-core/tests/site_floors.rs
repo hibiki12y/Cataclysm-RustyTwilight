@@ -1,7 +1,10 @@
 //! Compare assembled BN layouts with the actual generated sections, then traverse them.
 use crt_core::{
     character::CharacterCatalog,
-    overmap::{Frontier, Overmap, RegionCoord, Site, SiteCatalog, SiteStairs, SECTOR_SIZE},
+    overmap::{
+        Building, BuildingStart, Frontier, LevelCoord, Overmap, RegionCoord, Site, SiteCatalog,
+        SiteStairs, Vertical, SECTOR_SIZE,
+    },
     Action, Catalog, Direction, Distance, MapLibrary, Outcome, Point, SpawnKind, World,
 };
 use std::{path::Path, sync::OnceLock};
@@ -122,6 +125,81 @@ fn resume(world: &World<'_>, mut base: World<'_>, stairs: Option<&SiteStairs>) {
     );
 }
 
+/// Regenerate every parked level from the separately prepared start. A
+/// matching player square alone would not catch lost items or changed actors.
+fn resume_building<'a>(w: &World<'a>, mut valley: World<'a>, b: &Building<'a>) -> World<'a> {
+    let snap = w.snapshot().unwrap();
+    valley
+        .restore_snapshot(&snap, |zone| {
+            let at = LevelCoord::from_zone_id(zone).unwrap();
+            assert_eq!(at.region, Building::REGION);
+            b.fresh(at.z)
+        })
+        .unwrap();
+    valley.validate_layered_zones().unwrap();
+    assert_eq!(
+        serde_json::to_vec(&snap).unwrap(),
+        serde_json::to_vec(&valley.snapshot().unwrap()).unwrap()
+    );
+    valley
+}
+
+fn check_path(w: &World<'_>, start: &BuildingStart<'_>) {
+    start.validate(w).unwrap();
+    let mut z = start.z;
+    let mut at = w.player();
+    let stair = if z > 0 { Vertical::Down } else { Vertical::Up };
+    let back = if z > 0 { Vertical::Up } else { Vertical::Down };
+    let floor = |z| {
+        w.zone_map(
+            &LevelCoord {
+                region: Building::REGION,
+                z,
+            }
+            .zone_id(),
+        )
+        .unwrap()
+    };
+    for &(from, to) in start.stairs() {
+        let map = floor(z);
+        assert!(map.route(at, from, Distance::Circular).is_some());
+        assert!(stair.available(map.at(from).unwrap()));
+        z -= z.signum();
+        assert!(back.available(floor(z).at(to).unwrap()));
+        at = to;
+    }
+    assert_eq!(z, 0);
+    let west = start.building.gate(Direction::West).unwrap();
+    let ground = floor(0);
+    let route = ground.route(at, west, Distance::Circular);
+    match start.building.id.as_str() {
+        "s_restaurant_foodplace" => {
+            assert!(route.is_none());
+            assert_eq!(
+                ground
+                    .at(at.neighbor(Direction::North).unwrap())
+                    .unwrap()
+                    .terrain
+                    .id,
+                "t_door_metal_locked"
+            );
+        }
+        "lab_mutagen_6_level" => {
+            assert!(route.is_none());
+            assert_eq!(
+                ground.at(point(52, 9)).unwrap().terrain.id,
+                "t_card_science"
+            );
+            assert_eq!(
+                ground.at(point(52, 8)).unwrap().terrain.id,
+                "t_door_metal_locked"
+            );
+            assert!(ground.route(at, point(53, 9), Distance::Circular).is_some());
+        }
+        _ => assert!(route.is_some()),
+    }
+}
+
 fn exercise(seed: u64, extended: bool) {
     let (data, maps, sites, chars) = checkout();
     let region = Overmap::new(seed);
@@ -130,6 +208,7 @@ fn exercise(seed: u64, extended: bool) {
     let initial = World::new(region.generate(data).unwrap(), home).unwrap();
     let mut missed = Vec::new();
     let mut linked = Vec::new();
+    let mut buildings = Vec::new();
     for loc in chars.start_locations() {
         if !extended
             && !matches!(
@@ -153,17 +232,54 @@ fn exercise(seed: u64, extended: bool) {
             missed.push(loc);
         }
         let mut restored = initial.clone();
-        assert_eq!(
-            sites
-                .prepare_start(&mut restored, &region, maps, loc, &ids)
-                .unwrap(),
-            start
-        );
+        let other = sites
+            .prepare_start(&mut restored, &region, maps, loc, &ids)
+            .unwrap();
+        assert_eq!(other, start);
         start.activate(&mut w, maps).unwrap();
         assert_eq!(w.player(), start.site.position, "{seed} {loc}");
         assert!(w.items_at(w.player()).is_empty());
         assert!(!w.monsters().iter().any(|m| m.position == w.player()));
         assert_eq!(w.elapsed_moves(), 0);
+        if let Some(floor) = &start.building {
+            assert!(!start.site.fallback && start.stairs.is_none());
+            buildings.push(loc);
+            assert!(ids.contains(&start.site.map));
+            assert_ne!(floor.z, 0);
+            assert_eq!(
+                w.level_coord(),
+                Some(LevelCoord {
+                    region: Building::REGION,
+                    z: floor.z
+                })
+            );
+            assert!(floor
+                .building
+                .sections(floor.z)
+                .unwrap()
+                .iter()
+                .any(|s| s.map == start.site.map
+                    && Overmap::sector_of(s.origin) == Overmap::sector_of(w.player())));
+            assert_eq!(
+                w.visited_zones().count(),
+                usize::from(floor.z.unsigned_abs()) + 2
+            );
+            assert!(start.activate(&mut w, maps).is_err());
+            check_path(&w, floor);
+            let copy = resume_building(&w, restored, &other.building.as_ref().unwrap().building);
+            check_path(&copy, floor);
+            let valley = copy.zone_map("valley").unwrap();
+            for d in [
+                Direction::North,
+                Direction::East,
+                Direction::South,
+                Direction::West,
+            ] {
+                let exit = plan.exit(RegionCoord::VALLEY, valley, d).unwrap();
+                assert!(valley.route(home, exit, Distance::Circular).is_some());
+            }
+            continue;
+        }
         resume(&w, restored.clone(), start.stairs.as_ref());
         if let Some(stairs) = &start.stairs {
             linked.push(loc);
@@ -237,9 +353,140 @@ fn exercise(seed: u64, extended: bool) {
     if extended {
         assert_eq!(linked.len(), 7);
         assert_eq!(missed.len(), 9);
+        assert_eq!(
+            buildings,
+            [
+                "nuclear_plant",
+                "sloc_apartments_house",
+                "sloc_apartments_rooftop",
+                "sloc_convention_center_rooftop",
+                "sloc_lab_concourse_area",
+                "sloc_mall_loading_area_roof",
+                "sloc_oil_platform",
+                "sloc_private_resort",
+                "sloc_restaraunt_foodplace_break_room",
+            ]
+        );
     } else {
         assert_eq!(linked, ["sloc_basement_meth", "sloc_lmoe_empty"]);
         assert_eq!(missed, ["sloc_basement_game"]);
+    }
+}
+
+/// Some world seeds roll only blocked layouts in their first nine attempts.
+/// Both starting modes must find real stairs and regenerate the same floors.
+#[test]
+fn obstructed_rolls_keep_the_requested_building() {
+    let (data, maps, sites, chars) = checkout();
+    for (seed, loc, z) in [
+        (104, "sloc_lab_concourse_area", -3),
+        (161, "sloc_lab_concourse_area", -3),
+        (297, "sloc_lab_concourse_area", -3),
+        (397, "nuclear_plant", 1),
+    ] {
+        let region = Overmap::new(seed);
+        let home = region.landmark(Site::Shelter).unwrap();
+        let mut w = World::new(region.generate_layered(data).unwrap(), home).unwrap();
+        let mut valley = w.clone();
+        let ids = chars.projected_start_maps(loc, data, maps);
+        let start = sites
+            .prepare_expedition(&mut w, &region, maps, loc, &ids)
+            .unwrap();
+        let other = sites
+            .prepare_start(&mut valley, &region, maps, loc, &ids)
+            .unwrap();
+        assert_eq!(start, other);
+        assert!(!start.site.fallback, "{seed} {loc}");
+        assert!(ids.contains(&start.site.map));
+        let floor = start.building.as_ref().unwrap();
+        assert_eq!(floor.building.seed, seed);
+        assert_eq!(floor.z, z);
+        start.activate(&mut w, maps).unwrap();
+        check_path(&w, floor);
+        let copy = resume_building(&w, valley, &other.building.unwrap().building);
+        check_path(&copy, floor);
+    }
+}
+
+/// Walk both ways through a real column, crossing a section boundary
+/// and saving on the surface. An elevation label cannot substitute for travel.
+#[test]
+fn scenario_stairs_return_to_the_same_floor() {
+    let (data, maps, sites, chars) = checkout();
+    let walk = |w: &mut World<'_>, goal| {
+        // A monster can cross the route while we walk through the resort.
+        // Replan after each action instead of walking a stale list of steps.
+        for _ in 0..256 {
+            if w.player() == goal {
+                break;
+            }
+            assert!(w.hp() > 0);
+            let route = w.walking_route(goal).unwrap();
+            w.apply(Action::Step(route.steps[0]));
+        }
+        assert_eq!(w.player(), goal);
+        assert!(w.hp() > 0);
+    };
+    for (location, seed, z) in [
+        ("nuclear_plant", 0, 1),
+        ("sloc_convention_center_rooftop", 42, 2),
+        ("sloc_mall_loading_area_roof", 42, 2),
+        ("sloc_oil_platform", 42, 2),
+        ("sloc_private_resort", 9, 1),
+        ("sloc_apartments_rooftop", 12345, 6),
+        ("sloc_apartments_house", 42, 3),
+        ("sloc_restaraunt_foodplace_break_room", 42, 1),
+    ] {
+        let region = Overmap::new(seed);
+        let home = region.landmark(Site::Shelter).unwrap();
+        let mut w = World::new(region.generate_layered(data).unwrap(), home).unwrap();
+        let ids = chars.projected_start_maps(location, data, maps);
+        let start = sites
+            .prepare_expedition(&mut w, &region, maps, location, &ids)
+            .unwrap();
+        let column = start.building.as_ref().unwrap();
+        assert_eq!(column.z, z);
+        let valley = w.clone();
+        assert!(column.validate(&w).is_err());
+        start.activate(&mut w, maps).unwrap();
+        check_path(&w, column);
+        let building = &column.building;
+        for &(from, to) in column.stairs() {
+            walk(&mut w, from);
+            building.travel(&mut w, Vertical::Down).unwrap();
+            assert_eq!(w.player(), to);
+        }
+        assert_eq!(w.elevation(), 0);
+        if location != "sloc_restaraunt_foodplace_break_room" {
+            let west = building.gate(Direction::West).unwrap();
+            walk(&mut w, west);
+            if location == "sloc_oil_platform" {
+                let water = west.neighbor(Direction::West).unwrap();
+                assert!(w
+                    .map()
+                    .at(water)
+                    .unwrap()
+                    .terrain
+                    .flags
+                    .contains("SWIMMABLE"));
+                assert!(!w
+                    .map()
+                    .at(west)
+                    .unwrap()
+                    .terrain
+                    .flags
+                    .contains("SWIMMABLE"));
+            }
+        }
+        let mut w = resume_building(&w, valley, building);
+        for &(from, to) in column.stairs().iter().rev() {
+            walk(&mut w, to);
+            building.travel(&mut w, Vertical::Up).unwrap();
+            assert_eq!(w.player(), from);
+        }
+        walk(&mut w, start.site.position);
+        assert_eq!(w.elevation(), z);
+        assert!(w.elapsed_moves() >= 2 * z as u64 * u64::from(crt_core::MOVES_PER_TURN));
     }
 }
 

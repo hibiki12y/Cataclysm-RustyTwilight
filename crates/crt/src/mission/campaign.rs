@@ -291,7 +291,7 @@ pub struct Campaign<'a> {
     pub(crate) learned: BTreeSet<String>,
     pub(crate) work_report: Option<crt_core::crafting::WorkReport>,
     pub(crate) craft_report: Option<crt_core::crafting::CraftReport>,
-    pub(crate) start_site: Option<SiteStart>,
+    pub(crate) start_site: Option<SiteStart<'a>>,
     pub(crate) building: Option<std::sync::Arc<Building<'a>>>,
     pub(crate) character: Option<std::sync::Arc<crt_core::character::CharacterProfile>>,
     pub(crate) options: Option<crt_core::character::CharacterOptions>,
@@ -697,8 +697,12 @@ impl Mission<'_> {
             return Ok(());
         };
         if let Some(building) = &c.building {
-            if c.start_site.is_some() {
-                building.activate_shaft(&mut self.world)?;
+            if let Some(start) = &c.start_site {
+                if start.building.is_some() {
+                    start.activate(&mut self.world, c.maps)?;
+                } else {
+                    building.activate_shaft(&mut self.world)?;
+                }
             } else {
                 let gate = building
                     .gate(Direction::West)

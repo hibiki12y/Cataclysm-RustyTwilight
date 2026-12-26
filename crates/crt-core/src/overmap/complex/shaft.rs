@@ -78,7 +78,7 @@ impl<'a> Building<'a> {
         {
             return None;
         }
-        let origin = self.floors.get(&from.z)?.offset;
+        let origin = self.floors.get(&from.z)?;
         // A descent can only cross previously visited floors. This lets us
         // check the live terrain and avoids creating hidden visits on a fall.
         for z in (0..from.z).rev() {
@@ -87,18 +87,7 @@ impl<'a> Building<'a> {
                 z,
             };
             let map = w.zone_map(&coord.zone_id())?;
-            let dest = self.floors.get(&z)?.offset;
-            let shift = |n: u16, i: usize| {
-                u16::try_from(
-                    i64::from(n)
-                        + (i64::from(origin[i]) - i64::from(dest[i])) * i64::from(SECTOR_SIZE),
-                )
-                .ok()
-            };
-            let at = Point {
-                x: shift(ledge.x, 0)?,
-                y: shift(ledge.y, 1)?,
-            };
+            let at = origin.project(ledge, self.floors.get(&z)?)?;
             let c = map.at(at)?;
             if c.terrain.flags.contains("NO_FLOOR") {
                 continue;

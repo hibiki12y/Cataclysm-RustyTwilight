@@ -185,7 +185,7 @@ fn layout<'a>(
     Ok(GeneratedMap { map, spawns })
 }
 
-fn reachable_card(zone: &World<'_>, up: Point) -> bool {
+pub(super) fn reachable_card(zone: &World<'_>, up: Point) -> bool {
     let connected = zone.map().connected_to(up);
     zone.instances()
         .filter(|i| zone.item_id(i.kind) == "id_science")

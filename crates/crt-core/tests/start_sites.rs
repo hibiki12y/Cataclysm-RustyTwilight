@@ -329,14 +329,9 @@ fn projected_mapgen_id_sweep() {
     }
 }
 
-/// Checks: `prepare_start` never stamps non-surface rooftop candidates
-/// (`sloc_apartments_rooftop`) flat onto the `Z+0` valley map, while keeping
-/// `sloc_subway` routed through `Builtins::generate` (matching `site_floors`).
-/// Why: BN rooftop starts live on `z > 0`; placing them on `z == 0` broke
-/// roads and trees on Dusk Valley.
-/// How: prepare `sloc_apartments_rooftop` on a fresh valley with the checkout
-/// catalog and assert none of the `z=4` rooftop maps are stamped onto `Z+0`,
-/// and confirm `sloc_subway` still yields its procedural `"subway"` start.
+/// Use the campaign's rooftop candidates to check that an upper floor cannot
+/// overwrite the valley. The preview pool is empty for this location, so it
+/// would miss a regression. The procedural subway should still be available.
 #[test]
 fn non_surface_rooftop_and_subway_never_stamp_onto_surface() {
     let (data, maps, chars) = checkout();
@@ -350,7 +345,14 @@ fn non_surface_rooftop_and_subway_never_stamp_onto_surface() {
         "apartments_con_tower_004",
     ];
     let mut world = World::new(region.generate(data).unwrap(), point(60, 60)).unwrap();
-    let candidates = chars.start_maps("sloc_apartments_rooftop", data, maps);
+    let original = serde_json::to_vec(&world.snapshot().unwrap()).unwrap();
+    let candidates = chars.projected_start_maps("sloc_apartments_rooftop", data, maps);
+    for roof in forbidden {
+        assert!(
+            candidates.iter().any(|id| id == roof),
+            "missing campaign rooftop candidate {roof}"
+        );
+    }
     let prepared = sites
         .prepare_start(
             &mut world,
@@ -360,18 +362,18 @@ fn non_surface_rooftop_and_subway_never_stamp_onto_surface() {
             &candidates,
         )
         .unwrap();
-    let surface_map = prepared
-        .stairs
-        .as_ref()
-        .map_or(prepared.site.map.as_str(), |s| s.surface.as_str());
-    assert!(
-        !forbidden.contains(&surface_map),
-        "sloc_apartments_rooftop stamped onto surface as {surface_map}"
+    assert_eq!(
+        original,
+        serde_json::to_vec(&world.snapshot().unwrap()).unwrap()
     );
-    assert!(
-        prepared.site.fallback || prepared.stairs.is_some(),
-        "sloc_apartments_rooftop"
-    );
+    assert!(forbidden.contains(&prepared.site.map.as_str()));
+    assert!(!prepared.site.fallback && prepared.stairs.is_none());
+    let building = prepared.building.as_ref().unwrap();
+    assert!(matches!(building.z, 1 | 6));
+    prepared.activate(&mut world, maps).unwrap();
+    assert_eq!(world.elevation(), building.z);
+    assert_eq!(world.player(), prepared.site.position);
+    assert!(world.map().standing_cost(world.player()).is_some());
 
     let mut subway_world = World::new(region.generate(data).unwrap(), point(60, 60)).unwrap();
     let subway_candidates = chars.start_maps("sloc_subway", data, maps);

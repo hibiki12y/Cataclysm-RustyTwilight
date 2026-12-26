@@ -1,6 +1,72 @@
 //! Cross-process stairways, assembled buildings and locked scenario starts.
 use super::*;
 
+/// Start a real challenge on the plant's upper floor, then load from
+/// both sides of its ladder. Restart must return to the same initial roll.
+#[test]
+fn nuclear_plant_reloads_both_sides_of_the_ladder() {
+    let crt = Sandbox::new("");
+    let initial = crt.replay(&[
+        "--campaign",
+        "--seed",
+        "0",
+        "--scenario",
+        "nuclear_plant_start",
+        "--start-location",
+        "nuclear_plant",
+        "--replay",
+        "",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(initial["start_site"]["fallback"], false);
+    assert_eq!(initial["region"]["z"], 1);
+    assert_eq!(initial["stairs"]["down"], true);
+    let bytes = fs::read(crt.dir.join(SAVE)).unwrap();
+    let slot: Value = serde_json::from_slice(&bytes).unwrap();
+    let floor = &slot["game"]["starting_floor"];
+    assert_eq!(floor["building"], "nuclear power plant");
+    assert_ne!(floor["layout_seed"].as_u64().unwrap(), 0);
+    assert_eq!(floor["stairs"].as_array().unwrap().len(), 1);
+    let down = crt.replay(&["--load", SAVE, "--replay", "[", "--save", SAVE]);
+    assert_eq!(down["region"]["z"], 0);
+    assert_eq!(down["stairs"]["up"], true);
+    let back = crt.replay(&["--load", SAVE, "--replay", "]", "--save", SAVE]);
+    assert_eq!(back["region"]["z"], 1);
+    assert_eq!(back["player"], initial["player"]);
+    assert_eq!(back, crt.replay(&["--load", SAVE, "--replay", ""]));
+    assert_eq!(initial, crt.replay(&["--load", SAVE, "--replay", "r"]));
+}
+
+/// Leave a sixth-floor roof via the west gate, save in the valley and
+/// come back in a new process. The return must use the same building.
+#[test]
+fn rooftop_building_survives_a_visit_to_the_valley() {
+    let crt = Sandbox::new("");
+    let valley = crt.replay(&[
+        "--campaign",
+        "--seed",
+        "12345",
+        "--freeform",
+        "--start-location",
+        "sloc_apartments_rooftop",
+        "--replay",
+        "[[[[[[ggg>a",
+        "--save",
+        SAVE,
+    ]);
+    assert_eq!(valley["active_zone"], "valley");
+    assert_eq!(valley["player"], json!([119, 60]));
+    let back = crt.replay(&["--load", SAVE, "--replay", "d", "--save", SAVE]);
+    assert_eq!(back["active_zone"], "frontier/1/0");
+    assert_eq!(back["player"], json!([0, 24]));
+    assert_eq!(back["start_site"], valley["start_site"]);
+    assert_eq!(back, crt.replay(&["--load", SAVE, "--replay", ""]));
+    let restart = crt.replay(&["--load", SAVE, "--replay", "r"]);
+    assert_eq!(restart["region"]["z"], 6);
+    assert_eq!(restart["start_site"], valley["start_site"]);
+}
+
 /// A direct crossing costs one turn and clears the selected surface exit.
 /// Pick up the very same bat after leaving it in an unlit, sheltered basement.
 #[test]

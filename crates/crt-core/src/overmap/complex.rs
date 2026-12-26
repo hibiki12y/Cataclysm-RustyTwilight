@@ -4,7 +4,9 @@ mod assignments;
 mod hub;
 mod laboratory;
 mod lumbermill;
+mod scenario;
 mod shaft;
+pub use scenario::BuildingStart;
 
 use super::{
     levels::closest, Direction, LevelCoord, RegionCoord, SiteCatalog, SiteSection, Vertical,
@@ -25,6 +27,19 @@ struct Floor<'a> {
     offset: [i32; 2],
     sections: Vec<SiteSection>,
     initial: World<'a>,
+}
+
+impl Floor<'_> {
+    fn project(&self, p: Point, other: &Self) -> Option<Point> {
+        let shift = |n: u16, i: usize| {
+            let offset = i64::from(self.offset[i]) - i64::from(other.offset[i]);
+            u16::try_from(i64::from(n) + offset * i64::from(SECTOR_SIZE)).ok()
+        };
+        Some(Point {
+            x: shift(p.x, 0)?,
+            y: shift(p.y, 1)?,
+        })
+    }
 }
 
 /// Pristine maps are shared by mission clones. A second visit always uses
@@ -241,15 +256,7 @@ impl<'a> Building<'a> {
         let to = at.neighbor(dir)?;
         let source = self.floors.get(&at.z)?;
         let dest = self.floors.get(&to.z)?;
-        let shift = |n: u16, i: usize| {
-            let offset = i64::from(source.offset[i]) - i64::from(dest.offset[i]);
-            u16::try_from(i64::from(n) + offset * i64::from(SECTOR_SIZE)).ok()
-        };
-        let p = world.player();
-        let origin = Point {
-            x: shift(p.x, 0)?,
-            y: shift(p.y, 1)?,
-        };
+        let origin = source.project(world.player(), dest)?;
         let map = world
             .zone_map(&to.zone_id())
             .unwrap_or_else(|| dest.initial.map());

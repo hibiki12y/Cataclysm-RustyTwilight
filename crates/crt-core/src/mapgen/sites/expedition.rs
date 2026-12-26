@@ -11,16 +11,42 @@ use anyhow::Result;
 impl SiteCatalog {
     /// Resolve constrained starts as well as ordinary two-way basements. A caller
     /// should warn before an ascent_only transition, as BN's find_or_make_stairs does.
-    pub fn prepare_expedition(
+    pub fn prepare_expedition<'a>(
         &self,
-        world: &mut World<'_>,
+        world: &mut World<'a>,
         region: &Overmap,
         maps: &MapLibrary,
         location: &str,
         candidates: &[String],
-    ) -> Result<SiteStart> {
+    ) -> Result<SiteStart<'a>> {
+        let mut start =
+            self.prepare_legacy_expedition(world, region, maps, location, candidates)?;
+        if start.site.fallback {
+            if let Some(selected) = crate::overmap::BuildingStart::select(
+                self,
+                world,
+                maps,
+                location,
+                candidates,
+                region.seed(),
+            ) {
+                start = selected;
+            }
+        }
+        Ok(start)
+    }
+
+    /// Regenerate a campaign saved before buildings could host scenario starts.
+    pub fn prepare_legacy_expedition<'a>(
+        &self,
+        world: &mut World<'a>,
+        region: &Overmap,
+        maps: &MapLibrary,
+        location: &str,
+        candidates: &[String],
+    ) -> Result<SiteStart<'a>> {
         let mut valley = world.clone();
-        let mut start = self.prepare_start(&mut valley, region, maps, location, candidates)?;
+        let mut start = self.prepare_valley(&mut valley, region, maps, location, candidates)?;
         if start.site.fallback {
             let id = self.terrain.target(location).unwrap_or_default();
             match id {
@@ -52,6 +78,7 @@ impl SiteCatalog {
                                 fallback: false,
                             },
                             stairs: Some(stairs),
+                            building: None,
                         };
                     }
                 }
@@ -65,6 +92,7 @@ impl SiteCatalog {
                                 fallback: false,
                             },
                             stairs: Some(stairs),
+                            building: None,
                         };
                     }
                 }

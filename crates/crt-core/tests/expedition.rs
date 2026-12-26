@@ -21,7 +21,7 @@ fn point(x: u16, y: u16) -> Point {
     Point { x, y }
 }
 
-fn fresh(seed: u64, loc: &str) -> (World<'static>, SiteStart, Point) {
+fn fresh(seed: u64, loc: &str) -> (World<'static>, SiteStart<'static>, Point) {
     let (data, maps, sites, chars) = checkout();
     let region = Overmap::new(seed);
     let home = region.landmark(Site::Shelter).unwrap();
@@ -133,6 +133,87 @@ fn collect_a_dock_rope() {
     assert_eq!(remaining(&w), 1);
     assert_eq!(w.count(rope), 1);
     resume(&w, base, &start);
+}
+
+/// A locked exit must still be usable. Descend empty-handed, then
+/// fetch the mask placed in the break room and use the installed reader.
+#[test]
+fn the_break_room_has_its_own_way_out() {
+    use crt_core::{
+        work::{Target, WorkEnd, Worker},
+        Survivor, Wave,
+    };
+
+    let (data, maps, _, _) = checkout();
+    let (mut w, start, _) = fresh(42, "sloc_restaraunt_foodplace_break_room");
+    w.set_survivor(Survivor::new(data)).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    let column = start.building.as_ref().unwrap();
+    let b = &column.building;
+    start.activate(&mut w, maps).unwrap();
+    walk(&mut w, column.stairs()[0].0);
+    b.travel(&mut w, Vertical::Down).unwrap();
+    assert_eq!(w.elevation(), 0);
+    let gate = b.gate(Direction::West).unwrap();
+    assert!(w.walking_route(gate).is_none());
+    let reader = point(21, 21);
+    let door = point(22, 21);
+    assert_eq!(w.map().at(reader).unwrap().terrain.id, "t_card_fp");
+    assert_eq!(w.map().at(door).unwrap().terrain.id, "t_door_metal_locked");
+    let swipe = |w: &World<'_>| {
+        w.work_offers(Worker::Survivor, &Target::Square(reader))
+            .into_iter()
+            .find(|o| o.job.id == "press_mask")
+    };
+    assert!(swipe(&w).is_none());
+    b.travel(&mut w, Vertical::Up).unwrap();
+    let mask = fetch(&mut w, "foodperson_mask");
+    assert!(w.worn_armor_ids().any(|id| id == mask));
+    walk(&mut w, column.stairs()[0].0);
+    b.travel(&mut w, Vertical::Down).unwrap();
+    let report = w
+        .start_work("press_mask", swipe(&w).unwrap().order, 100)
+        .unwrap();
+    assert_eq!(report.end, WorkEnd::Finished);
+    assert_eq!(w.map().at(door).unwrap().terrain.id, "t_door_metal_c");
+    walk(&mut w, gate);
+}
+
+/// Fetch the actual science card from the concourse. After three
+/// ascents only a swipe at the ground-floor reader opens the locked exit.
+#[test]
+fn concourse_requires_its_card_and_three_ascents() {
+    let (_, maps, _, _) = checkout();
+    let (mut w, start, _) = fresh(42, "sloc_lab_concourse_area");
+    let column = start.building.as_ref().unwrap();
+    let b = &column.building;
+    start.activate(&mut w, maps).unwrap();
+    assert_eq!(w.elevation(), -3);
+    let key = fetch(&mut w, "id_science");
+    for &(from, to) in column.stairs() {
+        walk(&mut w, from);
+        b.travel(&mut w, Vertical::Up).unwrap();
+        assert_eq!(w.player(), to);
+    }
+    assert_eq!(w.elevation(), 0);
+    let outside = b.gate(Direction::West).unwrap();
+    assert!(w.walking_route(outside).is_none());
+    walk(&mut w, point(53, 9));
+    assert_eq!(
+        w.map().at(point(52, 8)).unwrap().terrain.id,
+        "t_door_metal_locked"
+    );
+    assert!(w.use_science_id(point(52, 9)).unwrap() > 0);
+    assert!(w.instance(key).is_none());
+    assert!(w.walking_route(outside).is_some());
+    for &(from, to) in column.stairs().iter().rev() {
+        walk(&mut w, to);
+        b.travel(&mut w, Vertical::Down).unwrap();
+        assert_eq!(w.player(), from);
+    }
+    assert_eq!(w.elevation(), -3);
 }
 
 /// Recover the seeded ID, climb back out, use it at the installed reader

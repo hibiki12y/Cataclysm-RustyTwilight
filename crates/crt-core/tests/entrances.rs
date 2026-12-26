@@ -126,7 +126,7 @@ fn public_entrance_to_upper_floor() {
 }
 
 /// Sweep all 92 BN choices with the same split as the campaign. The water
-/// tower needs a complete eight-floor building, all other sites use the valley.
+/// tower uses its own shaft. Other sites can start in a building or the valley.
 #[test]
 #[ignore = "full four-seed campaign location sweep"]
 fn all_expedition_locations() {

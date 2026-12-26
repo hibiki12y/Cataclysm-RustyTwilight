@@ -6,6 +6,7 @@ pub(super) mod lab;
 pub(super) mod laboratory;
 mod office;
 mod ranch;
+mod scenario;
 mod starts;
 mod terrain;
 
@@ -30,6 +31,7 @@ struct Plan {
     cells: BTreeMap<(i32, i32), Part>,
     duplicate: bool,
     rooms: bool,
+    ruled: bool,
     // Only sparse upper floors of the Tacoma construction site may use
     // open air between the actual roofs. Never fill a ground-floor hole.
     open_air: bool,
@@ -447,6 +449,12 @@ impl Plan {
                 office.section(data, origin, seed)
             } else if id == "lab_mutagen_6_level" {
                 maps.security_floor(data, &part.map, seed, plan.rooms)
+            } else if plan.ruled {
+                maps.build_on(data, &part.map, seed, &Default::default(), 0)
+                    .map(|g| {
+                        let rotation = g.map.section.as_ref().map_or(0, |s| s.turns);
+                        (g, rotation)
+                    })
             } else {
                 maps.special_section(data, &part.map, seed)
             }

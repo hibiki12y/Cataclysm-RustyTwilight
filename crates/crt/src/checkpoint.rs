@@ -666,6 +666,34 @@ pub(crate) const MAX_BYTES: u64 = 256 * LEGACY_MAX_BYTES;
 /// fully readable via `parse`.
 const PRETTY_BYTES: u64 = 0;
 
+/// Reconstruct the starting wing from campaign data and compare the full
+/// itinerary. The file cannot choose an arbitrary map or landing.
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct StartingFloor {
+    building: String,
+    layout_seed: u64,
+    z: i8,
+    map: String,
+    position: Point,
+    stairs: Vec<(Point, Point)>,
+}
+
+impl StartingFloor {
+    fn of(mission: &Mission<'_>) -> Option<Self> {
+        let start = mission.campaign.as_ref()?.start_site.as_ref()?;
+        let floor = start.building.as_ref()?;
+        Some(Self {
+            building: floor.building.id.clone(),
+            layout_seed: floor.layout_seed,
+            z: floor.z,
+            map: start.site.map.clone(),
+            position: start.site.position,
+            stairs: floor.stairs().to_vec(),
+        })
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Checkpoint {
@@ -689,6 +717,8 @@ pub(crate) struct Checkpoint {
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) site: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    starting_floor: Option<StartingFloor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) quest_giver: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -796,6 +826,8 @@ struct CheckpointRef<'a> {
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(skip_serializing_if = "Option::is_none")]
     site: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    starting_floor: Option<StartingFloor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     quest_giver: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1995,7 +2027,11 @@ pub fn restore_authorized<'a>(
         ranged: saved.ranged,
         ranged_kit: saved.ranged_kit.as_deref(),
     }
-    .prepare(data, maps)?;
+    .prepare_scenario(data, maps, saved.starting_floor.is_none())?;
+    ensure!(
+        StartingFloor::of(&mission) == saved.starting_floor,
+        "changed scenario building or stairs"
+    );
     crate::compat::restore_with_maps(
         &mut mission,
         data,
@@ -2213,6 +2249,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .campaign
             .as_ref()
             .and_then(|c| c.quest_giver.as_deref()),
+        starting_floor: StartingFloor::of(&session.initial),
         site: session
             .initial
             .campaign
@@ -2301,6 +2338,47 @@ mod tests {
         let value = serde_json::json!({"world":["붕대", 131_070, {"x":null}]});
         let text = serde_json::to_vec(&value).unwrap();
         assert_eq!(checksum_of(&value).unwrap(), checksum(&text));
+    }
+
+    /// The same release wrote valley-only saves before scenario buildings.
+    /// Regenerate both versions and reject a changed flight of stairs.
+    #[test]
+    fn scenario_column_is_regenerated_and_old_valleys_stay_valleys() {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            location: Some("sloc_apartments_rooftop".into()),
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            seed: Some(42),
+            character: Some(&character),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            injury_start: Some(crate::mission::InjuryStart::default()),
+            ..Default::default()
+        };
+        let mut old = start.prepare_scenario(data, Some(maps), true).unwrap();
+        old.activate_start().unwrap();
+        let bytes = encode(data, &Session::new(old)).unwrap();
+        let saved = parse(&bytes).unwrap();
+        assert!(saved.starting_floor.is_none());
+        let legacy = restore(saved, data, Some(maps)).unwrap();
+        assert_eq!(legacy.mission.world.active_zone(), "valley");
+        assert_eq!(encode(data, &legacy).unwrap(), bytes);
+
+        let new = Session::new(start.build(data, Some(maps)).unwrap());
+        let bytes = encode(data, &new).unwrap();
+        let mut saved = parse(&bytes).unwrap();
+        let floor = saved.starting_floor.as_mut().unwrap();
+        assert_eq!(floor.z, 1);
+        floor.stairs[0].1.x += 1;
+        let error = restore(saved, data, Some(maps)).err().unwrap();
+        assert!(error
+            .to_string()
+            .contains("changed scenario building or stairs"));
     }
 
     /// A new game butchers a person as a job, which tells its result itself.

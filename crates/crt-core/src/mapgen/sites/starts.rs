@@ -2,16 +2,17 @@
 //! Rebuilding only the initial valley keeps snapshot restoration independent of prior visits.
 use super::{paint, SiteCatalog};
 use crate::{
-    overmap::{Overmap, SECTOR_SIZE},
+    overmap::{BuildingStart, Overmap, SECTOR_SIZE},
     random::Random,
     Catalog, Cell, Distance, MapLibrary, Point, StartSite, World, MOVES_PER_TURN,
 };
 use anyhow::{ensure, Result};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SiteStart {
+pub struct SiteStart<'a> {
     pub site: StartSite,
     pub stairs: Option<SiteStairs>,
+    pub building: Option<BuildingStart<'a>>,
 }
 
 /// A separate zone avoids conflating the selected house with the valley shelter basement.
@@ -102,10 +103,13 @@ impl SiteStairs {
     }
 }
 
-impl SiteStart {
+impl<'a> SiteStart<'a> {
     /// Call once when starting a new run. On restore, prepare the valley again
     /// and let restore_snapshot dispatch the lower zone through SiteStairs::generate.
-    pub fn activate(&self, world: &mut World<'_>, maps: &MapLibrary) -> Result<()> {
+    pub fn activate(&self, world: &mut World<'a>, maps: &MapLibrary) -> Result<()> {
+        if let Some(start) = &self.building {
+            return start.activate(world, &self.site);
+        }
         if let Some(stairs) = &self.stairs {
             ensure!(
                 world.elapsed_moves() == 0
@@ -156,14 +160,33 @@ impl SiteCatalog {
 
     /// Compose the initial valley without starting the clock or visiting another zone.
     /// For a disconnected lower floor, try its actual column before an outdoor fallback.
-    pub fn prepare_start(
+    pub fn prepare_start<'a>(
         &self,
-        world: &mut World<'_>,
+        world: &mut World<'a>,
         region: &Overmap,
         maps: &MapLibrary,
         location: &str,
         candidates: &[String],
-    ) -> Result<SiteStart> {
+    ) -> Result<SiteStart<'a>> {
+        let mut start = self.prepare_valley(world, region, maps, location, candidates)?;
+        if start.site.fallback {
+            if let Some(selected) =
+                BuildingStart::select(self, world, maps, location, candidates, region.seed())
+            {
+                start = selected;
+            }
+        }
+        Ok(start)
+    }
+
+    pub(super) fn prepare_valley<'a>(
+        &self,
+        world: &mut World<'a>,
+        region: &Overmap,
+        maps: &MapLibrary,
+        location: &str,
+        candidates: &[String],
+    ) -> Result<SiteStart<'a>> {
         let mut surface = world.clone();
         let surface_candidates: Vec<String> = candidates
             .iter()
@@ -206,6 +229,7 @@ impl SiteCatalog {
                                     fallback: false,
                                 },
                                 stairs: Some(stairs),
+                                building: None,
                             });
                         }
                     }
@@ -225,7 +249,11 @@ impl SiteCatalog {
             }
         }
         *world = surface;
-        Ok(SiteStart { site, stairs: None })
+        Ok(SiteStart {
+            site,
+            stairs: None,
+            building: None,
+        })
     }
 
     fn link<'a>(

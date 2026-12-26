@@ -2,7 +2,7 @@
 //! Sector generation depends on the plan and coordinates, never on the order of visits.
 
 mod complex;
-pub use complex::Building;
+pub use complex::{Building, BuildingStart};
 mod frontier;
 pub(crate) mod levels;
 mod procedural;

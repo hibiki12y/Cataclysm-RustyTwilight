@@ -255,6 +255,13 @@ impl MissionState {
                 );
             } else if game.levels_enabled() {
                 game.world.validate_site_zones(campaign.stairs())?;
+                if let Some(start) = campaign
+                    .start_site
+                    .as_ref()
+                    .and_then(|s| s.building.as_ref())
+                {
+                    start.validate(&game.world)?;
+                }
             }
         }
         ensure!(

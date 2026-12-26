@@ -211,9 +211,20 @@ impl Start<'_> {
     /// Keep the surface pristine for direct snapshot restoration. A restart
     /// uses the fully activated mission, including its initial lower floor.
     pub(crate) fn prepare<'a>(
+        self,
+        data: &'a Catalog,
+        maps: Option<&'a MapLibrary>,
+    ) -> Result<Mission<'a>> {
+        self.prepare_scenario(data, maps, false)
+    }
+
+    /// Old checkpoints must regenerate the original valley even if their
+    /// scenario has since gained a connected building.
+    pub(crate) fn prepare_scenario<'a>(
         mut self,
         data: &'a Catalog,
         maps: Option<&'a MapLibrary>,
+        legacy_start: bool,
     ) -> Result<Mission<'a>> {
         ensure!(
             self.frontier_spawns != Some(true)
@@ -558,7 +569,13 @@ impl Start<'_> {
                 let library = maps.context("missing campaign maps")?;
                 Some(if self.campaign_rules >= CampaignRules::Levels {
                     let sites = data.site_catalog()?;
-                    sites.prepare_expedition(
+                    let prepare = if legacy_start || game.world.wave().is_none() {
+                        crt_core::overmap::SiteCatalog::prepare_legacy_expedition
+                    } else {
+                        crt_core::overmap::SiteCatalog::prepare_expedition
+                    };
+                    prepare(
+                        &sites,
                         &mut game.world,
                         region,
                         library,
@@ -574,6 +591,7 @@ impl Start<'_> {
                             &start_maps,
                         )?,
                         stairs: None,
+                        building: None,
                     }
                 })
             } else {
@@ -590,6 +608,10 @@ impl Start<'_> {
                 self.resolved_frontier_spawns(),
             )?);
             let campaign = game.campaign.as_mut().expect("new campaign");
+            campaign.building = start_site
+                .as_ref()
+                .and_then(|start| start.building.as_ref())
+                .map(|start| start.building.clone());
             campaign.start_site = start_site;
             if self.tutorial {
                 campaign.tutorial();
@@ -616,6 +638,7 @@ impl Start<'_> {
                             fallback: false,
                         },
                         stairs: None,
+                        building: None,
                     });
                 }
                 campaign.building = Some(std::sync::Arc::new(building));
