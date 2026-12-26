@@ -432,6 +432,15 @@ button:disabled {
   z-index: 15;
 }
 
+.session-ended {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  height: 100%;
+  padding: 1.5rem;
+  text-align: center;
+}
+
 .status-banner {
   position: absolute;
   top: 50%;

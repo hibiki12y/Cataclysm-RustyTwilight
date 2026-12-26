@@ -1,0 +1,59 @@
+# Standalone, one Compose project per world. Use a fresh project and volume.
+name: crt-gateway-${CRT_GATEWAY_WORLD:?set CRT_GATEWAY_WORLD}
+services:
+  gateway:
+    build: ./docker/gateway
+    command:
+      - -authority
+      - "${CRT_GATEWAY_AUTHORITY:?set CRT_GATEWAY_AUTHORITY}"
+      - -world
+      - "${CRT_GATEWAY_WORLD:?set CRT_GATEWAY_WORLD}"
+      - -listen
+      - "0.0.0.0:8443"
+    ports:
+      - "127.0.0.1:${CRT_GATEWAY_PORT:-18443}:8443"
+    volumes:
+      - type: bind
+        source: "${CRT_GATEWAY_CONFIG:?set CRT_GATEWAY_CONFIG}"
+        target: /run/crt
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    stop_grace_period: 12s
+  world:
+    build:
+      context: .
+      target: private-world
+      args:
+        CRT_FEATURES: ""
+    # The backend only listens on loopback inside this pair of containers.
+    network_mode: service:gateway
+    depends_on:
+      gateway:
+        condition: service_started
+        restart: true
+    environment:
+      CRT_BIND: "127.0.0.1"
+      CRT_PORT: "8080"
+      CRT_MODE: campaign
+      CRT_LANG: ko
+    volumes:
+      - saves:/var/lib/crt
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 384
+    stop_grace_period: 30s
+    # Suppress the local CLI's file diagnostics in container log collectors.
+    logging:
+      driver: none
+
+volumes:
+  saves:
+    name: crt-gateway-${CRT_GATEWAY_WORLD:?set CRT_GATEWAY_WORLD}-saves

@@ -23,7 +23,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cp /src/target/release/crt /out/crt; \
     strip /out/crt
 
-FROM ${RUNTIME_IMAGE} AS runtime
+# Like Catalog::is_data_file, keep only game records. Even data/json/
+# contains additional sprite sheets. They must never enter a world layer.
+FROM ${RUNTIME_IMAGE} AS private-data
+RUN --mount=type=bind,source=data/json,target=/catalog \
+    set -eu; \
+    mkdir /records; \
+    cd /catalog; \
+    find . -type f \( -name '*.json' -o -name '*.jsonc' \) \
+        -exec cp --parents --target-directory=/records {} +
+
+FROM ${RUNTIME_IMAGE} AS web-base
 
 LABEL org.opencontainers.image.title="Cataclysm: Rusty Twilight" \
       org.opencontainers.image.description="Headless web server for Cataclysm: Rusty Twilight (pure-Rust HTTP/WebSocket client)" \
@@ -35,16 +45,13 @@ RUN set -eu; \
     groupadd --gid 10001 crt; \
     useradd --uid 10001 --gid 10001 --home-dir /var/lib/crt --shell /usr/sbin/nologin --no-create-home crt; \
     install -d -o crt -g crt -m 0750 /var/lib/crt; \
-    mkdir -p /opt/crt/lang/mo /opt/crt/lang/po /opt/crt/crates/crt/web
+    mkdir -p /opt/crt/lang/mo /opt/crt/lang/po /opt/crt/crates/crt/web /opt/crt/gfx /usr/share/doc/crt
 
 COPY --from=builder --chmod=0755 /out/crt /usr/local/bin/crt
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/crt-entrypoint.sh
 COPY --chmod=0755 docker/healthcheck.sh /usr/local/bin/crt-healthcheck.sh
 
-COPY --chmod=a+rX data/json /opt/crt/data/json
-COPY --chmod=a+rX data/mods /opt/crt/data/mods
-COPY --chmod=a+rX data/sound /opt/crt/data/sound
-COPY --chmod=a+rX gfx /opt/crt/gfx
+COPY --chmod=0444 LICENSE.txt /usr/share/doc/crt/LICENSE.txt
 COPY --chmod=a+rX lang /opt/crt/lang
 COPY --chmod=a+rX \
     crates/crt/web/index.html \
@@ -70,10 +77,29 @@ ENV CRT_PORT=8080 \
 WORKDIR /opt/crt
 VOLUME ["/var/lib/crt"]
 USER crt:crt
-EXPOSE 8080
+RUN test -r /usr/share/doc/crt/LICENSE.txt
 STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["/usr/local/bin/crt-healthcheck.sh"]
 
 ENTRYPOINT ["/usr/local/bin/crt-entrypoint.sh"]
+
+# One locked writer and no bundled tiles or sound packs in the TLS deployment.
+# Keep an empty gfx/ above for the repository-root lookup in StaticRoots.
+FROM web-base AS private-world
+COPY --from=private-data --chmod=a+rX /records /opt/crt/data/json
+RUN test -f /opt/crt/data/json/achievements.json && \
+    test ! -e /opt/crt/data/mods && test ! -e /opt/crt/data/sound && \
+    test -z "$(find /opt/crt/gfx -mindepth 1 -print -quit)" && \
+    test -z "$(find /opt/crt/lang -type f ! -name '*.po' ! -name '*.mo' -print -quit)"
+ENV CRT_BIND=127.0.0.1
+ENTRYPOINT ["/usr/bin/flock", "--exclusive", "--nonblock", "--no-fork", "/var/lib/crt", "/usr/local/bin/crt-entrypoint.sh"]
+
+# The default local image retains all nine tilesets and the original entrypoint.
+FROM web-base AS runtime
+COPY --chmod=a+rX data/json /opt/crt/data/json
+COPY --chmod=a+rX data/mods /opt/crt/data/mods
+COPY --chmod=a+rX data/sound /opt/crt/data/sound
+COPY --chmod=a+rX gfx /opt/crt/gfx
+EXPOSE 8080

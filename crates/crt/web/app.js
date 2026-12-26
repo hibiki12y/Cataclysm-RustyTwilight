@@ -19,6 +19,7 @@ import {
   renderSlotModal,
 } from './panels.js';
 import {
+  accessEndedMessage,
   buildClientMessage,
   canSendCommand,
   computeReconnectDelayMs,
@@ -105,6 +106,7 @@ const els = {
   btnLoad: document.getElementById('btn-load'),
   btnRestart: document.getElementById('btn-restart'),
   btnQuit: document.getElementById('btn-quit'),
+  btnLogout: document.getElementById('btn-logout'),
   noticeText: document.getElementById('notice-text'),
   hintText: document.getElementById('hint-text'),
   routeBar: document.getElementById('route-bar'),
@@ -137,6 +139,9 @@ let snapshot = null;
 /** @type {WebSocket | null} */
 let ws = null;
 let connected = false;
+let gateway = false;
+let accessEnded = false;
+let welcomed = false;
 let quitReceived = false;
 let playerConflict = false;
 let helpOpen = false;
@@ -393,7 +398,7 @@ function pushLog(kind, text) {
  * Triggers a Canvas2D frame draw (looping only while camera easing is active).
  */
 function scheduleRender() {
-  if (framed) return;
+  if (framed || accessEnded) return;
   renderDirty = true;
   if (rafId !== null) return;
   const frame = (nowMs) => {
@@ -416,6 +421,10 @@ function scheduleRender() {
  * Re-renders all DOM panels and schedules canvas redraw.
  */
 function updateUI() {
+  if (accessEnded) return;
+  els.btnLogout.hidden = !gateway;
+  els.btnLogout.textContent = isKorean(activeLang) ? '로그아웃' : 'Sign out';
+  els.tilesetSelect.hidden = gateway || !welcomed;
   renderHud(
     els,
     {
@@ -532,7 +541,7 @@ function submitEditText(prevText, nextText) {
  * @param {string} name
  */
 async function loadTileset(name) {
-  if (framed) return;
+  if (framed || !welcomed || gateway || accessEnded) return;
   const chosen = serverTilesets.includes(name) ? name : DEFAULT_TILESET;
   if (tilesetLoading && loadingTilesetName === chosen) {
     return;
@@ -764,7 +773,17 @@ function handleServerMessage(msg) {
       logs.length = 0;
       lastLogKey = '';
       role = resolveEffectiveRole(requestedRole, msg.role);
-      if (Array.isArray(msg.tilesets)) {
+      welcomed = true;
+      gateway = msg.gateway === true;
+      if (gateway) {
+        // The gateway permits built-in canvas glyphs only. Keep the user's
+        // local tileset preference intact and never request a sprite sheet.
+        atlasAbortController?.abort();
+        renderer.atlas = null;
+        tilesetLoading = false;
+        tilesetError = null;
+      }
+      if (!gateway && Array.isArray(msg.tilesets)) {
         const allowed = msg.tilesets.filter((t) => typeof t === 'string' && TILESETS.includes(t));
         serverTilesets = allowed.length > 0 ? allowed : [...TILESETS];
       }
@@ -780,7 +799,7 @@ function handleServerMessage(msg) {
       const preferredTileset = serverTilesets.includes(prefs.tileset)
         ? prefs.tileset
         : fallbackTileset;
-      if (preferredTileset !== prefs.tileset) {
+      if (!gateway && preferredTileset !== prefs.tileset) {
         prefs.tileset = preferredTileset;
         savePreferences(getSafeStorage(window), prefs);
       }
@@ -793,7 +812,7 @@ function handleServerMessage(msg) {
       if (prefs.language !== null && msg.snapshot?.language && msg.snapshot.language !== prefs.language) {
         sendMessage({ type: 'language', language: prefs.language });
       }
-      if (renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset) {
+      if (!gateway && renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset) {
         loadTileset(preferredTileset);
       } else if (!tilesetLoading) {
         setStatusBanner(null);
@@ -827,6 +846,11 @@ function handleServerMessage(msg) {
     }
     case 'refused': {
       const code = msg.code ?? 'not_now';
+      if (gateway && role === 'watch' && code === 'read_only' && !msg.snapshot) {
+        lastRefused = code;
+        updateUI();
+        break;
+      }
       if (
         pendingStopSuppress &&
         code === 'not_now' &&
@@ -853,8 +877,67 @@ function handleServerMessage(msg) {
   }
 }
 
+/** Remove the old game from sight and keep this page disconnected. */
+function endAccess(message) {
+  if (accessEnded) return;
+  accessEnded = true;
+  if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+  atlasAbortController?.abort();
+  connected = false;
+  const socket = ws;
+  ws = null;
+  socket?.close();
+  snapshot = null;
+  inspectState = null;
+  cachedSlotsUsed = null;
+  logs.length = 0;
+  if (rafId !== null) window.cancelAnimationFrame(rafId);
+  rafId = null;
+  renderDirty = false;
+  syncStrideTimer();
+  sceneReconstructor.reset();
+  renderer.resetMemory();
+  els.mapCanvas.width = 0;
+  const panel = document.createElement('main');
+  panel.className = 'session-ended';
+  const notice = document.createElement('p');
+  notice.setAttribute('role', 'alert');
+  notice.textContent = message;
+  const retry = document.createElement('button');
+  retry.className = 'control-btn';
+  retry.textContent = isKorean(activeLang) ? '다시 접속' : 'Reconnect';
+  retry.addEventListener('click', () => window.location.reload());
+  panel.append(notice, retry);
+  document.body.replaceChildren(panel);
+}
+
+// A history restore must authenticate again before drawing private state.
+window.addEventListener('pagehide', (event) => {
+  if (event.persisted && gateway) endAccess(accessEndedMessage(401, activeLang));
+});
+
+els.btnLogout.addEventListener('click', async () => {
+  if (!gateway || accessEnded) return;
+  els.btnLogout.disabled = true;
+  try {
+    const result = await fetch('/auth/logout', {
+      method: 'POST', cache: 'no-store', redirect: 'error', referrerPolicy: 'same-origin',
+    });
+    const message = accessEndedMessage(result.ok ? 401 : result.status, activeLang);
+    if (message) {
+      endAccess(message);
+      return;
+    }
+  } catch {
+    // A lost request is not proof that the server retired this session.
+  }
+  els.btnLogout.disabled = false;
+  setStatusBanner(isKorean(activeLang) ? '로그아웃을 확인하지 못했습니다. 다시 시도하세요.'
+    : 'Could not confirm sign-out. Try again.', true);
+});
+
 function connect() {
-  if (framed || quitReceived) {
+  if (framed || quitReceived || accessEnded) {
     return;
   }
   if (reconnectTimer !== null) {
@@ -895,7 +978,7 @@ function connect() {
     }
   });
 
-  socket.addEventListener('close', async () => {
+  socket.addEventListener('close', async (event) => {
     if (ws !== socket) return;
     ws = null;
     connected = false;
@@ -905,9 +988,26 @@ function connect() {
     sceneReconstructor.reset();
     renderer.resetMemory();
     keyRepeatGuard.reset();
-    if (!quitReceived && !framed && !opened) {
+    const ended = accessEndedMessage(event.code, activeLang);
+    if (ended) {
+      endAccess(ended);
+      return;
+    }
+    if (!quitReceived && !framed && (!opened || gateway)) {
       try {
-        const res = await fetch('/api/status', { cache: 'no-store' });
+        const res = await fetch(`/api/status?role=${requestedRole}`, {
+          cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
+        });
+        if (accessEnded || ws !== null) return;
+        // No welcome arrives when the owner slot is busy. Keep sign-out
+        // available on that page without treating local capacity as logout.
+        if (res.headers.get('X-CRT-Gateway') === '1') gateway = true;
+        const message = gateway || res.status !== 503
+          ? accessEndedMessage(res.status, activeLang) : null;
+        if (message) {
+          endAccess(message);
+          return;
+        }
         if (res.ok) {
           const st = await res.json();
           if (prefs.language === null) {
@@ -917,7 +1017,7 @@ function connect() {
               document.documentElement.lang = htmlLangTag(activeLang);
             }
           }
-          if (requestedRole === 'player' && st?.player_connected === true) {
+          if (!opened && requestedRole === 'player' && st?.player_connected === true) {
             playerConflict = true;
             showPlayerConflictBanner();
             updateUI();
@@ -928,7 +1028,7 @@ function connect() {
         // Fall through to standard reconnect backoff.
       }
     }
-    if (!quitReceived && !framed && !playerConflict) {
+    if (!quitReceived && !framed && !playerConflict && !accessEnded && ws === null) {
       const delay = computeReconnectDelayMs(reconnectAttempt);
       if (delay !== null) {
         reconnectAttempt += 1;
@@ -1247,8 +1347,7 @@ if (framed) {
     : 'Blocked: framing is not permitted.';
   document.body.appendChild(blocked);
 } else {
-  // Start tileset load (default MSX++UnDeadPeopleEdition) & WebSocket immediately in parallel.
+  // Wait for the authenticated welcome before asking for any tileset.
   updateUI();
   connect();
-  loadTileset(prefs.tileset);
 }

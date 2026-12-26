@@ -206,6 +206,31 @@ export function parseServerMessage(raw, maxChars = MAX_WS_MESSAGE_CHARS) {
 }
 
 /**
+ * Browsers hide the HTTP status of a failed upgrade. The gateway sends
+ * the same decision through the authenticated status endpoint or a WS close.
+ * @param {number} status
+ * @param {string} lang
+ * @returns {string | null}
+ */
+export function accessEndedMessage(status, lang) {
+  const ko = isKorean(lang);
+  switch (status) {
+    case 401:
+    case 4401:
+      return ko ? '세션이 종료되었습니다. 다시 로그인하세요.' : 'Your session ended. Sign in again.';
+    case 403:
+    case 4403:
+      return ko ? '이 월드에 대한 권한이 없습니다.' : 'You do not have access to this world.';
+    case 503:
+    case 4503:
+      return ko ? '접근 권한을 확인할 수 없습니다. 잠시 후 다시 시도하세요.'
+        : 'Access checks are unavailable. Try again later.';
+    default:
+      return null;
+  }
+}
+
+/**
  * Computes full-jitter exponential backoff delay (ms) for WS reconnect attempts.
  * Returns null once attempt reaches MAX_RECONNECT_ATTEMPTS.
  * @param {number} attempt 0-based retry attempt index

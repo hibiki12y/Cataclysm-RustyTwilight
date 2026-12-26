@@ -258,6 +258,19 @@ __cmake_systeminformation/
 !.env.sample
 !.env.template
 
+# Gateway configuration belongs outside the checkout.
+.crt-gateway/
+.crt-gateway.*/
+/docker/gateway/access*
+!/docker/gateway/access.go
+!/docker/gateway/access_test.go
+/docker/gateway/*.key
+/docker/gateway/*.pem
+/docker/gateway/*.crt
+/docker/gateway/*.p12
+/docker/gateway/*.pfx
+/docker/gateway/gateway
+
 # Cataclysm: Rusty Twilight (Cargo workspace)
 /target/
 crt-save.json

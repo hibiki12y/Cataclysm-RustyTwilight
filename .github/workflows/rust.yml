@@ -11,6 +11,10 @@ on:
       - "data/font/**"
       - "data/sound/Basic/**"
       - "gfx/**"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker/**"
+      - "docker-compose.gateway.yml"
       - ".github/workflows/rust.yml"
   push:
     paths:
@@ -22,6 +26,10 @@ on:
       - "data/font/**"
       - "data/sound/Basic/**"
       - "gfx/**"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker/**"
+      - "docker-compose.gateway.yml"
       - ".github/workflows/rust.yml"
 
 permissions:
@@ -77,6 +85,22 @@ jobs:
           filter: blob:none
       - name: Build the current client
         run: cargo +stable build --release --locked --bin crt
+      - name: Validate the private world configuration
+        env:
+          CRT_GATEWAY_WORLD: ci
+          CRT_GATEWAY_CONFIG: ${{ runner.temp }}
+          CRT_GATEWAY_AUTHORITY: "127.0.0.1:18443"
+        run: docker compose --env-file /dev/null -f docker-compose.gateway.yml config --quiet
+      - name: Verify TLS access, revocation and world isolation with two local games
+        working-directory: docker/gateway
+        env:
+          GOTOOLCHAIN: go1.27.5
+          CRT_TEST_BIN: ${{ github.workspace }}/target/release/crt
+          CRT_TEST_DATA: ${{ github.workspace }}/data/json
+        run: |
+          go mod verify
+          go vet -mod=readonly ./...
+          go test -mod=readonly -race -count=1 -timeout=4m ./...
       - name: Resume saves from the preceding CRT release
         env:
           CRT_TIP: ${{ github.event.pull_request.head.sha || github.sha }}

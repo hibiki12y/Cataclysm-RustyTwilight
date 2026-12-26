@@ -1,6 +1,7 @@
 *
 !Cargo.toml
 !Cargo.lock
+!LICENSE.txt
 !crates/
 crates/docs/
 crates/scripts/
@@ -19,7 +20,15 @@ lang/*
 !lang/mo/
 !lang/po/
 lang/po/_DO_NOT_EDIT_FILES_IN_THIS_DIR_BY_HAND
-!docker/
+!docker/entrypoint.sh
+!docker/healthcheck.sh
 # Exclude local environment files even inside allowed directories.
 **/.env
 **/.env.*
+**/.crt-gateway/
+**/.crt-gateway.*/
+**/*.key
+**/*.pem
+**/*.p12
+**/*.pfx
+**/*.crt

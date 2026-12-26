@@ -20,6 +20,7 @@ import {
 } from '../atlas.js';
 import { MAX_MODAL_DOM_ROWS, windowedSlice } from '../panels.js';
 import {
+  accessEndedMessage,
   buildClientMessage,
   computeReconnectDelayMs,
   getSafeStorage,
@@ -629,4 +630,21 @@ test('WEB-CLIENT-09, 10, & 11: sheet filename hardening, malformed snapshot resi
   assert.equal(computeReconnectDelayMs(3, () => 0.5), 4000);
   assert.equal(computeReconnectDelayMs(MAX_RECONNECT_ATTEMPTS, () => 0.5), null);
   assert.equal(computeReconnectDelayMs(-1, () => 0.5), null);
+});
+
+test('access decisions stop retries in both languages without treating network errors as revocations', () => {
+  for (const lang of ['ko_KR', 'en_US']) {
+    const decisions = [401, 403, 503].map((status) => {
+      const text = accessEndedMessage(status, lang);
+      assert.ok(text);
+      assert.equal(accessEndedMessage(4000 + status, lang), text);
+      return text;
+    });
+    assert.equal(new Set(decisions).size, 3);
+    for (const status of [200, 409, 502, 1000, 1001, 1006, 1011, 4409]) {
+      assert.equal(accessEndedMessage(status, lang), null);
+    }
+  }
+  assert.match(accessEndedMessage(4401, 'ko'), /로그인/);
+  assert.match(accessEndedMessage(401, 'en'), /Sign in/);
 });
