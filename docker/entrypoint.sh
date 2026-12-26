@@ -1,5 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
+
+# Compose declares the host publication separately from the container listener.
+is_loopback_publish() {
+  local octet='(0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])'
+  [[ "$1" == '[::1]' || "$1" == '::1' || "$1" =~ ^127(\.$octet){3}$ ]]
+}
+
+if [[ -n "${CRT_PUBLISH_ADDR:-}" ]] && ! is_loopback_publish "$CRT_PUBLISH_ADDR"; then
+  if [[ "${CRT_ALLOW_REMOTE_PUBLISH:-0}" != 1 ]]; then
+    printf '%s\n' 'Use a loopback CRT_PUBLISH_ADDR. Other addresses require CRT_ALLOW_REMOTE_PUBLISH=1. CRT has no authentication or TLS.' >&2
+    exit 2
+  fi
+fi
 
 if (( $# > 0 )); then
   if [[ "$1" == "crt" ]]; then
@@ -25,7 +39,20 @@ args=(
   --autosave "${CRT_AUTOSAVE_FILE}"
 )
 
-if [[ -s "${CRT_SAVE_FILE}" ]]; then
+# Only the declared Compose bridge needs automatic non-loopback consent.
+if [[ -n "${CRT_PUBLISH_ADDR:-}" && "$CRT_BIND" == 0.0.0.0 ]]; then
+  args+=(--web-allow-remote)
+fi
+
+if [[ -s "${CRT_SAVE_FILE}" && -s "${CRT_AUTOSAVE_FILE}" ]]; then
+  if [[ "${CRT_AUTOSAVE_FILE}" -nt "${CRT_SAVE_FILE}" ]]; then
+    args+=(--load "${CRT_AUTOSAVE_FILE}")
+  else
+    args+=(--load "${CRT_SAVE_FILE}")
+  fi
+  [[ -n "${CRT_MODS_DIR}" ]] && args+=(--mods-dir "${CRT_MODS_DIR}")
+  [[ -n "${CRT_LUA_MODS:-}" ]] && args+=(--lua-mods "${CRT_LUA_MODS}")
+elif [[ -s "${CRT_SAVE_FILE}" ]]; then
   args+=(--load "${CRT_SAVE_FILE}")
   [[ -n "${CRT_MODS_DIR}" ]] && args+=(--mods-dir "${CRT_MODS_DIR}")
   [[ -n "${CRT_LUA_MODS:-}" ]] && args+=(--lua-mods "${CRT_LUA_MODS}")

@@ -58,7 +58,8 @@ cargo run --release --locked -- --web 127.0.0.1:0 --tutorial --lang ko
 ```
 
 - **클라이언트 경계**: `client::apply`, `client::status::status`, `Snapshot::new`, `View::inspect`만 사용합니다. 플레이어(`/ws?role=player`)와 읽기 전용 관전자(`/ws?role=watch`, 명령 차단·`hud.seed` 및 화면 시드 가림)를 구분하며, 기본 웹 타일셋은 `MSX++UnDeadPeopleEdition`(9종 전체 지원)입니다.
-- **보안과 리소스 한도**: HTTP·`/ws`에 엄격한 `Host`/`Origin` 검증(DNS 리바인딩·CSWSH 차단), CSP(`default-src 'self'`)·`X-Frame-Options: DENY`·`X-Content-Type-Options: nosniff`·`Cross-Origin-Resource-Policy: same-origin`·`Referrer-Policy: no-referrer`, `/tests/`·숨김 파일 차단, 연결 상한(`MAX_CONNS = 64`, `MAX_WATCHERS = 16`), 유계 송수신 큐·타임아웃·핑/유휴 정리, 비-루프백 바인딩 경고를 적용합니다.
+- **로컬 플레이**의 기본 주소는 `127.0.0.1:8080`입니다. 루프백 외 주소는 `--web-allow-remote`를 명시해야 열리며 표준 오류에 경고가 표시됩니다. 이 옵션은 인증이나 TLS를 제공하지 않습니다. 관전 링크로 접속 권한을 관리할 수 없으므로 서버를 외부에 직접 공개하지 마세요.
+- **브라우저 연결**에서는 HTTP의 `Host`를 검증하고 WebSocket 업그레이드 시 `Origin`과의 일치를 검사합니다. CSP의 `connect-src 'self'`, `form-action 'none'`, `frame-ancestors 'none'`과 `nosniff`, `DENY`, `no-referrer`, 동일 출처 리소스 및 창 격리 정책을 적용합니다. 위치, 카메라, 마이크와 테스트 파일 및 숨김 파일 접근을 차단합니다. 연결은 전체 64개, 관전자 16개로 제한하며 유계 송수신 큐와 타임아웃, 핑 및 유휴 연결 정리를 유지합니다.
 
 ## 계곡 밖으로 탐험하기
 
@@ -4231,8 +4232,7 @@ cargo test --workspace --locked
 cargo test --locked -p crt-kernel --features asm-kernels
 CRT_KERNEL_BACKEND=scalar cargo test --locked -p crt-kernel --features asm-kernels
 cargo test --locked --features graphics,lua,bn-sqlite,asm-kernels -p cataclysm-rusty-twilight --bin crt
-node --check crates/crt/web/*.js crates/crt/web/tests/*.test.mjs
-node --test crates/crt/web/tests/*.test.mjs
+bash crates/scripts/check-web.sh
 cargo test --locked --release --workspace -- --ignored
 ```
 
@@ -4241,7 +4241,7 @@ cargo test --locked --release --workspace -- --ignored
 | 기본(플래그 없음) | `crt-core`, `crt-kernel`, `crt` | `#![forbid(unsafe_code)]` 안전 Rust, 터미널 + 순수 Rust 웹 클라이언트(`--web`) |
 | `graphics` | `crt` | SDL2 타일 창·음향(`--graphics`) |
 | `lua` | `crt-core`, `crt` | 내장 Lua 5.4 모드 실행(`--lua-mods`) |
-| `bn-sqlite` | `crt-core`, `crt` | BN SQLite 월드 가져오기(`--import-bn-world`) |
+| `bn-sqlite` | `crt-core`, `crt` | BN SQLite 월드 가져오기(`--import-bn-world`). 이 기능과 `--all-features`에는 Rust 1.89 이상 필요 |
 | `asm-kernels` | `crt-kernel`, `crt-core`, `crt` | 런타임 CPUID 분기 x86_64 AVX2/BMI2 SoA 커널(`CRT_KERNEL_BACKEND=scalar`로 비활성화 가능) |
 
 - [캠페인 경로 검사](crt/src/tests/campaign.rs)는 시드 1,024개에 네 방향을 번갈아 적용하고 이웃 지역에서 재개한 뒤 계곡으로 돌아옵니다.

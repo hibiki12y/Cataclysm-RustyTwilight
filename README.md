@@ -99,9 +99,17 @@ Open the printed URL (for example `http://127.0.0.1:8080/`) in a browser to play
 
 - **Graphics & tilesets**: Renders in Canvas2D using the same visibility-checked `Scene` data as SDL, with incremental WebSocket scene deltas, open-air lower-floor depth (`scene.below`), dimmed out-of-FOV memory sprites, and **`MSX++UnDeadPeopleEdition`** as the default web tileset. All 9 shipped tilesets (including `HitButton_iso` and `ASCIITileset`) are selectable in the toolbar or via **F6**.
 - **Languages**: Includes a 13-locale selector matching the repo/mod `lang/` catalogs, live **F2** KO/EN toggle, and Korean word-preserving wrapping (`word-break: keep-all`).
-- **Security**: Enforces strict `Host` and same-origin `Origin` checks on HTTP and `/ws` (blocking DNS rebinding and CSWSH), strict CSP (`default-src 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, bounded inbound/outbound queues and deadlines, watcher caps, and blocking of `/tests/` and dotfiles. Binding `--web` to a non-loopback address emits a warning on `stderr` because authentication and TLS are intentionally left to an external reverse proxy.
+- **Web saves** use the active slot on disconnect and exit with `--save`. Give `--autosave` a separate path outside the four slots and their backups. After resuming the automatic file, exit updates only that file until you save or load a manual slot. This keeps slot 1 intact when the automatic file came from another slot. On restart, the Docker entrypoint selects the newer nonempty file and uses the manual save if timestamps match.
+- **Local play** uses loopback by default. Binding to any other IP, including a wildcard, requires `--web-allow-remote` and still prints a warning. CRT provides no authentication or TLS. Anyone who can reach the listener may be able to play, change saves or quit. A spectator link only selects a view. Keep the listener private. Remote access needs an authenticated HTTPS/WSS gateway that enforces access per world and role.
+- **Browser protection** includes HTTP `Host` validation and matching `Origin` on WebSocket upgrades. CSP limits connections to `'self'` and blocks framing and form submissions. Responses set `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and same-origin resource and opener policies. Camera, microphone and geolocation access are disabled. The server blocks test and hidden files and limits connections, queues and wait times.
 
 ### Run with Docker
+
+Use the default host publication on `127.0.0.1` and keep the container network private. Compose declares `CRT_PUBLISH_ADDR` to the entrypoint so it can add `--web-allow-remote` for the internal IPv4 bridge. A non-loopback publication also requires `CRT_ALLOW_REMOTE_PUBLISH=1`. Changing the address alone stops CRT at startup. Neither setting provides authentication or TLS.
+
+The entrypoint cannot verify Docker port mappings or restrict other containers. Review the effective configuration, including overrides, before starting. Direct image launches without a declared address do not get automatic bridge consent. An explicit command must supply its own CRT options. Keep local `.env` files private.
+
+The default Docker builder uses Rust 1.100.1. Refresh the pinned builder and runtime image digests when you review security updates. The default-feature Cargo minimum stays at Rust 1.75.
 
 Build and start the hardened headless web server with Docker Compose:
 
@@ -112,7 +120,7 @@ docker compose up -d --build
 The container runs as non-root user `crt` on a read-only root filesystem, persists saves under `/var/lib/crt/campaign.json` in the `crt-saves` volume, flushes saves cleanly on `SIGTERM` (`docker compose down`), and automatically resumes with `--load` on restart.
 
 - **Key environment variables**: `CRT_LANG` (`ko`/`en`/locale ID, default `ko`), `CRT_MODE` (`campaign`/`survival`/`tutorial`, default `campaign`), `CRT_SEED`, `CRT_HOST_PORT` (default `8080`), `CRT_PUBLISH_ADDR` (default `127.0.0.1`), `CRT_WANDERING_HORDES=1`, `CRT_RANDOM_NPCS=1`, `CRT_MODS`, `CRT_LUA_MODS`, `CRT_THREADS`, `CRT_KERNEL_BACKEND`, and build arg `CRT_FEATURES` (default `lua,bn-sqlite,asm-kernels`).
-- **Reverse proxy & remapped ports**: Set `CRT_WEB_ALLOWED_HOSTS` to a comma-separated list of exact `host[:port]` entries (for example `CRT_WEB_ALLOWED_HOSTS=crt.example.com` or `localhost:18080`). Leave it unset to keep strict loopback/bound-address `Host` checks. Put a TLS + authentication reverse proxy in front of the container and forward `Host`, `Upgrade`, and `Connection` headers for `/ws`.
+- **Reverse proxy & remapped ports**: Set `CRT_WEB_ALLOWED_HOSTS` to a comma-separated list of exact `host[:port]` entries (for example `CRT_WEB_ALLOWED_HOSTS=crt.example.com` or `localhost:18080`). Leave it unset to keep strict loopback/bound-address `Host` checks. The list adds accepted authorities without granting access by user or role. For remote access, require an authenticated HTTPS/WSS gateway with world and role checks. Preserve the browser’s `Host` and `Origin` and forward the WebSocket upgrade for `/ws`.
 
 ## Tutorial, campaign options and optional features
 
@@ -123,7 +131,7 @@ The container runs as non-root user `crt` on a read-only root filesystem, persis
   - Default build: enforces `#![forbid(unsafe_code)]` across all three workspace crates (`crt-core`, `crt-kernel`, `crt`) using pure safe Rust.
   - `--features graphics`: SDL2 tile window and audio (`libsdl2-dev`, `image`, `ttf`, `mixer`).
   - `--features lua`: vendored Lua 5.4 runtime for BN Lua mods (`--lua-mods ID,...`).
-  - `--features bn-sqlite`: bundled SQLite + `miniz_oxide` support for importing BN SQLite worlds (`--import-bn-world`).
+  - `--features bn-sqlite`: import BN SQLite worlds with bundled SQLite and `miniz_oxide` (`--import-bn-world`). This feature and `--all-features` require Rust 1.89 or later. Use a compatible Docker builder when enabling it.
   - `--features asm-kernels`: opt-in runtime-dispatched AVX2/BMI2 SoA compute kernels in `crates/crt-kernel` (LOS, FOV, scent/sound diffusion, Dijkstra grid, JSON scanning), bit-identical to the safe scalar backend. Set `CRT_KERNEL_BACKEND=scalar` to force the scalar backend at runtime.
 - **Deterministic parallelism**: Set `CRT_THREADS=N` (`1..=64`) to override thread count for parallel loading, mapgen, parked-zone updates, and per-turn simulation (production defaults cap batch work at `16` and per-turn loops at `8`; tests default to `1`). Simulation results, saves, and replays remain bit-identical across all thread counts.
 

@@ -20,3 +20,6 @@ lang/*
 !lang/po/
 lang/po/_DO_NOT_EDIT_FILES_IN_THIS_DIR_BY_HAND
 !docker/
+# Exclude local environment files even inside allowed directories.
+**/.env
+**/.env.*

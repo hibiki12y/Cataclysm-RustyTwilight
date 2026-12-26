@@ -98,9 +98,17 @@ cargo run --release --locked -- --web --tutorial --lang ko
 
 - **그래픽과 타일셋**: SDL과 동일한 시야 검사 기반 `Scene` 자료를 Canvas2D로 렌더링하며, 증분 WebSocket 장면 델타, 개방된 아래층 깊이 표시(`scene.below`), 시야 밖 기억 타일 음영과 **`MSX++UnDeadPeopleEdition`** 기본 웹 타일셋을 제공합니다. 상단 선택기 또는 **F6**으로 포함된 타일셋 9종(`HitButton_iso`, `ASCIITileset` 포함)을 모두 전환할 수 있습니다.
 - **다국어와 한국어 가독성**: 저장소·모드 `lang/` 카탈로그와 연동되는 13개 언어 선택기, 실시간 **F2** 한·영 전환, 한국어 단어 단위 줄바꿈(`word-break: keep-all`)을 지원합니다.
-- **보안**: HTTP와 `/ws` 모두에 엄격한 `Host` 및 동일 출처 `Origin` 검증(DNS 리바인딩·CSWSH 차단), CSP(`default-src 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, 유계 송수신 큐·타임아웃·관전자 상한, `/tests/` 및 숨김 파일 접근 차단을 적용합니다. 루프백 외 주소에 `--web`을 바인딩하면 인증·TLS가 없음을 `stderr`에 경고합니다(외부 공개 시 인증된 TLS 리버스 프록시 뒤에 두세요).
+- **웹 저장**에서 `--save`를 쓰면 연결을 끊거나 서버를 종료할 때 활성 슬롯에 저장합니다. `--autosave`는 수동 슬롯 4개와 각 백업이 쓰는 경로를 피해서 지정하세요. 자동 저장 파일로 재개하면 직접 수동 슬롯에 저장하거나 해당 슬롯을 불러오기 전까지 종료 시 자동 저장 파일만 갱신합니다. 이렇게 하면 다른 슬롯에서 진행한 게임이 1번 파일을 덮어쓰지 않습니다. Docker 시작 스크립트는 비어 있지 않은 두 파일 중 더 최근에 수정된 파일을 불러옵니다. 수정 시각이 같으면 수동 저장을 사용합니다.
+- **로컬 플레이**에는 기본 루프백 주소를 사용하세요. 모든 인터페이스를 포함해 루프백 외 주소를 지정하려면 `--web-allow-remote`가 필요하며, 이 경우에도 경고가 표시됩니다. CRT에는 인증과 TLS가 없습니다. 서버에 접근할 수 있는 사람은 플레이하거나 저장을 변경하고 게임을 종료할 수 있습니다. 관전 링크는 화면 모드만 선택합니다. 서버를 외부에 직접 공개하지 마세요. 원격 접속에는 사용자 인증과 월드별·역할별 권한 검사를 수행하는 HTTPS/WSS 게이트웨이가 필요합니다.
+- **브라우저 보호**를 위해 HTTP의 `Host`와 WebSocket 연결 시 `Origin` 일치를 검사합니다. CSP는 연결을 동일 출처로 제한하고 프레임 삽입과 폼 제출을 차단합니다. 응답에 `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`와 동일 출처 리소스 및 창 격리 정책을 적용합니다. 카메라·마이크·위치 사용을 차단합니다. 서버는 테스트 파일과 숨김 파일 접근을 차단하고 연결 수, 큐 크기, 대기 시간을 제한합니다.
 
 ### Docker로 서비스 실행하기
+
+호스트 공개 주소는 기본값 `127.0.0.1`을 유지하고 컨테이너 네트워크를 분리하세요. Compose가 `CRT_PUBLISH_ADDR`을 전달하면 시작 스크립트가 내부 IPv4 브리지용으로 `--web-allow-remote`를 추가합니다. 호스트 공개 주소가 루프백 밖이면 `CRT_ALLOW_REMOTE_PUBLISH=1`도 필요합니다. 주소만 바꾸면 CRT 기동을 거부합니다. 두 설정 모두 인증이나 TLS를 제공하지 않습니다.
+
+시작 스크립트는 Docker의 실제 포트 매핑을 확인하거나 다른 컨테이너의 접근을 막을 수 없습니다. 기동 전 덮어쓴 설정까지 확인하세요. 이미지를 직접 실행하고 공개 주소를 선언하지 않으면 브리지 사용을 자동 승인하지 않습니다. 명령을 직접 지정한 경우 CRT 옵션도 직접 전달해야 합니다. 로컬 `.env` 파일은 비공개로 관리하세요.
+
+Docker 기본 빌더는 Rust 1.100.1을 사용합니다. 보안 업데이트를 검토할 때 빌더와 실행 이미지의 고정 다이제스트를 갱신하세요. Cargo 기본 기능의 최소 버전은 Rust 1.75로 유지됩니다.
 
 Docker Compose로 보안 강화된 헤드리스 웹 서버를 빌드하고 실행합니다:
 
@@ -111,7 +119,7 @@ docker compose up -d --build
 컨테이너는 비루트 사용자 `crt`와 읽기 전용 루트 파일시스템으로 동작하며, `crt-saves` 볼륨의 `/var/lib/crt/campaign.json`에 저장 파일을 유지하고, `SIGTERM`(`docker compose down`) 시 저장을 플러시한 뒤 재시작할 때 자동으로 `--load`로 이어서 실행합니다.
 
 - **주요 환경 변수**: `CRT_LANG`(`ko`/`en`/로케일 ID, 기본 `ko`), `CRT_MODE`(`campaign`/`survival`/`tutorial`, 기본 `campaign`), `CRT_SEED`, `CRT_HOST_PORT`(기본 `8080`), `CRT_PUBLISH_ADDR`(기본 `127.0.0.1`), `CRT_WANDERING_HORDES=1`, `CRT_RANDOM_NPCS=1`, `CRT_MODS`, `CRT_LUA_MODS`, `CRT_THREADS`, `CRT_KERNEL_BACKEND`, 빌드 인자 `CRT_FEATURES`(기본 `lua,bn-sqlite,asm-kernels`).
-- **리버스 프록시 및 포트 매핑**: 외부 도메인이나 다른 호스트 포트를 사용할 때는 `CRT_WEB_ALLOWED_HOSTS`에 정확한 `host[:port]` 목록을 쉼표로 구분해 지정하세요(예: `CRT_WEB_ALLOWED_HOSTS=crt.example.com` 또는 `localhost:18080`). 비워 두면 기본 엄격 `Host` 검증이 유지됩니다. 외부 공개 시 인증과 TLS를 담당하는 리버스 프록시 뒤에 배치하고 `/ws` 요청에 `Host`, `Upgrade`, `Connection` 헤더를 전달하세요.
+- **리버스 프록시 및 포트 매핑**: 외부 도메인이나 다른 호스트 포트를 사용할 때는 `CRT_WEB_ALLOWED_HOSTS`에 정확한 `host[:port]` 목록을 쉼표로 구분해 지정하세요(예: `CRT_WEB_ALLOWED_HOSTS=crt.example.com` 또는 `localhost:18080`). 비워 두면 기본 엄격 `Host` 검증이 유지됩니다. 이 목록은 허용할 주소를 추가하며 사용자나 역할에 권한을 부여하지 않습니다. 원격 접속에는 인증과 월드별·역할별 권한 검사를 수행하는 HTTPS/WSS 게이트웨이가 필요합니다. 브라우저의 `Host`와 `Origin`을 유지하고 `/ws`의 WebSocket 업그레이드를 전달하세요.
 
 ## 튜토리얼, 캠페인 옵션과 선택 기능
 
@@ -122,7 +130,7 @@ docker compose up -d --build
   - 기본 빌드: 세 워크스페이스 크레이트(`crt-core`, `crt-kernel`, `crt`) 전체에 `#![forbid(unsafe_code)]`를 적용한 100% 안전 Rust 빌드입니다.
   - `--features graphics`: SDL2 타일 창과 음향(`libsdl2-dev`, `image`, `ttf`, `mixer`).
   - `--features lua`: 내장 Lua 5.4 런타임으로 BN Lua 모드 실행(`--lua-mods ID,...`).
-  - `--features bn-sqlite`: 내장 SQLite + `miniz_oxide`로 BN SQLite 월드 가져오기(`--import-bn-world`).
+  - `--features bn-sqlite`: 내장 SQLite와 `miniz_oxide`로 BN SQLite 월드를 가져옵니다(`--import-bn-world`). 이 기능과 `--all-features`에는 Rust 1.89 이상이 필요합니다. Docker 빌더에도 같은 기준을 적용하세요.
   - `--features asm-kernels`: `crates/crt-kernel`의 런타임 CPUID 분기 AVX2/BMI2 SoA 연산 커널(시선, 시야, 냄새·소리 확산, Dijkstra 격자, JSON 스캔)을 활성화하며 안전 스칼라 구현과 비트 단위로 동일합니다. `CRT_KERNEL_BACKEND=scalar`로 실행 중 스칼라 백엔드를 강제할 수 있습니다.
 - **결정적 병렬 실행**: `CRT_THREADS=N`(`1..=64`)으로 데이터 로딩, 지도 생성, 정지 구역 갱신, 턴 단위 시뮬레이션의 스레드 수를 조절합니다(실행 기본 상한은 배치 16, 턴 루프 8이며 테스트는 기본 1스레드). 모든 스레드 수에서 시뮬레이션 결과, 저장 파일과 리플레이는 비트 단위로 동일합니다.
 

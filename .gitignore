@@ -251,10 +251,25 @@ CMakeFiles/
 CMakeCache.txt
 __cmake_systeminformation/
 
+# Local environment files. Keep shareable examples visible.
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
 # Cataclysm: Rusty Twilight (Cargo workspace)
 /target/
 crt-save.json
 crt-save.json.*.tmp
+
+# Extra slots, tutorial saves and the README example at the repository root.
+# Existing *.bak and *.tmp rules cover backups and pending writes.
+/crt-save.json.slot[2-4]
+/crt-tutorial.json
+/crt-tutorial.json.slot[2-4]
+/twilight.json
+/twilight.json.slot[2-4]
 
 # The role texts of the CRT port run; "build.*" above would hide roles/build.md.
 !/outputs/crt-port/roles/*.md

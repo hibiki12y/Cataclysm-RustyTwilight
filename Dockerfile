@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
-ARG RUST_IMAGE=rust:1.75-bookworm
-ARG RUNTIME_IMAGE=debian:bookworm-slim
+# Pin both image indexes. Review these digests together when applying security updates.
+ARG RUST_IMAGE=rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
+ARG RUNTIME_IMAGE=debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c
 
 FROM ${RUST_IMAGE} AS builder
 ARG CRT_FEATURES=lua,bn-sqlite,asm-kernels

@@ -20,6 +20,9 @@ services:
     environment:
       CRT_PORT: "8080"
       CRT_BIND: "0.0.0.0"
+      # Keep this in sync with the host address in ports above.
+      CRT_PUBLISH_ADDR: "${CRT_PUBLISH_ADDR:-127.0.0.1}"
+      CRT_ALLOW_REMOTE_PUBLISH: "${CRT_ALLOW_REMOTE_PUBLISH:-0}"
       CRT_LANG: ${CRT_LANG:-ko}
       CRT_MODE: ${CRT_MODE:-campaign}
       CRT_SEED: ${CRT_SEED:-}

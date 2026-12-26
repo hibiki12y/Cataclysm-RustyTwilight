@@ -1127,8 +1127,14 @@
   enforcement with `hud.seed`/screen seed redaction, and `MSX++UnDeadPeopleEdition`
   as the default web tileset. Never send `Refusal.detail` or host file paths over
   WebSocket, never write to `stdout` during play, and never use `innerHTML` or
-  `eval` in `crates/crt/web/`. Run `node --check crates/crt/web/*.js crates/crt/web/tests/*.test.mjs`
-  and `node --test crates/crt/web/tests/*.test.mjs` whenever touching web files.
+  `eval` in `crates/crt/web/`. Require explicit `--web-allow-remote` before binding
+  outside loopback. Run `bash crates/scripts/check-web.sh` whenever touching web
+  files. It checks each module separately and runs the browser unit tests.
+- For web save changes, compare the primary file after both player disconnect
+  and actual process exit. Exercise alternate slots with the real binary on
+  Linux using `node crates/scripts/check-web-slots.mjs /absolute/path/to/crt`.
+  Set `CRT_PLAYWRIGHT_DIR` to a local Playwright package with installed browsers.
+  Verify that resuming an autosave preserves slot 1 until a manual save or load.
 - Display translation (`crates/crt/src/translate.rs`, `view/names.rs`,
   `view/effects.rs`) is strictly view-layer and offline-only (reads local repo
   and mod `lang/` `.po`/`.mo` files; zero network requests). Never print raw

@@ -43,8 +43,7 @@ export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=0
 cargo fmt --all -- --check
 /usr/bin/cargo check --workspace --all-targets --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-node --check crates/crt/web/*.js crates/crt/web/tests/*.test.mjs
-node --test crates/crt/web/tests/*.test.mjs
+bash crates/scripts/check-web.sh
 python3 outputs/crt-port/run-tests.py
 python3 outputs/crt-port/run-tests.py -p cataclysm-rusty-twilight --features graphics,lua,bn-sqlite,asm-kernels
 ```

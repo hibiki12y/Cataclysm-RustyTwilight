@@ -315,13 +315,13 @@ pub(crate) struct Heard { pub action: u64, pub sounds: Vec<Sound> }
 ## Status of items left for later
 
 Implemented in v0.210.0:
-- Single-session pure-Rust HTTP/1.1 + RFC 6455 WebSocket server and browser Canvas2D client (`crt --web`, `crates/crt/src/web/{mod.rs,http.rs,ws.rs,delta.rs}`, `crates/crt/web/`), with Player (`/ws?role=player`) and read-only Watcher (`/ws?role=watch`, `hud.seed` and screen seed redacted) roles, `MSX++UnDeadPeopleEdition` default tileset, strict `Host`/`Origin`/CSP/queue/timeout hardening, and non-loopback bind warnings.
+- Single-session pure-Rust HTTP/1.1 + RFC 6455 WebSocket server and browser Canvas2D client (`crt --web`, `crates/crt/src/web/{mod.rs,http.rs,ws.rs,delta.rs}`, `crates/crt/web/`), with Player (`/ws?role=player`) and read-only Watcher (`/ws?role=watch`, `hud.seed` and screen seed redacted) roles, `MSX++UnDeadPeopleEdition` default tileset, strict `Host`/`Origin`/CSP/queue/timeout hardening, and explicit `--web-allow-remote` consent plus a warning for non-loopback binds.
 - Incremental scene deltas between consecutive snapshots (`crates/crt/src/web/delta.rs::SceneEncoder` + browser `SceneReconstructor`).
 - SDL title resume now runs `load_teachers` consistently with `main.rs`, and non-TTY play no longer overwrites `--save` with a fresh game.
 - Graceful signal handling and save flushing (`SIGHUP` in `terminal.rs`; `SIGINT`/`SIGTERM` + `ScopeShutdown` drop guard in `web/mod.rs`).
 
 Still left for later:
-- Multi-room lobby, user accounts/authentication, and TLS termination (put `crt --web` behind an authenticated TLS reverse proxy if exposed beyond loopback). Several players in one world stays excluded.
+- Multi-room lobby, user accounts and TLS termination remain outside the port. Keep CRT on loopback. A remote deployment needs an authenticated HTTPS/WSS gateway that authorizes each world and role before upgrade, revokes sessions on expiry, and preserves strict host and origin checks. The role query only selects a view. Several players in one world stays excluded.
 - One shared path to open or resume a game for the command line, the SDL title and the web server (main.rs, graphics/title/mod.rs).
 - Machine-readable exit reasons and a file lock against two processes sharing one save.
 - Turning the present text screens into lists. They stay coloured rows with clickable lines.
