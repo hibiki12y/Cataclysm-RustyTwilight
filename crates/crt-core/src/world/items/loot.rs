@@ -247,7 +247,8 @@ impl World<'_> {
         let Some(def) = data.definition_for_item(kind) else {
             return Ok(());
         };
-        let gun = data.gun_stats(kind);
+        let equipped = self.spawn_gun(id, kind)?;
+        let gun = equipped.as_deref();
         let magazine = data.magazine_stats(kind);
         let tool = matches!(def.kind.as_str(), "TOOL" | "TOOL_ARMOR");
         if gun.is_none() && magazine.is_none() && def.battery.is_none() && !tool {
@@ -307,18 +308,7 @@ impl World<'_> {
         let holder = installed.map_or(id, |m| m.id);
         let want_ammo = ammo && !self.items.ammo.loads.contains_key(&holder);
         let round = gun.default_ammo.as_deref().and_then(|a| data.item_kind(a));
-        let default = gun
-            .default_magazine
-            .as_deref()
-            .and_then(|name| data.item_kind(name))
-            .filter(|&m| {
-                gun.accepts_magazine(data.item_id(m))
-                    && data.magazine_stats(m).is_some()
-                    && !data
-                        .definition_for_item(m)
-                        .is_some_and(|d| d.flags.contains("SPEEDLOADER"))
-            });
-        let Some(default) = default else {
+        let Some(default) = self.spawn_magazine(gun) else {
             if let Some(round) =
                 round.filter(|&r| want_ammo && gun.integral() && self.accepts_round(gun, None, r))
             {
@@ -366,7 +356,8 @@ impl World<'_> {
                     .as_deref()
                     .and_then(|a| data.item_kind(a))
             });
-        if let Some(ammo) = round.filter(|_| rounds > 0) {
+        if let Some(ammo) = round.filter(|&r| rounds > 0 && self.accepts_round(gun, Some(kind), r))
+        {
             self.items.ammo.loads.insert(holder, Load { ammo, rounds });
         }
         Ok(())

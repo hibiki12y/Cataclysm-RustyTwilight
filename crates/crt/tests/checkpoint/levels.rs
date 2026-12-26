@@ -67,6 +67,44 @@ fn rooftop_building_survives_a_visit_to_the_valley() {
     assert_eq!(restart["start_site"], valley["start_site"]);
 }
 
+/// The lab at seed 66 rolls a factory conversion on the parked first
+/// basement. Check the installed magazine and resume in a fresh process.
+#[test]
+fn lab_equipment_survives_a_fresh_process() {
+    let crt = Sandbox::new("");
+    let start = crt.replay(&[
+        "--campaign",
+        "--freeform",
+        "--seed",
+        "66",
+        "--start-location",
+        "sloc_lab_concourse_area",
+        "--save",
+        SAVE,
+        "--replay",
+        "",
+    ]);
+    assert_eq!(start["region"]["z"], -3);
+    let original = fs::read(crt.dir.join(SAVE)).unwrap();
+    let slot: Value = serde_json::from_slice(&original).unwrap();
+    let floor = slot["game"]["state"]["world"]["zones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|zone| zone["id"] == "level/1/0/-1")
+        .unwrap();
+    let item = floor["ground"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["object"]["kind"] == "hk_ump45_retool_40")
+        .unwrap();
+    assert_eq!(item["gun_mods"][0]["kind"], "retool_ump45_40");
+    assert_eq!(item["magazine"]["kind"], "ump40mag");
+    assert_eq!(crt.replay(&["--load", SAVE, "--replay", ""]), start);
+    assert_eq!(fs::read(crt.dir.join(SAVE)).unwrap(), original);
+}
+
 /// A direct crossing costs one turn and clears the selected surface exit.
 /// Pick up the very same bat after leaving it in an unlit, sheltered basement.
 #[test]

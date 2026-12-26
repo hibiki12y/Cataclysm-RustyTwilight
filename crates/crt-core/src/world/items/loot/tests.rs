@@ -280,6 +280,87 @@ fn ammo_and_magazine_of_a_row() {
     assert!(!w.items.ammo.condition.contains_key(&ids[0]));
 }
 
+/// A factory conversion replaces the caliber and magazine together. Both
+/// the cargo row and the earlier group draw must make a restorable gun.
+#[test]
+fn factory_conversions_load_the_fitted_caliber() {
+    for (gun, mag, ammo, count) in [
+        ("hk_ump45", "ump45mag", "45_acp", 25),
+        ("hk_ump45_retool_40", "ump40mag", "40sw", 30),
+        ("hk_ump45_retool_9mm", "ump9mag", "9mm", 30),
+    ] {
+        let full = one(gun, 100, 0, 7);
+        assert_eq!(full.magazine.as_deref(), Some(mag), "{gun}");
+        assert_eq!(full.load, load(ammo, count), "{gun}");
+        let empty = one(gun, 0, 100, 7);
+        assert_eq!((empty.magazine.as_deref(), empty.load), (Some(mag), None));
+        let mut w = now();
+        let kind = data().item_kind(gun).unwrap();
+        let id = w.insert_items(kind, 1, Some(w.player)).unwrap();
+        let rule = crate::mapgen::GunModifier {
+            ammo: 100,
+            ..Default::default()
+        };
+        w.apply_gun_modifier(id, kind, &rule, &mut Random(3))
+            .unwrap();
+        let installed = w.items.ammo.installed[&id];
+        let rounds = w.items.ammo.loads[&installed.id];
+        assert_eq!(w.item_id(installed.batch.kind), mag);
+        assert_eq!((w.item_id(rounds.ammo), rounds.rounds), (ammo, count));
+        let fitted = w.fitted_gun_stats(id).unwrap();
+        assert!(w.accepts_round(&fitted, Some(installed.batch.kind), rounds.ammo));
+    }
+}
+
+/// A valid spawn must pass the regular save checks. Changing just the
+/// installed magazine to the old caliber must fail before replacing the world.
+#[test]
+fn a_conversion_still_rejects_the_original_magazine_on_restore() {
+    let mut w = now();
+    let kind = data().item_kind("hk_ump45_retool_40").unwrap();
+    let id = w.insert_items(kind, 1, Some(w.player)).unwrap();
+    let rule = crate::mapgen::GunModifier {
+        magazine: 100,
+        ..Default::default()
+    };
+    w.apply_gun_modifier(id, kind, &rule, &mut Random(3))
+        .unwrap();
+    let mut restored = now();
+    restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap();
+    w.items.ammo.installed.get_mut(&id).unwrap().batch.kind = data().item_kind("ump45mag").unwrap();
+    let error = restored
+        .restore_snapshot(&w.snapshot().unwrap(), |_| unreachable!())
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("invalid installed magazine"),
+        "{error:#}"
+    );
+    let kept = restored.items.ammo.installed[&id];
+    assert_eq!(restored.item_id(kept.batch.kind), "ump40mag");
+}
+
+/// A map group may specify ammo explicitly. Incompatible rounds must not
+/// cause the old .45 magazine to appear on a converted item in a fresh zone.
+#[test]
+fn a_conversion_refuses_the_base_round_before_zone_entry() {
+    let mut w = now();
+    w.ranged = None;
+    assert!(!w.gun_mods_enabled());
+    let kind = data().item_kind("hk_ump45_retool_40").unwrap();
+    let id = w.insert_items(kind, 1, Some(w.player)).unwrap();
+    let rule = crate::mapgen::GunModifier {
+        ammo: 100,
+        ammo_item: Some("45_acp".into()),
+        ..Default::default()
+    };
+    w.apply_gun_modifier(id, kind, &rule, &mut Random(3))
+        .unwrap();
+    assert!(!w.items.ammo.installed.contains_key(&id));
+    assert!(!w.items.ammo.loads.contains_key(&id));
+}
+
 /// A group loads its gun first and the row only fills an empty one. nested_m9
 /// gives 0 to 15 rounds, so with `ammo` 100 the m9 is never empty, 15 rounds
 /// has 2 of 16 shares and every other count 1.

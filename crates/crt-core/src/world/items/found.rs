@@ -5,7 +5,7 @@
 //! and amount that BN would give it, see [`crate::mapgen::FoundState`]. From
 //! `B_SEALED_CANS` preserving unsealable containers keep their solid contents
 //! nested inside so canned food stays fresh until opened.
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use super::{
     ammunition::{Ammunition, Load},
@@ -303,7 +303,7 @@ impl Ammunition {
     }
 }
 
-impl World<'_> {
+impl<'a> World<'a> {
     /// Put one created item with its packages and contents on a square, outside of the found
     /// items of a map. One list of ids for each object that lies there.
     pub(in crate::world) fn put_piece(&mut self, at: Point, piece: &FoundPiece) -> Vec<Vec<u64>> {
@@ -652,6 +652,62 @@ impl World<'_> {
         }
     }
 
+    /// Use the parts on this physical item. New zones already have their
+    /// factory parts, but acquire the campaign's combat state only on entry.
+    pub(super) fn spawn_gun(&self, id: u64, kind: Item) -> Result<Option<Cow<'a, GunStats>>> {
+        let data = self.map.catalog();
+        let Some(base) = data.gun_stats(kind) else {
+            return Ok(None);
+        };
+        if !self.gun_mods_enabled {
+            return Ok(Some(Cow::Borrowed(base)));
+        }
+        // Only campaigns with gun wear resolve found guns before combat starts.
+        let rules = if self.ranged_enabled() {
+            self.gun_mod_rules()
+        } else {
+            crate::catalog::GunModRules::Wear
+        };
+        let mut gun = data
+            .assembled_gun(kind, &self.mod_kinds(id), rules)
+            .map_err(|err| {
+                anyhow::anyhow!("invalid equipment for {}: {err:?}", data.item_id(kind))
+            })?;
+        let caliber = gun.ammo_types.first();
+        let converted = caliber != base.ammo_types.first();
+        if converted || gun.magazines != base.magazines {
+            // A BN adaptor supplies its first compatible magazine. Without
+            // an adaptor keep the JSON order of the original defaults.
+            let magazine = caliber
+                .and_then(|ty| gun.magazines.get(ty))
+                .and_then(|ids| ids.first())
+                .cloned();
+            gun.to_mut().default_magazine = magazine;
+        }
+        if converted {
+            let ammo = gun.ammo_types.first().and_then(|ty| {
+                data.caliber_ammo(ty).into_iter().find(|name| {
+                    data.item_kind(name)
+                        .and_then(|item| data.ammo_stats(item))
+                        .is_some_and(|round| round.default_for_type)
+                })
+            });
+            gun.to_mut().default_ammo = ammo.map(str::to_owned);
+        }
+        Ok(Some(gun))
+    }
+
+    /// A speedloader fills an integral cylinder and is never installed.
+    pub(super) fn spawn_magazine(&self, gun: &GunStats) -> Option<Item> {
+        let data = self.map.catalog();
+        let name = gun.default_magazine.as_deref()?;
+        let mag = data.item_kind(name)?;
+        (gun.accepts_magazine(name)
+            && data.magazine_stats(mag).is_some()
+            && !data.definition_for_item(mag)?.flags.contains("SPEEDLOADER"))
+        .then_some(mag)
+    }
+
     pub(super) fn apply_gun_modifier(
         &mut self,
         id: u64,
@@ -663,7 +719,8 @@ impl World<'_> {
         let Some(def) = data.definition_for_item(kind) else {
             return Ok(());
         };
-        let gun = data.gun_stats(kind);
+        let equipped = self.spawn_gun(id, kind)?;
+        let gun = equipped.as_deref();
         let mag = data.magazine_stats(kind);
         if gun.is_none() && mag.is_none() {
             return Ok(());
@@ -687,18 +744,7 @@ impl World<'_> {
             self.set_gun_condition(id, state);
         }
         let existing = self.items.ammo.installed.get(&id).copied();
-        let default_mag = gun.and_then(|g| {
-            g.default_magazine
-                .as_deref()
-                .and_then(|name| data.item_kind(name))
-                .filter(|&m| {
-                    g.accepts_magazine(data.item_id(m))
-                        && data.magazine_stats(m).is_some()
-                        && !data
-                            .definition_for_item(m)
-                            .is_some_and(|d| d.flags.contains("SPEEDLOADER"))
-                })
-        });
+        let default_mag = gun.and_then(|g| self.spawn_magazine(g));
         let existing_mag = existing.map(|m| m.batch.kind);
         let capacity = mag
             .map(|m| m.capacity)
