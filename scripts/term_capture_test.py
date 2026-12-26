@@ -20,7 +20,9 @@ def encode_six_frames(scenes, last, out="out.webp"):
         scenes_json.write_text(json.dumps(scenes))
         encode(Namespace(input=gif, out=out, scenes=scenes_json, last=last, hold=2000, final_hold=6000,
                          bar_height=34, font_size=17))
-        return Image.open(out).format, load_frames(out)
+        with Image.open(out) as encoded:
+            file_format = encoded.format
+        return file_format, load_frames(out)
 
 
 class EncodeTest(unittest.TestCase):

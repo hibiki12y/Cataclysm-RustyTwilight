@@ -34,9 +34,10 @@ FONTS = ["/usr/share/fonts/google-noto/NotoSansMono-Bold.ttf",
 
 def load_frames(path):
     out = []
-    for frame in ImageSequence.Iterator(Image.open(path)):
-        frame.load()  # Pillow sets the duration only after load
-        out.append((frame.convert("RGB"), int(frame.info.get("duration", 0) or 0)))
+    with Image.open(path) as source:
+        for frame in ImageSequence.Iterator(source):
+            frame.load()  # Pillow sets the duration only after load
+            out.append((frame.convert("RGB"), int(frame.info.get("duration", 0) or 0)))
     return out
 
 
