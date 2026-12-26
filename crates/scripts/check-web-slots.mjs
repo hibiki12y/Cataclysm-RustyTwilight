@@ -27,19 +27,17 @@ async function waitFor(ready, description) {
   }
 }
 
-async function check(browser, slot, exit) {
-  const dir = mkdtempSync(join(tmpdir(), 'crt-slot-'));
+async function visit(browser, dir, resume, exercise) {
   const manual = join(dir, 'manual.json');
-  const selected = manual + '.slot' + slot;
   const auto = join(dir, 'auto.json');
-  const load = file => JSON.parse(readFileSync(file, 'utf8')).game;
   const child = spawn(resolve(binary), [
-    '--web', '127.0.0.1:0', '--campaign', '--lang', 'ko', '--data-dir', data,
+    '--web', '127.0.0.1:0', ...(resume ? ['--load', auto] : ['--campaign']),
+    '--lang', 'ko', '--data-dir', data,
     '--save', manual, '--autosave', auto,
   ], { cwd: dir, stdio: ['ignore', 'ignore', 'pipe'] });
   const stopped = once(child, 'close');
   let log = '';
-  child.stderr.on('data', chunk => { log += chunk; });
+  child.stderr.on('data', chunk => { log = (log + chunk).slice(-4096); });
   let context;
   try {
     const address = /listening on (http:\/\/127\.0\.0\.1:\d+)/;
@@ -73,42 +71,33 @@ async function check(browser, slot, exit) {
       document.querySelector('#role-badge')?.classList.contains('badge-player') &&
       document.querySelector('#btn-save')?.disabled === false &&
       document.querySelector('#map-canvas')?.width > 0);
-    const before = frames;
-    await page.locator('#btn-save').click();
-    await waitFor(() => frames > before, 'first manual save reply');
-    await waitFor(() => existsSync(manual), 'first manual save file');
-    const initial = readFileSync(manual);
+    const save = async () => {
+      const before = frames;
+      await page.locator('#btn-save').click();
+      await waitFor(() => frames > before, 'manual save reply');
+      await waitFor(() => existsSync(manual), 'manual save file');
+    };
     const waitTurn = async () => {
       const previous = action;
       await page.keyboard.press('5');
       await waitFor(() => action > previous, 'next turn');
     };
-    await waitTurn();
-    await page.locator('#slots-row .slot-btn').nth(slot - 1).click();
-    await page.locator('#slot-modal .btn-accent').click();
-    await page.locator('#slot-modal').waitFor({ state: 'hidden' });
-    assert((await page.locator('#slots-active').textContent()).includes('#' + slot));
-    assert.equal(load(selected).actions, '5');
-    assert(initial.equals(readFileSync(manual)), 'primary changed during selection');
-    await waitTurn();
-    if (exit === 'quit') {
-      await page.locator('#btn-quit').click();
-    } else {
-      if (exit === 'disconnect') {
-        await context.close();
-        context = undefined;
-        await waitFor(() => existsSync(auto), 'disconnect flush');
-        assert(initial.equals(readFileSync(manual)), 'primary changed on disconnect');
-        assert.equal(load(selected).actions, '55');
+    const stop = async (exit, disconnected) => {
+      if (exit === 'quit') {
+        await page.locator('#btn-quit').click();
+      } else {
+        if (exit === 'disconnect') {
+          await context.close();
+          context = undefined;
+          await waitFor(() => existsSync(auto), 'disconnect flush');
+          disconnected();
+        }
+        assert(child.kill('SIGTERM'));
       }
-      assert(child.kill('SIGTERM'));
-    }
-    await waitFor(() => child.exitCode !== null || child.signalCode !== null, 'server exit');
-    assert.deepEqual(await stopped, [0, null]);
-    assert(initial.equals(readFileSync(manual)), 'primary changed on process exit');
-    assert(!existsSync(manual + '.bak'), 'unexpected primary backup rotation');
-    assert.equal(load(selected).actions, '55');
-    assert.deepEqual(load(selected), load(auto));
+      await waitFor(() => child.exitCode !== null || child.signalCode !== null, 'server exit');
+      assert.deepEqual(await stopped, [0, null]);
+    };
+    await exercise({ page, waitTurn, save, stop });
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
     const timer = setTimeout(() => child.kill('SIGKILL'), 12000);
@@ -116,8 +105,109 @@ async function check(browser, slot, exit) {
     finally {
       clearTimeout(timer);
       if (context) await context.close();
-      rmSync(dir, { recursive: true, force: true });
     }
+  }
+}
+
+// Give every case a private set of paths. The backup case starts four
+// separate processes against the same files, with no state shared in memory.
+async function check(browser, slot, exit) {
+  const dir = mkdtempSync(join(tmpdir(), 'crt-slot-'));
+  const manual = join(dir, 'manual.json');
+  const backup = manual + '.bak';
+  const selected = manual + '.slot' + slot;
+  const auto = join(dir, 'auto.json');
+  const load = file => JSON.parse(readFileSync(file, 'utf8')).game;
+  const keep = (file, bytes) => assert(bytes.equals(readFileSync(file)), 'inactive generation changed');
+  const select = async (page, index) => {
+    await page.locator('#slots-row .slot-btn').nth(index - 1).click();
+    await page.locator('#slot-modal').waitFor();
+  };
+  const write = page => page.locator('#slot-modal .btn-accent').click();
+  const done = page => page.locator('#slot-modal').waitFor({ state: 'hidden' });
+  const prior = exit === 'backup';
+  let initial;
+  let previous;
+  try {
+    await visit(browser, dir, false, async ({ page, waitTurn, save, stop }) => {
+      await save();
+      initial = readFileSync(manual);
+      await waitTurn();
+      if (prior) {
+        // A real, distinct primary must rotate to .bak before slot selection.
+        previous = initial;
+        await sleep(300);
+        await save();
+        keep(backup, previous);
+        initial = readFileSync(manual);
+        assert(!previous.equals(initial));
+        await waitTurn();
+      }
+      await select(page, slot);
+      await write(page);
+      await done(page);
+      assert((await page.locator('#slots-active').textContent()).includes('#' + slot));
+      assert.equal(load(selected).actions, prior ? '55' : '5');
+      keep(manual, initial);
+      await waitTurn();
+      await stop(exit, () => {
+        keep(manual, initial);
+        assert.equal(load(selected).actions, '55');
+      });
+    });
+    keep(manual, initial);
+    assert.equal(load(selected).actions, prior ? '555' : '55');
+    assert.deepEqual(load(selected), load(auto));
+    if (!prior) {
+      assert(!existsSync(backup), 'unexpected primary backup rotation');
+      return;
+    }
+    keep(backup, previous);
+    const inactive = readFileSync(selected);
+    await visit(browser, dir, true, async ({ page, waitTurn, stop }) => {
+      await waitTurn();
+      await select(page, 1);
+      await write(page);
+      await page.locator('#slot-modal .dialog-detail').waitFor();
+      keep(manual, initial);
+      keep(backup, previous);
+      await stop('signal');
+    });
+    keep(manual, initial);
+    keep(backup, previous);
+    keep(selected, inactive);
+    assert.equal(load(auto).actions, '5555');
+    await visit(browser, dir, true, async ({ page, waitTurn, stop }) => {
+      await select(page, slot);
+      const read = page.locator('#slot-modal .dialog-actions button').nth(1);
+      await read.click();
+      await page.locator('#slot-modal .dialog-detail').waitFor();
+      await read.click();
+      await done(page);
+      await waitTurn();
+      await stop('signal');
+    });
+    keep(manual, initial);
+    keep(backup, previous);
+    assert.equal(load(selected).actions, '5555');
+    assert.deepEqual(load(selected), load(auto));
+    // The same action confirmed twice should finally replace slot one.
+    await visit(browser, dir, true, async ({ page, stop }) => {
+      await select(page, 1);
+      await write(page);
+      await page.locator('#slot-modal .dialog-detail').waitFor();
+      keep(manual, initial);
+      keep(backup, previous);
+      await write(page);
+      await done(page);
+      keep(backup, initial);
+      await stop('signal');
+    });
+    keep(backup, initial);
+    assert.deepEqual(load(manual), load(auto));
+    assert.equal(load(manual).actions, '5555');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 }
 
@@ -132,7 +222,7 @@ for (const name of engines.length ? engines : browsers.keys()) {
   const browser = await browsers.get(name).launch(options);
   try {
     for (const slot of [2, 3, 4]) {
-      for (const exit of ['disconnect', 'quit', 'signal']) {
+      for (const exit of ['disconnect', 'quit', 'signal', 'backup']) {
         await check(browser, slot, exit);
         console.log('PASS', name, 'slot', slot, exit);
       }

@@ -150,10 +150,16 @@ struct WsClient {
 
 impl WsClient {
     fn connect(addr: std::net::SocketAddr, path_and_query: &str) -> Result<Self, String> {
+        Self::connect_with_timeout(addr, path_and_query, Duration::from_secs(5))
+    }
+
+    fn connect_with_timeout(
+        addr: std::net::SocketAddr,
+        path_and_query: &str,
+        timeout: Duration,
+    ) -> Result<Self, String> {
         let mut stream = TcpStream::connect(addr).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
+        stream.set_read_timeout(Some(timeout)).unwrap();
         stream
             .set_write_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -249,15 +255,30 @@ fn assert_no_path_leak(value: &Value, secrets: &[&str]) {
     }
 }
 
-fn wait_for_file(path: &Path) -> bool {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while Instant::now() < deadline {
-        if path.is_file() {
-            return true;
+/// The game loop finishes the old player's flush before admitting another
+/// player. Wait for that welcome instead of timing file publication on disk.
+/// A 409 means the close event is still queued. Other failures are errors.
+fn reconnect_player(addr: std::net::SocketAddr) -> WsClient {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        assert!(!remaining.is_zero(), "player slot did not reopen");
+        match WsClient::connect_with_timeout(addr, "/ws?role=player", remaining) {
+            Ok(mut player) => {
+                let welcome = player.recv_json();
+                assert_eq!(welcome["type"], "welcome");
+                assert_eq!(welcome["role"], "player");
+                return player;
+            }
+            Err(reply) => {
+                assert!(
+                    reply.starts_with("HTTP/1.1 409 "),
+                    "unexpected upgrade reply"
+                );
+                thread::sleep(Duration::from_millis(15));
+            }
         }
-        thread::sleep(Duration::from_millis(10));
     }
-    path.is_file()
 }
 
 /// Checks RFC 6455 SHA-1, Base64, accept-key calculation, and HTTP upgrade
@@ -714,12 +735,11 @@ fn live_loopback_ws_player_watcher_inspect_restart_and_saves() {
         // Player disconnect flushes saves and frees the player slot.
         player.send_close();
         drop(player);
-        assert!(wait_for_file(&manual_path));
-        assert!(wait_for_file(&auto_path));
+        let mut player2 = reconnect_player(addr);
+        assert!(manual_path.is_file());
+        assert!(auto_path.is_file());
 
-        // Reconnect as player and quit cleanly.
-        let mut player2 = WsClient::connect(addr, "/ws?role=player").unwrap();
-        assert_eq!(player2.recv_json()["role"], "player");
+        // Quit cleanly after checking the disconnect's two saves.
         player2.send_json(&json!({"type": "command", "command": {"cmd": "quit"}}));
         let quit_p = player2.recv_json();
         let quit_w1 = watch1.recv_json();
@@ -1147,8 +1167,8 @@ fn web_flush_preserves_inactive_slots() {
     }
 }
 
-/// Resuming an autosave must not silently replace slot one. A confirmed
-/// manual write makes the new target eligible for later exit saves.
+/// Save two distinct turns in slot one. While an autosave is active, a pending
+/// choice must preserve both generations. Confirmation resumes normal rotation.
 #[test]
 fn web_autosave_resume_waits_for_manual_choice() {
     use crate::client::slots::{Action, Slots};
@@ -1163,8 +1183,14 @@ fn web_autosave_resume_waits_for_manual_choice() {
         data_dir: dir.path(),
         data,
     };
+    let backup = dir.path().join("manual.bak");
+    manual.save(&game).unwrap();
+    let previous = fs::read(&primary).unwrap();
+    game.replay("5").unwrap();
     manual.save(&game).unwrap();
     let initial = fs::read(&primary).unwrap();
+    assert_ne!(previous, initial);
+    assert_eq!(fs::read(&backup).unwrap(), previous);
     game.replay("5").unwrap();
     let mut autosave = Autosave::new(&manual, Some(&auto), Some(&load), &game).unwrap();
     autosave.save(&game).unwrap();
@@ -1179,6 +1205,7 @@ fn web_autosave_resume_waits_for_manual_choice() {
     assert!(!slots.apply(Action::Write, &mut game, &mut storage).unwrap());
     super::flush_saves(&game, &slots, &storage, true).unwrap();
     assert_eq!(fs::read(&primary).unwrap(), initial);
+    assert_eq!(fs::read(&backup).unwrap(), previous);
     assert_eq!(
         fs::read(&auto).unwrap(),
         crate::checkpoint::encode(data, &game).unwrap()
@@ -1186,11 +1213,13 @@ fn web_autosave_resume_waits_for_manual_choice() {
     assert!(slots.apply(Action::Write, &mut game, &mut storage).unwrap());
     let chosen = fs::read(&primary).unwrap();
     assert_ne!(chosen, initial);
+    assert_eq!(fs::read(&backup).unwrap(), initial);
     game.replay("5").unwrap();
     super::flush_saves(&game, &slots, &storage, true).unwrap();
     let current = crate::checkpoint::encode(data, &game).unwrap();
     assert_ne!(chosen, current);
     assert_eq!(fs::read(&primary).unwrap(), current);
+    assert_eq!(fs::read(&backup).unwrap(), chosen);
     assert_eq!(fs::read(&auto).unwrap(), current);
 }
 
@@ -2705,41 +2734,28 @@ fn disconnect_skips_redundant_save_and_throttles_manual_save_spam() {
         let _ = p1.recv_json();
         p1.send_close();
         drop(p1);
-        assert!(wait_for_file(&manual_path));
+        let mut p2 = reconnect_player(addr);
+        let initial = fs::read(&manual_path).unwrap();
         let first_mtime = fs::metadata(&manual_path).unwrap().modified().unwrap();
-
-        // Wait a beat, then reconnect/disconnect twice without actions.
-        thread::sleep(Duration::from_millis(30));
-        for _ in 0..2 {
-            let deadline = Instant::now() + Duration::from_secs(2);
-            let mut px = loop {
-                if let Ok(c) = WsClient::connect(addr, "/ws?role=player") {
-                    break c;
-                }
-                assert!(Instant::now() < deadline);
-                thread::sleep(Duration::from_millis(15));
-            };
-            let _ = px.recv_json();
-            px.send_close();
-            drop(px);
-            thread::sleep(Duration::from_millis(40));
-        }
-        let after_noop_mtime = fs::metadata(&manual_path).unwrap().modified().unwrap();
         assert_eq!(
-            first_mtime, after_noop_mtime,
-            "disconnect without new actions must not rewrite manual.save"
+            serde_json::from_slice::<Value>(&initial).unwrap()["game"]["actions"],
+            "5"
         );
 
+        for _ in 0..2 {
+            p2.send_close();
+            drop(p2);
+            p2 = reconnect_player(addr);
+            assert_eq!(
+                fs::metadata(&manual_path).unwrap().modified().unwrap(),
+                first_mtime,
+                "disconnect without new actions must not rewrite manual.save"
+            );
+            assert_eq!(fs::read(&manual_path).unwrap(), initial);
+            assert!(!dir.path().join("manual.save.bak").exists());
+        }
+
         // Back-to-back manual Save spam is throttled cleanly.
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let mut p2 = loop {
-            if let Ok(c) = WsClient::connect(addr, "/ws?role=player") {
-                break c;
-            }
-            assert!(Instant::now() < deadline);
-            thread::sleep(Duration::from_millis(15));
-        };
-        let _ = p2.recv_json();
         p2.send_json(&json!({"type": "command", "command": {"cmd": "save"}}));
         let s1 = p2.recv_json();
         assert_eq!(s1["type"], "snapshot");
@@ -2918,7 +2934,8 @@ fn allowed_hosts_accepts_proxied_domain_and_mapped_port_for_http_and_ws() {
 /// (Slot 1), clobbering the user's primary save when playing from Slots 2–4.
 /// How: start a live server, save Slot 1, switch to and save Slot 2, advance
 /// time, disconnect the player, and assert Slot 1 bytes match the original save
-/// while Slot 2 bytes changed.
+/// while Slot 2 bytes changed. Check again after the server stops so a second
+/// flush cannot silently rotate Slot 1 or roll back the latest turn.
 #[test]
 fn disconnect_flush_on_slot2_preserves_slot1() {
     let dir = TempDir::new("flush-slot2");
@@ -2961,16 +2978,14 @@ fn disconnect_flush_on_slot2_preserves_slot1() {
 
         // Save initial state to Slot 1.
         player.send_json(&json!({"type": "command", "command": {"cmd": "save"}}));
-        let _ = player.recv_json();
-        assert!(wait_for_file(&manual_path));
+        assert_eq!(player.recv_json()["reply"], "done");
         let slot1_before = fs::read(&manual_path).unwrap();
 
         // Select Slot 2, save it, advance one wait turn, and disconnect.
         player.send_json(&json!({"type": "command", "command": {"cmd": "slot", "index": 1}}));
         let _ = player.recv_json();
         player.send_json(&json!({"type": "command", "command": {"cmd": "save"}}));
-        let _ = player.recv_json();
-        assert!(wait_for_file(&slot2_path));
+        assert_eq!(player.recv_json()["reply"], "done");
         let slot2_initial = fs::read(&slot2_path).unwrap();
 
         player.send_json(&json!({"type": "command", "command": {"cmd": "key", "key": "5"}}));
@@ -2978,21 +2993,22 @@ fn disconnect_flush_on_slot2_preserves_slot1() {
         player.send_close();
         drop(player);
 
-        // Give the server loop a moment to flush the active slot on disconnect.
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while Instant::now() < deadline {
-            if fs::read(&slot2_path).ok().as_deref() != Some(slot2_initial.as_slice()) {
-                break;
-            }
-            thread::sleep(Duration::from_millis(25));
-        }
-
+        let _reconnected = reconnect_player(addr);
         let slot1_after = fs::read(&manual_path).unwrap();
         let slot2_after = fs::read(&slot2_path).unwrap();
         assert_eq!(slot1_after, slot1_before, "Slot 1 must stay untouched");
         assert_ne!(slot2_after, slot2_initial, "Slot 2 must receive flush");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&slot2_after).unwrap()["game"]["actions"],
+            "5"
+        );
+        assert_eq!(fs::read(&auto_path).unwrap(), slot2_after);
 
         shutdown.store(true, Ordering::Release);
         server.join().unwrap();
+        assert_eq!(fs::read(&manual_path).unwrap(), slot1_before);
+        assert!(!dir.path().join("manual.save.bak").exists());
+        assert_eq!(fs::read(&slot2_path).unwrap(), slot2_after);
+        assert_eq!(fs::read(&auto_path).unwrap(), slot2_after);
     });
 }
