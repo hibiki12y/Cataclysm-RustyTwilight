@@ -84,6 +84,9 @@
 - In the seed 10 lab escape, switch to running immediately after the
   stairs. Verify the guard is aiming before the reader. A missing-card
   test must specifically fail for the card, since combat can end a walk.
+- Keep upgrade history tests inside their temporary repositories. Check merges
+  on a terminal with `GIT_EDITOR=false` and with a separate Git index inherited
+  from the caller. The tests must not prompt or change that index.
 - When updating BN, investigate changed counts and replay results before adjusting tests.
   Keep the baseline and any deliberate differences in `crates/README.md` up to date.
 - Read the cost of a strike before applying it. Stamina may change during the strike, so

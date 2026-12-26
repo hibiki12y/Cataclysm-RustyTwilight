@@ -40,13 +40,19 @@ class UpgradeHistory(unittest.TestCase):
         self.write(self.root / "bin/cargo", CARGO)
         self.write(self.root / "bin/python3", PYTHON)
         self.write(self.root / "crt", CLIENT)
+        # The fixtures create, switch and reset branches. Never inherit a
+        # caller's repository, index, hooks configuration or object paths.
+        outside_git = {
+            name: value for name, value in os.environ.items() if not name.startswith("GIT_")
+        }
         self.env = {
-            **os.environ,
+            **outside_git,
             "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
             "RECORD": str(self.root),
             "TMPDIR": str(self.root),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_EDITOR": "false",  # Any unexpected prompt must fail the test.
         }
         self.git("init", "--quiet")
         self.release("0.100.0", "bump")
@@ -108,7 +114,7 @@ class UpgradeHistory(unittest.TestCase):
         self.release("0.100.0", "fix of the release")
         self.git("checkout", "--quiet", "wave")
         # The manifests conflict: the merge keeps the new version.
-        self.git("merge", "--quiet", "--no-ff", "-X", "ours", "released")
+        self.git("merge", "--quiet", "--no-edit", "--no-ff", "-X", "ours", "released")
         self.release("0.101.0", "work of the wave")
 
     def built(self, *args):
@@ -133,7 +139,7 @@ class UpgradeHistory(unittest.TestCase):
         self.git("checkout", "--quiet", "released")
         self.release("0.100.0", "later work on the base")
         self.git("checkout", "--quiet", "--detach")
-        self.git("merge", "--quiet", "--no-ff", "-X", "theirs", "wave")
+        self.git("merge", "--quiet", "--no-edit", "--no-ff", "-X", "theirs", "wave")
         self.assertEqual(self.built("wave"), "# fix of the release")
 
     def test_builds_the_release_after_the_wave_was_merged(self):
@@ -149,7 +155,7 @@ class UpgradeHistory(unittest.TestCase):
         self.assertEqual(self.built(), "# fix of the release")
         self.git("checkout", "--quiet", "released")
         self.release("0.100.0", "last fix of the release")
-        self.git("merge", "--quiet", "--no-ff", "-X", "theirs", "wave")
+        self.git("merge", "--quiet", "--no-edit", "--no-ff", "-X", "theirs", "wave")
         self.assertEqual(self.built(), "# last fix of the release")
         self.release("0.101.0", "fix after the merge")
         self.assertEqual(self.built(), "# last fix of the release")
