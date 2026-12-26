@@ -28,6 +28,9 @@
   cancellations must leave the active access file and permissions unchanged.
 - Announce gateway readiness only after binding. Hold a port open to check
   failed startup, then send an immediate HTTPS request without a retry.
+- For gateway browser tests, wait for a visible canvas with distinct pixels.
+  The welcome message can hide the banner before the first frame. Check that
+  a delayed frame passes in WebKit and a permanently blank frame times out.
 - A reconnecting player's welcome follows the disconnect flush. Synchronize
   web save tests on that event, then check the saved actions and file bytes.
   A fixed wait for a file can race a successful slow sync.

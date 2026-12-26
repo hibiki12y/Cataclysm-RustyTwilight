@@ -76,20 +76,23 @@ async function verify(engine, origin, policy) {
     page.on('websocket', socket => sockets.push(socket));
     const login = await page.goto(origin);
     assert.equal(login.status(), 401);
+    await page.bringToFront();
     await page.locator('button[type=submit]').click();
     await page.locator('#btn-logout').waitFor({ timeout: 12000 });
-    await page.waitForFunction(() => document.querySelector('#status-banner')?.hidden &&
-      document.querySelector('#map-canvas')?.width > 0);
+    // The welcome message hides the banner before the first animation frame.
+    // Even a blank canvas has a default size of 300 by 150.
+    await page.locator('#map-canvas').waitFor({ state: 'visible', timeout: 12000 });
+    await page.waitForFunction(function glyphMapPainted() {
+      const canvas = document.querySelector('#map-canvas');
+      if (!document.querySelector('#status-banner')?.hidden || !canvas?.width || !canvas.height) return false;
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      return new Uint32Array(pixels.buffer).some((pixel, _, all) => pixel !== all[0]);
+    }, undefined, { timeout: 12000, polling: 100 });
     assert(await page.locator('#tileset-select').isHidden());
     assert.equal(sockets.length, 1);
     const role = name === 'owner' ? 'player' : 'watch';
     assert.equal(new URL(sockets[0].url()).search, '?role=' + role);
     assert(await page.locator('#role-badge.badge-' + role).isVisible());
-    assert(await page.evaluate(() => {
-      const canvas = document.querySelector('#map-canvas');
-      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
-      return new Uint32Array(pixels.buffer).some((pixel, _, all) => pixel !== all[0]);
-    }), 'expected a visible glyph map');
     return { page, sockets };
   };
   try {
