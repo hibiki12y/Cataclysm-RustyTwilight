@@ -733,7 +733,7 @@
    ]
   }
  },
- "merged_waves": 80,
+ "merged_waves": 81,
  "integrator_files": [
   "Cargo.toml",
   "Cargo.lock",
@@ -1390,7 +1390,7 @@
   },
   "combat-offscreen-floors": {
    "title": "비활성 층과 구역의 몬스터 계산",
-   "status": "todo",
+   "status": "done",
    "decision": "정함: 가까운 구역만, 절대 시각에 맞춘 간격으로, 정한 상한 안에서 계산한다.",
    "area": "combat",
    "items": [
@@ -7274,7 +7274,7 @@
   },
   "items-relic-active": {
    "title": "유물 발동, 재충전과 legacy artifact",
-   "status": "todo",
+   "status": "done",
    "decision": "정함: 가져온 유물과 데이터에 정의된 유물만 쓴다. 새 게임에서 무작위로 만들지 않는다.",
    "area": "items",
    "items": [
@@ -7631,7 +7631,7 @@
   },
   "items-ownership": {
    "title": "물품·차량 소유권과 절도 목격",
-   "status": "todo",
+   "status": "done",
    "decision": "정함: BN handle_theft_witnesses의 목격 판정과 반응을 따른다.",
    "area": "items",
    "items": [
@@ -8168,7 +8168,7 @@
   },
   "misc-tutorial": {
    "title": "튜토리얼",
-   "status": "todo",
+   "status": "done",
    "decision": "정함: BN 튜토리얼 지도와 안내를 쓰고 시작 옵션으로 연다.",
    "area": "items",
    "items": [
@@ -9008,7 +9008,7 @@
   },
   "w-mapgen-levels": {
    "title": "절차적 다층 배치",
-   "status": "todo",
+   "status": "done",
    "decision": "정함: 하수도, 지하철, 동굴 순서로 만들고 오버맵 한 칸을 24×24 구역 하나로 둔다.",
    "area": "world",
    "items": [
@@ -9397,7 +9397,7 @@
   },
   "w-console-actions": {
    "title": "연구소와 벙커의 단말기 명령, Amigara",
-   "status": "todo",
+   "status": "done",
    "area": "world",
    "items": [
     "W13:actions",
@@ -9788,7 +9788,7 @@
   },
   "w-open-view": {
    "title": "열린 공간으로 다른 층 보기",
-   "status": "todo",
+   "status": "done",
    "decision": "정함: 멈춘 층은 마지막 상태로 보이고, 만들지 않은 층은 빈 공간으로 표시한다.",
    "area": "world",
    "items": [
@@ -12258,7 +12258,7 @@
   },
   "npc-random": {
    "title": "무작위 주민 생성",
-   "status": "todo",
+   "status": "done",
    "decision": "정함: BN처럼 기본으로 끄고, 시드와 생성 시각을 저장해 복원한다.",
    "area": "social",
    "items": [
@@ -12722,7 +12722,7 @@
   },
   "npc-distant-followers": {
    "title": "가져온 지역 밖의 동료와 의뢰 이어 가기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N06"
@@ -13356,7 +13356,7 @@
   },
   "ui-translation-apply": {
    "title": "물품, 몬스터, 특성과 대화에 번역 적용",
-   "status": "todo",
+   "status": "done",
    "decision": "정함: 저장소 lang 폴더의 번역 파일을 읽고 내려받지 않는다. 다른 묶음을 합친 뒤 단독으로 실행한다.",
    "area": "social",
    "items": [
@@ -15747,7 +15747,7 @@
   },
   "b-unsaved-areas": {
    "title": "저장되지 않은 구역 생성",
-   "status": "todo",
+   "status": "done",
    "decision": "정함: 난수 시작값과 생성한 구역의 목록만 저장하고 다시 만든다. 지원하지 않는 지형은 이름을 알리고 트인 땅으로 대체한다.",
    "area": "import",
    "items": [
@@ -15895,7 +15895,7 @@
   },
   "b-old-versions": {
    "title": "이전 저장 버전",
-   "status": "todo",
+   "status": "done",
    "decision": "정함: BN 코드에 변환 규칙이 남아 있는 가장 낮은 버전까지 받는다. 표본은 합성한다.",
    "area": "import",
    "items": [
@@ -20822,7 +20822,7 @@
   },
   "npc-direct-control": {
    "title": "동료를 직접 조종하기",
-   "status": "todo",
+   "status": "done",
    "area": "social",
    "items": [
     "N09:control"
