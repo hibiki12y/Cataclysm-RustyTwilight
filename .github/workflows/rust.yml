@@ -38,7 +38,9 @@ jobs:
       matrix:
         rust: ["1.75.0", "stable"]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - name: Set up Rust
         run: rustup toolchain install ${{ matrix.rust }} --profile minimal --component rustfmt,clippy
       - name: Check browser modules and run web client tests
@@ -67,7 +69,7 @@ jobs:
   upgrade:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
           # A release can have many documentation and data commits.
@@ -84,7 +86,9 @@ jobs:
   optional-features:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - name: Install graphics dependencies and a virtual display
         run: |
           sudo apt-get update
