@@ -58,7 +58,7 @@ auto print_button( const catacurses::window &w, const button_options &opts ) -> 
 ## Workflow
 
 1. Issue link: fetch it with `gh`, then `git gtr new <type>/<issue-id>/<slug>` (`feat`, `fix`, `refactor`, `chore`, `build`, `ci`).
-2. Format touched files before building or testing (`just fmt <files>`). If only a broad target fits (`cmake --build build --target format`), revert unrelated formatter changes.
+2. Format touched files before building or testing (`just fmt <files>`). If only a broad target fits (`cmake --build build --target format`), revert unrelated formatter changes. Before merging into `main`, run `dprint check --excludes '.github/**'` to catch formatting issues in root Markdown files that Rust CI does not check.
 3. Build the game: `just build [tiles|curses|all] [--tests] [--no-sound]`. Add `--tests` to build the tests instead. Use `just run [tiles|curses] [game args...]` and `just test` to rebuild and run.
 4. Add/update Catch2 tests in `tests/` and run checks:
    ```sh

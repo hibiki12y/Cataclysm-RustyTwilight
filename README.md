@@ -2162,10 +2162,10 @@ cargo run --quiet --locked -- --load truce-v205.json --replay '.'
 cargo run --quiet --locked -- --import-bn-world demo/roach_nest/test.sav --seed 317 --replay 'd@'
 ```
 
-* One strike kills the worm and leaves two halfworms with 20 HP and speed 80. The first command selects the second halfworm.
-* The large blob splits into two creatures with 58 HP and speed 58. The second strike reduces one to 24 HP. Save there, then load and strike again. Only the wounded blob splits. You now have one blob with 58 HP, two with 24 HP each and two slime scraps on the ground.
-* The two fragments of a temporary ally have 0.27 seconds of truce left when you save. Wait once more and both turn hostile.
-* The pregnant giant cockroach leaves a corpse and three nymphs with 10 HP each.
+- One strike kills the worm and leaves two halfworms with 20 HP and speed 80. The first command selects the second halfworm.
+- The large blob splits into two creatures with 58 HP and speed 58. The second strike reduces one to 24 HP. Save there, then load and strike again. Only the wounded blob splits. You now have one blob with 58 HP, two with 24 HP each and two slime scraps on the ground.
+- The two fragments of a temporary ally have 0.27 seconds of truce left when you save. Wait once more and both turn hostile.
+- The pregnant giant cockroach leaves a corpse and three nymphs with 10 HP each.
 
 ## When a dying monster explodes or burns
 
@@ -2181,11 +2181,11 @@ cargo run --quiet --locked -- --import-bn-world demo/burning_zombie/test.sav --s
 cargo run --quiet --locked -- --load burning-v206.json --replay '...'
 ```
 
-* Killing the first hazmat bot also destroys the second one behind it. The first blast hits all six body parts and the second one hits each of them again. The soldier beside them keeps 62 HP and the zombie further away keeps 65 HP. You are credited with one kill, not two.
-* The second strike destroys a mini-tank. Its blast opens the wall square beside it and takes 25 HP from the zombie on the other side. Load the save, step onto the wreck and walk through the opening.
-* The gasoline zombie is already on fire, so it explodes and spreads flames over the nearby squares. **#** inspects the fire on your square.
-* The next gasoline zombie is not burning. It bursts into flames when it dies but does not explode. With another seed the fuel may fizzle out.
-* The last zombie walked out of a fire and keeps burning. It has 67 HP when you save and 50 HP three seconds later, when the fire goes out. A monster that burns to death is not counted as your kill.
+- Killing the first hazmat bot also destroys the second one behind it. The first blast hits all six body parts and the second one hits each of them again. The soldier beside them keeps 62 HP and the zombie further away keeps 65 HP. You are credited with one kill, not two.
+- The second strike destroys a mini-tank. Its blast opens the wall square beside it and takes 25 HP from the zombie on the other side. Load the save, step onto the wreck and walk through the opening.
+- The gasoline zombie is already on fire, so it explodes and spreads flames over the nearby squares. **#** inspects the fire on your square.
+- The next gasoline zombie is not burning. It bursts into flames when it dies but does not explode. With another seed the fuel may fizzle out.
+- The last zombie walked out of a fire and keeps burning. It has 67 HP when you save and 50 HP three seconds later, when the fire goes out. A monster that burns to death is not counted as your kill.
 
 ## Continue a trip from a BN world
 
