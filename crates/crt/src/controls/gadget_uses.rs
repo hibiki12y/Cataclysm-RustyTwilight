@@ -223,7 +223,7 @@ pub(crate) fn choose(
                 _ => page(Page::Cars, 0),
             }
         }
-        ("RADIOCONTROL", Deed::Act(button @ ('1' | '2' | '3'))) => press(game, item, *button),
+        ("RADIOCONTROL", Deed::Act(button @ '1'..='3')) => press(game, item, *button),
         ("RADIOCAR", Deed::Act('.')) => {
             if world.clone().turn_on_rc_car(item).is_err() {
                 return refused(
@@ -449,7 +449,7 @@ fn on_page(game: &mut Session, key: Key, deed: &Deed) -> Result<Step> {
             good(game, "물건에 글을 새겼습니다.", "You inscribe the item.");
             Ok(Step::Changed)
         }
-        (Page::Mods, Deed::Act(button @ ('1' | '2' | '3'))) => {
+        (Page::Mods, Deed::Act(button @ '1'..='3')) => {
             let channel = match button {
                 '1' => RadioChannel::Red,
                 '2' => RadioChannel::Blue,

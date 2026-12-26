@@ -242,16 +242,13 @@ impl<'a> World<'a> {
         // A core caller may choose to import the actor without enabling
         // gun tactics. In that case only the untouched source clocks fit.
         if !self.monster_guns_enabled() {
-            let kept = native.map_or_else(
-                || m.timers.guns.is_empty(),
-                |n| {
-                    n.guns.len() == m.timers.guns.len()
-                        && n.guns.iter().all(|(id, source)| {
-                            let live = m.timers.guns.get(id);
-                            live.is_some_and(|live| live.after_carriers(source, m.timers.held))
-                        })
-                },
-            );
+            let kept = native.map_or(m.timers.guns.is_empty(), |n| {
+                n.guns.len() == m.timers.guns.len()
+                    && n.guns.iter().all(|(id, source)| {
+                        let live = m.timers.guns.get(id);
+                        live.is_some_and(|live| live.after_carriers(source, m.timers.held))
+                    })
+            });
             ensure!(kept, "unexpected monster gun clocks");
             return Ok(());
         }

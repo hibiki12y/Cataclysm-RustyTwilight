@@ -996,7 +996,7 @@ mod tests {
         let mut keys = std::collections::HashSet::new();
         for input in HomesteadInput::ALL {
             let key = input.key();
-            assert!(!matches!(key, 'p' | 'q' | 'r'), "{input:?}");
+            assert!(!matches!(key, 'p'..='r'), "{input:?}");
             assert!(keys.insert(key), "{input:?}");
         }
     }

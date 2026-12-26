@@ -1171,7 +1171,10 @@ impl World<'_> {
 
     /// The bonus of the bed in hundredths of a degree, while trying or asleep.
     pub(super) fn bed_bonus(&self) -> Option<i32> {
-        (self.sleep_rules() && self.in_sleep_state()).then(|| self.bed_warmth() / 5)
+        if !self.sleep_rules() || !self.in_sleep_state() {
+            return None;
+        }
+        Some(self.bed_warmth() / 5)
     }
 }
 

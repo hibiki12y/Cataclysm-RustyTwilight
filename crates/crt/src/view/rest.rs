@@ -249,7 +249,7 @@ impl View {
                 format!(" +{days}{}", tr("일", "d"))
             };
             let exact = game.world.shows_exact_time();
-            let span = if !exact && matches!(key, '4' | '5' | '6') {
+            let span = if !exact && matches!(key, '4'..='6') {
                 let approx = tr("시각 미정", "Approx.");
                 format!(
                     "{approx}{}",
