@@ -26,6 +26,7 @@ import {
   isRedundantVitalsNotice,
   isTuiKeybindLine,
   LOCALES,
+  lookCursorFocus,
   MAX_EDIT_CHARS,
   normalizeLocale,
   plainLine,
@@ -1020,7 +1021,9 @@ export function renderSidebar(els, state, handlers = {}) {
 
   // 9) Floating Look overlay inside viewport (never consumes sidebar height)
   if (els.lookOverlay) {
-    if (inspect?.text && snapshot?.map && !snapshot?.list) {
+    const focus = lookCursorFocus(snapshot, state.role);
+    const atCursor = focus && inspect?.x === focus.x && inspect?.y === focus.y;
+    if (inspect?.text && snapshot?.map && (!snapshot.list || atCursor)) {
       els.lookOverlay.hidden = false;
       if (els.inspectTitle) els.inspectTitle.textContent = tr(lang, '살펴보기', 'LOOK');
       if (els.inspectCoords) els.inspectCoords.textContent = `${inspect.x},${inspect.y}`;

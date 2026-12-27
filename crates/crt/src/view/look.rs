@@ -3,12 +3,14 @@
 use std::collections::BTreeSet;
 
 use crt_core::{
-    look_verdict, Beside, Condition, Described, EdgeCreature, EdgeSubject, FieldKind, Figure,
-    FigureKind, Gaze, ItemInstance, Pace, PeekBlock, Point, Subject, Verdict, World, Wreckage,
+    look_verdict, Beside, Condition, Described, EdgeCreature, EdgeSquare, EdgeSubject, FieldKind,
+    Figure, FigureKind, Gaze, ItemInstance, Pace, PeekBlock, Point, Subject, Verdict, World,
+    Wreckage,
 };
 
 use super::{
     panels::{wrap, ListPanel, PanelRow},
+    scene::MapWindow,
     Language, View,
 };
 use crate::{
@@ -21,6 +23,9 @@ use crate::{
 
 /// Columns of a text on a detail page.
 const WIDTH: usize = 50;
+
+/// A language-independent line number, displayed cells and longer description.
+type SquareLine = (u8, Vec<String>, String);
 
 /// Every text of the data passes here, the one place for translations.
 fn data_text(language: Language, entry: Option<(&str, Option<&str>)>) -> String {
@@ -528,65 +533,80 @@ impl<'w, 'a> Look<'w, 'a> {
         rows
     }
 
-    fn ground(&self, at: Point) -> Option<(String, String)> {
-        let cell = self.world().map().at(at)?;
+    fn ground(&self, terrain: &crt_core::Definition) -> (String, String) {
         let catalog = self.world().map().catalog();
-        Some((
-            self.view.ground_name(cell.terrain).to_owned(),
+        (
+            self.view.ground_name(terrain).to_owned(),
             data_text(
                 self.view.language,
-                catalog.description_entry(Described::Terrain, &cell.terrain.id),
+                catalog.description_entry(Described::Terrain, &terrain.id),
             ),
-        ))
+        )
+    }
+
+    fn unseen(&self, glyph: Option<char>) -> SquareLine {
+        let name = glyph.map_or_else(String::new, |glyph| {
+            format!("{} {glyph}", self.tr("기억 속 지형", "Remembered terrain"))
+        });
+        let message = self.tr("보이지 않는 칸입니다.", "This square is out of sight.");
+        (0, vec![message.to_owned(), name], String::new())
+    }
+
+    fn move_cost_text(&self, cost: Option<u16>) -> String {
+        cost.map_or_else(
+            || self.tr("지나갈 수 없음", "Impassable").to_owned(),
+            |cost| {
+                let moves = u32::from(cost) * 50;
+                format!("{} {moves}", self.tr("이동 비용", "Move cost:"))
+            },
+        )
+    }
+
+    fn surface(&self, cell: crt_core::Cell<'_>, cost: String) -> Vec<SquareLine> {
+        let (name, detail) = self.ground(cell.terrain);
+        let mut lines = vec![(
+            0,
+            vec![self.tr("지형", "Terrain").to_owned(), name, cost],
+            detail,
+        )];
+        if let Some(furniture) = cell.furniture {
+            lines.push((
+                1,
+                vec![
+                    self.tr("가구", "Furniture").to_owned(),
+                    self.view.ground_name(furniture).to_owned(),
+                ],
+                data_text(
+                    self.view.language,
+                    self.world()
+                        .map()
+                        .catalog()
+                        .description_entry(Described::Furniture, &furniture.id),
+                ),
+            ));
+        }
+        lines
     }
 
     /// The names and texts of the single things of a seen square.
-    fn lines(&self, at: Point) -> Vec<(u8, Vec<String>, String)> {
+    fn lines(&self, at: Point) -> Vec<SquareLine> {
         let world = self.world();
         let Some(cell) = world.map().at(at) else {
             return Vec::new();
         };
         let tr = |ko: &str, en: &str| self.view.language.text(ko, en).to_owned();
         if !self.gaze.sees(at) {
-            let mut detail = String::new();
-            let mut name = String::new();
             if world.senses_enabled() {
-                if let Some(glyph) = world.remembered(at) {
-                    name = format!("{} {glyph}", tr("기억 속 지형", "Remembered terrain"));
-                }
-            } else if let Some((ground, text)) = self.ground(at) {
-                (name, detail) = (ground, text);
+                return vec![self.unseen(world.remembered(at))];
             }
+            let (name, detail) = self.ground(cell.terrain);
             let cells = vec![
                 tr("보이지 않는 칸입니다.", "This square is out of sight."),
                 name,
             ];
             return vec![(0, cells, detail)];
         }
-        let catalog = world.map().catalog();
-        let cost = world.look_cost(at).map_or_else(
-            || tr("지나갈 수 없음", "Impassable"),
-            |cost| {
-                let moves = u32::from(cost) * 50;
-                format!("{} {moves}", tr("이동 비용", "Move cost:"))
-            },
-        );
-        let mut lines = Vec::new();
-        let (name, detail) = self.ground(at).expect("a square on the map");
-        lines.push((0, vec![tr("지형", "Terrain"), name, cost], detail));
-        if let Some(furniture) = cell.furniture {
-            lines.push((
-                1,
-                vec![
-                    tr("가구", "Furniture"),
-                    self.view.ground_name(furniture).to_owned(),
-                ],
-                data_text(
-                    self.view.language,
-                    catalog.description_entry(Described::Furniture, &furniture.id),
-                ),
-            ));
-        }
+        let mut lines = self.surface(cell, self.move_cost_text(world.look_cost(at)));
         let annotated = world.annotated_map();
         let written = world.written_sign(at).map(str::to_owned);
         if let Some(text) = written.or_else(|| Some(annotated?.sign_at(at)?.read(None))) {
@@ -608,11 +628,10 @@ impl<'w, 'a> Look<'w, 'a> {
                 .is_some_and(|f| f.flags.contains("FIRE_CONTAINER"));
         fields.retain(|&(kind, _)| kind != FieldKind::Fire || !bare_pit);
         for (kind, level) in fields {
-            lines.push(self.field_line(at, kind, level));
+            lines.push(self.field_line(Some(at), kind, level));
         }
         if let Some(trap) = self.gaze.known_trap(at) {
-            let name = self.view.language.trap_name(trap).to_owned();
-            lines.push((3, vec![tr("함정", "Trap"), name.clone()], name));
+            lines.push(self.trap_line(trap));
         }
         // What the survivor wrote and painted there.
         if let Some(mark) = world.tile_mark(at) {
@@ -651,7 +670,17 @@ impl<'w, 'a> Look<'w, 'a> {
         lines
     }
 
-    fn field_line(&self, at: Point, kind: FieldKind, level: u8) -> (u8, Vec<String>, String) {
+    fn trap_line(&self, trap: &crt_core::Trap) -> SquareLine {
+        let name = self.view.language.trap_name(trap).to_owned();
+        (
+            3,
+            vec![self.tr("함정", "Trap").to_owned(), name.clone()],
+            name,
+        )
+    }
+
+    /// Only a local field has an inspectable fire container and fuel age.
+    fn field_line(&self, local: Option<Point>, kind: FieldKind, level: u8) -> SquareLine {
         let world = self.world();
         let catalog = world.map().catalog();
         let tr = |ko: &str, en: &str| self.view.language.text(ko, en).to_owned();
@@ -666,12 +695,15 @@ impl<'w, 'a> Look<'w, 'a> {
             let korean = format!("{} {level}단계", Language::Ko.field_name(kind));
             tr(&korean, &format!("{kind:?} {level}"))
         };
-        let container = world.map().at(at).is_some_and(|c| {
-            c.terrain.flags.contains("FIRE_CONTAINER")
-                || c.furniture
-                    .is_some_and(|f| f.flags.contains("FIRE_CONTAINER"))
+        let container = local.filter(|&at| {
+            kind == FieldKind::Fire
+                && world.map().at(at).is_some_and(|c| {
+                    c.terrain.flags.contains("FIRE_CONTAINER")
+                        || c.furniture
+                            .is_some_and(|f| f.flags.contains("FIRE_CONTAINER"))
+                })
         });
-        let detail = if kind == FieldKind::Fire && container {
+        let detail = if let Some(at) = container {
             let age = world.signed_field_age_at(at, kind).unwrap_or(0);
             fire_text(self.view.language, level, age, world.skill("survival"))
         } else {
@@ -682,11 +714,122 @@ impl<'w, 'a> Look<'w, 'a> {
         (line, vec![tr("지대", "Field"), name], detail)
     }
 
+    fn square_title(&self, from: Point, at: Point) -> String {
+        if at == from {
+            return self.tr("서 있는 칸", "Your square").to_owned();
+        }
+        let n = crt_core::look_distance(from, at);
+        let way = direction_name(self.view.language, crt_core::look_bearing(from, at));
+        let unit = if n == 1 { "square" } else { "squares" };
+        self.tr(&format!("{way} {n}칸"), &format!("{n} {unit} {way}"))
+            .to_owned()
+    }
+
+    /// A neighbor's local point or item slot may also exist in this area.
+    /// Only use the filtered sight record and give every row a passive text key.
+    fn edge_square_rows(&self, square: Option<EdgeSquare<'_>>) -> Vec<PanelRow> {
+        let read_only = |(line, cells, detail): SquareLine| {
+            let mut row = PanelRow::new(Key::Text(u16::from(line)).id(), cells);
+            row.detail = detail;
+            row.enabled = false;
+            row
+        };
+        let (cell, objects) = match square {
+            Some(EdgeSquare::Shown { cell, objects, .. }) => (cell, objects),
+            Some(EdgeSquare::Memory { glyph, .. }) => {
+                return vec![read_only(self.unseen(Some(glyph)))]
+            }
+            None => return vec![read_only(self.unseen(None))],
+        };
+        let world = self.world();
+        let catalog = world.map().catalog();
+        let language = self.view.language;
+        let tr = |ko: &str, en: &str| language.text(ko, en).to_owned();
+        let description = |kind, id: &str| data_text(language, catalog.description_entry(kind, id));
+        // The visible vehicle marker does not tell us whether the mount is open.
+        let cost = if objects.vehicle.is_some() {
+            String::new()
+        } else {
+            let foam = matches!(objects.field, Some((FieldKind::Foamcrete, _)));
+            self.move_cost_text(cell.move_cost().filter(|_| !foam))
+        };
+        let mut lines = self.surface(cell, cost);
+        if let Some((kind, level)) = objects.field {
+            lines.push(self.field_line(None, kind, level));
+        }
+        if let Some(trap) = objects.trap {
+            lines.push(self.trap_line(trap));
+        }
+        if let Some(kind) = objects.monster {
+            let mut cells = vec![
+                tr("생물", "Creature"),
+                language.monster_name_by_id(catalog, kind.id()).to_owned(),
+            ];
+            if objects.burning {
+                cells.push(tr("불붙음", "On fire"));
+            }
+            lines.push((8, cells, description(Described::Monster, kind.id())));
+        }
+        if let Some((_, hostile)) = objects.resident {
+            let name = if hostile {
+                tr("적대적 생존자", "Hostile survivor")
+            } else {
+                tr("생존자", "Survivor")
+            };
+            lines.push((9, vec![tr("생물", "Creature"), name], String::new()));
+        }
+        if objects.vehicle.is_some() {
+            lines.push((10, vec![tr("차량", "Vehicle")], String::new()));
+        }
+        if let Some((id, rises)) = objects.body {
+            let mut cells = vec![
+                tr("시체", "Corpse"),
+                language.monster_name_by_id(catalog, id).to_owned(),
+            ];
+            if rises {
+                cells.push(tr("되살아날 수 있음", "May revive"));
+            }
+            lines.push((11, cells, description(Described::Monster, id)));
+        }
+        if let Some(kind) = objects.item {
+            let mut cells = vec![
+                tr("물품", "Item"),
+                language.item_name_of(world, kind).to_owned(),
+            ];
+            if objects.more_items {
+                cells.push(tr("외 다른 물품", "and more"));
+            }
+            lines.push((12, cells, description(Described::Item, world.item_id(kind))));
+        }
+        lines.into_iter().map(read_only).collect()
+    }
+
+    fn edge_square(&self, at: [i16; 2], corner: &str) -> Option<ListPanel> {
+        let maps = self.mission.scenario_maps()?;
+        let window = MapWindow::for_mission(self.mission)?;
+        let target = window.margin(at, self.mission)?;
+        let eyes = self.gaze.from();
+        let from = window.project([i16::try_from(eyes.x).ok()?, i16::try_from(eyes.y).ok()?])?;
+        let title = self.square_title(from, target);
+        let square = self
+            .gaze
+            .scenario_edges(maps)
+            .into_iter()
+            .find(|s| match s {
+                EdgeSquare::Shown { at: pos, .. } | EdgeSquare::Memory { at: pos, .. } => {
+                    *pos == at
+                }
+            });
+        let mut list = ListPanel::new(PANEL.id, format!("{title}{corner}"));
+        list.rows = self.edge_square_rows(square);
+        Some(list)
+    }
+
     fn square_rows(&self, at: Point) -> Vec<PanelRow> {
         let world = self.world();
         let mut rows: Vec<PanelRow> = Vec::new();
         let mut lines = self.lines(at).into_iter().peekable();
-        let row = |(line, cells, detail): (u8, Vec<String>, String)| {
+        let row = |(line, cells, detail): SquareLine| {
             let mut row = PanelRow::new(Key::Line(at, line).id(), cells);
             row.detail = detail;
             row
@@ -1203,20 +1346,15 @@ pub(crate) fn list_with_edges(
             if world.map().at(at).is_none() {
                 return gone(language);
             }
-            let from = look.gaze.from();
-            let title = if at == from {
-                tr("서 있는 칸", "Your square").to_owned()
-            } else {
-                let n = crt_core::look_distance(from, at);
-                let way = direction_name(language, crt_core::look_bearing(from, at));
-                let unit = if n == 1 { "square" } else { "squares" };
-                language
-                    .text(&format!("{way} {n}칸"), &format!("{n} {unit} {way}"))
-                    .to_owned()
-            };
+            let title = look.square_title(look.gaze.from(), at);
             let mut list = ListPanel::new(PANEL.id, format!("{title}{corner}"));
             list.rows = look.square_rows(at);
             list
+        }
+        Some(Key::EdgeSquare(at)) => {
+            return look
+                .edge_square(at, corner)
+                .unwrap_or_else(|| gone(language));
         }
         Some(Key::Places(id)) => {
             let mut list = ListPanel::new(PANEL.id, tr("놓인 곳", "Places"));
@@ -1339,6 +1477,74 @@ fn offer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Inspect the same edge through both languages. Fading to a memory
+    /// must discard the visible objects and their descriptions, and none
+    /// of these rows may target a similarly placed object on the active map.
+    #[test]
+    fn edge_square_details_are_read_only_and_follow_sight() {
+        let game = crate::client::tests::shelter();
+        let mission = &game.mission;
+        let data = mission.world.map().catalog();
+        let at = [-1, 1];
+        let mut objects = crt_core::EdgeObjects::default();
+        objects.monster = Some(crt_core::ZombieKind::Basic);
+        objects.burning = true;
+        objects.item = Some(crt_core::Item::Bandage);
+        objects.more_items = true;
+        objects.field = Some((FieldKind::Smoke, 1));
+        objects.trap = Some(data.trap("tr_beartrap").unwrap());
+        let seen = EdgeSquare::Shown {
+            at,
+            cell: crt_core::Cell {
+                terrain: data.terrain("t_dirt").unwrap(),
+                furniture: Some(data.furniture("f_table").unwrap()),
+            },
+            objects,
+        };
+        let mut ids = Vec::new();
+        for language in [Language::En, Language::Ko] {
+            let look = Look {
+                view: View {
+                    language,
+                    color: false,
+                },
+                mission,
+                gaze: mission.world.gaze(),
+            };
+            let rows = look.edge_square_rows(Some(seen));
+            assert_eq!(rows.len(), 6);
+            assert!(rows
+                .iter()
+                .all(|row| { !row.enabled && matches!(Key::read(row.id), Some(Key::Text(_))) }));
+            assert_eq!(rows[4].cells[2], language.text("불붙음", "On fire"));
+            assert_eq!(rows[5].cells[1], language.text("붕대", "Bandages"));
+            let keys: Vec<_> = rows.iter().map(|row| row.id).collect();
+            assert_eq!(keys.iter().collect::<BTreeSet<_>>().len(), keys.len());
+            ids.push(keys);
+            for glyph in [Some('#'), None] {
+                let remembered = glyph.map(|glyph| EdgeSquare::Memory { at, glyph });
+                let hidden = look.edge_square_rows(remembered);
+                assert_eq!(hidden.len(), 1);
+                assert!(!hidden[0].enabled && hidden[0].detail.is_empty());
+                let name = language.text("기억 속 지형", "Remembered terrain");
+                let expected = glyph.map_or_else(String::new, |g| format!("{name} {g}"));
+                assert_eq!(hidden[0].cells[1], expected);
+            }
+            let menu = PanelMenu {
+                id: PANEL.id.to_owned(),
+                pages: vec![crate::controls::panels::Page {
+                    key: Key::EdgeSquare(at).id(),
+                    row: 0,
+                }],
+                ..Default::default()
+            };
+            let page = list_with_edges(&game, &menu, language, &[]);
+            assert!(!page.rows.is_empty() && page.actions.is_empty());
+            assert!(page.rows.iter().all(|r| !r.enabled));
+        }
+        assert_eq!(ids[0], ids[1]);
+    }
 
     /// BN's fire sentence at the limits that BN uses: a skilled survivor
     /// gets a range, an unskilled one a phrase, and a big fire no estimate.

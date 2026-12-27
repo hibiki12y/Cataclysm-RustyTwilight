@@ -3,16 +3,21 @@
 use crt_core::{Direction, Point};
 
 use crate::{
-    client::{Button, Command},
-    controls::{step_key, Mode, Session},
+    client::{keys, Button, Command},
+    controls::{direction_for_key, step_key, Mode, Session},
     view::scene::MapWindow,
 };
 
 pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) -> Command {
-    let Command::Click { x, y, button } = command else {
+    let Some(window) = MapWindow::for_mission(&game.mission) else {
         return command;
     };
-    let Some(window) = MapWindow::for_mission(&game.mission) else {
+    if !in_slots && !game.start_menu_visible() && game.question.is_none() {
+        if let Some(look) = look_command(&command, game, window) {
+            return look;
+        }
+    }
+    let Command::Click { x, y, button } = command else {
         return command;
     };
     let at = Point { x, y };
@@ -41,9 +46,7 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
         {
             return Command::Key { key: step_key(dir) };
         }
-        if x < world.map().width() + 2 * window.padding
-            && y < world.map().height() + 2 * window.padding
-        {
+        if window.contains(at, &game.mission) {
             return Command::WindowClick { at };
         }
     }
@@ -54,4 +57,45 @@ pub(super) fn local_command(command: Command, game: &Session, in_slots: bool) ->
         y: u16::MAX,
         button,
     }
+}
+
+/// The server owns the look cursor. A direction and a first click only move
+/// it. A second click at exactly the same projected coordinate opens details.
+fn look_command(command: &Command, game: &Session, window: MapWindow) -> Option<Command> {
+    let cursor = game.look_cursor()?;
+    let focus = match cursor.edge {
+        Some(relative) => window.margin(relative, &game.mission)?,
+        None => Point {
+            x: cursor.at.x + window.padding,
+            y: cursor.at.y + window.padding,
+        },
+    };
+    let key = match *command {
+        Command::Click {
+            x,
+            y,
+            button: Button::Primary,
+        } => {
+            let at = Point { x, y };
+            if !window.contains(at, &game.mission) {
+                return None;
+            }
+            return Some(if at == focus {
+                Command::Key { key: '.' }
+            } else {
+                Command::WindowClick { at }
+            });
+        }
+        Command::Key { key } => key,
+        Command::Press { key } => match keys::translate(key, game)? {
+            Command::Key { key } => key,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let at = focus
+        .neighbor(direction_for_key(key)?)
+        .filter(|&p| window.contains(p, &game.mission))
+        .unwrap_or(focus);
+    Some(Command::WindowClick { at })
 }

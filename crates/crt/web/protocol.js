@@ -1902,6 +1902,25 @@ export function redactApproxClockSpans(line, approxActive) {
   return out;
 }
 
+// Only the player can move a scenario's free look cursor. Other map
+// prompts and spectators keep their own pointer inspection behavior.
+export function lookCursorFocus(snapshot, role) {
+  if (!canSendCommand(role) || !snapshot?.map || snapshot.mode !== 'panel' ||
+      snapshot.list?.id !== 'look' || !snapshot.scene?.window ||
+      snapshot.question || snapshot.lesson || snapshot.status?.slots?.selected != null) return null;
+  return snapshot.scene.focus ?? null;
+}
+
+// Use scene coordinates throughout. The server already added the window
+// padding to focus, including squares across a map boundary.
+export function inspectTarget(snapshot, role, hovered) {
+  const scene = snapshot?.scene;
+  if (!scene) return null;
+  return lookCursorFocus(snapshot, role) ||
+    (snapshot.map && !snapshot.question && !snapshot.lesson && hovered) ||
+    scene.focus || scene.player?.at || null;
+}
+
 /**
  * Fixes known bilingual terrain tokens in Korean View::inspect output (e.g.
  * `낭떠러지 / open air` -> `낭떠러지 / 허공`).

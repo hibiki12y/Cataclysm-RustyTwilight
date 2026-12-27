@@ -15,6 +15,33 @@ async function centerPixels(page) {
   });
 }
 
+// Select the last entry before switching to touch rows. A second resize
+// should keep the visible choice, scroll position and keyboard focus intact.
+async function checkMenuResize(page, menu) {
+  const original = page.viewportSize();
+  await page.keyboard.press('End');
+  const row = menu.locator('button[aria-current=true]');
+  const read = () => row.evaluate(async button => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const list = button.parentElement;
+    const rect = button.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    return {
+      visible: rect.top >= bounds.top - 1 && rect.bottom <= bounds.bottom + 1,
+      text: button.textContent, focused: button === document.activeElement, scroll: list.scrollTop,
+    };
+  });
+  const before = await read();
+  await page.setViewportSize({ width: 320, height: 568 });
+  const narrow = await read();
+  assert(narrow.visible, before.text + ' scrolled out of view');
+  assert.equal(narrow.text, before.text);
+  assert.equal(narrow.focused, before.focused);
+  await page.setViewportSize({ width: 340, height: 568 });
+  assert.deepEqual(await read(), narrow);
+  await page.setViewportSize(original);
+}
+
 export async function checkBnInput(page, messages) {
   const before = messages.length;
   const initial = messages.at(-1).snapshot;
@@ -99,6 +126,7 @@ export async function checkBnInput(page, messages) {
   // The pause-menu shortcut must not bypass the save/exit confirmation.
   await press('Escape');
   await menu.waitFor();
+  await checkMenuResize(page, menu);
   await press('q');
   await confirm.filter({ hasText: /Quit game|Save and quit/i }).waitFor();
   await press('Escape');
@@ -118,6 +146,7 @@ export async function checkBnInput(page, messages) {
   await modal.locator('.action-menu-row').filter({ hasText: 'Inventory' }).waitFor();
   await press('3');
   await modal.locator('.action-menu-row').filter({ hasText: 'Open inventory' }).waitFor();
+  await checkMenuResize(page, modal);
   await press('Escape');
   await modal.locator('.action-menu-row').filter({ hasText: 'Interact' }).waitFor();
   await press('Escape');

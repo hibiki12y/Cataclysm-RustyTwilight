@@ -51,6 +51,19 @@ impl MapWindow {
         })
     }
 
+    /// The full web rectangle, including unobserved cells. A cursor may
+    /// move over the dark part without asking the world what lies there.
+    pub(crate) fn contains(self, at: Point, mission: &Mission) -> bool {
+        let map = mission.world.map();
+        at.x < map.width() + self.padding * 2 && at.y < map.height() + self.padding * 2
+    }
+
+    /// Only a coordinate outside the active map can name an adjacent square.
+    pub(crate) fn margin(self, at: [i16; 2], mission: &Mission) -> Option<Point> {
+        let point = self.project(at)?;
+        (self.contains(point, mission) && self.local(point, mission).is_none()).then_some(point)
+    }
+
     /// Only the active rectangle has a square address in the simulation.
     pub(crate) fn local(self, at: Point, mission: &Mission) -> Option<Point> {
         let at = Point {

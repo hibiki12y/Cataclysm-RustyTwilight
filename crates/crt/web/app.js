@@ -36,6 +36,7 @@ import {
   detectStairUnderPlayer,
   getSafeStorage,
   htmlLangTag,
+  inspectTarget,
   isFramedWindow,
   isKorean,
   isTuiKeybindLine,
@@ -43,6 +44,7 @@ import {
   loadPreferences,
   LOCALES,
   localizeInspectText,
+  lookCursorFocus,
   MAX_LOG_ENTRIES,
   MAX_RECONNECT_ATTEMPTS,
   normalizeKeymapMode,
@@ -422,12 +424,7 @@ function syncStrideTimer() {
  */
 function requestInspect(force = false) {
   if (!snapshot || !connected) return;
-  const scene = snapshot.scene;
-  if (!scene) return;
-  const target =
-    (snapshot.map && !snapshot.question && !snapshot.lesson && renderer.hovered) ||
-    ((snapshot.mode === 'panel' || snapshot.mode === 'aim' || Boolean(scene.focus)) && scene.focus) ||
-    scene.player?.at;
+  const target = inspectTarget(snapshot, role, renderer.hovered);
   if (!target) return;
   const key = `${snapshot.action}:${activeLang}:${target.x},${target.y}`;
   if (!force && key === lastInspectKey) return;
@@ -1153,7 +1150,7 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
   }
   lastMode = snapshot?.mode ?? null;
   hadModalOpen = modalOpen;
-  if (!snapshot?.map || snapshot?.question || snapshot?.lesson) {
+  if (!snapshot?.map || snapshot?.question || snapshot?.lesson || lookCursorFocus(snapshot, role)) {
     renderer.hovered = null;
   }
   if (snapshot?.status?.route?.moving === true) {
@@ -1183,6 +1180,9 @@ function handleServerMessage(msg) {
   switch (msg.type) {
     case 'welcome': {
       reconnectAttempt = 0;
+      // A fresh socket may resume the same turn, zone and cursor position.
+      inspectState = null;
+      lastInspectKey = '';
       localQuestion = null;
       playerConflict = false;
       helpOpen = false;
@@ -1310,6 +1310,9 @@ function handleServerMessage(msg) {
       break;
     }
     case 'inspect': {
+      // Never replace a newer cursor description with a delayed hover reply.
+      const focus = lookCursorFocus(snapshot, role);
+      if (focus && (focus.x !== msg.x || focus.y !== msg.y)) break;
       inspectState = {
         x: msg.x,
         y: msg.y,
@@ -1639,6 +1642,8 @@ els.mapCanvas.addEventListener('pointermove', (ev) => {
       return;
     }
   }
+  // Dragging still pans and pointerup still picks a square for clicks and taps.
+  if (lookCursorFocus(snapshot, role)) return;
   const picked = renderer.pickClient(ev.clientX, ev.clientY, snapshot?.scene);
   const changed =
     picked?.x !== renderer.hovered?.x || picked?.y !== renderer.hovered?.y;
@@ -2174,6 +2179,9 @@ window.addEventListener('keydown', (ev) => {
 
 window.addEventListener('resize', () => {
   scheduleRender();
+  // Switching to taller touch rows can push the current choice below the list.
+  const menu = actionMenuOpen ? els.actionMenuModal : menuOpen && menuView === 'pause' ? els.menuModal : null;
+  menu?.querySelector('button[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 });
 
 if (typeof ResizeObserver === 'function') {

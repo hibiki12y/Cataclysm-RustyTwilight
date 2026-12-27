@@ -47,6 +47,8 @@ pub(crate) enum Key {
     /// local coordinates can coincide with a different creature nearby.
     EdgeMonster([i16; 2]),
     EdgeNpc([i16; 2]),
+    /// Coordinates relative to the active map, never a local interaction.
+    EdgeSquare([i16; 2]),
     /// A vehicle with the square of the part that the row shows. A choice has
     /// ended a peek, so the square cannot be found again.
     Vehicle(u32, Point),
@@ -100,6 +102,7 @@ impl Key {
             Key::Text(n) => (12, u64::from(n)),
             Key::EdgeMonster(at) => (13, signed_square(at)),
             Key::EdgeNpc(at) => (14, signed_square(at)),
+            Key::EdgeSquare(at) => (15, signed_square(at)),
         };
         value << 4 | kind
     }
@@ -128,6 +131,7 @@ impl Key {
             12 => Key::Text(u16::try_from(value).ok()?),
             13 => Key::EdgeMonster(signed_point(value)),
             14 => Key::EdgeNpc(signed_point(value)),
+            15 => Key::EdgeSquare(signed_point(value)),
             _ => return None,
         };
         Some(key).filter(|key| key.id() == id)
@@ -144,7 +148,12 @@ pub(crate) fn place(world: &World, key: Key) -> Option<Point> {
         Key::Npc(id) => world.npcs().find(|n| n.id == id).map(|n| n.position),
         Key::Vehicle(id, at) => world.vehicle(id).map(|_| at),
         Key::Body(slot) => world.corpses().find(|c| c.slot == slot).map(|c| c.position),
-        Key::EdgeMonster(_) | Key::EdgeNpc(_) | Key::First | Key::Figure(_) | Key::Text(_) => None,
+        Key::EdgeMonster(_)
+        | Key::EdgeNpc(_)
+        | Key::EdgeSquare(_)
+        | Key::First
+        | Key::Figure(_)
+        | Key::Text(_) => None,
     }
 }
 

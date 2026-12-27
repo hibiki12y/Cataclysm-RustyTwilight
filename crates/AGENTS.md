@@ -95,6 +95,9 @@
   Exercise the browser keys and action menu against the same BN bindings.
   Reconnect to a fully explored window under the browser message limit.
   Compare the reconstructed cells, including compact memories, on both sides.
+  Move the look cursor across each boundary by keyboard and pointer, then
+  compare the reticle, tooltip and detail page before and after a reload.
+  Keep action prompts local. Check menu selection again after resizing.
   Pan and zoom with a note on another floor. Check the cursor and clock,
   resume the note and ensure the spectator receives neither text nor position.
   Select inventory rows after a category switch using the new order. Compare

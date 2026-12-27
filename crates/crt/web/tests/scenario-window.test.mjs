@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { packTileKey, SceneReconstructor } from '../protocol.js';
+import { inspectTarget, lookCursorFocus, packTileKey, SceneReconstructor } from '../protocol.js';
+import { renderSidebar } from '../panels.js';
 import { buildRenderLayers, MapRenderer, Viewport } from '../renderer.js';
 
 function edge(zone, x, y, origin, floor = 0) {
@@ -102,4 +103,58 @@ test('full window memory survives a reconnect and later removal without overridi
   assert.equal(next.cellMap.get(packTileKey(179, 120)).seen, 'memory');
   assert.equal(next.cellMap.get(packTileKey(0, 0)).seen, 'shown');
   assert.equal(next.cellMap.has(packTileKey(239, 239)), false);
+});
+
+// Walk the look cursor through both edges without moving the mouse. Only
+// the reply for its current square may appear, even at the same action id.
+test('scenario look follows the server cursor instead of the last mouse or touch position', () => {
+  const old = { x: 178, y: 119 };
+  const scene = edge('bn/start', 179, 120, [3948, 6300]);
+  const snapshot = { action: 66, map: true, mode: 'panel', list: { id: 'look' }, scene };
+  const state = { snapshot, role: 'player' };
+  const els = { lookOverlay: {}, inspectCoords: {}, inspectText: {} };
+  for (const x of [179, 180, 181, 59, 0]) {
+    scene.focus = { x, y: 120 };
+    assert.deepEqual(inspectTarget(snapshot, state.role, old), scene.focus);
+    assert.deepEqual(inspectTarget(snapshot, state.role, null), scene.focus);
+    renderSidebar(els, state);
+    assert.equal(els.lookOverlay.hidden, true);
+    state.inspectState = { ...scene.focus, text: 'grass' };
+    renderSidebar(els, state);
+    assert.equal(els.lookOverlay.hidden, false);
+    assert.equal(els.inspectCoords.textContent, x + ',120');
+    assert.equal(els.inspectText.textContent, 'grass');
+  }
+});
+
+// The scenario-only override must not expose an extra inspection panel
+// to a spectator or change the controls for aiming and other prompts.
+test('look inspection leaves viewers, other cursors and legacy scenes alone', () => {
+  const hovered = { x: 12, y: 10 };
+  const scene = { ...edge('bn/start', 179, 120, [3948, 6300]), focus: { x: 180, y: 120 } };
+  const look = { map: true, mode: 'panel', list: { id: 'look' }, scene };
+  const els = { lookOverlay: {} };
+  assert.equal(inspectTarget({ ...look, scene: null }, 'player', hovered), null);
+  for (const [role, snapshot] of [
+    ['watch', look], [undefined, look], ['player', { ...look, scene: { ...scene, window: null } }],
+    ['player', { ...look, list: { id: 'examine' } }], ['player', { ...look, list: { id: 'zones' } }],
+    ['player', { ...look, list: { id: 'listitems' } }],
+  ]) {
+    assert.equal(lookCursorFocus(snapshot, role), null);
+    assert.deepEqual(inspectTarget(snapshot, role, hovered), hovered);
+    renderSidebar(els, { role, snapshot, inspectState: { ...scene.focus, text: 'grass' } });
+    assert.equal(els.lookOverlay.hidden, true);
+  }
+  for (const modal of [{ map: false }, { question: {} }, { lesson: {} }, { status: { slots: { selected: 0 } } }]) {
+    const snapshot = { ...look, ...modal };
+    assert.equal(lookCursorFocus(snapshot, 'player'), null);
+    renderSidebar(els, { role: 'player', snapshot, inspectState: { ...scene.focus, text: 'grass' } });
+    assert.equal(els.lookOverlay.hidden, true);
+  }
+  for (const mode of ['aim', 'move']) {
+    const snapshot = { ...look, mode, list: null };
+    assert.deepEqual(inspectTarget(snapshot, 'player', hovered), hovered);
+    renderSidebar(els, { role: 'player', snapshot, inspectState: { ...hovered, text: 'grass' } });
+    assert.equal(els.lookOverlay.hidden, false);
+  }
 });
