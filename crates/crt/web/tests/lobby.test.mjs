@@ -112,6 +112,30 @@ test('resolveLobbyKeyAction respects inputs, MOTD modal, F2, menus, and mode sel
   });
   assert.equal(resolveLobbyKeyAction({ key: '3' }, { activeMenu: 'play', popupOpen: false }), null);
   assert.equal(resolveLobbyKeyAction({ key: '3' }, { activeMenu: 'watch' }), null);
+  assert.deepEqual(
+    resolveLobbyKeyAction({ key: 'a' }, { activeMenu: 'play', popupOpen: true, guestMode: true }),
+    { type: 'pick_mode', index: 0 },
+  );
+  assert.deepEqual(
+    resolveLobbyKeyAction({ key: 'b' }, { activeMenu: 'play', popupOpen: true, guestMode: true }),
+    { type: 'pick_mode', index: 1 },
+  );
+  assert.deepEqual(
+    resolveLobbyKeyAction({ key: 'c' }, { activeMenu: 'play', popupOpen: true, guestMode: true }),
+    { type: 'pick_mode', index: 2 },
+  );
+  assert.deepEqual(
+    resolveLobbyKeyAction({ key: 'd' }, { activeMenu: 'play', popupOpen: true, guestMode: true }),
+    { type: 'pick_mode', index: 3 },
+  );
+  assert.deepEqual(
+    resolveLobbyKeyAction({ key: 'a' }, { activeMenu: 'play', popupOpen: true, guestMode: false }),
+    { type: 'select_menu', id: 'account' },
+  );
+  assert.deepEqual(
+    resolveLobbyKeyAction({ key: 'c' }, { activeMenu: 'play', popupOpen: true, guestMode: false }),
+    { type: 'select_menu', id: 'chat' },
+  );
   assert.deepEqual(resolveLobbyKeyAction({ key: 'Escape' }, { popupOpen: true }), {
     type: 'close_popup',
   });
@@ -200,7 +224,7 @@ test('lobby.html satisfies strict CSP and zero unsafe DOM/form/script surfaces',
   assert.match(html, /id="bn-footer"/);
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   assert.equal(scripts.length, 1);
-  assert.match(scripts[0][1], /\bsrc=["']lobby\.js["']/);
+  assert.match(scripts[0][1], /\bsrc=["']lobby\.js(?:\?v=[A-Za-z0-9._-]+)?["']/);
   assert.equal(scripts[0][2].trim(), '');
 
   for (const name of ['lobby.js', 'lobby-protocol.js']) {

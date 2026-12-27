@@ -209,6 +209,9 @@ export function resolveLobbyKeyAction(event, state = {}) {
     if (key === 'ArrowUp' || lower === 'k') return { type: 'mode_step', delta: -1 };
     if (key === 'ArrowDown' || lower === 'j') return { type: 'mode_step', delta: 1 };
     if (key >= '1' && key <= '4') return { type: 'pick_mode', index: Number(key) - 1 };
+    if (lower === 'b' || lower === 'd' || (state.guestMode && (lower === 'a' || lower === 'c'))) {
+      return { type: 'pick_mode', index: 'abcd'.indexOf(lower) };
+    }
   }
 
   if (key === 'Enter') {

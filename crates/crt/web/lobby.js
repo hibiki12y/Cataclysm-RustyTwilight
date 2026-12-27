@@ -26,7 +26,7 @@ import {
   resolveLobbyKeyAction,
   sortRooms,
   validateUsernameClient,
-} from './lobby-protocol.js';
+} from './lobby-protocol.js?v=cbn2';
 
 const LANG_KEY = 'crt_lobby_lang';
 
@@ -157,6 +157,10 @@ let currentUser = null;
 let statusReady = false;
 let guestMinutes = 0;
 let launching = false;
+/** @type {string | null} */
+let launchingModeId = null;
+let lastModesKey = '';
+let lastResumeKey = '';
 let accountChange = 0;
 let initializedGuestPopup = false;
 /** @type {{ room_id: string, mode: string } | null} */
@@ -268,7 +272,9 @@ function renderStaticText() {
   els.btnResumeRoom.textContent = tr('» 게임으로 복귀', '» Resume active game');
   els.resumeEmpty.textContent = tr('저장된 게임이 없습니다.', 'No saved games found.');
   els.playTitle.textContent = tr('새 게임', 'NEW GAME');
-  els.playSubhint.textContent = tr('↑/↓ 선택 · 1-4 · Enter', '↑/↓ pick · 1-4 · Enter');
+  els.playSubhint.textContent = guestMinutes
+    ? tr('↑/↓ · a-d / 1-4 · Enter · 클릭', '↑/↓ · a-d / 1-4 · Enter · Click')
+    : tr('↑/↓ 선택 · 1-4 · Enter', '↑/↓ pick · 1-4 · Enter');
   els.labelSeed.textContent = tr('시드', 'Seed');
   els.labelFresh.textContent = tr('기존 저장 삭제 후 새 게임', 'Erase save & start fresh');
   els.btnFreshYes.textContent = tr('확인', 'Confirm');
@@ -336,7 +342,7 @@ function renderHeader() {
     els.userPill.hidden = false;
     els.userPill.textContent = `@${currentUser.name}`;
     els.btnLogout.hidden = false;
-    els.playUserHint.textContent = currentUser.name;
+    els.playUserHint.textContent = launching ? tr('방 생성 중…', 'Starting game…') : currentUser.name;
     els.chatInput.disabled = !wsConnected || Boolean(guestMinutes);
     els.btnChatSend.disabled = !wsConnected || Boolean(guestMinutes);
     els.chatInput.placeholder = tr('메시지를 입력하고 Enter…', 'Type a message and press Enter…');
@@ -346,11 +352,13 @@ function renderHeader() {
     els.authUserView.hidden = true;
     els.userPill.hidden = true;
     els.btnLogout.hidden = true;
-    els.playUserHint.textContent = guestMinutes
-      ? tr('가입 없이 플레이', 'No sign-up')
-      : statusReady
-        ? tr('로그인 필요', 'Sign in first')
-        : '';
+    els.playUserHint.textContent = launching
+      ? tr('방 생성 중…', 'Starting game…')
+      : guestMinutes
+        ? tr('가입 없이 플레이', 'No sign-up')
+        : statusReady
+          ? tr('로그인 필요', 'Sign in first')
+          : '';
     els.chatInput.disabled = true;
     els.btnChatSend.disabled = true;
     els.chatInput.placeholder = tr('로그인 후 채팅할 수 있습니다.', 'Sign in to chat.');
@@ -467,8 +475,15 @@ function renderResumeCard() {
     els.resumeActiveBox.hidden = true;
   }
 
-  clearElement(els.savedModesList);
   const saved = saves.filter((s) => s.has_save || s.active);
+  const resumeKey = `${lang}|${guestMinutes}|${Boolean(currentUser)}|${launching}|${JSON.stringify(saved)}`;
+  els.resumeEmpty.hidden = Boolean(currentUser && activeRoom) || saved.length > 0;
+  if (resumeKey === lastResumeKey) {
+    return;
+  }
+  lastResumeKey = resumeKey;
+
+  clearElement(els.savedModesList);
   for (const info of saved) {
     const mode = GAME_MODES.find((m) => m.id === info.mode);
     if (!mode) continue;
@@ -490,10 +505,15 @@ function renderResumeCard() {
     btn.addEventListener('click', () => launchMode(mode.id, false));
     els.savedModesList.appendChild(btn);
   }
-  els.resumeEmpty.hidden = Boolean(currentUser && activeRoom) || saved.length > 0;
 }
 
 function renderModes() {
+  const modesKey = `${lang}|${guestMinutes}|${Boolean(currentUser)}|${launching}|${launchingModeId ?? ''}|${selectedModeIdx}|${JSON.stringify(saves)}`;
+  if (modesKey === lastModesKey) {
+    return;
+  }
+  lastModesKey = modesKey;
+
   clearElement(els.modeList);
   const saveMap = new Map(saves.map((s) => [s.mode, s]));
   GAME_MODES.forEach((mode, idx) => {
@@ -519,7 +539,10 @@ function renderModes() {
     title.appendChild(document.createTextNode(tr(mode.labelKo, mode.labelEn)));
 
     const badge = document.createElement('span');
-    if (info?.active) {
+    if (launching && launchingModeId === mode.id) {
+      badge.className = 'badge badge-live';
+      badge.textContent = tr('시작 중…', 'STARTING…');
+    } else if (info?.active) {
       badge.className = 'badge badge-live';
       badge.textContent = tr('실행 중', 'ACTIVE');
     } else if (info?.has_save) {
@@ -969,6 +992,8 @@ async function launchMode(modeId, fresh) {
     seed = Number(seedText);
   }
   launching = true;
+  launchingModeId = modeId;
+  renderHeader();
   renderModes();
   try {
     const res = await fetch('/api/lobby/play', {
@@ -1001,6 +1026,8 @@ async function launchMode(modeId, fresh) {
     setBanner(els.playError, tr('서버에 연결할 수 없습니다.', 'Cannot reach server.'));
   } finally {
     launching = false;
+    launchingModeId = null;
+    renderHeader();
     renderModes();
   }
 }
@@ -1078,7 +1105,7 @@ for (const btn of menuButtons) {
   btn.addEventListener('click', () => {
     const id = btn.dataset.menu || '';
     if (!id) return;
-    selectMenu(id, false, true);
+    selectMenu(id, false, id !== 'play');
   });
 }
 
@@ -1162,6 +1189,7 @@ window.addEventListener('keydown', (e) => {
     motdOpen: popupOpen && activeMenu === 'motd',
     freshConfirmOpen: !els.freshConfirm.hidden,
     activeMenu,
+    guestMode: Boolean(guestMinutes),
   });
   if (!action) return;
 

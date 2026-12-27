@@ -31,7 +31,7 @@ import {
   TILESETS,
   utf8ByteLength,
   ZOOMS,
-} from './protocol.js';
+} from './protocol.js?v=cbn2';
 
 export const MAX_MODAL_DOM_ROWS = 512;
 export const MAX_LOG_DOM_ROWS = 200;

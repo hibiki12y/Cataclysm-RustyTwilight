@@ -6,7 +6,7 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cbn2';
 import {
   buildPauseMenuItems,
   renderActionMenuModal,
@@ -20,7 +20,7 @@ import {
   renderSidebar,
   renderSlotModal,
   renderUtilityBar,
-} from './panels.js';
+} from './panels.js?v=cbn2';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -59,8 +59,8 @@ import {
   STRIDE_INTERVAL_MS,
   translateDomKey,
   ZOOMS,
-} from './protocol.js';
-import { MapRenderer } from './renderer.js';
+} from './protocol.js?v=cbn2';
+import { MapRenderer } from './renderer.js?v=cbn2';
 
 const els = {
   appShell: document.getElementById('app'),

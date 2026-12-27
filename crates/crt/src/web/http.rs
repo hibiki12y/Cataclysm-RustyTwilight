@@ -697,7 +697,7 @@ pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
         let Some(web_root) = roots.web.as_deref() else {
             return Asset::Error(404, "Not Found");
         };
-        return canonical_contained_file(web_root, &["index.html"], "no-cache");
+        return canonical_contained_file(web_root, &["index.html"], "no-store, no-cache, must-revalidate");
     }
     let segments: Vec<&str> = rest.split('/').collect();
     if segments
@@ -760,7 +760,7 @@ pub(crate) fn resolve(roots: &StaticRoots, raw_path: &str) -> Asset {
             let Some(web_root) = roots.web.as_deref() else {
                 return Asset::Error(404, "Not Found");
             };
-            canonical_contained_file(web_root, &segments, "no-cache")
+            canonical_contained_file(web_root, &segments, "no-store, no-cache, must-revalidate")
         }
     }
 }
@@ -872,7 +872,7 @@ pub(crate) fn serve_web_file(
     let Some(web_root) = roots.web.as_deref() else {
         return write_error(writer, 404, "Not Found", "");
     };
-    let (path, mime, cache) = match canonical_contained_file(web_root, &[filename], "no-cache") {
+    let (path, mime, cache) = match canonical_contained_file(web_root, &[filename], "no-store, no-cache, must-revalidate") {
         Asset::File { path, mime, cache } => (path, mime, cache),
         Asset::Error(status, reason) => return write_error(writer, status, reason, ""),
     };

@@ -140,7 +140,7 @@ test('WEB-CLIENT-02: frame-busting detects iframes, index.html satisfies strict 
   assert.doesNotMatch(html, /<form\b/i, 'no <form> navigation surface');
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   assert.equal(scripts.length, 1);
-  assert.match(scripts[0][1], /\bsrc=["']app\.js["']/);
+  assert.match(scripts[0][1], /\bsrc=["']app\.js(?:\?v=[A-Za-z0-9._-]+)?["']/);
   assert.equal(scripts[0][2].trim(), '');
 
   // Verify zero dangerous DOM/eval sinks across all web JS modules and no <form> creation in panels.js.
