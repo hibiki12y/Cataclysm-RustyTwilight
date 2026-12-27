@@ -163,8 +163,10 @@ func TestLiveCreation(t *testing.T) {
 		t.Fatal("expected waiting page")
 	}
 	for _, asset := range []string{"/create.js", "/creation.js", "/creation-model.js", "/creation.css",
-		"/horizon.js", "/lobby-protocol.js", "/lobby.css", "/protocol.js", "/atlas.js"} {
+		"/horizon.js", "/lobby-protocol.js", "/lobby.css", "/protocol.js", "/atlas.js",
+		"/app.js", "/style.css", "/audio.js", "/panels.js", "/renderer.js"} {
 		viewer.http(t, "GET", asset, 200)
+		viewer.http(t, "GET", asset+"?v=cg1", 200)
 	}
 	status := viewer.http(t, "GET", "/api/status", 200)
 	if !strings.Contains(status, `"creating":true`) || strings.Contains(status, "seed") {
@@ -205,10 +207,13 @@ func TestLiveCreation(t *testing.T) {
 	}
 	send(t, player, turn)
 	receive(t, player)
+	if receive(t, observer)["reply"] != nil {
+		t.Fatal("private turn result sent to spectator")
+	}
 	owner.http(t, "POST", "/auth/logout", 204)
 	closed(t, player, 4401, time.Now())
 	owner.http(t, "POST", "/auth/login", 303)
-	owner.ws(t, "player", 101)
+	player = owner.ws(t, "player", 101)
 	raw, err := os.ReadFile(save)
 	must(t, err)
 	var slot struct {
@@ -222,6 +227,12 @@ func TestLiveCreation(t *testing.T) {
 	if slot.Game.Actions != "5" || c.Name != "이현" || c.Scenario != "last_flight" ||
 		c.Profession != "medic_pilot" || c.Location != "sloc_field" {
 		t.Fatalf("wrong saved survivor or turn: %+v", slot.Game)
+	}
+	send(t, player, `{"type":"command","command":{"cmd":"quit"}}`)
+	end := receive(t, observer)
+	checkWatcher(t, end)
+	if string(end["reply"]) != `"quit"` {
+		t.Fatal("spectator did not receive the session end")
 	}
 }
 

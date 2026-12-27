@@ -174,7 +174,7 @@ bash crates/scripts/check-web.sh
 브라우저 검증에는 Node.js 24, OpenSSL, Playwright와 Chromium·Firefox·WebKit이 필요합니다. `CRT_PLAYWRIGHT_DIR`에 Playwright 패키지의 절대 경로를 지정합니다. 설치된 Chrome을 쓰려면 `CRT_CHROME_BIN`도 지정합니다.
 
 ```bash
-export CRT_PLAYWRIGHT_DIR="$(npm root)/playwright"
+export CRT_PLAYWRIGHT_DIR="${CRT_PLAYWRIGHT_DIR:-$PWD/crates/scripts/ci/node_modules/playwright}"
 node crates/scripts/check-web-gateway.mjs "$CRT_TEST_BIN" "$gateway_dir/gateway"
 node crates/scripts/check-web-slots.mjs "$CRT_TEST_BIN"
 ```

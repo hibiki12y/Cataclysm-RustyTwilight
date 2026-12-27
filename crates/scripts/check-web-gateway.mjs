@@ -76,7 +76,7 @@ async function verify(engine, policy) {
     });
     await context.route('**/*', route => {
       const url = new URL(route.request().url());
-      if (url.origin !== origin || /^\/(gfx|sound)\//.test(url.pathname)) {
+      if (url.origin !== origin || /^\/(gfx|sound|api\/soundpack)\//.test(url.pathname)) {
         errors.push('unexpected external asset request');
         return route.abort();
       }

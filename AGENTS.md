@@ -15,6 +15,8 @@ writing one. Keep the requested behavior and visible content when fixing a bug.
   Use `outputs/crt-port/tests/port_fixture.py` to recreate earlier package states in a test
   copy. Keep the completed port plan unchanged. Add test-only ignore rules to the temporary
   clone and run the pool tests both normally and under `nice -n 10`.
+- When changing versioned browser imports, update the private gateway asset allowlist
+  and its TLS tests. Keep media files and arbitrary query strings blocked.
 - Close multi-frame image files in the terminal capture tool and its tests. Check frame
   timing, colors and file handles with Python resource warnings enabled.
 - Use real bound objects in Lua integration tests. Annotate function parameters with

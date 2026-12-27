@@ -223,10 +223,17 @@ func TestAuthenticatedHTTP(t *testing.T) {
 	c.http(t, "GET", "/", 303)
 	a.http(t, "GET", "/gfx/ASCIITileset/tile_config.json", 404)
 	a.http(t, "GET", "/sound/Basic/soundpack.txt", 404)
+	a.http(t, "GET", "/api/soundpack/Basic", 404)
+	a.ws(t, "player&v=cg1", 400)
+	for _, path := range []string{"/app.js?v=cg2", "/app.js?v=cg1&v=cg1", "/app.js?role=watch",
+		"/lobby.js?v=cg1", "/sound/Basic/soundpack.txt?v=cg1", "/gfx/tiles.png?v=cg1",
+		"/?v=cg1", "/auth?v=cg1", "/api/status?v=cg1", "/api/creation?v=cg1"} {
+		a.http(t, "GET", path, 400)
+	}
 	if len(count) != 0 {
 		t.Fatal("denied request reached the game")
 	}
-	for _, path := range []string{"/", "/style.css", "/api/status?role=player"} {
+	for _, path := range []string{"/", "/style.css?v=cg1", "/api/status?role=player"} {
 		if a.http(t, "GET", path, 200) != "allowed" {
 			t.Fatal("unexpected response")
 		}
@@ -243,6 +250,19 @@ func TestAuthenticatedHTTP(t *testing.T) {
 	c.ws(t, "watch", 503)
 	if len(count) != 5 {
 		t.Fatal("request reached the game during a policy outage")
+	}
+}
+
+// A local world may have sound packs installed. The text-only gateway never
+// serves their manifests or media, so the browser must not advertise them.
+func TestPlayerMedia(t *testing.T) {
+	source := []byte(`{"type":"welcome","role":"player","tilesets":["ascii"],"default_tileset":"ascii","soundpacks":[{"id":"Basic"}],"default_soundpack":"Basic"}`)
+	p, err := project(source, "player", true)
+	must(t, err)
+	var msg fields
+	must(t, json.Unmarshal(p, &msg))
+	if string(msg["tilesets"]) != "[]" || msg["default_tileset"] != nil || msg["soundpacks"] != nil || msg["default_soundpack"] != nil {
+		t.Fatal("gateway advertised unavailable media")
 	}
 }
 

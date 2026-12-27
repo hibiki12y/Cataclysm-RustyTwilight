@@ -37,6 +37,18 @@ func (g *gateway) reject(w http.ResponseWriter, status int) {
 	http.Error(w, http.StatusText(status), status)
 }
 
+// Only reviewed browser modules and styles may use the cache version.
+// The audio module is application code. Media files stay private.
+func browserAsset(path string) bool {
+	switch path {
+	case "/app.js", "/style.css", "/atlas.js", "/audio.js", "/panels.js", "/renderer.js", "/protocol.js",
+		"/create.js", "/creation.js", "/creation-model.js", "/horizon.js", "/lobby-protocol.js", "/lobby.css", "/creation.css":
+		return true
+	default:
+		return false
+	}
+}
+
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	headers(w.Header())
 	select {
@@ -78,6 +90,11 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if path == "/auth/login" && r.URL.RawQuery == "role=watch" {
 		// Only this fixed choice can be carried through sign-in.
 		role = "watch"
+	} else if browserAsset(path) {
+		if r.URL.RawQuery != "" && r.URL.RawQuery != "v=cg1" {
+			g.reject(w, http.StatusBadRequest)
+			return
+		}
 	} else if r.URL.RawQuery != "" {
 		if path != "/" && path != "/index.html" && path != "/ws" && path != "/api/status" {
 			g.reject(w, http.StatusBadRequest)
@@ -140,13 +157,12 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		g.socket(w, r, s, role)
 		return
-	case "/api/status", "/api/creation", "/api/creation/preview", "/api/creation/start",
-		"/app.js", "/style.css", "/atlas.js", "/panels.js", "/renderer.js", "/protocol.js",
-		"/create.js", "/creation.js", "/creation-model.js", "/horizon.js", "/lobby-protocol.js", "/lobby.css", "/creation.css":
+	case "/api/status", "/api/creation", "/api/creation/preview", "/api/creation/start":
 	default:
-		// No unreviewed tilesets, sound packs, path prefixes or redirects.
-		g.reject(w, http.StatusNotFound)
-		return
+		if !browserAsset(path) {
+			g.reject(w, http.StatusNotFound)
+			return
+		}
 	}
 	g.serveGame(w, r, s, creation)
 }
