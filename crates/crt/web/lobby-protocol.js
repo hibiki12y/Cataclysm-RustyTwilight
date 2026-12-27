@@ -1,8 +1,93 @@
 /**
- * Pure, testable helpers for the DCSS WebTiles-inspired CRT lobby UI.
+ * Pure, testable helpers for the Cataclysm: BN front-page style CRT lobby UI.
  */
 
 export const DEFAULT_MAX_USERS = 32;
+
+/** Exact 6-line CATACLYSM ASCII art from `data/title/en.title` (<= 80 chars/line). */
+export const BN_TITLE_ART_TOP = Object.freeze([
+  '   _________            __                   .__                                ',
+  '   \\_   ___ \\ _____   _/  |_ _____     ____  |  |   ___.__   ______  _____      ',
+  '   /    \\  \\/ \\__  \\  \\   __\\\\__  \\  _/ ___\\ |  |  <   |  | /  ___/ /     \\     ',
+  '   \\     \\____ / __ \\_ |  |   / __ \\_\\  \\___ |  |__ \\___  | \\___ \\ |  Y Y  \\    ',
+  '    \\______  /(____  / |__|  (____  / \\___  >|____/ / ____|/____  >|__|_|  /    ',
+  '           \\/      \\/             \\/      \\/        \\/          \\/       \\/     ',
+]);
+
+/** Matching 8-line Rusty Twilight subtitle ASCII art (<= 80 chars/line). */
+export const BN_TITLE_ART_SUB = Object.freeze([
+  '     _____           _           _____          _ _ _       _     _             ',
+  '    |  __ \\         | |         |_   _|        (_) (_)     | |   | |            ',
+  '    | |__) |   _ ___| |_ _   _    | |__      __ _| |_  __ _| |__ | |_           ',
+  "    |  _  / | | / __| __| | | |   | |\\ \\ /\\ / /| | | |/ _` | '_ \\| __|          ",
+  '    | | \\ \\ |_| \\__ \\ |_| |_| |   | | \\ V  V / | | | | (_| | | | | |_           ',
+  '    |_|  \\_\\__,_|___/\\__|\\__, |   \\_/  \\_/\\_/  |_|_|_|\\__, |_| |_|\\__|          ',
+  '                          __/ |                        __/ |                    ',
+  '                         |___/                        |___/                     ',
+]);
+
+/** Horizontal BN main menu items matching `src/main_menu.cpp:487-495`. */
+export const LOBBY_MENU_ITEMS = Object.freeze([
+  Object.freeze({ id: 'motd', key: 'm', labelKo: '공지', labelEn: 'MOTD', hotIdxEn: 0 }),
+  Object.freeze({ id: 'play', key: 'n', labelKo: '새 게임', labelEn: 'New Game', hotIdxEn: 0 }),
+  Object.freeze({ id: 'load', key: 'l', labelKo: '이어하기', labelEn: 'Load', hotIdxEn: 0 }),
+  Object.freeze({ id: 'watch', key: 'w', labelKo: '실시간 관전', labelEn: 'Watch', hotIdxEn: 0 }),
+  Object.freeze({ id: 'chat', key: 'c', labelKo: '로비 채팅', labelEn: 'Chat', hotIdxEn: 0 }),
+  Object.freeze({ id: 'runs', key: 'r', labelKo: '최근 기록', labelEn: 'Runs', hotIdxEn: 0 }),
+  Object.freeze({ id: 'account', key: 'a', labelKo: '계정', labelEn: 'Account', hotIdxEn: 0 }),
+]);
+
+/** Bilingual survival tips adapted from `data/raw/tips.json`. */
+export const LOBBY_TIPS = Object.freeze([
+  Object.freeze({
+    ko: '불은 특히 연료가 많은 곳에서 쉽게 번집니다.',
+    en: 'Fires can spread easily, especially with abundance of fuel.',
+  }),
+  Object.freeze({
+    ko: '빛 자체는 좀비를 끌어들이지 않습니다. 시야, 소음, 냄새가 원인입니다.',
+    en: "Light itself doesn't draw zombies, it's sight, noise or smell.",
+  }),
+  Object.freeze({
+    ko: '차가운 음식은 더 오래 보관됩니다. 서늘한 지하실을 찾아 활용하세요.',
+    en: 'Cold food lasts longer. Find a cool basement or make a root cellar.',
+  }),
+  Object.freeze({
+    ko: '죽음도 경험의 일부입니다. 배운 것으로 다시 도전하세요.',
+    en: "Dying is part of the experience. Try again with what you've learned.",
+  }),
+  Object.freeze({
+    ko: '지하 공간(지하실, 동굴)은 일 년 내내 서늘한 온도를 유지합니다.',
+    en: 'Underground spaces like basements or caves stay cool year-round.',
+  }),
+  Object.freeze({
+    ko: '불리한 싸움은 피하세요. 살아남기 위해 도망치는 것은 부끄러운 일이 아닙니다.',
+    en: "Don't fight against the odds. There's no shame in running to survive.",
+  }),
+  Object.freeze({
+    ko: '대부분의 장소에는 문 말고도 드나들 수 있는 길이 있습니다.',
+    en: 'A door is not the only way in or out of most places.',
+  }),
+  Object.freeze({
+    ko: '생존의 우선순위: 은신처, 물, 식량, 그리고 나머지 전부.',
+    en: 'Survival order: shelter, water, food, then everything else.',
+  }),
+  Object.freeze({
+    ko: '방어구와 구속도의 균형을 맞추세요. 배낭을 내려두는 것만으로도 근접전이 쉬워집니다.',
+    en: 'Balance armor versus encumbrance. Even dropping a backpack can help in melee.',
+  }),
+  Object.freeze({
+    ko: '근접전이 두렵다면 물건을 던지거나 창 같은 리치 무기를 활용하세요.',
+    en: 'Scared of melee? Throw some things at enemies and use reach weapons like spears.',
+  }),
+  Object.freeze({
+    ko: '상처는 시간이 지나면 낫습니다. 붕대와 소독약을 쓰면 훨씬 빨라집니다.',
+    en: 'Wounds heal over time. Bandages and antiseptic speed that up.',
+  }),
+  Object.freeze({
+    ko: '좀비에게 붙잡히지 마세요. 물린 상처는 감염될 수 있습니다.',
+    en: "Don't get grabbed by zombies. Their bites can be infectious.",
+  }),
+]);
 
 export const GAME_MODES = Object.freeze([
   Object.freeze({
@@ -40,7 +125,101 @@ export const GAME_MODES = Object.freeze([
 ]);
 
 const MODE_MAP = new Map(GAME_MODES.map((m) => [m.id, m]));
+const MENU_HOTKEY_MAP = new Map(LOBBY_MENU_ITEMS.map((item) => [item.key, item.id]));
 const USERNAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{1,23}$/;
+
+/**
+ * Picks a deterministic survival tip in the active language.
+ * @param {number} seedIndex
+ * @param {string} [lang='ko']
+ * @returns {string}
+ */
+export function pickTipOfTheDay(seedIndex, lang = 'ko') {
+  const n = LOBBY_TIPS.length;
+  const idx = Number.isFinite(seedIndex) ? ((Math.trunc(seedIndex) % n) + n) % n : 0;
+  const entry = LOBBY_TIPS[idx];
+  return lang === 'ko' ? entry.ko : entry.en;
+}
+
+/**
+ * Builds an ASCII capacity gauge bar (`[|||.................]`) without inline styles.
+ * @param {number} connected
+ * @param {number} max
+ * @param {number} [width=20]
+ * @returns {{ bar: string, pct: number, level: 'good' | 'warn' | 'full' }}
+ */
+export function formatCapacityBar(connected, max, width = 20) {
+  const c = Math.max(0, Number.isFinite(connected) ? Math.floor(connected) : 0);
+  const m = Math.max(1, Number.isFinite(max) ? Math.floor(max) : DEFAULT_MAX_USERS);
+  const w = Math.max(4, Number.isFinite(width) ? Math.floor(width) : 20);
+  const clamped = Math.min(c, m);
+  const pct = Math.min(100, Math.round((clamped / m) * 100));
+  const filled = c >= m ? w : Math.min(w, Math.round((clamped / m) * w));
+  const level = c >= m ? 'full' : pct >= 75 ? 'warn' : 'good';
+  return {
+    bar: `[${'|'.repeat(filled)}${'.'.repeat(w - filled)}]`,
+    pct,
+    level,
+  };
+}
+
+/**
+ * Pure keyboard dispatcher for the BN-style lobby front page.
+ * @param {{ key?: string, ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean }} event
+ * @param {{ inInput?: boolean, motdOpen?: boolean, freshConfirmOpen?: boolean, activeMenu?: string }} state
+ * @returns {Record<string, any> | null}
+ */
+export function resolveLobbyKeyAction(event, state = {}) {
+  const key = typeof event?.key === 'string' ? event.key : '';
+  if (!key) return null;
+
+  if (state.inInput) {
+    return key === 'Escape' ? { type: 'blur_input' } : null;
+  }
+
+  if (event.ctrlKey || event.metaKey || event.altKey) {
+    return null;
+  }
+
+  if (key === 'F2') {
+    return { type: 'toggle_lang' };
+  }
+
+  if (key === 'Escape') {
+    if (state.motdOpen) return { type: 'close_motd' };
+    if (state.freshConfirmOpen) return { type: 'cancel_fresh' };
+    return null;
+  }
+
+  const lower = key.toLowerCase();
+
+  if (state.motdOpen) {
+    if (key === 'Enter' || key === ' ' || lower === 'm') {
+      return { type: 'close_motd' };
+    }
+    return null;
+  }
+
+  if (key === 'ArrowLeft') return { type: 'menu_step', delta: -1 };
+  if (key === 'ArrowRight') return { type: 'menu_step', delta: 1 };
+
+  if (state.activeMenu === 'play') {
+    if (key === 'ArrowUp' || lower === 'k') return { type: 'mode_step', delta: -1 };
+    if (key === 'ArrowDown' || lower === 'j') return { type: 'mode_step', delta: 1 };
+    if (key >= '1' && key <= '4') return { type: 'pick_mode', index: Number(key) - 1 };
+  }
+
+  if (key === 'Enter') {
+    return { type: 'activate_menu' };
+  }
+
+  const menuId = MENU_HOTKEY_MAP.get(lower);
+  if (menuId) {
+    return { type: 'select_menu', id: menuId };
+  }
+
+  return null;
+}
 
 /**
  * Validates a lobby username using the same rules enforced by `auth.rs`.
