@@ -8,6 +8,7 @@
 
 import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js';
 import {
+  buildPauseMenuItems,
   renderActionMenuModal,
   renderHelpModal,
   renderLessonModal,
@@ -94,17 +95,25 @@ const els = {
   btnWalk: document.getElementById('btn-walk'),
   btnStop: document.getElementById('btn-stop'),
   bnSidebar: document.getElementById('bn-sidebar'),
+  bnHintRow: document.getElementById('bn-hint-row'),
+  hintHelp: document.getElementById('hint-help'),
+  hintLayout: document.getElementById('hint-layout'),
+  hintMenu: document.getElementById('hint-menu'),
+  bnChar: document.getElementById('bn-char'),
+  bnLocBlock: document.getElementById('bn-loc-block'),
+  bnLocLines: document.getElementById('bn-loc-lines'),
   bnOvermap: document.getElementById('bn-overmap'),
   bnPlace: document.getElementById('bn-place'),
   bnCoords: document.getElementById('bn-coords'),
   bnLimbs: document.getElementById('bn-limbs'),
-  bnVitals: document.getElementById('bn-vitals'),
   bnStats: document.getElementById('bn-stats'),
   bnNeeds: document.getElementById('bn-needs'),
   bnWield: document.getElementById('bn-wield'),
+  bnCarry: document.getElementById('bn-carry'),
   bnEnv: document.getElementById('bn-env'),
   bnAlerts: document.getElementById('bn-alerts'),
-  bnInspect: document.getElementById('bn-inspect'),
+  lookOverlay: document.getElementById('look-overlay'),
+  inspectTitle: document.getElementById('inspect-title'),
   inspectCoords: document.getElementById('inspect-coords'),
   inspectText: document.getElementById('inspect-text'),
   bnCompass: document.getElementById('bn-compass'),
@@ -153,6 +162,11 @@ let logOpen = false;
 let actionMenuOpen = false;
 let actionMenuIndex = 0;
 let menuOpen = false;
+/** @type {'pause' | 'options'} */
+let menuView = 'pause';
+let menuIndex = 0;
+/** @type {'ui' | 'gfx' | 'audio'} */
+let optionsTab = 'ui';
 /** @type {boolean[] | null} */
 let cachedSlotsUsed = null;
 /** @type {number | null} */
@@ -508,6 +522,7 @@ function updateUI() {
       onToggleUtilityBar: () => toggleUtilityBar(),
       onOpenMenu: () => toggleMenu(),
       onOpenHelp: () => toggleHelp(),
+      onCycleSidebarStyle: () => cycleSidebarStyleLocal(),
       onLobby: () => performLobbyNav(),
       onLogout: () => performLogout(),
     },
@@ -568,80 +583,107 @@ function updateUI() {
     },
   );
 
-  renderMenuModal(
-    els.menuModal,
-    {
-      open: menuOpen && !snapshot?.question && !snapshot?.lesson,
-      role,
-      prefs: { ...prefs, language: activeLang },
-      tilesets: serverTilesets,
-      locales: serverLocales,
-      sidebarStyle: prefs.sidebar_style,
-      keymapMode: prefs.keymap,
-      showUtilityBar: prefs.show_utility_bar,
-      gateway,
-      roomId: roomEndpoints.roomId,
-      connected,
-      usedSlots: cachedSlotsUsed,
-      snapshot,
+  const menuState = {
+    open: menuOpen && !snapshot?.question && !snapshot?.lesson,
+    menuView,
+    menuIndex,
+    optionsTab,
+    role,
+    prefs: { ...prefs, language: activeLang },
+    tilesets: serverTilesets,
+    locales: serverLocales,
+    sidebarStyle: prefs.sidebar_style,
+    keymapMode: prefs.keymap,
+    showUtilityBar: prefs.show_utility_bar,
+    gateway,
+    roomId: roomEndpoints.roomId,
+    showLobby,
+    showLogout,
+    connected,
+    usedSlots: cachedSlotsUsed,
+    snapshot,
+  };
+  const menuHandlers = {
+    onResume: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      updateUI();
     },
-    {
-      onResume: () => {
-        menuOpen = false;
-        updateUI();
-      },
-      onSlots: () => {
-        menuOpen = false;
-        toggleSlots();
-      },
-      onSave: () => {
-        menuOpen = false;
-        sendCommand({ cmd: 'save' });
-        updateUI();
-      },
-      onLoad: () => {
-        menuOpen = false;
-        sendCommand({ cmd: 'load' });
-        updateUI();
-      },
-      onHelp: () => {
-        menuOpen = false;
-        helpOpen = true;
-        updateUI();
-      },
-      onLog: () => {
-        menuOpen = false;
-        logOpen = true;
-        updateUI();
-      },
-      onRestart: () => {
-        menuOpen = false;
-        sendCommand({ cmd: 'restart' });
-        updateUI();
-      },
-      onQuit: () => {
-        menuOpen = false;
-        sendCommand({ cmd: 'quit' });
-        updateUI();
-      },
-      onLobby: () => performLobbyNav(),
-      onLogout: () => performLogout(),
-      onTileset: (name) => loadTileset(name),
-      onLanguage: (nextLang) => setLanguage(nextLang),
-      onZoomIn: () => zoomBy(1),
-      onZoomOut: () => zoomBy(-1),
-      onCameraToggle: () => toggleCamera(),
-      onCameraCenter: () => centerCamera(),
-      onVolume: (nextVol) => setVolume(nextVol),
-      onSidebarStyle: (next) =>
-        typeof next === 'string' ? setSidebarStyle(next) : cycleSidebarStyleLocal(),
-      onKeymapMode: (next) =>
-        typeof next === 'string'
-          ? setKeymapMode(next)
-          : setKeymapMode(prefs.keymap === 'bn' ? 'crt' : 'bn'),
-      onToggleUtilityBar: () => toggleUtilityBar(),
+    onOpenOptions: () => {
+      menuView = 'options';
+      updateUI();
     },
-  );
+    onBackToPause: () => {
+      menuView = 'pause';
+      updateUI();
+    },
+    onOptionsTab: (tab) => {
+      if (tab === 'ui' || tab === 'gfx' || tab === 'audio') {
+        optionsTab = tab;
+        updateUI();
+      }
+    },
+    onSlots: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      toggleSlots();
+    },
+    onSave: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      sendCommand({ cmd: 'save' });
+      updateUI();
+    },
+    onLoad: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      sendCommand({ cmd: 'load' });
+      updateUI();
+    },
+    onHelp: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      helpOpen = true;
+      updateUI();
+    },
+    onLog: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      logOpen = true;
+      updateUI();
+    },
+    onRestart: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      sendCommand({ cmd: 'restart' });
+      updateUI();
+    },
+    onQuit: () => {
+      menuOpen = false;
+      menuView = 'pause';
+      sendCommand({ cmd: 'quit' });
+      updateUI();
+    },
+    onLobby: () => performLobbyNav(),
+    onLogout: () => performLogout(),
+    onTileset: (name) => loadTileset(name),
+    onLanguage: (nextLang) => setLanguage(nextLang),
+    onZoomIn: () => zoomBy(1),
+    onZoomOut: () => zoomBy(-1),
+    onCameraToggle: () => toggleCamera(),
+    onCameraCenter: () => centerCamera(),
+    onVolume: (nextVol) => setVolume(nextVol),
+    onSidebarStyle: (next) =>
+      typeof next === 'string' ? setSidebarStyle(next) : cycleSidebarStyleLocal(),
+    onKeymapMode: (next) =>
+      typeof next === 'string'
+        ? setKeymapMode(next)
+        : setKeymapMode(prefs.keymap === 'bn' ? 'crt' : 'bn'),
+    onToggleUtilityBar: () => toggleUtilityBar(),
+  };
+  lastMenuState = menuState;
+  lastMenuHandlers = menuHandlers;
+  renderMenuModal(els.menuModal, menuState, menuHandlers);
 
   renderLessonModal(els.lessonModal, snapshot, role, {
     onCommand: sendCommand,
@@ -1515,11 +1557,74 @@ function closeTopLocalOverlay() {
     return true;
   }
   if (menuOpen) {
+    if (menuView === 'options') {
+      menuView = 'pause';
+      updateUI();
+      return true;
+    }
     menuOpen = false;
+    menuView = 'pause';
     updateUI();
     return true;
   }
   return false;
+}
+
+/** @type {any} */
+let lastMenuState = null;
+/** @type {any} */
+let lastMenuHandlers = null;
+
+/**
+ * Keyboard navigation inside the BN Esc Pause Menu & Tabbed Options screen.
+ * @param {KeyboardEvent} ev
+ */
+function handleMenuKey(ev) {
+  if (ev.key === 'Escape') {
+    ev.preventDefault();
+    closeTopLocalOverlay();
+    return;
+  }
+  if (menuView === 'options') {
+    const order = ['ui', 'gfx', 'audio'];
+    if (ev.key === 'Tab' || ev.key === 'ArrowRight') {
+      ev.preventDefault();
+      optionsTab = order[(order.indexOf(optionsTab) + 1) % order.length];
+      updateUI();
+    } else if (ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      optionsTab = order[(order.indexOf(optionsTab) + order.length - 1) % order.length];
+      updateUI();
+    }
+    return;
+  }
+  if (!lastMenuState || !lastMenuHandlers) return;
+  const items = buildPauseMenuItems(lastMenuState, lastMenuHandlers);
+  if (ev.key === 'ArrowUp' || ev.key === 'k') {
+    ev.preventDefault();
+    menuIndex = (menuIndex - 1 + items.length) % items.length;
+    updateUI();
+    return;
+  }
+  if (ev.key === 'ArrowDown' || ev.key === 'j') {
+    ev.preventDefault();
+    menuIndex = (menuIndex + 1) % items.length;
+    updateUI();
+    return;
+  }
+  if (ev.key === 'Enter' || ev.key === ' ') {
+    ev.preventDefault();
+    const chosen = items[menuIndex];
+    if (chosen && !chosen.disabled) chosen.run?.();
+    return;
+  }
+  if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+    const hit = items.find((i) => !i.disabled && i.key === ev.key);
+    if (hit) {
+      ev.preventDefault();
+      hit.run?.();
+    }
+  }
 }
 
 /**
@@ -1633,6 +1738,8 @@ window.addEventListener('keydown', (ev) => {
     if (action === 'escape') {
       if (!closeTopLocalOverlay()) {
         menuOpen = true;
+        menuView = 'pause';
+        menuIndex = 0;
         updateUI();
       }
       return;
@@ -1700,6 +1807,7 @@ window.addEventListener('keydown', (ev) => {
       return;
     }
     if (menuOpen) {
+      handleMenuKey(ev);
       return;
     }
   }

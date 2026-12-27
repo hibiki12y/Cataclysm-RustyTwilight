@@ -912,6 +912,7 @@ export function translateDomKey(event, snapshot, opts = {}) {
 
 const BN_IDLE_KEY_MAP = Object.freeze(
   Object.assign(Object.create(null), {
+    i: ';',
     g: ',',
     '@': '%',
     '&': '+',

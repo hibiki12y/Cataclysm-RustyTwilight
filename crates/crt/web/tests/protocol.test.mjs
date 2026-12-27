@@ -1131,6 +1131,7 @@ test('BN Classic keymap, Korean IME physical fallback, numpad, sidebar cycling, 
 
   // BN -> CRT remaps on idle map.
   for (const [bnKey, expected] of [
+    ['i', { cmd: 'press', key: { char: ';' } }],
     ['g', { cmd: 'press', key: { char: ',' } }],
     ['x', { cmd: 'panel', id: 'look' }],
     [';', { cmd: 'panel', id: 'look' }],
@@ -1148,7 +1149,6 @@ test('BN Classic keymap, Korean IME physical fallback, numpad, sidebar cycling, 
     ['"', { cmd: 'press', key: { char: '!' } }],
     ['a', { cmd: 'press', key: { char: ';' } }],
     ['r', { cmd: 'press', key: { char: ';' } }],
-    ['i', { cmd: 'press', key: { char: 'i' } }],
     ['m', { cmd: 'press', key: { char: 'm' } }],
     ['o', { cmd: 'press', key: { char: 'o' } }],
     ['c', { cmd: 'press', key: { char: 'c' } }],
