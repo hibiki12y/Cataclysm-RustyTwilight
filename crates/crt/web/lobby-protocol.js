@@ -166,7 +166,7 @@ export function formatCapacityBar(connected, max, width = 20) {
 /**
  * Pure keyboard dispatcher for the BN-style lobby front page.
  * @param {{ key?: string, ctrlKey?: boolean, metaKey?: boolean, altKey?: boolean }} event
- * @param {{ inInput?: boolean, motdOpen?: boolean, freshConfirmOpen?: boolean, activeMenu?: string }} state
+ * @param {{ inInput?: boolean, popupOpen?: boolean, motdOpen?: boolean, freshConfirmOpen?: boolean, activeMenu?: string }} state
  * @returns {Record<string, any> | null}
  */
 export function resolveLobbyKeyAction(event, state = {}) {
@@ -186,8 +186,9 @@ export function resolveLobbyKeyAction(event, state = {}) {
   }
 
   if (key === 'Escape') {
-    if (state.motdOpen) return { type: 'close_motd' };
     if (state.freshConfirmOpen) return { type: 'cancel_fresh' };
+    if (state.motdOpen) return { type: 'close_motd' };
+    if (state.popupOpen) return { type: 'close_popup' };
     return null;
   }
 
@@ -203,14 +204,15 @@ export function resolveLobbyKeyAction(event, state = {}) {
   if (key === 'ArrowLeft') return { type: 'menu_step', delta: -1 };
   if (key === 'ArrowRight') return { type: 'menu_step', delta: 1 };
 
-  if (state.activeMenu === 'play') {
+  const inPlay = state.activeMenu === 'play' && state.popupOpen !== false;
+  if (inPlay) {
     if (key === 'ArrowUp' || lower === 'k') return { type: 'mode_step', delta: -1 };
     if (key === 'ArrowDown' || lower === 'j') return { type: 'mode_step', delta: 1 };
     if (key >= '1' && key <= '4') return { type: 'pick_mode', index: Number(key) - 1 };
   }
 
   if (key === 'Enter') {
-    return { type: 'activate_menu' };
+    return state.popupOpen === false ? { type: 'open_popup' } : { type: 'activate_menu' };
   }
 
   const menuId = MENU_HOTKEY_MAP.get(lower);

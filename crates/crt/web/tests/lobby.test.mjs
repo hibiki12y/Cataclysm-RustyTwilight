@@ -97,20 +97,27 @@ test('resolveLobbyKeyAction respects inputs, MOTD modal, F2, menus, and mode sel
   assert.deepEqual(resolveLobbyKeyAction({ key: 'r' }, {}), { type: 'select_menu', id: 'runs' });
   assert.deepEqual(resolveLobbyKeyAction({ key: 'a' }, {}), { type: 'select_menu', id: 'account' });
 
-  // Mode selection works only when activeMenu === 'play'.
-  assert.deepEqual(resolveLobbyKeyAction({ key: 'ArrowDown' }, { activeMenu: 'play' }), {
+  // Mode selection works only when activeMenu === 'play' and popupOpen !== false.
+  assert.deepEqual(resolveLobbyKeyAction({ key: 'ArrowDown' }, { activeMenu: 'play', popupOpen: true }), {
     type: 'mode_step',
     delta: 1,
   });
-  assert.deepEqual(resolveLobbyKeyAction({ key: 'ArrowUp' }, { activeMenu: 'play' }), {
+  assert.deepEqual(resolveLobbyKeyAction({ key: 'ArrowUp' }, { activeMenu: 'play', popupOpen: true }), {
     type: 'mode_step',
     delta: -1,
   });
-  assert.deepEqual(resolveLobbyKeyAction({ key: '3' }, { activeMenu: 'play' }), {
+  assert.deepEqual(resolveLobbyKeyAction({ key: '3' }, { activeMenu: 'play', popupOpen: true }), {
     type: 'pick_mode',
     index: 2,
   });
+  assert.equal(resolveLobbyKeyAction({ key: '3' }, { activeMenu: 'play', popupOpen: false }), null);
   assert.equal(resolveLobbyKeyAction({ key: '3' }, { activeMenu: 'watch' }), null);
+  assert.deepEqual(resolveLobbyKeyAction({ key: 'Escape' }, { popupOpen: true }), {
+    type: 'close_popup',
+  });
+  assert.deepEqual(resolveLobbyKeyAction({ key: 'Enter' }, { popupOpen: false }), {
+    type: 'open_popup',
+  });
 
   // MOTD modal closes cleanly on Esc, Enter, Space, or m.
   for (const k of ['Escape', 'Enter', ' ', 'm']) {
@@ -189,7 +196,7 @@ test('lobby.html satisfies strict CSP and zero unsafe DOM/form/script surfaces',
   assert.doesNotMatch(html, /<form\b/i, 'no <form> navigation surface');
   assert.match(html, /id="bn-title-hero"/);
   assert.match(html, /id="bn-menu-bar"/);
-  assert.match(html, /id="motd-modal"/);
+  assert.match(html, /id="motd-panel"/);
   assert.match(html, /id="bn-footer"/);
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
   assert.equal(scripts.length, 1);

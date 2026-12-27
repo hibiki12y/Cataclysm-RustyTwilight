@@ -8,34 +8,31 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
-    <title>Cataclysm: Rusty Twilight — Lobby</title>
+    <title>Cataclysm: Rusty Twilight</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="lobby.css" />
   </head>
   <body>
     <div id="lobby-app" class="lobby-shell">
-      <header class="bn-status-bar">
-        <div class="status-left">
-          <span id="conn-badge" class="status-conn status-idle">[○ 연결 중]</span>
-          <span id="capacity-bar" class="capacity-bar cap-good mono">[....................]</span>
-          <span id="capacity-label" class="mono">0 / 32 접속</span>
-          <span id="rooms-meta" class="muted mono">방 0 · 관전 0</span>
-          <span id="full-warning" class="full-warning" hidden></span>
-        </div>
+      <div class="bn-corner-util">
+        <span id="conn-badge" class="status-conn status-idle">[○ 연결 중]</span>
+        <span id="capacity-bar" class="capacity-bar cap-good mono">[....................]</span>
+        <span id="capacity-label" class="mono muted">0/32</span>
+        <span id="rooms-meta" class="muted mono" hidden>방 0 · 관전 0</span>
+        <span id="full-warning" class="full-warning" hidden></span>
+        <span class="bn-sep">·</span>
+        <span id="user-pill" class="user-pill mono" hidden></span>
+        <button id="btn-logout" class="corner-link" type="button" hidden>로그아웃</button>
+        <button id="lang-toggle" class="corner-link" type="button">F2: EN</button>
+      </div>
 
-        <div class="status-right">
-          <span id="user-pill" class="user-pill mono" hidden></span>
-          <button id="btn-logout" class="btn btn-ghost btn-sm" type="button" hidden>로그아웃</button>
-          <button id="lang-toggle" class="btn btn-ghost btn-sm" type="button">F2: EN</button>
-        </div>
-      </header>
-
-      <section id="bn-title-hero" class="bn-title-hero" aria-label="Cataclysm: Rusty Twilight">
-        <pre class="bn-ascii-title"><span id="bn-title-top" class="bn-title-top">   _________            __                   .__                                
+      <main class="bn-front-stage">
+        <section id="bn-title-hero" class="bn-title-hero" aria-label="Cataclysm: Rusty Twilight">
+          <pre class="bn-ascii-title"><span id="bn-title-top" class="bn-title-top">   _________            __                   .__                                
    \_   ___ \ _____   _/  |_ _____     ____  |  |   ___.__   ______  _____      
    /    \  \/ \__  \  \   __\\__  \  _/ ___\ |  |  &lt;   |  | /  ___/ /     \     
    \     \____ / __ \_ |  |   / __ \_\  \___ |  |__ \___  | \___ \ |  Y Y  \    
-    \______  /(____  / |__|  (____  / \___  &gt;|____/ / ____|/____  &gt;|__|_|  /    
+    \______  /(____  / |__|  (____  / \___  >|____/ / ____|/____  &gt;|__|_|  /    
            \/      \/             \/      \/        \/          \/       \/     </span>
 <span id="bn-title-sub" class="bn-title-sub">     _____           _           _____          _ _ _       _     _             
     |  __ \         | |         |_   _|        (_) (_)     | |   | |            
@@ -45,106 +42,57 @@
     |_|  \_\__,_|___/\__|\__, |   \_/  \_/\_/  |_|_|_|\__, |_| |_|\__|          
                           __/ |                        __/ |                    
                          |___/                        |___/                     </span></pre>
-        <div class="bn-version-line mono">
-          <span id="version-prefix">Version:</span>
-          <span id="version-badge">v0.210.0</span>
-          <span class="bn-sep">·</span>
-          <span id="brand-sub">BRIGHT NIGHTS WEBTILES LOBBY</span>
-        </div>
-      </section>
+          <div class="bn-version-line mono">
+            <span id="version-prefix">Version:</span>
+            <span id="version-badge">v0.210.0</span>
+            <span class="bn-sep">·</span>
+            <span id="brand-sub">BRIGHT NIGHTS WEBTILES</span>
+          </div>
+        </section>
 
-      <nav id="bn-menu-bar" class="bn-menu-bar" aria-label="Main menu">
-        <button class="bn-menu-btn" type="button" data-menu="motd">
-          <span class="bn-hotkey">[M]</span> <span class="bn-menu-label">공지</span>
-        </button>
-        <button class="bn-menu-btn" type="button" data-menu="play">
-          <span class="bn-hotkey">[N]</span> <span class="bn-menu-label">새 게임</span>
-        </button>
-        <button class="bn-menu-btn" type="button" data-menu="load">
-          <span class="bn-hotkey">[L]</span> <span class="bn-menu-label">이어하기</span>
-        </button>
-        <button class="bn-menu-btn" type="button" data-menu="watch">
-          <span class="bn-hotkey">[W]</span> <span class="bn-menu-label">실시간 관전</span>
-          <span id="menu-watch-count" class="bn-menu-count">(0)</span>
-        </button>
-        <button class="bn-menu-btn" type="button" data-menu="chat">
-          <span class="bn-hotkey">[C]</span> <span class="bn-menu-label">로비 채팅</span>
-        </button>
-        <button class="bn-menu-btn" type="button" data-menu="runs">
-          <span class="bn-hotkey">[R]</span> <span class="bn-menu-label">최근 기록</span>
-        </button>
-        <button class="bn-menu-btn" type="button" data-menu="account">
-          <span class="bn-hotkey">[A]</span> <span class="bn-menu-label">계정</span>
-        </button>
-      </nav>
-
-      <main class="lobby-grid">
-        <aside class="lobby-left">
-          <section id="auth-card" class="bn-frame">
-            <span id="auth-title" class="bn-frame-title">계정 입장</span>
-            <div class="frame-head-row">
-              <div class="tab-group">
-                <button id="tab-login" class="tab-btn active" type="button">로그인</button>
-                <button id="tab-register" class="tab-btn" type="button">가입</button>
+        <div id="bn-submenu-stage" class="bn-submenu-stage">
+          <section id="motd-panel" class="bn-popup bn-popup-wide" hidden>
+            <span id="motd-modal-title" class="bn-frame-title">공지 · MOTD</span>
+            <div class="popup-scroll">
+              <div class="motd-section">
+                <div id="motd-modal-server-label" class="motd-section-head">서버 공지</div>
+                <div id="motd-modal-text" class="motd-server-text"></div>
               </div>
-              <span class="muted small-tag mono">AUTH</span>
+              <div class="motd-section">
+                <div id="motd-modal-cap-label" class="motd-section-head">접속 현황</div>
+                <div id="motd-modal-cap" class="mono"></div>
+              </div>
+              <div class="motd-section">
+                <div id="motd-modal-keys-label" class="motd-section-head">단축키 안내</div>
+                <div id="motd-modal-keys" class="motd-keys-grid mono"></div>
+              </div>
             </div>
-            <div class="frame-body auth-fields">
-              <label class="field-label" for="input-username" id="label-username">아이디 (영문·숫자 2~24자)</label>
-              <input
-                id="input-username"
-                class="text-input mono"
-                type="text"
-                maxlength="24"
-                autocomplete="username"
-                spellcheck="false"
-              />
-              <label class="field-label" for="input-password" id="label-password">비밀번호 (4자 이상)</label>
-              <input
-                id="input-password"
-                class="text-input mono"
-                type="password"
-                maxlength="128"
-                autocomplete="current-password"
-              />
-              <div id="auth-error" class="inline-error" hidden></div>
-              <button id="btn-auth-submit" class="btn btn-accent btn-block" type="button">로그인</button>
-              <p id="auth-hint" class="muted small-note">
-                게스트 상태에서도 진행 중인 게임을 실시간 관전하고 채팅을 볼 수 있습니다.
-              </p>
+            <div class="popup-foot">
+              <button id="btn-motd-close" class="btn btn-ghost btn-sm" type="button">[Esc] 닫기</button>
             </div>
           </section>
 
-          <section id="resume-card" class="bn-frame bn-frame-live" hidden>
-            <span id="resume-title" class="bn-frame-title">진행 중인 내 게임</span>
-            <div class="frame-body">
-              <div class="resume-head">
-                <span id="resume-badge" class="badge badge-live">[LIVE]</span>
-                <div id="resume-info" class="resume-info mono"></div>
-              </div>
-              <button id="btn-resume-room" class="btn btn-accent btn-block" type="button">게임으로 복귀</button>
-            </div>
-          </section>
-
-          <section id="play-card" class="bn-frame bn-frame-play">
-            <span id="play-title" class="bn-frame-title">새 게임 · NEW GAME</span>
-            <div class="frame-head-row">
-              <span id="play-subhint" class="muted small-tag">↑/↓ 선택 · Enter 시작</span>
+          <section id="play-card" class="bn-popup bn-popup-menu" hidden>
+            <span id="play-title" class="bn-frame-title">새 게임</span>
+            <div class="popup-meta-row">
+              <span id="play-subhint" class="muted small-tag">↑/↓ 선택 · 1-4 · Enter</span>
               <span id="play-user-hint" class="muted small-tag mono"></span>
             </div>
-            <div class="frame-body frame-scroll">
+            <div class="popup-scroll">
               <div id="mode-list" class="mode-list"></div>
               <div class="launch-options">
-                <label class="field-label" for="input-seed" id="label-seed">시드 (선택, 새 게임용 숫자)</label>
-                <input
-                  id="input-seed"
-                  class="text-input mono"
-                  type="text"
-                  inputmode="numeric"
-                  maxlength="20"
-                  placeholder="random"
-                  spellcheck="false"
-                />
+                <div class="launch-seed-row">
+                  <label class="field-label" for="input-seed" id="label-seed">시드</label>
+                  <input
+                    id="input-seed"
+                    class="text-input text-input-inline mono"
+                    type="text"
+                    inputmode="numeric"
+                    maxlength="20"
+                    placeholder="random"
+                    spellcheck="false"
+                  />
+                </div>
                 <label class="check-row">
                   <input id="chk-fresh" type="checkbox" />
                   <span id="label-fresh">기존 저장 삭제 후 새 게임</span>
@@ -160,11 +108,24 @@
               </div>
             </div>
           </section>
-        </aside>
 
-        <div class="lobby-right">
-          <section id="games-panel" class="bn-frame panel-games">
-            <span id="games-title" class="bn-frame-title">현재 플레이 중 · NOW PLAYING</span>
+          <section id="resume-card" class="bn-popup bn-popup-menu" hidden>
+            <span id="resume-title" class="bn-frame-title">이어하기</span>
+            <div class="popup-scroll">
+              <div id="resume-active-box" class="resume-active-box" hidden>
+                <div class="resume-head">
+                  <span id="resume-badge" class="badge badge-live">[LIVE]</span>
+                  <span id="resume-info" class="resume-info mono"></span>
+                </div>
+                <button id="btn-resume-room" class="btn btn-accent btn-block" type="button">» 게임으로 복귀</button>
+              </div>
+              <div id="saved-modes-list" class="saved-modes-list"></div>
+              <div id="resume-empty" class="empty-state empty-compact" hidden>저장된 게임이 없습니다.</div>
+            </div>
+          </section>
+
+          <section id="games-panel" class="bn-popup bn-popup-table" hidden>
+            <span id="games-title" class="bn-frame-title">실시간 관전 · NOW PLAYING</span>
             <div class="frame-head-row">
               <div class="head-left">
                 <span id="games-count" class="badge badge-dim mono">0</span>
@@ -178,7 +139,7 @@
                 spellcheck="false"
               />
             </div>
-            <div class="table-wrap">
+            <div class="table-wrap popup-scroll">
               <table class="games-table">
                 <thead>
                   <tr>
@@ -195,68 +156,110 @@
                 <tbody id="games-tbody"></tbody>
               </table>
               <div id="games-empty" class="empty-state">
-                현재 진행 중인 게임이 없습니다. 로그인 후 왼쪽에서 새 게임을 시작하세요.
+                현재 진행 중인 게임이 없습니다. 로그인 후 새 게임을 시작하세요.
               </div>
             </div>
           </section>
 
-          <section class="lobby-bottom">
-            <div id="chat-panel" class="bn-frame panel-chat">
-              <span id="chat-title" class="bn-frame-title">로비 채팅 · LOBBY CHAT</span>
-              <div class="frame-head-row">
-                <span id="chat-hint" class="muted small-tag"></span>
-              </div>
-              <ul id="chat-log" class="chat-log"></ul>
-              <div class="chat-compose">
-                <input
-                  id="chat-input"
-                  class="text-input"
-                  type="text"
-                  maxlength="300"
-                  placeholder="로그인 후 채팅할 수 있습니다."
-                  disabled
-                />
-                <button id="btn-chat-send" class="btn btn-accent btn-sm" type="button" disabled>전송</button>
-              </div>
-              <div id="chat-error" class="inline-error chat-error" hidden></div>
+          <section id="chat-panel" class="bn-popup bn-popup-wide" hidden>
+            <span id="chat-title" class="bn-frame-title">로비 채팅</span>
+            <div class="frame-head-row">
+              <span id="chat-hint" class="muted small-tag"></span>
             </div>
+            <ul id="chat-log" class="chat-log popup-scroll"></ul>
+            <div class="chat-compose">
+              <input
+                id="chat-input"
+                class="text-input"
+                type="text"
+                maxlength="300"
+                placeholder="로그인 후 채팅할 수 있습니다."
+                disabled
+              />
+              <button id="btn-chat-send" class="btn btn-accent btn-sm" type="button" disabled>전송</button>
+            </div>
+            <div id="chat-error" class="inline-error chat-error" hidden></div>
+          </section>
 
-            <div id="morgue-panel" class="bn-frame panel-morgue">
-              <span id="morgue-title" class="bn-frame-title">최근 기록 · RECENT RUNS</span>
-              <ul id="morgue-log" class="morgue-log"></ul>
-              <div id="morgue-empty" class="empty-state empty-compact">아직 기록이 없습니다.</div>
+          <section id="morgue-panel" class="bn-popup bn-popup-mid" hidden>
+            <span id="morgue-title" class="bn-frame-title">최근 기록</span>
+            <ul id="morgue-log" class="morgue-log popup-scroll"></ul>
+            <div id="morgue-empty" class="empty-state empty-compact">아직 기록이 없습니다.</div>
+          </section>
+
+          <section id="auth-card" class="bn-popup bn-popup-auth" hidden>
+            <span id="auth-title" class="bn-frame-title">계정</span>
+            <div id="auth-guest-view">
+              <div class="frame-head-row">
+                <div class="tab-group">
+                  <button id="tab-login" class="tab-btn active" type="button">로그인</button>
+                  <button id="tab-register" class="tab-btn" type="button">가입</button>
+                </div>
+                <span class="muted small-tag mono">AUTH</span>
+              </div>
+              <div class="frame-body auth-fields">
+                <label class="field-label" for="input-username" id="label-username">아이디 (영문·숫자 2~24자)</label>
+                <input
+                  id="input-username"
+                  class="text-input mono"
+                  type="text"
+                  maxlength="24"
+                  autocomplete="username"
+                  spellcheck="false"
+                />
+                <label class="field-label" for="input-password" id="label-password">비밀번호 (4자 이상)</label>
+                <input
+                  id="input-password"
+                  class="text-input mono"
+                  type="password"
+                  maxlength="128"
+                  autocomplete="current-password"
+                />
+                <div id="auth-error" class="inline-error" hidden></div>
+                <button id="btn-auth-submit" class="btn btn-accent btn-block" type="button">로그인</button>
+                <p id="auth-hint" class="muted small-note">
+                  게스트 상태에서도 실시간 관전과 채팅 열람이 가능합니다.
+                </p>
+              </div>
+            </div>
+            <div id="auth-user-view" class="frame-body" hidden>
+              <div id="auth-user-summary" class="mono auth-user-summary"></div>
+              <button id="btn-account-logout" class="btn btn-danger btn-block" type="button">로그아웃</button>
             </div>
           </section>
         </div>
+
+        <nav id="bn-menu-bar" class="bn-menu-bar" aria-label="Main menu">
+          <button class="bn-menu-btn" type="button" data-menu="motd">
+            <span class="bn-hotkey">[M]</span> <span class="bn-menu-label">공지</span>
+          </button>
+          <button class="bn-menu-btn" type="button" data-menu="play">
+            <span class="bn-hotkey">[N]</span> <span class="bn-menu-label">새 게임</span>
+          </button>
+          <button class="bn-menu-btn" type="button" data-menu="load">
+            <span class="bn-hotkey">[L]</span> <span class="bn-menu-label">이어하기</span>
+            <span id="menu-load-flag" class="bn-menu-live" hidden>●</span>
+          </button>
+          <button class="bn-menu-btn" type="button" data-menu="watch">
+            <span class="bn-hotkey">[W]</span> <span class="bn-menu-label">실시간 관전</span>
+            <span id="menu-watch-count" class="bn-menu-count">(0)</span>
+          </button>
+          <button class="bn-menu-btn" type="button" data-menu="chat">
+            <span class="bn-hotkey">[C]</span> <span class="bn-menu-label">로비 채팅</span>
+          </button>
+          <button class="bn-menu-btn" type="button" data-menu="runs">
+            <span class="bn-hotkey">[R]</span> <span class="bn-menu-label">최근 기록</span>
+          </button>
+          <button class="bn-menu-btn" type="button" data-menu="account">
+            <span class="bn-hotkey">[A]</span> <span class="bn-menu-label">계정</span>
+          </button>
+        </nav>
       </main>
 
       <footer id="bn-footer" class="bn-footer">
         <div id="motd-text" class="bn-footer-notice"></div>
         <div id="bn-tip-line" class="bn-footer-tip" title="클릭하여 다음 팁 보기"></div>
       </footer>
-    </div>
-
-    <div id="motd-modal" class="overlay-backdrop" hidden>
-      <div class="motd-dialog" role="dialog" aria-modal="true" aria-labelledby="motd-modal-title">
-        <span id="motd-modal-title" class="bn-frame-title">MOTD / 공지</span>
-        <div class="motd-dialog-body">
-          <div class="motd-section">
-            <div id="motd-modal-server-label" class="motd-section-head">서버 공지</div>
-            <div id="motd-modal-text" class="motd-server-text"></div>
-          </div>
-          <div class="motd-section">
-            <div id="motd-modal-cap-label" class="motd-section-head">접속 현황</div>
-            <div id="motd-modal-cap" class="mono"></div>
-          </div>
-          <div class="motd-section">
-            <div id="motd-modal-keys-label" class="motd-section-head">단축키 안내</div>
-            <div id="motd-modal-keys" class="motd-keys-grid mono"></div>
-          </div>
-        </div>
-        <div class="motd-dialog-actions">
-          <button id="btn-motd-close" class="btn btn-accent btn-block" type="button">Esc / Enter 닫기</button>
-        </div>
-      </div>
     </div>
 
     <script type="module" src="lobby.js"></script>

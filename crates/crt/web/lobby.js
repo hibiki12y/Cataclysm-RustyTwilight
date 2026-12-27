@@ -1,11 +1,11 @@
 /**
- * Cataclysm: Bright Nights title front-page & WebTiles multi-user lobby controller (`lobby.html`).
+ * Cataclysm: Bright Nights main-menu style front page & WebTiles lobby controller (`lobby.html`).
  *
+ * Mirrors `src/main_menu.cpp`: large ASCII title, single floating curses submenu
+ * popup above the centered horizontal menu bar, and white-ruled footer with
+ * notice + tip of the day (or yellow selected mode hint).
  * Uses safe DOM construction exclusively (`createElement` + `textContent`).
  * Uses CSS classes and ASCII bars instead of inline CSS properties or raw HTML sinks.
- * Supports guest live spectating, account register/login/logout, per-mode save
- * resume/fresh launch, ASCII 32-user capacity bar, BN menu hotkeys, MOTD modal,
- * tip of the day, lobby chat, and morgue feed.
  */
 
 import {
@@ -62,9 +62,23 @@ const els = {
   versionBadge: document.getElementById('version-badge'),
   brandSub: document.getElementById('brand-sub'),
   bnMenuBar: document.getElementById('bn-menu-bar'),
+  menuLoadFlag: document.getElementById('menu-load-flag'),
   menuWatchCount: document.getElementById('menu-watch-count'),
+  motdPanel: document.getElementById('motd-panel'),
+  motdModalTitle: document.getElementById('motd-modal-title'),
+  motdModalServerLabel: document.getElementById('motd-modal-server-label'),
+  motdModalText: document.getElementById('motd-modal-text'),
+  motdModalCapLabel: document.getElementById('motd-modal-cap-label'),
+  motdModalCap: document.getElementById('motd-modal-cap'),
+  motdModalKeysLabel: document.getElementById('motd-modal-keys-label'),
+  motdModalKeys: document.getElementById('motd-modal-keys'),
+  btnMotdClose: document.getElementById('btn-motd-close'),
   authCard: document.getElementById('auth-card'),
   authTitle: document.getElementById('auth-title'),
+  authGuestView: document.getElementById('auth-guest-view'),
+  authUserView: document.getElementById('auth-user-view'),
+  authUserSummary: document.getElementById('auth-user-summary'),
+  btnAccountLogout: document.getElementById('btn-account-logout'),
   tabLogin: document.getElementById('tab-login'),
   tabRegister: document.getElementById('tab-register'),
   labelUsername: document.getElementById('label-username'),
@@ -76,8 +90,11 @@ const els = {
   authHint: document.getElementById('auth-hint'),
   resumeCard: document.getElementById('resume-card'),
   resumeTitle: document.getElementById('resume-title'),
+  resumeActiveBox: document.getElementById('resume-active-box'),
   resumeInfo: document.getElementById('resume-info'),
   btnResumeRoom: document.getElementById('btn-resume-room'),
+  savedModesList: document.getElementById('saved-modes-list'),
+  resumeEmpty: document.getElementById('resume-empty'),
   playCard: document.getElementById('play-card'),
   playTitle: document.getElementById('play-title'),
   playSubhint: document.getElementById('play-subhint'),
@@ -120,15 +137,6 @@ const els = {
   morgueEmpty: document.getElementById('morgue-empty'),
   motdText: document.getElementById('motd-text'),
   bnTipLine: document.getElementById('bn-tip-line'),
-  motdModal: document.getElementById('motd-modal'),
-  motdModalTitle: document.getElementById('motd-modal-title'),
-  motdModalServerLabel: document.getElementById('motd-modal-server-label'),
-  motdModalText: document.getElementById('motd-modal-text'),
-  motdModalCapLabel: document.getElementById('motd-modal-cap-label'),
-  motdModalCap: document.getElementById('motd-modal-cap'),
-  motdModalKeysLabel: document.getElementById('motd-modal-keys-label'),
-  motdModalKeys: document.getElementById('motd-modal-keys'),
-  btnMotdClose: document.getElementById('btn-motd-close'),
 };
 
 const menuButtons = /** @type {HTMLButtonElement[]} */ (
@@ -162,12 +170,12 @@ let reconnectAttempts = 0;
 /** @type {string | null} */
 let pendingFreshMode = null;
 
-// BN front-page navigation state.
+// BN main-menu state: only one submenu popup visible above the menu bar; Esc reveals stark title.
 let activeMenu = 'account';
+let popupOpen = true;
 let selectedModeIdx = 0;
 /** @type {number | null} */
 let hoveredModeIdx = null;
-let motdOpen = false;
 let tipIndex = new Date().getDate();
 
 function tr(ko, en) {
@@ -193,7 +201,7 @@ function clearElement(node) {
 function defaultMotdText() {
   return tr(
     '버그·제안은 공지(M)를 확인하세요 — Cataclysm: Rusty Twilight 다중 접속 로비 (최대 32명)',
-    'Check MOTD (M) for notices — Cataclysm: Rusty Twilight WebTiles Lobby (up to 32 users)',
+    'Bugs? Suggestions? Press M for MOTD — Cataclysm: Rusty Twilight WebTiles Lobby (up to 32 users)',
   );
 }
 
@@ -210,9 +218,10 @@ function renderStaticText() {
   document.documentElement.lang = lang;
   els.langToggle.textContent = lang === 'ko' ? 'F2: EN' : 'F2: KO';
   els.btnLogout.textContent = tr('로그아웃', 'Logout');
-  els.versionPrefix.textContent = tr('버전:', 'Version:');
-  els.brandSub.textContent = tr('BRIGHT NIGHTS WEBTILES 로비', 'BRIGHT NIGHTS WEBTILES LOBBY');
-  els.authTitle.textContent = tr('계정 입장', 'ACCOUNT');
+  els.btnAccountLogout.textContent = tr('로그아웃', 'Logout');
+  els.versionPrefix.textContent = tr('Version:', 'Version:');
+  els.brandSub.textContent = tr('BRIGHT NIGHTS WEBTILES', 'BRIGHT NIGHTS WEBTILES');
+  els.authTitle.textContent = tr('계정', 'ACCOUNT');
   els.tabLogin.textContent = tr('로그인', 'Sign in');
   els.tabRegister.textContent = tr('가입', 'Register');
   els.labelUsername.textContent = tr('아이디 (영문·숫자 2~24자)', 'Username (2-24 ASCII chars)');
@@ -220,18 +229,19 @@ function renderStaticText() {
   els.btnAuthSubmit.textContent =
     authMode === 'login' ? tr('로그인', 'Sign in') : tr('계정 생성', 'Create account');
   els.authHint.textContent = tr(
-    '게스트 상태에서도 진행 중인 게임을 실시간 관전하고 채팅을 볼 수 있습니다.',
+    '게스트 상태에서도 실시간 관전과 채팅 열람이 가능합니다.',
     'Guests can watch live games and read lobby chat without signing in.',
   );
-  els.resumeTitle.textContent = tr('진행 중인 내 게임', 'YOUR ACTIVE GAME');
-  els.btnResumeRoom.textContent = tr('게임으로 복귀', 'Resume game');
-  els.playTitle.textContent = tr('새 게임 · NEW GAME', 'NEW GAME');
+  els.resumeTitle.textContent = tr('이어하기', 'LOAD / RESUME');
+  els.btnResumeRoom.textContent = tr('» 게임으로 복귀', '» Resume active game');
+  els.resumeEmpty.textContent = tr('저장된 게임이 없습니다.', 'No saved games found.');
+  els.playTitle.textContent = tr('새 게임', 'NEW GAME');
   els.playSubhint.textContent = tr('↑/↓ 선택 · 1-4 · Enter', '↑/↓ pick · 1-4 · Enter');
-  els.labelSeed.textContent = tr('시드 (선택, 새 게임용 숫자)', 'Seed (optional integer)');
+  els.labelSeed.textContent = tr('시드', 'Seed');
   els.labelFresh.textContent = tr('기존 저장 삭제 후 새 게임', 'Erase save & start fresh');
   els.btnFreshYes.textContent = tr('확인', 'Confirm');
   els.btnFreshNo.textContent = tr('취소', 'Cancel');
-  els.gamesTitle.textContent = tr('현재 플레이 중 · NOW PLAYING', 'NOW PLAYING');
+  els.gamesTitle.textContent = tr('실시간 관전 · NOW PLAYING', 'NOW PLAYING');
   els.gamesSubhint.textContent = tr('실시간 관전', 'Live watch');
   els.filterInput.placeholder = tr('플레이어 / 모드 / 위치 검색', 'Filter player / mode / place');
   els.thPlayer.textContent = tr('플레이어', 'Player');
@@ -243,108 +253,30 @@ function renderStaticText() {
   els.thIdle.textContent = tr('활동', 'Idle');
   els.thAction.textContent = tr('입장', 'Join');
   els.gamesEmpty.textContent = tr(
-    '현재 진행 중인 게임이 없습니다. 로그인 후 왼쪽에서 새 게임을 시작하세요.',
-    'No games currently running. Sign in on the left to start a run.',
+    '현재 진행 중인 게임이 없습니다. 로그인 후 새 게임을 시작하세요.',
+    'No games currently running. Sign in to start a run.',
   );
-  els.chatTitle.textContent = tr('로비 채팅 · LOBBY CHAT', 'LOBBY CHAT');
+  els.chatTitle.textContent = tr('로비 채팅', 'LOBBY CHAT');
   els.btnChatSend.textContent = tr('전송', 'Send');
-  els.morgueTitle.textContent = tr('최근 기록 · RECENT RUNS', 'RECENT RUNS');
+  els.morgueTitle.textContent = tr('최근 기록', 'RECENT RUNS');
   els.morgueEmpty.textContent = tr('아직 기록이 없습니다.', 'No recent runs yet.');
   els.motdModalTitle.textContent = tr('공지 · MOTD', 'MOTD');
   els.motdModalServerLabel.textContent = tr('서버 공지', 'Server notice');
   els.motdModalCapLabel.textContent = tr('접속 현황', 'Server capacity');
   els.motdModalKeysLabel.textContent = tr('단축키 안내', 'Keyboard shortcuts');
-  els.btnMotdClose.textContent = tr('Esc / Enter 닫기', 'Esc / Enter Close');
+  els.btnMotdClose.textContent = tr('[Esc] 닫기', '[Esc] Close');
   els.bnTipLine.title = tr('클릭하여 다음 팁 보기', 'Click for next tip');
 }
 
-function renderMenuBar() {
-  for (const btn of menuButtons) {
-    const id = btn.dataset.menu || '';
-    const item = LOBBY_MENU_ITEMS.find((m) => m.id === id);
-    if (!item) continue;
-    const isActive = activeMenu === id;
-    btn.classList.toggle('is-active', isActive);
-    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-    const hotkey = btn.querySelector('.bn-hotkey');
-    const label = btn.querySelector('.bn-menu-label');
-    if (hotkey) hotkey.textContent = `[${item.key.toUpperCase()}]`;
-    if (label) label.textContent = tr(item.labelKo, item.labelEn);
-  }
-  if (els.menuWatchCount) {
-    els.menuWatchCount.textContent = `(${rooms.length})`;
-  }
-
-  // Highlight focused BN curses frame matching the active menu tab.
-  els.authCard.classList.toggle('is-focused', activeMenu === 'account' && !currentUser);
-  els.resumeCard.classList.toggle('is-focused', activeMenu === 'load' && Boolean(activeRoom));
-  els.playCard.classList.toggle('is-focused', activeMenu === 'play');
-  els.gamesPanel.classList.toggle('is-focused', activeMenu === 'watch');
-  els.chatPanel.classList.toggle('is-focused', activeMenu === 'chat');
-  els.morguePanel.classList.toggle('is-focused', activeMenu === 'runs');
-}
-
-function renderFooter() {
-  els.motdText.textContent = motd || defaultMotdText();
-  const modeHintIdx = hoveredModeIdx !== null ? hoveredModeIdx : activeMenu === 'play' ? selectedModeIdx : null;
-  if (modeHintIdx !== null && GAME_MODES[modeHintIdx]) {
-    const mode = GAME_MODES[modeHintIdx];
-    els.bnTipLine.textContent = `${mode.keyHint}) ${tr(mode.descKo, mode.descEn)}`;
-    els.bnTipLine.classList.add('is-mode-hint');
-  } else {
-    els.bnTipLine.textContent = `${tr('오늘의 팁', 'Tip of the day')}: ${pickTipOfTheDay(tipIndex, lang)}`;
-    els.bnTipLine.classList.remove('is-mode-hint');
-  }
-}
-
-function renderMotdModal() {
-  els.motdModal.hidden = !motdOpen;
-  if (!motdOpen) return;
-  els.motdModalText.textContent = motd || defaultMotdText();
-  const cap = formatCapacityBar(connectedUsers, maxUsers, 20);
-  const totalSpecs = rooms.reduce((acc, r) => acc + (Number(r.spectators) || 0), 0);
-  els.motdModalCap.textContent = `${cap.bar}  ${formatCapacity(connectedUsers, maxUsers, lang)}  (${tr(
-    `방 ${rooms.length} · 관전 ${totalSpecs}`,
-    `${rooms.length} rooms · ${totalSpecs} watching`,
-  )})`;
-
-  clearElement(els.motdModalKeys);
-  const shortcuts = [
-    ['← / →', tr('메뉴 이동', 'Move menu')],
-    ['M', tr('공지 열기 / 닫기', 'Open / close MOTD')],
-    ['N', tr('새 게임 · 모드 선택', 'New Game / modes')],
-    ['L', tr('이어하기 / 방 복귀', 'Load / resume room')],
-    ['W', tr('실시간 관전 목록', 'Live games list')],
-    ['C', tr('로비 채팅 입력', 'Focus lobby chat')],
-    ['R', tr('최근 기록 패널', 'Recent runs panel')],
-    ['A', tr('계정 로그인 / 로그아웃', 'Account / sign out')],
-    ['↑/↓ 1-4', tr('게임 모드 선택', 'Select game mode')],
-    ['F2', tr('한국어 / English', 'Toggle KO / EN')],
-    ['Esc', tr('창 닫기 / 입력 해제', 'Close / blur input')],
-  ];
-  for (const [k, desc] of shortcuts) {
-    const row = document.createElement('div');
-    row.className = 'motd-key-row';
-    const badge = document.createElement('span');
-    badge.className = 'motd-key-badge';
-    badge.textContent = k;
-    const text = document.createElement('span');
-    text.textContent = desc;
-    row.appendChild(badge);
-    row.appendChild(text);
-    els.motdModalKeys.appendChild(row);
-  }
-}
-
 function renderHeader() {
-  els.capacityLabel.textContent = formatCapacity(connectedUsers, maxUsers, lang);
+  els.capacityLabel.textContent = `${connectedUsers}/${maxUsers}`;
   const totalSpecs = rooms.reduce((acc, r) => acc + (Number(r.spectators) || 0), 0);
   els.roomsMeta.textContent = tr(
     `방 ${rooms.length} · 관전 ${totalSpecs}`,
     `${rooms.length} rooms · ${totalSpecs} watching`,
   );
 
-  const cap = formatCapacityBar(connectedUsers, maxUsers, 20);
+  const cap = formatCapacityBar(connectedUsers, maxUsers, 18);
   els.capacityBar.textContent = cap.bar;
   els.capacityBar.className = `capacity-bar mono cap-${cap.level}`;
 
@@ -361,7 +293,12 @@ function renderHeader() {
   }
 
   if (currentUser) {
-    els.authCard.hidden = true;
+    els.authGuestView.hidden = true;
+    els.authUserView.hidden = false;
+    els.authUserSummary.textContent = tr(
+      `로그인 계정: @${currentUser.name}`,
+      `Signed in as @${currentUser.name}`,
+    );
     els.userPill.hidden = false;
     els.userPill.textContent = `@${currentUser.name}`;
     els.btnLogout.hidden = false;
@@ -371,7 +308,8 @@ function renderHeader() {
     els.chatInput.placeholder = tr('메시지를 입력하고 Enter…', 'Type a message and press Enter…');
     els.chatHint.textContent = currentUser.name;
   } else {
-    els.authCard.hidden = false;
+    els.authGuestView.hidden = false;
+    els.authUserView.hidden = true;
     els.userPill.hidden = true;
     els.btnLogout.hidden = true;
     els.playUserHint.textContent = tr('로그인 필요', 'Sign in first');
@@ -382,13 +320,126 @@ function renderHeader() {
   }
 }
 
-function renderResumeCard() {
-  if (!currentUser || !activeRoom) {
-    els.resumeCard.hidden = true;
-    return;
+function renderPopupVisibility() {
+  const show = (id) => popupOpen && activeMenu === id;
+  els.motdPanel.hidden = !show('motd');
+  els.playCard.hidden = !show('play');
+  els.resumeCard.hidden = !show('load');
+  els.gamesPanel.hidden = !show('watch');
+  els.chatPanel.hidden = !show('chat');
+  els.morguePanel.hidden = !show('runs');
+  els.authCard.hidden = !show('account');
+}
+
+function renderMenuBar() {
+  for (const btn of menuButtons) {
+    const id = btn.dataset.menu || '';
+    const item = LOBBY_MENU_ITEMS.find((m) => m.id === id);
+    if (!item) continue;
+    const isActive = activeMenu === id;
+    btn.classList.toggle('is-active', isActive);
+    btn.setAttribute('aria-pressed', isActive && popupOpen ? 'true' : 'false');
+    const hotkey = btn.querySelector('.bn-hotkey');
+    const label = btn.querySelector('.bn-menu-label');
+    if (hotkey) hotkey.textContent = `[${item.key.toUpperCase()}]`;
+    if (label) label.textContent = tr(item.labelKo, item.labelEn);
   }
-  els.resumeCard.hidden = false;
-  els.resumeInfo.textContent = `${formatModeLabel(activeRoom.mode, lang)} · /play?room=${activeRoom.room_id}`;
+  if (els.menuWatchCount) {
+    els.menuWatchCount.textContent = `(${rooms.length})`;
+  }
+  if (els.menuLoadFlag) {
+    els.menuLoadFlag.hidden = !activeRoom;
+  }
+  renderPopupVisibility();
+}
+
+function renderFooter() {
+  els.motdText.textContent = motd || defaultMotdText();
+  const modeHintIdx =
+    hoveredModeIdx !== null
+      ? hoveredModeIdx
+      : popupOpen && activeMenu === 'play'
+        ? selectedModeIdx
+        : null;
+  if (modeHintIdx !== null && GAME_MODES[modeHintIdx]) {
+    const mode = GAME_MODES[modeHintIdx];
+    els.bnTipLine.textContent = `${mode.keyHint}) ${tr(mode.descKo, mode.descEn)}`;
+    els.bnTipLine.classList.add('is-mode-hint');
+  } else {
+    els.bnTipLine.textContent = `${tr('오늘의 팁', 'Tip of the day')}: ${pickTipOfTheDay(tipIndex, lang)}`;
+    els.bnTipLine.classList.remove('is-mode-hint');
+  }
+}
+
+function renderMotdContent() {
+  els.motdModalText.textContent = motd || defaultMotdText();
+  const cap = formatCapacityBar(connectedUsers, maxUsers, 20);
+  const totalSpecs = rooms.reduce((acc, r) => acc + (Number(r.spectators) || 0), 0);
+  els.motdModalCap.textContent = `${cap.bar}  ${formatCapacity(connectedUsers, maxUsers, lang)}  (${tr(
+    `방 ${rooms.length} · 관전 ${totalSpecs}`,
+    `${rooms.length} rooms · ${totalSpecs} watching`,
+  )})`;
+
+  clearElement(els.motdModalKeys);
+  const shortcuts = [
+    ['← / →', tr('메뉴 이동', 'Move menu')],
+    ['M', tr('공지 열기', 'Open MOTD')],
+    ['N', tr('새 게임 · 모드 선택', 'New Game / modes')],
+    ['L', tr('이어하기 / 방 복귀', 'Load / resume room')],
+    ['W', tr('실시간 관전 목록', 'Live games list')],
+    ['C', tr('로비 채팅 입력', 'Lobby chat')],
+    ['R', tr('최근 기록', 'Recent runs')],
+    ['A', tr('계정 로그인 / 로그아웃', 'Account / sign out')],
+    ['↑/↓ 1-4', tr('게임 모드 선택', 'Select game mode')],
+    ['F2', tr('한국어 / English', 'Toggle KO / EN')],
+    ['Esc', tr('팝업 닫기 (타이틀 화면)', 'Hide popup (title)')],
+  ];
+  for (const [k, desc] of shortcuts) {
+    const row = document.createElement('div');
+    row.className = 'motd-key-row';
+    const badge = document.createElement('span');
+    badge.className = 'motd-key-badge';
+    badge.textContent = k;
+    const text = document.createElement('span');
+    text.textContent = desc;
+    row.appendChild(badge);
+    row.appendChild(text);
+    els.motdModalKeys.appendChild(row);
+  }
+}
+
+function renderResumeCard() {
+  if (currentUser && activeRoom) {
+    els.resumeActiveBox.hidden = false;
+    els.resumeInfo.textContent = `${formatModeLabel(activeRoom.mode, lang)} · /play?room=${activeRoom.room_id}`;
+  } else {
+    els.resumeActiveBox.hidden = true;
+  }
+
+  clearElement(els.savedModesList);
+  const saved = saves.filter((s) => s.has_save || s.active);
+  for (const info of saved) {
+    const mode = GAME_MODES.find((m) => m.id === info.mode);
+    if (!mode) continue;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mode-item';
+    btn.disabled = !currentUser;
+    const head = document.createElement('div');
+    head.className = 'mode-head';
+    const title = document.createElement('span');
+    title.className = 'mode-title';
+    title.appendChild(document.createTextNode(`» ${tr(mode.labelKo, mode.labelEn)}`));
+    const badge = document.createElement('span');
+    badge.className = info.active ? 'badge badge-live' : 'badge badge-idle';
+    badge.textContent = info.active ? tr('실행 중', 'ACTIVE') : tr('저장됨', 'SAVED');
+    head.appendChild(title);
+    head.appendChild(badge);
+    btn.appendChild(head);
+    btn.addEventListener('click', () => launchMode(mode.id, false));
+    els.savedModesList.appendChild(btn);
+  }
+  els.resumeEmpty.hidden = Boolean(currentUser && activeRoom) || saved.length > 0;
 }
 
 function renderModes() {
@@ -430,13 +481,7 @@ function renderModes() {
 
     head.appendChild(title);
     head.appendChild(badge);
-
-    const desc = document.createElement('div');
-    desc.className = 'mode-desc';
-    desc.textContent = tr(mode.descKo, mode.descEn);
-
     btn.appendChild(head);
-    btn.appendChild(desc);
     btn.addEventListener('mouseenter', () => {
       hoveredModeIdx = idx;
       renderFooter();
@@ -448,6 +493,7 @@ function renderModes() {
     btn.addEventListener('click', () => {
       selectedModeIdx = idx;
       activeMenu = 'play';
+      popupOpen = true;
       onSelectMode(mode.id);
       renderMenuBar();
       renderModes();
@@ -467,8 +513,8 @@ function renderRooms() {
     els.gamesEmpty.textContent = tr('검색 조건에 맞는 방이 없습니다.', 'No matching rooms.');
   } else if (filtered.length === 0) {
     els.gamesEmpty.textContent = tr(
-      '현재 진행 중인 게임이 없습니다. 로그인 후 왼쪽에서 새 게임을 시작하세요.',
-      'No games currently running. Sign in on the left to start a run.',
+      '현재 진행 중인 게임이 없습니다. 로그인 후 새 게임을 시작하세요.',
+      'No games currently running. Sign in to start a run.',
     );
   }
 
@@ -606,18 +652,19 @@ function renderAll() {
   renderRooms();
   renderChat();
   renderMorgue();
+  renderMotdContent();
   renderFooter();
-  renderMotdModal();
 }
 
-function selectMenu(id, activate = false) {
-  activeMenu = id;
-  if (id === 'motd') {
-    motdOpen = true;
+function selectMenu(id, activate = false, toggleIfSame = false) {
+  if (toggleIfSame && activeMenu === id && popupOpen) {
+    popupOpen = false;
     renderMenuBar();
-    renderMotdModal();
+    renderFooter();
     return;
   }
+  activeMenu = id;
+  popupOpen = true;
   if (id === 'load' && activate) {
     if (activeRoom) {
       navigateTo(`/play?room=${encodeURIComponent(activeRoom.room_id)}&role=player`);
@@ -637,21 +684,25 @@ function selectMenu(id, activate = false) {
     }
     if (!currentUser) {
       setBanner(els.playError, tr('먼저 로그인하세요.', 'Sign in first.'));
-      els.inputUsername.focus();
+      activeMenu = 'account';
+      renderMenuBar();
+      renderFooter();
+      queueMicrotask(() => els.inputUsername.focus());
+      return;
     }
-  }
-  if (id === 'watch' && activate) {
-    els.filterInput.focus();
-  }
-  if (id === 'chat' && activate && !els.chatInput.disabled) {
-    els.chatInput.focus();
-  }
-  if (id === 'account' && activate) {
-    if (!currentUser) els.inputUsername.focus();
-    else els.btnLogout.focus();
   }
   renderMenuBar();
   renderFooter();
+  if (id === 'watch' && activate) {
+    queueMicrotask(() => els.filterInput.focus());
+  } else if (id === 'chat' && activate && !els.chatInput.disabled) {
+    queueMicrotask(() => els.chatInput.focus());
+  } else if (id === 'account' && activate) {
+    queueMicrotask(() => {
+      if (!currentUser) els.inputUsername.focus();
+      else els.btnAccountLogout.focus();
+    });
+  }
 }
 
 function stepMenu(delta) {
@@ -659,6 +710,8 @@ function stepMenu(delta) {
   const base = idx >= 0 ? idx : 0;
   const next = (base + delta + LOBBY_MENU_ITEMS.length) % LOBBY_MENU_ITEMS.length;
   activeMenu = LOBBY_MENU_ITEMS[next].id;
+  popupOpen = true;
+  hoveredModeIdx = null;
   renderMenuBar();
   renderFooter();
 }
@@ -758,8 +811,8 @@ function connectLobbyWs() {
       renderModes();
       renderRooms();
       renderMorgue();
+      renderMotdContent();
       renderFooter();
-      renderMotdModal();
       if (msg.type === 'welcome') renderChat();
     } else if (msg.type === 'chat' && msg.message) {
       chatMessages.push(msg.message);
@@ -813,6 +866,7 @@ async function submitAuth() {
     els.inputPassword.value = '';
     currentUser = data.user;
     activeMenu = 'play';
+    popupOpen = true;
     saves = Array.isArray(data.saves) ? data.saves : [];
     activeRoom = data.active_room ?? null;
     await fetchStatus();
@@ -884,30 +938,44 @@ function sendChat() {
   els.chatInput.value = '';
 }
 
+async function doLogout() {
+  try {
+    await fetch('/api/lobby/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+    });
+  } catch {
+    // Proceed to clear local state cleanly.
+  }
+  currentUser = null;
+  activeRoom = null;
+  activeMenu = 'account';
+  popupOpen = true;
+  saves = [];
+  els.freshConfirm.hidden = true;
+  pendingFreshMode = null;
+  renderAll();
+  connectLobbyWs();
+}
+
 for (const btn of menuButtons) {
   btn.addEventListener('click', () => {
     const id = btn.dataset.menu || '';
     if (!id) return;
-    selectMenu(id, id === 'load');
+    selectMenu(id, false, true);
   });
 }
 
 els.bnTipLine.addEventListener('click', () => {
-  if (hoveredModeIdx !== null || activeMenu === 'play') return;
+  if (hoveredModeIdx !== null || (popupOpen && activeMenu === 'play')) return;
   tipIndex = (tipIndex + 1) % 1000;
   renderFooter();
 });
 
 els.btnMotdClose.addEventListener('click', () => {
-  motdOpen = false;
-  renderMotdModal();
-});
-
-els.motdModal.addEventListener('click', (e) => {
-  if (e.target === els.motdModal) {
-    motdOpen = false;
-    renderMotdModal();
-  }
+  popupOpen = false;
+  renderMenuBar();
+  renderFooter();
 });
 
 els.langToggle.addEventListener('click', () => {
@@ -942,24 +1010,8 @@ els.inputPassword.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') submitAuth();
 });
 
-els.btnLogout.addEventListener('click', async () => {
-  try {
-    await fetch('/api/lobby/logout', {
-      method: 'POST',
-      credentials: 'same-origin',
-    });
-  } catch {
-    // Proceed to clear local state cleanly.
-  }
-  currentUser = null;
-  activeRoom = null;
-  activeMenu = 'account';
-  saves = [];
-  els.freshConfirm.hidden = true;
-  pendingFreshMode = null;
-  renderAll();
-  connectLobbyWs();
-});
+els.btnLogout.addEventListener('click', doLogout);
+els.btnAccountLogout.addEventListener('click', doLogout);
 
 els.btnResumeRoom.addEventListener('click', () => {
   if (!activeRoom) return;
@@ -990,7 +1042,8 @@ window.addEventListener('keydown', (e) => {
   const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
   const action = resolveLobbyKeyAction(e, {
     inInput,
-    motdOpen,
+    popupOpen,
+    motdOpen: popupOpen && activeMenu === 'motd',
     freshConfirmOpen: !els.freshConfirm.hidden,
     activeMenu,
   });
@@ -1007,8 +1060,16 @@ window.addEventListener('keydown', (e) => {
       renderAll();
       break;
     case 'close_motd':
-      motdOpen = false;
-      renderMotdModal();
+    case 'close_popup':
+      popupOpen = false;
+      hoveredModeIdx = null;
+      renderMenuBar();
+      renderFooter();
+      break;
+    case 'open_popup':
+      popupOpen = true;
+      renderMenuBar();
+      renderFooter();
       break;
     case 'cancel_fresh':
       pendingFreshMode = null;
@@ -1028,7 +1089,7 @@ window.addEventListener('keydown', (e) => {
       }
       break;
     case 'select_menu':
-      selectMenu(action.id, action.id === 'load' || action.id === 'chat');
+      selectMenu(action.id, action.id === 'chat');
       break;
     case 'activate_menu':
       selectMenu(activeMenu, true);
