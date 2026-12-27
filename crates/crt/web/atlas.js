@@ -21,6 +21,8 @@ export const MAX_COLORKEY_PIXELS = 33_554_432;
 export const MAX_MARGIN_TILES = 8;
 export const MAX_ART_DEPTH = 2;
 export const MAX_ART_NODES = 256;
+export const MAX_CONCURRENT_SHEET_LOADS = 3;
+const DEFAULT_RETRY_DELAYS_MS = Object.freeze([250, 600, 1200]);
 
 const SAFE_SHEET_PATH_RE = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.png$/i;
 
@@ -676,6 +678,71 @@ function loadImage(url, signal) {
 }
 
 /**
+ * Sleeps for `ms` milliseconds while rejecting promptly if `signal` aborts.
+ * @param {number} ms
+ * @param {AbortSignal | undefined} signal
+ * @returns {Promise<void>}
+ */
+function sleepAbortable(ms, signal) {
+  if (signal?.aborted) {
+    return Promise.reject(makeAbortError());
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(makeAbortError());
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      if (signal) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      resolve();
+    }, ms);
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
+/**
+ * Loads an image URL with bounded retries and cache-busted query suffixes.
+ * @param {string} url
+ * @param {AbortSignal | undefined} signal
+ * @param {number} [maxAttempts=4]
+ * @param {readonly number[]} [retryDelaysMs=DEFAULT_RETRY_DELAYS_MS]
+ * @returns {Promise<any>}
+ */
+async function loadImageWithRetry(
+  url,
+  signal,
+  maxAttempts = 4,
+  retryDelaysMs = DEFAULT_RETRY_DELAYS_MS,
+) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
+    const targetUrl =
+      attempt === 0 ? url : `${url}${url.includes('?') ? '&' : '?'}r=${attempt}`;
+    try {
+      return await loadImage(targetUrl, signal);
+    } catch (err) {
+      if (signal?.aborted || attempt + 1 >= maxAttempts) {
+        throw err;
+      }
+      const delay = retryDelaysMs[attempt] ?? retryDelaysMs[retryDelaysMs.length - 1] ?? 1200;
+      await sleepAbortable(delay, signal);
+    }
+  }
+  throw new Error(`failed to load image: ${url}`);
+}
+
+/**
  * Multi-sheet sprite atlas with deterministic lookup and Canvas2D drawing.
  */
 export class TileAtlas {
@@ -716,7 +783,7 @@ export class TileAtlas {
   /**
    * Loads a tileset from the server's /gfx/<name>/ static route.
    * @param {string} [tilesetName=DEFAULT_TILESET]
-   * @param {{ baseUrl?: string, signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void }} [options={}]
+   * @param {{ baseUrl?: string, signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void, concurrency?: number, retryDelaysMs?: readonly number[] }} [options={}]
    * @returns {Promise<TileAtlas>}
    */
   static async load(tilesetName = DEFAULT_TILESET, options = {}) {
@@ -761,41 +828,70 @@ export class TileAtlas {
 
     /** @type {Map<string, { width: number, height: number, image: any }>} */
     const images = new Map();
-    await Promise.all(
-      planned.map(async ({ file, transparency }) => {
-        if (signal?.aborted) {
-          throw makeAbortError();
-        }
-        const img = await loadImage(`${prefix}/${encodeURIComponent(file)}`, signal);
-        if (signal?.aborted) {
-          throw makeAbortError();
-        }
-        const dims = validateSheetDimensions(
-          img.naturalWidth || img.width,
-          img.naturalHeight || img.height,
-          file,
-          transparency ? MAX_COLORKEY_DIMENSION : MAX_SHEET_DIMENSION,
-          transparency ? MAX_COLORKEY_PIXELS : MAX_SHEET_PIXELS,
-        );
-        totalPixels += dims.pixels;
-        if (totalPixels > MAX_TOTAL_ATLAS_PIXELS) {
-          throw new Error(`atlas pixel budget exceeded at ${file}`);
-        }
-        let image = img;
-        if (transparency) {
-          image = applyColorKey(img, transparency, file);
-        }
-        images.set(file, {
-          width: dims.width,
-          height: dims.height,
-          image,
-        });
-        loaded += 1;
-        if (!signal?.aborted && typeof options.onProgress === 'function') {
-          options.onProgress(loaded, total);
-        }
-      }),
+    const concurrency = Math.max(
+      1,
+      Math.min(
+        planned.length,
+        Number.isInteger(options.concurrency) && options.concurrency > 0
+          ? options.concurrency
+          : MAX_CONCURRENT_SHEET_LOADS,
+      ),
     );
+    const retryDelaysMs =
+      Array.isArray(options.retryDelaysMs) && options.retryDelaysMs.length > 0
+        ? options.retryDelaysMs
+        : DEFAULT_RETRY_DELAYS_MS;
+    let nextIdx = 0;
+    let failed = false;
+
+    const loadWorker = async () => {
+      while (!failed && nextIdx < planned.length) {
+        const { file, transparency } = planned[nextIdx++];
+        try {
+          if (signal?.aborted) {
+            throw makeAbortError();
+          }
+          const img = await loadImageWithRetry(
+            `${prefix}/${encodeURIComponent(file)}`,
+            signal,
+            4,
+            retryDelaysMs,
+          );
+          if (signal?.aborted) {
+            throw makeAbortError();
+          }
+          const dims = validateSheetDimensions(
+            img.naturalWidth || img.width,
+            img.naturalHeight || img.height,
+            file,
+            transparency ? MAX_COLORKEY_DIMENSION : MAX_SHEET_DIMENSION,
+            transparency ? MAX_COLORKEY_PIXELS : MAX_SHEET_PIXELS,
+          );
+          totalPixels += dims.pixels;
+          if (totalPixels > MAX_TOTAL_ATLAS_PIXELS) {
+            throw new Error(`atlas pixel budget exceeded at ${file}`);
+          }
+          let image = img;
+          if (transparency) {
+            image = applyColorKey(img, transparency, file);
+          }
+          images.set(file, {
+            width: dims.width,
+            height: dims.height,
+            image,
+          });
+          loaded += 1;
+          if (!signal?.aborted && typeof options.onProgress === 'function') {
+            options.onProgress(loaded, total);
+          }
+        } catch (err) {
+          failed = true;
+          throw err;
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: concurrency }, () => loadWorker()));
     if (signal?.aborted) {
       throw makeAbortError();
     }

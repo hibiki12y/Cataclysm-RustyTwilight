@@ -38,7 +38,7 @@ pub(crate) use state::{DEFAULT_MAX_USERS, MAX_LOBBY_USERS};
 use super::{
     elapsed_ms, http, parse_role, read_ws_into, reject_busy, reject_status, write_ws_loop, ws,
     AllowedHosts, ConnGuard, Outbound, ReadLoopCtx, Role, ScopeShutdown, ServerTimeouts,
-    StaticRoots, WebBind, WsFrameEvent, HTTP_READ_TIMEOUT, WRITE_TIMEOUT,
+    StaticRoots, WebBind, WsFrameEvent, HTTP_READ_TIMEOUT, STATIC_WRITE_TIMEOUT, WRITE_TIMEOUT,
 };
 use crate::{
     translate::{Languages, Locale},
@@ -903,6 +903,7 @@ fn handle_request<'scope, 'env: 'scope>(
             }
         }
         _ => {
+            let _ = stream.set_write_timeout(Some(STATIC_WRITE_TIMEOUT));
             let _ = http::serve_static_with_range(
                 &mut stream,
                 &req.method,

@@ -7,8 +7,10 @@ import { fileURLToPath } from 'node:url';
 import {
   connection,
   DEFAULT_TILESET,
+  MAX_CONCURRENT_SHEET_LOADS,
   parseTileConfig,
   Sprites,
+  TileAtlas,
   TILESETS,
   variant,
   vehicleRotation,
@@ -284,4 +286,77 @@ test('HitButton_iso captures unknownIndex and ASCIITileset parses multiple ASCII
   assert.ok(green !== null && red !== null && white !== null);
   assert.notEqual(green, white);
   assert.notEqual(red, white);
+});
+
+test('TileAtlas.load caps concurrent sheet loads and retries transient failures', async () => {
+  const origFetch = globalThis.fetch;
+  const origImage = globalThis.Image;
+  const sheets = ['sheet0.png', 'sheet1.png', 'sheet2.png', 'sheet3.png', 'sheet4.png'];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const seenUrls = [];
+  let sheet2FirstAttemptFailed = false;
+
+  globalThis.fetch = async (url) => {
+    assert.match(String(url), /\/tile_config\.json$/);
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          tile_info: [{ width: 32, height: 32 }],
+          'tiles-new': sheets.map((file, idx) => ({
+            file,
+            tiles: [{ id: `tile_${idx}`, fg: idx }],
+          })),
+        };
+      },
+    };
+  };
+
+  globalThis.Image = class FakeImage {
+    constructor() {
+      this.naturalWidth = 32;
+      this.naturalHeight = 32;
+      this.width = 32;
+      this.height = 32;
+      this.onload = null;
+      this.onerror = null;
+      this.decoding = '';
+    }
+    set src(url) {
+      if (!url) return;
+      seenUrls.push(url);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      queueMicrotask(() => {
+        inFlight -= 1;
+        if (url.includes('sheet2.png') && !url.includes('?r=')) {
+          sheet2FirstAttemptFailed = true;
+          this.onerror?.(new Error('transient QUIC reset'));
+          return;
+        }
+        this.onload?.();
+      });
+    }
+  };
+
+  try {
+    const progress = [];
+    const atlas = await TileAtlas.load(DEFAULT_TILESET, {
+      retryDelaysMs: [1, 1, 1],
+      onProgress(loaded, total) {
+        progress.push([loaded, total]);
+      },
+    });
+    assert.equal(atlas.sheets.length, 5);
+    assert.equal(sheet2FirstAttemptFailed, true);
+    assert.ok(seenUrls.some((u) => u.includes('sheet2.png?r=1')));
+    assert.ok(maxInFlight <= MAX_CONCURRENT_SHEET_LOADS, `expected <= ${MAX_CONCURRENT_SHEET_LOADS}, got ${maxInFlight}`);
+    assert.equal(progress.length, 5);
+    assert.deepEqual(progress[progress.length - 1], [5, 5]);
+  } finally {
+    globalThis.fetch = origFetch;
+    globalThis.Image = origImage;
+  }
 });

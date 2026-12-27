@@ -66,6 +66,8 @@ pub(super) const MAX_WATCHER_REFUSED: usize = 8;
 pub(super) const HTTP_READ_TIMEOUT: Duration = Duration::from_secs(5);
 pub(super) const WS_READ_TIMEOUT: Duration = Duration::from_millis(200);
 pub(super) const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// Extended write timeout for streaming multi-MB static assets (tileset PNG sheets, audio chunks).
+pub(super) const STATIC_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const WS_WRITE_DEADLINE: Duration = Duration::from_secs(2);
 const WS_PING_INTERVAL: Duration = Duration::from_secs(15);
 const WS_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -579,6 +581,7 @@ fn handle_connection(
         }
         return;
     }
+    let _ = stream.set_write_timeout(Some(STATIC_WRITE_TIMEOUT));
     let _ = http::serve_static_with_range(
         &mut stream,
         &req.method,
