@@ -101,7 +101,7 @@ pub(crate) struct Snapshot {
     pub messages: Vec<LogEntry>,
     /// Full BN 6-box character sheet, populated only when `mode == Mode::Character`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub character_sheet: Option<CharacterSheet>,
+    pub character_sheet: Option<Box<CharacterSheet>>,
     /// Sound cues heard during `action`. A front end plays them only when
     /// `action` is strictly greater than the last action it played.
     pub heard: Heard,
@@ -1694,7 +1694,11 @@ fn build_guide_label(game: &Session, language: Language) -> Option<String> {
     None
 }
 
-fn build_character_sheet(game: &Session, view: &View, language: Language) -> Option<CharacterSheet> {
+fn build_character_sheet(
+    game: &Session,
+    view: &View,
+    language: Language,
+) -> Option<Box<CharacterSheet>> {
     if game.mode != Mode::Character {
         return None;
     }
@@ -1873,7 +1877,7 @@ fn build_character_sheet(game: &Session, view: &View, language: Language) -> Opt
         })
         .collect();
 
-    Some(CharacterSheet {
+    Some(Box::new(CharacterSheet {
         name,
         profession,
         scenario,
@@ -1889,7 +1893,7 @@ fn build_character_sheet(game: &Session, view: &View, language: Language) -> Opt
         effects,
         skills,
         morale_causes,
-    })
+    }))
 }
 
 impl Snapshot {

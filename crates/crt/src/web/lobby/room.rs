@@ -127,6 +127,15 @@ fn non_empty_mtime(path: &Path) -> Option<SystemTime> {
     }
 }
 
+fn resolve_seed(seed: Option<u64>) -> Result<u64> {
+    if let Some(s) = seed {
+        return Ok(s);
+    }
+    let mut bytes = [0u8; 8];
+    super::auth::fill_random(&mut bytes)?;
+    Ok(u64::from_le_bytes(bytes))
+}
+
 /// Opens an existing save (preferring the newer of `campaign.json` and
 /// `autosave.json`, matching `docker/entrypoint.sh`) or starts a fresh session.
 pub(super) fn create_or_load_session<'a>(
@@ -174,14 +183,14 @@ pub(super) fn create_or_load_session<'a>(
             let mut game = match mode {
                 GameMode::Tutorial => Start::tutorial(data).prepare(data, Some(maps))?,
                 GameMode::Survival => Start {
-                    seed,
+                    seed: Some(resolve_seed(seed)?),
                     survivor: Some(Survivor::new(data)),
                     ..Start::default()
                 }
                 .prepare(data, Some(maps))?,
                 GameMode::Campaign => Start {
                     campaign: true,
-                    seed,
+                    seed: Some(resolve_seed(seed)?),
                     survivor: Some(Survivor::new(data)),
                     ..Start::default()
                 }
@@ -190,7 +199,7 @@ pub(super) fn create_or_load_session<'a>(
                     campaign: true,
                     wandering_hordes: true,
                     random_npcs: true,
-                    seed,
+                    seed: Some(resolve_seed(seed)?),
                     survivor: Some(Survivor::new(data)),
                     ..Start::default()
                 }

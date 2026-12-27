@@ -426,7 +426,7 @@ pub(super) struct WireSnapshot<'a> {
     #[serde(skip_serializing_if = "messages_is_empty")]
     messages: WireMessages<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    character_sheet: &'a Option<crate::view::snapshot::CharacterSheet>,
+    character_sheet: &'a Option<Box<crate::view::snapshot::CharacterSheet>>,
     heard: &'a Heard,
 }
 

@@ -219,14 +219,16 @@ pub(super) fn serve_lobby_on<'a>(
                         room_idle_reap,
                         started,
                     };
-                    scope.spawn(move || {
-                        let _ = catch_unwind(AssertUnwindSafe(move || {
-                            handle_request(
-                                stream, ctx, data, maps, data_dir, languages, auth, lobby,
-                                shutdown, scope, guard,
-                            );
-                        }));
-                    });
+                    let _ = thread::Builder::new()
+                        .stack_size(8 * 1024 * 1024)
+                        .spawn_scoped(scope, move || {
+                            let _ = catch_unwind(AssertUnwindSafe(move || {
+                                handle_request(
+                                    stream, ctx, data, maps, data_dir, languages, auth, lobby,
+                                    shutdown, scope, guard,
+                                );
+                            }));
+                        });
                 }
                 Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(20));
@@ -737,7 +739,9 @@ fn handle_request<'scope, 'env: 'scope>(
                 shutdown,
                 rx: room_rx,
             };
-            let spawn = thread::Builder::new().spawn_scoped(scope, move || {
+            let spawn = thread::Builder::new()
+                .stack_size(8 * 1024 * 1024)
+                .spawn_scoped(scope, move || {
                 let _registration = registration;
                 let _ = catch_unwind(AssertUnwindSafe(move || run_room(room_params)));
             });

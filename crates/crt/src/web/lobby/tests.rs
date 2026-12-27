@@ -698,6 +698,32 @@ fn lobby_coalesces_rapid_summary_and_watcher_bursts_without_losing_final_state()
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Checks that campaign lobby modes generate a random seed when callers omit
+/// `seed`, matching the web UI's blank `placeholder="random"` input.
+#[test]
+fn campaign_modes_accept_omitted_seed() {
+    let (data, maps) = world_data();
+    let dir = temp_dir("random-seed");
+    for (name, mode) in [
+        ("campaign", super::state::GameMode::Campaign),
+        ("hordes", super::state::GameMode::CampaignHordes),
+    ] {
+        let save_dir = dir.join(name);
+        let (session, _, _, _) = super::room::create_or_load_session(
+            data,
+            maps,
+            mode,
+            None,
+            true,
+            &save_dir,
+            crate::view::Language::Ko,
+        )
+        .expect("omitted seed should generate a random campaign seed");
+        assert!(session.mission.seed().is_some());
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[cfg(unix)]
 mod guest_tests {
     use super::*;
