@@ -1,0 +1,135 @@
+//! Scenario-only variants for BN records whose optional placements cross
+//! their declared bounds. Keep both the strict records and the original
+//! weighted chunk lists intact for older worlds.
+use super::{nested, Body, Extra, Index};
+use serde_json::{json, Value};
+
+/// Only the branches leading to a repaired leaf need a second name.
+fn scenario_chunk(id: &str) -> Option<String> {
+    matches!(
+        id,
+        "NC_res_backyard_3X3"
+            | "res_backyard_kayaks"
+            | "lab_maintenance_3x3_NS_open"
+            | "lab_spawn_7x7_wall_sw"
+            | "lab_spawn_7x7_wall_nw"
+            | "lab_spawn_7x7_sw_crossdoors_adapter"
+            | "lab_spawn_7x7_nw_crossdoors_adapter"
+            | "lab_spawn_7x7_crossdoors"
+            | "lab_room_7x7_crossdoors"
+    )
+    .then(|| format!("\0scenario/{id}"))
+}
+
+fn placements<'a>(body: &'a mut Value, key: &str) -> impl Iterator<Item = &'a mut Value> {
+    body.get_mut(key)
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+}
+
+fn redirect_rooms(body: &mut Value) -> bool {
+    let mut redirected = false;
+    for nest in placements(body, "place_nested") {
+        for chunk in placements(nest, "chunks") {
+            let name = if chunk.is_array() {
+                let Some(first) = chunk.get_mut(0) else {
+                    continue;
+                };
+                first
+            } else {
+                chunk
+            };
+            if let Some(id) = name.as_str().and_then(scenario_chunk) {
+                *name = Value::String(id);
+                redirected = true;
+            }
+        }
+    }
+    redirected
+}
+
+/// BN's jmapgen_objects ignores a placement whose first coordinate is
+/// already beyond the grid, even when it is part of a larger sibling map.
+fn omit_outside(body: &mut Value, key: &str, axis: &str, limit: u64) {
+    if let Some(rows) = body.get_mut(key).and_then(Value::as_array_mut) {
+        rows.retain(|row| {
+            let at = &row[axis];
+            !at.as_u64()
+                .or_else(|| at[0].as_u64())
+                .is_some_and(|n| n >= limit)
+        });
+    }
+}
+
+impl Index {
+    pub(in crate::mapgen::library) fn add_ruled_chunk(
+        &mut self,
+        id: &str,
+        body: Body,
+        weight: u32,
+    ) {
+        if let Some(alias) = scenario_chunk(id) {
+            let mut copy = body.value();
+            match id {
+                "res_backyard_kayaks" if copy["mapgensize"] == json!([3, 3]) => {
+                    omit_outside(&mut copy, "place_loot", "y", 3);
+                    omit_outside(&mut copy, "place_vehicles", "y", 3);
+                }
+                "lab_maintenance_3x3_NS_open" if copy["mapgensize"] == json!([3, 3]) => {
+                    // The trash roll starts inside the room but ends one tile past it.
+                    for loot in placements(&mut copy, "place_loot") {
+                        for axis in ["x", "y"] {
+                            if loot[axis] == json!([1, 3]) {
+                                loot[axis][1] = 2.into();
+                            }
+                        }
+                    }
+                }
+                "lab_room_7x7_crossdoors" => {
+                    // At normal density each kennel roll already produces at most
+                    // one pack. Keep its chance, pack size and all three positions.
+                    for spawn in placements(&mut copy, "place_monster") {
+                        if spawn["one_or_none"] == true && spawn.get("repeat").is_none() {
+                            if let Some(row) = spawn.as_object_mut() {
+                                row.remove("one_or_none");
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    redirect_rooms(&mut copy);
+                }
+            }
+            self.nested.add(&alias, Body::Value(copy), weight);
+        }
+        self.nested.add(id, body, weight);
+    }
+
+    /// Only scenario_record reads special variants from the ruled index.
+    pub(super) fn scenario_template(&self, entry: &Extra) -> Option<nested::Template> {
+        if self.nested.mode() != nested::Mode::Ruled {
+            return None;
+        }
+        let mut body = entry.body.value();
+        let mut changed = redirect_rooms(&mut body);
+        if entry.locations.first()?.0 == "mall_a_19" {
+            omit_outside(&mut body, "place_monster", "x", entry.size.0.into());
+            changed = true;
+        }
+        // BN still reads the deprecated "add" before "place_item". Several
+        // lots, including the car showroom, use it for ordinary appliances.
+        let row = body.as_object_mut()?;
+        if let Some(Value::Array(mut old)) = row.remove("add") {
+            if let Some(current) = row.remove("place_item") {
+                old.extend(current.as_array()?.iter().cloned());
+            }
+            row.insert("place_item".into(), Value::Array(old));
+            changed = true;
+        }
+        if !changed {
+            return None;
+        }
+        nested::Template::read_as(body, Some(entry.size), nested::Mode::Ruled)
+    }
+}

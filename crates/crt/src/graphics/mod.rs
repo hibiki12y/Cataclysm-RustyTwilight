@@ -536,26 +536,23 @@ impl Client {
                 silent = refusal.kind == Refused::WalkStopped;
                 let tr = |ko, en| self.language.text(ko, en);
                 self.error = Some(match (refusal.kind, self.language) {
-                    (Refused::Unreachable, _) => tr(
-                        "아는 지형에 이동 가능한 칸을 선택하세요.",
-                        "Choose a reachable tile on known terrain.",
-                    )
-                    .into(),
-                    (Refused::WalkStopped, _) => tr(
-                        "이동 중지. 앞쪽 상황을 확인하세요.",
-                        "Walk stopped. Check the way ahead.",
-                    )
-                    .into(),
-                    (Refused::Gone, _) => tr(
-                        "목록이 바뀌었습니다. 다시 고르세요.",
-                        "The list has changed. Choose again.",
-                    )
-                    .into(),
-                    (Refused::ReadOnly, _) => tr(
-                        "관전자 모드에서는 조작할 수 없습니다.",
-                        "Watch mode is read-only.",
-                    )
-                    .into(),
+                    (
+                        Refused::Unreachable
+                        | Refused::WalkStopped
+                        | Refused::Gone
+                        | Refused::NoVehicleToGrab
+                        | Refused::NoWayDown
+                        | Refused::NoWayUp
+                        | Refused::ReadOnly,
+                        language,
+                    ) => View {
+                        language,
+                        color: false,
+                    }
+                    .refusal(refusal.kind)
+                    .1
+                    .trim_start()
+                    .to_owned(),
                     (Refused::Slot, _) => {
                         eprintln!("slot error: {:#}", refusal.detail);
                         tr(

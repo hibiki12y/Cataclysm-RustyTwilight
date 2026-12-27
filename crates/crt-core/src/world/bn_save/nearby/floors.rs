@@ -502,7 +502,7 @@ impl<'a> World<'a> {
     /// Regenerate the immutable source of a preloaded zone. All live item
     /// instances, weather, residents and vehicles are checked separately.
     pub(in crate::world) fn native_source(&self, id: &str) -> Result<Self> {
-        if id == "valley" {
+        if id == self.initial_zone_id() {
             let mut start = self.clone();
             if !self.zones.initial_losses.is_empty() {
                 start
@@ -533,10 +533,14 @@ impl<'a> World<'a> {
         {
             return None;
         }
-        let start = self.zone_map("valley")?.native.as_ref()?.origin;
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
         let [x, y, _] = self.map.native.as_ref()?.origin;
         let z = self.level_coord()?.neighbor(dir)?.z;
-        let id = name([x, y, i32::from(z)], start);
+        let id = self.native_zone_name([x, y, i32::from(z)], start);
         let zone = self.zones.parked.get(&id)?;
         let at = closest(&zone.map, self.player, dir.opposite(), self.distance)?;
         if self.vehicle_in_zone(&id, at).is_some()

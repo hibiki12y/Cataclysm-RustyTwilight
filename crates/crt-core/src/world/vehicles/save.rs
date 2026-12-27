@@ -101,7 +101,7 @@ impl World<'_> {
                     && fleet.native_passenger.as_ref().map_or(rides, |p| {
                         saved.boarded == Some(p.vehicle)
                             && p.position == self.player
-                            && self.active_zone() == "valley"
+                            && self.active_zone() == self.initial_zone_id()
                             || rides && self.elapsed_moves() > 0
                     })
             } else {

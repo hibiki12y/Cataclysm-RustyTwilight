@@ -360,12 +360,15 @@ impl Language {
 
     /// The two opening objectives can be in different regions. Resolve the
     /// actual site before describing its direction from the player's region.
-    fn opening_status(self, game: &Mission, goal: &Goal) -> &'static str {
+    fn opening_status(self, game: &Mission, id: &str, goal: &Goal) -> &'static str {
         let target = match goal {
             Goal::Visit(id) => id,
             Goal::Assignment(job) => &job.map,
             _ => return self.text("소지품에 추가", "Pick up"),
         };
+        if game.scenario_world() {
+            return self.scenario_bearing(game, id);
+        }
         let Some(at) = game.campaign.as_ref().and_then(|c| {
             c.field_route
                 .iter()
@@ -377,22 +380,51 @@ impl Language {
         self.region_bearing(game.region_coord(), at)
     }
 
+    fn scenario_bearing(self, game: &Mission, id: &str) -> &'static str {
+        let Some([_, _, z]) = game.world.scenario_marker(id) else {
+            return self.text("위치 미상", "Unknown location");
+        };
+        if let Some(direction) = game.world.scenario_bearing(id) {
+            return self.compass_name(direction);
+        }
+        match z.cmp(&i32::from(game.world.elevation())) {
+            std::cmp::Ordering::Less => self.text("아래층", "Below"),
+            std::cmp::Ordering::Greater => self.text("위층", "Above"),
+            std::cmp::Ordering::Equal => self.text("현재 구역", "Here"),
+        }
+    }
+
     fn region_bearing(
         self,
         from: crt_core::overmap::RegionCoord,
         to: crt_core::overmap::RegionCoord,
     ) -> &'static str {
+        use crt_core::Direction::*;
         use std::cmp::Ordering::{Equal, Greater, Less};
-        match (to.x.cmp(&from.x), to.y.cmp(&from.y)) {
-            (Equal, Equal) => self.text("현재 구역", "Here"),
-            (Equal, Less) => self.text("북쪽", "North"),
-            (Greater, Less) => self.text("북동쪽", "Northeast"),
-            (Greater, Equal) => self.text("동쪽", "East"),
-            (Greater, Greater) => self.text("남동쪽", "Southeast"),
-            (Equal, Greater) => self.text("남쪽", "South"),
-            (Less, Greater) => self.text("남서쪽", "Southwest"),
-            (Less, Equal) => self.text("서쪽", "West"),
-            (Less, Less) => self.text("북서쪽", "Northwest"),
+        self.compass_name(match (to.x.cmp(&from.x), to.y.cmp(&from.y)) {
+            (Equal, Equal) => return self.text("현재 구역", "Here"),
+            (Equal, Less) => North,
+            (Greater, Less) => NorthEast,
+            (Greater, Equal) => East,
+            (Greater, Greater) => SouthEast,
+            (Equal, Greater) => South,
+            (Less, Greater) => SouthWest,
+            (Less, Equal) => West,
+            (Less, Less) => NorthWest,
+        })
+    }
+
+    fn compass_name(self, direction: crt_core::Direction) -> &'static str {
+        use crt_core::Direction::*;
+        match direction {
+            North => self.text("북쪽", "North"),
+            NorthEast => self.text("북동쪽", "Northeast"),
+            East => self.text("동쪽", "East"),
+            SouthEast => self.text("남동쪽", "Southeast"),
+            South => self.text("남쪽", "South"),
+            SouthWest => self.text("남서쪽", "Southwest"),
+            West => self.text("서쪽", "West"),
+            NorthWest => self.text("북서쪽", "Northwest"),
         }
     }
 
@@ -1431,6 +1463,9 @@ impl View {
         let refuge = world.refuge_mission().map(|q| {
             let status = match q.completed_at {
                 Some(_) => tr("완료", "Complete"),
+                None if session.mission.scenario_world() => {
+                    lang.scenario_bearing(&session.mission, crt_core::community::REFUGEE_MISSION)
+                }
                 None => tr("동쪽", "East"),
             };
             self.paint(
@@ -1446,7 +1481,7 @@ impl View {
             let status = if q.completed_at.is_some() {
                 tr("완료", "Complete")
             } else {
-                lang.opening_status(&session.mission, &def.goal)
+                lang.opening_status(&session.mission, &def.id, &def.goal)
             };
             Some(self.paint(
                 AMBER,

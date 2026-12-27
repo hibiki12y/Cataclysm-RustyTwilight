@@ -245,6 +245,13 @@ pub(super) fn load_session<'a>(
     Ok(session)
 }
 
+/// Use the same two catalogs as character creation. Keep these handles for
+/// the life of the room so publishing a turn never locks the language cache.
+pub(super) fn summary_languages(languages: &Mutex<Languages>) -> [Language; 2] {
+    let mut available = languages.lock().unwrap_or_else(|e| e.into_inner());
+    [Language::Ko, Language::En].map(|lang| available.open(lang.locale()).0)
+}
+
 impl RoomSummary {
     pub(super) fn new(
         room_id: &str,
@@ -252,12 +259,13 @@ impl RoomSummary {
         survivor: &Survivor,
         game: &Session<'_>,
         started_epoch: u64,
+        languages: [Language; 2],
     ) -> Self {
         Self {
             room_id: room_id.to_owned(),
             player: player.to_owned(),
             survivor: survivor.clone(),
-            run: RunInfo::new(game, survivor),
+            run: RunInfo::new(game, survivor, languages),
             spectators: 0,
             player_connected: false,
             idle_secs: 0,
@@ -353,6 +361,7 @@ fn run_room_with_paths<'a>(
     let room_id = p.room_id.clone();
     let player_name = p.player.clone();
     let survivor = p.survivor;
+    let labels = summary_languages(&p.languages);
     let started_epoch = unix_now();
     let started = Instant::now();
     let mut recorded_morgue = false;
@@ -463,7 +472,14 @@ fn run_room_with_paths<'a>(
                 spectators,
                 player_connected: player_id.is_some(),
                 idle_secs,
-                ..RoomSummary::new(&room_id, &player_name, &survivor, game, started_epoch)
+                ..RoomSummary::new(
+                    &room_id,
+                    &player_name,
+                    &survivor,
+                    game,
+                    started_epoch,
+                    labels,
+                )
             };
             p.lobby.update_room(summary, urgent);
         };
@@ -1289,7 +1305,7 @@ fn run_room_with_paths<'a>(
                                         )
                                     {
                                         recorded_morgue = true;
-                                        let summary = RunInfo::new(&session, &survivor);
+                                        let summary = RunInfo::new(&session, &survivor, labels);
                                         p.lobby.record_morgue(MorgueEntry {
                                             player: player_name.clone(),
                                             survivor: survivor.clone(),
@@ -1327,7 +1343,7 @@ fn run_room_with_paths<'a>(
         }
     }
     if quit_requested && !recorded_morgue {
-        let summary = RunInfo::new(&session, &survivor);
+        let summary = RunInfo::new(&session, &survivor, labels);
         p.lobby.record_morgue(MorgueEntry {
             player: player_name,
             survivor: survivor.clone(),

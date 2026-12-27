@@ -270,19 +270,42 @@ impl<'a> World<'a> {
     }
 
     fn find_refugee_center(&mut self, lines: &mut Lines) -> Result<()> {
-        let (east, north) = self.call_refugee_center()?;
-        let way = match (east.signum(), north.signum()) {
-            (1, 1) => ("북동", "NE"),
-            (1, -1) => ("남동", "SE"),
-            (1, _) => ("동", "E"),
-            (-1, 1) => ("북서", "NW"),
-            (-1, -1) => ("남서", "SW"),
-            (-1, _) => ("서", "W"),
-            (_, 1) => ("북", "N"),
-            (_, -1) => ("남", "S"),
-            _ => ("여기", "here"),
+        use crate::{community::REFUGEE_MISSION, world::survey::offset_bearing, Direction::*};
+        let Some((east, north)) = self.call_refugee_center()? else {
+            say(
+                lines,
+                "주소가 어디를 가리키는지 알 수 없습니다…",
+                "You don't know where the address could be…",
+            );
+            return Ok(());
         };
-        let far = east.unsigned_abs().max(north.unsigned_abs());
+        // Keep legacy region distances and bearings. On the overmap use
+        // BN's actual octant and the world's circular-distance option.
+        let (far, way) = if self.scenario_origin().is_some() {
+            let offset = Point {
+                x: u16::try_from(east.unsigned_abs())?,
+                y: u16::try_from(north.unsigned_abs())?,
+            };
+            let far = self.distance_to(Point { x: 0, y: 0 }, offset);
+            (u32::from(far), self.scenario_bearing(REFUGEE_MISSION))
+        } else {
+            let far = east.unsigned_abs().max(north.unsigned_abs());
+            (
+                far,
+                offset_bearing(i64::from(east.signum()), -i64::from(north.signum())),
+            )
+        };
+        let way = match way {
+            Some(NorthEast) => ("북동", "NE"),
+            Some(SouthEast) => ("남동", "SE"),
+            Some(East) => ("동", "E"),
+            Some(NorthWest) => ("북서", "NW"),
+            Some(SouthWest) => ("남서", "SW"),
+            Some(West) => ("서", "W"),
+            Some(North) => ("북", "N"),
+            Some(South) => ("남", "S"),
+            None => ("여기", "here"),
+        };
         lines.push((
             format!("피난민 센터를 찾았습니다!  위치: {far} {}", way.0),
             format!("REFUGEE CENTER FOUND!  LOCATION: {far} {}", way.1),

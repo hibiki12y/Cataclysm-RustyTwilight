@@ -180,10 +180,23 @@ impl GameOption {
     /// CRT can only switch training off, and only while the scripts of the
     /// mod that asks for it run.
     fn applied(&self, name: &str, scripts: &[String]) -> bool {
-        // The scenario chooser uses zero to disable city starts. Other
-        // city sizes still have no effect on CRT's region generator.
+        // Scenario geography reads these data overrides. They cannot
+        // rearrange an imported world's already generated terrain.
         match name {
-            "CITY_SIZE" => return self.value == OptionValue::Int(0),
+            "CITY_SIZE" if self.from_data => return matches!(self.value, OptionValue::Int(0..=16)),
+            "CITY_SPACING" if self.from_data => {
+                return matches!(self.value, OptionValue::Int(0..=8))
+            }
+            "SPECIALS_SPACING" if self.from_data => {
+                return matches!(self.value, OptionValue::Int(-1..=72))
+            }
+            "SPECIALS_DENSITY" if self.from_data => {
+                return matches!(self.value, OptionValue::Float(n) if (0.01..=10.0).contains(&n));
+            }
+            "DISTANCE_INITIAL_VISIBILITY" if self.from_data => {
+                return matches!(self.value, OptionValue::Int(3..=20));
+            }
+            "CIRCLEDIST" if self.from_data => return matches!(self.value, OptionValue::Bool(_)),
             "BLACK_ROAD" | "STATIC_NPC" | "ENFORCE_PROFESSION_AGE_RANGE" => {
                 return matches!(self.value, OptionValue::Bool(_));
             }
@@ -220,6 +233,14 @@ pub struct GameOptions {
 }
 
 impl GameOptions {
+    /// Use the same radius when generating neighboring overmaps and
+    /// revealing the survivor's starting surroundings in the client.
+    pub fn initial_visibility(&self) -> u32 {
+        self.int("DISTANCE_INITIAL_VISIBILITY")
+            .unwrap_or(15)
+            .clamp(3, 20) as u32
+    }
+
     pub fn get(&self, name: &str) -> Option<&GameOption> {
         self.entries.get(name)
     }

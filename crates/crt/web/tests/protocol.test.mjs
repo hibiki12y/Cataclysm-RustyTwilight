@@ -1209,6 +1209,86 @@ test('BN Classic keymap, Korean IME physical fallback, numpad, sidebar cycling, 
   assert.equal(resolveWatcherKeyAction({ key: 'Escape' }, { ...idleMap, question: { title: 'Quit?' } }), null);
 });
 
+test('scenario refusals name the missing vehicle or stair direction in both languages', () => {
+  for (const [code, ko, en] of [
+    ['no_vehicle_to_grab', /잡을 수 있는 차량/, /vehicle.*grab/],
+    ['no_way_down', /내려갈 계단/, /stairs.*down/],
+    ['no_way_up', /올라갈 계단/, /stairs.*up/],
+  ]) {
+    assert.match(refusalText(code, 'ko'), ko);
+    assert.match(refusalText(code, 'en'), en);
+  }
+  assert.match(refusalText('gone', 'en'), /row or list/);
+});
+
+test('scenario keys keep missions distinct from the map and use stairs without an exit guide', () => {
+  const scenario = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
+  const bn = { keymap: 'bn', onStairsUp: false, onStairsDown: false };
+  const press = (key) => ({ kind: 'command', command: { cmd: 'press', key } });
+  const char = (key) => press({ char: key });
+  for (const [key, action] of [
+    ['m', 'm'], ['M', 'M'], ['g', ','], ['G', 'G'],
+    ['>', '['], ['<', ']'], ['PageDown', '['], ['PageUp', ']'],
+    ['h', 'h'], ['j', 'j'], ['k', 'k'], ['l', 'l'],
+  ]) {
+    assert.deepEqual(translateDomKey({ key }, scenario, bn), char(action), key);
+  }
+  const overmap = { ...scenario, mode: 'overmap', map: false };
+  assert.deepEqual(translateDomKey({ key: 'M' }, overmap, bn), char('M'));
+  assert.deepEqual(translateDomKey({ key: 'Escape' }, overmap, bn), press('esc'));
+  assert.deepEqual(
+    translateDomKey({ key: 'Process', code: 'KeyM', shiftKey: true, isComposing: true }, overmap, bn),
+    char('M'),
+  );
+  for (const dir of ['Up', 'Down', 'Left', 'Right']) {
+    assert.deepEqual(translateDomKey({ key: `Arrow${dir}` }, scenario, bn), press(dir.toLowerCase()));
+  }
+  assert.deepEqual(translateDomKey({ key: 'PageDown', code: 'Numpad3' }, scenario, bn), char('3'));
+  assert.deepEqual(translateDomKey({ key: 'PageDown' }, overmap, bn), press('page_down'));
+  assert.deepEqual(translateDomKey({ key: '>' }, { ...scenario, mode: 'panel' }, bn), char('>'));
+  assert.deepEqual(translateDomKey({ key: 'PageUp' }, scenario, { keymap: 'crt' }), press('page_up'));
+  for (const kind of ['bn', 'campaign', 'valley']) {
+    const legacy = { ...scenario, overmap_mini: { kind } };
+    assert.deepEqual(translateDomKey({ key: '>' }, legacy, bn), char('>'));
+    assert.deepEqual(translateDomKey({ key: '<' }, legacy, bn), char('<'));
+    assert.deepEqual(translateDomKey({ key: 'PageDown' }, legacy, bn), press('page_down'));
+  }
+});
+
+test('only a live scenario on the BN map opens talk, powers, reading and smash from their BN shortcuts', () => {
+  const scenario = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
+  const input = (key, snapshot = scenario, keymap = 'bn') =>
+    translateDomKey(typeof key === 'string' ? { key } : key, snapshot, { keymap });
+  const press = char => ({ kind: 'command', command: { cmd: 'press', key: { char } } });
+  for (const [key, code, shiftKey, action] of [
+    ['C', 'KeyC', true, '"'], ['p', 'KeyP', false, '0'], ['[', 'BracketLeft', false, '0'], ['R', 'KeyR', true, ';'],
+  ]) {
+    assert.deepEqual(input(key), press(action), key);
+    assert.deepEqual(input({ key: 'Process', code, shiftKey, isComposing: true }), press(action), code);
+    assert.deepEqual(input(key, scenario, 'crt'), press(key));
+    for (const other of [
+      { mode: 'powers', map: false }, { mode: 'carried', map: false }, { editing: true },
+      { list: {} }, { status: { slots: { selected: 0 } } }, { hud: { finished: true } },
+      ...['campaign', 'bn', 'valley'].map(kind => ({ overmap_mini: { kind } })),
+    ]) {
+      assert.deepEqual(input(key, { ...scenario, ...other }), press(key), key);
+    }
+  }
+  assert.deepEqual(input('c'), press('c'));
+  assert.deepEqual(input('P'), { kind: 'local', action: 'toggle_log' });
+  assert.deepEqual(input('>'), press('['));
+  assert.deepEqual(input('"'), press('!'));
+  assert.deepEqual(input('s'), press('X'));
+  assert.deepEqual(input({ key: 'Process', code: 'KeyS', isComposing: true }), press('X'));
+  assert.deepEqual(input('*'), press('|'));
+  assert.deepEqual(input('S'), { kind: 'local', action: 'toggle_slots' });
+  assert.deepEqual(input('s', scenario, 'crt'), press('s'));
+  assert.deepEqual(input('s', { ...scenario, mode: 'homestead', map: false }), press('s'));
+  for (const kind of ['campaign', 'bn', 'valley']) {
+    assert.deepEqual(input('s', { ...scenario, overmap_mini: { kind } }), press('|'));
+  }
+});
+
 test('MapRenderer renders pure black void, floor-reset camera, focus reticle, aim sightline, and real HP bar', () => {
   const fills = [];
   const fakeCtx = {

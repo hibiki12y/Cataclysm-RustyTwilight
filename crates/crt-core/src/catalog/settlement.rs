@@ -239,6 +239,7 @@ impl Bash {
 #[derive(Clone, Debug, Default, Deserialize)]
 pub(super) struct Source {
     examine_action: Option<Value>,
+    curtain_transform: Option<String>,
     deployed_item: Option<String>,
     provides_liquids: Option<String>,
     fluid_grid: Option<Value>,
@@ -290,6 +291,9 @@ pub struct SiteRules {
     /// rules of the job, outside the hash of the site rules.
     #[serde(skip)]
     pub examine: Option<String>,
+    /// Window left after removing curtains. Only scenario worlds bind this rule.
+    #[serde(skip)]
+    pub(crate) curtain_transform: Option<String>,
     /// BN `deployed_item`, folded back when examining deployed furniture/tents.
     #[serde(skip)]
     pub(crate) deployed_item: Option<String>,
@@ -475,6 +479,10 @@ impl SiteRules {
         }
         if let Some(item) = &s.deployed_item {
             self.deployed_item = Some(item.clone());
+        }
+        if let Some(window) = &s.curtain_transform {
+            self.curtain_transform =
+                (!matches!(window.as_str(), "" | "t_null")).then(|| window.clone());
         }
         if let Some(action) = &s.examine_action {
             let name = action.as_str().or_else(|| action["type"].as_str());

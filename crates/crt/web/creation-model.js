@@ -76,6 +76,15 @@ export function choose(list, random = Math.random) {
   return list[Math.floor(random() * list.length)];
 }
 
+/** The menu lists a location once, but each BN slot gets a draw. A location
+ * reroll excludes every copy of the current choice. Older catalogs only
+ * provide the menu list. */
+export function rollLocation(scene, current = null, random = Math.random) {
+  const slots = scene.weighted_locations ?? scene.locations;
+  const choices = current === null ? slots : slots.filter((id) => id !== current);
+  return choices.length ? choose(choices, random) : current;
+}
+
 export function randomName(lang) {
   if (lang === 'ko') {
     return choose(['김', '박', '정', '한', '윤', '최', '강', '서', '오', '이']) +
@@ -171,7 +180,7 @@ export function selectScenario(catalog, options, id, random = Math.random) {
   if (id === options.scenario) return;
   const scene = catalog.scenarios.get(id);
   Object.assign(options, {
-    scenario: id, profession: null, age: null, location: choose(scene.locations, random),
+    scenario: id, profession: null, age: null, location: rollLocation(scene, null, random),
     traits: options.traits.filter((trait) => catalog.traits.get(trait)?.hair),
     bionics: [], skills: {}, styles: {}, stats: { strength: 8, dexterity: 8, intelligence: 8, perception: 8 },
   });
@@ -225,7 +234,7 @@ export function rollCharacter(catalog, draft, sameScenario = false, random = Mat
   const job = jobs.includes('unemployed') && random() < 1 / 3 ? 'unemployed' :
     jobs.find((id) => (roll -= weight(id)) < 0) ?? jobs[jobs.length - 1];
   Object.assign(options, {
-    scenario: scene.id, profession: job, location: pick(scene.locations),
+    scenario: scene.id, profession: job, location: rollLocation(scene, null, random),
     female: random() < 0.5, age: null, height_cm: 145 + Math.floor(random() * 56), traits: [], bionics: [], skills: {}, styles: {},
     stats: { strength: 8, dexterity: 8, intelligence: 8, perception: 8 },
   });

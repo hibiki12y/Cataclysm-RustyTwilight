@@ -555,6 +555,7 @@ function updateUI() {
   });
 
   renderHelpModal(els.helpModal, helpOpen, activeLang, prefs.keymap, {
+    scenario: snapshot?.overmap_mini?.kind === 'scenario',
     onClose: () => {
       helpOpen = false;
       updateUI();

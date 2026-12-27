@@ -134,6 +134,7 @@ impl DataFiles {
             crate::vehicles::RECORDS.kinds,
             crate::world::LOOT_RECORDS.kinds,
             crate::mapgen::SITE_RECORDS.kinds,
+            crate::overmap::geography::RECORDS.kinds,
             super::activity::RECORDS.kinds,
             crate::crafting::salvage::RECORDS.kinds,
             crate::world::STATISTIC_RECORDS.kinds,

@@ -329,6 +329,13 @@ function qualitativeLegacyNeed(kind, value, lang, healthyKcal) {
   return { text: label, cls };
 }
 
+function xtermClasses(span) {
+  const classes = [];
+  if (Number.isInteger(span?.fg) && span.fg >= 0 && span.fg <= 255) classes.push(`xt-fg-${span.fg}`);
+  if (Number.isInteger(span?.bg) && span.bg >= 0 && span.bg <= 255) classes.push(`xt-bg-${span.bg}`);
+  return classes;
+}
+
 function renderSpans(line, approxActive = false) {
   const frag = document.createDocumentFragment();
   if (!Array.isArray(line)) return frag;
@@ -336,13 +343,7 @@ function renderSpans(line, approxActive = false) {
   for (const span of spans) {
     const node = document.createElement('span');
     node.textContent = span?.text ?? '';
-    const classes = [];
-    if (typeof span?.fg === 'number' && Number.isInteger(span.fg) && span.fg >= 0 && span.fg <= 255) {
-      classes.push(`xt-fg-${span.fg}`);
-    }
-    if (typeof span?.bg === 'number' && Number.isInteger(span.bg) && span.bg >= 0 && span.bg <= 255) {
-      classes.push(`xt-bg-${span.bg}`);
-    }
+    const classes = xtermClasses(span);
     if (classes.length > 0) {
       node.className = classes.join(' ');
     }
@@ -830,8 +831,13 @@ export function renderSidebar(els, state, handlers = {}) {
         if (tile.here) cls.push('om-here');
         else if (tile.target) cls.push('om-target');
         else if (tile.mapped === false) cls.push('om-unmapped');
-        else cls.push(toneFgClass(tile.tone));
-        const ch = tile.mapped === false && !tile.here ? '·' : (tile.glyph ?? ' ');
+        else {
+          const colors = xtermClasses(tile);
+          if (colors.length) cls.push(...colors);
+          else cls.push(toneFgClass(tile.tone));
+        }
+        const ch = tile.mapped === false && !tile.here
+          ? (om.kind === 'scenario' ? '#' : '·') : (tile.glyph ?? ' ');
         const cell = el('span', cls.join(' '), ch);
         if (tile.label) {
           cell.title = redactApproxClockText(String(tile.label), approxActive);
@@ -1449,6 +1455,26 @@ function renderCharacterSheet(screenModal, snapshot, role, lang, handlers) {
   screenModal.appendChild(shell);
 }
 
+// The terminal puts the terrain key after an unpainted gutter on each
+// chart row. Move those spans into the web legend without a second copy
+// of the atlas on the wire. Keep unrecognized screens intact.
+function scenarioChart(rows) {
+  const last = rows.at(-1);
+  if (rows.length < 2 || rows.length > MAX_MODAL_DOM_ROWS || last.pick ||
+      !plainLine(last.line).trimStart().startsWith('m / Esc ')) return null;
+  const grid = [];
+  const legend = [];
+  for (const row of rows.slice(0, -1)) {
+    if (row.pick || row.selected || !Array.isArray(row.line)) return null;
+    const gutter = row.line.findIndex(span => span?.fg == null && span?.text === '   ');
+    const line = gutter < 0 ? row.line : row.line.slice(0, gutter);
+    if (!line.length || !line.every(span => Number.isInteger(span?.fg))) return null;
+    grid.push({ line });
+    if (gutter >= 0) legend.push(row.line.slice(gutter + 1));
+  }
+  return { grid, legend };
+}
+
 /**
  * Renders the xterm-256 Screen fallback (plus dedicated 6-box Character Sheet
  * and fullscreen Overmap wrapper).
@@ -1468,6 +1494,8 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   const approxActive = Boolean(snapshot.hud?.approx_clock && !snapshot.hud?.clock);
   const prepared = prepareScreenModal(snapshot, lang);
   const isOvermap = snapshot.mode === 'overmap';
+  const scenario = isOvermap && snapshot.overmap_mini?.kind === 'scenario';
+  const chart = scenario ? scenarioChart(prepared.rows) : null;
   screenModal.hidden = false;
   screenModal.textContent = '';
 
@@ -1478,14 +1506,16 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
   screenModal.appendChild(header);
 
   const bodyWrap = el('div', isOvermap ? 'overmap-split' : 'screen-body-wrap');
+  if (chart) bodyWrap.className += ' scenario-chart';
   const pre = el('div', 'screen-pre');
   if (prepared.noticeSpans) {
     const noticeRow = el('div', 'screen-line');
     noticeRow.appendChild(renderSpans(prepared.noticeSpans, approxActive));
     pre.appendChild(noticeRow);
   }
-  const screenSelectedIdx = prepared.rows.findIndex((r) => r.selected);
-  for (const row of windowedSlice(prepared.rows, screenSelectedIdx, MAX_MODAL_DOM_ROWS)) {
+  const rows = chart?.grid ?? prepared.rows;
+  const screenSelectedIdx = rows.findIndex((r) => r.selected);
+  for (const row of windowedSlice(rows, screenSelectedIdx, MAX_MODAL_DOM_ROWS)) {
     if (row.pick) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1504,7 +1534,8 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
 
   if (isOvermap) {
     const side = el('aside', 'overmap-legend');
-    side.appendChild(el('div', 'detail-pane-title bn-fg-yellow', tr(lang, '오버맵 정보', 'OVERMAP')));
+    side.appendChild(el('div', 'detail-pane-title bn-fg-yellow',
+      chart ? tr(lang, '지도 범례', 'LEGEND') : tr(lang, '오버맵 정보', 'OVERMAP')));
     const place = snapshot.hud?.place;
     if (place) {
       side.appendChild(el('div', 'bn-fg-white', place.label || place.zone));
@@ -1515,11 +1546,19 @@ export function renderScreenModal(screenModal, snapshot, role, lang, handlers) {
     } else if (snapshot.hud?.env?.weather) {
       side.appendChild(el('div', 'bn-fg-lcyan', snapshot.hud.env.weather));
     }
-    // The overmap is a readout. On the surface, choose a gate after
-    // returning to the play screen. Lowercase g is pickup in BN mode.
+    if (chart) {
+      const key = el('div', 'om-terrain-key');
+      for (const line of chart.legend) {
+        const entry = el('div', 'om-terrain-label');
+        entry.appendChild(renderSpans(line, approxActive));
+        key.appendChild(entry);
+      }
+      side.appendChild(key);
+    }
     if (canMutate) {
-      const keys = [tr(lang, 'M / Esc  지도 닫기', 'M / Esc  Close map')];
-      if (snapshot.hud?.survivor && !snapshot.hud.finished && place?.z === 0 && !snapshot.hud.vehicle_hud) {
+      const keys = [scenario ? tr(lang, 'm / Esc  지도 닫기', 'm / Esc  Close map')
+        : tr(lang, 'M / Esc  지도 닫기', 'M / Esc  Close map')];
+      if (!scenario && snapshot.hud?.survivor && !snapshot.hud.finished && place?.z === 0 && !snapshot.hud.vehicle_hud) {
         keys.push(tr(lang, '지도를 닫은 뒤', 'After closing the map'),
           tr(lang, 'G  출구 선택', 'G  Cycle exits'),
           tr(lang, '>  선택한 출구로 이동', '>  Walk to selected exit'));
@@ -1710,11 +1749,19 @@ export function renderHelpModal(helpModal, open, lang, keymapMode = 'bn', handle
         ['> / <', tr(lang, '계단 내려가기 / 올라가기', 'Stairs down / up')],
         ['i', tr(lang, '소지품 (상호작용 목록)', 'Inventory (interactive list)')],
         ['g / ,', tr(lang, '주변 줍기', 'Pick up / Nearby')],
+        ...(cb?.scenario ? [['G', tr(lang, '근처 차량 잡기 / 이동', 'Grab / move a nearby vehicle')]] : []),
         ['x / ; / e', tr(lang, '살펴보기 / 조사 모드', 'Look / Examine')],
         ['m', tr(lang, '오버맵', 'Overmap')],
+        ...(cb?.scenario ? [
+          ['M', tr(lang, '임무와 이웃', 'Missions & community')],
+          ['C', tr(lang, '주변 생존자와 대화', 'Talk to a nearby survivor')],
+          ['p / [', tr(lang, '능력 (B 바이오닉, V 변이)', 'Powers (B bionics, V mutations)')],
+          ['R', tr(lang, '소지품에서 책을 고른 뒤 B로 읽기', 'Select a book in inventory, then B to read')],
+        ] : []),
         ['@', tr(lang, '캐릭터 정보 (6-박스)', 'Character sheet (6-box)')],
         ['&', tr(lang, '제작', 'Crafting')],
-        ['* / s', tr(lang, '건설 / 거점', 'Construction / Homestead')],
+        [cb?.scenario ? '*' : '* / s', tr(lang, '건설 / 거점', 'Construction / Homestead')],
+        ...(cb?.scenario ? [['s', tr(lang, '강타 (방향을 고른 뒤 Enter)', 'Smash (choose a direction, then Enter)')]] : []),
         ['f / t', tr(lang, '조준 / 발사', 'Aim / Fire')],
         ['B', tr(lang, '전술 / 해체', 'Tactics / Butcher')],
         ['o / c', tr(lang, '문 열기 / 닫기', 'Open / Close door')],
@@ -1740,6 +1787,7 @@ export function renderHelpModal(helpModal, open, lang, keymapMode = 'bn', handle
         ['!', tr(lang, '걷기 / 달리기 전환', 'Toggle Walk / Run')],
         ['i / ; / ,', tr(lang, '소지품 / 휴대품 / 주변', 'Inventory / Carried / Nearby')],
         ['* / + / m', tr(lang, '조준 / 제작 / 오버맵', 'Aim / Craft / Overmap')],
+        ...(cb?.scenario ? [['M', tr(lang, '임무와 이웃', 'Missions & community')]] : []),
         ['@ / % / |', tr(lang, '전술 / 캐릭터 / 건설', 'Tactics / Character / Build')],
         ['o / c / .', tr(lang, '문 열기 / 닫기 / 대기', 'Open / Close / Wait')],
         ['P', tr(lang, '메시지 기록', 'Message log')],
@@ -1835,7 +1883,11 @@ export function renderActionMenuModal(actionMenuModal, open, snapshot, role, lan
       btn.type = 'button';
       btn.className = `action-menu-row${idx === selectedIndex ? ' selected' : ''}`;
       btn.disabled = !canMutate;
-      if (item.key) btn.appendChild(el('span', 'action-key', formatShortcut(item.key)));
+      // The generated game's menu handles m and M as distinct shortcuts.
+      if (item.key) {
+        const direct = snapshot.overmap_mini?.kind === 'scenario' && /^[a-z]$/.test(item.key);
+        btn.appendChild(el('span', 'action-key', direct ? item.key : formatShortcut(item.key)));
+      }
       let label = item.label ?? '';
       if (item.key === '!' && snapshot?.map && snapshot?.mode === 'move') {
         label = snapshot.hud?.pace?.by === 'running' ? tr(lang, '걷기', 'Walk') : tr(lang, '달리기', 'Run');

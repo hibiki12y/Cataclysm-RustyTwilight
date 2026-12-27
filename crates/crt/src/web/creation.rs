@@ -66,25 +66,34 @@ pub(super) struct Draft {
 }
 
 impl Draft {
-    fn check(&self, characters: &CharacterCatalog) -> Result<u64> {
+    fn resolve(&mut self, characters: &CharacterCatalog) -> Result<u64> {
         ensure!(
             !self.seed.is_empty()
                 && self.seed.len() <= 20
                 && self.seed.bytes().all(|b| b.is_ascii_digit()),
             "invalid seed"
         );
-        let options = &self.character;
+        let seed = self.seed.parse()?;
+        let options = &mut self.character;
         let scenario = characters
             .scenarios
             .get(&options.scenario)
             .context("unknown scenario")?;
         if let Some(location) = &options.location {
-            ensure!(scenario.allowed_locs.contains(location), "invalid location");
+            ensure!(
+                scenario.weighted_start_locations().contains(location),
+                "invalid location"
+            );
+        } else {
+            let location = scenario
+                .random_start_location(seed)
+                .context("no starting location")?;
+            options.location = Some(location.to_owned());
         }
         if let Some(name) = options.name.as_deref() {
             ensure!(!name.chars().any(screen::unprintable), "invalid name");
         }
-        Ok(self.seed.parse()?)
+        Ok(seed)
     }
 }
 
@@ -127,7 +136,7 @@ impl<'a> Creator<'a> {
     }
 
     fn preview(&self, mut draft: Draft, lang: Language) -> Result<String> {
-        let seed = draft.check(&self.characters)?;
+        let seed = draft.resolve(&self.characters)?;
         ensure!(
             self.fixed_seed.map_or(true, |value| value == seed),
             "fixed seed"
@@ -142,7 +151,7 @@ impl<'a> Creator<'a> {
     }
 
     pub fn validate(&self, mut draft: Draft) -> Result<(u64, CharacterOptions)> {
-        let seed = draft.check(&self.characters)?;
+        let seed = draft.resolve(&self.characters)?;
         ensure!(
             self.fixed_seed.map_or(true, |value| value == seed),
             "fixed seed"
@@ -230,6 +239,8 @@ pub(super) fn start<'s>(data: &Catalog, seed: u64, options: &'s CharacterOptions
     Start {
         seed: Some(seed),
         campaign: true,
+        scenario_world: true,
+        frontier_spawns: Some(false),
         powers: PowerOptions {
             implants: data.implant_rules(),
             ..Default::default()

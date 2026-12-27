@@ -12,13 +12,14 @@ use crate::{
     world::{
         features::subsystem::Subsystem,
         gates,
+        items::has_flag,
         work::{
             Answer, Ask, Choice, Finish, Interruption, Job, Order, Plan, Target, Words, Work,
             Worker,
         },
         World,
     },
-    Point,
+    Cell, Definition, Point,
 };
 
 const MAX_SIGN_BYTES: usize = 256;
@@ -109,11 +110,28 @@ fn square_of(target: &Target) -> Option<Point> {
     }
 }
 
-fn is_curtain_terrain(ter: &crate::Definition) -> bool {
+fn is_curtain_terrain(ter: &Definition) -> bool {
     ter.id == "t_curtains"
         || ter.id == "t_window_curtains"
         || ter.flags.contains("BARRICADABLE_WINDOW_CURTAINS")
         || ter.close.as_deref() == Some("t_curtains")
+}
+
+/// BN lets the survivor reach through an open window from either side.
+/// A closed window or wall protects the curtains from outside.
+fn window_without_curtains<'a>(w: &World<'a>, cell: Cell<'a>) -> Option<&'a Definition> {
+    let site = &cell.terrain.site;
+    if site.examine.as_deref() != Some("curtains")
+        || (has_flag(cell, "WALL") || has_flag(cell, "BARRICADABLE_WINDOW_CURTAINS"))
+            && !w.map.inside(w.player)
+    {
+        return None;
+    }
+    let window = w
+        .map
+        .catalog()
+        .terrain(site.curtain_transform.as_deref()?)?;
+    (window.id != cell.terrain.id).then_some(window)
 }
 
 fn curtain_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
@@ -125,7 +143,18 @@ fn curtain_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Poin
         return None;
     }
     let cell = w.map.at(p)?;
+    if w.scenario_origin().is_some() {
+        return window_without_curtains(w, cell).map(|_| p);
+    }
     is_curtain_terrain(cell.terrain).then_some(p)
+}
+
+fn closed_curtain_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
+    let p = curtain_target(w, worker, target)?;
+    let cell = w.map.at(p)?;
+    (w.scenario_origin().is_none()
+        || cell.terrain.close.is_none() && has_flag(cell, "BARRICADABLE_WINDOW_CURTAINS"))
+    .then_some(p)
 }
 
 fn peephole_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Point> {
@@ -133,12 +162,17 @@ fn peephole_target(w: &World<'_>, worker: Worker, target: &Target) -> Option<Poi
         return None;
     }
     let p = square_of(target)?;
-    if !is_adjacent(w.player, p) || w.map.outdoors(w.player) {
+    if !is_adjacent(w.player, p) {
         return None;
     }
     let cell = w.map.at(p)?;
+    if w.scenario_origin().is_some() {
+        return (cell.terrain.site.examine.as_deref() == Some("door_peephole")
+            && w.map.inside(w.player))
+        .then_some(p);
+    }
     let is_door = cell.terrain.flags.contains("DOOR") || cell.terrain.open.is_some();
-    (is_door && cell.terrain.id != "t_door_o").then_some(p)
+    (is_door && cell.terrain.id != "t_door_o" && !w.map.outdoors(w.player)).then_some(p)
 }
 
 fn only_if(ok: bool) -> Vec<crate::world::work::Choice> {
@@ -151,9 +185,9 @@ pub(super) const CURTAIN_PEEK: Job = Job {
     wave: gates::W_INTERIOR,
     name: ("커튼 너머 엿보기", "Peek through curtains"),
     interruption: Interruption::Restart,
-    choices: |w, worker, target| only_if(curtain_target(w, worker, target).is_some()),
+    choices: |w, worker, target| only_if(closed_curtain_target(w, worker, target).is_some()),
     plan: |w, order: &Order| {
-        curtain_target(w, order.worker, &order.target)
+        closed_curtain_target(w, order.worker, &order.target)
             .ok_or_else(|| words("엿볼 커튼이 없습니다.", "No curtains to peek through."))?;
         Ok(Plan {
             moves: 100,
@@ -161,7 +195,7 @@ pub(super) const CURTAIN_PEEK: Job = Job {
         })
     },
     finish: |w: &mut World<'_>, work: &mut Work| {
-        let p = curtain_target(w, work.order.worker, &work.order.target)
+        let p = closed_curtain_target(w, work.order.worker, &work.order.target)
             .context("no curtains to peek through")?;
         w.peek_through(p)?;
         Ok(Finish {
@@ -240,8 +274,8 @@ pub(super) const PEEPHOLE: Job = Job {
 };
 
 impl<'a> World<'a> {
-    /// Tear down curtains at `p`, replacing the tile with `t_window_domestic`
-    /// and dropping BN's `4` nails, `2` sheets, `1` stick, and `1` `string_36`.
+    /// Remove the curtain rod and leave the window defined by the terrain.
+    /// Earlier games replay their original transition to a domestic window.
     pub fn tear_down_curtains(&mut self, p: Point) -> Result<()> {
         ensure!(
             self.in_wave(gates::W_INTERIOR),
@@ -249,13 +283,17 @@ impl<'a> World<'a> {
         );
         ensure!(is_adjacent(self.player, p), "not adjacent to curtains");
         let cell = self.map.at(p).context("invalid tile")?;
-        let is_curtain = cell.terrain.id == "t_curtains"
-            || cell.terrain.flags.contains("BARRICADABLE_WINDOW_CURTAINS");
-        ensure!(is_curtain, "no curtains at target square");
         let data = self.map.catalog();
-        let next_ter = data
-            .terrain("t_window_domestic")
-            .context("missing t_window_domestic")?;
+        let next_ter = if self.scenario_origin().is_some() {
+            window_without_curtains(self, cell)
+                .context("no accessible curtains at target square")?
+        } else {
+            let is_curtain = cell.terrain.id == "t_curtains"
+                || cell.terrain.flags.contains("BARRICADABLE_WINDOW_CURTAINS");
+            ensure!(is_curtain, "no curtains at target square");
+            data.terrain("t_window_domestic")
+                .context("missing t_window_domestic")?
+        };
         let mut updated = cell;
         updated.terrain = next_ter;
         self.set_site_tile(p, updated);
@@ -475,3 +513,76 @@ pub(super) const SIGN: Job = Job {
     },
     ..Job::PLAIN
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        catalog::checkout::checkout, overmap::ScenarioStart, Action, Calendar, Direction, Outcome,
+        Survivor, Wave,
+    };
+
+    /// Inspect both sides of a real shelter window. Drawing the curtains back
+    /// removes the peek option, and taking them down must yield supplies only once.
+    #[test]
+    fn shelter_curtains_and_peepholes_follow_the_terrain() -> Result<()> {
+        let (data, maps) = checkout();
+        let (mut world, _) = World::new_scenario(
+            data,
+            maps,
+            ScenarioStart {
+                seed: 42,
+                location: data
+                    .character_catalog()?
+                    .start_location("sloc_shelter")
+                    .unwrap(),
+                bordered: false,
+                map_extra: None,
+                survivor: Survivor::new(data),
+                wave: Wave::CURRENT,
+            },
+        )?;
+        world.enable_settlement(Calendar::default())?;
+        world.clear_starting_monsters(world.player())?;
+        let at = world.player().neighbor(Direction::East).unwrap();
+        let offer = |w: &World<'_>, job: &str| {
+            w.work_offers(Worker::Survivor, &Target::Square(at))
+                .into_iter()
+                .find(|o| o.job.id == job)
+                .map(|o| o.order)
+        };
+        assert_eq!(world.map.at(at).unwrap().terrain.id, "t_curtains");
+        assert!(offer(&world, "curtain_peek").is_some());
+        assert!(offer(&world, "door_peephole").is_none());
+
+        let mut outside = world.clone();
+        outside.player = at.neighbor(Direction::East).unwrap();
+        assert!(offer(&outside, "curtain_peek").is_none());
+        assert!(offer(&outside, "curtain_tear").is_none());
+        assert!(outside.tear_down_curtains(at).is_err());
+
+        assert_eq!(world.apply(Action::Open(Direction::East)), Outcome::Opened);
+        assert!(offer(&world, "curtain_peek").is_none());
+        let order = offer(&world, "curtain_tear").unwrap();
+        world.start_work("curtain_tear", order, u32::MAX)?;
+        assert_eq!(world.map.at(at).unwrap().terrain.id, "t_window_no_curtains");
+        assert!(offer(&world, "curtain_tear").is_none());
+        assert!(world.tear_down_curtains(at).is_err());
+
+        for (id, allowed) in [
+            ("t_door_c", false),
+            ("t_door_c_peep", true),
+            ("t_door_o_peep", false),
+        ] {
+            let door = Cell {
+                terrain: data.terrain(id).unwrap(),
+                furniture: None,
+            };
+            world.set_site_tile(at, door);
+            outside.set_site_tile(at, door);
+            assert_eq!(offer(&world, "door_peephole").is_some(), allowed, "{id}");
+            assert!(offer(&outside, "door_peephole").is_none());
+        }
+        Ok(())
+    }
+}

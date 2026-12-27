@@ -12,7 +12,7 @@ import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
 const manual = 'character.json';
 const automatic = 'autosave.json';
 const load = path => JSON.parse(readFileSync(path, 'utf8')).game;
-const noPresets = /캠페인[\s·]*표준|호드\s*[&+·/]?\s*NPC|황혼 계곡|Dusk Valley|Campaign.*Hordes/i;
+const noPresets = /캠페인[\s·]*표준|호드\s*[&+·/]?\s*NPC|(?:황혼|녹슨) 계곡|(?:Dusk|Twilight) Valley|Campaign.*Hordes/i;
 
 async function visit(context, url) {
   const page = await context.newPage();
@@ -517,6 +517,33 @@ async function guestRoll(browser, dir) {
   });
 }
 
+// Check the first playable frame as well as the submitted draft. A shelter
+// drawn on top of a campaign map used to pass the draft check alone.
+async function checkShelter(page, messages, initial) {
+  assert.equal(initial.hud.place.label, 'evac shelter');
+  assert.equal(initial.hud.place.zone, 'bn/start');
+  assert.equal(initial.hud.place.z, 0);
+  assert.equal(initial.overmap_mini.kind, 'scenario');
+  assert(!initial.guide);
+  const press = async (key, mode) => {
+    const before = messages.length;
+    await page.keyboard.press(key);
+    await waitFor(() => messages.length > before, 'shelter key ' + key);
+    const { snapshot } = messages.at(-1);
+    assert.equal(snapshot.mode, mode);
+    assert.equal(snapshot.action, initial.action);
+    assert.deepEqual(snapshot.hud.place, initial.hud.place);
+    assert.doesNotMatch(await page.locator('body').innerText(), noPresets);
+  };
+  for (const [key, mode] of [
+    ['m', 'overmap'], ['M', 'community'], ['C', 'community'], ['g', 'nearby'],
+    ['p', 'powers'], ['[', 'powers'], ['R', 'carried'], ['s', 'homestead'],
+  ]) {
+    await press(key, mode);
+    await press('Escape', 'move');
+  }
+}
+
 // The same random draw opens an editable survivor with R, keeps the default
 // scenario with D, and goes straight to the rolled scenario with O.
 async function playNow(browser, dir) {
@@ -526,7 +553,7 @@ async function playNow(browser, dir) {
     const auto = join(dir, automatic);
     if (key === 'o') args.push('--autosave', auto);
     await withServer(browser, dir, args, async ({ context, origin, stop }) => {
-      const { page, ready, quit } = await visit(context, origin);
+      const { page, ready, quit, messages } = await visit(context, origin);
       await opening(page, 'en');
       await page.evaluate(() => { Math.random = () => 0.42; });
       const starts = [];
@@ -565,7 +592,8 @@ async function playNow(browser, dir) {
         rmdirSync(auto);
         await confirmRoll(page);
       }
-      await ready(character.name);
+      const initial = await ready(character.name);
+      if (key === 'd') await checkShelter(page, messages, initial);
       assert.equal(starts.length, key === 'o' ? 2 : 1);
       assert.deepEqual(starts.at(-1), starts[0]);
       const saved = load(key === 'o' ? auto : save);
@@ -604,6 +632,7 @@ async function solo(browser, dir) {
     await stop();
   });
   assert(!existsSync(save) && !existsSync(auto));
+  let field;
   await withServer(browser, dir, [...args, '--seed', '42'], async ({ context, origin, stop }) => {
     const watch = await visit(context, origin + '/?role=watch');
     await watch.page.locator('#play-subhint').filter({ hasText: 'creating a character' }).waitFor();
@@ -635,10 +664,17 @@ async function solo(browser, dir) {
     assert.match(await page.locator('.cg-right').innerText(), /private airport/);
     await page.locator('#cg-next').click();
     const game = await ready('Madison');
-    assert.match(game.hud.place.label, /Field/);
+    field = game.hud.place;
+    assert.equal(field.label, 'field');
+    assert.equal(field.zone, 'bn/start');
+    assert.equal(field.z, 0);
+    assert(Number.isInteger(field.x) && Number.isInteger(field.y));
+    assert.equal(game.overmap_mini.kind, 'scenario');
+    assert(!game.guide);
     assert.match(game.hud.survivor, /Medevac Pilot/);
     const spectating = await watch.ready('Madison', 'watch');
     assert.equal(spectating.hud.seed ?? null, null);
+    assert.deepEqual(spectating.hud.place, field);
     assert(await watch.page.locator('#btn-character').isDisabled());
     await page.bringToFront();
     await sheet(page, [/Madison/, /Driving/, /First Aid/i]);
@@ -648,12 +684,16 @@ async function solo(browser, dir) {
   });
   assert.equal(load(save).character.profession, 'medic_pilot');
   assert.equal(load(save).character.location, 'sloc_field');
+  assert.equal(load(save).scenario_world, true);
+  assert.equal(load(save).state.world.active, 'bn/start');
+  assert(load(save).state.world.zones.every(zone => zone.id !== 'valley'));
   assert.equal(load(auto).character.name, 'Madison');
   assert.equal(load(save).actions, '.');
   await withServer(browser, dir, [...args, '--load', save], async ({ context, origin, stop }) => {
     const { page, ready, turn, quit } = await visit(context, origin);
     const loaded = await ready('Madison');
     assert.equal(loaded.hud.seed, 42);
+    assert.deepEqual(loaded.hud.place, field);
     assert.equal(await page.locator('#creation-list').count(), 0);
     await turn();
     await quit();

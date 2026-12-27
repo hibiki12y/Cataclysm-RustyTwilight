@@ -2,7 +2,7 @@
 
 pub mod annotations;
 mod builtin;
-pub(crate) use builtin::{builtin_section, open_ground};
+pub(crate) use builtin::{builtin_section, open_ground, scenario_section};
 mod cargo;
 mod convoy;
 mod encounters;
@@ -27,6 +27,7 @@ mod palette;
 mod predecessor;
 mod radiation;
 mod region;
+mod scenario;
 #[cfg(feature = "lua")]
 mod scripted;
 mod sites;

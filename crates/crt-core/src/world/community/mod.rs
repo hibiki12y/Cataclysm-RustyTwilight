@@ -868,6 +868,11 @@ impl World<'_> {
         next.populate_camp_upgrades()?;
         next.populate_worksites()?;
         next.stock_cabin()?;
+        // BN calls place_npc without force for both mapgen records and
+        // map extras. Keep explicit spawns and quest updates independent.
+        let static_npcs = self.scenario_origin().is_none()
+            || self.map.catalog().options().bool("STATIC_NPC") != Some(false);
+        let sections = if static_npcs { sections } else { &[] };
         for section in sections {
             for (template, local) in c.data.0.placements.get(&section.map).into_iter().flatten() {
                 if self.start_issuer_present(template) {
@@ -934,7 +939,7 @@ impl World<'_> {
                 }
             }
         }
-        if next.in_wave(super::gates::W_EXTRAS_WRECKS) {
+        if static_npcs && next.in_wave(super::gates::W_EXTRAS_WRECKS) {
             let residents: Vec<_> = next
                 .annotated_map()
                 .into_iter()
@@ -1000,6 +1005,87 @@ impl World<'_> {
                     .all(|zone| c.state.populated.contains(zone)),
                 "missing NPC population record"
             );
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        annotations::Note,
+        character::StartLocation,
+        overmap::{OterMatch, ScenarioStart, TerrainTarget},
+        Catalog, MapSpec, Survivor, Wave,
+    };
+    use serde_json::json;
+
+    /// Toggle BN's static NPC option on the same field. Both mapgen and
+    /// extras obey it, while explicit spawns, zone registration and older
+    /// campaigns keep their existing behavior.
+    #[test]
+    fn scenario_static_npcs_follow_the_world_option() -> Result<()> {
+        for enabled in [false, true] {
+            let rows = json!([
+                {"type":"terrain","id":"t_rock","name":"rock","symbol":"#","move_cost":0},
+                {"type":"terrain","id":"t_dirt","name":"dirt","symbol":".","move_cost":2},
+                {"type":"EXTERNAL_OPTION","name":"STATIC_NPC","stype":"bool","value":enabled},
+                {"type":"EXTERNAL_OPTION","name":"CITY_SIZE","stype":"int","value":0},
+                {"type":"faction","id":"camp","name":"camp","likes_u":9,"respects_u":5},
+                {"type":"npc_class","id":"helper","name":"helper","job_description":"guard"},
+                {"type":"npc","id":"guard","class":"helper","faction":"camp"},
+                {"type":"mapgen","method":"json","om_terrain":"field","object":{
+                    "fill_ter":"t_dirt","place_npcs":[{"class":"guard","x":2,"y":3}]
+                }}
+            ]);
+            let dir = std::env::temp_dir().join(format!("crt-static-npcs-{}", std::process::id()));
+            std::fs::create_dir(&dir)?;
+            std::fs::write(dir.join("field.json"), rows.to_string())?;
+            let loaded = Catalog::load_with_start_maps(&dir);
+            std::fs::remove_dir_all(dir)?;
+            let (data, maps) = loaded?;
+            let location = StartLocation {
+                flags: ["ALLOW_OUTSIDE".into()].into(),
+                absolute_place_location: Default::default(),
+                targets: vec![TerrainTarget {
+                    name: "field".into(),
+                    matching: OterMatch::Type,
+                }],
+            };
+            let (mut world, _) = World::new_scenario(
+                &data,
+                &maps,
+                ScenarioStart {
+                    seed: 42,
+                    location: &location,
+                    bordered: false,
+                    map_extra: None,
+                    survivor: Survivor::new(&data),
+                    wave: Wave::CURRENT,
+                },
+            )?;
+            world.enable_community(data.community_catalog()?)?;
+            world
+                .map
+                .add_annotation(Point { x: 57, y: 56 }, Note::Resident { template: "guard" });
+            let sections = world.scenario_sections().unwrap();
+            let fields = sections.iter().filter(|s| s.map == "field").count();
+            assert!(fields > 0);
+            let residents = world.populate_residents(Some(&sections), 42)?;
+            assert_eq!(residents.len(), if enabled { fields + 1 } else { 0 });
+            world.validate_resident_zones()?;
+            assert!(world.populate_residents(Some(&sections), 42)?.is_empty());
+            let at = world.near_free(world.player(), 2).unwrap();
+            world.spawn_npc("guard", at)?;
+            assert_eq!(world.npcs().count(), residents.len() + 1);
+
+            let spec: MapSpec = serde_json::from_value(json!({
+                "rows": vec!["......"; 6], "fill_ter": "t_dirt"
+            }))?;
+            let mut legacy = World::new(spec.build(&data)?, Point { x: 0, y: 0 })?;
+            legacy.enable_community(data.community_catalog()?)?;
+            assert_eq!(legacy.populate_npcs("field", 42)?.len(), 1);
         }
         Ok(())
     }

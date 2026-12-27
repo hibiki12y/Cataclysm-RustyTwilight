@@ -192,6 +192,10 @@ impl<'a> Mission<'a> {
             if let Some(visit) = profession_visit {
                 self.world.start_profession_mission(visit)?;
             }
+            if campaign.scenario_world {
+                self.world.plan_opening_missions()?;
+                return self.populate_residents();
+            }
             // The starting building, if any, already occupies the first
             // region east of the surface. Append each mission in BN order.
             let mut x = if campaign.building.is_some() { 2 } else { 1 };
@@ -207,6 +211,9 @@ impl<'a> Mission<'a> {
                     x += 1;
                 }
             }
+        }
+        if campaign.scenario_world {
+            return self.populate_residents();
         }
         let home = self
             .valley
@@ -463,9 +470,12 @@ impl<'a> Mission<'a> {
             .campaign
             .as_ref()
             .context("community outside a campaign")?;
-        let sections = campaign
-            .building_at(self.region_coord())
-            .and_then(|building| building.sections(self.world.elevation()));
+        let native = self.world.scenario_sections();
+        let sections = native.as_deref().or_else(|| {
+            campaign
+                .building_at(self.region_coord())
+                .and_then(|building| building.sections(self.world.elevation()))
+        });
         let seed = self.seed().context("missing campaign seed")?;
         self.world.populate_residents(sections, seed)?;
         if self.world.vehicles_enabled() {

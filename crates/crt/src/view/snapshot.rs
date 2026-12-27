@@ -441,8 +441,8 @@ pub(crate) struct EnvInfo {
 pub(crate) struct PlaceInfo {
     pub label: String,
     pub zone: String,
-    pub x: u16,
-    pub y: u16,
+    pub x: i32,
+    pub y: i32,
     pub z: i8,
 }
 
@@ -485,6 +485,8 @@ pub(crate) struct OvermapTile {
     pub y: u8,
     pub glyph: char,
     pub tone: Tone,
+    pub fg: Option<u8>,
+    pub bg: Option<u8>,
     pub label: Option<String>,
     pub here: bool,
     pub target: bool,
@@ -494,7 +496,7 @@ pub(crate) struct OvermapTile {
 impl Serialize for OvermapTile {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
-        let mut st = serializer.serialize_struct("OvermapTile", 8)?;
+        let mut st = serializer.serialize_struct("OvermapTile", 10)?;
         st.serialize_field("x", &self.x)?;
         st.serialize_field("y", &self.y)?;
         if !is_space(&self.glyph) {
@@ -502,6 +504,12 @@ impl Serialize for OvermapTile {
         }
         if self.mapped || self.here || self.target || self.tone != Tone::Muted {
             st.serialize_field("tone", &self.tone)?;
+        }
+        if let Some(fg) = self.fg {
+            st.serialize_field("fg", &fg)?;
+        }
+        if let Some(bg) = self.bg {
+            st.serialize_field("bg", &bg)?;
         }
         if let Some(label) = &self.label {
             st.serialize_field("label", label)?;
@@ -1231,6 +1239,18 @@ fn build_place_info(game: &Session, view: &View, language: Language) -> PlaceInf
     let world = &mission.world;
     let here = world.player();
     let zone = world.active_zone().to_owned();
+    if mission.scenario_world() {
+        let [x, y] = world.atlas_position();
+        return PlaceInfo {
+            label: language
+                .scenario_name(mission, [x, y, i32::from(world.elevation())])
+                .to_owned(),
+            zone,
+            x,
+            y,
+            z: world.elevation(),
+        };
+    }
     let label = if mission.campaign.is_some() {
         view.region_title(mission)
     } else if let Some(valley) = &mission.valley {
@@ -1247,8 +1267,8 @@ fn build_place_info(game: &Session, view: &View, language: Language) -> PlaceInf
     PlaceInfo {
         label,
         zone,
-        x: here.x,
-        y: here.y,
+        x: i32::from(here.x),
+        y: i32::from(here.y),
         z: world.elevation(),
     }
 }
@@ -1298,6 +1318,44 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
     let mission = &game.mission;
     let world = &mission.world;
     let player = world.player();
+    if mission.scenario_world() {
+        let atlas = super::campaign::ScenarioAtlas::new(mission);
+        let mut tiles = Vec::with_capacity(25);
+        for y in 0..5u8 {
+            for x in 0..5u8 {
+                let here = x == 2 && y == 2;
+                let tile = atlas.tile(language, i32::from(x) - 2, i32::from(y) - 2);
+                let target = tile.is_some_and(|t| t.target);
+                let tone = if here {
+                    Tone::Warn
+                } else if target {
+                    Tone::Danger
+                } else if tile.is_none() {
+                    Tone::Muted
+                } else {
+                    Tone::Plain
+                };
+                tiles.push(OvermapTile {
+                    x,
+                    y,
+                    glyph: tile.map_or(if here { '@' } else { '#' }, |t| t.glyph),
+                    tone,
+                    fg: tile.map(|t| t.fg),
+                    bg: tile.and_then(|t| t.bg),
+                    label: tile.map(|t| t.name.to_owned()),
+                    here,
+                    target,
+                    mapped: here || tile.is_some(),
+                });
+            }
+        }
+        return Some(OvermapMini {
+            kind: "scenario",
+            width: 5,
+            height: 5,
+            tiles,
+        });
+    }
     if let Some(save) = mission.bn_world() {
         let mut tiles = Vec::with_capacity(25);
         for y in 0..5u8 {
@@ -1348,6 +1406,8 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
                     y,
                     glyph,
                     tone,
+                    fg: None,
+                    bg: None,
                     label,
                     here,
                     target: false,
@@ -1419,6 +1479,8 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
                     y,
                     glyph,
                     tone,
+                    fg: None,
+                    bg: None,
                     label: Some(valley_landscape_label(sector.landscape, language).to_owned()),
                     here,
                     target,
@@ -1505,6 +1567,8 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
                 y: (dy + 2) as u8,
                 glyph,
                 tone,
+                fg: None,
+                bg: None,
                 label,
                 here,
                 target,
@@ -1698,7 +1762,7 @@ fn build_aim_info(game: &Session, view: &View) -> Option<AimInfo> {
 }
 
 fn build_guide_label(game: &Session, language: Language) -> Option<String> {
-    if !game.guide {
+    if !game.guide || game.mission.scenario_world() {
         return None;
     }
     if let Some(dir) = game.guide_exit {

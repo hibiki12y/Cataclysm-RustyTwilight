@@ -167,6 +167,10 @@ pub(crate) enum Refused {
     Text,
     /// The list is closed or not available, or the row is no longer in it.
     Gone,
+    /// The survivor tried to grab a vehicle or change floors on the map.
+    NoVehicleToGrab,
+    NoWayDown,
+    NoWayUp,
     /// Read-only spectator connection attempted to send a mutating command.
     ReadOnly,
 }
@@ -181,7 +185,9 @@ impl Refused {
 
     /// An error of the session as a refusal.
     fn session(error: anyhow::Error) -> Refusal {
-        let kind = if error.is::<Gone>() {
+        let kind = if let Some(&kind) = error.downcast_ref::<Self>() {
+            kind
+        } else if error.is::<Gone>() {
             Self::Gone
         } else {
             Self::NotNow
@@ -194,9 +200,16 @@ impl Refused {
     }
 }
 
+/// A session can attach a player-facing code without losing the local cause.
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "refused: {self:?}")
+    }
+}
+
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "refused: {:?}", self.kind)
+        fmt::Display::fmt(&self.kind, f)
     }
 }
 

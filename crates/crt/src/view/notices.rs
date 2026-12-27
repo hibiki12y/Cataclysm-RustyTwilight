@@ -35,7 +35,7 @@ impl Session<'_> {
 
 impl View {
     /// The answer to a refused command. Its text never comes from an error.
-    pub(super) fn refusal(&self, kind: Refused) -> Told {
+    pub(crate) fn refusal(&self, kind: Refused) -> Told {
         let tr = |ko, en| self.language.text(ko, en);
         told(
             Tone::Warn,
@@ -60,6 +60,18 @@ impl View {
                 Refused::Gone => tr(
                     " 목록이 바뀌었습니다. 다시 고르세요.",
                     " The list has changed. Choose again.",
+                ),
+                Refused::NoVehicleToGrab => tr(
+                    " 주변에 잡을 수 있는 차량이 없습니다.",
+                    " No vehicle is close enough to grab.",
+                ),
+                Refused::NoWayDown => tr(
+                    " 여기에는 내려갈 계단이나 사다리가 없습니다.",
+                    " No stairs or ladders lead down from here.",
+                ),
+                Refused::NoWayUp => tr(
+                    " 여기에는 올라갈 계단이나 사다리가 없습니다.",
+                    " No stairs or ladders lead up from here.",
                 ),
                 Refused::ReadOnly => tr(
                     " 관전자 모드에서는 조작할 수 없습니다.",

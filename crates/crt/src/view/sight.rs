@@ -514,19 +514,22 @@ impl<'s, 'a> Seen<'s, 'a> {
             tone,
             glyph,
         };
-        let exits = SIDES.into_iter().filter_map(|to| {
-            let chosen = self.game.guide_exit == Some(to);
-            Some(Mark {
-                at: mission.region_exit(to)?,
-                shape: Shape::Arrow { to },
-                tone: if chosen { Tone::Warn } else { Tone::Good },
-                glyph: None,
-            })
-        });
+        let exits = SIDES
+            .into_iter()
+            .filter(|_| !mission.scenario_world())
+            .filter_map(|to| {
+                let chosen = self.game.guide_exit == Some(to);
+                Some(Mark {
+                    at: mission.region_exit(to)?,
+                    shape: Shape::Arrow { to },
+                    tone: if chosen { Tone::Warn } else { Tone::Good },
+                    glyph: None,
+                })
+            });
         let stair = self
             .game
             .guide_stair
-            .filter(|&at| at != world.player())
+            .filter(|&at| !mission.scenario_world() && at != world.player())
             .map(|at| frame(at, Tone::Warn, None));
         let gate = mission.sector_gate();
         let goals = [mission.target(), gate].into_iter().flatten().map(|at| {

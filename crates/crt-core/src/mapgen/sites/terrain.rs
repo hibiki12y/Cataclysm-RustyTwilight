@@ -129,20 +129,23 @@ impl Biome {
 
 fn underground<'a>(
     data: &'a Catalog,
-    mine: bool,
+    mine_exits: Option<[bool; 4]>,
     rng: &mut Random,
     out: &mut SpawnRolls,
 ) -> Result<Vec<Cell<'a>>> {
-    // The mutable mine_tunnel finale joins the tunnel to the north. A standalone
-    // subway uses the north-south branch of BN's built-in straight track generator.
+    // A standalone mine finale opens north. A placed finale has the exits
+    // of the adjoining mine sections. A standalone subway runs north-south.
+    let mine = mine_exits.is_some();
     let mut cells = Vec::new();
     for Point { x, y } in paint::points((SECTOR_SIZE, SECTOR_SIZE)) {
-        let mut id = if mine {
+        let mut id = if let Some([north, east, south, west]) = mine_exits {
             let chamber = x > 1 + rng.below(3) as u16
                 && x < 22 - rng.below(3) as u16
                 && y > 1 + rng.below(3) as u16
                 && y < 22 - rng.below(3) as u16;
-            if chamber || (matches!(x, 12 | 13) && y <= 3) {
+            let vertical = matches!(x, 12 | 13) && ((north && y <= 3) || (south && y >= 20));
+            let horizontal = matches!(y, 12 | 13) && ((west && x <= 3) || (east && x >= 20));
+            if chamber || vertical || horizontal {
                 "t_rock_floor"
             } else {
                 "t_rock"
@@ -199,6 +202,27 @@ fn underground<'a>(
         )?;
     }
     Ok(cells)
+}
+
+impl crate::MapLibrary {
+    /// Reuse the mine finale's native chamber, dead miners and encounter
+    /// while opening the correct entrances when part of an overmap.
+    pub(in crate::mapgen) fn mine_finale<'a>(
+        data: &'a Catalog,
+        exits: [bool; 4],
+        seed: u64,
+    ) -> Result<GeneratedMap<'a>> {
+        let mut rng = Random(seed ^ 0x6269_6f6d_6500_0001);
+        let mut out = SpawnRolls::default();
+        let cells = underground(data, Some(exits), &mut rng, &mut out)?;
+        let mut map = Map::from_cells(data, SECTOR_SIZE, SECTOR_SIZE, cells);
+        map.resolve_region(&mut rng);
+        out.spawns.retain(|s| data.spawn_enabled(s.kind, &s.id));
+        Ok(GeneratedMap {
+            map,
+            spawns: out.spawns,
+        })
+    }
 }
 
 impl Builtins {
@@ -264,7 +288,10 @@ impl Builtins {
                 .as_ref()
                 .context("missing swamp biome")?
                 .generate(data, &mut rng, &mut out)?,
-            "mine_finale" | "subway" => underground(data, id == "mine_finale", &mut rng, &mut out)?,
+            "mine_finale" | "subway" => {
+                let exits = (id == "mine_finale").then_some([true, false, false, false]);
+                underground(data, exits, &mut rng, &mut out)?
+            }
             _ => return Ok(None),
         };
         if let Some(group) = population["group"].as_str() {

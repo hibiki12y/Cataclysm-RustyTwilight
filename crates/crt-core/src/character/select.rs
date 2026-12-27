@@ -236,6 +236,19 @@ impl Profession {
     }
 }
 
+impl Scenario {
+    /// Resolve a requested random starting location once, independently of
+    /// the draws for age and equipment. A preview and launch share the seed.
+    pub fn random_start_location(&self, seed: u64) -> Option<&str> {
+        let slots = self.weighted_start_locations();
+        if slots.is_empty() {
+            return None;
+        }
+        let mut rng = Random(seed ^ u64::from_le_bytes(*b"location"));
+        Some(&slots[rng.below(slots.len() as u64) as usize])
+    }
+}
+
 impl CharacterCatalog {
     pub fn permits(&self, scenario: &str, profession: &str) -> bool {
         let (Some(scene), Some(job)) = (
@@ -538,9 +551,12 @@ impl CharacterCatalog {
             bounds.min,
             bounds.max
         );
+        // Rebuilding an older character with no explicit selection still
+        // uses its original first location. New web rolls store a concrete ID.
         let location = options.location.as_ref().unwrap_or(&scene.allowed_locs[0]);
         ensure!(
             scene.allowed_locs.contains(location)
+                || (options.map_start && scene.weighted_start_locations().contains(location))
                 || (options.freeform && self.locations.contains_key(location)),
             "invalid starting location {location}"
         );
@@ -745,6 +761,38 @@ mod tests {
                 {"type":"mutation","id":"extra","name":"Extra","points":1,"starting_trait":true}
             ]"#,
         )
+    }
+
+    /// Deleting one of two inherited slots leaves the other selectable.
+    /// Preview and launch agree, while an older implicit start keeps its ID.
+    #[test]
+    fn weighted_location_and_legacy_default() -> Result<()> {
+        let data = world_rules("any")?;
+        let catalog = CharacterCatalog::from_json(
+            r#"[
+                {"type":"scenario","id":"home","name":"Home","points":0,"allowed_locs":["a","b","a"]},
+                {"type":"scenario","id":"evacuee","copy-from":"home","delete":{"allowed_locs":"a"},"extend":{"allowed_locs":["c","c"]}},
+                {"type":"profession","id":"unemployed","name":"Worker","points":0}
+            ]"#,
+        )?;
+        let scenario = &catalog.scenarios["evacuee"];
+        assert_eq!(scenario.allowed_locs, ["b", "c"]);
+        assert_eq!(scenario.weighted_start_locations(), ["b", "a", "c", "c"]);
+        let mut options = CharacterOptions {
+            map_start: true,
+            ..Default::default()
+        };
+        assert_eq!(catalog.create(&data, &options, 42)?.location, "b");
+        let seed = (0..64)
+            .find(|&seed| scenario.random_start_location(seed) == Some("a"))
+            .expect("a remaining inherited slot");
+        options.location = scenario.random_start_location(seed).map(str::to_owned);
+        let preview = catalog.preview(&data, &options, seed)?;
+        assert_eq!(preview.profile.location, "a");
+        assert_eq!(catalog.create(&data, &options, seed)?, preview.profile);
+        options.location = Some("missing".to_owned());
+        assert!(catalog.create(&data, &options, seed).is_err());
+        Ok(())
     }
 
     /// A world can fund traits and skills without increasing the stats budget.

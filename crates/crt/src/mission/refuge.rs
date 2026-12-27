@@ -36,6 +36,7 @@ impl<'a> Mission<'a> {
     /// or that cannot place one.
     pub(crate) fn offer_refuge(&mut self) -> Result<Option<Site<'a>>> {
         if !self.world.in_wave(gates::W_CONSOLE_ACTIONS)
+            || self.scenario_world()
             || self.world.refugee_center_region().is_some()
             || self.campaign.as_ref().map_or(true, |c| c.imported)
         {
@@ -65,9 +66,19 @@ impl<'a> Mission<'a> {
     }
 
     /// The map of a saved mission, before the saved floors are restored.
-    pub(crate) fn restore_refuge(&mut self, region: i32) -> Result<()> {
+    pub(crate) fn restore_refuge(&mut self, saved: &crt_core::WorldSnapshot) -> Result<()> {
+        if let Some(target) = saved.refuge_target() {
+            ensure!(
+                self.scenario_world() && self.world.plan_scenario_refuge()? == Some(target),
+                "changed refugee center destination"
+            );
+            return Ok(());
+        }
+        let Some(region) = saved.refuge_region() else {
+            return Ok(());
+        };
         ensure!(
-            (1..=REGIONS).contains(&region),
+            !self.scenario_world() && (1..=REGIONS).contains(&region),
             "invalid refugee center region"
         );
         let building = self.refuge_building()?;

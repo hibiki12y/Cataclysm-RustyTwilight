@@ -86,7 +86,7 @@ impl World<'_> {
         };
         let z = s.zones.get(id).context("missing population")?;
         ensure!(
-            z.arrived <= now && (id != "valley" || z.arrived == 0),
+            z.arrived <= now && (id != self.initial_zone_id() || z.arrived == 0),
             "invalid arrival time"
         );
         // This is the source zone's last active move. A dose may have

@@ -127,6 +127,8 @@ pub(crate) fn orders_list(game: &Session, menu: &PanelMenu, language: Language) 
             } else {
                 tr("시야 밖", "Out of sight").to_owned()
             }
+        } else if game.mission.scenario_world() {
+            language.scenario_place(&game.mission, &npc.zone, npc.position)
         } else if game.mission.scenario_region().is_some() {
             match LevelCoord::travel_zone(&npc.zone) {
                 Some(LevelCoord { region, z }) => {

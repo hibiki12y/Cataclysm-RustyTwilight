@@ -752,7 +752,7 @@ export function domKeyToInput(event) {
  *   repeat?: boolean,
  *   isComposing?: boolean,
  * }} event
- * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, hud?: any, status?: any } | null} snapshot
+ * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, hud?: any, status?: any, overmap_mini?: { kind?: string } | null } | null} snapshot
  * @param {{ keymap?: 'bn' | 'crt', onStairsDown?: boolean, onStairsUp?: boolean }} [opts={}]
  * @returns {{ kind: 'command', command: Record<string, any> } | { kind: 'local', action: string } | null}
  */
@@ -887,26 +887,28 @@ export function translateDomKey(event, snapshot, opts = {}) {
       const driving = snapshot?.hud?.pace?.by === 'driving';
       return { kind: 'command', command: { cmd: 'press', key: { char: driving ? '5' : '.' } } };
     }
-    if (effectiveKey === '>') {
+    // A scenario has no exit guide. Let the game check the landing, even
+    // when a stair is hidden by a sprite or a map delta has no terrain.
+    const scenario = snapshot?.overmap_mini?.kind === 'scenario';
+    if (effectiveKey === '>' || (scenario && effectiveKey === 'PageDown')) {
       return {
         kind: 'command',
-        command: { cmd: 'press', key: { char: opts.onStairsDown ? '[' : '>' } },
+        command: { cmd: 'press', key: { char: scenario || opts.onStairsDown ? '[' : '>' } },
       };
     }
-    if (effectiveKey === '<') {
+    if (effectiveKey === '<' || (scenario && effectiveKey === 'PageUp')) {
       return {
         kind: 'command',
-        command: { cmd: 'press', key: { char: opts.onStairsUp ? ']' : '<' } },
+        command: { cmd: 'press', key: { char: scenario || opts.onStairsUp ? ']' : '<' } },
       };
     }
     if (effectiveKey === 'x' || effectiveKey === ';' || effectiveKey === 'e') {
       return { kind: 'command', command: { cmd: 'panel', id: 'look' } };
     }
-    const bnMap = Object.hasOwn(BN_IDLE_KEY_MAP, effectiveKey)
-      ? BN_IDLE_KEY_MAP[effectiveKey]
-      : null;
-    if (bnMap !== null) {
-      return { kind: 'command', command: { cmd: 'press', key: { char: bnMap } } };
+    // The death screen still offers R to restart.
+    const keys = scenario && !snapshot.hud?.finished ? BN_SCENARIO_KEY_MAP : BN_IDLE_KEY_MAP;
+    if (Object.hasOwn(keys, effectiveKey)) {
+      return { kind: 'command', command: { cmd: 'press', key: { char: keys[effectiveKey] } } };
     }
   }
 
@@ -941,6 +943,17 @@ const BN_IDLE_KEY_MAP = Object.freeze(
     r: ';',
   }),
 );
+
+// Open the relevant menu first. Reading and activating an implant require
+// a second choice, and neither should consume a turn on opening the menu.
+const BN_SCENARIO_KEY_MAP = Object.freeze({
+  ...BN_IDLE_KEY_MAP,
+  C: '"',
+  p: '0',
+  '[': '0',
+  R: ';',
+  s: 'X',
+});
 
 /**
  * Deduplicates sound cues by monotonically increasing `heard.action`.
@@ -1185,6 +1198,12 @@ export function refusalText(code, lang) {
       return ko ? '입력이 거부되었습니다.' : 'Input text was rejected.';
     case 'gone':
       return ko ? '대상이 이미 사라졌거나 목록이 닫혔습니다.' : 'That row or list is no longer available.';
+    case 'no_vehicle_to_grab':
+      return ko ? '주변에 잡을 수 있는 차량이 없습니다.' : 'No vehicle is close enough to grab.';
+    case 'no_way_down':
+      return ko ? '여기에는 내려갈 계단이나 사다리가 없습니다.' : 'No stairs or ladders lead down from here.';
+    case 'no_way_up':
+      return ko ? '여기에는 올라갈 계단이나 사다리가 없습니다.' : 'No stairs or ladders lead up from here.';
     case 'read_only':
       return ko ? '관전자 모드에서는 조작할 수 없습니다.' : 'Watch mode is read-only.';
     default:

@@ -996,7 +996,7 @@ impl<'a> Session<'a> {
         if self.menu.letter.is_some() && self.mode.item_list() {
             return self.letter_key(key);
         }
-        let upper_e = key == 'E';
+        let original = key;
         let key = key.to_ascii_lowercase();
         #[cfg(feature = "lua")]
         if key != 'r' && self.mission.world.lua_start_menu().is_some() {
@@ -1071,6 +1071,33 @@ impl<'a> Session<'a> {
                 "brake first"
             );
         }
+        // BN distinguishes the map from missions and pickup from grab.
+        // Keep these bindings out of prompts, item letters and older games.
+        let scenario = self.mission.scenario_world();
+        let key = match (scenario, self.mode, original) {
+            (true, Mode::Move | Mode::Overmap, 'M') => return self.begin_community(),
+            // The BN web keymap sends X for smash so direct WASD movement
+            // and replayed southward steps keep their original meaning.
+            (true, Mode::Move, 'X') => {
+                self.begin_homestead()?;
+                return self.homestead_key('x');
+            }
+            (true, Mode::Move, 'G') => {
+                return self
+                    .open_panel(vehicles::handling::PANEL.id)
+                    .map_err(|error| {
+                        if error.is::<panels::Gone>() && !self.mission.phase.finished() {
+                            error.context(Refused::NoVehicleToGrab)
+                        } else {
+                            error
+                        }
+                    });
+            }
+            (true, Mode::Move, 'g') => ',',
+            (true, Mode::Move, '>') => '[',
+            (true, Mode::Move, '<') => ']',
+            _ => key,
+        };
         if self.mode == Mode::Community && key != 'r' {
             return self.community_key(key);
         }
@@ -1120,7 +1147,7 @@ impl<'a> Session<'a> {
         }
         // Uppercase `E` opens the active Effects tab shown in the HUD prompt,
         // keeping lowercase `e` for the legacy valley bat shortcut.
-        if upper_e
+        if original == 'E'
             && self.mode == Mode::Move
             && self.mission.campaign.is_some()
             && self.mission.world.monster_tactics_enabled()
@@ -1254,7 +1281,11 @@ impl<'a> Session<'a> {
             };
             return Ok(());
         }
-        if self.mode == Mode::Overmap && key == 'g' && self.mission.stair_guide_enabled() {
+        if self.mode == Mode::Overmap
+            && !scenario
+            && key == 'g'
+            && self.mission.stair_guide_enabled()
+        {
             self.next_exit();
             return Ok(());
         }
@@ -1359,7 +1390,7 @@ impl<'a> Session<'a> {
                 self.act(key, Action::ToggleRun);
                 return Ok(());
             }
-            'm' if self.mission.valley.is_some()
+            'm' if (scenario || self.mission.valley.is_some())
                 && self.mission.tutorial().is_none()
                 && (self.mode == Mode::Overmap
                     || self.mission.phase != crate::mission::Phase::Dead) =>

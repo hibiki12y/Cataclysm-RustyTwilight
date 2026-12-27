@@ -1954,7 +1954,8 @@ impl View {
 
     fn guide(session: &Session, exits: &[campaign::Exit]) -> Option<Guide> {
         let game = &session.mission;
-        if !session.guide || session.aim.is_some() || game.phase.finished() {
+        if !session.guide || game.scenario_world() || session.aim.is_some() || game.phase.finished()
+        {
             None
         } else if let Some(direction) = session.guide_exit {
             exits
@@ -2497,6 +2498,15 @@ impl View {
                 lines.extend(self.aim_keys(cursor, &game.world));
             } else if session.map_cursor().is_some() {
                 lines.extend(self.cursor_keys());
+            } else if game.scenario_world() && game.phase.finished() {
+                lines.push(
+                    tr(
+                        " I 소지품   [;] 상세 정보   [\\] 기록",
+                        " I inventory   [;] Item details   [\\] Log",
+                    )
+                    .into(),
+                );
+                lines.push(tr(" R 재시작   Q 종료", " R restart   Q quit").into());
             } else if game.phase.finished() && (game.in_sector() || game.campaign.is_some()) {
                 lines.push(
                     tr(
@@ -2565,6 +2575,21 @@ impl View {
                     tr(
                         " $ 차량   I 소지품   P 저장   R 재시작   Q 종료",
                         " $ vehicle   I inventory   P save   R restart   Q quit",
+                    )
+                    .into(),
+                );
+            } else if game.scenario_world() {
+                lines.push(
+                    tr(
+                        " 방향키 이동·공격   O/C 문   . 대기   m 지도",
+                        " Arrows move/hit   O/C door   . wait   m map",
+                    )
+                    .into(),
+                );
+                lines.push(
+                    tr(
+                        " I 소지품   % 인물   P 저장   Q 종료",
+                        " I inventory   % character   P save   Q quit",
                     )
                     .into(),
                 );

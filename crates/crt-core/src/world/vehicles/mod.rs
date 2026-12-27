@@ -74,6 +74,7 @@ mod shove;
 pub(in crate::world) use autopilot::BnAutopilot;
 pub use shove::{ShoveRefusal, VehicleGrab};
 mod stains;
+mod starting;
 mod systems;
 pub use systems::{PartSystems, VehicleSystems};
 mod tanks;
@@ -231,6 +232,8 @@ pub(super) struct State {
 pub(super) struct Fleet {
     data: VehicleCatalog,
     calendar: Calendar,
+    /// Rebuilt with the character before the saved fleet is restored.
+    starting: Option<starting::StartingVehicle>,
     pub(super) sight: vision::VehicleSight,
     pub(super) state: State,
     /// Only the starting passenger may occupy a non-driving position until exit.
@@ -488,6 +491,7 @@ impl World<'_> {
         }
         self.fleet = Some(Fleet {
             imported_grid: 0,
+            starting: None,
             crew: None,
             rolled: None,
             data: data.clone(),

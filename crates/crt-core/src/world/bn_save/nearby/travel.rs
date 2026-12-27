@@ -247,9 +247,17 @@ impl Nearby {
 }
 
 impl World<'_> {
+    pub(super) fn native_zone_name(&self, origin: Abs, start: Abs) -> String {
+        if origin == start {
+            self.initial_zone_id().into()
+        } else {
+            name(origin, start)
+        }
+    }
+
     pub(crate) fn validate_native_floors(&self) -> Result<()> {
         let start = self
-            .zone_map("valley")
+            .zone_map(self.initial_zone_id())
             .and_then(|m| m.native.as_ref())
             .context("missing native start")?
             .origin;
@@ -259,7 +267,7 @@ impl World<'_> {
             let area = map.native.as_ref().context("missing BN origin")?;
             ensure!(
                 area.origin[2] == i32::from(map.elevation())
-                    && id == name(area.origin, start)
+                    && id == self.native_zone_name(area.origin, start)
                     && maps.insert(area.origin, area.connections).is_none(),
                 "invalid BN area"
             );
@@ -284,7 +292,11 @@ impl World<'_> {
 
     fn native_border(&self, dir: Direction) -> Option<(String, usize)> {
         let origin = self.map.native.as_ref()?.origin;
-        let start = self.zone_map("valley")?.native.as_ref()?.origin;
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
         let side = match dir {
             Direction::West => 2,
             Direction::East => 3,
@@ -293,7 +305,7 @@ impl World<'_> {
             _ => return None,
         };
         let target = adjacent(origin, side);
-        let id = name(target, start);
+        let id = self.native_zone_name(target, start);
         (self.zones.parked.get(&id)?.map.native.as_ref()?.origin == target).then_some((id, side))
     }
 

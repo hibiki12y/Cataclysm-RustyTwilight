@@ -169,11 +169,12 @@ impl MissionState {
         data: &'a Catalog,
     ) -> Result<()> {
         let initial = &session.initial;
+        let initial_zone = initial.world.initial_zone_id();
         let sector = initial.sector.as_ref();
         ensure!(
             initial
                 .world
-                .zone_map("valley")
+                .zone_map(initial_zone)
                 .and_then(|map| map.at(self.battery))
                 .is_some(),
             "invalid saved battery coordinates"
@@ -189,9 +190,7 @@ impl MissionState {
             );
         }
         let game = &mut session.mission;
-        if let Some(region) = self.world.refuge_region() {
-            game.restore_refuge(region)?;
-        }
+        game.restore_refuge(&self.world)?;
         game.redraw_native_areas(&self.world)?;
         let tutorial = initial.tutorial().is_some();
         let opts = crt_core::parallel::Options::new(crt_core::parallel::PoolKind::Batch);
@@ -204,7 +203,7 @@ impl MissionState {
                 let ids: Vec<_> = self
                     .world
                     .visited_zones()
-                    .filter(|&id| id != "valley")
+                    .filter(|&id| id != initial_zone)
                     .collect();
                 if ids.len() > 1 && opts.threads > 1 {
                     let results = crt_core::parallel::par_map_indexed(&ids, opts, |_, &id| {
@@ -248,16 +247,20 @@ impl MissionState {
             Ok(sector.context("missing linked sector")?.world.clone())
         })?;
         if let Some(campaign) = &game.campaign {
-            campaign.validate(&campaign.tunneled(&game.world))?;
+            // Native scenario areas use the adjacency and floor checks in
+            // restore_snapshot instead of the legacy campaign road network.
+            if !initial.scenario_world() {
+                campaign.validate(&campaign.tunneled(&game.world))?;
+            }
             game.world.validate_resident_zones()?;
             game.world.validate_vehicle_zones()?;
             if tutorial {
                 let zones: std::collections::BTreeSet<_> = game.world.visited_zones().collect();
                 ensure!(
-                    zones.contains("valley")
+                    zones.contains(initial_zone)
                         && zones
                             .iter()
-                            .all(|&z| z == "valley" || z == crate::mission::tutorial::BASEMENT),
+                            .all(|&z| z == initial_zone || z == crate::mission::tutorial::BASEMENT),
                     "invalid tutorial floors"
                 );
             } else if game.levels_enabled() {

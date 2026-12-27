@@ -522,9 +522,14 @@ impl<'w, 'd> Scene<'w, 'd> {
                 let template = c.data.templates().get(&self.npc.template)?;
                 self.npc.native_contact.is_none().then_some(&template.class)
             });
-            class
+            let mut traits = class
                 .map(|class| self.topics.people.traits(class, &mut rolls))
-                .unwrap_or_default()
+                .unwrap_or_default();
+            if self.npc.template == super::random::OPENER && self.world.scenario_origin().is_some()
+            {
+                traits.insert("NPC_STARTING_NPC".into());
+            }
+            traits
         })
     }
 
