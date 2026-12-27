@@ -809,6 +809,7 @@ fn handle_request<'env>(
                     &survivor,
                     &session,
                     auth::unix_now(),
+                    room::summary_languages(&languages),
                 ),
                 tx: room_tx,
                 player_connected: Arc::clone(&player_connected),

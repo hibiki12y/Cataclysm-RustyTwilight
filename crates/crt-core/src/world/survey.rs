@@ -33,9 +33,24 @@ pub fn distance(from: Point, to: Point) -> u16 {
 
 /// BN `direction_from` on one floor. None for the same square.
 pub fn bearing(from: Point, to: Point) -> Option<Direction> {
-    use Direction::*;
     let dx = i64::from(to.x) - i64::from(from.x);
     let dy = i64::from(to.y) - i64::from(from.y);
+    offset_bearing(dx, dy)
+}
+
+impl World<'_> {
+    /// BN's compass direction to a visible mission marker. Vertical travel
+    /// is handled separately when both positions have the same x and y.
+    pub fn scenario_bearing(&self, id: &str) -> Option<Direction> {
+        let [tx, ty, _] = self.scenario_marker(id)?;
+        let [x, y] = self.atlas_position();
+        offset_bearing(i64::from(tx) - i64::from(x), i64::from(ty) - i64::from(y))
+    }
+}
+
+/// Shared by unsigned local squares and signed overmap tiles.
+pub(super) fn offset_bearing(dx: i64, dy: i64) -> Option<Direction> {
+    use Direction::*;
     let (a, b) = (dx.abs(), dy.abs());
     if a == 0 && b == 0 {
         return None;

@@ -14,6 +14,9 @@ pub(super) struct SitePlan {
     pub scenario: bool,
     #[serde(skip)]
     game_start: bool,
+    /// Overmap placement is only needed when drawing a new scenario.
+    #[serde(skip)]
+    target: Option<Value>,
     pub maps: Vec<String>,
     pub updates: Vec<Value>,
     placement: Option<Placement>,
@@ -98,6 +101,7 @@ impl SitePlan {
         };
         Self {
             placement,
+            target: start.get("assign_mission_target").cloned(),
             encounter: None,
             route: None,
             negotiation: None,
@@ -203,6 +207,10 @@ impl ScenarioMission {
 }
 
 impl MissionDefinition {
+    pub(crate) fn overmap_target(&self) -> Option<&Value> {
+        self.site.target.as_ref()
+    }
+
     /// Only these game starts have a single marked monster and no issuer.
     /// Explicit assignment campaigns still offer the same hunts via an NPC.
     pub fn scenario_hunt(&self) -> bool {
@@ -453,6 +461,12 @@ impl World<'_> {
                 self.zone_map(zone)
                     .is_some_and(|m| reached(m, *position, map)),
                 "invalid scenario destination"
+            ),
+            // MGOAL_GO_TO_TYPE checks the tile under the player. Drawing
+            // a bank elsewhere in a 120-square area is not a visit.
+            (Goal::Visit(map), None) if self.scenario_origin().is_some() => ensure!(
+                self.elapsed_moves == 0 || !reached(&self.map, self.player, map),
+                "missing scenario visit"
             ),
             (Goal::Visit(map), None) => ensure!(
                 q.completed_at.is_none()

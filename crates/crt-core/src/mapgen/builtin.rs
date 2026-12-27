@@ -1,6 +1,9 @@
 //! BN's builtin generators for the ground of an imported world that BN never saved
 //! (`src/mapgen/mapgen_functions.cpp`). The records of `data/json` come from the map library.
 
+mod scenario;
+pub(crate) use scenario::scenario_section;
+
 use anyhow::{Context, Result};
 
 use super::neighbors::Neighbors;
@@ -59,6 +62,14 @@ fn parking(p: Point) -> Option<&'static str> {
     }
 }
 
+fn blank(data: &Catalog) -> Canvas<'_> {
+    Canvas {
+        catalog: data,
+        size: SIZE,
+        tiles: vec![Tile::default(); usize::from(SECTOR_SIZE).pow(2)],
+    }
+}
+
 /// One section that BN's C++ draws for the overmap terrain `base`, written without its
 /// rotation. `None` for a terrain that only a map record or nothing can draw.
 pub(crate) fn builtin_section<'a>(
@@ -71,20 +82,7 @@ pub(crate) fn builtin_section<'a>(
         .or_else(|| (base == "river" || base.starts_with("river_")).then_some(Ground::RiverShore));
     let mut rng = Random(seed ^ 0x6275_696c_7469_6e73);
     let mut rolls = SpawnRolls::default();
-    let mut canvas = Canvas {
-        catalog: data,
-        size: SIZE,
-        tiles: vec![
-            Tile {
-                radiation: 0,
-                blood: 0,
-                terrain: None,
-                trap: None,
-                furniture: None
-            };
-            usize::from(SECTOR_SIZE).pow(2)
-        ],
-    };
+    let mut canvas = blank(data);
     if let Some(ground) = ground {
         ground.draw(&mut canvas, around, &mut rng, &mut rolls)?;
     } else {

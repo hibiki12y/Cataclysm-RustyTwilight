@@ -10,8 +10,8 @@
  *   -> hover/focus reticle.
  */
 
-import { variant, vehicleRotation } from './atlas.js?v=cg1';
-import { BN_COLORS, packTileKey, ZOOMS } from './protocol.js?v=cg1';
+import { variant, vehicleRotation } from './atlas.js?v=cg2';
+import { BN_COLORS, packTileKey, ZOOMS } from './protocol.js?v=cg2';
 
 export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;

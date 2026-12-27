@@ -76,6 +76,16 @@
   on tmpfs and the private image itself must contain no media.
 - Use `http::serve_json_status` for successful POST replies. `serve_json` accepts
   only GET and HEAD. Exercise character preview, launch and resume over HTTP.
+- For a new web game, verify the overmap, adjacent terrain, starting floor,
+  residents and routes as well as the character menu. Rusty Twilight names
+  the release. A BN start must never overlay a legacy demonstration region.
+  Resume a pre-change web save with the same character and seed to check both paths.
+  Check that NC_NONE draws a common class at a new shelter and that an older
+  shelter still restores its scavenger. At seed 27, check bridge shapes after
+  placing special driveways. At seed 42, check the dark side of an evac
+  shelter wall, open and close the east curtain and remove it only once.
+  Restart a solo container with both slots present and verify it offers
+  Continue before loading either one.
 - Compare the New Game keys with `src/main_menu.cpp` and `src/newcharacter.cpp`
   in the [archived BN source](https://github.com/hibiki12y/Cataclysm-RustyTwilight/tree/6643f8feb1c2df3940a4a09cd73f92aafa76dd69).
   R opens the rolled character for editing. D and O enter play directly when

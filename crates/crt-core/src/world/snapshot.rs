@@ -270,7 +270,14 @@ impl WorldSnapshot {
 
     /// The region of a refugee center that a terminal gave.
     pub fn refuge_region(&self) -> Option<i32> {
-        Some(self.community.as_ref()?.refuge()?.region)
+        let mission = self.community.as_ref()?.refuge()?;
+        mission.target.is_none().then_some(mission.region)
+    }
+
+    /// The terminal's absolute destination is regenerated before drawing
+    /// saved areas, independently of any mission given at game start.
+    pub fn refuge_target(&self) -> Option<[i32; 3]> {
+        self.community.as_ref()?.refuge()?.target
     }
 
     /// The rule wave stamped into this snapshot, if any.
@@ -285,13 +292,13 @@ impl WorldSnapshot {
         self.elapsed_moves
     }
 
-    fn check_zones(&self) -> Result<()> {
+    fn check_zones(&self, initial_zone: &str) -> Result<()> {
         ensure!(
             !self.zones.is_empty() && self.zones.len() <= Self::MAX_ZONES,
             "invalid zone count"
         );
         ensure!(
-            self.visited_zones().any(|id| id == "valley")
+            self.visited_zones().any(|id| id == initial_zone)
                 && self.visited_zones().any(|id| id == self.active),
             "missing active or starting zone"
         );
@@ -456,7 +463,7 @@ impl<'a> World<'a> {
                 peeked: self.peeked,
             },
         };
-        s.check_zones()?;
+        s.check_zones(self.initial_zone_id())?;
         Ok(s)
     }
 
@@ -490,12 +497,13 @@ impl<'a> World<'a> {
         A: FnMut(&str, R) -> Result<Self>,
     {
         let native = self.map.native.is_some();
+        let initial_zone = self.initial_zone_id();
         ensure!(
             self.elapsed_moves == 0
-                && (self.zones.parked.is_empty() || native && self.active_zone() == "valley"),
+                && (self.zones.parked.is_empty() || native && self.active_zone() == initial_zone),
             "restore requires a fresh initial world"
         );
-        s.check_zones()?;
+        s.check_zones(initial_zone)?;
         ensure!(self.wave == s.wave, "changed wave rules");
         ensure!(self.pet_push == s.pet_push, "changed BN pet push rules");
         ensure!(self.pet_armor == s.pet_armor, "changed BN pet armor rules");
@@ -574,6 +582,16 @@ impl<'a> World<'a> {
         }
         next.restore_player(s)?;
         next.restore_unsaved(s.unsaved.as_ref())?;
+        // A direct restore of the starting area can skip the client's
+        // redraw pass. Rebuild the same marker before checking the journal.
+        if s.refuge_target().is_some()
+            && next.scenario_origin().is_some()
+            && next
+                .scenario_destination(super::community::REFUGEE_MISSION)
+                .is_none()
+        {
+            next.plan_scenario_refuge()?;
+        }
         next.restore_ailments(s.ailments.as_ref())?;
         next.restore_mounts(s.mounts)?;
         // Asks for the hit points and the ridden animal of the save.
@@ -601,7 +619,7 @@ impl<'a> World<'a> {
             Some(crate::parallel::par_map_indexed(
                 &s.zones,
                 opts,
-                |_, area| (area.id != "valley").then(|| prepare_zone(&area.id)),
+                |_, area| (area.id != initial_zone).then(|| prepare_zone(&area.id)),
             ))
         } else {
             None
@@ -614,7 +632,7 @@ impl<'a> World<'a> {
                 self.native_source(&area.id)?
             } else if let Some(made) = next.bare_floor_world(&area.id)? {
                 made
-            } else if area.id == "valley" {
+            } else if area.id == initial_zone {
                 self.clone()
             } else {
                 let pre = match slot {

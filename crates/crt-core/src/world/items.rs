@@ -970,9 +970,20 @@ impl World<'_> {
     /// Transfer one item placement, using its local coordinates and raw quantity.
     /// A monster can have the same string id as an item in a separate namespace.
     pub fn place_spawn(&mut self, spawn: &Spawn) -> Result<()> {
+        ensure!(
+            spawn.position != self.player,
+            "invalid item position {:?}",
+            spawn.position
+        );
+        self.place_generated_spawn(spawn)
+    }
+
+    /// A newly drawn area only has a provisional player square. Its original
+    /// loot must survive until the survivor or a stair landing is placed.
+    pub(super) fn place_generated_spawn(&mut self, spawn: &Spawn) -> Result<()> {
         ensure!(spawn.kind == SpawnKind::Item, "expected an item placement");
         let first = self.items.last_id;
-        self.place_item_by_id(spawn.position, &spawn.id, spawn.count)?;
+        self.place_ground_by_id(spawn.position, &spawn.id, spawn.count)?;
         self.apply_spawn_modifiers(first + 1, spawn)
     }
 
@@ -982,13 +993,18 @@ impl World<'_> {
 
     /// Accept a mapgen quantity only if every unit can be represented in play.
     pub fn place_item_by_id(&mut self, pos: Point, id: &str, count: u32) -> Result<()> {
+        ensure!(pos != self.player, "invalid item position {pos:?}");
+        self.place_ground_by_id(pos, id, count)
+    }
+
+    fn place_ground_by_id(&mut self, pos: Point, id: &str, count: u32) -> Result<()> {
         let item = self
             .map
             .catalog()
             .item_kind(id)
             .with_context(|| format!("unknown item {id}"))?;
         let count = u16::try_from(count).with_context(|| format!("too many {id} items"))?;
-        self.place_item(pos, item, count)
+        self.place_ground_stack(pos, item, count)
     }
 
     /// Return the newly assigned physical id so a scenario can initialize

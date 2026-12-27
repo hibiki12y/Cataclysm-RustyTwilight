@@ -2,6 +2,7 @@
 //! bridge crossings and exits remain available for the same campaign.
 mod boarded;
 mod conditions;
+mod placement;
 mod profession;
 
 use super::World;

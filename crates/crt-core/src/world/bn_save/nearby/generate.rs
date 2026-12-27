@@ -2,6 +2,9 @@
 //! the rest is drawn again from it and the seed of the game, on every load alike. A save
 //! holds only that seed and the list of the areas that were drawn during play.
 
+mod missions;
+mod scenario;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -10,7 +13,7 @@ use std::{
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::travel::{adjacent, edge, name};
+use super::travel::{adjacent, edge};
 use super::{valid_id, Abs, BnSave, Nearby, Point, World, SIDE, SUB};
 use crate::{
     mapgen::{builtin_section, open_ground, Neighbors, Spawn, SpawnKind},
@@ -35,6 +38,10 @@ const VEHICLE_REACH: u16 = 8;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in crate::world) struct Atlas {
+    /// Regenerated from the character and seed. Serialized BN imports only
+    /// contain their original run-length encoded overmap.
+    #[serde(skip)]
+    scenario: Option<crate::overmap::geography::ScenarioMap>,
     ids: Vec<String>,
     /// Overmap x, overmap y and height, with pairs of an id and a length.
     layers: Vec<(Abs, Vec<(u16, u16)>)>,
@@ -109,6 +116,9 @@ impl Atlas {
     /// The terrain of one overmap terrain square. An overmap that BN never made has
     /// BN's default layers: field on the ground, rock below it and air above.
     fn label(&self, [x, y, z]: Abs) -> &str {
+        if let Some(id) = self.scenario.as_ref().and_then(|map| map.label([x, y, z])) {
+            return id;
+        }
         let at = [x.div_euclid(OVERMAP), y.div_euclid(OVERMAP), z];
         let index = (y.rem_euclid(OVERMAP) * OVERMAP + x.rem_euclid(OVERMAP)) as u32;
         let found = self
@@ -192,6 +202,9 @@ fn section<'a>(
     at: Abs,
     seed: u64,
 ) -> Result<(GeneratedMap<'a>, Option<String>)> {
+    if let Some(plan) = &atlas.scenario {
+        return scenario::section(data, maps, plan, at, &around(atlas, at));
+    }
     let [x, y, z] = at.map(|n| u64::from(n as u32));
     let seed =
         Random(seed ^ Random(x | y << 32).next() ^ Random(z ^ 0x756e_7361_7665).next()).next();
@@ -260,6 +273,7 @@ impl Nearby {
         let mut spawns = Vec::new();
         let mut unsupported = BTreeSet::new();
         let mut present = 0u128;
+        let mut sections = Vec::new();
         let [x, y, z] = self.origin;
         for omt in 0..(OMTS * OMTS) as u16 {
             let missing: Vec<_> = self.unsaved(omt).collect();
@@ -284,6 +298,12 @@ impl Nearby {
                     y: p.y / SUB * SUB,
                 })
             };
+            if atlas.scenario.is_some() {
+                if let Some(mut part) = generated.map.section.clone() {
+                    part.origin = origin;
+                    sections.push(part);
+                }
+            }
             map.paste_unsaved(origin, &generated.map, keep);
             for p in &missing {
                 present |= 1 << (p.y / SUB * 10 + p.x / SUB);
@@ -296,6 +316,9 @@ impl Nearby {
                 keep(spawn.position).then_some(spawn)
             }));
         }
+        if !sections.is_empty() {
+            map.floor_sections = sections.into();
+        }
         if let Some(floor) = &mut map.native {
             Arc::make_mut(floor).saved |= present;
         }
@@ -307,11 +330,11 @@ impl Nearby {
     }
 
     /// Items and monsters of the drawn ground. BN leaves out what finds no square.
-    fn settle(&self, world: &mut World<'_>, spawns: &[Spawn]) -> Result<()> {
+    fn settle(&self, world: &mut World<'_>, spawns: &[Spawn], scenario: bool) -> Result<()> {
         for spawn in spawns.iter().filter(|s| s.kind == SpawnKind::Item) {
-            if spawn.position != world.player {
+            if scenario || spawn.position != world.player {
                 // A square that holds no items refuses them.
-                let _ = world.place_spawn(spawn);
+                let _ = world.place_generated_spawn(spawn);
             }
         }
         for group in spawns.iter().filter(|s| s.kind == SpawnKind::Monster) {
@@ -359,7 +382,7 @@ impl Drawing<'_> {
     /// Draw the unsaved ground of one area into the world that holds it.
     pub(super) fn fill(&self, world: &mut World<'_>, area: &Nearby) -> Result<BTreeSet<String>> {
         let (spawns, unsupported) = area.draw(&mut world.map, self.maps, &self.atlas, self.seed)?;
-        area.settle(world, &spawns)?;
+        area.settle(world, &spawns, false)?;
         Ok(unsupported)
     }
 }
@@ -459,9 +482,13 @@ impl<'a> World<'a> {
     fn undrawn(&self, side: usize) -> Option<(String, Abs)> {
         let unsaved = self.unsaved.as_ref()?;
         let origin = self.map.native.as_ref()?.origin;
-        let start = self.zone_map("valley")?.native.as_ref()?.origin;
+        let start = self
+            .zone_map(self.initial_zone_id())?
+            .native
+            .as_ref()?
+            .origin;
         let target = adjacent(origin, side);
-        let id = name(target, start);
+        let id = self.native_zone_name(target, start);
         (!unsaved.atlas.capped
             && !unsaved.atlas.held.contains(&target)
             && (-10..=10).contains(&target[2])
@@ -478,9 +505,16 @@ impl<'a> World<'a> {
         origin: Abs,
         place_distant: bool,
     ) -> Result<()> {
-        let unsaved = self.unsaved.as_ref().context("no drawn ground")?;
-        let area = Nearby::blank(origin);
         let data = self.map.catalog();
+        let unsaved = self.unsaved.as_mut().context("no drawn ground")?;
+        if unsaved.atlas.scenario.is_some() {
+            let [x, y, z] = origin;
+            let center = [x.div_euclid(24) + 2, y.div_euclid(24) + 2, z];
+            if let Some(plan) = &mut Arc::make_mut(&mut unsaved.atlas).scenario {
+                plan.cover(data, center, 15)?;
+            }
+        }
+        let area = Nearby::blank(origin);
         let mut map = area.map(data, true)?;
         let (spawns, unsupported) = area.draw(&mut map, maps, &unsaved.atlas, unsaved.seed)?;
         let seed = unsaved.seed;
@@ -493,7 +527,10 @@ impl<'a> World<'a> {
         new.items.native_inventory = self.items.native_inventory;
         let [x, y, z] = origin.map(|n| u64::from(n as u32));
         new.seed_combat(seed ^ Random(x | y << 32).next() ^ z);
-        area.settle(&mut new, &spawns)?;
+        area.settle(&mut new, &spawns, unsaved.atlas.scenario.is_some())?;
+        if let Some(plan) = &unsaved.atlas.scenario {
+            missions::populate(&mut new, plan)?;
+        }
         if self.gun_wear && !new.gun_mods_enabled {
             new.prepare_gun_mods()?;
         }
@@ -517,6 +554,7 @@ impl<'a> World<'a> {
         );
         if place_distant {
             self.place_distant_in_zone(id, origin, false)?;
+            self.draw_scenario_vehicle(id)?;
         }
         self.unsaved
             .as_mut()
@@ -612,20 +650,31 @@ impl<'a> World<'a> {
         );
         let held = unsaved.atlas.held.clone();
         let start = self
-            .zone_map("valley")
+            .zone_map(self.initial_zone_id())
             .and_then(|m| m.native.as_ref())
             .context("missing native start")?
             .origin;
+        // Every scenario area was reached from the start. Reject missing
+        // intermediate areas before generating any distant overmaps. An
+        // imported world may have additional roots in its original save.
+        if unsaved.atlas.scenario.is_some() {
+            ensure!(
+                scenario::connected_areas(start, &areas),
+                "disconnected scenario areas"
+            );
+        }
         for origin in areas {
             let [x, y, z] = origin;
             ensure!(
                 (-10..=10).contains(&z)
                     && !held.contains(&origin)
-                    && (x - start[0]) % i32::from(SIDE) == 0
-                    && (y - start[1]) % i32::from(SIDE) == 0,
+                    && x.unsigned_abs() <= 2_000_000_000
+                    && y.unsigned_abs() <= 2_000_000_000
+                    && x.abs_diff(start[0]) % u32::from(SIDE) == 0
+                    && y.abs_diff(start[1]) % u32::from(SIDE) == 0,
                 "invalid drawn BN area"
             );
-            let id = name(origin, start);
+            let id = self.native_zone_name(origin, start);
             ensure!(self.zone_map(&id).is_none(), "duplicate drawn BN area");
             self.draw_area(maps, &id, origin, false)?;
         }

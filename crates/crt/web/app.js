@@ -6,8 +6,8 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg1';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg1';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg2';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg2';
 import {
   buildPauseMenuItems,
   renderActionMenuModal,
@@ -21,7 +21,7 @@ import {
   renderSidebar,
   renderSlotModal,
   renderUtilityBar,
-} from './panels.js?v=cg1';
+} from './panels.js?v=cg2';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -60,8 +60,8 @@ import {
   STRIDE_INTERVAL_MS,
   translateDomKey,
   ZOOMS,
-} from './protocol.js?v=cg1';
-import { MapRenderer } from './renderer.js?v=cg1';
+} from './protocol.js?v=cg2';
+import { MapRenderer } from './renderer.js?v=cg2';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -617,6 +617,7 @@ function updateUI() {
   });
 
   renderHelpModal(els.helpModal, helpOpen, activeLang, prefs.keymap, {
+    scenario: snapshot?.overmap_mini?.kind === 'scenario',
     onClose: () => {
       helpOpen = false;
       updateUI();

@@ -125,12 +125,18 @@ mod tests {
             character: Some(&options),
             ..Default::default()
         };
-        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        walk_to_computer(Session::new(start.build(data, Some(maps)).unwrap()))
+    }
+
+    fn walk_to_computer(mut game: Session<'static>) -> (Session<'static>, Point) {
         let world = &game.mission.world;
         let terminals = world
             .map()
             .annotations()
-            .filter(|entry| matches!(entry.note, Note::Console(_)))
+            .filter(|entry| {
+                matches!(&entry.note, Note::Console(c)
+                if c.options.iter().any(|o| o.action == "emerg_ref_center"))
+            })
             .map(|entry| entry.position);
         let (terminal, route) = terminals
             .flat_map(|at| {
@@ -340,6 +346,89 @@ mod tests {
         assert!(done.completed_at.is_some(), "{done:?}");
         let arrived = reload(&copy);
         assert_same(&copy, &arrived, "arrived");
+    }
+
+    /// Walk to a generated shelter's computer and use Contact Us twice.
+    /// Its one destination must be a real entrance with a three-tile reveal,
+    /// survive reload and replay, and reject a relocated checkpoint marker.
+    #[test]
+    fn scenario_shelter_terminal_marks_the_generated_center_once() {
+        use crate::mission::InjuryStart;
+        use crt_core::community::REFUGEE_MISSION;
+
+        let (data, maps) = checkout();
+        let options = CharacterOptions {
+            name: Some("Lee".into()),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            ..Default::default()
+        };
+        let initial = Start {
+            campaign: true,
+            scenario_world: true,
+            frontier_spawns: Some(false),
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            character: Some(&options),
+            injury_start: Some(InjuryStart::default()),
+            combat: true,
+            ranged: true,
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        let (mut game, at) = walk_to_computer(Session::new(initial.clone()));
+        game.open_panel(PANEL.id).unwrap();
+        let contact = command(&game, at, "emerg_ref_center");
+        game.pick(PANEL.id, contact, super::super::panels::SELECT)
+            .unwrap();
+        assert_eq!(game.mission.world.scenario_marker(REFUGEE_MISSION), None);
+        game.pick(PANEL.id, contact, '.').unwrap();
+        let world = &game.mission.world;
+        let mission = world.refuge_mission().unwrap().clone();
+        let target @ [x, y, z] = mission.target.unwrap();
+        assert_eq!(z, 0);
+        assert_eq!(world.refugee_center_region(), None);
+        assert_eq!(mission.completed_at, None);
+        assert_eq!(world.scenario_marker(REFUGEE_MISSION), Some(target));
+        assert!(world.scenario_mission_at(target));
+        assert!(world
+            .scenario_terrain(target)
+            .unwrap()
+            .starts_with("refctr_S3e_"));
+        assert!(world.scenario_mission_reveals([x + 3, y, 0]));
+        assert!(!world.scenario_mission_reveals([x + 4, y, 0]));
+        assert!(!world.scenario_mission_reveals([x, y, -1]));
+        check_frames(&game, |lang| {
+            vec![lang
+                .text("피난민 센터를 찾았습니다!", "REFUGEE CENTER FOUND!")
+                .to_owned()]
+        });
+        game.cancel();
+        let mut loaded = reload(&game);
+        assert_same(&game, &loaded, "generated center");
+        assert_eq!(
+            loaded.mission.world.scenario_marker(REFUGEE_MISSION),
+            Some(target)
+        );
+        loaded.open_panel(PANEL.id).unwrap();
+        loaded.pick(PANEL.id, contact, '.').unwrap();
+        assert_eq!(loaded.mission.world.refuge_mission(), Some(&mission));
+        loaded.cancel();
+        let mut replayed = Session::new(initial);
+        replayed.replay(loaded.commands()).unwrap();
+        assert_same(&loaded, &replayed, "repeated contact");
+
+        let mut forged: serde_json::Value = serde_json::from_slice(&encode(&game)).unwrap();
+        forged["game"]["state"]["world"]["community"]["refuge"]["target"][0] = json!(x + 1);
+        let bytes = checkpoint::signed(forged).unwrap();
+        let err = checkpoint::decode_with_maps(&bytes, data, maps)
+            .err()
+            .unwrap();
+        assert!(
+            format!("{err:#}").contains("changed refugee center destination"),
+            "{err:#}"
+        );
     }
 
     /// Dangerous commands require 'y' and reject '.', even when choose is

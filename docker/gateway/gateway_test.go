@@ -224,16 +224,16 @@ func TestAuthenticatedHTTP(t *testing.T) {
 	a.http(t, "GET", "/gfx/ASCIITileset/tile_config.json", 404)
 	a.http(t, "GET", "/sound/Basic/soundpack.txt", 404)
 	a.http(t, "GET", "/api/soundpack/Basic", 404)
-	a.ws(t, "player&v=cg1", 400)
-	for _, path := range []string{"/app.js?v=cg2", "/app.js?v=cg1&v=cg1", "/app.js?role=watch",
-		"/lobby.js?v=cg1", "/sound/Basic/soundpack.txt?v=cg1", "/gfx/tiles.png?v=cg1",
-		"/?v=cg1", "/auth?v=cg1", "/api/status?v=cg1", "/api/creation?v=cg1"} {
+	a.ws(t, "player&v=cg2", 400)
+	for _, path := range []string{"/app.js?v=cg3", "/app.js?v=cg2&v=cg2", "/app.js?role=watch",
+		"/lobby.js?v=cg2", "/sound/Basic/soundpack.txt?v=cg2", "/gfx/tiles.png?v=cg2",
+		"/?v=cg2", "/auth?v=cg2", "/api/status?v=cg2", "/api/creation?v=cg2"} {
 		a.http(t, "GET", path, 400)
 	}
 	if len(count) != 0 {
 		t.Fatal("denied request reached the game")
 	}
-	for _, path := range []string{"/", "/style.css?v=cg1", "/api/status?role=player"} {
+	for _, path := range []string{"/", "/style.css?v=cg2", "/api/status?role=player"} {
 		if a.http(t, "GET", path, 200) != "allowed" {
 			t.Fatal("unexpected response")
 		}

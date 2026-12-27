@@ -1634,6 +1634,7 @@ fn run() -> Result<()> {
         None => Catalog::load_for_mission(&data_dir).context(DATA_HINT),
     };
     let start = |data: &Catalog| Start {
+        scenario_world: false,
         tutorial,
         campaign,
         campaign_rules: rules.unwrap_or_default(),
@@ -3249,11 +3250,22 @@ fn report(game: &Mission) -> serde_json::Value {
                 result["region"] = json!({"kind":"bn","x":x.div_euclid(24),"y":y.div_euclid(24),"z":z,"map":save.terrain_on_map(p,game.world.map())});
             }
         }
+        // Both scenario and imported areas span multiple overmap tiles.
+        // The exit's landing can be several tiles from the current player.
+        let native_kind = if game.scenario_world() {
+            Some("scenario")
+        } else {
+            game.bn_world().map(|_| "bn")
+        };
         result["exits"] = mission::SIDES.into_iter().filter_map(|dir| {
             let p = game.region_exit(dir)?;
-            if game.bn_world().is_some(){
-                let (_, [x,y,z])=game.world.native_exit(dir)?;
-                return Some(json!({"direction":dir, "position":[p.x,p.y], "region":[x.div_euclid(24),y.div_euclid(24)],"landing":[x,y,z],"kind":"bn"}));
+            if let Some(kind) = native_kind {
+                let (_, [x, y, z]) = game.world.native_exit(dir)?;
+                return Some(json!({
+                    "direction": dir, "position": [p.x, p.y],
+                    "region": [x.div_euclid(24), y.div_euclid(24)],
+                    "landing": [x, y, z], "kind": kind,
+                }));
             }
             let next = coord.neighbor(dir)?;
             Some(json!({"direction":dir, "position":[p.x,p.y], "region":[next.x,next.y], "kind":game.neighbor_kind(dir), "road":game.road(dir), "visited":game.world.zone_map(&next.zone_id()).is_some()}))

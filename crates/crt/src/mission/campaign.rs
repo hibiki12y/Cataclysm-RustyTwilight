@@ -306,7 +306,9 @@ pub struct Campaign<'a> {
     plan: Frontier,
     pub(crate) frontier_spawns: bool,
     gates: [Point; 4],
+    /// Uses absolute native areas for travel and restore, including new scenarios.
     pub(super) imported: bool,
+    pub(crate) scenario_world: bool,
     names: BTreeMap<RegionCoord, String>,
 }
 
@@ -331,6 +333,7 @@ impl<'a> Campaign<'a> {
         Ok(Self {
             tutorial: None,
             imported,
+            scenario_world: false,
             rules,
             hazard: None,
             character: None,
@@ -505,7 +508,7 @@ impl<'a> Campaign<'a> {
         Ok((world, region.map_id))
     }
 
-    /// Whether this campaign wraps an imported BN world rather than generated maps.
+    /// Whether this campaign uses the native BN area graph.
     pub(crate) fn is_imported(&self) -> bool {
         self.imported
     }
@@ -791,7 +794,8 @@ impl Mission<'_> {
     }
 
     pub(crate) fn stair_guide_enabled(&self) -> bool {
-        self.world.elevation() != 0
+        !self.scenario_world()
+            && self.world.elevation() != 0
             && self
                 .campaign
                 .as_ref()
@@ -1005,6 +1009,10 @@ impl Mission<'_> {
     }
 
     pub fn region_coord(&self) -> RegionCoord {
+        if self.scenario_world() {
+            let [x, y] = self.world.atlas_position();
+            return RegionCoord::new(x, y);
+        }
         self.world
             .level_coord()
             .map_or(RegionCoord::VALLEY, |c| c.region)
@@ -1013,6 +1021,9 @@ impl Mission<'_> {
     /// A multi-storey starting building occupies the region east of the
     /// central map. Its name stays with that region when the player leaves.
     pub(crate) fn scenario_region(&self) -> Option<RegionCoord> {
+        if let Some([x, y, _]) = self.world.scenario_origin() {
+            return Some(RegionCoord::new(x, y));
+        }
         let campaign = self.campaign.as_ref()?;
         campaign.options.as_ref().filter(|o| o.map_start)?;
         Some(if campaign.building.is_some() {
@@ -1031,12 +1042,16 @@ impl Mission<'_> {
     }
 
     pub fn region_kind(&self) -> RegionKind {
-        self.campaign
-            .as_ref()
-            .map_or(RegionKind::Valley, |c| c.plan.kind(self.region_coord()))
+        self.kind_of(self.region_coord())
     }
 
     pub fn region_name(&self) -> &str {
+        if self.scenario_world() {
+            return self
+                .world
+                .drawn_terrain(self.world.player())
+                .unwrap_or("unknown");
+        }
         if SiteStairs::lab_depth(self.world.active_zone()).is_some() {
             return self
                 .campaign
@@ -1075,12 +1090,35 @@ impl Mission<'_> {
     }
 
     pub(crate) fn kind_of(&self, coord: RegionCoord) -> RegionKind {
+        if self.scenario_world() {
+            let id = self
+                .world
+                .scenario_terrain([coord.x, coord.y, 0])
+                .unwrap_or_default();
+            return if id.starts_with("road_") || id.starts_with("bridge_") {
+                RegionKind::Road
+            } else if id.starts_with("house_") || id.starts_with("s_") {
+                RegionKind::City
+            } else if id.is_empty()
+                || id == "field"
+                || ["forest", "lake_", "river_"]
+                    .iter()
+                    .any(|prefix| id.starts_with(prefix))
+            {
+                RegionKind::Wilderness
+            } else {
+                RegionKind::Special
+            };
+        }
         self.campaign
             .as_ref()
             .map_or(RegionKind::Valley, |c| c.plan.kind(coord))
     }
 
     pub(crate) fn is_rock_border(&self, coord: RegionCoord) -> bool {
+        if self.scenario_world() {
+            return self.world.scenario_terrain([coord.x, coord.y, 0]) == Some("rock_border");
+        }
         self.campaign
             .as_ref()
             .is_some_and(|c| c.plan.is_rock_border(coord))
@@ -1088,6 +1126,17 @@ impl Mission<'_> {
 
     /// Whether a map that was read shows the region at `coord`.
     pub(crate) fn map_shows(&self, coord: RegionCoord) -> bool {
+        if self.scenario_world() {
+            return self
+                .world
+                .scenario_terrain([coord.x, coord.y, 0])
+                .is_some_and(|id| {
+                    self.world.charts().any(|chart| {
+                        chart.covers([coord.x, coord.y])
+                            && crt_core::overmap::any_target(&chart.terrain, id)
+                    })
+                });
+        }
         let campaign = self.campaign.as_ref().filter(|c| !c.imported);
         campaign.is_some_and(|c| {
             let catalog = self.world.map().catalog();
@@ -1099,11 +1148,17 @@ impl Mission<'_> {
     }
 
     pub fn neighbor_kind(&self, dir: Direction) -> Option<RegionKind> {
+        if self.scenario_world() {
+            return Some(self.kind_of(self.region_coord().neighbor(dir)?));
+        }
         let plan = self.campaign.as_ref().filter(|c| !c.imported)?.plan;
         Some(plan.kind(plan.neighbor(self.region_coord(), dir)?))
     }
 
     pub fn road(&self, dir: Direction) -> bool {
+        if self.scenario_world() {
+            return self.neighbor_kind(dir) == Some(RegionKind::Road);
+        }
         self.campaign
             .as_ref()
             .is_some_and(|c| !c.imported && c.plan.road(self.region_coord(), dir))

@@ -80,10 +80,18 @@ impl World<'_> {
             })?;
         }
         if scene.starting_resident(self.map.catalog()) {
-            self.starting_resident()?;
+            if self.scenario_origin().is_some() {
+                self.start_scenario_resident(seed, landing)?;
+            } else {
+                self.starting_resident()?;
+            }
         }
         if let Some(id) = scene.vehicle.as_ref().or(job.vehicle.as_ref()) {
-            self.starting_vehicle(id, seed)?;
+            if self.scenario_origin().is_some() {
+                self.plan_scenario_vehicle(id, job.flags.contains("VEH_GROUNDED"), seed)?;
+            } else {
+                self.starting_vehicle(id, seed)?;
+            }
         }
         if scene.surround_groups.is_empty() && scene.surrounded(self.map.catalog()) {
             self.surround_start("GROUP_BLACK_ROAD", 70.0, &mut rng)?;
@@ -299,6 +307,7 @@ impl World<'_> {
         Ok(())
     }
 
+    /// Older checkpoints regenerate the same scavenger before reading NPC state.
     fn starting_resident(&mut self) -> Result<()> {
         let template = "NPC_evac_shelter_survivor";
         if !self

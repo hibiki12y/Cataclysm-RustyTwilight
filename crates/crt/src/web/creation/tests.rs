@@ -1,4 +1,5 @@
 mod monitors;
+mod travel;
 
 use super::*;
 use crate::checkpoint;
@@ -50,9 +51,11 @@ fn resort_start_uses_the_selected_name_on_every_map() {
     let creator = Creator::new(data, &mut Languages::new(Path::new(""), None)).unwrap();
     let mut game = play("presort", "frat");
     let survivor = creator.survivor(game.mission.character_options().unwrap());
-    let run = creation::RunInfo::new(&game, &survivor);
-    assert_eq!(run.place.ko, "개인 리조트 Z+1");
-    assert_eq!(run.place.en, "Private resort Z+1");
+    let run = creation::RunInfo::new(&game, &survivor, [creator.ko, creator.en]);
+    let [x, y, z] = game.mission.world.scenario_origin().unwrap();
+    assert_eq!(z, 1);
+    assert!(run.place.ko.ends_with(&format!(" ({x},{y}) Z+1")));
+    assert!(run.place.en.ends_with(&format!(" ({x},{y}) Z+1")));
     assert_eq!(
         game.mission
             .world
@@ -61,13 +64,17 @@ fn resort_start_uses_the_selected_name_on_every_map() {
             .count(),
         2
     );
-    game.key('M').unwrap();
+    game.key('m').unwrap();
     for lang in [creator.ko, creator.en] {
         let catalog: serde_json::Value = serde_json::from_str(creator.catalog(lang)).unwrap();
         let scenarios = catalog["scenarios"].as_array().unwrap();
         let scenario = |id: &str| scenarios.iter().find(|s| s["id"] == id).unwrap();
         let locations = scenario("surrounded")["locations"].as_array().unwrap();
         assert_eq!(locations.iter().filter(|s| *s == "sloc_school").count(), 1);
+        let slots = scenario("surrounded")["weighted_locations"]
+            .as_array()
+            .unwrap();
+        assert_eq!(slots.iter().filter(|s| *s == "sloc_school").count(), 2);
         let condition = lang.text("추가 생존자 없음", "No extra survivor");
         assert!(scenario("presort")["conditions"]
             .as_array()
@@ -75,19 +82,22 @@ fn resort_start_uses_the_selected_name_on_every_map() {
             .iter()
             .any(|s| s == condition));
         let snapshot = Snapshot::new(&game, Status::default(), lang);
-        let name = lang.text("개인 리조트", "Private resort");
+        let place = snapshot.hud.place.unwrap();
+        let name = place.label.as_str();
+        assert_eq!([place.x, place.y], [x, y]);
+        assert!(!matches!(name, "미확인" | "Unknown"));
         assert_eq!(
-            snapshot.hud.place.unwrap().label,
-            format!("{name}  (1,0)  Z+1")
+            if lang == creator.ko {
+                &run.place.ko
+            } else {
+                &run.place.en
+            },
+            &format!("{name} ({x},{y}) Z+1")
         );
         let map = snapshot.overmap_mini.unwrap();
         let here = map.tiles.iter().find(|tile| tile.here).unwrap();
         assert_eq!(here.label.as_deref(), Some(name));
-        assert!(map
-            .tiles
-            .iter()
-            .filter(|t| !t.here)
-            .all(|t| t.label.as_deref() != Some(name)));
+        assert_eq!(map.tiles.iter().filter(|t| t.here).count(), 1);
     }
 }
 
@@ -269,9 +279,10 @@ fn lab_technician_has_overflow_gear_on_the_starting_floor() {
 fn bordered_challenge_has_a_distant_rock_wall() {
     use crt_core::overmap::RegionCoord;
     let mut game = play("bordered", "unemployed");
-    let wall = RegionCoord::new(89, 0);
+    let [x, y] = game.mission.world.atlas_position();
+    let wall = RegionCoord::new(x.div_euclid(180) * 180 + 179, y);
     assert!(game.mission.is_rock_border(wall));
-    assert!(!game.mission.is_rock_border(RegionCoord::new(88, 0)));
+    assert!(!game.mission.is_rock_border(RegionCoord::new(wall.x - 1, y)));
     assert!(game
         .mission
         .region_exit(crt_core::Direction::East)
@@ -328,10 +339,31 @@ fn scenario_hunts_are_offered_without_an_npc_and_survive_reload() {
         let campaign = game.mission.campaign.as_ref().unwrap();
         assert!(campaign.quest_giver.is_none());
         assert_eq!(game.mission.world.scenario_mission().unwrap().id, id);
-        let x = if campaign.building.is_some() { 2 } else { 1 };
-        assert!(campaign
-            .field_route
-            .contains_key(&crt_core::overmap::RegionCoord::new(x, 0)));
+        assert!(campaign.field_route.is_empty());
+        let world = &game.mission.world;
+        let at = world
+            .scenario_destination(id)
+            .expect("actual overmap objective");
+        let start = world.scenario_origin().unwrap();
+        let distance = start[0].abs_diff(at[0]).max(start[1].abs_diff(at[1]));
+        let (target, z) = match scenario {
+            "hunted_start" => {
+                assert!(distance <= 80);
+                assert!(world.scenario_marker(id).is_none());
+                ("field", 0)
+            }
+            "assassination" => {
+                assert!((45..=200).contains(&distance));
+                ("s_air_term", 0)
+            }
+            _ => ("loffice_tower_13", 5),
+        };
+        assert_eq!(at[2], z);
+        assert!(world.scenario_terrain(at).unwrap().starts_with(target));
+        assert_eq!(
+            world.scenario_mission_reveals(at),
+            scenario != "hunted_start"
+        );
         round_trip(&mut game);
     }
 }
@@ -463,22 +495,33 @@ fn feral_start_has_three_days_of_lucidity() {
 /// normal key to check that the old relay mission has no UI or cache.
 #[test]
 fn scenario_survivors_use_their_own_map_and_supplies() {
-    use crt_core::overmap::Site;
-
     let mut game = play("evacuee", "unemployed");
-    let valley = game.mission.valley.as_ref().unwrap();
-    let home = valley.region.landmark(Site::Shelter).unwrap();
+    assert!(game.mission.scenario_world());
+    assert!(game.mission.valley.is_none());
+    assert!(game.mission.target().is_none());
     let world = &game.mission.world;
-    assert_ne!(Overmap::sector_of(home), Overmap::sector_of(world.player()));
-    assert!(valley.cache.is_none() && valley.shelter_item.is_none());
-    assert!(world.items_at(game.mission.battery).is_empty());
+    let [x, y, z] = world.scenario_origin().unwrap();
+    assert_eq!([x, y], world.atlas_position());
+    assert_eq!(z, 0);
+    assert_eq!(world.active_zone(), "bn/start");
+    assert_eq!(Overmap::sector_of(world.player()), Point { x: 2, y: 2 });
+    let name = world.drawn_terrain(world.player()).unwrap();
+    let catalog = world.map().catalog().character_catalog().unwrap();
+    let shelter = catalog.start_location("sloc_shelter").unwrap();
+    assert!(
+        shelter.targets.iter().any(|target| target.matches(name)),
+        "{name}"
+    );
     assert!(world
-        .items_at(home.neighbor(crt_core::Direction::North).unwrap())
-        .is_empty());
+        .scenario_terrain([x, y, -1])
+        .unwrap()
+        .starts_with("shelter_under"));
     assert!(world
-        .vehicle_at(valley.region.shelter_parking().unwrap())
-        .is_none());
+        .scenario_terrain([x, y, 1])
+        .unwrap()
+        .starts_with("shelter_roof"));
     assert!(world.instances().any(|i| i.position.is_none()));
+    assert!(world.sheltered(world.player()));
     game.key('m').unwrap();
     for language in [Language::Ko, Language::En] {
         let view = crate::view::View {
@@ -525,7 +568,10 @@ fn scenario_inventory_uses_local_power_instead_of_a_shelter_charger() {
                 "{frame}"
             );
             assert!(
-                !frame.contains(language.text("대피소", "shelter")),
+                !frame
+                    .lines()
+                    .skip(2)
+                    .any(|line| line.contains(language.text("대피소", "shelter"))),
                 "{frame}"
             );
         }
@@ -570,7 +616,20 @@ fn school_start_protects_the_survivor_unless_surrounded() {
                             })
             })
             .count();
-        assert_eq!(near > 0, scenario == "surrounded");
+        if scenario == "surrounded" {
+            // The siege encircles the school. Inside a closed classroom
+            // the player need not see a monster on the first turn.
+            let center = Overmap::sector_of(here);
+            let around = w
+                .monsters()
+                .iter()
+                .map(|m| Overmap::sector_of(m.position))
+                .filter(|p| p.x.abs_diff(center.x).max(p.y.abs_diff(center.y)) == 1)
+                .count();
+            assert!(around >= 8, "{around} monsters around the school");
+        } else {
+            assert_eq!(near, 0);
+        }
         assert_eq!(w.kills(), 0);
         assert_eq!(w.elapsed_moves(), 0);
         assert!(w.weapon_instance().is_none());
@@ -613,10 +672,8 @@ fn starting_neighbors_and_crash_injuries_follow_the_selected_scenario() {
     let ordinary = play("evacuee", "unemployed");
     let world = &ordinary.mission.world;
     let p = world.player();
-    assert!(world
-        .npcs()
-        .any(|n| n.template == "NPC_evac_shelter_survivor"
-            && p.x.abs_diff(n.position.x).max(p.y.abs_diff(n.position.y)) == 1));
+    assert!(world.npcs().any(|n| n.template == "scenario_starting_npc"
+        && p.x.abs_diff(n.position.x).max(p.y.abs_diff(n.position.y)) == 1));
     let mut crash = play("heli_crash", "assassin");
     let world = &crash.mission.world;
     let hurt: Vec<_> = world
@@ -629,9 +686,7 @@ fn starting_neighbors_and_crash_injuries_follow_the_selected_scenario() {
     assert!(hurt.iter().all(|(p, h)| !p.is_vital()
         && h.max_hp - h.hp >= h.max_hp / 3
         && h.max_hp - h.hp <= h.max_hp * 2 / 3));
-    assert!(!world
-        .npcs()
-        .any(|n| n.template == "NPC_evac_shelter_survivor"));
+    assert!(!world.npcs().any(|n| n.template == "scenario_starting_npc"));
     round_trip(&mut crash);
     let mut surrounded = play("surrounded", "unemployed");
     let world = &surrounded.mission.world;
@@ -760,27 +815,39 @@ fn professional_companions_are_friendly_at_start_and_after_moving() {
     }
 }
 
-/// Leave the crew guarding the start, then cross the shelter boundary or
-/// climb out of a lab. Orders should show the same map and floor as the HUD.
+/// Leave the crew guarding the start, then follow the local stairs.
+/// Orders should identify the original map and floor after changing levels.
 #[test]
 fn companion_orders_name_the_region_and_floor_after_leaving() {
     use crate::{client::status::Status, view::snapshot::Snapshot};
-
-    for (scenario, job, route, count) in [
-        ("evacuee", "graffiti_crew", "G>d", 2),
-        ("lab_chal", "mutant_escape_team_lab", "]", 3),
+    use crt_core::overmap::Vertical;
+    for (scenario, job, count) in [
+        ("evacuee", "graffiti_crew", 2),
+        ("lab_chal", "mutant_escape_team_lab", 3),
     ] {
         let mut game = play(scenario, job);
         let starts = [Language::Ko, Language::En].map(|language| {
-            let hud = Snapshot::new(&game, Status::default(), language).hud;
-            (language, hud.place.unwrap().label.replace("  ", " "))
+            let place = Snapshot::new(&game, Status::default(), language)
+                .hud
+                .place
+                .unwrap();
+            (
+                language,
+                format!("{} ({},{}) Z{:+}", place.label, place.x, place.y, place.z),
+            )
         });
         game.open_panel("orders").unwrap();
         game.pick("orders", 1, 'g').unwrap();
         game.key('\u{1b}').unwrap();
-        for key in route.chars() {
-            game.key(key).unwrap();
-        }
+        let world = &game.mission.world;
+        let stair = (48..72)
+            .flat_map(|y| (48..72).map(move |x| Point { x, y }))
+            .filter(|&p| Vertical::Down.available(world.map().at(p).unwrap()))
+            .find(|&p| world.walking_route(p).is_some())
+            .expect("reachable stairs down");
+        travel::walk_to(&mut game, stair);
+        game.key('>').unwrap();
+        assert_ne!(game.mission.world.active_zone(), "bn/start");
         game.open_panel("orders").unwrap();
         for (language, start) in starts {
             let list = Snapshot::new(&game, Status::default(), language)
@@ -843,7 +910,11 @@ fn profession_teams_join_on_the_starting_floor_and_survive_a_reload() {
                     .monsters()
                     .iter()
                     .any(|m| m.kind.id() == "mon_dog_bcollie" && m.bn_friendly()));
-                assert!(world.vehicles().any(|v| v.prototype == "pickup"));
+                let target = world.scenario_vehicle_target().expect("pickup parking");
+                assert_eq!(target[2], 0);
+                let site = world.scenario_terrain(target).unwrap();
+                assert!(site == "field" || site == "road" || site.starts_with("road_"));
+                assert!(world.vehicles().all(|v| v.prototype != "pickup"));
             }
         };
         check(&game);
@@ -851,6 +922,37 @@ fn profession_teams_join_on_the_starting_floor_and_survive_a_reload() {
         let save = checkpoint::encode(data, &game).unwrap();
         check(&checkpoint::decode_with_maps(&save, data, maps).unwrap());
     }
+}
+
+/// Start underground with the neighborhood watch. Use the actual stairs to
+/// reach the assigned truck, then reload and make sure it was drawn once.
+#[test]
+fn the_neighborhood_watch_parks_above_the_shelter() {
+    use crt_core::overmap::Vertical;
+    let (data, maps) = checkout();
+    let mut game = play("alone", "neighborhood_watch");
+    let world = &game.mission.world;
+    let target = world.scenario_vehicle_target().unwrap();
+    let stair = (48..72)
+        .flat_map(|y| (48..72).map(move |x| Point { x, y }))
+        .filter(|&p| Vertical::Up.available(world.map().at(p).unwrap()))
+        .find(|&p| world.walking_route(p).is_some())
+        .expect("accessible stairs to the surface");
+    travel::walk_to(&mut game, stair);
+    game.key('<').unwrap();
+    let check = |game: &Session<'_>| {
+        let world = &game.mission.world;
+        assert_eq!(world.elevation(), 0);
+        let mut vehicles = world.vehicles().filter(|v| v.prototype == "pickup");
+        let pickup = vehicles.next().expect("pickup on the surface");
+        assert_eq!(pickup.zone, world.active_zone());
+        assert_eq!(world.atlas_tile(pickup.origin), [target[0], target[1]]);
+        assert!(vehicles.next().is_none());
+    };
+    check(&game);
+    round_trip(&mut game);
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    check(&checkpoint::decode_with_maps(&bytes, data, maps).unwrap());
 }
 
 /// A charged headset is a battery inside earmuffs. The profession
@@ -931,14 +1033,26 @@ fn overlapping_opening_missions_are_both_playable() {
                     .collect::<Vec<_>>(),
                 [primary, visit]
             );
-            let route = &game.mission.campaign.as_ref().unwrap().field_route;
+            assert!(game
+                .mission
+                .campaign
+                .as_ref()
+                .unwrap()
+                .field_route
+                .is_empty());
+            let at = world.scenario_marker(visit).expect("profession marker");
             assert!(
-                route.values().any(|b| b.id == place),
-                "{scene}/{job}: {:?}",
-                route.values().map(|b| &b.id).collect::<Vec<_>>()
+                world.scenario_terrain(at).unwrap().starts_with(place),
+                "{scene}/{job}"
             );
+            assert!(world.scenario_mission_reveals(at));
+            if job == "heist_crew" {
+                let from = world.scenario_origin().unwrap();
+                assert!((15..=200).contains(&from[0].abs_diff(at[0]).max(from[1].abs_diff(at[1]))));
+            }
             if scene == "hunted_start" {
-                assert!(route.values().any(|b| b.id == "field"));
+                let hunt = world.scenario_destination(primary).unwrap();
+                assert_eq!(world.scenario_terrain(hunt), Some("field"));
             }
             round_trip(&mut game);
             checked += 1;

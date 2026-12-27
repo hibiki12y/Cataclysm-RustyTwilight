@@ -1,0 +1,200 @@
+//! Search whole overmaps for the terrain named by the selected start_location.
+//! BN's search order is independent of the order in which local maps are drawn.
+
+use super::{
+    add, rng, sites::Plan, specials, Arc, BTreeMap, Fingerprint, Grid, Pos, Rng, ScenarioMap,
+    TerrainTarget, Tile, SIZE,
+};
+use crate::{character::StartLocation, Catalog};
+use anyhow::{bail, ensure, Result};
+
+/// BN searches each square ring clockwise, beginning one step below its
+/// northeast corner. Visit each position exactly once, including the origin.
+pub(crate) fn spiral(center: Pos, radius: i32) -> Vec<Pos> {
+    let mut result = Vec::with_capacity((2 * radius + 1).pow(2) as usize);
+    result.push(center);
+    for ring in 1..=radius {
+        let mut p = [ring, -ring];
+        for step in [[0, 1], [-1, 0], [0, -1], [1, 0]] {
+            for _ in 0..2 * ring {
+                p = add(p, step);
+                result.push(add(center, p));
+            }
+        }
+    }
+    result
+}
+
+impl ScenarioMap {
+    pub(crate) fn find(
+        data: &Catalog,
+        seed: u64,
+        location: &StartLocation,
+        bordered: bool,
+    ) -> Result<Self> {
+        let source = data.geography()?;
+        let origin = location.absolute_place_location;
+        let center = [origin.x, origin.y];
+        ensure!(!location.targets.is_empty(), "missing starting terrain");
+        ensure!(
+            center.iter().all(|v| v.unsigned_abs() < 450_000),
+            "starting overmap out of bounds"
+        );
+        let mut rng = Rng::new(rng::rng_seed(seed, 0, "", [origin.x, origin.y, 0], 1));
+        let mut order = spiral(center, 3);
+        rng.shuffle(&mut order[1..8]);
+        let choose = |grid: Arc<Grid>, [x, y, z]: Tile| -> Result<Self> {
+            let [ax, ay] = grid.abs([x, y]);
+            let start = [ax, ay, z];
+            let mut hash = Fingerprint::new();
+            hash.update(&source.rules.to_le_bytes());
+            hash.update(&seed.to_le_bytes());
+            hash.record(&start)?;
+            hash.record(&bordered)?;
+            // Only scenario games use the BN curtain and peephole definitions.
+            for terrain in data.terrains() {
+                let site = &terrain.site;
+                if matches!(site.examine.as_deref(), Some("curtains" | "door_peephole")) {
+                    hash.record(&(&terrain.id, &site.examine, &site.curtain_transform))?;
+                }
+            }
+            grid.fingerprint(&mut hash);
+            let mut result = Self {
+                start,
+                fingerprint: hash.finish(),
+                bordered,
+                seed,
+                extra: None,
+                ownership: super::unique::Ownership::from_start(&grid),
+                grids: BTreeMap::from([(grid.om, grid)]),
+                destinations: BTreeMap::new(),
+            };
+            result.cover(data, start, data.options().initial_visibility() as i32)?;
+            Ok(result)
+        };
+        let usable =
+            |p: &Tile| !bordered || (1..SIZE - 1).contains(&p[0]) && (1..SIZE - 1).contains(&p[1]);
+        for &om in &order {
+            let mut grid = source.grid(data, seed, om);
+            let target = &location.targets[rng.index(location.targets.len())];
+            // BN ships the hidden basement terrain without a standalone
+            // special. It needs the matching above-ground house and lab below.
+            if target.name == "basement_hidden_lab_stairs" {
+                super::underground::hidden_lab(Arc::make_mut(&mut grid), &mut rng, &source.sites);
+            }
+            let mut candidates = grid.matching(std::slice::from_ref(target));
+            candidates.retain(usable);
+            if !candidates.is_empty() {
+                let selected = candidates[rng.index(candidates.len())];
+                return choose(grid, selected);
+            }
+        }
+
+        // A rare special can be absent from the entire search area. Place its
+        // complete plan, including its connections and other floors, in a
+        // private copy. Never leak that change into another character's world.
+        let place = |om, target: &TerrainTarget, plan: &Plan, rng: &mut Rng| {
+            let mut grid = source.grid(data, seed, om);
+            if !specials::place(Arc::make_mut(&mut grid), rng, plan, &source.sites) {
+                return None;
+            }
+            let at = grid
+                .matching(std::slice::from_ref(target))
+                .into_iter()
+                .filter(usable)
+                .min_by_key(|[x, y, z]| (x - SIZE / 2).pow(2) + (y - SIZE / 2).pow(2) + z.pow(2))?;
+            Some((grid, at))
+        };
+        let mut retry = Vec::new();
+        for target in &location.targets {
+            for plan in source.sites.start_plans().filter(|p| {
+                p.cells.iter().any(|cell| target.matches(&cell.id))
+                    || super::underground::can_generate(p, target, &source.sites)
+            }) {
+                let om = plan
+                    .absolute
+                    .unwrap_or_else(|| order[rng.index(order.len())]);
+                if !order.contains(&om) {
+                    continue;
+                }
+                if let Some((grid, at)) = place(om, target, plan, &mut rng) {
+                    return choose(grid, at);
+                }
+                if plan.absolute.is_none() {
+                    retry.push((om, target, plan));
+                }
+            }
+        }
+        // A randomly chosen overmap may have no lake at all. Keep every
+        // successful first draw, then try the remaining maps with the same
+        // terrain constraints. Fixed-location plans must stay at home.
+        for (first, target, plan) in retry {
+            for &om in order.iter().filter(|&&om| om != first) {
+                if let Some((grid, at)) = place(om, target, plan, &mut rng) {
+                    return choose(grid, at);
+                }
+            }
+        }
+        bail!("no matching starting terrain for {:?}", location.targets)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The first placement roll can land on dry land. Retry a complete
+    /// water site in the searched area and preserve its vertical footprint.
+    #[test]
+    fn rare_lake_starts_find_water_after_a_dry_roll() -> Result<()> {
+        let (data, _) = crate::catalog::checkout::checkout();
+        let characters = data.character_catalog()?;
+        for (seed, id, expected, level) in [
+            (10, "sloc_oil_platform", "oil_platform_2c_2", 2),
+            (22, "sloc_cabin_lake", "cabin_lake", 0),
+        ] {
+            let location = characters.start_location(id).unwrap();
+            let plan = ScenarioMap::find(data, seed, location, false)?;
+            let [x, y, z] = plan.start;
+            assert_eq!(z, level);
+            assert!(plan.label(plan.start).unwrap().starts_with(expected));
+            if level == 2 {
+                for (floor, name) in [(0, "oil_platform_2c_0"), (-5, "oil_platform_2c_z-9")] {
+                    assert!(plan.label([x, y, floor]).unwrap().starts_with(name));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// BN starts to the east, then walks each square ring clockwise. A
+    /// negative start center must not truncate the search at the origin.
+    #[test]
+    fn start_search_visits_each_overmap_once() {
+        let order = spiral([-1, 1], 3);
+        assert_eq!(
+            &order[..10],
+            &[
+                [-1, 1],
+                [0, 1],
+                [0, 2],
+                [-1, 2],
+                [-2, 2],
+                [-2, 1],
+                [-2, 0],
+                [-1, 0],
+                [0, 0],
+                [1, 0]
+            ]
+        );
+        assert_eq!(order.len(), 49);
+        assert_eq!(
+            order
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            49
+        );
+        assert_eq!(order.last(), Some(&[2, -2]));
+    }
+}

@@ -1638,15 +1638,771 @@ monster	zombie shieldbearer	방패병 좀비
 monster	zombie soldier	군인 좀비
 monster	zombie technician	기술자 좀비
 npc	scavenger	수색꾼
+overmap	Dam	댐
+overmap	Dam (ground)	댐 (지상)
+overmap	Dam (overpass)	댐 (고가)
+overmap	Dam (ramp)	댐 (경사로)
+overmap	Dam Passthrough	댐 통로
+overmap	FEMA refugee camp	FEMA 난민 캠프
+overmap	LAN center	LAN 센터
+overmap	LAN center roof	LAN 센터 지붕
+overmap	LMOE shelter	LMOE 대피소
+overmap	Mi-go ship	미고 우주선
+overmap	RV park	RV 캠핑장
+overmap	RV park roof	RV 캠핑장 지붕
+overmap	Vault - Armory	볼트 무기고
+overmap	Vault - Barracks	볼트 막사
+overmap	Vault - Cafeteria	볼트 식당
+overmap	Vault - Communications	볼트 통신시설
+overmap	Vault - Conference Room	볼트 회의실
+overmap	Vault - Control	볼트 제어실
+overmap	Vault - Courthouse	볼트 법원
+overmap	Vault - Entrance	볼트 입구
+overmap	Vault - Gym	볼트 체육관
+overmap	Vault - Hospital	볼트 병원
+overmap	Vault - Housing	볼트 주거지
+overmap	Vault - Jail	볼트 감옥
+overmap	Vault - Kitchen	볼트 주방
+overmap	Vault - Labs	볼트 연구소
+overmap	Vault - Library	볼트 도서관
+overmap	Vault - Light Industry	볼트 경공업 공장
+overmap	Vault - Living Bays	볼트 합숙소
+overmap	Vault - Maint. Bay	볼트 정비소
+overmap	Vault - Motor Pool	볼트 배차장
+overmap	Vault - Offices	볼트 사무실
+overmap	Vault - Passage	볼트 통로
+overmap	Vault - Police Station	볼트 경찰서
+overmap	Vault - Quartermasters	볼트 보급고
+overmap	Vault - Robotics Bay	볼트 로봇 정비소
+overmap	Vault - School	볼트 학교
+overmap	Vault - Slum Housing	볼트 빈민가
+overmap	Vault - Subway Access	볼트 지하철 통로
+overmap	Vault - Suites	볼트 고급 주거지
+overmap	Vault - Transition Bay	볼트 임시시설
+overmap	Vault - Utilities	볼트 기반시설
+overmap	Vault - Visitor Center	볼트 안내소
+overmap	abandoned drive-through	버려진 드라이브 스루
+overmap	abandoned shopping plaza	버려진 상점가
+overmap	abandoned store	버려진 가게
+overmap	abandoned storefront	버려진 가게
+overmap	abandoned storefront roof	버려진 가게 지붕
+overmap	abandoned textile mill	버려진 방직공장
+overmap	abandoned warehouse	버려진 창고
+overmap	abandoned warehouse roof	버려진 창고 지붕
+overmap	access shaft	출입구
+overmap	administration	관리실
+overmap	administration building	관리동
+overmap	administration building basement	관리동 지하실
+overmap	administration building roof	관리동 지붕
+overmap	administration roof	관리실 지붕
+overmap	aircraft carrier	항공모함
+overmap	animal pound	동물 보호장
+overmap	animal pound roof	동물 보호장 지붕
+overmap	animal shelter	동물 보호소
+overmap	animal shelter roof	동물 보호소 지붕
+overmap	announcer station	방송석
+overmap	ant food storage	개미 먹이 저장소
+overmap	ant larva chamber	개미 부화장
+overmap	ant queen chamber	개며 여왕의 방
+overmap	ant tunnel	개미굴
 overmap	anthill	개미집
+overmap	antique store	골동품점
+overmap	antique store roof	골동품점 지붕
+overmap	apartment tower	타워 아파트
+overmap	apiary	양봉장
+overmap	apiary roof	양봉장 지붕
+overmap	apple orchard	사과 과수원
+overmap	arcade	오락실
+overmap	arcade roof	오락실 지붕
+overmap	art gallery	미술관
+overmap	art gallery roof	미술관 지붕
+overmap	augmentation clinic	개조 의료원
+overmap	bakery	빵집
+overmap	bakery roof	빵집 지붕
+overmap	banded iron vein	줄무늬 철 광맥
 overmap	bank	은행
+overmap	bank roof	은행 지붕
+overmap	bar	주점
+overmap	bar roof	주점 지붕
+overmap	barn	헛간
+overmap	barn roof	헛간 지붕
+overmap	baseball field	야구장
+overmap	basement	지하실
+overmap	basin	유역
+overmap	bastion fort	거점 요새
+overmap	bee hive	벌 군락지
+overmap	bike shop	자전거 가게
+overmap	bike shop roof	자전거 가게 지붕
+overmap	billboard	게시판
+overmap	bleachers	관람석
+overmap	boat rental	보트 대여소
+overmap	bog	습원
+overmap	bookstore	서점
+overmap	bookstore roof	서점 지붕
+overmap	botanical garden	식물 정원
+overmap	bowling alley	볼링장
+overmap	bowling alley roof	볼링장 지붕
+overmap	boxing gym	복싱 체육관
+overmap	boxing gym roof	복싱 체육관 지붕
+overmap	bridge	다리
+overmap	bridge (overpass)	고가 다리
+overmap	bridgehead (ground)	교두보 (지상)
+overmap	bridgehead (ramp)	교두보 (경사로)
+overmap	bronzium vein	청동-주석 광맥
+overmap	bus station	버스 정류장
+overmap	bus station roof	버스 정류장 지붕
+overmap	butcher shop	정육점
+overmap	butcher shop roof	정육점 지붕
+overmap	cabin	오두막
+overmap	cabin basement	오두막 지하실
+overmap	cabin roof	오두막 지붕
+overmap	cafeteria	구내식당
+overmap	campground	캠프장
+overmap	campground roof	캠프장 지붕
+overmap	campsite	야영지
+overmap	candy shop	과자점
+overmap	candy shop roof	과자점 지붕
+overmap	car corner	길모퉁이
+overmap	car dealership	중고차 대리점
+overmap	car showroom	자동차 전시장
+overmap	car showroom 2nd floor	자동차 전시장 2층
+overmap	car showroom roof	자동차 전시장 지붕
+overmap	caravan parking	캠핑 트레일러 주차장
+overmap	carriage house	마차 차고
+overmap	carriage house roof	마차 차고 지붕
+overmap	cathedral	대성당
+overmap	cathedral basement	대성당 지하
+overmap	cathedral tower	대성당 종탑
+overmap	cave	동굴
+overmap	cavern	대형 동굴
+overmap	cemetery	묘지
+overmap	central lab	중앙 연구소
+overmap	central lab - Melchior	중앙 연구소 - 멜키오르
+overmap	central lab - access bay	중앙 연구소 - 출입 구역
+overmap	central lab - central processing	중앙 연구소 - 중앙 처리실
+overmap	central lab - core	중앙 연구소 - 핵심부
+overmap	central lab - observation	중앙 연구소 - 관측실
+overmap	central lab - stairs	중앙 연구소 - 계단
+overmap	central lab - superportal	중앙 연구소 - 초대형 포탈
+overmap	central lab - superportal chamber	중앙 연구소 - 초대형 포탈실
+overmap	central train depot	중앙역
+overmap	chalcopyrite vein	황동광 광맥
+overmap	chicken coop	닭장
+overmap	chicken coop roof	닭장 지붕
+overmap	church	교회
+overmap	church roof	교회 지붕
+overmap	church steeple	교회 첨탑
+overmap	city building	도시 건물
+overmap	clothing store	옷가게
+overmap	coffee shop	커피숍
+overmap	collapsed tower	무너진 타워
+overmap	collective center	공동체 센터
+overmap	collective center roof	공동체 센터 지붕
+overmap	commercial airport control tower	상업 공항 관제탑
+overmap	commercial airport control tower roof	상업 공항 관제탑 지붕
+overmap	commercial airport fuel yard	상업 공항 연료 저장소
+overmap	commercial airport hangar	상업 공항 격납고
+overmap	commercial airport hangar roof	상업 공항 격납고 지붕
+overmap	commercial airport helipad	상업 공항 헬기 착륙장
+overmap	commercial airport parking	상업 공항 주차장
+overmap	commercial airport runway	상업 공항 활주로
+overmap	commercial airport runway safety field	상업 공항 활주로 안전 구역
+overmap	commercial airport terminal	상업 공항 여객 터미널
+overmap	commercial airport terminal roof	상업 공항 여객 터미널 지붕
+overmap	community building	주민회관
+overmap	community building roof	주민회관 지붕
+overmap	community garden	공공 정원
+overmap	construction site	건설현장
+overmap	control tower	관제탑
+overmap	control tower roof	관제탑 지붕
+overmap	convenience store	편의점
+overmap	convenience store roof	편의점 지붕
+overmap	convention center	컨벤션 센터
+overmap	copper vein	구리 광맥
+overmap	coppin vein	구리-주석 광맥
+overmap	craft shop	공예점
+overmap	craft shop 2nd floor	공예점 2층
+overmap	craft shop roof	공예점 지붕
+overmap	craft shop upper roof	공예점 윗 지붕
+overmap	crashed airliner	추락 여객기
+overmap	crater	크레이터
+overmap	dairy farm	목장
+overmap	dairy farm roof	목장 지붕
+overmap	data center	데이터 센터
+overmap	data center roof	데이터 센터 지붕
+overmap	daycare center	탁아소
+overmap	daycare center roof	탁아소 지붕
+overmap	dense urban	복합건물
+overmap	derelict property	버려진 집
+overmap	desolate barn	황량한 헛간
+overmap	dirt road	흙도로
+overmap	dispensary	대마 가게
+overmap	dispensary roof	대마 가게 지붕
+overmap	distorted hallway	뒤틀린 복도
+overmap	distorted science lab	뒤틀린 과학 연구소
+overmap	dive shop	잠수용 장비 가게
+overmap	dive shop roof	잠수용 장비 가게 지붕
+overmap	dock	부두
+overmap	doctor's office	진료소
+overmap	doctor's office roof	진료소 지붕
+overmap	dojo	도장
+overmap	dojo roof	도장 지붕
+overmap	dollar store	천원 마켓
+overmap	dollar store roof	천원 마켓 지붕
+overmap	dormitories	기숙사
+overmap	drive-in theater	드라이브인 영화관
+overmap	drive-in theater entrance	드라이브인 영화관 입구
+overmap	dump	쓰레기장
+overmap	dumpsite	폐기장
+overmap	electronics store	전자제품매장
+overmap	electronics store roof	전자제품매장 지붕
+overmap	electrumite vein	호박 광맥
+overmap	empty commercial lot	빈 상업용 지역
+overmap	empty residential lot	빈 주거용 지역
+overmap	entrance gate	정문
+overmap	evac shelter	비상 대피소
+overmap	evac shelter roof	비상 대피소 지붕
+overmap	farm	농장
+overmap	farm barn	농장 헛간
+overmap	farm barn hayloft	농장 건초 헛간
+overmap	farm barn roof	농장 헛간 지붕
+overmap	farm field	경작지
+overmap	farm house	농장
+overmap	farm house 2nd floor	농장 2층
+overmap	farm house cellar	농장 지하실
+overmap	farm house roof	농장 지붕
+overmap	farm road	농장 길
+overmap	fast food restaurant	패스트푸드점
+overmap	fast food restaurant roof	패스트푸드점 지붕
+overmap	fence	철조망
 overmap	field	들판
+overmap	field campsite	야영지
+overmap	fire lookout tower	화재감시탑
+overmap	fire station	소방서
+overmap	fire station roof	소방서 지붕
+overmap	fishing pond	낚시 연못
+overmap	fitness gym	헬스장
+overmap	fitness gym roof	헬스장 지붕
+overmap	football field	축구장
+overmap	forest	숲
+overmap	forest trail	오솔길
+overmap	freshwater research station	청수 연구시설
+overmap	fuel station	연료 보급소
+overmap	fuel station roof	연료 보급소 지붕
+overmap	fungal bloom	진균체 근원
+overmap	fungal buds	진균체 꽃봉오리
+overmap	fungal flowers	진균체 꽃밭
+overmap	fungal tower	진균체 기둥
+overmap	furniture store	가구 상점
+overmap	furniture store roof	가구 상점 지붕
+overmap	galena vein	방연석 광맥
+overmap	galenau vein	방연석 광맥
+overmap	gambling hall	도박장
+overmap	gambling hall roof	도박장 지붕
+overmap	gaming store	게임 가게
+overmap	gaming store roof	게임 가게 지붕
+overmap	garage	차고
+overmap	garage - gas station	차고 - 주유소
+overmap	garage roof	차고 지붕
+overmap	garbage collection point	쓰레기 수거장
+overmap	gardening allotment	정원 농장
+overmap	gardening allotment roof	정원 농장 지붕
+overmap	gardening store	원예점
+overmap	gardening supply	원예용품점
+overmap	gardening supply roof	원예용품점 지붕
+overmap	gas station	주유소
+overmap	gas station roof	주유소 지붕
+overmap	generic military airfield	일반 군사 비행장
+overmap	generic_brushland	관목림
+overmap	generic_commercial	상업구역
+overmap	generic_cranberry_bog	크랜베리 자생지
+overmap	generic_cropland	농경지
+overmap	generic_forest	숲
+overmap	generic_golf_course	골프장
+overmap	generic_industrial	산업구역
+overmap	generic_junkyard	폐차장
+overmap	generic_marina	정박지
+overmap	generic_mining	광산
+overmap	generic_nursery	보육원
+overmap	generic_open_land	개활지
+overmap	generic_orchard	과수원
+overmap	generic_pasture	목초지
+overmap	generic_powerline_utility	발전시설
+overmap	generic_recreation_participation	레크리에이션 - 참여구역
+overmap	generic_recreation_spectator	레크리에이션 - 관람구역
+overmap	generic_recreation_water	레크리에이션 - 물 구역
+overmap	generic_residential_high	고밀도 거주지
+overmap	generic_residential_low	저밀도 거주지
+overmap	generic_residential_medium	중간밀도 거주지
+overmap	generic_residential_multi	공동 주거지
+overmap	generic_residential_very_low	초저밀도 주거지
+overmap	generic_road	도로
+overmap	generic_saltwater_sandy_beach	모래사장 - 염수
+overmap	generic_transitional	동적구역
+overmap	generic_transportation	이동구역
+overmap	generic_urban_public_institutional	도시 공공시설
+overmap	generic_waste_disposal	쓰레기 처리장
+overmap	generic_water	물
+overmap	generic_wetland	습지
+overmap	generic_wetland_forest	습지림
+overmap	generic_wetland_saltwater	습지 - 염수
+overmap	giant sinkhole	거대한 싱크홀
+overmap	giant sinkhole base	거대한 싱크홀 바닥
+overmap	gold vein	금 광맥
+overmap	golf course	골프장
+overmap	golf course bar	골프장 바
+overmap	golf course parking lot	골프장 주차장
+overmap	golf course service building	골프장 서비스 빌딩
+overmap	golf course service building roof	골프장 서비스 빌딩 지붕
+overmap	grape farm	포도 농장
+overmap	green house	온실
+overmap	green house roof	온실 지붕
+overmap	greenhouse	온실
+overmap	greenhouse roof	온실 지붕
+overmap	grocery store	식료품점
+overmap	grocery store roof	식료품점 지붕
+overmap	gun store	총포사
+overmap	gun store 2nd floor	총포사 2층
+overmap	gun store roof	총포사 지붕
+overmap	hardware store	철물점
+overmap	hardware store roof	철물점 지붕
+overmap	hay field	목초지
+overmap	hazardous waste sarcophagus	유해 폐기물 석관
+overmap	head shop	담배 가게
+overmap	head shop roof	담배 가게 지붕
+overmap	helicopter pad	헬리콥터 착륙장
+overmap	helipad	헬기 착륙장
+overmap	hellmouth	지옥문
+overmap	highway	고속도로
 overmap	home improvement store	주택 개보수 용품점
+overmap	home improvement store roof	인테리어점 지붕
+overmap	home improvement superstore	대형 생활용품점
+overmap	home improvement superstore entrance	대형 생활용품점 입구
+overmap	homeless camp	노숙자 캠프
+overmap	homeless shelter	노숙자 쉼터
+overmap	horse stable	마구간
+overmap	horse stable hayloft	마구간 건초 다락
+overmap	horse stable roof	마구간 지붕
+overmap	hospital	병원
+overmap	hotel	호텔
+overmap	hotel basement	호텔 지하
+overmap	hotel entrance	호텔 출입구
+overmap	hotel parking	호텔 주차장
+overmap	house	주택
+overmap	house roof	지붕
+overmap	houseboat	수상 가옥
+overmap	hub 01	허브 01
+overmap	hub 01 parking space	허브 01 주차장
+overmap	hunting blind	사냥 은신처
+overmap	hunting lodge	사냥 오두막
+overmap	hunting lodge basement	사냥 오두막 지하실
+overmap	hunting lodge roof	사냥 오두막 지붕
+overmap	hunting supply store	사냥용품점
+overmap	hunting supply store roof	사냥용품점 지붕
+overmap	icecream shop	아이스크림 가게
+overmap	icecream shop roof	아이스크림 가게 지붕
+overmap	incomplete cabin	미완성 오두막
+overmap	internet cafe	PC방
+overmap	internet cafe roof	PC방 지붕
+overmap	iron vein	철 광맥
+overmap	irradiation plant	방사성 살균 공장
+overmap	island	섬
+overmap	island prison	섬 감옥
+overmap	jewelry store	금은방
+overmap	jewelry store roof	금은방 지붕
+overmap	junkyard	폐차장
+overmap	kraken nest	크라켄 둥지
+overmap	lab	연구소
+overmap	lab basement	연구소 지하
+overmap	lab cargo zone	연구소 화물 구역
+overmap	lab health clinic	연구소 의무실
+overmap	lab maintenance zone	연구소 정비 구역
+overmap	lab recreation zone	연구소 휴게 구역
+overmap	lab research zone	연구소 연구 구역
+overmap	lab residential zone	연구소 주거 구역
+overmap	lab security zone	연구소 보안 구역
+overmap	lake	호수
+overmap	lake (submerged)	호수 (수중)
+overmap	lake bed (submerged)	호수 바닥 (수중)
+overmap	lake shore	호숫가
+overmap	lake shore (submerged)	호숫가 (수중)
+overmap	landfill	쓰레기 매립지
+overmap	landscaping supply co	조경 원예 회사
+overmap	landscaping supply co roof	조경 원예 회사 지붕
 overmap	large office tower	대형 사무용 빌딩
+overmap	large power substation	대형 변전소
+overmap	large power substation roof	대형 변전소 지붕
+overmap	laundromat	세탁소
+overmap	laundromat roof	세탁소 지붕
+overmap	lead vein	납 광맥
+overmap	lesser incursion	소규모 침입
+overmap	library	도서관
+overmap	library roof	도서관 지붕
+overmap	light industry	경공업지구
+overmap	light industry roof	경공업지구 지붕
+overmap	lighthouse	등대
+overmap	lighthouse cellar	등대 지하실
+overmap	liquor store	주류 판매점
+overmap	liquor store roof	주류 판매점 지붕
+overmap	loading bay	하역장
+overmap	local power plant	지역 발전소
+overmap	local power plant roof	지역 발전소 옥상
+overmap	looted building	약탈당한 건물
+overmap	lost level	잃어버린 층
+overmap	lot	주차부지
+overmap	lumbermill	제재소
+overmap	lumbermill roof	제재소 지붕
+overmap	lumberyard	목재 적재소
+overmap	luna park	놀이공원
+overmap	mall	쇼핑몰
+overmap	mall - entrance	쇼핑몰 (입구)
+overmap	mall - food court	쇼핑몰 (푸드코트)
+overmap	mall - food court roof	쇼핑몰 지붕 (푸드코트)
+overmap	mall - loading bay	쇼핑몰 (물류구역)
+overmap	mall - loading bay roof	쇼핑몰 지붕 (물류구역)
+overmap	mall - subway station	쇼핑몰 (지하철 역)
+overmap	mall - utilities	쇼핑몰 (잡화)
+overmap	mall - utilities roof	쇼핑몰 지붕 (잡화)
+overmap	mall parking	쇼핑몰 주차장
+overmap	mall road	쇼핑몰 도로
 overmap	mansion	저택
+overmap	marina	선착장
+overmap	marina parking	선착장 정박지
+overmap	medical center	의료 센터
+overmap	medical center roof	의료 센터 지붕
+overmap	megastore	초대형 상점
+overmap	megastore parking lot	초대형 상점 주차장
+overmap	megastore roof	초대형 상점 옥상
+overmap	megastore, second floor	초대형 상점 2층
+overmap	mi-go encampment	미고 야전기지
+overmap	mi-go forward camp	미고 전초기지
+overmap	mi-go landing platform	미고 착륙 플랫폼
+overmap	mi-go scout tower	미고 정찰탑
+overmap	mi-go spire	미고 나선탑
+overmap	mil. surplus	군사용품점
+overmap	mil. surplus roof	군사용품점 지붕
+overmap	military airfield	군사 비행장
+overmap	military airfield entrance	군사 비행장 입구
+overmap	military airfield roof	군사 비행장 지붕
+overmap	military airfield runway	군사 비행장 활주로
+overmap	military barracks	병영
+overmap	military barracks roof	병영 지붕
+overmap	military base	군사기지
+overmap	military base - armory	군사기지 무기고
+overmap	military base - barracks	군사기지 병영
+overmap	military base - command center	군사기지 지휘본부
+overmap	military base - communications center	군사기지 통신소
+overmap	military base - fuel depot	군사기지 유류 창고
+overmap	military base - infirmary	군사기지 의무실
+overmap	military base - mess hall	군사기지 식당
+overmap	military base - motor pool	군사기지 수송부
+overmap	military base - tunnel	군사기지 터널
+overmap	military base - warehouse	군사기지 창고
+overmap	military blacksite	군사 비밀 시설
+overmap	military bunker	군용 벙커
+overmap	military bunker roof	군용 벙커 지붕
+overmap	military camp	군사 캠프
 overmap	military helipad	군용 헬기 착륙장
+overmap	military outpost	군사 전초기지
+overmap	military outpost roof	군사 전초기지 지붕
+overmap	mine	광산
+overmap	mine entrance	광산 입구
+overmap	mine entrance roof	광산 입구 지붕
+overmap	mine shaft	수직 갱도
+overmap	mine tunnels	광산 터널
+overmap	minefield	지뢰밭
+overmap	mineral vein	광맥
+overmap	miniature railway	미니어처 기찻길
+overmap	missile silo	미사일 격납고
+overmap	mobile home	이동식 주택
+overmap	mobile home park entrance	이동식 주택 단지 입구
+overmap	mobile home roof	이동식 주택 지붕
+overmap	moonshine still	밀주 증류기
+overmap	moonshine still roof	밀주 증류기 지붕
+overmap	mortuary	영안실
+overmap	mortuary roof	영안실 지붕
+overmap	motel	모텔
+overmap	motel roof	모텔 주유소
+overmap	motor pool lot	수송부 지역
+overmap	mound of dirt	흙더미
+overmap	movie theater	영화관
+overmap	movie theater entrance	영화관 입구
+overmap	movie theater roof	영화관 지붕
+overmap	municipal reactor	시영 반응로
+overmap	museum	박물관
+overmap	museum roof	박물관 지붕
+overmap	music store	악기점
+overmap	music store roof	악기점 지붕
+overmap	music venue	음악 공연장
+overmap	music venue roof	음악 공연장 지붕
+overmap	natural spring	샘
+overmap	nature trail	숲길
+overmap	nether-chewed field	지옥의 아가리
+overmap	noname	이름 없음
+overmap	nothing	없음
+overmap	nuclear plant	원자력 발전소
+overmap	office	사무소
+overmap	office building	사무용 건물
+overmap	office courtyard	사무소 뜰
+overmap	office roof	사무소 지붕
+overmap	office tower	오피스 타워
+overmap	oil platform	해상 석유 시추 시설
+overmap	open air	허공
+overmap	open sewer	열려있는 하수구
+overmap	orchard	과수원
+overmap	orchard processing	과수원 발효대
+overmap	orchard processing roof	과수원 발효대 지붕
+overmap	orchard stall	과수원 가판대
+overmap	orchard stall roof	과수원 가판대 지붕
+overmap	outbuilding	별채
+overmap	outbuilding roof	별채 지붕
+overmap	outlet mall	아울렛
+overmap	outlet mall roof	아울렛 지붕
+overmap	paintball field	페인트볼장
+overmap	paintball field roof	페인트볼장 지붕
+overmap	park	공원
+overmap	parking	주차장
+overmap	parking garage	주차장
+overmap	parking lot	주차장
+overmap	pavilion	공연장
+overmap	pavilion roof	공연장 지붕
+overmap	pawn shop	전당포
+overmap	pawn shop roof	전당포 지붕
+overmap	perimeter wall	외곽 방벽
 overmap	pet supply store	반려동물 용품점
+overmap	pet supply store roof	애완동물용품점 지붕
+overmap	pharmacy	약국
+overmap	pharmacy roof	약국 지붕
+overmap	physics department elevator	물리학부 승강기
+overmap	physics lab	물리학 연구실
+overmap	pizza parlor	피자 가게
+overmap	pizza parlor roof	피자 가게 지붕
+overmap	plaza	광장
+overmap	police station	경찰서
+overmap	police station 2nd floor	경찰서 2층
+overmap	police station roof	경찰서 지붕
+overmap	pond	연못
+overmap	pool	수영장
+overmap	post office	우체국
+overmap	post office roof	우체국 지붕
+overmap	power substation	변전소
+overmap	power substation roof	변전소 지붕
+overmap	prison	감옥
 overmap	private airport	민간 공항
+overmap	private airport runway	개인 공항 활주로
+overmap	private park	개인 공원
+overmap	private park roof	개인공원 지붕
+overmap	private resort	개인 리조트
+overmap	projects	공영주택
+overmap	public art piece	공공예술작품
+overmap	public garden	공공 정원
+overmap	public library	공공 도서관
+overmap	public library, 2nd floor	공공 도서관 (2층)
+overmap	public library, roof	공공 도서관 옥상
+overmap	public pond	공공 연못
+overmap	public space	공공장소
+overmap	public washroom	공중 세면장
+overmap	public works	토목 공사장
+overmap	public works roof	토목 공사장 지붕
+overmap	pump station	펌프장
+overmap	pump station roof	펌프장 지붕
+overmap	radio station	라디오방송국
+overmap	radio station roof	라디오방송국 지붕
+overmap	radio tower	방송탑
+overmap	railroad	철도
+overmap	railroad bridge	다리 철도
+overmap	railroad level crossing	철도 건널목
+overmap	railroad station	기차역
+overmap	railroad station parking lot	기차역 주차장
+overmap	ramp testing area	경사 시험장
+overmap	ranch	목장
+overmap	ranch roof	목장 지붕
+overmap	rat cave	쥐 동굴
+overmap	reactor control	반응로 제어실
+overmap	reactor room	반응로실
+overmap	recycle center	재활용 센터
+overmap	recycle center roof	재활용 센터 지붕
+overmap	refugee center	피난시설
+overmap	refugee center roof	피난시설 지붕
+overmap	regional dump	지역 쓰레기장
+overmap	regional school	지역 학교
+overmap	research facility	연구 시설
+overmap	research facility entrance	연구 시설 입구
+overmap	research facility, fourth floor	연구 시설 4층
+overmap	research facility, roof	연구 시설 지붕
+overmap	research facility, second floor	연구 시설 2층
+overmap	research facility, third floor	연구 시설 3층
+overmap	rest area	휴게소
+overmap	rest area parking	휴게소 주차장
+overmap	rest area roof	휴게소 지붕
+overmap	restaurant	레스토랑
+overmap	restaurant roof	레스토랑 지붕
+overmap	retirement community entrance	은퇴자 마을 입구
+overmap	retirement community park	은퇴자 마을 공원
+overmap	retirement community park underground	은퇴자 마을 공원 지하
+overmap	retirement home	노인 복지 주택
+overmap	retirement home roof	노인 복지 주택 지붕
+overmap	rift	균열
+overmap	river	강
+overmap	river bank	강기슭
+overmap	river barge	하천용 바지선
+overmap	riverside dwelling	강변 주택
+overmap	road	도로
+overmap	road, manhole	도로 맨홀
+overmap	roadside foodcart	노점상
+overmap	roadstop	휴게소
+overmap	rock border	바위 경계
+overmap	rocky outcropping	바위투성이 노출부
+overmap	ruined cabin	오두막 폐허
+overmap	runway	주로
+overmap	rural building	시골 건물
+overmap	rural house	시골집
+overmap	rural house roof	시골집 지붕
+overmap	rural road	시골 길
+overmap	salon	미용실
+overmap	sand flats	모래 평야
+overmap	school	학교
+overmap	science lab	과학 연구소
+overmap	science lab tower	과학 연구소 타워
+overmap	science train depot	과학 연구소 역
+overmap	scrap yard	고철 하치장
+overmap	second floor hunting lodge	사냥 오두막 2층
+overmap	security building	경비동
+overmap	serving area interface	통신 배전반
+overmap	sewage treatment plant	하수 처리장
+overmap	sewage treatment plant - underground	하수 처리장 - 지하
+overmap	sewage treatment plant roof	하수 처리장 지붕
+overmap	sewer	하수도
+overmap	sewer?	하수도?
+overmap	sex shop	성인용품점
+overmap	sex shop roof	성인용품점 지붕
+overmap	shipwreck	난파선
+overmap	shoal	모래톱
+overmap	shooting range	사격장
+overmap	shooting range roof	사격장 지붕
+overmap	silo	사료 저장고
+overmap	silo cap	사료 저장고 지붕
+overmap	silver vein	은 광맥
+overmap	skate park	스케이트장
+overmap	slime pit	슬라임 굴
+overmap	small cabin	소형 오두막
+overmap	small cemetery	소형 묘지
+overmap	small dump	소형 쓰레기장
+overmap	small hangar	소형 차고
+overmap	small hangar roof	소형 차고 지붕
+overmap	small market	소형 가게
+overmap	small office	소형 사무소
+overmap	small office roof	소형 사무소 지붕
+overmap	small power substation	소형 변전소
+overmap	small power substation roof	소형 변전소 지붕
+overmap	small scrap yard	소규모 고철 하치장
+overmap	small storage units	소형 저장고
+overmap	small storage units roof	소형 저장고 지붕
+overmap	small warehouse	소형 창고
+overmap	small warehouse roof	소형 창고 지붕
+overmap	small wooded trail	작은 산길
+overmap	smokehouse	훈제실
+overmap	smokehouse roof	훈제실 지붕
+overmap	smoking lounge	흡연장
+overmap	smoking lounge roof	흡연장 지붕
+overmap	solar farm	태양광 발전소
+overmap	solid rock	단단한 돌
+overmap	speedway	경주로
+overmap	spider pit	거미굴
+overmap	sporting goods store	스포츠용품점
+overmap	sporting goods store roof	스포츠용품점 지붕
+overmap	stadium	경기장
+overmap	stadium bar	경기장 술집
+overmap	stadium entrance	경기장 입구
+overmap	stadium field	경기장 잔디밭
+overmap	stadium garage	경기장 차고
+overmap	stadium parking	경기장 주차장
+overmap	standing stones	선돌
+overmap	state park	주립공원
+overmap	state park parking	주립공원 주차장
+overmap	state police station	주 경찰서
+overmap	steel mill	제철소
+overmap	steel mill depot	제철소 저장고
+overmap	stills	증류기
+overmap	storage units	저장고
+overmap	storage units roof	저장고 지붕
+overmap	strange temple	이상한 사원
+overmap	stream	개울
+overmap	strip club	스트립 클럽
+overmap	strip club roof	스트립 클럽 지붕
+overmap	subway	지하철
+overmap	subway station	지하철역
+overmap	subway station (sewer level)	지하철역 (하수도)
+overmap	subway station (underground level)	지하철역 (지하)
+overmap	subway station roof	지하철역 지붕
+overmap	subway station?	지하철역?
+overmap	sugar house	제당 과자점
+overmap	sugar house roof	제당 과자점 지붕
+overmap	sulfurous anthill	산성 개미총
+overmap	sunken cargo ship	가라앉은 화물선
+overmap	sunken lab entrance	가라앉은 연구실 입구
+overmap	sunken ship	가라앉은 배
+overmap	survivor forest camp	숲속 생존자 야영지
+overmap	survivor's bunker	생존자의 벙커
+overmap	survivor's camp	생존자의 캠프
+overmap	swamp	늪
+overmap	swamp shack	늪지 오두막
+overmap	swamp shack roof	늪지 오두막 지붕
+overmap	teashop	찻집
+overmap	teashop roof	찻집 지붕
+overmap	test	테스트
+overmap	tetrahedrite vein	사면동광 광맥
+overmap	thrift store	중고품 할인 판매점
+overmap	thrift store roof	중고품 할인 판매점 지붕
+overmap	tin vein	주석 광맥
+overmap	tire shop	타이어 가게
+overmap	tire shop roof	타이어 가게 지붕
+overmap	tower parking	타워 주차장
+overmap	town hall	시청
+overmap	toxic waste dump	유독성 물질 폐기장
+overmap	toxic waste dump roof	유독성 물질 폐기장 지붕
+overmap	trailer park	트레일러 파크
+overmap	trailer park roof	트레일러 파크 지붕
+overmap	trailhead	오솔길 시작점
+overmap	trailhead roof	오솔길 시작점 지붕
+overmap	trans-coast logistics	트랜스코스트 물류센터
+overmap	trans-coast logistics roof	트랜스코스트 물류센터 지붕
+overmap	tree farm	나무 농장
+overmap	triffid grove	트리피드 숲
+overmap	triffid grove roof	트리피드 숲 지붕
+overmap	triffid grove trunk	트리피드 숲 줄기
+overmap	triffid heart	트리피드 심장
+overmap	triffid roots	트리피드 뿌리
+overmap	triffid sprout	트리피드 새싹
+overmap	triffid sprout heart	트리피드 새싹 심장부
+overmap	tutorial room	튜토리얼 방
+overmap	urban city block	도심 건물 단지
+overmap	utilities	기반 시설
+overmap	vending park	자판기 구역
+overmap	vending park roof	자판기 구역 지붕
+overmap	ventilation shaft	환기통로
+overmap	veterans of foreign wars	해외 전쟁 참전자 협회
+overmap	veterans of foreign wars center roof	해외 전쟁 참전자 협회 지붕
+overmap	veterinarian clinic	동물병원
+overmap	veterinarian clinic roof	동물병원 지붕
+overmap	vibrant field	활기찬 평야
+overmap	waiting area	대기실
+overmap	waiting area roof	대기실 지붕
+overmap	warehouse	창고
+overmap	warehouse - loading bay	창고 (물류구역)
+overmap	warehouse roof	창고 지붕
+overmap	wasp-infested radio tower	말벌 둥지 방송탑
+overmap	waste storage	폐기장
+overmap	water tower	급수탑
+overmap	water tower reservoir	급수탑 저장소
+overmap	water tower shaft	급수탑 통로
+overmap	wind turbine	풍력발전용 터빈
+overmap	wooden fort	나무 진지
+overmap	yard	마당
+overmap	zoo	동물원
+overmap	zoo parking	동물원 주차장
+overmap	zoo pavilion	동물 공연장
+overmap	zoo roof	동물원 지붕
 perk	Dungeon Master	던전마스터
 profession	'Drop the martial arts!', they said.  'Learn a skill for the REAL world!', they said.  Well, you're about to show them!  SHOW THEM ALL!	'무술을 버려!' 그들이 말했었죠. '현실적인 기술을 익혀!' 그들이 말했었죠. 자, 이제 당신이 그들에게 보여줄 차례입니다! 당신이 가진 모든 것을 보여주세요!
 profession	A low paid security guard, things have suddenly gotten a lot more dangerous than patrolling the grounds warding off potential thieves.  You don't have many particularly useful skills, but you do have some useful equipment since you were on the job when things started going south.	적은 월급을 받으며 도둑을 막기 위해 순찰하던 경비원이었습니다. 갑자기 일이 훨씬 위험해졌습니다. 특별히 쓸 만한 기술은 없어도 사태가 벌어질 때 근무 중이어서 유용한 장비가 있습니다.

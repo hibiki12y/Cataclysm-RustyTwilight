@@ -42,7 +42,10 @@ pub(super) struct Crossing {
 
 impl<'a> World<'a> {
     pub fn active_zone(&self) -> &str {
-        self.zones.active.as_deref().unwrap_or("valley")
+        self.zones
+            .active
+            .as_deref()
+            .unwrap_or_else(|| self.initial_zone_id())
     }
 
     /// Every visited zone, including the active map, in lexical id order.

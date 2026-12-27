@@ -2,6 +2,7 @@
 //! Load this catalog explicitly so existing saves and previews do not pay for it.
 mod bionics;
 mod gear;
+mod location;
 mod select;
 mod styles;
 mod training;
@@ -31,6 +32,7 @@ pub use gear::{
     CorpseState, CuffsState, FittedToolMod, ItemBonuses, ItemComponent, ItemLight, NativeItemState,
     RadioChannel, RobotItemState, StartingItem,
 };
+pub use location::{OvermapOrigin, StartLocation};
 pub use select::{Attributes, CharacterOptions, CharacterPreview, CreationRules, Points};
 pub use unfinished::{CachedTool, UnfinishedCraft};
 
@@ -131,6 +133,9 @@ pub struct Scenario {
     pub name: String,
     pub points: i16,
     pub allowed_locs: Vec<String>,
+    /// Inherited BN rolls can repeat a slot that the legacy menu coalesced.
+    #[serde(skip)]
+    weighted_locs: Option<Vec<String>>,
     #[serde(default, skip_serializing)]
     pub forbids_bionics: bool,
     #[serde(default, skip_serializing)]
@@ -250,6 +255,7 @@ pub struct CharacterCatalog {
     pub professions: BTreeMap<String, Profession>,
     profession_order: Vec<String>,
     locations: BTreeMap<String, Vec<Value>>,
+    placement: BTreeMap<String, StartLocation>,
     boarded_locations: BTreeSet<String>,
     pub scenarios: BTreeMap<String, Scenario>,
     scenario_order: Vec<String>,
@@ -511,6 +517,13 @@ impl CharacterCatalog {
             }
         }
         for (kind, table) in tables {
+            let mut weights = match kind.as_str() {
+                "scenario" => location::inherited_weights(&table)?,
+                _ => BTreeMap::new(),
+            };
+            if kind == "start_location" {
+                data.placement = location::load(&table)?;
+            }
             for (id, mut row) in optional::inherit(table, gear::inherit)? {
                 if row.get("abstract").is_some() {
                     continue;
@@ -537,6 +550,8 @@ impl CharacterCatalog {
                         let text = description(&row, "male");
                         let mut scenario: Scenario = serde_json::from_value(row)?;
                         scenario.description = text;
+                        scenario.weighted_locs =
+                            weights.remove(&id).filter(|w| w != &scenario.allowed_locs);
                         ensure!(!scenario.allowed_locs.is_empty(), "no locations for {id}");
                         data.scenarios.insert(id, scenario);
                     }

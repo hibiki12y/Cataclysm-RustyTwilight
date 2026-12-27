@@ -26,7 +26,7 @@ impl Map<'_> {
 }
 
 /// lab.lua's draw_lights rolls once per OMT, then only on odd coordinates.
-fn lamps(map: &mut Map<'_>, seed: u64) -> Result<()> {
+pub(super) fn lamps(map: &mut Map<'_>, seed: u64) -> Result<()> {
     let mut rng = Random(seed ^ 0x6c61_625f_6c61_6d70);
     for origin in (0..map.width()).step_by(24) {
         let chance = ((rng.below(12) + 1) as f64).powf(1.6).floor() as u64;

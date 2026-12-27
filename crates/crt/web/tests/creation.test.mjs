@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ageRange, availablePools, builtInBionics, creationError, description, displayName, filterRows, getPool, indexCatalog, purchasableIds,
-  newDraft, normalize, replaceConflictingPerk, restorePreset, rollCharacter, rollTraits, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, stepStat, stepsFor, validHeight, validName, validSeed,
+  newDraft, normalize, replaceConflictingPerk, restorePreset, rollCharacter, rollLocation, rollTraits, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, stepStat, stepsFor, validHeight, validName, validSeed,
 } from '../creation-model.js';
 import { CharacterCreator } from '../creation.js';
 
@@ -145,6 +145,42 @@ test('changing scenarios resets even a permitted job and preserves the survivor 
   assert.deepEqual([o.profession, o.location, o.age], ['unemployed', 'bank', null]);
   assert.deepEqual([o.name, o.female, o.height_cm, getPool(o)], ['윤', true, 160, 'single']);
   assert.deepEqual([o.stats.strength, o.skills, o.traits, o.bionics], [8, {}, ['hair_long'], []]);
+});
+
+test('repeated location slots affect rolls while the menu and presets keep one choice', () => {
+  const scene = { ...catalog.scenarios.get('missed'), locations: ['park', 'bank', 'field'],
+    weighted_locations: ['park', 'bank', 'park', 'field'] };
+  const local = { ...catalog, scenarios: new Map(catalog.scenarios).set(scene.id, scene) };
+  const draft = newDraft(local, 'Lee', '42');
+  selectScenario(local, draft.character, scene.id, () => 0.6);
+  assert.equal(draft.character.location, 'park');
+  for (const [index, id] of scene.weighted_locations.entries()) {
+    rollCharacter(local, draft, true, () => (index + 0.5) / scene.weighted_locations.length);
+    assert.equal(draft.character.location, id);
+  }
+  assert.deepEqual(scene.locations, ['park', 'bank', 'field']);
+  assert.equal(rollLocation(scene, 'bank', () => 0.55), 'park');
+  assert.equal(rollLocation(scene, 'park', () => 0.55), 'field');
+  assert.equal(rollLocation(catalog.scenarios.get('missed'), null, () => 0.6), 'bank');
+  assert.equal(rollLocation(catalog.scenarios.get('evacuee'), 'shelter'), 'shelter');
+  draft.character.location = 'bank';
+  assert.equal(restorePreset(local, draft.character, '19').character.location, 'bank');
+});
+
+test('preview, launch, and retry send the same rolled or explicitly selected location', async () => {
+  const submissions = [];
+  const creator = Object.assign(Object.create(CharacterCreator.prototype), {
+    catalog, draft: newDraft(catalog, 'Lee', '42'), dialog: { setAttribute() {}, removeAttribute() {} },
+    tabs: {}, body: {}, status() {}, onPlay(draft) { submissions.push(draft.character.location); },
+  });
+  selectScenario(catalog, creator.o, 'missed', () => 0.9);
+  for (const id of ['bank', 'park']) {
+    if (id === 'park') creator.o.location = id;
+    assert.equal(creator.previewDraft().character.location, id);
+    await creator.launch();
+    await creator.launch();
+  }
+  assert.deepEqual(submissions, ['bank', 'bank', 'park', 'park']);
 });
 
 test('skill levels skip one in both directions and stat bounds have no wraparound', () => {

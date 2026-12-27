@@ -714,6 +714,9 @@ pub(crate) struct Checkpoint {
     random_npcs: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     frontier_spawns: bool,
+    /// The first web saves also used map_start, with a valley beneath the site.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    scenario_world: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -823,6 +826,8 @@ struct CheckpointRef<'a> {
     random_npcs: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     frontier_spawns: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    scenario_world: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     hazard: Option<(crt_core::FieldKind, u8)>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1364,6 +1369,26 @@ fn rules(data: &Catalog, initial: &Mission, revision: Revision) -> Result<u64> {
     if let Some(profile) = initial.character() {
         serde_json::to_writer(&mut bytes, &("character", profile))?;
     }
+    // The visible starting map alone cannot identify a generated overmap.
+    // Keep the original rule stream byte-for-byte for earlier web games.
+    let atlas = initial.world.scenario_fingerprint();
+    ensure!(
+        atlas.is_some() == initial.scenario_world(),
+        "scenario world does not match its generation rules"
+    );
+    if let Some(atlas) = atlas {
+        let seed = initial.seed().context("missing scenario world seed")?;
+        serde_json::to_writer(
+            &mut bytes,
+            &(
+                "scenario_world_v1",
+                seed,
+                atlas,
+                initial.world.active_zone(),
+                initial.world.player(),
+            ),
+        )?;
+    }
     if let Some(sector) = &initial.sector {
         // Include every original sector placement and potential death drop,
         // even if the current survivor has already consumed it or returned home.
@@ -1448,13 +1473,13 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                 .is_some_and(|r| r >= crate::mission::CampaignRules::Community),
         "invalid random survivor setting"
     );
+    let campaign_mapgen = game.campaign
+        && !game.tutorial
+        && crt_core::overmap::Frontier::supports_frontier_spawns(
+            game.campaign_rules.and_then(|r| r.wave()),
+        );
     ensure!(
-        !game.frontier_spawns
-            || (game.campaign
-                && !game.tutorial
-                && crt_core::overmap::Frontier::supports_frontier_spawns(
-                    game.campaign_rules.and_then(|r| r.wave()),
-                )),
+        !game.frontier_spawns || campaign_mapgen,
         "invalid frontier spawns setting"
     );
     if let Some(rules) = game.campaign_rules {
@@ -1495,6 +1520,24 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
     ensure!(
         game.character.is_none() || has_character,
         "invalid character setup"
+    );
+    // Native scenarios use their own spawn tables. An imported survivor
+    // cannot have character options, even when it shares native travel.
+    ensure!(
+        !game.scenario_world
+            || (campaign_mapgen
+                && !game.frontier_spawns
+                && !game.wandering_hordes
+                && !game.random_npcs
+                && !game.guide
+                && game.character.as_ref().is_some_and(|c| c.map_start)
+                && game.site.is_none()
+                && game.quest_giver.is_none()
+                && game.starting_floor.is_none()
+                && game.shelter_item.is_none()
+                && !game.water_kit
+                && !game.armor_kit),
+        "invalid scenario world setting"
     );
     ensure!(
         if game.mode == Mode::Character {
@@ -2003,6 +2046,7 @@ pub fn restore_authorized<'a>(
         wandering_hordes: saved.wandering_hordes,
         random_npcs: saved.random_npcs,
         frontier_spawns: Some(saved.frontier_spawns),
+        scenario_world: saved.scenario_world,
         powers: saved.powers,
         character: saved.character.as_ref(),
         campaign_rules: saved
@@ -2032,7 +2076,11 @@ pub fn restore_authorized<'a>(
         ranged: saved.ranged,
         ranged_kit: saved.ranged_kit.as_deref(),
     }
-    .prepare_scenario(data, maps, saved.starting_floor.is_none())?;
+    .prepare_scenario(
+        data,
+        maps,
+        !saved.scenario_world && saved.starting_floor.is_none(),
+    )?;
     ensure!(
         StartingFloor::of(&mission) == saved.starting_floor,
         "changed scenario building or stairs"
@@ -2224,6 +2272,7 @@ pub fn encode(data: &Catalog, session: &Session) -> Result<Vec<u8>> {
             .campaign
             .as_ref()
             .is_some_and(|c| c.frontier_spawns),
+        scenario_world: session.initial.scenario_world(),
         sleeping: session.sleeping,
         alarm_menu: session.alarm_menu,
         treat_disinfect: session.treat_disinfect,
@@ -2447,6 +2496,96 @@ mod tests {
         assert!(error
             .to_string()
             .contains("changed scenario building or stairs"));
+    }
+
+    /// Earlier web survivors also used map_start. Resume the same character
+    /// and seed in both worlds, then re-sign edits that switch their generator
+    /// or move the starting area's arrival past the first turn.
+    #[test]
+    fn scenario_world_preserves_earlier_web_saves_and_rejects_a_swapped_start() {
+        let (data, maps) = crate::client::tests::checkout();
+        let character = crt_core::character::CharacterOptions {
+            name: Some("Lee".into()),
+            location: Some("sloc_shelter".into()),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        for (scenario_world, zone) in [(false, "valley"), (true, "bn/start")] {
+            let start = Start {
+                campaign: true,
+                scenario_world,
+                frontier_spawns: Some(!scenario_world),
+                seed: Some(42),
+                character: Some(&character),
+                survivor: Some(Survivor::new(data)),
+                combat: true,
+                ranged: true,
+                injury_start: Some(crate::mission::InjuryStart::default()),
+                ..Default::default()
+            };
+            let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+            game.key('.').unwrap();
+            let bytes = encode(data, &game).unwrap();
+            let raw: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(raw["game"]["character"]["map_start"], true);
+            assert_eq!(raw["game"].get("scenario_world").is_some(), scenario_world);
+            assert_eq!(
+                raw["game"].get("frontier_spawns").is_some(),
+                !scenario_world
+            );
+            let loaded = decode_with_maps(&bytes, data, maps).unwrap();
+            assert_eq!(loaded.mission.seed(), Some(42));
+            assert_eq!(loaded.mission.scenario_world(), scenario_world);
+            assert_eq!(loaded.mission.world.active_zone(), zone);
+            assert!(encode(data, &loaded).unwrap() == bytes);
+
+            let mut switched = raw.clone();
+            if scenario_world {
+                switched["game"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("scenario_world");
+            } else {
+                switched["game"]["scenario_world"] = true.into();
+            }
+            switched["game"]["frontier_spawns"] = scenario_world.into();
+            let invalid = signed(switched).unwrap();
+            let error = restore(parse(&invalid).unwrap(), data, Some(maps))
+                .err()
+                .unwrap();
+            assert!(
+                error.to_string().contains("save data mismatch"),
+                "{error:#}"
+            );
+            if !scenario_world {
+                continue;
+            }
+            for field in [
+                "frontier_spawns",
+                "random_npcs",
+                "wandering_hordes",
+                "guide",
+            ] {
+                let mut tampered = raw.clone();
+                tampered["game"][field] = true.into();
+                let error = parse(&signed(tampered).unwrap()).err().unwrap();
+                assert_eq!(error.to_string(), "invalid scenario world setting");
+            }
+            let mut no_start = raw.clone();
+            no_start["game"]["character"]["map_start"] = false.into();
+            let error = parse(&signed(no_start).unwrap()).err().unwrap();
+            assert_eq!(error.to_string(), "invalid scenario world setting");
+            let mut late = raw;
+            late["game"]["state"]["world"]["lifecycle"]["zones"][zone]["arrived"] = 1.into();
+            let error = decode_with_maps(&signed(late).unwrap(), data, maps)
+                .err()
+                .unwrap();
+            assert!(
+                format!("{error:#}").contains("invalid arrival time"),
+                "{error:#}"
+            );
+        }
     }
 
     /// A new game butchers a person as a job, which tells its result itself.

@@ -153,6 +153,8 @@ pub struct InjuryStart {
 #[derive(Clone, Copy, Default)]
 pub struct Start<'s> {
     pub campaign: bool,
+    /// The character's starting terrain belongs to a generated BN overmap.
+    pub scenario_world: bool,
     pub campaign_rules: CampaignRules,
     pub wandering_hordes: bool,
     /// BN's `RANDOM_NPC`, off unless chosen.
@@ -197,6 +199,7 @@ impl Start<'_> {
     fn resolved_frontier_spawns(self) -> bool {
         self.frontier_spawns.unwrap_or_else(|| {
             self.campaign
+                && !self.scenario_world
                 && !self.tutorial
                 && crt_core::overmap::Frontier::supports_frontier_spawns(self.campaign_rules.wave())
         })
@@ -226,6 +229,25 @@ impl Start<'_> {
         maps: Option<&'a MapLibrary>,
         legacy_start: bool,
     ) -> Result<Mission<'a>> {
+        ensure!(
+            !self.scenario_world
+                || self.campaign
+                    && self.character.is_some_and(|o| o.map_start)
+                    && crt_core::overmap::Frontier::supports_frontier_spawns(
+                        self.campaign_rules.wave()
+                    )
+                    && !self.tutorial
+                    && !legacy_start
+                    && self.bn_import.is_none()
+                    && self.site.is_none()
+                    && self.quest_giver.is_none()
+                    && !self.wandering_hordes
+                    && !self.random_npcs
+                    && !self.resolved_frontier_spawns()
+                    && self.shelter_item.is_none()
+                    && self.kit == ShelterKit::Standard,
+            "invalid scenario world settings"
+        );
         ensure!(
             self.frontier_spawns != Some(true)
                 || (self.campaign
@@ -470,6 +492,7 @@ impl Start<'_> {
             );
             let seed = self.seed.context("missing campaign seed")?;
             let mut start_maps = Vec::new();
+            let mut location = None;
             let mut implants = Vec::new();
             let mut starting_styles = Vec::new();
             let mut season_scenario = false;
@@ -523,11 +546,20 @@ impl Start<'_> {
                     }
                 }
                 let library = maps.context("missing campaign maps")?;
-                start_maps = if self.campaign_rules >= CampaignRules::Levels {
-                    characters.projected_start_maps(&profile.location, data, library)
+                if self.scenario_world {
+                    location = Some(
+                        characters
+                            .start_location(&profile.location)
+                            .with_context(|| {
+                                format!("missing starting location {}", profile.location)
+                            })?
+                            .clone(),
+                    );
+                } else if self.campaign_rules >= CampaignRules::Levels {
+                    start_maps = characters.projected_start_maps(&profile.location, data, library);
                 } else {
-                    characters.start_maps(&profile.location, data, library)
-                };
+                    start_maps = characters.start_maps(&profile.location, data, library);
+                }
                 let player = self
                     .survivor
                     .as_mut()
@@ -567,26 +599,76 @@ impl Start<'_> {
             } else {
                 None
             };
-            let mut game = Mission::prepare_valley(
-                data,
-                seed,
-                Start {
-                    ranged: true,
-                    ranged_kit: None,
-                    ..self
-                },
-            )?;
+            let bordered = origin
+                .as_ref()
+                .is_some_and(|(scene, _)| scene.flags.contains("BORDERED"));
+            let setup = Start {
+                ranged: true,
+                ranged_kit: None,
+                ..self
+            };
+            let (mut game, generated) = if let Some(location) = location {
+                let scene = &origin.as_ref().context("missing scenario")?.0;
+                let (mut world, site) = World::new_scenario(
+                    data,
+                    maps.context("missing scenario maps")?,
+                    crt_core::overmap::ScenarioStart {
+                        seed,
+                        location: &location,
+                        bordered,
+                        map_extra: scene.map_extra.as_deref(),
+                        survivor: self.survivor.context("missing survivor")?,
+                        wave: self
+                            .campaign_rules
+                            .wave()
+                            .context("missing scenario rules")?,
+                    },
+                )?;
+                world.set_weapon_wear(self.weapon_wear);
+                self.pickup.configure(&mut world);
+                let game = Mission {
+                    injury_start: None,
+                    compatibility: None,
+                    campaign: None,
+                    sector: None,
+                    sector_battery: None,
+                    battery: world.player(),
+                    relay: world.player(),
+                    limit: u64::MAX,
+                    encounter: None,
+                    valley: None,
+                    survival: true,
+                    phase: Phase::Exploring,
+                    last: None,
+                    diary: Diary::default(),
+                    world,
+                }
+                .with_rules(setup)?;
+                (
+                    game,
+                    Some(crt_core::overmap::SiteStart {
+                        site,
+                        stairs: None,
+                        building: None,
+                    }),
+                )
+            } else {
+                (Mission::prepare_valley(data, seed, setup)?, None)
+            };
             let alternate = profile.as_ref().filter(|p| {
                 self.character
                     .is_some_and(|o| o.map_start || p.location != "sloc_shelter")
             });
-            let shaft = self.campaign_rules >= CampaignRules::Levels
+            let shaft = !self.scenario_world
+                && self.campaign_rules >= CampaignRules::Levels
                 && alternate.is_some_and(|p| p.location == "water_tower");
             ensure!(
                 !shaft || self.site.is_none(),
                 "choose either the shaft or a building entrance"
             );
-            let start_site = if let Some(profile) = alternate.filter(|_| !shaft) {
+            let start_site = if generated.is_some() {
+                generated
+            } else if let Some(profile) = alternate.filter(|_| !shaft) {
                 // Legacy campaigns keep their supply cache at the homestead.
                 if origin.is_none() {
                     campaign::stock_provisions(&mut game.world)?;
@@ -637,16 +719,14 @@ impl Start<'_> {
             } else {
                 None
             };
-            if origin.is_some()
+            if !self.scenario_world
+                && origin.is_some()
                 && start_site
                     .as_ref()
                     .is_some_and(|s| !s.site.fallback && s.stairs.is_none() && s.building.is_none())
             {
                 game.world.prepare_start_house(boarded, seed);
             }
-            let bordered = origin
-                .as_ref()
-                .is_some_and(|(scene, _)| scene.flags.contains("BORDERED"));
             let plan = crt_core::overmap::Frontier::new(seed)
                 .with_frontier_spawns(self.resolved_frontier_spawns())
                 .with_bordered(bordered);
@@ -656,10 +736,12 @@ impl Start<'_> {
                 game.world.map(),
                 self.clock,
                 self.campaign_rules,
-                // A hand-drawn house has no road out of its first map.
-                nearby.is_some() || self.tutorial,
+                // Absolute maps cross their actual edges. Only the older
+                // region generator needs a gate pointing to each road.
+                nearby.is_some() || self.tutorial || self.scenario_world,
             )?);
             let campaign = game.campaign.as_mut().expect("new campaign");
+            campaign.scenario_world = self.scenario_world;
             campaign.building = start_site
                 .as_ref()
                 .and_then(|start| start.building.as_ref())
@@ -1816,10 +1898,15 @@ impl<'a> Mission<'a> {
         })
     }
 
+    pub(crate) fn scenario_world(&self) -> bool {
+        self.campaign.as_ref().is_some_and(|c| c.scenario_world)
+    }
+
     pub fn seed(&self) -> Option<u64> {
         self.encounter
             .as_ref()
             .map(|e| e.seed)
+            .or_else(|| self.world.scenario_seed())
             .or_else(|| self.valley.as_ref().map(|v| v.region.seed()))
     }
 
@@ -1891,10 +1978,15 @@ impl<'a> Mission<'a> {
     pub(crate) fn update_valley(&mut self) {
         let now = self.world.elapsed_moves();
         let player = self.world.player();
-        // A transmission that finishes on the last move still counts.
         if self.world.hp() == 0 {
             self.phase = Phase::Dead;
-        } else if !self.in_sector()
+            return;
+        }
+        if self.campaign.is_some() || self.encounter.is_some() {
+            return;
+        }
+        // A transmission that finishes on the last move still counts.
+        if !self.in_sector()
             && now <= self.limit
             && player == self.relay
             && self.world.consume(Item::Battery)

@@ -109,3 +109,110 @@ impl Session<'_> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        client::{
+            tests::{assert_same, checkout, Table},
+            Command, Input, Refused,
+        },
+        controls::{vehicles::handling, HomesteadInput, Mode},
+        mission::{InjuryStart, Start},
+    };
+    use crt_core::{character::CharacterOptions, Survivor};
+
+    /// A web survivor can inspect items and missions without taking a
+    /// turn. Compare both stair keys with the recorded commands so an
+    /// unavailable stair cannot fall back to walking to an exit.
+    #[test]
+    fn scenario_controls_distinguish_pickup_grab_and_stairs() {
+        let (data, maps) = checkout();
+        let options = CharacterOptions {
+            name: Some("Lee".into()),
+            map_start: true,
+            location: Some("sloc_shelter".into()),
+            ..Default::default()
+        };
+        let mission = Start {
+            campaign: true,
+            scenario_world: true,
+            frontier_spawns: Some(false),
+            seed: Some(42),
+            character: Some(&options),
+            survivor: Some(Survivor::new(data)),
+            injury_start: Some(InjuryStart::default()),
+            combat: true,
+            ranged: true,
+            ..Default::default()
+        }
+        .build(data, Some(maps))
+        .unwrap();
+        let mut game = Session::new(mission.clone());
+        let mut table = Table::new(&game);
+        // The starting square has no stair or reachable vehicle. Web and
+        // direct bindings must explain the missing action without a turn.
+        for (key, reason) in [
+            ('G', Refused::NoVehicleToGrab),
+            ('>', Refused::NoWayDown),
+            ('[', Refused::NoWayDown),
+            ('<', Refused::NoWayUp),
+            (']', Refused::NoWayUp),
+        ] {
+            table.refused(
+                Command::Press {
+                    key: Input::Char(key),
+                },
+                &mut game,
+                reason,
+            );
+        }
+        // A stale panel request still gets the normal list refusal.
+        table.refused(
+            Command::Panel {
+                id: handling::PANEL.id.into(),
+            },
+            &mut game,
+            Refused::Gone,
+        );
+        assert_same(
+            &game,
+            &Session::new(mission.clone()),
+            "unavailable map keys",
+        );
+        game.key('g').unwrap();
+        assert_eq!(game.mode, Mode::Nearby);
+        game.cancel();
+        game.key('X').unwrap();
+        assert_eq!(game.mode, Mode::Homestead);
+        assert_eq!(game.homestead.input, HomesteadInput::Bash);
+        game.cancel();
+        let can_grab = (handling::PANEL.available)(&game);
+        assert_eq!(game.key('G').is_ok(), can_grab);
+        if can_grab {
+            assert_eq!(game.panel().unwrap().id, handling::PANEL.id);
+            game.cancel();
+        }
+        game.key('m').unwrap();
+        assert_eq!(game.mode, Mode::Overmap);
+        for key in ['g', 'G'] {
+            assert!(game.key(key).is_err());
+            assert_eq!(game.mode, Mode::Overmap);
+        }
+        game.key('M').unwrap();
+        assert_eq!(game.mode, Mode::Community);
+        assert!(!game.guide && game.guide_exit.is_none() && game.guide_stair.is_none());
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
+        assert!(game.commands().is_empty());
+        for (key, recorded) in [('>', '['), ('<', ']')] {
+            let mut direct = Session::new(mission.clone());
+            let mut replay = Session::new(mission.clone());
+            assert_eq!(
+                direct.key(key).map_err(|err| err.to_string()),
+                replay.key(recorded).map_err(|err| err.to_string())
+            );
+            assert_same(&direct, &replay, key);
+        }
+    }
+}

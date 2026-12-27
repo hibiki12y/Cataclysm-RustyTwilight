@@ -2,6 +2,7 @@
 //! keep the one-sided room next to the finale. New campaigns have a separate
 //! central floor and finale below the entry, with a locked exit at ground level.
 mod floors;
+mod scenario;
 use super::{nested, paint, SiteStairs};
 use crate::{
     mapgen::spawn::SpawnRolls,
@@ -10,6 +11,7 @@ use crate::{
     Catalog, Cell, Direction, GeneratedMap, Map, MapLibrary, Point, World,
 };
 use anyhow::{ensure, Context, Result};
+pub(crate) use scenario::scenario_lab;
 use serde_json::json;
 
 fn entry<'a>(data: &'a Catalog, maps: &MapLibrary, seed: u64) -> Result<GeneratedMap<'a>> {

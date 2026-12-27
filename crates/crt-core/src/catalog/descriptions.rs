@@ -52,6 +52,7 @@ const RECORDS: Selection = Selection {
         "profession",
         "scenario",
         "overmap_terrain",
+        "rotatable_symbol",
         "construction_group",
         "construction",
         "npc_class",
@@ -75,16 +76,21 @@ const RECORDS: Selection = Selection {
         "BATTERY",
         "BIONIC_ITEM",
     ],
-    project: |row| row.pick(wanted).map(Some),
+    project: |row| row.pick(|key| wanted(row.kind(), key)).map(Some),
     whole: |mut row| {
         if let Some(members) = row.as_object_mut() {
-            members.retain(|key, _| wanted(key));
+            let kind = members
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            members.retain(|key, _| wanted(&kind, key));
         }
         row
     },
 };
 
-fn wanted(key: &str) -> bool {
+fn wanted(kind: &str, key: &str) -> bool {
     matches!(
         key,
         "type"
@@ -96,7 +102,43 @@ fn wanted(key: &str) -> bool {
             | "description"
             | "intensity_levels"
             | "group"
+    ) || matches!(
+        (kind, key),
+        ("overmap_terrain", "sym" | "color" | "flags") | ("rotatable_symbol", "tuple")
     )
+}
+
+#[derive(Clone, Debug, Default)]
+struct OvermapStyle {
+    symbol: Option<char>,
+    color: String,
+    linear: bool,
+}
+
+fn symbol(value: &Value) -> Option<char> {
+    value
+        .as_str()
+        .and_then(|s| s.chars().next())
+        .or_else(|| char::from_u32(value.as_u64()?.try_into().ok()?))
+}
+
+/// BN's line-drawing IDs encode the connected neighbours. An end is
+/// named for the direction the line stops, not the side it connects to.
+fn line_symbol(suffix: &str) -> Option<char> {
+    Some(match suffix {
+        "_ns" | "_end_north" | "_end_south" => '│',
+        "_ew" | "_end_east" | "_end_west" => '─',
+        "_ne" => '└',
+        "_es" => '┌',
+        "_sw" => '┐',
+        "_wn" => '┘',
+        "_nes" => '├',
+        "_esw" => '┬',
+        "_nsw" => '┤',
+        "_new" => '┴',
+        "_isolated" | "_nesw" => '┼',
+        _ => return None,
+    })
 }
 
 #[derive(Debug, Default)]
@@ -104,6 +146,8 @@ pub(crate) struct Descriptions {
     tables: [BTreeMap<String, EntryText>; 4],
     fields: BTreeMap<String, Vec<EntryText>>,
     names: [BTreeMap<String, EntryText>; 10],
+    overmap: BTreeMap<String, OvermapStyle>,
+    rotations: BTreeMap<char, [char; 4]>,
 }
 
 /// A plain string, or an object with `str`, `str_sp`, or `male` (professions).
@@ -184,6 +228,7 @@ impl Descriptions {
         let mut construction_groups: BTreeMap<String, EntryText> = BTreeMap::new();
         let mut constructions: Vec<(String, String)> = Vec::new();
         let mut overmap = Vec::new();
+        let mut rotations = BTreeMap::new();
         for row in rows {
             match row["type"].as_str() {
                 Some("tool_quality") => {
@@ -230,6 +275,22 @@ impl Descriptions {
                         (optional::id(row), row.get("name").and_then(text_entry))
                     {
                         names[Named::Scenario as usize].insert(id.to_owned(), entry);
+                    }
+                    continue;
+                }
+                Some("rotatable_symbol") => {
+                    if let Some(tuple) = row["tuple"]
+                        .as_array()
+                        .filter(|tuple| matches!(tuple.len(), 2 | 4))
+                    {
+                        if let Some(chars) = tuple.iter().map(symbol).collect::<Option<Vec<_>>>() {
+                            for (n, &ch) in chars.iter().enumerate() {
+                                rotations.insert(
+                                    ch,
+                                    std::array::from_fn(|turns| chars[(n + turns) % chars.len()]),
+                                );
+                            }
+                        }
                     }
                     continue;
                 }
@@ -292,11 +353,26 @@ impl Descriptions {
             let parent = row["copy-from"].as_str().map(str::to_owned);
             groups[group].push((id.to_owned(), template, parent, row));
         }
-        names[Named::OvermapTerrain as usize] = resolve(overmap, |row, base| {
-            row.get("name")
-                .and_then(text_entry)
-                .or_else(|| base.cloned())
+        let sections = resolve(overmap, |row, base| {
+            let (mut name, mut style): (Option<EntryText>, OvermapStyle) =
+                base.cloned().unwrap_or_default();
+            name = row.get("name").and_then(text_entry).or(name);
+            style.symbol = symbol(&row["sym"]).or(style.symbol);
+            if let Some(color) = row["color"].as_str() {
+                style.color = color.to_owned();
+            }
+            if let Some(flags) = row["flags"].as_array() {
+                style.linear = flags.iter().any(|flag| flag == "LINEAR");
+            }
+            Some((name, style))
         });
+        let mut overmap = BTreeMap::new();
+        for (id, (name, style)) in sections {
+            if let Some(name) = name {
+                names[Named::OvermapTerrain as usize].insert(id.clone(), name);
+                overmap.insert(id, style);
+            }
+        }
         for (id, group_id) in constructions {
             if let Some(entry) = construction_groups.get(&group_id) {
                 names[Named::Construction as usize].insert(id, entry.clone());
@@ -337,6 +413,31 @@ impl Descriptions {
             ],
             fields: resolve(fields, levels),
             names,
+            overmap,
+            rotations,
+        }
+    }
+
+    fn overmap_display(&self, id: &str) -> Option<(&str, char, &str)> {
+        let mut base = id;
+        loop {
+            if let Some((key, style)) = self.overmap.get_key_value(base) {
+                let suffix = &id[base.len()..];
+                let ch = if style.linear {
+                    line_symbol(suffix).or(style.symbol).unwrap_or('│')
+                } else {
+                    let ch = style.symbol.unwrap_or('?');
+                    let turns = match suffix {
+                        "_east" => 1,
+                        "_south" => 2,
+                        "_west" => 3,
+                        _ => 0,
+                    };
+                    self.rotations.get(&ch).map_or(ch, |symbols| symbols[turns])
+                };
+                return Some((key, ch, &style.color));
+            }
+            base = base.rsplit_once('_')?.0;
         }
     }
 }
@@ -381,6 +482,12 @@ impl Catalog {
         let entry = self.descriptions().names[kind as usize].get(id)?;
         (!entry.text.is_empty()).then_some((entry.text.as_str(), entry.context.as_deref()))
     }
+
+    /// The named terrain ID, oriented symbol and BN color for a generated
+    /// overmap tile. Explicit section IDs take precedence over suffixes.
+    pub fn overmap_display(&self, id: &str) -> Option<(&str, char, &str)> {
+        self.descriptions().overmap_display(id)
+    }
 }
 
 #[cfg(test)]
@@ -402,6 +509,34 @@ mod tests {
         assert_eq!(sections["pad_se"].context.as_deref(), Some("place"));
         assert_eq!(sections["pad_nw"].text, "tower");
         assert!(!sections.contains_key("pad"));
+    }
+
+    /// Rotate both two- and four-way symbols after resolving templates.
+    /// Explicit section IDs such as road_ne must win over a line's suffix.
+    #[test]
+    fn overmap_symbols_follow_sections_rotations_and_connections() {
+        let all = Descriptions::read(&[
+            json!({"type":"overmap_terrain","id":["ramp","ramp_roof"],"copy-from":"bridge","sym":"^"}),
+            json!({"type":"overmap_terrain","abstract":"bridge","sym":"│","color":"white","name":"bridge"}),
+            json!({"type":"overmap_terrain","id":"under","copy-from":"bridge","color":"blue"}),
+            json!({"type":"overmap_terrain","id":"road","name":"road","color":"dark_gray","flags":["LINEAR"]}),
+            json!({"type":"overmap_terrain","id":"road_ne","name":"junction","color":"yellow","sym":"+"}),
+            json!({"type":"rotatable_symbol","tuple":["│","─"]}),
+            json!({"type":"rotatable_symbol","tuple":["<","^",">","v"]}),
+        ]);
+        for (id, key, glyph, color) in [
+            ("ramp_south", "ramp", 'v', "white"),
+            ("ramp_roof_west", "ramp_roof", '<', "white"),
+            ("under_east", "under", '─', "blue"),
+            ("under_south", "under", '│', "blue"),
+            ("road_end_west", "road", '─', "dark_gray"),
+            ("road_nsw", "road", '┤', "dark_gray"),
+            ("road_ne", "road_ne", '+', "yellow"),
+        ] {
+            assert_eq!(all.overmap_display(id), Some((key, glyph, color)), "{id}");
+        }
+        assert_eq!(all.overmap_display("bridge"), None);
+        assert_eq!(all.overmap_display("unregistered"), None);
     }
 
     /// A child takes the text of its parent as it is when the child is loaded,

@@ -382,6 +382,11 @@ fn creation_rules_are_only_reported_if_they_do_not_apply() {
                 row("STATIC_NPC", "bool", json!(false)),
                 row("STARTING_NPC", "string", json!("never")),
                 row("CITY_SIZE", "int", json!(0)),
+                row("CITY_SPACING", "int", json!(6)),
+                row("SPECIALS_SPACING", "int", json!(-1)),
+                row("SPECIALS_DENSITY", "float", json!(0.75)),
+                row("DISTANCE_INITIAL_VISIBILITY", "int", json!(20)),
+                row("CIRCLEDIST", "bool", json!(false)),
                 row("CHARACTER_POINT_POOLS", "string", json!("multi_pool")),
                 row("ENFORCE_PROFESSION_AGE_RANGE", "bool", json!(false)),
                 row("INITIAL_STAT_POINTS", "int", json!(4)),
@@ -394,6 +399,7 @@ fn creation_rules_are_only_reported_if_they_do_not_apply() {
             "changed",
             json!([
                 row("CITY_SIZE", "int", json!(3)),
+                row("DISTANCE_INITIAL_VISIBILITY", "int", json!(2)),
                 row("MAX_TRAIT_POINTS", "int", json!(-1)),
                 row("STARTING_NPC", "string", json!("sometimes")),
                 row("CHARACTER_POINT_POOLS", "string", json!("unknown")),
@@ -402,6 +408,7 @@ fn creation_rules_are_only_reported_if_they_do_not_apply() {
     ]);
     let data = pack.load(&["starting"]).unwrap();
     assert!(names(&data, &[]).is_empty());
+    assert_eq!(data.options().initial_visibility(), 20);
     let rules = crate::character::CreationRules::from_catalog(&data);
     assert!(!rules.enforce_profession_age && !rules.single_pool && !rules.freeform);
     assert_eq!(
@@ -414,7 +421,11 @@ fn creation_rules_are_only_reported_if_they_do_not_apply() {
         [4, 2, 3, 5]
     );
     let changed = pack.load(&["starting", "changed"]).unwrap();
-    assert_eq!(names(&changed, &[]), ["CITY_SIZE", "MAX_TRAIT_POINTS"]);
+    assert_eq!(changed.options().initial_visibility(), 3);
+    assert_eq!(
+        names(&changed, &[]),
+        ["DISTANCE_INITIAL_VISIBILITY", "MAX_TRAIT_POINTS"]
+    );
     assert_eq!(
         crate::character::CreationRules::from_catalog(&changed).trait_limit,
         12

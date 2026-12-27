@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPauseMenuItems, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
+import { buildPauseMenuItems, renderActionMenuModal, renderHelpModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
 
 function withDocument(t) {
   const element = () => ({
@@ -9,6 +9,7 @@ function withDocument(t) {
     appendChild(child) { this.children.push(child); },
     setAttribute(key, value) { this.attributes[key] = value; },
     addEventListener() {},
+    querySelector() { return null; },
   });
   const previous = globalThis.document;
   globalThis.document = { createElement: element, createDocumentFragment: element };
@@ -89,6 +90,105 @@ test('the overmap only suggests exit travel to players on the surface after clos
     assert(below.includes(close) && !below.includes(guide));
     assert(!below.includes('Rain') && below.includes(lang === 'ko' ? '지하' : 'Underground'));
     assert(!show(lang, 'watch', 0).includes(guide));
+  }
+});
+
+test('a generated overmap shows signed coordinates and no legacy exit controls', (t) => {
+  const { element, text } = withDocument(t);
+  for (const [lang, label, close] of [
+    ['ko', '숲', 'm / Esc  지도 닫기'],
+    ['en', 'forest', 'm / Esc  Close map'],
+  ]) {
+    const screen = element();
+    const snapshot = {
+      mode: 'overmap', screen: {}, overmap_mini: { kind: 'scenario' },
+      hud: { survivor: 'Robin', place: { label, zone: 'valley', x: -31, y: 2, z: 0 } },
+    };
+    renderScreenModal(screen, snapshot, 'player', lang, {});
+    const content = text(screen);
+    assert(content.includes(label) && content.includes('X:-31 Y:2 Z:0') && content.includes(close));
+    assert.doesNotMatch(content, /valley|출구|exit|M \/ Esc/);
+  }
+});
+
+test('the minimap uses terrain colors without hiding the player, objectives or fog', (t) => {
+  const { element } = withDocument(t);
+  const bnOvermap = element();
+  const tiles = [
+    { glyph: '─', label: 'bridge', fg: 15 },
+    { glyph: 'H', label: 'house', fg: 0, bg: 9 },
+    { glyph: '@', here: true, fg: 221 },
+    { glyph: '*', target: true, fg: 209 },
+    { mapped: false, fg: 15 },
+    { glyph: 'X', fg: -1, bg: '9 om-target', tone: 'plain' },
+  ];
+  const snapshot = { hud: {}, overmap_mini: { kind: 'scenario', width: 5, tiles } };
+  renderSidebar({ bnOvermap }, { snapshot, prefs: { language: 'en' } });
+  const [bridge, house, player, target, unseen, invalid] = bnOvermap.children;
+  assert.equal(bridge.className, 'om-cell xt-fg-15');
+  assert.equal(bridge.textContent, '─');
+  assert.equal(house.className, 'om-cell xt-fg-0 xt-bg-9');
+  assert.equal(house.title, 'house');
+  assert.equal(player.className, 'om-cell om-here');
+  assert.equal(target.className, 'om-cell om-target');
+  assert.equal(unseen.className, 'om-cell om-unmapped');
+  assert.equal(unseen.textContent, '#');
+  assert.doesNotMatch(invalid.className, /xt-|om-target/);
+});
+
+test('the web overmap separates the colored terrain key and shows the close hint once', (t) => {
+  const { element, text } = withDocument(t);
+  const modal = element();
+  const screen = {
+    title: [{ text: 'OVERMAP' }],
+    body: [
+      { line: [{ text: 'F@F', fg: 2 }, { text: '   ' }, { text: 'F', fg: 2 }, { text: ' forest' }] },
+      { line: [{ text: '─┴─', fg: 8 }] },
+      { line: [{ text: 'm / Esc  Close map   M missions' }] },
+    ],
+  };
+  renderScreenModal(modal, { mode: 'overmap', screen, overmap_mini: { kind: 'scenario' } }, 'player', 'en', {});
+  const [grid, legend] = modal.children[1].children;
+  assert.equal(grid.children.length, 2);
+  assert(text(grid).includes('─┴─') && !text(grid).includes('forest'));
+  assert(text(legend).includes('forest'));
+  assert.equal(text(modal).match(/m \/ Esc/g)?.length, 1);
+});
+
+test('new survivors can distinguish m for the map from M for missions in the menu and help', (t) => {
+  const { element, text } = withDocument(t);
+  for (const [lang, missions] of [['ko', '임무와 이웃'], ['en', 'Missions & community']]) {
+    const help = element();
+    renderHelpModal(help, true, lang, 'bn', { scenario: true });
+    assert(text(help).includes(missions));
+    assert(text(help).includes('> / <'));
+    const legacy = element();
+    renderHelpModal(legacy, true, lang, 'bn', {});
+    assert(!text(legacy).includes(missions));
+    const menu = element();
+    const actions = [{ key: 'm', label: 'Map' }, { key: 'M', label: missions }];
+    renderActionMenuModal(menu, true, { actions, overmap_mini: { kind: 'scenario' } }, 'player', lang, 0, {});
+    assert(text(menu).includes('m Map'));
+    assert(text(menu).includes('M ' + missions));
+  }
+});
+
+test('scenario help explains the follow-up keys for reading, powers and smashing', (t) => {
+  const { element, text } = withDocument(t);
+  for (const [lang, hints] of [
+    ['ko', ['C 주변 생존자와 대화', 'p / [ 능력 (B 바이오닉, V 변이)', 'R 소지품에서 책을 고른 뒤 B로 읽기',
+      's 강타 (방향을 고른 뒤 Enter)']],
+    ['en', ['C Talk to a nearby survivor', 'p / [ Powers (B bionics, V mutations)', 'R Select a book in inventory, then B to read',
+      's Smash (choose a direction, then Enter)']],
+  ]) {
+    for (const [mode, scenario] of [['bn', true], ['bn', false], ['crt', true]]) {
+      const help = element();
+      renderHelpModal(help, true, lang, mode, { scenario });
+      const content = text(help);
+      for (const hint of hints) assert.equal(content.includes(hint), mode === 'bn' && scenario, hint);
+      assert.equal(content.includes('* / s'), mode === 'bn' && !scenario);
+      if (mode === 'bn' && scenario) assert(content.includes(lang === 'ko' ? '* 건설' : '* Construction'));
+    }
   }
 });
 

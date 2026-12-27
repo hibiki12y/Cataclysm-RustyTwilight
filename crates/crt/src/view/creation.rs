@@ -154,7 +154,7 @@ pub(crate) struct RunInfo {
 }
 
 impl RunInfo {
-    pub(crate) fn new(game: &Session, survivor: &Survivor) -> Self {
+    pub(crate) fn new(game: &Session, survivor: &Survivor, [ko, en]: [Language; 2]) -> Self {
         let mission = &game.mission;
         let world = &mission.world;
         let now = mission.clock();
@@ -165,6 +165,9 @@ impl RunInfo {
         };
         let region = mission.region_coord();
         let place = |language: Language, start: &str| {
+            if mission.scenario_world() {
+                return language.scenario_place(mission, world.active_zone(), world.player());
+            }
             let area = if mission.scenario_region() == Some(region) {
                 start
             } else {
@@ -190,8 +193,8 @@ impl RunInfo {
             },
             turns: world.elapsed_moves() / u64::from(crt_core::MOVES_PER_TURN),
             place: Label {
-                ko: place(Language::Ko, &survivor.location.ko),
-                en: place(Language::En, &survivor.location.en),
+                ko: place(ko, &survivor.location.ko),
+                en: place(en, &survivor.location.en),
             },
         }
     }
@@ -239,10 +242,14 @@ pub(crate) fn catalog(
                 return None;
             }
             professions.extend(jobs.iter().copied());
-            // BN may list the same location twice, as in Surrounded.
-            // Keep the first occurrence and the scenario's original order.
+            // Every occurrence contributes to a random roll. The menu shows
+            // each location once in the order of its first appearance.
+            let slots = s.weighted_start_locations();
+            if slots.is_empty() {
+                return None;
+            }
             let mut seen = BTreeSet::new();
-            let choices = s.allowed_locs.iter().filter(|id| seen.insert(*id)).collect::<Vec<_>>();
+            let choices = slots.iter().filter(|id| seen.insert(*id)).collect::<Vec<_>>();
             locations.extend(choices.iter().copied());
             traits.extend(s.traits.iter().chain(&s.forced_traits));
             let mut conditions = Vec::new();
@@ -276,7 +283,7 @@ pub(crate) fn catalog(
                 "female_name": lang.scenario_title(&s.name, true),
                 "description": lang.creation_description("scenario", &s.description, Some("scen_desc_male"), false),
                 "female_description": lang.creation_description("scenario", &s.description, Some("scen_desc_female"), true),
-                "points": s.points, "locations": choices, "professions": jobs,
+                "points": s.points, "locations": choices, "weighted_locations": slots, "professions": jobs,
                 "locked": s.forced_traits, "challenge": s.flags.contains("CHALLENGE"),
                 "forbids_bionics": s.forbids_bionics,
                 "conditions": conditions, "vehicle": vehicle(&s.vehicle),
@@ -424,7 +431,7 @@ pub(crate) fn preview(
         "bionics": options.bionics, "installed": preview.implants, "power_j": power_j,
         "styles": styles,
         "available_bionics": c.available_bionics(data, options),
-        "skills": profile.skills, "age": profile.age, "start": start, "missions": goals,
+        "skills": profile.skills, "age": profile.age, "location": profile.location, "start": start, "missions": goals,
         "items": items.into_iter().map(|(name, count)| json!({"name": name, "count": count})).collect::<Vec<_>>(),
     })
 }

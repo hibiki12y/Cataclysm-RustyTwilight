@@ -1,11 +1,12 @@
 //! A region address identifies a whole map. Exit coordinates refer to tiles
 //! on the current map, including when the valley connects to a smaller site.
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
-use crt_core::overmap::{RegionCoord, RegionKind, Vertical};
+use crt_core::overmap::{RegionCoord, RegionKind, Vertical, SECTOR_SIZE};
 use crt_core::{Direction, Point};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::{
     fit_name, seconds,
@@ -14,6 +15,208 @@ use super::{
 };
 use crate::controls::{NativeMissionHint, Session};
 use crate::mission::{Mission, SIDES};
+
+/// Half the width of the text viewport. The revealed area is independent
+/// of the viewport and stays centered on the original spawn after moving.
+const CHART_RADIUS: i32 = 15;
+
+fn initially_known(
+    origin: Option<[i32; 3]>,
+    [x, y, z]: [i32; 3],
+    radius: u32,
+    circular: bool,
+) -> bool {
+    let Some([sx, sy, _]) = origin.filter(|_| z == 0) else {
+        return false;
+    };
+    let dx = sx.abs_diff(x);
+    let dy = sy.abs_diff(y);
+    dx <= radius && dy <= radius && (!circular || dx * dx + dy * dy <= radius * radius)
+}
+
+/// The local area's visible and remembered squares can reveal portions of
+/// several OMTs. Checking only an OMT's northwest corner misses buildings.
+pub(super) struct ScenarioAtlas<'g, 'a> {
+    game: &'g Mission<'a>,
+    gaze: OnceCell<crt_core::Gaze<'g, 'a>>,
+    here: [i32; 3],
+    radius: u32,
+    circular: bool,
+}
+
+impl<'g, 'a> ScenarioAtlas<'g, 'a> {
+    pub(super) fn new(game: &'g Mission<'a>) -> Self {
+        let world = &game.world;
+        let [x, y] = world.atlas_position();
+        let options = world.map().catalog().options();
+        Self {
+            game,
+            gaze: OnceCell::new(),
+            here: [x, y, i32::from(world.elevation())],
+            radius: options.initial_visibility(),
+            circular: options.bool("CIRCLEDIST").unwrap_or(true),
+        }
+    }
+
+    fn seen(&self, [x, y, z]: [i32; 3]) -> bool {
+        let world = &self.game.world;
+        let map = world.map();
+        let Some([sx, sy, floor]) = map.absolute_position(Point { x: 0, y: 0 }) else {
+            return false;
+        };
+        if floor != z {
+            return false;
+        }
+        let span = |tile, start, limit| {
+            let side = i64::from(SECTOR_SIZE);
+            let first = i64::from(tile) * side - i64::from(start);
+            let edge = |n: i64| n.clamp(0, i64::from(limit)) as u16;
+            edge(first)..edge(first + side)
+        };
+        let xs = span(x, sx, map.width());
+        let mut ys = span(y, sy, map.height());
+        if xs.is_empty() || ys.is_empty() {
+            return false;
+        }
+        // Reading the map at spawn normally needs no additional sight pass.
+        let gaze = self.gaze.get_or_init(|| world.gaze());
+        ys.any(|y| {
+            xs.clone().any(|x| {
+                let at = Point { x, y };
+                world.remembered(at).is_some() || gaze.sees(at)
+            })
+        })
+    }
+
+    /// Both displays consult this same visibility check before naming a tile.
+    pub(super) fn tile(&self, lang: Language, dx: i32, dy: i32) -> Option<AtlasTile<'g>> {
+        let [cx, cy, z] = self.here;
+        let at = [cx.checked_add(dx)?, cy.checked_add(dy)?, z];
+        let world = &self.game.world;
+        let id = world.scenario_terrain(at)?;
+        let objective = world.scenario_mission_at(at);
+        let charted = z == 0 && world.charts().any(|chart| chart.shows([at[0], at[1]], id));
+        if at != self.here
+            && !initially_known(world.scenario_origin(), at, self.radius, self.circular)
+            && !charted
+            && !objective
+            && !world.scenario_mission_reveals(at)
+            && !self.seen(at)
+        {
+            return None;
+        }
+        let data = world.map().catalog();
+        let mut tile = match data.overmap_display(id) {
+            Some((key, glyph, color)) => {
+                let name = lang.named(data, crt_core::Named::OvermapTerrain, key);
+                let (fg, bg) = map_colors(color);
+                let glyph = if glyph.width() == Some(1) && !super::screen::unprintable(glyph) {
+                    glyph
+                } else {
+                    '?'
+                };
+                AtlasTile {
+                    name,
+                    glyph,
+                    fg,
+                    bg,
+                    target: false,
+                }
+            }
+            None => AtlasTile::marker(lang.text("미확인", "Unknown"), '?', DIM),
+        };
+        if at == self.here {
+            tile = AtlasTile::marker(tile.name, '@', AMBER);
+        } else if objective {
+            tile = AtlasTile::marker(tile.name, '*', 1);
+            tile.target = true;
+        }
+        Some(tile)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct AtlasTile<'a> {
+    pub name: &'a str,
+    pub glyph: char,
+    pub fg: u8,
+    pub bg: Option<u8>,
+    pub target: bool,
+}
+
+impl<'a> AtlasTile<'a> {
+    fn marker(name: &'a str, glyph: char, fg: u8) -> Self {
+        Self {
+            name,
+            glyph,
+            fg,
+            bg: None,
+            target: false,
+        }
+    }
+
+    fn paint(self, view: &View) -> String {
+        if !view.color {
+            return self.glyph.to_string();
+        }
+        super::screen::Span {
+            text: self.glyph.to_string(),
+            fg: Some(self.fg),
+            bg: self.bg,
+        }
+        .escaped()
+    }
+}
+
+/// BN's normal, inverted and highlighted color names use the first 16
+/// entries of the browser's xterm palette. A highlight has a blue backdrop.
+fn map_colors(name: &str) -> (u8, Option<u8>) {
+    fn index(name: &str) -> Option<u8> {
+        Some(match name {
+            "black" => 0,
+            "red" => 1,
+            "green" => 2,
+            "brown" => 3,
+            "blue" => 4,
+            "magenta" => 5,
+            "cyan" => 6,
+            "light_gray" => 7,
+            "dark_gray" => 8,
+            "light_red" => 9,
+            "light_green" => 10,
+            "yellow" => 11,
+            "light_blue" => 12,
+            "pink" => 13,
+            "light_cyan" => 14,
+            "white" => 15,
+            _ => return None,
+        })
+    }
+    if let Some(bg) = name.strip_prefix("i_").and_then(index) {
+        // BN's inverted black and dark gray use black-on-white pair 32.
+        return (
+            0,
+            Some(match bg {
+                0 => 7,
+                8 => 15,
+                _ => bg,
+            }),
+        );
+    }
+    if let Some(fg) = name.strip_prefix("h_").and_then(index) {
+        return (fg, Some(4));
+    }
+    let name = name.strip_prefix("c_").unwrap_or(name);
+    if let Some(fg) = index(name) {
+        return (fg, None);
+    }
+    if let Some((fg, bg)) = name.rsplit_once('_') {
+        if let (Some(fg), Some(bg)) = (index(fg), index(bg)) {
+            return (fg, Some(bg % 8));
+        }
+    }
+    (PALE, None)
+}
 
 /// A visible pet may follow once its owner clears the landing. Tied,
 /// immobile or hidden animals must not turn a warning into a promise.
@@ -48,7 +251,7 @@ fn atlas(game: &Mission, coord: RegionCoord) -> Option<char> {
 /// Query the four boundaries once per view. The map can contain hundreds
 /// of visible tiles, but only the gate at each boundary permits crossing.
 pub(super) fn exits(game: &Mission) -> Vec<Exit> {
-    if game.campaign.is_none() || game.tutorial().is_some() {
+    if game.campaign.is_none() || game.scenario_world() || game.tutorial().is_some() {
         return Vec::new();
     }
     SIDES
@@ -66,7 +269,39 @@ pub(super) fn exits(game: &Mission) -> Vec<Exit> {
 }
 
 impl Language {
+    /// Use the BN terrain record even when the atlas has added a rotation
+    /// or a road connection suffix. Named sections take precedence.
+    pub(super) fn scenario_name<'a>(self, game: &'a Mission, at: [i32; 3]) -> &'a str {
+        let data = game.world.map().catalog();
+        game.world
+            .scenario_terrain(at)
+            .and_then(|id| data.overmap_display(id))
+            .map_or_else(
+                || self.text("미확인", "Unknown"),
+                |(base, _, _)| self.named(data, crt_core::Named::OvermapTerrain, base),
+            )
+    }
+
+    /// Public position for players and followers. Local coordinates repeat
+    /// across maps, so resolve the actual map that owns this square first.
+    pub(super) fn scenario_place(self, game: &Mission, zone: &str, at: Point) -> String {
+        let Some([x, y, z]) = game
+            .world
+            .zone_map(zone)
+            .and_then(|map| map.absolute_position(at))
+        else {
+            return self.text("다른 지역", "Elsewhere").to_owned();
+        };
+        let side = i32::from(SECTOR_SIZE);
+        let (x, y) = (x.div_euclid(side), y.div_euclid(side));
+        let name = self.scenario_name(game, [x, y, z]);
+        format!("{name} ({x},{y}) Z{z:+}")
+    }
+
     pub(super) fn region<'a>(self, game: &'a Mission, at: RegionCoord) -> &'a str {
+        if game.scenario_world() {
+            return self.scenario_name(game, [at.x, at.y, i32::from(game.world.elevation())]);
+        }
         if game.scenario_region() == Some(at) {
             if let Some(profile) = game.character() {
                 return self.named(
@@ -111,7 +346,76 @@ fn padded(text: &str, width: usize) -> String {
 }
 
 impl View {
+    /// Current-floor overmap with a key for the terrains actually visible.
+    /// Keep the survivor centered even at a negative absolute coordinate.
+    fn scenario_chart(&self, game: &Mission, cols: u16, rows: u16) -> Vec<String> {
+        let lang = self.language;
+        let atlas = ScenarioAtlas::new(game);
+        let header = format!(
+            "{}   {}",
+            lang.text("지역 지도", "OVERMAP"),
+            self.region_title(game)
+        );
+        let mut lines = vec![self.paint(AMBER, fit_name(&header, usize::from(cols)))];
+        let radius = i32::from(rows.saturating_sub(7) / 2).min(CHART_RADIUS);
+        let unseen = AtlasTile::marker(lang.text("미확인", "Unexplored"), '#', 8);
+        let mut legend = vec![
+            AtlasTile::marker(lang.text("현재 위치", "You"), '@', AMBER),
+            unseen,
+        ];
+        let mut grid = Vec::new();
+        for dy in -radius..=radius {
+            let mut row = String::new();
+            for dx in -CHART_RADIUS..=CHART_RADIUS {
+                let tile = atlas.tile(lang, dx, dy).unwrap_or(unseen);
+                if tile.target {
+                    if !legend.iter().any(|entry| entry.target) {
+                        legend.insert(
+                            1,
+                            AtlasTile {
+                                name: lang.text("임무 목적지", "Mission target"),
+                                ..tile
+                            },
+                        );
+                    }
+                } else if tile.glyph != '@' && !legend.iter().any(|entry| entry.name == tile.name) {
+                    legend.push(tile);
+                }
+                row.push_str(&tile.paint(self));
+            }
+            grid.push(row);
+        }
+        let space = usize::from(cols).saturating_sub(36);
+        for (row, tile) in grid.iter_mut().zip(legend) {
+            row.push_str(&format!(
+                "   {} {}",
+                tile.paint(self),
+                fit_name(tile.name, space)
+            ));
+        }
+        lines.extend(grid);
+        lines.push(
+            if game.world.community_enabled() && !game.phase.finished() {
+                lang.text(
+                    "m / Esc  지도 닫기   M 임무",
+                    "m / Esc  Close map   M missions",
+                )
+            } else {
+                lang.text("m / Esc  지도 닫기", "m / Esc  Close map")
+            }
+            .to_owned(),
+        );
+        lines
+    }
+
     pub(super) fn region_title(&self, game: &Mission) -> String {
+        if game.scenario_world() {
+            return self.language.scenario_place(
+                game,
+                game.world.active_zone(),
+                game.world.player(),
+            );
+        }
         if let Some(save) = game.bn_world() {
             let player = game.world.player();
             if let Some([x, y, z]) = game
@@ -183,6 +487,20 @@ impl View {
         if game.world.passenger_only() {
             lines.push(tr("동승 중", "Passenger aboard").into());
             lines.push(tr("$B 하차", "$B exit").into());
+            return lines;
+        }
+        if game.scenario_world() {
+            if let Some(hint) = self.stair_hint(game) {
+                lines.push(self.paint(MINT, hint.replace('[', ">").replace(']', "<")));
+            }
+            lines.push(
+                if game.world.community_enabled() {
+                    tr("m 지역 지도   M 임무", "m map   M missions")
+                } else {
+                    tr("m 지역 지도", "m map")
+                }
+                .into(),
+            );
             return lines;
         }
         if let Some(route) = session.overmap_route() {
@@ -423,6 +741,9 @@ impl View {
     pub(crate) fn campaign_map(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
+        if game.scenario_world() {
+            return self.scenario_chart(game, cols, rows);
+        }
         let here = game.region_coord();
         let player = game.world.player();
         if let Some(save) = game.bn_world() {
@@ -800,6 +1121,134 @@ mod atlas_tests {
     use crate::controls::Session;
     use crate::mission::Start;
     use crate::view::{Language, View};
+
+    /// Check actual BN records so an omitted field in the lazy file reader
+    /// cannot silently turn every building, bridge and path into one glyph.
+    #[test]
+    fn overmap_uses_the_bn_palette_and_oriented_symbols() {
+        let (data, _) = crate::client::tests::checkout();
+        for (id, glyph, color) in [
+            ("field", '.', "brown"),
+            ("forest_water", 'F', "cyan"),
+            ("bridge_east", '─', "white"),
+            ("bridgehead_ground_west", '>', "white"),
+            ("forest_trail_nsw", '┤', "green"),
+            ("sewer_end_north", '│', "green"),
+            ("road_nesw_manhole", '┼', "yellow"),
+            ("empty_rock", '%', "dark_gray"),
+        ] {
+            let (_, ch, ink) = data.overmap_display(id).unwrap();
+            assert_eq!((ch, ink), (glyph, color), "{id}");
+        }
+        assert_eq!(super::map_colors("dark_gray"), (8, None));
+        assert_eq!(super::map_colors("i_black"), (0, Some(7)));
+        assert_eq!(super::map_colors("i_dark_gray"), (0, Some(15)));
+        assert_eq!(super::map_colors("i_light_red"), (0, Some(9)));
+        assert_eq!(super::map_colors("h_yellow"), (11, Some(4)));
+        assert_eq!(super::map_colors("c_light_cyan_magenta"), (14, Some(5)));
+        assert_eq!(super::map_colors("light_green_yellow"), (10, Some(3)));
+    }
+
+    /// BN initially reveals the surface around the spawn even for a roof
+    /// start. Check both distance rules, signed coordinates and hidden floors.
+    #[test]
+    fn initial_reveal_stays_on_the_starting_surface() {
+        let start = Some([-11, -4, 1]);
+        let known = |at| super::initially_known(start, at, 15, true);
+        assert!(known([-2, 8, 0]));
+        assert!(known([-26, -4, 0]));
+        assert!(!known([-27, -4, 0]));
+        assert!(!known([-11, -4, 1]));
+        assert!(!known([-11, -4, -1]));
+        assert!(!known([4, 11, 0]));
+        assert!(super::initially_known(start, [4, 11, 0], 15, false));
+        assert!(!super::initially_known(start, [-2, -4, 0], 3, false));
+        assert!(!known([i32::MAX, i32::MIN, 0]));
+    }
+
+    /// Start in a real shelter. The action list, overmap, minimap, and HUD
+    /// must agree on the current terrain without offering old region gates.
+    #[test]
+    fn scenario_map_uses_actual_overmap_terrain_and_no_exit_shortcuts() {
+        use crate::client::status::Status;
+        use crate::view::{marks::Shape, snapshot::Snapshot};
+        use crt_core::character::CharacterOptions;
+        use unicode_width::UnicodeWidthStr;
+
+        let (data, maps) = crate::client::tests::checkout();
+        let character = CharacterOptions {
+            map_start: true,
+            name: Some("Robin".into()),
+            location: Some("sloc_shelter".into()),
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            seed: Some(42),
+            survivor: Some(Survivor::new(data)),
+            character: Some(&character),
+            ..Default::default()
+        };
+        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        let [x, y] = game.mission.world.atlas_position();
+        assert!(game.mission.scenario_world());
+        assert!(super::exits(&game.mission).is_empty());
+        for language in [Language::Ko, Language::En] {
+            let snap = Snapshot::new(&game, Status::default(), language);
+            assert!(snap.guide.is_none());
+            assert_eq!(snap.scene.guided, 0);
+            assert!(!snap
+                .scene
+                .marks
+                .iter()
+                .any(|mark| matches!(mark.shape, Shape::Arrow { .. })));
+            assert!(snap.actions.iter().any(|a| a.key == Some('m')));
+            assert!(snap.actions.iter().any(|a| a.key == Some('M')));
+            assert!(!snap.actions.iter().any(|a| a.key == Some('g')));
+            let place = snap.hud.place.unwrap();
+            assert_eq!([place.x, place.y], [x, y]);
+            assert_ne!(place.label, language.text("미확인", "Unknown"));
+            let mini = snap.overmap_mini.unwrap();
+            assert_eq!(mini.kind, "scenario");
+            assert_eq!(mini.tiles.len(), 25);
+            assert!(mini
+                .tiles
+                .iter()
+                .all(|tile| tile.mapped && tile.label.is_some()));
+            for tile in mini.tiles.iter().filter(|tile| !tile.here && !tile.target) {
+                let at = [x + i32::from(tile.x) - 2, y + i32::from(tile.y) - 2, 0];
+                let id = game.mission.world.scenario_terrain(at).unwrap();
+                let (_, glyph, ink) = data.overmap_display(id).unwrap();
+                let (fg, bg) = super::map_colors(ink);
+                assert_eq!(
+                    (tile.glyph, tile.fg, tile.bg),
+                    (glyph, Some(fg), bg),
+                    "{id}"
+                );
+            }
+            let tile = &mini.tiles[12];
+            assert!(tile.here && tile.glyph == '@');
+            assert_eq!(tile.label.as_deref(), Some(place.label.as_str()));
+        }
+        game.key('m').unwrap();
+        assert_eq!(game.mode, crate::controls::Mode::Overmap);
+        for language in [Language::Ko, Language::En] {
+            for (cols, rows) in [(56, 21), (80, 24), (84, 34)] {
+                let lines = chart(&game, language, cols, rows);
+                assert!(lines.len() + 3 <= usize::from(rows));
+                assert!(lines.iter().all(|line| line.width() <= usize::from(cols)));
+                let screen = lines.join("\n");
+                assert!(screen.contains(language.text("지역 지도", "OVERMAP")));
+                assert!(screen.contains(&format!("({x},{y}) Z+0")), "{screen}");
+                assert!(!screen.contains(language.text("출구", "exit")), "{screen}");
+                assert!(!screen.contains(language.text("황혼 계곡", "Dusk Valley")));
+            }
+        }
+        game.key('M').unwrap();
+        assert_eq!(game.mode, crate::controls::Mode::Community);
+        assert!(game.commands().is_empty());
+    }
 
     fn session() -> Session<'static> {
         let (data, maps) = crate::client::tests::checkout();

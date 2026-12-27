@@ -80,20 +80,14 @@ if [[ -n "${CRT_PUBLISH_ADDR:-}" && "$CRT_BIND" == 0.0.0.0 ]]; then
   args+=(--web-allow-remote)
 fi
 
-if [[ -s "${CRT_SAVE_FILE}" && -s "${CRT_AUTOSAVE_FILE}" ]]; then
-  if [[ "${CRT_AUTOSAVE_FILE}" -nt "${CRT_SAVE_FILE}" ]]; then
+# In new mode the web menu offers Continue and asks before replacing a save.
+# Passing --load here would bypass the menu on every container restart.
+if [[ "${CRT_MODE}" != new && ( -s "${CRT_SAVE_FILE}" || -s "${CRT_AUTOSAVE_FILE}" ) ]]; then
+  if [[ -s "${CRT_AUTOSAVE_FILE}" && ( ! -s "${CRT_SAVE_FILE}" || "${CRT_AUTOSAVE_FILE}" -nt "${CRT_SAVE_FILE}" ) ]]; then
     args+=(--load "${CRT_AUTOSAVE_FILE}")
   else
     args+=(--load "${CRT_SAVE_FILE}")
   fi
-  [[ -n "${CRT_MODS_DIR}" ]] && args+=(--mods-dir "${CRT_MODS_DIR}")
-  [[ -n "${CRT_LUA_MODS:-}" ]] && args+=(--lua-mods "${CRT_LUA_MODS}")
-elif [[ -s "${CRT_SAVE_FILE}" ]]; then
-  args+=(--load "${CRT_SAVE_FILE}")
-  [[ -n "${CRT_MODS_DIR}" ]] && args+=(--mods-dir "${CRT_MODS_DIR}")
-  [[ -n "${CRT_LUA_MODS:-}" ]] && args+=(--lua-mods "${CRT_LUA_MODS}")
-elif [[ -s "${CRT_AUTOSAVE_FILE}" ]]; then
-  args+=(--load "${CRT_AUTOSAVE_FILE}")
   [[ -n "${CRT_MODS_DIR}" ]] && args+=(--mods-dir "${CRT_MODS_DIR}")
   [[ -n "${CRT_LUA_MODS:-}" ]] && args+=(--lua-mods "${CRT_LUA_MODS}")
 else

@@ -3193,6 +3193,8 @@ fn wire_snapshot_redacts_seed_in_messages_and_overmap_mini() {
             y: 0,
             glyph: '@',
             tone: Tone::Warn,
+            fg: None,
+            bg: None,
             label: Some(format!("Camp {en_tok}")),
             here: true,
             target: false,

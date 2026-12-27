@@ -1,6 +1,8 @@
 //! Maps with nested chunks or scenario projections. Each record is decoded and
 //! checked once, when one of its ids is requested.
 
+mod scenario;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -173,16 +175,27 @@ impl Index {
 
     fn check(&self, entry: &Extra, catalog: &Catalog) -> Option<State> {
         let mode = self.nested.mode();
-        let mut spec = nested::Template::read_as(entry.body.value(), Some(entry.size), mode)?;
+        let known = Known::at_load(catalog);
+        let Some(mut spec) = nested::Template::read_as(entry.body.value(), Some(entry.size), mode)
+        else {
+            let special = self.scenario_template(entry)?;
+            return (special.size() == entry.size && self.nested.supports(known, &special))
+                .then_some(State::Special(special));
+        };
         if spec.size() != entry.size {
             return None;
         }
-        let known = Known::at_load(catalog);
         if entry.repair != Repair::Special && self.nested.supports(known, &spec) {
             return Some(State::Supported(spec));
         }
         match entry.repair {
-            Repair::None => return spec.into_base().map(State::Base),
+            Repair::None => {
+                if let Some(repaired) = self.scenario_template(entry) {
+                    spec = repaired;
+                } else {
+                    return spec.into_base().map(State::Base);
+                }
+            }
             Repair::Special => {}
             Repair::OmitRows => spec.omit_external_rows(),
             Repair::Clip => spec.clip = true,

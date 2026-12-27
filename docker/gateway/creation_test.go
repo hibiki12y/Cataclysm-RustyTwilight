@@ -166,7 +166,7 @@ func TestLiveCreation(t *testing.T) {
 		"/horizon.js", "/lobby-protocol.js", "/lobby.css", "/protocol.js", "/atlas.js",
 		"/app.js", "/style.css", "/audio.js", "/panels.js", "/renderer.js"} {
 		viewer.http(t, "GET", asset, 200)
-		viewer.http(t, "GET", asset+"?v=cg1", 200)
+		viewer.http(t, "GET", asset+"?v=cg2", 200)
 	}
 	status := viewer.http(t, "GET", "/api/status", 200)
 	if !strings.Contains(status, `"creating":true`) || strings.Contains(status, "seed") {

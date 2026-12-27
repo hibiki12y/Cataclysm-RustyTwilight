@@ -36,6 +36,113 @@ fn at(x: u16, y: u16) -> Point {
     Point { x, y }
 }
 
+fn opener_room() -> Result<World<'static>> {
+    let things = crate::catalog::checkout::data();
+    let spec: MapSpec = serde_json::from_value(json!({
+        "rows": vec![".".repeat(48); 48], "fill_ter": "t_floor"
+    }))?;
+    let mut world = World::new(spec.build(things)?, at(34, 34))?;
+    world.enable_wave(Wave::CURRENT)?;
+    world.enable_community(&things.community_catalog()?.standard())?;
+    world.enable_mission_events(None)?;
+    Ok(world)
+}
+
+/// Compare the doctor and common-class draws with installed NPC data.
+/// Recreate each new class before restoring its name, gear and quest.
+#[test]
+fn scenario_resident_is_seeded_and_offers_an_opener() -> Result<()> {
+    let initial = opener_room()?;
+    let mut classes = BTreeSet::new();
+    let mut missions = BTreeSet::new();
+    for seed in 0..16 {
+        let mut world = initial.clone();
+        world.start_scenario_resident(seed, None)?;
+        let resident = world.npc(1).unwrap();
+        let template = &world.community.as_ref().unwrap().data.templates()[&resident.template];
+        assert_eq!(resident.template, super::OPENER);
+        assert_eq!(resident.position, at(33, 33));
+        assert_eq!(resident.faction, "no_faction");
+        assert_eq!(resident.duty, Duty::Guard);
+        assert_eq!(template.chat, "TALK_SHELTER");
+        assert!(!resident.hostile && !resident.name.is_empty());
+        let class = &template.class;
+        assert!(
+            matches!(class.as_str(), "NC_NONE" | "NC_DOCTOR")
+                || initial.community.as_ref().unwrap().data.classes()[class].common
+        );
+        let quest = world.npc_quest(1).unwrap();
+        assert!(quest.events.rewards.opener);
+        assert!(!quest.uses_mission_route());
+        missions.insert(quest.id.clone());
+        if classes.insert(class.clone()) {
+            let mut loaded = initial.clone();
+            loaded.start_scenario_resident(seed, None)?;
+            loaded.restore_snapshot(&world.snapshot()?, |_| unreachable!())?;
+            assert_eq!(bytes(&world), bytes(&loaded));
+        }
+    }
+    assert!(classes.contains("NC_DOCTOR"));
+    assert!(classes.len() > 2, "{classes:?}");
+    assert!(missions.len() > 1);
+    Ok(())
+}
+
+/// Older web saves used a fixed scavenger north of this survivor.
+/// Rebuild that start through the scenario dispatcher and restore its snapshot.
+#[test]
+fn older_shelter_saves_keep_the_original_scavenger() -> Result<()> {
+    let mut original = opener_room()?;
+    let mut loaded = original.clone();
+    original.spawn_npc("NPC_evac_shelter_survivor", at(34, 33))?;
+    let characters = loaded.map().catalog().character_catalog()?;
+    loaded.apply_scenario_start(
+        &characters.scenarios["evacuee"],
+        &characters.professions["unemployed"],
+        1,
+        None,
+    )?;
+    assert_eq!(bytes(&loaded), bytes(&original));
+    loaded.restore_snapshot(&original.snapshot()?, |_| unreachable!())?;
+    assert_eq!(bytes(&loaded), bytes(&original));
+    Ok(())
+}
+
+/// BN checks submaps relative to the overmap tile's northwest corner.
+/// Straddle its radius with an unrelated resident and leave the stairs free.
+#[test]
+fn nearby_resident_suppresses_only_the_extra_opening_npc() -> Result<()> {
+    let mut room = opener_room()?;
+    let mut near = room.clone();
+    near.spawn_npc("NPC_evac_shelter_survivor", at(12, 12))?;
+    near.start_scenario_resident(42, None)?;
+    assert_eq!(near.npcs().count(), 1);
+    room.spawn_npc("NPC_evac_shelter_survivor", at(11, 12))?;
+    room.start_scenario_resident(42, Some(at(33, 33)))?;
+    room.start_scenario_resident(42, None)?;
+    assert_eq!(room.npcs().count(), 2);
+    assert_eq!(room.npc(2).unwrap().template, super::OPENER);
+    assert_ne!(room.npc(2).unwrap().position, at(33, 33));
+    Ok(())
+}
+
+/// A profession's teammate occupies a free square but does not replace the
+/// scenario survivor. Both keep their own faction and duty.
+#[test]
+fn profession_team_and_opening_resident_coexist() -> Result<()> {
+    let mut world = opener_room()?;
+    world.start_profession_followers(&["NC_DOCTOR".into()], 42, None, false)?;
+    world.start_scenario_resident(42, None)?;
+    let teammate = world.npc(1).unwrap();
+    let resident = world.npc(2).unwrap();
+    assert_ne!(teammate.position, resident.position);
+    assert_eq!(teammate.faction, "your_followers");
+    assert_eq!(teammate.duty, Duty::Follow);
+    assert_eq!(resident.faction, "no_faction");
+    assert_eq!(resident.duty, Duty::Guard);
+    Ok(())
+}
+
 /// A room with a wall that hides its eastern half.
 fn fresh(density: f64, wave: bool) -> World<'static> {
     let (things, people) = data(density);

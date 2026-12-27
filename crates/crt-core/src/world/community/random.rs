@@ -23,6 +23,7 @@ const PERSON_TAG: u64 = 0x6e70_635f_7768_6f6d;
 const PLACE_TAG: u64 = 0x6e70_635f_6c61_6e64;
 const TEMPLATE: &str = "random_npc_";
 pub(super) const TEAM: &str = "profession_follower_";
+pub(super) const OPENER: &str = "scenario_starting_npc";
 
 /// The rules of the arrivals and the people who came so far.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -121,12 +122,14 @@ fn class_of(rules: &Rules, seed: u64) -> String {
 /// A mission of `ORIGIN_ANY_NPC` that needs nothing placed for its giver.
 /// The others want a map or a target that only the start of a game builds.
 fn offers(job: &MissionDefinition) -> bool {
-    job.any_npc
-        && matches!(
-            job.goal,
-            Goal::Item { .. } | Goal::ItemGroup { .. } | Goal::Days(_)
-        )
-        && !job.uses_mission_route()
+    job.any_npc && local_mission(job)
+}
+
+fn local_mission(job: &MissionDefinition) -> bool {
+    matches!(
+        job.goal,
+        Goal::Item { .. } | Goal::ItemGroup { .. } | Goal::Days(_)
+    ) && !job.uses_mission_route()
         && job.encounter().is_none()
         && job.mission_item_site().is_none()
 }
@@ -209,6 +212,92 @@ fn chance(count: usize, density: f64) -> f64 {
 }
 
 impl World<'_> {
+    /// BN searches one submap around the northwest submap of the player's
+    /// overmap tile. Profession teammates join after that search in BN.
+    pub(in crate::world) fn start_scenario_resident(
+        &mut self,
+        seed: u64,
+        landing: Option<Point>,
+    ) -> Result<()> {
+        use crate::{overmap::SECTOR_SIZE, Direction};
+
+        let center = self.player;
+        let nearby = |a: u16, b: u16| (a / SECTOR_SIZE * 2).abs_diff(b / (SECTOR_SIZE / 2)) <= 1;
+        if self.npcs().any(|npc| {
+            npc.alive()
+                && npc.zone == self.active_zone()
+                && !npc.template.starts_with(TEAM)
+                && nearby(center.x, npc.position.x)
+                && nearby(center.y, npc.position.y)
+        }) {
+            return Ok(());
+        }
+        // BN's preferred square is the player's position minus southeast.
+        // Choose another free neighbor if that square is unsafe or occupied.
+        let preferred = center.neighbor(Direction::NorthWest);
+        let square = self
+            .companion_squares(seed, landing, 1)
+            .into_iter()
+            .filter(|&p| self.npc_square_free(p) && !self.dangerous_trap(p))
+            .min_by_key(|&p| Some(p) != preferred);
+        let (Some(at), Some(community)) = (square, self.community.as_mut()) else {
+            return Ok(());
+        };
+        let rules = &community.data.0;
+        if community.state.npcs.len() >= MAX_NPCS
+            || rules.templates.contains_key(OPENER)
+            || !rules.factions.contains_key("no_faction")
+        {
+            return Ok(());
+        }
+        let mut rolls = Random(seed ^ u64::from_le_bytes(*b"npc_open"));
+        let mut classes = ["NC_DOCTOR", "NC_NONE"];
+        if rolls.below(2) != 0 {
+            classes.reverse();
+        }
+        let Some(class) = classes
+            .into_iter()
+            .find(|id| rules.classes.contains_key(*id))
+        else {
+            return Ok(());
+        };
+        // NC_NONE is BN's null class. npc::randomize draws a common class
+        // for it. Keep that roll independent of the name and opening quest.
+        let class = if class == "NC_NONE" {
+            class_of(rules, seed ^ u64::from_le_bytes(*b"npc_role"))
+        } else {
+            class.to_owned()
+        };
+        let (name, male) = resident_name(rules, &mut rolls)?;
+        let jobs: Vec<_> = rules
+            .missions
+            .values()
+            .filter(|job| job.events.rewards.opener && local_mission(job))
+            .map(|job| &job.id)
+            .collect();
+        let mission =
+            (!jobs.is_empty()).then(|| jobs[rolls.below(jobs.len() as u64) as usize].clone());
+        let npc = NpcTemplate {
+            id: OPENER.into(),
+            name,
+            class,
+            chat: "TALK_SHELTER".into(),
+            faction: "no_faction".into(),
+            mission,
+            hostile: false,
+            shopkeeper: false,
+            shop_class: false,
+        };
+        let mut hash = Fingerprint::new();
+        hash.record(&(community.state.rules, &npc, male))?;
+        let rules = Arc::make_mut(&mut community.data.0);
+        rules.topics.set_man(OPENER, male);
+        rules.templates.insert(OPENER.into(), npc);
+        community.state.rules = hash.finish();
+        self.spawn_npc_seeded(OPENER, at, seed)?;
+        Ok(())
+    }
+
     /// BN grants one teammate per profession entry even on a lone start.
     /// Register them before the mission journal records the original allies.
     pub fn start_profession_followers(

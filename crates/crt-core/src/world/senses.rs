@@ -387,26 +387,51 @@ impl Senses {
     ) -> bool {
         let player = pass.player;
         let d = distance(player, p);
-        if d > pass.limit.unwrap_or(VIEW)
-            || (pass.shell && d > 2)
-            || (pass.sight.blinded && d > 1)
-            || map.at(p).is_none()
+        if d > pass.limit.unwrap_or(VIEW) || (pass.shell && d > 2) || (pass.sight.blinded && d > 1)
         {
             return false;
         }
-        let light = self.light_with(map, p, env, vehicles, pass);
-        let range = (2 + u16::from(light) * (VIEW - 2) / 100)
-            .saturating_add(pass.sight.night.floor() as u16)
-            .min(VIEW);
+        let Some(cell) = map.at(p) else { return false };
+        let clear = |q| {
+            self.unobstructed(map, player, q)
+                && vehicles.map_or(true, |v| v.clear(player, q))
+                && env.map_or(true, |e| e.unobscured(map, player, q))
+        };
+        // Even in a storm the survivor can make out the nearest two tiles.
+        // Opaque terrain and dense fields still obstruct those short rays.
+        if d <= 2 {
+            return clear(p);
+        }
         let penalty = env
             .and_then(|e| e.current.as_ref())
             .map_or(1., |w| w.sight_penalty);
-        // Even in a storm the survivor can make out the nearest two tiles.
-        // Opaque terrain and dense fields still obstruct those short rays.
-        (d <= 2 || f32::from(d) * penalty <= f32::from(range))
-            && self.unobstructed(map, player, p)
-            && vehicles.map_or(true, |v| v.clear(player, p))
-            && env.map_or(true, |e| e.unobscured(map, player, p))
+        let lit = |q| {
+            let light = self.light_with(map, q, env, vehicles, pass);
+            let range = (2 + u16::from(light) * (VIEW - 2) / 100)
+                .saturating_add(pass.sight.night.floor() as u16)
+                .min(VIEW);
+            f32::from(d) * penalty <= f32::from(range)
+        };
+        if !pass.sight.directional_light
+            || self.lights[index(map, p) as usize].transparent
+            || cell.terrain.light_emitted > 0
+            || cell.furniture.is_some_and(|f| f.light_emitted > 0)
+        {
+            return lit(p) && clear(p);
+        }
+        // As in BN's apparent_light_helper, only the visible face of a wall
+        // can reflect light. Daylight on its far side stays outside the room.
+        let dx = i32::from(player.x) - i32::from(p.x);
+        let dy = i32::from(player.y) - i32::from(p.y);
+        clear(p)
+            && square(map, p, 1).any(|q| {
+                self.lights[index(map, q) as usize].transparent
+                    && (i32::from(q.x) - i32::from(p.x)) * dx
+                        + (i32::from(q.y) - i32::from(p.y)) * dy
+                        >= 0
+                    && lit(q)
+                    && clear(q)
+            })
     }
 }
 
@@ -414,6 +439,8 @@ pub(super) struct Sight {
     passive: passive::Sources,
     pub(super) blinded: bool,
     player: Point,
+    /// Older worlds recorded wall visibility using the light on either side.
+    directional_light: bool,
     /// Light of the body and of what the survivor carries, without the lamp.
     pub(super) own: u16,
     shell: bool,
@@ -482,6 +509,7 @@ impl World<'_> {
         Sight {
             blinded: self.blinded(),
             player,
+            directional_light: self.scenario_origin().is_some(),
             own: self
                 .implant_light()
                 .max(self.mutation_light())
@@ -1705,6 +1733,52 @@ impl World<'_> {
 mod tests {
     use super::*;
     use crate::{Action, Cell, Wave};
+
+    /// Compare both faces of the same shelter wall and the legacy view,
+    /// then draw back a real curtain to let daylight reach the survivor.
+    #[test]
+    fn shelter_wall_reflects_daylight_only_on_the_visible_side() -> Result<()> {
+        let (data, maps) = crate::catalog::checkout::checkout();
+        let (mut world, _) = World::new_scenario(
+            data,
+            maps,
+            crate::overmap::ScenarioStart {
+                seed: 42,
+                location: data
+                    .character_catalog()?
+                    .start_location("sloc_shelter")
+                    .unwrap(),
+                bordered: false,
+                map_extra: None,
+                survivor: crate::Survivor::new(data),
+                wave: Wave::CURRENT,
+            },
+        )?;
+        let calendar = Calendar::new(15, 8, 30).unwrap();
+        let wall = Point { x: 52, y: 57 };
+        let outside = Point { x: 49, y: 57 };
+        let window = world.player().neighbor(Direction::East).unwrap();
+        let mut legacy = World::new(world.map.clone(), world.player())?;
+        legacy.enable_senses(calendar)?;
+        assert!(legacy.can_see(wall));
+
+        world.clear_starting_monsters(world.player())?;
+        world.enable_senses(calendar)?;
+        assert_eq!(world.map.at(window).unwrap().terrain.id, "t_curtains");
+        assert_eq!(world.light_at(world.player()), 0);
+        assert_eq!(world.visibility(wall), Visibility::Unseen);
+        assert!(world.can_see_with(&world.sight_pass_at(outside), wall));
+
+        assert_eq!(world.apply(Action::Open(Direction::East)), Outcome::Opened);
+        assert_eq!(
+            world.map.at(window).unwrap().terrain.id,
+            "t_window_domestic"
+        );
+        assert!(world.light_at(world.player()) > 0);
+        assert_eq!(world.apply(Action::Close(Direction::East)), Outcome::Closed);
+        assert_eq!(world.light_at(world.player()), 0);
+        Ok(())
+    }
 
     /// Checks: `seed_scent` stores remaining scent strength under `Wave::CURRENT`,
     /// decays by one per second of elapsed moves until zero, and is a no-op

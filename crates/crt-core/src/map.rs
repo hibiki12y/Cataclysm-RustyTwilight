@@ -455,21 +455,18 @@ impl<'a> Map<'a> {
             .flat_map(|y| (0..section.width).map(move |x| Point { x, y }))
             .filter(|&p| keep(at(p)));
         let width = self.width;
-        let cells = Arc::make_mut(&mut self.cells);
+        // Each section changes only its own cells. Rebuilding the whole
+        // 120×120 passage cache after each of the 25 pastes repeats all work.
         for p in squares {
             let target = at(p);
             let i = usize::from(target.y) * usize::from(width) + usize::from(target.x);
-            cells[i] = section.cells[section.index(p).expect("section square")];
-        }
-        for p in (0..section.height)
-            .flat_map(|y| (0..section.width).map(move |x| Point { x, y }))
-            .filter(|&p| keep(at(p)))
-        {
+            Arc::make_mut(&mut self.cells)[i] =
+                section.cells[section.index(p).expect("section square")];
+            self.sync_passage(i);
             if let Some(&level) = section.blood.get(&(p.y, p.x)) {
-                self.mark_blood(at(p), level);
+                self.mark_blood(target, level);
             }
         }
-        self.rebuild_passages();
         for (p, strength) in section.irradiated_squares() {
             if keep(at(p)) {
                 self.radiation.set(at(p), strength);

@@ -82,6 +82,13 @@ impl Language {
             } else {
                 Command::Open { key }
             };
+            // BN shows the two directions of stairs. Keep the native
+            // command in the button so it also works on a blocked landing.
+            let key = match key {
+                '[' if !current && game.mission.scenario_world() => '>',
+                ']' if !current && game.mission.scenario_world() => '<',
+                _ => key,
+            };
             item(Some(key), label, pick)
         });
         let lists = game.lists().filter(|_| !current || seated).map(|def| {
@@ -187,9 +194,17 @@ impl Language {
             items.push(('~', tr("휴식", "Rest")));
         }
         // The tutorial house is on no map and has no route.
-        let mapped = mission.valley.is_some() && mission.tutorial().is_none();
+        let scenario = mission.scenario_world();
+        let mapped = if scenario {
+            !mission.phase.finished()
+        } else {
+            mission.valley.is_some() && mission.tutorial().is_none()
+        };
         if mapped {
             items.push(('m', tr("지역 지도", "Overmap")));
+            if scenario && world.community_enabled() {
+                items.push(('M', tr("임무와 이웃", "Missions & community")));
+            }
         }
         if world.combat_enabled() {
             items.push(('?', tr("전투 기록", "Combat")));
@@ -197,10 +212,10 @@ impl Language {
         if world.ranged_enabled() {
             items.push(('*', tr("조준", "Aim")));
         }
-        if mapped {
+        if mapped && !scenario {
             items.push(('g', tr("경로", "Route")));
         }
-        if mapped && game.guide_exit.is_some() && !mission.phase.finished() {
+        if mapped && !scenario && game.guide_exit.is_some() && !mission.phase.finished() {
             items.push(('>', tr("출구로 이동", "Walk to exit")));
         }
         if world.weather().is_some() {
@@ -214,7 +229,7 @@ impl Language {
         }
 
         if !mission.phase.finished() {
-            if world.community_enabled() {
+            if !scenario && world.community_enabled() {
                 items.push(('"', tr("이웃", "Community")));
             }
             if world.mobility_enabled() {
@@ -1116,6 +1131,13 @@ impl Language {
             return Vec::new();
         }
         let mut commands = Vec::new();
+        if game.mode == Mode::Overmap
+            && game.mission.scenario_world()
+            && game.mission.world.community_enabled()
+            && !game.mission.phase.finished()
+        {
+            commands.push(('M', tr("임무", "Missions")));
+        }
         let empty_transfer = game.empty_vehicle_transfer();
         let confirming_claim =
             game.mode == Mode::Community && game.community.input == CommunityInput::ClaimVictory;

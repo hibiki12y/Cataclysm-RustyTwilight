@@ -1,7 +1,7 @@
 //! A stair key records one crossing even when a mount spends no time.
 //! Clear a surface route only after the destination accepts the player.
 
-use super::{Notice, Session};
+use super::{Notice, Refused, Session};
 use anyhow::Result;
 use crt_core::{overmap::Vertical, Point};
 
@@ -48,6 +48,19 @@ impl Session<'_> {
             }
             if let Some(blocked) = error.downcast_ref::<crt_core::LiftBlocked>() {
                 self.announce(Notice::Kept(blocked_lift(blocked)));
+            } else if self.mission.scenario_world() {
+                let world = &self.mission.world;
+                // Distinguish a missing stair from a blocked landing or a lit fuse.
+                if world
+                    .map()
+                    .at(world.player())
+                    .is_some_and(|cell| !direction.available(cell))
+                {
+                    return Err(error.context(match direction {
+                        Vertical::Down => Refused::NoWayDown,
+                        Vertical::Up => Refused::NoWayUp,
+                    }));
+                }
             }
             return Err(error);
         }

@@ -1130,6 +1130,62 @@ body {
   overflow: auto;
 }
 
+/* The generated overmap has 31 columns and 27 rows in a web frame.
+   Scale it inside the available pane and keep the survivor at its center. */
+.overmap-split.scenario-chart {
+  grid-template-columns: minmax(0, 1fr) clamp(152px, 24%, 260px);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.scenario-chart > .screen-pre {
+  container-type: size;
+  display: grid;
+  place-content: safe center;
+}
+
+.scenario-chart .screen-line {
+  /* Some CJK fonts give box drawing characters twice an ASCII cell. */
+  font-family: "DejaVu Sans Mono", Consolas, Menlo, "Liberation Mono", monospace;
+  font-size: clamp(9px, min(5cqw, 3.65cqh), 28px);
+  line-height: 1;
+  font-variant-ligatures: none;
+  padding: 0;
+}
+
+.om-terrain-key {
+  display: grid;
+  gap: 4px 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--bn-dgray);
+  font-size: 13px;
+}
+
+.om-terrain-label {
+  overflow-wrap: anywhere;
+}
+
+@media (max-height: 350px) {
+  .scenario-chart .screen-line { line-height: 0.84; }
+  .scenario-chart .overmap-legend { gap: 2px; padding-block: 0; }
+  .scenario-chart .om-terrain-key { gap: 1px; font-size: 11px; }
+}
+
+@media (max-width: 500px) {
+  .overmap-split.scenario-chart {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) min(32%, 180px);
+  }
+  .scenario-chart .overmap-legend {
+    border: 0;
+    border-top: 1px solid var(--bn-dgray);
+    padding: 4px;
+  }
+  .scenario-chart .om-terrain-key {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    font-size: 12px;
+  }
+}
+
 .screen-line,
 .screen-row {
   display: block;

@@ -965,8 +965,17 @@ fn lobby_serves_32_concurrent_users_rejects_33rd_and_isolates_rooms() {
         .find(|r| r["room_id"] == "alice")
         .unwrap();
     assert_eq!(public["survivor"]["name"], "서윤");
-    assert_eq!(public["place"]["ko"], "대피소 Z+0");
-    assert_eq!(public["place"]["en"], "Shelter Z+0");
+    let place = &alice_welcome["snapshot"]["hud"]["place"];
+    assert_eq!(place["zone"], "bn/start");
+    assert_eq!(place["label"], "비상 대피소");
+    assert_eq!(place["z"], 0);
+    let address = format!(
+        "({},{}) Z+0",
+        place["x"].as_i64().unwrap(),
+        place["y"].as_i64().unwrap()
+    );
+    assert_eq!(public["place"]["ko"], format!("비상 대피소 {address}"));
+    assert_eq!(public["place"]["en"], format!("evac shelter {address}"));
     assert_eq!(public["clock"]["ko"], "08:00");
     assert!(public["hp"].as_u64().unwrap() > 0);
     assert!(public.get("save_id").is_none() && public.get("seed").is_none());

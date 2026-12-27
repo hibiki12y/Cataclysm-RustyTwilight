@@ -352,6 +352,7 @@ pub struct Catalog {
     no_practice: bool,
     excluded_items: BTreeSet<String>,
     excluded_monsters: BTreeSet<String>,
+    geography: std::sync::OnceLock<crate::overmap::geography::Geography>,
     recipes: std::sync::OnceLock<crate::crafting::RecipeCatalog>,
     held_parts: std::sync::OnceLock<std::collections::BTreeSet<Item>>,
     community: std::sync::OnceLock<crate::community::CommunityCatalog>,
@@ -592,6 +593,15 @@ impl Catalog {
             }
         }
         build(Layers::Disk(root, &self.mod_files))
+    }
+
+    /// Resolve the region and building definitions for generated worlds once.
+    pub(crate) fn geography(&self) -> Result<&crate::overmap::geography::Geography> {
+        if let Some(rules) = self.geography.get() {
+            return Ok(rules);
+        }
+        let rules = self.optional("overmap", crate::overmap::geography::Geography::load)?;
+        Ok(self.geography.get_or_init(|| rules))
     }
 
     /// Share the resolved tool and recipe tables across campaigns using this
@@ -1684,6 +1694,7 @@ impl Sources {
             no_practice: false,
             excluded_items: BTreeSet::new(),
             excluded_monsters: BTreeSet::new(),
+            geography: Default::default(),
             recipes: Default::default(),
             held_parts: Default::default(),
             community: Default::default(),

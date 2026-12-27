@@ -1,11 +1,11 @@
 /** Keyboard and pointer UI for a BN survivor. A draft never mutates a game. */
 import {
-  STATS, availablePools, ageRange, builtInBionics, choose, stepsFor, totalPoints, validHeight, creationError, description, displayName, filterRows, getPool,
+  STATS, availablePools, ageRange, builtInBionics, rollLocation, stepsFor, totalPoints, validHeight, creationError, description, displayName, filterRows, getPool,
   indexCatalog, newDraft, normalize, randomName, randomSeed, replaceConflictingPerk, restorePreset, rollCharacter, rollTraits,
   purchasableIds, selectScenario, setPool, skillProgress, sortedChoices, stepSkill, stepStat, validName, validSeed,
-} from './creation-model.js?v=cg1';
-import { horizon } from './horizon.js?v=cg1';
-import { NEW_GAME_ITEMS } from './lobby-protocol.js?v=cg1';
+} from './creation-model.js?v=cg2';
+import { horizon } from './horizon.js?v=cg2';
+import { NEW_GAME_ITEMS } from './lobby-protocol.js?v=cg2';
 
 const make = (tag, css, text) => {
   const element = document.createElement(tag);
@@ -815,7 +815,7 @@ export class CharacterCreator {
       this.refresh();
     });
     const roll = button(this.tr('무작위', 'Roll'), () => {
-      select.value = choose(this.scene.locations.filter((id) => id !== select.value));
+      select.value = rollLocation(this.scene, select.value);
       select.dispatchEvent(new Event('change'));
     }, 'cg-link', 'cg-roll-location');
     return field(this.tr('시작 위치', 'Start location'), select, ...(select.length > 1 ? [roll] : []));

@@ -15,6 +15,7 @@ pub(crate) struct MonsterGroups(BTreeMap<String, Group>);
 
 #[derive(Debug, Default)]
 struct Group {
+    is_animal: bool,
     fallback: Option<String>,
     total: u64,
     frequencies: u64,
@@ -42,6 +43,7 @@ struct Record {
     #[serde(default, rename = "override")]
     replace: bool,
     default: Option<String>,
+    is_animal: Option<bool>,
     freq_total: Option<u32>,
     #[serde(default)]
     auto_total: bool,
@@ -127,6 +129,9 @@ impl Entry {
 
 impl Group {
     fn load(&mut self, record: Record) -> Result<()> {
+        if let Some(animal) = record.is_animal {
+            self.is_animal = animal;
+        }
         if let Some(id) = record.default {
             self.fallback = (id != "mon_null").then_some(id);
         }
@@ -285,6 +290,10 @@ impl MonsterGroups {
                 .filter(|&(_, frequency)| frequency > 0)
                 .collect()
         })
+    }
+
+    pub(crate) fn is_animal(&self, id: &str) -> bool {
+        self.0.get(id).is_some_and(|group| group.is_animal)
     }
 
     pub(crate) fn contains(&self, id: &str) -> bool {
