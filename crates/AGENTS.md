@@ -26,6 +26,8 @@
 - Test the documented gateway setup with disposable certificates. Check that a failed
   directory creation or a wrong issuer stops setup. Duplicate invites and failed
   cancellations must leave the active access file and permissions unchanged.
+- During gateway creation tests, let a spectator observe a turn and the final quit.
+  Verify that the viewer receives the exit signal while private turn results stay hidden.
 - Announce gateway readiness only after binding. Hold a port open to check
   failed startup, then send an immediate HTTPS request without a retry.
 - A reconnecting player's welcome follows the disconnect flush. Synchronize

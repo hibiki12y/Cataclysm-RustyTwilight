@@ -111,7 +111,12 @@ func project(payload []byte, role string, first bool) ([]byte, error) {
 		snap["hud"], _ = json.Marshal(only(hud, "health"))
 		snap["map"] = json.RawMessage("true")
 		snap["mode"] = json.RawMessage(`"move"`)
+		// Only a normal game exit should stop the viewer's reconnect loop.
+		quit := kind == `"snapshot"` && string(msg["reply"]) == `"quit"`
 		msg = only(msg, "type", "role", "gateway", "tilesets", "locales", "code")
+		if quit {
+			msg["reply"] = json.RawMessage(`"quit"`)
+		}
 		msg["snapshot"], _ = json.Marshal(snap)
 	}
 	return json.Marshal(msg)
