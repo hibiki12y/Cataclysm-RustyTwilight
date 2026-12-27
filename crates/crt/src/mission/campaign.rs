@@ -1220,6 +1220,9 @@ impl Mission<'_> {
     ) -> Result<crt_core::vehicles::VehicleReport> {
         let campaign = self.campaign.as_mut().context("not a campaign")?;
         if campaign.imported {
+            if campaign.scenario_world {
+                return self.world.drive_scenario_vehicle(campaign.maps, action);
+            }
             if campaign.rules >= CampaignRules::NativeTransport {
                 return self.world.drive_native_vehicle(action);
             }
@@ -1253,17 +1256,22 @@ impl Mission<'_> {
         // registered. A failed placement must leave the old gate intact.
         let mut next = self.clone();
         if let Some(campaign) = next.campaign.as_ref().filter(|c| c.imported) {
-            // Ground that BN never saved is drawn once the survivor sets out for it.
-            next.world.draw_native_neighbor(campaign.maps, dir)?;
             let before = next.world.elapsed_moves();
-            if campaign.rules >= CampaignRules::NativeTransport && next.world.is_riding() {
-                next.world.ride_native_horizontal(dir)?;
+            let outcome = if campaign.scenario_world && next.world.struggle_before_crossing(dir) {
+                Outcome::Waited
             } else {
-                next.world.travel_native_horizontal(dir)?;
-            }
-            next.populate_residents()?;
+                // A failed escape must not generate the neighboring area.
+                next.world.draw_native_neighbor(campaign.maps, dir)?;
+                if campaign.rules >= CampaignRules::NativeTransport && next.world.is_riding() {
+                    next.world.ride_native_horizontal(dir)?;
+                } else {
+                    next.world.travel_native_horizontal(dir)?;
+                }
+                next.populate_residents()?;
+                Outcome::Moved
+            };
             next.clear_work_reports();
-            next.last = Some((Outcome::Moved, next.world.elapsed_moves() - before));
+            next.last = Some((outcome, next.world.elapsed_moves() - before));
             if next.world.hp() == 0 {
                 next.phase = Phase::Dead;
             }

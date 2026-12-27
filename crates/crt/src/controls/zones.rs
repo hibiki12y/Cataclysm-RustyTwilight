@@ -1,6 +1,12 @@
 //! The zone manager. Its rows are the zones of the player, in the order that
 //! decides between two zones on one square, and one row for each kind that a
 //! new zone can have. A change counts at once and takes no time.
+mod activities;
+mod manager;
+
+pub(crate) use activities::ACTIVITIES;
+pub(crate) use manager::ZoneView;
+
 use anyhow::{bail, ensure, Context, Result};
 use crt_core::{
     work::{Order, Target, Words, WorkEnd, Worker},
@@ -64,6 +70,9 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
             Ok(report(game, row, "구역 옮김", "Zone moved"))
         }
         Deed::Text { field, text } => answer(game, &zone, field, text),
+        Deed::Square(from) if game.mission.scenario_world() => {
+            manager::move_zone(game, &zone, *from)
+        }
         Deed::Square(_) => bail!("a zone needs two corners"),
     }
 }
@@ -102,6 +111,10 @@ fn create(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     let kind = kinds.find(|kind| world.next_loot_zone(&kind.id) == row);
     let kind = kind.context("no such zone")?.id.clone();
     match deed {
+        Deed::Act('e') if game.mission.scenario_world() => Ok(manager::name()),
+        Deed::Text { field, text } if field == manager::CREATE && game.mission.scenario_world() => {
+            manager::named_zone(game, &kind, text)
+        }
         Deed::Act('.') => Ok(Step::Area {
             from: world.player(),
         }),
@@ -116,8 +129,14 @@ fn create(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
 
 fn act(game: &mut Session, zone: &LootZone, key: char) -> Result<Step> {
     let id = zone.id();
+    let scenario = game.mission.scenario_world();
     let world = &mut game.mission.world;
     Ok(match key {
+        'm' if scenario => Step::Square {
+            from: world
+                .loot_zone_area(zone)
+                .map_or(world.player(), |[at, _]| at),
+        },
         '.' => {
             let area = world.loot_zone_area(zone);
             let from = area.map_or(world.player(), |[corner, _]| corner);
@@ -162,6 +181,12 @@ fn act(game: &mut Session, zone: &LootZone, key: char) -> Result<Step> {
             report(game, id, "구역 켬", "Zone on")
         }
         // Nothing happens at the end of the list.
+        'i' | 'n' if scenario => {
+            if !manager::reorder(world, id, key == 'i')? {
+                return Ok(Step::Free);
+            }
+            report(game, id, "구역 순서 바꿈", "Zone moved in the list")
+        }
         'u' | 'd' if !world.move_loot_zone(id, key == 'u')? => Step::Free,
         'u' | 'd' => report(game, id, "구역 순서 바꿈", "Zone moved in the list"),
         'x' => {

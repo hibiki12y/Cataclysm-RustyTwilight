@@ -238,6 +238,7 @@ impl World<'_> {
             && load(a) == load(b)
             && ammo.condition.get(&a) == ammo.condition.get(&b)
             && ammo.modes.get(&a) == ammo.modes.get(&b)
+            && ammo.preferred.get(&a) == ammo.preferred.get(&b)
             && self.items.native.same(a, b)
             && plain(a)
             && plain(b)

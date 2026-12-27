@@ -14,6 +14,7 @@ use crate::{
     world::{
         features::subsystem::Subsystem,
         gates,
+        lifecycle::{BirthCause, Side},
         work::{Ask, Choice, Finish, Job, Order, Plan, Target, Words, Work, Worker},
         World,
     },
@@ -613,7 +614,7 @@ impl<'a> World<'a> {
         let mut spiders = 0;
         if rolls.below(2) == 0 {
             for p in around(at) {
-                if rolls.below(3) == 0 && self.spawn_monster(p, species).is_ok() {
+                if rolls.below(3) == 0 && self.release_wild(&HATCHED, p, species).is_ok() {
                     spiders += 1;
                 }
             }
@@ -1091,6 +1092,19 @@ pub(super) const VAT_TAKE: Job =
     };
 
 const SACKS: &[&str] = &["egg_sackbw", "egg_sackcs", "egg_sackws"];
+
+/// A spiderling released when the survivor harvests an egg sack.
+pub(in crate::world) static HATCHED: BirthCause = BirthCause {
+    name: "spider_egg_sack",
+    wave: gates::W_MACHINES,
+    body_only: false,
+    allows: |_, birth| {
+        birth.maker.is_none()
+            && birth.side == Side::Wild
+            && SACKS.iter().any(|sack| spider(sack) == birth.kind)
+    },
+    shape: |_, _| {},
+};
 
 fn spider(examine: &str) -> &'static str {
     match examine {

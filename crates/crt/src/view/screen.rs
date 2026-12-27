@@ -83,7 +83,8 @@ pub(crate) fn scrollable_with(game: &Session, panel_has_rows: bool) -> bool {
             && !game.menu.confirm_meal;
     }
     match game.mode {
-        Mode::Character | Mode::Homestead => true,
+        Mode::Character => true,
+        Mode::Homestead => !game.homestead.placing(),
         Mode::Crafting => game.mission.world.current_craft().is_none(),
         Mode::Powers | Mode::Tactics => true,
         Mode::Community => !game.community.field,

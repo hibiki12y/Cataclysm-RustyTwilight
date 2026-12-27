@@ -621,6 +621,24 @@ export function detectStairUnderPlayer(scene, direction) {
 }
 
 /**
+ * The BN client reads physical keys when the OS reports a Korean IME event
+ * or a keypad direction with NumLock off. Only use this outside text entry
+ * and yes/no questions, where the typed character itself is significant.
+ * @param {{key: string, code?: string, shiftKey?: boolean, isComposing?: boolean}} event
+ * @returns {string | null}
+ */
+export function resolveGameplayKey(event) {
+  if (event.isComposing || event.key === 'Process') return resolvePhysicalKey(event);
+  if (
+    Object.hasOwn(CODE_TO_NUMPAD, event.code ?? '') ||
+    (event.key.length === 1 && event.key.charCodeAt(0) > 0x7f)
+  ) {
+    return resolvePhysicalKey(event) ?? event.key;
+  }
+  return event.key;
+}
+
+/**
  * Tracks a held key that answered Snapshot.question and suppresses its repeats
  * even after the question closes (matching graphics/mod.rs key_down()).
  * Outside questions, movement arrows, Backspace, and (on map) vi-keys/numpad repeat.
@@ -633,7 +651,7 @@ export class KeyRepeatGuard {
 
   /**
    * @param {{ key: string, code?: string, repeat?: boolean, isComposing?: boolean }} event
-   * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean } | null} snapshot
+   * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, overmap_mini?: { kind?: string } | null } | null} snapshot
    * @param {{ allowImePhysical?: boolean }} [opts={}]
    * @returns {boolean} true if this keydown must be dropped without sending a command
    */
@@ -641,10 +659,11 @@ export class KeyRepeatGuard {
     if (!event || typeof event.key !== 'string') {
       return true;
     }
-    const asked = Boolean(snapshot?.question || snapshot?.lesson);
+    const covered = Boolean(snapshot?.question || snapshot?.lesson);
+    const asked = covered || Boolean(opts.allowImePhysical && scenarioMoveChoices(snapshot));
     const imeFallback =
       Boolean(opts?.allowImePhysical) &&
-      !asked &&
+      !covered &&
       !snapshot?.editing &&
       resolvePhysicalKey(event) !== null;
     if (event.isComposing && !imeFallback) {
@@ -652,11 +671,15 @@ export class KeyRepeatGuard {
     }
     const id = event.code || event.key;
     const repeat = Boolean(event.repeat);
-    const onLiveMap = Boolean(snapshot?.map && snapshot.mode === 'move' && !snapshot?.editing && !asked);
+    const bn = opts.allowImePhysical && snapshot?.overmap_mini?.kind === 'scenario';
+    const onLiveMap = snapshot?.map && snapshot.mode === 'move';
+    const cursor = bn && (snapshot.mode === 'overmap' || (snapshot.map && ['aim', 'panel'].includes(snapshot.mode)));
+    const key = imeFallback ? resolveGameplayKey(event) : event.key;
     const repeatable =
-      REPEATABLE_KEYS.has(event.key) ||
-      (onLiveMap &&
-        (REPEATABLE_MOVE_CHARS.has(event.key) ||
+      REPEATABLE_KEYS.has(key) ||
+      (!snapshot?.editing && !asked && (onLiveMap || cursor) &&
+        (REPEATABLE_MOVE_CHARS.has(key) ||
+          (bn && /^[HJKL]$/.test(key)) ||
           REPEATABLE_NUMPAD_CODES.has(event.code ?? '')));
     if (repeat && (asked || this.answered === id || !repeatable)) {
       return true;
@@ -728,6 +751,433 @@ export function domKeyToInput(event) {
   }
 }
 
+const command = (value) => ({ kind: 'command', command: value });
+const local = (action) => ({ kind: 'local', action });
+const press = (key) => command({ cmd: 'press', key });
+const character = (char) => press({ char });
+const panel = (id) => command({ cmd: 'panel', id });
+
+// The action menu, the key list and the keyboard share BN's action ids.
+// Only the transport needs to know which existing CRT commands implement
+// the same action. Missing entries must never fall through to a CRT key.
+const BN_ACTIONS = new Map([
+  ['pause', '.', character('.')],
+  ['LEVEL_DOWN', '>', character('[')],
+  ['LEVEL_UP', '<', character(']')],
+  ['center', ':', local('center_camera')],
+  ['shift_n', 'K', local('pan_up')],
+  ['shift_e', 'L', local('pan_right')],
+  ['shift_s', 'J', local('pan_down')],
+  ['shift_w', 'H', local('pan_left')],
+  ['open_movement', '"'],
+  ['open', 'o', character('o')],
+  ['close', 'c', character('c')],
+  ['smash', 's', character('X')],
+  ['loot', 'O', panel('zone-activities')],
+  ['examine', 'e'],
+  ['jump', 'Space'],
+  ['advinv', '/', panel('transfer')],
+  ['pickup', 'g'],
+  ['pickup_all', ',', character(',')],
+  ['grab', 'G', character('G')],
+  ['haul', '\\'],
+  ['butcher', 'B', panel('butchery')],
+  ['chat', 'C', character('"')],
+  ['look', ';', panel('look')],
+  ['peek', 'X'],
+  ['listitems', 'V'],
+  ['zones', 'Y', panel('zones')],
+  ['inventory', 'i'],
+  ['compare', 'I'],
+  ['organize', '='],
+  ['apply', 'a', panel('use-item')],
+  ['apply_wielded', 'A'],
+  ['wear', 'W'],
+  ['take_off', 'T'],
+  ['eat', 'E'],
+  ['read', 'R'],
+  ['wield', 'w'],
+  ['pick_style', '_'],
+  ['reload_item', 'r', panel('reload-item')],
+  ['unload', 'U', panel('unload-item')],
+  ['throw', 't'],
+  ['fire', 'f', character('*')],
+  ['cast_spell', ']'],
+  ['select_fire_mode', 'F'],
+  ['select_default_ammo', '{', panel('default-ammo')],
+  ['drop', 'd'],
+  ['drop_adj', 'D'],
+  ['bionics', 'p'],
+  ['mutations', '['],
+  ['perks', 'Ctrl+P', panel('perks')],
+  ['sort_armor', '+', panel('armor-layers')],
+  ['wait', '|', character('~')],
+  ['craft', '&'],
+  ['recraft', '-'],
+  ['construct', '*'],
+  ['disassemble', '('],
+  ['sleep', '$'],
+  ['control_vehicle', '^', character('$')],
+  ['auto_travel_mode', 'Ctrl+M'],
+  ['safemode', '!'],
+  ['ignore_enemy', "'"],
+  ['whitelist_enemy', '~'],
+  ['toggle_manual_combat_mode', 'Shift+Tab'],
+  ['autoattack', 'Tab'],
+  ['save', 'S', local('confirm_save_quit')],
+  ['player_data', '@', character('%')],
+  ['map', 'm', character('m')],
+  ['missions', 'M', character('M')],
+  ['factions', '#', panel('factions')],
+  ['scores', ')', panel('scoreboard')],
+  ['morale', 'v'],
+  ['messages', 'P', local('toggle_log')],
+  ['help', '0', local('toggle_help')],
+  ['HELP_KEYBINDINGS', '?', local('toggle_keybindings')],
+  ['zoom_out', 'Z', local('zoom_out')],
+  ['zoom_in', 'z', local('zoom_in')],
+  ['toggle_pixel_minimap', 'N', local('toggle_minimap')],
+  ['toggle_panel_adm', '}', local('sidebar_options')],
+  ['diary', 'Home', panel('diary')],
+  ['action_menu', 'Enter', local('toggle_action_menu')],
+  ['main_menu', 'Escape', local('open_menu')],
+  ['item_action_menu', '%', panel('use-item')],
+].map(([id, key, mapping]) => [id, { key, ...(mapping ?? command({ cmd: 'action', id })) }]));
+
+const BN_KEYS = new Map(Array.from(BN_ACTIONS, ([id, { key }]) => [key, id]));
+BN_KEYS.set('PageDown', 'LEVEL_DOWN');
+BN_KEYS.set('PageUp', 'LEVEL_UP');
+BN_KEYS.set('x', 'look');
+BN_KEYS.set('5', 'pause');
+BN_KEYS.set(' ', 'jump');
+
+// A browser preference only changes primary gameplay keys. Movement,
+// aliases, modal navigation and the way back to this editor stay available.
+const editableKey = key => typeof key === 'string' &&
+  ((/^[!-~]$/.test(key) && !REPEATABLE_MOVE_CHARS.has(key) && !['?', 'x', '5'].includes(key))
+    || key === 'Ctrl+P' || key === 'Ctrl+M');
+
+export function editableBinding(id) {
+  return editableKey(BN_ACTIONS.get(id)?.key);
+}
+
+function primaryKey(id, overrides) {
+  return overrides && Object.hasOwn(overrides, id) ? overrides[id] : BN_ACTIONS.get(id)?.key;
+}
+
+// A tampered or stale preference must never introduce an arbitrary command,
+// collide with a protected shortcut, or hide an action behind another one.
+function cleanBindings(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const keys = new Set();
+  const result = {};
+  for (const [id, action] of BN_ACTIONS) {
+    const key = primaryKey(id, raw);
+    if (key !== action.key) {
+      if (!editableBinding(id) || (key !== '' && !editableKey(key))) return {};
+      result[id] = key;
+    }
+    if (key && keys.has(key)) return {};
+    if (key) keys.add(key);
+  }
+  return result;
+}
+
+function mappedAction(key, overrides) {
+  if (overrides) {
+    for (const id of Object.keys(overrides)) {
+      if (overrides[id] === key && key && editableBinding(id)) return id;
+    }
+  }
+  const id = BN_KEYS.get(key);
+  // Secondary keys such as x, 5, PageUp and PageDown stay in effect.
+  return id && BN_ACTIONS.get(id).key === key && primaryKey(id, overrides) !== key ? null : id;
+}
+
+/** Preview a change. Occupied shortcuts trade places only after confirmation. */
+export function rebindGameplay(overrides, id, key) {
+  if (!editableBinding(id) || (key !== '' && !editableKey(key))) return null;
+  const next = cleanBindings(overrides);
+  const other = key ? mappedAction(key, next) : null;
+  const conflict = other && other !== id ? other : null;
+  if (conflict) next[conflict] = primaryKey(id, next);
+  next[id] = key;
+  return { bindings: cleanBindings(next), conflict };
+}
+
+/** The shortcut and the action behind a BN menu entry in a playable scenario. */
+export function bnAction(id, snapshot, overrides) {
+  if (snapshot?.overmap_mini?.kind !== 'scenario' || snapshot.hud?.finished) return null;
+  const binding = BN_ACTIONS.get(id);
+  if (!binding) return null;
+  const key = primaryKey(id, overrides);
+  if (id === 'pause' && snapshot.hud?.pace?.by === 'driving') return { key, ...character('5') };
+  return binding.key === key ? binding : { ...binding, key };
+}
+
+function pressDomKey(key) {
+  const input = domKeyToInput({ key });
+  return input === null ? null : press(input);
+}
+
+const ARROWS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+// BN's zone manager binds both cases. The same table labels each button.
+export const ZONE_KEYS = Object.freeze({
+  a: 'A', x: 'R', e: 'E', d: 'D', u: '+', n: '-', f: 'S', o: 'O', g: 'G', m: 'M',
+});
+const SLOT_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Enter', 'Escape', '1', '2', '3', '4', 'p', 'P', 'l', 'L']);
+const LIST_DIRECTIONS = new Map([['8', 'up'], ['2', 'down'], ['4', 'left'], ['6', 'right']]);
+
+function directionKey(key, driving = false) {
+  if (ARROWS.has(key)) return pressDomKey(key);
+  if (!REPEATABLE_MOVE_CHARS.has(key)) return null;
+  if (!driving) return character(key);
+  // Driving takes four arrows, not literal vi letters or digits.
+  const direction = LIST_DIRECTIONS.get(key) ?? { k: 'up', j: 'down', h: 'left', l: 'right' }[key];
+  return direction ? press(direction) : null;
+}
+
+function targetKey(key, event, snapshot) {
+  switch (key) {
+    case 'Tab': return character(event.shiftKey ? '[' : ']');
+    case 'PageUp': return character('[');
+    case 'PageDown': return character(']');
+    case '0': return character('0');
+    case 'Enter':
+    case 'f': return character('.');
+    case '.':
+    case '5': return character('+');
+    case 's':
+    case 'F': return character('m');
+    case 'a':
+    case 'c':
+    case 'p':
+    case 'o': {
+      // The server offers only the sight modes and ammo picker of this
+      // weapon. A raw 'p' press saves, and the legacy 'a' cursor moves west.
+      if (event.repeat || (snapshot.aim?.blocked && key !== 'o')) return null;
+      const pick = snapshot.actions?.find(row => row.key === key)?.pick;
+      return pick?.cmd === 'key' && pick.key === (key === 'a' ? 'z' : key)
+        ? command(pick) : null;
+    }
+    case 'r': return character(':');
+    case 'U': return character('-');
+    default: return directionKey(key);
+  }
+}
+
+function overmapKey(key, snapshot) {
+  if (snapshot.map_notes && ['N', 'L', 'D', 'G'].includes(key)) return local('note_' + key);
+  if (key === 'PageUp') return character('<');
+  if (key === 'PageDown') return character('>');
+  if (['0', '.', '<', '>', 'f', 'm', 'M', 'z', 'Z'].includes(key)) return character(key);
+  // H and L are overmap actions in BN, not west and east.
+  return directionKey(key);
+}
+
+// Interrupted animal work keeps the map open. Stair, theft and Lua
+// questions cover it. Both replace the entire set of movement actions.
+// Vehicle controls also use direct keys, but always include the $ menu.
+export function scenarioMoveChoices(snapshot) {
+  const rows = snapshot?.actions;
+  if (snapshot?.overmap_mini?.kind !== 'scenario' || snapshot.mode !== 'move' ||
+      snapshot.list || snapshot.editing || snapshot.hud?.finished || snapshot.question ||
+      snapshot.lesson || snapshot.status?.slots?.selected != null || !Array.isArray(rows) || !rows.length) return null;
+  return rows.every(row => row?.pick?.cmd === 'key' && typeof row.key === 'string' &&
+    row.key.length === 1 && row.key !== '$' && row.key === row.pick.key) ? rows : null;
+}
+
+/** Translate a BN key in its current input context, without touching text. */
+function scenarioKey(key, event, snapshot, overrides) {
+  const { mode, map, hud, status } = snapshot;
+  if (status?.slots?.selected != null) return SLOT_KEYS.has(key) ? pressDomKey(key) : null;
+  // Holding Enter to finish a recipe filter must not start the first match.
+  if (mode === 'crafting' && key === 'Enter' && event.repeat) return local('noop');
+  if (snapshot.editing) return pressDomKey(key);
+  if (key === '?') return local('toggle_keybindings');
+
+  if (mode === 'crafting') {
+    // A restored CRT menu still accepts its own numeric batch entry. Only
+    // the BN recipe browser advertises these choices.
+    const offers = shortcut => snapshot.actions?.some(row => row.key === shortcut);
+    const cancel = ['Escape', 'q', 'Q', ' '].includes(key);
+    if (offers('e') && !offers('b')) {
+      if (cancel) return press('esc');
+      return ['Enter', 'e', 'E'].includes(key) ? character('e') : null;
+    }
+    if (offers('b')) {
+      if (cancel) return press('esc');
+      if (key === 'Enter') return press('enter');
+      if (key === 'Tab') return character(event.shiftKey ? '[' : ']');
+      const recipe = {
+        ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: 'h', ArrowRight: 'l',
+        '8': 'k', '2': 'j', '4': 'h', '6': 'l', k: 'k', j: 'j', h: 'h', l: 'l',
+        f: '/', F: '/', '/': '/', r: '=', R: '=', b: 'b', u: 'u', '*': '*', s: '!', e: 'e', E: 'e',
+        '[': 'a', ']': 'd', PageUp: '{', PageDown: '}',
+      };
+      return Object.hasOwn(recipe, key) ? character(recipe[key]) : null;
+    }
+    if (offers('>') && key === 'Enter') return character('>');
+  }
+
+  if (mode === 'character' && snapshot.character_sheet) {
+    if (['Escape', '@', 'q', 'Q', ' '].includes(key)) return press('esc');
+    if (key === 'Tab') return local(event.shiftKey ? 'sheet_prev' : 'sheet_next');
+    const moves = {
+      ArrowLeft: 'prev', ArrowRight: 'next', h: 'prev', l: 'next', '[': 'prev', ']': 'next',
+      ArrowUp: 'up', ArrowDown: 'down', k: 'up', j: 'down', '8': 'up', '2': 'down',
+      PageUp: 'pgup', PageDown: 'pgdn', Home: 'home', End: 'end', Enter: 'confirm',
+    };
+    if (event.repeat && key === 'Enter') return local('noop');
+    return Object.hasOwn(moves, key) ? local('sheet_' + moves[key]) : null;
+  }
+
+  const choices = scenarioMoveChoices(snapshot);
+  if (choices) {
+    if (event.repeat) return null;
+    if (map && key === 'Enter') return local('toggle_action_menu');
+    if (map && key === 'Escape') return local('open_menu');
+    if (!map && ['Escape', 'q', 'Q', ' '].includes(key)) return press('esc');
+    const choice = choices.find(row => row.key === key) ??
+      choices.find(row => row.key === key.toLowerCase());
+    return choice ? command(choice.pick) : null;
+  }
+
+  if (map && mode === 'move' && !snapshot.list) {
+    // A click previews a path. Confirming it must not open the action menu.
+    if (status?.route && (key === 'Enter' || key === ' ')) return pressDomKey(key);
+    if (key === 'Escape') return status?.route ? command({ cmd: 'stop' }) : local('open_menu');
+    if (hud?.finished) return key === 'r' || key === 'R' ? command({ cmd: 'restart' }) : null;
+    if (key === 'Tab' && event.shiftKey) key = 'Shift+Tab';
+    const id = mappedAction(key, overrides);
+    // Holding a rebound camera key cannot repeat a newly assigned action.
+    if (event.repeat && id && overrides?.[id] === key && !id.startsWith('shift_')) return local('noop');
+    const binding = bnAction(id, snapshot, overrides);
+    if (binding) return binding.kind === 'local' ? local(binding.action) : command(binding.command);
+    return directionKey(key, hud?.pace?.by === 'driving');
+  }
+
+  // A modal's BN QUIT is not the server's Quit command. The server also
+  // reserves p and r for saving and restarting outside an editor.
+  if (['Escape', 'q', 'Q', ' '].includes(key)) return press('esc');
+  if (mode === 'homestead') {
+    const offers = shortcut => snapshot.actions?.some(row => row.key === shortcut);
+    if (snapshot.construction?.placing || snapshot.actions?.some(row => /^[1-46-9]$/.test(row.key))) return event.repeat ? null : directionKey(key);
+    if (offers('*')) {
+      if (key === 'Enter') return event.repeat ? null : press('enter');
+      if (key === 'Tab') return character(event.shiftKey ? '[' : ']');
+      if (key === '>' || key === '-') return offers(key) && !event.repeat ? character(key) : null;
+      const construction = {
+        ArrowUp: 'k', ArrowDown: 'j', ArrowLeft: '[', ArrowRight: ']',
+        '8': 'k', '2': 'j', '4': '[', '6': ']', k: 'k', j: 'j', h: '[', l: ']',
+        f: '/', F: '/', '/': '/', r: '!', R: '!', '*': '*', ';': ';',
+        PageUp: 'a', PageDown: 'd',
+      };
+      return Object.hasOwn(construction, key) ? character(construction[key]) : null;
+    }
+  }
+  if (mode === 'overmap') return overmapKey(key, snapshot);
+  // Only the new trade browser offers a filter in the community menu.
+  // BN's NPC_TRADE assigns keypad 6 to Page Up, not to selecting all.
+  if (mode === 'community' && snapshot.navigation?.some(row => row.key === '/')) {
+    if (key === 'r' || key === 'R') return character('!');
+    if (key === '!' || key === '*' || key === '-') return null;
+    if (event.code === 'Numpad6' || key === '<') return press('page_up');
+    if (key === '>') return press('page_down');
+    if (event.repeat && (key === 'Enter' || key === '.')) return null;
+  }
+  if (mode === 'aim') return targetKey(key, event, snapshot);
+  if (mode === 'open' || mode === 'close' || mode === 'reach') return directionKey(key);
+  if (mode === 'panel' && map) {
+    if (key === 'Enter' || key === '5' || key === '.' || key === 'e') return character('.');
+    if (key === 'V' && snapshot.list?.id === 'look') return character('v');
+    return directionKey(key);
+  }
+
+  if (mode === 'panel' && snapshot.list?.id === 'scoreboard') {
+    if (key === 'Enter') return press('esc');
+    if (key === 'h' || key === '4') key = 'ArrowLeft';
+    if (key === 'l' || key === '6') key = 'ArrowRight';
+    if (key === '8' || key === '2') return press(LIST_DIRECTIONS.get(key));
+  }
+  if (mode === 'panel' && ['factions', 'perks', 'listitems', 'scoreboard'].includes(snapshot.list?.id)) {
+    const keys = snapshot.list?.actions?.map(a => a.key);
+    if (key === 'Tab' || ['[', ']', 'ArrowLeft', 'ArrowRight'].includes(key)) {
+      const previous = key === '[' || key === 'ArrowLeft' || (key === 'Tab' && event.shiftKey);
+      const tab = previous ? 'b' : 't';
+      if (!keys || keys.includes(tab)) return character(tab);
+    }
+    if (key === 's' && snapshot.list.id === 'factions' && keys?.includes('o')) return character('o');
+  }
+  if (mode === 'carried' && snapshot.item_action) {
+    const detail = snapshot.item_action === 'inventory_item';
+    // Only a BN inventory with server-issued actions may claim these keys.
+    // A missing choice must not turn w into a scroll or * into a drop count.
+    if (snapshot.item_action === 'inventory' && Array.isArray(snapshot.inventory?.shortcuts) &&
+        ['w', 'W', '*'].includes(key)) {
+      const item = snapshot.inventory.shortcuts.find(entry => entry.key === key);
+      return event.repeat || !item?.pick ? local('noop') : command(item.pick);
+    }
+    // INVENTORY has two navigation modes. Forward and reverse both toggle
+    // them, without invoking the map's autoattack or manual combat bindings.
+    if (!detail && key === 'Tab') return event.repeat ? local('noop') : character('\t');
+    if (detail && (key === 'r' || key === 'R')) return character(key);
+    if (key === 'ArrowRight' && snapshot.item_action === 'inventory') return press('enter');
+    if (key === 'ArrowLeft' && detail) return press('esc');
+  }
+  if (key === 'Tab') {
+    const page = event.shiftKey ? '[' : ']';
+    if (snapshot.navigation?.some(item => item.key === page) || snapshot.list?.passage) {
+      return character(page);
+    }
+    return local('noop');
+  }
+  if (event.code?.startsWith('Numpad') && LIST_DIRECTIONS.has(key) && snapshot.scrollable) {
+    return press(LIST_DIRECTIONS.get(key));
+  }
+  if (mode === 'character') {
+    if (key === 'ArrowLeft' || key === 'h') return character('[');
+    if (key === 'ArrowRight' || key === 'l') return character(']');
+    if (key === '@') return press('esc');
+  }
+  if (mode === 'rest') {
+    if (key === 'w') return character('9');
+    if (key === 'W') return character('#');
+  }
+  if (mode === 'panel') {
+    const id = snapshot.list?.id;
+    if (id === 'zones') {
+      const actions = snapshot.list.actions ?? [];
+      const manager = actions.some(item => item.key === 'a');
+      if (manager) {
+        const action = actions.find(item => ZONE_KEYS[item.key] === key.toUpperCase());
+        if (action) return character(action.key);
+        // A missing action must not invoke its transport key by accident.
+        if (/^[a-z+-]$/i.test(key) && key !== 'j' && key !== 'k') return null;
+      } else if (/^[1-5]$/.test(key)) {
+        const row = snapshot.list.rows?.find(entry => entry.id === Number(key) && entry.cells?.[0] === key);
+        if (row) return command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
+      }
+    }
+    if (id === 'movement-mode' || id === 'zone-activities') {
+      // Match case-sensitive BN menu accelerators against the actual rows.
+      // Dispatch by id, bypassing CRT's save keys and ignoring disabled jobs.
+      const row = snapshot.list.rows?.find(entry => entry.cells?.[0] === key);
+      if (row && Number.isSafeInteger(row.id)) {
+        // Select an unavailable job without running it to show why it is disabled.
+        if (!row.enabled && id !== 'zone-activities') return null;
+        return command({ cmd: 'choose', panel: id, row: row.id, action: row.enabled ? '.' : ' ' });
+      }
+    }
+    if (id === 'safe_mode' || id === 'pickup-rules') {
+      if (key === 's' || key === 'S') return character('t');
+      if (key === 'r' || key === 'R') return character('x');
+    }
+  }
+  if (['p', 'P', 'r', 'R'].includes(key)) return null;
+  return pressDomKey(key);
+}
+
 /**
  * Maps a DOM KeyboardEvent-like object to a game Command or local UI action.
  *
@@ -753,7 +1203,7 @@ export function domKeyToInput(event) {
  *   isComposing?: boolean,
  * }} event
  * @param {{ question?: any, lesson?: any, map?: boolean, mode?: string, editing?: boolean, list?: any, hud?: any, status?: any, overmap_mini?: { kind?: string } | null } | null} snapshot
- * @param {{ keymap?: 'bn' | 'crt', onStairsDown?: boolean, onStairsUp?: boolean }} [opts={}]
+ * @param {{ keymap?: 'bn' | 'crt', onStairsDown?: boolean, onStairsUp?: boolean, bindings?: Record<string, string> }} [opts={}]
  * @returns {{ kind: 'command', command: Record<string, any> } | { kind: 'local', action: string } | null}
  */
 export function translateDomKey(event, snapshot, opts = {}) {
@@ -763,37 +1213,13 @@ export function translateDomKey(event, snapshot, opts = {}) {
   const keymap = normalizeKeymapMode(opts?.keymap ?? 'crt');
   const hasModifier = Boolean(event.ctrlKey || event.altKey || event.metaKey);
 
-  // Use physical `event.code` fallback during Korean IME composition outside
-  // text inputs so gameplay keys keep working with IME toggled on.
-  let effectiveKey = event.key;
-  const isNumpad =
-    (typeof event.code === 'string' && Object.hasOwn(CODE_TO_NUMPAD, event.code)) ||
-    event.location === 3;
-  if (event.isComposing || effectiveKey === 'Process') {
-    if (keymap !== 'bn' || snapshot?.editing || snapshot?.question || snapshot?.lesson) {
-      return null;
-    }
-    const physical = resolvePhysicalKey(event);
-    if (!physical) {
-      return null;
-    }
-    effectiveKey = physical;
-  } else if (isNumpad && typeof event.code === 'string' && Object.hasOwn(CODE_TO_NUMPAD, event.code)) {
-    effectiveKey = CODE_TO_NUMPAD[event.code];
-  } else if (
-    keymap === 'bn' &&
-    !snapshot?.editing &&
-    !snapshot?.question &&
-    !snapshot?.lesson &&
-    typeof event.code === 'string' &&
-    effectiveKey.length === 1 &&
-    effectiveKey.charCodeAt(0) > 0x7f
-  ) {
-    const physical = resolvePhysicalKey(event);
-    if (physical) {
-      effectiveKey = physical;
-    }
-  }
+  const scenario = keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario';
+  const isNumpad = Object.hasOwn(CODE_TO_NUMPAD, event.code ?? '') || event.location === 3;
+  const gameKey = keymap === 'bn' && !snapshot?.editing && !snapshot?.question && !snapshot?.lesson;
+  if (!gameKey && (event.isComposing || event.key === 'Process')) return null;
+  const effectiveKey = gameKey ? resolveGameplayKey(event)
+    : isNumpad && Object.hasOwn(CODE_TO_NUMPAD, event.code) ? CODE_TO_NUMPAD[event.code] : event.key;
+  if (effectiveKey === null) return null;
 
   // Top-priority confirmation modal: suppress key repeats unconditionally.
   if (snapshot?.question) {
@@ -818,6 +1244,14 @@ export function translateDomKey(event, snapshot, opts = {}) {
     return null;
   }
 
+  // BN's two Ctrl shortcuts apply on an unobstructed play map only.
+  if (scenario && event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
+      snapshot?.map && snapshot.mode === 'move' && !snapshot.list && !snapshot.editing &&
+      !snapshot.hud?.finished && snapshot.status?.slots?.selected == null &&
+      /^[pm]$/i.test(effectiveKey)) {
+    return scenarioKey('Ctrl+' + effectiveKey.toUpperCase(), event, snapshot, opts.bindings);
+  }
+
   // Client-only function shortcuts outside modal questions.
   if (!hasModifier) {
     if (effectiveKey === 'F1') {
@@ -835,6 +1269,7 @@ export function translateDomKey(event, snapshot, opts = {}) {
     if (effectiveKey === 'F6') {
       return { kind: 'local', action: 'cycle_tileset' };
     }
+    if (scenario) return scenarioKey(effectiveKey, event, snapshot, opts.bindings);
     if (
       effectiveKey === 'Home' &&
       !isNumpad &&
@@ -861,7 +1296,7 @@ export function translateDomKey(event, snapshot, opts = {}) {
     return null;
   }
 
-  // BN Classic keymap remapping on the idle live map only (modals keep native keys).
+  // Earlier games retain their original map and command scheme.
   const onIdleMap = Boolean(
     keymap === 'bn' &&
       snapshot?.map &&
@@ -887,29 +1322,12 @@ export function translateDomKey(event, snapshot, opts = {}) {
       const driving = snapshot?.hud?.pace?.by === 'driving';
       return { kind: 'command', command: { cmd: 'press', key: { char: driving ? '5' : '.' } } };
     }
-    // A scenario has no exit guide. Let the game check the landing, even
-    // when a stair is hidden by a sprite or a map delta has no terrain.
-    const scenario = snapshot?.overmap_mini?.kind === 'scenario';
-    if (effectiveKey === '>' || (scenario && effectiveKey === 'PageDown')) {
-      return {
-        kind: 'command',
-        command: { cmd: 'press', key: { char: scenario || opts.onStairsDown ? '[' : '>' } },
-      };
-    }
-    if (effectiveKey === '<' || (scenario && effectiveKey === 'PageUp')) {
-      return {
-        kind: 'command',
-        command: { cmd: 'press', key: { char: scenario || opts.onStairsUp ? ']' : '<' } },
-      };
-    }
+    if (effectiveKey === '>') return character(opts.onStairsDown ? '[' : '>');
+    if (effectiveKey === '<') return character(opts.onStairsUp ? ']' : '<');
     if (effectiveKey === 'x' || effectiveKey === ';' || effectiveKey === 'e') {
       return { kind: 'command', command: { cmd: 'panel', id: 'look' } };
     }
-    // The death screen still offers R to restart.
-    const keys = scenario && !snapshot.hud?.finished ? BN_SCENARIO_KEY_MAP : BN_IDLE_KEY_MAP;
-    if (Object.hasOwn(keys, effectiveKey)) {
-      return { kind: 'command', command: { cmd: 'press', key: { char: keys[effectiveKey] } } };
-    }
+    if (Object.hasOwn(BN_IDLE_KEY_MAP, effectiveKey)) return character(BN_IDLE_KEY_MAP[effectiveKey]);
   }
 
   const input = domKeyToInput({ key: effectiveKey, code: event.code });
@@ -943,17 +1361,6 @@ const BN_IDLE_KEY_MAP = Object.freeze(
     r: ';',
   }),
 );
-
-// Open the relevant menu first. Reading and activating an implant require
-// a second choice, and neither should consume a turn on opening the menu.
-const BN_SCENARIO_KEY_MAP = Object.freeze({
-  ...BN_IDLE_KEY_MAP,
-  C: '"',
-  p: '0',
-  '[': '0',
-  R: ';',
-  s: 'X',
-});
 
 /**
  * Deduplicates sound cues by monotonically increasing `heard.action`.
@@ -1002,6 +1409,7 @@ export class SoundCursor {
  *   sidebar_style: 'labels' | 'compact' | 'classic' | 'narrow',
  *   keymap: 'bn' | 'crt',
  *   show_utility_bar: boolean,
+ *   bindings?: Record<string, string>,
  * }} ClientPrefs
  */
 
@@ -1071,7 +1479,10 @@ export function sanitizePreferences(raw) {
   const keymap = normalizeKeymapMode(raw.keymap);
   const show_utility_bar =
     typeof raw.show_utility_bar === 'boolean' ? raw.show_utility_bar : base.show_utility_bar;
-  return { tileset, zoom, fixed_camera, language, volume, sidebar_style, keymap, show_utility_bar };
+  const prefs = { tileset, zoom, fixed_camera, language, volume, sidebar_style, keymap, show_utility_bar };
+  const bindings = cleanBindings(raw.bindings);
+  if (Object.keys(bindings).length) prefs.bindings = bindings;
+  return prefs;
 }
 
 /**
@@ -1776,6 +2187,23 @@ export class SceneReconstructor {
     this.initialized = false;
   }
 
+  // Both deltas and full, extensively explored windows can carry compact
+  // memories. A conflicting memory must never erase a visible full cell.
+  readMemory(entries, width, height, fullCells = null) {
+    if (!Array.isArray(entries)) return;
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length !== 3) continue;
+      const [x, y, glyph] = entry;
+      if (typeof glyph !== 'string') continue;
+      const key = packTileKey(x, y, width, height);
+      if (key === null || (fullCells && this.cellMap.has(key))) continue;
+      if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
+      const memory = { seen: 'memory', at: { x, y }, glyph };
+      this.cellMap.set(key, memory);
+      fullCells?.push(memory);
+    }
+  }
+
   /**
    * Applies an incoming wire scene (full or delta) and returns a normalized
    * scene object with `ids`, `cellMap`, `changedCells`, `removedKeys`, and
@@ -1825,8 +2253,9 @@ export class SceneReconstructor {
           cells.push(cell);
         }
       }
+      this.readMemory(incoming.mem, limitW, limitH, cells);
       this.initialized = true;
-      return {
+      const result = {
         ...incoming,
         zone: this.zone,
         floor: this.floor,
@@ -1839,6 +2268,8 @@ export class SceneReconstructor {
         removedKeys: null,
         isFull: true,
       };
+      delete result.mem;
+      return result;
     }
 
     if (
@@ -1888,18 +2319,7 @@ export class SceneReconstructor {
       }
     }
 
-    if (Array.isArray(incoming.mem) && incoming.mem.length > 0) {
-      for (const entry of incoming.mem) {
-        if (!Array.isArray(entry) || entry.length !== 3) continue;
-        const [x, y, glyph] = entry;
-        if (typeof glyph !== 'string') continue;
-        const key = packTileKey(x, y, limitW, limitH);
-        if (key === null) continue;
-        if (!this.cellMap.has(key) && this.cellMap.size >= MAX_SCENE_CELLS) continue;
-        this.cellMap.set(key, { seen: 'memory', at: { x, y }, glyph });
-      }
-    }
-
+    this.readMemory(incoming.mem, limitW, limitH);
     const changedCells = [];
     if (Array.isArray(incoming.cells)) {
       for (const cell of incoming.cells) {

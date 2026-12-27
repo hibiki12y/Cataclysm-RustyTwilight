@@ -1,0 +1,208 @@
+use super::*;
+use crate::{
+    client::{
+        tests::{assert_same, shelter, Table},
+        Command, Input, Refused,
+    },
+    controls::{
+        panels::tests::{frames, reload},
+        Mode,
+    },
+};
+use crt_core::Direction;
+
+/// Use an actual trader with two packs of jerky and an item to sell.
+/// Add both after the initial state so a checkpoint can rebuild the start.
+fn at_trader() -> (Session<'static>, u32, u64) {
+    let mut game = shelter();
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let trader = Direction::ALL
+        .into_iter()
+        .filter_map(|d| here.neighbor(d))
+        .find_map(|p| world.spawn_npc("NPC_homeless_group_survivor", p).ok())
+        .unwrap();
+    let kind = world.map().catalog().item_kind("katana").unwrap();
+    let sale = world.give_starting_item(kind).unwrap();
+    (game, trader, sale)
+}
+
+/// Tab and Shift+Tab arrive as ] and [. Move and save on both sides
+/// of a trade. Keep the partner, selected items, count and each cursor.
+#[test]
+fn scenario_trade_tabs_keep_both_sides_and_typed_count() {
+    let (mut game, trader, sale) = at_trader();
+    let mut table = Table::new(&game);
+    let world = &game.mission.world;
+    let partner = CommunityMenu::neighbors(world)
+        .position(|n| n.id == trader)
+        .unwrap();
+    let before = world.elapsed_moves();
+    table.type_keys(&format!("\"{}b", "]".repeat(partner)), &mut game);
+    assert_eq!(game.community.input, CommunityInput::Buy);
+    let world = &game.mission.world;
+    let goods = game.community.goods(world, world.npc(trader).unwrap());
+    let food = goods.iter().position(|row| row.name == "jerky").unwrap();
+    assert_eq!(goods[food].quantity, 2);
+    for _ in 0..food {
+        table.press(Input::Down, &mut game);
+    }
+    table.press(Input::Right, &mut game);
+    assert_eq!(game.community.draft().take["jerky"], 2);
+    table.press(Input::Left, &mut game);
+    assert!(game.community.draft().take.is_empty());
+    table.press(Input::Char('1'), &mut game);
+    let mut game = reload(&game);
+    table.press(Input::Right, &mut game);
+    assert_eq!(game.community.draft().take["jerky"], 1);
+    table.press(Input::Char(']'), &mut game);
+    assert_eq!(game.community.input, CommunityInput::Sell);
+    assert_eq!(game.community.npc, partner);
+    let world = &game.mission.world;
+    let goods = game.community.goods(world, world.npc(trader).unwrap());
+    let sword = goods
+        .iter()
+        .position(|row| row.physical == Some(sale))
+        .unwrap();
+    for _ in 0..sword {
+        table.press(Input::Down, &mut game);
+    }
+    table.press(Input::Right, &mut game);
+    let draft = game.community.draft();
+    assert!(draft.give.contains(&sale));
+    assert_eq!(draft.take["jerky"], 1);
+    let mut invalid = game.community.clone();
+    invalid.other_trade_index = usize::MAX;
+    assert!(!invalid.valid(&game.mission, game.mode));
+    let mut restored = reload(&game);
+    assert_same(&game, &restored, "pending two-sided trade");
+    for frame in frames(&restored) {
+        assert!(frame.contains("Tab") && frame.contains("Enter"), "{frame}");
+        assert!(!frame.contains("P save") && !frame.contains("P 저장"));
+    }
+    // Neither a Talk shortcut nor an unknown key can interrupt a draft.
+    for key in ['*', '-', '?'] {
+        assert!(restored.key(key).is_err(), "{key}");
+        assert!(restored.community.accost.is_none());
+        assert_eq!(restored.community.draft(), draft);
+    }
+    // In a trade, slash edits the filter instead of disarming the trader.
+    table.press(Input::Char('/'), &mut restored);
+    assert_eq!(restored.community.trade_query(), Some(""));
+    assert!(restored.community.accost.is_none());
+    table.press(Input::Esc, &mut restored);
+    assert_eq!(restored.community.index, sword);
+    table.press(Input::Char('['), &mut restored);
+    assert_eq!(restored.community.input, CommunityInput::Buy);
+    assert_eq!(restored.community.index, food);
+    assert_eq!(restored.community.draft(), draft);
+    table.done(Command::Key { key: ']' }, &mut restored);
+    assert_eq!(restored.community.index, sword);
+    assert_eq!(restored.community.npc, partner);
+    assert_eq!(restored.community.draft(), draft);
+    // Hide the selected sword. The filter must affect neither payment
+    // nor replay, even if the other side still has a nonzero cursor.
+    table.press(Input::Char('/'), &mut restored);
+    table.done(
+        Command::Text {
+            text: "no such item".into(),
+        },
+        &mut restored,
+    );
+    table.press(Input::Enter, &mut restored);
+    let mut restored = reload(&restored);
+    let world = &restored.mission.world;
+    assert!(restored
+        .community
+        .goods(world, world.npc(trader).unwrap())
+        .is_empty());
+    assert_eq!(restored.community.draft(), draft);
+    assert_eq!(restored.mission.world.elapsed_moves(), before);
+    assert!(restored.commands().is_empty());
+    table.press(Input::Enter, &mut restored);
+    if restored.community.draft().warned {
+        table.press(Input::Enter, &mut restored);
+    }
+    assert_eq!(restored.mode, Mode::Move);
+    assert_eq!(
+        restored.mission.world.npc(trader).unwrap().stock["jerky"],
+        1
+    );
+    assert!(restored.mission.world.instance(sale).is_none());
+    let (mut replay, _, _) = at_trader();
+    replay.replay(restored.commands()).unwrap();
+    assert_same(&restored, &replay, "confirmed trade");
+}
+
+/// Open the real search with slash. Try a paste containing shortcut
+/// letters and trade punctuation, then browse and reset each list alone.
+#[test]
+fn scenario_trade_search_is_text_and_pages_keep_each_side() {
+    use crate::{
+        client::{keys::PAGE, status::status},
+        view::{snapshot::Snapshot, Language},
+    };
+    let (mut game, trader, _) = at_trader();
+    let world = &mut game.mission.world;
+    let kind = world.map().catalog().item_kind("katana").unwrap();
+    for _ in 0..PAGE {
+        world.give_starting_item(kind).unwrap();
+    }
+    let partner = CommunityMenu::neighbors(world)
+        .position(|n| n.id == trader)
+        .unwrap();
+    let mut table = Table::new(&game);
+    table.type_keys(&format!("\"{}s/", "]".repeat(partner)), &mut game);
+    let before = game.mission.world.elapsed_moves();
+    let text = |s: &str| Command::Text { text: s.into() };
+    let query = "한글/.\"[qPr]*-";
+    table.done(text(query), &mut game);
+    table.refused(text("\n"), &mut game, Refused::Text);
+    table.refused(
+        text(&"x".repeat(CommunityMenu::TRADE_FILTER_LIMIT)),
+        &mut game,
+        Refused::Text,
+    );
+    assert_eq!(game.community.trade_query(), Some(query));
+    let snapshot = Snapshot::for_web(&game, status(&table.slots, None, None), Language::Ko);
+    assert!(snapshot.editing && !snapshot.scrollable && snapshot.navigation.is_empty());
+    assert_eq!(snapshot.trade_edit.unwrap().text, query);
+    let mut game = reload(&game);
+    table.press(Input::Backspace, &mut game);
+    assert_eq!(game.community.trade_query(), query.strip_suffix('-'));
+    table.press(Input::Esc, &mut game);
+    assert!(!game.editing());
+    assert!(game.community.trade_filter().is_empty());
+    table.refused(text("qpr"), &mut game, Refused::NotNow);
+    table.press(Input::Char('/'), &mut game);
+    let sword_filter = "b:m:steel;KaTaNa,-n:keep";
+    table.done(text(sword_filter), &mut game);
+    table.press(Input::Enter, &mut game);
+    table.press(Input::PageDown, &mut game);
+    assert_eq!(game.community.index, PAGE);
+    table.press(Input::Right, &mut game);
+    let draft = game.community.draft();
+    assert_eq!(draft.give.len(), 1);
+    table.type_keys("]/", &mut game);
+    let food_filter = "b:c:food;jerky,-m:steel";
+    table.done(text(food_filter), &mut game);
+    table.press(Input::Enter, &mut game);
+    let mut game = reload(&game);
+    assert_eq!(game.community.trade_filter(), food_filter);
+    let world = &game.mission.world;
+    let goods = game.community.goods(world, world.npc(trader).unwrap());
+    assert_eq!(goods.len(), 1);
+    assert_eq!(goods[0].name, "jerky");
+    table.type_keys("[", &mut game);
+    assert_eq!(game.community.index, PAGE);
+    assert_eq!(game.community.trade_filter(), sword_filter);
+    table.press(Input::PageUp, &mut game);
+    assert_eq!(game.community.index, 0);
+    table.type_keys("r]", &mut game);
+    assert_eq!(game.community.trade_filter(), food_filter);
+    table.type_keys("[", &mut game);
+    assert!(game.community.trade_filter().is_empty());
+    assert_eq!(game.community.draft(), draft);
+    assert_eq!(game.mission.world.elapsed_moves(), before);
+    assert!(game.commands().is_empty());
+}

@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use anyhow::{bail, ensure, Result};
-use crt_core::{gates, MonsterAttitude, World};
+use crt_core::{community::Npc, gates, EdgeSubject, Monster, MonsterAttitude};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -17,6 +17,7 @@ use crate::{
         PanelDef, PanelMenu, Session,
     },
     messages::Message,
+    mission::Mission,
     view::{
         marks::Tone,
         panels::{ListPanel, PanelRow},
@@ -35,6 +36,8 @@ const MAX_NAME_LEN: usize = 128;
 
 /// Action keys on the safe mode rules list.
 pub(crate) const TOGGLE: char = 't';
+pub(crate) const IGNORE_SEEN: char = 'i';
+pub(crate) const ALLOW_SEEN: char = 'v';
 pub(crate) const ADD: char = 'a';
 pub(crate) const WHITELIST: char = 'm';
 pub(crate) const DELETE: char = 'x';
@@ -181,6 +184,15 @@ pub(crate) struct SafeMode {
 }
 
 impl SafeMode {
+    /// BN's SAFEMODE option defaults to true. A resumed session restores
+    /// its own value, including older saves where an absent field means off.
+    pub(crate) fn at_start(mission: &Mission) -> Self {
+        Self {
+            enabled: mission.scenario_world() && mission.world.in_wave(gates::UI_SAFE_MODE),
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         !self.enabled && self.ignored.is_empty() && self.rules.is_empty()
     }
@@ -268,54 +280,138 @@ impl SafeMode {
         safe
     }
 
-    /// Check whether a movement step should be blocked by a newly visible
-    /// monster matching the active safe mode rules. If blocked, marks that
-    /// monster ignored so the next move is not blocked by it again.
-    pub(crate) fn check_step(&mut self, world: &World<'_>) -> Option<Message> {
-        if !self.enabled || !world.in_wave(gates::UI_SAFE_MODE) {
+    /// Earlier campaigns unblock after one warning. A new BN survivor must
+    /// acknowledge the creature or switch off safe mode before walking.
+    pub(crate) fn check_step(&mut self, mission: &Mission<'_>) -> Option<Message> {
+        let (key, message) = self.threat(mission)?;
+        if mission.world.scenario_origin().is_none() {
+            self.ignored.insert(key);
+        }
+        Some(message)
+    }
+
+    pub(crate) fn threat(&self, mission: &Mission<'_>) -> Option<(IgnoredMonster, Message)> {
+        if !self.enabled || !mission.world.in_wave(gates::UI_SAFE_MODE) {
             return None;
         }
-        let zone = world.active_zone();
+        self.visible_threats(mission).next()
+    }
+
+    fn visible_threats<'a>(
+        &'a self,
+        mission: &'a Mission<'_>,
+    ) -> impl Iterator<Item = (IgnoredMonster, Message)> + 'a {
+        let world = &mission.world;
         let player = world.player();
-        for monster in world.monsters() {
-            if monster.hp == 0 || !world.can_see_monster(monster) {
-                continue;
-            }
-            let distance = player
-                .x
-                .abs_diff(monster.position.x)
-                .max(player.y.abs_diff(monster.position.y));
+        let zone = world.active_zone();
+        let data = world.map().catalog();
+        let scenario = world.scenario_origin().is_some();
+        let warning = move |ko: &str, en: &str| {
+            let (ko, en) = if scenario {
+                (
+                    format!("안전 모드 · {ko} 발견!  ' 무시  ! 끄기"),
+                    format!("Safe mode: spotted {en}!  ' Ignore  ! Disable"),
+                )
+            } else {
+                (
+                    format!("안전 모드: {ko} 발견!"),
+                    format!("Safe mode: spotted {en}!"),
+                )
+            };
+            Message::new(Tone::Danger, &ko, &en)
+        };
+        // The same rule and saved identity apply before crossing an edge,
+        // while inside that area and after returning to it.
+        let monster_threat = move |zone: &str, monster: &Monster<'_>, attitude, distance| {
             let name = monster
                 .definition
-                .or_else(|| world.map().catalog().monster_definition(monster.kind.id()))
+                .or_else(|| data.monster_definition(monster.kind.id()))
                 .map_or_else(|| monster.kind.id(), |def| def.name.as_str());
+            if self.check_monster(name, attitude, distance) != RuleState::Blacklisted {
+                return None;
+            }
             let key = IgnoredMonster {
                 zone: zone.to_owned(),
                 name: name.to_owned(),
                 index: monster.spawn_index(),
             };
             if self.ignored.contains(&key) {
-                continue;
+                return None;
             }
-            if self.check_monster(name, monster.attitude(player), distance)
-                == RuleState::Blacklisted
+            let display = |lang: Language| {
+                world.monster_definition(monster.kind).map_or_else(
+                    || lang.monster_name_by_id(data, monster.kind.id()),
+                    |def| lang.monster_name(def),
+                )
+            };
+            Some((key, warning(display(Language::Ko), display(Language::En))))
+        };
+        let resident_threat = move |npc: &Npc, distance| {
+            if !npc.hostile {
+                return None;
+            }
+            if self.check_monster(&npc.name, MonsterAttitude::Attack, distance)
+                != RuleState::Blacklisted
             {
-                let data = world.map().catalog();
-                let display_en = world.monster_definition(monster.kind).map_or_else(
-                    || crate::view::Language::En.monster_name_by_id(data, monster.kind.id()),
-                    |def| crate::view::Language::En.monster_name(def),
-                );
-                let display_ko = world.monster_definition(monster.kind).map_or_else(
-                    || crate::view::Language::Ko.monster_name_by_id(data, monster.kind.id()),
-                    |def| crate::view::Language::Ko.monster_name(def),
-                );
-                let ko = format!("안전 모드: {display_ko} 발견!");
-                let en = format!("Safe mode: spotted {display_en}!");
-                self.ignored.insert(key);
-                return Some(Message::new(Tone::Danger, &ko, &en));
+                return None;
             }
-        }
-        None
+            let key = IgnoredMonster {
+                zone: npc.zone.clone(),
+                name: npc.name.clone(),
+                index: npc.id as usize,
+            };
+            (!self.ignored.contains(&key)).then(|| {
+                (
+                    key,
+                    warning(
+                        Language::Ko.resident_name(&npc.name),
+                        Language::En.resident_name(&npc.name),
+                    ),
+                )
+            })
+        };
+        let distance = move |at: crt_core::Point| {
+            if scenario {
+                crt_core::look_distance(player, at)
+            } else {
+                player.x.abs_diff(at.x).max(player.y.abs_diff(at.y))
+            }
+        };
+        let monsters = world.monsters().iter().filter_map(move |monster| {
+            if monster.hp == 0 || !world.can_see_monster(monster) {
+                return None;
+            }
+            monster_threat(
+                zone,
+                monster,
+                monster.attitude(player),
+                distance(monster.position),
+            )
+        });
+        let residents = world.npcs().filter_map(move |npc| {
+            if !scenario
+                || npc.zone != zone
+                || npc.hp == 0
+                || !npc.hostile
+                || !world.can_see(npc.position)
+            {
+                return None;
+            }
+            resident_threat(npc, distance(npc.position))
+        });
+        let neighbors = mission
+            .scenario_maps()
+            .into_iter()
+            .flat_map(move |maps| world.visible_edge_creatures(maps))
+            .filter_map(move |actor| match actor.subject {
+                EdgeSubject::Monster {
+                    zone,
+                    monster,
+                    attitude,
+                } => monster_threat(zone, monster, attitude, actor.distance),
+                EdgeSubject::Resident(npc) => resident_threat(npc, actor.distance),
+            });
+        monsters.chain(residents).chain(neighbors)
     }
 }
 
@@ -431,6 +527,42 @@ fn choose(game: &mut Session, row: u64, deed: &Deed) -> Result<Step> {
     );
     ensure!(!game.mission.phase.finished(), "the game has ended");
     match deed {
+        Deed::Act(key @ (IGNORE_SEEN | ALLOW_SEEN)) => {
+            ensure!(
+                game.mission.scenario_world() && row == 0,
+                "no enemy to acknowledge"
+            );
+            let (enemy, _) = game
+                .safe_mode
+                .threat(&game.mission)
+                .ok_or_else(|| anyhow::anyhow!("no visible threat"))?;
+            let (ko, en) = if *key == ALLOW_SEEN {
+                ensure!(!game.safe_mode.rules.is_empty(), "no custom rules");
+                game.safe_mode
+                    .add_rule(&enemy.name, RuleAttitude::Any, 0, true)?;
+                (
+                    "대상을 안전 모드 허용 목록에 추가했습니다.",
+                    "Creature whitelisted.",
+                )
+            } else {
+                // A single apostrophe acknowledges the whole group in sight,
+                // never another unseen member of the same monster type.
+                let seen: BTreeSet<_> = game
+                    .safe_mode
+                    .visible_threats(&game.mission)
+                    .map(|(key, _)| key)
+                    .take(MAX_IGNORED + 1)
+                    .collect();
+                ensure!(
+                    game.safe_mode.ignored.len() + seen.len() <= MAX_IGNORED,
+                    "too many ignored creatures"
+                );
+                game.safe_mode.ignored.extend(seen);
+                ("적을 무시합니다.", "Ignoring enemy!")
+            };
+            game.tell(Message::new(Tone::Plain, ko, en));
+            Ok(Step::Changed)
+        }
         Deed::Act(TOGGLE) => {
             game.safe_mode.enabled = !game.safe_mode.enabled;
             Ok(Step::Changed)

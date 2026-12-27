@@ -314,12 +314,14 @@ impl<'a> Map<'a> {
             adjust,
             decks_and_wall,
             None,
+            false,
         )
     }
 
     /// Like [`Self::route_with`], stopping deterministically after `max_expansions`
     /// expanded states (excluding the target itself) so unreachable queries remain
-    /// bounded in CPU time.
+    /// bounded in CPU time. A walker already on an obstacle may leave it
+    /// when the caller has verified the origin.
     #[allow(clippy::too_many_arguments)] // Each caller has its own costs.
     pub(crate) fn route_with_budget(
         &self,
@@ -332,10 +334,11 @@ impl<'a> Map<'a> {
         adjust: impl Fn(u32, bool) -> u32,
         (decks, wall): (&BTreeMap<Point, Deck>, &dyn Fn(Point, Point) -> bool),
         max_expansions: Option<usize>,
+        leave_obstacle: bool,
     ) -> Option<Route> {
         let origin = self.index(from)?;
         let target = self.index(to)?;
-        if !decks.contains_key(&from) {
+        if !leave_obstacle && !decks.contains_key(&from) {
             self.walk_cost(self.cells[origin])?;
         }
         let base = &self.passages.entries;
@@ -345,8 +348,15 @@ impl<'a> Map<'a> {
         ROUTE_SCRATCH.with(|cell| {
             let mut scratch = cell.borrow_mut();
             let (epoch, ov_epoch) = scratch.prepare(len);
-            // A vehicle square replaces the ground below it. A blocked one under
-            // the walker costs nothing to leave.
+            // A blocked square under the walker costs nothing to leave.
+            let blocked_start = Some(Passage {
+                cost: 0,
+                opens: false,
+            });
+            if leave_obstacle {
+                scratch.set_override(ov_epoch, origin, blocked_start);
+            }
+            // A vehicle square replaces the ground below it.
             for (&at, deck) in decks {
                 let Some(index) = self.index(at) else {
                     continue;
@@ -354,10 +364,7 @@ impl<'a> Map<'a> {
                 let cost = deck.cost.filter(|_| !(deck.shut && index == origin));
                 let value = match cost {
                     Some(cost) => Some(Passage { cost, opens: false }),
-                    None if index == origin => Some(Passage {
-                        cost: 0,
-                        opens: false,
-                    }),
+                    None if index == origin => blocked_start,
                     None => None,
                 };
                 scratch.set_override(ov_epoch, index, value);
@@ -865,6 +872,7 @@ mod tests {
                 |b, _| b,
                 (&empty, &wall),
                 Some(0),
+                false,
             )
             .expect("zero-step route at zero budget");
         assert!(trivial.steps.is_empty());
@@ -881,6 +889,7 @@ mod tests {
                     |b, _| b,
                     (&empty, &wall),
                     Some(cap),
+                    false,
                 ),
                 None,
                 "cap {cap} should stop before reaching goal"
@@ -898,6 +907,7 @@ mod tests {
                 |b, _| b,
                 (&empty, &wall),
                 Some(64),
+                false,
             )
             .expect("bounded route");
         assert_eq!(bounded, exact);

@@ -5,23 +5,40 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::controls::{step_key, Mode, Session};
-use crt_core::{Direction, Outcome, Point};
+mod window;
+
+use crate::{
+    controls::{campaign::route::RouteStop, step_key, Mode, Session},
+    view::scene::MapWindow,
+};
+use crt_core::{Direction, Outcome, Point, World};
 
 pub(crate) struct Walk {
     pub target: Point,
     pub steps: VecDeque<(Direction, Point)>,
     pub due: Option<Instant>,
+    /// Set only for routes planned across an area boundary. All points then
+    /// use this web scene, including after the active origin changes.
+    pub(super) window: Option<MapWindow>,
 }
 
 /// Shared single-step safety check used by both local click-to-walk and
 /// multi-region overmap auto-travel.
-pub(crate) fn step_safe(
-    game: &Session,
-    direction: Direction,
-    pos: Point,
-) -> Option<crate::controls::campaign::route::RouteStop> {
-    use crate::controls::campaign::route::RouteStop;
+pub(crate) fn step_safe(game: &Session, direction: Direction, pos: Point) -> Option<RouteStop> {
+    let world = &game.mission.world;
+    if let Some(reason) = cannot_walk(game) {
+        return Some(reason);
+    }
+    if world.player().neighbor(direction) != Some(pos) || world.map().at(pos).is_none() {
+        return Some(RouteStop::Blocked);
+    }
+    if world.senses_enabled() && !world.can_see(pos) {
+        return Some(RouteStop::Unseen);
+    }
+    danger(world, pos)
+}
+
+fn cannot_walk(game: &Session) -> Option<RouteStop> {
     let world = &game.mission.world;
     if game.mode != Mode::Move {
         return Some(RouteStop::NotMoveMode);
@@ -35,12 +52,10 @@ pub(crate) fn step_safe(
     if world.webbed() > 0 || world.mount_webbed() > 0 || world.grabbed() {
         return Some(RouteStop::Restrained);
     }
-    if world.player().neighbor(direction) != Some(pos) {
-        return Some(RouteStop::Blocked);
-    }
-    if world.senses_enabled() && !world.can_see(pos) {
-        return Some(RouteStop::Unseen);
-    }
+    None
+}
+
+fn danger(world: &World, pos: Point) -> Option<RouteStop> {
     if world.trap_on_the_way(pos) {
         return Some(RouteStop::Trap);
     }
@@ -64,19 +79,21 @@ pub(crate) fn step_safe(
     {
         return Some(RouteStop::VehicleBlocked);
     }
-    if world.monsters().iter().any(|m| {
-        m.position != world.player()
-            && (m
-                .position
-                .x
-                .abs_diff(pos.x)
-                .max(m.position.y.abs_diff(pos.y))
-                <= 1)
-            && (!world.senses_enabled() || world.can_see_monster(m))
-    }) {
+    if enemy_near(world, [i32::from(pos.x), i32::from(pos.y)]) {
         return Some(RouteStop::Enemy);
     }
     None
+}
+
+/// An enemy on the departure map may still be next to a landing square
+/// whose local coordinate is -1 or just outside the eastern/southern edge.
+fn enemy_near(world: &World, [x, y]: [i32; 2]) -> bool {
+    world.monsters().iter().any(|m| {
+        m.position != world.player()
+            && i32::from(m.position.x).abs_diff(x) <= 1
+            && i32::from(m.position.y).abs_diff(y) <= 1
+            && (!world.senses_enabled() || world.can_see_monster(m))
+    })
 }
 
 impl Walk {
@@ -107,11 +124,28 @@ impl Walk {
             target,
             steps,
             due: None,
+            window: None,
         })
     }
 
     pub fn next(&self, game: &Session) -> Option<char> {
         let &(direction, pos) = self.steps.front()?;
+        // A visible threat anywhere in the scenario, including a neighboring
+        // area, cancels auto-walking before a key or trial crossing is issued.
+        if game.mission.scenario_world() && game.safe_mode.threat(&game.mission).is_some() {
+            return None;
+        }
+        let pos = if let Some(window) = self.window {
+            if window != MapWindow::for_mission(&game.mission)? {
+                return None;
+            }
+            match window.local(pos, &game.mission) {
+                Some(local) => local,
+                None => return Self::crossing_key(game, window, direction, pos),
+            }
+        } else {
+            pos
+        };
         if step_safe(game, direction, pos).is_some() {
             return None;
         }
@@ -120,10 +154,13 @@ impl Walk {
 
     pub fn advance(&mut self, game: &Session) -> bool {
         let world = &game.mission.world;
-        self.steps.pop_front();
+        let Some((dir, step)) = self.steps.pop_front() else {
+            return false;
+        };
         self.due = Some(Instant::now() + Duration::from_millis(165));
         !self.steps.is_empty()
-            && world.player() != self.target
+            && self.follow_step(game, dir, step)
+            && !self.targets_local(world.player())
             && !game.mission.phase.finished()
             && !world.trap_alert()
             && world.damage_taken() == 0

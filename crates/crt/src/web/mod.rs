@@ -10,6 +10,7 @@ pub(crate) mod lobby;
 mod pregame;
 #[cfg(test)]
 mod tests;
+mod window;
 mod ws;
 
 use std::{
@@ -319,7 +320,7 @@ impl SnapshotCache {
         self.builds.fetch_add(1, Ordering::Relaxed);
         let st = status(slots, walk, last);
         self.entries
-            .push((language, Snapshot::new(game, st, language)));
+            .push((language, Snapshot::for_web(game, st, language)));
         let idx = self.entries.len() - 1;
         &self.entries[idx].1
     }
@@ -1348,11 +1349,22 @@ fn serve_on_with_timeouts<'a>(
                             let Some(viewer) = viewers.get(&id) else {
                                 continue;
                             };
-                            let text = View {
+                            let view = View {
                                 language: viewer.language,
                                 color: false,
-                            }
-                            .inspect(&game.mission, Point { x, y });
+                            };
+                            let text = if game.mission.scenario_world() {
+                                let snapshot = snapshot_cache.get_or_build(
+                                    game,
+                                    &slots,
+                                    walk.as_ref(),
+                                    last_reply.as_ref(),
+                                    viewer.language,
+                                );
+                                view.inspect_web(&game.mission, &snapshot.scene, Point { x, y })
+                            } else {
+                                view.inspect(&game.mission, Point { x, y })
+                            };
                             let reply = ServerMsg::Inspect { x, y, text: &text };
                             if !send_json(viewer, &reply) {
                                 remove_viewer(
@@ -1527,7 +1539,7 @@ fn serve_on_with_timeouts<'a>(
                                 continue;
                             }
                             let reply = client::apply(
-                                command,
+                                window::local_command(command, game, slots.selected.is_some()),
                                 game,
                                 Desk {
                                     slots: &mut slots,

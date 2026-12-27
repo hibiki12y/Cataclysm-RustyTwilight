@@ -4,11 +4,15 @@
 use crt_core::{
     overmap::{Landscape, Overmap, RegionCoord, RegionKind, Site, REGION_SIZE},
     vehicles::AutopilotMode,
-    BodyPart, Direction, Season, Side, ThermalPart, MOVES_PER_TURN, PLAYER_MAX_HP,
+    BodyPart, Direction, EdgeCreature, EdgeSubject, Season, Side, ThermalPart, MOVES_PER_TURN,
+    PLAYER_MAX_HP,
 };
 use serde::Serialize;
 
 pub(crate) use super::actions::ActionItem;
+pub(crate) use super::crafting::browser::RecipeSheet;
+pub(crate) use super::homestead::browser::ConstructionSheet;
+pub(crate) use super::items::browser::InventorySheet;
 use super::{
     flames::on_fire,
     marks::Tone,
@@ -27,6 +31,9 @@ use crate::{
     controls::{Mode, Session},
     mission::{Phase, SIDES},
 };
+
+/// The graphical and web clients share a fixed text screen.
+pub(super) const SCREEN_ROWS: u16 = 34;
 
 /// Maximum number of recent colored log entries embedded in `Snapshot`.
 /// Full history (255 entries) remains accessible through the `\` messages panel.
@@ -54,8 +61,14 @@ pub(crate) struct Snapshot {
     /// Draw the scene. Otherwise the screen replaces it.
     pub map: bool,
     pub editing: bool,
+    /// The active BN item selector, absent for legacy lists and follow-up prompts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item_action: Option<&'static str>,
+    /// The player can compose or paste a trade search without sending keys.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trade_edit: Option<panels::EditView>,
     pub scrollable: bool,
-    /// The text of 84 columns and 24 rows, without the map.
+    /// The text of 84 columns and 34 rows, without the map.
     pub screen: Screen,
     pub scene: Scene,
     pub hud: Hud,
@@ -93,6 +106,9 @@ pub(crate) struct Snapshot {
     /// Compact mini-overmap grid centered on the player (mapped/known tiles only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overmap_mini: Option<OvermapMini>,
+    /// A private overlay kept out of the shared screen and sidebar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub map_notes: Option<Box<crate::map_notes::NoteSheet>>,
     /// Strictly visible nearby monsters and NPCs, sorted by distance.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nearby: Vec<NearbyEntity>,
@@ -102,6 +118,15 @@ pub(crate) struct Snapshot {
     /// Full BN 6-box character sheet, populated only when `mode == Mode::Character`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub character_sheet: Option<CharacterSheet>,
+    /// The browser can lay out an inventory without parsing terminal columns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inventory: Option<Box<InventorySheet>>,
+    /// Only the player receives the interactive construction browser.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub construction: Option<Box<ConstructionSheet>>,
+    /// Only present while browsing recipes in a scenario.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recipes: Option<Box<RecipeSheet>>,
     /// Sound cues heard during `action`. A front end plays them only when
     /// `action` is strictly greater than the last action it played.
     pub heard: Heard,
@@ -221,6 +246,11 @@ pub(crate) struct CarryHud {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct CharacterSheet {
+    pub can_train: bool,
+    pub page: usize,
+    pub offset: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skill_prompt: Option<SkillPrompt>,
     pub name: String,
     pub profession: String,
     pub scenario: String,
@@ -288,7 +318,14 @@ pub(crate) struct EffectRow {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct SkillPrompt {
+    pub lines: Vec<String>,
+    pub question: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(crate) struct SkillRow {
+    pub training: bool,
     pub name: String,
     pub level: u8,
     pub practice: u32,
@@ -1320,11 +1357,17 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
     let player = world.player();
     if mission.scenario_world() {
         let atlas = super::campaign::ScenarioAtlas::new(mission);
-        let mut tiles = Vec::with_capacity(25);
-        for y in 0..5u8 {
-            for x in 0..5u8 {
-                let here = x == 2 && y == 2;
-                let tile = atlas.tile(language, i32::from(x) - 2, i32::from(y) - 2);
+        const SIDE: u8 = 9;
+        const CENTER: u8 = SIDE / 2;
+        let mut tiles = Vec::with_capacity(usize::from(SIDE).pow(2));
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let here = x == CENTER && y == CENTER;
+                let tile = atlas.tile(
+                    language,
+                    i32::from(x) - i32::from(CENTER),
+                    i32::from(y) - i32::from(CENTER),
+                );
                 let target = tile.is_some_and(|t| t.target);
                 let tone = if here {
                     Tone::Warn
@@ -1351,8 +1394,8 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
         }
         return Some(OvermapMini {
             kind: "scenario",
-            width: 5,
-            height: 5,
+            width: SIDE,
+            height: SIDE,
             tiles,
         });
     }
@@ -1584,36 +1627,36 @@ fn build_overmap_mini(game: &Session, language: Language) -> Option<OvermapMini>
     })
 }
 
-fn build_nearby(game: &Session, view: &View) -> Vec<NearbyEntity> {
-    let world = &game.mission.world;
+fn build_nearby(seen: &Seen, view: &View, edges: &[EdgeCreature]) -> Vec<NearbyEntity> {
+    let mission = seen.mission();
+    let world = seen.world();
     let here = world.player();
     let zone = world.active_zone();
     let catalog = world.map().catalog();
-    let mut list = Vec::new();
-    for monster in world.monsters() {
-        if monster.hp == 0 || !world.can_see_monster(monster) {
-            continue;
-        }
-        let (glyph, _, name) = view.live_monster(&game.mission, monster);
-        let att = monster.attitude(here);
+    let local = |at: crt_core::Point| {
+        let dx = i32::from(at.x) - i32::from(here.x);
+        let dy = i32::from(at.y) - i32::from(here.y);
+        let dist = if mission.scenario_world() {
+            crt_core::look_distance(here, at)
+        } else {
+            here.x.abs_diff(at.x).max(here.y.abs_diff(at.y))
+        };
+        (dx, dy, dist)
+    };
+    let monster_entry = |monster: &crt_core::Monster, att, (dx, dy, dist)| {
+        let (glyph, _, name) = view.live_monster(mission, monster);
         let (attitude, tone) = match att {
             crt_core::MonsterAttitude::Attack => ("hostile", Tone::Danger),
             crt_core::MonsterAttitude::Friend => ("friendly", Tone::Good),
             _ => ("neutral", Tone::Plain),
         };
-        let dx = i32::from(monster.position.x) - i32::from(here.x);
-        let dy = i32::from(monster.position.y) - i32::from(here.y);
-        let dist = here
-            .x
-            .abs_diff(monster.position.x)
-            .max(here.y.abs_diff(monster.position.y));
         let base_max = monster
             .definition
             .map(|d| d.hp)
             .or_else(|| world.monster_definition(monster.kind).map(|d| d.hp))
             .or_else(|| catalog.zombie_stats(monster.kind).map(|s| s.hp));
         let max_hp = base_max.map(|m| m.max(monster.hp));
-        list.push(NearbyEntity {
+        NearbyEntity {
             kind: "monster",
             name: name.to_owned(),
             glyph,
@@ -1625,24 +1668,15 @@ fn build_nearby(game: &Session, view: &View) -> Vec<NearbyEntity> {
             hp: Some(monster.hp),
             max_hp,
             burning: on_fire(world, monster),
-        });
-    }
-    for npc in world.npcs() {
-        if npc.zone != zone || !npc.alive() || !world.can_see(npc.position) {
-            continue;
         }
+    };
+    let resident_entry = |npc: &crt_core::community::Npc, (dx, dy, dist)| {
         let (attitude, tone) = if npc.hostile {
             ("hostile", Tone::Danger)
         } else {
             ("friendly", Tone::Good)
         };
-        let dx = i32::from(npc.position.x) - i32::from(here.x);
-        let dy = i32::from(npc.position.y) - i32::from(here.y);
-        let dist = here
-            .x
-            .abs_diff(npc.position.x)
-            .max(here.y.abs_diff(npc.position.y));
-        list.push(NearbyEntity {
+        NearbyEntity {
             kind: "npc",
             name: view.language.resident_name(&npc.name).to_owned(),
             glyph: '@',
@@ -1654,6 +1688,34 @@ fn build_nearby(game: &Session, view: &View) -> Vec<NearbyEntity> {
             hp: Some(npc.hp),
             max_hp: Some(npc.max_hp().max(npc.hp)),
             burning: false,
+        }
+    };
+    let mut list = Vec::new();
+    for monster in world.monsters() {
+        if monster.hp > 0 && seen.gaze().sees_creature(monster) {
+            list.push(monster_entry(
+                monster,
+                monster.attitude(here),
+                local(monster.position),
+            ));
+        }
+    }
+    for npc in world.npcs() {
+        if npc.zone == zone && npc.alive() && seen.gaze().sees(npc.position) {
+            list.push(resident_entry(npc, local(npc.position)));
+        }
+    }
+    for edge in edges {
+        // The player and every sprite get the same window padding. Keep
+        // offsets signed so a neighbor to the west or north stays there.
+        let dx = i32::from(edge.at[0]) - i32::from(here.x);
+        let dy = i32::from(edge.at[1]) - i32::from(here.y);
+        let offset = (dx, dy, edge.distance);
+        list.push(match edge.subject {
+            EdgeSubject::Monster {
+                monster, attitude, ..
+            } => monster_entry(monster, attitude, offset),
+            EdgeSubject::Resident(npc) => resident_entry(npc, offset),
         });
     }
     list.sort_by(|a, b| {
@@ -1967,12 +2029,40 @@ fn build_character_sheet(
         }
     }
 
-    let skills: Vec<SkillRow> = training
-        .skills
-        .iter()
-        .map(|(id, level)| SkillRow {
+    #[cfg(feature = "lua")]
+    let skill_prompt = game.lua_skill_selection().and_then(|id| {
+        if let Ok(offer) = world.lua_skill_info(id) {
+            if !offer.handled {
+                return None;
+            }
+            let mut lines = offer.widget;
+            if let Some(text) = offer.popup.filter(|_| offer.question.is_none()) {
+                lines.push(text);
+            }
+            return Some(SkillPrompt {
+                lines,
+                question: offer.question,
+            });
+        }
+        Some(SkillPrompt {
+            lines: vec![language
+                .text(
+                    "이 기술에는 사용할 수 없습니다.",
+                    "No action for this skill.",
+                )
+                .to_owned()],
+            question: None,
+        })
+    });
+    #[cfg(not(feature = "lua"))]
+    let skill_prompt = None;
+    let skills = game
+        .character_skills()
+        .into_iter()
+        .map(|id| SkillRow {
+            training: training.is_training(id),
             name: language.skill(id).to_owned(),
-            level: *level,
+            level: training.level(id),
             practice: training.practice.get(id).copied().unwrap_or(0),
             required: training.required(id),
         })
@@ -2002,6 +2092,10 @@ fn build_character_sheet(
         .collect();
 
     Some(CharacterSheet {
+        can_train: controlled.is_none() && !mission.phase.finished(),
+        page: game.character_page,
+        offset: game.character_offset,
+        skill_prompt,
         name,
         profession,
         scenario,
@@ -2026,26 +2120,66 @@ fn build_character_sheet(
 }
 
 impl Snapshot {
+    #[cfg(any(test, feature = "graphics"))]
     pub fn new(game: &Session, status: Status, language: Language) -> Self {
-        let prepared = panels::PreparedPanel::new(game, language);
+        Self::build(game, status, language, false)
+    }
+
+    pub fn for_web(game: &Session, status: Status, language: Language) -> Self {
+        Self::build(game, status, language, true)
+    }
+
+    fn build(game: &Session, mut status: Status, language: Language, web: bool) -> Self {
+        let seen = Seen::new(game);
+        let edges = game
+            .mission
+            .scenario_maps()
+            .filter(|_| web)
+            .map_or_else(Vec::new, |maps| seen.gaze().scenario_edges(maps));
+        let creatures = if edges.is_empty() {
+            Vec::new()
+        } else {
+            seen.world().creatures_on_edges(&edges)
+        };
+        let prepared = panels::PreparedPanel::with_edges(game, language, web.then_some(&creatures));
+        // Reserve the same border and legend at all zoom levels. Drawing
+        // a wider chart still uses the ordinary terrain visibility checks.
+        let size = if web && game.mode == Mode::Overmap && game.mission.scenario_world() {
+            match game.overmap_zoom {
+                1 => (52, 21),
+                -1 => (116, 50),
+                _ => (84, SCREEN_ROWS),
+            }
+        } else {
+            (84, SCREEN_ROWS)
+        };
         let screen = View {
             language,
             color: true,
         }
-        .screen_without_map_with(game, 84, 34, &prepared);
+        .screen_without_map_with(game, size.0, size.1, &prepared);
         let view = View {
             language,
             color: false,
         };
-        let mut scene = Scene::new(Seen::new(game));
+        let mut scene = Scene::new(&seen);
         scene.marks.extend(prepared.marks);
         scene.focus = scene.focus.or(game.map_cursor().map(|cursor| cursor.at));
+        if web {
+            scene.extend_for_web(&seen, &mut status, edges);
+        }
         let actions = language.choices_with(game, prepared.list.as_ref());
         let scrollable = scrollable_with(game, prepared.has_rows);
         let grabbed = game.mission.world.grabbed().then(|| {
-            language
-                .text("붙잡힘! @ → G 탈출", "Grabbed! @ → G break free")
-                .to_owned()
+            if game.mission.scenario_world() {
+                language.text(
+                    "붙잡힘! 이동 또는 . 으로 탈출 시도",
+                    "Grabbed! Move or press . to break free",
+                )
+            } else {
+                language.text("붙잡힘! @ → G 탈출", "Grabbed! @ → G break free")
+            }
+            .to_owned()
         });
         let injuries_alert = game.mission.world.injuries().and_then(|inj| {
             let has_alert = inj.pain() > 0
@@ -2058,7 +2192,7 @@ impl Snapshot {
         let guide = build_guide_label(game, language);
         let hud = Hud::new(game, &screen, &view, language);
         let overmap_mini = build_overmap_mini(game, language);
-        let nearby = build_nearby(game, &view);
+        let nearby = build_nearby(&seen, &view, &creatures);
         let messages = build_messages(game, language);
         let character_sheet = build_character_sheet(game, &view, language);
         Self {
@@ -2070,6 +2204,12 @@ impl Snapshot {
             status,
             map: map_mode(game),
             editing: game.editing(),
+            item_action: game.item_action(),
+            trade_edit: game.community.trade_query().map(|text| panels::EditView {
+                label: language.text("거래 물품 검색", "Filter trade items").into(),
+                text: text.into(),
+                limit: crate::controls::CommunityMenu::TRADE_FILTER_LIMIT,
+            }),
             scrollable,
             scene,
             hud,
@@ -2090,9 +2230,25 @@ impl Snapshot {
             guide,
             visuals: game.mission.world.visuals_active(),
             overmap_mini,
+            map_notes: (web
+                && game.mode == Mode::Overmap
+                && game.mission.scenario_world()
+                && !game.mission.phase.finished()
+                && game
+                    .mission
+                    .world
+                    .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL))
+            .then(|| game.map_notes.sheet(game.overmap_center())),
             nearby,
             messages,
             character_sheet,
+            inventory: if web {
+                view.inventory_sheet(game)
+            } else {
+                None
+            },
+            construction: view.construction_sheet(game),
+            recipes: if web { view.recipe_sheet(game) } else { None },
             heard: heard_for(game),
         }
     }

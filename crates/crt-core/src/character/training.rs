@@ -15,7 +15,7 @@ pub(crate) use taste::FungicideMorale;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
 use super::{Attributes, CharacterProfile, Points};
@@ -483,6 +483,26 @@ impl Training {
     }
 
     pub(crate) fn validate(&self, initial: &Self) -> Result<()> {
+        self.validate_training(initial, None)
+    }
+
+    /// Imported saves retain their original flags. Only a new scenario can
+    /// change training, and each changed ID must be a real selectable skill.
+    pub(crate) fn validate_training(
+        &self,
+        initial: &Self,
+        scenario: Option<&crate::Catalog>,
+    ) -> Result<()> {
+        if self.disabled_training != initial.disabled_training {
+            let data = scenario.context("unexpected change to disabled skills")?;
+            let available = data.character_catalog()?;
+            ensure!(
+                self.disabled_training
+                    .iter()
+                    .all(|id| available.skills.contains_key(id)),
+                "invalid training selection"
+            );
+        }
         ensure!(
             !matches!(self.rust_mode, Some(SkillRust::Off)),
             "invalid skill rust mode"
@@ -513,8 +533,7 @@ impl Training {
             growth.validate()?;
         }
         ensure!(
-            self.disabled_training == initial.disabled_training
-                && self.stats == initial.stats
+            self.stats == initial.stats
                 && self.traits == initial.traits
                 && (1..=400).contains(&self.focus)
                 && (-200..=400).contains(&self.morale)

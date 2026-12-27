@@ -91,6 +91,13 @@ pub(crate) fn label(world: &World, id: u64) -> Option<String> {
     [item, robot].into_iter().flatten().find_map(written)
 }
 
+/// Keep the Korean name of starter gear searchable even when reloading
+/// a filtered inventory without the original player's language files.
+pub(crate) fn korean_item_alias<'a>(world: &'a World, kind: Item) -> &'a str {
+    let name = Language::Ko.item_name_of(world, kind);
+    korean::creation("item", name, false).unwrap_or(name)
+}
+
 impl Language {
     pub(super) fn creation_fallback<'a>(self, group: &str, raw: &'a str, female: bool) -> &'a str {
         if matches!(self, Self::Loaded(tongue) if tongue.survivor_names) {
@@ -411,7 +418,7 @@ impl Language {
     }
 
     /// Localized martial art technique display name.
-    pub(super) fn technique_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
+    pub(crate) fn technique_name<'a>(self, data: &'a Catalog, id: &'a str) -> &'a str {
         let Some(tech) = data.technique(id) else {
             return id;
         };
@@ -464,7 +471,7 @@ impl Language {
     }
 
     /// Localized faction display name (from world factions or lazy catalog).
-    pub(super) fn faction_name(self, world: &World, faction_id: &str) -> String {
+    pub(crate) fn faction_name(self, world: &World, faction_id: &str) -> String {
         let from_catalog = self.named(world.map().catalog(), Named::Faction, faction_id);
         if from_catalog != faction_id {
             return from_catalog.to_owned();

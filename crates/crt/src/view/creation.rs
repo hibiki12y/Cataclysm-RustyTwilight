@@ -41,11 +41,14 @@ impl Language {
         )
     }
 
+    pub(crate) fn perk_name(self, perk: &crt_core::Perk) -> &str {
+        self.lookup_inline(&perk.name, None, None)
+            .unwrap_or_else(|| self.creation_fallback("perk", &perk.name, false))
+    }
+
     pub(super) fn perk_summary(self, data: &Catalog, id: &str) -> Option<String> {
-        let perk = data.perk_catalog().ok()?.get(id)?;
-        let name = self
-            .lookup_inline(&perk.name, None, None)
-            .unwrap_or_else(|| self.creation_fallback("perk", &perk.name, false));
+        let perk = data.perk_catalog().ok()?.get(id).filter(|p| !p.hidden)?;
+        let name = self.perk_name(perk);
         // Explain the benefit applied by World::reading_minute. It removes
         // the complexity penalty without changing the base reading time.
         let description =
@@ -67,7 +70,7 @@ impl Language {
         })
     }
 
-    pub(super) fn creation_description(
+    pub(crate) fn creation_description(
         self,
         kind: &str,
         raw: &str,

@@ -1,9 +1,9 @@
 //! Per-connection incremental `Scene` delta encoder for `crt --web`.
 //!
 //! Keeps `Welcome`, zone/floor/size transitions, action rollbacks, and large
-//! resets as full `Scene` snapshots (byte-compatible with `view::scene::Scene`),
-//! while encoding incremental same-zone turns as compact cell deltas against
-//! a stable, append-only per-connection string id table.
+//! resets as full snapshots. Large scenario windows and incremental turns
+//! use compact memory triples. Incremental turns also keep a stable,
+//! append-only per-connection string id table.
 
 use std::{collections::BTreeMap, fmt};
 
@@ -18,8 +18,8 @@ use crate::{
         panels::ListPanel,
         question::Prompt,
         scene::{
-            Avatar, Below, Body, Cell, Contents, Creature, Field, Id, Part, Resident, Scene,
-            Sprite, Trap, VehicleTile,
+            Avatar, Below, Body, Cell, Contents, Creature, Field, Id, MapWindow, Part, Resident,
+            Scene, Sprite, Trap, VehicleTile,
         },
         screen::Screen,
         snapshot::{ActionItem, Hud, LogEntry, OvermapMini, Snapshot},
@@ -34,6 +34,11 @@ const MAX_STABLE_IDS: usize = 4096;
 /// Above this many removed cells in one turn (e.g. same-zone restart or load),
 /// emit a clean full snapshot instead of a long removal list.
 const MAX_DELTA_REMOVALS: usize = 64;
+
+/// Preserve the original full-frame format for ordinary views. Once a
+/// window includes more than a whole 121-square-wide field of view, its
+/// remembered cells can otherwise push the frame past the browser's cap.
+const COMPACT_WINDOW_AFTER: usize = 121 * 121;
 
 #[derive(Debug)]
 struct ExtractIdError;
@@ -387,6 +392,10 @@ pub(super) struct WireSnapshot<'a> {
     status: &'a Status,
     map: bool,
     editing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item_action: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trade_edit: Option<&'a crate::view::panels::EditView>,
     scrollable: bool,
     screen: WireScreen<'a>,
     scene: WireScene<'a>,
@@ -417,12 +426,20 @@ pub(super) struct WireSnapshot<'a> {
     visuals: bool,
     #[serde(skip_serializing_if = "overmap_is_none")]
     overmap_mini: WireOvermap<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    map_notes: Option<&'a crate::map_notes::NoteSheet>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     nearby: &'a Vec<crate::view::snapshot::NearbyEntity>,
     #[serde(skip_serializing_if = "messages_is_empty")]
     messages: WireMessages<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     character_sheet: &'a Option<crate::view::snapshot::CharacterSheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inventory: Option<&'a crate::view::snapshot::InventorySheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    construction: Option<&'a crate::view::snapshot::ConstructionSheet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipes: Option<&'a crate::view::snapshot::RecipeSheet>,
     heard: &'a Heard,
 }
 
@@ -451,6 +468,8 @@ impl<'a> WireSnapshot<'a> {
             status,
             map,
             editing,
+            item_action,
+            trade_edit,
             scrollable,
             screen,
             scene: _,
@@ -469,9 +488,13 @@ impl<'a> WireSnapshot<'a> {
             guide,
             visuals,
             overmap_mini,
+            map_notes,
             nearby,
             messages,
             character_sheet,
+            inventory,
+            construction,
+            recipes,
             heard,
         } = snapshot;
         let (wire_hud, wire_screen, wire_overmap, wire_messages) = if redact_seed {
@@ -510,6 +533,12 @@ impl<'a> WireSnapshot<'a> {
             status,
             map: *map,
             editing: *editing,
+            item_action: *item_action,
+            trade_edit: if redact_seed {
+                None
+            } else {
+                trade_edit.as_ref()
+            },
             scrollable: *scrollable,
             screen: wire_screen,
             scene,
@@ -528,9 +557,30 @@ impl<'a> WireSnapshot<'a> {
             guide,
             visuals: *visuals,
             overmap_mini: wire_overmap,
+            map_notes: if redact_seed {
+                None
+            } else {
+                map_notes.as_deref()
+            },
             nearby,
             messages: wire_messages,
             character_sheet,
+            inventory: if redact_seed {
+                None
+            } else {
+                inventory.as_deref()
+            },
+            // The spectator keeps the existing, redacted text-only view.
+            construction: if redact_seed {
+                None
+            } else {
+                construction.as_deref()
+            },
+            recipes: if redact_seed {
+                None
+            } else {
+                recipes.as_deref()
+            },
             heard,
         }
     }
@@ -545,11 +595,13 @@ struct WireScene<'a> {
     width: u16,
     height: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
+    window: Option<MapWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     ids: Option<&'a [String]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ids_append: Vec<String>,
     cells: Vec<WireCell>,
-    /// Compact `[x, y, glyph]` entries for changed `Cell::Memory` squares in delta frames.
+    /// Compact `[x, y, glyph]` entries for remembered squares.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     mem: Vec<(u16, u16, char)>,
     /// Compact `[x, y]` entries for cells that became unseen in delta frames.
@@ -1014,7 +1066,14 @@ impl SceneEncoder {
             }
         }
 
-        if removed.len() > MAX_DELTA_REMOVALS {
+        // A step can move an entire row of the sight radius off the window.
+        // Keep those removals incremental on large continuous maps.
+        let limit = if scene.window.is_some() {
+            total / 16
+        } else {
+            MAX_DELTA_REMOVALS
+        };
+        if removed.len() > limit {
             return None;
         }
         if !scene.cells.is_empty()
@@ -1048,6 +1107,7 @@ impl SceneEncoder {
             floor: scene.floor,
             width: scene.width,
             height: scene.height,
+            window: scene.window,
             ids: None,
             ids_append,
             cells: changed_shown,
@@ -1077,7 +1137,7 @@ impl SceneEncoder {
         let remap: Vec<u16> = (0..scene.ids.len())
             .map(|i| u16::try_from(i).expect("scene ids fit in u16"))
             .collect();
-        let cells: Vec<WireCell> = scene.cells.iter().map(|c| map_cell(c, &remap)).collect();
+        let mut cells: Vec<WireCell> = scene.cells.iter().map(|c| map_cell(c, &remap)).collect();
 
         self.zone.clear();
         self.zone.push_str(&scene.zone);
@@ -1112,16 +1172,29 @@ impl SceneEncoder {
             self.has_state = false;
         }
 
+        // Build the baseline from every cell before compacting the wire
+        // copy, so the next step can hide, reveal or remove any memory.
+        let mut mem = Vec::new();
+        if scene.window.is_some() && cells.len() > COMPACT_WINDOW_AFTER {
+            cells.retain(|cell| match *cell {
+                WireCell::Shown { .. } => true,
+                WireCell::Memory { at, glyph } => {
+                    mem.push((at.x, at.y, glyph));
+                    false
+                }
+            });
+        }
         WireScene {
             delta: false,
             zone: &scene.zone,
             floor: scene.floor,
             width: scene.width,
             height: scene.height,
+            window: scene.window,
             ids: Some(&scene.ids),
             ids_append: Vec::new(),
             cells,
-            mem: Vec::new(),
+            mem,
             removed: Vec::new(),
             bodies: scene.bodies.iter().map(|b| map_body(b, &remap)).collect(),
             npcs: &scene.npcs,

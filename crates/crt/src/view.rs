@@ -1342,7 +1342,14 @@ impl View {
                 "{} ×{}   {}",
                 tr("거미줄 얽힘", "Webbed"),
                 game.world.webbed(),
-                tr(". / 이동 / @G 탈출 시도", ". / step / @G to break free")
+                if game.scenario_world() {
+                    tr(
+                        "이동 또는 . 으로 탈출 시도",
+                        "Move or press . to break free",
+                    )
+                } else {
+                    tr(". / 이동 / @G 탈출 시도", ". / step / @G to break free")
+                }
             );
         }
         if session.mode == Mode::Move && !game.phase.finished() && game.world.mount_webbed() > 0 {
@@ -1350,7 +1357,14 @@ impl View {
                 "{} ×{}   {}",
                 tr("탈것 거미줄", "Mount web"),
                 game.world.mount_webbed(),
-                tr(". / 이동 / @G 탈출 시도", ". / step / @G to break free")
+                if game.scenario_world() {
+                    tr(
+                        "이동 또는 . 으로 탈출 시도",
+                        "Move or press . to break free",
+                    )
+                } else {
+                    tr(". / 이동 / @G 탈출 시도", ". / step / @G to break free")
+                }
             );
         }
         if session.mode == Mode::Move && !game.phase.finished() && game.world.grabbed() {
@@ -1359,11 +1373,22 @@ impl View {
                 Some((Outcome::Hit | Outcome::Killed | Outcome::Missed, _))
             ) {
                 if let Some(words) = self.report_words(session, cols) {
-                    let suffix = tr("  ·  붙잡힘! @ → G 탈출", "  ·  Grabbed! @ → G break free");
+                    let suffix = if game.scenario_world() {
+                        tr("  ·  붙잡힘! 이동 또는 .", "  ·  Grabbed! Move or press .")
+                    } else {
+                        tr("  ·  붙잡힘! @ → G 탈출", "  ·  Grabbed! @ → G break free")
+                    };
                     let room = words.room.saturating_sub(suffix.width());
                     let text = format!("{}{suffix}", fit_name(&words.text, room));
                     return self.paint(words.ink, text);
                 }
+            }
+            if game.scenario_world() {
+                return tr(
+                    "붙잡힘! 이동 또는 . 으로 탈출 시도 · 적 방향으로 공격",
+                    "Grabbed! Move or press . to escape, or attack the holder",
+                )
+                .into();
             }
             return tr(
                 "붙잡힘! @G 탈출 시도 · 적 방향으로 공격",
@@ -2497,7 +2522,7 @@ impl View {
             if let Some(cursor) = session.aim {
                 lines.extend(self.aim_keys(cursor, &game.world));
             } else if session.map_cursor().is_some() {
-                lines.extend(self.cursor_keys());
+                lines.extend(self.cursor_keys(session));
             } else if game.scenario_world() && game.phase.finished() {
                 lines.push(
                     tr(

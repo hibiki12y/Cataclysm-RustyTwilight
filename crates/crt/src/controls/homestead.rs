@@ -1,6 +1,7 @@
 //! Adjacent work is confirmed explicitly. Browsing and search take no time,
 //! and the history stores an unfiltered row so it is independent of the UI.
 
+pub(crate) mod browser;
 #[cfg(test)]
 mod machine_tests;
 #[cfg(test)]
@@ -191,6 +192,8 @@ pub struct HomesteadMenu {
     /// `-` asked once about the construction on the selected square.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub confirm: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    browser: Option<browser::Browser>,
 }
 
 impl Default for HomesteadMenu {
@@ -207,6 +210,7 @@ impl Default for HomesteadMenu {
             number: None,
             blocked: false,
             confirm: false,
+            browser: None,
         }
     }
 }
@@ -329,7 +333,8 @@ impl HomesteadMenu {
         if mode != Mode::Homestead {
             return *self == Self::default();
         }
-        if !game.world.settlement_enabled()
+        if self.browser.is_some()
+            || !game.world.settlement_enabled()
             || !self.input.available(game)
             || game.phase.finished()
             || game.recipes().is_none()
@@ -693,6 +698,12 @@ impl Session<'_> {
         let menu = &self.homestead;
         let mut details = json!(menu);
         let game = &self.mission;
+        if menu.browsing() {
+            let choices = menu.projects(self);
+            details["matches"] = json!(choices.len());
+            details["plan"] = json!(choices.get(menu.index).map(|project| project.group()));
+            return details;
+        }
         if let Some(site) = menu
             .site_square(game)
             .and_then(|p| game.world.build_site(p))
@@ -806,6 +817,9 @@ impl Session<'_> {
 
     pub(super) fn homestead_key(&mut self, key: char) -> Result<()> {
         use HomesteadInput::*;
+        if self.homestead.browsing() {
+            return self.construction_key(key);
+        }
         let site = self.homestead.site_square(&self.mission);
         let menu = &mut self.homestead;
         menu.blocked = false;

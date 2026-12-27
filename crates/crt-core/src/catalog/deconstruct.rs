@@ -50,6 +50,11 @@ const SPECIALS: &Handlers = &[("check_deconstruct", "done_deconstruct", Special:
 pub struct Takedown {
     pub id: String,
     pub group: String,
+    /// The browser uses the same categories as ordinary construction.
+    #[serde(skip)]
+    pub category: String,
+    #[serde(skip)]
+    pub hidden: bool,
     pub special: Special,
     pub duration_moves: u32,
     pub skills: BTreeMap<String, u8>,
@@ -153,6 +158,8 @@ fn read_takedown(id: &str, raw: &Value, special: Special) -> Result<Takedown> {
     Ok(Takedown {
         id: id.to_owned(),
         group: text("group").unwrap_or_default(),
+        category: text("category").unwrap_or_else(|| "OTHER".to_owned()),
+        hidden: raw["on_display"] == false,
         special,
         duration_moves,
         skills,

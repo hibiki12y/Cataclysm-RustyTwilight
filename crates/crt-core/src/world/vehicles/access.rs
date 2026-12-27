@@ -332,7 +332,8 @@ impl World<'_> {
     }
 
     /// The base moves of a step on foot, or `None` if it is blocked. A blocked
-    /// vehicle square under the walker costs nothing to leave.
+    /// vehicle square or a coffin uncovered under the walker costs nothing
+    /// to leave. A companion cannot trade places onto the coffin.
     pub fn walk_cost(&self, from: Point, to: Point) -> Option<u32> {
         let (dx, dy) = (to.x.abs_diff(from.x), to.y.abs_diff(from.y));
         if dx.max(dy) != 1 || self.vehicle_wall(from, to) {
@@ -341,7 +342,12 @@ impl World<'_> {
         let start = if self.doors() && self.vehicle_at(from).is_some() {
             self.foothold(from).unwrap_or(0)
         } else {
-            self.map.standing_cost(from)?
+            self.map.standing_cost(from).or_else(|| {
+                (from == self.player
+                    && self.on_exhumed_grave(self.active_zone(), &self.map, from)
+                    && self.npc_at(to).is_none())
+                .then_some(0)
+            })?
         };
         Some(
             self.distance

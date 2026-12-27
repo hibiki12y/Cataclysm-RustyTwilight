@@ -140,6 +140,8 @@ static BIRTHS: &[&BirthCause] = &[
     &super::spores::AGAIN,
     &crate::world::timed_events::robots::ROBOT_RESPONSE,
     &crate::world::timed_events::temple::TEMPLE_SPAWN_CAUSE,
+    &crate::world::worksite::dig::EXHUMED,
+    &crate::world::worksite::machines::HATCHED,
     &crate::world::console::CONSOLE_FAILURE,
     &crate::world::console::AMIGARA_HORROR,
     &crate::world::console::CASCADE_BIRTH,
@@ -274,6 +276,31 @@ impl Population {
 }
 
 impl<'a> World<'a> {
+    /// A wild creature released by work on a square. Campaigns rebuild it
+    /// from its birth. Standalone encounters can run without a lifecycle.
+    pub(in crate::world) fn release_wild(
+        &mut self,
+        cause: &BirthCause,
+        position: Point,
+        kind: &str,
+    ) -> Result<()> {
+        if !self.lifecycle_enabled() {
+            return self.spawn_monster(position, kind);
+        }
+        let young = Newborn {
+            kind,
+            maker: None,
+            side: Side::Wild,
+            position,
+        };
+        // These jobs used map spawns. Keep their death drops and the next
+        // draw in that stream, including when a square is already occupied.
+        let mut rolls = self.drop_rolls;
+        self.record_birth(cause, young, Some(rolls.next()))?;
+        self.drop_rolls = rolls;
+        Ok(())
+    }
+
     /// Add a permanent creature and its record. An error leaves both out.
     /// The new creature shifts later ones in the list, so look actors up by
     /// their number afterwards. It earns no moves for the time before now.
@@ -281,6 +308,15 @@ impl<'a> World<'a> {
         &mut self,
         cause: &BirthCause,
         young: Newborn<'_>,
+    ) -> Result<usize> {
+        self.record_birth(cause, young, None)
+    }
+
+    fn record_birth(
+        &mut self,
+        cause: &BirthCause,
+        young: Newborn<'_>,
+        drop_seed: Option<u64>,
     ) -> Result<usize> {
         let zone = self.active_zone().to_owned();
         let count = self
@@ -301,14 +337,22 @@ impl<'a> World<'a> {
             position: young.position,
         };
         let actor = birth.template(self, &zone, slot)?;
+        let def = actor.definition.context("unknown newborn")?;
         ensure!(
             self.map
                 .at(birth.position)
-                .zip(actor.definition)
-                .is_some_and(|(cell, def)| def.allows_water_depth(cell)),
+                .is_some_and(|cell| def.allows_water_depth(cell)),
             "invalid habitat for a newborn"
         );
-        self.insert_monster(actor, false)?;
+        if let Some(seed) = drop_seed {
+            self.record_drop_state(slot, def, seed)?;
+        }
+        if let Err(error) = self.insert_monster(actor, false) {
+            if drop_seed.is_some() {
+                self.remove_drop_state(&zone, slot);
+            }
+            return Err(error);
+        }
         std::sync::Arc::make_mut(
             self.lifecycle
                 .as_mut()

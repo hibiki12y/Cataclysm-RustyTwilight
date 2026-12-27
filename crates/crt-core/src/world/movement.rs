@@ -1,5 +1,7 @@
 //! Movement cost, limb impairment and time estimates for a survivor.
 
+mod scenario;
+
 use super::{Action, Injuries, Load, Outcome, Survivor, World, MOVES_PER_TURN};
 use crate::{Distance, Point, Route, StaminaRules};
 
@@ -387,6 +389,7 @@ impl World<'_> {
             .collect();
         let map_cells = usize::from(self.map.width()) * usize::from(self.map.height());
         let budget = Some(map_cells.saturating_mul(2).min(MAX_EXPANSIONS));
+        let leave_obstacle = self.on_exhumed_grave(self.active_zone(), &self.map, self.player);
         let find = |water: &[Point]| {
             self.map.route_with_budget(
                 self.player,
@@ -398,6 +401,7 @@ impl World<'_> {
                 &adjust,
                 (&decks, &|a, b| self.vehicle_wall(a, b)),
                 budget,
+                leave_obstacle,
             )
         };
         // A chase or a wet clothing penalty can exhaust the breath

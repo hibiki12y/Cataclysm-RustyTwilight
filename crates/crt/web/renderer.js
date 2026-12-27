@@ -17,6 +17,13 @@ export const MAX_VISIBLE_SPAN = 256;
 export const MAX_MEMORY_ZONES = 24;
 export const MAX_ZONE_MEMORY_CELLS = 32768;
 
+// Only new scenario scenes use absolute map-square origins. Do not assume
+// that an arbitrary zone/floor transition is a walk to a neighboring area.
+function windowOrigin(scene) {
+  const pair = scene?.window?.origin;
+  return Array.isArray(pair) && pair.length === 2 && pair.every(Number.isSafeInteger) ? pair : null;
+}
+
 const PALETTE = Object.freeze({
   bg: BN_COLORS.BLACK,
   openAirBg: '#0d1926',
@@ -719,6 +726,8 @@ export class MapRenderer {
     // Camera state owned by the front end.
     this.zone = '';
     this.floor = 0;
+    /** @type {number[] | null} */
+    this.worldOrigin = null;
     /** @type {{ x: number, y: number } | null} */
     this.anchor = null;
     /** @type {[number, number]} */
@@ -753,6 +762,11 @@ export class MapRenderer {
     this.memorySprites.clear();
     this.lastAction = null;
     this.lastRememberedScene = null;
+    this.worldOrigin = null;
+    this.lastFocus = null;
+    this.anchor = null;
+    this.motion = null;
+    this.hovered = null;
   }
 
   /**
@@ -792,6 +806,7 @@ export class MapRenderer {
     if (!scene || this.lastRememberedScene === scene) {
       return;
     }
+    const previous = this.lastRememberedScene;
     this.lastRememberedScene = scene;
     if (typeof action === 'number') {
       if (this.lastAction !== null && action < this.lastAction) {
@@ -801,6 +816,20 @@ export class MapRenderer {
     }
     const mem = this.zoneMemory(scene.zone ?? '', scene.floor ?? 0);
     if (scene.isFull && scene.cellMap instanceof Map) {
+      // A known square in the old area is now in the new area's margin.
+      // Only transfer sprites where the server explicitly reports memory.
+      const from = windowOrigin(previous);
+      const to = windowOrigin(scene);
+      if (from && to && previous.floor === scene.floor && previous.zone !== scene.zone) {
+        const prior = this.zoneMemory(previous.zone, previous.floor);
+        for (const [key, cell] of scene.cellMap) {
+          if (cell.seen !== 'memory' || mem.size >= MAX_ZONE_MEMORY_CELLS) continue;
+          const priorKey = packTileKey(cell.at.x + to[0] - from[0], cell.at.y + to[1] - from[1],
+            previous.width, previous.height);
+          const entry = priorKey === null ? null : prior.get(priorKey);
+          if (entry) mem.set(key, entry);
+        }
+      }
       for (const key of mem.keys()) {
         if (!scene.cellMap.has(key)) {
           mem.delete(key);
@@ -881,6 +910,19 @@ export class MapRenderer {
       return;
     }
     const nextFloor = Number.isInteger(scene.floor) ? scene.floor : 0;
+    const from = this.worldOrigin;
+    const to = windowOrigin(scene);
+    this.worldOrigin = to;
+    if (this.zone !== scene.zone && this.floor === nextFloor && from && to && this.lastFocus) {
+      const shiftX = from[0] - to[0];
+      const shiftY = from[1] - to[1];
+      const next = { x: this.lastFocus.x + shiftX, y: this.lastFocus.y + shiftY };
+      if (Math.max(Math.abs(target.x - next.x), Math.abs(target.y - next.y)) <= 2) {
+        this.zone = scene.zone;
+        this.lastFocus = next;
+        if (this.anchor) this.anchor = { x: this.anchor.x + shiftX, y: this.anchor.y + shiftY };
+      }
+    }
     if (this.zone !== scene.zone || this.floor !== nextFloor) {
       this.zone = scene.zone;
       this.floor = nextFloor;
@@ -907,13 +949,22 @@ export class MapRenderer {
       } else {
         this.pan = [0, 0];
       }
-      if (Math.max(Math.abs(dx), Math.abs(dy)) <= 2) {
+      // In a BN world the tile under a click must match the new center
+      // immediately, even when the next input follows the step in one frame.
+      if (!to && Math.max(Math.abs(dx), Math.abs(dy)) <= 2) {
         this.motion = { start: nowMs, dx, dy };
       } else {
         this.motion = null;
       }
       this.lastFocus = { ...target };
     }
+  }
+
+  /** Keep the texture of a square stable while the active map changes. */
+  tileVariant(pos) {
+    return this.worldOrigin
+      ? variant({ x: pos.x + this.worldOrigin[0], y: pos.y + this.worldOrigin[1] })
+      : variant(pos);
   }
 
   /**
@@ -966,9 +1017,10 @@ export class MapRenderer {
    * Converts DOM client coordinates into map tile coordinates using the last drawn viewport.
    * @param {number} clientX
    * @param {number} clientY
+   * @param {any} [scene] Current server scene, which can be ahead of the canvas.
    * @returns {{ x: number, y: number } | null}
    */
-  pickClient(clientX, clientY) {
+  pickClient(clientX, clientY, scene) {
     if (!this.viewport) {
       return null;
     }
@@ -978,6 +1030,15 @@ export class MapRenderer {
     const picked = this.viewport.pick(px, py);
     if (!picked || picked.x >= this.mapSize.width || picked.y >= this.mapSize.height) {
       return null;
+    }
+    // A crossing can rebase the server's window between painting and
+    // pointerup. Preserve the world square the player actually clicked.
+    if (scene && this.worldOrigin) {
+      const origin = windowOrigin(scene);
+      if (!origin || (scene.floor ?? 0) !== this.floor) return null;
+      const x = picked.x + this.worldOrigin[0] - origin[0];
+      const y = picked.y + this.worldOrigin[1] - origin[1];
+      return x >= 0 && x < scene.width && y >= 0 && y < scene.height ? { x, y } : null;
     }
     return picked;
   }
@@ -1130,7 +1191,7 @@ export class MapRenderer {
     }
     const id = this.idName(scene, sprite.id);
     const links = this.atlas.connected(id) ? (sprite.links ?? 0) : 0;
-    return this.drawWithAliases(id, dst, variant(pos), links, aliasTable);
+    return this.drawWithAliases(id, dst, this.tileVariant(pos), links, aliasTable);
   }
 
   /**
@@ -1219,7 +1280,7 @@ export class MapRenderer {
       return false;
     }
     const mask = this.atlas.connected(name) ? links : 0;
-    return this.drawWithAliases(name, dst, variant(pos), mask, TERRAIN_LOOKS_LIKE);
+    return this.drawWithAliases(name, dst, this.tileVariant(pos), mask, TERRAIN_LOOKS_LIKE);
   }
 
   /**
@@ -1300,7 +1361,7 @@ export class MapRenderer {
    */
   drawVehicle(scene, pos, vehicle, dst) {
     const rotation = vehicleRotation(vehicle.facing);
-    const seed = variant(pos);
+    const seed = this.tileVariant(pos);
     let drew = false;
     if (this.atlas && Array.isArray(vehicle.parts)) {
       for (const part of vehicle.parts) {
@@ -1346,7 +1407,7 @@ export class MapRenderer {
    */
   drawField(scene, pos, field, dst) {
     const color = toneColor(field.tone);
-    const seed = variant(pos);
+    const seed = this.tileVariant(pos);
     const ids = [this.idName(scene, field.id)];
     if (field.fallback !== undefined && field.fallback !== null) {
       ids.push(this.idName(scene, field.fallback));
@@ -1381,7 +1442,7 @@ export class MapRenderer {
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
   drawContents(scene, pos, contents, dst) {
-    const seed = variant(pos);
+    const seed = this.tileVariant(pos);
     if (contents.vehicle) {
       this.drawVehicle(scene, pos, contents.vehicle, dst);
     }
@@ -1431,7 +1492,7 @@ export class MapRenderer {
    * @param {{ x: number, y: number, w: number, h: number }} dst
    */
   drawFlame(pos, dst) {
-    const seed = variant(pos);
+    const seed = this.tileVariant(pos);
     const half = Math.max(8, Math.floor(dst.w / 2));
     const corner = { x: dst.x + dst.w - half, y: dst.y, w: half, h: half };
     if (
@@ -1588,7 +1649,7 @@ export class MapRenderer {
       attitude === 'friendly' ? 'GREEN' : attitude === 'neutral' ? 'YELLOW' : 'RED';
     if (this.atlas?.name === 'ASCIITileset') {
       this.drawSymbol(monster.glyph || 'Z', dst, attColor, asciiAtt, true);
-    } else if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, variant(pos), 0)) {
+    } else if (!this.atlas || !this.atlas.draw(this.ctx, id, dst, this.tileVariant(pos), 0)) {
       this.drawCenteredText(dst, monster.glyph || 'Z', attColor, 0.65);
     }
     const barW = Math.max(8, Math.min(dst.w - 4, Math.round(dst.w * 0.58)));

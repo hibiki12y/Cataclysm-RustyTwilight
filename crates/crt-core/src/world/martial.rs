@@ -439,6 +439,24 @@ impl<'a> World<'a> {
         Ok(())
     }
 
+    /// A prompted attack overrides automatic or fixed techniques for exactly
+    /// one strike. Buffs, counters and weapon wear belong to the real attack.
+    pub fn strike_once(&mut self, dir: Direction, id: Option<&str>) -> Result<Outcome> {
+        ensure!(
+            self.martial_selection_enabled(),
+            "technique selection disabled"
+        );
+        let arts = self.arts.as_ref().context("martial arts disabled")?;
+        let saved = (arts.style.clone(), arts.attack.clone(), arts.selection);
+        self.set_technique(id)?;
+        let outcome = self.apply(crate::Action::Step(dir));
+        if let Some(arts) = self.arts.as_mut().filter(|arts| arts.style == saved.0) {
+            arts.attack = saved.1;
+            arts.selection = saved.2;
+        }
+        Ok(outcome)
+    }
+
     pub fn active_technique(&self) -> Option<&'a Technique> {
         self.technique_for(self.weapon())
     }

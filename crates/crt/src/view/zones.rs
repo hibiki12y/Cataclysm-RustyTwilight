@@ -14,6 +14,7 @@ use super::{
     Language,
 };
 use crate::controls::{panels::Edit, PanelMenu, Session};
+mod manager;
 
 pub(crate) const ID: &str = "zones";
 /// The action of the list that sorts loot.
@@ -43,6 +44,17 @@ pub(crate) fn data<'g>(game: &'g Session) -> Option<&'g LootCatalog> {
 }
 
 impl Language {
+    /// Installed translations take priority over the shared Korean loot names.
+    pub(super) fn inventory_category_label<'a>(self, id: &str, source: &'a str) -> &'a str {
+        if let Some(name) = self.lookup_inline(source, None, None) {
+            return name;
+        }
+        if self.korean() {
+            return korean_inventory_category(id, source).map_or(source, |[name, _]| name);
+        }
+        source
+    }
+
     pub(crate) fn zone_kind(self, kind: &ZoneType) -> &str {
         if let Some(found) = self.lookup_inline(&kind.name, None, None) {
             return found;
@@ -276,8 +288,10 @@ fn shown<'g>(game: &'g Session, menu: &PanelMenu) -> Option<&'g LootZone> {
     let world = &game.mission.world;
     match menu.row {
         // The row of a new zone has no squares yet.
-        Some(row) => world.loot_zone(row).filter(|zone| zone.yours()),
-        None => world.loot_zones().find(|zone| zone.yours()),
+        Some(row) => world
+            .loot_zone(row)
+            .filter(|zone| menu.shows_zone(game, zone)),
+        None => world.loot_zones().find(|zone| menu.shows_zone(game, zone)),
     }
 }
 
@@ -347,9 +361,23 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         row.terms = vec![zone.kind().to_owned()];
         row
     };
+    let scenario = game.mission.scenario_world();
+    let own = || {
+        world
+            .loot_zones()
+            .filter(|zone| menu.shows_zone(game, zone))
+    };
     let chosen = shown(game, menu);
-    list.marks = chosen.map_or(Vec::new(), |zone| marks(game, zone));
-    let own = || world.loot_zones().filter(|zone| zone.yours());
+    if scenario {
+        if let Some(id) = menu.editing_zone() {
+            if let Some(zone) = own().find(|zone| zone.id() == id) {
+                return manager::editor(game, menu, zone, language);
+            }
+        }
+        manager::overlays(game, menu, chosen, &mut list);
+    } else {
+        list.marks = chosen.map_or(Vec::new(), |zone| marks(game, zone));
+    }
     let edit = menu
         .edit
         .as_ref()
@@ -361,17 +389,39 @@ pub(crate) fn content(game: &Session, menu: &PanelMenu, language: Language) -> L
         return list;
     }
     list.rows = own().map(row).collect();
+    // An older checkpoint can already have a new zone's first corner
+    // selected without an Add page in its saved menu.
+    let drawing = menu.cursor.is_some() && menu.row.is_some_and(|id| world.loot_zone(id).is_none());
+    if scenario && !menu.picking_zone_type() && !drawing {
+        manager::actions(game, menu, chosen, &mut list, language);
+        return list;
+    }
     list.rows.extend(kinds(data).into_iter().map(|kind| {
         let name = language.zone_kind(kind);
-        let mut row = PanelRow::new(
-            world.next_loot_zone(&kind.id),
-            ["+", tr("새 구역", "new zone"), name],
-        );
-        let about = tr("칸을 골라 새 구역을 만듭니다.", &kind.description);
-        row.detail = about.to_owned();
+        let id = world.next_loot_zone(&kind.id);
+        let mut row = if scenario {
+            PanelRow::new(id, [name])
+        } else {
+            PanelRow::new(id, ["+", tr("새 구역", "new zone"), name])
+        };
+        row.detail = if scenario {
+            language.translate_inline_owned(
+                &kind.description,
+                None,
+                None,
+                Some("이 구역 종류를 선택합니다."),
+            )
+        } else {
+            tr("칸을 골라 새 구역을 만듭니다.", &kind.description).to_owned()
+        };
         row.terms = vec![kind.id.clone()];
         row
     }));
+    if scenario {
+        list.title = tr("구역 종류 선택", "Select zone type").into();
+        list.action('.', tr("선택", "Select"));
+        return list;
+    }
     // Only what works on the chosen row. A new zone has only its squares.
     if let Some(zone) = chosen {
         list.action('.', tr("칸 고르기", "Squares"));
@@ -426,6 +476,61 @@ fn sorting(game: &Session, chosen: Option<u64>, list: &mut ListPanel, language: 
             }
         }
     }
+}
+
+/// The first name is the inventory label from BN's Korean catalog
+/// (5c6e836688), the second the corresponding loot zone name. Search
+/// accepts both. Match each stock id and source so a mod can change either.
+pub(crate) fn korean_inventory_category(id: &str, source: &str) -> Option<[&'static str; 2]> {
+    let (zone, label) = match (id, source) {
+        ("guns", "GUNS") => ("LOOT_GUNS", None),
+        ("magazines", "MAGAZINES") => ("LOOT_MAGAZINES", None),
+        ("ammo", "AMMO") => ("LOOT_AMMO", None),
+        ("weapons", "WEAPONS") => ("LOOT_WEAPONS", None),
+        ("tools", "OTHER TOOLS") => ("LOOT_TOOLS", None),
+        ("tools_entry", "ENTRY TOOLS") => ("LOOT_ENTRY_TOOLS", Some("진입 도구")),
+        ("tools_workshop", "WORKSHOP TOOLS") => ("LOOT_WORKSHOP_TOOLS", None),
+        ("tools_cooking", "COOKING TOOLS") => ("LOOT_COOKING_TOOLS", None),
+        ("tools_chemistry", "CHEMISTRY TOOLS") => ("LOOT_CHEMISTRY_TOOLS", None),
+        ("tools_farming", "FARM TOOLS") => ("LOOT_FARM_TOOLS", Some("농장 도구")),
+        ("deployables", "DEPLOYABLES") => ("LOOT_DEPLOYABLES", Some("설치형")),
+        ("electronics", "ELECTRONICS") => ("LOOT_ELECTRONICS", Some("전자제품")),
+        ("clothing", "CLOTHING") => ("LOOT_CLOTHING", None),
+        ("food", "FOOD") => ("LOOT_FOOD", Some("식품")),
+        ("cooking_ingredients", "COOKING INGREDIENTS") => ("LOOT_COOKING_INGREDIENTS", None),
+        ("drugs", "DRUGS") => ("LOOT_DRUGS", Some("약물")),
+        ("books", "BOOKS") => ("LOOT_BOOKS", Some("서적")),
+        ("spellbooks", "SPELLBOOKS") => ("LOOT_SPELLBOOKS", Some("주문책")),
+        ("mods", "MODS") => ("LOOT_MODS", Some("개조부품")),
+        ("mutagen", "MUTAGENS") => ("LOOT_MUTAGENS", Some("뮤타젠")),
+        ("bionics", "BIONICS") => ("LOOT_BIONICS", Some("바이오닉")),
+        ("veh_parts", "VEHICLE PARTS") => ("LOOT_VEHICLE_PARTS", None),
+        ("other", "OTHER") => ("LOOT_OTHER", None),
+        ("fuel", "FUEL") => ("LOOT_FUEL", None),
+        ("seeds", "SEEDS") => ("LOOT_SEEDS", None),
+        ("chems", "CHEMICAL STUFF") => ("LOOT_CHEMICAL", Some("화학 재료")),
+        ("battery", "BATTERIES") => ("LOOT_BATTERY", None),
+        ("spare_parts", "SPARE PARTS") => ("LOOT_SPARE_PARTS", None),
+        ("scrap_metal", "METAL SCRAP") => ("LOOT_SCRAP_METAL", None),
+        ("scrap_electronics", "ELECTRONIC SCRAP") => ("LOOT_SCRAP_ELECTRONICS", Some("폐전자제품")),
+        ("scrap_fabric", "FABRICS") => ("LOOT_SCRAP_FABRIC", Some("직물")),
+        ("scrap_wood", "WOOD SCRAP") => ("LOOT_SCRAP_WOOD", Some("폐목재")),
+        ("scrap_plastic", "PLASTIC SCRAP") => ("LOOT_SCRAP_PLASTIC", Some("폐플라스틱")),
+        ("scrap_ceramics", "CERAMIC SCRAP") => ("LOOT_SCRAP_CERAMICS", Some("폐세라믹")),
+        ("scrap_glass", "GLASS SCRAP") => ("LOOT_SCRAP_GLASS", Some("폐유리")),
+        ("valuables", "VALUABLES") => ("LOOT_VALUABLES", None),
+        ("rocks", "ROCKS") => ("LOOT_ROCKS", Some("암석")),
+        ("soil", "SOIL") => ("LOOT_SOIL", None),
+        ("container", "CONTAINERS") => ("LOOT_CONTAINERS", Some("저장용기")),
+        ("artifacts", "ARTIFACTS") => ("LOOT_ARTIFACTS", Some("아티팩트")),
+        ("maps", "MAPS") => ("LOOT_MAP", None),
+        ("ITEMS_WORN", "ITEMS WORN") => return Some(["장비 물품"; 2]),
+        ("WEAPON_HELD", "WEAPON HELD") => return Some(["장비 무기"; 2]),
+        ("MISC_USABLES", "USABLE THINGS") => return Some(["사용 가능한 물품"; 2]),
+        _ => return None,
+    };
+    let shared = korean(zone)?.strip_prefix("물품: ")?;
+    Some([label.unwrap_or(shared), shared])
 }
 
 /// The data has English names only. A kind from a mod keeps its own name.

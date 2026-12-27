@@ -1,0 +1,407 @@
+use super::{Item, World};
+use crate::{catalog::checkout::data, Action, Cell, Map, Outcome, Point, Survivor, Wave};
+
+fn kind(name: &str) -> Item {
+    data().item_kind(name).unwrap()
+}
+
+fn armed(names: &[&str]) -> World<'static> {
+    let floor = Cell {
+        terrain: data().terrain("t_floor").unwrap(),
+        furniture: None,
+    };
+    let map = Map::from_cells(data(), 8, 5, vec![floor; 40]);
+    let mut w = World::new(map, Point { x: 1, y: 2 }).unwrap();
+    w.enable_wave(Wave::CURRENT).unwrap();
+    w.set_survivor(Survivor::new(data())).unwrap();
+    w.enable_injuries().unwrap();
+    w.enable_combat().unwrap();
+    w.enable_ranged().unwrap();
+    w.seed_combat(42);
+    for &id in names {
+        w.give_starting_item(kind(id)).unwrap();
+    }
+    w.wield_starting_item(1).unwrap();
+    w
+}
+
+fn saved(w: &World<'_>) -> serde_json::Value {
+    serde_json::to_value(w.snapshot().unwrap()).unwrap()
+}
+
+fn resume(start: &World<'static>, w: &World<'_>) -> World<'static> {
+    let mut next = start.clone();
+    next.restore_snapshot(
+        &serde_json::from_value(saved(w)).unwrap(),
+        |_| unreachable!(),
+    )
+    .unwrap();
+    next
+}
+
+/// Two identical guns and packs must stay distinct. Choose the second pack,
+/// save before reloading and check that only that pack loses a real round.
+#[test]
+fn preference_belongs_to_the_gun_and_pack() {
+    let start = armed(&[
+        "remington_870",
+        "remington_870",
+        "shot_00",
+        "shot_00",
+        "9mm",
+    ]);
+    let mut w = start.clone();
+    let old = saved(&w);
+    assert!(!old.to_string().contains("preferred_ammo"));
+    assert_eq!(
+        w.default_ammo_sources()
+            .iter()
+            .map(|s| s.id)
+            .collect::<Vec<_>>(),
+        [3, 4]
+    );
+    assert!(w.select_default_ammo(4).unwrap());
+    assert_eq!(w.elapsed_moves(), 0);
+    assert_eq!(w.preferred_ammo(2), None);
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 0);
+    let chosen = saved(&w);
+    for id in [0, 1, 2, 5, u64::MAX] {
+        assert!(w.select_default_ammo(id).is_err());
+        assert_eq!(saved(&w), chosen);
+    }
+    let mut restored = resume(&start, &w);
+    let rounds = restored.loose_rounds(4).unwrap();
+    assert_eq!(restored.preferred_ammo(1), Some(4));
+    assert_eq!(restored.apply(Action::Reload), Outcome::Reloaded);
+    assert_eq!(restored.loose_rounds(3), Some(rounds));
+    assert_eq!(restored.loose_rounds(4), Some(rounds - 1));
+    assert_eq!(restored.wielded_ranged().unwrap().rounds, 1);
+    assert!(!w.select_default_ammo(4).unwrap());
+    assert_eq!(saved(&w), old);
+    assert_eq!(saved(&resume(&start, &w)), old);
+}
+
+/// An empty magazine is a valid preference, even before the survivor has
+/// rounds. A failed reload cannot install it or spend any moves.
+#[test]
+fn preferred_magazine_waits_for_ammo_and_survives_insertion() {
+    let start = armed(&["glock_19", "glockmag", "glockmag", "stanag30"]);
+    let mut w = start.clone();
+    assert!(w.select_default_ammo(3).unwrap());
+    assert!(w.select_default_ammo(4).is_err());
+    let before = saved(&w);
+    assert_eq!(w.apply(Action::Reload), Outcome::NoAmmo);
+    assert_eq!(saved(&w), before);
+    w.give_starting_item(kind("9mm")).unwrap();
+    assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+    assert_eq!(w.wielded_ranged().unwrap().magazine_id, Some(3));
+    let mut restored = resume(&start, &w);
+    assert_eq!(restored.preferred_ammo(1), Some(3));
+    assert_eq!(restored.apply(Action::Unload), Outcome::Unloaded);
+    assert_eq!(restored.magazine_load(3), Some((kind("9mm"), 15)));
+    assert_eq!(restored.apply(Action::Reload), Outcome::Reloaded);
+    assert_eq!(restored.wielded_ranged().unwrap().magazine_id, Some(3));
+}
+
+/// The bow preview and shooting must agree on a quivered or loose arrow.
+/// Consuming a selected pack clears it and restores normal draw order.
+#[test]
+fn reload_and_shoot_obeys_the_selected_pack() {
+    let mut w = armed(&["shortbow", "quiver", "arrow_wood", "arrow_wood"]);
+    w.load_bandolier(2, 3, 1).unwrap();
+    let (held, _) = w.bandolier_load(2).unwrap();
+    assert!(w
+        .default_ammo_sources()
+        .iter()
+        .any(|s| s.id == held && s.bandolier.is_some()));
+    let before = w.loose_rounds(4).unwrap();
+    w.select_default_ammo(4).unwrap();
+    assert_eq!(w.wielded_ranged().unwrap().ammo, Some(kind("arrow_wood")));
+    assert_eq!(w.consume_round(), Some(kind("arrow_wood")));
+    assert_eq!(w.loose_rounds(4), Some(before - 1));
+    assert_eq!(w.bandolier_load(2), Some((held, 1)));
+    w.select_default_ammo(held).unwrap();
+    assert_eq!(w.consume_round(), Some(kind("arrow_wood")));
+    assert_eq!(w.bandolier_load(2), None);
+    assert_eq!(w.preferred_ammo(1), None);
+    assert_eq!(w.consume_round(), Some(kind("arrow_wood")));
+}
+
+/// A preference may be for the next load. Select slugs while buckshot is
+/// still in the gun, then unload and verify that the following shot uses slugs.
+#[test]
+fn a_preference_cannot_mix_rounds_or_use_a_dropped_pack() {
+    let start = armed(&["remington_870", "shot_00", "shot_slug"]);
+    let mut w = start.clone();
+    assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+    w.select_default_ammo(3).unwrap();
+    let slugs = w.loose_rounds(3);
+    assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+    assert_eq!(w.wielded_ranged().unwrap().ammo, Some(kind("shot_00")));
+    assert_eq!(w.loose_rounds(3), slugs);
+    assert_eq!(w.apply(Action::Unload), Outcome::Unloaded);
+    let mut dropped = w.clone();
+    assert_eq!(
+        dropped.place_carried(3, 1, dropped.player()),
+        Outcome::Dropped(kind("shot_slug"))
+    );
+    assert!(dropped.select_default_ammo(3).is_err());
+    let mut dropped = resume(&start, &dropped);
+    assert_eq!(dropped.apply(Action::Reload), Outcome::Reloaded);
+    assert_eq!(
+        dropped.wielded_ranged().unwrap().ammo,
+        Some(kind("shot_00"))
+    );
+    assert_eq!(dropped.loose_rounds(3), slugs);
+    assert_eq!(w.apply(Action::Reload), Outcome::Reloaded);
+    assert_eq!(w.wielded_ranged().unwrap().ammo, Some(kind("shot_slug")));
+    assert_eq!(w.apply(Action::Shoot(Point { x: 4, y: 2 })), Outcome::Fired);
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 0);
+}
+
+/// Corrupted references must fail atomically. Point a saved preference at
+/// its own weapon, another caliber or an unallocated id and restore it.
+#[test]
+fn invalid_saved_ammo_sources_cannot_replace_the_current_inventory() {
+    let mut w = armed(&["remington_870", "shot_00", "9mm"]);
+    w.select_default_ammo(2).unwrap();
+    let before = saved(&w);
+    for id in [0, 1, 3, u64::MAX] {
+        let mut changed = before.clone();
+        changed["inventory"]["carried"][0]["preferred_ammo"] = id.into();
+        let state = serde_json::from_value(changed).unwrap();
+        assert!(w.restore_snapshot(&state, |_| unreachable!()).is_err());
+        assert_eq!(saved(&w), before);
+    }
+}
+
+/// Fill just the selected magazine from one of two identical packs. Inserting
+/// it into a stowed pistol and ejecting it must leave the wielded gun alone.
+#[test]
+fn manual_reload_names_every_physical_item_and_charges_each_operation_once() {
+    let start = armed(&["glock_19", "glock_19", "glockmag", "glockmag", "9mm", "9mm"]);
+    let mut w = start.clone();
+    let all = w.loose_rounds(5).unwrap();
+    let mass = w.load().weight_mg;
+    assert_eq!(
+        w.ammo_targets().iter().map(|t| t.id).collect::<Vec<_>>(),
+        [1, 2, 3, 4]
+    );
+    let options = w.reload_offers(4);
+    assert_eq!(
+        options.iter().map(|o| o.source.id).collect::<Vec<_>>(),
+        [5, 6]
+    );
+    assert_eq!(options[0].quantity, 15);
+    let raw = w.handling_cost(4).unwrap() + 100 + 2 * w.round_handling(kind("9mm"), 3) + 300;
+    let elapsed = w.elapsed_cost(raw);
+    assert_eq!(w.reload_selected(4, 6, Some(3)).unwrap(), raw);
+    assert_eq!(w.elapsed_moves(), u64::from(elapsed));
+    assert_eq!(w.magazine_load(3), None);
+    assert_eq!(w.magazine_load(4), Some((kind("9mm"), 3)));
+    assert_eq!(w.loose_rounds(5), Some(all));
+    assert_eq!(w.loose_rounds(6), Some(all - 3));
+    let mut w = resume(&start, &w);
+    let choices = w.reload_offers(2);
+    assert_eq!(choices[0].source.id, 4);
+    assert!(choices[0].insert && choices[1].insert);
+    let before = w.elapsed_moves();
+    let cost = w.elapsed_cost(choices[0].moves);
+    assert_eq!(w.reload_selected(2, 4, None).unwrap(), choices[0].moves);
+    assert_eq!(w.elapsed_moves() - before, u64::from(cost));
+    assert_eq!(w.wielded_ranged().unwrap().magazine_id, None);
+    assert_eq!(w.ranged_weapon(2).unwrap().magazine_id, Some(4));
+    assert_eq!(w.load().weight_mg, mass);
+    let mut w = resume(&start, &w);
+    assert_eq!(w.unload_selected(2).unwrap(), 56);
+    assert_eq!(w.magazine_load(4), Some((kind("9mm"), 3)));
+    let saved_before = saved(&w);
+    assert!(w.unload_selected(1).is_err());
+    assert!(w.unload_selected(2).is_err());
+    assert_eq!(saved(&w), saved_before);
+    w.reload_selected(3, 5, Some(7)).unwrap();
+    assert_eq!(w.unload_selected(3).unwrap(), 200);
+    assert_eq!(w.magazine_load(3), None);
+    assert_eq!(w.magazine_load(4), Some((kind("9mm"), 3)));
+    assert_eq!(w.load().weight_mg, mass);
+}
+
+/// Load a pistol with an empty magazine, top it off in place, and swap it.
+/// Reject wrong calibers, bogus ids and excessive quantities without changes.
+#[test]
+fn explicit_magazine_swap_and_rejected_choices_are_atomic() {
+    let start = armed(&["glock_19", "glockmag", "glockmag", "9mm", "223", "stanag30"]);
+    let mut w = start.clone();
+    for (target, source, count) in [
+        (1, 4, None),
+        (1, 6, None),
+        (1, 2, Some(1)),
+        (2, 5, None),
+        (2, 4, Some(0)),
+        (2, 4, Some(16)),
+        (0, 2, None),
+        (u64::MAX, 4, None),
+    ] {
+        let before = saved(&w);
+        assert!(w.reload_selected(target, source, count).is_err());
+        assert_eq!(saved(&w), before);
+    }
+    assert_eq!(w.reload_selected(1, 2, None).unwrap(), 224);
+    assert_eq!(w.wielded_ranged().unwrap().magazine_id, Some(2));
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 0);
+    w.reload_selected(1, 4, Some(4)).unwrap();
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 4);
+    w.reload_selected(3, 4, Some(6)).unwrap();
+    w.reload_selected(1, 3, None).unwrap();
+    assert_eq!(w.magazine_load(2), Some((kind("9mm"), 4)));
+    assert_eq!(w.wielded_ranged().unwrap().magazine_id, Some(3));
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 6);
+    let mut w = resume(&start, &w);
+    let before = saved(&w);
+    assert!(w.unload_selected(3).is_err());
+    assert_eq!(saved(&w), before);
+    w.unload_selected(1).unwrap();
+    assert_eq!(w.magazine_load(3), Some((kind("9mm"), 6)));
+}
+
+/// A bow's reload command chooses the next arrow without drawing it. A tired
+/// survivor still has to pay the draw cost and cannot bypass it with reload.
+#[test]
+fn manual_bow_reload_cannot_bypass_the_draw() {
+    let mut w = armed(&["shortbow", "arrow_wood", "arrow_wood"]);
+    let shot = Point { x: 3, y: 2 };
+    let before = w.shot_preview(shot).unwrap();
+    let arrows = w.loose_rounds(3);
+    assert!(w.reload_offers(1).iter().all(|o| o.moves == 0));
+    assert_eq!(w.reload_selected(1, 3, None).unwrap(), 0);
+    assert_eq!(w.preferred_ammo(1), Some(3));
+    assert_eq!(w.loose_rounds(3), arrows);
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 0);
+    assert_eq!(w.shot_preview(shot).unwrap(), before);
+    w.survivor.as_mut().unwrap().stamina = 0;
+    assert_eq!(w.reload_selected(1, 3, None).unwrap(), 0);
+    assert_eq!(w.preferred_ammo(1), None);
+    assert_eq!(w.elapsed_moves(), 0);
+    assert_eq!(w.shot_preview(shot), Err(Outcome::TooTired));
+}
+
+/// A nearby pile can be used only while it stays reachable and unclaimed.
+/// Reload from the second physical pack; its neighbor and position survive.
+#[test]
+fn manual_reload_checks_floor_ownership_range_and_the_selected_pack() {
+    let mut w = armed(&["remington_870"]);
+    let near = Point { x: 2, y: 2 };
+    let far = Point { x: 3, y: 2 };
+    w.place_item(near, kind("shot_00"), 2).unwrap();
+    let remote = w.place_single_by_id(far, "shot_00").unwrap();
+    let all = w.loose_rounds(3).unwrap();
+    assert_eq!(
+        w.reload_offers(1)
+            .iter()
+            .map(|o| o.source.id)
+            .collect::<Vec<_>>(),
+        [2, 3]
+    );
+    w.set_item_owner(3, Some("free_merchants")).unwrap();
+    let before = saved(&w);
+    assert!(w.reload_selected(1, 3, None).is_err());
+    assert!(w.reload_selected(1, remote, None).is_err());
+    assert_eq!(saved(&w), before);
+    w.set_item_owner(3, None).unwrap();
+    assert_eq!(w.reload_selected(1, 3, None).unwrap(), 280);
+    assert_eq!(w.loose_rounds(2), Some(all));
+    assert_eq!(w.loose_rounds(3), Some(all - 1));
+    assert_eq!(w.instance(3).unwrap().position, Some(near));
+    assert_eq!(w.wielded_ranged().unwrap().rounds, 1);
+}
+
+/// Obtain a reachable floor magazine for loading, leave a distant one alone,
+/// then eject the loaded magazine to the floor when inventory has no room.
+#[test]
+fn a_selected_floor_magazine_keeps_its_identity_and_contents() {
+    let start = armed(&["glock_19", "9mm"]);
+    let mut w = start.clone();
+    let near = Point { x: 2, y: 2 };
+    let far = Point { x: 3, y: 2 };
+    let id = w.place_single_by_id(near, "glockmag").unwrap();
+    let remote = w.place_single_by_id(far, "glockmag").unwrap();
+    assert!(w.reload_selected(remote, 2, Some(2)).is_err());
+    w.reload_selected(id, 2, Some(2)).unwrap();
+    assert_eq!(w.instance(id).unwrap().position, None);
+    assert_eq!(w.magazine_load(id), Some((kind("9mm"), 2)));
+    let mut w = resume(&start, &w);
+    w.reload_selected(1, id, None).unwrap();
+    w.set_manual_pickup(true);
+    w.unload_selected(1).unwrap();
+    assert_eq!(w.instance(id).unwrap().position, Some(w.player()));
+    assert_eq!(w.magazine_load(id), Some((kind("9mm"), 2)));
+    assert_eq!(w.instance(remote).unwrap().position, Some(far));
+    w.unload_selected(id).unwrap();
+    assert_eq!(w.magazine_load(id), None);
+    assert_eq!(w.instance(id).unwrap().position, Some(w.player()));
+    assert!(w
+        .ground_instances_at(w.player())
+        .any(|it| w.loose_rounds(it.id) == Some(2)));
+}
+
+/// A real Masterkey accepts one shell per action. Charging or emptying its
+/// own barrel must not change the installed rifle magazine or the fire mode.
+#[test]
+fn manual_reload_can_name_an_underbarrel_gun() {
+    let mut start = armed(&["m4a1", "masterkey", "shot_00", "stanag30", "223"]);
+    start.prepare_gun_mods().unwrap();
+    start.prepare_advanced_gun_mods().unwrap();
+    start.install_mod(1, 2);
+    let mut w = start.clone();
+    w.reload_selected(4, 5, Some(6)).unwrap();
+    w.reload_selected(1, 4, None).unwrap();
+    let rifle = w.wielded_ranged().unwrap();
+    let mode = w.wielded_fire_mode().map(str::to_owned);
+    let targets = w.ammo_targets();
+    assert!(targets
+        .iter()
+        .any(|t| t.host == 1 && t.id == 2 && t.capacity == 4));
+    let offers = w.reload_offers(2);
+    assert_eq!(offers.len(), 1);
+    assert_eq!((offers[0].source.id, offers[0].quantity), (3, 1));
+    assert!(w.reload_selected(2, 3, Some(2)).is_err());
+    w.reload_selected(2, 3, None).unwrap();
+    assert_eq!(w.auxiliary_guns(1)[0].rounds, 1);
+    let mut w = resume(&start, &w);
+    w.unload_selected(2).unwrap();
+    assert_eq!(w.auxiliary_guns(1)[0].rounds, 0);
+    assert_eq!(w.wielded_ranged(), Some(rifle));
+    assert_eq!(w.wielded_fire_mode(), mode.as_deref());
+}
+
+/// Install the second charged battery in a flashlight. An inactive tool must
+/// use that cell first, keep its charge on reload and return the same id.
+#[test]
+fn manual_tool_reload_uses_the_real_nested_power_source() {
+    let start = armed(&[
+        "glock_19",
+        "flashlight",
+        "light_battery_cell",
+        "light_battery_cell",
+        "heavy_battery_cell",
+    ]);
+    let mut w = start.clone();
+    w.set_initial_charge(3, 40).unwrap();
+    w.set_initial_charge(4, 23).unwrap();
+    assert!(w.can_load_tool_cell(2));
+    assert!(w.tool_cell_offer(2, 5).is_none());
+    let (charge, moves) = w.tool_cell_offer(2, 4).unwrap();
+    assert_eq!(charge, 23);
+    assert_eq!(w.load_tool_cell(2, 4).unwrap(), moves);
+    assert!(!w.can_load_tool_cell(2));
+    assert_eq!(w.power(2), Some((4, 23)));
+    assert_eq!(w.instance(4), None);
+    let mut w = resume(&start, &w);
+    assert!(w.drain(4, 5));
+    assert_eq!(w.removable_tool_cell(2).unwrap().0, 4);
+    w.unload_tool_cell(2).unwrap();
+    assert_eq!(w.battery(3).unwrap().charges, 40);
+    assert_eq!(w.battery(4).unwrap().charges, 18);
+    assert!(w.instance(4).is_some());
+    assert_eq!(w.removable_tool_cell(2), None);
+}

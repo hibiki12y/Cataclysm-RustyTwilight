@@ -1,6 +1,7 @@
 //! Adjacent site work. Only the selected blueprint needs a physical
 //! requirements preview, even on a map with hundreds of available plans.
 
+pub(crate) mod browser;
 mod takedown;
 mod work;
 pub(crate) use takedown::takedown_block_text;
@@ -459,6 +460,9 @@ impl View {
         let game = &session.mission;
         let world = &game.world;
         let menu = &session.homestead;
+        if menu.browsing() {
+            return self.construction_panel(session, cols, rows);
+        }
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);
         let width = usize::from(cols.saturating_sub(4));

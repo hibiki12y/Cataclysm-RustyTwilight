@@ -1,0 +1,221 @@
+//! The web inventory shares the terminal's filter, page, physical ids and
+//! action cursor. Only the selected item needs a full BN description.
+use crt_core::{Described, ItemInstance, Named};
+use serde::Serialize;
+
+use crate::{
+    client::Command,
+    controls::{Mode, Session, Sort},
+    view::{actions::ActionItem, View},
+};
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct InventorySheet {
+    title: &'static str,
+    order: Sort,
+    by_category: bool,
+    filter: String,
+    total: usize,
+    selected: Option<usize>,
+    offset: usize,
+    rows: Vec<InventoryRow>,
+    shortcuts: Vec<ActionItem>,
+    details: Option<InventoryDetails>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct InventoryRow {
+    id: String,
+    name: String,
+    source: &'static str,
+    category: String,
+    quantity: String,
+    weight_mg: u64,
+    volume_ml: u64,
+    favorite: bool,
+    letter: Option<char>,
+    pick: Option<Command>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct InventoryDetails {
+    cursor: Option<usize>,
+    count: Option<u16>,
+    description: String,
+    lines: Vec<String>,
+}
+
+impl View {
+    fn inventory_row(&self, session: &Session, it: ItemInstance) -> InventoryRow {
+        let game = &session.mission;
+        let world = &game.world;
+        let (weight_mg, volume_ml) = world.dimensions(it);
+        let (source, category) = if let Some(at) = it.position {
+            let direction = self
+                .language
+                .direction_commands()
+                .into_iter()
+                .find(|(dir, _)| world.player().neighbor(*dir) == Some(at))
+                .map_or(self.language.text("여기", "Here"), |(_, label)| label);
+            ("ground", direction.to_owned())
+        } else {
+            let source = if world.weapon_instance() == Some(it.id) {
+                "wielded"
+            } else if it.equipped {
+                "worn"
+            } else {
+                "bag"
+            };
+            let category = world
+                .inventory_group(it.id)
+                .map(|(id, name)| self.language.inventory_category_label(id, name))
+                .unwrap_or(self.language.text("기타", "Other"));
+            (source, category.to_owned())
+        };
+        InventoryRow {
+            id: it.id.to_string(),
+            name: self.line_name(game, it),
+            source,
+            category,
+            quantity: self.item_quantity(game, it),
+            weight_mg,
+            volume_ml,
+            favorite: world.item_favorite(it.id),
+            letter: world.item_letter(it.id),
+            pick: session.item_action().map(|action| Command::Action {
+                id: format!("inventory/{action}/{}", it.id),
+            }),
+        }
+    }
+
+    fn inventory_details(&self, session: &Session, it: ItemInstance) -> InventoryDetails {
+        let game = &session.mission;
+        let world = &game.world;
+        let data = world.map().catalog();
+        let lang = self.language;
+        let id = world.item_id(it.kind);
+        let description = data
+            .description_entry(Described::Item, id)
+            .map(|(text, context)| {
+                lang.description_text(text, context)
+                    .chars()
+                    .take(4096)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut lines = Vec::new();
+        if let Some(def) = world.item_definition(it.kind) {
+            let materials: Vec<_> = def
+                .materials
+                .iter()
+                .take(12)
+                .map(|id| lang.named(data, Named::Material, id))
+                .collect();
+            if !materials.is_empty() {
+                lines.push(format!(
+                    "{}  {}",
+                    lang.text("재료", "Material"),
+                    materials.join(", ")
+                ));
+            }
+        }
+        if let Some(owner) = world
+            .item_owner(it.id)
+            .or_else(|| it.position.and_then(|at| world.land_owner(at)))
+        {
+            lines.push(format!(
+                "{}  {}",
+                lang.text("소유", "Owner"),
+                lang.faction_name(world, owner)
+            ));
+        }
+        if let Some(status) = self
+            .weapon_status(game, it.id, 160)
+            .or_else(|| self.armor_status(game, it.id, 160))
+        {
+            let status = status.trim();
+            lines.push(
+                status
+                    .strip_prefix(&format!("#{}", it.id))
+                    .unwrap_or(status)
+                    .trim()
+                    .into(),
+            );
+        }
+        lines.extend(self.liquid_label(game, it.id));
+        if let Some(food) = world.food(it.id) {
+            lines.extend(
+                self.food_details(world, it.id, food, 160)
+                    .into_iter()
+                    .map(|text| text.trim().replacen("! ", "", 1)),
+            );
+        }
+        let note = self.note(world, it.id);
+        if !note.is_empty() {
+            lines.push(note.trim().to_owned());
+        }
+        InventoryDetails {
+            cursor: session.menu.detail_cursor(),
+            count: session.menu.count,
+            description,
+            lines,
+        }
+    }
+
+    pub(crate) fn inventory_sheet(&self, session: &Session) -> Option<Box<InventorySheet>> {
+        let menu = &session.menu;
+        if !session.mission.scenario_world()
+            || session.mode != Mode::Carried
+            || (session.item_action().is_none() && !menu.editing)
+        {
+            return None;
+        }
+        let title = menu.selector_title(self.language)?;
+        let items = menu.rows(&session.mission.world, session.mode);
+        let selected = menu.index(&items);
+        let page = Self::item_page_size(session, &items);
+        let offset = selected.unwrap_or_default() / page * page;
+        let rows = items
+            .iter()
+            .skip(offset)
+            .take(page)
+            .map(|&it| self.inventory_row(session, it))
+            .collect();
+        let shortcuts = selected
+            .into_iter()
+            .flat_map(|index| {
+                let it = items[index];
+                session
+                    .inventory_shortcuts(it)
+                    .into_iter()
+                    .map(move |(key, verb)| {
+                        let label = match verb {
+                            "wear" => self.language.text("착용", "Wear"),
+                            "wield" => self.language.text("손에 들기", "Wield"),
+                            "favorite" => self.language.text("즐겨찾기 추가", "Add favorite"),
+                            _ => self.language.text("즐겨찾기 해제", "Remove favorite"),
+                        };
+                        ActionItem {
+                            key: Some(key),
+                            label: label.to_owned(),
+                            pick: Command::Action {
+                                id: format!("inventory/inventory/{}/{verb}", it.id),
+                            },
+                        }
+                    })
+            })
+            .collect();
+        Some(Box::new(InventorySheet {
+            title,
+            order: menu.sort,
+            by_category: menu.by_category,
+            filter: menu.filter.clone(),
+            total: items.len(),
+            selected,
+            offset,
+            rows,
+            shortcuts,
+            details: selected.map(|index| self.inventory_details(session, items[index])),
+        }))
+    }
+}

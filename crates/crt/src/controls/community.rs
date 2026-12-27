@@ -4,6 +4,8 @@
 mod accost;
 pub(crate) mod control;
 mod dialogue;
+mod journal;
+pub(crate) use journal::{MissionEntry, MissionTab};
 mod markers;
 pub(crate) mod orders;
 mod trade;
@@ -144,8 +146,10 @@ pub struct CommunityReport {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CommunityMenu {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) journal: Option<MissionTab>,
     pub npc: usize,
-    #[serde(skip_serializing_if = "first_quest")]
+    #[serde(skip_serializing_if = "first_row")]
     pub quest_index: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     reading: Option<Reading>,
@@ -155,6 +159,11 @@ pub struct CommunityMenu {
     pub cat_direction: Option<Direction>,
     pub input: CommunityInput,
     pub index: usize,
+    /// BN keeps a separate cursor for each side of the open trade.
+    #[serde(skip_serializing_if = "first_row")]
+    other_trade_index: usize,
+    #[serde(skip_serializing_if = "trade::Filters::is_empty")]
+    trade_filters: trade::Filters,
     typing: bool,
     /// The lesson makes the survivor a class and waits for Y or N.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -171,7 +180,7 @@ pub struct CommunityMenu {
     pub lua: Option<crt_core::mods::LuaConversation>,
 }
 
-fn first_quest(index: &usize) -> bool {
+fn first_row(index: &usize) -> bool {
     *index == 0
 }
 
@@ -251,6 +260,9 @@ impl CommunityMenu {
     }
 
     pub fn selected<'a>(&self, world: &'a World) -> Option<&'a Npc> {
+        if self.journal.is_some() {
+            return None;
+        }
         Self::neighbors(world).nth(self.npc)
     }
 
@@ -323,7 +335,7 @@ impl CommunityMenu {
         rows
     }
 
-    pub fn goods(&self, world: &World, npc: &Npc) -> Vec<TradeRow> {
+    fn all_goods(&self, world: &World, npc: &Npc) -> Vec<TradeRow> {
         if !world.npc_in_reach(npc) {
             return Vec::new();
         }
@@ -554,6 +566,16 @@ impl CommunityMenu {
         if game.phase.finished() || !world.community_enabled() || game.campaign.is_none() {
             return false;
         }
+        if let Some(tab) = self.journal {
+            return game.scenario_world()
+                && self.index < tab.entries(world).count().max(1)
+                && *self
+                    == Self {
+                        journal: Some(tab),
+                        index: self.index,
+                        ..Self::default()
+                    };
+        }
         if let Some(accost) = self.accost {
             let selected = self.selected(world);
             if self.field || !selected.is_some_and(|npc| accost.possible(world, npc.id)) {
@@ -674,8 +696,21 @@ impl CommunityMenu {
         {
             return false;
         }
-        if !self.valid_draft(world, npc) {
+        if !self.valid_trade_filters(game) || !self.valid_draft(world, npc) {
             return false;
+        }
+        if self.other_trade_index != 0 {
+            if !game.scenario_world() || !self.drafting(world) {
+                return false;
+            }
+            let mut opposite = Self {
+                input: self.other_trade_side(),
+                ..self.clone()
+            };
+            opposite.trade_filters.switch();
+            if self.other_trade_index >= opposite.goods(world, npc).len() {
+                return false;
+            }
         }
         if self.confirm && self.lockout(world, npc).is_none() {
             return false;
@@ -857,6 +892,17 @@ impl Session<'_> {
         Ok(())
     }
     pub(super) fn community_key(&mut self, key: char) -> Result<()> {
+        if let Some(tab) = self.community.journal {
+            return self.journal_key(tab, key);
+        }
+        // Tab and Shift+Tab switch the two trade lists. Resolve them before
+        // the conversation processes a change of partner or closes Lua.
+        let trading = self.mission.scenario_world() && self.community.drafting(&self.mission.world);
+        let key = if trading && matches!(key, '[' | ']') {
+            self.community.other_trade_side().key()
+        } else {
+            key
+        };
         use CommunityInput::*;
         #[cfg(feature = "lua")]
         if let Some(lua) = &self.community.lua {
@@ -897,8 +943,12 @@ impl Session<'_> {
         } else {
             key
         };
-        if let Some(result) = self.accost_key(key) {
-            return result;
+        // Attack, disarm and steal belong to Talk. Still allow answers
+        // to questions already pending in a checkpoint from an older game.
+        if !trading || self.community.accost.is_some() {
+            if let Some(result) = self.accost_key(key) {
+                return result;
+            }
         }
         if let Some(result) = self.draft_key(key) {
             return result;
@@ -1263,6 +1313,9 @@ impl Session<'_> {
         let menu = &self.community;
         let world = &self.mission.world;
         let mut info = json!(menu);
+        if menu.journal.is_some() {
+            return info;
+        }
         if let Some(npc) = menu.selected(world).filter(|_| menu.drafting(world)) {
             info["deal"] = json!({"chosen": menu.draft(), "quote": menu.quote(world, npc)});
         }

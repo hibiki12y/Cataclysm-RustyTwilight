@@ -16,10 +16,6 @@ use super::{
 use crate::controls::{NativeMissionHint, Session};
 use crate::mission::{Mission, SIDES};
 
-/// Half the width of the text viewport. The revealed area is independent
-/// of the viewport and stays centered on the original spawn after moving.
-const CHART_RADIUS: i32 = 15;
-
 fn initially_known(
     origin: Option<[i32; 3]>,
     [x, y, z]: [i32; 3],
@@ -58,39 +54,31 @@ impl<'g, 'a> ScenarioAtlas<'g, 'a> {
         }
     }
 
-    fn seen(&self, [x, y, z]: [i32; 3]) -> bool {
+    fn seen(&self, at: [i32; 3]) -> bool {
         let world = &self.game.world;
-        let map = world.map();
-        let Some([sx, sy, floor]) = map.absolute_position(Point { x: 0, y: 0 }) else {
+        if world.remembered_overmap_tile(at) {
+            return true;
+        }
+        let Some([xs, mut ys]) = world.map().overmap_tile_bounds(at) else {
             return false;
         };
-        if floor != z {
-            return false;
-        }
-        let span = |tile, start, limit| {
-            let side = i64::from(SECTOR_SIZE);
-            let first = i64::from(tile) * side - i64::from(start);
-            let edge = |n: i64| n.clamp(0, i64::from(limit)) as u16;
-            edge(first)..edge(first + side)
-        };
-        let xs = span(x, sx, map.width());
-        let mut ys = span(y, sy, map.height());
-        if xs.is_empty() || ys.is_empty() {
-            return false;
-        }
-        // Reading the map at spawn normally needs no additional sight pass.
         let gaze = self.gaze.get_or_init(|| world.gaze());
-        ys.any(|y| {
-            xs.clone().any(|x| {
-                let at = Point { x, y };
-                world.remembered(at).is_some() || gaze.sees(at)
-            })
-        })
+        ys.any(|y| xs.clone().any(|x| gaze.sees(Point { x, y })))
+    }
+
+    /// The sidebar follows the survivor even while the large map is panned.
+    pub(super) fn tile(&self, lang: Language, dx: i32, dy: i32) -> Option<AtlasTile<'g>> {
+        self.tile_at(lang, self.here, dx, dy)
     }
 
     /// Both displays consult this same visibility check before naming a tile.
-    pub(super) fn tile(&self, lang: Language, dx: i32, dy: i32) -> Option<AtlasTile<'g>> {
-        let [cx, cy, z] = self.here;
+    fn tile_at(
+        &self,
+        lang: Language,
+        [cx, cy, z]: [i32; 3],
+        dx: i32,
+        dy: i32,
+    ) -> Option<AtlasTile<'g>> {
         let at = [cx.checked_add(dx)?, cy.checked_add(dy)?, z];
         let world = &self.game.world;
         let id = world.scenario_terrain(at)?;
@@ -346,28 +334,39 @@ fn padded(text: &str, width: usize) -> String {
 }
 
 impl View {
-    /// Current-floor overmap with a key for the terrains actually visible.
-    /// Keep the survivor centered even at a negative absolute coordinate.
-    fn scenario_chart(&self, game: &Mission, cols: u16, rows: u16) -> Vec<String> {
+    /// Fit an odd number of columns and rows around the inspection cursor.
+    /// Panning never changes the survivor's position or the revealed area.
+    fn scenario_chart(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
+        let game = &session.mission;
         let lang = self.language;
         let atlas = ScenarioAtlas::new(game);
+        let center @ [x, y, z] = session.overmap_center();
+        let unseen = AtlasTile::marker(lang.text("미탐색", "Unexplored"), '#', 8);
+        let focus = atlas.tile_at(lang, center, 0, 0).unwrap_or(unseen);
+        let step = if session.overmap_fast {
+            format!("  ×{}", session.overmap_step())
+        } else {
+            String::new()
+        };
         let header = format!(
-            "{}   {}",
+            "{}   ({x},{y}) Z{z:+}{step}  {}",
             lang.text("지역 지도", "OVERMAP"),
-            self.region_title(game)
+            focus.name,
         );
         let mut lines = vec![self.paint(AMBER, fit_name(&header, usize::from(cols)))];
-        let radius = i32::from(rows.saturating_sub(7) / 2).min(CHART_RADIUS);
-        let unseen = AtlasTile::marker(lang.text("미확인", "Unexplored"), '#', 8);
+        // Reserve twenty columns for the legend, three rows for the frame
+        // header, one for the cursor and one for the controls.
+        let radius_x = i32::from(cols.saturating_sub(21) / 2).min(90);
+        let radius_y = i32::from(rows.saturating_sub(6) / 2).min(90);
         let mut legend = vec![
             AtlasTile::marker(lang.text("현재 위치", "You"), '@', AMBER),
             unseen,
         ];
         let mut grid = Vec::new();
-        for dy in -radius..=radius {
+        for dy in -radius_y..=radius_y {
             let mut row = String::new();
-            for dx in -CHART_RADIUS..=CHART_RADIUS {
-                let tile = atlas.tile(lang, dx, dy).unwrap_or(unseen);
+            for dx in -radius_x..=radius_x {
+                let mut tile = atlas.tile_at(lang, center, dx, dy).unwrap_or(unseen);
                 if tile.target {
                     if !legend.iter().any(|entry| entry.target) {
                         legend.insert(
@@ -381,11 +380,15 @@ impl View {
                 } else if tile.glyph != '@' && !legend.iter().any(|entry| entry.name == tile.name) {
                     legend.push(tile);
                 }
+                if dx == 0 && dy == 0 {
+                    tile.bg = Some(4);
+                    tile.fg = if tile.glyph == '@' { AMBER } else { 15 };
+                }
                 row.push_str(&tile.paint(self));
             }
             grid.push(row);
         }
-        let space = usize::from(cols).saturating_sub(36);
+        let space = usize::from(cols).saturating_sub((radius_x * 2 + 1) as usize + 5);
         for (row, tile) in grid.iter_mut().zip(legend) {
             row.push_str(&format!(
                 "   {} {}",
@@ -394,17 +397,16 @@ impl View {
             ));
         }
         lines.extend(grid);
-        lines.push(
-            if game.world.community_enabled() && !game.phase.finished() {
-                lang.text(
-                    "m / Esc  지도 닫기   M 임무",
-                    "m / Esc  Close map   M missions",
-                )
-            } else {
-                lang.text("m / Esc  지도 닫기", "m / Esc  Close map")
-            }
-            .to_owned(),
-        );
+        let mut keys = lang
+            .text(
+                "m / Esc 닫기  방향키 이동  0 중심  f 고속  < > 층",
+                "m / Esc close  Arrows pan  0 center  f fast  < > floor",
+            )
+            .to_owned();
+        if game.world.community_enabled() && !game.phase.finished() && cols >= 68 {
+            keys.push_str(lang.text("  M 임무", "  M missions"));
+        }
+        lines.push(fit_name(&keys, usize::from(cols)));
         lines
     }
 
@@ -742,7 +744,7 @@ impl View {
         let tr = |ko, en| self.language.text(ko, en);
         let game = &session.mission;
         if game.scenario_world() {
-            return self.scenario_chart(game, cols, rows);
+            return self.scenario_chart(session, cols, rows);
         }
         let here = game.region_coord();
         let player = game.world.player();
@@ -1166,14 +1168,8 @@ mod atlas_tests {
         assert!(!known([i32::MAX, i32::MIN, 0]));
     }
 
-    /// Start in a real shelter. The action list, overmap, minimap, and HUD
-    /// must agree on the current terrain without offering old region gates.
-    #[test]
-    fn scenario_map_uses_actual_overmap_terrain_and_no_exit_shortcuts() {
-        use crate::client::status::Status;
-        use crate::view::{marks::Shape, snapshot::Snapshot};
+    fn shelter() -> Session<'static> {
         use crt_core::character::CharacterOptions;
-        use unicode_width::UnicodeWidthStr;
 
         let (data, maps) = crate::client::tests::checkout();
         let character = CharacterOptions {
@@ -1190,7 +1186,85 @@ mod atlas_tests {
             character: Some(&character),
             ..Default::default()
         };
-        let mut game = Session::new(start.build(data, Some(maps)).unwrap());
+        Session::new(start.build(data, Some(maps)).unwrap())
+    }
+
+    /// Inspect a distant floor, then reopen the map. Only the large view
+    /// should move, and neither panning nor unseen terrain can affect play.
+    #[test]
+    fn scenario_map_inspection_preserves_position_visibility_and_time() {
+        use crate::client::status::Status;
+        use crate::view::{screen::plain, snapshot::Snapshot};
+
+        let mut game = shelter();
+        let [x, y] = game.mission.world.atlas_position();
+        let start = [x, y, 0];
+        let now = game.mission.world.elapsed_moves();
+        let snapshot = |g: &Session| Snapshot::new(g, Status::default(), Language::En);
+        game.key('m').unwrap();
+        let centered = snapshot(&game);
+        assert_eq!(centered.screen.body.len(), 31);
+        let row = plain(&centered.screen.body[15].line);
+        assert_eq!(row.chars().nth(31), Some('@'));
+        assert_eq!(row.chars().nth(62), Some('#'));
+        assert_eq!(game.overmap_center(), start);
+        game.key('u').unwrap();
+        assert_eq!(game.overmap_center(), [x + 1, y - 1, 0]);
+        let panned = snapshot(&game);
+        let row = plain(&panned.screen.body[16].line);
+        assert_eq!(row.chars().nth(30), Some('@'));
+        assert_eq!(centered.overmap_mini, panned.overmap_mini);
+        game.key('f').unwrap();
+        game.key('4').unwrap();
+        assert_eq!(game.overmap_center(), [x - 4, y - 1, 0]);
+        game.key('>').unwrap();
+        assert_eq!(game.overmap_center(), [x - 4, y - 1, -1]);
+        for _ in 0..12 {
+            game.key('>').unwrap();
+        }
+        assert_eq!(game.overmap_center(), [x - 4, y - 1, -10]);
+        let below = snapshot(&game);
+        let title = plain(&below.screen.body[0].line);
+        assert!(
+            title.contains("Z-10") && title.contains("Unexplored"),
+            "{title}"
+        );
+        let row = plain(&below.screen.body[15].line);
+        assert!(row.starts_with(&"#".repeat(63)));
+        assert!(below.screen.body[15]
+            .line
+            .iter()
+            .any(|span| span.text == "#" && span.bg == Some(4)));
+        assert_eq!(centered.overmap_mini, below.overmap_mini);
+        for _ in 0..22 {
+            game.key('<').unwrap();
+        }
+        assert_eq!(game.overmap_center(), [x - 4, y - 1, 10]);
+        assert!(game.key('g').is_err());
+        assert_eq!(game.overmap_center(), [x - 4, y - 1, 10]);
+        game.key('0').unwrap();
+        assert_eq!(game.overmap_center(), start);
+        assert_eq!(game.overmap_step(), 5);
+        game.key('j').unwrap();
+        game.cancel();
+        game.key('m').unwrap();
+        assert_eq!(game.overmap_step(), 1);
+        assert_eq!(snapshot(&game).screen.body, centered.screen.body);
+        assert_eq!(game.mission.world.atlas_position(), [x, y]);
+        assert_eq!(game.mission.world.elapsed_moves(), now);
+        assert!(game.commands().is_empty());
+    }
+
+    /// Start in a real shelter. The action list, overmap, minimap, and HUD
+    /// must agree on the current terrain without offering old region gates.
+    #[test]
+    fn scenario_map_uses_actual_overmap_terrain_and_no_exit_shortcuts() {
+        use crate::client::status::Status;
+        use crate::view::{marks::Shape, snapshot::Snapshot};
+        use unicode_width::UnicodeWidthStr;
+
+        let mut game = shelter();
+        let data = game.mission.world.map().catalog();
         let [x, y] = game.mission.world.atlas_position();
         assert!(game.mission.scenario_world());
         assert!(super::exits(&game.mission).is_empty());
@@ -1211,13 +1285,13 @@ mod atlas_tests {
             assert_ne!(place.label, language.text("미확인", "Unknown"));
             let mini = snap.overmap_mini.unwrap();
             assert_eq!(mini.kind, "scenario");
-            assert_eq!(mini.tiles.len(), 25);
+            assert_eq!((mini.width, mini.height, mini.tiles.len()), (9, 9, 81));
             assert!(mini
                 .tiles
                 .iter()
                 .all(|tile| tile.mapped && tile.label.is_some()));
             for tile in mini.tiles.iter().filter(|tile| !tile.here && !tile.target) {
-                let at = [x + i32::from(tile.x) - 2, y + i32::from(tile.y) - 2, 0];
+                let at = [x + i32::from(tile.x) - 4, y + i32::from(tile.y) - 4, 0];
                 let id = game.mission.world.scenario_terrain(at).unwrap();
                 let (_, glyph, ink) = data.overmap_display(id).unwrap();
                 let (fg, bg) = super::map_colors(ink);
@@ -1227,7 +1301,7 @@ mod atlas_tests {
                     "{id}"
                 );
             }
-            let tile = &mini.tiles[12];
+            let tile = &mini.tiles[40];
             assert!(tile.here && tile.glyph == '@');
             assert_eq!(tile.label.as_deref(), Some(place.label.as_str()));
         }

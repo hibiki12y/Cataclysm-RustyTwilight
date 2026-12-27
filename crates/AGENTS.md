@@ -70,8 +70,22 @@
   shelter still restores its scavenger. At seed 27, check bridge shapes after
   placing special driveways. At seed 42, check the dark side of an evac
   shelter wall, open and close the east curtain and remove it only once.
+  Verify the titles and tabs of M and C in the browser. The mission journal
+  and survivor dialogue share a mode and require different contents.
   Restart a solo container with both slots present and verify it offers
   Continue before loading either one.
+- At a scenario boundary, check both sides before and after a crossing,
+  reload and compare the visible terrain with memory on each floor.
+  Exercise the browser keys and action menu against the same BN bindings.
+  Reconnect to a fully explored window under the browser message limit.
+  Compare the reconstructed cells, including compact memories, on both sides.
+  Pan and zoom with a note on another floor. Check the cursor and clock,
+  resume the note and ensure the spectator receives neither text nor position.
+  Select inventory rows after a category switch using the new order. Compare
+  Korean and English category filters, including excluded terms, on the same ids.
+  Check both replay and checkpoint validation after changing training.
+  To place an item under the survivor in a test, give it and then drop it.
+  Record dynamic monster births and reload both before and after a kill.
 - Compare the New Game keys with `src/main_menu.cpp` and `src/newcharacter.cpp`.
   R opens the rolled character for editing. D and O enter play directly when
   the slot is empty. Cancel a delayed roll, check an existing save and repeat

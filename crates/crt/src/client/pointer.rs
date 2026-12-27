@@ -10,7 +10,7 @@ use crate::controls::{step_key, CommunityMenu, Mode, Session, VehicleMenu};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Act {
     Command(Command),
-    Preview(Point),
+    Preview { at: Point, window: bool },
     Aim(Point),
     Inspect(char, u64),
 }
@@ -87,18 +87,23 @@ fn select(game: &Session, walk: Option<&Walk>, at: Point) -> Option<Act> {
         return Some(Act::key(key));
     }
     if game.mode == Mode::Move && !game.mission.phase.finished() {
-        if walk.is_some_and(|walk| walk.target == at) {
+        if walk.is_some_and(|walk| walk.targets_local(at)) {
             return Some(Act::Command(Command::Walk {}));
         }
         if let Some(action) = interaction(world, at, false) {
             return Some(action);
         }
         if !near {
-            return Some(Act::Preview(at));
+            return Some(Act::Preview { at, window: false });
         }
     }
     if dx == 0 && dy == 0 {
         return Some(Act::key('.'));
+    }
+    // A directional click can spend moves. Route it through the same key
+    // as an arrow so the client also performs any autosave that is due.
+    if game.choosing_adjacent() {
+        return near.then(|| Act::key(keypad(dx, dy)));
     }
     if game.mode == Mode::Aim || cursor.is_some() {
         return Some(Act::Aim(at));

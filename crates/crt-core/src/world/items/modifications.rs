@@ -360,6 +360,12 @@ impl<'a> World<'a> {
                 Outcome::GunModInstalled(kind)
             }
         };
+        if self
+            .preferred_ammo(weapon)
+            .is_some_and(|source| !self.preference_fits(weapon, source))
+        {
+            self.items.ammo.preferred.remove(&weapon);
+        }
         Ok((outcome, moves))
     }
 }

@@ -351,6 +351,50 @@ fn an_egg_sack_gives_eggs_and_sometimes_spiders() {
     }
 }
 
+/// Harvest each kind of egg sack until spiders appear. A campaign must
+/// rebuild the whole brood from the empty room and reject forged births.
+#[test]
+fn spiderlings_survive_a_save() {
+    for (furniture, species) in [
+        ("f_egg_sackbw", "mon_spider_widow_giant_s"),
+        ("f_egg_sackcs", "mon_spider_cellar_giant_s"),
+        ("f_egg_sackws", "mon_spider_web_s"),
+    ] {
+        let mut fresh = sack(furniture);
+        fresh.enable_lifecycle(42).unwrap();
+        let world = (1..=12)
+            .find_map(|wait| {
+                let mut trial = fresh.clone();
+                trial.advance_time(100 * wait).unwrap();
+                let offer = pick(&trial, "egg_sack", "");
+                run(&mut trial, offer);
+                (!trial.monsters().is_empty()).then_some(trial)
+            })
+            .expect("a brood of spiderlings");
+        assert!(world.monsters().iter().all(|m| m.kind.id() == species));
+        let copy = reload(&world, fresh.clone());
+        assert_eq!(copy.monsters(), world.monsters());
+        let good = saved(&world);
+        let births = &good["lifecycle"]["zones"][world.active_zone()]["births"];
+        assert_eq!(births.as_array().unwrap().len(), world.monsters().len());
+        for (key, value) in [
+            ("kind", "mon_zombie"),
+            ("side", "Friendly"),
+            ("cause", "exhumed"),
+            ("maker", "mon_spider_web"),
+        ] {
+            let mut edited = good.clone();
+            edited["lifecycle"]["zones"][world.active_zone()]["births"][0][key] = json!(value);
+            let snapshot = serde_json::from_value(edited).unwrap();
+            let error = fresh
+                .clone()
+                .restore_snapshot(&snapshot, |_| unreachable!())
+                .unwrap_err();
+            assert_eq!(error.root_cause().to_string(), "impossible birth", "{key}");
+        }
+    }
+}
+
 fn workstation() -> World<'static> {
     let map: MapSpec = serde_json::from_value(json!({
         "rows": ["..B...", "..E...", "..G..."],

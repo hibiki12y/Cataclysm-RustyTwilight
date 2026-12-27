@@ -1,0 +1,621 @@
+//! BN's reload and unload selectors share a physical target list. A second
+//! page chooses the ammunition, the item to stow, or the other vessel.
+//! Only the final physical ids and quantity belong to the replay.
+#[cfg(test)]
+mod tests;
+
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::{gates, Action, Item, Outcome, World};
+
+use crate::{
+    controls::{
+        gear::COUNT,
+        panels::{After, Deed, PanelDef, PanelMenu, Step},
+        Session,
+    },
+    messages::Message,
+    view::{
+        gear::kind_name,
+        marks::Tone,
+        panels::{ListPanel, PanelRow},
+        seconds, Language,
+    },
+};
+
+pub(in crate::controls) const RELOAD: PanelDef = PanelDef {
+    id: "reload-item",
+    key: None,
+    label: ("재장전", "Reload item"),
+    available: |game| {
+        game.mission.scenario_world()
+            && !game.mission.phase.finished()
+            && game.mission.world.hp() > 0
+            && !game
+                .mission
+                .world
+                .boarded_vehicle()
+                .is_some_and(|v| v.speed != 0)
+    },
+    open: |_| Step::Free,
+    content: |game, menu, language| list(&game.mission.world, menu, language, true),
+    choose: |game, row, deed| choose(game, row, deed, true),
+};
+
+pub(in crate::controls) const UNLOAD: PanelDef = PanelDef {
+    id: "unload-item",
+    label: ("내용물 꺼내기", "Unload item"),
+    content: |game, menu, language| list(&game.mission.world, menu, language, false),
+    choose: |game, row, deed| choose(game, row, deed, false),
+    ..RELOAD
+};
+
+// Two 26-bit ids fit exactly in a browser number. The first page uses
+// just the target, the second page always names both physical items.
+const RADIX: u64 = 1 << 26;
+const ROUNDS: &str = "rounds";
+
+fn pair(target: u64, source: u64) -> Option<u64> {
+    ((1..RADIX).contains(&target) && (1..RADIX).contains(&source)).then(|| target * RADIX + source)
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Task {
+    Load,
+    Select,
+    Eject,
+    Empty,
+    Store,
+    FillBandolier,
+    InsertCell,
+    RemoveCell,
+    Refill,
+    Pour,
+}
+
+impl Task {
+    fn needs_source(self) -> bool {
+        !matches!(self, Self::Eject | Self::Empty | Self::RemoveCell)
+    }
+
+    fn label(self, lang: Language) -> &'static str {
+        let (ko, en) = match self {
+            Self::Load => ("장전", "Reload"),
+            Self::Select => ("기본 탄약 선택", "Choose default ammo"),
+            Self::Eject => ("탄창 분리", "Eject magazine"),
+            Self::Empty => ("비우기", "Unload"),
+            Self::Store => ("넣기", "Holster"),
+            Self::FillBandolier => ("채우기", "Store rounds"),
+            Self::InsertCell => ("전원 또는 연료 장착", "Insert battery or tank"),
+            Self::RemoveCell => ("전원 또는 연료 분리", "Remove battery or tank"),
+            Self::Refill => ("한 단위 채우기", "Refill one portion"),
+            Self::Pour => ("한 단위 따르기", "Pour one portion"),
+        };
+        lang.text(ko, en)
+    }
+}
+
+struct Target {
+    id: u64,
+    host: u64,
+    kind: Item,
+    task: Task,
+    contents: Option<Item>,
+    capacity: String,
+    moves: Option<u32>,
+}
+
+fn targets(world: &World, reload: bool) -> Vec<Target> {
+    let mut targets = Vec::new();
+    for t in world.ammo_targets() {
+        if (reload && !t.reload) || (!reload && t.unload_moves.is_none()) {
+            continue;
+        }
+        let task = match (reload, t.select_only, t.installed) {
+            (true, true, _) => Task::Select,
+            (true, false, _) => Task::Load,
+            (false, _, Some(_)) => Task::Eject,
+            _ => Task::Empty,
+        };
+        let capacity = if t.capacity > 0 {
+            format!("{}/{}", t.rounds, t.capacity)
+        } else {
+            String::new()
+        };
+        targets.push(Target {
+            id: t.id,
+            host: t.host,
+            kind: t.kind,
+            task,
+            contents: t.installed.or(t.ammo),
+            capacity,
+            moves: (!reload).then_some(t.unload_moves).flatten(),
+        });
+    }
+    let gear = world.in_wave(gates::ITEMS_HOLSTERS);
+    for it in world.reload_items() {
+        let carried = it.position.is_none() && world.weapon_instance() != Some(it.id);
+        let bandolier = gear.then(|| world.bandolier_spec(it.id)).flatten();
+        let holster = gear.then(|| world.holster_spec(it.id)).flatten();
+        let vessel = world.item_definition(it.kind).and_then(|d| d.container);
+        let mut target = Target {
+            id: it.id,
+            host: it.id,
+            kind: it.kind,
+            task: Task::Empty,
+            contents: None,
+            capacity: String::new(),
+            moves: None,
+        };
+        let removable = if reload {
+            None
+        } else {
+            world.removable_tool_cell(it.id)
+        };
+        if reload && world.can_load_tool_cell(it.id) {
+            target.task = Task::InsertCell;
+        } else if let Some((_, cell, moves)) = removable {
+            target.task = Task::RemoveCell;
+            target.contents = Some(cell);
+            target.moves = Some(moves);
+        } else if let Some(spec) = bandolier.as_ref().filter(|_| reload && carried) {
+            let rounds = world.bandolier_load(it.id).map_or(0, |(_, n)| n);
+            let capacity = spec.capacity;
+            if rounds >= capacity {
+                continue;
+            }
+            target.capacity = format!("{rounds}/{capacity}");
+            target.task = Task::FillBandolier;
+        } else if let Some(spec) = holster.as_ref().filter(|_| reload && carried) {
+            let held = world.nested(it.id).filter(|n| n.depth == 1).count();
+            let capacity = spec.multi;
+            if held >= capacity {
+                continue;
+            }
+            target.capacity = format!("{held}/{capacity}");
+            target.task = Task::Store;
+        } else if !reload
+            && (bandolier.is_some() || holster.is_some() || vessel.is_some())
+            && world.nested(it.id).next().is_some()
+        {
+            // BN's U charges handling per item for every solid container,
+            // including bandoliers with a separate, free use action.
+            let Ok(report) = world.empty_preview(it.id) else {
+                continue;
+            };
+            target.moves = Some(report.moves);
+            target.contents = report.items.first().map(|&(_, kind, _)| kind);
+            target.capacity = format!("×{}", report.items.len());
+        } else if vessel.is_some_and(|v| v.watertight) && !world.nested(it.id).any(|n| n.depth == 1)
+        {
+            let liquid = world.contents(it.id);
+            if !reload && liquid.is_none() {
+                continue;
+            }
+            if let Some(stack) = liquid {
+                if reload && world.remaining_charges(it.id, stack.kind) == 0 {
+                    continue;
+                }
+                target.contents = Some(stack.kind);
+                target.capacity = format!("×{}", stack.charges);
+            }
+            target.task = if reload { Task::Refill } else { Task::Pour };
+        } else {
+            continue;
+        }
+        if !targets.iter().any(|t| t.id == it.id) {
+            targets.push(target);
+        }
+    }
+    targets.retain(|t| (1..RADIX).contains(&t.id));
+    targets
+}
+
+struct Source {
+    id: u64,
+    kind: Item,
+    contents: Option<Item>,
+    bandolier: Option<Item>,
+    rounds: Option<u32>,
+    quantity: u16,
+    moves: Option<u32>,
+    selected: bool,
+    insert: bool,
+}
+
+fn sources(world: &World, target: &Target) -> Vec<Source> {
+    if matches!(target.task, Task::Load | Task::Select) {
+        return world
+            .reload_offers(target.id)
+            .into_iter()
+            .map(|offer| {
+                let source = offer.source;
+                Source {
+                    id: source.id,
+                    kind: source.kind,
+                    contents: source.ammo.filter(|kind| *kind != source.kind),
+                    bandolier: source.bandolier,
+                    rounds: Some(u32::from(source.rounds)),
+                    quantity: offer.quantity,
+                    moves: Some(offer.moves),
+                    selected: source.selected,
+                    insert: offer.insert,
+                }
+            })
+            .collect();
+    }
+    world
+        .reload_items()
+        .filter_map(|it| {
+            let mut source = Source {
+                id: it.id,
+                kind: it.kind,
+                contents: None,
+                bandolier: None,
+                rounds: None,
+                quantity: 1,
+                moves: None,
+                selected: false,
+                insert: false,
+            };
+            match target.task {
+                Task::Store => {
+                    if it.position.is_some()
+                        || it.equipped && world.weapon_instance() != Some(it.id)
+                        || !world.can_holster(target.id, it.id)
+                    {
+                        return None;
+                    }
+                }
+                Task::FillBandolier => {
+                    let room = world.bandolier_room(target.id, it.id).ok()?;
+                    source.quantity = u16::try_from(room).ok()?;
+                    source.rounds = world.loose_rounds(it.id).map(u32::from);
+                }
+                Task::InsertCell => {
+                    let (level, moves) = world.tool_cell_offer(target.id, it.id)?;
+                    source.rounds = Some(level);
+                    source.moves = Some(moves);
+                    source.insert = true;
+                }
+                Task::Refill | Task::Pour => {
+                    let (from, to) = if target.task == Task::Refill {
+                        (it.id, target.id)
+                    } else {
+                        (target.id, it.id)
+                    };
+                    let Outcome::Poured(liquid) = world.pour_preview(from, to) else {
+                        return None;
+                    };
+                    source.contents = Some(liquid);
+                }
+                _ => return None,
+            }
+            Some(source)
+        })
+        .collect()
+}
+
+fn place(lang: Language, world: &World, id: u64) -> String {
+    let Some(it) = world.instance(id) else {
+        return String::new();
+    };
+    if let Some(at) = it.position {
+        let here = world.player();
+        let x = i32::from(at.x) - i32::from(here.x);
+        let y = i32::from(at.y) - i32::from(here.y);
+        let arrow = match (x, y) {
+            (-1, -1) => "↖",
+            (0, -1) => "↑",
+            (1, -1) => "↗",
+            (-1, 0) => "←",
+            (1, 0) => "→",
+            (-1, 1) => "↙",
+            (0, 1) => "↓",
+            (1, 1) => "↘",
+            _ => "·",
+        };
+        format!("{} {arrow}", lang.text("바닥", "Ground"))
+    } else if world.weapon_instance() == Some(id) {
+        lang.text("손에 듦", "Wielded").to_owned()
+    } else if it.equipped {
+        lang.text("착용 중", "Worn").to_owned()
+    } else {
+        lang.text("소지품", "Inventory").to_owned()
+    }
+}
+
+fn price(lang: Language, world: &World, moves: u32) -> String {
+    let seconds = seconds(world.elapsed_cost(moves).into());
+    format!("{seconds}{}", lang.text("초", "s"))
+}
+
+fn list(world: &World, menu: &PanelMenu, lang: Language, reload: bool) -> ListPanel {
+    let def = if reload { &RELOAD } else { &UNLOAD };
+    let mut list = ListPanel::new(def.id, lang.text(def.label.0, def.label.1));
+    let targets = targets(world, reload);
+    if let Some(page) = menu.pages.last() {
+        if let Some(target) = targets
+            .iter()
+            .find(|t| t.id == page.key && t.task.needs_source())
+        {
+            source_page(&mut list, lang, world, menu, target);
+        }
+        return list;
+    }
+    list.empty = Some(
+        if reload {
+            lang.text("장전할 물건이 없습니다.", "You have nothing to reload.")
+        } else {
+            lang.text("비울 물건이 없습니다.", "You have nothing to unload.")
+        }
+        .to_owned(),
+    );
+    for target in targets {
+        let name = kind_name(lang, world, target.kind);
+        let mut row = PanelRow::new(
+            target.id,
+            [
+                format!("{name} #{}", target.id),
+                target.capacity,
+                place(lang, world, target.host),
+            ],
+        );
+        let task = target.task.label(lang);
+        let mut details = vec![task.to_owned()];
+        if target.host != target.id {
+            if let Some(host) = world.instance(target.host) {
+                details.push(kind_name(lang, world, host.kind).to_owned());
+            }
+        }
+        if let Some(contents) = target.contents {
+            details.push(kind_name(lang, world, contents).to_owned());
+        }
+        if let Some(moves) = target.moves {
+            details.push(price(lang, world, moves));
+        }
+        row.detail = details.join(" · ");
+        row.terms.push(world.item_id(target.kind).to_owned());
+        if menu.row.map_or(list.rows.is_empty(), |id| id == target.id) {
+            list.action(
+                '.',
+                if target.task.needs_source() {
+                    lang.text("선택", "Select")
+                } else {
+                    task
+                },
+            );
+        }
+        list.rows.push(row);
+    }
+    list
+}
+
+fn source_page(
+    list: &mut ListPanel,
+    lang: Language,
+    world: &World,
+    menu: &PanelMenu,
+    target: &Target,
+) {
+    let task = target.task.label(lang);
+    let name = kind_name(lang, world, target.kind);
+    list.title = format!("{task} · {name} #{}", target.id);
+    list.empty = Some(
+        match target.task {
+            Task::Select => lang.text("호환되는 탄약이 없습니다.", "No compatible ammunition."),
+            Task::Load => lang.text(
+                "맞는 탄약이나 탄창이 없습니다.",
+                "No compatible ammunition or magazines.",
+            ),
+            Task::Refill | Task::Pour => {
+                lang.text("옮겨 담을 수 없습니다.", "No compatible liquid transfer.")
+            }
+            _ => lang.text("넣을 물건이 없습니다.", "Nothing fits."),
+        }
+        .to_owned(),
+    );
+    for source in sources(world, target) {
+        let Some(id) = pair(target.id, source.id) else {
+            continue;
+        };
+        let mark = if source.selected { "* " } else { "" };
+        let item = kind_name(lang, world, source.kind);
+        let count = match source.rounds {
+            Some(0) => lang.text("비어 있음", "Empty").to_owned(),
+            Some(n) if source.insert || target.task == Task::Select => format!("×{n}"),
+            Some(n) => format!("×{} / {n}", source.quantity),
+            None => String::new(),
+        };
+        let place = source.bandolier.map_or_else(
+            || place(lang, world, source.id),
+            |kind| kind_name(lang, world, kind).to_owned(),
+        );
+        let mut row = PanelRow::new(id, [format!("{mark}{item} #{}", source.id), count, place]);
+        row.terms.push(world.item_id(source.kind).to_owned());
+        let action = match target.task {
+            Task::Select if source.selected => lang.text("기본 탄약 해제", "Clear preference"),
+            Task::Load if source.insert && target.contents.is_some() => {
+                lang.text("탄창 교체", "Swap magazine")
+            }
+            Task::Load if source.insert => lang.text("탄창 삽입", "Insert magazine"),
+            _ => task,
+        };
+        let mut details = vec![action.to_owned()];
+        if let Some(inside) = source.contents {
+            details.push(kind_name(lang, world, inside).to_owned());
+        }
+        if let Some(moves) = source.moves {
+            details.push(price(lang, world, moves));
+        }
+        row.detail = details.join(" · ");
+        if menu.row.map_or(list.rows.is_empty(), |at| at == id) {
+            list.action('.', action);
+            if source.quantity > 1 {
+                list.action(COUNT, lang.text("수량", "Quantity"));
+            }
+        }
+        list.rows.push(row);
+    }
+}
+
+fn choose(game: &mut Session, row: u64, deed: &Deed, reload: bool) -> Result<Step> {
+    let world = &mut game.mission.world;
+    let (id, other) = if row < RADIX {
+        (row, None)
+    } else {
+        (row / RADIX, Some(row % RADIX))
+    };
+    let target = targets(world, reload)
+        .into_iter()
+        .find(|t| t.id == id)
+        .context("no such target")?;
+    if other.is_none() && target.task.needs_source() {
+        ensure!(*deed == Deed::Act('.'), "choose a target");
+        return Ok(Step::Page(id));
+    }
+    ensure!(
+        other.is_some() == target.task.needs_source(),
+        "invalid target and source"
+    );
+    let source = other
+        .map(|other| {
+            sources(world, &target)
+                .into_iter()
+                .find(|s| s.id == other && pair(id, other) == Some(row))
+                .context("no such source")
+        })
+        .transpose()?;
+    let max = source.as_ref().map_or(1, |s| s.quantity);
+    let quantity = match deed {
+        Deed::Act('.') => None,
+        Deed::Act(COUNT) if max > 1 => {
+            return Ok(Step::Text {
+                field: ROUNDS,
+                label: ("장전할 수량", "Rounds to load"),
+                text: String::new(),
+                limit: 5,
+            })
+        }
+        Deed::Text { field, text } if max > 1 && field == ROUNDS && text.len() <= 5 => {
+            ensure!(text.bytes().all(|b| b.is_ascii_digit()), "invalid quantity");
+            let n = text.parse::<u16>()?;
+            ensure!(
+                (1..=max).contains(&n),
+                "quantity outside the available range"
+            );
+            Some(n)
+        }
+        _ => bail!("no such choice"),
+    };
+    let before = world.elapsed_moves();
+    let mut selected = false;
+    match target.task {
+        Task::Select | Task::Load => {
+            let source = other.context("choose ammunition")?;
+            world.reload_selected(id, source, quantity)?;
+            selected = world.preferred_ammo(id) == Some(source);
+        }
+        Task::Store => {
+            world.holster_item(id, other.context("choose an item")?)?;
+        }
+        Task::FillBandolier => {
+            world.load_bandolier(id, other.context("choose a pack")?, quantity.unwrap_or(max))?;
+        }
+        Task::InsertCell => {
+            world.load_tool_cell(id, other.context("choose a cell")?)?;
+        }
+        Task::RemoveCell => {
+            world.unload_tool_cell(id)?;
+        }
+        Task::Eject | Task::Empty => {
+            if world.nested(id).next().is_some() {
+                world.empty_container(id)?;
+            } else {
+                world.unload_selected(id)?;
+            }
+        }
+        Task::Refill | Task::Pour => {
+            let vessel = other.context("choose another vessel")?;
+            let (from, to) = if target.task == Task::Refill {
+                (vessel, id)
+            } else {
+                (id, vessel)
+            };
+            game.mission.apply(Action::Pour { from, to });
+            ensure!(
+                matches!(game.mission.last, Some((Outcome::Poured(_), _))),
+                "cannot pour this liquid"
+            );
+            return Ok(Step::Then(After::Map));
+        }
+    }
+    let elapsed = seconds(world.elapsed_moves() - before);
+    let ko = kind_name(Language::Ko, world, target.kind);
+    let en = kind_name(Language::En, world, target.kind);
+    let (ko, en) = match target.task {
+        Task::Select if selected => (
+            format!("{ko} 기본 탄약을 선택했습니다."),
+            format!("Selected default ammo for {en}."),
+        ),
+        Task::Select => (
+            format!("{ko} 기본 탄약을 해제했습니다."),
+            format!("Cleared ammo preferences for {en}."),
+        ),
+        Task::Store => (
+            format!("{ko}에 넣었습니다 ({elapsed}초)."),
+            format!("You stow the item in your {en} ({elapsed}s)."),
+        ),
+        Task::Load | Task::FillBandolier | Task::InsertCell => (
+            format!("{ko} 장전 완료 ({elapsed}초)."),
+            format!("You reload your {en} ({elapsed}s)."),
+        ),
+        _ => (
+            format!("{ko}에서 꺼냈습니다 ({elapsed}초)."),
+            format!("You unload your {en} ({elapsed}s)."),
+        ),
+    };
+    game.tell(Message::new(Tone::Plain, &ko, &en));
+    Ok(Step::Then(After::Map))
+}
+
+impl PanelMenu {
+    /// Do not resume a quantity prompt on a different gun or pack, even if
+    /// both items have the same translated names.
+    pub(in crate::controls) fn valid_ammo_view(&self, game: &Session) -> bool {
+        if self.id != RELOAD.id && self.id != UNLOAD.id {
+            return true;
+        }
+        if self.cursor.is_some() {
+            return false;
+        }
+        let world = &game.mission.world;
+        let targets = targets(world, self.id == RELOAD.id);
+        let edit = self.edit.as_ref().filter(|edit| !edit.is_filter());
+        match self.pages.as_slice() {
+            [] => {
+                edit.is_none()
+                    && self
+                        .row
+                        .map_or(true, |id| targets.iter().any(|t| t.id == id))
+            }
+            [page] if page.row == page.key => {
+                let Some(target) = targets
+                    .iter()
+                    .find(|t| t.id == page.key && t.task.needs_source())
+                else {
+                    return false;
+                };
+                let Some(row) = self.row else {
+                    return edit.is_none();
+                };
+                sources(world, target).iter().any(|s| {
+                    pair(target.id, s.id) == Some(row)
+                        && edit.map_or(true, |e| {
+                            s.quantity > 1 && e.field == ROUNDS && e.limit == 5
+                        })
+                })
+            }
+            _ => false,
+        }
+    }
+}

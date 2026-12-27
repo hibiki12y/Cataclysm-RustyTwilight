@@ -1,8 +1,8 @@
 //! The use menu: what the survivor can do with the carried items. The rules
 //! and their list are in `world::items::uses` of the core.
 use crate::messages::Message;
-use anyhow::{bail, Context, Result};
-use crt_core::{combat_tool_needs_square, Direction, ItemUse, CAMERA_WIPE_SLOT};
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::{combat_tool_needs_square, Direction, ItemUse, UseRule, World, CAMERA_WIPE_SLOT};
 
 use super::{
     care, gadget_uses,
@@ -31,6 +31,78 @@ pub(crate) const PANEL: PanelDef = PanelDef {
 };
 
 mod recreation;
+
+/// A shortcut may switch a reversible tool or read an instrument. Unknown
+/// uses, timers, remedies and anything that can start a fire need a choice.
+fn immediate_use(world: &World, it: &ItemUse) -> bool {
+    if it.denial.is_some() || it.one_way || world.fuse_burning(it.item) {
+        return false;
+    }
+    let UseRule::Transform(change) = &it.action.rule else {
+        return matches!(
+            it.action.action.as_str(),
+            "WEATHER_TOOL" | "weigh_self" | "RADGLOVE"
+        );
+    };
+    let data = world.map().catalog();
+    let Some(target) = data.item_definition(&change.target) else {
+        return false;
+    };
+    !change.set_timer
+        && change.countdown <= 0
+        && change.need_fire == 0
+        && change.target_charges.is_none()
+        && !target.flags.contains("BOMB")
+        && !target.flags.contains("DANGEROUS")
+        && (!change.active || target.flags.iter().any(|flag| flag.starts_with("LIGHT_")))
+        && target.uses.values().any(|action| {
+            matches!(&action.rule, UseRule::Transform(reverse)
+                if reverse.target == world.item_id(it.kind))
+        })
+}
+
+/// A holster, sewing tool or bandolier has a page in the same list as the
+/// ordinary use actions. It also makes an otherwise single action ambiguous.
+pub(super) fn gear_row(world: &World, id: u64) -> Option<u64> {
+    if world.sewing_spec(id).is_some()
+        || world.in_wave(crt_core::gates::ITEMS_HOLSTERS)
+            && (world.holster_spec(id).is_some() || world.bandolier_spec(id).is_some())
+    {
+        super::gear::entry_row(id)
+    } else {
+        None
+    }
+}
+
+impl Session<'_> {
+    /// Both inventory Activate and Apply wielded must keep the chosen copy.
+    /// Execute only an unambiguous safe action through normal panel history.
+    pub(crate) fn activate_item(&mut self, id: u64) -> Result<()> {
+        ensure!((PANEL.available)(self), "item use is unavailable");
+        let world = &self.mission.world;
+        ensure!(
+            world.instance(id).is_some_and(|it| it.position.is_none()),
+            "select a carried item"
+        );
+        let uses = world.item_uses();
+        let mut options = uses.iter().filter(|it| it.item == id);
+        let first = options.next();
+        let gear = gear_row(world, id);
+        let Some(selected) = first.and_then(row).or(gear) else {
+            return self.inspect_special_use(id);
+        };
+        if gear.is_none()
+            && options.next().is_none()
+            && first.is_some_and(|it| immediate_use(world, it))
+        {
+            self.cancel();
+            self.perform(&PANEL, selected, Deed::Act('.'))?;
+            return Ok(());
+        }
+        self.open_panel(PANEL.id)?;
+        self.pick(PANEL.id, selected, super::panels::SELECT)
+    }
+}
 
 /// Room for the actions of one item type. No item of BN has more than nine.
 const SLOTS: u64 = 64;

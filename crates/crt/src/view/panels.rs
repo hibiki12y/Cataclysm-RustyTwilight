@@ -20,7 +20,7 @@ use crate::{
     },
     mission::Mission,
 };
-use crt_core::Point;
+use crt_core::{EdgeCreature, Point};
 
 /// A list gives its title, rows, actions and marks. [`current`] adds the
 /// selection, the commands, the filter and the text field.
@@ -28,6 +28,9 @@ use crt_core::Point;
 pub(crate) struct ListPanel {
     pub id: &'static str,
     pub title: String,
+    /// A tab strip that the browser can navigate with the list's actions.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<ListTabs>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub filter: String,
     pub rows: Vec<PanelRow>,
@@ -48,6 +51,12 @@ pub(crate) struct ListPanel {
     pub whole: Vec<char>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct ListTabs {
+    pub labels: Vec<&'static str>,
+    pub active: usize,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub(crate) struct Passage {
     pub paragraphs: Vec<String>,
@@ -66,6 +75,7 @@ pub(crate) struct Passage {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct PanelRow {
+    #[serde(serialize_with = "crate::client::row_id::serialize")]
     pub id: u64,
     pub cells: Vec<String>,
     pub detail: String,
@@ -97,6 +107,7 @@ impl ListPanel {
         Self {
             id,
             title: title.into(),
+            tabs: None,
             filter: String::new(),
             rows: Vec::new(),
             actions: Vec::new(),
@@ -112,6 +123,37 @@ impl ListPanel {
     pub fn whole_action(&mut self, key: char, label: impl Into<String>) {
         self.action(key, label);
         self.whole.push(key);
+    }
+
+    pub(crate) fn tab_actions(&mut self, language: Language) {
+        self.whole_action('b', language.text("이전 탭", "Previous tab"));
+        self.whole_action('t', language.text("다음 탭", "Next tab"));
+    }
+
+    pub(crate) fn show_tabs(
+        &mut self,
+        names: &[(&'static str, &'static str)],
+        active: usize,
+        language: Language,
+    ) {
+        let labels: Vec<_> = names
+            .iter()
+            .map(|&(ko, en)| language.text(ko, en))
+            .collect();
+        self.title = labels
+            .iter()
+            .enumerate()
+            .map(|(i, &label)| {
+                if i == active {
+                    format!("[{label}]")
+                } else {
+                    label.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("  ");
+        self.tabs = Some(ListTabs { labels, active });
+        self.tab_actions(language);
     }
 
     /// Offer an action with one of the letters of `action_letter`. Enter
@@ -153,6 +195,14 @@ pub(crate) struct PreparedPanel {
 
 impl PreparedPanel {
     pub(crate) fn new(game: &Session, language: Language) -> Self {
+        Self::with_edges(game, language, None)
+    }
+
+    pub(super) fn with_edges(
+        game: &Session,
+        language: Language,
+        edges: Option<&[EdgeCreature]>,
+    ) -> Self {
         let cursor_marks = game.map_cursor().map(cursor_marks).unwrap_or_default();
         let (Some(menu), Some(def)) = (game.panel(), game.open_list()) else {
             return Self {
@@ -162,7 +212,7 @@ impl PreparedPanel {
             };
         };
         let (mut list, found, prebuilt_both, adjusted_menu) =
-            build_panel(def, game, menu, language);
+            build_panel_with_edges(def, game, menu, language, edges);
         let has_rows = !list.rows.is_empty();
         let mut marks = list.marks.clone();
         marks.extend(cursor_marks);
@@ -231,26 +281,54 @@ type PanelBuild = (
 /// Build the filtered rows once, reusing the `Ko`/`En` lists produced for
 /// filtering so paged dialogues never re-run `matches()` or `(def.content)`.
 fn build_panel(def: &PanelDef, game: &Session, menu: &PanelMenu, language: Language) -> PanelBuild {
+    build_panel_with_edges(def, game, menu, language, None)
+}
+
+/// A web snapshot already knows what is visible across the boundary. Reuse
+/// that answer even when a filter needs both languages or changes selection.
+fn build_panel_with_edges(
+    def: &PanelDef,
+    game: &Session,
+    menu: &PanelMenu,
+    language: Language,
+    edges: Option<&[EdgeCreature]>,
+) -> PanelBuild {
+    let content = |menu: &PanelMenu, language| {
+        if let Some(edges) = edges {
+            if def.id == crate::controls::look::LIST_ITEMS.id {
+                return crate::controls::look::nearby_with_edges(game, menu, language, edges);
+            }
+            if def.id == crate::controls::look::PANEL.id {
+                return super::look::list_with_edges(game, menu, language, edges);
+            }
+        }
+        (def.content)(game, menu, language)
+    };
     // The rows below a text field help to type. The filter must not hide them.
     if menu.edit.as_ref().is_some_and(|edit| !edit.is_filter()) {
-        return ((def.content)(game, menu, language), None, None, None);
+        return (content(menu, language), None, None, None);
     }
     let wanted = menu.filter.trim().to_lowercase();
     if wanted.is_empty() {
-        let mut list = (def.content)(game, menu, language);
+        let mut list = content(menu, language);
         let row = kept_row_id(menu, &list.rows);
         let adjusted = (menu.row != Some(row)).then(|| PanelMenu {
             row: Some(row),
             ..menu.clone()
         });
         if let Some(adjusted) = &adjusted {
-            list = (def.content)(game, adjusted, language);
+            list = content(adjusted, language);
         }
         return (list, None, None, adjusted);
     }
-    let mut ko = (def.content)(game, menu, Language::Ko);
-    let mut en = (def.content)(game, menu, Language::En);
+    let mut ko = content(menu, Language::Ko);
+    let mut en = content(menu, Language::En);
     let found = matched_ids([&ko, &en], &wanted);
+    let filtered = |menu, language| {
+        let mut list = content(menu, language);
+        list.rows.retain(|row| found.contains(&row.id));
+        list
+    };
     ko.rows.retain(|row| found.contains(&row.id));
     en.rows.retain(|row| found.contains(&row.id));
     let row = kept_row_id(menu, &ko.rows);
@@ -259,22 +337,22 @@ fn build_panel(def: &PanelDef, game: &Session, menu: &PanelMenu, language: Langu
         ..menu.clone()
     });
     if let Some(adjusted) = &adjusted {
-        ko = filtered_panel(def, game, adjusted, Language::Ko, Some(&found));
-        en = filtered_panel(def, game, adjusted, Language::En, Some(&found));
+        ko = filtered(adjusted, Language::Ko);
+        en = filtered(adjusted, Language::En);
     }
     let active = adjusted.as_ref().unwrap_or(menu);
     let (list, both) = if ko.passage.is_some() {
         let list = match language {
             Language::Ko => ko.clone(),
             Language::En => en.clone(),
-            Language::Loaded(_) => filtered_panel(def, game, active, language, Some(&found)),
+            Language::Loaded(_) => filtered(active, language),
         };
         (list, Some([ko, en]))
     } else {
         let list = match language {
             Language::Ko => ko,
             Language::En => en,
-            Language::Loaded(_) => filtered_panel(def, game, active, language, Some(&found)),
+            Language::Loaded(_) => filtered(active, language),
         };
         (list, None)
     };
@@ -1042,6 +1120,10 @@ impl View {
     }
 
     pub(super) fn cursor_task(&self, game: &Session, cursor: MapCursor, cols: u16) -> String {
+        let title = current(game, self.language).map_or(String::new(), |list| list.title);
+        if game.choosing_adjacent() {
+            return fit_name(&title, usize::from(cols.saturating_sub(1)));
+        }
         let task = match (cursor.area, cursor.anchor) {
             (false, _) => self.language.text("칸을 고르세요.", "Choose a square."),
             (true, None) => self
@@ -1051,13 +1133,35 @@ impl View {
                 .language
                 .text("반대쪽 모서리를 고르세요.", "Choose the opposite corner."),
         };
-        let title = current(game, self.language).map_or(String::new(), |list| list.title);
         let room = usize::from(cols).saturating_sub(task.width() + 5);
         format!("{}   {task}", fit_name(&title, room))
     }
 
-    pub(super) fn cursor_keys(&self) -> [String; 2] {
+    pub(super) fn cursor_keys(&self, game: &Session) -> [String; 2] {
         let tr = |ko, en| self.language.text(ko, en).to_owned();
+        if game.choosing_adjacent() {
+            let keys = if game
+                .panel()
+                .is_some_and(|m| matches!(m.id.as_str(), "peek" | "jump"))
+            {
+                tr(
+                    " 방향키로 옆 칸 선택   Esc 취소",
+                    " Arrows choose a neighbor   Esc cancel",
+                )
+            } else {
+                tr(
+                    " 방향키로 선택   5/Enter 현재 칸   Esc 취소",
+                    " Arrows choose   5/Enter here   Esc cancel",
+                )
+            };
+            return [
+                keys,
+                tr(
+                    " 인접한 칸을 클릭해도 됩니다.",
+                    " You can also click an adjacent square.",
+                ),
+            ];
+        }
         [
             tr(
                 " 방향키 커서 이동   Enter 선택   Esc 취소",

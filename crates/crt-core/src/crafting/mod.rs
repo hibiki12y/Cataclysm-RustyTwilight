@@ -1,7 +1,9 @@
 //! BN recipes, reusable requirements, and the capabilities of real tools.
 //! These records are loaded only for sessions that use crafting.
 mod capabilities;
+mod categories;
 pub(crate) use capabilities::quality_edits;
+pub use categories::RecipeCategory;
 mod gunsmith;
 pub(crate) use gunsmith::mend;
 pub use gunsmith::{fault_left, GunRepairDenial, GunRepairPreview, GunRepairResult, GunRepairStep};
@@ -38,7 +40,7 @@ pub(crate) const RECORDS: Selection<Row> = Selection {
             let value = row.pick(|key| !known(key) && !key.starts_with("//"))?;
             Ok(Some(Row { value, needs }))
         }
-        "fault" | "material" | "MIGRATION" | "requirement" => {
+        "fault" | "material" | "MIGRATION" | "requirement" | "recipe_category" => {
             let value = row.pick(|key| !key.starts_with("//"))?;
             Ok(Some(value.into()))
         }
@@ -68,6 +70,7 @@ impl From<Value> for Row {
 
 const KINDS: &[&str] = &[
     "recipe",
+    "recipe_category",
     "fault",
     "uncraft",
     "material",
@@ -96,6 +99,8 @@ const KINDS: &[&str] = &[
 #[derive(Default, Debug)]
 pub struct RecipeCatalog {
     pub recipes: BTreeMap<String, Recipe>,
+    /// UI order from BN and active mods, independent of the recipe rules hash.
+    pub categories: Vec<RecipeCategory>,
     by_result: BTreeMap<String, Vec<String>>,
     dismantle: BTreeMap<String, Recipe>,
     pub(crate) reversible: BTreeSet<String>,
@@ -166,6 +171,7 @@ impl RecipeCatalog {
         Self::build(rows.into_iter().map(Row::from).collect())
     }
     fn build(rows: Vec<Row>) -> Result<Self> {
+        let mut categories = Vec::new();
         let mut faults = BTreeMap::new();
         let mut all_faults = Vec::new();
         // Inline requirements of methods, unless a later record replaces one.
@@ -185,6 +191,7 @@ impl RecipeCatalog {
                 continue;
             }
             match row["type"].as_str() {
+                Some("recipe_category") => RecipeCategory::append(&mut categories, &row)?,
                 Some("fault") => {
                     for method in row["mending_methods"].as_array().into_iter().flatten() {
                         if let (Some(id), true) =
@@ -245,6 +252,7 @@ impl RecipeCatalog {
         // been migrated. BN drops these during dictionary finalization.
         explicit.retain(|id, _| items.contains_key(id) || !migrations.contains_key(id));
         let mut catalog = Self {
+            categories,
             tools: capabilities::Tools::read(items)?,
             repair_parts,
             ..Self::default()

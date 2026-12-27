@@ -68,7 +68,7 @@ fn flag_text(lang: Language, on: bool) -> &'static str {
     }
 }
 
-fn companion_state(lang: Language, npc: &Npc, world: &crt_core::World<'_>) -> String {
+pub(crate) fn companion_state(lang: Language, npc: &Npc, world: &crt_core::World<'_>) -> String {
     match world.companion_rest(npc.id) {
         Some(RestView::Asleep) => return lang.text("잠듦", "Asleep").to_owned(),
         Some(RestView::Lying) => return lang.text("눕는 중", "Lying down").to_owned(),

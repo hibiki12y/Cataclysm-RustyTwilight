@@ -144,6 +144,13 @@ struct Choice {
     entry: Entry,
 }
 
+/// Examining an adjacent pet or robot starts on that creature's own rows.
+pub(in crate::controls) fn first_row(game: &Mission, dir: Direction) -> Option<u64> {
+    rows(game, Language::default())
+        .find(|choice| choice.target.dir == dir)
+        .map(|choice| choice.row)
+}
+
 /// A list never shows a creature that the survivor does not see.
 fn sites<'g, 'a>(
     game: &'g Mission<'a>,

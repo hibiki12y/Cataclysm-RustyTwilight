@@ -198,7 +198,7 @@ impl CommunityMenu {
 
 impl Session<'_> {
     /// Open the talk with a resident from their page.
-    pub(super) fn start_talk(&mut self, id: u32) -> Result<()> {
+    pub(in crate::controls) fn start_talk(&mut self, id: u32) -> Result<()> {
         if self.mission.world.talking_to() == Some(id) {
             return self.open_panel(TALK.id);
         }

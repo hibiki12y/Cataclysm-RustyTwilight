@@ -58,7 +58,7 @@ impl View {
             self.paint(DIM, line(&"─".repeat(width.min(72)))),
         ];
         let draft = menu.draft();
-        let empty = draft.take.is_empty() && draft.give.is_empty();
+        let empty = draft.take.is_empty() && draft.give.is_empty() && draft.back.is_empty();
         let mut refusal = Vec::new();
         if let Some(quote) = menu.quote(world, npc) {
             if quote.cost > 0 {
@@ -121,7 +121,14 @@ impl View {
                 ),
                 Some(Refusal::Surplus(n)) => {
                     let ask = if draft.warned {
-                        tr("거래하려면 .을 다시 누르세요.", "Press . again to trade.")
+                        if session.mission.scenario_world() {
+                            tr(
+                                "거래하려면 Enter를 다시 누르세요.",
+                                "Press Enter again to trade.",
+                            )
+                        } else {
+                            tr("거래하려면 .을 다시 누르세요.", "Press . again to trade.")
+                        }
                     } else {
                         ""
                     };
@@ -153,11 +160,28 @@ impl View {
         if let Some(left) = world.restock_in(npc.id).filter(|_| buys) {
             lines.push(self.paint(DIM, line(&lang.next_delivery(left))));
         }
+        let filter = menu.trade_query().unwrap_or_else(|| menu.trade_filter());
+        if menu.trade_query().is_some() || !filter.is_empty() {
+            let tail = super::super::fit_tail(filter, width.saturating_sub(10));
+            let caret = if menu.trade_query().is_some() {
+                "_"
+            } else {
+                ""
+            };
+            lines.push(self.paint(
+                WATER,
+                line(&format!("{}  {tail}{caret}", tr("검색", "Filter"))),
+            ));
+        }
         let goods = menu.goods(world, npc);
         // The refusal, the hint and the close line stay below the list.
         let space = rows.saturating_sub(lines.len() + refusal.len() + 2).max(1);
         if goods.is_empty() {
-            lines.push(line(tr("거래할 물품이 없습니다.", "No eligible items.")));
+            lines.push(line(if menu.trade_filter().is_empty() {
+                tr("거래할 물품이 없습니다.", "No eligible items.")
+            } else {
+                tr("찾은 항목이 없습니다.", "Nothing found.")
+            }));
         }
         let start = menu.index / space * space;
         for (i, row) in goods.iter().enumerate().skip(start).take(space) {
@@ -198,14 +222,34 @@ impl View {
         for text in refusal {
             lines.push(self.paint(DANGER, line(&text)));
         }
-        lines.push(line(tr(
-            "B/S 전환  숫자 수량  L 전부  H 없음  . 확정",
-            "B/S side  0-9 amount  L all  H none  . confirm",
-        )));
-        lines.push(line(tr(
-            "\" / Esc 닫기   P 저장   R 재시작   Q 종료",
-            "\" / Esc back   P save   R restart   Q quit",
-        )));
+        if menu.trade_query().is_some() {
+            lines.push(line(tr(
+                "이름·ID   c:분류  m:재료  q:기능  -제외",
+                "Name/id   c:category  m:material  q:quality  -omit",
+            )));
+            lines.push(line(tr(
+                "Enter 적용   Esc 취소",
+                "Enter apply   Esc cancel",
+            )));
+        } else if session.mission.scenario_world() {
+            lines.push(line(tr(
+                "Tab 구매/판매  숫자+→ 수량  → 전부  ← 해제",
+                "Tab switch  0-9 + → count  → all  ← deselect",
+            )));
+            lines.push(line(tr(
+                "↑/↓ 선택  / 검색  r 초기화  Enter 거래  Esc 닫기",
+                "↑/↓ item  / filter  r reset  Enter trade  Esc back",
+            )));
+        } else {
+            lines.push(line(tr(
+                "B/S 전환  숫자 수량  L 전부  H 없음  . 확정",
+                "B/S side  0-9 amount  L all  H none  . confirm",
+            )));
+            lines.push(line(tr(
+                "\" / Esc 닫기   P 저장   R 재시작   Q 종료",
+                "\" / Esc back   P save   R restart   Q quit",
+            )));
+        }
         lines
     }
 }

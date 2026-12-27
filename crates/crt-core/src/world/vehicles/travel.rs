@@ -26,7 +26,7 @@ pub(super) struct Roads<'a> {
 #[derive(Clone, Copy)]
 pub(super) enum Route<'a> {
     Roads(Roads<'a>),
-    Native,
+    Native(Option<&'a MapLibrary>),
 }
 
 impl Roads<'_> {
@@ -93,6 +93,25 @@ impl Frontier {
 impl World<'_> {
     /// Follow a saved BN border on this floor without generating a region.
     pub fn drive_native_vehicle(&mut self, action: VehicleAction) -> Result<VehicleReport> {
+        self.drive_across_areas(action, None)
+    }
+
+    /// Scenario vehicles reach the same generated ground as pedestrians.
+    /// Resolve the new map inside the ordinary transactional vehicle sweep.
+    pub fn drive_scenario_vehicle(
+        &mut self,
+        maps: &MapLibrary,
+        action: VehicleAction,
+    ) -> Result<VehicleReport> {
+        ensure!(self.scenario_origin().is_some(), "missing scenario atlas");
+        self.drive_across_areas(action, Some(maps))
+    }
+
+    fn drive_across_areas(
+        &mut self,
+        action: VehicleAction,
+        maps: Option<&MapLibrary>,
+    ) -> Result<VehicleReport> {
         ensure!(
             self.map.native.is_some()
                 && matches!(action, VehicleAction::Drive { .. } | VehicleAction::Brake),
@@ -101,7 +120,7 @@ impl World<'_> {
         let vehicle = self.boarded_vehicle().context("no driver")?;
         let id = vehicle.id;
         let rolling_brake = action == VehicleAction::Brake && vehicle.speed > 2;
-        match self.act_vehicle(id, action, Some(Route::Native)) {
+        match self.act_vehicle(id, action, Some(Route::Native(maps))) {
             // A fast vehicle rolls one or two more tiles under braking. If a
             // blocked border rejects the transfer, the local brake can still
             // stop at that edge. The failed attempt did not commit any state.
@@ -150,12 +169,16 @@ impl World<'_> {
         let mut fresh = None;
         let mut population = None;
         let (id, gate, entrance) = match route {
-            Route::Native => self
-                .native_vehicle_crossing(
+            Route::Native(maps) => {
+                if let Some(maps) = maps {
+                    self.draw_native_neighbor(maps, direction)?;
+                }
+                self.native_vehicle_crossing(
                     direction,
                     mounts(v).into_iter().chain(towed_mounts.iter().copied()),
                 )
-                .context("no aligned saved BN vehicle crossing")?,
+                .context("no aligned saved BN vehicle crossing")?
+            }
             Route::Roads(route) => {
                 let (frontier, maps) = (route.plan, route.maps);
                 let from = RegionCoord::from_zone_id(self.active_zone())

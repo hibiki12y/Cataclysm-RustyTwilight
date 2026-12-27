@@ -1,6 +1,9 @@
 //! The map as data. It holds what the survivor sees or remembers and
 //! nothing else: every value comes from `Seen`, which filters it.
+mod window;
+
 use std::collections::HashMap;
+pub(crate) use window::MapWindow;
 
 use crt_core::{Direction, Point};
 use serde::Serialize;
@@ -16,6 +19,9 @@ pub(crate) struct Scene {
     pub floor: i8,
     pub width: u16,
     pub height: u16,
+    /// Web coordinates cover the active map and the visible part of its neighbors.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<MapWindow>,
     /// Each BN id once. `Id` is an index into this list.
     pub ids: Vec<String>,
     /// Row by row. A square that was never seen is absent.
@@ -77,7 +83,6 @@ pub(crate) enum Cell {
 }
 
 impl Cell {
-    #[cfg(any(test, feature = "graphics"))]
     pub fn at(&self) -> Point {
         match *self {
             Self::Memory { at, .. } | Self::Shown { at, .. } => at,
@@ -213,14 +218,14 @@ pub(crate) struct Avatar {
 }
 
 impl Scene {
-    pub(super) fn new(seen: Seen) -> Self {
+    pub(super) fn new(seen: &Seen) -> Self {
         Self::new_with_options(
             seen,
             crt_core::parallel::Options::new(crt_core::parallel::PoolKind::Turn),
         )
     }
 
-    pub(super) fn new_with_options(seen: Seen, opts: crt_core::parallel::Options) -> Self {
+    pub(super) fn new_with_options(seen: &Seen, opts: crt_core::parallel::Options) -> Self {
         let (width, height) = seen.size();
         let mut ids = Ids::default();
         let cells = seen
@@ -241,6 +246,7 @@ impl Scene {
             floor: seen.floor(),
             width,
             height,
+            window: None,
             cells,
             bodies,
             npcs,
@@ -254,7 +260,6 @@ impl Scene {
         }
     }
 
-    #[cfg(any(test, feature = "graphics"))]
     pub fn id(&self, id: Id) -> &str {
         &self.ids[usize::from(id.0)]
     }
@@ -267,7 +272,6 @@ impl Scene {
         index.ok().map(|i| &self.below[i])
     }
 
-    #[cfg(any(test, feature = "graphics"))]
     pub fn cell(&self, at: Point) -> Option<&Cell> {
         let index = self
             .cells

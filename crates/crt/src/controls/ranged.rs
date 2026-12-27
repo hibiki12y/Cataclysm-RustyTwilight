@@ -1,8 +1,10 @@
 //! Moving the cursor is free. Only an aim, shot, or throw advances the
 //! simulation. The checkpoint stores the cursor separately from paid actions.
+#[cfg(test)]
+mod tests;
 
 use anyhow::{bail, ensure, Context, Result};
-use crt_core::{Action, Direction, Point, World};
+use crt_core::{Action, Direction, Point, ShotAim, World};
 
 use super::{direction_for_key, step_key, Mode, Session};
 
@@ -115,6 +117,7 @@ impl Session<'_> {
                 return Ok(());
             }
             '[' | ']' => cursor.cycle(world, key == '['),
+            '0' if self.mission.scenario_world() => cursor.target = world.player(),
             'm' if cursor.thrown.is_none() => {
                 self.mission.world.cycle_fire_mode()?;
                 // Selection is free. Record it independently of the live
@@ -134,6 +137,31 @@ impl Session<'_> {
                     &format!("사격 방식: {mode_label}"),
                     &format!("Fire mode: {mode_label}"),
                 )));
+            }
+            'o' if cursor.thrown.is_none() && world.can_switch_aim_ammo() => {
+                return self.open_panel(super::bn::AMMO.id);
+            }
+            // Old replays use 'a' to move west. The BN browser sends 'z'
+            // for regular aim and a direct key command for precise aim.
+            'z' | 'c' | 'p' if cursor.thrown.is_none() => {
+                let aim = match key {
+                    'z' => ShotAim::Regular,
+                    'c' => ShotAim::Careful,
+                    _ => ShotAim::Precise,
+                };
+                ensure!(world.shot_aims().contains(&aim), "unavailable aiming mode");
+                ensure!(
+                    world.shot_preview(cursor.target).is_ok(),
+                    "cannot fire at that square"
+                );
+                self.act(
+                    key,
+                    Action::AimedShot {
+                        target: cursor.target,
+                        aim,
+                    },
+                );
+                return Ok(());
             }
             ':' | '-' if cursor.thrown.is_none() => {
                 self.act(

@@ -177,14 +177,24 @@ impl Monster<'_> {
         player: Point,
         attention: bool,
     ) -> MonsterAttitude {
+        let distance = player
+            .x
+            .abs_diff(self.position.x)
+            .max(player.y.abs_diff(self.position.y));
+        self.attitude_at_distance(distance, attention)
+    }
+
+    /// Across a map boundary the survivor may be west or north of coordinate
+    /// zero. Use the real distance instead of folding it into a local Point.
+    pub(in crate::world) fn attitude_at_distance(
+        &self,
+        distance: u16,
+        attention: bool,
+    ) -> MonsterAttitude {
         if let Some(fixed) = self.fixed_attitude() {
             return fixed;
         }
         self.definition.map_or(MonsterAttitude::Attack, |def| {
-            let distance = player
-                .x
-                .abs_diff(self.position.x)
-                .max(player.y.abs_diff(self.position.y));
             if super::mood::nether_attack(def, attention) {
                 return MonsterAttitude::Attack;
             }
