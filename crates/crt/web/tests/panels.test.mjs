@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildPauseMenuItems, renderActionMenuModal, renderHelpModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
+import { translateDomKey } from '../protocol.js';
+import { buildActionMenuItems, buildPauseMenuItems, moveCharacterFocus, renderActionMenuModal, renderHelpModal, renderScreenModal, renderSidebar, renderUtilityBar } from '../panels.js';
 
 function withDocument(t) {
   const element = () => ({
@@ -8,7 +9,9 @@ function withDocument(t) {
     get childElementCount() { return this.children.length; },
     appendChild(child) { this.children.push(child); },
     setAttribute(key, value) { this.attributes[key] = value; },
-    addEventListener() {},
+    addEventListener(event, handler) {
+      if (event === 'click') this.click = handler;
+    },
     querySelector() { return null; },
   });
   const previous = globalThis.document;
@@ -68,6 +71,20 @@ test('a role change clears the exact world seed but keeps the survivor visible',
     assert.equal(els.btnCharacter.disabled, true);
     assert.equal(els.btnActions.hidden, true);
   }
+});
+
+test('the scenario compass uses the same directional sectors as nearby creatures', (t) => {
+  const { element } = withDocument(t);
+  const arrows = (kind) => {
+    const bnCompass = element();
+    const nearby = [[-8, 3], [-8, 4], [1, -6], [4, -6], [7, 1], [0, 0]]
+      .map(([dx, dy]) => ({ dx, dy, glyph: 'Z', name: 'zombie', dist: Math.round(Math.hypot(dx, dy)) }));
+    const snapshot = { hud: {}, overmap_mini: { kind }, nearby };
+    renderSidebar({ bnCompass }, { snapshot, prefs: { language: 'en' } });
+    return bnCompass.children.map(row => row.children[0].textContent);
+  };
+  assert.deepEqual(arrows('scenario'), ['←', '↙', '↑', '↗', '→', '·']);
+  assert.deepEqual(arrows('campaign'), ['↙', '↙', '↗', '↗', '↘', '·']);
 });
 
 test('the overmap only suggests exit travel to players on the surface after closing the map', (t) => {
@@ -147,39 +164,68 @@ test('the web overmap separates the colored terrain key and shows the close hint
       { line: [{ text: 'm / Esc  Close map   M missions' }] },
     ],
   };
-  renderScreenModal(modal, { mode: 'overmap', screen, overmap_mini: { kind: 'scenario' } }, 'player', 'en', {});
+  const navigation = [{ key: 'M', label: 'Missions', pick: { cmd: 'key', key: 'M' } }];
+  renderScreenModal(modal, { mode: 'overmap', screen, navigation, overmap_mini: { kind: 'scenario' } }, 'player', 'en', {});
   const [grid, legend] = modal.children[1].children;
   assert.equal(grid.children.length, 2);
   assert(text(grid).includes('─┴─') && !text(grid).includes('forest'));
   assert(text(legend).includes('forest'));
   assert.equal(text(modal).match(/m \/ Esc/g)?.length, 1);
+  assert.match(text(modal.children.at(-1)), /\[M\]\s+Missions/);
 });
 
-test('new survivors can distinguish m for the map from M for missions in the menu and help', (t) => {
+test('the map, mission journal and survivor conversation have separate shortcuts', (t) => {
   const { element, text } = withDocument(t);
-  for (const [lang, missions] of [['ko', '임무와 이웃'], ['en', 'Missions & community']]) {
-    const help = element();
-    renderHelpModal(help, true, lang, 'bn', { scenario: true });
-    assert(text(help).includes(missions));
-    assert(text(help).includes('> / <'));
+  for (const [lang, missions, talk] of [
+    ['ko', '임무', '주변 생존자와 대화'],
+    ['en', 'Missions', 'Talk to a nearby survivor'],
+  ]) {
+    for (const [mode, chatKey] of [['bn', 'C'], ['crt', '"']]) {
+      const help = element();
+      renderHelpModal(help, true, lang, mode, { scenario: true });
+      const hints = help.children[0].children[1].children.map(row => text(row).trim());
+      assert(hints.includes('M ' + missions));
+      assert(hints.includes(chatKey + ' ' + talk));
+      if (mode === 'bn') assert(text(help).includes('> / <'));
+    }
     const legacy = element();
     renderHelpModal(legacy, true, lang, 'bn', {});
-    assert(!text(legacy).includes(missions));
+    assert(!text(legacy).includes(missions) && !text(legacy).includes(talk));
     const menu = element();
-    const actions = [{ key: 'm', label: 'Map' }, { key: 'M', label: missions }];
+    const actions = [{ key: 'm', label: 'Map' }, { key: 'M', label: missions }, { key: 'C', label: talk }];
     renderActionMenuModal(menu, true, { actions, overmap_mini: { kind: 'scenario' } }, 'player', lang, 0, {});
     assert(text(menu).includes('m Map'));
     assert(text(menu).includes('M ' + missions));
+    assert(text(menu).includes('C ' + talk));
   }
 });
 
-test('scenario help explains the follow-up keys for reading, powers and smashing', (t) => {
+test('the mission journal and conversations keep their own titles in the shared community mode', (t) => {
+  const { element, text } = withDocument(t);
+  for (const [lang, missions, survivors] of [['ko', '임무', '생존자'], ['en', 'MISSIONS', 'SURVIVORS']]) {
+    for (const heading of [missions, survivors]) {
+      const modal = element();
+      const screen = {
+        title: [{ text: ' CATACLYSM  RUSTY TWILIGHT' }],
+        body: [
+          { line: [{ text: '  ' + heading, fg: 209 }] },
+          { line: [{ text: '  > 1 ...' }], selected: true, pick: { cmd: 'scroll', rows: 0 } },
+        ],
+      };
+      const navigation = ['[', ']', 'k', 'j'].map(key => ({ key, label: '', pick: { cmd: 'key', key } }));
+      renderScreenModal(modal, { mode: 'community', screen, navigation }, 'player', lang, {});
+      assert.equal(text(modal.children[0]).trim(), heading);
+      const keys = modal.children.at(-1).children.map(btn => text(btn.children[0]));
+      assert.deepEqual(keys, ["'['", "']'", '[K]', '[J]', '[Esc]']);
+    }
+  }
+});
+
+test('scenario help describes direct BN selectors instead of legacy inventory actions', (t) => {
   const { element, text } = withDocument(t);
   for (const [lang, hints] of [
-    ['ko', ['C 주변 생존자와 대화', 'p / [ 능력 (B 바이오닉, V 변이)', 'R 소지품에서 책을 고른 뒤 B로 읽기',
-      's 강타 (방향을 고른 뒤 Enter)']],
-    ['en', ['C Talk to a nearby survivor', 'p / [ Powers (B bionics, V mutations)', 'R Select a book in inventory, then B to read',
-      's Smash (choose a direction, then Enter)']],
+    ['ko', ['C 주변 생존자와 대화', 'p / [ 바이오닉 / 변이', 'R 읽을 책 선택', 's 강타']],
+    ['en', ['C Talk to a nearby survivor', 'p / [ Bionics / mutations', 'R Choose a book to read', 's Smash']],
   ]) {
     for (const [mode, scenario] of [['bn', true], ['bn', false], ['crt', true]]) {
       const help = element();
@@ -190,6 +236,74 @@ test('scenario help explains the follow-up keys for reading, powers and smashing
       if (mode === 'bn' && scenario) assert(content.includes(lang === 'ko' ? '* 건설' : '* Construction'));
     }
   }
+});
+
+// Selection is server-owned on the skill page. A touch or Enter while
+// the page or cursor is changing must never act on the old row.
+test('character tabs preserve the server cursor, training choice and explicit skill offer', t => {
+  const { element, text } = withDocument(t);
+  const modal = element();
+  const commands = [];
+  const offers = [];
+  const handlers = {
+    onCommand: command => commands.push(command),
+    onSkillOffer: sheet => offers.push(sheet.skill_prompt.question),
+  };
+  const frame = (offset, extra = {}) => ({
+    mode: 'character', overmap_mini: { kind: 'scenario' }, hud: {},
+    character_sheet: {
+      page: offset == null ? 0 : 1, offset: offset ?? 0, can_train: true,
+      skills: ['Archery', 'Cooking'].map(name => ({ name, training: true, level: 0, practice: 0, required: 100 })),
+      ...extra,
+    },
+  });
+  const render = (snapshot, role = 'player') => {
+    modal.children = [];
+    renderScreenModal(modal, snapshot, role, 'en', handlers);
+    return modal.children[0].children[1].children;
+  };
+  const move = action => moveCharacterFocus(modal, 'sheet_' + action);
+  const start = frame();
+  let boxes = render(start);
+  assert.equal(boxes.length, 6);
+  const focused = i => assert.equal(boxes[i].children[0].attributes['aria-pressed'], 'true');
+  focused(0);
+  move('next');
+  focused(1);
+  // One click requests the page, then the actual clicked row.
+  boxes[2].children[1].children[1].click();
+  assert.deepEqual(commands.splice(0), [{ cmd: 'key', key: ']' }]);
+  render(start);
+  boxes = render(frame(0));
+  focused(2);
+  move('confirm');
+  assert.deepEqual(commands.splice(0), [{ cmd: 'scroll', rows: 1 }]);
+  boxes = render(frame(1));
+  assert.equal(boxes[2].children[1].children[1].attributes['aria-current'], 'true');
+  assert.match(text(modal), /Pause training/);
+  move('confirm');
+  move('confirm');
+  assert.deepEqual(commands.splice(0), [{ cmd: 'key', key: 't' }]);
+  const offer = frame(1, { skill_prompt: { lines: ['XP 50'], question: 'Spend 25 XP on Cooking?' } });
+  render(offer);
+  assert.match(text(modal), /Spend 25 XP on Cooking/);
+  move('confirm');
+  assert.deepEqual(offers.splice(0), ['Spend 25 XP on Cooking?']);
+  move('home');
+  render(offer);
+  move('confirm');
+  assert.deepEqual(commands.splice(0), [{ cmd: 'scroll', rows: -1 }]);
+  for (const snapshot of [frame(1, { can_train: false }), frame(1, { skill_prompt: { lines: ['Locked'] } })]) {
+    render(snapshot);
+    move('confirm');
+    assert.doesNotMatch(text(modal), /\[Enter\]/);
+  }
+  render(offer, 'watch');
+  move('next');
+  move('confirm');
+  assert.doesNotMatch(text(modal), /25 XP|Pause training|Spend XP/);
+  assert.deepEqual(offers, []);
+  assert.deepEqual(commands, []);
 });
 
 test('the character sheet lists momentary effects, profession benefits and wounds even at full HP', (t) => {
@@ -248,4 +362,165 @@ test('Load can open another occupied slot when the active one is empty', () => {
   assert.equal(load().disabled, false);
   slots.used[1] = false;
   assert.equal(load().disabled, true);
+});
+
+function actionSnapshot() {
+  const panels = ['look', 'zones', 'transfer', 'armor-layers', 'butchery', 'use-item', 'diary',
+    'safe_mode', 'pickup-rules', 'scoreboard', 'achievements', 'statistics', 'scores', 'reload-item', 'unload-item'];
+  return {
+    map: true, mode: 'move', overmap_mini: { kind: 'scenario' }, hud: { finished: false },
+    actions: [
+      { key: 'm', label: 'Overmap', pick: { cmd: 'open', key: 'm' } },
+      { key: 'M', label: 'Missions', pick: { cmd: 'open', key: 'M' } },
+      { key: 'C', label: 'Talk', pick: { cmd: 'open', key: '"' } },
+      { key: 'r', label: 'Restart', pick: { cmd: 'restart' } },
+      ...panels.map(id => ({ label: id, pick: { cmd: 'panel', id } })),
+    ],
+  };
+}
+
+test('the seven BN action groups keep their order, case and direct keyboard commands', () => {
+  const snapshot = actionSnapshot();
+  const categories = ['look', 'interact', 'inventory', 'combat', 'craft', 'info', 'misc'];
+  for (const lang of ['en', 'ko']) {
+    const menu = category => buildActionMenuItems(snapshot, lang, category);
+    const groups = menu().filter(row => row.category);
+    assert.deepEqual(groups.map(row => row.category), categories);
+    assert.deepEqual(groups.map(row => row.key), ['1', '2', '3', '4', '5', '6', '7']);
+    assert.equal(menu().find(row => row.key === 'S').local, 'confirm_save_quit');
+    assert.equal(menu().find(row => row.key === '0').local, 'toggle_help');
+    for (const group of categories) {
+      const rows = menu(group);
+      const keys = rows.map(row => row.key).filter(Boolean);
+      assert.equal(new Set(keys).size, keys.length, group);
+      assert.equal(rows.at(-1).back, true);
+      assert.equal(rows.at(-1).key, 'Esc');
+      for (const item of rows.filter(row => row.id)) {
+        const event = {
+          Space: { key: ' ' }, 'Shift+Tab': { key: 'Tab', shiftKey: true },
+          'Ctrl+P': { key: 'p', ctrlKey: true }, 'Ctrl+M': { key: 'm', ctrlKey: true },
+        }[item.key] ?? { key: item.key };
+        const direct = translateDomKey(event, snapshot, { keymap: 'bn' });
+        assert.deepEqual(direct, item.pick
+          ? { kind: 'command', command: item.pick }
+          : { kind: 'local', action: item.local }, group + ' ' + item.id);
+      }
+    }
+    const choose = (group, key) => menu(group).find(row => row.key === key);
+    assert.equal(choose('look', 'm').id, 'map');
+    assert.equal(choose('interact', 'C').id, 'chat');
+    assert.equal(choose('interact', 'c').id, 'close');
+    assert.equal(choose('inventory', '/').pick.id, 'transfer');
+    assert.equal(choose('inventory', 'W').id, 'wear');
+    assert.equal(choose('inventory', 'w').id, 'wield');
+    assert.equal(choose('combat', 'r').pick.id, 'reload-item');
+    assert.equal(choose('inventory', 'U').pick.id, 'unload-item');
+    assert.equal(choose('craft', '&').id, 'craft');
+    assert.equal(choose('info', 'M').id, 'missions');
+    assert.equal(choose('info', 'Home').pick.id, 'diary');
+    assert.equal(choose('misc', 'z').local, 'zoom_in');
+    assert.equal(choose('misc', 'Z').local, 'zoom_out');
+    assert.equal(choose('info', ')').pick.id, 'scoreboard');
+    assert.equal(menu('info').filter(row => ['scoreboard', 'scores', 'achievements'].includes(row.pick?.id)).length, 1);
+  }
+});
+
+test('the action menu suggests usable stairs, preserves prompts and hides unavailable panels', () => {
+  const snapshot = actionSnapshot();
+  snapshot.actions.push({ key: '>', label: 'Descend', pick: { cmd: 'open', key: '[' } });
+  assert.equal(buildActionMenuItems(snapshot, 'en')[0].id, 'LEVEL_DOWN');
+  snapshot.actions = snapshot.actions.filter(row => row.pick.id !== 'armor-layers');
+  assert(!buildActionMenuItems(snapshot, 'en', 'inventory').some(row => row.pick?.id === 'armor-layers'));
+  assert.deepEqual(buildActionMenuItems(snapshot, 'en', '', 'crt'), snapshot.actions);
+  assert.deepEqual(buildActionMenuItems({ ...snapshot, overmap_mini: null }, 'en'), snapshot.actions);
+  const confirm = [{ key: 'y', label: 'Yes', pick: { cmd: 'key', key: 'y' } }];
+  assert.deepEqual(buildActionMenuItems({ ...snapshot, actions: confirm }, 'en'), confirm);
+});
+
+test('pointer selection enters a category, picks the named command or returns without acting', (t) => {
+  const { element, text } = withDocument(t);
+  const snapshot = actionSnapshot();
+  for (const [lang, title, action] of [['ko', '정보', '임무'], ['en', 'Info', 'Missions']]) {
+    const picked = [];
+    const show = (category, role = 'player') => {
+      const dialog = element();
+      renderActionMenuModal(dialog, true, snapshot, role, lang, 0, { category, onPick: item => picked.push(item) });
+      return dialog.children[0];
+    };
+    const click = (card, key) => card.children[1].children.find(row => text(row.children[0]) === key).click();
+    click(show(''), '6');
+    assert.equal(picked[0].category, 'info');
+    const info = show(picked[0].category);
+    assert(text(info.children[0]).includes(title));
+    assert(text(info).includes('M ' + action));
+    click(info, 'M');
+    assert.equal(picked[1].id, 'missions');
+    click(info, 'Esc');
+    assert.equal(picked[2].back, true);
+    click(show('info', 'watch'), 'M');
+    assert.equal(picked.length, 3);
+  }
+});
+
+test('Esc exposes rule managers before saving and never runs game commands for a watcher', () => {
+  const snapshot = actionSnapshot();
+  const chosen = [];
+  const handlers = { onPanel: id => chosen.push(id), onActions: () => chosen.push('actions') };
+  const menu = role => buildPauseMenuItems({ role, snapshot }, handlers);
+  const items = menu('player');
+  assert.deepEqual(items.slice(0, 8).map(row => row.key), ['0', '?', 'o', '1', '2', 'a', 's', 'S']);
+  for (const key of ['1', '2', 'a']) items.find(row => row.key === key).run();
+  assert.deepEqual(chosen, ['pickup-rules', 'safe_mode', 'actions']);
+  const watch = menu('watch');
+  for (const key of ['1', '2', 'a', 's', 'S', 'F3', 'l', 'r', 'q']) {
+    assert(!watch.some(row => row.key === key && !row.disabled), key);
+  }
+  assert(watch.some(row => row.key === 'o' && !row.disabled));
+});
+
+test('crafting separates selection from confirmation and locks stale picks in a filter or watch view', t => {
+  const { element, text } = withDocument(t);
+  const chosen = [];
+  const handlers = {
+    keymap: 'bn', onCommand: command => chosen.push(command),
+    onEditSubmit: (prev, next) => chosen.push({ prev, next }), onBack: () => {},
+  };
+  const command = { cmd: 'action', id: 'recipe/row/pointy_stick' };
+  const details = {
+    name: 'pointy stick', amount: '1', duration: '48s', skill: 'Fabrication 0',
+    requirements: ['Part 1   ×1   stick', 'Quality 1   ×1   Cutting 1'],
+  };
+  const render = (role, editing = false, problem = null) => {
+    const modal = element();
+    renderScreenModal(modal, {
+      mode: 'crafting', map: false, editing, overmap_mini: { kind: 'scenario' },
+      recipes: {
+        tabs: [{ label: 'WEAPON', active: true, pick: { cmd: 'action', id: 'recipe/tab/CC_WEAPON' } }],
+        subcategories: [], rows: [{ index: 0, label: details.name, favorite: true, pick: command }],
+        total: 1, selected: 0, details: { ...details, problem }, filter: '',
+      },
+    }, role, 'en', handlers);
+    const flatten = node => [node, ...node.children.flatMap(flatten)];
+    const nodes = flatten(modal);
+    const find = css => nodes.find(n => n.className?.split(' ').includes(css));
+    return { body: text(modal), row: find('screen-row'), craft: find('recipe-start'), tab: find('recipe-tab') };
+  };
+  const player = render('player');
+  assert.match(player.body, /★ pointy stick/);
+  assert.match(player.body, /Quality 1.*Cutting/);
+  player.row.click();
+  assert.deepEqual(chosen, [command]);
+  player.craft.click();
+  assert.deepEqual(chosen.at(-1), { cmd: 'press', key: 'enter' });
+  const blocked = render('player', false, 'Too dark to craft this.');
+  assert.match(blocked.body, /Too dark/);
+  assert(blocked.craft.disabled);
+  blocked.craft.click();
+  for (const { row, craft, tab } of [render('player', true), render('watch')]) {
+    for (const button of [row, craft, tab]) {
+      assert(button.disabled);
+      button.click();
+    }
+  }
+  assert.equal(chosen.length, 2);
 });

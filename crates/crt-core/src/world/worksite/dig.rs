@@ -19,6 +19,7 @@ use crate::{
     random::Random,
     world::{
         items::has_flag,
+        lifecycle::{BirthCause, Side},
         settlement::smash::Layer,
         statistics::Happening,
         work::{
@@ -41,6 +42,25 @@ const SECOND: u32 = 100;
 /// The blows of BN `map::destroy`.
 const BLOWS: u8 = 26;
 const PLANK: &str = "2x4";
+
+const UNDEAD: [&str; 5] = [
+    "mon_zombie",
+    "mon_zombie_fat",
+    "mon_zombie_rot",
+    "mon_skeleton",
+    "mon_zombie_crawler",
+];
+
+/// A creature that crawls out of an opened coffin.
+pub(in crate::world) static EXHUMED: BirthCause = BirthCause {
+    name: "exhumed",
+    wave: gates::W_DIG,
+    body_only: false,
+    allows: |_, birth| {
+        birth.maker.is_none() && birth.side == Side::Wild && UNDEAD.contains(&birth.kind.as_str())
+    },
+    shape: |_, _| {},
+};
 
 /// The places for the spoil, answered as 1 to 8 clockwise from north.
 const SPOTS: [[i32; 2]; 8] = [
@@ -342,6 +362,20 @@ fn drawn(
         .collect())
 }
 
+/// Roll BN's wear even for clothing whose damage this world cannot store.
+/// Skipping that draw would change the next grave goods and the effort roll.
+fn grave_wear(world: &World<'_>, id: &str, rolls: &mut Random) -> Option<u32> {
+    let data = world.map.catalog();
+    let def = data.item_definition(id)?;
+    if !matches!(def.kind.as_str(), "ARMOR" | "TOOL_ARMOR") || def.max_damage <= 1 {
+        return None;
+    }
+    let damage = 1 + rolls.below(u64::from(def.max_damage - 1)) as u32;
+    let stack = def.stackable && world.in_wave(gates::ITEMS_GUN_UPKEEP_WEAPONS);
+    let limit = world.damage_limit(data.item_kind(id)?);
+    (limit > 0 && (!def.count_by_charges || stack)).then_some(damage.min(limit))
+}
+
 /// The morale and stomach shock of exhuming a grave (BN `iuse::dig`).
 fn exhume_reaction(world: &mut World<'_>, rolls: &mut Random, said: &mut Vec<Words>) {
     let morale = |w: &mut World<'_>, bonus, max, lasts, fades| {
@@ -400,17 +434,10 @@ fn dug(world: &mut World<'_>, work: &mut Work, channel: bool) -> Result<Finish> 
     let mut said = Vec::new();
     let items = drawn(world, &dig.items, &mut rolls)?;
     if grave {
-        const UNDEAD: [&str; 5] = [
-            "mon_zombie",
-            "mon_zombie_fat",
-            "mon_zombie_rot",
-            "mon_skeleton",
-            "mon_zombie_crawler",
-        ];
         exhume_reaction(world, &mut rolls, &mut said);
         let coffin = if rolls.below(10) == 0 {
             let kind = UNDEAD[rolls.below(UNDEAD.len() as u64) as usize];
-            let _ = world.spawn_monster(spoil, kind);
+            let _ = world.release_wild(&EXHUMED, spoil, kind);
             said.push(Words::new(
                 "관에서 무언가 기어 나옵니다!",
                 "Something crawls out of the coffin!",
@@ -442,15 +469,7 @@ fn dug(world: &mut World<'_>, work: &mut Work, channel: bool) -> Result<Finish> 
                 let mut batch = drawn(world, &serde_json::json!(group), &mut rolls)?;
                 if damage_armor {
                     for item in &mut batch {
-                        let max = world
-                            .map
-                            .catalog()
-                            .item_definition(&item.id)
-                            .filter(|d| matches!(d.kind.as_str(), "ARMOR" | "TOOL_ARMOR"))
-                            .map_or(0, |d| d.max_damage);
-                        if max > 1 {
-                            item.damage = Some(1 + rolls.below(u64::from(max - 1)) as u32);
-                        }
+                        item.damage = grave_wear(world, &item.id, &mut rolls);
                     }
                 }
                 grave_loot.extend(batch);

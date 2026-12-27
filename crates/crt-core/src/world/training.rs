@@ -53,6 +53,33 @@ impl World<'_> {
         self.training.as_ref()
     }
 
+    /// Keep the current rank and exercise when pausing or resuming practice.
+    pub fn toggle_skill_training(&mut self, id: &str) -> Result<()> {
+        ensure!(
+            self.scenario_origin().is_some()
+                && self.hp > 0
+                && self.controlled_companion().is_none(),
+            "no survivor training here"
+        );
+        ensure!(
+            self.map
+                .catalog()
+                .character_catalog()?
+                .skills
+                .contains_key(id),
+            "unknown skill"
+        );
+        let training = self.training.as_mut().context("training unavailable")?;
+        if !training.disabled_training.remove(id) {
+            ensure!(
+                training.disabled_training.len() < 4096,
+                "too many disabled skills"
+            );
+            training.disabled_training.insert(id.to_owned());
+        }
+        Ok(())
+    }
+
     pub fn practice(&mut self, skill: &str, amount: u32, cap: u8) -> u32 {
         #[cfg(feature = "lua")]
         if self.lua_session.as_ref().is_some_and(|s| s.no_practice) {

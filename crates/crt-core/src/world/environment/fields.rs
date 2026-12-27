@@ -501,6 +501,29 @@ impl Environment {
     }
 
     /// Light from a parked floor uses its current fire and smoke density.
+    pub(in crate::world) fn parked_glowing_fields(
+        &self,
+        id: &str,
+        map: &Map<'_>,
+        glow: Glow,
+    ) -> Vec<(Point, u8)> {
+        self.parked
+            .get(id)
+            .map_or_else(Vec::new, |f| f.glowing(map, glow))
+    }
+
+    /// Apply the parked area's smoke to the prefiltered light sources.
+    pub(in crate::world) fn parked_light_pass<'w>(
+        &'w self,
+        id: &str,
+        map: &'w Map<'w>,
+        sources: &'w [(Point, u8)],
+    ) -> impl Fn(Point) -> u8 + 'w {
+        let fields = self.parked.get(id);
+        move |p| fields.map_or(0, |f| f.light_from(map, sources, p))
+    }
+
+    /// A single query for light through a floor opening.
     pub(in crate::world) fn parked_light(
         &self,
         id: &str,

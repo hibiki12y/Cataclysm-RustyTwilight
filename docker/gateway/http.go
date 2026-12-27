@@ -91,7 +91,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// Only this fixed choice can be carried through sign-in.
 		role = "watch"
 	} else if browserAsset(path) {
-		if r.URL.RawQuery != "" && r.URL.RawQuery != "v=cg2" {
+		if r.URL.RawQuery != "" && r.URL.RawQuery != "v=cg3" {
 			g.reject(w, http.StatusBadRequest)
 			return
 		}

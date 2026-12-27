@@ -1541,36 +1541,170 @@ location	Zoo (Giftshop)	동물원 선물가게
 mission	Kill Your Pursuer	추격자 처치
 mission	One Last Assassination	마지막 암살
 mission	One Last Audit	마지막 세무 조사
+monster	Beagle Mini-Tank UGV	비글 미니탱크 UGV
+monster	Bengal cat	벵갈 고양이
+monster	Bengal kitten	새끼 벵갈 고양이
+monster	Blinky	블링키
+monster	C-4 hack	C-4 맨핵
+monster	Cerbearus	케르베어로스
 monster	Chihuahua	치와와
+monster	Chihuahua puppy	치와와 강아지
+monster	Devon Rex cat	데본 렉스 고양이
+monster	Devon Rex kitten	새끼 데본 렉스 고양이
+monster	EMP hack	EMP 맨핵
 monster	German shepherd	저먼 셰퍼드
+monster	German shepherd puppy	저먼 셰퍼드 강아지
+monster	Great Pyrenees	그레이트 피레네
+monster	Great Pyrenees puppy	그레이트 피레네 강아지
 monster	Kevlar brute	케블라 브루트
+monster	Kevlar hulk	케블라 헐크
+monster	Kevlar zombie	케블라 좀비
+monster	Labrador mutt	래브라도 개
+monster	Labrador puppy	래브라도 강아지
 monster	M16A4 autonomous TALON UGV	M16A4 자동화 탈론 UGV
+monster	M202A1 autonomous TALON UGV	M202A1 자동화 탈론 UGV
+monster	Maine Coon cat	메인 쿤 고양이
+monster	Maine Coon kitten	새끼 메인 쿤 고양이
 monster	NR-031 Dispatch	NR-031 디스패치
+monster	NR-V05-M Dispatch	NR-V05-M 디스패치
+monster	Persian cat	페르시안 고양이
+monster	Persian kitten	새끼 페르시안 고양이
+monster	SWAT zombie	SWAT 좀비
+monster	Shia LaBeouf	샤이아 라보프
+monster	Siamese cat	샴 고양이
+monster	Siamese kitten	새끼 샴 고양이
+monster	Sphynx cat	스핑크스 고양이
+monster	Sphynx kitten	새끼 스핑크스 고양이
+monster	Thriller	스릴러
 monster	X-01: 'Jack' Lifting Mech	X-01: '잭' 운반용 기계수트
 monster	X-02: 'Grunt' Combat Mech	X-02: '그런트' 전투용 기계수트
 monster	X-03: 'Spectre' Recon Mech	X-03: '스펙터' 정찰용 기계수트
+monster	XM246E1 Mini-Tank UAFV	XM246E1 미니 탱크 UAFV
 monster	Z-9	Z-9 좀비 경찰견
+monster	acid mortar zombie	산성 박격포 좀비
+monster	acid spawner zombie	산성 산란자 좀비
 monster	acid-juggernaut zombie	산성 저거너트 좀비
 monster	acid-sniper zombie	산성 저격수 좀비
 monster	acid-support zombie	산성 화력지원 좀비
+monster	acidic ant larva	산성 개미 유충
+monster	acidic queen ant	산성 여왕개미
+monster	acidic soldier ant	산성 병정개미
 monster	acidic zombie	산성 좀비
+monster	agile debug monster	민첩한 디버그 괴물
+monster	albino penguin	알비노 펭귄
+monster	alpha razorclaw	알파 레이저클로
+monster	amigara horror	아미가라 공포체
+monster	amoebic mold	아메바 블럽
+monster	ancient red dragon	붉은 고룡
+monster	anklebiter	발목 무는 아이
+monster	ant larva	개미 유충
+monster	anti-materiel milspec turret	군용 대물소총 터렛
+monster	antlered horror	뿔달린 공포
+monster	armored centipede	중장갑 지네
+monster	armored debug monster	중장갑 디버그 괴물
 monster	armored zombie	파워 아머 좀비
+monster	autonomous drone	무인 드론
+monster	banshee	밴시
+monster	bat	박쥐
+monster	bat pup	박쥐 새끼
+monster	batwing zombie	박쥐날개 좀비
 monster	beagle	비글
+monster	beagle puppy	비글 강아지
+monster	beaver	비버
+monster	big blob	큰 블럽
+monster	biollante	비오란테
+monster	biollante sprig	비오란테 가지
+monster	biollante sprout	비오란테 새싹
+monster	black bear	검은 곰
+monster	black bear cub	새끼 검은 곰
+monster	black carpet	검은 카펫
+monster	black cat	검은 고양이
+monster	black kitten	새끼 검은 고양이
 monster	black rat	검은 쥐
 monster	black-ops zombie	특수부대원 좀비
+monster	blank body	공허한 몸
+monster	bloated fungal zombie	블로트 진균 좀비
+monster	bloated zombie	블로트 좀비
+monster	blob	블럽
+monster	blood sacrifice	피의 제물
+monster	bluegill	블루길
+monster	bobcat	밥캣
 monster	boomer	부머 좀비
 monster	border collie	보더콜리
+monster	border collie puppy	보더콜리 강아지
+monster	bouncer zombie	경비원 좀비
+monster	bowfin	보우핀
 monster	boxer mastiff	마스티프 복서
+monster	boxer puppy	마스티프 복서 강아지
+monster	brain blob	브레인 블럽
 monster	brainless zombie	무뇌 좀비
+monster	breather	숨쉬는 자
+monster	broken cyborg	고장난 사이보그
+monster	brook trout	민물송어
+monster	brown chick	갈색 병아리
+monster	brown trout	갈색 송어
 monster	bulldog	불독
+monster	bulldog puppy	새끼 불독
+monster	bullhead	불헤드
+monster	busted grocery bot	파손된 식료품봇
+monster	cadaver assembler	시체 조립자
+monster	calf	송아지
+monster	calico cat	삼색 고양이
+monster	calico kitten	새끼 삼색 고양이
 monster	camouflage zombie	위장복 좀비
 monster	cattle dog	목축견
+monster	cattle dog puppy	목축견 강아지
+monster	centipede	지네
+monster	centipede matriarch	지네 대모
+monster	channel catfish	얼룩메기
+monster	charred nightmare	그슬린 악몽
 monster	chicken	닭
+monster	chicken walker	치킨워커
+monster	chinook salmon	치누크 연어
+monster	chipmunk	얼룩 다람쥐
+monster	cleaner bot	청소로봇
+monster	cockatrice	코카트리스
+monster	coho salmon	코호 연어
+monster	corrosive zombie	부식성 좀비
+monster	cougar	쿠거
+monster	cow	소
+monster	coyote	코요테
+monster	crawler	크롤러
 monster	crawling zombie	기어 다니는 좀비
+monster	crayfish	가재
+monster	creeper hub	크리퍼 중추
+monster	creeper vine	크리퍼 덩굴
+monster	creepy crawler	소름끼치는 크롤러
+monster	crow	까마귀
+monster	cyclopean	사이클롭스
 monster	dachshund	닥스훈트
+monster	dachshund puppy	닥스훈트 강아지
+monster	dambreaker	댐 파괴자
+monster	dark wyrm	검은 지렁이
+monster	debug monster	디버그 괴물
+monster	decayed pouncer	부패한 습격자
+monster	decayed zombie	부패한 좀비
+monster	deer	사슴
+monster	dementia	디멘시아
+monster	dermatik	더마틱
+monster	dermatik larva	더마틱 유충
+monster	dermatik midwife	더마틱 산파
+monster	dire wolf	다이어울프
+monster	dissoluted devourer	녹아내리는 포식자
+monster	dog	개
+monster	duck	오리
+monster	electromagnetic zombie	전자기성 좀비
+monster	elite zombie bio-operator	정예 바이오닉 특수부대원 좀비
+monster	elite zombie scientist	엘리트 과학자 좀비
+monster	evil multi-cooker	귀신들린 멀티쿠커
+monster	evolved mutant	진화한 돌연변이 실험체
 monster	experimental lab bot	실험용 연구소 로봇
 monster	experimental mutant	돌연변이 실험체
+monster	eyebot	아이봇
+monster	fallfish	폴피쉬
 monster	fat zombie	뚱뚱한 좀비
+monster	fawn	새끼 사슴
+monster	feaver	축제비버
 monster	feral axeman	이성을 잃은 도끼잡이
 monster	feral biker	이성을 잃은 폭주족
 monster	feral bodyguard	이성을 잃은 보디가드
@@ -1584,59 +1718,355 @@ monster	feral security guard	이성을 잃은 보안요원
 monster	feral servant	이성을 잃은 사용인
 monster	feral soldier	이성을 잃은 군인
 monster	feral survivalist	이성을 잃은 생존 전문가
+monster	festering boar	곪아터진 멧돼지
+monster	fiend	악귀
 monster	firefighter zombie	소방관 좀비
+monster	firefly	반딧불이
+monster	flaming eye	불타는 눈알
+monster	flashbang hack	섬광탄 맨핵
+monster	flesh angel	살점 천사
+monster	flesh golem	살덩이 골렘
+monster	flesh wall	살덩이 벽
+monster	flesh-raptor	살덩이 랩터
+monster	fleshy shambler	비틀거리는 살덩이
+monster	flying polyp	날아다니는 폴립
+monster	foal	망아지
+monster	fox	여우
+monster	freshwater eel	민물장어
+monster	fuming husk	악취성 껍데기
+monster	fungal ant	진균 개미
+monster	fungal blossom	진균체 꽃
+monster	fungal boomer	진균 부머
+monster	fungal child	어린이 진균체
+monster	fungal fighter	진균 전사
+monster	fungal hedgerow	진균체 울타리
+monster	fungal juggernaut	진균체 저거너트
+monster	fungal spider	진균 거미
+monster	fungal spire	진균체 나선
+monster	fungal sporeling	진균체 포자
+monster	fungal tendril	진균체 덩굴
+monster	fungal tower	진균체 기둥
+monster	fungal wall	진균체 벽
+monster	fungal zombie	진균 좀비
+monster	fungaloid	진균체
+monster	gangrenous crawler	괴저 포복자
+monster	gangrenous flesh	괴저 살덩이
+monster	gangrenous impaler	괴저 관통자
+monster	garghoul	가고울
+monster	gasoline zombie	휘발유 좀비
+monster	generator	발전기
+monster	giant acidic ant	거대 산성 개미
+monster	giant ant	거대 개미
+monster	giant bee	거대 꿀벌
+monster	giant black widow	거대 검은 과부거미
+monster	giant black widow spiderling	거대 검은 과부거미 새끼
+monster	giant carp	거대 잉어
+monster	giant cellar spider	거대 장님거미
+monster	giant centipede	거대 지네
 monster	giant cockroach	거대 바퀴벌레
 monster	giant cockroach nymph	거대 바퀴벌레 약충
+monster	giant crayfish	거대 가재
+monster	giant dragonfly	거대 잠자리
+monster	giant fly	거대 파리
+monster	giant frog	거대 개구리
+monster	giant fungal blossom	거대 진균체 꽃
+monster	giant jumping spider	거대 깡충거미
+monster	giant locust	거대 메뚜기
+monster	giant mosquito	거대 모기
+monster	giant rattlesnake	거대 방울뱀
+monster	giant salmon	거대 연어
+monster	giant slug	거대 민달팽이
+monster	giant trapdoor spider	거대 문짝거미
+monster	giant wasp	거대 말벌
+monster	giant wasp guard	거대 말벌 경비병
+monster	giant wasp queen	거대 말벌 여왕
+monster	giant web spider	거대 거미
+monster	giant wolf spider	거대 늑대 거미
+monster	giant worm	거대 지렁이
 monster	gigantic naked mole-rat	거대 벌거숭이두더지쥐
+monster	golden chonker	황금 돼껄룩
+monster	goose	거위
+monster	gozu	우두
+monster	grabber zombie	그래버 좀비
+monster	graboid	그래보이드
+monster	gracken	그라켄
+monster	grappler zombie	그래플러 좀비
+monster	grappling smoker zombie	그래플링 스모커 좀비
+monster	grass carp	초어
+monster	green sunfish	그린 선피쉬
+monster	grenade hack	수류탄 맨핵
+monster	grenade launcher milspec turret	자동화 유탄 발사기 군용 터렛
+monster	grim howler	죽음을 짖는 자
+monster	grinning coyote	서늘한 웃음의 코요테
+monster	grocery bot	식료품봇
+monster	groundhog	마멋
+monster	grouse	뇌조
+monster	half worm	반토막난 지렁이
 monster	hauler bot	운반로봇
 monster	hazmat zombie	화생방 좀비
+monster	helpless dog	무력한 개
+monster	hologram	홀로그램
+monster	homunculus	호문쿨루스
+monster	horse	말
+monster	hound of tindalos	틴달로스의 사냥개
+monster	howling waif	울부짖는 미아
+monster	huge boomer	거대한 부머 좀비
+monster	huge dragonfly naiad	거대 잠자리 유충
+monster	huge fish	거대한 물고기
+monster	human snail	인간 달팽이
+monster	hunter-killer zombie	헌터 킬러 좀비
+monster	hunting horror	헌팅 호러
+monster	ichor beast	이코르 비스트
+monster	ichor brute	이코르 브루트
+monster	ichor stalker	이코르 스토커
+monster	immature giant cellar spider	어린 거대 장님거미
+monster	immature giant web spider	어린 거대 거미
+monster	incandescent husk	백열성 껍데기
+monster	iridescent cat	무지개색 고양이
+monster	iridescent kitten	새끼 무지개색 고양이
+monster	ironclad brute	철갑 브루트
+monster	irradiated wanderer	피폭된 방랑자
+monster	jabberwock	재버워크
+monster	jackrabbit	산토끼
+monster	jawed terror	공포의 턱주가리
+monster	kokanee salmon	코카니 연어
+monster	kreck	클렉
+monster	lake trout	강 송어
+monster	lamb	새끼 양
+monster	large fish	큰 물고기
+monster	laser turret	레이저 터렛
+monster	leech blossom	거머리 꽃봉오리
+monster	leech pod cluster	거머리 꼬투리
+monster	leech stalk	거머리 줄기
+monster	lemming	레밍
+monster	lepidopterid	레피드옵테리드
 monster	light turret	소형 터렛
+monster	listener zombie	듣는 좀비
+monster	lobster	랍스터
+monster	locust nymph	메뚜기 유충
+monster	longear sunfish	롱이어 선피쉬
+monster	longhair cat	장모 고양이
+monster	longhair kitten	새끼 장모 고양이
+monster	longrange milspec turret	군용 장거리 터렛
 monster	manhack	맨핵
+monster	marloss zealot	말로스 광신도
+monster	medium fish	중형 물고기
+monster	medium milspec turret	군용 중형 터렛
+monster	mega dragonfly	초거대 잠자리
+monster	menacing debug monster	위협적인 디버그 괴물
 monster	mi-go	미고
 monster	mi-go guard	미고 수호자
+monster	mi-go myrmidon	미고 선봉장
+monster	mi-go scout	미고 정찰꾼
+monster	mi-go slaver	미고 노예상
 monster	mi-go surgeon	미고 군의관
+monster	milspec searchlight	군용 탐조등
+monster	miner bot	채광로봇
+monster	mininuke hack	소형핵 맨핵
+monster	mink	밍크
+monster	mixed debug monster	혼합 디버그 괴물
+monster	mongrel	잡종견
+monster	moose	무스
+monster	motionless deer	움직이지 않는 사슴
+monster	muskellunge	강늉치고기
+monster	muskrat	사향쥐
+monster	mutant vampire bat	돌연변이 흡혈귀 박쥐
 monster	nurse	간호사 좀비
+monster	nurse bot	간호사 봇
+monster	opossum	주머니쥐
+monster	otter	수달
+monster	pheasant	꿩
+monster	pickerel	피커럴
 monster	pig	돼지
+monster	piglet	새끼 돼지
 monster	pit bull mix	핏불 잡종견
+monster	pit bull puppy	핏불 강아지
+monster	plague nymph	역병 유충
+monster	plague vector	역병 운반자
+monster	police bot	경찰로봇
+monster	pollinator zombie	꽃가루 좀비
 monster	pregnant giant cockroach	알 밴 거대 바퀴벌레
+monster	prisoner zombie	죄수 좀비
 monster	prototype cyborg	프로토타입 사이보그
+monster	prototype robot	프로토타입 로봇
+monster	pumpkinseed sunfish	펌킨시드 선피쉬
+monster	pupating zombie	번데기 좀비
+monster	pupating zombie crawler	번데기 기어다니는 좀비
+monster	queen ant	여왕개미
+monster	rabbit	토끼
+monster	raccoon	너구리
+monster	radiant triffid	빛나는 트리피드
+monster	rainbow trout	무지개 송어
+monster	rat king	쥐 왕
+monster	rattlesnake	방울뱀
+monster	razorclaw	레이저클로
+monster	redbreast sunfish	레드브레스트 선피쉬
+monster	redear sunfish	레드이어 선피쉬
 monster	relentless hulk	불굴의 괴물
+monster	riot control bot	폭동진압로봇
+monster	riot control platform	폭동 진압 플랫폼
+monster	root drone	뿌리 일꾼
+monster	root runner	뿌리 공생체
 monster	rot-weiler	로튼와일러
+monster	rottweiler	로트와일러
+monster	rottweiler puppy	로트와일러 강아지
+monster	salmon	연어
+monster	scaled bear	비늘 달린 곰
 monster	scarred zombie	흉터 좀비
 monster	scorched zombie	반쯤 탄 좀비
+monster	scrapyard zombie	폐차장 좀비
+monster	screecher zombie	괴성 좀비
+monster	sewer gator	하수구 악어
+monster	sewer rat	시궁쥐
+monster	sewer snake	하수구 뱀
+monster	seweranha	하수잉어
+monster	shaded figure	그늘진 형상
+monster	shadow	그림자
+monster	shadow raptor	그림자 랩터
+monster	shadow snake	그림자 뱀
+monster	shady pupating zombie	번데기 셰이디 좀비
 monster	shady zombie	셰이디 좀비
+monster	sheep	양
+monster	shock vortex	전기구름 소용돌이
 monster	shocker brute	쇼커 브루트
 monster	shocker zombie	쇼커 좀비
+monster	shoggoth	쇼거스
+monster	shorthair cat	단모 고양이
+monster	shorthair kitten	새끼 단모 고양이
+monster	shrieker zombie	비명 좀비
+monster	shriekling	새끼 비명 좀비
+monster	shroud weaver	슈라우드 위버
+monster	signal tree	신호목
+monster	skeletal brute	스켈레톤 브루트
+monster	skeletal dog	스켈레톤 개
+monster	skeletal juggernaut	스켈레톤 저거너트
 monster	skeletal lich	스켈레톤 리치
+monster	skeletal master	스켈레톤 마스터
+monster	skeletal shocker	스켈레톤 쇼커
 monster	skeleton	스켈레톤
 monster	skitterbot	스키터봇
+monster	skittering plague	기어다니는 역병
+monster	skull zombie	해골 좀비
+monster	slavering biter	침흘리는 턱 좀비
+monster	slavering coyote	침흘리는 코요테
+monster	sleek zombie	매끈한 좀비
+monster	slimespring	슬라임스프링
+monster	sludge crawler	슬러지 크롤러
 monster	small blob	작은 블럽
+monster	small fish	작은 물고기
 monster	smoker zombie	스모커 좀비
+monster	snotgobbler	코흘리개 좀비
+monster	soldier ant	병정개미
+monster	spideer	거미사슴
+monster	spideer fawn	새끼 거미사슴
+monster	spitter zombie	스피터 좀비
+monster	spore cloud	포자구름
+monster	sproglodyte	스프로글로다이트
+monster	squirrel	다람쥐
+monster	steelhead trout	스틸헤드 송어
+monster	stormbringer	스톰브링어
+monster	strange chick	이상한 병아리
+monster	subterranean haunt	지저 유령
+monster	sunfish	선피쉬
+monster	surgeon	외과의사 좀비
 monster	survivor zombie	생존자 좀비
+monster	swamp husk	늪지 껍데기
 monster	swimmer zombie	스위머 좀비
+monster	tabby cat	얼룩 고양이
+monster	tabby kitten	새끼 얼룩 고양이
+monster	tear gas hack	최루탄 맨핵
+monster	tentacle dog	촉수 개
+monster	thing	씽
 monster	thorny shambler	가시덤불 좀비
+monster	tiny fish	아주 작은 물고기
+monster	tough zombie	강한 좀비
+monster	trapped tendril	갇힌 촉수
+monster	triffid	트리피드
+monster	triffid flower	트리피드 꽃
+monster	triffid heart	트리피드 심장
+monster	triffid queen	트리피드 여왕
+monster	triffid sprig	트리피드 가지
+monster	triffid sprout	트리피드 새싹
+monster	tripod	트라이포드
+monster	trout	송어
+monster	turkey	칠면조
+monster	twisted body	뒤틀린 육체
+monster	twitching spider	까딱거리는 거미
+monster	unstable acid grub	불안정한 강산 구더기
+monster	unstable flesh-raptor	불안정한 살덩이 랩터
+monster	vampire bat	흡혈귀 박쥐
 monster	veteran survivor zombie	베테랑 생존자 좀비
+monster	vine beast	덩굴 짐승
+monster	vivisector	해부자 좀비
+monster	void cat	공허 고양이
+monster	void kitten	새끼 공허 고양이
+monster	vortex	소용돌이
+monster	walleye	노란강꼬치고기
+monster	warmouth	워머스
+monster	wasp	말벌
+monster	wasp guard	말벌 경비병
+monster	wasp larva	말벌 유충
+monster	wasp pupa	말벌 번데기
+monster	wasp queen	말벌 여왕
+monster	waterfowl chick	물새 병아리
+monster	weasel	족제비
 monster	well dressed feral	이성을 잃은 부유층
+monster	white catfish	흰 메기
+monster	white sucker	화이트 서커
+monster	whitefish	화이트피시
+monster	wild boar	멧돼지
+monster	wild boar piglet	새끼 멧돼지
 monster	wolf	늑대
+monster	woodland wight	숲속 귀신
+monster	wraith	망령
+monster	wretched puker	비참한 구토자
+monster	yellow chick	노란색 병아리
+monster	yellow kitten	새끼 노란 고양이
+monster	your mother	어머니
+monster	yugg	유그
 monster	zapper zombie	재퍼 좀비
+monster	zaptor	쇼커 랩터
+monster	zomballoon	풍선 좀비
+monster	zombear	좀베어
+monster	zombeaver	좀비버
+monster	zombie	좀비
 monster	zombie bio-operator	바이오닉 특수부대원 좀비
 monster	zombie brute	브루트 좀비
 monster	zombie burner	화염방사병 좀비
 monster	zombie child	어린이 좀비
 monster	zombie cop	경찰 좀비
+monster	zombie cow	좀비 소
+monster	zombie cybernetics researcher	사이버네틱 연구자 좀비
+monster	zombie dancer	좀비 춤꾼
 monster	zombie dog	좀비 개
+monster	zombie elite grenadier	정예 척탄병 좀비
+monster	zombie grenadier	척탄병 좀비
 monster	zombie hollow	할로우 좀비
+monster	zombie hulk	헐크 좀비
+monster	zombie hunter	좀비 사냥꾼
+monster	zombie kinderling	불탄 아이 좀비
 monster	zombie lab administrator	연구소 관리자 좀비
+monster	zombie master	좀비 마스터
 monster	zombie military pilot	군용기 조종사 좀비
 monster	zombie miner	광부 좀비
 monster	zombie necromancer	네크로맨서 좀비
+monster	zombie nightstalker	나이트스토커 좀비
+monster	zombie predator	좀비 포식자
 monster	zombie riot cop	진압 경찰 좀비
 monster	zombie runner	질주 좀비
 monster	zombie scientist	과학자 좀비
 monster	zombie security guard	보안요원 좀비
+monster	zombie sergeant	부사관 좀비
 monster	zombie shieldbearer	방패병 좀비
+monster	zombie snapper	스내퍼 좀비
 monster	zombie soldier	군인 좀비
+monster	zombie squidman	오징어맨 좀비
+monster	zombie swamp-thing	늪지괴물 좀비
 monster	zombie technician	기술자 좀비
+monster	zombie tunneler	굴착꾼 좀비
+monster	zombie wrestler	레슬러 좀비
+monster	zombie xenotech	제노테크 좀비
+monster	zomblimp	비행선 좀비
 npc	scavenger	수색꾼
 overmap	Dam	댐
 overmap	Dam (ground)	댐 (지상)

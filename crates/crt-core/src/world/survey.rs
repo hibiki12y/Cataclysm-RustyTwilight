@@ -17,8 +17,12 @@ const PEEK_MOVES: u32 = 200;
 
 /// BN `rl_dist` with circular distances.
 pub fn distance(from: Point, to: Point) -> u16 {
-    let dx = u64::from(from.x.abs_diff(to.x));
-    let dy = u64::from(from.y.abs_diff(to.y));
+    offset_distance(from.x.abs_diff(to.x), from.y.abs_diff(to.y))
+}
+
+/// The same metric works on offsets outside an unsigned local map.
+pub(super) fn offset_distance(dx: u16, dy: u16) -> u16 {
+    let (dx, dy) = (u64::from(dx), u64::from(dy));
     let n = dx * dx + dy * dy;
     let mut root = (n as f64).sqrt() as u64;
     while root * root > n {
@@ -360,6 +364,11 @@ impl<'w, 'a> Gaze<'w, 'a> {
         self.real.openings_at(&self.pass)
     }
 
+    /// Visible terrain and actual memories across a scenario area's border.
+    pub fn scenario_edges(&self, maps: &crate::MapLibrary) -> Vec<crate::EdgeSquare<'a>> {
+        self.real.scenario_edges_at(&self.pass, maps)
+    }
+
     pub fn sees_items(&self, p: Point) -> bool {
         !self.blind() && self.sees(p) && self.open_to_view(p)
     }
@@ -391,6 +400,16 @@ pub enum Rank {
     Hostile,
     Neutral,
     Friendly,
+}
+
+impl Rank {
+    pub(super) fn monster(attitude: MonsterAttitude) -> Self {
+        match attitude {
+            MonsterAttitude::Attack => Self::Hostile,
+            MonsterAttitude::Friend => Self::Friendly,
+            _ => Self::Neutral,
+        }
+    }
 }
 
 pub enum Subject<'w, 'a> {
@@ -503,6 +522,16 @@ impl<'a> World<'a> {
         self.has_trait("ILLITERATE")
     }
 
+    pub(super) fn resident_rank(&self, npc: &Npc) -> Rank {
+        if npc.hostile {
+            Rank::Hostile
+        } else if self.is_ally(npc) {
+            Rank::Friendly
+        } else {
+            Rank::Neutral
+        }
+    }
+
     /// Creatures in view: hostile first, then by distance. With INATTENTIVE by
     /// distance only.
     pub fn creatures_in_view(&self, gaze: &Gaze<'_, 'a>) -> Vec<Sighting<'_, 'a>> {
@@ -521,11 +550,7 @@ impl<'a> World<'a> {
             .iter()
             .filter(|m| m.hp > 0 && m.position != from && gaze.sees_creature(m))
             .map(|m| {
-                let rank = match m.attitude(from) {
-                    MonsterAttitude::Attack => Rank::Hostile,
-                    MonsterAttitude::Friend => Rank::Friendly,
-                    _ => Rank::Neutral,
-                };
+                let rank = Rank::monster(m.attitude(from));
                 let id = m.spawn_index as u64;
                 sighting(id, Subject::Monster(m), m.position, rank)
             });
@@ -534,13 +559,7 @@ impl<'a> World<'a> {
             .filter(|n| n.alive() && n.zone == self.active_zone())
             .filter(|n| n.position != from && gaze.sees(n.position))
             .map(|n| {
-                let rank = if n.hostile {
-                    Rank::Hostile
-                } else if self.is_ally(n) {
-                    Rank::Friendly
-                } else {
-                    Rank::Neutral
-                };
+                let rank = self.resident_rank(n);
                 sighting(u64::from(n.id), Subject::Npc(n), n.position, rank)
             });
         let mut seen: Vec<_> = monsters.chain(residents).collect();

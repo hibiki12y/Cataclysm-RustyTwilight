@@ -1,0 +1,224 @@
+//! Use the same session commands and ordered BN data as the browser.
+use super::*;
+use crate::{
+    client::{
+        tests::{assert_same, shelter, Table},
+        Command, Input,
+    },
+    controls::gear_testing::{check_frames, give, reload},
+};
+
+fn open(table: &mut Table, game: &mut Session<'static>) {
+    table.done(Command::Action { id: "craft".into() }, game);
+    assert!(game.crafting.browsing());
+}
+
+fn search(table: &mut Table, game: &mut Session<'static>, text: &str) {
+    table.press(Input::Char('/'), game);
+    table.done(Command::Text { text: text.into() }, game);
+    table.press(Input::Enter, game);
+}
+
+/// Browse real ordered tabs and the piercing subcategory. The browser
+/// must keep its filter, result page and 1..50 quantity list across a save
+/// without starting work or recording the keys used to get there.
+#[test]
+fn scenario_crafting_tabs_search_and_quantity_survive_reload() {
+    let mut game = shelter();
+    let mut desk = Table::new(&game);
+    open(&mut desk, &mut game);
+    assert_eq!(
+        game.crafting.selected_tab(),
+        Some(("CC_*", "CSC_*_FAVORITE"))
+    );
+    check_frames(&game, |lang| vec![lang.text("즐겨찾기", "FAVORITE").into()]);
+    desk.type_keys("]", &mut game);
+    assert_eq!(game.crafting.selected_tab(), Some(("CC_WEAPON", "CSC_ALL")));
+    for _ in 0..12 {
+        desk.type_keys("l", &mut game);
+        if game.crafting.selected_tab() == Some(("CC_WEAPON", "CSC_WEAPON_PIERCING")) {
+            break;
+        }
+    }
+    let rows = game.crafting.display_rows(&game);
+    assert!(rows.iter().any(|r| r.id == "pointy_stick"));
+    assert!(rows.iter().all(|r| r.subcategory == "CSC_WEAPON_PIERCING"));
+    search(&mut desk, &mut game, "c:stick,s:fabrication,-long");
+    let rows = game.crafting.display_rows(&game);
+    assert!(rows.iter().any(|r| r.id == "pointy_stick"));
+    assert!(rows.iter().all(|r| !r.id.contains("long")));
+    search(&mut desk, &mut game, "pointy_stick");
+    desk.type_keys("/water", &mut game);
+    assert_same(&game, &reload(&game), "editing a new recipe search");
+    desk.press(Input::Esc, &mut game);
+    assert_eq!(game.crafting.filter, "pointy_stick");
+    desk.type_keys("e", &mut game);
+    check_frames(&game, |lang| {
+        vec![lang.text("제작 결과", "Recipe result").into()]
+    });
+    let mut game = reload(&game);
+    assert!(game.crafting.inspecting_result());
+    desk.press(Input::Esc, &mut game);
+    assert!(!game.crafting.inspecting_result());
+    desk.type_keys("e", &mut game);
+    desk.press(Input::Enter, &mut game);
+    desk.type_keys("bk", &mut game);
+    assert_eq!(game.crafting.batch, 50);
+    desk.type_keys("jjd", &mut game);
+    assert_eq!(game.crafting.batch, 2);
+    assert_eq!(game.crafting.detail, 2);
+    check_frames(&game, |lang| {
+        vec![lang.text("수량 선택", "Select quantity").into()]
+    });
+    assert_same(&game, &reload(&game), "selected quantity and requirements");
+    desk.type_keys("b=", &mut game);
+    assert_eq!(game.crafting.batch, 1);
+    assert!(game.crafting.filter.is_empty());
+    assert_eq!(
+        game.crafting.selected_tab(),
+        Some(("CC_WEAPON", "CSC_WEAPON_PIERCING"))
+    );
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}
+
+/// Hiding a favorite removes it from normal searches until the player
+/// reveals it through the hidden subtab. Reload both views and reject
+/// invalid recipe ids and out-of-range quantities.
+#[test]
+fn scenario_crafting_favorites_hidden_and_invalid_states() {
+    let mut game = shelter();
+    let mut desk = Table::new(&game);
+    open(&mut desk, &mut game);
+    search(&mut desk, &mut game, "pointy_stick");
+    desk.type_keys("*=", &mut game);
+    assert_eq!(game.crafting.display_rows(&game)[0].id, "pointy_stick");
+    desk.type_keys("!", &mut game);
+    assert!(game.crafting.display_rows(&game).is_empty());
+    desk.type_keys("l", &mut game);
+    assert_eq!(game.crafting.selected_tab(), Some(("CC_*", "CSC_*_HIDDEN")));
+    assert_same(&game, &reload(&game), "hidden recipes");
+    desk.type_keys("!h", &mut game);
+    assert_eq!(game.crafting.display_rows(&game)[0].id, "pointy_stick");
+    desk.press(Input::Esc, &mut game);
+    let mut game = reload(&game);
+    open(&mut desk, &mut game);
+    assert_eq!(game.crafting.display_rows(&game)[0].id, "pointy_stick");
+    desk.type_keys("b", &mut game);
+    let mut invalid = game.crafting.clone();
+    invalid.batch = 51;
+    assert!(!invalid.valid_for(&game, game.mode));
+    game.scenario_controls
+        .favorite_recipes
+        .insert("not_a_real_recipe".into());
+    assert!(game.scenario_controls.validate(&game.mission).is_err());
+}
+
+/// A successful two-item craft uses the old replay ordinal even when
+/// the selected recipe was found through a filter and the batch screen.
+#[test]
+fn scenario_crafting_records_the_original_ordinal_and_batch() {
+    let start = || {
+        let mut game = shelter();
+        for id in ["stick", "stick", "knife_folding"] {
+            give(&mut game, id);
+        }
+        game
+    };
+    let mut game = start();
+    let mut desk = Table::new(&game);
+    // The interior of a shelter can be too dark to carve. Use an ordinary
+    // recorded light toggle so the replay works at the same light level.
+    if !game.mission.world.light_on() {
+        desk.press(Input::Char('^'), &mut game);
+    }
+    open(&mut desk, &mut game);
+    search(&mut desk, &mut game, "pointy_stick");
+    desk.type_keys("bj", &mut game);
+    desk.press(Input::Enter, &mut game);
+    assert!(game.commands().ends_with("*2."));
+    assert_eq!(game.scenario_controls.recent_recipes, ["pointy_stick"]);
+    let mut copy = start();
+    copy.replay(game.commands()).unwrap();
+    assert_same(&game, &copy, "filtered craft replay");
+}
+
+/// Select the actual web commands. A click must be free and local to its
+/// open list, including after changing tabs, editing punctuation or cancelling
+/// the quantity prompt. The preview uses real materials and tool qualities.
+#[test]
+fn scenario_crafting_web_picks_select_but_never_start_work() {
+    use crate::{
+        client::Refused,
+        view::{Language, View},
+    };
+    let mut game = shelter();
+    let mut desk = Table::new(&game);
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    let snapshot = |game: &Session| serde_json::to_value(view.recipe_sheet(game)).unwrap();
+    let pick =
+        |row: &serde_json::Value| serde_json::from_value::<Command>(row["pick"].clone()).unwrap();
+    assert!(snapshot(&game).is_null());
+    open(&mut desk, &mut game);
+    let initial = snapshot(&game);
+    assert_eq!(initial["personal"], true);
+    assert_eq!(initial["tabs"][1]["label"], "WEAPON");
+    assert!(initial["tabs"][1]["count"].as_u64().unwrap() > 0);
+    let weapons = pick(&initial["tabs"][1]);
+    desk.done(weapons.clone(), &mut game);
+    let overview = snapshot(&game);
+    let piercing = overview["subcategories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["label"] == "PIERCING")
+        .unwrap();
+    desk.done(pick(piercing), &mut game);
+    let sheet = snapshot(&game);
+    let rows = sheet["rows"].as_array().unwrap();
+    assert!(rows.len() <= 51);
+    let recipe = pick(
+        rows.iter()
+            .find(|r| r["pick"]["id"] == "recipe/row/pointy_stick")
+            .unwrap(),
+    );
+    desk.done(recipe.clone(), &mut game);
+    let sheet = snapshot(&game);
+    assert_eq!(sheet["details"]["name"], "pointy stick");
+    assert!(sheet["details"]["requirements"].as_array().unwrap().len() > 1);
+    desk.type_keys("b", &mut game);
+    let sheet = snapshot(&game);
+    assert_eq!(sheet["total"], 50);
+    let quantity = pick(&sheet["rows"][2]);
+    desk.done(quantity.clone(), &mut game);
+    assert_eq!(game.crafting.batch, 3);
+    assert_eq!(snapshot(&game)["selected"], 2);
+    desk.refused(recipe.clone(), &mut game, Refused::NotNow);
+    desk.type_keys("e", &mut game);
+    desk.refused(quantity.clone(), &mut game, Refused::NotNow);
+    desk.press(Input::Esc, &mut game);
+    desk.type_keys("b", &mut game);
+    desk.refused(quantity, &mut game, Refused::NotNow);
+    desk.done(pick(&initial["tabs"][0]), &mut game);
+    desk.refused(recipe, &mut game, Refused::NotNow);
+    desk.press(Input::Char('/'), &mut game);
+    desk.done(
+        Command::Text {
+            text: "막대./2".into(),
+        },
+        &mut game,
+    );
+    assert!(game.editing());
+    assert_eq!(game.crafting.filter, "막대./2");
+    desk.refused(weapons.clone(), &mut game, Refused::NotNow);
+    desk.press(Input::Enter, &mut game);
+    assert!(!game.editing());
+    desk.press(Input::Esc, &mut game);
+    desk.refused(weapons, &mut game, Refused::NotNow);
+    assert!(snapshot(&game).is_null());
+    assert!(game.commands().is_empty());
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+}

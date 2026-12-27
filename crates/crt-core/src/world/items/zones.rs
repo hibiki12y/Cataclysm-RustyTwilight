@@ -53,6 +53,13 @@ pub(in crate::world) struct Ground {
 }
 
 impl Ground {
+    /// Occupied squares and their visible stack order on a parked map.
+    pub(in crate::world) fn piles(&self) -> impl Iterator<Item = (Point, &[(Item, u32)])> {
+        self.stacks
+            .iter()
+            .map(|(&p, tile)| (p, tile.stacks.as_slice()))
+    }
+
     pub(in crate::world) fn stack(&self, p: Point) -> Option<&Vec<(Item, u32)>> {
         self.stacks.get(&p).map(|tile| &tile.stacks)
     }

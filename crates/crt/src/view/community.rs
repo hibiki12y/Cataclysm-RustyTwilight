@@ -1,6 +1,7 @@
 //! Show the exact physical trade row and faction balance before an action.
 
 mod accost;
+mod journal;
 pub(crate) mod orders;
 pub(crate) mod topics;
 mod trade;
@@ -1075,6 +1076,9 @@ impl View {
     pub(super) fn community_panel(&self, session: &Session, cols: u16, rows: u16) -> Vec<String> {
         use CommunityInput::*;
         let menu = &session.community;
+        if let Some(tab) = menu.journal {
+            return self.mission_journal(session, tab, cols, rows);
+        }
         let world = &session.mission.world;
         let lang = self.language;
         let tr = |ko, en| lang.text(ko, en);

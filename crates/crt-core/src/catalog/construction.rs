@@ -15,6 +15,9 @@ use crate::{fingerprint::Fingerprint, mapgen::ItemSource};
 #[derive(Clone, Debug, Default)]
 pub struct BuildRules {
     pub group: String,
+    /// Menu metadata only. Changing a tab or hiding a row cannot invalidate a save.
+    pub category: String,
+    pub hidden: bool,
     pub needs_diggable: bool,
     pub dark_craftable: bool,
     /// Some construction of the same group can be started in the dark.
@@ -42,6 +45,8 @@ impl BuildRules {
         let keep_items = flags("post_flags").contains("keep_items");
         Self {
             group: raw["group"].as_str().unwrap_or_default().to_owned(),
+            category: raw["category"].as_str().unwrap_or("OTHER").to_owned(),
+            hidden: raw["on_display"] == false,
             needs_diggable: raw["needs_diggable"].as_bool().unwrap_or(false),
             dark_craftable: raw["dark_craftable"].as_bool().unwrap_or(false),
             dark_group: false,

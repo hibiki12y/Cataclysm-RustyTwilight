@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use super::{direction_for_key, step_key, Mode, Session};
 use crate::view::names::label;
 
+mod selector;
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sort {
@@ -44,6 +46,15 @@ fn requirements(service: &GunService) -> usize {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemMenu {
+    /// An explicit BN command keeps its intent when the list is filtered or saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    selector: Option<selector::Selector>,
+    /// BN's Tab toggles between moving by item and by category.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) by_category: bool,
+    /// BN pickup from a particular square, independent of the text filter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pickup_at: Option<crt_core::Point>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maintenance: Option<MaintenanceMenu>,
     /// The list is now restricted to actual parts on the wielded gun.
@@ -89,6 +100,18 @@ fn asks_before_eating(world: &World, id: u64) -> bool {
 }
 
 impl ItemMenu {
+    pub(crate) fn editing_selector(&self) -> bool {
+        self.selector.is_some() && self.editing
+    }
+
+    fn filter_char(&self, ch: char) -> bool {
+        if self.selector.is_some() {
+            !crate::view::screen::unprintable(ch)
+        } else {
+            ch == ' ' || ch.is_ascii_graphic()
+        }
+    }
+
     /// Left is a direction only after entering a prompt. Selecting an
     /// item and pressing Left must never activate it.
     pub(crate) fn item_left_arrow(&self) -> Option<char> {
@@ -105,6 +128,9 @@ impl ItemMenu {
             self.maintenance.is_some(),
         ];
         prompts.into_iter().filter(|&open| open).count() <= 1
+            && self.selector.map_or(true, |s| s.valid(self, mode))
+            && (!self.by_category || self.selector.is_some())
+            && (self.pickup_at.is_none() || mode == Mode::Nearby)
             && (!prompts.contains(&true)
                 || (!self.gun_mods
                     && self.id.is_some()
@@ -126,10 +152,7 @@ impl ItemMenu {
             && (self.letter.is_none()
                 || (!self.editing && !self.aiming && !self.gun_mods && self.pour_from.is_none()))
             && self.filter.len() <= 64
-            && self
-                .filter
-                .chars()
-                .all(|ch| ch == ' ' || ch.is_ascii_graphic())
+            && self.filter.chars().all(|ch| self.filter_char(ch))
             && (mode == Mode::Carried || (!self.aiming && self.count.is_none()))
             && !(self.editing && self.aiming)
             && (self.pour_from.is_none()
@@ -148,15 +171,31 @@ impl ItemMenu {
             }
     }
 
-    fn on_list(world: &World, mode: Mode, it: ItemInstance) -> bool {
+    fn on_list(&self, world: &World, mode: Mode, it: ItemInstance) -> bool {
         match it.position {
             None => mode == Mode::Carried,
-            Some(pos) => mode == Mode::Nearby && world.can_pick_up_at(pos),
+            Some(pos) => {
+                mode == Mode::Nearby
+                    && self.pickup_at.map_or(true, |at| at == pos)
+                    && world.can_pick_up_at(pos)
+            }
         }
     }
 
     /// The source must still be on the original list after replaying a checkpoint.
     pub fn valid_source(&self, world: &World, mode: Mode) -> bool {
+        if self.selector.is_some_and(|s| !s.valid_source(self, world)) {
+            return false;
+        }
+        if self.pickup_at.is_some_and(|at| {
+            mode != Mode::Nearby
+                || world.is_riding()
+                || world.mutation_powered("SHELL2")
+                || !world.can_pick_up_at(at)
+                || world.ground_instances_at(at).next().is_none()
+        }) {
+            return false;
+        }
         #[cfg(feature = "lua")]
         if self.callback_key.is_some() {
             return self.pending_callback(world, mode).is_some();
@@ -201,7 +240,7 @@ impl ItemMenu {
             && world.contents(from).is_some()
             && world
                 .instance(from)
-                .is_some_and(|it| Self::on_list(world, mode, it))
+                .is_some_and(|it| self.on_list(world, mode, it))
     }
 
     #[cfg(feature = "lua")]
@@ -280,17 +319,23 @@ impl ItemMenu {
                                 | Outcome::HandsBusy
                                 | Outcome::ContainerFull
                         )
+                } else if let Some(selector) = self.selector {
+                    selector.accepts(world, *it)
                 } else {
-                    Self::on_list(world, mode, *it)
+                    self.on_list(world, mode, *it)
                 };
-                available
-                    && (self.filter.is_empty()
-                        || matches_filter(it.kind)
-                        || label(world, it.id)
-                            .is_some_and(|name| name.to_ascii_lowercase().contains(&self.filter))
-                        || world
-                            .contents(it.id)
-                            .is_some_and(|stack| matches_filter(stack.kind)))
+                if !available || self.filter.is_empty() {
+                    return available;
+                }
+                if self.selector.is_some() {
+                    return selector::matches_filter(world, *it, &self.filter);
+                }
+                matches_filter(it.kind)
+                    || label(world, it.id)
+                        .is_some_and(|name| name.to_ascii_lowercase().contains(&self.filter))
+                    || world
+                        .contents(it.id)
+                        .is_some_and(|stack| matches_filter(stack.kind))
             })
             .collect();
         match self.sort {
@@ -301,6 +346,11 @@ impl ItemMenu {
             }
             Sort::Weight => items.sort_by_key(|it| std::cmp::Reverse(world.dimensions(*it).0)),
             Sort::Volume => items.sort_by_key(|it| std::cmp::Reverse(world.dimensions(*it).1)),
+        }
+        if self.selector.is_some() {
+            // Each BN source column keeps its own order. Tab also groups
+            // the bag by category without changing the physical selection.
+            items.sort_by_cached_key(|it| selector::group(world, *it, self.by_category));
         }
         items
     }
@@ -497,8 +547,17 @@ impl Session<'_> {
     }
 
     pub(super) fn item_key(&mut self, key: char) -> Result<()> {
+        if let Some(selector) = self.menu.selector {
+            return self.selector_key(selector, key);
+        }
+        self.item_list_key(key.to_ascii_lowercase())
+    }
+
+    fn item_list_key(&mut self, key: char) -> Result<()> {
         let carried = self.mode == Mode::Carried;
-        if matches!((self.mode, key), (Mode::Carried, ';') | (Mode::Nearby, ',')) {
+        if !self.menu.editing_selector()
+            && matches!((self.mode, key), (Mode::Carried, ';') | (Mode::Nearby, ','))
+        {
             self.cancel();
             return Ok(());
         }
@@ -524,11 +583,12 @@ impl Session<'_> {
         }
         if self.menu.editing {
             match key {
-                '.' | '/' => self.menu.editing = false,
+                '.' | '/' if self.menu.selector.is_none() => self.menu.editing = false,
+                '\n' if self.menu.selector.is_some() => self.menu.editing = false,
                 '\u{8}' => {
                     self.menu.filter.pop();
                 }
-                ch if (ch == ' ' || ch.is_ascii_graphic()) && self.menu.filter.len() < 64 => {
+                ch if self.menu.filter_char(ch) && self.menu.filter.len() + ch.len_utf8() <= 64 => {
                     self.menu.filter.push(ch)
                 }
                 _ => bail!("invalid item search"),
@@ -644,6 +704,9 @@ impl Session<'_> {
             }
             ('/', pour_from) => {
                 self.menu = ItemMenu {
+                    pickup_at: self.menu.pickup_at,
+                    selector: self.menu.selector,
+                    by_category: self.menu.by_category,
                     sort: self.menu.sort,
                     pour_from,
                     editing: true,
@@ -832,6 +895,7 @@ impl Session<'_> {
                 ensure!(world.contents(from).is_some(), "select a filled container");
                 self.menu = ItemMenu {
                     pour_from: Some(from),
+                    pickup_at: self.menu.pickup_at,
                     sort: self.menu.sort,
                     ..Default::default()
                 };

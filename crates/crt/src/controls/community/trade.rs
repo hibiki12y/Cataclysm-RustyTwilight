@@ -1,5 +1,10 @@
 //! The exchange of several goods at once. The lists Buy and Sell are the two
 //! sides of one draft, and only the confirmed deal enters the history.
+mod filter;
+#[cfg(test)]
+mod tests;
+
+pub(super) use filter::Filters;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{ensure, Context, Result};
@@ -88,6 +93,14 @@ impl CommunityMenu {
         !self.field && side(self.input) && deals(world)
     }
 
+    pub(super) fn other_trade_side(&self) -> CommunityInput {
+        if self.input == CommunityInput::Buy {
+            CommunityInput::Sell
+        } else {
+            CommunityInput::Buy
+        }
+    }
+
     pub(crate) fn draft(&self) -> Draft {
         self.deal.clone().unwrap_or_default()
     }
@@ -143,7 +156,9 @@ impl CommunityMenu {
                 input,
                 ..self.clone()
             };
-            menu.goods(world, npc)
+            // A search only changes what is visible. Quotes, checkpoints
+            // and replay always use the complete inventory on both sides.
+            menu.all_goods(world, npc)
         })
     }
 
@@ -285,14 +300,25 @@ impl Session<'_> {
         if !self.community.drafting(world) {
             return None;
         }
+        if self.mission.scenario_world() && matches!(key, '/' | '!' | '<' | '>') {
+            return Some(self.edit_draft(key));
+        }
         if !matches!(key, 'b' | 's' | 'j' | 'k' | 'l' | 'h' | '.' | '0'..='9') {
+            // A key the trade does not handle must not silently discard
+            // selected goods. Only explicit links leave this scenario menu.
+            if self.mission.scenario_world() && !matches!(key, 'i' | 'm' | 'd') {
+                return Some(Err(anyhow::anyhow!("choose a trade action")));
+            }
             self.community.deal = None;
+            self.community.other_trade_index = 0;
+            self.community.trade_filters = Filters::default();
             return None;
         }
         Some(self.edit_draft(key))
     }
 
     fn edit_draft(&mut self, key: char) -> Result<()> {
+        let scenario = self.mission.scenario_world();
         let world = &self.mission.world;
         let menu = &mut self.community;
         let npc = menu.selected(world).context("no adjacent survivor")?;
@@ -301,12 +327,18 @@ impl Session<'_> {
         let rows = menu.goods(world, npc);
         match key {
             'b' | 's' => {
-                menu.input = if key == 'b' {
+                let input = if key == 'b' {
                     CommunityInput::Buy
                 } else {
                     CommunityInput::Sell
                 };
-                menu.index = 0;
+                if !scenario {
+                    menu.index = 0;
+                } else if input != menu.input {
+                    std::mem::swap(&mut menu.index, &mut menu.other_trade_index);
+                    menu.trade_filters.switch();
+                }
+                menu.input = input;
                 menu.typing = false;
             }
             'j' | 'k' => {
@@ -314,6 +346,7 @@ impl Session<'_> {
                 menu.index = (menu.index + if key == 'k' { len - 1 } else { 1 }) % len;
                 menu.typing = false;
             }
+            '/' | '!' | '<' | '>' => menu.browse_trade(key, rows.len()),
             '.' => {
                 // The rows of the record are those before the trade.
                 let draft = menu.draft();
@@ -367,6 +400,12 @@ impl Session<'_> {
                 let available = u32::from(row.quantity).min(u32::from(u16::MAX));
                 let available = if row.physical.is_some() { 1 } else { available };
                 let amount = match key {
+                    // Digits already update the quote and are the legacy
+                    // replay encoding. Right accepts that count, or all
+                    // when the player has not entered a positive amount.
+                    'l' if scenario && menu.typing && draft.chosen(row) > 0 => {
+                        u32::from(draft.chosen(row))
+                    }
                     'l' => available,
                     'h' => 0,
                     _ => {

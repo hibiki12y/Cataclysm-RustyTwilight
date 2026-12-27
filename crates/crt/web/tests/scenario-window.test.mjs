@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { packTileKey, SceneReconstructor } from '../protocol.js';
+import { buildRenderLayers, MapRenderer, Viewport } from '../renderer.js';
+
+function edge(zone, x, y, origin, floor = 0) {
+  return { zone, floor, width: 240, height: 240, window: { padding: 60, origin },
+    ids: ['t_grass', 'f_shrub'], player: { at: { x, y } }, cells: [] };
+}
+
+const shown = (x, y) => ({ seen: 'shown', at: { x, y }, terrain: { id: 0, glyph: '.' },
+  furniture: { id: 1, glyph: 'b' }, contents: {} });
+
+// Travel east across an area seam and return diagonally across a corner.
+// Both projections must paint the destination before the current zone changes.
+test('scenario map uses continuous absolute squares for projection, texture and camera', () => {
+  for (const projection of ['square', 'isometric']) {
+    for (const fixed of [true, false]) {
+      const renderer = new MapRenderer({
+        getContext: () => ({}), getBoundingClientRect: () => ({ left: 0, top: 0 }),
+      });
+      const wire = new SceneReconstructor();
+      const initial = edge('bn/start', 179, 179, [-180, -180]);
+      initial.cells = [shown(179, 179), shown(180, 179), shown(180, 180)];
+      const first = wire.apply(initial);
+      renderer.trackCamera(first, fixed, 5);
+      const here = first.player.at;
+      const adjacent = { x: 180, y: 179 };
+      const texture = renderer.tileVariant(adjacent);
+      const view = new Viewport({ projection, width: 32, focus: here, rect: { x: 0, y: 0, w: 400, h: 240 } });
+      const positions = view.visible(first.width, first.height, 32);
+      const layer = buildRenderLayers(first, positions, view, [0, 0], () => true, first.cellMap, null);
+      const landing = layer.layers.filter(l => l.pos.x === 180 && l.pos.y === 179);
+      assert.deepEqual(landing.map(l => l.kind), ['ground', 'objects']);
+      assert.deepEqual(landing[0].data.at, adjacent);
+      const rect = view.square(adjacent);
+      assert.deepEqual(view.pick(rect.x + rect.w / 2, rect.y + rect.h / 2), adjacent);
+      const next = wire.apply(edge('bn/east', 60, 179, [-60, -180]));
+      renderer.viewport = view;
+      renderer.mapSize = { width: first.width, height: first.height };
+      const pick = scene => renderer.pickClient(rect.x + rect.w / 2, rect.y + rect.h / 2, scene);
+      assert.deepEqual(pick(first), adjacent);
+      assert.deepEqual(pick(next), next.player.at);
+      assert.equal(pick({ ...next, floor: 1 }), null);
+      assert.equal(pick(edge('bn/far', 60, 60, [600, 600])), null);
+      renderer.trackCamera(next, fixed, 10);
+      assert.equal(renderer.motion, null);
+      assert.deepEqual(renderer.lastFocus, next.player.at);
+      assert.equal(renderer.tileVariant(next.player.at), texture);
+      assert.deepEqual(renderer.anchor, { x: 59, y: 179 });
+      renderer.trackCamera(edge('bn/south', 179, 60, [-180, -60]), fixed, 150);
+      assert.equal(renderer.motion, null);
+      assert.deepEqual(renderer.lastFocus, { x: 179, y: 60 });
+      assert.deepEqual(renderer.anchor, { x: 179, y: 59 });
+      renderer.trackCamera(edge('bn/roof', 179, 60, [-180, -60], 1), fixed, 160);
+      assert.equal(renderer.motion, null);
+      assert.deepEqual(renderer.anchor, { x: 179, y: 60 });
+    }
+  }
+});
+
+// Full zone resets carry over the appearance of a remembered tile. A newly
+// hidden or removed tile must never retain actors, item data or a visible sprite.
+test('edge memories follow the server mask across full and incremental snapshots', () => {
+  const renderer = new MapRenderer({ getContext: () => ({}) });
+  const wire = new SceneReconstructor();
+  const source = edge('bn/start', 179, 120, [0, 0]);
+  source.cells = [shown(179, 120), shown(180, 120), shown(181, 120)];
+  renderer.rememberShownCells(wire.apply(source), 1);
+  const second = edge('bn/east', 60, 120, [120, 0]);
+  second.cells = [{ seen: 'memory', at: { x: 59, y: 120 }, glyph: 'b' }, shown(60, 120)];
+  const current = wire.apply(second);
+  renderer.rememberShownCells(current, 2);
+  assert.equal(current.cellMap.has(packTileKey(61, 120)), false);
+  const memory = renderer.zoneMemory('bn/east', 0);
+  assert.equal(memory.get(packTileKey(59, 120)).furniture.name, 'f_shrub');
+  assert.equal(memory.has(packTileKey(61, 120)), false);
+  const update = wire.apply({ ...second, delta: true, cells: [], removed: [[59, 120]] });
+  renderer.rememberShownCells(update, 3);
+  assert.equal(memory.has(packTileKey(59, 120)), false);
+  assert.equal(update.cellMap.has(packTileKey(59, 120)), false);
+  assert.equal(update.window.padding, 60);
+});
+
+// Resume with the compact full-frame format and then cross the seam. New
+// terrain and memory updates must replace the original cells exactly once.
+test('full window memory survives a reconnect and later removal without overriding shown squares', () => {
+  const wire = new SceneReconstructor();
+  const scene = edge('bn/start', 179, 120, [0, 0]);
+  scene.cells = [shown(179, 120)];
+  scene.mem = [[0, 0, '木'], [239, 239, '#'], [179, 120, 'x'], [-1, 0, '#'], [240, 0, '#'], [0, 0, '2'], [1, 0, 5]];
+  const first = wire.apply(scene);
+  assert.equal(first.cellMap.size, 3);
+  assert.equal(first.cells.length, 3);
+  assert.equal(first.changedCells.length, 3);
+  assert.equal(first.mem, undefined);
+  assert.equal(first.cellMap.get(packTileKey(179, 120)).seen, 'shown');
+  assert.deepEqual(first.cellMap.get(packTileKey(0, 0)), { seen: 'memory', at: { x: 0, y: 0 }, glyph: '木' });
+  const next = wire.apply({ ...scene, delta: true, cells: [shown(0, 0)], mem: [[179, 120, 'b']], removed: [[239, 239]] });
+  assert.equal(next.cellMap.size, 2);
+  assert.equal(next.cellMap.get(packTileKey(179, 120)).seen, 'memory');
+  assert.equal(next.cellMap.get(packTileKey(0, 0)).seen, 'shown');
+  assert.equal(next.cellMap.has(packTileKey(239, 239)), false);
+});

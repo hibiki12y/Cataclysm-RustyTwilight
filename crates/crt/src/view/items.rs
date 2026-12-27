@@ -13,6 +13,8 @@ use super::{
 use crate::controls::{letters::LetterPrompt, Mode, PowerMode, Session, Sort};
 use crate::mission::Mission;
 
+pub(crate) mod browser;
+
 /// Preserve exact measurements when a long name and the item state
 /// compete for space. Only use whole kilograms and litres.
 fn compact_measurements(weight_mg: u64, volume_ml: u64) -> String {
@@ -47,7 +49,63 @@ fn sealed_item_nearby(world: &crt_core::World<'_>, here: crt_core::Point) -> boo
     })
 }
 
+/// Header and detail lines stay fixed as the cursor moves. The same layout
+/// gives the client the actual ends of the page shown in a snapshot.
+struct ItemLayout {
+    page: usize,
+    show_details: bool,
+    show_food: bool,
+}
+
+impl ItemLayout {
+    fn new(session: &Session, items: &[ItemInstance], rows: u16) -> Self {
+        let menu = &session.menu;
+        let world = &session.mission.world;
+        let nearby = session.mode == Mode::Nearby;
+        let power_controls = session.battery_controls_enabled();
+        // Keep the page stable across containers, masks, shields and batteries.
+        let show_details = menu.pour_from.is_some()
+            || world.equipment_blocks_enabled()
+                && items
+                    .iter()
+                    .any(|it| world.shield_instance() == Some(it.id))
+            || items.iter().any(|it| {
+                world
+                    .item_definition(it.kind)
+                    .is_some_and(|def| def.container.is_some())
+                    || world.nested(it.id).next().is_some()
+                    || (power_controls && world.battery(it.id).is_some())
+                    || world.gas_mask(it.id).is_some()
+                    || world.holds_animal(it.id)
+                    || world.robot_deployment(it.id).is_some()
+                    || (!nearby && world.can_blow_dog_whistle(it.id))
+            });
+        // Keep the page stable when moving between a meal, a drink and
+        // equipment. A serving can expose two effect lines or a safety warning.
+        let show_food = world.needs().is_some()
+            && menu.pour_from.is_none()
+            && items.iter().any(|it| world.food(it.id).is_some());
+        let relics = items
+            .iter()
+            .any(|it| !world.unsupported_relic_values(it.id).is_empty());
+        let detail_rows = u16::from(show_details)
+            + u16::from(world.combat_enabled())
+            + 3 * u16::from(show_food)
+            + super::relics::RELIC_ROWS * u16::from(relics);
+        let page = usize::from(rows.saturating_sub(13 + detail_rows)).max(1);
+        Self {
+            page,
+            show_details,
+            show_food,
+        }
+    }
+}
+
 impl View {
+    pub(crate) fn item_page_size(session: &Session, items: &[ItemInstance]) -> usize {
+        ItemLayout::new(session, items, super::snapshot::SCREEN_ROWS).page
+    }
+
     /// Compact freshness tier and remaining hours for perishable food rows in
     /// `;` Gear / `,` Nearby (kept short so every row fits `56×21` and `80×24`).
     fn compact_freshness(&self, world: &crt_core::World<'_>, id: u64) -> Option<String> {
@@ -228,6 +286,72 @@ impl View {
         ))
     }
 
+    /// The same physical copy and key order drive the detail page, its
+    /// clickable rows and the sidebar. A narrow screen pages the actions.
+    fn item_actions(
+        &self,
+        session: &Session,
+        it: ItemInstance,
+        cursor: usize,
+        cols: u16,
+        rows: u16,
+    ) -> Vec<String> {
+        let tr = |ko, en| self.language.text(ko, en);
+        let width = usize::from(cols.min(85).saturating_sub(4));
+        let line = |text: &str| format!("  {}", fit_name(text, width));
+        let game = &session.mission;
+        let world = &game.world;
+        let actions = session.selector_commands(self.language);
+        let (weight, volume) = world.dimensions(it);
+        let mut lines = vec![
+            self.paint(
+                RUST,
+                line(&format!(
+                    "{}   #{:<3}   {}/{}",
+                    tr("물품 행동", "Item actions"),
+                    it.id,
+                    cursor + 1,
+                    actions.len()
+                )),
+            ),
+            self.paint(MINT, line(&self.line_name(game, it))),
+            line(&format!(
+                "{}   {}{}",
+                self.item_quantity(game, it),
+                compact_measurements(weight, volume),
+                self.note(world, it.id)
+            )),
+        ];
+        lines.extend(
+            self.weapon_status(game, it.id, cols)
+                .or_else(|| self.armor_status(game, it.id, cols)),
+        );
+        if let Some(label) = self.liquid_label(game, it.id) {
+            lines.push(line(&label));
+        }
+        if let Some(food) = world.food(it.id) {
+            lines.extend(
+                self.food_details(world, it.id, food, width)
+                    .into_iter()
+                    .map(|s| s.replacen("! ", "E ", 1)),
+            );
+        }
+        lines.push(self.paint(DIM, line(&"─".repeat(width))));
+        let page = usize::from(rows).saturating_sub(lines.len() + 5).max(1);
+        let start = cursor / page * page;
+        for (index, (key, label)) in actions.iter().enumerate().skip(start).take(page) {
+            let active = index == cursor;
+            let marker = if active { '>' } else { ' ' };
+            let row = line(&format!("{marker} #{}   [{key}]  {label}", index + 1));
+            lines.push(self.paint(if active { AMBER } else { PALE }, row));
+        }
+        lines.push(line(tr(
+            "↑↓ 행동 선택   Enter 실행   Esc 소지품",
+            "↑↓ choose action   Enter select   Esc inventory",
+        )));
+        lines
+    }
+
     pub(super) fn items(
         &self,
         session: &Session,
@@ -245,6 +369,9 @@ impl View {
         let rule = self.paint(DIM, line(&"─".repeat(width)));
         let index = menu.index(items);
         let selected = index.map(|i| items[i]);
+        if let (Some(cursor), Some(it)) = (menu.detail_cursor(), selected) {
+            return self.item_actions(session, it, cursor, cols, rows);
+        }
         if let Some(menu) = &menu.maintenance {
             return self.maintenance_panel(session, &menu.method, menu.offset, width, rows);
         }
@@ -270,7 +397,9 @@ impl View {
                 tr("행동점", " moves")
             )
         };
-        let title = if menu.gun_mods {
+        let title = if let Some(title) = menu.selector_title(self.language) {
+            title
+        } else if menu.gun_mods {
             tr("총기 부착물", "GUN MODS")
         } else if let Some(mode) = menu.power {
             match mode {
@@ -324,6 +453,12 @@ impl View {
                     .amount
                     .map_or_else(|| tr("최대", "max").to_owned(), |n| format!("{n}_"));
                 line(&format!("{}  {amount}", tr("입력량", "Amount")))
+            } else if session.category_navigation() {
+                line(&format!(
+                    "{}   T {order}   / {}",
+                    tr("분류별 이동  Tab 물품별", "Category mode  Tab items"),
+                    menu.filter
+                ))
             } else {
                 line(&format!(
                     "T {}  {order}    / {}  {}{}",
@@ -363,36 +498,11 @@ impl View {
             lines[1] = self.paint(AMBER, line(&q));
             lines[2] = self.paint(WATER, line(help));
         }
-        // Keep the page stable across containers, masks, shields and batteries.
-        let show_details = menu.pour_from.is_some()
-            || world.equipment_blocks_enabled()
-                && items
-                    .iter()
-                    .any(|it| world.shield_instance() == Some(it.id))
-            || items.iter().any(|it| {
-                world
-                    .item_definition(it.kind)
-                    .is_some_and(|def| def.container.is_some())
-                    || world.nested(it.id).next().is_some()
-                    || (power_controls && world.battery(it.id).is_some())
-                    || world.gas_mask(it.id).is_some()
-                    || world.holds_animal(it.id)
-                    || world.robot_deployment(it.id).is_some()
-                    || (!nearby && world.can_blow_dog_whistle(it.id))
-            });
-        // Keep the page stable when moving between a meal, a drink and
-        // equipment. A serving can expose two effect lines or a safety warning.
-        let show_food = world.needs().is_some()
-            && menu.pour_from.is_none()
-            && items.iter().any(|it| world.food(it.id).is_some());
-        let relics = items
-            .iter()
-            .any(|it| !world.unsupported_relic_values(it.id).is_empty());
-        let detail_rows = u16::from(show_details)
-            + u16::from(world.combat_enabled())
-            + 3 * u16::from(show_food)
-            + super::relics::RELIC_ROWS * u16::from(relics);
-        let page = usize::from(rows.saturating_sub(13 + detail_rows)).max(1);
+        let ItemLayout {
+            page,
+            show_details,
+            show_food,
+        } = ItemLayout::new(session, items, rows);
         let start = index.unwrap_or(0) / page * page;
         for i in start..start + page {
             let Some(it) = items.get(i) else {
@@ -563,6 +673,75 @@ impl View {
                 "Enter / . confirm   Backspace erase",
             )));
             lines.push(line(shortcuts));
+            return lines;
+        }
+        if let Some(confirm) = menu.selector_confirm(self.language) {
+            if let Some(prompt) = menu.letter {
+                lines.push(self.paint(WATER, line(&self.letter_prompt(prompt))));
+            } else if let Some(it) = selected {
+                let name = self.line_name(&session.mission, it);
+                let count = menu.count.unwrap_or(it.count);
+                let detail = if menu.drop_selector() {
+                    format!("#{}   ×{count}   {name}", it.id)
+                } else {
+                    format!("#{}   {name}{}", it.id, self.note(world, it.id))
+                };
+                lines.push(self.paint(WATER, line(&detail)));
+                if !menu.editing && !menu.aiming {
+                    if let Some(food) = world.food(it.id) {
+                        lines.extend(
+                            self.food_details(world, it.id, food, width)
+                                .into_iter()
+                                .map(|s| s.replacen("! ", "", 1)),
+                        );
+                    }
+                    lines.extend(
+                        self.weapon_status(&session.mission, it.id, cols)
+                            .or_else(|| self.armor_status(&session.mission, it.id, cols)),
+                    );
+                    if let Some(label) = self.liquid_label(&session.mission, it.id) {
+                        lines.push(line(&label));
+                    }
+                }
+            } else if let Some(id) = menu.id {
+                lines.push(line(&format!(
+                    "#{id}   {}",
+                    tr("목록에 없는 번호", "ID outside this list")
+                )));
+            }
+            let help = if menu.editing {
+                tr(
+                    "Enter 검색   Backspace 지우기   Esc 취소",
+                    "Enter filter   Backspace erase   Esc cancel",
+                )
+                .to_owned()
+            } else if menu.aiming {
+                tr(
+                    "놓을 방향을 선택하세요.  방향키 또는 1~9   Esc 취소",
+                    "Drop where?   Arrows or numpad   Esc cancel",
+                )
+                .to_owned()
+            } else if menu.letter.is_some() {
+                tr("Esc 취소", "Esc cancel").to_owned()
+            } else {
+                format!(
+                    "↑↓ {}   Enter {confirm}   Esc {}   Tab {}",
+                    tr("선택", "select"),
+                    tr("뒤로", "back"),
+                    if menu.by_category {
+                        tr("물품", "items")
+                    } else {
+                        tr("분류", "category")
+                    }
+                )
+            };
+            lines.push(self.paint(AMBER, line(&help)));
+            if menu.drop_selector() && !menu.editing && !menu.aiming {
+                lines.push(line(tr(
+                    "* 수량 입력   +/− 조절",
+                    "* set count   +/− adjust",
+                )));
+            }
             return lines;
         }
         let tailoring = selected

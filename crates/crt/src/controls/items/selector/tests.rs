@@ -1,0 +1,836 @@
+use super::*;
+use crate::{
+    client::{
+        tests::{assert_same, shelter, Table},
+        Command, Input,
+    },
+    controls::gear_testing::{check_frames, game, give, reload},
+    mission::CampaignRules,
+};
+use crt_core::Direction;
+
+fn select(table: &mut Table, run: &mut Session<'static>, action: &str, id: u64) {
+    if run.mission.scenario_world() {
+        table.done(Command::Action { id: action.into() }, run);
+    } else {
+        run.begin_item_action(action).unwrap();
+    }
+    assert!(
+        run.menu
+            .rows(&run.mission.world, run.mode)
+            .iter()
+            .any(|it| it.id == id),
+        "{action} #{id}"
+    );
+    select_id(table, run, id);
+    assert_eq!(run.menu.id, Some(id));
+}
+
+fn inspect(table: &mut Table, run: &mut Session<'static>, id: u64) {
+    select(table, run, "inventory", id);
+    table.press(Input::Enter, run);
+    assert_eq!(run.item_action(), Some("inventory_item"));
+}
+
+/// Use the scenario command and real Enter/Back events. A repeated Enter,
+/// movement or restoring the menu must never drop the highlighted item.
+#[test]
+fn scenario_inventory_examines_before_acting() {
+    let mut run = shelter();
+    let mut desk = Table::new(&run);
+    let before = run.mission.world.elapsed_moves();
+    desk.done(
+        Command::Action {
+            id: "inventory".into(),
+        },
+        &mut run,
+    );
+    assert_eq!(run.item_action(), Some("inventory"));
+    let first = run.menu.rows(&run.mission.world, run.mode)[0];
+    check_frames(&run, |lang| vec![lang.text("살펴보기", "Examine").into()]);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.item_action(), Some("inventory_item"));
+    assert_eq!(run.menu.id, Some(first.id));
+    check_frames(&run, |lang| {
+        vec![lang.text("물품 행동", "Item actions").into()]
+    });
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.item_action(), Some("inventory"));
+    desk.press(Input::Right, &mut run);
+    desk.press(Input::Down, &mut run);
+    assert_eq!(run.menu.detail_cursor(), Some(1));
+    let mut copy = reload(&run);
+    assert_same(&run, &copy, "item action cursor");
+    let mut invalid = copy.menu.clone();
+    invalid.selector = Some(Selector::InventoryItem { cursor: usize::MAX });
+    assert!(!invalid.valid_source(&copy.mission.world, copy.mode));
+    invalid.id = None;
+    assert!(!invalid.valid(copy.mode));
+    desk.press(Input::Esc, &mut copy);
+    assert_eq!(copy.item_action(), Some("inventory"));
+    assert_eq!(copy.menu.id, Some(first.id));
+    desk.press(Input::Esc, &mut copy);
+    assert_eq!(copy.mode, Mode::Move);
+    assert_eq!(copy.mission.world.instance(first.id), Some(first));
+    assert_eq!(copy.mission.world.elapsed_moves(), before);
+    assert_eq!(copy.commands(), "");
+}
+
+/// The wear, take-off, wield and throw lists are based on the actual gear
+/// change. Verify each direction, then compare its transcript with a replay.
+#[test]
+fn item_filters_and_case_preserve_physical_equipment() {
+    let start = || game(CampaignRules::default(), &["bholster", "glock_19"]);
+    let (mut run, ids) = start();
+    let (holster, gun) = (ids[0], ids[1]);
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "wear", holster);
+    assert!(!run
+        .menu
+        .rows(&run.mission.world, run.mode)
+        .iter()
+        .any(|it| it.id == gun));
+    desk.press(Input::Enter, &mut run);
+    assert!(run.mission.world.instance(holster).unwrap().equipped);
+    select(&mut desk, &mut run, "take_off", holster);
+    desk.press(Input::Enter, &mut run);
+    assert!(!run.mission.world.instance(holster).unwrap().equipped);
+    inspect(&mut desk, &mut run, holster);
+    desk.press(Input::Char('W'), &mut run);
+    assert!(run.mission.world.instance(holster).unwrap().equipped);
+    inspect(&mut desk, &mut run, holster);
+    desk.press(Input::Char('T'), &mut run);
+    assert!(!run.mission.world.instance(holster).unwrap().equipped);
+    select(&mut desk, &mut run, "wield", gun);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mission.world.weapon_instance(), Some(gun));
+    inspect(&mut desk, &mut run, gun);
+    desk.press(Input::Char('w'), &mut run);
+    assert_eq!(run.mission.world.weapon_instance(), None);
+    select(&mut desk, &mut run, "throw", gun);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.aim.unwrap().thrown, Some(gun));
+    desk.press(Input::Esc, &mut run);
+    let (mut replayed, _) = start();
+    replayed.replay(run.commands()).unwrap();
+    assert_same(&run, &replayed, "equipment history");
+}
+
+/// R in the examine menu reads the selected book. Lowercase r reloads
+/// the wielded gun. Neither one should reach the global restart command.
+#[test]
+fn read_and_reload_are_different_item_shortcuts() {
+    let (mut run, ids) = game(CampaignRules::default(), &["mossberg_500", "shot_00"]);
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "wield", ids[0]);
+    desk.press(Input::Enter, &mut run);
+    inspect(&mut desk, &mut run, ids[0]);
+    desk.press(Input::Char('r'), &mut run);
+    assert!(run.mission.world.wielded_ranged().unwrap().rounds > 0);
+    assert!(run.question.is_none());
+    assert!(run.commands().ends_with(':'));
+
+    let (mut run, ids) = game(CampaignRules::default(), &["manual_pistol", "rag"]);
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "read", ids[0]);
+    assert!(!run
+        .menu
+        .rows(&run.mission.world, run.mode)
+        .iter()
+        .any(|it| it.id == ids[1]));
+    desk.press(Input::Esc, &mut run);
+    inspect(&mut desk, &mut run, ids[0]);
+    desk.press(Input::Char('R'), &mut run);
+    assert!(run.question.is_none());
+    assert_eq!(run.mission.work_report().unwrap().item, ids[0]);
+    assert!(run.commands().ends_with(&format!(";{}b", ids[0])));
+}
+
+/// D is disassembly in an item's actions, whereas d drops it. Check the
+/// resulting paper and the transcript against the dedicated selector.
+#[test]
+fn disassemble_shortcut_matches_the_filtered_command() {
+    let start = || game(CampaignRules::default(), &["manual_pistol", "rock"]);
+    let (mut run, ids) = start();
+    let mut desk = Table::new(&run);
+    inspect(&mut desk, &mut run, ids[0]);
+    desk.press(Input::Char('D'), &mut run);
+    assert!(run.mission.world.instance(ids[0]).is_none());
+    let work = run.mission.work_report().unwrap();
+    assert_eq!(work.item, ids[0]);
+    assert!(!work.produced.is_empty());
+    assert!(run.commands().ends_with(&format!(";{}z", ids[0])));
+    let (mut other, ids) = start();
+    select(&mut desk, &mut other, "disassemble", ids[0]);
+    assert!(!other
+        .menu
+        .rows(&other.mission.world, other.mode)
+        .iter()
+        .any(|it| it.id == ids[1]));
+    desk.press(Input::Enter, &mut other);
+    assert_same(&run, &other, "examine and disassemble");
+}
+
+/// A warning can be dismissed without eating. Reopen and restore it, then
+/// check that confirming a nearby apple uses the ground-list replay prefix.
+#[test]
+fn filtered_nearby_meal_keeps_its_warning_and_source() {
+    let start = || game(CampaignRules::default(), &["apple", "rag"]);
+    let (mut run, ids) = start();
+    let mut desk = Table::new(&run);
+    let apple = ids[0];
+    inspect(&mut desk, &mut run, apple);
+    desk.press(Input::Char('E'), &mut run);
+    assert!(run.menu.confirm_meal);
+    desk.press(Input::Esc, &mut run);
+    assert_eq!(run.item_action(), Some("inventory_item"));
+    desk.press(Input::Char('d'), &mut run);
+    assert_eq!(
+        run.mission.world.instance(apple).unwrap().position,
+        Some(run.mission.world.player())
+    );
+    run.begin_item_action("eat").unwrap();
+    desk.press(Input::Char('/'), &mut run);
+    desk.done(
+        Command::Text {
+            text: "apple".into(),
+        },
+        &mut run,
+    );
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.item_action(), Some("eat"));
+    select_id(&mut desk, &mut run, apple);
+    desk.press(Input::Enter, &mut run);
+    assert!(run.menu.confirm_meal);
+    let mut copy = reload(&run);
+    assert_same(&run, &copy, "nearby meal warning");
+    desk.press(Input::Enter, &mut copy);
+    assert!(copy.commands().ends_with(&format!(",{apple}!.")));
+    let (mut replayed, _) = start();
+    replayed.replay(copy.commands()).unwrap();
+    assert_same(&copy, &replayed, "meal history");
+}
+
+fn select_id(desk: &mut Table, run: &mut Session<'static>, id: u64) {
+    for digit in id.to_string().chars() {
+        desk.press(Input::Char(digit), run);
+    }
+}
+
+/// An arrow in the drop list only moves its cursor. After confirmation
+/// and a reload it chooses the destination for the exact same item.
+#[test]
+fn adjacent_drop_requires_a_direction_and_organize_takes_a_letter() {
+    let mut run = shelter();
+    let rock = give(&mut run, "rock");
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "organize", rock);
+    desk.press(Input::Enter, &mut run);
+    assert_same(&run, &reload(&run), "organize letter prompt");
+    let mut invalid = run.menu.clone();
+    invalid.letter = Some(LetterPrompt::Assign { code: 128 });
+    assert!(!invalid.valid(run.mode));
+    invalid.letter = run.menu.letter;
+    invalid.id = Some(u64::MAX);
+    assert!(!invalid.valid_source(&run.mission.world, run.mode));
+    invalid = run.menu.clone();
+    invalid.selector = Some(Selector::Eat);
+    assert!(!invalid.valid(run.mode));
+    desk.press(Input::Char('R'), &mut run);
+    assert_eq!(run.mission.world.item_letter(rock), Some('R'));
+    select(&mut desk, &mut run, "drop_adj", rock);
+    desk.press(Input::Enter, &mut run);
+    assert!(run.menu.aiming);
+    let mut invalid = run.menu.clone();
+    invalid.count = Some(0);
+    assert!(!invalid.valid_source(&run.mission.world, run.mode));
+    #[cfg(feature = "lua")]
+    {
+        invalid = run.menu.clone();
+        invalid.callback_key = Some('e');
+        assert!(!invalid.valid(run.mode));
+    }
+    desk.press(Input::Esc, &mut run);
+    assert_eq!(run.item_action(), Some("drop_adj"));
+    assert_eq!(run.menu.id, Some(rock));
+    desk.press(Input::Enter, &mut run);
+    let mut copy = reload(&run);
+    assert_same(&run, &copy, "drop direction");
+    let world = &copy.mission.world;
+    let (key, at) = [
+        (Input::Right, Direction::East),
+        (Input::Left, Direction::West),
+        (Input::Down, Direction::South),
+        (Input::Up, Direction::North),
+    ]
+    .into_iter()
+    .find_map(|(key, direction)| {
+        let at = world.player().neighbor(direction)?;
+        world.can_drop_at(at).then_some((key, at))
+    })
+    .expect("free square next to shelter start");
+    desk.press(key, &mut copy);
+    assert_eq!(
+        copy.mission.world.instance(rock).unwrap().position,
+        Some(at)
+    );
+}
+
+/// Activate a reversible baton immediately but leave a phone's multiple
+/// actions and a grenade's fuse untouched until the player chooses the row.
+#[test]
+fn only_a_single_safe_activation_skips_the_use_picker() {
+    let (mut run, ids) = game(
+        CampaignRules::default(),
+        &["baton", "smart_phone", "grenade_inc"],
+    );
+    let mut desk = Table::new(&run);
+    inspect(&mut desk, &mut run, ids[0]);
+    desk.press(Input::Char('a'), &mut run);
+    let world = &run.mission.world;
+    assert_eq!(
+        world.item_id(world.instance(ids[0]).unwrap().kind),
+        "baton-extended"
+    );
+    assert_eq!(run.mode, Mode::Move);
+    assert!(run.commands().contains("{use-item:"));
+    let before = run.commands().to_owned();
+    for &id in &ids[1..] {
+        let available = run.mission.world.item_uses();
+        let rows: Vec<_> = available.iter().filter(|entry| entry.item == id).collect();
+        if id == ids[1] {
+            assert!(rows.len() > 1);
+        } else {
+            assert_eq!(rows.len(), 1);
+        }
+        let selected = uses::row(rows[0]).unwrap();
+        run.activate_item(id).unwrap();
+        assert_eq!(run.panel().unwrap().row, Some(selected));
+        assert_eq!(run.commands(), before);
+        assert!(!run.mission.world.fuse_burning(id));
+        desk.press(Input::Esc, &mut run);
+    }
+}
+
+/// A uses the wielded physical copy even if an identical baton occurs first
+/// in inventory. The use and the wield action must both survive a reload.
+#[test]
+fn scenario_apply_wielded_targets_one_copy() {
+    let mut run = shelter();
+    let first = give(&mut run, "baton");
+    let second = give(&mut run, "baton");
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "wield", second);
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.mission.world.weapon_instance(), Some(second));
+    desk.done(
+        Command::Action {
+            id: "apply_wielded".into(),
+        },
+        &mut run,
+    );
+    let world = &run.mission.world;
+    assert_eq!(world.item_id(world.instance(first).unwrap().kind), "baton");
+    assert_eq!(
+        world.item_id(world.instance(second).unwrap().kind),
+        "baton-extended"
+    );
+    assert_eq!(world.weapon_instance(), Some(second));
+    assert_eq!(run.mode, Mode::Move);
+    assert_same(&run, &reload(&run), "used a wielded baton");
+}
+
+/// Consent comes after any meal warning. The accepted ground item must
+/// still replay on the nearby list even though E combines both locations.
+#[test]
+fn nearby_owned_food_records_the_accepted_ground_item() {
+    let start = || {
+        let (mut run, _) = game(CampaignRules::default(), &[]);
+        let world = &mut run.mission.world;
+        let here = world.player();
+        let id = Direction::ALL
+            .into_iter()
+            .find_map(|dir| {
+                let at = here.neighbor(dir)?;
+                if !world.can_pick_up_at(at) || world.map().standing_cost(at).is_none() {
+                    return None;
+                }
+                world.place_single_by_id(at, "gum").ok()
+            })
+            .expect("room for the owner's gum");
+        world.set_item_owner(id, Some("free_merchants")).unwrap();
+        (run, id)
+    };
+    let (mut run, id) = start();
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "eat", id);
+    desk.press(Input::Enter, &mut run);
+    if run.menu.confirm_meal {
+        desk.press(Input::Enter, &mut run);
+    }
+    assert!(run.theft.is_some());
+    assert!(run.commands().is_empty());
+    desk.press(Input::Char('y'), &mut run);
+    assert!(run.commands().starts_with(&format!(",{id}!")));
+    assert!(run.commands().ends_with('y'));
+    assert_eq!(run.mission.world.pack_charges(id), Some(9));
+    let (mut replayed, _) = start();
+    replayed.replay(run.commands()).unwrap();
+    assert_same(&run, &replayed, "ground meal with consent");
+}
+
+/// Read the same clickable item rows that the browser gets. Their number
+/// depends on the items that have to show food or equipment details.
+fn visible_items(run: &Session) -> Vec<(u64, Command)> {
+    let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), Language::En);
+    shown
+        .screen
+        .body
+        .into_iter()
+        .filter_map(|row| {
+            let command = row.pick?;
+            if !matches!(command, Command::Scroll { .. }) {
+                return None;
+            }
+            let line = crate::view::screen::plain(&row.line);
+            let id = line
+                .split_once('#')?
+                .1
+                .split_ascii_whitespace()
+                .next()?
+                .parse()
+                .ok()?;
+            Some((id, command))
+        })
+        .collect()
+}
+
+/// Page keys stop at the visible edge before crossing it, as in BN. Check
+/// both selectors on a filtered list and ensure no book was dismantled.
+#[test]
+fn scenario_item_pages_follow_the_visible_filtered_rows() {
+    let mut run = shelter();
+    let books: Vec<_> = (0..27).map(|_| give(&mut run, "manual_pistol")).collect();
+    let mut desk = Table::new(&run);
+    let before = run.mission.world.elapsed_moves();
+    for action in ["inventory", "disassemble"] {
+        desk.done(Command::Action { id: action.into() }, &mut run);
+        desk.press(Input::Char('/'), &mut run);
+        desk.done(
+            Command::Text {
+                text: "manual_pistol".into(),
+            },
+            &mut run,
+        );
+        desk.press(Input::Enter, &mut run);
+        let visible = visible_items(&run);
+        let page = visible.len();
+        assert!((2..books.len()).contains(&page), "{action}: {visible:?}");
+        assert!(visible
+            .iter()
+            .map(|(id, _)| *id)
+            .eq(books[..page].iter().copied()));
+        for (input, index) in [
+            (Input::PageDown, page - 1),
+            (Input::PageDown, page),
+            (Input::PageUp, page - 1),
+            (Input::PageUp, 0),
+            (Input::PageUp, books.len() - 1),
+            (Input::PageDown, 0),
+            (Input::End, books.len() - 1),
+            (Input::Home, 0),
+        ] {
+            desk.press(input, &mut run);
+            assert_eq!(run.menu.id, Some(books[index]), "{action} {input:?}");
+            assert_eq!(run.item_action(), Some(action));
+        }
+        desk.press(Input::Esc, &mut run);
+    }
+    assert_eq!(run.mission.world.elapsed_moves(), before);
+    assert!(run.commands().is_empty());
+    assert!(books
+        .into_iter()
+        .all(|id| run.mission.world.instance(id).is_some()));
+}
+
+/// A keyboard arrow skips a category, whereas a click moves by the exact
+/// number of visible rows. Restoring the menu must preserve both behaviors.
+#[test]
+fn scenario_inventory_tab_keeps_category_steps_separate_from_clicks() {
+    let mut run = shelter();
+    let first = give(&mut run, "rock");
+    let apple = give(&mut run, "apple");
+    let second = give(&mut run, "rock");
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "inventory", first);
+    assert_eq!(run.mission.world.inventory_category(first), Some("rocks"));
+    assert_eq!(run.mission.world.inventory_category(apple), Some("food"));
+    desk.press(Input::Char('\t'), &mut run);
+    assert_eq!(run.menu.id, Some(first));
+    assert!(run.category_navigation());
+    check_frames(&run, |lang| {
+        vec![lang.text("분류별 이동", "Category mode").into()]
+    });
+    let mut copy = reload(&run);
+    assert_same(&run, &copy, "inventory category mode");
+    let next_rock = visible_items(&copy)
+        .into_iter()
+        .find(|(id, _)| *id == second)
+        .unwrap()
+        .1;
+    assert_eq!(next_rock, Command::Scroll { rows: 1 });
+    desk.press(Input::Down, &mut copy);
+    assert_ne!(copy.menu.id, Some(second));
+    assert_ne!(copy.menu.id, Some(first));
+    desk.press(Input::Up, &mut copy);
+    assert_eq!(copy.menu.id, Some(second));
+    desk.done(Command::Scroll { rows: -1 }, &mut copy);
+    assert_eq!(copy.menu.id, Some(first));
+    desk.done(next_rock, &mut copy);
+    assert_eq!(copy.menu.id, Some(second));
+    desk.press(Input::Char('\t'), &mut copy);
+    assert!(!copy.category_navigation());
+    assert_eq!(copy.menu.id, Some(second));
+    desk.press(Input::Up, &mut copy);
+    assert_eq!(copy.menu.id, Some(apple));
+    assert!(copy.commands().is_empty());
+    assert_eq!(copy.mission.world.elapsed_moves(), 0);
+}
+
+/// A book in the bag and one on a nearby tile share the same filter. Both
+/// column keys and category steps must keep the two physical ids distinct.
+#[test]
+fn scenario_disassembly_switches_sources_without_starting_work() {
+    let mut run = shelter();
+    let book = give(&mut run, "manual_pistol");
+    let world = &mut run.mission.world;
+    let here = world.player();
+    let loose = Direction::ALL
+        .into_iter()
+        .find_map(|direction| {
+            let at = here.neighbor(direction)?;
+            if !world.can_pick_up_at(at) || world.map().standing_cost(at).is_none() {
+                return None;
+            }
+            world.place_single_by_id(at, "manual_pistol").ok()
+        })
+        .expect("a reachable square beside the shelter start");
+    let mut desk = Table::new(&run);
+    desk.done(
+        Command::Action {
+            id: "disassemble".into(),
+        },
+        &mut run,
+    );
+    desk.press(Input::Char('/'), &mut run);
+    desk.done(
+        Command::Text {
+            text: "manual_pistol".into(),
+        },
+        &mut run,
+    );
+    desk.press(Input::Enter, &mut run);
+    select_id(&mut desk, &mut run, book);
+    for (key, id) in [
+        (Input::Right, loose),
+        (Input::Left, book),
+        (Input::Char('h'), loose),
+        (Input::Char('l'), book),
+        (Input::Char('\t'), book),
+        (Input::Down, loose),
+        (Input::Up, book),
+    ] {
+        desk.press(key, &mut run);
+        assert_eq!(run.menu.id, Some(id), "{key:?}");
+        assert_eq!(run.item_action(), Some("disassemble"));
+    }
+    assert!(run.mission.work_report().is_none());
+    assert!(run.commands().is_empty());
+    assert_eq!(run.mission.world.elapsed_moves(), 0);
+}
+
+fn inventory_sheet(run: &Session) -> serde_json::Value {
+    let shown = crate::view::snapshot::Snapshot::for_web(run, Default::default(), Language::En);
+    serde_json::to_value(shown.inventory).unwrap()
+}
+
+/// Click the serialized browser rows for two copies of one book. The list
+/// must only select, and a new copy must reset the detail action to Back.
+#[test]
+fn scenario_inventory_sheet_clicks_select_only_the_named_copy() {
+    let mut run = shelter();
+    let first = give(&mut run, "manual_pistol");
+    let second = give(&mut run, "manual_pistol");
+    let mut desk = Table::new(&run);
+    desk.done(
+        Command::Action {
+            id: "inventory".into(),
+        },
+        &mut run,
+    );
+    let shown = inventory_sheet(&run);
+    let rows = shown["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), visible_items(&run).len());
+    let sources: Vec<_> = rows
+        .iter()
+        .map(|row| row["source"].as_str().unwrap())
+        .collect();
+    let bag_count = sources
+        .iter()
+        .take_while(|&&source| source == "bag")
+        .count();
+    assert!(bag_count >= 2);
+    assert!(!sources[bag_count..].contains(&"bag"));
+    let pick = |sheet: &serde_json::Value, id: u64| -> Command {
+        let id = id.to_string();
+        let row = sheet["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"].as_str() == Some(id.as_str()))
+            .unwrap();
+        serde_json::from_value(row["pick"].clone()).unwrap()
+    };
+    let first_pick = pick(&shown, first);
+    desk.done(pick(&shown, second), &mut run);
+    assert_eq!(run.menu.id, Some(second));
+    assert_eq!(run.item_action(), Some("inventory"));
+    desk.press(Input::Enter, &mut run);
+    desk.press(Input::Down, &mut run);
+    let shown = inventory_sheet(&run);
+    let details = &shown["details"];
+    assert_eq!(details["cursor"], 1);
+    assert!(!details["description"].as_str().unwrap().is_empty());
+    desk.refused(first_pick.clone(), &mut run, crate::client::Refused::NotNow);
+    assert_eq!(run.menu.id, Some(second));
+    desk.done(pick(&shown, first), &mut run);
+    assert_eq!(run.menu.id, Some(first));
+    assert_eq!(run.menu.detail_cursor(), Some(0));
+    desk.press(Input::Enter, &mut run);
+    assert_eq!(run.item_action(), Some("inventory"));
+    desk.press(Input::Char('/'), &mut run);
+    assert!(inventory_sheet(&run)["rows"][0]["pick"].is_null());
+    desk.done(
+        Command::Text {
+            text: "no_such_item".into(),
+        },
+        &mut run,
+    );
+    desk.done(Command::Key { key: '\n' }, &mut run);
+    assert_eq!(inventory_sheet(&run)["total"], 0);
+    desk.refused(first_pick, &mut run, crate::client::Refused::NotNow);
+    assert_eq!(run.menu.id, None);
+    desk.press(Input::Esc, &mut run);
+    assert!(inventory_sheet(&run).is_null());
+    assert!(run.commands().is_empty());
+    assert_eq!(run.mission.world.elapsed_moves(), 0);
+}
+
+/// Submit real web text, including Korean and punctuation that used to
+/// close the menu. Verify BN category, combination and exclusion filters
+/// against the saved physical items, with no action added to the replay.
+#[test]
+fn scenario_inventory_filter_accepts_bn_terms_and_korean_text() {
+    let mut run = shelter();
+    let apple = give(&mut run, "apple");
+    let rock = give(&mut run, "rock");
+    let phone = give(&mut run, "smart_phone");
+    let world = &run.mission.world;
+    assert!(matches_filter(
+        world,
+        world.instance(phone).unwrap(),
+        "스마트폰"
+    ));
+    let mut desk = Table::new(&run);
+    desk.done(
+        Command::Action {
+            id: "inventory".into(),
+        },
+        &mut run,
+    );
+    for (query, expected) in [
+        ("사과", apple),
+        ("apple,rock,-사과", rock),
+        ("b:c:food;사과", apple),
+        ("no./match,ROCK", rock),
+    ] {
+        desk.press(Input::Char('/'), &mut run);
+        desk.done(Command::Text { text: query.into() }, &mut run);
+        assert!(run.menu.editing);
+        assert_eq!(run.menu.filter, query);
+        desk.press(Input::Enter, &mut run);
+        assert!(!run.menu.editing);
+        let sheet = inventory_sheet(&run);
+        assert_eq!(sheet["total"], 1, "{query}: {sheet}");
+        assert_eq!(sheet["rows"][0]["id"], expected.to_string());
+    }
+    desk.press(Input::Char('/'), &mut run);
+    for text in ["가".repeat(22), "sa\u{202e}fe".into()] {
+        desk.refused(
+            Command::Text { text },
+            &mut run,
+            crate::client::Refused::Text,
+        );
+        assert_eq!(run.menu.filter, "");
+    }
+    desk.done(
+        Command::Text {
+            text: "사과".into(),
+        },
+        &mut run,
+    );
+    let mut copy = reload(&run);
+    assert_same(&run, &copy, "Korean inventory filter");
+    desk.done(Command::Key { key: '\n' }, &mut copy);
+    assert_eq!(inventory_sheet(&copy)["rows"][0]["id"], apple.to_string());
+    assert_eq!(copy.mission.world.elapsed_moves(), 0);
+    assert!(copy.commands().is_empty());
+}
+
+/// Filter the same phone and ear plugs by their displayed BN categories.
+/// Combinations, exclusions and a reload must keep the same physical ids
+/// when the browser switches between Korean and English.
+#[test]
+fn scenario_inventory_categories_match_korean_and_english_filters() {
+    let mut run = shelter();
+    let phone = give(&mut run, "smart_phone");
+    let plugs = give(&mut run, "ear_plugs");
+    let world = &run.mission.world;
+    let item = world.instance(phone).unwrap();
+    for query in [
+        "c:전자",
+        "c:ELECTRONICS",
+        "c:전자 기기,-c:의류",
+        "b:c:전자제품;스마트폰",
+    ] {
+        assert!(matches_filter(world, item, query), "{query}");
+        assert!(
+            !matches_filter(world, world.instance(plugs).unwrap(), query),
+            "{query}"
+        );
+    }
+    assert!(!matches_filter(world, item, "-c:전자"));
+    assert!(!matches_filter(world, item, "smart_phone,-c:전자 기기"));
+    assert!(matches_filter(
+        world,
+        world.instance(plugs).unwrap(),
+        "c:의류"
+    ));
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "inventory", phone);
+    desk.press(Input::Char('/'), &mut run);
+    desk.done(
+        Command::Text {
+            text: "c:전자제품".into(),
+        },
+        &mut run,
+    );
+    desk.press(Input::Enter, &mut run);
+    select_id(&mut desk, &mut run, phone);
+    let copy = reload(&run);
+    assert_same(&run, &copy, "category search");
+    let id = phone.to_string();
+    for (language, category) in [(Language::Ko, "전자제품"), (Language::En, "ELECTRONICS")] {
+        let shown = crate::view::snapshot::Snapshot::for_web(&copy, Default::default(), language);
+        let sheet = serde_json::to_value(shown.inventory).unwrap();
+        let rows = sheet["rows"].as_array().unwrap();
+        let phone = rows.iter().find(|row| row["id"] == id).unwrap();
+        assert_eq!(phone["category"], category);
+    }
+    assert_eq!(copy.mission.world.elapsed_moves(), 0);
+    assert!(copy.commands().is_empty());
+}
+
+fn shortcut(run: &Session, key: char) -> Option<Command> {
+    let sheet = inventory_sheet(run);
+    let wanted = key.to_string();
+    let action = sheet["shortcuts"]
+        .as_array()?
+        .iter()
+        .find(|entry| entry["key"] == wanted)?;
+    Some(serde_json::from_value(action["pick"].clone()).unwrap())
+}
+
+/// Select two identical items by row. A delayed favorite must never affect
+/// the other copy, and repeating the same button must not undo a saved mark.
+#[test]
+fn scenario_inventory_shortcuts_keep_favorite_focus_and_row_clicks() {
+    let mut run = shelter();
+    let first = give(&mut run, "rock");
+    let second = give(&mut run, "rock");
+    let mut desk = Table::new(&run);
+    select(&mut desk, &mut run, "inventory", first);
+    desk.press(Input::Char('/'), &mut run);
+    desk.done(
+        Command::Text {
+            text: "rock".into(),
+        },
+        &mut run,
+    );
+    desk.press(Input::Enter, &mut run);
+    desk.press(Input::Char('t'), &mut run);
+    desk.press(Input::Char('\t'), &mut run);
+    assert_eq!(run.menu.id, Some(first));
+    let stale = shortcut(&run, '*').unwrap();
+    let rows = visible_items(&run);
+    desk.done(rows[1].1.clone(), &mut run);
+    assert_eq!(run.menu.id, Some(second));
+    desk.refused(stale, &mut run, crate::client::Refused::NotNow);
+    let favorite = shortcut(&run, '*').unwrap();
+    let previous = run.menu.clone();
+    desk.done(favorite.clone(), &mut run);
+    assert_eq!(run.menu, previous);
+    assert!(run.mission.world.item_favorite(second));
+    assert!(!run.mission.world.item_favorite(first));
+    assert_eq!(run.commands(), format!(";{second}o"));
+    let mut copy = reload(&run);
+    assert_same(&run, &copy, "favorite stays on the selected row");
+    desk.refused(favorite, &mut copy, crate::client::Refused::NotNow);
+    assert!(copy.mission.world.item_favorite(second));
+    desk.done(shortcut(&copy, '*').unwrap(), &mut copy);
+    assert!(!copy.mission.world.item_favorite(second));
+    assert_eq!(copy.menu, previous);
+    assert_eq!(copy.mission.world.elapsed_moves(), 0);
+    desk.done(Command::Scroll { rows: -1 }, &mut copy);
+    assert_eq!(copy.menu.id, Some(first));
+    desk.press(Input::Char('\t'), &mut copy);
+    desk.press(Input::Down, &mut copy);
+    assert_eq!(copy.menu.id, Some(second));
+    desk.press(Input::Up, &mut copy);
+    assert_eq!(copy.menu.id, Some(first));
+    desk.press(Input::Esc, &mut copy);
+    select(&mut desk, &mut copy, "drop", first);
+    assert!(shortcut(&copy, '*').is_none());
+    desk.press(Input::Char('*'), &mut copy);
+    assert_eq!(copy.menu.count, Some(0));
+    assert!(!copy.mission.world.item_favorite(first));
+}
+
+/// Use actual scenario equipment to distinguish W from w. Reopening the
+/// inventory cannot turn the old command into take-off or unwield.
+#[test]
+fn scenario_inventory_shortcuts_only_equip_the_selected_copy() {
+    for (name, key, wrong) in [("bholster", 'W', 'w'), ("baton", 'w', 'W')] {
+        let mut run = shelter();
+        let id = give(&mut run, name);
+        let mut desk = Table::new(&run);
+        select(&mut desk, &mut run, "inventory", id);
+        let equip = shortcut(&run, key).unwrap();
+        assert!(shortcut(&run, wrong).is_none());
+        desk.done(equip.clone(), &mut run);
+        assert_eq!(run.mode, Mode::Move);
+        assert!(run.mission.world.instance(id).unwrap().equipped);
+        assert_eq!(run.mission.world.weapon_instance() == Some(id), key == 'w');
+        assert_eq!(run.commands(), format!(";{id}e"));
+        let mut copy = shelter();
+        assert_eq!(give(&mut copy, name), id);
+        copy.replay(run.commands()).unwrap();
+        assert_same(&run, &copy, "direct clothing or weapon");
+        select(&mut desk, &mut run, "inventory", id);
+        assert!(shortcut(&run, key).is_none());
+        desk.refused(equip, &mut run, crate::client::Refused::NotNow);
+        assert!(run.mission.world.instance(id).unwrap().equipped);
+        desk.press(Input::Enter, &mut run);
+        assert!(shortcut(&run, '*').is_none());
+    }
+}

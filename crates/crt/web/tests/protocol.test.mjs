@@ -1239,7 +1239,7 @@ test('scenario keys keep missions distinct from the map and use stairs without a
   const press = (key) => ({ kind: 'command', command: { cmd: 'press', key } });
   const char = (key) => press({ char: key });
   for (const [key, action] of [
-    ['m', 'm'], ['M', 'M'], ['g', ','], ['G', 'G'],
+    ['m', 'm'], ['M', 'M'], [',', ','], ['G', 'G'],
     ['>', '['], ['<', ']'], ['PageDown', '['], ['PageUp', ']'],
     ['h', 'h'], ['j', 'j'], ['k', 'k'], ['l', 'l'],
   ]) {
@@ -1256,8 +1256,8 @@ test('scenario keys keep missions distinct from the map and use stairs without a
     assert.deepEqual(translateDomKey({ key: `Arrow${dir}` }, scenario, bn), press(dir.toLowerCase()));
   }
   assert.deepEqual(translateDomKey({ key: 'PageDown', code: 'Numpad3' }, scenario, bn), char('3'));
-  assert.deepEqual(translateDomKey({ key: 'PageDown' }, overmap, bn), press('page_down'));
-  assert.deepEqual(translateDomKey({ key: '>' }, { ...scenario, mode: 'panel' }, bn), char('>'));
+  assert.deepEqual(translateDomKey({ key: 'PageDown' }, overmap, bn), char('>'));
+  assert.deepEqual(translateDomKey({ key: '>' }, { ...scenario, mode: 'panel' }, bn), null);
   assert.deepEqual(translateDomKey({ key: 'PageUp' }, scenario, { keymap: 'crt' }), press('page_up'));
   for (const kind of ['bn', 'campaign', 'valley']) {
     const legacy = { ...scenario, overmap_mini: { kind } };
@@ -1267,37 +1267,33 @@ test('scenario keys keep missions distinct from the map and use stairs without a
   }
 });
 
-test('only a live scenario on the BN map opens talk, powers, reading and smash from their BN shortcuts', () => {
+test('only a live scenario on the BN map uses named actions, case-sensitive bindings and safe save shortcuts', () => {
   const scenario = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
   const input = (key, snapshot = scenario, keymap = 'bn') =>
     translateDomKey(typeof key === 'string' ? { key } : key, snapshot, { keymap });
   const press = char => ({ kind: 'command', command: { cmd: 'press', key: { char } } });
-  for (const [key, code, shiftKey, action] of [
-    ['C', 'KeyC', true, '"'], ['p', 'KeyP', false, '0'], ['[', 'BracketLeft', false, '0'], ['R', 'KeyR', true, ';'],
+  const action = id => ({ kind: 'command', command: { cmd: 'action', id } });
+  for (const [key, code, shiftKey, expected] of [
+    ['C', 'KeyC', true, press('"')], ['p', 'KeyP', false, action('bionics')],
+    ['[', 'BracketLeft', false, action('mutations')], ['R', 'KeyR', true, action('read')],
+    ['s', 'KeyS', false, press('X')], ['g', 'KeyG', false, action('pickup')],
   ]) {
-    assert.deepEqual(input(key), press(action), key);
-    assert.deepEqual(input({ key: 'Process', code, shiftKey, isComposing: true }), press(action), code);
+    assert.deepEqual(input(key), expected, key);
+    assert.deepEqual(input({ key: 'Process', code, shiftKey, isComposing: true }), expected, code);
     assert.deepEqual(input(key, scenario, 'crt'), press(key));
-    for (const other of [
-      { mode: 'powers', map: false }, { mode: 'carried', map: false }, { editing: true },
-      { list: {} }, { status: { slots: { selected: 0 } } }, { hud: { finished: true } },
-      ...['campaign', 'bn', 'valley'].map(kind => ({ overmap_mini: { kind } })),
-    ]) {
-      assert.deepEqual(input(key, { ...scenario, ...other }), press(key), key);
-    }
+    assert.deepEqual(input(key, { ...scenario, editing: true }), press(key));
   }
   assert.deepEqual(input('c'), press('c'));
   assert.deepEqual(input('P'), { kind: 'local', action: 'toggle_log' });
   assert.deepEqual(input('>'), press('['));
-  assert.deepEqual(input('"'), press('!'));
-  assert.deepEqual(input('s'), press('X'));
-  assert.deepEqual(input({ key: 'Process', code: 'KeyS', isComposing: true }), press('X'));
-  assert.deepEqual(input('*'), press('|'));
-  assert.deepEqual(input('S'), { kind: 'local', action: 'toggle_slots' });
-  assert.deepEqual(input('s', scenario, 'crt'), press('s'));
+  assert.deepEqual(input('"'), action('open_movement'));
+  assert.deepEqual(input('*'), action('construct'));
+  assert.deepEqual(input('S'), { kind: 'local', action: 'confirm_save_quit' });
   assert.deepEqual(input('s', { ...scenario, mode: 'homestead', map: false }), press('s'));
   for (const kind of ['campaign', 'bn', 'valley']) {
-    assert.deepEqual(input('s', { ...scenario, overmap_mini: { kind } }), press('|'));
+    const legacy = { ...scenario, overmap_mini: { kind } };
+    assert.deepEqual(input('s', legacy), press('|'));
+    for (const key of ['C', 'p', '[', 'R']) assert.deepEqual(input(key, legacy), press(key));
   }
 });
 

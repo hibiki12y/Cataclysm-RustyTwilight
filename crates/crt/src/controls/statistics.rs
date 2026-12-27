@@ -6,7 +6,19 @@ use super::{
     panels::{Deed, PanelDef, Step},
     Session,
 };
-use crate::view::statistics::list;
+use crate::view::statistics::{list, scoreboard};
+
+/// The scenario score screen combines three read-only pages. Older
+/// checkpoints can still name any of the standalone panels below.
+pub(crate) const SCOREBOARD: PanelDef = PanelDef {
+    id: "scoreboard",
+    key: None,
+    label: ("업적·점수·처치", "Achievements, scores and kills"),
+    available: |game| game.mission.scenario_world() && game.mission.world.statistics().is_some(),
+    open: |_| Step::Free,
+    content: scoreboard,
+    choose,
+};
 
 pub(crate) const PANEL: PanelDef = PanelDef {
     id: "statistics",

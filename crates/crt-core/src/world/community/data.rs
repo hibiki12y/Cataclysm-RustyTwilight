@@ -112,11 +112,16 @@ pub struct Class {
 #[derive(Debug, Clone, Serialize)]
 pub struct Faction {
     pub name: String,
+    /// Display metadata never changes a saved world's rules fingerprint.
+    #[serde(skip)]
+    pub description: String,
+    #[serde(skip)]
+    pub known_by_u: bool,
     pub likes: i16,
     pub respect: i16,
     // Included only in the mission standing fingerprint.
     #[serde(skip)]
-    pub(crate) power: i32,
+    pub power: i32,
     // What the shops of the faction spend and hand out. Outside the rules
     // hash, so that earlier campaigns still load.
     #[serde(skip)]
@@ -764,6 +769,8 @@ impl CommunityCatalog {
                         id.clone(),
                         Faction {
                             name: text(&row["name"]).into(),
+                            description: text(&row["description"]).into(),
+                            known_by_u: row["known_by_u"] == true,
                             likes: serde_json::from_value(row["likes_u"].clone())?,
                             respect: serde_json::from_value(row["respects_u"].clone())?,
                             power: row
@@ -914,5 +921,25 @@ mod tests {
         assert_eq!(a.0.legacy_hash, b.0.legacy_hash);
         assert_eq!(a.0.standard_hash, b.0.standard_hash);
         assert_eq!(a.0.hash, b.0.hash);
+    }
+
+    /// Older worlds never hashed the description or the initial discovery flag.
+    /// Verify that adding both changes only the faction browser.
+    #[test]
+    fn faction_display_metadata_keeps_released_fingerprints() {
+        let mut row = json!({
+            "type": "faction", "id": "readers", "name": "Readers",
+            "likes_u": 0, "respects_u": 0
+        });
+        let old = CommunityCatalog::build(vec![row.clone()]).unwrap();
+        assert!(!old.factions()["readers"].known_by_u);
+        row["known_by_u"] = json!(true);
+        row["description"] = json!("Lending library");
+        let new = CommunityCatalog::build(vec![row]).unwrap();
+        assert!(new.factions()["readers"].known_by_u);
+        assert_eq!(new.factions()["readers"].description, "Lending library");
+        assert_eq!(old.0.legacy_hash, new.0.legacy_hash);
+        assert_eq!(old.0.standard_hash, new.0.standard_hash);
+        assert_eq!(old.0.hash, new.0.hash);
     }
 }

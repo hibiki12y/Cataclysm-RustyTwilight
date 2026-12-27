@@ -1898,6 +1898,13 @@ impl<'a> Mission<'a> {
         })
     }
 
+    pub(crate) fn scenario_maps(&self) -> Option<&'a MapLibrary> {
+        self.campaign
+            .as_ref()
+            .filter(|c| c.scenario_world)
+            .map(|c| c.maps)
+    }
+
     pub(crate) fn scenario_world(&self) -> bool {
         self.campaign.as_ref().is_some_and(|c| c.scenario_world)
     }

@@ -136,6 +136,11 @@ pub enum Action {
         toward: Direction,
     },
     Aim(Point),
+    /// Keep aiming at the selected creature or square, then pull the trigger.
+    AimedShot {
+        target: Point,
+        aim: ShotAim,
+    },
     Shoot(Point),
     Throw {
         id: u64,
@@ -1114,6 +1119,7 @@ impl<'a> World<'a> {
                     | Action::Close(_)
                     | Action::Shoot(_)
                     | Action::Aim(_)
+                    | Action::AimedShot { .. }
                     | Action::Throw { .. }
                     | Action::ToggleRun
             )
@@ -1144,7 +1150,12 @@ impl<'a> World<'a> {
                 self.struggle_web();
                 Outcome::Waited
             }
-            Action::Wait => Outcome::Waited,
+            Action::Wait => {
+                if explicit_wait && self.grabbed() && self.scenario_origin().is_some() {
+                    self.try_escape_grab();
+                }
+                Outcome::Waited
+            }
             Action::ToggleLight => match self.toggle_light() {
                 Ok(light) => light,
                 Err(reason) => return reason,
@@ -1155,6 +1166,7 @@ impl<'a> World<'a> {
                 }
                 Outcome::Shouted
             }
+            Action::AimedShot { target, aim } => return self.aim_and_fire(target, aim),
             Action::Aim(_)
             | Action::Shoot(_)
             | Action::Throw { .. }
@@ -1392,15 +1404,18 @@ impl<'a> World<'a> {
                             Outcome::Opened
                         }
                         (Action::Step(_), Some(moves)) => {
-                            if self.grabbed()
-                                || !self.can_ride_to(target)
-                                || (self.is_riding() && npc.is_some())
-                            {
+                            if !self.can_ride_to(target) || (self.is_riding() && npc.is_some()) {
+                                return Outcome::Blocked;
+                            }
+                            if self.grabbed() && self.scenario_origin().is_none() {
                                 return Outcome::Blocked;
                             }
                             #[cfg(feature = "lua")]
                             if !self.lua_try_move_player(self.player, target, false) {
                                 return Outcome::Blocked;
+                            }
+                            if self.grabbed() && !self.try_escape_grab() {
+                                return self.apply_action(Action::Wait, false);
                             }
                             let diagonal = self.player.x != target.x && self.player.y != target.y;
                             cost = self.step_moves(target, moves, diagonal);

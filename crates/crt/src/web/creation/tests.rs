@@ -839,6 +839,10 @@ fn companion_orders_name_the_region_and_floor_after_leaving() {
         game.open_panel("orders").unwrap();
         game.pick("orders", 1, 'g').unwrap();
         game.key('\u{1b}').unwrap();
+        // A laboratory can start in sight of a hostile creature. Take the
+        // same explicit decision to keep walking that a player makes with !.
+        assert!(game.safe_mode.enabled);
+        game.scenario_action("safemode").unwrap();
         let world = &game.mission.world;
         let stair = (48..72)
             .flat_map(|y| (48..72).map(move |x| Point { x, y }))
@@ -1203,4 +1207,140 @@ fn every_web_start_and_profession_can_play_and_reload() {
         errors.len()
     );
     assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// Exercise the player's note operations on two floors of one overmap tile.
+/// Only the owning browser should see the text, including after a reload.
+#[test]
+fn scenario_overmap_notes_are_private_and_survive_floor_changes() {
+    use crate::{
+        client::{status::Status, tests::Table, Command, Input, Refused},
+        map_notes::NoteAction,
+        view::{snapshot::Snapshot, Language},
+        web::delta::SceneEncoder,
+    };
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    let at = game.overmap_center();
+    let start = game.mission.world.elapsed_moves();
+    let command = |at, action| Command::MapNote { at, action };
+    let mark = |at, text: &str| {
+        command(
+            at,
+            NoteAction::Set {
+                previous: None,
+                text: text.into(),
+            },
+        )
+    };
+    table.refused(mark(at, "not on map"), &mut game, Refused::NotNow);
+    table.press(Input::Char('m'), &mut game);
+    table.done(mark(at, "!: 비밀표식"), &mut game);
+    table.refused(mark(at, "stale"), &mut game, Refused::NotNow);
+    table.press(Input::Char('>'), &mut game);
+    let below = game.overmap_center();
+    assert_eq!(below, [at[0], at[1], -1]);
+    table.done(mark(below, "지하창고"), &mut game);
+    table.refused(
+        command(
+            at,
+            NoteAction::Remove {
+                previous: "!: 비밀표식".into(),
+            },
+        ),
+        &mut game,
+        Refused::NotNow,
+    );
+    table.press(Input::Char('m'), &mut game);
+    let (data, maps) = checkout();
+    let bytes = checkpoint::encode(data, &game).unwrap();
+    let mut game = checkpoint::decode_with_maps(&bytes, data, maps).unwrap();
+    assert_eq!(game.map_notes.at(at).unwrap().symbol, '!');
+    assert_eq!(game.map_notes.at(below).unwrap().text, "지하창고");
+    table.press(Input::Char('m'), &mut game);
+    table.done(command(below, NoteAction::Locate {}), &mut game);
+    assert_eq!(game.overmap_center(), below);
+    let snap = Snapshot::for_web(&game, Status::default(), Language::Ko);
+    let mut encoder = SceneEncoder::new();
+    let player = serde_json::to_value(encoder.encode_for_role(&snap, false)).unwrap();
+    assert_eq!(player["map_notes"]["entries"].as_array().unwrap().len(), 2);
+    let watch = serde_json::to_value(encoder.encode_for_role(&snap, true)).unwrap();
+    assert!(watch.get("map_notes").is_none());
+    assert!(!watch.to_string().contains("비밀표식"));
+    assert!(!watch.to_string().contains("지하창고"));
+    table.done(
+        command(
+            below,
+            NoteAction::Remove {
+                previous: "지하창고".into(),
+            },
+        ),
+        &mut game,
+    );
+    table.refused(
+        command(below, NoteAction::Locate {}),
+        &mut game,
+        Refused::NotNow,
+    );
+    assert_eq!(game.map_notes.at(at).unwrap().text, "!: 비밀표식");
+    assert_eq!(game.mission.world.elapsed_moves(), start);
+}
+
+/// The overmap period toggles between ground level and the survivor's floor
+/// without changing their horizontal inspection position or taking a turn.
+#[test]
+fn scenario_overmap_surface_key_preserves_the_inspection_column() {
+    let mut game = play("lab_chal", "bionic_labtech");
+    let [x, y, z] = game.overmap_center();
+    assert_ne!(z, 0);
+    game.key('m').unwrap();
+    game.key('l').unwrap();
+    game.key('.').unwrap();
+    assert_eq!(game.overmap_center(), [x + 1, y, 0]);
+    game.key('m').unwrap();
+    game.key('m').unwrap();
+    assert_eq!(game.overmap_center(), [x, y, 0]);
+    game.key('.').unwrap();
+    assert_eq!(game.overmap_center(), [x, y, z]);
+    assert!(game.commands().is_empty());
+}
+
+/// Zoom the actual web chart around a panned cursor. At every scale the
+/// player marker stays one tile west and unseen terrain stays unexplored.
+#[test]
+fn scenario_overmap_zoom_preserves_cursor_memory_and_turn() {
+    use crate::{
+        client::{status::Status, tests::Table, Input},
+        view::{screen::plain, snapshot::Snapshot, Language},
+    };
+    let mut game = play("evacuee", "unemployed");
+    let mut table = Table::new(&game);
+    let before = game.mission.world.elapsed_moves();
+    table.press(Input::Char('m'), &mut game);
+    table.press(Input::Right, &mut game);
+    let center = game.overmap_center();
+    let mut mini = None;
+    for (key, width, height) in [
+        ('Z', 95, 45),
+        ('Z', 95, 45),
+        ('z', 63, 29),
+        ('z', 31, 15),
+        ('z', 31, 15),
+        ('Z', 63, 29),
+    ] {
+        table.press(Input::Char(key), &mut game);
+        let frame = Snapshot::for_web(&game, Status::default(), Language::En);
+        assert_eq!(frame.screen.body.len(), height + 2, "{key}");
+        let middle = &frame.screen.body[1 + height / 2].line;
+        assert_eq!(plain(middle).chars().nth(width / 2 - 1), Some('@'));
+        assert!(middle.iter().any(|s| s.bg == Some(4)));
+        assert_eq!(plain(middle).chars().nth(width - 1), Some('#'));
+        assert_eq!(game.overmap_center(), center);
+        assert_eq!(game.mission.world.elapsed_moves(), before);
+        assert_eq!(
+            mini.get_or_insert_with(|| frame.overmap_mini.clone()),
+            &frame.overmap_mini
+        );
+    }
+    assert!(game.commands().is_empty());
 }

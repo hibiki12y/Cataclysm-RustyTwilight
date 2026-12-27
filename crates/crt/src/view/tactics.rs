@@ -461,8 +461,12 @@ impl View {
                     }
                 }
                 if world.grabbed() {
-                    choices
-                        .push(tr("붙잡힘! (@ → G 탈출)", "Grabbed! (@ → G break free)").to_owned());
+                    let hint = if game.scenario_world() {
+                        tr("붙잡힘! (g 탈출)", "Grabbed! (g to break free)")
+                    } else {
+                        tr("붙잡힘! (@ → G 탈출)", "Grabbed! (@ → G break free)")
+                    };
+                    choices.push(hint.to_owned());
                 }
                 if let Some(injuries) = world.injuries() {
                     for (part, state) in injuries.parts() {

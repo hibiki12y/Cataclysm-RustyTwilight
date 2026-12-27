@@ -1,0 +1,232 @@
+//! BN keeps these input modes with the survivor. Record the chosen action,
+//! not the search or the local travel heuristic, in the command history.
+use anyhow::{ensure, Context, Result};
+use crt_core::Direction;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+use super::{attack, safe_mode, Deed, Message, Mode, Session, Tone};
+use crate::{
+    client::walk::Walk,
+    controls::{direction_for_key, CraftMenu},
+    mission::Mission,
+};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct ScenarioControls {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) auto_travel: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) manual_combat: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) last_recipe: Option<(String, u16)>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) favorite_recipes: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) favorite_builds: BTreeSet<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) hidden_recipes: BTreeSet<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) recent_recipes: Vec<String>,
+}
+
+impl ScenarioControls {
+    pub(crate) fn is_empty(&self) -> bool {
+        self == &Self::default()
+    }
+
+    pub(in crate::controls) fn remember_recipe(&mut self, id: String, batch: u16) {
+        self.recent_recipes.retain(|previous| *previous != id);
+        self.recent_recipes.insert(0, id.clone());
+        self.recent_recipes.truncate(20);
+        self.last_recipe = Some((id, batch));
+    }
+
+    pub(crate) fn validate(&self, mission: &Mission) -> Result<()> {
+        ensure!(
+            self.is_empty() || mission.scenario_world(),
+            "scenario controls on a legacy map"
+        );
+        ensure!(
+            !self.manual_combat || mission.world.martial_selection_enabled(),
+            "manual techniques unavailable"
+        );
+        ensure!(
+            self.recent_recipes.len() <= 20
+                && self.recent_recipes.iter().collect::<BTreeSet<_>>().len()
+                    == self.recent_recipes.len()
+                && self
+                    .favorite_recipes
+                    .iter()
+                    .chain(&self.hidden_recipes)
+                    .chain(&self.recent_recipes)
+                    .all(|id| mission
+                        .recipes()
+                        .and_then(|catalog| catalog.get(id))
+                        .is_some()),
+            "invalid recipe preferences"
+        );
+        ensure!(
+            crate::controls::homestead::browser::valid_favorites(mission, &self.favorite_builds),
+            "invalid construction favorites"
+        );
+        if let Some((recipe, batch)) = &self.last_recipe {
+            ensure!(
+                *batch > 0 && mission.recipes().and_then(|r| r.get(recipe)).is_some(),
+                "invalid previous craft"
+            );
+        }
+        Ok(())
+    }
+}
+
+impl Session<'_> {
+    pub(super) fn ignore_enemy(&mut self, allow: bool) -> Result<()> {
+        if self.safe_mode.threat(&self.mission).is_none()
+            || allow && self.safe_mode.rules.is_empty()
+        {
+            if allow {
+                return self.open_panel(safe_mode::PANEL.id);
+            }
+            self.tell(Message::new(
+                Tone::Plain,
+                "무시할 적이 없습니다.",
+                "No enemy to ignore.",
+            ));
+            return Ok(());
+        }
+        let key = if allow {
+            safe_mode::ALLOW_SEEN
+        } else {
+            safe_mode::IGNORE_SEEN
+        };
+        self.perform(&safe_mode::PANEL, 0, Deed::Act(key))?;
+        Ok(())
+    }
+
+    pub(super) fn toggle_travel(&mut self) -> Result<()> {
+        let setting = &mut self.scenario_controls.auto_travel;
+        *setting = !*setting;
+        let (ko, en) = if *setting {
+            ("자동 이동 모드를 켰습니다.", "Auto travel mode ON!")
+        } else {
+            ("자동 이동 모드를 껐습니다.", "Auto travel mode OFF!")
+        };
+        self.tell(Message::new(Tone::Plain, ko, en));
+        Ok(())
+    }
+
+    pub(super) fn toggle_combat(&mut self) -> Result<()> {
+        ensure!(
+            self.mission.world.martial_selection_enabled(),
+            "manual techniques unavailable"
+        );
+        let setting = &mut self.scenario_controls.manual_combat;
+        *setting = !*setting;
+        let (ko, en) = if *setting {
+            ("수동 전투 모드를 켰습니다.", "Manual combat mode ON!")
+        } else {
+            ("수동 전투 모드를 껐습니다.", "Manual combat mode OFF!")
+        };
+        self.tell(Message::new(Tone::Plain, ko, en));
+        Ok(())
+    }
+
+    /// BN looks ahead by one submap (SEEX) and uses just the first step of
+    /// the best route. Unknown cells cannot steer us around an unseen wall.
+    fn travel_key(&self, dir: Direction) -> Option<char> {
+        let mut targets = [self.mission.world.player(); 12];
+        let mut here = self.mission.world.player();
+        for target in &mut targets {
+            let Some(next) = here.neighbor(dir) else {
+                break;
+            };
+            if self.mission.world.map().at(next).is_none() {
+                break;
+            }
+            *target = next;
+            here = next;
+        }
+        targets
+            .into_iter()
+            .rev()
+            .find_map(|to| Walk::plan(self, to)?.next(self))
+    }
+
+    /// Only direct client input gets steering and the manual technique prompt.
+    /// A replay, a route stride and Tab autoattack already have a resolved step.
+    pub(crate) fn scenario_step(&mut self, key: char) -> Result<Option<char>> {
+        let input = &self.scenario_controls;
+        if self.mode != Mode::Move
+            || !(input.auto_travel || input.manual_combat)
+            || self.mission.phase.finished()
+            || self.start_menu_visible()
+            || self.autodriving().is_some()
+            || self.stair_push.is_some()
+            || self.theft.is_some()
+            || self.mission.world.arrest_question().is_some()
+            || self.mission.world.animal_work().is_some()
+            || self.mission.world.pet_stash_activity().is_some()
+            || self.mission.world.boarded_vehicle().is_some()
+        {
+            return Ok(Some(key));
+        }
+        let Some(dir) = direction_for_key(key) else {
+            return Ok(Some(key));
+        };
+        let world = &self.mission.world;
+        if attack::target(world, dir) {
+            if input.manual_combat
+                && self.safe_mode.threat(&self.mission).is_none()
+                && self.prompt_attack(dir)?
+            {
+                return Ok(None);
+            }
+        } else if input.auto_travel {
+            if let Some(step) = self.travel_key(dir) {
+                return Ok(Some(step));
+            }
+            if let Some(reason) = Walk::steering_stop(self, dir) {
+                self.tell(Message::new(
+                    Tone::Plain,
+                    reason.text(true),
+                    reason.text(false),
+                ));
+                return Ok(None);
+            }
+        }
+        Ok(Some(key))
+    }
+
+    pub(super) fn recraft(&mut self) -> Result<()> {
+        let Some((recipe, batch)) = &self.scenario_controls.last_recipe else {
+            self.tell(Message::new(
+                Tone::Plain,
+                "다시 제작할 물건이 없습니다.",
+                "Nothing to re-craft.",
+            ));
+            return Ok(());
+        };
+        let batch = *batch;
+        ensure!(
+            self.mission.world.current_craft().is_none(),
+            "finish the current craft first"
+        );
+        let index = CraftMenu::default()
+            .rows(&self.mission)
+            .iter()
+            .position(|r| &r.id == recipe)
+            .context("the previous recipe is not available")?;
+        self.begin_craft()?;
+        self.crafting.index = index;
+        self.crafting.batch = batch;
+        let result = self.craft_key('.');
+        if result.is_err() {
+            self.cancel();
+        }
+        result?;
+        self.settle()?;
+        Ok(())
+    }
+}

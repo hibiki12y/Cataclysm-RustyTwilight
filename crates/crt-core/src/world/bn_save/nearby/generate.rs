@@ -145,6 +145,8 @@ impl Atlas {
 #[derive(Debug, Clone)]
 pub(in crate::world) struct Unsaved {
     atlas: Arc<Atlas>,
+    /// Read-only terrain drawings never register a visit, spawn or item.
+    pub(in crate::world) previews: Arc<crate::world::senses::EdgeCache>,
     seed: u64,
     /// The areas that were drawn during play.
     areas: BTreeSet<Abs>,
@@ -414,6 +416,7 @@ impl BnSave {
         let mut next = world.clone();
         next.unsaved = Some(Box::new(Unsaved {
             atlas: atlas.clone(),
+            previews: Default::default(),
             seed,
             areas: BTreeSet::new(),
             told: BTreeSet::new(),
@@ -480,14 +483,17 @@ impl<'a> World<'a> {
 
     /// The area beside, above or below this one that is not there yet but can be drawn.
     fn undrawn(&self, side: usize) -> Option<(String, Abs)> {
-        let unsaved = self.unsaved.as_ref()?;
         let origin = self.map.native.as_ref()?.origin;
+        self.undrawn_area(adjacent(origin, side))
+    }
+
+    fn undrawn_area(&self, target: Abs) -> Option<(String, Abs)> {
+        let unsaved = self.unsaved.as_ref()?;
         let start = self
             .zone_map(self.initial_zone_id())?
             .native
             .as_ref()?
             .origin;
-        let target = adjacent(origin, side);
         let id = self.native_zone_name(target, start);
         (!unsaved.atlas.capped
             && !unsaved.atlas.held.contains(&target)
@@ -552,6 +558,7 @@ impl<'a> World<'a> {
                 paused_at: self.elapsed_moves,
             }),
         );
+        self.promote_scouted(id, origin);
         if place_distant {
             self.place_distant_in_zone(id, origin, false)?;
             self.draw_scenario_vehicle(id)?;
@@ -567,7 +574,13 @@ impl<'a> World<'a> {
 
     /// Draw the area beyond a border of this one, if BN never saved it.
     pub fn draw_native_neighbor(&mut self, maps: &MapLibrary, dir: Direction) -> Result<()> {
-        match border(dir).and_then(|side| self.undrawn(side)) {
+        let next = match border(dir) {
+            Some(side) => self.undrawn(side),
+            None => self
+                .scenario_diagonal(dir)
+                .and_then(|(target, _)| self.undrawn_area(target)),
+        };
+        match next {
             Some((id, origin)) => self.draw_area(maps, &id, origin, true),
             None => Ok(()),
         }
@@ -594,8 +607,20 @@ impl<'a> World<'a> {
 
     /// The border square and the landing toward ground that is drawn on the way.
     pub(super) fn undrawn_exit(&self, dir: Direction) -> Option<(Point, Abs)> {
-        let side = border(dir)?;
         let unsaved = self.unsaved.as_ref()?;
+        let landing = |target: Abs, to: Point| {
+            let x = target[0] + i32::from(to.x);
+            let y = target[1] + i32::from(to.y);
+            let omt = [x.div_euclid(24), y.div_euclid(24), target[2]];
+            (!matches!(unsaved.atlas.label(omt), "empty_rock" | "rock" | "open_air"))
+                .then_some([x, y, target[2]])
+        };
+        if let Some((target, to)) = self.scenario_diagonal(dir) {
+            self.undrawn_area(target)?;
+            self.map.standing_cost(self.player)?;
+            return Some((self.player, landing(target, to)?));
+        }
+        let side = border(dir)?;
         let (_, target) = self.undrawn(side)?;
         let along = if side < 4 {
             self.player.y
@@ -604,26 +629,11 @@ impl<'a> World<'a> {
         };
         let n = (0..SIDE)
             .filter(|&n| {
-                self.map.standing_cost(edge(side, n)).is_some() && {
-                    let to = edge(side ^ 1, n);
-                    let omt = [
-                        (target[0] + i32::from(to.x)).div_euclid(24),
-                        (target[1] + i32::from(to.y)).div_euclid(24),
-                        target[2],
-                    ];
-                    !matches!(unsaved.atlas.label(omt), "empty_rock" | "rock" | "open_air")
-                }
+                self.map.standing_cost(edge(side, n)).is_some()
+                    && landing(target, edge(side ^ 1, n)).is_some()
             })
             .min_by_key(|&n| n.abs_diff(along))?;
-        let to = edge(side ^ 1, n);
-        Some((
-            edge(side, n),
-            [
-                target[0] + i32::from(to.x),
-                target[1] + i32::from(to.y),
-                target[2],
-            ],
-        ))
+        Some((edge(side, n), landing(target, edge(side ^ 1, n))?))
     }
 
     /// The areas that a save says were drawn during play.

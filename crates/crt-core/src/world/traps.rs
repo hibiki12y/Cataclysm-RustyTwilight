@@ -106,6 +106,20 @@ impl Area {
             .is_ok_and(|i| self.known[i].1 == trap.id)
     }
 
+    /// Obvious traps need current sight. Others need a prior discovery of
+    /// this exact trap, even if the square is in another visible area.
+    fn known_at<'a>(
+        &self,
+        map: &Map<'a>,
+        p: Point,
+        visible: impl FnOnce() -> bool,
+    ) -> Option<&'a Trap> {
+        let trap = self.active(map, p)?;
+        (!trap.always_invisible
+            && (self.knows(index(map, p), trap) || trap.visibility < 0 && visible()))
+        .then_some(trap)
+    }
+
     fn remember(&mut self, key: u32, trap: &Trap) {
         if trap.always_invisible {
             return;
@@ -373,11 +387,7 @@ impl<'a> World<'a> {
 
     /// Only present what the player has discovered on this floor.
     pub fn known_trap(&self, p: Point) -> Option<&'a Trap> {
-        let area = self.trap_area()?;
-        let trap = area.active(&self.map, p)?;
-        (!trap.always_invisible
-            && (area.knows(index(&self.map, p), trap) || trap.visibility < 0 && self.can_see(p)))
-        .then_some(trap)
+        self.trap_area()?.known_at(&self.map, p, || self.can_see(p))
     }
 
     /// Same check as [`Self::known_trap`], reusing a precomputed [`super::senses::SightPass`].
@@ -386,12 +396,19 @@ impl<'a> World<'a> {
         pass: &super::senses::SightPass,
         p: Point,
     ) -> Option<&'a Trap> {
-        let area = self.trap_area()?;
-        let trap = area.active(&self.map, p)?;
-        (!trap.always_invisible
-            && (area.knows(index(&self.map, p), trap)
-                || trap.visibility < 0 && self.can_see_with(pass, p)))
-        .then_some(trap)
+        self.trap_area()?
+            .known_at(&self.map, p, || self.can_see_with(pass, p))
+    }
+
+    /// For visible squares only. Resolve the area once, without searching
+    /// for hidden traps or spending a detection roll.
+    pub(in crate::world) fn parked_trap_pass<'w>(
+        &'w self,
+        id: &str,
+        map: &'w Map<'a>,
+    ) -> Option<impl Fn(Point) -> Option<&'a Trap> + 'w> {
+        let area = self.traps.as_ref()?.areas.get(id)?;
+        Some(move |p| area.known_at(map, p, || true))
     }
 
     pub fn known_traps(&self) -> impl Iterator<Item = (Point, &'a Trap)> + '_ {

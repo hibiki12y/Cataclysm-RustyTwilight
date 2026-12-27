@@ -43,6 +43,11 @@ pub(super) struct MissionState {
     diary: crate::mission::Diary,
     #[serde(default, skip_serializing_if = "crate::safe_mode::SafeMode::is_empty")]
     safe_mode: crate::safe_mode::SafeMode,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::controls::ScenarioControls::is_empty"
+    )]
+    scenario_controls: crate::controls::ScenarioControls,
     #[serde(default, skip_serializing_if = "crate::map_notes::MapNotes::is_empty")]
     map_notes: crate::map_notes::MapNotes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -144,6 +149,7 @@ impl MissionState {
             messages: session.history.clone(),
             diary: game.diary.clone(),
             safe_mode: session.safe_mode.clone(),
+            scenario_controls: session.scenario_controls.clone(),
             map_notes: session.map_notes.clone(),
             overmap_route: session.overmap_route.clone(),
             learned: game.learned_recipes().cloned().unwrap_or_default(),
@@ -716,6 +722,8 @@ impl MissionState {
             "safe mode requires newer rules"
         );
         session.safe_mode = self.safe_mode.restore()?;
+        self.scenario_controls.validate(&session.mission)?;
+        session.scenario_controls = self.scenario_controls.clone();
         ensure!(
             (self.map_notes.is_empty() && self.overmap_route.is_none())
                 || session

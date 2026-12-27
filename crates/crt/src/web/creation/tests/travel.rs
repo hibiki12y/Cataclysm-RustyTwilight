@@ -1,3 +1,5 @@
+mod safety;
+
 use super::*;
 use crate::controls::step_key;
 use crt_core::{
@@ -136,6 +138,48 @@ fn shelter_boundary_is_one_step_in_both_directions() {
     assert_eq!(returned.mission.world.active_zone(), "bn/start");
     assert_eq!(returned.mission.world.player(), edge);
     assert_eq!(reload(&returned).mission.world.scenario_origin(), home);
+}
+
+/// Walk across the shelter border with the ocular implant closed. Neither
+/// entering a fresh area nor restoring it may reveal the neighboring floor.
+#[test]
+fn scenario_blindfold_does_not_reveal_a_new_area_on_entry_or_load() {
+    let (data, maps) = checkout();
+    let options = CharacterOptions {
+        name: Some("Lee".into()),
+        map_start: true,
+        location: Some("sloc_shelter".into()),
+        freeform: true,
+        bionics: vec!["bio_sunglasses".into()],
+        ..Default::default()
+    };
+    let mut game = Session::new(start(data, 42, &options).build(data, Some(maps)).unwrap());
+    let (edge, landing) = game.mission.world.native_exit(Direction::East).unwrap();
+    game.mission
+        .world
+        .set_bionic("bio_blindfold", true)
+        .unwrap();
+    walk_to(&mut game, edge);
+    game.key('6').unwrap();
+    assert_eq!(position(&game), landing);
+    let here = game.mission.world.player();
+    let next = here.neighbor(Direction::East).unwrap();
+    let mut restored = reload(&game);
+    for current in [&game, &restored] {
+        let world = &current.mission.world;
+        assert!(world.can_see(here));
+        assert!(!world.can_see(next));
+        assert!(world.remembered(here).is_some());
+        assert!(world.remembered(next).is_none());
+    }
+    restored
+        .mission
+        .world
+        .set_bionic("bio_blindfold", false)
+        .unwrap();
+    restored.key('.').unwrap();
+    assert!(restored.mission.world.can_see(next));
+    assert!(restored.mission.world.remembered(next).is_some());
 }
 
 /// Place a shelter on a negative overmap. Check adjacent squares on
@@ -305,4 +349,317 @@ fn every_web_location_has_a_playable_map() {
         .collect::<Vec<_>>();
     eprintln!("{} locations, {} failures", cases.len(), errors.len());
     assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+/// Walk to the real generated seam. The visible landing cell must be on
+/// the canvas before the click, and have the same name and absolute address
+/// after the area changes, including on the return trip from a loaded game.
+#[test]
+fn scenario_web_window_crosses_with_the_pointer_and_keeps_visible_cells() {
+    use crate::{
+        client::{status::Status, tests::Table, Button, Command},
+        view::{scene::Cell, snapshot::Snapshot, Language, View},
+        web::{delta::SceneEncoder, window::local_command},
+    };
+    let mut game = shelter(42);
+    let mut table = Table::new(&game);
+    let mut encoder = SceneEncoder::new();
+    let mut watcher = SceneEncoder::new();
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    let (border, _) = game.mission.world.native_exit(Direction::East).unwrap();
+    walk_to(&mut game, border);
+    for direction in [Direction::East, Direction::West] {
+        let before = checkpoint::encode(&checkout().0, &game).unwrap();
+        let snapshot = Snapshot::for_web(&game, Status::default(), Language::En);
+        let scene = &snapshot.scene;
+        let window = scene.window.unwrap();
+        assert_eq!((scene.width, scene.height, window.padding), (240, 240, 60));
+        let here = scene.player.at;
+        let there = here.neighbor(direction).unwrap();
+        assert_eq!(
+            window.local(here, &game.mission),
+            Some(game.mission.world.player())
+        );
+        assert_eq!(window.local(there, &game.mission), None);
+        let Cell::Shown { terrain, .. } = scene.cell(there).unwrap() else {
+            panic!("neighbor is visible");
+        };
+        let landing_name = scene.id(terrain.id);
+        let text = view.inspect_web(&game.mission, scene, there);
+        assert!(!text.is_empty() && text != "Out of sight");
+        assert_eq!(
+            view.inspect_web(&game.mission, scene, here),
+            view.inspect(&game.mission, game.mission.world.player())
+        );
+        assert_eq!(
+            view.inspect_web(&game.mission, scene, Point { x: 239, y: 239 }),
+            "Out of sight"
+        );
+        let full = serde_json::to_value(encoder.encode(&snapshot)).unwrap();
+        let watched = serde_json::to_value(watcher.encode_for_role(&snapshot, true)).unwrap();
+        assert_eq!(full["scene"], watched["scene"]);
+        assert!(watched["hud"].get("seed").is_none());
+        // Full frames may pack remembered glyphs separately. Reassemble
+        // those coordinates before comparing every cell with the scene.
+        let mut expected = serde_json::to_value(scene).unwrap();
+        let mut actual = full["scene"].clone();
+        if let Some(memory) = actual.as_object_mut().unwrap().remove("mem") {
+            let cells = actual["cells"].as_array_mut().unwrap();
+            for entry in memory.as_array().unwrap() {
+                cells.push(serde_json::json!({
+                    "seen": "memory", "at": {"x": entry[0], "y": entry[1]}, "glyph": entry[2]
+                }));
+            }
+            for image in [&mut expected, &mut actual] {
+                image["cells"]
+                    .as_array_mut()
+                    .unwrap()
+                    .sort_unstable_by_key(|cell| {
+                        (
+                            cell["at"]["y"].as_u64().unwrap(),
+                            cell["at"]["x"].as_u64().unwrap(),
+                        )
+                    });
+            }
+        }
+        assert!(
+            actual == expected,
+            "the full scene changed during transmission"
+        );
+        let delta = serde_json::to_value(encoder.encode(&snapshot)).unwrap();
+        assert_eq!(delta["scene"]["delta"], true);
+        assert_eq!(delta["scene"]["window"], full["scene"]["window"]);
+        assert_eq!(delta["scene"]["cells"], serde_json::json!([]));
+        assert!(before == checkpoint::encode(&checkout().0, &game).unwrap());
+        let click = |at: Point| Command::Click {
+            x: at.x,
+            y: at.y,
+            button: Button::Primary,
+        };
+        assert_eq!(
+            local_command(click(here), &game, false),
+            click(game.mission.world.player())
+        );
+        assert!(!matches!(
+            local_command(click(there), &game, true),
+            Command::Key { .. }
+        ));
+        let step = local_command(click(there), &game, false);
+        assert_eq!(
+            step,
+            Command::Key {
+                key: step_key(direction)
+            }
+        );
+        table.done(step, &mut game);
+        let [x, y] = window.origin;
+        assert_eq!(
+            position(&game),
+            [x + i32::from(there.x), y + i32::from(there.y), 0]
+        );
+        let world = &game.mission.world;
+        assert_eq!(
+            world.map().at(world.player()).unwrap().terrain.id,
+            landing_name
+        );
+        game = reload(&game);
+    }
+    assert_eq!(game.mission.world.active_zone(), "bn/start");
+    assert_eq!(game.mission.world.player(), border);
+}
+
+/// Preview a point three steps beyond a real boundary, cancel and confirm
+/// it with another click. Both directions must retain the same absolute target
+/// and every stride must save exactly what the corresponding key would save.
+#[test]
+fn scenario_window_walk_keeps_the_world_target_across_both_edges() {
+    use crate::{
+        client::{
+            status::status,
+            tests::{assert_same, encode, Table},
+            Button, Command,
+        },
+        view::{scene::Cell, snapshot::Snapshot, Language},
+        web::window::local_command,
+    };
+    let mut game = shelter(42);
+    let (border, _) = game.mission.world.native_exit(Direction::East).unwrap();
+    walk_to(&mut game, border);
+    let mut table = Table::new(&game);
+    let snapshot = |game: &Session<'_>, table: &Table| {
+        Snapshot::for_web(
+            game,
+            status(&table.slots, table.walk.as_ref(), None),
+            Language::En,
+        )
+    };
+    for dx in [3, -5] {
+        let mut typed = reload(&game);
+        let before = encode(&game);
+        let [x, y, z] = position(&game);
+        let goal = [x + i32::from(dx), y, z];
+        let frame = snapshot(&game, &table);
+        let here = frame.scene.player.at;
+        let target = Point {
+            x: here.x.checked_add_signed(dx).unwrap(),
+            y: here.y,
+        };
+        assert!(matches!(frame.scene.cell(target), Some(Cell::Shown { .. })));
+        let click = Command::Click {
+            x: target.x,
+            y: target.y,
+            button: Button::Primary,
+        };
+        let command = local_command(click.clone(), &game, false);
+        assert_eq!(command, Command::WindowClick { at: target });
+        table.done(command.clone(), &mut game);
+        let shown = snapshot(&game, &table);
+        let route = shown.status.route.as_ref().unwrap();
+        assert_eq!(route.target, target);
+        assert_eq!(route.steps.last(), Some(&target));
+        assert!(route
+            .steps
+            .iter()
+            .all(|&p| matches!(shown.scene.cell(p), Some(Cell::Shown { .. }))));
+        assert!(!route.moving);
+        table.done(Command::Back {}, &mut game);
+        assert!(table.walk.is_none());
+        assert!(encode(&game) == before);
+        table.done(command, &mut game);
+        table.done(local_command(click, &game, false), &mut game);
+        assert!(encode(&game) == before);
+        for _ in 0..route.steps.len() {
+            let shown = snapshot(&game, &table);
+            let route = shown.status.route.as_ref().unwrap();
+            assert!(route.moving);
+            let [ox, oy] = shown.scene.window.unwrap().origin;
+            assert_eq!(
+                [
+                    ox + i32::from(route.target.x),
+                    oy + i32::from(route.target.y),
+                    z
+                ],
+                goal
+            );
+            let dir = table.walk.as_ref().unwrap().steps[0].0;
+            typed.key(step_key(dir)).unwrap();
+            table.done(Command::Stride {}, &mut game);
+            assert_same(&game, &typed, dir);
+        }
+        assert!(table.walk.is_none());
+        assert_eq!(position(&game), goal);
+        game = reload(&game);
+    }
+    assert_eq!(game.mission.world.active_zone(), "bn/start");
+}
+
+/// A click beyond sight cannot scout a route. If a monster enters the
+/// planned path after the crossing, stop before moving or bump-attacking it.
+#[test]
+fn scenario_window_walk_rechecks_sight_and_danger_before_spending_moves() {
+    use crate::{
+        client::{tests::Table, Button, Command, Refused, Reply},
+        view::{scene::MapWindow, snapshot::Snapshot, Language},
+        web::window::local_command,
+    };
+    let mut game = shelter(42);
+    let (border, _) = game.mission.world.native_exit(Direction::East).unwrap();
+    walk_to(&mut game, border);
+    let mut table = Table::new(&game);
+    let before = position(&game);
+    let elapsed = game.mission.world.elapsed_moves();
+    let click = |x, y| Command::Click {
+        x,
+        y,
+        button: Button::Primary,
+    };
+    let unknown = local_command(click(0, 0), &game, false);
+    table.refused(unknown, &mut game, Refused::Unreachable);
+    assert!(table.walk.is_none());
+    assert_eq!(position(&game), before);
+    assert_eq!(game.mission.world.elapsed_moves(), elapsed);
+    let frame = Snapshot::for_web(&game, Default::default(), Language::En);
+    let here = frame.scene.player.at;
+    let target = click(here.x + 3, here.y);
+    let blocked = local_command(target.clone(), &game, true);
+    assert!(matches!(table.send(blocked, &mut game), Reply::Ignored));
+    assert!(table.walk.is_none());
+    table.done(local_command(target, &game, false), &mut game);
+    table.done(Command::Walk {}, &mut game);
+    table.done(Command::Stride {}, &mut game);
+    assert_ne!(game.mission.world.active_zone(), "bn/start");
+    let window = MapWindow::for_mission(&game.mission).unwrap();
+    let target = window
+        .local(table.walk.as_ref().unwrap().steps[0].1, &game.mission)
+        .unwrap();
+    game.mission
+        .world
+        .spawn_enemy(target, crt_core::ZombieKind::Basic)
+        .unwrap();
+    let before = position(&game);
+    let elapsed = game.mission.world.elapsed_moves();
+    table.refused(Command::Stride {}, &mut game, Refused::WalkStopped);
+    assert!(table.walk.is_none());
+    assert_eq!(position(&game), before);
+    assert_eq!(game.mission.world.elapsed_moves(), elapsed);
+}
+
+/// Look back at a smoke bank after a real crossing. Both clients should see
+/// connected smoke sprites, but neither should receive the gas behind them.
+#[test]
+fn scenario_web_window_shows_only_visible_parked_fields() {
+    use crate::{
+        view::{scene::Cell, snapshot::Snapshot, Language, View},
+        web::delta::SceneEncoder,
+    };
+    let mut game = shelter(42);
+    let (border, _) = game.mission.world.native_exit(Direction::East).unwrap();
+    walk_to(&mut game, border);
+    let behind = border.neighbor(Direction::West).unwrap();
+    let world = &mut game.mission.world;
+    world.add_field(behind, FieldKind::ToxicGas, 2).unwrap();
+    world.add_field(border, FieldKind::Smoke, 3).unwrap();
+    game.key(step_key(Direction::East)).unwrap();
+    let world = &mut game.mission.world;
+    assert_ne!(world.active_zone(), "bn/start");
+    world
+        .add_field(world.player(), FieldKind::Smoke, 1)
+        .unwrap();
+    let snapshot = Snapshot::for_web(&game, Default::default(), Language::En);
+    let scene = &snapshot.scene;
+    let here = scene.player.at;
+    let bank = here.neighbor(Direction::West).unwrap();
+    let behind = bank.neighbor(Direction::West).unwrap();
+    let smoke = |at| {
+        let Some(Cell::Shown {
+            contents: Some(c), ..
+        }) = scene.cell(at)
+        else {
+            panic!("expected visible square at {at:?}");
+        };
+        let field = c.field.expect("visible smoke");
+        assert_eq!(scene.id(field.id), FieldKind::Smoke.id());
+        field
+    };
+    assert_ne!(smoke(here).links & 8, 0);
+    assert_ne!(smoke(bank).links & 2, 0);
+    assert!(smoke(bank).level >= 2);
+    assert!(!matches!(scene.cell(behind), Some(Cell::Shown { .. })));
+    let view = View {
+        language: Language::En,
+        color: false,
+    };
+    assert!(view
+        .inspect_web(&game.mission, scene, bank)
+        .starts_with("Smoke "));
+    assert!(!view
+        .inspect_web(&game.mission, scene, behind)
+        .contains("Toxic gas"));
+    let watched =
+        serde_json::to_value(SceneEncoder::new().encode_for_role(&snapshot, true)).unwrap();
+    assert_eq!(watched["scene"], serde_json::to_value(scene).unwrap());
+    assert!(watched["hud"].get("seed").is_none());
 }

@@ -1,0 +1,735 @@
+//! BN's inventory first examines an item. A named command instead narrows the
+//! list and runs that command on the selected physical copy. Both routes finish
+//! through the same item controls as a replay.
+use anyhow::{bail, ensure, Context, Result};
+use crt_core::{Action, ItemInstance, Outcome, World};
+use serde::{Deserialize, Serialize};
+
+use super::{ItemMenu, Mode, Session};
+use crate::controls::{letters::LetterPrompt, theft::Held, uses};
+use crate::view::{Language, View};
+
+/// Search the same BN terms as trade and loot zones. Include the two
+/// display names and any contents so saves keep matching in either language.
+pub(super) fn matches_filter(world: &World, it: ItemInstance, filter: &str) -> bool {
+    let names = |kind| {
+        format!(
+            "{}\n{}\n{}",
+            world.item_id(kind),
+            Language::En.item_name_of(world, kind),
+            crate::view::names::korean_item_alias(world, kind)
+        )
+    };
+    let mut aliases = names(it.kind);
+    if let Some(label) = super::label(world, it.id) {
+        aliases.push('\n');
+        aliases.push_str(&label);
+    }
+    if let Some(stack) = world.contents(it.id) {
+        aliases.push('\n');
+        aliases.push_str(&names(stack.kind));
+    }
+    let Some(item) = world.loot_item(it.id) else {
+        return false;
+    };
+    let category = world
+        .inventory_group(it.id)
+        .and_then(|(id, name)| crate::view::zones::korean_inventory_category(id, name));
+    world.filter_with_aliases(
+        filter,
+        item,
+        &aliases,
+        category.as_ref().map_or(&[], |names| names.as_slice()),
+    )
+}
+
+/// BN gives each ground square, the held weapon and worn gear their own
+/// categories. Only the bag uses the category of the item or its contents.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Category<'a> {
+    Bag(&'a str),
+    Ground(crt_core::Point),
+    Wielded,
+    Worn,
+}
+
+pub(super) fn group<'a>(world: &'a World, it: ItemInstance, by_category: bool) -> Category<'a> {
+    if let Some(at) = it.position {
+        Category::Ground(at)
+    } else if world.weapon_instance() == Some(it.id) {
+        Category::Wielded
+    } else if it.equipped {
+        Category::Worn
+    } else if by_category {
+        Category::Bag(world.inventory_category(it.id).unwrap_or("other"))
+    } else {
+        Category::Bag("")
+    }
+}
+
+/// CRT draws BN's bag, nearby and equipment columns as one list. Skip
+/// empty columns without leaving the current sort or filter.
+fn change_column(rows: &[ItemInstance], at: usize, forward: bool) -> usize {
+    let column = |it: &ItemInstance| {
+        if it.position.is_some() {
+            1
+        } else if it.equipped {
+            2
+        } else {
+            0
+        }
+    };
+    let current = column(&rows[at]);
+    let offsets = if forward { [1, 2] } else { [2, 1] };
+    offsets
+        .into_iter()
+        .find_map(|offset| {
+            let next = (current + offset) % 3;
+            rows.iter().position(|it| column(it) == next)
+        })
+        .unwrap_or(at)
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Selector {
+    Inventory,
+    InventoryItem { cursor: usize },
+    Wear,
+    TakeOff,
+    Eat,
+    Read,
+    Wield,
+    Drop,
+    DropAdj,
+    Throw,
+    Disassemble,
+    Organize,
+}
+
+impl Selector {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Inventory => "inventory",
+            Self::InventoryItem { .. } => "inventory_item",
+            Self::Wear => "wear",
+            Self::TakeOff => "take_off",
+            Self::Eat => "eat",
+            Self::Read => "read",
+            Self::Wield => "wield",
+            Self::Drop => "drop",
+            Self::DropAdj => "drop_adj",
+            Self::Throw => "throw",
+            Self::Disassemble => "disassemble",
+            Self::Organize => "organize",
+        }
+    }
+
+    fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::Inventory => lang.text("소지품", "Inventory"),
+            Self::InventoryItem { .. } => lang.text("물품 행동", "Item actions"),
+            Self::Wear => lang.text("착용", "Wear item"),
+            Self::TakeOff => lang.text("벗기", "Take off item"),
+            Self::Eat => lang.text("먹기·마시기", "Consume item"),
+            Self::Read => lang.text("읽기", "Read"),
+            Self::Wield => lang.text("손에 들기", "Wield item"),
+            Self::Drop => lang.text("내려놓기", "Drop item"),
+            Self::DropAdj => lang.text("옆 칸에 놓기", "Drop nearby"),
+            Self::Throw => lang.text("던지기", "Throw item"),
+            Self::Disassemble => lang.text("분해", "Disassemble item"),
+            Self::Organize => lang.text("소지품 글자 변경", "Swap inventory letters"),
+        }
+    }
+
+    fn drops(self) -> bool {
+        matches!(self, Self::Drop | Self::DropAdj)
+    }
+
+    pub(super) fn valid(self, menu: &ItemMenu, mode: Mode) -> bool {
+        if let Some(letter) = menu.letter {
+            if menu.confirm_meal || menu.deploying {
+                return false;
+            }
+            match letter {
+                LetterPrompt::Assign { code } => {
+                    if code >= 128
+                        || menu.id.is_none()
+                        || menu.typing_id
+                        || !matches!(self, Self::Organize | Self::InventoryItem { .. })
+                    {
+                        return false;
+                    }
+                }
+                LetterPrompt::Jump if matches!(self, Self::InventoryItem { .. }) => return false,
+                LetterPrompt::Jump => {}
+            }
+        }
+        #[cfg(feature = "lua")]
+        if let Some(key) = menu.callback_key {
+            if menu.letter.is_some()
+                || menu.id.is_none()
+                || menu.typing_id
+                || !matches!(
+                    (self, key),
+                    (Self::Inventory | Self::Wear | Self::TakeOff | Self::Wield | Self::InventoryItem { .. }, 'e')
+                        | (Self::Drop | Self::InventoryItem { .. }, '.')
+                        | (Self::DropAdj, '1'..='4' | '6'..='9')
+                )
+                || (self == Self::DropAdj && !menu.aiming)
+            {
+                return false;
+            }
+        }
+        mode == Mode::Carried
+            && !menu.gun_mods
+            && menu.pour_from.is_none()
+            && menu.maintenance.is_none()
+            && menu.power.is_none()
+            && (menu.count.is_none() || self.drops())
+            && (!menu.aiming || self == Self::DropAdj && menu.id.is_some() && !menu.typing_id)
+            && (!menu.confirm_meal || matches!(self, Self::Eat | Self::InventoryItem { .. }))
+            && (!menu.deploying || matches!(self, Self::InventoryItem { .. }))
+            && (!matches!(self, Self::InventoryItem { .. })
+                || menu.id.is_some() && !menu.typing_id && !menu.editing)
+    }
+
+    pub(super) fn valid_source(self, menu: &ItemMenu, world: &World) -> bool {
+        if menu.letter.is_some() && !world.item_letters_enabled() {
+            return false;
+        }
+        if let Self::InventoryItem { cursor } = self {
+            let rows = menu.rows(world, Mode::Carried);
+            return menu
+                .index(&rows)
+                .is_some_and(|index| cursor < details(world, rows[index]).len());
+        }
+        if menu.aiming || matches!(menu.letter, Some(LetterPrompt::Assign { .. })) {
+            let rows = menu.rows(world, Mode::Carried);
+            return menu.index(&rows).is_some_and(|index| {
+                menu.count
+                    .map_or(true, |n| (1..=rows[index].count).contains(&n))
+            });
+        }
+        true
+    }
+
+    pub(super) fn accepts(self, world: &World, it: ItemInstance) -> bool {
+        if let Some(at) = it.position {
+            if !matches!(self, Self::Eat | Self::Read | Self::Disassemble)
+                || !world.can_pick_up_at(at)
+            {
+                return false;
+            }
+        }
+        match self {
+            Self::Inventory | Self::InventoryItem { .. } => true,
+            Self::Wear => matches!(world.gear_change(it.id), Outcome::Worn(_)),
+            Self::TakeOff => matches!(world.gear_change(it.id), Outcome::Removed(_)),
+            Self::Wield => matches!(world.gear_change(it.id), Outcome::Wielded(_)),
+            Self::Eat => {
+                world.food(it.id).is_some()
+                    || it.position.is_none() && world.carried_remedy_use(it.id).is_some()
+            }
+            Self::Read | Self::Disassemble => {
+                let Ok(recipes) = world.map().catalog().recipe_catalog() else {
+                    return false;
+                };
+                let name = world.item_id(it.kind);
+                if self == Self::Read {
+                    recipes.chapter(name).is_some()
+                } else {
+                    !world.holds_animal(it.id)
+                        && (recipes.disassembly(name).is_some()
+                            || world
+                                .item_definition(it.kind)
+                                .is_some_and(|def| recipes.paper_pages(def).is_some()))
+                }
+            }
+            Self::Drop | Self::DropAdj => world.drop_cost(it.id, it.count).is_ok(),
+            Self::Throw => world.ranged_enabled() && world.can_throw(it.id),
+            Self::Organize => world.item_letters_enabled(),
+        }
+    }
+}
+
+/// Keep the action order independent of translation. The free first choice
+/// makes a held Enter key safe even on items that can only be dropped.
+fn details(world: &World, it: ItemInstance) -> Vec<(char, &'static str, &'static str)> {
+    let mut choices = vec![('<', "소지품으로", "Back to inventory")];
+    if direct_use(world, it.id)
+        || uses::gear_row(world, it.id).is_some()
+        || world.item_uses().iter().any(|entry| entry.item == it.id)
+    {
+        choices.push(('a', "사용", "Activate"));
+    }
+    if Selector::Read.accepts(world, it) {
+        choices.push(('R', "읽기", "Read"));
+    }
+    if Selector::Eat.accepts(world, it) {
+        choices.push(('E', "먹기·마시기", "Consume"));
+    }
+    match world.gear_change(it.id) {
+        Outcome::Worn(_) => choices.push(('W', "착용", "Wear")),
+        Outcome::Removed(_) => choices.push(('T', "벗기", "Take off")),
+        Outcome::Wielded(_) => choices.push(('w', "손에 들기", "Wield")),
+        Outcome::Stowed(_) => choices.push(('w', "집어넣기", "Unwield")),
+        _ => {}
+    }
+    if Selector::Throw.accepts(world, it) {
+        choices.push(('t', "던지기", "Throw"));
+    }
+    if Selector::Drop.accepts(world, it) {
+        choices.push(('d', "내려놓기", "Drop"));
+    }
+    if world.ranged_enabled() && world.firing_weapon_id() == Some(it.id) {
+        if world
+            .wielded_ranged()
+            .is_some_and(|gun| gun.rounds > 0 || gun.magazine_id.is_some())
+        {
+            choices.push(('u', "탄약 빼기", "Unload"));
+        }
+        if world.reload_cost().is_some() {
+            choices.push(('r', "재장전", "Reload"));
+        }
+    }
+    if Selector::Disassemble.accepts(world, it) {
+        choices.push(('D', "분해", "Disassemble"));
+    }
+    if world.in_wave(crt_core::gates::UI_PICKUP_RULES) {
+        choices.push(if world.item_favorite(it.id) {
+            ('f', "즐겨찾기 해제", "Remove favorite")
+        } else {
+            ('f', "즐겨찾기 추가", "Add favorite")
+        });
+    }
+    if world.item_letters_enabled() {
+        choices.push(('=', "글자 변경", "Reassign letter"));
+    }
+    choices
+}
+
+fn direct_use(world: &World, id: u64) -> bool {
+    world.robot_deployment(id).is_some()
+        || world.can_prepare_gas_mask(id)
+        || world.can_blow_dog_whistle(id)
+}
+
+impl ItemMenu {
+    fn selector_prompt(&self) -> bool {
+        #[cfg(feature = "lua")]
+        if self.callback_key.is_some() {
+            return true;
+        }
+        self.editing || self.aiming || self.deploying || self.confirm_meal || self.letter.is_some()
+    }
+
+    pub(crate) fn selector_back(&self) -> Option<char> {
+        self.selector?;
+        Some(if self.letter.is_some() {
+            '\n'
+        } else {
+            '\u{1b}'
+        })
+    }
+
+    pub(crate) fn selector_title(&self, lang: Language) -> Option<&'static str> {
+        Some(self.selector?.label(lang))
+    }
+
+    pub(crate) fn selector_confirm(&self, lang: Language) -> Option<&'static str> {
+        let selector = self.selector?;
+        Some(if self.selector_prompt() {
+            lang.text("확인", "Confirm")
+        } else {
+            match selector {
+                Selector::Inventory => lang.text("살펴보기", "Examine"),
+                Selector::InventoryItem { .. } => lang.text("선택", "Select"),
+                Selector::DropAdj => lang.text("방향 선택", "Choose direction"),
+                Selector::Throw => lang.text("조준", "Aim"),
+                Selector::Organize => lang.text("글자 변경", "Reassign letter"),
+                _ => selector.label(lang),
+            }
+        })
+    }
+
+    pub(crate) fn detail_cursor(&self) -> Option<usize> {
+        match self.selector? {
+            Selector::InventoryItem { cursor } if !self.selector_prompt() => Some(cursor),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn drop_selector(&self) -> bool {
+        self.selector.is_some_and(Selector::drops)
+    }
+}
+
+impl Session<'_> {
+    /// A robot or whistle uses the inventory's own controls. Show the item
+    /// before deployment or noise, even when A targeted the wielded copy.
+    pub(crate) fn inspect_special_use(&mut self, id: u64) -> Result<()> {
+        ensure!(direct_use(&self.mission.world, id), "nothing to activate");
+        self.begin_item_action("inventory")?;
+        self.menu.id = Some(id);
+        self.menu.selector = Some(Selector::InventoryItem { cursor: 1 });
+        Ok(())
+    }
+
+    pub(crate) fn begin_item_action(&mut self, id: &str) -> Result<()> {
+        let selector = match id {
+            "inventory" => Selector::Inventory,
+            "wear" => Selector::Wear,
+            "take_off" => Selector::TakeOff,
+            "eat" => Selector::Eat,
+            "read" => Selector::Read,
+            "wield" => Selector::Wield,
+            "drop" => Selector::Drop,
+            "drop_adj" => Selector::DropAdj,
+            "throw" => Selector::Throw,
+            "disassemble" => Selector::Disassemble,
+            "organize" => Selector::Organize,
+            _ => bail!("unknown item action"),
+        };
+        self.cancel();
+        self.mode = Mode::Carried;
+        self.menu.selector = Some(selector);
+        Ok(())
+    }
+
+    pub(crate) fn item_action(&self) -> Option<&'static str> {
+        let selector = self.menu.selector?;
+        (self.mode == Mode::Carried && self.theft.is_none() && !self.menu.selector_prompt())
+            .then_some(selector.id())
+    }
+
+    pub(crate) fn category_navigation(&self) -> bool {
+        self.menu.by_category && self.item_action().is_some_and(|id| id != "inventory_item")
+    }
+
+    /// Only the web BN inventory advertises these shortcuts. The old
+    /// carried list still uses w to scroll and the drop list uses * for count.
+    pub(crate) fn inventory_shortcuts(&self, it: ItemInstance) -> Vec<(char, &'static str)> {
+        if self.item_action() != Some("inventory") || self.mission.phase.finished() {
+            return Vec::new();
+        }
+        let world = &self.mission.world;
+        let mut choices = Vec::new();
+        match world.gear_change(it.id) {
+            Outcome::Worn(_) => choices.push(('W', "wear")),
+            Outcome::Wielded(_) => choices.push(('w', "wield")),
+            _ => {}
+        }
+        if world.in_wave(crt_core::gates::UI_PICKUP_RULES) {
+            choices.push((
+                '*',
+                if world.item_favorite(it.id) {
+                    "unfavorite"
+                } else {
+                    "favorite"
+                },
+            ));
+        }
+        choices
+    }
+
+    /// Recheck both the current cursor and the offered verb. Delayed clicks
+    /// cannot reverse a favorite, take off clothing or put a weapon away.
+    fn inventory_shortcut(&mut self, it: ItemInstance, verb: &str) -> Result<()> {
+        let key = self
+            .inventory_shortcuts(it)
+            .into_iter()
+            .find_map(|(key, name)| (name == verb).then_some(key))
+            .context("item action is no longer available")?;
+        self.notice = None;
+        self.menu.id = Some(it.id);
+        self.menu.typing_id = false;
+        if key == '*' {
+            // The legacy favorite command commits the physical id and closes
+            // its list. Restore the web cursor, order and filter before settling.
+            let menu = self.menu.clone();
+            self.item_list_key('o')?;
+            self.mode = Mode::Carried;
+            self.menu = menu;
+        } else {
+            self.item_list_key('e')?;
+        }
+        self.settle()?;
+        Ok(())
+    }
+
+    /// A row click only highlights the named physical copy. A shortcut
+    /// includes a verb and must still refer to the selected physical copy.
+    pub(in crate::controls) fn inventory_pick(&mut self, pick: &str) -> Result<()> {
+        let (action, item) = pick
+            .split_once('/')
+            .context("missing inventory selection")?;
+        ensure!(
+            self.mission.scenario_world()
+                && !self.mission.phase.finished()
+                && self.item_action() == Some(action),
+            "inventory menu changed"
+        );
+        let (item, verb) = item
+            .split_once('/')
+            .map_or((item, None), |(id, verb)| (id, Some(verb)));
+        let id = item.parse::<u64>().context("invalid item id")?;
+        let rows = self.menu.rows(&self.mission.world, self.mode);
+        if let Some(verb) = verb {
+            let index = self.menu.index(&rows).context("no selected item")?;
+            ensure!(rows[index].id == id, "inventory selection changed");
+            return self.inventory_shortcut(rows[index], verb);
+        }
+        ensure!(
+            rows.iter().any(|it| it.id == id),
+            "item no longer in this list"
+        );
+        if self.menu.id != Some(id) {
+            self.menu.count = None;
+            if self.menu.detail_cursor().is_some() {
+                self.menu.selector = Some(Selector::InventoryItem { cursor: 0 });
+            }
+        }
+        self.menu.id = Some(id);
+        self.menu.typing_id = false;
+        self.notice = None;
+        Ok(())
+    }
+
+    /// As in inventory_column::move_selection_page, go to the current page
+    /// edge first. From that edge, step across to the adjacent page.
+    fn navigate_items(&mut self, key: char) {
+        let world = &self.mission.world;
+        let rows = self.menu.rows(world, self.mode);
+        let at = self.menu.index(&rows);
+        if key == '\t' {
+            // Grouping can move the implicit first row. Pin its physical id.
+            if let Some(i) = at {
+                self.menu.id = Some(rows[i].id);
+                self.menu.typing_id = false;
+            }
+            self.menu.by_category = !self.menu.by_category;
+            return;
+        }
+        let Some(last) = rows.len().checked_sub(1) else {
+            return;
+        };
+        let page = View::item_page_size(self, &rows);
+        let forward = matches!(key, ']' | 'j');
+        let step = |i: usize| {
+            if forward {
+                (i + 1) % rows.len()
+            } else {
+                i.checked_sub(1).unwrap_or(last)
+            }
+        };
+        let next = match (key, at) {
+            ('}', _) => last,
+            ('{', _) | (_, None) => 0,
+            ('h' | 'l', Some(i)) => change_column(&rows, i, key == 'l'),
+            ('[' | ']', Some(i)) if step(i) / page != i / page => step(i),
+            ('[', Some(i)) => i - i % page,
+            (']', Some(i)) => (i - i % page + page - 1).min(last),
+            (_, Some(i)) => {
+                let current = group(world, rows[i], true);
+                let mut next = step(i);
+                while next != i
+                    && next / page == i / page
+                    && group(world, rows[next], true) == current
+                {
+                    next = step(next);
+                }
+                next
+            }
+        };
+        self.menu.id = Some(rows[next].id);
+        self.menu.typing_id = false;
+        self.menu.count = None;
+    }
+
+    pub(crate) fn selector_commands(&self, lang: Language) -> Vec<(char, &'static str)> {
+        if self.menu.detail_cursor().is_some() {
+            let world = &self.mission.world;
+            let Some(it) = self.menu.id.and_then(|id| world.instance(id)) else {
+                return Vec::new();
+            };
+            return details(world, it)
+                .into_iter()
+                .map(|(key, ko, en)| (key, lang.text(ko, en)))
+                .collect();
+        }
+        let mut choices = vec![
+            (
+                '.',
+                self.menu
+                    .selector_confirm(lang)
+                    .expect("open item selector"),
+            ),
+            ('t', lang.text("정렬", "Sort")),
+            ('/', lang.text("검색", "Filter")),
+        ];
+        if self.mission.world.item_letters_enabled() {
+            choices.push(('\'', lang.text("글자로 이동", "Go to letter")));
+        }
+        if self.menu.drop_selector() {
+            choices.extend([
+                ('*', lang.text("수량 지정", "Set count")),
+                ('+', lang.text("수량 증가", "More")),
+                ('-', lang.text("수량 감소", "Less")),
+            ]);
+        }
+        choices
+    }
+
+    fn back_from_selector(&mut self, selector: Selector) {
+        #[cfg(feature = "lua")]
+        if self.menu.callback_key.take().is_some() {
+            return;
+        }
+        if self.menu.editing {
+            self.menu.editing = false;
+            self.menu.filter.clear();
+        } else if self.menu.selector_prompt() {
+            self.menu.aiming = false;
+            self.menu.confirm_meal = false;
+            self.menu.deploying = false;
+        } else if matches!(selector, Selector::InventoryItem { .. }) {
+            self.menu.selector = Some(Selector::Inventory);
+        } else {
+            self.cancel();
+        }
+    }
+
+    /// Nearby meals, books and disassembly use the ground-list key in
+    /// history. The combined selector remains open while a warning is pending.
+    fn run_selection(&mut self, key: char, it: ItemInstance) -> Result<()> {
+        if it.position.is_some() {
+            self.mode = Mode::Nearby;
+        }
+        let result = self.item_list_key(key);
+        if self.mode == Mode::Nearby && self.menu.selector.is_some() {
+            // A consent prompt outlives this temporary switch to the ground
+            // list. Re-enter the selector so the accepted meal records ','.
+            if let Some((held, _)) = &mut self.theft {
+                if matches!(
+                    held,
+                    Held::Act {
+                        action: Action::Consume(_) | Action::ConsumeAnyway(_),
+                        ..
+                    }
+                ) {
+                    *held = Held::Item { key: '.' };
+                }
+            }
+            self.mode = Mode::Carried;
+        }
+        result
+    }
+
+    pub(super) fn selector_key(&mut self, selector: Selector, key: char) -> Result<()> {
+        if key == '\u{1b}' {
+            self.back_from_selector(selector);
+            return Ok(());
+        }
+        if self.menu.editing {
+            return self.item_list_key(key);
+        }
+        if self.menu.selector_prompt() && !self.menu.confirm_meal {
+            return self.item_list_key(key.to_ascii_lowercase());
+        }
+        if !matches!(selector, Selector::InventoryItem { .. }) && !self.menu.confirm_meal {
+            match key {
+                '\t' | '[' | ']' | '{' | '}' | 'h' | 'l' => {
+                    self.navigate_items(key);
+                    return Ok(());
+                }
+                'j' | 'k' if self.menu.by_category => {
+                    self.navigate_items(key);
+                    return Ok(());
+                }
+                'w' | 's' | 'k' | 'j' | 't' | '/' | '\'' | '0'..='9' | '\u{8}' | ';' => {
+                    return self.item_list_key(key);
+                }
+                '*' | '+' | '-' if selector.drops() => return self.item_list_key(key),
+                '.' => {}
+                'e' if selector == Selector::Inventory => {}
+                'z' if selector == Selector::Disassemble && self.theft_answer.is_some() => {}
+                _ => bail!("select an item and confirm"),
+            }
+        }
+        let world = &self.mission.world;
+        let rows = self.menu.rows(world, self.mode);
+        let it = rows[self
+            .menu
+            .index(&rows)
+            .context("no matching item in this list")?];
+        self.menu.id = Some(it.id);
+        self.menu.typing_id = false;
+        if self.menu.confirm_meal {
+            return self.run_selection(key, it);
+        }
+        let key = match selector {
+            Selector::Inventory => {
+                self.menu.selector = Some(Selector::InventoryItem { cursor: 0 });
+                return Ok(());
+            }
+            Selector::InventoryItem { cursor } => {
+                let choices = details(world, it);
+                let count = choices.len();
+                if matches!(key, 'k' | 'j') {
+                    let cursor = (cursor + if key == 'k' { count - 1 } else { 1 }) % count;
+                    self.menu.selector = Some(Selector::InventoryItem { cursor });
+                    return Ok(());
+                }
+                // Physical R/r pass through the client's restart guard as b/:.
+                let key = match key {
+                    '.' => choices.get(cursor).context("select an item action")?.0,
+                    'b' => 'R',
+                    ':' => 'r',
+                    _ => key,
+                };
+                ensure!(
+                    choices.iter().any(|entry| entry.0 == key),
+                    "not available for this item"
+                );
+                match key {
+                    '<' => {
+                        self.back_from_selector(selector);
+                        return Ok(());
+                    }
+                    'a' if direct_use(world, it.id) => 'a',
+                    'a' => return self.activate_item(it.id),
+                    'R' => 'b',
+                    'E' => '!',
+                    'w' | 'W' | 'T' => 'e',
+                    't' => '@',
+                    'd' => '.',
+                    'D' => 'z',
+                    'f' => 'o',
+                    '=' => '=',
+                    'u' | 'r' => {
+                        if key == 'u' {
+                            self.act('-', Action::Unload);
+                        } else {
+                            self.act(':', Action::Reload);
+                        }
+                        return Ok(());
+                    }
+                    _ => bail!("unknown item action"),
+                }
+            }
+            Selector::Wear | Selector::TakeOff | Selector::Wield => 'e',
+            Selector::Read => 'b',
+            Selector::Eat => '!',
+            Selector::Drop => '.',
+            Selector::DropAdj => 'd',
+            Selector::Throw => '@',
+            Selector::Disassemble => 'z',
+            Selector::Organize => '=',
+        };
+        self.run_selection(key, it)
+    }
+}
+
+#[cfg(test)]
+mod tests;

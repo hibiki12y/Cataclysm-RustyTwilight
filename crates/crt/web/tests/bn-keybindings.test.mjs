@@ -1,0 +1,353 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import test from 'node:test';
+import { bnAction, KeyRepeatGuard, resolveGameplayKey, translateDomKey } from '../protocol.js';
+
+const root = new URL('../../../../', import.meta.url);
+const data = JSON.parse(readFileSync(new URL('data/raw/keybindings/keybindings.json', root), 'utf8'));
+const gameSource = new URL('src/game.cpp', root);
+const scenario = { map: true, mode: 'move', overmap_mini: { kind: 'scenario' } };
+const bn = { keymap: 'bn' };
+const input = (key, state = {}) => translateDomKey(
+  typeof key === 'string' ? { key } : key, { ...scenario, ...state }, bn,
+);
+const press = key => ({ kind: 'command', command: { cmd: 'press', key } });
+const char = char => press({ char });
+const action = id => ({ kind: 'command', command: { cmd: 'action', id } });
+const panel = id => ({ kind: 'command', command: { cmd: 'panel', id } });
+const local = action => ({ kind: 'local', action });
+const directions = ['UP', 'RIGHTUP', 'RIGHT', 'RIGHTDOWN', 'DOWN', 'LEFTDOWN', 'LEFT', 'LEFTUP'];
+
+// The public guest checkout contains BN data and omits the C++ sources.
+// Include inherited actions there as well as the DEFAULTMODE registrations.
+function defaultActions() {
+  if (existsSync(gameSource)) {
+    const source = readFileSync(gameSource, 'utf8');
+    const context = source.match(/input_context ctxt\( "DEFAULTMODE" \);([\s\S]*?)return ctxt;/);
+    assert.ok(context, 'BN gameplay input context');
+    return [...context[1].matchAll(/ctxt\.register_action\( "([^"]+)"/g)].map(match => match[1]);
+  }
+  return [
+    ...directions, 'LEVEL_DOWN', 'LEVEL_UP', 'HELP_KEYBINDINGS', 'zoom_in', 'zoom_out', 'toggle_pixel_minimap',
+    ...data.filter(row => row.category === 'DEFAULTMODE').map(row => row.id),
+  ];
+}
+
+function keyboardBindings(id, context = 'DEFAULTMODE') {
+  const row = data.find(row => row.category === context && row.id === id)
+    ?? data.find(row => !row.category && row.id === id);
+  return (row?.bindings ?? []).filter(entry => entry.input_method === 'keyboard').map(entry => entry.key);
+}
+
+function domEvent(name) {
+  if (name.startsWith('NUMPAD_')) return { key: 'Unidentified', code: 'Numpad' + name.at(-1), location: 3 };
+  if (name.startsWith('CTRL+')) return { key: name.at(-1).toLowerCase(), ctrlKey: true };
+  if (name === 'BACKTAB') return { key: 'Tab', shiftKey: true };
+  const keys = {
+    UP: 'ArrowUp', DOWN: 'ArrowDown', LEFT: 'ArrowLeft', RIGHT: 'ArrowRight', RETURN: 'Enter',
+    TAB: 'Tab', SPACE: ' ', HOME: 'Home', PPAGE: 'PageUp', NPAGE: 'PageDown', ESC: 'Escape',
+  };
+  return { key: keys[name] ?? name };
+}
+
+// Exercise every registered BN keyboard binding and all of its aliases,
+// including the default context inherited by src/game.cpp. A new command
+// must be supported or explicitly inert instead of inheriting a CRT action.
+test('BN gameplay keybindings and menu entries agree on the registered action', () => {
+  const missing = new Set([
+    'debug', 'lua_console',
+  ]);
+  const checked = new Set();
+  for (const id of defaultActions()) {
+    const keys = keyboardBindings(id);
+    if (!keys.length) continue;
+    // BN registers the wiki links after wield and move west on the same keys.
+    if (id === 'open_hhg' || id === 'open_wiki') {
+      assert.deepEqual(keys, [id === 'open_hhg' ? 'h' : 'w']);
+      continue;
+    }
+    if (directions.includes(id)) {
+      for (const key of keys) {
+        const ev = domEvent(key);
+        const expected = ev.key.startsWith('Arrow') ? press(ev.key.slice(5).toLowerCase())
+          : char(key.startsWith('NUMPAD_') ? key.at(-1) : key);
+        assert.deepEqual(input(ev), expected, id + ' ' + key);
+      }
+      continue;
+    }
+    const binding = bnAction(id, scenario);
+    if (missing.has(id)) {
+      assert.equal(binding, null, id);
+      for (const key of keys) {
+        assert.deepEqual(input(domEvent(key)), key === 'BACKTAB' ? local('noop') : null, key);
+      }
+      continue;
+    }
+    assert.ok(binding, id);
+    const { key: shortcut, ...expected } = binding;
+    const display = key => key === 'SPACE' ? 'Space' : key === 'BACKTAB' ? 'Shift+Tab' :
+      key.startsWith('CTRL+') ? 'Ctrl+' + key.at(-1).toUpperCase() : domEvent(key).key;
+    assert.ok(keys.some(key => display(key) === shortcut), id + ' menu shortcut ' + shortcut);
+    for (const key of keys) assert.deepEqual(input(domEvent(key)), expected, id + ' ' + key);
+    checked.add(id);
+  }
+  assert.ok(checked.size >= 81, 'registered keyboard actions must not silently disappear');
+  for (const key of ['q', 'Q', 'Delete', 'End', 'F12', '`']) assert.equal(input(key), null, key);
+  for (const key of ['p', 'q', 'r', 'R', 'P', 'w', 's']) {
+    for (const mod of ['ctrlKey', 'altKey', 'metaKey']) {
+      if (mod === 'ctrlKey' && key.toLowerCase() === 'p') continue;
+      assert.equal(input({ key, [mod]: true }), null);
+    }
+  }
+});
+
+// Assert the actual server intents independently of bnAction, so an incorrect
+// implementation shared by the help, action menu and keyboard cannot pass.
+test('BN item selectors, directions, powers, interaction and camera shortcuts are distinct', () => {
+  const actions = {
+    i: 'inventory', w: 'wield', W: 'wear', T: 'take_off', E: 'eat', R: 'read', d: 'drop', D: 'drop_adj',
+    t: 'throw', '(': 'disassemble', '=': 'organize', A: 'apply_wielded', e: 'examine', X: 'peek',
+    V: 'listitems', I: 'compare', g: 'pickup', '\\': 'haul', '_': 'pick_style', '[': 'mutations',
+    ']': 'cast_spell', p: 'bionics', v: 'morale', '"': 'open_movement', '$': 'sleep', '!': 'safemode',
+    Tab: 'autoattack', F: 'select_fire_mode', '*': 'construct',
+    ' ': 'jump', "'": 'ignore_enemy', '~': 'whitelist_enemy', '&': 'craft', '-': 'recraft',
+  };
+  for (const [key, id] of Object.entries(actions)) assert.deepEqual(input(key), action(id), key);
+  const panels = {
+    r: 'reload-item', U: 'unload-item',
+    a: 'use-item', '%': 'use-item', B: 'butchery', '/': 'transfer', '+': 'armor-layers',
+    '#': 'factions', '{': 'default-ammo', Y: 'zones', Home: 'diary', ')': 'scoreboard', ';': 'look', x: 'look',
+  };
+  for (const [key, id] of Object.entries(panels)) assert.deepEqual(input(key), panel(id), key);
+  assert.deepEqual(input({ key: 'p', ctrlKey: true }), panel('perks'));
+  assert.deepEqual(input({ key: 'm', ctrlKey: true }), action('auto_travel_mode'));
+  assert.deepEqual(input({ key: 'Tab', shiftKey: true }), action('toggle_manual_combat_mode'));
+  const native = {
+    f: '*', s: 'X', '|': '~', C: '"', '^': '$',
+    '@': '%', M: 'M', m: 'm', ',': ',', '<': ']', '>': '[', '.': '.', 5: '.',
+  };
+  for (const [key, value] of Object.entries(native)) assert.deepEqual(input(key), char(value), key);
+  const camera = {
+    H: 'pan_left', J: 'pan_down', K: 'pan_up', L: 'pan_right', ':': 'center_camera', z: 'zoom_in', Z: 'zoom_out',
+    N: 'toggle_minimap', '}': 'sidebar_options', S: 'confirm_save_quit', P: 'toggle_log', '?': 'toggle_keybindings', '0': 'toggle_help', F1: 'toggle_help',
+    Enter: 'toggle_action_menu', Escape: 'open_menu',
+  };
+  for (const [key, value] of Object.entries(camera)) assert.deepEqual(input(key), local(value), key);
+});
+
+test('the BN character sheet keeps navigation and confirmation inside the active section', () => {
+  const sheet = { mode: 'character', map: false, character_sheet: {} };
+  for (const [key, op] of [
+    ['Tab', 'next'], ['ArrowLeft', 'prev'], ['ArrowRight', 'next'], ['ArrowDown', 'down'],
+    ['8', 'up'], ['2', 'down'], ['PageUp', 'pgup'], ['PageDown', 'pgdn'],
+    ['Home', 'home'], ['End', 'end'], ['Enter', 'confirm'],
+  ]) assert.deepEqual(input(key, sheet), local('sheet_' + op), key);
+  assert.deepEqual(input({ key: 'Tab', shiftKey: true }, sheet), local('sheet_prev'));
+  assert.deepEqual(input({ key: 'Enter', repeat: true }, sheet), local('noop'));
+  for (const k of ['q', 'Q', 'Escape', '@', ' ']) assert.deepEqual(input(k, sheet), press('esc'));
+  for (const k of ['t', 'y', '.', 'S']) assert.equal(input(k, sheet), null);
+});
+
+test('the BN score screen changes tabs, pages through results and closes without a game action', () => {
+  const menu = { mode: 'panel', map: false, list: { id: 'scoreboard', actions: [{ key: 'b' }, { key: 't' }] } };
+  for (const key of ['Tab', 'ArrowRight', 'l', '6']) assert.deepEqual(input(key, menu), char('t'));
+  for (const key of [{ key: 'Tab', shiftKey: true }, 'ArrowLeft', 'h', '4']) assert.deepEqual(input(key, menu), char('b'));
+  for (const key of ['Enter', 'Escape', 'q', ' ']) assert.deepEqual(input(key, menu), press('esc'));
+  for (const [key, command] of [['8', 'up'], ['2', 'down'], ['PageUp', 'page_up'], ['PageDown', 'page_down']]) {
+    assert.deepEqual(input(key, menu), press(command));
+  }
+  assert.deepEqual(input('h', { ...menu, editing: true }), char('h'));
+});
+
+// Use the context-specific bindings. NPC_TRADE gives keypad 6 a different
+// meaning from both the ordinary inventory and the top-row quantity keys.
+test('trading keeps the BN filter and paging controls local to a draft', () => {
+  const trade = {
+    mode: 'community', map: false, scrollable: true,
+    navigation: ['[', ']', '/', '!', '<', '>'].map(key => ({ key })),
+  };
+  const expected = {
+    SWITCH_LISTS: char(']'), FILTER: char('/'), RESET_FILTER: char('!'),
+    UP: press('up'), DOWN: press('down'), LEFT: press('left'), RIGHT: press('right'),
+    PAGE_UP: press('page_up'), PAGE_DOWN: press('page_down'), QUIT: press('esc'),
+  };
+  for (const [id, result] of Object.entries(expected)) {
+    const bindings = keyboardBindings(id, 'NPC_TRADE');
+    assert(bindings.length > 0, id);
+    for (const key of bindings) assert.deepEqual(input(domEvent(key), trade), result, id + ' ' + key);
+  }
+  for (const key of '0123456789') assert.deepEqual(input(key, trade), char(key));
+  assert.deepEqual(input({ key: 'Tab', shiftKey: true }, trade), char('['));
+  assert.deepEqual(input('Enter', trade), press('enter'));
+  assert.equal(input({ key: 'Enter', repeat: true }, trade), null);
+  assert.equal(input('r', { ...trade, navigation: [{ key: ']' }] }), null);
+  for (const key of 'qpr./') assert.deepEqual(input(key, { ...trade, editing: true }), char(key));
+});
+
+test('the overmap and missions have their own directional and tab controls', () => {
+  const map = { map: false, mode: 'overmap' };
+  for (const key of 'hjklbyun123467890fmM<>.') assert.deepEqual(input(key, map), char(key));
+  // Uppercase keys belong to OVERMAP commands, never to the movement aliases.
+  for (const key of 'HJKL') assert.equal(input(key, map), null);
+  for (const key of ['PageUp', 'PageDown']) assert.deepEqual(input(key, map), char(key === 'PageUp' ? '<' : '>'));
+  for (const key of ['P', 's', 'w', 'D', 'R', 'i', 'B', 'N']) assert.equal(input(key, map), null, key);
+  for (const key of ['Escape', 'q', 'Q', ' ']) assert.deepEqual(input(key, map), press('esc'));
+  assert.deepEqual(input({ key: 'Insert', code: 'Numpad0' }, map), char('0'));
+  const mission = { map: false, mode: 'community', navigation: [{ key: '[' }, { key: ']' }] };
+  assert.deepEqual(input('Tab', mission), char(']'));
+  assert.deepEqual(input({ key: 'Tab', shiftKey: true }, mission), char('['));
+  assert.deepEqual(input('ArrowRight', mission), press('right'));
+  assert.deepEqual(input('ArrowUp', mission), press('up'));
+  assert.deepEqual(input('Tab', { map: false, mode: 'panel', list: { id: 'listitems' } }), char('t'));
+});
+
+test('movement mode choices follow the displayed BN row ids, including p and r', () => {
+  const rows = ['r', 'w', 'c', 'p', '"'].map((key, i) => ({ cells: [key, 'title'], id: i + 1, enabled: true }));
+  const menu = { map: false, mode: 'panel', list: { id: 'movement-mode', rows: [...rows].reverse() } };
+  for (const row of rows) {
+    assert.deepEqual(input(row.cells[0], menu), {
+      kind: 'command', command: { cmd: 'choose', panel: 'movement-mode', row: row.id, action: '.' },
+    });
+  }
+  rows[0].enabled = false;
+  assert.equal(input('r', menu), null);
+  assert.deepEqual(input('Enter', menu), press('enter'));
+  assert.deepEqual(input('ArrowUp', menu), press('up'));
+});
+
+test('aim and square prompts keep their keys local and cannot trigger global save, quit or restart', () => {
+  const aim = { mode: 'aim' };
+  for (const [id, key] of [
+    ['NEXT_TARGET', ']'], ['PREV_TARGET', '['], ['FIRE', '.'], ['AIM', '+'], ['SWITCH_MODE', 'm'], ['CENTER', '0'],
+  ]) {
+    const source = keyboardBindings(id, 'TARGET');
+    assert.ok(source.length > 0, id);
+    for (const name of source) assert.deepEqual(input(domEvent(name), aim), char(key), name);
+  }
+  for (const key of ['p', 'P', 'R', 'a']) assert.equal(input(key, aim), null, key);
+  for (const id of ['examine', 'peek', 'pickup']) {
+    const select = { mode: 'panel', list: { id } };
+    for (const key of ['.', '5', 'Enter']) assert.deepEqual(input(key, select), char('.'));
+    for (const key of 'hjklbyun12346789') assert.deepEqual(input(key, select), char(key));
+    assert.deepEqual(input('ArrowDown', select), press('down'));
+    assert.deepEqual(input('Escape', select), press('esc'));
+    for (const key of ['P', 'p', 'R', 'r', 'i', 'C', 's', 'V']) assert.equal(input(key, select), null, key);
+  }
+});
+
+// Use the BN target bindings against real snapshot command shapes. Precise
+// fire must bypass the save shortcut and the old cursor's 'a' still means west.
+test('aim-and-shoot and switch ammo require the active sight to offer the action', () => {
+  const aim = { mode: 'aim', actions: [] };
+  for (const [id, wire] of [
+    ['AIMED_SHOT', 'z'], ['CAREFUL_SHOT', 'c'], ['PRECISE_SHOT', 'p'], ['SWITCH_AMMO', 'o'],
+  ]) {
+    const keys = keyboardBindings(id, 'TARGET');
+    assert.equal(keys.length, 1, id);
+    const key = keys[0];
+    assert.equal(input(key, aim), null);
+    const pick = { cmd: 'key', key: wire };
+    aim.actions.push({ key, pick });
+    assert.deepEqual(input(domEvent(key), aim), { kind: 'command', command: pick });
+    assert.deepEqual(input(key, { ...aim, aim: { blocked: true } }), key === 'o' ? { kind: 'command', command: pick } : null);
+    assert.equal(input({ key, repeat: true }, aim), null);
+    assert.equal(input(key.toUpperCase(), aim), null);
+    assert.equal(input(key, { mode: 'aim', actions: [{ key: '.', label: 'Throw' }] }), null);
+  }
+  assert.equal(input('p', { mode: 'aim', actions: [{ key: 'p', pick: { cmd: 'save' } }] }), null);
+  assert.deepEqual(input('h', aim), char('h'));
+});
+
+test('inventory item actions are case-sensitive, while slots and text editors keep their own keys', () => {
+  const list = { mode: 'carried', map: false, item_action: 'inventory' };
+  const item = { ...list, item_action: 'inventory_item' };
+  for (const key of ['r', 'R', 'd', 'D', 'W', 'w', 'T', 'E', '=', 'a', 'f', 't']) {
+    assert.deepEqual(input(key, item), char(key), key);
+  }
+  for (const key of ['p', 'P', 'r', 'R']) assert.equal(input(key, list), null);
+  for (const key of ['q', 'Q', ' ']) assert.deepEqual(input(key, list), press('esc'));
+  for (const key of ['q', 'Q', 'p', 'P', 'R', 'r', '?', '}', ' ']) {
+    assert.deepEqual(input(key, { ...list, editing: true }), char(key));
+  }
+  const slots = { status: { slots: { selected: 0 } } };
+  for (const key of ['P', 'L', 'p', 'l', '1', '4']) assert.deepEqual(input(key, slots), char(key));
+  for (const key of ['q', 'Q', 'r', 'R', 't', 's', 'S', 'Tab']) assert.equal(input(key, slots), null, key);
+  assert.deepEqual(input('F3', slots), local('toggle_slots'));
+  assert.deepEqual(input('Escape', slots), press('esc'));
+  assert.deepEqual(input('R', { hud: { finished: true } }), { kind: 'command', command: { cmd: 'restart' } });
+  assert.equal(input('p', { hud: { finished: true } }), null);
+  const route = { status: { route: { moving: false } } };
+  assert.deepEqual(input('Enter', route), press('enter'));
+  assert.deepEqual(input(' ', route), char(' '));
+  assert.deepEqual(input('Escape', route), { kind: 'command', command: { cmd: 'stop' } });
+});
+
+test('Korean IME and NumLock preserve camera controls, movement, editing and question suppression', () => {
+  const ime = { key: 'Process', code: 'KeyH', shiftKey: true, isComposing: true };
+  assert.equal(resolveGameplayKey(ime), 'H');
+  assert.deepEqual(input(ime), local('pan_left'));
+  assert.deepEqual(input({ key: 'ㅗ', code: 'KeyH' }), char('h'));
+  assert.equal(input(ime, { editing: true }), null);
+  assert.equal(input(ime, { question: {} }), null);
+  assert.deepEqual(input({ key: 'Home', code: 'Numpad7' }), char('7'));
+  const guard = new KeyRepeatGuard();
+  const allow = { allowImePhysical: true };
+  for (const key of 'HJKL') assert.equal(guard.shouldIgnore({ key, repeat: true }, scenario, allow), false);
+  assert.equal(guard.shouldIgnore({ ...ime, repeat: true }, scenario, allow), false);
+  assert.equal(guard.shouldIgnore({ ...ime, repeat: true }, { ...scenario, question: {} }, allow), true);
+  assert.equal(guard.shouldIgnore({ key: 's', repeat: true }, scenario, allow), true);
+  assert.equal(guard.shouldIgnore({ key: 'H', repeat: true }, scenario), true);
+});
+
+test('O chooses a zone activity while Y edits zones and disabled tasks only show their reason', () => {
+  assert.deepEqual(input('O'), panel('zone-activities'));
+  assert.deepEqual(input('Y'), panel('zones'));
+  const rows = [...'ofcmCPvVBDM'].map(key => ({ cells: [key], id: key.charCodeAt(0), enabled: true }));
+  const shown = { map: false, mode: 'panel', list: { id: 'zone-activities', rows } };
+  for (const row of rows) {
+    assert.deepEqual(input(row.cells[0], shown),
+      { kind: 'command', command: { cmd: 'choose', panel: 'zone-activities', row: row.id, action: '.' } });
+  }
+  rows[0].enabled = false;
+  assert.deepEqual(input('o', shown),
+    { kind: 'command', command: { cmd: 'choose', panel: 'zone-activities', row: rows[0].id, action: ' ' } });
+});
+
+
+test('the zone manager only dispatches current BN shortcuts and never saves or restarts', () => {
+  const keys = { A: 'a', R: 'x', E: 'e', D: 'd', '+': 'u', '-': 'n', S: 'f', O: 'o', G: 'g', M: 'm' };
+  const list = { id: 'zones', actions: Object.values(keys).map(key => ({ key })) };
+  const menu = { map: false, mode: 'panel', list };
+  for (const [key, cmd] of Object.entries(keys)) {
+    assert.deepEqual(input(key, menu), char(cmd));
+    assert.deepEqual(input(key.toLowerCase(), menu), char(cmd));
+  }
+  list.actions = [{ key: 'a' }];
+  for (const key of ['R', 'r', 'D', 'E', 'n', 'x', 'f', 'S']) assert.equal(input(key, menu), null);
+  list.actions = [{ key: '.' }];
+  list.rows = [{ cells: ['2', 'Edit type'], id: 2, enabled: true }];
+  assert.deepEqual(input('2', menu), { kind: 'command', command: { cmd: 'choose', panel: 'zones', row: 2, action: '.' } });
+  assert.deepEqual(input('R', { ...menu, editing: true }), char('R'));
+});
+
+test('construction tabs and placement use their own keys without restarting or building on a repeat', () => {
+  const list = {
+    map: false, mode: 'homestead',
+    actions: ['*', ';', 'r', '[', ']'].map(key => ({ key })),
+  };
+  assert.deepEqual(input('*'), action('construct'));
+  for (const [key, value] of [
+    ['Tab', ']'], ['ArrowRight', ']'], ['ArrowLeft', '['], ['ArrowUp', 'k'], ['ArrowDown', 'j'],
+    ['*', '*'], [';', ';'], ['r', '!'], ['R', '!'], ['f', '/'], ['F', '/'], ['/', '/'],
+    ['PageUp', 'a'], ['PageDown', 'd'],
+  ]) assert.deepEqual(input(key, list), char(value), key);
+  assert.deepEqual(input({ key: 'Tab', shiftKey: true }, list), char('['));
+  assert.deepEqual(input('Enter', list), press('enter'));
+  assert.deepEqual(input('r', { ...list, editing: true }), char('r'));
+  const placing = { ...list, actions: ['8', '9', '1'].map(key => ({ key })) };
+  assert.deepEqual(input('ArrowUp', placing), press('up'));
+  assert.deepEqual(input('b', placing), char('b'));
+  assert.deepEqual(input('Escape', placing), press('esc'));
+  for (const key of ['r', 'Enter', ';', '*']) assert.equal(input(key, placing), null);
+  assert.equal(input({ key: 'ArrowUp', repeat: true }, placing), null);
+});

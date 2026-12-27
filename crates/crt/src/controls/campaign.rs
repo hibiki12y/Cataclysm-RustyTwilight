@@ -6,9 +6,121 @@ pub(crate) mod route;
 use anyhow::{ensure, Context, Result};
 use crt_core::{Action, Direction, Outcome};
 
-use super::{step_key, Notice, Session};
+use super::{direction_for_key, step_key, Notice, Session};
 
 impl Session<'_> {
+    /// Inspection uses absolute overmap coordinates, independent of local movement.
+    pub(crate) fn overmap_center(&self) -> [i32; 3] {
+        self.overmap_cursor.unwrap_or_else(|| {
+            let world = &self.mission.world;
+            let [x, y] = world.atlas_position();
+            [x, y, i32::from(world.elevation())]
+        })
+    }
+
+    /// BN's fast scroll applies to horizontal movement, never to floor changes.
+    pub(crate) fn overmap_step(&self) -> i32 {
+        if !self.overmap_fast {
+            return 1;
+        }
+        self.mission
+            .world
+            .map()
+            .catalog()
+            .options()
+            .int("FAST_SCROLL_OFFSET")
+            .unwrap_or(5)
+            .clamp(1, 50) as i32
+    }
+
+    pub(super) fn pan_overmap(&mut self, key: char) -> Result<()> {
+        use Direction::*;
+        let [x, y, z] = self.overmap_center();
+        match key {
+            '0' => self.overmap_cursor = None,
+            '.' => {
+                self.overmap_surface = !self.overmap_surface;
+                let floor = if self.overmap_surface {
+                    0
+                } else {
+                    i32::from(self.mission.world.elevation())
+                };
+                self.overmap_cursor = Some([x, y, floor]);
+            }
+            'z' => self.overmap_zoom = (self.overmap_zoom + 1).min(1),
+            'Z' => self.overmap_zoom = (self.overmap_zoom - 1).max(-1),
+            'f' => self.overmap_fast = !self.overmap_fast,
+            '<' => self.overmap_cursor = Some([x, y, (z + 1).min(10)]),
+            '>' => self.overmap_cursor = Some([x, y, (z - 1).max(-10)]),
+            _ => {
+                let (dx, dy) =
+                    match direction_for_key(key).context("expected an overmap direction")? {
+                        North => (0, -1),
+                        NorthEast => (1, -1),
+                        East => (1, 0),
+                        SouthEast => (1, 1),
+                        South => (0, 1),
+                        SouthWest => (-1, 1),
+                        West => (-1, 0),
+                        NorthWest => (-1, -1),
+                    };
+                let step = self.overmap_step();
+                self.overmap_cursor =
+                    Some([x.saturating_add(dx * step), y.saturating_add(dy * step), z]);
+            }
+        }
+        Ok(())
+    }
+
+    /// Use the same note storage as older campaigns. Only the active map
+    /// may be edited, and locating a note never reveals its terrain.
+    pub(crate) fn map_note_action(
+        &mut self,
+        at: [i32; 3],
+        action: crate::map_notes::NoteAction,
+    ) -> Result<()> {
+        use crate::map_notes::NoteAction;
+        ensure!(
+            self.mode == super::Mode::Overmap
+                && self.mission.scenario_world()
+                && !self.mission.phase.finished()
+                && self
+                    .mission
+                    .world
+                    .in_wave(crt_core::gates::UI_OVERMAP_TRAVEL),
+            "open the overmap first"
+        );
+        let old = self.map_notes.at(at).map(|n| n.text.as_str());
+        match action {
+            NoteAction::Locate {} => {
+                ensure!(old.is_some(), "no note at this position");
+                self.overmap_cursor = Some(at);
+            }
+            NoteAction::Set { previous, text } => {
+                ensure!(
+                    at == self.overmap_center() && previous.as_deref() == old,
+                    "note changed"
+                );
+                // BN's short form is "!: dangerous crossroads". Restrict the
+                // glyph to one display cell and keep every typed character.
+                let symbol = text
+                    .strip_prefix(|c: char| c.is_ascii_graphic())
+                    .filter(|tail| tail.starts_with(':'))
+                    .and_then(|_| text.chars().next())
+                    .unwrap_or('N');
+                self.map_notes.set_at(at, symbol, text)?;
+            }
+            NoteAction::Remove { previous } => {
+                ensure!(
+                    at == self.overmap_center() && Some(previous.as_str()) == old,
+                    "note changed"
+                );
+                self.map_notes.remove_at(at);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn next_exit(&mut self) {
         use Direction::*;
         if self.mission.native_driver() {
@@ -57,7 +169,7 @@ impl Session<'_> {
         let route = self.mission.world.walking_route(target).context(error)?;
         for step in route.steps {
             // Respect safe mode before each auto-walk step, matching manual steps.
-            if let Some(message) = self.safe_mode.check_step(&self.mission.world) {
+            if let Some(message) = self.safe_mode.check_step(&self.mission) {
                 self.tell(message);
                 self.remember();
                 break;

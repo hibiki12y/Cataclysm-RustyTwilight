@@ -540,26 +540,34 @@ impl<'a> World<'a> {
         &self,
         accepts: impl Fn(Item, u64) -> bool,
     ) -> Option<(u64, u64, Item, u16)> {
-        if !self.in_wave(gates::ITEMS_HOLSTERS) {
-            return None;
-        }
-        let specs = self.holster_specs()?;
-        for (id, batch) in self.items.batches() {
-            if batch.position.is_some() || !specs.bandoliers.contains_key(self.item_id(batch.kind))
-            {
-                continue;
-            }
-            for &pack in self.items.nested.children(id) {
-                let Some(held) = self.items.nested.get(pack) else {
-                    continue;
-                };
-                let rounds = u16::try_from(self.item_units_loose(pack)).unwrap_or(u16::MAX);
-                if rounds > 0 && accepts(held.kind, pack) {
-                    return Some((id, pack, held.kind, rounds));
-                }
-            }
-        }
-        None
+        self.bandolier_packs()
+            .find(|&(_, id, kind, _)| accepts(kind, id))
+    }
+
+    /// Share the draw order and physical pack ids between reload and its menu.
+    pub(super) fn bandolier_packs(&self) -> impl Iterator<Item = (u64, u64, Item, u16)> + '_ {
+        let specs = self
+            .in_wave(gates::ITEMS_HOLSTERS)
+            .then(|| self.holster_specs())
+            .flatten();
+        self.items
+            .carried_batch_entries()
+            .filter(move |(_, batch)| {
+                specs
+                    .as_ref()
+                    .is_some_and(|s| s.bandoliers.contains_key(self.item_id(batch.kind)))
+            })
+            .flat_map(move |(id, _)| {
+                self.items
+                    .nested
+                    .children(id)
+                    .iter()
+                    .filter_map(move |&pack| {
+                        let held = self.items.nested.get(pack)?;
+                        let rounds = u16::try_from(self.item_units_loose(pack)).unwrap_or(u16::MAX);
+                        (rounds > 0).then_some((id, pack, held.kind, rounds))
+                    })
+            })
     }
 
     /// Take `count` rounds from a pack that a bandolier holds.

@@ -155,6 +155,14 @@ fn is_no_row(row: &u64) -> bool {
 #[serde(deny_unknown_fields)]
 pub struct PanelMenu {
     pub id: String,
+    /// Remember the active BN nearby list across its detail pages and saves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) nearby_tab: Option<super::look::NearbyTab>,
+    /// Read-only tab selection. The first tab is implicit in older saves.
+    #[serde(default, alias = "social_tab", skip_serializing_if = "Option::is_none")]
+    pub(crate) tab: Option<usize>,
+    #[serde(default, skip_serializing_if = "super::zones::ZoneView::is_default")]
+    pub(crate) zone_view: super::zones::ZoneView,
     /// The chosen row. The first one is chosen when it is missing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub row: Option<u64>,
@@ -272,9 +280,37 @@ impl Edit {
 }
 
 impl PanelMenu {
+    fn tabbed_panel(&self) -> bool {
+        self.id == super::bn::FACTIONS.id
+            || self.id == super::bn::PERKS.id
+            || self.id == super::statistics::SCOREBOARD.id
+    }
+
+    fn tab_count(&self, game: &Session) -> usize {
+        if self.id == super::statistics::SCOREBOARD.id {
+            crate::view::statistics::SCORE_TABS.len()
+        } else {
+            self.social_tab_count(game)
+        }
+    }
+
+    fn valid_tab(&self, game: &Session) -> bool {
+        if !self.tabbed_panel() {
+            return self.tab.is_none();
+        }
+        self.cursor.is_none()
+            && self.pages.is_empty()
+            && self.edit.as_ref().map_or(true, |edit| edit.is_filter())
+            && self
+                .tab
+                .map_or(true, |tab| tab > 0 && tab < self.tab_count(game))
+    }
+
     /// What can be checked in a save before the game is restored.
     pub(crate) fn valid(&self) -> bool {
         registered(&self.id).is_some()
+            && (self.nearby_tab.is_none() || self.id == super::look::LIST_ITEMS.id)
+            && (self.tab.is_none() || self.tabbed_panel())
             && self.read <= READ_LIMIT
             && plain_text(&self.filter, FILTER_LIMIT)
             && self.edit.as_ref().map_or(true, |edit| {
@@ -291,6 +327,10 @@ impl PanelMenu {
     fn fits(&self, game: &Session) -> bool {
         let map = game.mission.world.map();
         game.listed(&self.id).is_ok()
+            && self.valid_interaction(game)
+            && self.valid_tab(game)
+            && self.valid_zone_view(game)
+            && self.valid_ammo_view(game)
             // Only a list with a text is read on.
             && (self.read == 0 || game.paged(&self.id))
             && self.cursor.map_or(true, |cursor| {
@@ -478,6 +518,24 @@ impl Session<'_> {
             "no such action in this list"
         );
         let enabled = row == 0 || initial_enabled;
+        if enabled && panel == super::look::EXAMINE.id {
+            return self.examine_choice(row, action);
+        }
+        if enabled && panel == super::look::JUMP.id {
+            return self.jump_choice(row, action);
+        }
+        if panel == super::look::LIST_ITEMS.id && matches!(action, 't' | 'b') {
+            return self.change_nearby_tab(action == 't');
+        }
+        if menu.tabbed_panel() && matches!(action, 't' | 'b') {
+            return self.change_tab(action == 't');
+        }
+        if enabled && panel == super::bn::FACTIONS.id && action == '.' {
+            return self.talk_to_follower(row);
+        }
+        if enabled && panel == super::zones::PANEL.id && self.mission.scenario_world() {
+            return self.zone_action(row, action);
+        }
         if !enabled {
             // Old news would look like the answer to this key.
             self.notice = Some(Notice::Kept(Message::new(
@@ -527,8 +585,22 @@ impl Session<'_> {
     pub(crate) fn choose(&mut self, panel: &str, row: u64, deed: Deed) -> Result<()> {
         let (def, enabled) = self.shown(panel, row)?;
         ensure!(enabled, "this row cannot be chosen now");
+        let adding = self.panel.adding_zone() && self.mission.scenario_world();
+        let deed = if adding {
+            let Some(deed) = self.zone_creation(deed)? else {
+                return Ok(());
+            };
+            deed
+        } else {
+            deed
+        };
         let from_map = matches!(deed, Deed::Square(_));
         let step = self.perform(def, row, deed)?;
+        if adding && step.changed() {
+            self.panel.pages.clear();
+            self.panel.filter.clear();
+            self.panel.zone_view.clear_name();
+        }
         if matches!(step, Step::Page(_)) {
             if from_map {
                 self.panel.pages.clear();
@@ -665,6 +737,19 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// Switching tabs never runs the action of the previously selected row.
+    fn change_tab(&mut self, forward: bool) -> Result<()> {
+        let total = self.panel.tab_count(self);
+        ensure!(total > 1, "no other tab");
+        let active = self.panel.tab.unwrap_or(0);
+        let next = (active + if forward { 1 } else { total - 1 }) % total;
+        self.panel.tab = (next != 0).then_some(next);
+        self.panel.row = None;
+        self.panel.filter.clear();
+        self.panel.read = 0;
+        Ok(())
+    }
+
     pub(super) fn panel_key(&mut self, key: char) -> Result<()> {
         if self.panel.edit.is_some() {
             return self.edit_key(key);
@@ -675,7 +760,7 @@ impl Session<'_> {
         match key {
             '\u{1b}' => match self.panel.pages.pop() {
                 Some(page)
-                    if self.panel.id == "look"
+                    if matches!(self.panel.id.as_str(), "look" | "examine" | "jump")
                         && page.row == NO_ROW
                         && self.panel.pages.is_empty() =>
                 {
@@ -710,6 +795,7 @@ impl Session<'_> {
                 });
                 self.panel.row = ids.get(next).copied();
             }
+            '[' | ']' if self.panel.tabbed_panel() => return self.change_tab(key == ']'),
             '[' | ']' => {
                 let row = data::page_row(self, key == ']').context("this list has no pages")?;
                 self.panel.row = Some(row);
@@ -789,6 +875,9 @@ impl Session<'_> {
 
     fn cursor_key(&mut self, cursor: MapCursor, key: char) -> Result<()> {
         let MapCursor { at, area, anchor } = cursor;
+        if self.choosing_adjacent() {
+            return self.adjacent_key(key);
+        }
         if let Some(dir) = direction_for_key(key) {
             // The edge of the map stops the cursor.
             if let Some(next) = at.neighbor(dir) {
@@ -800,7 +889,10 @@ impl Session<'_> {
             ('\u{1b}', _) if self.panel.id == "look" && self.panel.pages.is_empty() => {
                 self.cancel();
             }
-            ('\u{1b}', _) => self.panel.cursor = None,
+            ('\u{1b}', _) => {
+                self.panel.cursor = None;
+                self.panel.zone_view.clear_name();
+            }
             ('v', None) if self.panel.id == "look" && self.panel.pages.is_empty() => {
                 self.panel.cursor = None;
             }
@@ -833,6 +925,7 @@ impl Session<'_> {
             "target outside the map"
         );
         self.map_cursor().context("no cursor on the map")?;
+        ensure!(!self.choosing_adjacent(), "choose a direction");
         if let Some(cursor) = &mut self.panel.cursor {
             cursor.at = at;
         }

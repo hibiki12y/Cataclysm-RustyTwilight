@@ -471,6 +471,37 @@ impl<'a> World<'a> {
         self.settlement.is_some()
     }
 
+    /// BN uncovers a blocking coffin under the digger. Only the recorded
+    /// excavation can serve as the survivor's origin, never a destination.
+    pub(super) fn on_exhumed_grave(&self, zone: &str, map: &Map<'_>, at: Point) -> bool {
+        let Some(cell) = map.resident(at) else {
+            return false;
+        };
+        let Some(coffin) = cell
+            .furniture
+            .filter(|f| f.cost < 0 && matches!(f.id.as_str(), "f_coffin_c" | "f_coffin_o"))
+        else {
+            return false;
+        };
+        self.in_wave(gates::W_DIG)
+            && map.supported(cell)
+            && cell.terrain.cost > 0
+            && map
+                .catalog()
+                .terrain("t_grave")
+                .and_then(|t| t.site.earth.dig.as_ref())
+                .is_some_and(|dig| dig.result == cell.terrain.id)
+            && self
+                .settlement
+                .as_ref()
+                .and_then(|s| s.zones.get(zone))
+                .and_then(|site| site.changes.get(&index(map, at)))
+                .is_some_and(|edit| {
+                    edit.current.terrain == cell.terrain.id
+                        && edit.current.furniture.as_ref() == Some(&coffin.id)
+                })
+    }
+
     fn site(&self) -> Option<&Site> {
         self.settlement.as_ref()?.zones.get(self.active_zone())
     }

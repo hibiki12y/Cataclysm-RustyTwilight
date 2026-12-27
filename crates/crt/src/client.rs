@@ -23,6 +23,39 @@ use pointer::Act;
 use slots::{Action, Slots, Storage};
 use walk::Walk;
 
+/// A row and its command must agree after a browser reads and sends them.
+/// Keep every existing numeric input, including those from native clients.
+pub(crate) mod row_id {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    const FIRST_UNSAFE: u64 = 1 << 53;
+
+    pub(crate) fn serialize<S: Serializer>(id: &u64, out: S) -> Result<S::Ok, S::Error> {
+        if *id < FIRST_UNSAFE {
+            out.serialize_u64(*id)
+        } else {
+            out.collect_str(id)
+        }
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<u64, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Id {
+            Number(u64),
+            Decimal(String),
+        }
+        match Id::deserialize(input)? {
+            Id::Number(id) => Ok(id),
+            Id::Decimal(text) => text
+                .parse::<u64>()
+                .ok()
+                .filter(|&id| id >= FIRST_UNSAFE && id.to_string() == text)
+                .ok_or_else(|| serde::de::Error::custom("invalid large row id")),
+        }
+    }
+}
+
 /// One request of the player who owns this game. Watchers never send one.
 /// Variants without data are `Save {}`: serde accepts unknown fields on a
 /// unit variant even with `deny_unknown_fields`.
@@ -47,6 +80,11 @@ pub(crate) enum Command {
     Open {
         key: char,
     },
+    /// A note is pinned to one absolute overmap tile and floor.
+    MapNote {
+        at: [i32; 3],
+        action: crate::map_notes::NoteAction,
+    },
     /// Free cursor moves in a list, down for positive numbers.
     Scroll {
         rows: i32,
@@ -56,6 +94,12 @@ pub(crate) enum Command {
         x: u16,
         y: u16,
         button: Button,
+    },
+    /// Resolved locally from a web click outside the active map. Never
+    /// accepted from the wire or exposed as a replay command.
+    #[serde(skip)]
+    WindowClick {
+        at: Point,
     },
     /// Start or stop the previewed route.
     Walk {},
@@ -82,6 +126,11 @@ pub(crate) enum Command {
     /// Read the selected slot.
     Load {},
     Quit {},
+    /// Named BN action on the live scenario map. A multi-step action opens
+    /// its own selector, so a delayed key never acts on an unrelated menu.
+    Action {
+        id: String,
+    },
     /// Open a registered list by its id. This is free and not recorded.
     Panel {
         id: String,
@@ -91,6 +140,7 @@ pub(crate) enum Command {
     /// the cursor to the row, and row 0 stands for the whole list.
     Choose {
         panel: String,
+        #[serde(with = "row_id")]
         row: u64,
         action: char,
     },
@@ -305,7 +355,20 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         }
         .map(Act::Command),
         // The slot screen covers the map.
-        Command::Click { .. } if desk.slots.selected.is_some() => None,
+        Command::Click { .. } | Command::WindowClick { .. } if desk.slots.selected.is_some() => {
+            None
+        }
+        Command::WindowClick { at } => Some(
+            if desk
+                .walk
+                .as_ref()
+                .is_some_and(|walk| walk.window.is_some() && walk.target == at)
+            {
+                Act::Command(Command::Walk {})
+            } else {
+                Act::Preview { at, window: true }
+            },
+        ),
         Command::Click { x, y, button } => {
             pointer::click(game, desk.walk.as_ref(), Point { x, y }, button)
         }
@@ -436,8 +499,12 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
     }
     let cmd = match act {
         Act::Command(cmd) => cmd,
-        Act::Preview(target) => {
-            *walk = Walk::plan(game, target);
+        Act::Preview { at, window } => {
+            *walk = if window {
+                Walk::plan_window(game, at)
+            } else {
+                Walk::plan(game, at)
+            };
             return if walk.is_some() {
                 Ok(Reply::Done)
             } else {
@@ -457,7 +524,7 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
     let editing = game.editing();
     let mut saved = true;
     match cmd {
-        Command::Press { .. } | Command::Click { .. } => {
+        Command::Press { .. } | Command::Click { .. } | Command::WindowClick { .. } => {
             unreachable!("resolved by apply")
         }
         Command::Text { text } => {
@@ -470,6 +537,13 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             game.type_text(&text).map_err(|e| Refused::Text.with(e))?;
             saved = autosaved(game, storage);
         }
+        Command::MapNote { at, action } => {
+            if slots.selected.is_some() {
+                return Err(Refused::NotNow.because("close the save slots first"));
+            }
+            game.map_note_action(at, action).map_err(Refused::session)?;
+            saved = autosaved(game, storage);
+        }
         // 'r' passes every menu and reaches the restart. Open always
         // closes a text field first, so there it is never a letter.
         Command::Key { key: 'r' | 'R' } if !editing => {
@@ -478,10 +552,21 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
         Command::Open { key: 'r' | 'R' } => {
             return Err(Refused::NotNow.because("restart has its own command"));
         }
-        Command::Key { key } => saved = press_key(key, game, storage)?,
+        Command::Key { key } => {
+            if let Some(key) = game.scenario_step(key).map_err(Refused::session)? {
+                saved = press_key(key, game, storage)?;
+            }
+        }
         Command::Open { key } => {
             game.cancel();
             saved = press_key(key, game, storage)?;
+        }
+        Command::Action { id } => {
+            if slots.selected.is_some() {
+                return Err(Refused::NotNow.because("choose a save slot first"));
+            }
+            game.scenario_action(&id).map_err(Refused::session)?;
+            saved = autosaved(game, storage);
         }
         Command::Panel { id } => game.open_panel(&id).map_err(Refused::session)?,
         Command::Choose { panel, row, action } => {
@@ -494,7 +579,13 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
             if !scrollable(game) || count > SCROLL_LIMIT {
                 return Err(Refused::NotNow.because("no list to scroll"));
             }
-            let key = if rows < 0 { 'k' } else { 'j' };
+            // A click counts physical rows, even when the arrow keys skip categories.
+            let key = match (game.category_navigation(), rows < 0) {
+                (true, true) => 'w',
+                (true, false) => 's',
+                (false, true) => 'k',
+                (false, false) => 'j',
+            };
             for _ in 0..count {
                 game.key(key).map_err(|e| Refused::NotNow.with(e))?;
             }
@@ -611,7 +702,7 @@ pub(crate) mod tests {
         mission::{CampaignRules, Start},
         view::{snapshot::Snapshot, Language, View},
     };
-    use crt_core::{Catalog, Direction, MapLibrary, Survivor};
+    use crt_core::{character::CharacterOptions, Catalog, Direction, MapLibrary, Survivor};
     use std::{
         path::{Path, PathBuf},
         sync::{
@@ -629,6 +720,31 @@ pub(crate) mod tests {
             )
             .unwrap()
         })
+    }
+
+    /// A real new-game survivor at the BN emergency shelter.
+    pub(crate) fn shelter() -> Session<'static> {
+        let (data, maps) = checkout();
+        let options = CharacterOptions {
+            name: Some("Kim".into()),
+            scenario: "evacuee".into(),
+            profession: "unemployed".into(),
+            map_start: true,
+            freeform: true,
+            ..Default::default()
+        };
+        let start = Start {
+            campaign: true,
+            scenario_world: true,
+            frontier_spawns: Some(false),
+            seed: Some(42),
+            character: Some(&options),
+            survivor: Some(Survivor::new(data)),
+            combat: true,
+            ranged: true,
+            ..Default::default()
+        };
+        Session::new(start.build(data, Some(maps)).unwrap())
     }
 
     pub(crate) fn campaign(rules: CampaignRules, quest_id: Option<&str>) -> Session<'static> {
@@ -1430,6 +1546,14 @@ pub(crate) mod tests {
             Command::SaveQuit {},
             Command::Load {},
             Command::Quit {},
+            Command::Action { id: "read".into() },
+            Command::MapNote {
+                at: [-2, 3, -1],
+                action: crate::map_notes::NoteAction::Set {
+                    previous: None,
+                    text: "N:대피소".into(),
+                },
+            },
             Command::Panel { id: "diary".into() },
             Command::Choose {
                 panel: "diary".into(),
@@ -1453,6 +1577,7 @@ pub(crate) mod tests {
             Command::Open { .. } => 3,
             Command::Scroll { .. } => 4,
             Command::Click { .. } => 5,
+            Command::WindowClick { .. } => unreachable!("internal web command"),
             Command::Walk {} => 6,
             Command::Stride {} => 7,
             Command::Stop {} => 8,
@@ -1466,7 +1591,17 @@ pub(crate) mod tests {
             Command::Choose { .. } => 16,
             Command::Answer { .. } => 17,
             Command::SaveQuit {} => 18,
+            Command::Action { .. } => 19,
+            Command::MapNote { .. } => 20,
         };
+        let internal = Command::WindowClick {
+            at: Point { x: 1, y: 2 },
+        };
+        assert!(serde_json::to_value(internal).is_err());
+        assert!(
+            serde_json::from_str::<Command>(r#"{"cmd":"window_click","at":{"x":1,"y":2}}"#)
+                .is_err()
+        );
         let mut seen = std::collections::BTreeSet::new();
         for cmd in samples() {
             seen.insert(number(&cmd));
@@ -1486,7 +1621,7 @@ pub(crate) mod tests {
         }
         assert_eq!(
             seen.into_iter().collect::<Vec<_>>(),
-            (0..19).collect::<Vec<_>>()
+            (0..21).collect::<Vec<_>>()
         );
         assert_eq!(
             serde_json::to_string(&Command::Save {}).unwrap(),
@@ -1504,6 +1639,55 @@ pub(crate) mod tests {
             r#""save""#,
         ] {
             assert!(serde_json::from_str::<Command>(text).is_err(), "{text}");
+        }
+    }
+
+    /// The y coordinate of an actual vehicle row can push it beyond a
+    /// browser's exact integers. Check the row and its click command at the
+    /// boundary and with that packed key, including older numeric requests.
+    #[test]
+    fn browser_keeps_large_panel_row_ids() {
+        use crate::{controls::look::Key, view::panels::PanelRow};
+        use serde_json::json;
+
+        let vehicle = Key::Vehicle(7, Point { x: 43, y: 72 }).id();
+        assert_ne!(vehicle as f64 as u64, vehicle);
+        let limit = 1_u64 << 53;
+        for id in [1, limit - 1, limit, limit + 1, vehicle, u64::MAX] {
+            let mut row = PanelRow::new(id, ["car"]);
+            row.command = Command::Choose {
+                panel: "listitems".into(),
+                row: id,
+                action: '.',
+            };
+            let wire = serde_json::to_value(&row).unwrap();
+            let expected = if id < limit {
+                json!(id)
+            } else {
+                json!(id.to_string())
+            };
+            assert_eq!(wire["id"], expected);
+            assert_eq!(wire["command"]["row"], expected);
+            let mut click = wire["command"].clone();
+            assert_eq!(
+                serde_json::from_str::<Command>(&click.to_string()).unwrap(),
+                row.command
+            );
+            click["row"] = json!(id);
+            assert_eq!(
+                serde_json::from_value::<Command>(click).unwrap(),
+                row.command
+            );
+        }
+        for text in [
+            "",
+            "1",
+            "+9007199254740992",
+            "09007199254740992",
+            "18446744073709551616",
+        ] {
+            let click = json!({"cmd":"choose","panel":"listitems","row":text,"action":"."});
+            assert!(serde_json::from_value::<Command>(click).is_err(), "{text}");
         }
     }
 

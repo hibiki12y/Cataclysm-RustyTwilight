@@ -6,10 +6,14 @@
  * auto-walk Stride timer, SoundCursor dedup, and localStorage preferences.
  */
 
-import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg2';
-import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg2';
+import { DEFAULT_TILESET, TileAtlas, TILESETS } from './atlas.js?v=cg3';
+import { isSafeSoundpackId, SoundPackPlayer } from './audio.js?v=cg3';
 import {
+  buildActionMenuItems,
   buildPauseMenuItems,
+  captureBindingKey,
+  moveCharacterFocus,
+  openMapNote,
   renderActionMenuModal,
   renderHelpModal,
   renderLessonModal,
@@ -21,7 +25,7 @@ import {
   renderSidebar,
   renderSlotModal,
   renderUtilityBar,
-} from './panels.js?v=cg2';
+} from './panels.js?v=cg3';
 import {
   accessEndedMessage,
   buildClientMessage,
@@ -51,6 +55,7 @@ import {
   redactApproxClockText,
   refusalText,
   resolveEffectiveRole,
+  resolveGameplayKey,
   resolveInitialLanguage,
   resolveWatcherKeyAction,
   savePreferences,
@@ -60,8 +65,8 @@ import {
   STRIDE_INTERVAL_MS,
   translateDomKey,
   ZOOMS,
-} from './protocol.js?v=cg2';
-import { MapRenderer } from './renderer.js?v=cg2';
+} from './protocol.js?v=cg3';
+import { MapRenderer, reprojectPan } from './renderer.js?v=cg3';
 
 const els = {
   appShell: document.getElementById('app'),
@@ -167,9 +172,13 @@ let welcomed = false;
 let quitReceived = false;
 let playerConflict = false;
 let helpOpen = false;
+let helpKeybindings = false;
 let logOpen = false;
+let showMinimap = true;
+let localQuestion = null;
 let actionMenuOpen = false;
 let actionMenuIndex = 0;
+let actionMenuCategory = '';
 let menuOpen = false;
 /** @type {'pause' | 'options'} */
 let menuView = 'pause';
@@ -379,30 +388,25 @@ function playSoundCues(cues) {
   }
 }
 
-/**
- * Schedules or cancels the auto-walk Stride timer.
- */
+function hasLocalOverlay() {
+  return helpOpen || logOpen || menuOpen || actionMenuOpen || Boolean(localQuestion);
+}
+
+// Reading a menu must not silently spend turns on an outstanding route.
+function canStride() {
+  return canSendCommand(role) && connected && welcomed && !quitReceived && !pendingStopSuppress &&
+    !hasLocalOverlay() && !snapshot?.question && !snapshot?.lesson &&
+    snapshot?.status?.slots?.selected == null && snapshot?.status?.route?.moving === true;
+}
+
+/** Schedules or cancels the auto-walk Stride timer. */
 function syncStrideTimer() {
-  const shouldWalk =
-    canSendCommand(role) &&
-    connected &&
-    !quitReceived &&
-    snapshot &&
-    !snapshot.question &&
-    !snapshot.lesson &&
-    snapshot.status?.route?.moving === true;
+  const shouldWalk = canStride();
 
   if (shouldWalk && strideTimer === null) {
     strideTimer = window.setTimeout(() => {
       strideTimer = null;
-      if (
-        canSendCommand(role) &&
-        connected &&
-        snapshot &&
-        !snapshot.question &&
-        !snapshot.lesson &&
-        snapshot.status?.route?.moving === true
-      ) {
+      if (canStride()) {
         sendCommand({ cmd: 'stride' });
       }
     }, STRIDE_INTERVAL_MS);
@@ -510,6 +514,7 @@ function effectiveLogs() {
 function sidebarState() {
   return {
     snapshot,
+    showMinimap,
     role,
     prefs: { ...prefs, language: activeLang },
     logs: effectiveLogs(),
@@ -552,6 +557,7 @@ function scheduleRender() {
  */
 function updateUI() {
   if (accessEnded) return;
+  syncStrideTimer();
   if (els.appShell) {
     els.appShell.dataset.sidebarStyle = prefs.sidebar_style;
   }
@@ -590,6 +596,8 @@ function updateUI() {
       onCharacter: () => sendCommand(snapshot?.mode === 'character' ? { cmd: 'back' } : { cmd: 'key', key: '%' }),
       onActions: () => toggleActionMenu(),
       onOpenHelp: () => toggleHelp(),
+      onOpenKeybindings: () => toggleHelp(true),
+      onSidebarOptions: () => dispatchLocalAction('sidebar_options'),
       onCycleSidebarStyle: () => cycleSidebarStyleLocal(),
       onLobby: () => performLobbyNav(),
       onLogout: () => performLogout(),
@@ -602,13 +610,17 @@ function updateUI() {
   // the same frame so a slow F2 reply never leaves a two-language sheet.
   const snapshotLang = normalizeLocale(snapshot?.language) ?? activeLang;
   renderListModal(els.listModal, els.cursorBanner, snapshot, role, snapshotLang, {
+    keymap: prefs.keymap,
     onCommand: sendCommand,
     onEditSubmit: submitEditText,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
 
   renderScreenModal(els.screenModal, snapshot, role, snapshotLang, {
+    keymap: prefs.keymap,
     onCommand: sendCommand,
+    onSkillOffer: askSkillPurchase,
+    onEditSubmit: submitEditText,
     onBack: () => sendCommand({ cmd: 'back' }),
   });
 
@@ -617,6 +629,11 @@ function updateUI() {
   });
 
   renderHelpModal(els.helpModal, helpOpen, activeLang, prefs.keymap, {
+    snapshot,
+    role,
+    keybindings: helpKeybindings,
+    bindings: prefs.bindings,
+    onBindings: changeGameplayKeys,
     scenario: snapshot?.overmap_mini?.kind === 'scenario',
     onClose: () => {
       helpOpen = false;
@@ -625,6 +642,8 @@ function updateUI() {
   }, textOnly);
 
   renderLogModal(els.logModal, logOpen, logEntries, activeLang, approx, {
+    keymap: prefs.keymap,
+    bindings: canSendCommand(role) && prefs.keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario' && prefs.bindings,
     onClose: () => {
       logOpen = false;
       updateUI();
@@ -639,19 +658,11 @@ function updateUI() {
     activeLang,
     actionMenuIndex,
     {
-      onClose: () => {
-        actionMenuOpen = false;
-        updateUI();
-      },
-      onSelect: (index) => {
-        actionMenuIndex = index;
-        updateUI();
-      },
-      onCommand: (cmd) => {
-        actionMenuOpen = false;
-        sendCommand(cmd);
-        updateUI();
-      },
+      category: actionMenuCategory,
+      keymap: prefs.keymap,
+      bindings: prefs.bindings,
+      onClose: backFromActionMenu,
+      onPick: pickActionMenuItem,
     },
   );
 
@@ -685,6 +696,13 @@ function updateUI() {
       menuView = 'pause';
       updateUI();
     },
+    onActions: toggleActionMenu,
+    onPanel: (id) => {
+      menuOpen = false;
+      sendCommand({ cmd: 'panel', id });
+      updateUI();
+    },
+    onSaveQuit: () => dispatchLocalAction('confirm_save_quit'),
     onOpenOptions: () => {
       menuView = 'options';
       updateUI();
@@ -717,12 +735,8 @@ function updateUI() {
       sendCommand({ cmd: 'slot', index: snapshot?.status?.slots?.active ?? 0 });
       updateUI();
     },
-    onHelp: () => {
-      menuOpen = false;
-      menuView = 'pause';
-      helpOpen = true;
-      updateUI();
-    },
+    onHelp: () => toggleHelp(),
+    onKeybindings: () => toggleHelp(true),
     onLog: () => {
       menuOpen = false;
       menuView = 'pause';
@@ -736,9 +750,14 @@ function updateUI() {
       updateUI();
     },
     onQuit: () => {
+      const cmd = showLobby ? 'save_quit' : 'quit';
+      if (prefs.keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario' && !snapshot.hud?.finished) {
+        askQuit(cmd);
+        return;
+      }
       menuOpen = false;
       menuView = 'pause';
-      sendCommand({ cmd: showLobby ? 'save_quit' : 'quit' });
+      sendCommand({ cmd });
       updateUI();
     },
     onLobby: () => performLobbyNav(),
@@ -768,8 +787,8 @@ function updateUI() {
     onCommand: sendCommand,
   });
 
-  renderQuestionModal(els.questionModal, snapshot, role, {
-    onCommand: sendCommand,
+  renderQuestionModal(els.questionModal, localQuestion ?? snapshot, role, {
+    onCommand: localQuestion ? answerLocalQuestion : sendCommand,
   });
 
   scheduleRender();
@@ -782,7 +801,8 @@ function updateUI() {
  */
 function submitEditText(prevText, nextText) {
   if (!canSendCommand(role)) return;
-  const { eraseCount, added } = planEditSubmission(prevText, nextText, snapshot?.list?.edit?.limit);
+  const limit = snapshot?.list?.edit?.limit ?? snapshot?.trade_edit?.limit;
+  const { eraseCount, added } = planEditSubmission(prevText, nextText, limit);
   for (let i = 0; i < eraseCount; i += 1) {
     sendCommand({ cmd: 'key', key: '\u0008' });
   }
@@ -869,8 +889,30 @@ function setLanguage(nextLang) {
   updateUI();
 }
 
-function toggleHelp() {
-  helpOpen = !helpOpen;
+function changeGameplayKeys(bindings, id) {
+  if (!helpOpen || !helpKeybindings || !canSendCommand(role)) return;
+  const query = els.helpModal.querySelector('#help-filter')?.value;
+  const scroll = els.helpModal.querySelector('.help-grid')?.scrollTop;
+  prefs.bindings = bindings;
+  savePreferences(getSafeStorage(window), prefs);
+  updateUI();
+  const filter = els.helpModal.querySelector('#help-filter');
+  if (filter && query) {
+    filter.value = query;
+    filter.dispatchEvent(new Event('input'));
+  }
+  const list = els.helpModal.querySelector('.help-grid');
+  if (list && scroll) list.scrollTop = scroll;
+  if (id) {
+    const row = Array.from(list?.querySelectorAll('button[data-binding]') ?? [])
+      .find(node => node.dataset.binding === id && !node.hidden);
+    (row ?? filter)?.focus();
+  }
+}
+
+function toggleHelp(keybindings = false) {
+  helpOpen = !helpOpen || helpKeybindings !== keybindings;
+  helpKeybindings = keybindings;
   if (helpOpen) {
     menuOpen = false;
     logOpen = false;
@@ -892,6 +934,8 @@ function toggleLog() {
 function toggleMenu() {
   menuOpen = !menuOpen;
   if (menuOpen) {
+    menuIndex = 0;
+    menuView = 'pause';
     helpOpen = false;
     logOpen = false;
     actionMenuOpen = false;
@@ -903,6 +947,7 @@ function toggleActionMenu() {
   if (!canSendCommand(role) || !snapshot?.map || snapshot?.mode !== 'move') return;
   actionMenuOpen = !actionMenuOpen;
   if (actionMenuOpen) {
+    actionMenuCategory = '';
     actionMenuIndex = 0;
     menuOpen = false;
     helpOpen = false;
@@ -1037,6 +1082,15 @@ function centerCamera() {
   scheduleRender();
 }
 
+// BN's default MOVE_VIEW_OFFSET is one square. On an isometric map, two
+// diagonally adjacent squares span one tile width or half a tile height.
+function panCamera(dx, dy) {
+  const width = ZOOMS[prefs.zoom];
+  const height = renderer.atlas?.projection === 'isometric' ? width / 2 : width;
+  renderer.pan = [renderer.pan[0] - dx * width, renderer.pan[1] - dy * height];
+  scheduleRender();
+}
+
 function cycleTileset() {
   if (textOnly) return;
   const idx = serverTilesets.indexOf(prefs.tileset);
@@ -1050,6 +1104,8 @@ function cycleTileset() {
 function zoomBy(delta) {
   const next = Math.max(0, Math.min(ZOOMS.length - 1, prefs.zoom + Math.sign(delta)));
   if (next === prefs.zoom) return;
+  const projection = renderer.atlas?.projection ?? 'square';
+  renderer.pan = reprojectPan(projection, renderer.pan, ZOOMS[prefs.zoom], projection, ZOOMS[next]);
   prefs.zoom = next;
   savePreferences(getSafeStorage(window), prefs);
   updateUI();
@@ -1061,6 +1117,14 @@ function zoomBy(delta) {
  * @param {string | null} [refusedCode=null]
  */
 function applySnapshot(nextSnapshot, refusedCode = null) {
+  if (localQuestion?.skill || nextSnapshot?.question || nextSnapshot?.lesson || nextSnapshot?.hud?.finished) {
+    localQuestion = null;
+  }
+  if (snapshot?.scene?.zone !== nextSnapshot?.scene?.zone ||
+      snapshot?.scene?.floor !== nextSnapshot?.scene?.floor) {
+    renderer.hovered = null;
+    lastInspectKey = '';
+  }
   snapshot =
     nextSnapshot && typeof nextSnapshot === 'object' && nextSnapshot.scene
       ? { ...nextSnapshot, scene: sceneReconstructor.apply(nextSnapshot.scene) }
@@ -1106,7 +1170,6 @@ function applySnapshot(nextSnapshot, refusedCode = null) {
   recordSnapshotLogs(snapshot);
   const cues = soundCursor.take(snapshot?.heard);
   playSoundCues(cues);
-  syncStrideTimer();
   requestInspect(false);
   updateUI();
 }
@@ -1120,6 +1183,7 @@ function handleServerMessage(msg) {
   switch (msg.type) {
     case 'welcome': {
       reconnectAttempt = 0;
+      localQuestion = null;
       playerConflict = false;
       helpOpen = false;
       logOpen = false;
@@ -1191,6 +1255,8 @@ function handleServerMessage(msg) {
       if (msg.reply === 'menu') {
         menuOpen = !menuOpen;
         if (menuOpen) {
+          menuIndex = 0;
+          menuView = 'pause';
           helpOpen = false;
           logOpen = false;
           actionMenuOpen = false;
@@ -1414,6 +1480,8 @@ function connect() {
     if (ws !== socket) return;
     ws = null;
     connected = false;
+    welcomed = false;
+    localQuestion = null;
     pointerDown = false;
     pointerDragged = false;
     syncStrideTimer();
@@ -1571,7 +1639,7 @@ els.mapCanvas.addEventListener('pointermove', (ev) => {
       return;
     }
   }
-  const picked = renderer.pickClient(ev.clientX, ev.clientY);
+  const picked = renderer.pickClient(ev.clientX, ev.clientY, snapshot?.scene);
   const changed =
     picked?.x !== renderer.hovered?.x || picked?.y !== renderer.hovered?.y;
   if (changed) {
@@ -1597,7 +1665,7 @@ els.mapCanvas.addEventListener('pointerup', (ev) => {
     return;
   }
   if (ev.button !== 0 && ev.button !== 2) return;
-  const picked = renderer.pickClient(ev.clientX, ev.clientY);
+  const picked = renderer.pickClient(ev.clientX, ev.clientY, snapshot.scene);
   if (!picked) return;
   sendCommand({
     cmd: 'click',
@@ -1688,113 +1756,196 @@ let lastMenuState = null;
 /** @type {any} */
 let lastMenuHandlers = null;
 
-/**
- * Keyboard navigation inside the BN Esc Pause Menu & Tabbed Options screen.
- * @param {KeyboardEvent} ev
- */
-function handleMenuKey(ev) {
-  if (ev.key === 'Escape') {
+// Treat the keys displayed on the current menu as local bindings. In
+// particular, moving across a disabled save or loading row never runs it.
+function menuNavigation(items, current, key) {
+  const indices = items.flatMap((item, index) => item.disabled ? [] : [index]);
+  if (!indices.length) return null;
+  const i = Math.max(0, indices.indexOf(current));
+  switch (key) {
+    case 'ArrowDown': case 'j': return indices[(i + 1) % indices.length];
+    case 'ArrowUp': case 'k': return indices[(i + indices.length - 1) % indices.length];
+    case 'PageDown': return indices[Math.min(i + 10, indices.length - 1)];
+    case 'PageUp': return indices[Math.max(i - 10, 0)];
+    case 'Home': return indices[0];
+    case 'End': return indices.at(-1);
+    default: return null;
+  }
+}
+
+function handleMenuKey(ev, key = ev.key) {
+  if (key === 'Escape' || (menuView === 'pause' && key === 'ArrowLeft')) {
     ev.preventDefault();
     closeTopLocalOverlay();
     return;
   }
   if (menuView === 'options') {
     const order = ['ui', 'gfx', 'audio'];
-    if (ev.key === 'Tab' || ev.key === 'ArrowRight') {
+    if (key === 'Tab' || key === 'ArrowRight' || key === 'ArrowLeft') {
       ev.preventDefault();
-      optionsTab = order[(order.indexOf(optionsTab) + 1) % order.length];
-      updateUI();
-    } else if (ev.key === 'ArrowLeft') {
-      ev.preventDefault();
-      optionsTab = order[(order.indexOf(optionsTab) + order.length - 1) % order.length];
+      const step = key === 'ArrowLeft' || (key === 'Tab' && ev.shiftKey) ? -1 : 1;
+      optionsTab = order[(order.indexOf(optionsTab) + step + order.length) % order.length];
       updateUI();
     }
     return;
   }
   if (!lastMenuState || !lastMenuHandlers) return;
   const items = buildPauseMenuItems(lastMenuState, lastMenuHandlers);
-  if (ev.key === 'ArrowUp' || ev.key === 'k') {
+  const next = menuNavigation(items, menuIndex, key);
+  if (next != null) {
     ev.preventDefault();
-    menuIndex = (menuIndex - 1 + items.length) % items.length;
+    menuIndex = next;
     playUiSound('menu_move');
     updateUI();
     return;
   }
-  if (ev.key === 'ArrowDown' || ev.key === 'j') {
+  if (key === 'S' && canSendCommand(role)) {
     ev.preventDefault();
-    menuIndex = (menuIndex + 1) % items.length;
-    playUiSound('menu_move');
+    dispatchLocalAction('confirm_save_quit');
+    return;
+  }
+  if (key === 'F1' || key === '0') {
+    ev.preventDefault();
+    toggleHelp();
+    return;
+  }
+  const index = ['Enter', ' ', 'ArrowRight'].includes(key) ? menuIndex : items.findIndex(item => item.key === key);
+  const chosen = items[index];
+  if (!chosen || chosen.disabled) return;
+  ev.preventDefault();
+  // A right arrow enters a submenu. Never use it to save or end a game.
+  if (key === 'ArrowRight' && !chosen.submenu) return;
+  menuIndex = index;
+  chosen.run?.();
+}
+
+function actionMenuItems() {
+  return buildActionMenuItems(snapshot, activeLang, actionMenuCategory, prefs.keymap, prefs.bindings);
+}
+
+function backFromActionMenu() {
+  if (actionMenuCategory) {
+    const parent = actionMenuCategory;
+    actionMenuCategory = '';
+    actionMenuIndex = Math.max(0, actionMenuItems().findIndex(item => item.category === parent));
+  } else {
+    actionMenuOpen = false;
+  }
+  updateUI();
+}
+
+function pickActionMenuItem(item) {
+  if (!actionMenuOpen || !item || !canSendCommand(role)) return;
+  if (item.back) {
+    backFromActionMenu();
+  } else if (item.category) {
+    actionMenuCategory = item.category;
+    actionMenuIndex = 0;
     updateUI();
-    return;
-  }
-  if (ev.key === 'Enter' || ev.key === ' ') {
-    ev.preventDefault();
-    const chosen = items[menuIndex];
-    if (chosen && !chosen.disabled) chosen.run?.();
-    return;
-  }
-  if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
-    const hit = items.find((i) => !i.disabled && i.key === ev.key);
-    if (hit) {
-      ev.preventDefault();
-      hit.run?.();
-    }
+  } else {
+    actionMenuOpen = false;
+    if (item.local) dispatchLocalAction(item.local);
+    else if (item.pick) sendCommand(item.pick);
+    updateUI();
   }
 }
 
-/**
- * Handles keyboard navigation when the local Enter Action Menu is open.
- * @param {KeyboardEvent} ev
- */
-function handleActionMenuKey(ev) {
-  const actions = Array.isArray(snapshot?.actions) ? snapshot.actions : [];
-  if (ev.key === 'Escape') {
+function handleActionMenuKey(ev, key = ev.key) {
+  if (key === 'Escape' || key === 'ArrowLeft') {
     ev.preventDefault();
-    actionMenuOpen = false;
+    backFromActionMenu();
+    return;
+  }
+  if (key === '?' || key === 'F1') {
+    ev.preventDefault();
+    toggleHelp(key === '?' && prefs.keymap === 'bn' && snapshot?.overmap_mini?.kind === 'scenario');
+    return;
+  }
+  const items = actionMenuItems();
+  // Home is BN's diary binding when the Info category is open.
+  const label = key === ' ' ? 'Space' : key === 'Tab' && ev.shiftKey ? 'Shift+Tab' : key;
+  const shortcut = items.find(item => item.key === label);
+  const next = shortcut ? null : menuNavigation(items, actionMenuIndex, key);
+  if (next != null) {
+    ev.preventDefault();
+    actionMenuIndex = next;
+    playUiSound('menu_move');
     updateUI();
     return;
   }
-  if (ev.key === 'ArrowUp' || ev.key === 'k') {
-    ev.preventDefault();
-    if (actions.length > 0) {
-      actionMenuIndex = (actionMenuIndex - 1 + actions.length) % actions.length;
-      playUiSound('menu_move');
-      updateUI();
-    }
-    return;
+  const chosen = shortcut ?? (['Enter', ' ', '.', 'ArrowRight'].includes(key) ? items[actionMenuIndex] : null);
+  if (!chosen) return;
+  ev.preventDefault();
+  if (key !== 'ArrowRight' || chosen.category) pickActionMenuItem(chosen);
+}
+
+// Both forms of quitting end the session immediately. Confirm locally so
+// cancelling cannot write a slot or answer a server-side question.
+function askQuit(cmd) {
+  if (!canSendCommand(role) || !connected || localQuestion || !snapshot || snapshot.question || snapshot.lesson ||
+      snapshot.hud?.finished || snapshot.status?.slots?.selected != null) return;
+  const ko = isKorean(activeLang);
+  helpOpen = logOpen = menuOpen = actionMenuOpen = false;
+  menuView = 'pause';
+  const save = cmd === 'save_quit';
+  askLocalQuestion(
+    save ? (ko ? '저장 후 종료' : 'Save and quit') : (ko ? '게임 종료' : 'Quit game'),
+    save ? (ko ? '진행 상황을 저장하고 게임을 종료할까요?' : 'Save your progress and quit the game?')
+      : (ko ? '현재 게임을 종료할까요?' : 'Quit the current game?'),
+    { exit: cmd },
+  );
+}
+
+// The cost can change when the selected row changes. Only the frame that
+// supplied this offer may authorize the purchase, even across a reconnect.
+function askSkillPurchase(sheet) {
+  if (!canSendCommand(role) || !connected || localQuestion || snapshot?.character_sheet !== sheet ||
+      snapshot.question || snapshot.lesson || snapshot.hud?.finished || !sheet.can_train ||
+      sheet.page !== 1 || !sheet.skill_prompt?.question || !sheet.skills?.[sheet.offset]) return;
+  askLocalQuestion(sheet.skills[sheet.offset].name, sheet.skill_prompt.question, { skill: sheet });
+}
+
+function askLocalQuestion(title, detail, { skill, exit }) {
+  const ko = isKorean(activeLang);
+  localQuestion = {
+    skill, exit,
+    question: {
+      title,
+      detail,
+      answers: [
+        { key: 'Y', label: ko ? '예' : 'Yes', pick: { cmd: 'answer', yes: true } },
+        { key: 'N', label: ko ? '아니요' : 'No', pick: { cmd: 'answer', yes: false } },
+      ],
+      hint: ko ? 'Esc 취소' : 'Esc Cancel',
+    },
+  };
+  updateUI();
+}
+
+function answerLocalQuestion(command) {
+  if (!localQuestion || command.cmd !== 'answer') return;
+  const { skill, exit } = localQuestion;
+  localQuestion = null;
+  if (command.yes === true) {
+    if (exit) sendCommand({ cmd: exit });
+    else if (skill && skill === snapshot?.character_sheet) sendCommand({ cmd: 'key', key: 'y' });
   }
-  if (ev.key === 'ArrowDown' || ev.key === 'j') {
-    ev.preventDefault();
-    if (actions.length > 0) {
-      actionMenuIndex = (actionMenuIndex + 1) % actions.length;
-      playUiSound('menu_move');
-      updateUI();
-    }
-    return;
-  }
-  if (ev.key === 'Enter' || ev.key === '.') {
-    ev.preventDefault();
-    const chosen = actions[actionMenuIndex];
-    actionMenuOpen = false;
-    if (chosen?.pick) {
-      sendCommand(chosen.pick);
-    }
-    updateUI();
-    return;
-  }
-  if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
-    const matched = actions.find((a) => a?.key === ev.key);
-    if (matched?.pick) {
-      ev.preventDefault();
-      actionMenuOpen = false;
-      sendCommand(matched.pick);
-      updateUI();
-    }
-  }
+  updateUI();
 }
 
 function dispatchLocalAction(action) {
+  if (action.startsWith('note_')) {
+    if (canSendCommand(role)) openMapNote(els.screenModal, action.slice(5));
+    return;
+  }
+  if (action.startsWith('sheet_')) {
+    moveCharacterFocus(els.screenModal, action);
+    return;
+  }
   switch (action) {
+    case 'toggle_keybindings':
+      toggleHelp(true);
+      break;
     case 'toggle_help':
       toggleHelp();
       break;
@@ -1813,6 +1964,9 @@ function dispatchLocalAction(action) {
     case 'toggle_slots':
       toggleSlots();
       break;
+    case 'confirm_save_quit':
+      askQuit('save_quit');
+      break;
     case 'toggle_camera':
       toggleCamera();
       break;
@@ -1822,6 +1976,35 @@ function dispatchLocalAction(action) {
     case 'cycle_sidebar_style':
       cycleSidebarStyleLocal();
       break;
+    case 'sidebar_options':
+      menuOpen = true;
+      menuView = 'options';
+      optionsTab = 'ui';
+      updateUI();
+      document.getElementById('menu-sidebar-style')?.focus();
+      break;
+    case 'toggle_minimap':
+      showMinimap = !showMinimap;
+      renderSidebar(els, sidebarState(), sidebarHandlers);
+      break;
+    case 'zoom_in':
+      zoomBy(1);
+      break;
+    case 'zoom_out':
+      zoomBy(-1);
+      break;
+    case 'pan_left':
+      panCamera(-1, 0);
+      break;
+    case 'pan_right':
+      panCamera(1, 0);
+      break;
+    case 'pan_up':
+      panCamera(0, -1);
+      break;
+    case 'pan_down':
+      panCamera(0, 1);
+      break;
     case 'center_camera':
       centerCamera();
       break;
@@ -1830,118 +2013,139 @@ function dispatchLocalAction(action) {
   }
 }
 
+// UILIST uses the same navigation with NumLock on and off. A top-row
+// digit is still a menu shortcut, so only translate the physical keypad.
+function overlayKey(ev) {
+  switch (ev.code) {
+    case 'Numpad8': return 'ArrowUp';
+    case 'Numpad2': return 'ArrowDown';
+    case 'Numpad4': return 'ArrowLeft';
+    case 'Numpad6': return 'ArrowRight';
+  }
+  return prefs.keymap === 'bn' ? resolveGameplayKey(ev) : ev.key;
+}
+
+function handleReadingKey(ev, key) {
+  if (['Escape', 'q', 'Q', ' '].includes(key)) {
+    ev.preventDefault();
+    closeTopLocalOverlay();
+  } else if (key === '/' && helpOpen && helpKeybindings) {
+    ev.preventDefault();
+    els.helpModal.querySelector('#help-filter')?.focus();
+  } else if (key === 'F1' || (prefs.keymap === 'bn' && (key === '?' || key === '0'))) {
+    ev.preventDefault();
+    toggleHelp(key === '?' && snapshot?.overmap_mini?.kind === 'scenario');
+  } else if (prefs.keymap === 'bn' && key === 'P') {
+    ev.preventDefault();
+    toggleLog();
+  } else {
+    const list = helpOpen
+      ? els.helpModal.querySelector('.help-grid')
+      : els.logModal.querySelector('.log-modal-list');
+    if (!list) return;
+    const page = list.clientHeight;
+    switch (key) {
+      case 'ArrowUp': case 'k': list.scrollTop -= 32; break;
+      case 'ArrowDown': case 'j': list.scrollTop += 32; break;
+      case 'PageUp': list.scrollTop -= page; break;
+      case 'PageDown': list.scrollTop += page; break;
+      case 'Home': list.scrollTop = 0; break;
+      case 'End': list.scrollTop = list.scrollHeight; break;
+      default: return;
+    }
+    ev.preventDefault();
+  }
+}
+
+// A local overlay owns the keyboard for both players and watchers. In
+// particular, a help or message window cannot pass commands to the map.
+function handleOverlayKey(ev) {
+  if (ev.altKey || ev.metaKey) return;
+  let key = overlayKey(ev);
+  if (!key) return;
+  // Only a visible shortcut in the active category may claim a browser
+  // chord. In particular Ctrl+P outside the Perks menu still prints.
+  if (ev.ctrlKey) {
+    if (!actionMenuOpen || ev.shiftKey || !/^[pm]$/i.test(key)) return;
+    key = 'Ctrl+' + key.toUpperCase();
+    if (!actionMenuItems().some(item => item.key === key)) return;
+  }
+  if (ev.repeat && !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'j', 'k'].includes(key)) {
+    ev.preventDefault();
+    return;
+  }
+  if (ev.target instanceof HTMLButtonElement && (key === 'Enter' || key === ' ')) {
+    const dialog = helpOpen ? els.helpModal : logOpen ? els.logModal : menuOpen ? els.menuModal : els.actionMenuModal;
+    if (dialog.contains(ev.target)) return;
+    ev.preventDefault();
+  }
+  if (helpOpen || logOpen) handleReadingKey(ev, key);
+  else if (menuOpen) handleMenuKey(ev, key);
+  else if (actionMenuOpen) handleActionMenuKey(ev, key);
+}
+
 // Keyboard handling with strict Snapshot.question repeat suppression.
 window.addEventListener('keydown', (ev) => {
-  if (framed) {
+  if (framed || accessEnded || ev.defaultPrevented) return;
+
+  const player = canSendCommand(role);
+  const prompt = localQuestion ?? snapshot;
+  if (player && (prompt?.question || prompt?.lesson)) {
+    ev.preventDefault();
+    if (keyRepeatGuard.shouldIgnore(ev, prompt)) return;
+    const mapped = translateDomKey(ev, prompt, { keymap: prefs.keymap });
+    if (mapped?.kind === 'command') {
+      if (localQuestion) answerLocalQuestion(mapped.command);
+      else sendCommand(mapped.command);
+    }
+    return;
+  }
+
+  if (player && helpOpen && helpKeybindings && captureBindingKey(els.helpModal, ev)) {
+    ev.preventDefault();
     return;
   }
   const target = ev.target;
   const inInput =
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
-    target instanceof HTMLSelectElement;
-
-  // Read-only watchers only intercept explicit local shortcuts so modals and
-  // browser shortcuts (Ctrl+R, F12, Arrow/Space scroll) are never hijacked.
-  if (!canSendCommand(role)) {
-    if (inInput) {
-      return;
-    }
-    const action = resolveWatcherKeyAction(ev, snapshot);
-    if (!action) {
-      return;
-    }
-    ev.preventDefault();
-    if (action === 'escape') {
-      if (!closeTopLocalOverlay()) {
-        menuOpen = true;
-        menuView = 'pause';
-        menuIndex = 0;
-        updateUI();
-      }
-      return;
-    }
-    dispatchLocalAction(action);
-    return;
-  }
-
-  // Top-priority confirmation modal always intercepts keys, ignoring repeats.
-  if (snapshot?.question) {
-    ev.preventDefault();
-    if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
-      return;
-    }
-    const mapped = translateDomKey(ev, snapshot, { keymap: prefs.keymap });
-    if (mapped?.kind === 'command') {
-      sendCommand(mapped.command);
-    }
-    return;
-  }
-
-  // Tutorial lesson card intercepts Enter/Space/Esc and ignores repeats.
-  if (snapshot?.lesson) {
-    ev.preventDefault();
-    if (keyRepeatGuard.shouldIgnore(ev, snapshot)) {
-      return;
-    }
-    const mapped = translateDomKey(ev, snapshot, { keymap: prefs.keymap });
-    if (mapped?.kind === 'command') {
-      sendCommand(mapped.command);
-    }
-    return;
-  }
-
-  if (inInput) {
-    return;
-  }
-
-  // Local Action Menu navigation (opened via Enter on idle map in BN mode).
-  if (actionMenuOpen) {
-    handleActionMenuKey(ev);
-    return;
-  }
-
-  // Unified cancel stack for client-owned overlays before server commands.
-  if (helpOpen || logOpen || menuOpen) {
-    if (ev.key === 'Escape') {
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable);
+  if (inInput && ((menuOpen && els.menuModal.contains(target)) ||
+      (helpOpen && els.helpModal.contains(target)))) {
+    if (ev.key === 'Escape' && !ev.isComposing && !ev.repeat) {
       ev.preventDefault();
       closeTopLocalOverlay();
-      return;
     }
-    if (ev.key === 'F1' || (prefs.keymap === 'bn' && ev.key === '?')) {
-      ev.preventDefault();
-      toggleHelp();
-      return;
-    }
-    if (prefs.keymap === 'bn' && ev.key === 'P') {
-      ev.preventDefault();
-      toggleLog();
-      return;
-    }
-    if (ev.key === '}') {
-      ev.preventDefault();
-      cycleSidebarStyleLocal();
-      return;
-    }
-    if (menuOpen) {
-      handleMenuKey(ev);
-      return;
-    }
-  }
-
-  if (target instanceof HTMLButtonElement && (ev.key === 'Enter' || ev.key === ' ')) {
     return;
   }
-  if (
-    keyRepeatGuard.shouldIgnore(ev, snapshot, {
-      allowImePhysical: prefs.keymap === 'bn',
-    })
-  ) {
+  if (hasLocalOverlay()) {
+    handleOverlayKey(ev);
+    return;
+  }
+  if (inInput) return;
+
+  // Watchers use local shortcuts only. Preserve normal browser shortcuts.
+  if (!player) {
+    const action = resolveWatcherKeyAction(ev, snapshot);
+    if (!action) return;
+    ev.preventDefault();
+    if (action === 'escape') {
+      menuOpen = true;
+      menuView = 'pause';
+      menuIndex = 0;
+      updateUI();
+    } else {
+      dispatchLocalAction(action);
+    }
     return;
   }
 
-  // On Escape with active slot modal or auto-walk route, cancel those before menu.
-  if (ev.key === 'Escape') {
+  if (target instanceof HTMLButtonElement && (ev.key === 'Enter' || ev.key === ' ')) return;
+  if (keyRepeatGuard.shouldIgnore(ev, snapshot, { allowImePhysical: prefs.keymap === 'bn' })) return;
+
+  // Cancel a slot selection or an active walk before opening a menu.
+  if (ev.key === 'Escape' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
     if (snapshot?.status?.slots?.selected != null) {
       ev.preventDefault();
       sendCommand({ cmd: 'slot', index: null });
@@ -1956,31 +2160,16 @@ window.addEventListener('keydown', (ev) => {
 
   const mapped = translateDomKey(ev, snapshot, {
     keymap: prefs.keymap,
+    bindings: prefs.bindings,
     onStairsDown: detectStairUnderPlayer(snapshot?.scene, 'down'),
     onStairsUp: detectStairUnderPlayer(snapshot?.scene, 'up'),
   });
   if (!mapped) return;
 
-  if (mapped.kind === 'local') {
-    ev.preventDefault();
-    dispatchLocalAction(mapped.action);
-    return;
-  }
-
-  if (
-    ev.key.startsWith('Arrow') ||
-    ev.key === ' ' ||
-    ev.key === 'PageUp' ||
-    ev.key === 'PageDown' ||
-    ev.key === 'Home' ||
-    ev.key === 'End' ||
-    ev.key === 'Escape' ||
-    ev.key === 'Backspace' ||
-    ev.key === 'Tab'
-  ) {
-    ev.preventDefault();
-  }
-  sendCommand(mapped.command);
+  // In particular, / and apostrophe must not open Firefox Quick Find.
+  ev.preventDefault();
+  if (mapped.kind === 'local') dispatchLocalAction(mapped.action);
+  else sendCommand(mapped.command);
 });
 
 window.addEventListener('resize', () => {

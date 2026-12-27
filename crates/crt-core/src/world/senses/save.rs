@@ -21,6 +21,8 @@ pub(in crate::world) struct SenseSave {
     battery_moves: u32,
     zones: BTreeMap<String, Trace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scouted: Vec<super::scouted::SeenArea>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     passages: Vec<super::passages::Passage>,
     /// Written only with the rules of imported map memory.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -148,6 +150,14 @@ impl World<'_> {
             light_on: s.light_on,
             battery_moves: s.battery_moves,
             zones,
+            scouted: s
+                .scouted
+                .iter()
+                .map(|(&origin, trace)| super::scouted::SeenArea {
+                    origin,
+                    memory: trace.memory.clone(),
+                })
+                .collect(),
             passages: s.passages.clone(),
             notes: s.notes.clone(),
         }))
@@ -169,6 +179,7 @@ impl World<'_> {
             self.in_wave(crate::world::gates::ITEMS_CONSTRUCTION_LEVELS_RAMPS),
         )?;
         self.check_notes(&saved.notes)?;
+        s.scouted = self.restore_scouted(&saved.scouted)?;
         s.notes.clone_from(&saved.notes);
         s.passages.clone_from(&saved.passages);
         ensure!(

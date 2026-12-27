@@ -1,7 +1,7 @@
 //! The terminal chooser and graphical sidebar send the same keys as replay.
 use super::{panels, Language, Mode, Session};
 use crate::client::Command;
-use crt_core::{overmap::Vertical, Scan};
+use crt_core::{overmap::Vertical, Scan, ShotAim};
 use serde::Serialize;
 
 /// A button. `key` is the shortcut to print on it, and `pick` is what to
@@ -17,7 +17,7 @@ pub(crate) struct ActionItem {
 pub(crate) const STAIR_KEYS: [char; 2] = ['[', ']'];
 
 impl Language {
-    pub(super) fn direction_commands(self) -> [(crt_core::Direction, &'static str); 8] {
+    pub(crate) fn direction_commands(self) -> [(crt_core::Direction, &'static str); 8] {
         use crt_core::Direction::*;
         let tr = |ko, en| self.text(ko, en);
         [
@@ -62,8 +62,32 @@ impl Language {
             pick,
         };
         let confirm = |key, label| vec![item(None, label, Command::Key { key })];
-        if game.text_field().is_some() {
+        if game.text_field().is_some() || game.community.trade_query().is_some() {
             return confirm('\n', self.text("입력 완료", "Finish text"));
+        }
+        if game.choosing_adjacent() {
+            let mut choices: Vec<_> = self
+                .direction_commands()
+                .into_iter()
+                .map(|(dir, label)| {
+                    let key = crate::controls::step_key(dir);
+                    item(Some(key), label, Command::Key { key })
+                })
+                .collect();
+            if game
+                .panel()
+                .is_some_and(|m| matches!(m.id.as_str(), "examine" | "pickup"))
+            {
+                choices.insert(
+                    4,
+                    item(
+                        Some('5'),
+                        self.text("현재 칸", "Here"),
+                        Command::Key { key: '5' },
+                    ),
+                );
+            }
+            return choices;
         }
         if game.map_cursor().is_some() {
             return confirm('.', self.text("이 칸 선택", "Choose this square"));
@@ -77,7 +101,11 @@ impl Language {
         // lists, which include the devices of the vehicle, stay in reach.
         let seated = current && keys.iter().any(|&(key, _)| key == '$');
         let keys = keys.into_iter().map(|(key, label)| {
-            let pick = if current {
+            let pick = if game.menu.detail_cursor().is_some() && matches!(key, 'r' | 'R') {
+                Command::Press {
+                    key: crate::client::Input::Char(key),
+                }
+            } else if current {
                 Command::Key { key }
             } else {
                 Command::Open { key }
@@ -85,6 +113,9 @@ impl Language {
             // BN shows the two directions of stairs. Keep the native
             // command in the button so it also works on a blocked landing.
             let key = match key {
+                'z' if current && game.mode == Mode::Aim => 'a',
+                '!' if current && game.homestead.browsing() => 'r',
+                '"' if !current && game.mission.scenario_world() => 'C',
                 '[' if !current && game.mission.scenario_world() => '>',
                 ']' if !current && game.mission.scenario_world() => '<',
                 _ => key,
@@ -203,7 +234,8 @@ impl Language {
         if mapped {
             items.push(('m', tr("지역 지도", "Overmap")));
             if scenario && world.community_enabled() {
-                items.push(('M', tr("임무와 이웃", "Missions & community")));
+                items.push(('M', tr("임무", "Missions")));
+                items.push(('"', tr("대화", "Talk")));
             }
         }
         if world.combat_enabled() {
@@ -322,6 +354,14 @@ impl Language {
                 .collect::<Vec<_>>()
         };
         let context = match game.mode {
+            _ if game.homestead.browsing() && game.homestead.editing
+                || game.crafting.browsing() && game.crafting.editing =>
+            {
+                vec![
+                    ('\n', tr("입력 완료", "Finish")),
+                    ('\u{8}', tr("지우기", "Erase")),
+                ]
+            }
             _ if game.editing() => vec![
                 ('.', tr("입력 완료", "Finish")),
                 ('\u{8}', tr("지우기", "Erase")),
@@ -332,6 +372,9 @@ impl Language {
                     ('[', tr("이전 대상", "Prev target")),
                     (']', tr("다음 대상", "Next target")),
                 ];
+                if mission.scenario_world() {
+                    actions.push(('0', tr("자신에게 조준점 이동", "Center on character")));
+                }
                 if game.aim.is_some_and(|aim| aim.thrown.is_some()) {
                     actions.push(('.', tr("던지기", "Throw")));
                 } else {
@@ -344,6 +387,16 @@ impl Language {
                         (':', tr("장전", "Reload")),
                         ('-', tr("탄약 빼기", "Unload")),
                     ]);
+                    if mission.scenario_world() {
+                        actions.extend(world.shot_aims().into_iter().map(|aim| match aim {
+                            ShotAim::Regular => ('z', tr("조준 사격", "Aimed shot")),
+                            ShotAim::Careful => ('c', tr("신중한 조준 사격", "Careful shot")),
+                            ShotAim::Precise => ('p', tr("정밀 조준 사격", "Precise shot")),
+                        }));
+                        if world.can_switch_aim_ammo() {
+                            actions.push(('o', tr("탄약 전환", "Switch ammo")));
+                        }
+                    }
                 }
                 actions
             }
@@ -374,6 +427,10 @@ impl Language {
                 ('l', tr("그만두기", "Leave it")),
             ],
             Mode::Carried if game.menu.aiming => directions(),
+            Mode::Carried if game.item_action().is_some() => game.selector_commands(self),
+            Mode::Carried if game.menu.editing_selector() => {
+                vec![('\n', tr("검색", "Filter"))]
+            }
             Mode::Carried if game.menu.power.is_some() => digits(),
             Mode::Carried | Mode::Nearby if game.menu.pour_from.is_some() => vec![
                 ('.', tr("따르기", "Pour")),
@@ -492,6 +549,33 @@ impl Language {
                 }
                 actions
             }
+            Mode::Crafting if game.crafting.inspecting_result() => {
+                vec![('e', tr("제작 목록", "Back to recipes"))]
+            }
+            Mode::Crafting if game.crafting.browsing() => vec![
+                (
+                    'b',
+                    if game.crafting.choosing_batch() {
+                        tr("제작 목록", "Back to recipes")
+                    } else {
+                        tr("묶음 제작", "Batch")
+                    },
+                ),
+                ('e', tr("제작 결과", "Show result")),
+                ('=', tr("검색 초기화", "Reset filter")),
+                ('*', tr("즐겨찾기 전환", "Toggle favorite")),
+                ('!', tr("숨김 전환", "Hide/show recipe")),
+                (
+                    'u',
+                    if game.crafting.shows_unavailable() {
+                        tr("미습득 숨기기", "Hide unknown")
+                    } else {
+                        tr("미습득 보기", "Show unknown")
+                    },
+                ),
+                ('a', tr("조건 위로", "Scroll info up")),
+                ('d', tr("조건 아래로", "Scroll info down")),
+            ],
             Mode::Crafting if world.current_craft().is_some() => vec![
                 ('>', tr("계속 제작", "Resume")),
                 ('x', tr("포기", "Abandon")),
@@ -533,6 +617,31 @@ impl Language {
                 ('i', tr("소지품", "Inventory")),
                 ('#', tr("날씨", "Weather")),
             ],
+            Mode::Homestead if game.homestead.placing() => {
+                let rows = game.homestead.projects(game);
+                let chosen = rows.get(game.homestead.index);
+                self.direction_commands()
+                    .into_iter()
+                    .filter(|&(dir, _)| chosen.is_some_and(|p| p.at(mission, dir).is_some()))
+                    .map(|(dir, label)| (crate::controls::step_key(dir), label))
+                    .collect()
+            }
+            Mode::Homestead if game.homestead.browsing() => {
+                let mut actions = vec![
+                    ('*', tr("즐겨찾기", "Toggle favorite")),
+                    (';', tr("불가 항목 표시 전환", "Toggle unavailable")),
+                    ('!', tr("검색 초기화", "Reset filter")),
+                    ('[', tr("이전 분류", "Previous tab")),
+                    (']', tr("다음 분류", "Next tab")),
+                    ('a', tr("이전 단계", "Previous stage")),
+                    ('d', tr("다음 단계", "Next stage")),
+                ];
+                if world.current_build().is_some() {
+                    actions.push(('>', tr("이어서 건설", "Resume construction")));
+                    actions.push(('-', tr("건설 포기", "Abandon construction")));
+                }
+                actions
+            }
             Mode::Homestead => {
                 let mut actions = vec![
                     ('i', tr("살펴보기", "Inspect")),
@@ -681,6 +790,7 @@ impl Language {
                 }
                 actions
             }
+            Mode::Community if game.community.journal.is_some() => return (true, Vec::new()),
             Mode::Community if game.community.confirm => {
                 vec![('y', tr("배우기", "Learn")), ('n', tr("취소", "Cancel"))]
             }
@@ -742,8 +852,22 @@ impl Language {
                 ('d', tr("기부", "Donate")),
                 ('j', tr("다음 줄", "Next line")),
                 ('k', tr("이전 줄", "Previous line")),
-                ('l', tr("전부", "All")),
-                ('h', tr("없음", "None")),
+                (
+                    'l',
+                    if mission.scenario_world() {
+                        tr("수량 적용 또는 전부 선택", "Apply count or select all")
+                    } else {
+                        tr("전부", "All")
+                    },
+                ),
+                (
+                    'h',
+                    if mission.scenario_world() {
+                        tr("선택 해제", "Deselect")
+                    } else {
+                        tr("없음", "None")
+                    },
+                ),
                 ('.', tr("확정", "Confirm")),
             ],
             Mode::Community if game.community.input.lists_lessons() => {
@@ -1127,7 +1251,7 @@ impl Language {
         use super::screen::{map_mode, scrollable};
         use crate::controls::{CommunityInput, VehicleInput};
         let tr = |ko, en| self.text(ko, en);
-        if map_mode(game) {
+        if map_mode(game) || game.homestead.placing() || game.community.trade_query().is_some() {
             return Vec::new();
         }
         let mut commands = Vec::new();
@@ -1144,9 +1268,39 @@ impl Language {
         if !game.editing() && !game.conversation_prompt() {
             if confirming_claim {
                 commands.push(('m', tr("취소", "Cancel")));
+            } else if game.mode == Mode::Crafting && game.crafting.inspecting_result() {
+                return Vec::new();
+            } else if game.mode == Mode::Crafting && game.crafting.browsing() {
+                commands.extend([
+                    ('[', tr("이전 분류", "Prev category")),
+                    (']', tr("다음 분류", "Next category")),
+                ]);
+                if !game.crafting.choosing_batch() && game.crafting.filter.is_empty() {
+                    commands.extend([
+                        ('h', tr("이전 하위 분류", "Prev subcategory")),
+                        ('l', tr("다음 하위 분류", "Next subcategory")),
+                    ]);
+                }
             } else if game.mode == Mode::Crafting && scrollable(game) {
                 commands.extend([('[', tr("수량−", "Batch −")), (']', tr("수량+", "Batch +"))]);
-            } else if game.mode == Mode::Powers {
+            } else if game.mode == Mode::Community
+                && game.mission.scenario_world()
+                && game.community.drafting(&game.mission.world)
+            {
+                let other = if game.community.input == CommunityInput::Buy {
+                    tr("판매 목록", "Your goods")
+                } else {
+                    tr("구매 목록", "Their goods")
+                };
+                commands.extend([
+                    ('[', other),
+                    (']', other),
+                    ('/', tr("검색", "Filter")),
+                    ('!', tr("검색 초기화", "Reset filter")),
+                    ('<', tr("이전 쪽", "Previous page")),
+                    ('>', tr("다음 쪽", "Next page")),
+                ]);
+            } else if game.mode == Mode::Powers || game.community.journal.is_some() {
                 commands.extend([
                     ('[', tr("탭 이전", "Prev tab")),
                     (']', tr("탭 다음", "Next tab")),
@@ -1164,7 +1318,7 @@ impl Language {
             // match could not be changed.
             if game.mode == Mode::Panel
                 || scrollable(game)
-                    && (game.mode.item_list()
+                    && (game.mode.item_list() && game.menu.detail_cursor().is_none()
                         || matches!(game.mode, Mode::Crafting | Mode::Homestead))
             {
                 commands.push(('/', tr("검색", "Filter")));
@@ -1186,6 +1340,10 @@ impl Language {
                 commands.push(('>', tr("계속", "Resume")));
             } else {
                 let label = match game.mode {
+                    Mode::Carried if game.menu.selector_title(self).is_some() => game
+                        .menu
+                        .selector_confirm(self)
+                        .expect("open item selector"),
                     Mode::Carried
                         if !game.editing()
                             && game.menu.power.is_none()
@@ -1213,7 +1371,15 @@ impl Language {
                     && !cannot_coast
                     && !empty_transfer
                 {
-                    commands.push(('.', label));
+                    let key = if game.menu.editing_selector()
+                        || game.homestead.browsing() && game.homestead.editing
+                        || game.crafting.browsing() && game.crafting.editing
+                    {
+                        '\n'
+                    } else {
+                        '.'
+                    };
+                    commands.push((key, label));
                 }
             }
         }

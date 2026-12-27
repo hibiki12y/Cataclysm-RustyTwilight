@@ -98,7 +98,35 @@ Open the printed address, normally `http://127.0.0.1:8080/`. **U** opens the Bri
 
 A new game searches the overmap for the starting location you selected. Choose **Evacuee** and an evac shelter to start in one of the three shelter layouts, depending on the seed. Walk outside to explore the surrounding roads, fields and forests. The basement and roof share the building’s overmap coordinates.
 
-Press **m** for the map, **M** for missions, **g** to pick up items and **G** to grab a vehicle. Use **<** to go up stairs or ladders and **>** to go down. Existing saves keep their original maps and controls.
+You can see across an area boundary before stepping over it. Terrain you have seen stays on the map when you move away or reload. Press **N** on the play map to toggle the minimap.
+
+Press **m** to browse the overmap. Move the cursor with the direction keys. Use **z** and **Z** to switch between three zoom levels, **<** and **>** to change floors, **.** to switch between ground level and your floor, and **0** to return to your position. Press **N** to write or edit a note, **L** to find one, **D** to delete it or **G** to hide or show notes. Notes are private and stay on the floor where you placed them.
+
+New web scenarios use Bright Nights shortcuts by default. The game distinguishes upper and lower case.
+
+| Task                                                      | Keys                           |
+| --------------------------------------------------------- | ------------------------------ |
+| Browse actions, search shortcuts, open the main menu      | **Enter**, **?**, **Esc**      |
+| Examine, peek, list nearby items and creatures            | **e**, **X**, **V**            |
+| Pick up, grab, go upstairs or downstairs                  | **g**, **G**, **<**, **>**     |
+| Open inventory, inspect the selected item, reload, unload | **i**, **Enter**, **r**, **U** |
+| Craft, construct, disassemble                             | **&**, `*`, `(`                |
+| Character, achievements and scores                        | **@**, `)`                     |
+| Manage zones, work in zones                               | **Y**, **O**                   |
+| View missions, talk, read messages                        | **M**, **C**, **P**            |
+| Save and quit                                             | **S**, then **Y** to confirm   |
+
+Click a visible destination to preview the route, even across an area boundary. Click it again or press **Enter** to walk. **Esc** cancels the route.
+
+Press **?** on the play map to change a primary shortcut in this browser. Search with **/**, choose an action and press the new key. If another action uses that key, **Y** swaps the two. Choose **Restore defaults** to undo your changes. Direction keys and menu controls stay available.
+
+The **q** option in the **Esc** menu also asks you to confirm before leaving the game.
+
+In the inventory, **Tab** switches between individual items and categories. Press **w** to wield the selected item, **W** to wear it or `*` to mark it as a favorite. Press **/** and type `c:electronics` to see items in that category.
+
+On the character screen, **Tab** and **Shift+Tab** cycle through six sections. Select a skill and press **Enter** to pause or resume training. A skill purchase offered by a mod requires confirmation.
+
+Earlier campaign saves keep their maps and controls. The browser also offers the CRT keymap in settings.
 
 Start the server again with the same `--save` or `--autosave` path and press **L** to continue your latest save. The manual save wins a timestamp tie. The overview asks for confirmation before replacing an existing game.
 

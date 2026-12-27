@@ -4,7 +4,7 @@
 
 use super::{
     lamps::{self, Beam, Spread},
-    World,
+    VehicleCatalog, VehiclePart, World,
 };
 use crate::{catalog::flags::PartFlags, Map, Point};
 
@@ -22,12 +22,54 @@ pub(super) struct VehTile {
     pub(super) mask: u8,
 }
 
-#[derive(Clone, Debug)]
-struct Lamp {
-    at: Point,
+#[derive(Clone, Copy, Debug)]
+pub(in crate::world) struct Lamp {
+    pub(in crate::world) at: Point,
     dx: i32,
     dy: i32,
     beam: Beam,
+}
+
+impl Lamp {
+    fn on_mount(
+        data: &VehicleCatalog,
+        part: &VehiclePart,
+        at: Point,
+        heading: Point,
+        lit: bool,
+        each: bool,
+    ) -> Option<Self> {
+        if part.hp == 0 {
+            return None;
+        }
+        let def = data.part_def(part);
+        let wired = lit && def.epower < 0 && def.flag_bits.has(PartFlags::ANY_LIGHT);
+        (wired || part.systems.lit.is_some()).then(|| Self {
+            at,
+            dx: i32::from(heading.x) - 1,
+            dy: i32::from(heading.y) - 1,
+            beam: if each {
+                lamps::beam(def)
+            } else {
+                Beam {
+                    reach: 12,
+                    spread: if def.flag_bits.has(PartFlags::CIRCLE_LIGHT) {
+                        Spread::Circle
+                    } else {
+                        Spread::Quarter
+                    },
+                }
+            },
+        })
+    }
+
+    pub(in crate::world) fn covers(self, delta: [i32; 2]) -> bool {
+        self.beam.covers(delta, [self.dx, self.dy])
+    }
+
+    pub(in crate::world) fn reach(self) -> u16 {
+        self.beam.reach
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -63,9 +105,7 @@ impl VehicleSight {
         self.lamps.iter().any(|lamp| {
             let dx = i32::from(p.x) - i32::from(lamp.at.x);
             let dy = i32::from(p.y) - i32::from(lamp.at.y);
-            lamp.beam.covers([dx, dy], [lamp.dx, lamp.dy])
-                && map.sees(lamp.at, p)
-                && self.clear(lamp.at, p)
+            lamp.covers([dx, dy]) && map.sees(lamp.at, p) && self.clear(lamp.at, p)
         })
     }
 }
@@ -138,29 +178,8 @@ impl World<'_> {
                         }
                     }
                 }
-                if part.hp == 0 {
-                    continue;
-                }
-                let def = data.part_def(part);
-                let wired = lit && def.epower < 0 && def.flag_bits.has(PartFlags::ANY_LIGHT);
-                if wired || part.systems.lit.is_some() {
-                    sight.lamps.push(Lamp {
-                        at,
-                        dx: i32::from(heading.x) - 1,
-                        dy: i32::from(heading.y) - 1,
-                        beam: if each {
-                            lamps::beam(def)
-                        } else {
-                            Beam {
-                                reach: 12,
-                                spread: if def.flag_bits.has(PartFlags::CIRCLE_LIGHT) {
-                                    Spread::Circle
-                                } else {
-                                    Spread::Quarter
-                                },
-                            }
-                        },
-                    });
+                if let Some(lamp) = Lamp::on_mount(data, part, at, heading, lit, each) {
+                    sight.lamps.push(lamp);
                 }
             }
         }
@@ -171,6 +190,50 @@ impl World<'_> {
 
     pub fn vehicle_opaque(&self, p: Point) -> bool {
         self.fleet.as_ref().is_some_and(|f| f.sight.opaque_at(p))
+    }
+
+    /// Use the live index on the current map and the same power and part
+    /// rules for vehicles parked just across a scenario boundary.
+    pub(in crate::world) fn vehicle_lamps(&self, zone: &str) -> Vec<Lamp> {
+        let Some(fleet) = &self.fleet else {
+            return Vec::new();
+        };
+        if zone == self.active_zone() {
+            return fleet.sight.lamps.clone();
+        }
+        let each = self.in_wave(crate::world::gates::B_VEHICLE_PARTS);
+        let mut lamps = Vec::new();
+        for v in self.vehicles().filter(|v| v.zone == zone && v.shines()) {
+            let lit = v.lights_on && self.vehicle_supplied(&fleet.state, v);
+            let heading = Point { x: 1, y: 1 }.neighbor(v.facing).expect("neighbor");
+            lamps.extend(v.parts.iter().filter_map(|part| {
+                Lamp::on_mount(
+                    &fleet.data,
+                    part,
+                    v.position(part.offset)?,
+                    heading,
+                    lit,
+                    each,
+                )
+            }));
+        }
+        lamps
+    }
+
+    /// Parked maps do not have the active vehicle sight index. Check the
+    /// same working panels and open doors when looking across a border.
+    pub(in crate::world) fn parked_vehicle_occluders<'w>(
+        &'w self,
+        zone: &'w str,
+    ) -> impl Iterator<Item = Point> + 'w {
+        self.vehicles()
+            .filter(move |v| v.zone == zone)
+            .flat_map(move |v| {
+                v.parts.iter().enumerate().filter_map(move |(i, part)| {
+                    v.hides(&self.fleet.as_ref()?.data, i)
+                        .then(|| v.position(part.offset))?
+                })
+            })
     }
 
     pub fn sees(&self, from: Point, to: Point) -> bool {

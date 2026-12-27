@@ -357,7 +357,7 @@ impl View {
 
     /// The name of a cause in at most `room` columns. The name of an item is
     /// cut first, so that the words about it stay.
-    fn morale_name(&self, game: &Mission, source: &MoraleSource, room: usize) -> String {
+    pub(crate) fn morale_name(&self, game: &Mission, source: &MoraleSource, room: usize) -> String {
         let data = game.world.map().catalog();
         let name = self.language.morale(&source.kind, data);
         if !name.contains('%') {
@@ -469,8 +469,9 @@ impl View {
                 Some(body) => body.traits.iter().map(String::as_str).collect(),
                 None => profile.traits.iter().map(String::as_str).collect(),
             };
+            let skills = session.character_skills();
             let count = if page == 1 {
-                training.skills.len()
+                skills.len()
             } else {
                 trait_list.len()
             };
@@ -501,11 +502,14 @@ impl View {
                     tr("특성이 없습니다.", "No traits.")
                 }));
             } else if page == 1 {
-                for (id, level) in training.skills.iter().skip(start).take(room) {
+                for id in skills.into_iter().skip(start).take(room) {
+                    let level = training.level(id);
                     let name = fit_name(self.language.skill(id), 18);
                     let gap = " ".repeat(20_usize.saturating_sub(name.width()));
                     let practice = training.practice.get(id).copied().unwrap_or_default();
-                    let progress = if *level >= 10 {
+                    let progress = if !training.is_training(id) {
+                        tr("훈련 중지", "Training off").into()
+                    } else if level >= 10 {
                         tr("최고 레벨", "Max level").into()
                     } else {
                         format!("{practice}/{}", training.required(id))

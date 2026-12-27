@@ -1,5 +1,8 @@
 //! Walk the saved BN graph, without generating any new map data. Each area
 //! covers exactly five overmap tiles per axis, even at negative coordinates.
+#[cfg(test)]
+mod scenario;
+
 use super::{
     Abs, Atlas, Budget, ImportLimit, Inventory, Map, Nearby, Point, Source, World, MAX_AREAS, SIDE,
 };
@@ -23,6 +26,20 @@ const DELTAS: [Abs; 6] = [
 pub(super) fn adjacent([x, y, z]: Abs, side: usize) -> Abs {
     let [dx, dy, dz] = DELTAS[side];
     [x + dx, y + dy, z + dz]
+}
+
+/// A diagonal step off both edges touches the opposite corner of another
+/// area. Return the destination, the source's x edge and its row.
+pub(super) fn corners(origin: Abs) -> impl Iterator<Item = (Abs, usize, u16)> {
+    [(2, 4), (2, 5), (3, 4), (3, 5)]
+        .into_iter()
+        .map(move |(x, y)| {
+            (
+                adjacent(adjacent(origin, x), y),
+                x,
+                if y == 4 { 0 } else { LAST },
+            )
+        })
 }
 pub(super) fn edge(side: usize, n: u16) -> Point {
     match side {
@@ -274,15 +291,35 @@ impl World<'_> {
         }
         let mut seen = BTreeSet::from([start]);
         let mut pending = vec![start];
+        let scenario = self.scenario_origin().is_some();
         while let Some(origin) = pending.pop() {
-            for (side, mask) in maps[&origin].iter().enumerate() {
+            for (side, &mask) in maps[&origin].iter().enumerate() {
                 let to = adjacent(origin, side);
+                // A scenario walk can cross one row or column off-axis.
+                // A stair still needs a return in the same overmap tile.
+                let mask = if scenario && side >= 2 {
+                    mask | (mask << 1) | (mask >> 1)
+                } else {
+                    mask
+                };
                 if maps
                     .get(&to)
                     .is_some_and(|links| mask & links[side ^ 1] != 0)
                     && seen.insert(to)
                 {
                     pending.push(to);
+                }
+            }
+            if scenario {
+                for (to, side, row) in corners(origin) {
+                    if maps[&origin][side] & (1 << row) != 0
+                        && maps
+                            .get(&to)
+                            .is_some_and(|links| links[side ^ 1] & (1 << (LAST - row)) != 0)
+                        && seen.insert(to)
+                    {
+                        pending.push(to);
+                    }
                 }
             }
         }
@@ -324,24 +361,66 @@ impl World<'_> {
         Some((id, edge(side, n), edge(side ^ 1, n)))
     }
 
+    /// One diagonal step may cross an x edge, a y edge or both at once.
+    /// Never substitute a nearby open lane for the requested square.
+    pub(super) fn scenario_diagonal(&self, dir: Direction) -> Option<(Abs, Point)> {
+        use Direction::*;
+        let (dx, dy) = match dir {
+            NorthWest => (-1, -1),
+            NorthEast => (1, -1),
+            SouthWest => (-1, 1),
+            SouthEast => (1, 1),
+            _ => return None,
+        };
+        self.scenario_origin()?;
+        let [x, y, z] = self.map.native.as_ref()?.origin;
+        let i = i32::from(self.player.x) + dx;
+        let j = i32::from(self.player.y) + dy;
+        let a = i.div_euclid(WIDTH);
+        let b = j.div_euclid(WIDTH);
+        (a != 0 || b != 0).then_some((
+            [x + a * WIDTH, y + b * WIDTH, z],
+            Point {
+                x: i.rem_euclid(WIDTH) as u16,
+                y: j.rem_euclid(WIDTH) as u16,
+            },
+        ))
+    }
+
+    fn native_landing_free(&self, id: &str, at: Point) -> bool {
+        self.zones.parked.get(id).is_some_and(|zone| {
+            zone.map.standing_cost(at).is_some()
+                && self.npc_in_zone(id, at).is_none()
+                && self.vehicle_in_zone(id, at).is_none()
+                && !zone.monsters.iter().any(|m| m.position == at)
+        })
+    }
+
     /// Pick the closest aligned saved crossing for the guide. When the
     /// player stands at a crossing, their own square always wins.
     fn native_crossing(&self, dir: Direction) -> Option<(String, Point, Point)> {
+        if let Some((target, to)) = self.scenario_diagonal(dir) {
+            let start = self
+                .zone_map(self.initial_zone_id())?
+                .native
+                .as_ref()?
+                .origin;
+            let id = self.native_zone_name(target, start);
+            self.map.standing_cost(self.player)?;
+            return self
+                .native_landing_free(&id, to)
+                .then_some((id, self.player, to));
+        }
         let (id, side) = self.native_border(dir)?;
         let along = if side < 4 {
             self.player.y
         } else {
             self.player.x
         };
-        let zone = &self.zones.parked[&id];
         let n = (0..SIDE)
             .filter(|&n| {
-                let at = edge(side ^ 1, n);
                 self.map.standing_cost(edge(side, n)).is_some()
-                    && zone.map.standing_cost(at).is_some()
-                    && self.npc_in_zone(&id, at).is_none()
-                    && self.vehicle_in_zone(&id, at).is_none()
-                    && !zone.monsters.iter().any(|m| m.position == at)
+                    && self.native_landing_free(&id, edge(side ^ 1, n))
             })
             .min_by_key(|&n| n.abs_diff(along))?;
         Some((id, edge(side, n), edge(side ^ 1, n)))
@@ -365,28 +444,51 @@ impl World<'_> {
     /// Ride across one aligned pair of saved squares on the same floor.
     pub fn ride_native_horizontal(&mut self, dir: Direction) -> Result<()> {
         let (id, to) = self.native_horizontal_landing(dir)?;
+        let diagonal = self.scenario_diagonal(dir).is_some();
         let mut next = self.clone();
         let elapsed = next.transfer_mount(&id, None, to)?;
+        let elapsed = if diagonal {
+            let base = self.native_step_cost(&id, to, true)?;
+            self.elapsed_cost(self.movement_cost(base, true, false))
+        } else {
+            elapsed
+        };
         next.advance_travel(elapsed)?;
         *self = next;
         Ok(())
     }
 
-    pub fn travel_native_horizontal(&mut self, dir: Direction) -> Result<()> {
-        let (id, to) = self.native_horizontal_landing(dir)?;
-        let cost = self.distance.cost(
+    fn native_step_cost(&self, id: &str, to: Point, diagonal: bool) -> Result<u32> {
+        Ok(self.distance.cost(
             self.map
                 .standing_cost(self.player)
                 .context("invalid BN departure")?,
-            self.zone_map(&id)
+            self.zone_map(id)
                 .and_then(|m| m.standing_cost(to))
                 .context("invalid BN arrival")?,
-            false,
-        );
-        let elapsed = self.elapsed_cost(cost);
+            diagonal,
+        ))
+    }
+
+    pub fn travel_native_horizontal(&mut self, dir: Direction) -> Result<()> {
+        let (id, to) = self.native_horizontal_landing(dir)?;
+        let diagonal = self.scenario_diagonal(dir).is_some();
+        let base = self.native_step_cost(&id, to, diagonal)?;
         let mut next = self.clone();
         next.enter_zone_at(&id, None, to)?;
-        next.advance_travel(elapsed)?;
+        let scenario = self.scenario_origin().is_some();
+        let cost = if scenario {
+            // Price the destination on its own map, so an edge through a
+            // river uses the actual swimming cost, including diagonal moves.
+            let cost = next.step_moves(to, base, diagonal);
+            next.advance_stamina(crate::Outcome::Moved, cost, 0, self.load(), false);
+            cost
+        } else {
+            base
+        };
+        let stopped = scenario && self.running && next.stopped_running;
+        next.advance_travel(self.elapsed_cost(cost))?;
+        next.stopped_running |= stopped;
         *self = next;
         Ok(())
     }

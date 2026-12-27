@@ -87,7 +87,7 @@ mod turrets;
 pub(super) use turrets::TurretGun;
 pub use turrets::{TurretFault, TurretPost, TurretRef, TurretView};
 mod vision;
-pub(super) use vision::VehicleSight;
+pub(super) use vision::{Lamp, VehicleSight};
 mod work;
 pub(crate) use data::RECORDS;
 pub use data::{Extra, Mount, PartDefinition, VehicleCatalog, VehiclePrototype};

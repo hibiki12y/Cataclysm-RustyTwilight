@@ -109,7 +109,11 @@ impl World<'_> {
 
     /// The same hiding places for a monster of a floor below, under its light.
     pub(super) fn hidden_below_at(&self, from: Point, monster: &Monster<'_>, light: u8) -> bool {
-        let dist = distance(from, monster.position);
+        self.hidden_at_distance(distance(from, monster.position), monster, light)
+    }
+
+    /// The eyes and the creature may use different area-local coordinates.
+    pub(super) fn hidden_at_distance(&self, dist: u16, monster: &Monster<'_>, light: u8) -> bool {
         let def = monster
             .definition
             .or_else(|| self.map.catalog().monster_definition(monster.kind.id()));

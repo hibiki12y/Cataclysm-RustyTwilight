@@ -2,6 +2,8 @@ pub(crate) mod alarm;
 mod arrest;
 mod artifacts;
 mod bionic_powers;
+mod bn;
+pub(crate) use bn::ScenarioControls;
 mod body;
 pub(crate) mod campaign;
 mod care;
@@ -10,7 +12,7 @@ pub(crate) mod community;
 mod news;
 pub(crate) use community::deals;
 pub(crate) use community::{Accost, ATTACK, DISARM, STEAL};
-pub(crate) use community::{AnimalJob, NativeMissionHint};
+pub(crate) use community::{AnimalJob, MissionEntry, MissionTab, NativeMissionHint};
 pub use community::{CommunityInput, CommunityMenu, CommunityReport};
 pub(crate) mod console;
 pub(crate) mod containers;
@@ -311,6 +313,8 @@ pub struct Session<'a> {
     pub(crate) initial: Mission<'a>,
     /// Cached `checkpoint::rules` hash for immutable `self.initial`.
     pub(crate) initial_rules: std::sync::OnceLock<u64>,
+    /// The catalog order is stable even while a level-zero skill gains practice.
+    sheet_skills: std::sync::OnceLock<Vec<String>>,
     pub mission: Mission<'a>,
     pub mode: Mode,
     pub combat_page: usize,
@@ -371,6 +375,7 @@ pub struct Session<'a> {
     pub(crate) history: crate::messages::History,
     /// Safe mode toggle, ignored monsters, and rules.
     pub(crate) safe_mode: crate::safe_mode::SafeMode,
+    pub(crate) scenario_controls: ScenarioControls,
     /// Counts recorded actions. A client uses it to play an event once. It
     /// never goes down and is not saved.
     action: u64,
@@ -385,6 +390,13 @@ pub struct Session<'a> {
     export_language: crate::view::Language,
     /// Player-written overmap notes saved in the checkpoint when non-empty.
     pub(crate) map_notes: crate::map_notes::MapNotes,
+    /// Inspection starts at the survivor each time the overmap is opened.
+    overmap_cursor: Option<[i32; 3]>,
+    pub(crate) overmap_fast: bool,
+    /// Session preference for the overmap’s default inspection floor.
+    overmap_surface: bool,
+    /// The web overmap has its own zoom, independent of the gameplay camera.
+    pub(crate) overmap_zoom: i8,
     /// Active multi-region overmap auto-travel route.
     pub(crate) overmap_route: Option<campaign::route::OvermapRoute>,
 }
@@ -392,9 +404,11 @@ pub struct Session<'a> {
 impl<'a> Session<'a> {
     pub fn new(mission: Mission<'a>) -> Self {
         let now = mission.world.elapsed_moves();
+        let safe_mode = crate::safe_mode::SafeMode::at_start(&mission);
         let mut session = Self {
             initial: mission.clone(),
             initial_rules: std::sync::OnceLock::new(),
+            sheet_skills: std::sync::OnceLock::new(),
             mission,
             mode: Mode::Move,
             combat_page: 0,
@@ -430,7 +444,8 @@ impl<'a> Session<'a> {
             ended: now,
             announced: None,
             history: Default::default(),
-            safe_mode: Default::default(),
+            safe_mode,
+            scenario_controls: Default::default(),
             action: 0,
             commands: String::new(),
             committed: 0,
@@ -438,8 +453,13 @@ impl<'a> Session<'a> {
             export_dir: None,
             export_language: crate::view::Language::Ko,
             map_notes: Default::default(),
+            overmap_cursor: None,
+            overmap_fast: false,
+            overmap_surface: false,
+            overmap_zoom: 0,
             overmap_route: None,
         };
+        session.observe_scenario_edges();
         // A save can hold an attempt to sleep that still waits for an answer.
         if session.mission.world.sleep_question() {
             let opened = session.open_panel("sleep-question");
@@ -537,7 +557,14 @@ impl<'a> Session<'a> {
         self.commit(Told::Setting);
     }
 
+    fn observe_scenario_edges(&mut self) {
+        if let Some(maps) = self.mission.scenario_maps() {
+            self.mission.world.observe_scenario_edges(maps);
+        }
+    }
+
     fn commit(&mut self, told: Told) {
+        self.observe_scenario_edges();
         // Construction or destruction can remove the selected stair.
         if self.guide_stair.is_some_and(|p| !self.known_stair(p)) {
             self.guide_stair = None;
@@ -628,11 +655,13 @@ impl<'a> Session<'a> {
             Action::Close(_) => self.commands.push('c'),
             Action::Reach(_) => self.commands.push('/'),
             Action::Treat(_) => self.commands.push('f'),
-            Action::Aim(target) | Action::Shoot(target) => AimCursor {
-                target,
-                thrown: None,
+            Action::Aim(target) | Action::AimedShot { target, .. } | Action::Shoot(target) => {
+                AimCursor {
+                    target,
+                    thrown: None,
+                }
+                .write_selection(&self.mission.world, &mut self.commands)
             }
-            .write_selection(&self.mission.world, &mut self.commands),
             Action::Throw { id, target } => AimCursor {
                 target,
                 thrown: Some(id),
@@ -802,6 +831,7 @@ impl<'a> Session<'a> {
                 | Action::ConsumeAnyway(_)
                 | Action::Shoot(_)
                 | Action::Aim(_)
+                | Action::AimedShot { .. }
                 | Action::Throw { .. }
                 | Action::Hurl { .. }
                 | Action::Pour { .. }
@@ -819,13 +849,53 @@ impl<'a> Session<'a> {
         keys
     }
 
+    /// The same order drives the sheet, its cursor, and the replayed choice.
+    pub(crate) fn character_skills(&self) -> Vec<&str> {
+        let world = &self.mission.world;
+        #[cfg(feature = "lua")]
+        if !world.lua_skills().is_empty() {
+            return world.lua_skills().iter().map(String::as_str).collect();
+        }
+        if self.mission.scenario_world() {
+            let ids = self.sheet_skills.get_or_init(|| {
+                world
+                    .map()
+                    .catalog()
+                    .character_catalog()
+                    .map(|catalog| catalog.skills.into_keys().collect())
+                    .unwrap_or_default()
+            });
+            if !ids.is_empty() {
+                return ids.iter().map(String::as_str).collect();
+            }
+        }
+        self.mission
+            .training()
+            .into_iter()
+            .flat_map(|t| t.skills.keys().map(String::as_str))
+            .collect()
+    }
+
     pub fn character_last_offset(&self, page: usize) -> usize {
         match page {
-            #[cfg(feature = "lua")]
-            1 if !self.mission.world.lua_skills().is_empty() => {
-                self.mission.world.lua_skills().len()
+            1 => self.character_skills().len(),
+            2 if self.mission.scenario_world() => {
+                let world = &self.mission.world;
+                let traits = world.controlled_companion().map_or_else(
+                    || self.mission.character().map_or(0, |p| p.traits.len()),
+                    |body| body.traits.len(),
+                );
+                let perks = world.map().catalog().perk_catalog().ok();
+                let visible = world
+                    .perks()
+                    .filter(|id| {
+                        perks
+                            .and_then(|catalog| catalog.get(id))
+                            .is_some_and(|perk| !perk.hidden)
+                    })
+                    .count();
+                traits + visible + usize::from(world.martial_style().is_some())
             }
-            1 => self.mission.training().map_or(0, |t| t.skills.len()),
             2 => self.mission.character().map_or(0, |p| p.traits.len()),
             // The overview scrolls until every screen has shown the last
             // cause, so the limit does not depend on the screen or language.
@@ -859,12 +929,31 @@ impl<'a> Session<'a> {
         match key {
             #[cfg(feature = "lua")]
             'y' | '.' if self.lua_skill_selection().is_some() => {
+                ensure!(
+                    !self.mission.scenario_world()
+                        || (!self.mission.phase.finished()
+                            && self.mission.world.left_body().is_none()),
+                    "no survivor training here"
+                );
                 let id = self.lua_skill_selection().expect("selected").to_owned();
                 self.mission.world.lua_raise_skill(&id)?;
                 self.commands.truncate(self.committed);
                 self.commands.push_str("%]");
                 self.commands.push_str(&"j".repeat(self.character_offset));
                 self.commands.push_str("y%");
+                self.commit_setting();
+            }
+            't' if self.character_page == 1 && self.mission.scenario_world() => {
+                let id = self
+                    .character_skills()
+                    .get(self.character_offset)
+                    .context("no selected skill")?
+                    .to_string();
+                self.mission.world.toggle_skill_training(&id)?;
+                self.commands.truncate(self.committed);
+                self.commands.push_str("%]");
+                self.commands.push_str(&"j".repeat(self.character_offset));
+                self.commands.push_str("t%");
                 self.commit_setting();
             }
             '%' => self.cancel(),
@@ -889,6 +978,7 @@ impl<'a> Session<'a> {
             || self.homestead.editing
             || self.vehicle.editing
             || self.mobility.pet_name.is_some()
+            || self.community.trade_query().is_some()
             || self.text_field().is_some()
     }
 
@@ -929,6 +1019,9 @@ impl<'a> Session<'a> {
     /// a search; the rest is then dropped, because it would be commands. A
     /// text that does not fit leaves the field as it was.
     pub(crate) fn type_text(&mut self, text: &str) -> Result<()> {
+        if self.community.trade_query().is_some() {
+            return self.community.append_trade_query(text);
+        }
         // Typing is free, so only the menu that holds the field changes.
         let before = (
             self.menu.clone(),
@@ -985,6 +1078,9 @@ impl<'a> Session<'a> {
         }
         if self.mode == Mode::Mobility && self.mobility.pet_name.is_some() {
             return self.mobility_key(key);
+        }
+        if self.community.trade_query().is_some() {
+            return self.community.trade_query_key(key);
         }
         if self.text_field().is_some() {
             return self.panel_key(key);
@@ -1075,7 +1171,18 @@ impl<'a> Session<'a> {
         // Keep these bindings out of prompts, item letters and older games.
         let scenario = self.mission.scenario_world();
         let key = match (scenario, self.mode, original) {
-            (true, Mode::Move | Mode::Overmap, 'M') => return self.begin_community(),
+            (true, Mode::Move | Mode::Overmap, 'M') => return self.begin_journal(),
+            (true, Mode::Move, 'm') => {
+                self.overmap_cursor = self.overmap_surface.then(|| {
+                    let [x, y] = self.mission.world.atlas_position();
+                    [x, y, 0]
+                });
+                self.overmap_fast = false;
+                key
+            }
+            (true, Mode::Overmap, _) if !matches!(key, 'm' | 'r') => {
+                return self.pan_overmap(original);
+            }
             // The BN web keymap sends X for smash so direct WASD movement
             // and replayed southward steps keep their original meaning.
             (true, Mode::Move, 'X') => {
@@ -1175,8 +1282,10 @@ impl<'a> Session<'a> {
         if self.mode == Mode::Move && key == '+' {
             return self.begin_craft();
         }
-        if self.mode.item_list() && (key != 'r' || self.menu.editing) {
-            return self.item_key(key);
+        if self.mode.item_list()
+            && (key != 'r' || self.menu.editing || self.item_action().is_some())
+        {
+            return self.item_key(original);
         }
         if self.mode == Mode::Aim && key != 'r' {
             return self.aim_key(key);
@@ -1212,6 +1321,16 @@ impl<'a> Session<'a> {
             }
             if key == '>' {
                 return self.approach_exit();
+            }
+            // A scenario checks safe mode before a boundary crossing or a
+            // pause too. Earlier campaigns only checked ordinary steps.
+            if self.mission.scenario_world()
+                && (matches!(key, '.' | '5') || direction_for_key(key).is_some())
+            {
+                if let Some(message) = self.safe_mode.check_step(&self.mission) {
+                    self.tell(message);
+                    return Ok(());
+                }
             }
             if let Some(dir) = direction_for_key(key) {
                 if !self.mission.phase.finished()
@@ -1437,6 +1556,7 @@ impl<'a> Session<'a> {
             }
             'r' => {
                 self.mission = self.initial.clone();
+                self.observe_scenario_edges();
                 self.resume_clock(None);
                 self.guide = false;
                 self.guide_exit = None;
@@ -1452,7 +1572,8 @@ impl<'a> Session<'a> {
                 self.report = None;
                 self.announced = None;
                 self.history = Default::default();
-                self.safe_mode = Default::default();
+                self.safe_mode = crate::safe_mode::SafeMode::at_start(&self.mission);
+                self.scenario_controls = Default::default();
                 self.lessons.clear();
                 self.teach();
                 return Ok(());
@@ -1465,10 +1586,12 @@ impl<'a> Session<'a> {
         };
         let action = match self.mode {
             Mode::Move => {
-                if let Some(message) = self.safe_mode.check_step(&self.mission.world) {
-                    self.tell(message);
-                    self.remember();
-                    return Ok(());
+                if !self.mission.scenario_world() {
+                    if let Some(message) = self.safe_mode.check_step(&self.mission) {
+                        self.tell(message);
+                        self.remember();
+                        return Ok(());
+                    }
                 }
                 if self.mission.world.mech_would_push(direction) {
                     self.mech_push(key, direction);

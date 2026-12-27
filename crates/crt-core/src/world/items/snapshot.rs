@@ -106,6 +106,12 @@ pub(in crate::world) struct Record {
     gun_mods: Vec<Object>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fire_mode: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "crate::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    preferred_ammo: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     gun_condition: Option<crate::GunCondition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -174,6 +180,14 @@ impl World<'_> {
     /// after character creation. A catalog index may change between runs.
     pub(in crate::world) fn item_rules(&self) -> Result<u64> {
         let data = self.map.catalog();
+        ensure!(
+            self.items
+                .ammo
+                .preferred
+                .iter()
+                .all(|(&weapon, &source)| self.preference_fits(weapon, source)),
+            "missing or incompatible ammunition preference"
+        );
         let parked = self.zones.parked.values();
         let mut kinds = BTreeMap::new();
         let mut add = |kind| {
@@ -496,6 +510,7 @@ impl World<'_> {
             object: self.save_object(id, batch),
             magazine,
             fire_mode: ammo.modes.get(&id).cloned(),
+            preferred_ammo: self.preferred_ammo(id),
             gun_condition: ammo.condition.get(&id).copied(),
             gun_mods: ammo
                 .mods
@@ -1084,6 +1099,17 @@ impl World<'_> {
                     "duplicate auxiliary barrel load"
                 );
             }
+        }
+        if let Some(source) = rec.preferred_ammo {
+            ensure!(
+                self.ranged_enabled()
+                    && gun.is_some()
+                    && batch.units() == 1
+                    && source != id
+                    && (1..=self.items.last_id).contains(&source),
+                "invalid ammunition preference"
+            );
+            self.items.ammo.preferred.insert(id, source);
         }
         if let Some(mode) = &rec.fire_mode {
             let aux_ok = self.auxiliary_guns_enabled()

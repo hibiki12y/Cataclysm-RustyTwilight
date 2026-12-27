@@ -1484,6 +1484,98 @@ impl TestSceneState {
     }
 }
 
+/// Reconnect with a fully explored 240×240 window. The inner 121×121
+/// squares have both furniture and a field. Sending the outer memories
+/// verbatim used to exceed the browser's 4 Mi character frame cap.
+#[test]
+fn scenario_full_window_compacts_memories_and_keeps_the_delta_baseline() {
+    use super::delta::SceneEncoder;
+    use crate::{
+        client::status::Status,
+        view::{
+            marks::Tone,
+            scene::{Cell, Contents, Field, MapWindow},
+            snapshot::Snapshot,
+            Language,
+        },
+    };
+
+    let (_, _, game) = new_campaign();
+    let mut snapshot = Snapshot::new(&game, Status::default(), Language::En);
+    let scene = &mut snapshot.scene;
+    let floor = scene
+        .cells
+        .iter()
+        .find_map(|cell| match cell {
+            Cell::Shown { terrain, .. } => Some(*terrain),
+            Cell::Memory { .. } => None,
+        })
+        .unwrap();
+    scene.width = 240;
+    scene.height = 240;
+    scene.window = Some(MapWindow {
+        origin: [-60, -60],
+        padding: 60,
+    });
+    scene.cells.clear();
+    for y in 0..scene.height {
+        for x in 0..scene.width {
+            let at = Point { x, y };
+            let cell = if x.abs_diff(120) <= 60 && y.abs_diff(120) <= 60 {
+                Cell::Shown {
+                    at,
+                    terrain: floor,
+                    furniture: Some(floor),
+                    contents: Some(Contents {
+                        field: Some(Field {
+                            id: floor.id,
+                            fallback: Some(floor.id),
+                            glyph: '4',
+                            tone: Tone::Danger,
+                            level: 2,
+                            links: 15,
+                        }),
+                        ..Contents::default()
+                    }),
+                }
+            } else {
+                Cell::Memory { at, glyph: '#' }
+            };
+            scene.cells.push(cell);
+        }
+    }
+    let limit = 4 * 1024 * 1024;
+    let raw = serde_json::to_string(&snapshot)
+        .unwrap()
+        .encode_utf16()
+        .count();
+    let mut encoder = SceneEncoder::new();
+    let full = serde_json::to_string(&encoder.encode(&snapshot)).unwrap();
+    let size = full.encode_utf16().count();
+    eprintln!("240x240 full window: {raw} -> {size} UTF-16 units");
+    assert!(raw > limit && size < limit);
+    let incoming: Value = serde_json::from_str(&full).unwrap();
+    assert_eq!(
+        incoming["scene"]["cells"].as_array().unwrap().len(),
+        121 * 121
+    );
+    assert_eq!(
+        incoming["scene"]["mem"].as_array().unwrap().len(),
+        240 * 240 - 121 * 121
+    );
+    assert_eq!(incoming["scene"]["mem"][0], json!([0, 0, "#"]));
+    snapshot.scene.cells[0] = Cell::Memory {
+        at: Point { x: 0, y: 0 },
+        glyph: '木',
+    };
+    snapshot.scene.cells.pop();
+    let next = serde_json::to_value(encoder.encode(&snapshot)).unwrap();
+    assert_eq!(next["scene"]["delta"], true);
+    assert_eq!(next["scene"]["mem"], json!([[0, 0, "木"]]));
+    assert_eq!(next["scene"]["removed"], json!([[239, 239]]));
+    assert_eq!(next["scene"]["cells"], json!([]));
+}
+
 /// Verifies that `SceneEncoder` produces full snapshots byte-equivalent to
 /// `view::snapshot::Snapshot`, emits compact deltas for unchanged/incremental
 /// turns, handles `ids` reordering without spurious diffs, and resets to a

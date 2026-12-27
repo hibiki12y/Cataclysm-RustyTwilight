@@ -164,6 +164,8 @@ async function resume(visitor, id, dir) {
   await turn(visitor);
   await page.locator('#hint-menu').click();
   await pauseKey(page, 'q').click();
+  await page.locator('#question-modal').filter({ hasText: /저장 후 종료|Save and quit/i }).waitFor();
+  await page.keyboard.press('Y');
   await page.locator('#saved-characters button[data-save-id="' + id.key + '"]:enabled').waitFor();
   assert.equal(load(manual).actions, '..');
   frames.length = 0;
@@ -186,6 +188,8 @@ async function checkLimit(visitor, first, guest) {
     keys.add(current.key);
     await page.locator('#hint-menu').click();
     await pauseKey(page, 'q').click();
+    await page.locator('#question-modal').filter({ hasText: /저장 후 종료|Save and quit/i }).waitFor();
+    await page.keyboard.press('Y');
     await page.locator('#saved-characters button[data-save-id="' + current.key + '"]:enabled').waitFor();
     assert.equal(keys.size, i);
     assert.equal(await page.locator('#saved-characters button').count(), i);

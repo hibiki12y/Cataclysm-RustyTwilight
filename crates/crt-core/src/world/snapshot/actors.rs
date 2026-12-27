@@ -490,8 +490,16 @@ impl Area {
         initial.map.restore_delta(&self.map)?;
         // The snapshot holds every phantasm that is left, imported ones too.
         initial.zombies.retain(|m| !m.is_hallucination());
+        // The event corroborates the site edit on restore. Navigation copies
+        // deliberately omit statistics and only need the verified tile.
         ensure!(
-            initial.map.standing_cost(self.player).is_some(),
+            initial.map.standing_cost(self.player).is_some()
+                || world.on_exhumed_grave(&self.id, &initial.map, self.player)
+                    && world.statistics().is_some_and(|stats| {
+                        stats.rows().any(|(event, count)| {
+                            *event == crate::world::statistics::Happening::ExhumesGrave && count > 0
+                        })
+                    }),
             "invalid zone starting point"
         );
         ensure!(

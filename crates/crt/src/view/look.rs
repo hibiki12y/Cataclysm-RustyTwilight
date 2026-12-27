@@ -3,8 +3,8 @@
 use std::collections::BTreeSet;
 
 use crt_core::{
-    look_verdict, Beside, Condition, Described, FieldKind, Figure, FigureKind, Gaze, ItemInstance,
-    Pace, PeekBlock, Point, Subject, Verdict, World, Wreckage,
+    look_verdict, Beside, Condition, Described, EdgeCreature, EdgeSubject, FieldKind, Figure,
+    FigureKind, Gaze, ItemInstance, Pace, PeekBlock, Point, Subject, Verdict, World, Wreckage,
 };
 
 use super::{
@@ -323,33 +323,114 @@ impl<'w, 'a> Look<'w, 'a> {
         row
     }
 
-    fn name_of_monster(&self, m: &crt_core::Monster<'a>) -> String {
+    fn name_of_monster(&self, m: &crt_core::Monster<'_>) -> String {
         self.view.live_monster(self.mission, m).2.to_owned()
     }
 
+    fn resident_row(&self, key: Key, npc: &crt_core::community::Npc, place: String) -> PanelRow {
+        let mood = if npc.hostile {
+            self.tr("적대", "Hostile")
+        } else {
+            self.tr("이웃", "Neighbor")
+        };
+        let name = if self.mission.scenario_world() {
+            self.view.language.resident_name(&npc.name).to_owned()
+        } else {
+            npc.name.clone()
+        };
+        PanelRow::new(
+            key.id(),
+            [
+                self.tr("생물", "Creature").to_owned(),
+                name,
+                mood.to_owned(),
+                place,
+            ],
+        )
+    }
+
+    /// The neighbor's local coordinates are never passed to monster_look:
+    /// a square at those coordinates in this area can be entirely unrelated.
+    fn edge_row(&self, sighting: &EdgeCreature) -> PanelRow {
+        let place = self.whereabouts(sighting.distance, sighting.bearing);
+        match sighting.subject {
+            EdgeSubject::Monster { monster, .. } => {
+                let condition = if self.world().inattentive() {
+                    Condition::Fine
+                } else {
+                    crt_core::look_condition(monster.hp, monster.max_hp())
+                };
+                let language = self.view.language;
+                let mut row = PanelRow::new(
+                    Key::EdgeMonster(sighting.at).id(),
+                    [
+                        self.tr("생물", "Creature").to_owned(),
+                        self.name_of_monster(monster),
+                        condition_name(language, condition).to_owned(),
+                        place,
+                    ],
+                );
+                let id = monster.kind.id();
+                row.detail = data_text(
+                    language,
+                    self.world()
+                        .map()
+                        .catalog()
+                        .description_entry(Described::Monster, id),
+                );
+                row.terms = vec![id.to_owned()];
+                row
+            }
+            EdgeSubject::Resident(npc) => self.resident_row(Key::EdgeNpc(sighting.at), npc, place),
+        }
+    }
+
     /// The list of everything in view.
-    fn everything(&self) -> Vec<PanelRow> {
+    fn everything(&self, edges: &[EdgeCreature]) -> Vec<PanelRow> {
         let world = self.world();
-        let mut rows = Vec::new();
+        let mut creatures = Vec::new();
         for s in world.creatures_in_view(&self.gaze) {
             let place = self.whereabouts(s.distance, s.bearing);
-            let category = self.tr("생물", "Creature").to_owned();
-            match s.what {
-                Subject::Monster(m) => {
-                    rows.push(self.creature_row(m, vec![category, self.name_of_monster(m), place]))
-                }
-                Subject::Npc(n) => {
-                    let mood = if n.hostile {
-                        self.tr("적대", "Hostile")
-                    } else {
-                        self.tr("이웃", "Neighbor")
-                    };
-                    let cells = [category, n.name.clone(), mood.to_owned(), place];
-                    rows.push(PanelRow::new(Key::Npc(n.id).id(), cells));
-                }
-                _ => {}
-            }
+            let row = match s.what {
+                Subject::Monster(m) => self.creature_row(
+                    m,
+                    vec![
+                        self.tr("생물", "Creature").to_owned(),
+                        self.name_of_monster(m),
+                        place,
+                    ],
+                ),
+                Subject::Npc(n) => self.resident_row(Key::Npc(n.id), n, place),
+                _ => continue,
+            };
+            creatures.push((
+                (
+                    s.rank,
+                    s.distance,
+                    i32::from(s.at.y),
+                    i32::from(s.at.x),
+                    s.id,
+                ),
+                row,
+            ));
         }
+        for s in edges {
+            let row = self.edge_row(s);
+            creatures.push((
+                (
+                    s.rank,
+                    s.distance,
+                    i32::from(s.at[1]),
+                    i32::from(s.at[0]),
+                    row.id,
+                ),
+                row,
+            ));
+        }
+        if !edges.is_empty() {
+            creatures.sort_by_key(|(order, _)| *order);
+        }
+        let mut rows: Vec<_> = creatures.into_iter().map(|(_, row)| row).collect();
         for s in world.vehicles_in_view(&self.gaze) {
             let Subject::Vehicle(v) = s.what else {
                 continue;
@@ -719,7 +800,7 @@ impl<'w, 'a> Look<'w, 'a> {
     }
 
     /// The text page of one thing. None when it cannot be seen any more.
-    fn detail(&self, key: Key) -> Option<(String, Vec<PanelRow>)> {
+    fn detail(&self, key: Key, edges: &[EdgeCreature]) -> Option<(String, Vec<PanelRow>)> {
         let world = self.world();
         let catalog = world.map().catalog();
         match key {
@@ -736,6 +817,24 @@ impl<'w, 'a> Look<'w, 'a> {
                 );
                 let title = self.name(it) + &self.wear(self.damage(it));
                 Some((title, self.text_rows(&[text])))
+            }
+            Key::EdgeMonster(at) | Key::EdgeNpc(at) => {
+                let sighting = edges.iter().find(|s| {
+                    s.at == at
+                        && matches!(
+                            (s.subject, key),
+                            (EdgeSubject::Monster { .. }, Key::EdgeMonster(_))
+                                | (EdgeSubject::Resident(_), Key::EdgeNpc(_))
+                        )
+                })?;
+                let row = self.edge_row(sighting);
+                let mut text = vec![row.detail, row.cells[2].clone(), row.cells[3].clone()];
+                if let EdgeSubject::Monster { attitude, .. } = sighting.subject {
+                    if !world.inattentive() {
+                        text.push(self.view.reaction(attitude).1.to_owned());
+                    }
+                }
+                Some((row.cells[1].clone(), self.text_rows(&text)))
             }
             Key::Monster(id) => {
                 let found = world.creatures_in_view(&self.gaze);
@@ -1044,6 +1143,27 @@ fn gone(language: Language) -> ListPanel {
 }
 
 pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> ListPanel {
+    let needs_edges = menu.pages.is_empty()
+        || matches!(
+            menu.pages.last().and_then(|page| Key::read(page.key)),
+            Some(Key::EdgeMonster(_) | Key::EdgeNpc(_))
+        );
+    let edges = game
+        .mission
+        .scenario_maps()
+        .filter(|_| needs_edges)
+        .map_or_else(Vec::new, |maps| {
+            game.mission.world.visible_edge_creatures(maps)
+        });
+    list_with_edges(game, menu, language, &edges)
+}
+
+pub(crate) fn list_with_edges(
+    game: &Session,
+    menu: &PanelMenu,
+    language: Language,
+    edges: &[EdgeCreature],
+) -> ListPanel {
     let mission = &game.mission;
     let world = &mission.world;
     let look = Look {
@@ -1069,7 +1189,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
         None => {
             let title = format!("{}{corner}", tr("둘러보기", "Look around"));
             let mut list = ListPanel::new(PANEL.id, title);
-            list.rows = look.everything();
+            list.rows = look.everything(edges);
             list.empty = list.rows.is_empty().then(|| {
                 tr(
                     "보이는 물품, 생물, 차량이 없습니다.",
@@ -1143,7 +1263,7 @@ pub(crate) fn list(game: &Session, menu: &PanelMenu, language: Language) -> List
             }
         }
         Some(key) => {
-            let Some((title, rows)) = look.detail(key) else {
+            let Some((title, rows)) = look.detail(key, edges) else {
                 return gone(language);
             };
             let mut list = ListPanel::new(PANEL.id, title);

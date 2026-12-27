@@ -1898,12 +1898,14 @@ fn parse(bytes: &[u8]) -> Result<Checkpoint> {
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::SupplyDrop)
                     && key == 'p')
-                // A script can sell skills on the character screen.
+                // The character screen records scenario training toggles
+                // and skill purchases offered by approved scripts.
                 || (key == '%'
-                    && game
-                        .compatibility
-                        .as_ref()
-                        .is_some_and(|setup| !setup.approved_scripts().is_empty()))
+                    && ((game.scenario_world && game.character.is_some())
+                        || game
+                            .compatibility
+                            .as_ref()
+                            .is_some_and(|setup| !setup.approved_scripts().is_empty())))
                 || (game
                     .campaign_rules
                     .is_some_and(|r| r >= crate::mission::CampaignRules::Crafting)
@@ -2164,7 +2166,7 @@ pub fn restore_authorized<'a>(
     session.character_offset = saved.character_offset;
     if let Some(menu) = saved.crafting {
         ensure!(
-            menu.valid(&session.mission, saved.mode),
+            menu.valid_for(&session, saved.mode),
             "invalid recipe selection"
         );
         session.crafting = menu;
@@ -2181,7 +2183,7 @@ pub fn restore_authorized<'a>(
     }
     if let Some(menu) = saved.homestead {
         ensure!(
-            menu.valid(&session.mission, saved.mode),
+            menu.valid_for(&session, saved.mode),
             "invalid homestead selection"
         );
         session.homestead = menu;

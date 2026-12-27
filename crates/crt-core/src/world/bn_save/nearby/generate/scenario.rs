@@ -88,6 +88,7 @@ impl<'a> World<'a> {
         let mut world = Self::new(map, at)?;
         world.unsaved = Some(Box::new(Unsaved {
             atlas,
+            previews: Default::default(),
             seed,
             areas: Default::default(),
             told: Default::default(),
@@ -125,6 +126,23 @@ impl<'a> World<'a> {
 
     pub(super) fn scenario_map(&self) -> Option<&ScenarioMap> {
         self.unsaved.as_ref()?.atlas.scenario.as_ref()
+    }
+
+    /// Draw the same native area as travel would, without settling spawns,
+    /// assigning identities, changing the atlas or registering a visit.
+    pub(in crate::world) fn scenario_preview(
+        &self,
+        maps: &MapLibrary,
+        origin: Abs,
+    ) -> Option<Arc<crate::world::senses::EdgeArea>> {
+        let source = self.unsaved.as_ref()?;
+        source.atlas.scenario.as_ref()?;
+        source.previews.area(origin, || {
+            let area = Nearby::blank(origin);
+            let mut map = area.map(self.map.catalog(), true).ok()?;
+            area.draw(&mut map, maps, &source.atlas, source.seed).ok()?;
+            Some(map)
+        })
     }
 
     /// Origin key used throughout travel, snapshots and lifecycle accounting.
@@ -166,8 +184,9 @@ pub(super) fn connected_areas(start: Abs, areas: &[Abs]) -> bool {
     let mut unseen = areas.iter().copied().collect::<BTreeSet<_>>();
     let mut pending = vec![start];
     while let Some(area) = pending.pop() {
-        for side in 0..6 {
-            let next = super::adjacent(area, side);
+        let sides = (0..6).map(|side| super::adjacent(area, side));
+        let corners = super::super::travel::corners(area).map(|(to, _, _)| to);
+        for next in sides.chain(corners) {
             if unseen.remove(&next) {
                 pending.push(next);
             }

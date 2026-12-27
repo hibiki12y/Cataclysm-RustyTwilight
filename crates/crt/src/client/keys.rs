@@ -9,11 +9,19 @@ use crate::{
 
 /// Rows that PageUp and PageDown move in a list. The smallest screen shows
 /// more than this.
-const PAGE: usize = 10;
+pub(crate) const PAGE: usize = 10;
 
 /// The key that leaves a prompt without closing the screen around it.
 pub(crate) fn prompt_exit(game: &Session) -> Option<char> {
-    if game.mobility.submenu()
+    if game.theft.is_none() {
+        if let Some(key) = game.menu.selector_back() {
+            return Some(key);
+        }
+    }
+    if game.homestead.construction_prompt()
+        || game.crafting.recipe_prompt()
+        || game.community.trade_query().is_some()
+        || game.mobility.submenu()
         || game.stair_push.is_some()
         || game.theft.is_some()
         || game.text_field().is_some()
@@ -54,12 +62,29 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
     let key = match key {
         Input::Esc => return Some(Command::Back {}),
         Input::Char(key) if game.editing() => key,
+        // In a scenario's trading window R clears only the active search.
+        Input::Char('r' | 'R')
+            if game.mission.scenario_world() && game.community.drafting(&game.mission.world) =>
+        {
+            '!'
+        }
+        // The BN item submenu distinguishes Read from Reload. Neither is a restart.
+        Input::Char('R') if game.menu.detail_cursor().is_some() => 'b',
+        Input::Char('r') if game.menu.detail_cursor().is_some() => ':',
         Input::Char('q' | 'Q') => return Some(Command::Quit {}),
         Input::Char('p' | 'P') => return Some(Command::Save {}),
         Input::Char('r' | 'R') => return Some(Command::Restart {}),
         Input::Char(key) => key,
         // '.' is a letter in the text of a list, so Enter has its own key.
-        Input::Enter if game.text_field().is_some() => '\n',
+        Input::Enter
+            if game.text_field().is_some()
+                || game.menu.editing_selector()
+                || game.community.trade_query().is_some()
+                || game.crafting.browsing() && game.crafting.editing
+                || game.homestead.browsing() && game.homestead.editing =>
+        {
+            '\n'
+        }
         Input::Enter => confirms(game).then_some('.')?,
         Input::Backspace => erases(game).then_some('\u{8}')?,
         Input::Up | Input::Down | Input::Left | Input::Right => arrow(key, game)?,
@@ -71,6 +96,24 @@ pub(crate) fn translate(key: Input, game: &Session) -> Option<Command> {
 /// Move the cursor of a list far. Like a click on a row, this only selects it.
 /// Without a chosen row it starts at the first one.
 fn jump(key: Input, game: &Session) -> Option<Command> {
+    if game.item_action().is_some_and(|id| id != "inventory_item") {
+        let key = match key {
+            Input::PageUp => '[',
+            Input::PageDown => ']',
+            Input::Home => '{',
+            Input::End => '}',
+            _ => return None,
+        };
+        return Some(Command::Key { key });
+    }
+    if game.mission.scenario_world()
+        && game.community.drafting(&game.mission.world)
+        && !game.editing()
+        && matches!(key, Input::PageUp | Input::PageDown)
+    {
+        let key = if key == Input::PageUp { '<' } else { '>' };
+        return Some(Command::Key { key });
+    }
     let menu = game.panel()?;
     if menu.edit.is_some() || menu.cursor.is_some() {
         return None;
@@ -121,6 +164,7 @@ fn confirms(game: &Session) -> bool {
 
 fn erases(game: &Session) -> bool {
     game.mobility.pet_name.is_some()
+        || game.community.trade_query().is_some()
         || game.mobility.stash.is_some()
         || game.mobility.typing_minutes()
         || game.text_field().is_some()
@@ -136,6 +180,17 @@ fn erases(game: &Session) -> bool {
 fn arrow(key: Input, game: &Session) -> Option<char> {
     if game.editing() {
         return None;
+    }
+    if let Some(action) = game.item_action() {
+        return match key {
+            Input::Up => Some('k'),
+            Input::Down => Some('j'),
+            Input::Left if action == "inventory_item" => Some('<'),
+            Input::Right if action == "inventory" => Some('.'),
+            Input::Left => Some('h'),
+            Input::Right if action != "inventory_item" => Some('l'),
+            _ => None,
+        };
     }
     if game.mode.item_list() && key == Input::Left {
         return game.menu.item_left_arrow();

@@ -209,6 +209,10 @@ mod tests {
         assert_eq!(Language::En.terrain_or_furniture_name(roof), "flat roof");
         let installed = loaded("ko_KR", "msgid \"flat roof\"\nmsgstr \"평지붕\"\n");
         assert_eq!(installed.terrain_or_furniture_name(roof), "평지붕");
+        let turkey = data.monster_definition("mon_turkey").unwrap();
+        assert_eq!(original.monster_name(turkey), "turkey");
+        assert_eq!(web.monster_name(turkey), "칠면조");
+        assert_eq!(Language::En.monster_name(turkey), "turkey");
         assert_eq!(original.resident_name("scavenger"), "scavenger");
         assert_eq!(web.resident_name("scavenger"), "수색꾼");
         assert_eq!(web.resident_name("Sam"), "Sam");
@@ -223,6 +227,42 @@ mod tests {
         );
         assert_eq!(ko.profession_title("Butler", false), "관리인");
         assert_eq!(ko.profession_title("Butler", true), "Butler");
+    }
+
+    /// Look up every stock category from BN. The installed catalog wins,
+    /// and a mod can supply a new id or replace the source of an old one.
+    #[test]
+    fn scenario_inventory_category_labels_respect_translations_and_mods() {
+        let categories: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../../../data/json/item_category.json"))
+                .unwrap();
+        for row in categories {
+            let id = row["id"].as_str().unwrap();
+            let source = row["name"]["str"].as_str().unwrap();
+            let name = Language::Ko.inventory_category_label(id, source);
+            assert!(
+                name.chars().any(|c| ('가'..='힣').contains(&c)),
+                "{id}: {name}"
+            );
+            assert_eq!(Language::En.inventory_category_label(id, source), source);
+        }
+        let installed = loaded("ko_KR", "msgid \"ELECTRONICS\"\nmsgstr \"전자 장치\"\n");
+        assert_eq!(
+            installed.inventory_category_label("electronics", "ELECTRONICS"),
+            "전자 장치"
+        );
+        assert_eq!(
+            installed.inventory_category_label("clothing", "CLOTHING"),
+            "의류"
+        );
+        assert_eq!(
+            Language::Ko.inventory_category_label("mod_electronics", "ELECTRONICS"),
+            "ELECTRONICS"
+        );
+        assert_eq!(
+            Language::Ko.inventory_category_label("electronics", "Mod_Devices"),
+            "Mod_Devices"
+        );
     }
 
     /// The moved table has the 73 types that View::item named before, each of

@@ -1,0 +1,277 @@
+//! Drive the same named actions and list choices as the browser.
+use super::*;
+use crate::{
+    client::{
+        tests::{assert_same, campaign, checkout, shelter, Table},
+        Command, Input, Refused,
+    },
+    controls::panels::tests::reload,
+    safe_mode::RuleAttitude,
+    view::{panels::current, Language},
+};
+use crt_core::{MapSpec, Point, Survivor, Wave, World};
+
+fn action(id: &str) -> Command {
+    Command::Action { id: id.into() }
+}
+
+/// An obsolete hotkey must not escape an open panel, a slot prompt, or a
+/// legacy session. Save an open menu and take each real movement choice.
+#[test]
+fn movement_choices_are_free_and_only_apply_to_the_active_map() {
+    let mut old = campaign(Default::default(), None);
+    let mut table = Table::new(&old);
+    table.refused(action("open_movement"), &mut old, Refused::NotNow);
+    assert!(!old.safe_mode.enabled);
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    let origin = game.mission.world.player();
+    table.refused(action("unknown"), &mut game, Refused::NotNow);
+    table.slots.select(Some(0));
+    table.refused(action("sleep"), &mut game, Refused::NotNow);
+    table.slots.select(None);
+    for (choice, expected) in [
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (4, 4),
+        (5, 2),
+        (5, 1),
+        (5, 3),
+        (5, 4),
+    ] {
+        table.done(action("open_movement"), &mut game);
+        assert_eq!(game.panel().unwrap().id, MOVEMENT.id);
+        table.refused(action("sleep"), &mut game, Refused::NotNow);
+        let mut resumed = reload(&game);
+        assert_same(&game, &resumed, "movement menu");
+        table.done(
+            Command::Choose {
+                panel: MOVEMENT.id.into(),
+                row: choice,
+                action: '.',
+            },
+            &mut resumed,
+        );
+        game = resumed;
+        assert_eq!(game.mode, Mode::Move);
+        assert_eq!(movement_row(&game.mission.world), expected);
+        assert_eq!(game.mission.world.player(), origin);
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
+    }
+    assert_same(&game, &reload(&game), "selected pace");
+}
+
+/// Open the exact page for each action. An escape must not count as waiting,
+/// sleeping, installing an implant or selecting a fighting style.
+#[test]
+fn powers_style_sleep_and_morale_are_independent_prompts() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    for (id, page) in [
+        ("bionics", PowersPage::Implants),
+        ("mutations", PowersPage::Mutations),
+        ("cast_spell", PowersPage::Spells),
+    ] {
+        if page == PowersPage::Spells && !game.mission.world.magic_enabled() {
+            table.refused(action(id), &mut game, Refused::NotNow);
+            continue;
+        }
+        table.done(action(id), &mut game);
+        assert_eq!(game.mode, Mode::Powers);
+        assert_eq!(game.powers.page, page);
+        assert_same(&game, &reload(&game), id);
+        table.press(Input::Esc, &mut game);
+    }
+    table.done(action("pick_style"), &mut game);
+    assert_eq!(game.tactics.page, TacticsPage::Styles);
+    table.press(Input::Esc, &mut game);
+    table.done(action("sleep"), &mut game);
+    assert!(game.sleeping && game.mode == Mode::Rest);
+    assert_same(&game, &reload(&game), "sleep");
+    table.press(Input::Esc, &mut game);
+    table.done(action("morale"), &mut game);
+    assert_eq!(current(&game, Language::En).unwrap().id, MORALE.id);
+    table.press(Input::Esc, &mut game);
+    table.done(action("recraft"), &mut game);
+    assert_eq!(game.mode, Mode::Move);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    assert!(game.commands().is_empty());
+}
+
+/// New survivors start in safe mode. The two control toggles and a deliberate
+/// opt-out survive saving, and neither the menus nor the toggles advance time.
+#[test]
+fn control_modes_round_trip_and_tab_waits_once_on_a_clear_map() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    assert!(game.safe_mode.enabled);
+    table.done(action("whitelist_enemy"), &mut game);
+    assert_eq!(game.panel().unwrap().id, safe_mode::PANEL.id);
+    table.press(Input::Esc, &mut game);
+    for id in ["safemode", "auto_travel_mode", "toggle_manual_combat_mode"] {
+        table.done(action(id), &mut game);
+    }
+    assert!(!game.safe_mode.enabled);
+    assert!(game.scenario_controls.auto_travel && game.scenario_controls.manual_combat);
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    let mut copy = reload(&game);
+    assert_same(&game, &copy, "travel, manual combat, safety");
+    table.done(action("autoattack"), &mut game);
+    table.press(Input::Char('.'), &mut copy);
+    assert!(game.mission.world.elapsed_moves() > 0);
+    assert_eq!(
+        game.mission.world.elapsed_moves(),
+        copy.mission.world.elapsed_moves()
+    );
+    assert_eq!(game.mission.world.player(), copy.mission.world.player());
+    assert_eq!(game.commands(), copy.commands());
+    assert_same(&game, &reload(&game), "autoattack wait");
+}
+
+/// Two separate visible zombies must stop repeated attempts until one
+/// acknowledgement. A whitelist belongs to the species, an ignore to the
+/// individual spawn. The test inserts actors only into this live encounter.
+#[test]
+fn safe_mode_requires_confirmation_and_ignores_only_the_visible_group() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    let world = &mut game.mission.world;
+    let here = world.player();
+    let enemies = Direction::ALL
+        .into_iter()
+        .filter(|&dir| {
+            let at = here.neighbor(dir).unwrap();
+            world.can_see(at) && world.spawn_monster(at, "mon_zombie").is_ok()
+        })
+        .take(2)
+        .collect::<Vec<_>>();
+    assert_eq!(enemies.len(), 2);
+    let mut whitelist = Session::new(game.mission.clone());
+    for key in [step_key(enemies[0]), '.', step_key(enemies[1])] {
+        table.press(Input::Char(key), &mut game);
+        assert_eq!(game.mission.world.elapsed_moves(), 0);
+        assert!(game.safe_mode.ignored.is_empty());
+    }
+    table.done(action("ignore_enemy"), &mut game);
+    assert_eq!(game.safe_mode.ignored.len(), 2);
+    assert!(game.safe_mode.threat(&game.mission).is_none());
+    table.done(action("autoattack"), &mut game);
+    assert!(game.mission.world.elapsed_moves() > 0);
+    assert_eq!(game.mission.world.player(), here);
+    whitelist
+        .safe_mode
+        .add_rule("*", RuleAttitude::Hostile, 0, false)
+        .unwrap();
+    table.done(action("whitelist_enemy"), &mut whitelist);
+    assert!(whitelist.safe_mode.rules.last().unwrap().whitelist);
+    assert!(whitelist.safe_mode.threat(&whitelist.mission).is_none());
+    assert_eq!(whitelist.mission.world.elapsed_moves(), 0);
+}
+
+/// Give a martial artist an adjacent enemy. A prompted strike restores the
+/// original attack policy, records only one blow and leaves the hit visible.
+#[test]
+fn manual_strike_is_local_to_one_action_and_tab_skips_the_prompt() {
+    let (data, _) = checkout();
+    let mut mission = shelter().mission;
+    let spec: MapSpec = serde_json::from_value(serde_json::json!({
+        "rows": vec![".".repeat(24); 24], "fill_ter": "t_floor"
+    }))
+    .unwrap();
+    let mut world = World::new(spec.build(data).unwrap(), Point { x: 10, y: 10 }).unwrap();
+    world
+        .set_survivor(Survivor {
+            strength: 20,
+            dexterity: 20,
+            melee: 10,
+            ..Survivor::new(data)
+        })
+        .unwrap();
+    world.enable_injuries().unwrap();
+    world.seed_combat(42);
+    world.enable_combat().unwrap();
+    world.enable_monster_tactics().unwrap();
+    world.enable_wave(Wave::CURRENT).unwrap();
+    world.enable_lifecycle(42).unwrap();
+    world.enable_martial_arts(7, &["style_karate"]).unwrap();
+    world.enable_advanced_tactics().unwrap();
+    world.enable_combat_effects().unwrap();
+    world.enable_weapon_attacks().unwrap();
+    world.enable_martial_techniques().unwrap();
+    world.enable_martial_selection().unwrap();
+    world.set_martial_style(Some("style_karate")).unwrap();
+    world
+        .spawn_monster(Point { x: 11, y: 10 }, "mon_zombie")
+        .unwrap();
+    mission.world = world;
+    let mut game = Session::new(mission);
+    let mut table = Table::new(&game);
+    let mut automatic = Session::new(game.mission.clone());
+    automatic
+        .mission
+        .world
+        .select_automatic_techniques()
+        .unwrap();
+    let mut tab = Session::new(automatic.mission.clone());
+    for run in [&mut game, &mut automatic, &mut tab] {
+        table.done(action("safemode"), run);
+        table.done(action("toggle_manual_combat_mode"), run);
+    }
+    for run in [&mut game, &mut automatic] {
+        let previous = run.mission.world.automatic_techniques();
+        table.press(Input::Right, run);
+        assert_eq!(run.panel().unwrap().id, ATTACK.id);
+        assert_eq!(run.mission.world.elapsed_moves(), 0);
+        table.press(Input::Esc, run);
+        table.press(Input::Right, run);
+        table.press(Input::Down, run);
+        table.press(Input::Enter, run);
+        assert_eq!(run.mode, Mode::Move);
+        assert!(run.mission.last.is_some_and(|(_, cost)| cost > 0));
+        assert_eq!(run.mission.world.automatic_techniques(), previous);
+        assert!(run.mission.world.selected_technique().is_none());
+        assert!(run.commands().ends_with("{manual-attack:16:.}"));
+    }
+    table.done(action("autoattack"), &mut tab);
+    assert_eq!(tab.mode, Mode::Move);
+    assert!(tab.mission.world.elapsed_moves() > 0);
+    assert!(!tab.commands().contains("manual-attack"));
+}
+
+/// Select a real zero-rank skill, pause practice, then reload and resume
+/// training. The selected row, recorded action and exercise must agree.
+#[test]
+fn scenario_character_skill_toggle_survives_save_and_replay() {
+    let mut game = shelter();
+    let mut table = Table::new(&game);
+    let initial = game.mission.clone();
+    table.press(Input::Char('%'), &mut game);
+    table.press(Input::Char(']'), &mut game);
+    let skill = "cooking";
+    let index = game
+        .character_skills()
+        .iter()
+        .position(|id| *id == skill)
+        .unwrap();
+    table.done(Command::Scroll { rows: index as i32 }, &mut game);
+    assert_eq!(game.character_offset, index);
+    table.done(Command::Key { key: 't' }, &mut game);
+    assert!(!game.mission.training().unwrap().is_training(skill));
+    assert_eq!(game.mission.world.elapsed_moves(), 0);
+    let mut restored = reload(&game);
+    assert_same(&game, &restored, "skill cursor");
+    assert_eq!(restored.mission.world.practice(skill, 10, 10), 0);
+    table.press(Input::Esc, &mut game);
+    let mut replayed = Session::new(initial);
+    replayed.replay(game.commands()).unwrap();
+    assert_same(&game, &replayed, "training paused");
+    table.done(Command::Key { key: 't' }, &mut restored);
+    assert!(restored.mission.training().unwrap().is_training(skill));
+    assert!(restored.mission.world.practice(skill, 10, 10) > 0);
+    assert!(restored
+        .mission
+        .world
+        .toggle_skill_training("unknown-skill")
+        .is_err());
+}

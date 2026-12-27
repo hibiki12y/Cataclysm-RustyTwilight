@@ -7,7 +7,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { SceneReconstructor } from '../crt/web/protocol.js';
 import { waitFor, withBrowsers, withServer } from './web-browser.mjs';
+import { checkBnInput } from './web-bn-input.mjs';
 
 const manual = 'character.json';
 const automatic = 'autosave.json';
@@ -44,6 +46,11 @@ async function visit(context, url) {
   const quit = async () => {
     await page.locator('#hint-menu').click();
     await page.locator('#menu-modal .bn-pause-key').filter({ hasText: /^q$/ }).click();
+    const game = messages.at(-1).snapshot;
+    if (game.overmap_mini?.kind === 'scenario' && !game.hud?.finished) {
+      await page.locator('#question-modal').waitFor();
+      await page.keyboard.press('Y');
+    }
     assert.deepEqual(errors, []);
   };
   return { page, ready, turn, quit, messages, errors };
@@ -525,6 +532,7 @@ async function checkShelter(page, messages, initial) {
   assert.equal(initial.hud.place.z, 0);
   assert.equal(initial.overmap_mini.kind, 'scenario');
   assert(!initial.guide);
+  await checkBnInput(page, messages);
   const press = async (key, mode) => {
     const before = messages.length;
     await page.keyboard.press(key);
@@ -536,10 +544,25 @@ async function checkShelter(page, messages, initial) {
     assert.doesNotMatch(await page.locator('body').innerText(), noPresets);
   };
   for (const [key, mode] of [
-    ['m', 'overmap'], ['M', 'community'], ['C', 'community'], ['g', 'nearby'],
+    ['m', 'overmap'], ['M', 'community'], ['C', 'community'], ['g', 'panel'], [',', 'nearby'],
     ['p', 'powers'], ['[', 'powers'], ['R', 'carried'], ['s', 'homestead'],
   ]) {
     await press(key, mode);
+    const modal = page.locator('#screen-modal');
+    if (key === 'g') {
+      assert.equal(messages.at(-1).snapshot.list?.id, 'pickup');
+      await page.locator('#cursor-banner').waitFor();
+    } else if (key === 'M') {
+      await modal.filter({ hasText: 'MISSIONS' }).waitFor();
+      assert.match(await modal.innerText(), /You have no active missions!/);
+      await press('ArrowRight', 'community');
+      await modal.filter({ hasText: "You haven't completed any missions!" }).waitFor();
+      await press('ArrowLeft', 'community');
+      await modal.filter({ hasText: 'You have no active missions!' }).waitFor();
+    } else if (key === 'C') {
+      await modal.filter({ hasText: 'SURVIVORS' }).waitFor();
+      assert.doesNotMatch(await modal.innerText(), /You have no active missions!/);
+    }
     await press('Escape', 'move');
   }
 }
@@ -829,6 +852,92 @@ async function solo(browser, dir) {
   });
 }
 
+// Walk from the seed-42 shelter to the east edge. Check the visible cells,
+// click path and actual position in world coordinates on both sides of a
+// process restart. The local coordinates change when the active map changes.
+async function crossMapBoundary(browser, dir) {
+  const args = ['--web', '127.0.0.1:0', '--lang', 'ko', '--seed', '42', '--save', join(dir, manual)];
+  let saved;
+  for (const dx of [3, -5]) {
+    await withServer(browser, dir, args, async ({ context, origin, stop }) => {
+      const { page, ready, messages, errors } = await visit(context, origin);
+      if (!saved) {
+        await opening(page, 'ko');
+        await page.locator('[data-creation=custom]').click();
+        await page.locator('#cg-tab-scenario').click();
+        await page.locator('[data-id=evacuee].is-picked').waitFor();
+        assert.equal(await page.inputValue('#cg-location'), 'sloc_shelter');
+        await page.locator('#cg-tab-overview').click();
+        await page.fill('#cg-name', 'Lee');
+        await submitWithPoints(page);
+      } else {
+        await page.locator('html[lang=ko] [data-creation=resume]').waitFor();
+        await page.keyboard.press('l');
+      }
+      await ready('Lee');
+      const stream = new SceneReconstructor();
+      let scene;
+      let consumed = 0;
+      const update = () => {
+        while (consumed < messages.length) scene = stream.apply(messages[consumed++].snapshot.scene);
+      };
+      update();
+      const position = (at = scene.player.at) => [at.x + scene.window.origin[0], at.y + scene.window.origin[1]];
+      const shown = at => scene.cells.some(cell =>
+        cell.seen === 'shown' && cell.at.x === at.x && cell.at.y === at.y);
+      const route = () => messages.at(-1).snapshot.status?.route;
+      const act = async (send, label) => {
+        const before = messages.length;
+        await send();
+        await waitFor(() => messages.length > before, label);
+        update();
+      };
+      const key = k => act(() => page.keyboard.press(k), 'boundary key ' + k);
+      if (!saved) {
+        for (const k of '1'.repeat(7) + '3' + '6'.repeat(51) + '9'.repeat(7)) await key(k);
+        assert.equal(scene.player.at.x, scene.width - scene.window.padding - 1);
+        assert(shown({ x: scene.player.at.x + 1, y: scene.player.at.y }));
+      } else {
+        assert.deepEqual(position(), saved);
+        assert(shown({ x: scene.window.padding - 1, y: scene.player.at.y }));
+      }
+      const from = position();
+      const goal = [from[0] + dx, from[1]];
+      // A wire frame may arrive before the new viewport is painted.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const box = await page.locator('#map-canvas').boundingBox();
+      const zoom = Number.parseInt(await page.locator('#zoom-value').textContent(), 10);
+      const click = () => act(() => page.mouse.click(
+        box.x + box.width / 2 + dx * zoom, box.y + box.height / 2), 'cross-boundary click');
+      await click();
+      assert(route() && !route().moving);
+      assert.deepEqual(position(route().target), goal);
+      assert.deepEqual(position(route().steps.at(-1)), goal);
+      assert(route().steps.every(shown));
+      await key('Escape');
+      assert(!route());
+      assert.deepEqual(position(), from);
+      await click();
+      assert(route() && !route().moving);
+      const preview = messages.length;
+      if (saved) await key('Enter');
+      else await click();
+      await waitFor(() => !route(), 'cross-boundary walk');
+      update();
+      assert(messages.slice(preview).some(m => m.snapshot.status?.route?.moving));
+      assert.deepEqual(position(), goal);
+      assert.equal(scene.zone === 'bn/start', Boolean(saved));
+      saved = position();
+      await page.keyboard.press('S');
+      await page.locator('#question-modal').waitFor();
+      await key('Y');
+      assert.equal(messages.at(-1).reply, 'quit');
+      await stop(false);
+      assert.deepEqual(errors, []);
+    });
+  }
+}
+
 // Keep BN's core and the test mod together so the browser and the game
 // read the same options without changing the checkout's installed mods.
 async function modSettings(browser, dir) {
@@ -905,7 +1014,7 @@ async function modSettings(browser, dir) {
 }
 
 await withBrowsers(async (browser, name) => {
-  for (const test of [lobby, solo, playNow, guestRoll, modSettings]) {
+  for (const test of [lobby, solo, playNow, guestRoll, crossMapBoundary, modSettings]) {
     const dir = mkdtempSync(join(tmpdir(), 'crt-creation-'));
     try {
       await test(browser, dir);

@@ -256,7 +256,11 @@ impl View {
                         "{} ×{}   {}",
                         tr("탈것 거미줄", "Mount web"),
                         world.mount_webbed(),
-                        tr(". / 이동 / @G 탈출", ". / step / @G to escape")
+                        if session.mission.scenario_world() {
+                            tr("이동 또는 . 으로 탈출 시도", "Move or press . to escape")
+                        } else {
+                            tr(". / 이동 / @G 탈출", ". / step / @G to escape")
+                        }
                     )),
                 ));
             }

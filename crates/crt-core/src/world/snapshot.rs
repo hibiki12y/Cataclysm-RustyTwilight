@@ -861,7 +861,10 @@ impl<'a> World<'a> {
                     !matches!(learned.rust_mode, Some(crate::character::SkillRust::Off)),
                     "invalid skill rust mode"
                 );
-                learned.validate(initial)?;
+                learned.validate_training(
+                    initial,
+                    self.scenario_origin().map(|_| self.map.catalog()),
+                )?;
                 ensure!(
                     self.in_wave(super::gates::SM_STAT_GROWTH) || learned.stat_growth.is_none(),
                     "stat growth requires a newer wave"

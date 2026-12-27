@@ -3,16 +3,21 @@
 //! stimuli are persistent, so a parked zone never uses another zone's trail.
 
 mod creatures;
+mod edges;
 mod field;
 mod footfalls;
 mod hearing;
 mod notes;
 mod openings;
+mod overmap;
 mod passages;
 mod passive;
 mod save;
+mod scouted;
 mod traits;
 
+pub(in crate::world) use edges::{EdgeArea, EdgeCache};
+pub use edges::{EdgeCreature, EdgeObjects, EdgeSquare, EdgeSubject};
 pub use openings::{Opening, OpeningResident};
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -102,12 +107,16 @@ pub(super) struct Senses {
     battery_moves: u32,
     here: Trace,
     parked: BTreeMap<String, Arc<Trace>>,
+    /// Sight across a boundary does not populate or activate the neighboring area.
+    scouted: BTreeMap<[i32; 3], Arc<Trace>>,
     /// What the survivor wrote on the overmap, kept as BN gave it.
     notes: Vec<OvermapNote>,
     /// An import's memory, which waits for the first observation.
     imported: notes::Imported,
     // Transient, recomputed after loading or changing a door.
     lights: Arc<Vec<Light>>,
+    /// Direct rays from sources on adjacent populated maps. Derived on observation.
+    edge_light: Arc<Vec<u8>>,
     light_emitters: Arc<Vec<(Point, u16)>>,
     opaque: Option<Arc<crt_kernel::BitGrid256>>,
     // Once seen, the glyph cannot change until the next map rebuild.
@@ -175,9 +184,11 @@ impl Senses {
             battery_moves: LAMP_CAPACITY,
             here: Trace::default(),
             parked: BTreeMap::new(),
+            scouted: BTreeMap::new(),
             notes: Vec::new(),
             imported: notes::Imported::default(),
             lights: Arc::default(),
+            edge_light: Arc::default(),
             light_emitters: Arc::default(),
             opaque: None,
             recorded: Vec::new(),
@@ -341,13 +352,17 @@ impl Senses {
         pass: &SightPass,
     ) -> u8 {
         let Sight { player, own, .. } = pass.sight;
-        let cell = self.lights[index(map, p) as usize];
+        let i = index(map, p) as usize;
+        let cell = self.lights[i];
         let mut light = cell
             .emitted
             .max((u16::from(pass.sky) * u16::from(cell.sky) / 100) as u8);
         let d = distance(player, p);
         if vehicles.is_some_and(|v| v.illuminates(map, p)) {
             light = 100;
+        }
+        if let Some(&incoming) = self.edge_light.get(i) {
+            light = light.max(incoming);
         }
         let lamp = if self.light_on { own.max(LAMP) } else { own };
         if lamp > 0
@@ -1257,6 +1272,7 @@ impl World<'_> {
             return;
         }
         self.update_passage_light();
+        self.update_edge_light();
         self.refresh_scent();
         let Some(s) = &mut self.senses else { return };
         let life = s.trail_life;
@@ -1269,6 +1285,14 @@ impl World<'_> {
         if self.needs.as_ref().is_some_and(|n| n.sleeping) {
             return;
         }
+        // A closed ocular implant limits sight to the occupied square.
+        // Do not cache a normal field of view when crossing or restoring
+        // an area blindfolded. Opening the implant will observe it afresh.
+        if self.scenario_origin().is_some() && self.bionic_active("bio_blindfold") {
+            self.remember_tile(self.player);
+            return;
+        }
+        let Some(s) = &self.senses else { return };
         if self.zones.parked.is_empty()
             && s.fov_unrecorded
                 .as_ref()
