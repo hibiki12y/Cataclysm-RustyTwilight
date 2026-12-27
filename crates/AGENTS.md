@@ -98,6 +98,9 @@
   Move the look cursor across each boundary by keyboard and pointer, then
   compare the reticle, tooltip and detail page before and after a reload.
   Keep action prompts local. Check menu selection again after resizing.
+  Check both --web and --lobby over WebSocket. Inspect the player's
+  displayed square as player and spectator, click an adjacent square,
+  then move the look cursor across an active boundary in a hosted room.
   Pan and zoom with a note on another floor. Check the cursor and clock,
   resume the note and ensure the spectator receives neither text nor position.
   Select inventory rows after a category switch using the new order. Compare

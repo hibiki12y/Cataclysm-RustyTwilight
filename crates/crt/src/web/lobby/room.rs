@@ -41,11 +41,11 @@ use crate::{
     translate::{Languages, Locale, LOCALES},
     view::{
         creation::{RunInfo, Survivor},
-        Language, View,
+        Language,
     },
     web::{
         check_web_saves, close_viewer, delta::SceneEncoder, elapsed_ms, encode_json_frame,
-        flush_saves, read_ws_into, reject_status, send_json, write_ws_loop, ws, ClientMsg,
+        flush_saves, read_ws_into, reject_status, send_json, window, write_ws_loop, ws, ClientMsg,
         ConnGuard, LocaleInfo, Outbound, ReadLoopCtx, ReplyCode, Role, ScopeShutdown, ServerMsg,
         ServerTimeouts, SnapshotCache, Viewer, WsFrameEvent, DEFAULT_TILESET, EVENT_CHANNEL_CAP,
         LOOP_TICK, MAX_WATCHER_REFUSED, OUTBOUND_QUEUE_CAP,
@@ -959,11 +959,14 @@ fn run_room_with_paths<'a>(
                             let Some(viewer) = viewers.get(&id) else {
                                 continue;
                             };
-                            let text = View {
-                                language: viewer.language,
-                                color: false,
-                            }
-                            .inspect(&session.mission, Point { x, y });
+                            let text = snapshot_cache.inspect(
+                                &session,
+                                &slots,
+                                walk.as_ref(),
+                                last_reply.as_ref(),
+                                viewer.language,
+                                Point { x, y },
+                            );
                             let reply = ServerMsg::Inspect { x, y, text: &text };
                             if !send_json(viewer, &reply) {
                                 remove_viewer(
@@ -1157,7 +1160,7 @@ fn run_room_with_paths<'a>(
                                 Ok(command)
                             };
                             let reply = match command {
-                                Ok(command) => client::apply(
+                                Ok(command) => window::apply(
                                     command,
                                     &mut session,
                                     Desk {
