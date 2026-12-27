@@ -253,6 +253,7 @@ impl Session<'_> {
                     at: self.mission.world.player(),
                     area: true,
                     anchor: None,
+                    edge: None,
                 });
                 Ok(None)
             }

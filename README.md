@@ -116,7 +116,9 @@ New web scenarios use Bright Nights shortcuts by default. The game distinguishes
 | View missions, talk, read messages                        | **M**, **C**, **P**            |
 | Save and quit                                             | **S**, then **Y** to confirm   |
 
-Click a visible destination to preview the route, even across an area boundary. Click it again or press **Enter** to walk. **Esc** cancels the route.
+Press **x** or **;** to look around. Move the cursor across the boundary with direction keys or a click. Press **Enter** to inspect that square without moving or spending a turn.
+
+Click a visible destination on the play map to preview the route, even across an area boundary. Click it again or press **Enter** to walk. **Esc** cancels the route.
 
 Press **?** on the play map to change a primary shortcut in this browser. Search with **/**, choose an action and press the new key. If another action uses that key, **Y** swaps the two. Choose **Restore defaults** to undo your changes. Direction keys and menu controls stay available.
 

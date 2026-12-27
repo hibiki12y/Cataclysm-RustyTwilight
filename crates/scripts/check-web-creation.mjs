@@ -909,6 +909,28 @@ async function crossMapBoundary(browser, dir) {
       const zoom = Number.parseInt(await page.locator('#zoom-value').textContent(), 10);
       const click = () => act(() => page.mouse.click(
         box.x + box.width / 2 + dx * zoom, box.y + box.height / 2), 'cross-boundary click');
+      // Look through the boundary in both directions. The visible cursor
+      // and Enter must refer to that neighboring tile, never to our feet.
+      const action = messages.at(-1).snapshot.action;
+      await key(saved ? ';' : 'x');
+      await page.locator('#cursor-banner').waitFor();
+      if (saved) await click();
+      else for (let i = 0; i < dx; ++i) await key('ArrowRight');
+      assert.equal(messages.at(-1).snapshot.list.id, 'look');
+      assert.deepEqual(position(scene.focus), goal);
+      assert(!route());
+      const coords = scene.focus.x + ',' + scene.focus.y;
+      await page.locator('#inspect-coords').filter({ hasText: coords }).waitFor();
+      await key('Enter');
+      await page.locator('#list-modal').waitFor();
+      const detail = messages.at(-1).snapshot.list;
+      assert(detail.title.includes(String(Math.abs(dx))));
+      assert(detail.rows.length && detail.rows.every(row => !row.enabled));
+      await key('Escape');
+      assert.equal(messages.at(-1).snapshot.mode, 'move');
+      assert.equal(messages.at(-1).snapshot.action, action);
+      assert.deepEqual(position(), from);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await click();
       assert(route() && !route().moving);
       assert.deepEqual(position(route().target), goal);

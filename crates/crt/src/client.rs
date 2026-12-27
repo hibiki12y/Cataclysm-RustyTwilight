@@ -358,6 +358,7 @@ pub(crate) fn apply<'a>(cmd: Command, game: &mut Session<'a>, desk: Desk<'_, 'a,
         Command::Click { .. } | Command::WindowClick { .. } if desk.slots.selected.is_some() => {
             None
         }
+        Command::WindowClick { .. } if game.look_cursor().is_some() => Some(Act::Command(cmd)),
         Command::WindowClick { at } => Some(
             if desk
                 .walk
@@ -524,9 +525,8 @@ fn run<'a>(act: Act, game: &mut Session<'a>, desk: Desk<'_, 'a, '_>) -> Result<R
     let editing = game.editing();
     let mut saved = true;
     match cmd {
-        Command::Press { .. } | Command::Click { .. } | Command::WindowClick { .. } => {
-            unreachable!("resolved by apply")
-        }
+        Command::Press { .. } | Command::Click { .. } => unreachable!("resolved by apply"),
+        Command::WindowClick { at } => game.move_look_cursor(at).map_err(Refused::session)?,
         Command::Text { text } => {
             if !editing {
                 return Err(Refused::NotNow.because("no text field is open"));

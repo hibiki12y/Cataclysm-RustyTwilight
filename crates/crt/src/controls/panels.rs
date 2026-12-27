@@ -209,6 +209,10 @@ pub struct MapCursor {
     /// The first corner of an area, once it is confirmed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<Point>,
+    /// While looking across a scenario boundary, keep the last local
+    /// cursor for clients that do not display neighboring areas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<[i16; 2]>,
 }
 
 /// The list or the row is not there any more. A client asks again.
@@ -319,8 +323,29 @@ impl PanelMenu {
                     && (!edit.is_filter() || edit.text == self.filter)
             })
             && self.cursor.map_or(true, |c| c.area || c.anchor.is_none())
+            && self.cursor.map_or(true, |c| {
+                c.edge.is_none() || !c.area && self.id == super::look::PANEL.id
+            })
             && self.pages.len() <= PAGE_LIMIT
             && self.pages.iter().all(|page| page.key != 0)
+    }
+
+    /// A saved look target must be in the same window as a live input.
+    fn valid_look_window(&self, game: &Session) -> bool {
+        use super::look::{Key, PANEL};
+        let valid = |at| {
+            crate::view::scene::MapWindow::for_mission(&game.mission)
+                .and_then(|w| w.margin(at, &game.mission))
+                .is_some()
+        };
+        self.cursor
+            .and_then(|cursor| cursor.edge)
+            .map_or(true, |at| self.id == PANEL.id && valid(at))
+            && (self.id != PANEL.id
+                || self.pages.iter().all(|page| match Key::read(page.key) {
+                    Some(Key::EdgeSquare(at)) => valid(at),
+                    _ => true,
+                }))
     }
 
     /// The rest needs the restored game.
@@ -331,6 +356,7 @@ impl PanelMenu {
             && self.valid_tab(game)
             && self.valid_zone_view(game)
             && self.valid_ammo_view(game)
+            && self.valid_look_window(game)
             // Only a list with a text is read on.
             && (self.read == 0 || game.paged(&self.id))
             && self.cursor.map_or(true, |cursor| {
@@ -444,6 +470,7 @@ impl Session<'_> {
             at,
             area,
             anchor: None,
+            edge: None,
         };
         // The line on screen is another one now.
         if step.changed() || matches!(step, Step::Page(_) | Step::ResetSquare { .. }) {
@@ -874,7 +901,12 @@ impl Session<'_> {
     }
 
     fn cursor_key(&mut self, cursor: MapCursor, key: char) -> Result<()> {
-        let MapCursor { at, area, anchor } = cursor;
+        let MapCursor {
+            at,
+            area,
+            anchor,
+            edge,
+        } = cursor;
         if self.choosing_adjacent() {
             return self.adjacent_key(key);
         }
@@ -883,6 +915,13 @@ impl Session<'_> {
             if let Some(next) = at.neighbor(dir) {
                 let _ = self.move_cursor(next);
             }
+            return Ok(());
+        }
+        if let ('.', Some(point)) = (key, edge) {
+            ensure!(self.look_cursor().is_some(), "not a look cursor");
+            self.panel.pages.clear();
+            self.panel.row = None;
+            self.follow(Step::Page(super::look::Key::EdgeSquare(point).id()));
             return Ok(());
         }
         match (key, anchor) {
@@ -918,6 +957,28 @@ impl Session<'_> {
         Ok(())
     }
 
+    /// Only the read-only look screen can inspect the extended window.
+    /// Aiming, selecting zones and adjacent actions require a local square.
+    pub(crate) fn look_cursor(&self) -> Option<MapCursor> {
+        let menu = self.panel()?;
+        let cursor = menu.cursor?;
+        (menu.id == super::look::PANEL.id && !cursor.area && self.mission.scenario_world())
+            .then_some(cursor)
+    }
+
+    pub(crate) fn move_look_cursor(&mut self, at: Point) -> Result<()> {
+        use crate::view::scene::MapWindow;
+        let mut cursor = self.look_cursor().context("no look cursor")?;
+        let window = MapWindow::for_mission(&self.mission).context("missing view")?;
+        ensure!(window.contains(at, &self.mission), "outside the view");
+        if let Some(local) = window.local(at, &self.mission) {
+            return self.move_cursor(local);
+        }
+        cursor.edge = Some(window.relative(at).context("outside the view")?);
+        self.panel.cursor = Some(cursor);
+        Ok(())
+    }
+
     /// Put the cursor of the open list on a square. This takes no time.
     pub(crate) fn move_cursor(&mut self, at: Point) -> Result<()> {
         ensure!(
@@ -928,6 +989,7 @@ impl Session<'_> {
         ensure!(!self.choosing_adjacent(), "choose a direction");
         if let Some(cursor) = &mut self.panel.cursor {
             cursor.at = at;
+            cursor.edge = None;
         }
         Ok(())
     }

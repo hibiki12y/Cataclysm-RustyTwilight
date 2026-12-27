@@ -2167,6 +2167,18 @@ impl Snapshot {
         scene.focus = scene.focus.or(game.map_cursor().map(|cursor| cursor.at));
         if web {
             scene.extend_for_web(&seen, &mut status, edges);
+            if let Some(at) = game
+                .look_cursor()
+                .and_then(|cursor| cursor.edge)
+                .and_then(|edge| scene.window?.margin(edge, &game.mission))
+            {
+                // PreparedPanel appends the cursor frame after all other marks.
+                if let Some(frame) = scene.marks.last_mut() {
+                    debug_assert_eq!(Some(frame.at), scene.focus);
+                    frame.at = at;
+                }
+                scene.focus = Some(at);
+            }
         }
         let actions = language.choices_with(game, prepared.list.as_ref());
         let scrollable = scrollable_with(game, prepared.has_rows);
