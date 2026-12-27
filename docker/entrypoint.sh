@@ -31,7 +31,7 @@ CRT_MODS_DIR="${CRT_MODS_DIR:-}"
 CRT_SAVE_FILE="${CRT_SAVE_FILE:-/var/lib/crt/campaign.json}"
 CRT_AUTOSAVE_FILE="${CRT_AUTOSAVE_FILE:-/var/lib/crt/autosave.json}"
 
-if [[ "${CRT_MODE}" == "lobby" ]]; then
+if [[ "${CRT_MODE}" == "lobby" || "${CRT_MODE}" == "guest" ]]; then
   lobby_args=(
     --data-dir "${CRT_DATA_DIR}"
     --lobby "${CRT_BIND}:${CRT_PORT}"
@@ -46,6 +46,17 @@ if [[ "${CRT_MODE}" == "lobby" ]]; then
   [[ -n "${CRT_MODS:-}" ]] && lobby_args+=(--mods "${CRT_MODS}")
   [[ -n "${CRT_LUA_MODS:-}" ]] && lobby_args+=(--lua-mods "${CRT_LUA_MODS}")
   [[ -n "${CRT_LOBBY_MOTD:-}" ]] && lobby_args+=(--lobby-motd "${CRT_LOBBY_MOTD}")
+  if [[ "${CRT_MODE}" == "guest" ]]; then
+    # Reject an empty or malformed public host instead of serving a login
+    # screen or silently discarding the proxy's Host / Origin allowlist.
+    label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
+    host="${CRT_WEB_ALLOWED_HOSTS:-}"
+    if [[ ${#host} -gt 253 || ! "$host" =~ ^($label\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
+      printf '%s\n' 'Set CRT_PUBLIC_HOST to one DNS name without a scheme, port or path.' >&2
+      exit 2
+    fi
+    lobby_args+=(--lobby-guests)
+  fi
   [[ "${CRT_LOBBY_SECURE_COOKIE:-0}" == "1" ]] && lobby_args+=(--lobby-secure-cookie)
   if [[ -n "${CRT_EXTRA_ARGS:-}" ]]; then
     read -r -a extra_args <<< "${CRT_EXTRA_ARGS}"

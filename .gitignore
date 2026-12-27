@@ -133,3 +133,10 @@ crt-save.json.*.tmp
 
 # The role texts of the CRT port run; "build.*" above would hide roles/build.md.
 !/outputs/crt-port/roles/*.md
+
+# Local Cloudflare Tunnel credentials must stay outside source control.
+.cloudflared/
+/docker/guests/*.pem
+/docker/guests/*.json
+/docker/guests/*.key
+/docker/guests/*.token

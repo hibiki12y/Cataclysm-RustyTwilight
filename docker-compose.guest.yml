@@ -1,0 +1,84 @@
+# Cloudflare and the guest server share a network namespace so the managed
+# route can use http://127.0.0.1:8080. Only the connector receives the secret.
+name: crt-guest
+services:
+  guest:
+    build:
+      context: .
+      target: private-world
+      args:
+        CRT_FEATURES: ""
+    restart: unless-stopped
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      CRT_MODE: guest
+      CRT_LANG: ko
+      CRT_BIND: "0.0.0.0"
+      CRT_PORT: "8080"
+      CRT_PUBLISH_ADDR: "127.0.0.1"
+      CRT_ALLOW_REMOTE_PUBLISH: "0"
+      CRT_WEB_ALLOWED_HOSTS: "${CRT_PUBLIC_HOST:-crt.dream-journey.io}"
+      CRT_LOBBY_SECURE_COOKIE: "1"
+      CRT_LOBBY_DIR: /var/lib/crt/guests
+      CRT_MAX_USERS: "${CRT_GUEST_MAX_USERS:-32}"
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
+      - /var/lib/crt:noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 512
+    mem_limit: 4g
+    cpus: 4
+    logging:
+      driver: local
+      options:
+        max-size: 10m
+        max-file: "3"
+
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    depends_on:
+      guest:
+        condition: service_healthy
+        restart: true
+    network_mode: service:guest
+    user: "65532:65532"
+    restart: unless-stopped
+    stop_grace_period: 45s
+    command:
+      - tunnel
+      - --no-autoupdate
+      - --metrics
+      - 127.0.0.1:2000
+      - run
+      - --token-file
+      - /run/secrets/tunnel_token
+    # Compose copies environment-backed secrets at creation. It cannot
+    # populate them on a read-only root. Keep the game filesystem read-only.
+    secrets:
+      - source: tunnel_token
+        uid: "65532"
+        gid: "65532"
+        mode: 0400
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:2000", "ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 256m
+    cpus: 1
+    logging:
+      driver: local
+      options:
+        max-size: 5m
+        max-file: "3"
+secrets:
+  tunnel_token:
+    environment: CLOUDFLARE_TOKEN

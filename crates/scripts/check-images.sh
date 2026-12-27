@@ -19,11 +19,12 @@ trap cleanup EXIT
 check_contexts() (
     probe=$(mktemp -d "$scratch/context.XXXXXXXX")
     trap 'rm -rf -- "$probe"' EXIT
-    mkdir -p "$probe/web"/{crates/scripts/ci/node_modules,lang/po,lang/mo/ko/LC_MESSAGES,data/json} "$probe/gateway"
+    mkdir -p "$probe/web"/{crates/scripts/ci/node_modules,crates/.cloudflared,lang/po,lang/mo/ko/LC_MESSAGES,data/json} "$probe/gateway"
     cp .dockerignore "$probe/web/"
     cp docker/gateway/.dockerignore "$probe/gateway/"
     cd "$probe"
     touch web/{Cargo.toml,.env,crates/.env.local,crates/scripts/ci/node_modules/test.js,data/json/test.pem}
+    touch web/crates/.cloudflared/{credentials.json,cert.pem}
     touch web/lang/po/{ko.po,cataclysm-bn.pot,ko.po.bak} web/lang/mo/ko/LC_MESSAGES/{cataclysm-bn.mo,test.mo}
     touch gateway/{go.mod,go.sum,main.go,.env,access.json,server.key}
     for context in web gateway; do
@@ -38,9 +39,39 @@ check_contexts() (
 check_contexts
 
 export CRT_GATEWAY_WORLD=ci CRT_GATEWAY_CONFIG="$scratch" CRT_GATEWAY_AUTHORITY=127.0.0.1:18443
-for file in docker-compose.yml docker-compose.lobby.yml docker-compose.gateway.yml; do
+unset CRT_PUBLIC_HOST CRT_GUEST_MAX_USERS CLOUDFLARE_TOKEN
+for file in docker-compose.yml docker-compose.lobby.yml docker-compose.gateway.yml docker-compose.guest.yml; do
     docker compose --env-file /dev/null -f "$file" config --quiet
 done
+
+# Keep the public entry point on loopback and temporary storage even if
+# another Compose project on the host has a persistent lobby volume.
+CLOUDFLARE_TOKEN=ci-connector-placeholder docker compose --env-file /dev/null \
+    -f docker-compose.guest.yml config --format json |
+    python3 -c '
+import json, sys
+raw = sys.stdin.read()
+assert "ci-connector-placeholder" not in raw
+stack = json.loads(raw)
+guest = stack["services"]["guest"]
+tunnel = stack["services"]["tunnel"]
+assert not guest.get("secrets") and not tunnel.get("ports") and not tunnel.get("environment")
+assert tunnel["network_mode"] == "service:guest" and tunnel["depends_on"]["guest"]["condition"] == "service_healthy"
+assert "@sha256:" in tunnel["image"] and tunnel["user"] == "65532:65532"
+assert tunnel["command"][-2:] == ["--token-file", "/run/secrets/tunnel_token"]
+secret, = tunnel["secrets"]
+# Compose versions render a file mode as octal text or its numeric value.
+assert secret["source"] == "tunnel_token" and secret["mode"] in ("0400", 0o400)
+assert str(secret["uid"]) == str(secret["gid"]) == "65532"
+assert stack["secrets"]["tunnel_token"]["environment"] == "CLOUDFLARE_TOKEN"
+env = guest["environment"]
+assert env["CRT_MODE"] == "guest" and env["CRT_LOBBY_SECURE_COOKIE"] == "1"
+assert env["CRT_WEB_ALLOWED_HOSTS"] == "crt.dream-journey.io"
+assert guest["build"]["target"] == "private-world" and guest["read_only"]
+assert not guest.get("volumes") and any(p.startswith("/var/lib/crt:") for p in guest["tmpfs"])
+port, = guest["ports"]
+assert port["host_ip"] == "127.0.0.1" and str(port["published"]) == "8080" and port["target"] == 8080
+'
 
 build_image() {
     local image="$tag-$1"
@@ -55,12 +86,17 @@ build_image gateway docker/gateway
 python3 crates/scripts/check-image-layers.py --runtime-image "$tag-runtime" \
     --world-image "$tag-private" --gateway-image "$tag-gateway"
 
-# Each run gets its own anonymous save volume, removed along with the container.
+# Each run uses isolated storage, including a tmpfs for the guest service.
 check_service() {
     local image=$1 mode=$2 id
+    local -a options=()
+    if [[ "$mode" == guest ]]; then
+        options+=(--env CRT_WEB_ALLOWED_HOSTS=crt.dream-journey.io --env CRT_LOBBY_SECURE_COOKIE=1
+            --tmpfs /var/lib/crt:noexec,nosuid,nodev,size=512m,uid=10001,gid=10001,mode=0700)
+    fi
     id=$(docker run --detach --network none --read-only --cap-drop ALL \
         --security-opt no-new-privileges --tmpfs /tmp:noexec,nosuid,nodev,size=64m \
-        --env CRT_BIND=127.0.0.1 --env "CRT_MODE=$mode" "$image")
+        --env CRT_BIND=127.0.0.1 --env "CRT_MODE=$mode" "${options[@]}" "$image")
     containers+=("$id")
     for ((attempt=0; attempt<90; ++attempt)); do
         if docker exec "$id" /usr/local/bin/crt-healthcheck.sh 2>/dev/null; then
@@ -78,3 +114,4 @@ check_service() {
 check_service "$tag-runtime" campaign
 check_service "$tag-runtime" lobby
 check_service "$tag-private" campaign
+check_service "$tag-private" guest

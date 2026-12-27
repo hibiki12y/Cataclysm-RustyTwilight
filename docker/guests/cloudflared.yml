@@ -1,0 +1,10 @@
+# Reference for offline ingress checks only. Enter the published application
+# route in the Cloudflare dashboard. Do not store any credentials here.
+metrics: 127.0.0.1:0
+ingress:
+  - hostname: crt.dream-journey.io
+    service: http://127.0.0.1:8080
+    originRequest:
+      httpHostHeader: crt.dream-journey.io
+      disableChunkedEncoding: true
+  - service: http_status:404

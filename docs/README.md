@@ -18,8 +18,10 @@ cargo run --locked --release --features graphics -- --graphics --lang en
 ```
 
 The web client defaults to `127.0.0.1:8080`. Keep the service on loopback. See
-[the gateway guide](../docker/gateway/README.md) for isolated TLS tests. The built-in game
-listener has no public deployment configuration. Never share a save between concurrent writers.
+[the gateway guide](../docker/gateway/README.md) for isolated TLS tests. For anonymous
+play behind an HTTPS proxy use the [guest lobby guide](../docker/guests/README.md).
+The guest service uses a separate temporary filesystem. Keep `--web` private and never
+share a save between concurrent writers.
 
 ## Check a change
 
@@ -27,20 +29,20 @@ listener has no public deployment configuration. Never share a save between conc
 The default workspace tests can take considerable time. Use `CARGO_PROFILE_TEST_OPT_LEVEL=1`
 and `CARGO_PROFILE_TEST_DEBUG=0` to match CI.
 
-| Command                                | Scope                                                                                  |
-| -------------------------------------- | -------------------------------------------------------------------------------------- |
-| `just fmt FILE...`                     | Rust, Go and dprint-supported files                                                    |
-| `just check`                           | Formatting, data, dialogue, Clippy, web modules and workspace tests                    |
-| `just test-extended`                   | Extended release tests, including multi-floor map generation                           |
-| `just crt-compare`                     | Compare the Rust engine with [recorded BN results](../tests/data/bn/README.md)         |
-| `just crt-upgrade`                     | Generate and resume checkpoints from the preceding release in a trusted full clone     |
-| `just crt-check-saves --bn-tests PATH` | Generate and import real BN saves using an external test executable                    |
-| `just check-images`                    | Validate three Compose configurations, inspect temporary images and run isolated games |
-| `just docs`                            | Serve the local data reference with mdBook                                             |
+| Command                                | Scope                                                                                 |
+| -------------------------------------- | ------------------------------------------------------------------------------------- |
+| `just fmt FILE...`                     | Rust, Go and dprint-supported files                                                   |
+| `just check`                           | Formatting, data, dialogue, Clippy, web modules and workspace tests                   |
+| `just test-extended`                   | Extended release tests, including multi-floor map generation                          |
+| `just crt-compare`                     | Compare the Rust engine with [recorded BN results](../tests/data/bn/README.md)        |
+| `just crt-upgrade`                     | Generate and resume checkpoints from the preceding release in a trusted full clone    |
+| `just crt-check-saves --bn-tests PATH` | Generate and import real BN saves using an external test executable                   |
+| `just check-images`                    | Validate four Compose configurations, inspect temporary images and run isolated games |
+| `just docs`                            | Serve the local data reference with mdBook                                            |
 
 The [workflow](../.github/workflows/rust.yml) also checks Windows x64 and macOS ARM64 targets,
 optional features, API docs, an SDL window under Xvfb, terminal input, sample imports, and
-browser saves and access revocation in Chrome, Firefox and WebKit. It uses read-only repository
+guest play, browser saves and access revocation in Chrome, Firefox and WebKit. It uses read-only repository
 access. It does not publish releases, web pages or container images.
 
 For browser tests on Linux, use Node 24, OpenSSL, a sandbox-capable Chrome installation,
@@ -53,6 +55,8 @@ export PATH="$PWD/crates/scripts/ci/node_modules/.bin:$PATH"
 export CRT_PLAYWRIGHT_DIR="$PWD/crates/scripts/ci/node_modules/playwright"
 export CRT_CHROME_BIN="$(command -v google-chrome)"
 playwright install firefox webkit
+cargo build --release --locked --bin crt
+node crates/scripts/check-web-guests.mjs "${CARGO_TARGET_DIR:-target}/release/crt"
 ```
 
 ## Reference material
