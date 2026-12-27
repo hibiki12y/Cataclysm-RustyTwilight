@@ -629,11 +629,13 @@ export const renderHud = renderUtilityBar;
  * @returns {boolean}
  */
 function isRedundantObjectiveLine(line, placeLabel, zoneLabel) {
-  let rest = line.trim();
+  const norm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
+  let rest = norm(line);
   if (!rest) return true;
   for (const token of [placeLabel, zoneLabel]) {
-    if (token && token.trim()) {
-      rest = rest.split(token.trim()).join(' ');
+    const clean = norm(token);
+    if (clean) {
+      rest = norm(rest.split(clean).join(' '));
     }
   }
   rest = rest
