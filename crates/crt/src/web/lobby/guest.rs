@@ -59,7 +59,9 @@ impl Guest {
         Ok(Self {
             directory: TemporaryDir::create(saves)?,
             idle,
-            expires: Mutex::new(Some(Instant::now() + idle.min(JOIN_TIMEOUT))),
+            // Map generation and the first checkpoint happen before a
+            // browser can join. Start the idle window on the first join.
+            expires: Mutex::new(Some(Instant::now() + JOIN_TIMEOUT)),
         })
     }
 
@@ -109,4 +111,19 @@ fn unused_launch_expires_before_a_played_game() {
     assert!(!unused.is_live_at(now + JOIN_TIMEOUT, true));
     assert!(played.is_live_at(now + JOIN_TIMEOUT, false));
     assert!(!played.is_live_at(now + idle, false));
+}
+
+/// A short disconnect window must not cut a new launch short. Simulate
+/// slow map generation, then check the first join and the exact idle limit.
+#[cfg(all(test, unix))]
+#[test]
+fn slow_first_checkpoint_does_not_consume_the_guest_idle_window() {
+    let idle = Duration::from_secs(3);
+    let guest = Guest::create(&std::env::temp_dir(), idle).unwrap();
+    let join = Instant::now() + idle * 2;
+    assert!(guest.is_live_at(join, false));
+    assert!(guest.is_live_at(join, true));
+    assert!(guest.is_live_at(join + idle / 2, false));
+    assert!(!guest.is_live_at(join + idle, false));
+    assert!(!guest.is_live_at(join + idle, true));
 }
