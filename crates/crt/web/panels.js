@@ -622,6 +622,30 @@ export function renderUtilityBar(els, state, handlers = {}) {
 export const renderHud = renderUtilityBar;
 
 /**
+ * Returns true when an objective string only repeats the sidebar place/coords/pace.
+ * @param {string} line
+ * @param {string} placeLabel
+ * @param {string} zoneLabel
+ * @returns {boolean}
+ */
+function isRedundantObjectiveLine(line, placeLabel, zoneLabel) {
+  let rest = line.trim();
+  if (!rest) return true;
+  for (const token of [placeLabel, zoneLabel]) {
+    if (token && token.trim()) {
+      rest = rest.split(token.trim()).join(' ');
+    }
+  }
+  rest = rest
+    .replace(/\(\s*-?\d+\s*,\s*-?\d+\s*\)/g, ' ')
+    .replace(/\bZ[+-]?\d+\b/gi, ' ')
+    .replace(/\b(?:walking|running|walk|run|passenger|driving|drive)\b(?:\s+[+-]?\d+)?/gi, ' ')
+    .replace(/(?:걷기|달리기|동승 중|동승|운전)(?:\s+[+-]?\d+)?/g, ' ')
+    .replace(/[\s·\-:|/]+/g, '');
+  return rest.length === 0;
+}
+
+/**
  * Renders the Cataclysm: BN right sidebar stack (`labels`/`compact`/`classic`/`narrow`).
  * Gracefully handles both current Snapshot payloads and additive P1 BN fields.
  * @param {Record<string, HTMLElement | null | undefined>} els
@@ -655,12 +679,21 @@ export function renderSidebar(els, state, handlers = {}) {
   }
 
   // 1) Mini-overmap + Place / Z-level / Coords
+  const placeLabel =
+    hud?.place?.label ||
+    hud?.place?.zone ||
+    snapshot?.scene?.zone ||
+    tr(lang, '생존', 'SURVIVAL');
+  const zoneLabel = hud?.place?.zone || snapshot?.scene?.zone || '';
+
   if (els.bnOvermap) {
     const om = snapshot?.overmap_mini;
     if (om && Array.isArray(om.tiles) && om.tiles.length > 0) {
       const cols = [3, 5, 7, 9].includes(om.width) ? om.width : 5;
+      const visibleCount = om.tiles.filter((t) => t.mapped !== false || t.here || t.target).length;
+      const sparse = visibleCount <= 1;
       els.bnOvermap.hidden = false;
-      els.bnOvermap.className = `bn-overmap om-cols-${cols}`;
+      els.bnOvermap.className = `bn-overmap om-cols-${cols}${sparse ? ' om-sparse' : ''}`;
       els.bnOvermap.textContent = '';
       for (const tile of om.tiles) {
         const cls = ['om-cell'];
@@ -681,11 +714,6 @@ export function renderSidebar(els, state, handlers = {}) {
   }
 
   if (els.bnPlace) {
-    const placeLabel =
-      hud?.place?.label ||
-      hud?.place?.zone ||
-      snapshot?.scene?.zone ||
-      tr(lang, '생존', 'SURVIVAL');
     els.bnPlace.textContent = placeLabel;
     els.bnPlace.title = tr(lang, '클릭 또는 } 키로 사이드바 스타일 전환', 'Click or press } to cycle sidebar style');
     els.bnPlace.onclick = handlers.onCycleSidebarStyle ?? null;
@@ -970,13 +998,16 @@ export function renderSidebar(els, state, handlers = {}) {
     els.bnEnv.hidden = els.bnEnv.childNodes.length === 0;
   }
 
-  // 8) Alerts / objective pills
+  // 8) Alerts / objective pills (suppress pure place+pace duplicate)
   if (els.bnAlerts) {
     els.bnAlerts.textContent = '';
     const rawObjective =
       plainLine(snapshot?.screen?.objective).trim() ||
       plainLine(snapshot?.screen?.body?.[0]?.line).trim();
-    const objectiveLine = redactApproxClockText(cleanObjectiveLine(rawObjective), approxActive);
+    const cleanedObjective = redactApproxClockText(cleanObjectiveLine(rawObjective), approxActive);
+    const objectiveLine = isRedundantObjectiveLine(cleanedObjective, placeLabel, zoneLabel)
+      ? ''
+      : cleanedObjective;
     const pills = [
       [snapshot?.grabbed, ''],
       [snapshot?.flames, ''],
