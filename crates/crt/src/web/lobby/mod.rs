@@ -5,6 +5,7 @@
 //! sharing one immutable `Catalog` and `MapLibrary`.
 
 mod auth;
+mod guest;
 mod room;
 mod state;
 #[cfg(test)]
@@ -35,9 +36,9 @@ use state::{
 pub(crate) use state::{DEFAULT_MAX_USERS, MAX_LOBBY_USERS};
 
 use super::{
-    elapsed_ms, http, non_loopback_warning, parse_role, read_ws_into, reject_busy, reject_status,
-    write_ws_loop, ws, AllowedHosts, ConnGuard, Outbound, ReadLoopCtx, Role, ScopeShutdown,
-    ServerTimeouts, StaticRoots, WebBind, WsFrameEvent, HTTP_READ_TIMEOUT, WRITE_TIMEOUT,
+    elapsed_ms, http, parse_role, read_ws_into, reject_busy, reject_status, write_ws_loop, ws,
+    AllowedHosts, ConnGuard, Outbound, ReadLoopCtx, Role, ScopeShutdown, ServerTimeouts,
+    StaticRoots, WebBind, WsFrameEvent, HTTP_READ_TIMEOUT, WRITE_TIMEOUT,
 };
 use crate::{
     translate::{Languages, Locale},
@@ -61,6 +62,7 @@ pub(crate) struct LobbyConfig {
     pub languages: Languages,
     pub locale: Option<&'static Locale>,
     pub lobby_dir: PathBuf,
+    pub guest_idle: Option<Duration>,
     pub max_users: usize,
     pub motd: String,
     pub secure_cookie: bool,
@@ -109,13 +111,9 @@ pub(crate) fn serve_lobby<'a>(
     let listener =
         TcpListener::bind(addr).with_context(|| format!("cannot bind --lobby on {addr}"))?;
     let local = listener.local_addr()?;
-    if let Some(warning) = non_loopback_warning(local) {
-        eprintln!("{warning}");
-    }
-    if !addr.ip().is_loopback() && !config.secure_cookie {
+    if !addr.ip().is_loopback() {
         eprintln!(
-            "warning: crt --lobby is running on {local} without --lobby-secure-cookie; \
-             place it behind HTTPS/TLS and pass --lobby-secure-cookie for remote access"
+            "warning: crt --lobby accepts plain HTTP on {local}. Restrict access to a trusted HTTPS proxy and use --lobby-secure-cookie."
         );
     }
     eprintln!(
@@ -165,16 +163,19 @@ pub(super) fn serve_lobby_on<'a>(
     }
     let languages = Arc::new(Mutex::new(languages));
 
-    let auth = Arc::new(AuthStore::open_with_iters(
-        &config.lobby_dir,
-        config.secure_cookie,
-        pbkdf2_iters,
-    )?);
-    let lobby = Arc::new(LobbyState::new(
-        config.lobby_dir.clone(),
-        config.max_users,
-        config.motd,
-    ));
+    // An anonymous server never loads accounts, saves or history from
+    // the parent directory. Destroy its own subtree after all writers exit.
+    let guest_root = if config.guest_idle.is_some() {
+        std::fs::create_dir_all(&config.lobby_dir)?;
+        Some(guest::TemporaryDir::create(&config.lobby_dir)?)
+    } else {
+        None
+    };
+    let root = guest_root.as_ref().map_or(&config.lobby_dir, |dir| &dir.0);
+    let mut store = AuthStore::open_with_iters(root, config.secure_cookie, pbkdf2_iters)?;
+    store.guest_idle = config.guest_idle;
+    let auth = Arc::new(store);
+    let lobby = Arc::new(LobbyState::new(root.clone(), config.max_users, config.motd));
     let active_conns = Arc::new(AtomicUsize::new(0));
     let roots = &config.roots;
     let allowed_hosts = &config.allowed_hosts;
@@ -183,7 +184,12 @@ pub(super) fn serve_lobby_on<'a>(
     let result = thread::scope(|scope| {
         let _scope_shutdown = ScopeShutdown(&shutdown);
         let mut last_flush = Instant::now();
+        let mut last_expiry = Instant::now();
         while !shutdown.load(Ordering::Acquire) {
+            if last_expiry.elapsed() >= Duration::from_secs(1) {
+                auth.expire_guests();
+                last_expiry = Instant::now();
+            }
             if last_flush.elapsed() >= Duration::from_millis(100) {
                 last_flush = Instant::now();
                 lobby.flush_dirty_broadcast();
@@ -206,6 +212,7 @@ pub(super) fn serve_lobby_on<'a>(
                         local_addr,
                         roots,
                         allowed_hosts,
+                        guest_https: config.guest_idle.is_some() && config.secure_cookie,
                         default_locale_id: initial_locale.id,
                         default_lang,
                         timeouts,
@@ -242,6 +249,7 @@ struct RequestCtx<'a> {
     local_addr: SocketAddr,
     roots: &'a StaticRoots,
     allowed_hosts: &'a AllowedHosts,
+    guest_https: bool,
     default_locale_id: &'static str,
     default_lang: Language,
     timeouts: ServerTimeouts,
@@ -323,6 +331,18 @@ fn handle_request<'scope, 'env: 'scope>(
         return;
     }
 
+    // The proxy terminates TLS. Browser requests that create a session or
+    // upgrade a socket must still originate on the public HTTPS site.
+    if ctx.guest_https
+        && (req.method == "POST" || req.path.starts_with("/ws/"))
+        && !req
+            .header("origin")
+            .is_some_and(|origin| origin.starts_with("https://"))
+    {
+        let _ = http::write_error(&mut stream, 403, "Forbidden", "");
+        return;
+    }
+
     match req.path.as_str() {
         "/" | "/lobby" | "/lobby.html" => {
             let _ = http::serve_web_file(&mut stream, &req.method, "lobby.html", ctx.roots);
@@ -354,6 +374,7 @@ fn handle_request<'scope, 'env: 'scope>(
             };
             let payload = serde_json::json!({
                 "version": env!("CARGO_PKG_VERSION"),
+                "guest_idle_seconds": auth.guest_idle.map(|idle| idle.as_secs()),
                 "connected_users": connected_users,
                 "max_users": lobby.max_users,
                 "active_rooms": active_rooms,
@@ -367,6 +388,15 @@ fn handle_request<'scope, 'env: 'scope>(
             })
             .to_string();
             let _ = http::serve_json(&mut stream, &req.method, &payload);
+        }
+        "/api/lobby/register" | "/api/lobby/login" if auth.guest_idle.is_some() => {
+            json_error(
+                &mut stream,
+                &req.method,
+                404,
+                "Not Found",
+                "Accounts are disabled.",
+            );
         }
         "/api/lobby/register" => {
             if req.method != "POST" {
@@ -530,7 +560,8 @@ fn handle_request<'scope, 'env: 'scope>(
                 );
                 return;
             }
-            let Some((_, user)) = auth.authenticate(&req) else {
+            let signed_in = auth.authenticate(&req);
+            if signed_in.is_none() && auth.guest_idle.is_none() {
                 json_error(
                     &mut stream,
                     &req.method,
@@ -539,7 +570,7 @@ fn handle_request<'scope, 'env: 'scope>(
                     "Sign in required.",
                 );
                 return;
-            };
+            }
             let Ok(form) = serde_json::from_slice::<PlayBody>(&body) else {
                 json_error(
                     &mut stream,
@@ -559,6 +590,24 @@ fn handle_request<'scope, 'env: 'scope>(
                     "Unknown game mode.",
                 );
                 return;
+            };
+            let mut ticket = None;
+            let user = if let Some((_, session)) = signed_in {
+                session
+            } else {
+                let Ok(new_guest) = auth.begin_guest(&lobby.lobby_dir.join("saves")) else {
+                    json_error(
+                        &mut stream,
+                        &req.method,
+                        503,
+                        "Service Unavailable",
+                        "Guest space is unavailable. Please try again later.",
+                    );
+                    return;
+                };
+                let session = new_guest.user.clone();
+                ticket = Some(new_guest);
+                session
             };
             if let Some((existing_id, existing_mode)) = lobby.active_room_for(&user.user) {
                 if !form.fresh && existing_mode == mode {
@@ -584,6 +633,13 @@ fn handle_request<'scope, 'env: 'scope>(
                 return;
             }
 
+            let reservation = match lobby.reserve_room(&user.user) {
+                Ok(reservation) => reservation,
+                Err(msg) => {
+                    json_error(&mut stream, &req.method, 503, "Service Unavailable", msg);
+                    return;
+                }
+            };
             let save_dir = lobby.save_dir(&user.user, mode);
             let (session, manual_path, autosave_path, load_path) = match create_or_load_session(
                 data,
@@ -596,12 +652,13 @@ fn handle_request<'scope, 'env: 'scope>(
             ) {
                 Ok(built) => built,
                 Err(err) => {
+                    eprintln!("crt --lobby: failed to start room: {err:#}");
                     json_error(
                         &mut stream,
                         &req.method,
                         500,
                         "Internal Server Error",
-                        &format!("Failed to start room: {err:#}"),
+                        "Failed to start room.",
                     );
                     return;
                 }
@@ -632,13 +689,36 @@ fn handle_request<'scope, 'env: 'scope>(
                 player_connected: Arc::clone(&player_connected),
                 default_locale_id: ctx.default_locale_id,
             };
-            if let Err(msg) = lobby.try_register_room(handle) {
-                json_error(&mut stream, &req.method, 503, "Service Unavailable", msg);
+            if user
+                .guest
+                .as_ref()
+                .is_some_and(|guest| !guest.is_live(false))
+            {
+                json_error(
+                    &mut stream,
+                    &req.method,
+                    401,
+                    "Unauthorized",
+                    "Guest session ended.",
+                );
                 return;
             }
+            let registration = match reservation.publish(handle) {
+                Ok(registered) => registered,
+                Err(msg) => {
+                    json_error(&mut stream, &req.method, 503, "Service Unavailable", msg);
+                    return;
+                }
+            };
             let room_params = RoomParams {
                 room_id: room_id.clone(),
                 player: user.display,
+                guest: user.guest,
+                has_tiles: ctx
+                    .roots
+                    .gfx
+                    .as_ref()
+                    .is_some_and(|root| root.join(super::DEFAULT_TILESET).is_dir()),
                 mode,
                 session,
                 data,
@@ -657,11 +737,20 @@ fn handle_request<'scope, 'env: 'scope>(
                 shutdown,
                 rx: room_rx,
             };
-            scope.spawn(move || {
-                let _ = catch_unwind(AssertUnwindSafe(move || {
-                    run_room(room_params);
-                }));
+            let spawn = thread::Builder::new().spawn_scoped(scope, move || {
+                let _registration = registration;
+                let _ = catch_unwind(AssertUnwindSafe(move || run_room(room_params)));
             });
+            if spawn.is_err() {
+                json_error(
+                    &mut stream,
+                    &req.method,
+                    503,
+                    "Service Unavailable",
+                    "Cannot start room.",
+                );
+                return;
+            }
             let play_url = format!("/play?room={room_id}&role=player");
             let payload = serde_json::json!({
                 "ok": true,
@@ -671,7 +760,16 @@ fn handle_request<'scope, 'env: 'scope>(
                 "play_url": play_url,
             })
             .to_string();
-            let _ = http::serve_json_status(&mut stream, &req.method, 200, "OK", &payload, &[]);
+            let cookie = ticket.map(auth::GuestTicket::commit);
+            let headers = cookie.as_deref().map(|value| [("Set-Cookie", value)]);
+            let _ = http::serve_json_status(
+                &mut stream,
+                &req.method,
+                200,
+                "OK",
+                &payload,
+                headers.as_ref().map_or(&[], |h| h.as_slice()),
+            );
         }
         "/ws/lobby" => {
             let key = match ws::validate_upgrade_with_hosts(&req, ctx.local_addr, ctx.allowed_hosts)
@@ -812,7 +910,8 @@ fn run_lobby_socket(
     let (out_tx, out_rx) = mpsc::sync_channel::<Outbound>(LOBBY_OUTBOUND_QUEUE_CAP);
     let user_arc = Arc::new(user_guard);
     let sub_user = session.as_ref().map(|s| s.user.clone());
-    let chat_display = session.as_ref().map(|s| s.display.clone());
+    // Browsing the lobby must not keep a guest's files or chat rights alive.
+    let chat_display = session.filter(|s| s.guest.is_none()).map(|s| s.display);
     let Some(sub_id) = lobby.add_subscriber(
         sub_user,
         out_tx.clone(),

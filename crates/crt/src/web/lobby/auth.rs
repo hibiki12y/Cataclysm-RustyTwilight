@@ -8,14 +8,14 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 
-use super::super::http::Request;
+use super::{super::http::Request, guest::Guest};
 
 /// Production PBKDF2-HMAC-SHA256 iteration count (balances security and
 /// responsive login on headless hosts).
@@ -259,7 +259,7 @@ pub(super) fn hex_decode(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Fills `buf` from `/dev/urandom` on Unix.
-fn fill_random(buf: &mut [u8]) -> Result<()> {
+pub(super) fn fill_random(buf: &mut [u8]) -> Result<()> {
     #[cfg(unix)]
     {
         use std::{fs::File, io::Read};
@@ -366,6 +366,7 @@ pub(super) struct UserSession {
     pub user: String,
     pub display: String,
     pub expires_epoch: u64,
+    pub guest: Option<Arc<Guest>>,
 }
 
 struct Inner {
@@ -386,6 +387,7 @@ pub(super) struct AuthStore {
     accounts_path: PathBuf,
     iterations: u32,
     secure_cookie: bool,
+    pub(super) guest_idle: Option<Duration>,
     persist_lock: Mutex<()>,
     inner: Mutex<Inner>,
 }
@@ -411,6 +413,7 @@ impl AuthStore {
             accounts_path,
             iterations: iterations.max(1),
             secure_cookie,
+            guest_idle: None,
             persist_lock: Mutex::new(()),
             inner: Mutex::new(Inner {
                 accounts,
@@ -421,20 +424,24 @@ impl AuthStore {
     }
 
     pub(super) fn cookie_name(&self) -> &'static str {
-        if self.secure_cookie {
-            "__Host-crt_lobby"
-        } else {
-            "crt_lobby"
+        match (self.guest_idle.is_some(), self.secure_cookie) {
+            (true, true) => "__Host-crt_guest",
+            (true, false) => "crt_guest",
+            (false, true) => "__Host-crt_lobby",
+            (false, false) => "crt_lobby",
         }
     }
 
     pub(super) fn set_cookie_header(&self, token: &str) -> String {
         let name = self.cookie_name();
-        if self.secure_cookie {
-            format!("{name}={token}; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age={SESSION_TTL_SECS}")
-        } else {
-            format!("{name}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL_SECS}")
+        let secure = if self.secure_cookie { "; Secure" } else { "" };
+        let mut cookie = format!("{name}={token}; Path=/; HttpOnly; SameSite=Strict{secure}");
+        // A guest cookie ends with the browser session. The server also
+        // enforces an idle timeout independent of browser session restore.
+        if self.guest_idle.is_none() {
+            cookie.push_str(&format!("; Max-Age={SESSION_TTL_SECS}"));
         }
+        cookie
     }
 
     pub(super) fn clear_cookie_header(&self) -> String {
@@ -473,7 +480,43 @@ impl AuthStore {
     }
 
     fn prune_locked(inner: &mut Inner, now: u64) {
-        inner.sessions.retain(|_, s| s.expires_epoch > now);
+        inner.sessions.retain(|_, s| match &s.guest {
+            Some(guest) => guest.is_live(false),
+            None => s.expires_epoch > now,
+        });
+    }
+
+    pub(super) fn expire_guests(&self) {
+        if self.guest_idle.is_some() {
+            if let Ok(mut inner) = self.inner.lock() {
+                Self::prune_locked(&mut inner, unix_now());
+            }
+        }
+    }
+
+    /// Reserve an anonymous identity only after the play request is valid.
+    /// If the room cannot start, dropping the ticket frees the session.
+    pub(super) fn begin_guest(&self, saves: &Path) -> Result<GuestTicket<'_>> {
+        let idle = self.guest_idle.context("guest mode is off")?;
+        let guest = Arc::new(Guest::create(saves, idle)?);
+        let id = guest.id().to_owned();
+        let user = UserSession {
+            user: id.clone(),
+            display: id,
+            expires_epoch: 0,
+            guest: Some(guest),
+        };
+        let mut inner = self
+            .inner
+            .lock()
+            .map_err(|_| anyhow::anyhow!("auth lock poisoned"))?;
+        Self::prune_locked(&mut inner, unix_now());
+        let token = Self::insert_session(&mut inner, user.clone())?;
+        Ok(GuestTicket {
+            store: self,
+            token: Some(token),
+            user,
+        })
     }
 
     fn issue_session_locked(
@@ -499,6 +542,18 @@ impl AuthStore {
                 inner.sessions.remove(&oldest);
             }
         }
+        Self::insert_session(
+            inner,
+            UserSession {
+                user: canonical.to_owned(),
+                display: display.to_owned(),
+                expires_epoch: now.saturating_add(SESSION_TTL_SECS),
+                guest: None,
+            },
+        )
+    }
+
+    fn insert_session(inner: &mut Inner, user: UserSession) -> Result<String> {
         ensure!(
             inner.sessions.len() < MAX_TOTAL_SESSIONS,
             "Too many active sessions."
@@ -506,14 +561,11 @@ impl AuthStore {
         let mut bytes = [0u8; 32];
         fill_random(&mut bytes)?;
         let token = hex_encode(&bytes);
-        inner.sessions.insert(
-            token.clone(),
-            UserSession {
-                user: canonical.to_owned(),
-                display: display.to_owned(),
-                expires_epoch: now.saturating_add(SESSION_TTL_SECS),
-            },
+        ensure!(
+            !inner.sessions.contains_key(&token),
+            "Session token collision."
         );
+        inner.sessions.insert(token.clone(), user);
         Ok(token)
     }
 
@@ -635,10 +687,36 @@ impl AuthStore {
         let token = self.extract_cookie(req)?;
         let mut inner = self.inner.lock().ok()?;
         let session = inner.sessions.remove(&token)?;
+        if let Some(guest) = session.guest {
+            guest.revoke();
+        }
         Some(RevokedSession {
             user: session.user,
             token,
         })
+    }
+}
+
+pub(super) struct GuestTicket<'a> {
+    store: &'a AuthStore,
+    token: Option<String>,
+    pub user: UserSession,
+}
+
+impl GuestTicket<'_> {
+    pub(super) fn commit(mut self) -> String {
+        self.store
+            .set_cookie_header(&self.token.take().expect("pending guest"))
+    }
+}
+
+impl Drop for GuestTicket<'_> {
+    fn drop(&mut self) {
+        if let Some(token) = self.token.take() {
+            if let Ok(mut inner) = self.store.inner.lock() {
+                inner.sessions.remove(&token);
+            }
+        }
     }
 }
 

@@ -2,7 +2,7 @@
 //! buffer, morgue persistence, and per-user save discovery.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     path::PathBuf,
     sync::{
@@ -175,6 +175,53 @@ pub(super) struct RoomHandle {
     pub default_locale_id: &'static str,
 }
 
+/// Reserve capacity and one writer per user before loading or clearing
+/// files. A failed or panicking startup also releases its reservation.
+pub(super) struct RoomStart<'a> {
+    lobby: &'a Arc<LobbyState>,
+    id: &'a str,
+}
+
+/// A writer owns its registration until its thread has finished, including
+/// early errors, unwinding and failure to spawn the thread.
+pub(super) struct RegisteredRoom {
+    lobby: Arc<LobbyState>,
+    id: String,
+}
+
+impl Drop for RegisteredRoom {
+    fn drop(&mut self) {
+        self.lobby.remove_room(&self.id);
+    }
+}
+
+impl RoomStart<'_> {
+    pub(super) fn publish(self, handle: RoomHandle) -> Result<RegisteredRoom, &'static str> {
+        let update = {
+            let mut inner = self.lobby.inner.lock().map_err(|_| "Lobby lock error.")?;
+            debug_assert_eq!(handle.room_id, self.id);
+            inner.starting.remove(self.id);
+            inner.rooms.insert(handle.room_id.clone(), handle);
+            LobbyState::take_update_snapshot_locked(&mut inner)
+        };
+        let registration = RegisteredRoom {
+            lobby: Arc::clone(self.lobby),
+            id: self.id.to_owned(),
+        };
+        let frame = self.lobby.encode_update_snapshot(update);
+        self.lobby.broadcast_frame(&frame);
+        Ok(registration)
+    }
+}
+
+impl Drop for RoomStart<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut inner) = self.lobby.inner.lock() {
+            inner.starting.remove(self.id);
+        }
+    }
+}
+
 struct UpdateSnapshot {
     connected_users: usize,
     rooms: Vec<RoomSummary>,
@@ -184,6 +231,7 @@ struct UpdateSnapshot {
 struct Inner {
     connected_users: usize,
     rooms: BTreeMap<String, RoomHandle>,
+    starting: BTreeSet<String>,
     subscribers: BTreeMap<u64, LobbySubscriber>,
     next_sub_id: u64,
     chat: VecDeque<ChatMessage>,
@@ -224,6 +272,7 @@ impl LobbyState {
             inner: Mutex::new(Inner {
                 connected_users: 0,
                 rooms: BTreeMap::new(),
+                starting: BTreeSet::new(),
                 subscribers: BTreeMap::new(),
                 next_sub_id: 1,
                 chat: VecDeque::new(),
@@ -373,21 +422,19 @@ impl LobbyState {
             .map(|r| (r.room_id.clone(), r.mode))
     }
 
-    pub(super) fn try_register_room(&self, handle: RoomHandle) -> Result<(), &'static str> {
-        let update = {
-            let mut inner = self.inner.lock().map_err(|_| "Lobby lock error.")?;
-            if inner.rooms.contains_key(&handle.room_id) {
-                return Err("Room already exists.");
-            }
-            if inner.rooms.len() >= self.max_users {
-                return Err("Lobby server is full.");
-            }
-            inner.rooms.insert(handle.room_id.clone(), handle);
-            Self::take_update_snapshot_locked(&mut inner)
-        };
-        let frame = self.encode_update_snapshot(update);
-        self.broadcast_frame(&frame);
-        Ok(())
+    pub(super) fn reserve_room<'a>(
+        self: &'a Arc<Self>,
+        id: &'a str,
+    ) -> Result<RoomStart<'a>, &'static str> {
+        let mut inner = self.inner.lock().map_err(|_| "Lobby lock error.")?;
+        if inner.rooms.contains_key(id) || inner.starting.contains(id) {
+            return Err("Room already exists or is starting.");
+        }
+        if inner.rooms.len() + inner.starting.len() >= self.max_users {
+            return Err("Lobby server is full.");
+        }
+        inner.starting.insert(id.to_owned());
+        Ok(RoomStart { lobby: self, id })
     }
 
     /// Updates a room's summary immediately for HTTP/welcome reads and either
@@ -441,7 +488,7 @@ impl LobbyState {
         }
     }
 
-    pub(super) fn remove_room(&self, room_id: &str) {
+    fn remove_room(&self, room_id: &str) {
         let update = {
             let Ok(mut inner) = self.inner.lock() else {
                 return;

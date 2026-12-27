@@ -165,7 +165,7 @@ pub(in crate::web) enum ServerMsg<'a> {
     Welcome {
         role: Role,
         default_tileset: &'static str,
-        tilesets: &'static [&'static str; 9],
+        tilesets: &'static [&'static str],
         locales: &'a [LocaleInfo],
         snapshot: WireSnapshot<'a>,
     },

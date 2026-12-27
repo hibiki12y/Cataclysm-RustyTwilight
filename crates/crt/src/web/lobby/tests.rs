@@ -57,7 +57,7 @@ fn http_req(
     let payload = body.unwrap_or("");
     let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
     if method == "POST" {
-        req.push_str(&format!("Origin: http://{addr}\r\n"));
+        req.push_str(&format!("Origin: https://{addr}\r\n"));
         req.push_str("Content-Type: application/json\r\n");
         req.push_str(&format!("Content-Length: {}\r\n", payload.len()));
     }
@@ -130,7 +130,7 @@ impl WsClient {
         let mut req = format!(
             "GET {path} HTTP/1.1\r\n\
              Host: {addr}\r\n\
-             Origin: http://{addr}\r\n\
+             Origin: https://{addr}\r\n\
              Upgrade: websocket\r\n\
              Connection: Upgrade\r\n\
              Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
@@ -347,6 +347,7 @@ fn lobby_serves_32_concurrent_users_rejects_33rd_and_isolates_rooms() {
                 languages: Languages::new(&data_dir(), None),
                 locale: None,
                 lobby_dir: server_dir,
+                guest_idle: None,
                 max_users: DEFAULT_MAX_USERS,
                 motd: "Test 32-user lobby".to_owned(),
                 secure_cookie: false,
@@ -572,6 +573,7 @@ fn lobby_coalesces_rapid_summary_and_watcher_bursts_without_losing_final_state()
                 languages: Languages::new(&data_dir(), None),
                 locale: None,
                 lobby_dir: server_dir,
+                guest_idle: None,
                 max_users: DEFAULT_MAX_USERS,
                 motd: "Coalesce test".to_owned(),
                 secure_cookie: false,
@@ -694,4 +696,324 @@ fn lobby_coalesces_rapid_summary_and_watcher_bursts_without_losing_final_state()
     drop(lobby_ws);
     server.join().unwrap();
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+mod guest_tests {
+    use super::*;
+
+    const PLAY: &str = r#"{"mode":"campaign","seed":77}"#;
+
+    struct GuestLobby {
+        addr: std::net::SocketAddr,
+        parent: PathBuf,
+        root: PathBuf,
+        shutdown: Arc<AtomicBool>,
+        server: Option<thread::JoinHandle<()>>,
+    }
+
+    fn eventually(description: &str, mut ready: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while !ready() {
+            assert!(Instant::now() < deadline, "{description}");
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    impl GuestLobby {
+        fn start(idle: Duration, capacity: usize) -> Self {
+            let (data, maps) = world_data();
+            let parent = temp_dir("guests");
+            // Even a parent containing a real lobby must never be loaded or removed.
+            fs::write(parent.join("accounts.json"), b"not an account store").unwrap();
+            fs::write(parent.join("keep"), b"existing save").unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let shutdown = Arc::new(AtomicBool::new(false));
+            let stop = Arc::clone(&shutdown);
+            let lobby_dir = parent.clone();
+            let server = thread::spawn(move || {
+                serve_lobby_on(
+                    listener,
+                    data,
+                    maps,
+                    &data_dir(),
+                    LobbyConfig {
+                        roots: StaticRoots::new(None, None, None),
+                        allowed_hosts: AllowedHosts::default(),
+                        languages: Languages::new(&data_dir(), None),
+                        locale: None,
+                        lobby_dir,
+                        max_users: capacity,
+                        motd: String::new(),
+                        secure_cookie: true,
+                        guest_idle: Some(idle),
+                    },
+                    stop,
+                    ServerTimeouts::default(),
+                    Duration::from_secs(60),
+                    500,
+                )
+                .unwrap();
+            });
+            let (code, headers, body) = http_req(addr, "GET", "/api/lobby/status", None, None);
+            assert_eq!(code, 200);
+            assert!(!headers.iter().any(|(name, _)| name == "set-cookie"));
+            let status: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(status["guest_idle_seconds"], idle.as_secs());
+            assert!(status["user"].is_null());
+            let root = fs::read_dir(&parent)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .find(|path| path.is_dir())
+                .unwrap();
+            assert_eq!(fs::read_dir(root.join("saves")).unwrap().count(), 0);
+            Self {
+                addr,
+                parent,
+                root,
+                shutdown,
+                server: Some(server),
+            }
+        }
+
+        fn play(&self) -> (String, String) {
+            let (code, headers, body) =
+                http_req(self.addr, "POST", "/api/lobby/play", None, Some(PLAY));
+            assert_eq!(code, 200, "{body}");
+            let cookie = cookie_pair(&headers);
+            assert!(cookie.starts_with("__Host-crt_guest="));
+            let header = &headers
+                .iter()
+                .find(|(name, _)| name == "set-cookie")
+                .unwrap()
+                .1;
+            assert!(header.contains("Path=/; HttpOnly; SameSite=Strict; Secure"));
+            assert!(!header.contains("Max-Age") && !header.contains("Domain="));
+            let result: Value = serde_json::from_str(&body).unwrap();
+            let id = result["room_id"].as_str().unwrap().to_owned();
+            assert!(id.starts_with("guest-"));
+            assert!(!body.contains(cookie.split_once('=').unwrap().1));
+            assert!(self.root.join("saves").join(&id).is_dir());
+            (cookie, id)
+        }
+
+        fn status(&self, cookie: &str) -> Value {
+            let (code, _, body) =
+                http_req(self.addr, "GET", "/api/lobby/status", Some(cookie), None);
+            assert_eq!(code, 200);
+            serde_json::from_str(&body).unwrap()
+        }
+
+        fn player(&self, id: &str, cookie: &str) -> (WsClient, Value) {
+            let path = format!("/ws/room/{id}?role=player");
+            let mut client = WsClient::connect(self.addr, &path, Some(cookie)).unwrap();
+            let welcome = client.recv_json();
+            assert_eq!(welcome["role"], "player");
+            assert_eq!(welcome["tilesets"], serde_json::json!([]));
+            (client, welcome["snapshot"].clone())
+        }
+    }
+
+    impl Drop for GuestLobby {
+        fn drop(&mut self) {
+            self.shutdown.store(true, Ordering::Release);
+            let result = self.server.take().unwrap().join();
+            if !thread::panicking() {
+                result.unwrap();
+                assert!(!self.root.exists());
+                assert_eq!(
+                    fs::read(self.parent.join("accounts.json")).unwrap(),
+                    b"not an account store"
+                );
+                assert_eq!(
+                    fs::read(self.parent.join("keep")).unwrap(),
+                    b"existing save"
+                );
+            }
+            let _ = fs::remove_dir_all(&self.parent);
+        }
+    }
+
+    /// A TLS guest proxy must reject a plain HTTP browser origin before
+    /// starting a game or upgrading a socket, even when the host matches.
+    #[test]
+    fn secure_guests_require_https_origin_for_play_and_sockets() {
+        let lobby = GuestLobby::start(Duration::from_secs(90), 2);
+        for (line, extra) in [
+            ("POST /api/lobby/play", format!("Content-Length: {}\r\n\r\n{PLAY}", PLAY.len())),
+            ("GET /ws/lobby", "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n".to_owned()),
+        ] {
+            let addr = lobby.addr;
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(stream, "{line} HTTP/1.1\r\nHost: {addr}\r\nOrigin: http://{addr}\r\n{extra}").unwrap();
+            let mut response = String::new();
+            stream.read_to_string(&mut response).unwrap();
+            assert!(response.starts_with("HTTP/1.1 403 "), "{line}");
+            assert!(!response.to_ascii_lowercase().contains("set-cookie:"));
+        }
+        assert_eq!(fs::read_dir(lobby.root.join("saves")).unwrap().count(), 0);
+    }
+
+    /// Two visitors can play without accounts. Verify separate ownership and
+    /// saves, then delete one session while its game and a spectator are live.
+    #[test]
+    fn guest_play_is_private_to_its_cookie_and_deletion_closes_the_room() {
+        let lobby = GuestLobby::start(Duration::from_secs(90), 8);
+        for path in ["/api/lobby/register", "/api/lobby/login"] {
+            let (code, _, _) = http_req(
+                lobby.addr,
+                "POST",
+                path,
+                None,
+                Some(r#"{"username":"guest","password":"unused"}"#),
+            );
+            assert_eq!(code, 404);
+        }
+        let (code, hdrs, _) = http_req(
+            lobby.addr,
+            "POST",
+            "/api/lobby/play",
+            None,
+            Some(r#"{"mode":"invalid"}"#),
+        );
+        assert_eq!(code, 400);
+        assert!(!hdrs.iter().any(|(name, _)| name == "set-cookie"));
+        assert_eq!(fs::read_dir(lobby.root.join("saves")).unwrap().count(), 0);
+        let (a, alice) = lobby.play();
+        let (b, bob) = lobby.play();
+        assert_ne!(a, b);
+        assert_ne!(alice, bob);
+        assert!(!lobby.root.join("accounts.json").exists());
+        let url = format!("/ws/room/{alice}?role=player");
+        assert_eq!(WsClient::connect(lobby.addr, &url, None).err(), Some(401));
+        assert_eq!(
+            WsClient::connect(lobby.addr, &url, Some(&b)).err(),
+            Some(403)
+        );
+        let (mut player, _) = lobby.player(&alice, &a);
+        let (mut other, _) = lobby.player(&bob, &b);
+        let mut watcher =
+            WsClient::connect(lobby.addr, &format!("/ws/room/{alice}?role=watch"), None).unwrap();
+        assert_eq!(watcher.recv_json()["role"], "watch");
+        player.send_text(r#"{"type":"command","command":{"cmd":"save"}}"#);
+        assert_eq!(player.recv_json()["type"], "snapshot");
+        let directory = lobby.root.join("saves").join(&alice);
+        eventually("player's save", || {
+            directory.join("campaign/campaign.json").is_file()
+        });
+        assert!(lobby.status(&a)["saves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["has_save"] == true));
+        assert!(lobby.status(&b)["saves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["has_save"] == false));
+        let (code, headers, _) = http_req(lobby.addr, "POST", "/api/lobby/logout", Some(&a), None);
+        assert_eq!(code, 200);
+        assert!(headers
+            .iter()
+            .any(|(name, value)| name == "set-cookie" && value.contains("Max-Age=0")));
+        assert_eq!(player.wait_for_close_code(), 4401);
+        assert_eq!(watcher.wait_for_close_code(), 4401);
+        eventually("deleted files and room", || {
+            !directory.exists() && lobby.status(&a)["active_rooms"] == 1
+        });
+        assert!(lobby.status(&a)["user"].is_null());
+        assert_eq!(lobby.status(&b)["user"]["id"], bob);
+        other.send_text(r#"{"type":"command","command":{"cmd":"key","key":"5"}}"#);
+        assert_eq!(other.recv_json()["type"], "snapshot");
+    }
+
+    /// Quit and reopen a game with the same browser cookie. Temporary saves
+    /// survive room shutdown, but rejected starts leave no orphaned directory.
+    #[test]
+    fn guest_resumes_saved_turn_and_capacity_failure_rolls_back() {
+        let lobby = GuestLobby::start(Duration::from_secs(90), 1);
+        let (cookie, room) = lobby.play();
+        let (code, headers, _) = http_req(lobby.addr, "POST", "/api/lobby/play", None, Some(PLAY));
+        assert_eq!(code, 503);
+        assert!(!headers.iter().any(|(key, _)| key == "set-cookie"));
+        assert_eq!(fs::read_dir(lobby.root.join("saves")).unwrap().count(), 1);
+        let (mut client, start) = lobby.player(&room, &cookie);
+        client.send_text(r#"{"type":"command","command":{"cmd":"key","key":"5"}}"#);
+        let next = client.recv_json()["snapshot"]["action"].as_u64().unwrap();
+        assert!(next > start["action"].as_u64().unwrap());
+        client.send_text(r#"{"type":"command","command":{"cmd":"quit"}}"#);
+        assert_eq!(client.recv_json()["reply"], "quit");
+        drop(client);
+        eventually("room save and exit", || {
+            lobby.status(&cookie)["active_rooms"] == 0
+        });
+        let (code, headers, body) = http_req(
+            lobby.addr,
+            "POST",
+            "/api/lobby/play",
+            Some(&cookie),
+            Some(PLAY),
+        );
+        assert_eq!(code, 200, "{body}");
+        assert!(!headers.iter().any(|(key, _)| key == "set-cookie"));
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["room_id"],
+            room
+        );
+        // The client action counter starts over after restoring a checkpoint.
+        // Verify both turns in the actual save, including the pre-reload turn.
+        // Loading an autosave deliberately preserves the old manual slot.
+        let save = lobby
+            .root
+            .join("saves")
+            .join(&room)
+            .join("campaign/autosave.json");
+        let commands = || {
+            serde_json::from_slice::<Value>(&fs::read(&save).unwrap()).unwrap()["game"]["actions"]
+                .clone()
+        };
+        assert_eq!(commands(), "5");
+        let (mut resumed, restored) = lobby.player(&room, &cookie);
+        assert_eq!(restored["hud"]["seed"], start["hud"]["seed"]);
+        resumed.send_text(r#"{"type":"command","command":{"cmd":"key","key":"5"}}"#);
+        assert_eq!(resumed.recv_json()["type"], "snapshot");
+        resumed.send_text(r#"{"type":"command","command":{"cmd":"quit"}}"#);
+        assert_eq!(resumed.recv_json()["reply"], "quit");
+        drop(resumed);
+        eventually("resumed game saved", || {
+            lobby.status(&cookie)["active_rooms"] == 0
+        });
+        assert_eq!(commands(), "55");
+    }
+
+    /// Accelerate the idle limit on a live server. A connected owner keeps
+    /// playing, but a lobby tab and a spectator cannot extend a dropped game.
+    #[test]
+    fn guest_idle_timeout_ignores_spectators_and_lobby_tabs() {
+        let idle = Duration::from_secs(3);
+        let lobby = GuestLobby::start(idle, 5);
+        let (cookie, room) = lobby.play();
+        let (player, _) = lobby.player(&room, &cookie);
+        let mut tab = WsClient::connect(lobby.addr, "/ws/lobby", Some(&cookie)).unwrap();
+        assert_eq!(tab.recv_json()["type"], "welcome");
+        let mut spectator =
+            WsClient::connect(lobby.addr, &format!("/ws/room/{room}?role=watch"), None).unwrap();
+        assert_eq!(spectator.recv_json()["role"], "watch");
+        thread::sleep(idle + Duration::from_millis(250));
+        assert_eq!(lobby.status(&cookie)["user"]["id"], room);
+        drop(player);
+        let dir = lobby.root.join("saves").join(room);
+        eventually("disconnected player save", || {
+            dir.join("campaign/autosave.json").exists()
+        });
+        eventually("automatic expiry without HTTP traffic", || !dir.exists());
+        assert_eq!(spectator.wait_for_close_code(), 4401);
+        assert!(lobby.status(&cookie)["user"].is_null());
+        assert!(lobby.status(&cookie)["saves"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
 }

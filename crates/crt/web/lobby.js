@@ -52,6 +52,13 @@ const els = {
   motdText: document.getElementById('motd-text'),
   fullWarning: document.getElementById('full-warning'),
   authCard: document.getElementById('auth-card'),
+  guestGuide: document.getElementById('guest-guide'),
+  guestTitle: document.getElementById('guest-title'),
+  guestNotice: document.getElementById('guest-notice'),
+  guestResume: document.getElementById('guest-resume'),
+  guestClear: document.getElementById('guest-clear'),
+  guestShared: document.getElementById('guest-shared'),
+  chatCard: document.getElementById('chat-card'),
   authTitle: document.getElementById('auth-title'),
   tabLogin: document.getElementById('tab-login'),
   tabRegister: document.getElementById('tab-register'),
@@ -107,6 +114,10 @@ let lang = readStoredLang();
 let authMode = 'login';
 /** @type {{ id: string, name: string } | null} */
 let currentUser = null;
+let statusReady = false;
+let guestMinutes = 0;
+let launching = false;
+let accountChange = 0;
 /** @type {{ room_id: string, mode: string } | null} */
 let activeRoom = null;
 let connectedUsers = 0;
@@ -152,7 +163,26 @@ function clearElement(node) {
 function renderStaticText() {
   document.documentElement.lang = lang;
   els.langToggle.textContent = lang === 'ko' ? 'EN' : 'KO';
-  els.btnLogout.textContent = tr('로그아웃', 'Logout');
+  els.btnLogout.textContent = guestMinutes
+    ? tr('임시 저장 삭제', 'Delete temporary saves')
+    : tr('로그아웃', 'Logout');
+  els.guestTitle.textContent = tr('임시 저장 안내', 'TEMPORARY SAVES');
+  els.guestNotice.textContent = tr(
+    `원하는 모드를 눌러 바로 시작하세요. 연결 종료 후 ${guestMinutes}분 동안 이 브라우저에서 이어할 수 있습니다.`,
+    `Choose a mode to play now. Return in this browser within ${guestMinutes} minutes of disconnecting.`,
+  );
+  els.guestResume.textContent = tr(
+    '회원 가입은 필요 없습니다. 이 브라우저의 쿠키로 내 게임을 찾습니다.',
+    'No account needed. A cookie in this browser identifies your game.',
+  );
+  els.guestClear.textContent = tr(
+    `플레이 연결이 끊긴 뒤 ${guestMinutes}분이 지나거나 서버가 재시작되면 저장이 삭제됩니다. 쿠키를 지우면 다시 접근할 수 없습니다.`,
+    `Saves are deleted ${guestMinutes} minutes after disconnecting or on server restart. Clearing cookies loses access.`,
+  );
+  els.guestShared.textContent = tr(
+    '공용 기기에서는 플레이를 마친 뒤 상단의 ‘임시 저장 삭제’를 눌러 주세요.',
+    'On a shared device, choose “Delete temporary saves” at the top when you finish.',
+  );
   els.authTitle.textContent = tr('계정 입장', 'ACCOUNT');
   els.tabLogin.textContent = tr('로그인', 'Sign in');
   els.tabRegister.textContent = tr('가입', 'Register');
@@ -181,10 +211,6 @@ function renderStaticText() {
   els.thWatch.textContent = tr('관전', 'Watch');
   els.thIdle.textContent = tr('활동', 'Idle');
   els.thAction.textContent = tr('입장', 'Join');
-  els.gamesEmpty.textContent = tr(
-    '현재 진행 중인 게임이 없습니다. 로그인 후 왼쪽에서 새 게임을 시작하세요.',
-    'No games currently running. Sign in on the left to start a run.',
-  );
   els.chatTitle.textContent = tr('로비 채팅 · LOBBY CHAT', 'LOBBY CHAT');
   els.morgueTitle.textContent = tr('최근 기록 · RECENT RUNS', 'RECENT RUNS');
   els.morgueEmpty.textContent = tr('아직 기록이 없습니다.', 'No recent runs yet.');
@@ -205,11 +231,15 @@ function renderHeader() {
   els.connBadge.textContent = wsConnected ? tr('실시간', 'LIVE') : tr('연결 중', 'CONNECTING');
   els.connBadge.className = wsConnected ? 'badge badge-live' : 'badge badge-idle';
 
-  els.motdText.textContent =
-    motd ||
-    tr(
-      'Cataclysm: Rusty Twilight 다중 접속 로비 — 최대 32명 동시 접속 지원',
-      'Cataclysm: Rusty Twilight WebTiles Lobby — up to 32 concurrent users',
+  const watchNotice = tr(
+    '누구나 진행 중인 게임을 관전할 수 있습니다. 게임은 본인만 조작할 수 있습니다.',
+    'Anyone can watch your game. Only you can control it.',
+  );
+  els.motdText.textContent = guestMinutes
+    ? [watchNotice, motd].filter(Boolean).join(' · ')
+    : motd || tr(
+      `Cataclysm: Rusty Twilight 다중 접속 로비 — 최대 ${maxUsers}명 동시 접속 지원`,
+      `Cataclysm: Rusty Twilight WebTiles Lobby — up to ${maxUsers} concurrent users`,
     );
   if (connectedUsers >= maxUsers) {
     setBanner(
@@ -223,21 +253,25 @@ function renderHeader() {
     setBanner(els.fullWarning, '');
   }
 
+  els.guestGuide.hidden = !guestMinutes;
+  els.guestNotice.hidden = !guestMinutes;
+  els.chatCard.hidden = !statusReady || Boolean(guestMinutes);
+  els.authCard.hidden = !statusReady || Boolean(guestMinutes) || Boolean(currentUser);
   if (currentUser) {
-    els.authCard.hidden = true;
     els.userPill.hidden = false;
     els.userPill.textContent = currentUser.name;
     els.btnLogout.hidden = false;
     els.playUserHint.textContent = currentUser.name;
-    els.chatInput.disabled = !wsConnected;
-    els.btnChatSend.disabled = !wsConnected;
+    els.chatInput.disabled = !wsConnected || Boolean(guestMinutes);
+    els.btnChatSend.disabled = !wsConnected || Boolean(guestMinutes);
     els.chatInput.placeholder = tr('메시지를 입력하고 Enter…', 'Type a message and press Enter…');
     els.chatHint.textContent = currentUser.name;
   } else {
-    els.authCard.hidden = false;
     els.userPill.hidden = true;
     els.btnLogout.hidden = true;
-    els.playUserHint.textContent = tr('로그인 필요', 'Sign in first');
+    els.playUserHint.textContent = guestMinutes
+      ? tr('가입 없이 플레이', 'No sign-up')
+      : statusReady ? tr('로그인 필요', 'Sign in first') : '';
     els.chatInput.disabled = true;
     els.btnChatSend.disabled = true;
     els.chatInput.placeholder = tr('로그인 후 채팅할 수 있습니다.', 'Sign in to chat.');
@@ -262,7 +296,7 @@ function renderModes() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'mode-item';
-    btn.disabled = !currentUser;
+    btn.disabled = launching || (!currentUser && !guestMinutes);
 
     const head = document.createElement('div');
     head.className = 'mode-head';
@@ -292,7 +326,9 @@ function renderModes() {
 
     const desc = document.createElement('div');
     desc.className = 'mode-desc';
-    desc.textContent = tr(mode.descKo, mode.descEn);
+    desc.textContent = guestMinutes && mode.id === 'campaign'
+      ? tr('황혼 계곡과 다층 구조물에서 시작하는 표준 캠페인', 'Standard multi-floor Dusk Valley campaign')
+      : tr(mode.descKo, mode.descEn);
 
     btn.appendChild(head);
     btn.appendChild(desc);
@@ -309,11 +345,15 @@ function renderRooms() {
   els.gamesEmpty.hidden = filtered.length > 0;
   if (filtered.length === 0 && rooms.length > 0) {
     els.gamesEmpty.textContent = tr('검색 조건에 맞는 방이 없습니다.', 'No matching rooms.');
+  } else if (!statusReady) {
+    els.gamesEmpty.textContent = tr('로비에 연결하고 있습니다.', 'Connecting to the lobby.');
   } else if (filtered.length === 0) {
-    els.gamesEmpty.textContent = tr(
-      '현재 진행 중인 게임이 없습니다. 로그인 후 왼쪽에서 새 게임을 시작하세요.',
-      'No games currently running. Sign in on the left to start a run.',
-    );
+    els.gamesEmpty.textContent = guestMinutes
+      ? tr('아직 진행 중인 게임이 없습니다. 모드를 골라 시작하세요.', 'No active games yet. Choose a mode to start.')
+      : tr(
+        '현재 진행 중인 게임이 없습니다. 로그인 후 왼쪽에서 새 게임을 시작하세요.',
+        'No games currently running. Sign in on the left to start a run.',
+      );
   }
 
   for (const room of filtered) {
@@ -451,6 +491,7 @@ function renderAll() {
 }
 
 async function fetchStatus() {
+  const revision = accountChange;
   try {
     const res = await fetch('/api/lobby/status', {
       cache: 'no-store',
@@ -459,6 +500,10 @@ async function fetchStatus() {
     });
     if (!res.ok) return;
     const data = await res.json();
+    if (revision !== accountChange) return;
+    statusReady = true;
+    guestMinutes = Number.isFinite(data.guest_idle_seconds) && data.guest_idle_seconds > 0
+      ? Math.ceil(data.guest_idle_seconds / 60) : 0;
     if (typeof data.version === 'string') {
       els.versionBadge.textContent = `v${data.version}`;
     }
@@ -557,6 +602,7 @@ function connectLobbyWs() {
 }
 
 async function submitAuth() {
+  if (guestMinutes) return;
   setBanner(els.authError, '');
   const uCheck = validateUsernameClient(els.inputUsername.value);
   if (!uCheck.ok) {
@@ -583,6 +629,7 @@ async function submitAuth() {
       return;
     }
     els.inputPassword.value = '';
+    accountChange += 1;
     currentUser = data.user;
     saves = Array.isArray(data.saves) ? data.saves : [];
     activeRoom = data.active_room ?? null;
@@ -596,6 +643,7 @@ async function submitAuth() {
 }
 
 async function launchMode(modeId, fresh) {
+  if (launching) return;
   setBanner(els.playError, '');
   let seed = null;
   const seedText = els.inputSeed.value.trim();
@@ -606,6 +654,8 @@ async function launchMode(modeId, fresh) {
     }
     seed = Number(seedText);
   }
+  launching = true;
+  renderModes();
   try {
     const res = await fetch('/api/lobby/play', {
       method: 'POST',
@@ -615,17 +665,30 @@ async function launchMode(modeId, fresh) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
-      setBanner(els.playError, data.error || tr('방을 시작하지 못했습니다.', 'Failed to start room.'));
+      const message = guestMinutes && res.status === 503
+        ? tr('현재 빈자리가 없습니다. 잠시 후 다시 시도하세요.', 'No free slots right now. Please try again shortly.')
+        : data.error || tr('방을 시작하지 못했습니다.', 'Failed to start room.');
+      setBanner(els.playError, message);
       return;
+    }
+    if (guestMinutes) {
+      const status = await fetch('/api/lobby/status', { cache: 'no-store', credentials: 'same-origin' });
+      if (!status.ok || (await status.json()).user?.id !== data.room_id) {
+        setBanner(els.playError, tr('임시 저장을 사용하려면 이 사이트의 쿠키를 허용하세요.', 'Allow cookies for this site to use temporary saves.'));
+        return;
+      }
     }
     navigateTo(data.play_url);
   } catch {
     setBanner(els.playError, tr('서버에 연결할 수 없습니다.', 'Cannot reach server.'));
+  } finally {
+    launching = false;
+    renderModes();
   }
 }
 
 function onSelectMode(modeId) {
-  if (!currentUser) {
+  if (!currentUser && !guestMinutes) {
     setBanner(els.playError, tr('먼저 로그인하세요.', 'Sign in first.'));
     return;
   }
@@ -646,7 +709,7 @@ function onSelectMode(modeId) {
 
 function sendChat() {
   setBanner(els.chatError, '');
-  if (!currentUser || !lobbyWs || lobbyWs.readyState !== WebSocket.OPEN) {
+  if (guestMinutes || !currentUser || !lobbyWs || lobbyWs.readyState !== WebSocket.OPEN) {
     return;
   }
   const text = els.chatInput.value.trim();
@@ -688,14 +751,22 @@ els.inputPassword.addEventListener('keydown', (e) => {
 });
 
 els.btnLogout.addEventListener('click', async () => {
+  if (guestMinutes && !window.confirm(tr(
+    '이 브라우저의 게임을 종료하고 모든 임시 저장을 삭제할까요? 복구할 수 없습니다.',
+    'End this game and delete all temporary saves in this browser? This cannot be undone.',
+  ))) return;
   try {
-    await fetch('/api/lobby/logout', {
+    const response = await fetch('/api/lobby/logout', {
       method: 'POST',
       credentials: 'same-origin',
+      redirect: 'error',
     });
+    if (!response.ok || !(await response.json()).ok) throw new Error('logout failed');
   } catch {
-    // Proceed to clear local state cleanly.
+    setBanner(els.playError, tr('요청을 확인하지 못했습니다. 다시 시도하세요.', 'Request not confirmed. Please try again.'));
+    return;
   }
+  accountChange += 1;
   currentUser = null;
   activeRoom = null;
   saves = [];

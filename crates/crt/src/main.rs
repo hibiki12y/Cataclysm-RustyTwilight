@@ -556,6 +556,7 @@ fn run() -> Result<()> {
     let mut max_users: Option<usize> = None;
     let mut lobby_motd: Option<String> = None;
     let mut lobby_secure_cookie = false;
+    let mut lobby_guests = false;
     let mut web_allow_remote = false;
     #[cfg(feature = "graphics")]
     let mut title = true;
@@ -616,6 +617,7 @@ fn run() -> Result<()> {
                 println!(
                     "  --lobby-motd TEXT  Message of the day displayed in the --lobby header."
                 );
+                println!("  --lobby-guests     Play without accounts. Temporary saves expire 30 minutes after disconnect.");
                 println!("  --lobby-secure-cookie  Mark --lobby session cookies Secure (use behind HTTPS/TLS).");
                 println!("  --web-allow-remote  Allow --web or --lobby on a non-loopback IP. This provides no TLS.");
                 #[cfg(feature = "graphics")]
@@ -695,6 +697,11 @@ fn run() -> Result<()> {
                 let raw = args.next().context("--lobby-motd requires text")?;
                 let text = raw.to_str().context("--lobby-motd requires UTF-8 text")?;
                 lobby_motd = Some(text.to_owned());
+                continue;
+            }
+            Some("--lobby-guests") => {
+                ensure!(!lobby_guests, "--lobby-guests can only be used once");
+                lobby_guests = true;
                 continue;
             }
             Some("--lobby-secure-cookie") => {
@@ -1305,8 +1312,9 @@ fn run() -> Result<()> {
             lobby_dir.is_none()
                 && max_users.is_none()
                 && lobby_motd.is_none()
-                && !lobby_secure_cookie,
-            "--lobby-dir, --max-users, --lobby-motd and --lobby-secure-cookie require --lobby"
+                && !lobby_secure_cookie
+                && !lobby_guests,
+            "--lobby-dir, --max-users, --lobby-motd, --lobby-guests and --lobby-secure-cookie require --lobby"
         );
     } else {
         ensure!(
@@ -1329,6 +1337,12 @@ fn run() -> Result<()> {
     } else {
         (web::WebBind::from_cli(web_addr, web_allow_remote)?, None)
     };
+    ensure!(
+        !lobby_guests
+            || lobby_secure_cookie
+            || lobby_addr.is_some_and(|addr| addr.ip().is_loopback()),
+        "non-loopback --lobby-guests requires --lobby-secure-cookie behind HTTPS"
+    );
     ensure!(
         spawns.is_none() || matches!(command, Command::Mapgen(_)),
         "--spawns requires --mapgen ID"
@@ -1589,11 +1603,22 @@ fn run() -> Result<()> {
             allowed_hosts: web::AllowedHosts::from_env(),
             languages: Languages::new(&data_dir, plan.as_ref()),
             locale,
-            lobby_dir: lobby_dir.unwrap_or_else(|| PathBuf::from("crt-lobby")),
+            lobby_dir: lobby_dir.unwrap_or_else(|| {
+                if lobby_guests {
+                    env::temp_dir()
+                } else {
+                    PathBuf::from("crt-lobby")
+                }
+            }),
+            guest_idle: lobby_guests.then_some(std::time::Duration::from_secs(30 * 60)),
             max_users: max_users.unwrap_or(web::DEFAULT_MAX_USERS),
             motd: lobby_motd.unwrap_or_else(|| {
-                "Cataclysm: Rusty Twilight — DCSS WebTiles 스타일 다중 접속 로비 (최대 32명)"
-                    .to_owned()
+                if lobby_guests {
+                    String::new()
+                } else {
+                    "Cataclysm: Rusty Twilight — DCSS WebTiles 스타일 다중 접속 로비 (최대 32명)"
+                        .to_owned()
+                }
             }),
             secure_cookie: lobby_secure_cookie,
         };

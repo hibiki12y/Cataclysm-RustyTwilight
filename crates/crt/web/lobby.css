@@ -565,6 +565,27 @@ body {
   min-height: 220px;
 }
 
+.guest-notice {
+  margin: 0 0 10px;
+  padding-left: 10px;
+  border-left: 2px solid var(--accent);
+  color: var(--text);
+}
+
+.guest-details {
+  display: grid;
+  gap: 12px;
+  line-height: 1.6;
+}
+
+.guest-details p {
+  margin: 0;
+}
+
+.guest-details p:last-child {
+  color: var(--gold);
+}
+
 .panel-chat,
 .panel-morgue {
   min-height: 220px;

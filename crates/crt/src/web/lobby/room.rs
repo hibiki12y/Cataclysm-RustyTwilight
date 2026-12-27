@@ -24,6 +24,7 @@ use crt_core::{Catalog, MapLibrary, Point, Survivor, MOVES_PER_TURN, PLAYER_MAX_
 
 use super::{
     auth::{set_mode, unix_now},
+    guest::Guest,
     state::{GameMode, LobbyState, MorgueEntry, RoomSummary, UserSlotGuard},
 };
 use crate::{
@@ -269,6 +270,8 @@ fn build_summary(
 
 pub(super) struct RoomParams<'a> {
     pub room_id: String,
+    pub guest: Option<Arc<Guest>>,
+    pub has_tiles: bool,
     pub player: String,
     pub mode: GameMode,
     pub session: Session<'a>,
@@ -291,6 +294,8 @@ pub(super) struct RoomParams<'a> {
 
 struct RoomMeta {
     room_id: String,
+    guest: Option<Arc<Guest>>,
+    has_tiles: bool,
     player: String,
     mode: GameMode,
     languages: Arc<Mutex<Languages>>,
@@ -312,6 +317,8 @@ pub(super) fn run_room(params: RoomParams<'_>) {
     let save_dir = params.save_dir;
     let meta = RoomMeta {
         room_id: params.room_id,
+        guest: params.guest,
+        has_tiles: params.has_tiles,
         player: params.player,
         mode: params.mode,
         languages: params.languages,
@@ -367,7 +374,6 @@ fn run_room_with_paths<'a>(
             Ok(a) => a,
             Err(err) => {
                 eprintln!("crt --lobby room {room_id} autosave init failed: {err:#}");
-                p.lobby.remove_room(&room_id);
                 return;
             }
         };
@@ -379,7 +385,6 @@ fn run_room_with_paths<'a>(
     };
     if let Err(err) = check_web_saves(&storage) {
         eprintln!("crt --lobby room {room_id} save check failed: {err:#}");
-        p.lobby.remove_room(&room_id);
         return;
     }
     session.set_export_dir(Some(save_dir));
@@ -593,6 +598,14 @@ fn run_room_with_paths<'a>(
                 Err(RecvTimeoutError::Disconnected) => break,
             };
 
+            // Check revocation even if the external event queue was full.
+            // Only a connected player can extend the temporary save lease.
+            if p.guest
+                .as_ref()
+                .is_some_and(|guest| !guest.is_live(player_id.is_some()))
+            {
+                break;
+            }
             let now = Instant::now();
             if watchers_dirty
                 && last_watch_broadcast
@@ -740,8 +753,8 @@ fn run_room_with_paths<'a>(
                     );
                     let welcome = ServerMsg::Welcome {
                         role,
-                        default_tileset: DEFAULT_TILESET,
-                        tilesets: &TILESETS,
+                        default_tileset: if p.has_tiles { DEFAULT_TILESET } else { "" },
+                        tilesets: if p.has_tiles { &TILESETS } else { &[] },
                         locales: &locale_infos,
                         snapshot: encoder.encode_for_role(snap, role == Role::Watch),
                     };
@@ -1333,12 +1346,15 @@ fn run_room_with_paths<'a>(
         }
 
         room_shutdown.store(true, Ordering::Release);
+        let ended = p.guest.as_ref().is_some_and(|guest| !guest.is_live(false));
         for (_, mut viewer) in std::mem::take(&mut viewers) {
-            close_viewer(&mut viewer, 1001, true);
+            close_viewer(&mut viewer, if ended { 4401 } else { 1001 }, true);
         }
+        // Unblock a forwarder waiting on a full command queue during shutdown.
+        drop(rx_self);
     });
 
-    if needs_flush {
+    if needs_flush && !p.guest.as_ref().is_some_and(|guest| !guest.is_live(false)) {
         if let Err(err) = flush_saves(&session, &slots, &storage, true) {
             eprintln!("crt --lobby room {room_id} final save failed: {err:#}");
         } else {
@@ -1366,5 +1382,4 @@ fn run_room_with_paths<'a>(
         });
     }
     p.player_connected.store(false, Ordering::Release);
-    p.lobby.remove_room(&room_id);
 }

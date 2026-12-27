@@ -188,6 +188,7 @@ export function syncLocaleOptions(select, locales, active) {
  *   role: 'player' | 'watch',
  *   prefs: any,
  *   tilesets: string[],
+ *   textOnly: boolean,
  *   locales: Array<{ id: string, name: string }>,
  *   lastRefused: string | null,
  *   connected: boolean,
@@ -416,9 +417,9 @@ export function renderHud(els, state, handlers) {
   } else {
     els.hintText.textContent = tr(
       lang,
-      '방향키/클릭 이동 · 먼 칸 클릭 경로 · 우클릭 조사 · 휠 확대 · F5 카메라 · F6 타일셋',
-      'Arrows/click move · Far click route · Right-click inspect · Wheel zoom · F5 camera · F6 tileset',
-    );
+      '방향키/클릭 이동 · 먼 칸 클릭 경로 · 우클릭 조사 · 휠 확대 · F5 카메라',
+      'Arrows/click move · Far click route · Right-click inspect · Wheel zoom · F5 camera',
+    ) + (state.textOnly ? '' : tr(lang, ' · F6 타일셋', ' · F6 tileset'));
   }
 
   if (route && Array.isArray(route.steps)) {
@@ -1075,8 +1076,9 @@ export function renderQuestionModal(questionModal, snapshot, role, handlers) {
  * @param {boolean} open
  * @param {string} lang
  * @param {{ onClose: () => void }} handlers
+ * @param {boolean} [textOnly]
  */
-export function renderHelpModal(helpModal, open, lang, handlers) {
+export function renderHelpModal(helpModal, open, lang, handlers, textOnly = false) {
   if (!helpModal) return;
   if (!open) {
     helpModal.hidden = true;
@@ -1105,6 +1107,7 @@ export function renderHelpModal(helpModal, open, lang, handlers) {
     ['Esc', tr(lang, '창 닫기 / 메뉴', 'Back / Game menu')],
   ];
   for (const [k, desc] of entries) {
+    if (textOnly && k === 'F6') continue;
     const row = el('div', 'help-row');
     row.appendChild(el('span', 'action-key', k));
     row.appendChild(el('span', '', desc));

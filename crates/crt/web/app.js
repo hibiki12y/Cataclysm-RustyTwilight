@@ -143,6 +143,7 @@ let snapshot = null;
 let ws = null;
 let connected = false;
 let gateway = false;
+let textOnly = false;
 let accessEnded = false;
 let welcomed = false;
 let quitReceived = false;
@@ -431,7 +432,7 @@ function updateUI() {
   }
   els.btnLogout.hidden = !gateway;
   els.btnLogout.textContent = isKorean(activeLang) ? '로그아웃' : 'Sign out';
-  els.tilesetSelect.hidden = gateway || !welcomed;
+  els.tilesetSelect.hidden = textOnly || !welcomed;
   renderHud(
     els,
     {
@@ -439,6 +440,7 @@ function updateUI() {
       role,
       prefs: { ...prefs, language: activeLang },
       tilesets: serverTilesets,
+      textOnly,
       locales: serverLocales,
       lastRefused,
       connected,
@@ -487,7 +489,7 @@ function updateUI() {
       helpOpen = false;
       updateUI();
     },
-  });
+  }, textOnly);
 
   renderMenuModal(els.menuModal, menuOpen && !snapshot?.question, role, activeLang, {
     onResume: () => {
@@ -548,7 +550,7 @@ function submitEditText(prevText, nextText) {
  * @param {string} name
  */
 async function loadTileset(name) {
-  if (framed || !welcomed || gateway || accessEnded) return;
+  if (framed || !welcomed || textOnly || accessEnded) return;
   const chosen = serverTilesets.includes(name) ? name : DEFAULT_TILESET;
   if (tilesetLoading && loadingTilesetName === chosen) {
     return;
@@ -692,6 +694,7 @@ function centerCamera() {
 }
 
 function cycleTileset() {
+  if (textOnly) return;
   const idx = serverTilesets.indexOf(prefs.tileset);
   const next = serverTilesets[(idx + 1) % serverTilesets.length] ?? DEFAULT_TILESET;
   loadTileset(next);
@@ -782,15 +785,16 @@ function handleServerMessage(msg) {
       role = resolveEffectiveRole(requestedRole, msg.role);
       welcomed = true;
       gateway = msg.gateway === true;
-      if (gateway) {
-        // The gateway permits built-in canvas glyphs only. Keep the user's
-        // local tileset preference intact and never request a sprite sheet.
+      textOnly = gateway || (Array.isArray(msg.tilesets) && msg.tilesets.length === 0);
+      if (textOnly) {
+        // The gateway and media-free lobbies use canvas glyphs. Preserve
+        // the user's local preference without requesting a sprite sheet.
         atlasAbortController?.abort();
         renderer.atlas = null;
         tilesetLoading = false;
         tilesetError = null;
       }
-      if (!gateway && Array.isArray(msg.tilesets)) {
+      if (!textOnly && Array.isArray(msg.tilesets)) {
         const allowed = msg.tilesets.filter((t) => typeof t === 'string' && TILESETS.includes(t));
         serverTilesets = allowed.length > 0 ? allowed : [...TILESETS];
       }
@@ -806,7 +810,7 @@ function handleServerMessage(msg) {
       const preferredTileset = serverTilesets.includes(prefs.tileset)
         ? prefs.tileset
         : fallbackTileset;
-      if (!gateway && preferredTileset !== prefs.tileset) {
+      if (!textOnly && preferredTileset !== prefs.tileset) {
         prefs.tileset = preferredTileset;
         savePreferences(getSafeStorage(window), prefs);
       }
@@ -819,7 +823,7 @@ function handleServerMessage(msg) {
       if (prefs.language !== null && msg.snapshot?.language && msg.snapshot.language !== prefs.language) {
         sendMessage({ type: 'language', language: prefs.language });
       }
-      if (!gateway && renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset) {
+      if (!textOnly && renderer.atlas?.name !== preferredTileset && loadingTilesetName !== preferredTileset) {
         loadTileset(preferredTileset);
       } else if (!tilesetLoading) {
         setStatusBanner(null);
@@ -1048,7 +1052,9 @@ function connect() {
     sceneReconstructor.reset();
     renderer.resetMemory();
     keyRepeatGuard.reset();
-    const ended = accessEndedMessage(event.code, activeLang);
+    const ended = event.code === 4401 && roomEndpoints.roomId !== null && !gateway
+      ? (isKorean(activeLang) ? '플레이 세션이 종료되었습니다. 로비로 돌아가세요.' : 'This session ended. Return to the lobby.')
+      : accessEndedMessage(event.code, activeLang);
     if (ended) {
       endAccess(ended);
       return;

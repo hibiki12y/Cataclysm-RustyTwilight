@@ -191,6 +191,8 @@ jobs:
           ./node_modules/.bin/playwright install --with-deps firefox webkit
       - name: Test HTTPS and WebSocket permissions with disposable certificates
         run: node crates/scripts/check-web-gateway.mjs "$CRT_TEST_BIN" "$RUNNER_TEMP/gateway"
+      - name: Play without accounts and discard temporary guest saves
+        run: node crates/scripts/check-web-guests.mjs "$CRT_TEST_BIN"
       - name: Test manual saves, autosave, backups, disconnects and shutdown
         run: node crates/scripts/check-web-slots.mjs "$CRT_TEST_BIN"
 

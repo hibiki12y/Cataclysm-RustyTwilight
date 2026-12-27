@@ -931,6 +931,7 @@ fn web_cli_checks_remote_consent_before_loading_data() {
 #[test]
 fn lobby_cli_checks_remote_consent_and_max_users() {
     let help = success(&["--help"]);
+    assert!(help.contains("--lobby-guests"));
     assert!(help.contains("--lobby [HOST:PORT]") && help.contains("up to 32 users"));
 
     let unavailable = "Cargo.toml/no-data";
@@ -953,6 +954,24 @@ fn lobby_cli_checks_remote_consent_and_max_users() {
             "omit --load, --save and --autosave",
         ),
         (&["--max-users", "16"][..], "require --lobby"),
+        (&["--lobby-guests"][..], "require --lobby"),
+        (
+            &["--lobby", "--lobby-guests", "--lobby-guests"][..],
+            "only be used once",
+        ),
+        (
+            &[
+                "--lobby",
+                "0.0.0.0:0",
+                "--web-allow-remote",
+                "--lobby-guests",
+            ][..],
+            "requires --lobby-secure-cookie",
+        ),
+        (
+            &["--lobby", "127.0.0.1:0", "--lobby-guests"][..],
+            unavailable,
+        ),
         (
             &["--lobby", "127.0.0.1:0", "--max-users", "32"][..],
             unavailable,

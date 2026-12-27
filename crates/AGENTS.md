@@ -61,6 +61,13 @@
 - Keep new lobby accounts private until the account file has been replaced.
   Check a failed write and a retry, and delay the first account sync during
   both lobby tests. Wait for the registration response without repeating it.
+- Test guest saves across a real room exit and restart. Compare the autosave commands
+  before and after another turn. The client action counter restarts on restore.
+  Check that a spectator and a lobby tab cannot keep temporary files alive.
+  Keep the test temporary directory outside any checkout or copied image context.
+  A nearby `gfx` and `data/json` pair is a valid asset root for the bounded path search.
+  Scope Unix permission changes to the Unix block. Check guest storage for warnings
+  on both Windows and macOS targets as well as Linux.
 - In the lobby, queue HTTP 101 and the welcome message before the first update. Check
   spectator refusal with a valid key command and account for other users joining.
   Keep the default `crt-lobby/` directory out of Git and Docker build contexts.
